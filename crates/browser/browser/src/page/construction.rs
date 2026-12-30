@@ -80,7 +80,7 @@ impl Page {
         );
         let state = PageState::WithEngines(
             resource_engine,
-            paint::PaintEngine::new(),
+            paint::PaintEngine::new_in(host.memory_allocator.child("Paint")),
             compositor_executors,
             host,
             client,
@@ -356,7 +356,7 @@ impl PageState {
             .Focus()
             .ValidationMessageClient()
             .HideValidationMessageImmediately();
-        *self.paint_engine.borrow_mut() = paint::PaintEngine::new();
+        self.paint_engine.borrow_mut().ResetForDocument();
         self.widget.SetNeedsBeginMainFrame();
         self.paint_resources_dirty.set(false);
         self.animation_begin_frame_requested.set(false);
@@ -401,7 +401,7 @@ impl PageState {
                 Rc::new(RefCell::new(NoNetwork)),
                 String::new(),
             )),
-            paint::PaintEngine::new(),
+            paint::PaintEngine::new_in(host.memory_allocator.child("Paint")),
             (executor::inline(), executor::inline()),
             host,
             client,

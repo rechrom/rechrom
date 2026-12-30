@@ -82,13 +82,12 @@ fn document_image_container_proof_uses_the_artifacts_own_catalog() {
         )) as Arc<dyn image_resource::DocumentPaintRecord>
     };
     let mut artifact = PaintArtifact {
-        items: vec![DisplayItem {
+        items: std::sync::Arc::new(vec![DisplayItem {
             r#type: DisplayItemType::kDrawImageRect,
             resource_id: 7,
             document_image_container_key: Some(requested.clone()),
             ..Default::default()
-        }]
-        .into(),
+        }].into()),
         resources: Some(Arc::new(PaintResources {
             images: vec![LayoutPaintImage {
                 id: 7,
@@ -115,7 +114,7 @@ fn document_image_container_proof_uses_the_artifacts_own_catalog() {
 #[test]
 fn artifact_property_updates_share_ops_and_real_op_edits_isolate_old_frames() {
     let old = Arc::new(PaintArtifact {
-        items: vec![DisplayItem {
+        items: std::sync::Arc::new(vec![DisplayItem {
             r#type: DisplayItemType::kDrawRect,
             rect: PaintRect {
                 x: 3.0,
@@ -124,8 +123,7 @@ fn artifact_property_updates_share_ops_and_real_op_edits_isolate_old_frames() {
                 height: 10.0,
             },
             ..Default::default()
-        }]
-        .into(),
+        }].into()),
         chunks: vec![PaintChunk::default()].into(),
         ..Default::default()
     });
@@ -202,7 +200,7 @@ fn document_image_mutation_retains_recording_and_targets_its_client() {
         record_source: None,
         scroll_translation: None,
     };
-    let items: Arc<Vec<_>> = Arc::new(vec![draw]);
+    let items = Arc::new(paint_artifact::DisplayItemBuffer::from(vec![draw]));
     let dependencies = Arc::new(ImageDependencyIndex::build(
         &items,
         std::slice::from_ref(&display),
@@ -697,6 +695,7 @@ fn CollectCompositedAnimationPropertyUpdate(
 }
 
 fn RecordPaint(
+    owner: &memory_allocator::MemoryAllocator,
     pre_paint: &mut PrePaintTreeWalk,
     fragments: PaintFragmentSource<'_>,
     source_lease: layout::result::PaintFragmentLease,
@@ -737,7 +736,7 @@ fn RecordPaint(
     if let Some(lifecycle) = lifecycle {
         lifecycle.AdvanceTo(PaintLifecyclePhase::InPaint);
     }
-    let mut output = PaintRecording::default();
+    let mut output = PaintRecording::new_in(owner.clone());
 
     output.compositor_viewport = pre_paint.ExportCompositorViewport(&fragments);
     output.resources = fragments.Cursor().DocumentResources().cloned();
@@ -1059,6 +1058,7 @@ fn RecordPaint(
 /// owner or borrowed snapshot is retained.
 #[derive(Default)]
 pub struct PaintEngine {
+    allocator: memory_allocator::MemoryAllocator,
     pre_paint: PrePaintTreeWalk,
     retained_scroll_state: Option<crate::scroll_paint_update::RetainedScrollPaintState>,
     retained_scroll_state_initialized: bool,
@@ -1237,6 +1237,12 @@ impl PaintEngine {
     pub fn new() -> Self {
         Self::default()
     }
+    pub fn new_in(allocator: memory_allocator::MemoryAllocator) -> Self {
+        Self { allocator, ..Self::default() }
+    }
+    pub fn ResetForDocument(&mut self) {
+        *self = Self::new_in(self.allocator.clone());
+    }
     fn PaintInternal(
         &mut self,
         layout_output: &layout::result::LayoutPaintOutput<'_>,
@@ -1269,6 +1275,7 @@ impl PaintEngine {
         }
         self.recorded_since_commit = true;
         let (result, subsequences, performance) = RecordPaint(
+            &self.allocator,
             &mut self.pre_paint,
             layout_result,
             source_lease,

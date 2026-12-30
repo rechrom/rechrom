@@ -129,11 +129,11 @@ struct State {
     clone_hooks: Rc<RefCell<Vec<ScriptCloneHook>>>,
     namespaces: Rc<host_namespaces::NamespaceRegistry>,
     global: Value,
-    wrappers: HashMap<HostObjectId, Wrapper>,
+    wrappers: host_graph::GraphMap<HostObjectId, Wrapper>,
     host_graph: HostGraph,
     // Realm-local identity. Weak slots retain tombstones until removal, so
     // a collected wrapper's address cannot alias a new object in this index.
-    wrapper_ids: HashMap<(usize, usize), HostObjectId>,
+    wrapper_ids: host_graph::GraphMap<(usize, usize), HostObjectId>,
     fallbacks: HashMap<String, Value>,
     // V8PerContextData's per-context function cache for operations of the
     // Window and its realm-lifetime singletons (receiver 0 and global host
@@ -385,6 +385,9 @@ impl QuickJsJavaScriptRuntime {
 }
 
 impl JavaScriptFunctionStorage for JsObject {
+    fn FunctionAllocator(&self) -> memory_allocator::MemoryAllocator {
+        self.host_function_allocator()
+    }
     fn Downgrade(&self) -> WeakJavaScriptFunction {
         WeakJavaScriptFunction::new(WeakObject::new(self))
     }
@@ -2052,9 +2055,9 @@ fn create_realm(
             hooks.wrappers.clone(),
         )),
         global: Value::Object(global.clone()),
-        wrappers: HashMap::new(),
-        host_graph: HostGraph::new(host.borrow().ObjectTraceSource()),
-        wrapper_ids: HashMap::new(),
+        wrappers: HashMap::new_in(context.host_graph_allocator().clone()),
+        host_graph: HostGraph::new(host.borrow().ObjectTraceSource(), context.host_graph_allocator()),
+        wrapper_ids: HashMap::new_in(context.host_graph_allocator().clone()),
         fallbacks: HashMap::new(),
         methods: HashMap::new(),
         same_object_attributes: HashMap::new(),

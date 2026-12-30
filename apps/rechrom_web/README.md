@@ -965,13 +965,18 @@ LinearMemory                  current addressable capacity
 │   │   │   └── Page …        one branch per active Page owner
 │   │   │       ├── Self      direct Page allocations
 │   │   │       ├── DOM
-│   │   │       │   ├── Self          node arena
+│   │   │       │   ├── Self          node arena, child lists and text index
+│   │   │       │   ├── Attributes    attribute and UTF-16 record arrays
+│   │   │       │   ├── StyleUpdates  layout, editing and paint work lists
+│   │   │       │   ├── ResolvedStyle element and pseudo-element snapshots
 │   │   │       │   ├── CharacterData shared text buffers
 │   │   │       │   ├── HTMLParser    token and attribute storage
 │   │   │       │   └── StyleSheets   ParsedRules, BlinkString and CSSOM
 │   │   │       ├── Resources ResponseBody, ModuleSource and ImagePixels
 │   │   │       ├── Layout    FragmentPaint payloads
+│   │   │       ├── Paint     shared display item buffers
 │   │   │       ├── QuickJS   VM allocations, HostFunctions, ModuleLoader
+│   │   │       │   ├── HostGraph       wrapper indexes and traced references
 │   │   │       │   └── SourceMetadata  diagnostic source and positions
 │   │   │       ├── ScriptCompiler  compilation and its SourceMetadata
 │   │   │       └── …         raster and event timing

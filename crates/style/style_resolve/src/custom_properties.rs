@@ -751,7 +751,11 @@ impl VariableResolver<'_> {
             &mut animation,
             &mut attr,
         )?;
-        Ok(CSSVariableData::FromTokens(output, animation, attr))
+        Ok(CSSVariableData::FromOwnedTokens(
+            data.tokens.allocator().adopt_vec(output),
+            animation,
+            attr,
+        ))
     }
     fn Append(
         tokens: &[VariableToken],

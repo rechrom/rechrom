@@ -430,7 +430,7 @@ impl TestPaintArtifact {
     /// TestPaintArtifact::Build.
     pub fn build(&mut self) -> Arc<paint::artifact::PaintArtifact> {
         let mut artifact = paint::artifact::PaintArtifact::default();
-        artifact.items = Arc::new(std::mem::take(&mut self.ops));
+        artifact.items = Arc::new(std::mem::take(&mut self.ops).into());
         let items = std::mem::take(&mut self.items);
         artifact.image_content_revisions = Arc::new(vec![Vec::new(); items.len()]);
         artifact.display_items = items.into();

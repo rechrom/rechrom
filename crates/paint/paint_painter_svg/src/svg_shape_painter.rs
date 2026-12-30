@@ -1339,7 +1339,7 @@ mod tests {
             r#type: DisplayItemType::kDrawRect,
             rect: visual_rect,
             ..DisplayItem::default()
-        }]);
+        }].into());
         previous.display_items.make_mut().push(RecordedDisplayItem {
             is_cacheable: true,
             is_tombstone: false,

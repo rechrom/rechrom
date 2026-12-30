@@ -66,7 +66,7 @@ pub use worklet::*;
 ///         paint_chunks_to_cc_layer.cc (records receive draw ops only).
 #[derive(Clone)]
 pub struct PaintRecord {
-    items: Arc<Vec<PaintOp>>,
+    items: Arc<paint_artifact::DisplayItemBuffer>,
     resources: Option<Arc<paint_input_types::PaintResources>>,
     // Resource pixels may change without replacing `resources`; the sidecar
     // is replaced on every such change and keeps SameSource exact.
@@ -80,7 +80,7 @@ impl PaintRecord {
     /// producer (Paint's artifact, layerize's per-item records) passes its
     /// existing Arcs; nothing is copied. None when `range` is out of bounds.
     pub fn new(
-        items: Arc<Vec<PaintOp>>,
+        items: Arc<paint_artifact::DisplayItemBuffer>,
         resources: Option<Arc<paint_input_types::PaintResources>>,
         content_revisions: Arc<Vec<Vec<(u64, u64)>>>,
         range: Range<usize>,

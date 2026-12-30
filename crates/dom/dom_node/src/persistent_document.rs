@@ -4,7 +4,7 @@ use crate::error::{invalid_argument, logic_error};
 use crate::{ImageResourceMetadata, VideoFrameMetadata};
 use cssom::{CSSDeclaration, CSSOMAdoptionError, CSSOMEvent, CSSOMMutation, CSSStyleSheet, CSSOM};
 use text_break::bidi_paragraph::BidiParagraph;
-use foundation::{Persistent, TrustedIdentityHashMap, TrustedIdentityHashSet};
+use foundation::{Persistent, TrustedIdentityBuildHasher, TrustedIdentityHashMap, TrustedIdentityHashSet};
 use foundation::{StringView, TextDirection};
 use paint_input_types::layout_input::TrackedElementSubRect;
 use layout_style::style::computed_style::ComputedStyle as StyleComputedStyle;
@@ -620,14 +620,14 @@ impl DOMPartNamesMap {
 // to an arena element is retained across allocation or reparenting.
 #[derive(Clone, Default)]
 struct ElementStyleSlot {
-    style: Option<std::sync::Arc<ResolvedNodeStyle>>,
+    style: Option<std::sync::Arc<ResolvedNodeStyle, MemoryAllocator>>,
     /// The committed style a resource completion dropped
     /// (InvalidateResolvedStyleSnapshot), kept only as the old style of the
     /// next recalc's style difference: Blink's StyleFetchedImage observes its
     /// ImageResourceContent in place, so the element keeps its ComputedStyle
     /// and LayoutObject (no reattach). Cleared when a new style is installed
     /// or the style is removed.
-    resource_invalidated_style: Option<std::sync::Arc<ResolvedNodeStyle>>,
+    resource_invalidated_style: Option<std::sync::Arc<ResolvedNodeStyle, MemoryAllocator>>,
     resources: ResolvedStyleResources,
     // cpp: NodeRareData's scrollbar_pseudo_element_styles_depend_on_font_metrics.
     scrollbar_pseudo_element_styles_depend_on_font_metrics: bool,
@@ -683,7 +683,7 @@ pub struct DOMNode {
     tag_qname: foundation::QualifiedName,
     tag_qname_utf16: DOMQualifiedNameUTF16,
     name_utf16: Rc<[u16]>,
-    attribute_utf16: Vec<DOMAttributeUTF16>,
+    attribute_utf16: Vec<DOMAttributeUTF16, MemoryAllocator>,
     // ElementRareData::IsValue, set at creation and preserved by clone;
     // subsequent mutations of the is attribute do not alter this owner.
     is_value: Option<Rc<[u16]>>,
@@ -691,7 +691,7 @@ pub struct DOMNode {
         RefCell<Option<serialization_attributes::SerializationAttributeValues>>,
     name: String,
     data: AllocatedString,
-    attributes: Vec<DOMAttribute>,
+    attributes: Vec<DOMAttribute, MemoryAllocator>,
     image_loader: RefCell<Option<Rc<HTMLImageLoader>>>,
     html_image_layout_disposition: Cell<html_image_element::HTMLImageLayoutDisposition>,
     html_image_is_lcp_element: Cell<bool>,
@@ -710,7 +710,10 @@ pub struct DOMNode {
     // style attribute is dirty (Element::SynchronizeStyleAttributeInternal
     // run from a const accessor). Once built it is never mutated through
     // `&self`; every `&mut` attribute change drops or commits it.
-    synchronized_attributes: std::cell::OnceCell<Box<(Vec<DOMAttribute>, Vec<DOMAttributeUTF16>)>>,
+    synchronized_attributes: std::cell::OnceCell<Box<(
+        Vec<DOMAttribute, MemoryAllocator>,
+        Vec<DOMAttributeUTF16, MemoryAllocator>,
+    )>>,
     // SVGAnimatedLength owns the compiled CSS value, retained across unrelated
     // style/layout updates and replaced only by its authored attribute change.
     svg_marker_lengths:
@@ -738,7 +741,7 @@ pub struct DOMNode {
     parent: Option<usize>,
     previous_sibling: Option<usize>,
     next_sibling: Option<usize>,
-    children: Vec<usize>,
+    children: Vec<usize, MemoryAllocator>,
     selector_attribute_revision: u64,
     selector_identifier_revision: u64,
     selector_subtree_revision: u64,
@@ -1861,7 +1864,9 @@ pub struct PersistentDocument {
     scheduled_selectionchange_targets: TrustedIdentityHashSet<u64>,
     // CharacterData retains exact code units on the same canonical DOM node.
     // The existing DOMNode::data is the scalar rendering/parser projection.
-    character_data_utf16: TrustedIdentityHashMap<u64, CharacterData>,
+    character_data_utf16: HashMap<u64, CharacterData, TrustedIdentityBuildHasher, MemoryAllocator>,
+    attribute_allocator: MemoryAllocator,
+    style_allocator: MemoryAllocator,
     character_data_allocator: MemoryAllocator,
     html_parser_allocator: MemoryAllocator,
     style_sheet_allocators: cssom::StyleSheetAllocators,
@@ -1941,7 +1946,9 @@ impl PersistentDocument {
             character_data_allocator: allocator.child("CharacterData"),
             html_parser_allocator: allocator.child("HTMLParser"),
             style_sheet_allocators: cssom::StyleSheetAllocators::new(allocator.child("StyleSheets")),
-            arena: Vec::new_in(allocator),
+            attribute_allocator: allocator.child("Attributes"),
+            style_allocator: allocator.child("ResolvedStyle"),
+            arena: Vec::new_in(allocator.clone()),
             tree_scope_elements_by_id: Default::default(),
             named_item_counts: HashMap::new(),
             slots_by_name: Default::default(),
@@ -2102,7 +2109,7 @@ impl PersistentDocument {
             lazy_loaded_auto_sized_images: BTreeSet::new(),
             style_image_consumers: HashMap::new(),
             style_image_reference_revision: 0,
-            style_state: Default::default(),
+            style_state: crate::style_state::StyleState::new_in(allocator.child("StyleUpdates")),
             control_checked_state: Default::default(),
             radio_groups: HashMap::new(),
             radio_memberships: Default::default(),
@@ -2125,7 +2132,7 @@ impl PersistentDocument {
             text_control_selections: RefCell::default(),
             should_update_selection_after_layout: false,
             scheduled_selectionchange_targets: Default::default(),
-            character_data_utf16: Default::default(),
+            character_data_utf16: HashMap::with_hasher_in(Default::default(), allocator.clone()),
             text_control_last_change_was_user_edit: Default::default(),
             control_autofill_state: Default::default(),
             top_layer_elements: Vec::new(),
@@ -3468,10 +3475,10 @@ impl PersistentDocument {
             local_name: name_utf16.clone(),
             namespace_uri: namespace_uri.encode_utf16().collect::<Vec<_>>().into(),
         };
-        let attribute_utf16 = attributes
-            .iter()
-            .map(DOMAttributeUTF16::FromAttribute)
-            .collect();
+        let attributes = self.attribute_allocator.adopt_vec(attributes);
+        let mut attribute_utf16 =
+            Vec::with_capacity_in(attributes.len(), self.attribute_allocator.clone());
+        attribute_utf16.extend(attributes.iter().map(DOMAttributeUTF16::FromAttribute));
         self.character_data_utf16.insert(id, units);
         self.arena.push(DOMNode {
             id,
@@ -3531,7 +3538,7 @@ impl PersistentDocument {
             parent: None,
             previous_sibling: None,
             next_sibling: None,
-            children: Vec::new(),
+            children: Vec::new_in(self.arena.allocator().clone()),
             selector_attribute_revision: self.collection_membership_revision,
             selector_identifier_revision: self.collection_membership_revision,
             selector_subtree_revision: self.collection_membership_revision,
@@ -4051,7 +4058,7 @@ impl PersistentDocument {
             .IsElement("template", DOMNamespace::kHTML)
             .then(|| self.TemplateContents(source))
             .flatten()
-            .map(|contents| self.arena[contents].children.clone());
+            .map(|contents| self.arena[contents].children.to_vec());
         NodeCloneOriginal {
             kind: original.node_type,
             namespace: original.namespace,
@@ -4068,7 +4075,7 @@ impl PersistentDocument {
             input_value_utf16: self.input_value_attribute_utf16.get(&original.id).cloned(),
             files: self.InputFiles(source),
             template_children,
-            children: original.children.clone(),
+            children: original.children.to_vec(),
             checked: self.control_checked_state.get(&original.id).copied(),
             value_dirty: self.control_value_dirty.contains(&original.id),
             value_state: self.control_value_state.get(&original.id).cloned(),
@@ -4140,7 +4147,7 @@ impl PersistentDocument {
         self.VTTElementCloned(vtt, clone);
         self.arena[clone].tag_qname = tag;
         self.arena[clone].tag_qname_utf16 = tag_utf16;
-        self.arena[clone].attribute_utf16 = attribute_utf16;
+        self.arena[clone].attribute_utf16 = self.attribute_allocator.adopt_vec(attribute_utf16);
         // Element::CloneAttributesFrom runs AttributeChanged(kByCloning) for
         // each copied attribute (element.cc), so the clone's ParseAttribute
         // creates its own event handler content attribute listeners.
@@ -12608,7 +12615,7 @@ impl PersistentDocument {
     pub(crate) fn RecordDefinedStyleChange(&mut self, node: usize) {
         self.RecordStyleChange(crate::style_state::StyleChange::Defined(node));
     }
-    pub fn ResolvedStyleHandle(&self, node: usize) -> Option<std::sync::Arc<ResolvedNodeStyle>> {
+    pub fn ResolvedStyleHandle(&self, node: usize) -> Option<std::sync::Arc<ResolvedNodeStyle, MemoryAllocator>> {
         self.arena[node].resolved_style.style.clone()
     }
     /// Changes whenever some element's resolved style starts naming image
@@ -12674,7 +12681,7 @@ impl PersistentDocument {
             debug_assert!(!style.generates_box);
             self.arena[node].resolved_style.resources = Default::default();
             self.arena[node].resolved_style.resource_invalidated_style = None;
-            self.arena[node].resolved_style.style = Some(std::sync::Arc::new(style));
+            self.arena[node].resolved_style.style = Some(std::sync::Arc::new_in(style, self.style_allocator.clone()));
             return;
         }
         self.BindGeneratedPseudoElements(node, &style);
@@ -12758,7 +12765,7 @@ impl PersistentDocument {
         }
         self.arena[node].resolved_style.resources = Default::default();
         self.arena[node].resolved_style.resource_invalidated_style = None;
-        self.arena[node].resolved_style.style = Some(std::sync::Arc::new(style));
+        self.arena[node].resolved_style.style = Some(std::sync::Arc::new_in(style, self.style_allocator.clone()));
         self.VTTNodeDidRecalcStyle(node);
         if matches!(self.arena[node].class, DOMNodeClass::HTMLSelectElement(_)) {
             self.attribute_lifecycle
@@ -13422,6 +13429,25 @@ mod collection_membership_epoch_tests {
             value: value.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn document_buffers_follow_the_destination_document() {
+        let owner = MemoryAllocator::new("DOM");
+        let mut document = PersistentDocument::new_in(owner.clone());
+        let attrs = document.attribute_allocator.clone();
+        assert_eq!(attrs.stats().unwrap().live_bytes, 0);
+        let child = document.CreateElement(DOMNamespace::kHTML, "p".into(), vec![id("one")]);
+        document.AppendChild(document.Root(), child);
+        let node = &document.arena[child];
+        assert_eq!(node.attributes.allocator().id(), attrs.id());
+        assert_eq!(node.attribute_utf16.allocator().id(), attrs.id());
+        assert!(attrs.stats().unwrap().live_bytes > 0);
+        assert_eq!(document.arena[document.Root()].children.allocator().id(), owner.id());
+        document.SetAttribute(child, id("other"));
+        assert_eq!(document.ElementsByIdInTreeScope(document.Root(), "other"), vec![child]);
+        drop(document);
+        assert_eq!(owner.stats().unwrap().live_bytes, 0);
     }
 
     #[test]

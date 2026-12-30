@@ -1,3 +1,4 @@
+#![feature(allocator_api)]
 #![allow(non_camel_case_types, non_snake_case, non_upper_case_globals)]
 
 //! Cascade and computed-style resolution.

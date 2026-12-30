@@ -1,6 +1,7 @@
 //! Document-owned style state. Mutation producers record changes here; the
 //! style resolver consumes them only after a successful update.
 #![allow(non_snake_case)]
+use memory_allocator::MemoryAllocator;
 use std::collections::{HashMap, HashSet};
 
 /// A deduplicated node work list that keeps first-insertion order.
@@ -9,13 +10,26 @@ use std::collections::{HashMap, HashSet};
 /// Layout boundary apply ordinary `SetStyle` work without rebuilding DOM depth
 /// for every changed node. Removal leaves a tombstone so the common consume
 /// path stays O(1); a later insertion compacts only after tombstones dominate.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct OrderedNodeSet {
-    entries: Vec<Option<u64>>,
-    positions: HashMap<u64, usize>,
+    entries: Vec<Option<u64>, MemoryAllocator>,
+    positions: HashMap<u64, usize, std::hash::RandomState, MemoryAllocator>,
+}
+
+impl Default for OrderedNodeSet {
+    fn default() -> Self {
+        Self::new_in(Default::default())
+    }
 }
 
 impl OrderedNodeSet {
+    fn new_in(owner: MemoryAllocator) -> Self {
+        Self {
+            entries: Vec::new_in(owner.clone()),
+            positions: HashMap::new_in(owner),
+        }
+    }
+
     pub fn insert(&mut self, node: u64) -> bool {
         if self.positions.contains_key(&node) {
             return false;
@@ -258,9 +272,9 @@ pub struct StyleState {
     pub layout_inputs_require_tree: bool,
     /// Known dirty attachment roots. An unknown or document-wide input still
     /// sets layout_inputs_require_tree; these identities never replace DOM.
-    pub layout_tree_roots: HashSet<u64>,
+    pub layout_tree_roots: HashSet<u64, std::hash::RandomState, MemoryAllocator>,
     /// Style's NeedsReattachLayoutTree result for individual source objects.
-    pub layout_reattach_nodes: HashSet<u64>,
+    pub layout_reattach_nodes: HashSet<u64, std::hash::RandomState, MemoryAllocator>,
     pub impact: StyleUpdateImpact,
     pub stats: StyleUpdateStats,
     /// Style inputs not yet delivered to resident LayoutObjects. A synchronous
@@ -268,7 +282,7 @@ pub struct StyleState {
     pub layout_style_nodes: OrderedNodeSet,
     /// Style clients whose fragments/paint still need updating this frame.
     /// Cleared by Paint commit, not by synchronous layout or a second recalc.
-    pub paint_style_nodes: HashSet<u64>,
+    pub paint_style_nodes: HashSet<u64, std::hash::RandomState, MemoryAllocator>,
     /// Generated/flattened paint input changes need ordinary fragment export.
     pub paint_style_requires_export: bool,
     /// Geometry-query inputs changed during source style resolution or DOM
@@ -278,7 +292,7 @@ pub struct StyleState {
     pub measurement_geometry_revision: u64,
     /// Attribute metadata awaiting validation by the resident LayoutEngine.
     /// Acknowledging query geometry does not consume the frame's paint impact.
-    pub geometry_input_nodes: HashSet<u64>,
+    pub geometry_input_nodes: HashSet<u64, std::hash::RandomState, MemoryAllocator>,
     /// Canonical DOM editing metadata awaiting a resident LayoutObject update.
     pub editing_input_nodes: OrderedNodeSet,
     /// StyleEngine::fonts_need_update_ (style_engine.cc:1363-1366), set by
@@ -291,6 +305,12 @@ pub struct StyleState {
 
 impl Default for StyleState {
     fn default() -> Self {
+        Self::new_in(Default::default())
+    }
+}
+
+impl StyleState {
+    pub(crate) fn new_in(owner: MemoryAllocator) -> Self {
         Self {
             sheet_revision: 0,
             environment: None,
@@ -313,16 +333,16 @@ impl Default for StyleState {
             inserted_style_subtrees: Default::default(),
             append_affected_subtrees: Default::default(),
             layout_inputs_require_tree: true,
-            layout_tree_roots: Default::default(),
-            layout_reattach_nodes: Default::default(),
+            layout_tree_roots: HashSet::new_in(owner.clone()),
+            layout_reattach_nodes: HashSet::new_in(owner.clone()),
             impact: StyleUpdateImpact::TREE,
             stats: Default::default(),
-            layout_style_nodes: Default::default(),
-            paint_style_nodes: Default::default(),
+            layout_style_nodes: OrderedNodeSet::new_in(owner.clone()),
+            paint_style_nodes: HashSet::new_in(owner.clone()),
             paint_style_requires_export: true,
             measurement_geometry_revision: 0,
-            geometry_input_nodes: Default::default(),
-            editing_input_nodes: Default::default(),
+            geometry_input_nodes: HashSet::new_in(owner.clone()),
+            editing_input_nodes: OrderedNodeSet::new_in(owner.clone()),
             fonts_need_update: false,
         }
     }

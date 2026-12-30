@@ -123,11 +123,11 @@ mod tests {
         let viewport_clip = Arc::new(viewport_clip.with_layout_clips());
         let mut scroll = root.transform.as_ref().clone();
         scroll.lifecycle = PaintPropertyNodeLifecycle::default();
-        scroll.parent = Some(root.transform.clone());
-        scroll.matrix = TranslationTransform(0.0, -20.0);
-        let mut scroll_node = scroll.scroll.as_ref().unwrap().as_ref().clone();
+        scroll.state_mut().parent = Some(root.transform.clone());
+        scroll.state_mut().matrix = TranslationTransform(0.0, -20.0);
+        let mut scroll_node = scroll.state_mut().scroll.as_ref().unwrap().as_ref().clone();
         scroll_node.state_mut().overflow_clip = Some(viewport_clip.clone());
-        scroll.scroll = Some(Arc::new(scroll_node));
+        scroll.state_mut().scroll = Some(Arc::new(scroll_node));
         let scroll = Arc::new(scroll);
         let mut clip = root.clip.as_ref().clone();
         clip.lifecycle = PaintPropertyNodeLifecycle::default();

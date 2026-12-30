@@ -18,7 +18,7 @@ pub use crate::display_item::{DecorationPaintPass, DisplayItem};
 /// recording; a reused drawing keeps the allocation it was recorded into.
 #[derive(Clone)]
 pub struct RecordSource {
-    pub ops: Arc<Vec<DisplayItem>>,
+    pub ops: Arc<crate::DisplayItemBuffer>,
     pub range: std::ops::Range<usize>,
 }
 
@@ -394,7 +394,7 @@ impl RecordedDisplayItem {
     pub fn RecordOwner<'a>(
         &'a self,
         artifact: &'a crate::PaintRecording,
-    ) -> (&'a Arc<Vec<DisplayItem>>, std::ops::Range<usize>) {
+    ) -> (&'a Arc<crate::DisplayItemBuffer>, std::ops::Range<usize>) {
         match &self.record_source {
             Some(source) => (&source.ops, source.range.clone()),
             None => (&artifact.items, self.record_begin..self.record_end),

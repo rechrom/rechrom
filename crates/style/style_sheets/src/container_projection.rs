@@ -346,15 +346,13 @@ pub fn ProjectContainerVariableData(d: &values::CSSVariableData) -> CSSContainer
 pub fn RestoreContainerVariableData(
     d: &CSSContainerVariableData,
 ) -> values::CSSVariableData {
+    let mut tokens = Vec::with_capacity_in(d.tokens.len(), Default::default());
+    tokens.extend(d.tokens.iter().map(|t| values::VariableToken {
+        token: RestoreToken(&t.token),
+        text: String::FromUtf8(t.text.as_bytes()),
+    }));
     values::CSSVariableData {
-        tokens: d
-            .tokens
-            .iter()
-            .map(|t| values::VariableToken {
-                token: RestoreToken(&t.token),
-                text: String::FromUtf8(t.text.as_bytes()),
-            })
-            .collect(),
+        tokens,
         original_text: String::FromUtf8(d.original_text.as_bytes()),
         features: d.features,
         is_animation_tainted: d.is_animation_tainted,

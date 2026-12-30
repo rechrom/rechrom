@@ -1461,7 +1461,7 @@ pub fn TryUpdateScrollPropertiesWithPrePaint(
                 // allocation with earlier recordings: give it its own record.
                 let range = 0..ops.len();
                 artifact.display_items.make_mut()[index].record_source = Some(paint_artifact::RecordSource {
-                    ops: std::sync::Arc::new(ops),
+                    ops: std::sync::Arc::new(artifact.items.adopt(ops)),
                     range,
                 });
             } else {

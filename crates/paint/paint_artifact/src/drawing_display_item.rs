@@ -299,7 +299,7 @@ mod tests {
             ..Default::default()
         };
         let artifact = PaintRecording {
-            items: std::sync::Arc::new(vec![op]),
+            items: std::sync::Arc::new(vec![op].into()),
             ..Default::default()
         };
         let item = item(0, 1);

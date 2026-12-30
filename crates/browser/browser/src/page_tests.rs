@@ -1435,7 +1435,7 @@ impl image_resource::DocumentImageDecoder for FixtureImageDecoder {
         };
         let nested_image_id = 1;
         let artifact = paint::artifact::PaintArtifact {
-            items: vec![paint::artifact::DisplayItem {
+            items: std::sync::Arc::new(vec![paint::artifact::DisplayItem {
                 r#type: paint::artifact::DisplayItemType::kDrawImageRect,
                 rect: paint::artifact::PaintRect {
                     x: 0.0,
@@ -1451,8 +1451,7 @@ impl image_resource::DocumentImageDecoder for FixtureImageDecoder {
                 },
                 resource_id: nested_image_id,
                 ..Default::default()
-            }]
-            .into(),
+            }].into()),
             resources: Some(std::sync::Arc::new(
                 layout::result::PaintResources {
                     images: vec![layout::values::PaintImage {

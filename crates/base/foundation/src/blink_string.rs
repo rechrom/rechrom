@@ -7,11 +7,55 @@ use std::hash::{Hash, Hasher};
 use std::ops::Deref;
 use std::sync::{Arc, OnceLock};
 
-// WTF::String is one pointer to a shared StringImpl. Keep all Rust projections
-// behind the same sized owner so copying a String remains one pointer copy and
-// one reference-count update instead of copying three fat Arc slice handles.
-// The projections remain an implementation detail until all consumers use the
-// source's separate 8-bit/16-bit accessors directly.
+// WTF::String and its views keep a single pointer to their StringImpl.
+// The immutable units already retain the exact allocator used for this Arc,
+// so storing a second allocator handle in every string and view is redundant.
+// Each SharedStorage owns one strong reference. No weak links escape.
+pub(crate) struct SharedStorage(std::ptr::NonNull<BlinkStringStorage>);
+
+impl SharedStorage {
+    fn new(storage: BlinkStringStorage) -> Self {
+        let owner = storage.allocator().clone();
+        let (ptr, _) = Arc::into_raw_with_allocator(Arc::new_in(storage, owner));
+        Self(std::ptr::NonNull::new(ptr.cast_mut()).expect("Arc is non-null"))
+    }
+}
+
+impl Deref for SharedStorage {
+    type Target = BlinkStringStorage;
+    fn deref(&self) -> &Self::Target {
+        // SAFETY: this handle keeps the backing alive and only lends it immutably.
+        unsafe { self.0.as_ref() }
+    }
+}
+
+impl Clone for SharedStorage {
+    fn clone(&self) -> Self {
+        // SAFETY: self owns a live count and the units' allocator is unchanged.
+        unsafe { Arc::increment_strong_count_in(self.0.as_ptr(), self.allocator()) };
+        Self(self.0)
+    }
+}
+
+impl Drop for SharedStorage {
+    fn drop(&mut self) {
+        // SAFETY: release exactly this count using a clone that outlives the
+        // units even if this is the last reference and their owner is dropped.
+        let owner = self.allocator().clone();
+        unsafe { Arc::decrement_strong_count_in(self.0.as_ptr(), owner) };
+    }
+}
+
+impl fmt::Debug for SharedStorage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.deref().fmt(f)
+    }
+}
+
+// SAFETY: SharedStorage has the same shared access and atomic lifetime as Arc.
+unsafe impl Send for SharedStorage where BlinkStringStorage: Send + Sync {}
+unsafe impl Sync for SharedStorage where BlinkStringStorage: Send + Sync {}
+
 #[derive(Debug)]
 pub(crate) struct BlinkStringStorage {
     pub(crate) units: Box<[u16], MemoryAllocator>,
@@ -40,13 +84,13 @@ impl BlinkStringStorage {
         Box::allocator(&self.units)
     }
 
-    fn empty(eight_bit: bool) -> Arc<Self> {
-        static EMPTY_8: OnceLock<Arc<BlinkStringStorage>> = OnceLock::new();
-        static EMPTY_16: OnceLock<Arc<BlinkStringStorage>> = OnceLock::new();
+    fn empty(eight_bit: bool) -> SharedStorage {
+        static EMPTY_8: OnceLock<SharedStorage> = OnceLock::new();
+        static EMPTY_16: OnceLock<SharedStorage> = OnceLock::new();
         let empty = if eight_bit { &EMPTY_8 } else { &EMPTY_16 };
         empty
             .get_or_init(|| {
-                Arc::new(Self {
+                SharedStorage::new(Self {
                     units: Vec::new_in(MemoryAllocator::default()).into_boxed_slice(),
                     width: if eight_bit {
                         Width::Ascii
@@ -64,8 +108,8 @@ impl BlinkStringStorage {
 #[derive(Clone, Debug)]
 pub struct BlinkString {
     // A null C++ String has no StringImpl; an empty String owns a zero-length
-    // StringImpl. Option<Arc<_>> is pointer-sized and preserves that distinction.
-    storage: Option<Arc<BlinkStringStorage>>,
+    // StringImpl. Option<SharedStorage> is pointer-sized and preserves that distinction.
+    storage: Option<SharedStorage>,
 }
 
 impl Default for BlinkString {
@@ -158,7 +202,7 @@ impl BlinkString {
             BlinkStringStorage::empty(false)
         } else {
             let projection = std::string::String::from_utf16_lossy(units);
-            Arc::new(BlinkStringStorage {
+            SharedStorage::new(BlinkStringStorage {
                 units: units.to_vec_in(owner.clone()).into_boxed_slice(),
                 width: Width::Utf16,
                 projection: AllocatedString::new_in(
@@ -195,7 +239,7 @@ impl BlinkString {
                     AllocatedString::new_in(projection.into_boxed_str().into_string(), owner),
                 )
             };
-            Arc::new(BlinkStringStorage {
+            SharedStorage::new(BlinkStringStorage {
                 units: units.into_boxed_slice(),
                 width,
                 projection,
@@ -206,7 +250,7 @@ impl BlinkString {
         }
     }
 
-    fn allocator(&self) -> MemoryAllocator {
+    pub fn allocator(&self) -> MemoryAllocator {
         self.storage
             .as_ref()
             .map(|s| s.allocator().clone())
@@ -223,7 +267,7 @@ impl BlinkString {
         Self::create_narrowest_in(source, &MemoryAllocator::default())
     }
 
-    fn create_narrowest_in(source: &[u16], owner: &MemoryAllocator) -> Self {
+    pub fn create_narrowest_in(source: &[u16], owner: &MemoryAllocator) -> Self {
         if source.iter().all(|&unit| unit <= 0xff) {
             Self::from_latin1_in(
                 &source.iter().map(|&unit| unit as u8).collect::<Vec<_>>(),
@@ -294,7 +338,7 @@ impl BlinkString {
 
     // StringView retains the same StringImpl lifetime in Rust. Creating a
     // range must share storage rather than copy the whole source first.
-    pub(crate) fn SharedViewStorage(&self) -> Option<Arc<BlinkStringStorage>> {
+    pub(crate) fn SharedViewStorage(&self) -> Option<SharedStorage> {
         self.storage.clone()
     }
 

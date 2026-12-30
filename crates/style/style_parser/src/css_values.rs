@@ -1600,7 +1600,7 @@ pub struct VariableToken {
 }
 #[derive(Clone, Debug)]
 pub struct CSSVariableData {
-    pub tokens: Vec<VariableToken>,
+    pub tokens: Vec<VariableToken, memory_allocator::MemoryAllocator>,
     pub original_text: String,
     pub features: u8,
     pub is_animation_tainted: bool,
@@ -1691,11 +1691,21 @@ impl CSSVariableData {
         String::Create8BitIfPossible(&units)
     }
     pub fn FromTokens(tokens: Vec<VariableToken>, animation: bool, attr: bool) -> Self {
+        Self::FromOwnedTokens(
+            memory_allocator::MemoryAllocator::default().adopt_vec(tokens), animation, attr,
+        )
+    }
+
+    pub fn FromOwnedTokens(
+        tokens: Vec<VariableToken, memory_allocator::MemoryAllocator>,
+        animation: bool,
+        attr: bool,
+    ) -> Self {
         let units = tokens
             .iter()
             .flat_map(|item| item.text.Span16().unwrap_or_default().iter().copied())
             .collect::<Vec<_>>();
-        let original_text = String::Create8BitIfPossible(&units);
+        let original_text = String::create_narrowest_in(&units, tokens.allocator());
         let mut features = 0;
         for item in &tokens {
             features |= Self::ExtractFeatures(&item.token);

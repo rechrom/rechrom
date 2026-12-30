@@ -103,10 +103,13 @@ impl std::fmt::Debug for JavaScriptValue {
 
 #[derive(Clone, Default)]
 pub struct JavaScriptFunction {
-    storage: Option<Rc<dyn JavaScriptFunctionStorage>>,
+    storage: Option<Rc<dyn JavaScriptFunctionStorage, memory_allocator::MemoryAllocator>>,
 }
 
 pub trait JavaScriptFunctionStorage: Any {
+    fn FunctionAllocator(&self) -> memory_allocator::MemoryAllocator {
+        Default::default()
+    }
     fn AsAny(&self) -> &dyn Any;
     fn IsSameFunction(&self, other: &dyn JavaScriptFunctionStorage) -> bool;
     fn Downgrade(&self) -> WeakJavaScriptFunction;
@@ -142,8 +145,9 @@ impl std::fmt::Debug for JavaScriptFunction {
 
 impl JavaScriptFunction {
     pub fn new<T: JavaScriptFunctionStorage>(storage: T) -> Self {
+        let owner = storage.FunctionAllocator();
         Self {
-            storage: Some(Rc::new(storage)),
+            storage: Some(Rc::new_in(storage, owner)),
         }
     }
 

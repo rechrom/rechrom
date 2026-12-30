@@ -1,10 +1,9 @@
 #![allow(non_snake_case)]
 
-use crate::blink_string::BlinkStringStorage;
+use crate::blink_string::SharedStorage;
 use crate::String;
 use std::fmt;
 use std::ops::Index;
-use std::sync::Arc;
 
 // cpp: foundation/blink_base/wtf/text/string_view.h:258-260
 #[unsafe(no_mangle)]
@@ -19,7 +18,7 @@ pub extern "Rust" fn StringViewIs8Bit(view: &StringView) -> bool {
 // cpp: foundation/blink_base/wtf/text/string_view.h:113-145,219-226
 #[derive(Clone, Debug)]
 pub struct StringView {
-    storage: Option<Arc<BlinkStringStorage>>,
+    storage: Option<SharedStorage>,
     offset: usize,
     length: usize,
 }
@@ -273,6 +272,20 @@ mod tests {
     }
 
     #[test]
+    fn shared_storage_accounts_for_the_header_and_survives_cross_thread_drop() {
+        let owner = memory_allocator::MemoryAllocator::with_backend("strings", std::alloc::System);
+        let text = String::from_utf16_in(&[0x4e00], &owner);
+        let view = StringView::from(&text);
+        let live = owner.stats().unwrap().live_bytes;
+        assert!(live >= std::mem::size_of::<crate::blink_string::BlinkStringStorage>() + 5);
+        assert_eq!(std::mem::size_of::<String>(), std::mem::size_of::<usize>());
+        drop(text);
+        assert_eq!(owner.stats().unwrap().live_bytes, live);
+        std::thread::spawn(move || assert_eq!(view.Span16(), &[0x4e00])).join().unwrap();
+        assert_eq!(owner.stats().unwrap().live_bytes, 0);
+    }
+
+    #[test]
     fn strings_and_views_keep_their_allocator_across_slicing_and_edits() {
         let owner = memory_allocator::MemoryAllocator::new("BlinkString");
         let text = String::from_latin1_in(&[b'a', 0xe9, b'z'], &owner);
@@ -328,9 +341,9 @@ mod tests {
         let original = StringView::from(&backing);
         let middle = original.Substring(1, 3);
         let nested = middle.Substring(1, 1);
-        assert!(Arc::ptr_eq(
-            original.storage.as_ref().unwrap(),
-            nested.storage.as_ref().unwrap()
+        assert!(std::ptr::eq(
+            original.storage.as_deref().unwrap(),
+            nested.storage.as_deref().unwrap()
         ));
         assert_eq!(nested.Span8(), Some(&[0xe9][..]));
         assert_eq!(nested.Span16(), &[0xe9]);
@@ -346,9 +359,9 @@ mod tests {
 
         let original = StringView::from("x😀yz");
         let pair = original.Substring(1, 2);
-        assert!(Arc::ptr_eq(
-            original.storage.as_ref().unwrap(),
-            pair.storage.as_ref().unwrap()
+        assert!(std::ptr::eq(
+            original.storage.as_deref().unwrap(),
+            pair.storage.as_deref().unwrap()
         ));
         assert_eq!(pair.CodePointAt(0), 0x1f600);
         assert_eq!(pair.CodePointAt(1), 0x1f600);

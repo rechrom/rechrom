@@ -39,7 +39,7 @@ pub fn PaintRecordForArtifact(
     let ops = paint_chunk_conversion::artifact_record::GetPaintRecordOps(artifact, replay_state);
     let len = ops.len();
     cc_paint::PaintRecord::new(
-        Arc::new(ops),
+        Arc::new(artifact.items.adopt(ops)),
         artifact.resources.clone(),
         Arc::clone(&artifact.image_content_revisions),
         0..len,

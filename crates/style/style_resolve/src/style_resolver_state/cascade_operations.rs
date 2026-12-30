@@ -874,7 +874,7 @@ impl<'a> StyleResolverState<'a> {
         }
         self.unsupported("variable-data-tokenization");
         Rc::new(CSSVariableData {
-            tokens: Vec::new(),
+            tokens: Vec::new_in(Default::default()),
             original_text: text,
             features: features as u8,
             is_animation_tainted: animation_tainted,
@@ -890,7 +890,7 @@ impl<'a> StyleResolverState<'a> {
             _ => {
                 self.unsupported("unparsed-data-type");
                 Rc::new(CSSVariableData {
-                    tokens: Vec::new(),
+                    tokens: Vec::new_in(Default::default()),
                     original_text: String::default(),
                     features: 0,
                     is_animation_tainted: false,
@@ -1139,7 +1139,7 @@ impl<'a> StyleResolverState<'a> {
                     })
                     .unwrap_or_else(|| {
                         Rc::new(CSSVariableData {
-                            tokens: Vec::new(),
+                            tokens: Vec::new_in(Default::default()),
                             original_text: value.CssText(),
                             features: 0,
                             is_animation_tainted: animation_tainted,

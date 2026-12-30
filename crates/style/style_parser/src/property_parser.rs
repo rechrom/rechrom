@@ -839,7 +839,7 @@ fn ParseVariableDataWithArgumentGrammar(
         return Err(invalid(CSSPropertyID::kVariable));
     }
     let mut tokenizer = CSSTokenizer::new(StringView::from(text), 0);
-    let mut tokens = Vec::new();
+    let mut tokens = Vec::new_in(text.allocator());
     let mut depth = 0usize;
     let mut annotation = None;
     loop {
@@ -898,7 +898,7 @@ fn ParseVariableDataWithArgumentGrammar(
     if !ValidateVariableTokensWithArgumentGrammar(&tokens, restricted, true, argument_grammar) {
         return Err(invalid(CSSPropertyID::kVariable));
     }
-    let mut data = values::CSSVariableData::FromTokens(tokens, false, false);
+    let mut data = values::CSSVariableData::FromOwnedTokens(tokens, false, false);
     // cpp: css_variable_parser.cc:560-572. A valid dashed function is a
     // substitution reference when CSS Functions are enabled. The production
     // parser enables the same feature for @function ingestion, so a longhand
@@ -6386,6 +6386,24 @@ fn ParseShorthand<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn variable_tokens_retain_the_source_owner_after_cloning() {
+        let owner = memory_allocator::MemoryAllocator::new("sheet");
+        let input = String::FromUtf8In(b"var(--width, 12px)", &owner);
+        let (data, _) = ParseVariableData(&input, false, false).unwrap();
+        let retained = data.clone();
+        drop(input);
+        drop(data);
+        assert_eq!(retained.tokens.allocator().id(), owner.id());
+        assert_eq!(retained.original_text.allocator().id(), owner.id());
+        assert!(!retained.tokens.is_empty());
+        assert!(retained.tokens.iter().all(|item| item.text.allocator().id() == owner.id()));
+        assert!(owner.stats().unwrap().live_bytes > 0);
+        drop(retained);
+        assert_eq!(owner.stats().unwrap().live_bytes, 0);
+    }
+
     fn parse(id: CSSPropertyID, value: &str) -> Vec<PropertyValue> {
         ParseProperty(
             id,

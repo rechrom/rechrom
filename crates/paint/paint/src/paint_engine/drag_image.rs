@@ -86,7 +86,7 @@ impl PaintEngine {
                 // root occurrences' fragment cursors.
                 let source = root;
                 let layer_cursor = layer;
-                let mut output = PaintRecording::default();
+                let mut output = PaintRecording::new_in(self.allocator.clone());
                 output.resources = source.DocumentResources().cloned();
                 let mut paint_context = PaintContext::WithEditing(&mut output, editing);
                 paint_context.BindForeignLayers(foreign_layers);

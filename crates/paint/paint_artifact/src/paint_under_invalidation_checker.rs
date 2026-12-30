@@ -489,14 +489,14 @@ mod tests {
     #[test]
     fn matching_forced_repaint_is_discarded_and_cached_item_is_moved() {
         let mut old = PaintRecording {
-            items: Arc::new(vec![op(1.0)]),
+            items: Arc::new(vec![op(1.0)].into()),
             display_items: DisplayItemList::from(vec![item(7, 0, 1)]).into(),
             ..Default::default()
         };
         let mut repainted = item(7, 0, 1);
         repainted.paint_invalidation_reason = Some(PaintInvalidationReason::kLayout);
         let mut new = PaintRecording {
-            items: Arc::new(vec![op(1.0)]),
+            items: Arc::new(vec![op(1.0)].into()),
             display_items: DisplayItemList::from(vec![repainted]).into(),
             ..Default::default()
         };
@@ -519,12 +519,12 @@ mod tests {
     #[test]
     fn changed_forced_repaint_reports_under_invalidation() {
         let mut old = PaintRecording {
-            items: Arc::new(vec![op(1.0)]),
+            items: Arc::new(vec![op(1.0)].into()),
             display_items: DisplayItemList::from(vec![item(7, 0, 1)]).into(),
             ..Default::default()
         };
         let mut new = PaintRecording {
-            items: Arc::new(vec![op(2.0)]),
+            items: Arc::new(vec![op(2.0)].into()),
             display_items: DisplayItemList::from(vec![item(7, 0, 1)]).into(),
             ..Default::default()
         };

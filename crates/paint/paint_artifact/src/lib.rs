@@ -1,3 +1,4 @@
+#![feature(allocator_api)]
 #![allow(non_camel_case_types, non_snake_case, non_upper_case_globals)]
 
 //! Blink platform/graphics/paint: the recorded PaintArtifact and everything
@@ -156,7 +157,7 @@ pub use artifact_access::{
     artifact_access, artifact_writer, ArtifactAccess, ArtifactAccessScope, ArtifactData,
     ArtifactWriter, ArtifactWriterScope,
 };
-pub use display_item::{DecorationPaintPass, DisplayItem};
+pub use display_item::{DecorationPaintPass, DisplayItem, DisplayItemBuffer};
 pub use display_item_cache_skipper::DisplayItemCacheSkipper;
 pub use display_item_list::{DisplayItemList, DisplayItemListJsonOption};
 pub use drawing_recorder::DrawingRecorder;

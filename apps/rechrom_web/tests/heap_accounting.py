@@ -68,6 +68,9 @@ def check(browser, url):
                 strings: owned(p, 'BlinkString'), projection: owned(p, 'CSSOM'),
                 fragments: owned(p, 'FragmentPaint'), bindings: owned(p, 'HostFunctions'),
                 html: owned(p, 'HTMLParser'), modules: owned(p, 'ModuleLoader'),
+                graph: owned(p, 'HostGraph'), paint: owned(p, 'Paint'),
+                attrs: owned(p, 'Attributes'), styles: owned(p, 'ResolvedStyle'),
+                updates: owned(p, 'StyleUpdates'),
             }));
             return { owners, rust: heap.liveBytes, scoped: instance.liveBytes, pages: browser.children.filter(c => c.name === 'Page').map(c => c.id),
                 cache: bytes('CodeCache'), arena: bytes('LayoutHeap'), canvas: bytes('Canvas'),
@@ -87,7 +90,8 @@ def check(browser, url):
             last.owners.some(p => !ids.includes(p.id) && p.text >= 32768 * 3 &&
                 p.body >= 262144 && p.source >= 262144 &&
                 p.rules > 0 && p.strings > 0 && p.projection > 0 &&
-                p.fragments > 0 && p.bindings > 0 && p.html >= 32768 && p.modules >= 131072)""", arg=before["pages"])
+                p.fragments > 0 && p.bindings > 0 && p.html >= 32768 && p.modules >= 131072 &&
+                p.graph > 0 && p.paint > 0 && p.attrs > 0 && p.styles > 0 && p.updates > 0)""", arg=before["pages"])
         loaded = page.evaluate("sample()")
         page.locator("canvas").focus()
         page.keyboard.press("Control+w")

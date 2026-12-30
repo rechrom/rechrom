@@ -971,7 +971,7 @@ mod font_identity_tests {
                 fonts: vec![font].into(),
                 ..Default::default()
             })),
-            items: Arc::new(vec![item]),
+            items: Arc::new(vec![item].into()),
             ..Default::default()
         };
         let converted = resources(&artifact);
@@ -1138,7 +1138,7 @@ mod font_identity_tests {
                 text_blob_origin: Offset { x: 5.0, y: 32.0 },
                 glyphs,
                 ..Default::default()
-            }]),
+            }].into()),
             ..Default::default()
         };
         let render = |artifact: &PaintArtifact| crate::RasterizePaintOps(&artifact.items, artifact.resources.as_deref(), 180, 48);

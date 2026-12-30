@@ -8417,7 +8417,7 @@ mod tests {
                     r#type: DisplayItemType::kRestore,
                     ..Default::default()
                 },
-            ]),
+            ].into()),
             ..Default::default()
         };
 
@@ -8618,7 +8618,7 @@ mod tests {
                     r#type: DisplayItemType::kRestore,
                     ..Default::default()
                 },
-            ]),
+            ].into()),
             ..Default::default()
         };
         let pixels = rasterize_paint_artifact(&artifact, 16, 10, 1.0, true)
@@ -8749,7 +8749,7 @@ mod tests {
                     r#type: DisplayItemType::kRestore,
                     ..Default::default()
                 },
-            ]),
+            ].into()),
             ..Default::default()
         };
         let pixels =
@@ -9097,7 +9097,7 @@ mod tests {
                         r#type: DisplayItemType::kRestore,
                         ..Default::default()
                     },
-                ]),
+                ].into()),
                 ..Default::default()
             };
             rasterize_paint_artifact(&artifact, 16, 16, 1.0, true)
@@ -9206,7 +9206,7 @@ mod tests {
                     r#type: DisplayItemType::kRestore,
                     ..Default::default()
                 },
-            ]),
+            ].into()),
             ..Default::default()
         };
 

@@ -247,7 +247,7 @@ allocator until its storage is released. Parents hold weak references to
 children, so sampling does not keep a closed Page alive.
 
 The app shares one Page node with the external compositor. `DOM` owns the
-node arena of the main frame and its children. Each new navigation creates
+node arena, child lists and character data index of the main frame and its children. Each new navigation creates
 fresh storage with that allocator, which moves with the Document when a
 parser hands it to script. Its `CharacterData` child accounts for the shared
 UTF-16 units (including earlier revisions held by editing records) and the
@@ -255,6 +255,16 @@ rendering text. The document parser, fragment parsers and speculative
 scanners use its `HTMLParser` child for character and attribute buffers.
 Moving a token transfers its existing allocation. Reusing the tokenizer
 keeps the original allocator.
+
+The document also provides these owners.
+
+- `Attributes` owns the attribute arrays, the parallel UTF-16 records and
+  synchronized snapshots. Names and individual values can have separate
+  storage outside this branch.
+- `StyleUpdates` owns ordered editing and layout work lists plus the
+  sets of layout roots, reattachments, geometry and paint updates.
+- `ResolvedStyle` owns shared element and pseudo-element style snapshots.
+  Readers can retain a snapshot across invalidation until their last drop.
 
 Each Document supplies its `DOM / StyleSheets` allocators to
 the stylesheet parser, resource clients and CSSOM. The renderer injects
@@ -265,9 +275,11 @@ indexes retained by the sheets themselves. Each branch has three children.
 
 - `ParsedRules` owns the main selector arrays, typed property vectors,
   projected declaration snapshots, selector ranges, source extents,
-  diagnostics and the backing arrays of the sheet's rule maps.
-- `BlinkString` owns the backing buffers of sheet source strings and their
-  materialized ranges. Views share those buffers.
+  diagnostics and the buckets and backing arrays of the rule maps.
+- `BlinkString` owns shared string headers, UTF-16 units and projections for
+  sheet source strings and materialized ranges. CSS variable token vectors
+  inherit the source owner. Views share one string allocation even across
+  threads. The process-wide AtomicString table has no individual Page owner.
 - `CSSOM` owns projected rule and declaration vectors, the selector and
   declaration text of ordinary style rules, their property names and values
   and retained UTF-8 source. Projection clones share the immutable source
@@ -285,11 +297,17 @@ still fall outside these branches.
 A frame's LayoutEngine receives the Page's `Layout` allocator. Its
 `FragmentPaint` child owns reference-counted paint properties. A new
 publication can share the payload. A copy-on-write edit charges only the
-new backing to the same owner.
+new backing to the same owner. The Page supplies a separate `Paint`
+allocator for replay operations. Paint artifacts, moved records and
+compositor leases share the same operation buffer. The allocator survives
+a document reset and follows the actual buffer through copy-on-write.
 
 `QuickJS / ModuleLoader` owns source copies retained in the runtime's
 resolver, separately from the fetcher's prepared module. `HostFunctions`
-owns the callback, its holder and the context's weak registry. The
+owns the callback, its holder, host function handles and the context's weak
+registry. `HostGraph` owns the agent's wrapper indexes, retained graph
+edges, root sets and traced JS references. A traced cell keeps its allocator
+until QuickJS finalizes it, including after namespace adoption. The
 profile's generated DOM bootstrap source lives under `WebIDL`. Each
 renderer binds the existing shared QuickJS bytecode call frame arena to
 `QuickJSCallFrames` at startup. It reserves its buffer on first use and

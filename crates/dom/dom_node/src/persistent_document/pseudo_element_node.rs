@@ -238,7 +238,7 @@ impl PersistentDocument {
         };
         let mut resolved = ResolvedNodeStyle::default();
         resolved.computed_style_owner = style;
-        self.arena[node].resolved_style.style = Some(std::sync::Arc::new(resolved));
+        self.arena[node].resolved_style.style = Some(std::sync::Arc::new_in(resolved, self.style_allocator.clone()));
         node
     }
     pub(crate) fn DetachGeneratedPseudoElement(&mut self, parent: usize, kind: PseudoId) {

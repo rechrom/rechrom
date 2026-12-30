@@ -319,7 +319,7 @@ pub struct PaintRecording {
     /// Immutable PaintRecord operations shared by published artifacts. Property
     /// updates retain this backing; an actual operation edit uses Arc::make_mut
     /// to preserve old frame snapshots (Chromium PaintRecord sharing intent).
-    pub items: Arc<Vec<DisplayItem>>,
+    pub items: Arc<crate::DisplayItemBuffer>,
     /// The DisplayItemList and PaintChunks, shared by every header of this
     /// recording and confined to the document sequence: read under an
     /// [`ArtifactAccess`], moved out of in place by the PaintController
@@ -390,6 +390,12 @@ impl PartialEq for PaintRecording {
 }
 
 impl PaintRecording {
+    pub fn new_in(owner: memory_allocator::MemoryAllocator) -> Self {
+        let mut recording = Self::default();
+        *Arc::make_mut(&mut recording.items) = crate::DisplayItemBuffer::new_in(owner);
+        recording
+    }
+
     /// Every display item's own ops (DrawingDisplayItem::GetPaintRecord) in
     /// display item order, wherever they were recorded: a drawing moved in
     /// from the cache yields its record allocation's range. Each item's ops
@@ -919,7 +925,7 @@ mod paint_artifact_tests {
         };
         let mut artifact = PaintRecording {
             chunks: vec![chunk].into(),
-            items: Arc::new(vec![DisplayItem::default()]),
+            items: Arc::new(vec![DisplayItem::default()].into()),
             ..Default::default()
         };
         artifact.RecordDebugInfo(17, Arc::<str>::from("artifact-client"), 29);
@@ -939,6 +945,26 @@ mod paint_artifact_tests {
             serde_json::from_str::<serde_json::Value>(&pretty).unwrap(),
             json
         );
+    }
+
+    #[test]
+    fn display_item_storage_is_charged_once_per_shared_recording() {
+        let owner = memory_allocator::MemoryAllocator::new("Paint");
+        let live = || owner.stats().unwrap().live_bytes;
+        let mut recording = PaintRecording::new_in(owner.clone());
+        Arc::make_mut(&mut recording.items).push(DisplayItem::default());
+        let first = live();
+        assert!(first >= std::mem::size_of::<DisplayItem>());
+        let lease = recording.items.clone();
+        assert_eq!(live(), first);
+        Arc::make_mut(&mut recording.items)[0].node_id = 42;
+        assert_ne!(lease[0].node_id, 42);
+        let both = live();
+        assert!(both > first);
+        drop(lease);
+        assert_eq!(live(), both - first);
+        drop(recording);
+        assert_eq!(live(), 0);
     }
 
     #[test]

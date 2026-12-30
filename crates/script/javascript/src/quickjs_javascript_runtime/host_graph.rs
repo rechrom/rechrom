@@ -1,31 +1,48 @@
 //! Host ownership half of traced wrappers. It consumes typed host facts;
 //! no DOM, host borrows, JS execution or source callbacks occur during GC.
 use super::*;
+use memory_allocator::MemoryAllocator;
 use std::collections::{HashMap, HashSet};
+
+pub(super) type GraphMap<K, V> = HashMap<K, V, std::hash::RandomState, MemoryAllocator>;
+type GraphSet<K> = HashSet<K, std::hash::RandomState, MemoryAllocator>;
 pub(super) const WRAPPER_SLOT: u64 = u64::MAX;
 pub(super) struct HostCell {
     weak: WeakObject,
     generation: u64,
 }
-#[derive(Default)]
 pub(super) struct HostGraph {
     pub(super) source: Option<Rc<dyn HostObjectTraceSource>>,
-    declared: HashSet<HostObjectId>,
-    edges: HashMap<HostObjectId, HashMap<u64, HostObjectId>>,
-    lists: HashMap<HostObjectId, Rc<[HostObjectId]>>,
-    ephemerons: HashMap<HostObjectId, HashMap<u64, (HostObjectId, HostObjectId)>>,
-    cells: HashMap<HostObjectId, HostCell>,
-    roots: HashMap<HostObjectId, HashSet<u64>>,
-    rooted_cells: HashMap<HostObjectId, JsObject>,
-    released: Rc<RefCell<Vec<(HostObjectId, u64)>>>,
+    pub(super) owner: MemoryAllocator,
+    declared: GraphSet<HostObjectId>,
+    edges: GraphMap<HostObjectId, GraphMap<u64, HostObjectId>>,
+    lists: GraphMap<HostObjectId, Rc<[HostObjectId]>>,
+    ephemerons: GraphMap<HostObjectId, GraphMap<u64, (HostObjectId, HostObjectId)>>,
+    cells: GraphMap<HostObjectId, HostCell>,
+    roots: GraphMap<HostObjectId, GraphSet<u64>>,
+    rooted_cells: GraphMap<HostObjectId, JsObject>,
+    released: Rc<RefCell<Vec<(HostObjectId, u64), MemoryAllocator>>>,
     next_generation: u64,
-    pending: Vec<HostObjectTraceChange>,
+    pending: Vec<HostObjectTraceChange, MemoryAllocator>,
 }
 impl HostGraph {
-    pub(super) fn new(source: Option<Rc<dyn HostObjectTraceSource>>) -> Self {
+    pub(super) fn new(
+        source: Option<Rc<dyn HostObjectTraceSource>>,
+        owner: &MemoryAllocator,
+    ) -> Self {
         Self {
             source,
-            ..Default::default()
+            owner: owner.clone(),
+            declared: HashSet::new_in(owner.clone()),
+            edges: HashMap::new_in(owner.clone()),
+            lists: HashMap::new_in(owner.clone()),
+            ephemerons: HashMap::new_in(owner.clone()),
+            cells: HashMap::new_in(owner.clone()),
+            roots: HashMap::new_in(owner.clone()),
+            rooted_cells: HashMap::new_in(owner.clone()),
+            released: Rc::new(RefCell::new(Vec::new_in(owner.clone()))),
+            next_generation: 0,
+            pending: Vec::new_in(owner.clone()),
         }
     }
     pub(super) fn Manages(&self, id: HostObjectId) -> bool {
@@ -43,7 +60,7 @@ impl HostGraph {
         self.cells.insert(id, cell);
     }
     pub(super) fn TakeReleased(&mut self) -> Vec<HostObjectId> {
-        let released = std::mem::take(&mut *self.released.borrow_mut());
+        let released = self.released.replace(Vec::new_in(self.owner.clone()));
         let mut ids = Vec::new();
         for (id, generation) in released {
             if self
@@ -223,7 +240,9 @@ impl HostGraph {
                     self.declared.insert(owner);
                     if let Some(target) = target {
                         self.declared.insert(target);
-                        self.edges.entry(owner).or_default().insert(slot, target);
+                        self.edges.entry(owner)
+                            .or_insert_with(|| HashMap::new_in(self.owner.clone()))
+                            .insert(slot, target);
                     } else if let Some(edges) = self.edges.get_mut(&owner) {
                         edges.remove(&slot);
                     }
@@ -294,7 +313,7 @@ impl HostGraph {
                         self.declared.insert(target);
                         self.ephemerons
                             .entry(owner)
-                            .or_default()
+                            .or_insert_with(|| HashMap::new_in(self.owner.clone()))
                             .insert(slot, (key, target));
                     } else if let Some(entries) = self.ephemerons.get_mut(&owner) {
                         entries.remove(&slot);
@@ -304,7 +323,9 @@ impl HostGraph {
                 HostObjectTraceChange::Root { id, reason, rooted } => {
                     self.declared.insert(id);
                     if rooted {
-                        self.roots.entry(id).or_default().insert(reason);
+                        self.roots.entry(id)
+                            .or_insert_with(|| HashSet::new_in(self.owner.clone()))
+                            .insert(reason);
                     } else if let Some(roots) = self.roots.get_mut(&id) {
                         roots.remove(&reason);
                     }
@@ -638,7 +659,7 @@ mod ephemeron_tests {
     #[test]
     fn rooted_registry_does_not_root_a_key_through_its_value_cycle() {
         let mut context = Context::new();
-        let mut graph = HostGraph::new(None);
+        let mut graph = HostGraph::new(None, context.host_graph_allocator());
         let stack_roots = graph
             .Apply(
                 &mut context,
@@ -692,7 +713,7 @@ mod ephemeron_tests {
     #[test]
     fn member_edge_to_the_global_never_releases_the_global() {
         let mut context = Context::new();
-        let mut graph = HostGraph::new(None);
+        let mut graph = HostGraph::new(None, context.host_graph_allocator());
         let stack_roots = graph
             .Apply(
                 &mut context,

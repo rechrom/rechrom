@@ -228,7 +228,7 @@ mod tests {
     fn eager_canvas_snapshot_is_not_a_discardable_image() {
         let resource_id = 1 << 63;
         let record = PaintRecord::new(
-            Arc::new(Vec::new()),
+            Arc::default(),
             Some(Arc::new(PaintResources {
                 canvases: vec![CanvasPaintResource {
                     dom_node_id: 1,

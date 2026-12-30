@@ -67,7 +67,7 @@ type StyleRulePositionTry = Unavailable;
 type StyleRuleFontPaletteValues = Unavailable;
 use crate::style_sheet_contents::{MixinMap, StyleSheetContents};
 use style_model::css_registry::{CSSModule, CSS_REGISTRY};
-use foundation::{AtomicString, String, TrustedIdentityHashMap};
+use foundation::{AtomicString, String, TrustedIdentityBuildHasher};
 use layout_style::style::computed_style_constants::PseudoId;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -103,13 +103,15 @@ pub struct Extent {
 // so a second keyed SipHash pass only adds work to the hottest RuleMap lookup
 // path. Keep ordinary content-keyed maps randomized; this table is restricted
 // to resident AtomicString identities.
-pub struct RuleBucketTable(TrustedIdentityHashMap<AtomicString, Extent>);
+pub struct RuleBucketTable(
+    HashMap<AtomicString, Extent, TrustedIdentityBuildHasher, memory_allocator::MemoryAllocator>,
+);
 impl RuleBucketTable {
     pub fn New(initial_capacity: usize) -> Self {
-        Self(TrustedIdentityHashMap::with_capacity_and_hasher(
-            initial_capacity,
-            Default::default(),
-        ))
+        Self::NewIn(initial_capacity, Default::default())
+    }
+    fn NewIn(initial_capacity: usize, owner: memory_allocator::MemoryAllocator) -> Self {
+        Self(HashMap::with_capacity_and_hasher_in(initial_capacity, Default::default(), owner))
     }
     pub fn Find(&self, key: &AtomicString) -> Option<&Extent> {
         self.0.get(key)
@@ -118,7 +120,7 @@ impl RuleBucketTable {
         self.0.get_mut(key)
     }
     pub fn Insert(&mut self, key: &AtomicString) -> Option<&mut Extent> {
-        Some(self.0.entry(key.clone()).or_default())
+        Some(self.0.entry(key.clone()).or_insert_with(Extent::default))
     }
     pub fn Entries(&self) -> Vec<(AtomicString, Extent)> {
         self.0
@@ -924,7 +926,9 @@ impl RuleMap {
 impl RuleMap {
     pub fn Add(&mut self, key: &AtomicString, rule: &RuleData) -> bool {
         debug_assert!(!self.compacted);
-        let table = self.buckets.get_or_insert_with(|| RuleBucketTable::New(8));
+        let table = self.buckets.get_or_insert_with(|| {
+            RuleBucketTable::NewIn(8, self.backing.allocator().clone())
+        });
         if table.Find(key).is_none() {
             let Some(extent) = table.Insert(key) else {
                 return false;

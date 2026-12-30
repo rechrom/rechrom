@@ -113,9 +113,10 @@ unsafe fn holder_finalizer(_: *mut JSRuntime, value: JSValue) {
 // Each slot owns one raw reference and marks that same reference exactly once.
 // No runtime/context owner is held here: GC must be able to collect the cycle.
 struct TracedObjectData {
-    references: HashMap<u64, JSValue>,
-    list: Vec<JSValue>,
-    ephemerons: HashMap<u64, JSValue>,
+    owner: MemoryAllocator,
+    references: super::host_graph::GraphMap<u64, JSValue>,
+    list: Vec<JSValue, MemoryAllocator>,
+    ephemerons: super::host_graph::GraphMap<u64, JSValue>,
     on_release: Option<Box<dyn FnOnce()>>,
 }
 static TRACED_OBJECT_CLASS: OnceLock<JSClassID> = OnceLock::new();
@@ -148,7 +149,9 @@ unsafe fn traced_object_finalizer(rt: *mut JSRuntime, value: JSValue) {
     let data = JS_GetOpaque(value, traced_object_class()).cast::<TracedObjectData>();
     if !data.is_null() {
         JS_SetOpaque(value, ptr::null_mut());
-        let mut data = Box::from_raw(data);
+        // The opaque pointer owns one Box. Its allocator stays with the
+        // cell even if another realm adopts the wrapper before finalization.
+        let mut data = Box::from_raw_in(data, (*data).owner.clone());
         super::bridge_profile::gc_work(
             false,
             data.references.len() + data.list.len() + data.ephemerons.len(),
@@ -623,6 +626,7 @@ struct CallbackState {
 pub(super) mod heap;
 struct AgentOwner {
     host_functions: MemoryAllocator,
+    host_graph: MemoryAllocator,
     module_sources: MemoryAllocator,
     // Stable JSMallocState::opaque through the last free in JS_FreeRuntime.
     _heap: Option<Rc<memory_allocator::MemoryAllocator>>,
@@ -696,6 +700,9 @@ pub struct JsSymbol(Rc<OwnedRaw>);
 #[derive(Clone)]
 pub struct JsObject(OwnedRaw);
 impl JsObject {
+    pub(super) fn host_function_allocator(&self) -> MemoryAllocator {
+        self.0.owner.agent.host_functions.clone()
+    }
     pub(super) fn trace_location(&self) -> Option<browser_tracing::js_profile::CallFrame> {
         unsafe { JS_CaptureFunctionLocation(self.0.owner.ctx, self.0.raw) }
     }
@@ -1336,6 +1343,7 @@ impl Context {
             JS_SetGlobalObjectExoticMethods(rt, ptr::addr_of!(GLOBAL_OBJECT_EXOTIC));
             let slot = Rc::new(RefCell::new(None));
             let agent = Rc::new(AgentOwner {
+                host_graph: heap.as_ref().map(|a| a.child("HostGraph")).unwrap_or_default(),
                 host_functions: heap.as_ref().map(|a| a.child("HostFunctions")).unwrap_or_default(),
                 module_sources: heap.as_ref().map(|a| a.child("ModuleLoader")).unwrap_or_default(),
                 _heap: heap,
@@ -2406,16 +2414,20 @@ impl Context {
             if JS_IsException(raw) != 0 {
                 return Err(self.take_exception());
             }
-            JS_SetOpaque(
-                raw,
-                Box::into_raw(Box::new(TracedObjectData {
-                    references: HashMap::new(),
-                    list: Vec::new(),
-                    ephemerons: HashMap::new(),
+            let owner = self.host_graph_allocator();
+            let data = Box::new_in(
+                TracedObjectData {
+                    owner: owner.clone(),
+                    references: HashMap::new_in(owner.clone()),
+                    list: Vec::new_in(owner.clone()),
+                    ephemerons: HashMap::new_in(owner.clone()),
                     on_release,
-                }))
-                .cast(),
+                },
+                owner.clone(),
             );
+            // traced_object_finalizer uses the allocator retained by data.
+            let (ptr, _) = Box::into_raw_with_allocator(data);
+            JS_SetOpaque(raw, ptr.cast());
             self.accept(raw)
                 .map(|value| value.as_object().expect("traced object").clone())
         }
@@ -2438,10 +2450,8 @@ impl Context {
             if data.is_null() {
                 return Err(self.take_exception());
             }
-            let replacement = raw
-                .into_iter()
-                .map(|value| JS_DupValue(self.owner.ctx, value))
-                .collect();
+            let mut replacement = Vec::with_capacity_in(raw.len(), (*data).owner.clone());
+            replacement.extend(raw.into_iter().map(|value| JS_DupValue(self.owner.ctx, value)));
             let old = std::mem::replace(&mut (*data).list, replacement);
             // Transfer removed references to the caller's host stack scope;
             // a returned HostValue still needs to acquire its JS wrapper.
@@ -2550,6 +2560,9 @@ impl Context {
         }
     }
 
+    pub(super) fn host_graph_allocator(&self) -> &MemoryAllocator {
+        &self.owner.agent.host_graph
+    }
     pub(super) fn module_source_allocator(&self) -> &MemoryAllocator {
         &self.owner.agent.module_sources
     }
@@ -3605,6 +3618,30 @@ mod tests {
             Ok(Value::Undefined)
         }
     }
+    #[test]
+    fn traced_references_follow_their_agent_and_release_their_backing_storage() {
+        let root = MemoryAllocator::new("QuickJS");
+        let mut ctx = Context::with_allocator(1024 * 1024, root.clone());
+        let owner = ctx.host_graph_allocator().clone();
+        let live = || owner.stats().unwrap().live_bytes;
+        let before = live();
+        let object = ctx.new_traced_object(None).unwrap();
+        let cell = live();
+        assert!(cell > before);
+        let target = ctx.new_object();
+        ctx.set_traced_reference(&object, 7, Some(&target)).unwrap();
+        let slots = live();
+        assert!(slots > cell);
+        ctx.set_traced_references(&object, &[Value::Object(target)]).unwrap();
+        assert!(live() > slots);
+        ctx.set_traced_references(&object, &[]).unwrap();
+        assert_eq!(live(), slots);
+        drop(object);
+        assert_eq!(live(), before);
+        drop(ctx);
+        assert_eq!(root.stats().unwrap().live_bytes, 0);
+    }
+
     #[test]
     fn host_function_allocations_are_isolated_and_released_with_the_agent() {
         let root = MemoryAllocator::new("QuickJS");

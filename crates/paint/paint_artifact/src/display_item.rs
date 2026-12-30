@@ -34,6 +34,46 @@ pub enum DecorationPaintPass {
     SvgStroke,
 }
 
+/// The replay operations are shared by Paint, retained records and cc.
+/// Cloning the buffer on a write keeps the original recording's owner.
+#[derive(Clone, PartialEq)]
+pub struct DisplayItemBuffer(Vec<DisplayItem, memory_allocator::MemoryAllocator>);
+
+impl DisplayItemBuffer {
+    pub fn new_in(owner: memory_allocator::MemoryAllocator) -> Self {
+        Self(Vec::new_in(owner))
+    }
+
+    pub fn adopt(&self, items: Vec<DisplayItem>) -> Self {
+        Self(self.0.allocator().adopt_vec(items))
+    }
+}
+
+impl Default for DisplayItemBuffer {
+    fn default() -> Self {
+        Self::new_in(Default::default())
+    }
+}
+
+impl From<Vec<DisplayItem>> for DisplayItemBuffer {
+    fn from(items: Vec<DisplayItem>) -> Self {
+        Self::default().adopt(items)
+    }
+}
+
+impl std::ops::Deref for DisplayItemBuffer {
+    type Target = Vec<DisplayItem, memory_allocator::MemoryAllocator>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for DisplayItemBuffer {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
 #[derive(Clone, PartialEq)]
 pub struct DisplayItem {
     pub r#type: DisplayItemType,
