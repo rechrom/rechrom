@@ -153,25 +153,33 @@ pub fn FromHostResult(result: HostResult) -> IDLResult<HostValue> {
     Ok(result.value)
 }
 
-/// Turn an implementation's result into the host result. `raises` is the
-/// member's [RaisesException]: a member without it may only decline with
-/// `NotImplemented` (Blink's non-throwing members take no ExceptionState).
+/// Keep conversion errors and implementation errors in the same result
+/// until the dispatch boundary. Only implementation errors are subject to
+/// the member's [RaisesException] check.
 #[inline(never)]
-pub fn Finish<T: IntoIDLValue>(result: IDLResult<T>, raises: bool) -> HostResult {
-    match result {
-        Ok(value) => crate::host_result::value(value.IntoIDLValue()),
-        Err(error) => {
-            // Conversion failures inside an implementation (an argument of
-            // another area's interface type, a nested dictionary) are the
-            // bindings layer's TypeErrors, which Blink throws for every
-            // member; only DOMExceptions need [RaisesException].
-            debug_assert!(
-                raises || !matches!(error, IDLException::DOMException { .. }),
-                "a member without [RaisesException] threw {error:?}"
-            );
-            error.IntoHostResult()
-        }
+pub fn ReturnValue<T: IntoIDLValue>(result: IDLResult<T>, raises: bool) -> IDLResult<HostValue> {
+    if let Err(error) = &result {
+        // Conversions inside an implementation can still throw TypeErrors.
+        debug_assert!(
+            raises || !matches!(error, IDLException::DOMException { .. }),
+            "a member without [RaisesException] threw {error:?}"
+        );
     }
+    result.map(IntoIDLValue::IntoIDLValue)
+}
+
+/// Materialize the host protocol result once, outside typed member callbacks.
+#[inline(never)]
+pub fn CompleteDispatch(result: IDLResult<HostValue>) -> HostResult {
+    match result {
+        Ok(value) => crate::host_result::value(value),
+        Err(error) => error.IntoHostResult(),
+    }
+}
+
+/// Finish a typed implementation directly when no generated dispatch follows.
+pub fn Finish<T: IntoIDLValue>(result: IDLResult<T>, raises: bool) -> HostResult {
+    CompleteDispatch(ReturnValue(result, raises))
 }
 
 /// A required, single-slot argument after the operation's arity check.
@@ -186,6 +194,20 @@ pub fn ReadArgument<T: FromIDLValue>(
         arguments.get(offset).unwrap_or(&HostValue::Undefined(JavaScriptUndefined)),
         context,
     )
+}
+
+/// A plain optional argument without a default treats undefined as absent.
+#[inline(never)]
+pub fn ReadOptionalArgument<T: FromIDLValue>(
+    arguments: &[HostValue],
+    offset: usize,
+    context: &IDLContext,
+) -> IDLResult<Option<T>> {
+    if IsMissing(arguments, offset) {
+        Ok(None)
+    } else {
+        T::FromIDLValue(&arguments[offset], context).map(Some)
+    }
 }
 
 /// Where a conversion runs, for Blink's exception messages

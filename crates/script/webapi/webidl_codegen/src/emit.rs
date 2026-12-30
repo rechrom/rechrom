@@ -847,6 +847,9 @@ impl Emitter<'_> {
         let members = self.DictionaryMembers(d);
         let name = &d.name;
         let tails = self.DictionaryTails(name);
+        // Blink dictionary.py reads base members first. Share that reader
+        // across descendants, keeping their flat Rust fields and wire offsets.
+        let inherited = members.len() - d.members.len();
         let mut fields = String::new();
         let mut reads = String::new();
         let mut writes = String::new();
@@ -896,7 +899,11 @@ impl Emitter<'_> {
                 )
             };
             let _ = writeln!(fields, "    pub {field}: {ty},");
-            let _ = writeln!(reads, "            {field}: {read},");
+            if index < inherited {
+                let _ = writeln!(reads, "            {field}: base.{field},");
+            } else {
+                let _ = writeln!(reads, "            {field}: {read},");
+            }
             if member.required || member.default.is_some() {
                 let _ = writeln!(writes, "        fields.push((\"{}\".into(), R::IntoIDLValue::IntoIDLValue(self.{field})));", Escape(&member.name));
             } else {
@@ -910,10 +917,20 @@ impl Emitter<'_> {
         } else {
             "        if let R::DictionaryInput::Record(value) = &input { R::CheckDictionary(value, &ctx)?; }\n"
         };
+        // Check the record once using the most-derived dictionary's policy.
+        // Its context and mutable structured-tail cursor span the whole chain.
+        let base = d.inherits.as_ref().map_or(String::new(), |parent| {
+            format!("        let base = {parent}::ReadMembers(input, ctx)?;\n")
+        });
+        let share = if self.model.dictionaries.iter().any(|child| child.inherits.as_ref() == Some(name)) {
+            "    #[inline(never)]\n"
+        } else {
+            ""
+        };
         let _ = writeln!(
             self.out,
             "/// IDL dictionary {name} ({}).\n{ALLOW}\n#[derive(Clone)]\npub struct {name} {{\n{fields}}}\n\
-             {ALLOW}\nimpl {name} {{\n    fn ReadDictionary(mut input: R::DictionaryInput<'_>, context: &R::IDLContext) -> R::IDLResult<Self> {{\n        let undefined = R::HostValue::Undefined(R::JavaScriptUndefined);\n        let ctx = R::IDLContext {{ type_name: \"{name}\", ..*context }};\n{check}        Ok(Self {{\n{reads}        }})\n    }}\n}}\n\
+             {ALLOW}\nimpl {name} {{\n    fn ReadDictionary(mut input: R::DictionaryInput<'_>, context: &R::IDLContext) -> R::IDLResult<Self> {{\n        let ctx = R::IDLContext {{ type_name: \"{name}\", ..*context }};\n{check}        Self::ReadMembers(&mut input, &ctx)\n    }}\n\n{share}    fn ReadMembers(input: &mut R::DictionaryInput<'_>, ctx: &R::IDLContext) -> R::IDLResult<Self> {{\n{base}        let undefined = R::HostValue::Undefined(R::JavaScriptUndefined);\n        Ok(Self {{\n{reads}        }})\n    }}\n}}\n\
              {ALLOW}\nimpl R::FromIDLValue for {name} {{\n    fn FromIDLValue(value: &R::HostValue, context: &R::IDLContext) -> R::IDLResult<Self> {{\n        Self::ReadDictionary(R::DictionaryInput::Record(value), context)\n    }}\n}}\n\
              {ALLOW}\nimpl R::IntoIDLValue for {name} {{\n    fn IntoIDLValue(self) -> R::HostValue {{\n        let mut fields = Vec::new();\n{writes}        R::HostValue::Record(fields)\n    }}\n}}\n",
             d.file
@@ -1035,7 +1052,7 @@ impl Emitter<'_> {
                         }
                         let _ = writeln!(
                             helpers,
-                            "{ALLOW}\nfn {name}_iterate(imp: &mut dyn {name}Impl, arguments: &[R::HostValue]) -> R::IDLResult<R::HostResult> {{\n    let ctx = R::IDLContext {{ interface: \"{name}\", member: \"iterable\", operation: R::IDLOperation::Call, argument: 1, type_name: \"unsigned long\" }};\n    let index = match arguments.first() {{ Some(R::HostValue::Number(n)) if *n >= 0.0 && *n <= u32::MAX as f64 => *n as u32, _ => return Err(ctx.TypeError(\"Illegal iterator index.\")) }};\n    Ok(R::Finish(imp.iterationItem(index), false))\n}}"
+                            "{ALLOW}\nfn {name}_iterate(imp: &mut dyn {name}Impl, arguments: &[R::HostValue]) -> R::IDLResult<R::HostValue> {{\n    let ctx = R::IDLContext {{ interface: \"{name}\", member: \"iterable\", operation: R::IDLOperation::Call, argument: 1, type_name: \"unsigned long\" }};\n    let index = match arguments.first() {{ Some(R::HostValue::Number(n)) if *n >= 0.0 && *n <= u32::MAX as f64 => *n as u32, _ => return Err(ctx.TypeError(\"Illegal iterator index.\")) }};\n    R::ReturnValue(imp.iterationItem(index), false)\n}}"
                         );
                         let _ = writeln!(arms, "        (R::IDLOperation::Call, \"__idlIterate\") => {name}_iterate(imp, arguments),");
                     }
@@ -1070,7 +1087,7 @@ impl Emitter<'_> {
                         let index = Self::MemberIndex(interface, MemberTarget::Attribute(&attribute.name));
                         native_indices.push((attribute.name.clone(), index));
                         if attribute.stringifier && native(self, "toString") {
-                            let _ = writeln!(arms, "        (R::IDLOperation::Call, \"toString\") => Ok(R::Finish(imp.{getter}(), {raises_get})),");
+                            let _ = writeln!(arms, "        (R::IDLOperation::Call, \"toString\") => R::ReturnValue(imp.{getter}(), {raises_get}),");
                         }
                         getters.entry((Self::RustType(&res), raises_get))
                             .or_insert_with(Accessors::default).0.push((index, getter));
@@ -1148,7 +1165,7 @@ impl Emitter<'_> {
         for ((_, raises), group) in getters {
             let pattern = group.Pattern();
             let call = group.Call("");
-            let _ = writeln!(indexed, "            (R::IDLOperation::Get, {pattern}) => Ok(R::Finish({call}, {raises})),");
+            let _ = writeln!(indexed, "            (R::IDLOperation::Get, {pattern}) => R::ReturnValue({call}, {raises}),");
         }
         for ((ty, read, raises), group) in setters {
             let pattern = group.Pattern();
@@ -1156,7 +1173,7 @@ impl Emitter<'_> {
             let helper = format!("{name}_set_{}", group.0[0].0);
             let _ = writeln!(
                 helpers,
-                "{ALLOW}\nfn {helper}(imp: &mut dyn {name}Impl, index: u16, arguments: &[R::HostValue]) -> R::IDLResult<R::HostResult> {{\n    let undefined = R::HostValue::Undefined(R::JavaScriptUndefined);\n    let member = {name}_INTERFACE.members[usize::from(index)].name;\n    let ctx = R::IDLContext {{ interface: \"{name}\", member, operation: R::IDLOperation::Set, argument: 0, type_name: \"{}\" }};\n    let v0 = arguments.first().unwrap_or(&undefined);\n    let value = {read};\n    Ok(R::Finish({call}, {raises}))\n}}",
+                "{ALLOW}\nfn {helper}(imp: &mut dyn {name}Impl, index: u16, arguments: &[R::HostValue]) -> R::IDLResult<R::HostValue> {{\n    let undefined = R::HostValue::Undefined(R::JavaScriptUndefined);\n    let member = {name}_INTERFACE.members[usize::from(index)].name;\n    let ctx = R::IDLContext {{ interface: \"{name}\", member, operation: R::IDLOperation::Set, argument: 0, type_name: \"{}\" }};\n    let v0 = arguments.first().unwrap_or(&undefined);\n    let value = {read};\n    R::ReturnValue({call}, {raises})\n}}",
                 Escape(&ty)
             );
             let _ = writeln!(indexed, "            (R::IDLOperation::Set, {pattern}) => {helper}(imp, index, arguments),");
@@ -1210,7 +1227,7 @@ impl Emitter<'_> {
             let _ = writeln!(trait_methods, "    /// `stringifier`\n    fn stringifier(&mut self) -> R::IDLResult<R::DOMString>;");
             let _ = writeln!(
                 helpers,
-                "{ALLOW}\nfn {name}_stringifier(imp: &mut dyn {name}Impl) -> R::IDLResult<R::HostResult> {{\n    Ok(R::Finish(imp.stringifier(), {stringifier_raises}))\n}}"
+                "{ALLOW}\nfn {name}_stringifier(imp: &mut dyn {name}Impl) -> R::IDLResult<R::HostValue> {{\n    R::ReturnValue(imp.stringifier(), {stringifier_raises})\n}}"
             );
             let _ = writeln!(arms, "        (R::IDLOperation::Call, \"toString\") => {name}_stringifier(imp),");
         }
@@ -1279,7 +1296,7 @@ impl Emitter<'_> {
             let _ = writeln!(out, "{helpers}");
             let _ = writeln!(
                 out,
-                "/// Dispatch one host-protocol access of a {name} member to `imp`.\n/// `None` when {name} binds no such member natively (the caller continues\n/// with the inherited interface or its own fallback).\n{ALLOW}\n#[inline]\npub fn Dispatch{name}(imp: &mut dyn {name}Impl, operation: R::IDLOperation, member: &str, arguments: &[R::HostValue]) -> Option<R::HostResult> {{\n    Dispatch{name}At(imp, operation, R::IDLDispatchKey::Named(member), arguments)\n}}\n{ALLOW}\npub fn Dispatch{name}At(imp: &mut dyn {name}Impl, operation: R::IDLOperation, key: R::IDLDispatchKey<'_>, arguments: &[R::HostValue]) -> Option<R::HostResult> {{\n    let member = key.name;\n    let result = match (operation, member) {{\n{arms}    }};\n    Some(result.unwrap_or_else(R::IDLException::IntoHostResult))\n}}\n"
+                "/// Dispatch one host-protocol access of a {name} member to `imp`.\n/// `None` when {name} binds no such member natively (the caller continues\n/// with the inherited interface or its own fallback).\n{ALLOW}\n#[inline]\npub fn Dispatch{name}(imp: &mut dyn {name}Impl, operation: R::IDLOperation, member: &str, arguments: &[R::HostValue]) -> Option<R::HostResult> {{\n    Dispatch{name}At(imp, operation, R::IDLDispatchKey::Named(member), arguments)\n}}\n{ALLOW}\npub fn Dispatch{name}At(imp: &mut dyn {name}Impl, operation: R::IDLOperation, key: R::IDLDispatchKey<'_>, arguments: &[R::HostValue]) -> Option<R::HostResult> {{\n    let member = key.name;\n    let result = match (operation, member) {{\n{arms}    }};\n    Some(R::CompleteDispatch(result))\n}}\n"
             );
         }
         let _ = writeln!(
@@ -1423,7 +1440,7 @@ impl Emitter<'_> {
         }
         let _ = writeln!(
             helpers,
-            "{ALLOW}\nfn {helper}(imp: &mut dyn {interface}Impl, arguments: &[R::HostValue]) -> R::IDLResult<R::HostResult> {{\n    let ctx = R::IDLContext {{ interface: \"{interface}\", member: \"{context_member}\", operation: R::IDLOperation::{operation}, argument: 0, type_name: \"\" }};\n    match arguments.first() {{\n{select}        _ => Err(ctx.TypeError(\"No function was found that matched the signature provided.\")),\n    }}\n}}"
+            "{ALLOW}\nfn {helper}(imp: &mut dyn {interface}Impl, arguments: &[R::HostValue]) -> R::IDLResult<R::HostValue> {{\n    let ctx = R::IDLContext {{ interface: \"{interface}\", member: \"{context_member}\", operation: R::IDLOperation::{operation}, argument: 0, type_name: \"\" }};\n    match arguments.first() {{\n{select}        _ => Err(ctx.TypeError(\"No function was found that matched the signature provided.\")),\n    }}\n}}"
         );
     }
 
@@ -1470,12 +1487,17 @@ impl Emitter<'_> {
             );
             let wire = self.WireAt(&o.args, index);
             let convert = Self::Convert(&res, &ext, 0);
-            let (ty, code) = if matches!(wire, Wire::Plain) && !argument.optional
+            let (ty, code) = if matches!(wire, Wire::Plain) && argument.default.is_none()
                 && !argument.variadic && Self::SpecialConversion(&res, &ext, 0).is_none()
             {
                 let ty = Self::RustType(&res);
-                let code = format!("    let {ident} = R::ReadArgument::<{ty}>(arguments, {offset}, &{context})?;\n");
-                (ty, code)
+                let (reader, parameter) = if argument.optional {
+                    ("ReadOptionalArgument", format!("Option<{ty}>"))
+                } else {
+                    ("ReadArgument", ty.clone())
+                };
+                let code = format!("    let {ident} = R::{reader}::<{ty}>(arguments, {offset}, &{context})?;\n");
+                (parameter, code)
             } else {
                 ArgumentCode(self, argument, &res, &wire, offset, &ident, &context, &convert, &owner)
             };
@@ -1516,9 +1538,15 @@ impl Emitter<'_> {
                 .join(", "),
             parameters.iter().map(|p| format!(", {p}")).collect::<String>()
         );
+        let mut arity = String::new();
+        if required_wire != 0 {
+            let _ = writeln!(arity,
+                "    R::CheckArity(arguments, {required_wire}, &R::IDLContext {{ interface: \"{interface}\", member: \"{member}\", operation: R::IDLOperation::{operation}, argument: 0, type_name: \"\" }})?;"
+            );
+        }
         let _ = writeln!(
             helpers,
-            "{ALLOW}\nfn {helper}(imp: &mut dyn {interface}Impl, arguments: &[R::HostValue]) -> R::IDLResult<R::HostResult> {{\n    let undefined = R::HostValue::Undefined(R::JavaScriptUndefined);\n    R::CheckArity(arguments, {required_wire}, &R::IDLContext {{ interface: \"{interface}\", member: \"{member}\", operation: R::IDLOperation::{operation}, argument: 0, type_name: \"\" }})?;\n{body}    Ok(R::Finish(imp.{method}({}), {raises}))\n}}",
+            "{ALLOW}\nfn {helper}(imp: &mut dyn {interface}Impl, arguments: &[R::HostValue]) -> R::IDLResult<R::HostValue> {{\n    let undefined = R::HostValue::Undefined(R::JavaScriptUndefined);\n{arity}{body}    R::ReturnValue(imp.{method}({}), {raises})\n}}",
             call.join(", ")
         );
     }
