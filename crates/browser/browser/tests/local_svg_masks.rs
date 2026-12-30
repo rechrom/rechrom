@@ -23,6 +23,8 @@ impl URLLoader for Loader {
             status_code: 200,
             mime_type: if r.url.split('#').next().unwrap().ends_with("fixture.svg") {
                 "image/svg+xml"
+            } else if r.url.ends_with("opaque.png") {
+                "image/png"
             } else if r.url.ends_with("fixture.css") {
                 "text/css"
             } else {
@@ -31,6 +33,8 @@ impl URLLoader for Loader {
             .into(),
             body: if r.url.split('#').next().unwrap().ends_with("fixture.svg") {
                 SVG.as_bytes().to_vec()
+            } else if r.url.ends_with("opaque.png") {
+                include_bytes!("fixtures/block-only-reference.png").to_vec()
             } else if r.url.ends_with("fixture.css") {
                 b"#target{mask:url(#left)}".to_vec()
             } else {
@@ -321,9 +325,10 @@ fn percentage_mask_child_geometry_resolves_against_the_viewport() {
 fn unsupported_content_retains_explicit_resource_diagnostic() {
     test_thread::run(|| {
         let _h = foundation::LayoutHeapScope::new();
-        // <text> mask content is painted (SVGMaskPainter through SVGTextPainter);
-        // <image> mask content is not recorded yet.
-        for replacement in [r#"<image x="10" y="10" width="20" height="20" href="data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw=="/>"#] {
+        for replacement in [
+            r#"<rect width="20" height="20" style="filter:blur(2px)"/>"#,
+            r#"<rect width="20" height="20" style="clip-path:circle(50%)"/>"#,
+        ] {
             let result = std::panic::catch_unwind(|| {
                 fixture(&SVG.replace(
                     r#"<rect id="shape" x="10" y="10" width="20" height="40" fill="white"/>"#,
@@ -590,13 +595,44 @@ fn fractional_mask_region_does_not_resample_zoomed_content() {
 fn unsupported_group_mask_fails_before_empty_bounds_culling() {
     test_thread::run(|| {
         let _h = foundation::LayoutHeapScope::new();
-        let html = r##"<svg width="140" height="80"><mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="80" height="80"><image x="10" y="10" width="20" height="20" href="data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw=="/></mask><g mask="url(#m)"><rect width="40" height="40" fill="red"/></g></svg>"##;
+        let html = r##"<svg width="140" height="80"><mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="80" height="80"><image style="filter:blur(2px)" x="10" y="10" width="20" height="20" href="data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw=="/></mask><g mask="url(#m)"><rect width="40" height="40" fill="red"/></g></svg>"##;
         let error = std::panic::catch_unwind(|| fixture(html))
             .err()
             .expect("unsupported group must reject");
         assert!(error
             .downcast_ref::<foundation::UnsupportedLayout>()
             .is_some());
+    });
+}
+#[test]
+fn group_mask_clips_transformed_use_content_in_client_space() {
+    test_thread::run(|| {
+        let _h = foundation::LayoutHeapScope::new();
+        let html = r##"<svg width="140" height="80">
+            <defs>
+                <clipPath id="clip"><path id="cut" d="M5 5H25V25H5Z"/></clipPath>
+                <g id="source"><g transform="translate(20 10) scale(2)" clip-path="url(#clip)">
+                    <image width="40" height="16" preserveAspectRatio="xMidYMid slice" href="opaque.png"/>
+                    <path d="M0 18H40V30H0Z" fill="white"/>
+                </g></g>
+                <mask id="m" mask-type="alpha"><use href="#source"/></mask>
+            </defs>
+            <g mask="url(#m)"><rect width="120" height="80" fill="red"/></g>
+        </svg>"##;
+        let (mut page, _) = fixture(html);
+        let red = [255, 0, 0, 255];
+        let white = [255; 4];
+        let p = pixels(&page);
+        assert_eq!(px(&p, 25, 30), white);
+        assert_eq!(px(&p, 40, 30), red); // image
+        assert_eq!(px(&p, 40, 44), white);
+        assert_eq!(px(&p, 40, 52), red); // path
+        assert_eq!(px(&p, 75, 52), white);
+        set(&mut page, "cut", "d", "M15 5H25V25H15Z");
+        settle(&mut page);
+        let p = pixels(&page);
+        assert_eq!(px(&p, 40, 30), white);
+        assert_eq!(px(&p, 60, 30), red);
     });
 }
 #[test]

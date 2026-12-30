@@ -3223,6 +3223,7 @@ pub fn ResolveReferenceClipPath(
     effective_zoom: f64,
     svg_owner: bool,
     resource_viewport: Option<Size>,
+    to_resource: Option<paint_input_types::paint_input::SvgClipTransform>,
     fonts: &[paint_input_types::layout_input::FontFace],
     runtime_error: &mut Option<String>,
     output: &mut Vec<PaintPathCommand>,
@@ -3277,6 +3278,8 @@ pub fn ResolveReferenceClipPath(
         SvgClipPathUnits::kObjectBoundingBox => MultiplyClipTransform(resource_transform, unit),
         SvgClipPathUnits::kUserSpaceOnUse => MultiplyClipTransform(unit, resource_transform),
     };
+    // ScopedSVGPaintState applies the client's transform outside its clip.
+    let resource = to_resource.map_or(resource, |matrix| MultiplyClipTransform(matrix, resource));
     let mut bounds: Option<(f64, f64, f64, f64)> = None;
     let mut text_cursor = Offset::default();
     for child in &graph.children {

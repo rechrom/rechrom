@@ -1526,13 +1526,22 @@ impl Default for SvgPatternImage {
     }
 }
 
+/// Local geometry of a clip-path client whose draw commands have already
+/// been transformed into the enclosing resource's coordinate space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SvgClipSpace {
+    pub reference_box: crate::FragmentPaintRect,
+    pub viewport: Size,
+    pub to_resource: SvgClipTransform,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum SvgPatternCommand {
     SaveLayerOpacity(f32),
     SaveLayerFilter(Vec<PaintFilterOperation>),
     SaveLayerReferenceFilter(Arc<SvgPatternReferenceFilter>),
     SaveLayerBlend(PaintBlendMode),
-    SaveLayerClip(Arc<SvgClipPathGraph>),
+    SaveLayerClip(Arc<SvgClipPathGraph>, Option<SvgClipSpace>),
     SaveLayerMask(Arc<SvgMaskGraph>),
     Restore,
     DrawShape(SvgMarkerPrimitive),

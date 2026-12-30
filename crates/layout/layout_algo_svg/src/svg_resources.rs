@@ -865,7 +865,7 @@ fn MarkerReference(
 }
 
 /// `style`'s `clip-path: url()` operation (ReferenceClipPathOperation).
-fn ReferenceClipOf(
+pub(crate) fn ReferenceClipOf(
     style: &ComputedStyle,
 ) -> Option<&layout_style::style::reference_clip_path_operation::ReferenceClipPathOperation> {
     let operation = unsafe { style.ClipPath()?.as_ref() }?;

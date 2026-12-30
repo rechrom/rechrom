@@ -803,7 +803,6 @@ fn ValidateMaskContent(element: ContentElement<'_>) -> Result<(), String> {
     let mut filters = values::Filters(style, style.Filter());
     values::AppendBoxReflection(style, &mut filters);
     if !filters.is_empty()
-        || values::clip_path_values::ComputeClipPath(style).is_some()
         || !values::Masks(style).is_empty()
         || !values::Filters(style, style.BackdropFilter()).is_empty()
         || !style.MarkerStartResource().is_null()
@@ -862,35 +861,65 @@ fn RecordMaskContent(
     // (svg_mask_painter.cc:34-46,119-134) accounts for zoom at paint time.
     let mut transform = parent;
     transform.PreConcat(object.LocalToSVGParentTransform());
-    let opacity = style.Opacity();
-    let has_blend = HasBlend(style);
-    let push_layers = |output: &mut Vec<SvgPatternCommand>| {
-        if has_blend {
-            output.push(SvgPatternCommand::SaveLayerBlend(BlendMode(style)));
+    // ScopedSVGPaintState (scoped_svg_paint_state.cc:82-168). Keep the
+    // clipper's cached graph in local space. Like the draw commands, its
+    // output must include the transforms of the client and its ancestors.
+    let start = output.len();
+    if HasBlend(style) {
+        output.push(SvgPatternCommand::SaveLayerBlend(BlendMode(style)));
+    }
+    if style.Opacity() != 1.0 {
+        output.push(SvgPatternCommand::SaveLayerOpacity(style.Opacity()));
+    }
+    if style.ClipPath().is_some() {
+        let reference = crate::svg_resources::ReferenceClipOf(style)
+            .ok_or("non-reference clip-path on mask content")?;
+        if let Some(clipper) = crate::svg_resources::GetClipper(object, reference) {
+            let bounds = crate::svg_resources::ObjectBoundingBox(object);
+            if let Some(graph) = clipper.ClipContent(bounds) {
+                let viewport = crate::svg_viewport::ResolveViewport(object);
+                let space = paint_input_types::paint_input::SvgClipSpace {
+                    reference_box: crate::svg_viewport::Rect(bounds),
+                    viewport: paint_input_types::layout_input::Size {
+                        width: f64::from(viewport.width()),
+                        height: f64::from(viewport.height()),
+                    },
+                    to_resource: SvgClipTransform {
+                        values: [
+                            transform.A(), transform.B(), transform.C(),
+                            transform.D(), transform.E(), transform.F(),
+                        ],
+                        ..Default::default()
+                    },
+                };
+                output.push(SvgPatternCommand::SaveLayerClip(graph, Some(space)));
+            }
         }
-        if opacity != 1.0 {
-            output.push(SvgPatternCommand::SaveLayerOpacity(opacity));
-        }
-    };
-    let pop_layers = |output: &mut Vec<SvgPatternCommand>| {
-        if opacity != 1.0 {
-            output.push(SvgPatternCommand::Restore);
-        }
-        if has_blend {
-            output.push(SvgPatternCommand::Restore);
-        }
-    };
+    }
+    let layers = output.len() - start;
+    RecordMaskForeground(element, object, transform, output)?;
+    for _ in 0..layers {
+        output.push(SvgPatternCommand::Restore);
+    }
+    Ok(())
+}
+
+fn RecordMaskForeground(
+    element: ContentElement<'_>,
+    object: &LayoutObject,
+    transform: foundation::blink_geometry::transforms::affine_transform::AffineTransform,
+    output: &mut Vec<SvgPatternCommand>,
+) -> Result<(), String> {
+    let style = element.style;
     if element.tag() == "g" {
         if style.Visibility() != style_values::EVisibility::kVisible {
             return Err("hidden mask group with descendant visibility overrides".into());
         }
-        push_layers(output);
         for child in SVGElementChildren(element.node) {
             if let Some(content) = ContentElement::of(child) {
                 RecordMaskContent(content, transform, output)?;
             }
         }
-        pop_layers(output);
         return Ok(());
     }
     if element.tag() == "use" {
@@ -905,11 +934,9 @@ fn RecordMaskContent(
         let Some(root) = use_instance_root(element)? else {
             return Ok(());
         };
-        push_layers(output);
         if let Some(content) = ContentElement::of(root) {
             RecordMaskContent(content, transform, output)?;
         }
-        pop_layers(output);
         return Ok(());
     }
     if element.tag() == "text" {
@@ -921,10 +948,22 @@ fn RecordMaskContent(
         // (layout_svg_resource_pattern.rs AppendContent); PrePaint shapes
         // them into glyph outlines (paint_shader_resolver.rs
         // ResolvePatternCommands), as it does for pattern text.
-        push_layers(output);
         let mut reset_cursor = true;
         RecordMaskText(element, transform, &mut reset_cursor, output)?;
-        pop_layers(output);
+        return Ok(());
+    }
+    if object.IsSVGImage() {
+        // SVGImagePainter::Paint / PaintForeground (svg_image_painter.cc).
+        if style.Visibility() == style_values::EVisibility::kVisible {
+            let image = unsafe {
+                &*(object as *const LayoutObject).cast::<crate::layout_svg_image::LayoutSVGImage>()
+            };
+            if let Some(command) = crate::layout_svg_image::ImageCommand(
+                style, image.PaintData(), crate::svg_viewport::Matrix(transform),
+            ) {
+                output.push(command);
+            }
+        }
         return Ok(());
     }
     let shape = MaskShape(element, object)?
@@ -932,11 +971,9 @@ fn RecordMaskContent(
     if style.Visibility() != style_values::EVisibility::kVisible {
         return Ok(());
     }
-    push_layers(output);
     output.push(SvgPatternCommand::DrawShape(MaskPrimitive(
         style, object, shape, transform,
     )));
-    pop_layers(output);
     Ok(())
 }
 
@@ -961,7 +998,12 @@ fn RecordMaskText(
     let Some(object) = (unsafe { LayoutObjectFromNode(element.node).as_ref() }) else {
         return Ok(());
     };
-    ValidateMaskContent(element)?;
+    if element.tag() != "text" {
+        ValidateMaskContent(element)?;
+        if style.ClipPath().is_some() {
+            return Err("clip-path on inline mask text".into());
+        }
+    }
     let visible = style.Visibility() == style_values::EVisibility::kVisible;
     let preserve = element.attr("xml:space") == Some("preserve");
     let mut child = element.node.firstChild();

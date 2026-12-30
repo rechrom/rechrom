@@ -484,7 +484,7 @@ fn ResolvePatternMaskGeometry(
                 | SvgPatternCommand::SaveLayerFilter(_)
                 | SvgPatternCommand::SaveLayerReferenceFilter(_)
                 | SvgPatternCommand::SaveLayerBlend(_)
-                | SvgPatternCommand::SaveLayerClip(_)
+                | SvgPatternCommand::SaveLayerClip(..)
                 | SvgPatternCommand::SaveLayerMask(_) => depth += 1,
                 SvgPatternCommand::Restore => {
                     depth -= 1;
@@ -517,7 +517,7 @@ fn ResolvePatternClips(
     };
     let mut index = 0;
     while index < commands.len() {
-        let SvgPatternCommand::SaveLayerClip(graph) = &commands[index] else {
+        let SvgPatternCommand::SaveLayerClip(graph, space) = &commands[index] else {
             index += 1;
             continue;
         };
@@ -532,7 +532,7 @@ fn ResolvePatternClips(
                 | SvgPatternCommand::SaveLayerFilter(_)
                 | SvgPatternCommand::SaveLayerReferenceFilter(_)
                 | SvgPatternCommand::SaveLayerBlend(_)
-                | SvgPatternCommand::SaveLayerClip(_)
+                | SvgPatternCommand::SaveLayerClip(..)
                 | SvgPatternCommand::SaveLayerMask(_) => depth += 1,
                 SvgPatternCommand::Restore => {
                     depth -= 1;
@@ -547,14 +547,13 @@ fn ResolvePatternClips(
         if end == commands.len() {
             panic!("unbalanced SVG pattern clip layer");
         }
-        let [x, y, width, height] =
-            PatternCommandBounds(&commands[index + 1..end]).unwrap_or([0.0; 4]);
-        let reference = paint_artifact::PaintRect {
-            x,
-            y,
-            width,
-            height,
+        let [x, y, width, height] = if let Some(space) = space {
+            let rect = space.reference_box;
+            [rect.offset.x, rect.offset.y, rect.size.width, rect.size.height]
+        } else {
+            PatternCommandBounds(&commands[index + 1..end]).unwrap_or([0.0; 4])
         };
+        let reference = paint_artifact::PaintRect { x, y, width, height };
         let mut runtime_error = None;
         let mut flattened = Vec::new();
         let mut children = Vec::new();
@@ -564,7 +563,8 @@ fn ResolvePatternClips(
             Offset::default(),
             1.0,
             true,
-            None,
+            space.map(|s| s.viewport),
+            space.map(|s| s.to_resource),
             &resources.fonts,
             &mut runtime_error,
             &mut flattened,
@@ -648,7 +648,7 @@ fn ResolvePatternReferenceFilters(
                 | SvgPatternCommand::SaveLayerFilter(_)
                 | SvgPatternCommand::SaveLayerReferenceFilter(_)
                 | SvgPatternCommand::SaveLayerBlend(_)
-                | SvgPatternCommand::SaveLayerClip(_)
+                | SvgPatternCommand::SaveLayerClip(..)
                 | SvgPatternCommand::SaveLayerMask(_) => depth += 1,
                 SvgPatternCommand::Restore => {
                     depth -= 1;

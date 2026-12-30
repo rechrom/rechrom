@@ -512,7 +512,7 @@ impl ToSkia for paint_input_types::paint_input::SvgPatternCommand {
                     },
                 ))
             }
-            Self::SaveLayerClip(_) => {
+            Self::SaveLayerClip(..) => {
                 panic!("unresolved SVG pattern clipPath reached raster conversion")
             }
             Self::Restore => target::SvgPatternCommand::Restore,

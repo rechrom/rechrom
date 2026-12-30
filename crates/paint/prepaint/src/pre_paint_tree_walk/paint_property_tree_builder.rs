@@ -947,6 +947,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                             f64::from(fragment.GetLayoutObject().map_or(1.0, |object| object.StyleRef().EffectiveZoom())),
                             svg_effect_child,
                             clip_path.reference_viewport,
+                            None,
                             document_resources
                                 .map_or(&[], |resources| resources.fonts.as_slice()),
                             &mut node.clip_path_error,

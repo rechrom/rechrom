@@ -166,10 +166,10 @@ impl LayoutSVGImage {
         SVGLayoutResult::new(true, has_viewport_dependence)
     }
 
-    // cpp: layout_svg_image.cc:249-262. The resource containers holding
-    // this image drop their cached content through the image-change client
-    // walk that delivered this notification.
+    // cpp: layout_svg_image.cc:249-262. A fixed-size image can finish
+    // decoding after a parent mask or pattern has cached its paint record.
     pub fn ImageChanged(&mut self) {
+        crate::svg_resources::MarkForLayoutAndParentResourceInvalidation(self, false);
         if self.CalculateObjectSize() != self.object_bounding_box.size() {
             self.SetNeedsLayout(
                 &raw const layout_base::internal::layout_invalidation_reason::kSizeChanged,
@@ -208,6 +208,39 @@ impl LayoutSVGImage {
             align_y: aspect.align_y,
         }
     }
+}
+
+/// SVGImagePainter::PaintForeground for a retained resource subtree.
+/// Missing resources do not paint until ImageChanged invalidates the record.
+pub(crate) fn ImageCommand(
+    style: &layout_style::style::computed_style::ComputedStyle,
+    image: SvgImagePaintData,
+    transform: paint_input_types::layout_input::TransformMatrix,
+) -> Option<paint_input_types::paint_input::SvgPatternCommand> {
+    use paint_input_types::paint_input::{SvgPatternCommand, SvgPatternImage};
+    let resource_id = image.resource_id.filter(|id| *id != 0)?;
+    if image.bounds_width <= 0.0 || image.bounds_height <= 0.0 {
+        return None;
+    }
+    Some(SvgPatternCommand::DrawImage(SvgPatternImage {
+        resource_id,
+        image_interpolation_quality: style.GetInterpolationQuality(),
+        dynamic_range_limit: *style.GetDynamicRangeLimit(),
+        destination_offset: image.bounds_offset,
+        destination_width: image.bounds_width,
+        destination_height: image.bounds_height,
+        preserve_none: image.preserve_none,
+        align_x: image.align_x,
+        align_y: image.align_y,
+        slice: image.slice,
+        transform,
+        color_scheme_flags_is_normal: style.ColorSchemeFlagsIsNormal(),
+        used_dark_color_scheme: matches!(
+            style.UsedColorScheme(),
+            layout_style::style::color_scheme::mojom::blink::ColorScheme::kDark
+        ),
+        ..SvgPatternImage::default()
+    }))
 }
 
 impl Deref for LayoutSVGImage {

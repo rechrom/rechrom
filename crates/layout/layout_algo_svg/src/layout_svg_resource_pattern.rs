@@ -28,7 +28,7 @@ use paint_input_types::paint_input::{
     PaintBlendMode, PaintFilterOperation, PaintFilterType, PaintMaskMode, PaintShaderKind,
     SvgClipLength, SvgClipPathGraph, SvgClipText, SvgClipTextAnchor, SvgClipTextPath,
     SvgMarkerPrimitive, SvgMaskGraph, SvgMaskUnits, SvgPatternCommand, SvgPatternData,
-    SvgPatternImage, SvgPatternReferenceFilter, SvgPatternText,
+    SvgPatternReferenceFilter, SvgPatternText,
 };
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -750,7 +750,7 @@ fn PushEffects(
     }
     layers += PushFilters(output, &filters);
     if let Some(clip) = clip {
-        output.push(SvgPatternCommand::SaveLayerClip(clip));
+        output.push(SvgPatternCommand::SaveLayerClip(clip, None));
         layers += 1;
     }
     if let Some(mask) = mask {
@@ -890,9 +890,6 @@ fn AppendContent(
             }
             let resource = node.GetDocument().ImageResourceFor(href).map(|metadata| metadata.id);
             stamp.Image(href, resource);
-            let resource_id = resource
-                .filter(|id| *id != 0)
-                .ok_or(PatternContentError::ImageResourceLifecycle)?;
             let image_length = |name: &str, axis, default: Option<f64>| {
                 node.FastGetAttribute(name)
                     .map_or(default, |value| ParseLength(value, axis, false, None))
@@ -913,26 +910,20 @@ fn AppendContent(
             {
                 return Err(PatternContentError::ImageResourceLifecycle);
             }
-            let layers = PushEffects(output, style, node, resolving, stamp)?;
-            output.push(SvgPatternCommand::DrawImage(SvgPatternImage {
-                resource_id,
-                image_interpolation_quality: style.GetInterpolationQuality(),
-                dynamic_range_limit: *style.GetDynamicRangeLimit(),
-                destination_offset: Offset { x, y },
-                destination_width: width,
-                destination_height: height,
+            let image = paint_input_types::layout_input::SvgImagePaintData {
+                resource_id: resource,
+                bounds_offset: Offset { x, y },
+                bounds_width: width,
+                bounds_height: height,
                 preserve_none: aspect.preserve_none,
                 align_x: aspect.align_x,
                 align_y: aspect.align_y,
                 slice: aspect.slice,
-                transform,
-                color_scheme_flags_is_normal: style.ColorSchemeFlagsIsNormal(),
-                used_dark_color_scheme: matches!(
-                    style.UsedColorScheme(),
-                    layout_style::style::color_scheme::mojom::blink::ColorScheme::kDark
-                ),
-                ..SvgPatternImage::default()
-            }));
+            };
+            let command = crate::layout_svg_image::ImageCommand(style, image, transform)
+                .ok_or(PatternContentError::ImageResourceLifecycle)?;
+            let layers = PushEffects(output, style, node, resolving, stamp)?;
+            output.push(command);
             PopEffects(output, layers);
             return Ok(());
         }
