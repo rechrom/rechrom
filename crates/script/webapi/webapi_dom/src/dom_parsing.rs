@@ -352,6 +352,9 @@ impl DOMParserImpl for DOMParserBinding<'_> {
     // applies; its id is the arena's next node id.
     fn parseFromString(&mut self, markup: HostValue, r#type: SupportedType) -> IDLResult<HostObjectRef> {
         NativeOf::<DOMParserOwner>(self.store, self.receiver)?;
+        if r#type.AsStr() != "text/html" && foundation::WEB_MODULES.xml.is_none() {
+            return Err(IDLException::DOM("NotSupportedError", "XML parsing unavailable"));
+        }
         let (text, units) = match markup {
             HostValue::String(text) => (text, None),
             HostValue::String16(units) => (String::from_utf16_lossy(&units), Some(units)),

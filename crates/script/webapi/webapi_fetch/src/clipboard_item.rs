@@ -122,7 +122,11 @@ pub fn Supports(kind: &str, length: usize) -> bool {
         return true;
     }
     // TODO(https://crbug.com/1029857): Add support for other types.
-    kind == MIME_TYPE_PNG || kind == MIME_TYPE_PLAIN_TEXT || kind == MIME_TYPE_HTML || kind == MIME_TYPE_SVG
+    // ClipboardSvgWriter parses the document before serializing it.
+    kind == MIME_TYPE_PNG
+        || kind == MIME_TYPE_PLAIN_TEXT
+        || kind == MIME_TYPE_HTML
+        || (kind == MIME_TYPE_SVG && foundation::WEB_MODULES.xml.is_some())
 }
 
 /// ClipboardItem (clipboard_item.h).

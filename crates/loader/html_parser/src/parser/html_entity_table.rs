@@ -2080,7 +2080,7 @@ const kStaticEntityStringStorage: [u8; 14485] = [
 
 // cpp: html/parser/html_entity_table.cc:2043-2043
 #[rustfmt::skip]
-const kStaticEntityTable: [HTMLEntityTableEntry; 2231] = [
+static kStaticEntityTable: [HTMLEntityTableEntry; 2231] = [
 // cpp: html/parser/html_entity_table.cc:2044-2075
     HTMLEntityTableEntry { first_value: 0x000C6, second_value: 0x0000, entity_offset: 0, length: 5 }, // &AElig
     HTMLEntityTableEntry { first_value: 0x000C6, second_value: 0x0000, entity_offset: 0, length: 6 }, // &AElig;

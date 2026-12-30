@@ -132,7 +132,7 @@ impl BrowserContext {
         let observer = client.as_ref().and_then(|client| client.borrow().ResourceObserver());
         let loader: Rc<RefCell<dyn loader::network::URLLoader>> =
             Rc::new(RefCell::new(network::InstrumentedLoader {inner:loader,observer:observer.clone()}));
-        let document_images = crate::document_image_decoder(foundation::WEB_MODULES.svg, &host);
+        let document_images = crate::document_image_decoder(foundation::SVG_DOCUMENTS, &host);
         let mut threads = self.threads.clone();
         let environment = if let Some(scripting) = scripting {
             threads.workers = scripting.workers;

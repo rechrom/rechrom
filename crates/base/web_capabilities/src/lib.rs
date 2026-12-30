@@ -7,7 +7,11 @@
 pub struct SvgRendering(());
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct XmlParsing(());
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WebModules {
+    pub xml: Option<XmlParsing>,
     pub svg: Option<SvgRendering>,
     pub api: WebApiModules,
 }
@@ -30,11 +34,16 @@ macro_rules! modules {
                 api.canvas_2d &= api.image_data;
                 api.offscreen_canvas &= api.image_bitmap;
                 api.canvas_encoding &= api.offscreen_canvas;
-                Self { svg: if svg { Some(SvgRendering(())) } else { None }, api }
+                Self {
+                    xml: Some(XmlParsing(())),
+                    svg: if svg { Some(SvgRendering(())) } else { None },
+                    api,
+                }
             }
 
             pub const fn from_names(names: &str) -> Self {
                 let mut modules = Self {
+                    xml: None,
                     svg: None,
                     api: WebApiModules { $($field: false,)+ },
                 };
@@ -46,6 +55,7 @@ macro_rules! modules {
                     }
                     let (name, tail) = rest.split_at(n);
                     match name {
+                        b"xml" => modules.xml = Some(XmlParsing(())),
                         b"svg" => modules.svg = Some(SvgRendering(())),
                         $($name => modules.api.$field = true,)+
                         _ => panic!("unknown Web module in RECHROM_WEB_MODULES"),
@@ -98,4 +108,12 @@ modules! {
 pub const WEB_MODULES: WebModules = match option_env!("RECHROM_WEB_MODULES") {
     Some(names) => WebModules::from_names(names),
     None => WebModules::native(),
+};
+
+/// Inline SVG uses the HTML tree builder. Separate SVG documents also
+/// need an XML parser for images and external references. Resolve this
+/// at registration so no caller retains an unavailable decoder.
+pub const SVG_DOCUMENTS: Option<SvgRendering> = match WEB_MODULES.xml {
+    Some(_) => WEB_MODULES.svg,
+    None => None,
 };

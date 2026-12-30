@@ -5,6 +5,7 @@
 //! The reader owns incremental input; the stack contains original DOM indices.
 #![allow(non_snake_case)]
 use crate::{
+    document_parser::ScriptableDocumentParser,
     html_parser::{HTMLParserResult, HTMLParserStatus, HTMLSourcePosition, ParserScript},
     HTMLParserHost, ParserElementPhase,
 };
@@ -27,7 +28,7 @@ use xml::{
     Encoding, ParserConfig,
 };
 
-pub struct XMLDocumentParserState {
+struct XMLDocumentParserState {
     lifecycle: Rc<dom::document_parser_lifecycle::DocumentParserLifecycle>,
     document: dom::Node,
     reader: EventReader<Cursor<Vec<u8>>>,
@@ -51,19 +52,14 @@ pub struct XMLDocumentParserState {
     document_node: usize,
     detached_document: bool,
 }
+pub(crate) fn CreateParser(
+    document: &Document,
+    target: Option<usize>,
+) -> Box<dyn ScriptableDocumentParser> {
+    Box::new(XMLDocumentParserState::WithDocumentNode(document, target))
+}
+
 impl XMLDocumentParserState {
-    pub fn new(document: &Document) -> Self {
-        Self::WithDocumentNode(document, None)
-    }
-
-    /// XMLDocumentParser for the XML Document node `target` of this arena, a
-    /// Document without a browsing context (DOMParser's XML Documents,
-    /// dom_parser.cc:37-45 -> Document::SetContent): its lifecycle names that
-    /// Document and is not installed as the frame Document's parser.
-    pub fn ForDocumentNode(document: &Document, target: usize) -> Self {
-        Self::WithDocumentNode(document, Some(target))
-    }
-
     fn WithDocumentNode(document: &Document, target: Option<usize>) -> Self {
         let config = ParserConfig::new()
             .override_encoding(Some(Encoding::Utf8))
@@ -103,20 +99,28 @@ impl XMLDocumentParserState {
             detached_document: target.is_some(),
         }
     }
-    pub fn SetTextEncoding(&mut self, label: &str) -> io::Result<()> {
+    fn FlushText(&mut self, document: &mut Document) {
+        if let Some(node) = self.leaf_text_node.take() {
+            document.SetTextContent(node, std::mem::take(&mut self.text));
+        }
+    }
+}
+
+impl ScriptableDocumentParser for XMLDocumentParserState {
+    fn SetTextEncoding(&mut self, label: &str) -> io::Result<()> {
         if self.decoder.is_some() {
             return Err(io::Error::other("XML decoder already initialized"));
         }
         self.decoder = Some(crate::text_decoder::TextDecoder::new(label)?);
         Ok(())
     }
-    pub fn CommitDecodedEncodingData(&self, document: &mut Document) {
+    fn CommitDecodedEncodingData(&self, document: &mut Document) {
         assert_eq!(document.RootHandle(), self.document);
         if let Some(decoder) = &self.decoder {
             document.SetDocumentEncoding(decoder.Encoding());
         }
     }
-    pub fn AppendBytes(&mut self, bytes: &[u8]) -> io::Result<()> {
+    fn AppendBytes(&mut self, bytes: &[u8]) -> io::Result<()> {
         if self.decoder.is_none() {
             self.SetTextEncoding("utf-8")?;
         }
@@ -124,7 +128,7 @@ impl XMLDocumentParserState {
         self.Append(&text);
         Ok(())
     }
-    pub fn Append(&mut self, text: &str) {
+    fn Append(&mut self, text: &str) {
         if self.lifecycle.IsStopped() {
             return;
         }
@@ -134,7 +138,7 @@ impl XMLDocumentParserState {
             .get_mut()
             .extend_from_slice(text.as_bytes());
     }
-    pub fn FinishBytes(&mut self) -> io::Result<()> {
+    fn FinishBytes(&mut self) -> io::Result<()> {
         if let Some(decoder) = &mut self.decoder {
             let tail = decoder.append(&[], true)?;
             self.Append(&tail);
@@ -142,26 +146,26 @@ impl XMLDocumentParserState {
         self.FinishInput();
         Ok(())
     }
-    pub fn FinishInput(&mut self) {
+    fn FinishInput(&mut self) {
         if self.lifecycle.IsStopped() {
             return;
         }
         self.input_finished = true;
     }
-    pub fn BufferedInputCharacters(&self) -> usize {
+    fn BufferedInputCharacters(&self) -> usize {
         self.reader
             .source()
             .get_ref()
             .len()
             .saturating_sub(self.consumed)
     }
-    pub fn IsPaused(&self) -> bool {
+    fn IsPaused(&self) -> bool {
         !self.lifecycle.IsStopped() && self.lifecycle.IsWaitingForScripts()
     }
-    pub fn IsFinished(&self) -> bool {
+    fn IsFinished(&self) -> bool {
         self.lifecycle.IsStopped() || self.finished
     }
-    pub fn ResumeAfterScript(&mut self) {
+    fn ResumeAfterScript(&mut self) {
         if self.lifecycle.IsStopped() {
             return;
         }
@@ -171,27 +175,22 @@ impl XMLDocumentParserState {
         );
         self.lifecycle.SetWaitingForScripts(false);
     }
-    pub fn Lifecycle(&self) -> Rc<dom::document_parser_lifecycle::DocumentParserLifecycle> {
+    fn Lifecycle(&self) -> Rc<dom::document_parser_lifecycle::DocumentParserLifecycle> {
         self.lifecycle.clone()
     }
-    pub fn StopParsing(&mut self) {
+    fn StopParsing(&mut self) {
         self.lifecycle.StopParsing();
         self.waiting_for_script = None;
         self.lifecycle.SetWaitingForScripts(false);
     }
-    pub fn Detach(&mut self) {
+    fn Detach(&mut self) {
         self.lifecycle.Detach();
         self.waiting_for_script = None;
         self.lifecycle.SetWaitingForScripts(false);
         self.stack.clear();
         self.namespaces.clear();
     }
-    fn FlushText(&mut self, document: &mut Document) {
-        if let Some(node) = self.leaf_text_node.take() {
-            document.SetTextContent(node, std::mem::take(&mut self.text));
-        }
-    }
-    pub fn PumpWithTimeBudget(
+    fn PumpWithTimeBudget(
         &mut self,
         document: &mut Document,
         host: &mut dyn HTMLParserHost,
@@ -213,6 +212,9 @@ impl XMLDocumentParserState {
         }
         result
     }
+}
+
+impl XMLDocumentParserState {
     fn ProcessEvents(
         &mut self,
         document: &mut Document,
@@ -549,11 +551,12 @@ impl XMLDocumentParserState {
 /// SVGImage's source XMLDocument constructor/parser, over the same original
 /// arena. No HTML wrapper or HTML tokenizer participates.
 pub fn ParseSVGDocumentBytes(bytes: &[u8]) -> io::Result<DOM> {
+    let create = crate::document_parser::XML_PARSER.ok_or(io::ErrorKind::Unsupported)?;
     let mut owner = DOM::new();
     let document = owner.GetDocumentMut();
     document.SetDocumentType(document.Root(), DOMDocumentType::kSVG);
     document.SetScriptingEnabled(false);
-    let mut parser = XMLDocumentParserState::new(document);
+    let mut parser = create(document, None);
     parser.AppendBytes(bytes)?;
     parser.FinishBytes()?;
     struct Inert;

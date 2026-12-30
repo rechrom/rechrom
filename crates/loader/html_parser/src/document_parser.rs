@@ -5,19 +5,54 @@
 use crate::{
     html_parser::{HTMLDocumentParser, HTMLDocumentParserState, HTMLParserResult},
     preload_scanner::PreloadScanResult,
-    xml_document_parser::XMLDocumentParserState,
     HTMLParserHost,
 };
 use dom::Document;
 use std::{io, time::Duration};
 
+/// Document::CreateParser selects the parser before consuming any input.
+/// Only the optional parser crosses a virtual boundary. HTML keeps its
+/// concrete tokenizer, scanner and synchronous document.write path.
+// Kept: Blink ScriptableDocumentParser, impl in html_parser::xml_document_parser.
+pub trait ScriptableDocumentParser {
+    fn Lifecycle(&self) -> std::rc::Rc<dom::document_parser_lifecycle::DocumentParserLifecycle>;
+    fn Detach(&mut self);
+    fn StopParsing(&mut self);
+    fn SetTextEncoding(&mut self, label: &str) -> io::Result<()>;
+    fn AppendBytes(&mut self, bytes: &[u8]) -> io::Result<()>;
+    fn FinishBytes(&mut self) -> io::Result<()>;
+    fn Append(&mut self, text: &str);
+    fn FinishInput(&mut self);
+    fn CommitDecodedEncodingData(&self, document: &mut Document);
+    fn BufferedInputCharacters(&self) -> usize;
+    fn IsPaused(&self) -> bool;
+    fn IsFinished(&self) -> bool;
+    fn ResumeAfterScript(&mut self);
+    fn PumpWithTimeBudget(
+        &mut self,
+        document: &mut Document,
+        host: &mut dyn HTMLParserHost,
+        tokens: usize,
+        budget: Duration,
+    ) -> io::Result<HTMLParserResult>;
+}
+
+/// None targets the frame document. A node index targets a detached
+/// document in the same arena without replacing the frame's lifecycle.
+pub type XMLParserFactory = fn(&Document, Option<usize>) -> Box<dyn ScriptableDocumentParser>;
+
+pub const XML_PARSER: Option<XMLParserFactory> = match foundation::WEB_MODULES.xml {
+    Some(_) => Some(crate::xml_document_parser::CreateParser),
+    None => None,
+};
+
 pub enum DocumentParserState {
     HTML(HTMLDocumentParserState),
-    XML(XMLDocumentParserState),
+    XML(Box<dyn ScriptableDocumentParser>),
 }
 pub enum DocumentParser<'p, 'd> {
     HTML(&'p mut HTMLDocumentParser<'d>),
-    XML(&'p mut XMLDocumentParserState, &'p mut Document),
+    XML(&'p mut dyn ScriptableDocumentParser, &'p mut Document),
 }
 impl DocumentParser<'_, '_> {
     pub fn WithDocument<R>(&mut self, task: impl FnOnce(&mut Document) -> R) -> R {
@@ -56,8 +91,8 @@ impl DocumentParserState {
     pub fn NewHTML(document: &mut Document, host: &mut dyn HTMLParserHost) -> Self {
         Self::HTML(HTMLDocumentParserState::new(document, host))
     }
-    pub fn NewXML(document: &Document) -> Self {
-        Self::XML(XMLDocumentParserState::new(document))
+    pub fn NewXML(document: &Document, create: XMLParserFactory) -> Self {
+        Self::XML(create(document, None))
     }
     pub fn Lifecycle(
         &self,
@@ -189,7 +224,7 @@ impl DocumentParserState {
             Self::HTML(p) => p.WithParser(document, host, |parser| {
                 task(&mut DocumentParser::HTML(parser))
             }),
-            Self::XML(p) => task(&mut DocumentParser::XML(p, document)),
+            Self::XML(p) => task(&mut DocumentParser::XML(p.as_mut(), document)),
         }
     }
 }

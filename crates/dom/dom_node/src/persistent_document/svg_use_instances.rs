@@ -319,11 +319,11 @@ impl PersistentDocument {
             }
         }
         match fragment {
-            Some(id) => SVGUseReference::External {
+            Some(id) if foundation::SVG_DOCUMENTS.is_some() => SVGUseReference::External {
                 url: element_url.to_string(),
                 id,
             },
-            None => SVGUseReference::ExternalWithoutDocument,
+            _ => SVGUseReference::ExternalWithoutDocument,
         }
     }
 

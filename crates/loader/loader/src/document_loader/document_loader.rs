@@ -2,7 +2,7 @@
 use dom::Document;
 use html_parser::html_parser::{HTMLParserResult, HTMLParserStatus};
 use html_parser::{
-    document_parser::{DocumentParser, DocumentParserState},
+    document_parser::{DocumentParser, DocumentParserState, XML_PARSER},
     HTMLParserHost,
 };
 use loader_fetch::ResourceFetcher;
@@ -507,12 +507,18 @@ impl DocumentLoader {
                 .trim()
                 .eq_ignore_ascii_case("image/svg+xml")
         });
-        if svg {
+        let xml_parser = if svg {
+            let Some(create) = XML_PARSER else {
+                return self.Fail(io::Error::new(io::ErrorKind::Unsupported, "XML parsing unavailable"));
+            };
             document.SetDocumentType(
                 document.Root(),
                 dom::persistent_document::DOMDocumentType::kSVG,
             );
-        }
+            Some(create)
+        } else {
+            None
+        };
         // DocumentLoader.cc:3335-3349, kPaintHolding is enabled by default
         // (blink/common/features.cc:1706). kInitialWebUISurfaceSync is disabled
         // and this ordinary navigation has no WebUI FrameClient admission.
@@ -529,8 +535,8 @@ impl DocumentLoader {
             self.render_blocking_timing.MarkNavigationStart();
         }
         document.BindRenderBlockingLoadTiming(self.render_blocking_timing.clone());
-        let mut parser = if svg {
-            DocumentParserState::NewXML(document)
+        let mut parser = if let Some(create) = xml_parser {
+            DocumentParserState::NewXML(document, create)
         } else {
             DocumentParserState::NewHTML(document, host)
         };

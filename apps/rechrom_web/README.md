@@ -255,7 +255,7 @@ media playback and bitmap decoding. The core keeps DOM, fetch, MessageChannel,
 BroadcastChannel, HTMLCanvasElement and secure random values. Rechrom itself still runs as Wasm and uses `worker.js` for its own
 threads. Select `--no-intl` independently to omit the Intl provider.
 
-The build script resolves SVG rendering and the optional Web API
+The build script resolves XML parsing, SVG rendering and the optional Web API
 families into one module list. The WebIDL generator and engine use that
 list to determine what can be linked. Hosts can inject a smaller set per
 profile through [WebApiModules](../../crates/script/webapi/README.md).
@@ -301,16 +301,32 @@ HTMLCanvasElement retains its width, height and getContext method.
 Unregistered contexts return null. DOMRect, CSS transforms, other context
 factories, the image decoder and the host display canvas remain independent.
 
+### XML parsing
+
+The default build registers the XML parser. The minimal and script-free
+presets also keep it for SVG images unless you select `--no-svg`.
+Use `--xml` to keep XML parsing without SVG rendering, or `--no-xml` to
+keep just HTML parsing. A custom `RECHROM_WEB_MODULES` list includes the
+parser by naming `xml`.
+
+HTML parsing, inline SVG and MathML namespaces, XML serialization and
+`DOMParser.parseFromString(..., "text/html")` work without the XML parser.
+When XML is omitted, other DOMParser types raise `NotSupportedError`.
+Standalone SVG navigation, SVG image decoding, external SVG use references
+and writing SVG markup to the clipboard require the parser. Inline SVG
+rendering still depends on the SVG module.
+
 ### SVG
 
 The standard preset renders SVG and registers `web_modules::SVGDOM`.
 Use these options to choose the scope independently of bitmap decoding.
 
-| Build options | Inline SVG and SVG images | SVG DOM bindings |
+| Build options | Inline SVG / SVG images | SVG DOM bindings |
 | --- | --- | --- |
 | Default or `--svg` | Yes | Yes |
 | `--minimal-web-api` or `--no-svg-dom` | Yes | No |
 | `--minimal-web-api --svg-dom` | Yes | Yes |
+| `--no-xml` | Yes / No | Yes |
 | `--no-svg` | No | No |
 
 Without SVG DOM bindings, SVG nodes use the ordinary `Element` prototype.

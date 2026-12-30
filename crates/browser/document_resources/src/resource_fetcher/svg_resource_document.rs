@@ -29,7 +29,7 @@ impl DocumentResourceFetcher {
     /// Start the SVGResourceDocumentContent fetches the Document's use
     /// elements requested since the last pass. Returns how many started.
     pub fn QueueSVGResourceDocuments(&self) -> usize {
-        if foundation::WEB_MODULES.svg.is_none() {
+        if foundation::SVG_DOCUMENTS.is_none() {
             return 0;
         }
         let urls = self
@@ -91,7 +91,7 @@ impl DocumentResourceFetcher {
     }
 
     pub fn HasPendingSVGResourceDocuments(&self) -> bool {
-        if foundation::WEB_MODULES.svg.is_none() {
+        if foundation::SVG_DOCUMENTS.is_none() {
             return false;
         }
         !self.pending_svg_resource_documents.borrow().is_empty()
@@ -106,7 +106,7 @@ impl DocumentResourceFetcher {
         &self,
         client: &mut dyn super::DocumentResourceFetcherClient,
     ) -> usize {
-        if foundation::WEB_MODULES.svg.is_none() {
+        if foundation::SVG_DOCUMENTS.is_none() {
             return 0;
         }
         let mut finished = Vec::new();
@@ -136,7 +136,7 @@ impl DocumentResourceFetcher {
             let document = owner.GetDocumentMut();
             let parsed = markup
                 .ok()
-                .map(|markup| html_parser::dom_parser::ParseSVGResourceDocument(document, &markup));
+                .and_then(|markup| html_parser::dom_parser::ParseSVGResourceDocument(document, &markup));
             document.DidLoadSVGResourceDocument(&url, parsed);
             drop(owner);
             client.Host().InvalidateLifecycle(foundation::LifecycleInvalidation::STYLE);

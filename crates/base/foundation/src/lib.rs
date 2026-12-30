@@ -34,7 +34,7 @@ pub use path_forward::{Path, PointAndTangent};
 pub use physical_conversions::{ToFlooredPoint, ToFlooredSize, ToRoundedPoint, ToRoundedSize};
 pub use physical_rect::PhysicalRect;
 pub use physical_rect::{SnapSizeToPixel, ToPixelSnappedRect};
-pub use web_capabilities::{SvgRendering, WebApiModules, WEB_MODULES};
+pub use web_capabilities::{SvgRendering, WebApiModules, SVG_DOCUMENTS, WEB_MODULES};
 
 pub const RULE_NONZERO: WindRule = WindRule::RULE_NONZERO;
 

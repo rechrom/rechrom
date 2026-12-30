@@ -444,15 +444,22 @@ mod tests {
     }
 
     #[test]
-    fn incomplete_utf8_at_eof_and_unsupported_encodings_are_diagnostic_errors() {
-        assert!(DiagnosticHTMLScanner::new("unsupported", true).is_err());
+    fn unknown_labels_use_utf8_and_incomplete_sequences_are_replaced_at_eof() {
+        let mut fallback = DiagnosticHTMLScanner::new("unsupported", true).unwrap();
+        fallback.AppendBytes("<img src='中.png'>".as_bytes()).unwrap();
+        fallback.FinishBytes().unwrap();
+        assert_eq!(drain(&mut fallback).observations[0].raw_src, "中.png");
+
         let mut scanner = DiagnosticHTMLScanner::new("utf-8", true).unwrap();
         scanner.AppendBytes(&[0xf0, 0x9f]).unwrap();
         let result = scanner.Scan(8);
         assert_eq!(result.bytes_fed, 2);
         assert_eq!(result.consumed_utf16, 0);
         assert!(!result.work_pending);
-        assert!(scanner.FinishBytes().is_err());
+        scanner.FinishBytes().unwrap();
+        let eof = scanner.Scan(8);
+        assert!(eof.finished);
+        assert_eq!(eof.consumed_utf16, 1); // One U+FFFD for the truncated sequence.
     }
 
     #[test]

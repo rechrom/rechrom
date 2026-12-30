@@ -2247,7 +2247,7 @@ pub(crate) fn OpenUrlWithDefaultLoader(
     let mut page = Page::CreateWithThreads(
         loader,
         images,
-        crate::document_image_decoder(foundation::WEB_MODULES.svg, &host),
+        crate::document_image_decoder(foundation::SVG_DOCUMENTS, &host),
         host,
         Some(ScriptEnvironment {
             runtime: crate::ScriptRuntimeProvider::create_runtime(

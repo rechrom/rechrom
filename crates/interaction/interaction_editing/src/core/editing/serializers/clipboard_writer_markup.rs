@@ -12,6 +12,7 @@ use crate::core::editing::serializers::{markup_accumulator, markup_formatter::Re
 /// HTMLDocument). None when the XML parser produced no Document.
 pub fn CreateClipboardWriterMarkup(markup: &str, url: &str, svg: bool) -> Option<String> {
     let mut document = if svg {
+        foundation::WEB_MODULES.xml?;
         html_parser::xml_document_parser::ParseSVGDocumentBytes(markup.as_bytes()).ok()?
     } else {
         html_parser::html_parser::ParseHTML(markup)

@@ -5,8 +5,8 @@
 //! Document node of the calling Window's arena with no browsing context; the
 //! HTML or XML parser builds its tree into it, and its scripts never run.
 use crate::{
+    document_parser::{XMLParserFactory, XML_PARSER},
     html_parser::{InertHTMLParserHost, ParseHTMLIntoDocument},
-    xml_document_parser::XMLDocumentParserState,
 };
 use dom::{
     dom_mutation::{DOMMutation, DOMMutationError},
@@ -40,27 +40,41 @@ pub fn ParseFromString(
         "image/svg+xml" => DOMDocumentType::kSVG,
         _ => DOMDocumentType::kXML,
     };
+    // Reject unavailable types before allocating a node in the caller's arena.
+    let xml = if kind == DOMDocumentType::kHTML {
+        None
+    } else {
+        Some(XML_PARSER.ok_or(DOMException {
+            kind: DOMExceptionKind::NotSupportedError,
+            message: "XML parsing unavailable",
+        })?)
+    };
     let created = document.CreateXMLDocument(kind);
     debug_assert_eq!(document.Node(created).Id(), mutation.child_node_id);
     // cpp: dom_parser.cc:43: DOMParser never parses declarative shadow
     // roots (Document.parseHTMLUnsafe sets true, document.cc:10234).
     let created_handle = document.NodeHandle(created);
     document.setAllowDeclarativeShadowRoots(created_handle, false);
-    let markup = match &mutation.utf16_value {
-        Some(units) => String::from_utf16_lossy(units),
-        None => mutation.value.clone(),
-    };
-    if kind == DOMDocumentType::kHTML {
+    if let Some(create) = xml {
+        let decoded = mutation
+            .utf16_value
+            .as_ref()
+            .map(|units| String::from_utf16_lossy(units));
+        ParseXMLIntoDocument(
+            document,
+            created,
+            decoded.as_deref().unwrap_or(&mutation.value),
+            create,
+        );
+    } else {
         // Document::SetContentFromDOMParser (document.cc:1978-2024): the
         // fast path is an optimization of SetContent, whose result it must
         // equal (document.cc:2005-2010); the full parser is used here.
         let units = match &mutation.utf16_value {
             Some(units) => units.to_vec(),
-            None => markup.encode_utf16().collect(),
+            None => mutation.value.encode_utf16().collect(),
         };
         ParseHTMLIntoDocument(document, created, &units);
-    } else {
-        ParseXMLIntoDocument(document, created, &markup);
     }
     document.SetMimeType(created, mime_type.to_owned());
     Ok(created)
@@ -71,22 +85,28 @@ pub fn ParseFromString(
 /// builds an SVG XMLDocument whose content is the response data). The
 /// Document is a node of `document`'s arena with no browsing context, as a
 /// DOMParser Document is; its scripts never run. Returns the Document node.
-pub fn ParseSVGResourceDocument(document: &mut PersistentDocument, markup: &str) -> usize {
+pub fn ParseSVGResourceDocument(document: &mut PersistentDocument, markup: &str) -> Option<usize> {
+    let create = XML_PARSER?;
     let created = document.CreateXMLDocument(DOMDocumentType::kSVG);
     let created_handle = document.NodeHandle(created);
     document.setAllowDeclarativeShadowRoots(created_handle, false);
-    ParseXMLIntoDocument(document, created, markup);
+    ParseXMLIntoDocument(document, created, markup, create);
     document.SetMimeType(created, "image/svg+xml".to_owned());
-    created
+    Some(created)
 }
 
 /// Document::SetContent for an XMLDocument (XMLDocumentParser over the new
 /// Document): a fatal error stops the parse and XMLErrors::
 /// InsertErrorMessageBlock reports it in the Document
 /// (xml_document_parser.cc EndDocument -> InsertErrorMessageBlock).
-fn ParseXMLIntoDocument(document: &mut PersistentDocument, target: usize, markup: &str) {
+fn ParseXMLIntoDocument(
+    document: &mut PersistentDocument,
+    target: usize,
+    markup: &str,
+    create: XMLParserFactory,
+) {
     let mut host = InertHTMLParserHost;
-    let mut parser = XMLDocumentParserState::ForDocumentNode(document, target);
+    let mut parser = create(document, Some(target));
     parser.Append(markup);
     parser.FinishInput();
     let mut error = None;
