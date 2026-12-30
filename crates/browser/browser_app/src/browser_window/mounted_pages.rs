@@ -39,6 +39,7 @@ impl BrowserWindow {
                         ..Default::default()
                     },
                     format!("browser://mount/{id}"),
+                    options.title,
                     true,
                     false,
                 )?;

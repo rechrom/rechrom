@@ -4,8 +4,8 @@ import { memorySnapshot } from '../../../crates/platform/platform_web/memory.js'
 
 function sample() {
   const children = [
-    { name: 'Page', id: 2, liveBytes: 20, directBytes: 20, children: [] },
-    { name: 'Page', id: 3, liveBytes: 30, directBytes: 10, children: [
+    { name: 'Page', title: 'Browser controls', id: 2, liveBytes: 20, directBytes: 20, children: [] },
+    { name: 'Page', title: 'Example', id: 3, liveBytes: 30, directBytes: 10, children: [
       { name: 'DOM', id: 4, liveBytes: 20, directBytes: 20, children: [] },
     ] },
   ];
@@ -44,6 +44,8 @@ test('each owner occurs once and only leaves contribute bytes', () => {
   assert.equal(sum(json.ledger), 100);
   const browser = json.ledger.children[0].children[0].children[0];
   assert.deepEqual(browser.children.slice(0, 2).map(c => c.id), [2, 3]);
+  assert.deepEqual(browser.children.slice(0, 2).map(c => c.title), ['Browser controls', 'Example']);
+  assert.ok(!('title' in browser.children[1].children[0]));
   assert.deepEqual(leaves, [
     ['Page', 20], ['DOM', 20], ['Self', 10], ['Self', 5],
     ['UnattributedRust', 12], ['OtherWASI', 13], ['OutsideWASI', 20],

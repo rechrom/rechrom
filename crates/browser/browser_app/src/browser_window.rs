@@ -688,6 +688,7 @@ impl BrowserWindow {
                 inspector: Default::default(),
                 document: TOOLBAR,
                 url: "browser://toolbar".into(),
+                initial_title: "Browser controls".into(),
                 viewport: viewport.widget(),
                 request: loader::network::URLRequest {
                     url: crate::engine::data_url(&toolbar_document),
@@ -964,6 +965,7 @@ impl BrowserWindow {
         viewport: Viewport,
         request: loader::network::URLRequest,
         url: String,
+        initial_title: String,
         controls: bool,
         transparent: bool,
     ) -> io::Result<Handle> {
@@ -982,6 +984,7 @@ impl BrowserWindow {
             load_favicon: tab.is_some(),
             document,
             url,
+            initial_title,
             viewport,
             request,
             scripting: (!controls || document.0 == crate::mount::MOUNTED) && self.context.script.is_some(),
@@ -1338,6 +1341,7 @@ impl BrowserWindow {
             viewport,
             request,
             tab.contents.status.location.clone(),
+            tab.contents.status.title.clone(),
             false,
             std::env::var("RECHROM_TRANSPARENT_BACKGROUND").as_deref() == Ok("1"),
         ) {
@@ -1720,6 +1724,7 @@ impl BrowserWindow {
                             ..Default::default()
                         },
                         "browser://validation-message".into(),
+                        "Validation message".into(),
                         true,
                         true,
                     )?;
@@ -1814,6 +1819,11 @@ impl BrowserWindow {
                 ..Default::default()
             },
             "browser://popup".into(),
+            match kind {
+                MenuKind::Browser => "Browser menu",
+                MenuKind::Tabs => "Tab menu",
+                MenuKind::Site => "Site information",
+            }.into(),
             true,
             true,
         )?;
@@ -2485,6 +2495,7 @@ impl BrowserWindow {
                 ..Default::default()
             },
             "browser://select-popup".into(),
+            "Select menu".into(),
             true,
             true,
         ) {

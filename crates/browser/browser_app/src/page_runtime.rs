@@ -807,6 +807,7 @@ pub(crate) struct Params {
     pub inspector: Arc<crate::inspection::Inspector>,
     pub document: Document,
     pub url: String,
+    pub initial_title: String,
     pub viewport: Viewport,
     pub request: loader::network::URLRequest,
     pub scripting: bool,
@@ -880,7 +881,7 @@ pub(crate) fn spawn(renderer: &RendererRuntime, params: Params) -> io::Result<Ha
     let impl_frames = params.frames.clone();
     let impl_events = params.events.clone();
     let impl_raster_executor = renderer.raster.clone();
-    let page_allocator = params.context.memory_allocator.child("Page");
+    let page_allocator = params.context.memory_allocator.child_with_title("Page", &params.initial_title);
     let raster_allocator = page_allocator.child("CompositorRaster");
     let impl_viewport = params.viewport;
     let panic_reporter = reporter.clone();
@@ -4467,8 +4468,16 @@ fn document_sequence(
             if loading || changed || status_title_key != Some(title_key) {
                 status_title_key = Some(title_key);
                 let title = title(&page);
-                changed |= title != status.title;
-                status.title = title;
+                if title != status.title {
+                    // Publish the Page's own title on the document sequence.
+                    // Trusted controls keep their embedder-supplied names.
+                    if !params.controls {
+                        let label = if title.is_empty() { &params.initial_title } else { &title };
+                        page.memory_allocator().set_title(label);
+                    }
+                    changed = true;
+                    status.title = title;
+                }
             }
             if changed {
                 status.location = url;

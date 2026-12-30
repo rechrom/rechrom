@@ -751,6 +751,13 @@ the largest sampled total, direct peak or individual child peak it has seen.
 Short-lived children and overlapping peaks between samples can be missed.
 The optional global observer still records its peak on allocation.
 
+The application publishes a Page's display title alongside its stable
+`name` and `id`. The document sequence supplies title changes. System pages
+have a fixed name from creation, including `Browser controls`, `Memory panel`
+and `DevTools`. Embedders can name their own trusted pages with
+`PageOptions::new(html).with_title("Downloads")`. Memory sampling reads
+only the published string and holds no reference to the document.
+
 ### Host observations
 
 `application.memory_report()` and `BrowserContext::memory_report()` pair the

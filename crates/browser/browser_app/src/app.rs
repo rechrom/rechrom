@@ -216,7 +216,7 @@ impl Application {
         };
         let close = send("memory.close");
         let sample = send("memory.sample");
-        let mut options = crate::PageOptions::new(html).on_action(move |action| {
+        let mut options = crate::PageOptions::new(html).with_title("Memory panel").on_action(move |action| {
             if action == "close" {
                 close();
             }

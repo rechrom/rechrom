@@ -59,6 +59,9 @@ impl Counters {
 pub struct MemoryStats {
     pub id: usize,
     pub name: String,
+    /// The owner's latest display title, independent of its stable name and ID.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     pub live_bytes: usize,
     /// Direct peaks are tracked on allocation. A subtree retains the largest
     /// observed total or individual peak. Overlap between samples can be missed.
@@ -98,13 +101,18 @@ struct Tree {
     capture: Option<Capture>,
 }
 
+struct NodeDetails {
+    title: Option<Box<str>>,
+    children: Vec<Weak<Node>>,
+}
+
 struct Node {
     id: usize,
     name: String,
     // Keep the path visible while a descendant survives its original owner.
     // Allocation and release never follow this link.
     parent: MemoryAllocator,
-    children: Mutex<Vec<Weak<Node>>>,
+    details: Mutex<NodeDetails>,
     counters: Counters,
     tree: Arc<Tree>,
     custom_backend: Option<Backend>,
@@ -118,7 +126,7 @@ pub struct MemoryAllocator(Option<Arc<Node>>);
 
 impl MemoryAllocator {
     pub fn new(name: impl Into<String>) -> Self {
-        Self::default().attach(name.into(), None, None)
+        Self::default().attach(name.into(), None, None, None)
     }
 
     /// Provide the enclosing heap's requested bytes at report time. Use one
@@ -128,7 +136,7 @@ impl MemoryAllocator {
         name: impl Into<String>,
         read: impl Fn() -> HeapUsage + Send + Sync + 'static,
     ) -> Self {
-        Self::default().attach(name.into(), None, Some(Box::new(read)))
+        Self::default().attach(name.into(), None, Some(Box::new(read)), None)
     }
 
     pub fn with_backend(
@@ -143,7 +151,15 @@ impl MemoryAllocator {
         let Some(parent) = &self.0 else {
             return Self::default();
         };
-        self.attach(name.into(), parent.custom_backend.clone(), None)
+        self.attach(name.into(), parent.custom_backend.clone(), None, None)
+    }
+
+    /// Set the title before the child is visible to concurrent samplers.
+    pub fn child_with_title(&self, name: impl Into<String>, title: &str) -> Self {
+        let Some(parent) = &self.0 else {
+            return Self::default();
+        };
+        self.attach(name.into(), parent.custom_backend.clone(), None, Some(title.into()))
     }
 
     /// Aggregate this branch in the same tree while routing its allocations
@@ -154,7 +170,7 @@ impl MemoryAllocator {
         name: impl Into<String>,
         backend: impl Allocator + Send + Sync + 'static,
     ) -> Self {
-        self.attach(name.into(), Some(Arc::new(backend)), None)
+        self.attach(name.into(), Some(Arc::new(backend)), None, None)
     }
 
     fn attach(
@@ -162,6 +178,7 @@ impl MemoryAllocator {
         name: String,
         custom_backend: Option<Backend>,
         capture: Option<Capture>,
+        title: Option<Box<str>>,
     ) -> Self {
         let tree = match &self.0 {
             Some(parent) => parent.tree.clone(),
@@ -174,13 +191,13 @@ impl MemoryAllocator {
             id: tree.next_id.fetch_add(1, Relaxed),
             name,
             parent: self.clone(),
-            children: Mutex::default(),
+            details: Mutex::new(NodeDetails { title, children: Vec::new() }),
             counters: Counters::new(),
             tree,
             custom_backend,
         });
         if let Some(parent) = &self.0 {
-            let mut children = parent.children.lock().unwrap();
+            let children = &mut parent.details.lock().unwrap().children;
             children.retain(|entry| entry.strong_count() != 0);
             children.push(Arc::downgrade(&node));
         }
@@ -209,6 +226,17 @@ impl MemoryAllocator {
 
     pub fn id(&self) -> Option<usize> {
         self.0.as_ref().map(|node| node.id)
+    }
+
+    /// Publish text only. Snapshots must never call back into an owner or
+    /// prolong its lifetime, even when a child survives its original scope.
+    pub fn set_title(&self, title: &str) {
+        if let Some(node) = &self.0 {
+            let mut details = node.details.lock().unwrap();
+            if details.title.as_deref() != Some(title) {
+                details.title = Some(title.into());
+            }
+        }
     }
 
     pub fn stats(&self) -> Option<MemoryStats> {
@@ -256,13 +284,12 @@ impl MemoryAllocator {
 impl Node {
     fn stats(&self, custom: &mut bool) -> MemoryStats {
         *custom |= self.custom_backend.is_some();
-        let owners: Vec<_> = self
-            .children
-            .lock()
-            .unwrap()
-            .iter()
-            .filter_map(Weak::upgrade)
-            .collect();
+        let (title, owners) = {
+            let details = self.details.lock().unwrap();
+            let title = details.title.as_deref().map(str::to_owned);
+            let owners: Vec<_> = details.children.iter().filter_map(Weak::upgrade).collect();
+            (title, owners)
+        };
         let direct_bytes = self.counters.live.load(Relaxed);
         let mut live_bytes = direct_bytes;
         let mut child_peak = 0;
@@ -278,6 +305,7 @@ impl Node {
         MemoryStats {
             id: self.id,
             name: self.name.clone(),
+            title,
             live_bytes,
             peak_bytes,
             direct_bytes,

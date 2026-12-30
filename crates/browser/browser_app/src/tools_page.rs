@@ -163,7 +163,7 @@ fn open(endpoint: &CdpEndpoint, html: String) -> Result<MountedPage, CdpError> {
         let _ = sender.send(Command::Page(request));
     })?;
     let sender = endpoint.commands.clone();
-    let mut options = PageOptions::new(html).on_action(move |control| {
+    let mut options = PageOptions::new(html).with_title("DevTools").on_action(move |control| {
         if control == "close" {
             let _ = sender.send(Command::Page(Request::Close(id)));
         }

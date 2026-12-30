@@ -83,12 +83,18 @@ A host can send the heap alone or include it under a capacity root with
 `kind: "heap"`. The optional `budget` describes `usedBytes`, `limitBytes`,
 `availableBytes` and optionally `growthBytes`, `estimated` and `pressure`.
 Hosts without a known budget can omit it. The client shows unknown values
-as dashes. The Web adapter translates the existing SDK ledger, leaving the
-public `memoryStats()` format unchanged.
+as dashes.
+
+Each `Page` owner can supply a `title` in both the SDK ledger and the panel.
+Tabs start with their site host or a local name, then publish the document
+title as it changes. Browser controls, menus and tools have names from
+creation. A single tab with the toolbar and Memory panel open normally
+shows three Page owners. Filter by title or by allocator ID, e.g. `Page #69`.
 
 The table switches between heap and capacity. Self is direct storage, Total includes children and Change
 compares Total with one pinned baseline. Rows match by allocator ID within
-the same instance. Page numbers are allocator IDs, independent of tab IDs.
+the same instance. Duplicate titles and untitled owners show allocator IDs.
+These IDs are independent of tab IDs and remain available in row tooltips.
 Automatic refresh keeps at most 60 pairs of summary values and two snapshots.
 Pause stops the panel timer. A separate host may continue requesting stats.
 

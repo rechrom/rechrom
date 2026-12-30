@@ -38,7 +38,7 @@ def check(browser, url):
                 const js = module || url.endsWith('/script.js');
                 const body = module ? '/*' + 'x'.repeat(128 * 1024) + '*/ export const ready = true;' :
                     js ? 'window.payload = "' + 'a'.repeat(256 * 1024) + '";' :
-                    '<!doctype html><!--' + 't'.repeat(32768) + '--><style>p{color:navy}</style>' +
+                    '<!doctype html><title>Heap fixture</title><!--' + 't'.repeat(32768) + '--><style>p{color:navy}</style>' +
                     '<script src="/script.js"></script><script type="module">import "/dependency.js"</script>' +
                     '<img src="/tile.svg" width="100" height="100">' +
                     '<a href="#target" style="position:fixed;inset:0;display:block">Link</a>' +
@@ -54,6 +54,7 @@ def check(browser, url):
                     '  channel.port2.postMessage(record.target.getAttribute("data-ready"));' +
                     '}); if (value !== "yes") throw new Error("message delivery");' +
                     'await fetch("/begin-edits");' +
+                    'document.title = "Edited fixture";' +
                     'const text = el.firstChild;' +
                     'for (let i = 0; i < 256; ++i) text.replaceData(0, text.length, "a".repeat(4092) + String(1000+i));' +
                     'let remaining = 4096; channel.port1.onmessage = () => {' +
@@ -96,7 +97,7 @@ def check(browser, url):
             const owned = (node, name) => node.name === name ? node.bytes ?? node.totalBytes :
                 (node.children ?? []).reduce((total, child) => total + owned(child, name), 0);
             const owners = browser.children.filter(c => c.name === 'Page').map(p => ({
-                id: p.id, text: owned(p, 'CharacterData'), body: owned(p, 'ResponseBody'),
+                id: p.id, title: p.title, text: owned(p, 'CharacterData'), body: owned(p, 'ResponseBody'),
                 source: owned(p, 'SourceMetadata'), rules: owned(p, 'ParsedRules'),
                 strings: owned(p, 'BlinkString'), projection: owned(p, 'CSSOM'),
                 fragments: owned(p, 'FragmentPaint'), bindings: owned(p, 'HostFunctions'),
@@ -122,6 +123,7 @@ def check(browser, url):
             window.last?.canvas > 0 && last.pages.length === 2 && last.wasiHeap.skiaNetUsableBytes > 0 &&
             last.owners.some(p => p.script > 0) && last.owners.every(p => p.fragments > 0)""")
         before = page.evaluate("sample()")
+        assert {p["title"] for p in before["owners"]} == {"Browser controls", "Blank page"}
         page.keyboard.press("Control+t")
         page.wait_for_function("document.title.endsWith('about:home')")
         page.evaluate("app.navigate('https://fixture.test/')")
@@ -142,6 +144,7 @@ def check(browser, url):
             .getImageData(40, 130, 1, 1).data.join() === '10,90,200,255'""")
         loaded = page.evaluate("sample()")
         content, = [p for p in loaded["owners"] if p["id"] not in before["pages"]]
+        assert content["title"] == "Heap fixture", content
         # Anchor default actions cache their target and document. A sanitizer
         # owned by the document must not keep those actions alive on close.
         page.mouse.move(320, 250)
@@ -149,6 +152,8 @@ def check(browser, url):
         page.evaluate("runEdits()")
         page.wait_for_function("window.edited !== undefined")
         assert page.evaluate("window.edited") == "/edits-complete/4096/1255"
+        page.wait_for_function("""id => last.owners.some(p =>
+            p.id === id && p.title === 'Edited fixture')""", arg=content["id"])
         edited = page.evaluate("sample()")
         current, = [p for p in edited["owners"] if p["id"] == content["id"]]
         # One 4096-unit replacement needs 8 KiB of UTF-16 and its rendering

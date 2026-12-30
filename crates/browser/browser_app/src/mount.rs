@@ -47,6 +47,7 @@ pub(crate) type Action = Arc<dyn Fn(&str) + Send + Sync>;
 #[derive(Clone)]
 pub struct PageOptions {
     pub(crate) html: String,
+    pub(crate) title: String,
     pub(crate) action: Action,
     pub(crate) host: Option<Action>,
 }
@@ -55,9 +56,19 @@ impl PageOptions {
     pub fn new(html: impl Into<String>) -> Self {
         Self {
             html: html.into(),
+            title: "Mounted page".into(),
             action: Arc::new(|_| {}),
             host: None,
         }
+    }
+
+    /// Name this trusted page in memory reports, including before its first frame.
+    pub fn with_title(mut self, title: &str) -> Self {
+        let title = title.trim();
+        if !title.is_empty() {
+            self.title = title.chars().take(100).collect();
+        }
+        self
     }
 
     pub fn on_action(mut self, action: impl Fn(&str) + Send + Sync + 'static) -> Self {

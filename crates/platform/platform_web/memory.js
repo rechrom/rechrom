@@ -1,11 +1,13 @@
 // One WebAssembly memory backs one Browser. Only the Web host knows that
 // Browser allocations go through Rust Global and Rust System through WASI.
 // Only leaves have bytes. Summing them once must recover every subtotal.
-function owner({ name, id, liveBytes, directBytes, children }) {
-  if (!children.length) return { name, id, bytes: directBytes };
+function owner({ name, id, title, liveBytes, directBytes, children }) {
+  const node = { name, id };
+  if (title) node.title = title;
+  if (!children.length) return { ...node, bytes: directBytes };
   const parts = children.map(owner);
   if (directBytes) parts.push({ name: 'Self', bytes: directBytes });
-  return { name, id, totalBytes: liveBytes, children: parts };
+  return { ...node, totalBytes: liveBytes, children: parts };
 }
 
 function split(name, totalBytes, part, remainder) {

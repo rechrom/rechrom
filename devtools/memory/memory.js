@@ -44,10 +44,6 @@ function direct(n) {
   if (!n.children) return n.bytes;
   return size(n.children.find(c => c.name === 'Self'));
 }
-function label(n) {
-  if (n.name !== 'Page') return n.name;
-  return 'Page #' + n.id + (n.id === panelId ? ' · Memory panel' : '');
-}
 // A host may send just a heap tree. Extra capacity and budget data are
 // optional, e.g. for hosts that do not impose a fixed memory limit.
 function prepare(sample) {
@@ -72,8 +68,15 @@ function merge(a, b) {
     names.set(child.name, (names.get(child.name) || 0) + 1);
     children.push(child);
   }
-  for (const c of children) if (names.get(c.name) > 1) c.name += ' #' + c.id;
-  return { id:key(n), name:label(n), total:size(b), self:b ? direct(b) : 0,
+  // Show IDs for duplicates, but keep every Page searchable by its ID.
+  for (const c of children) if (names.get(c.name) > 1) c.name = c.pageLabel || c.name + ' #' + c.id;
+  let name = n.name, pageLabel;
+  if (name === 'Page') {
+    const title = n.title || (n.id === panelId ? 'Memory panel' : '');
+    pageLabel = 'Page #' + n.id + (title ? ' · ' + title : '');
+    name = title ? 'Page · ' + title : pageLabel;
+  }
+  return { id:key(n), name, pageLabel, total:size(b), self:b ? direct(b) : 0,
     delta:size(b) - size(a), gone:!b, children };
 }
 function compare(x, y) {
@@ -88,7 +91,8 @@ function drawTree() {
   const retained = new Set([key(current.ledger)]);
   function filtered(node, inherited) {
     retained.add(node.id);
-    const match = inherited || node.name.toLowerCase().includes(query);
+    const match = inherited || node.name.toLowerCase().includes(query) ||
+      node.pageLabel?.toLowerCase().includes(query);
     node.children = node.children.filter(c => filtered(c, match)).sort(compare);
     return (match && (!changes || node.delta !== 0)) || node.children.length > 0;
   }
@@ -130,7 +134,7 @@ function drawTree() {
     row.el.setAttribute('aria-level', String(depth + 1));
     if (row.branch) row.el.setAttribute('aria-expanded', String(expanded));
     else row.el.removeAttribute('aria-expanded');
-    row.el.title = node.name + ' · ' + node.total + ' B · Self ' + node.self + ' B' +
+    row.el.title = (node.pageLabel || node.name) + ' · ' + node.total + ' B · Self ' + node.self + ' B' +
       (baseline ? ' · Change ' + node.delta + ' B' : '') + (node.gone ? ' · Released' : '');
     row.name.style.paddingLeft = (4 + depth * (globalThis.innerWidth < 320 ? 5 : 12)) + 'px';
     text(row.name, node.name);
