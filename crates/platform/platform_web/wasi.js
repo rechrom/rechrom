@@ -1,3 +1,8 @@
+// Workers start at different times. Capture each origin once, since repeated
+// reads in WebKit can make even a monotonic timestamp go backwards.
+const timeOrigin = performance.timeOrigin;
+export const nowMs = () => timeOrigin + performance.now();
+
 // WASI preview 1 services used by Rust std in a dedicated Worker. There are no
 // preopened directories, environment variables or inherited socket descriptors.
 export function wasiImports(memory, counters, send) {
@@ -6,8 +11,7 @@ export function wasiImports(memory, counters, send) {
   const decoder = new TextDecoder();
   const sleeper = new Int32Array(new SharedArrayBuffer(4));
   const clock = id => id === 0 ? BigInt(Date.now()) * 1000000n :
-    BigInt(Math.floor(performance.timeOrigin * 1000)) * 1000n +
-    BigInt(Math.floor(performance.now() * 1000000));
+    BigInt(Math.floor(nowMs() * 1000000));
   function emptySizes(count, size) {
     view().setUint32(count, 0, true);
     view().setUint32(size, 0, true);
@@ -34,6 +38,8 @@ export function wasiImports(memory, counters, send) {
       args_get: () => 0,
       environ_sizes_get: emptySizes,
       environ_get: () => 0,
+      // The independent DevTools reactor still imports the Preview 1 clock.
+      // The browser reactor handles this call in platform_web/src/clock.rs.
       clock_time_get(id, precision, ptr) {
         if (id !== 0 && id !== 1) return 58;
         view().setBigUint64(ptr, clock(id), true);

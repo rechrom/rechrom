@@ -2,6 +2,9 @@ import { memorySnapshot } from './memory.js';
 import { createTextInput } from './text_input.js';
 export { createTextInput };
 
+// Use a stable origin for frame and input timestamps sent to the workers.
+const timeOrigin = performance.timeOrigin;
+
 // The default transport only receives anonymous same-origin GETs. A custom
 // transport gets one prepared HTTP exchange, including duplicate fields.
 const localFetch = {
@@ -58,7 +61,7 @@ function touchHistory(event, x, y) {
     data[n++] = sample.width / 2;
     data[n++] = sample.height / 2;
     data[n++] = sample.pressure;
-    data[n++] = (performance.timeOrigin + sample.timeStamp) / 1000;
+    data[n++] = (timeOrigin + sample.timeStamp) / 1000;
   }
   if (n) return new Uint8Array(data.buffer, 0, n * Float64Array.BYTES_PER_ELEMENT);
 }
@@ -149,7 +152,7 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
       const sorted = intervals.slice().sort((a, b) => a - b);
       interval = sorted[(sorted.length - 1) >> 1];
     }
-    ui.postMessage({ type: 'frame', timestamp: (performance.timeOrigin + t) / 1000, interval });
+    ui.postMessage({ type: 'frame', timestamp: (timeOrigin + t) / 1000, interval });
   }
   const post = (type, args = [], strings = []) => ui.postMessage({ type, args, strings });
   function sendBrowserMessage({ type, payload = '' }) {
@@ -309,7 +312,7 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
   for (const event of ['pointerup', 'keydown']) canvas.addEventListener(event, resumeAudio, { signal });
   signal.addEventListener('abort', () => audioContext?.close().catch(() => {}));
   function playAudio({ samples, rate, time }, next) {
-    if (performance.timeOrigin + performance.now() - time > 150) return 0;
+    if (timeOrigin + performance.now() - time > 150) return 0;
     try {
       const ctx = audioContext ??= new AudioContext();
       if (ctx.state !== 'running') return 0;
@@ -520,7 +523,7 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
     on(name, e => {
       const touch = e.pointerType === 'touch';
       if (touch ? kind === 3 || kind === 4 : !e.isPrimary || kind >= 5) return;
-      const delivery = touch && (performance.timeOrigin + performance.now()) / 1000;
+      const delivery = touch && (timeOrigin + performance.now()) / 1000;
       if (kind === 1) {
         if (e.isPrimary) {
           const focused = canvas.ownerDocument.activeElement;
@@ -532,7 +535,7 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
       if (touch) {
         const x = e.offsetX, y = e.offsetY;
         const args = [kind, e.pointerId, x, y, e.width / 2, e.height / 2, e.pressure,
-          flags(e), (performance.timeOrigin + e.timeStamp) / 1000, delivery, 1 / interval];
+          flags(e), (timeOrigin + e.timeStamp) / 1000, delivery, 1 / interval];
         const data = kind === 0 ? touchHistory(e, x, y) : undefined;
         if (data) ui.postMessage({ type: 'touch', args, data }, [data.buffer]);
         else {
@@ -548,7 +551,7 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
     e.preventDefault();
     const unit = e.deltaMode === 2 ? canvas.clientHeight : 1;
     post('wheel', [e.offsetX, e.offsetY, e.deltaX * unit, e.deltaY * unit, e.deltaMode !== 1,
-      flags(e), (performance.timeOrigin + e.timeStamp) / 1000]);
+      flags(e), (timeOrigin + e.timeStamp) / 1000]);
   });
   await ready.promise;
   return browser;

@@ -4,6 +4,7 @@
 
 pub use skia::src::ports::SkMemory_malloc::skia_net_usable_bytes;
 
+mod clock;
 mod script_runtime;
 pub use script_runtime::WebScriptRuntimeProvider;
 mod fetch;

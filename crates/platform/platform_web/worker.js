@@ -1,6 +1,6 @@
 import { textCodecImports } from './text_codec.js';
 import { fontImports } from './fonts.js';
-import { wasiImports } from './wasi.js';
+import { nowMs, wasiImports } from './wasi.js';
 
 let api, memory, counters, timer;
 const decoder = new TextDecoder();
@@ -46,6 +46,8 @@ function keyboardTraits(kind, mode, action) {
 }
 
 const rechrom = {
+  now_ms: nowMs,
+  realtime_ms: Date.now,
   wake() {
     if (!Atomics.exchange(counters, 1, 1)) send({ type: 'wake' });
   },
@@ -191,7 +193,7 @@ function audioImports() {
       audible ||= view.some(value => value !== 0);
       if (!audible) return;
       const samples = view.slice();
-      send({ type: 'audioOutput', samples, rate, time: performance.timeOrigin + performance.now() }, [samples.buffer]);
+      send({ type: 'audioOutput', samples, rate, time: nowMs() }, [samples.buffer]);
     },
   };
 }
@@ -334,7 +336,7 @@ self.onmessage = async ({ data: msg }) => {
         break;
       case 'frame':
         Atomics.store(counters, 2, 0);
-        api.frame(msg.timestamp, (performance.timeOrigin + performance.now()) / 1000, msg.interval);
+        api.frame(msg.timestamp, nowMs() / 1000, msg.interval);
         break;
       case 'resource':
         input(msg.data);
@@ -360,10 +362,10 @@ self.onmessage = async ({ data: msg }) => {
       case 'touch':
         if (msg.data) input(msg.data);
         api.touch(...msg.args, msg.data?.byteLength ?? 0,
-          (performance.timeOrigin + performance.now()) / 1000, msg.request ?? 0);
+          nowMs() / 1000, msg.request ?? 0);
         break;
       case 'wheel':
-        api.wheel(...msg.args, (performance.timeOrigin + performance.now()) / 1000);
+        api.wheel(...msg.args, nowMs() / 1000);
         break;
       case 'memory_close':
         api.memory_close?.(...msg.args);

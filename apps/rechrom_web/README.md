@@ -1082,6 +1082,13 @@ owns the application event loop. A thread created by the engine runs
 `wasi_thread_start` in another worker with that memory. The outer UI thread
 does not block on Rust. The host supplies animation frames on demand.
 
+The browser reactor wraps WASI `__wasi_clock_time_get` at link time.
+Its `rechrom.now_ms` and `rechrom.realtime_ms` imports return `f64`
+milliseconds. Wasm converts to nanoseconds and stores the result in its
+own memory. Each worker adds its cached time origin to `performance.now()`
+so deadlines and frame times share a timeline. The independent DevTools
+reactor continues to use the Preview 1 import in `wasi.js`.
+
 The executor starts pool threads as tasks arrive, up to each pool's
 concurrency limit. It reuses started threads and creates a timer thread
 only when a pool receives delayed work. The compositor and browser

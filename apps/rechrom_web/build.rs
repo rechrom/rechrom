@@ -1,5 +1,5 @@
-// Observe C calls at the final WASI link, including Rust System, worker
-// stacks and libraries that call libc directly. No other host is affected.
+// Wrap libc calls only in the browser reactor. The independent DevTools
+// reactor keeps its own WASI imports.
 fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("wasi") {
         for f in [
@@ -9,6 +9,7 @@ fn main() {
             "free",
             "aligned_alloc",
             "posix_memalign",
+            "__wasi_clock_time_get",
         ] {
             println!("cargo:rustc-link-arg-cdylib=--wrap={f}");
         }
