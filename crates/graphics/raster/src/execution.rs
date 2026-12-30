@@ -843,16 +843,14 @@ impl RasterBuffer for RasterBufferSession {
             }
             None => vec![0; pixel_len(self.allocation.size)?],
         };
-        let mut selected_full_replays = Vec::new();
-        if has_previous && playback_rect != *request.content_rect {
-            for replay in request.source.FullReplaysForPartialRaster() {
-                if !replay.replay_rect.Intersects(playback_rect) {
-                    continue;
-                }
-                selected_full_replays.push(*replay);
-            }
-        }
-        let needs_full_replay = !selected_full_replays.is_empty();
+        // cc/raster/zero_copy_raster_buffer_provider.cc:118-128. The dirty
+        // intersection is the complete update, including unrelated changes
+        // in the same tile. A rounded backing can require full-tile clip
+        // context, but its bounds must never narrow the pixels we publish.
+        let needs_full_replay = has_previous
+            && playback_rect != *request.content_rect
+            && request.source.FullReplaysForPartialRaster().iter()
+                .any(|replay| replay.replay_rect.Intersects(playback_rect));
         if std::env::var_os("RECHROM_TRACE_PARTIAL_RASTER").is_some() && has_previous {
             eprintln!(
                 "partial-full-replay-playback hints={} selected={} playback={:?}",
@@ -861,126 +859,46 @@ impl RasterBuffer for RasterBufferSession {
                 playback_rect
             );
         }
-        let pixels = if needs_full_replay {
-            // A rounded opaque backing must be replayed with full-raster clip
-            // context instead of blended over its previous coverage. First do
-            // ordinary partial playback for the whole dirty area. Then raster
-            // the complete tile into fresh storage and publish only the exact
-            // backing regions that requested full replay.
-            let mut partial_target = match RasterBackendTarget::new(
-                self.allocation.size,
-                self.allocation.format,
-                self.allocation.color_space.clone(),
-                storage,
-            ) {
-                Ok(target) => target,
-                Err(error) => return self.FinishFailedPlayback(error),
-            };
-            for replay in &selected_full_replays {
-                let mut partial_rect = replay.outer;
-                partial_rect.Intersect(playback_rect);
-                if partial_rect.IsEmpty() {
-                    continue;
-                }
-                if let Err(error) = self.provider.0.backend.Raster(
-                    RasterPlayback {
-                        source: request.source,
-                        content_rect: request.content_rect,
-                        invalid_content_rect: &partial_rect,
-                        new_content_id: request.new_content_id,
-                        raster_transform: request.raster_transform,
-                        use_lcd_text: request.use_lcd_text,
-                        msaa_sample_count: request.msaa_sample_count,
-                        visible: request.visible,
-                        hdr_headroom: request.hdr_headroom,
-                        image_provider: &mut *request.image_provider,
-                        raster_inducing_scroll_offsets: request.raster_inducing_scroll_offsets,
-                    },
-                    &mut partial_target,
-                ) {
-                    return self.FinishFailedPlayback(error);
-                }
-            }
-            storage = match partial_target.into_pixels() {
-                Ok(pixels) => pixels,
-                Err(error) => return self.FinishFailedPlayback(error),
-            };
-            let scratch = match pixel_len(self.allocation.size) {
-                Ok(len) => vec![0; len],
-                Err(error) => return self.FinishFailedPlayback(error),
-            };
-            let mut target = match RasterBackendTarget::new(
-                self.allocation.size,
-                self.allocation.format,
-                self.allocation.color_space.clone(),
-                scratch,
-            ) {
-                Ok(target) => target,
-                Err(error) => return self.FinishFailedPlayback(error),
-            };
-            if let Err(error) = self.provider.0.backend.Raster(
-                RasterPlayback {
-                    source: request.source,
-                    content_rect: request.content_rect,
-                    invalid_content_rect: request.content_rect,
-                    new_content_id: request.new_content_id,
-                    raster_transform: request.raster_transform,
-                    use_lcd_text: request.use_lcd_text,
-                    msaa_sample_count: request.msaa_sample_count,
-                    visible: request.visible,
-                    hdr_headroom: request.hdr_headroom,
-                    image_provider: &mut *request.image_provider,
-                    raster_inducing_scroll_offsets: request.raster_inducing_scroll_offsets,
-                },
-                &mut target,
-            ) {
-                return self.FinishFailedPlayback(error);
-            }
-            let scratch = match target.into_pixels() {
-                Ok(pixels) => pixels,
-                Err(error) => return self.FinishFailedPlayback(error),
-            };
-            for replay in selected_full_replays {
-                let mut replay_rect = replay.replay_rect;
-                replay_rect.Intersect(playback_rect);
-                if replay_rect.IsEmpty() {
-                    continue;
-                }
-                if let Err(error) = CopyPlaybackRect(
-                    &mut storage,
-                    &scratch,
-                    self.allocation.size,
-                    request.content_rect,
-                    &replay_rect,
-                ) {
-                    return self.FinishFailedPlayback(error);
-                }
-            }
-            storage
+        let content_rect = request.content_rect;
+        let (target_pixels, raster_rect) = if needs_full_replay {
+            (vec![0; storage.len()], content_rect)
         } else {
-            let mut target = match RasterBackendTarget::new(
+            (std::mem::take(&mut storage), &playback_rect)
+        };
+        let mut target = match RasterBackendTarget::new(
+            self.allocation.size,
+            self.allocation.format,
+            self.allocation.color_space.clone(),
+            target_pixels,
+        ) {
+            Ok(target) => target,
+            Err(error) => return self.FinishFailedPlayback(error),
+        };
+        if let Err(error) = self.provider.0.backend.Raster(
+            RasterPlayback {
+                invalid_content_rect: raster_rect,
+                ..request
+            },
+            &mut target,
+        ) {
+            return self.FinishFailedPlayback(error);
+        }
+        let mut pixels = match target.into_pixels() {
+            Ok(pixels) => pixels,
+            Err(error) => return self.FinishFailedPlayback(error),
+        };
+        if needs_full_replay {
+            if let Err(error) = CopyPlaybackRect(
+                &mut storage,
+                &pixels,
                 self.allocation.size,
-                self.allocation.format,
-                self.allocation.color_space.clone(),
-                storage,
-            ) {
-                Ok(target) => target,
-                Err(error) => return self.FinishFailedPlayback(error),
-            };
-            if let Err(error) = self.provider.0.backend.Raster(
-                RasterPlayback {
-                    invalid_content_rect: &playback_rect,
-                    ..request
-                },
-                &mut target,
+                content_rect,
+                &playback_rect,
             ) {
                 return self.FinishFailedPlayback(error);
             }
-            match target.into_pixels() {
-                Ok(pixels) => pixels,
-                Err(error) => return self.FinishFailedPlayback(error),
-            }
-        };
+            pixels = storage;
+        }
         self.Publish(pixels);
         Ok(())
     }
