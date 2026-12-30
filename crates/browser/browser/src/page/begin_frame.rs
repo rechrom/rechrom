@@ -155,7 +155,7 @@ impl Page {
                 handler.Service(input::ScheduledInput::BeginFrame)?;
             }
             let now = animator.AnimateScrolls()?;
-            let frames = animator.DispatchScrollEvents()?;
+            let frames = animator.DispatchResizeAndScrollEvents()?;
             let input_done = profile.map(|start| start.elapsed());
             animator.ServiceScriptedAnimations(&frames, now);
             drop(frames);

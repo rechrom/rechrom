@@ -553,6 +553,7 @@ impl WindowAgent {
             agent: self.self_.clone(),
             frame,
             retired: Cell::new(false),
+            resize_pending: Cell::new(false),
         });
         InstallScopedMutationEmitter(&window);
         if let Some(previous) = reuse {

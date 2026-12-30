@@ -182,6 +182,19 @@ impl FrameDocument {
                 viewport,
             },
         );
+        // Document::LayoutViewportWasResized (core/dom/document.cc:5717-5745).
+        // Establishing the initial layout size must not fire a resize.
+        if size_changed {
+            let document = owner.GetDocument();
+            if self.view.DidFirstLayout()
+                || document.LoadEventProgress() == dom::document_parser_lifecycle::DocumentLoadEventProgress::InProgress
+                || document.IsLoadCompleted()
+            {
+                if let Some(window) = self.Window() {
+                    window.EnqueueResizeEvent();
+                }
+            }
+        }
         size_changed || viewport_changed
     }
     /// The view's current layout size reaches a new Document's Layout

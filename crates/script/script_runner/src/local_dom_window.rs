@@ -137,6 +137,7 @@ pub struct LocalDOMWindow {
     /// LocalDOMWindow::Reset / FrameDestroyed ran, or a successor Window of
     /// the same frame took over this Window's global (the reuse branch).
     pub(crate) retired: Cell<bool>,
+    pub(crate) resize_pending: Cell<bool>,
 }
 
 /// Which consumer receives the completion of a script task.
@@ -506,6 +507,34 @@ impl LocalDOMWindow {
             });
         });
         self.PerformMicrotaskCheckpoint();
+    }
+
+    // Document::EnqueueResizeEvent (core/dom/document.cc:6678-6682).
+    // One per-frame event, owned by the Window that was actually resized.
+    pub fn EnqueueResizeEvent(&self) {
+        if !self.resize_pending.replace(true) {
+            if let Some(frame) = self.Frame() {
+                frame.ScheduleVisualUpdate();
+            }
+        }
+    }
+
+    pub fn DispatchResizeEvent(&self) -> bool {
+        use interaction::events::{Event, EventRef};
+        if !self.resize_pending.take() || !self.IsCurrent() {
+            return false;
+        }
+        let document = self.document.Handle();
+        let _ = self.WithHostRuntime(&mut |runtime| {
+            self.interaction.WithScriptRuntime(runtime, |engine| {
+                let clock = engine.Query().EventClock();
+                let event = EventRef::new(Event::CreateWithType("resize", clock.as_ref()));
+                // Interaction's native target 0 is the LocalDOMWindow.
+                engine.DispatchNativeDOMEvent(event, 0, &document);
+            });
+        });
+        self.PerformMicrotaskCheckpoint();
+        true
     }
 
     pub fn DispatchVisualViewportEvents(&self, resize: bool, scroll: bool) {

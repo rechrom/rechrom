@@ -3742,7 +3742,6 @@ fn document_sequence(
     let mut controls = crate::chrome::controls::Controls::default();
     let mut host_inputs = Vec::new();
     let mut press_discarded = false;
-    let mut resize_event_pending = false;
     let mut pending_resize_provenance: Option<ResizeProvenance> = None;
     let mut layout_resize = None;
     let mut reported_content_geometry = None;
@@ -3917,21 +3916,13 @@ fn document_sequence(
                 let embedder_revision_changed =
                     applied_embedder_revision != ready_embedder_revision;
                 applied_embedder_revision = ready_embedder_revision;
-                let dispatch_resize = std::mem::take(&mut resize_event_pending) && params.scripting;
                 let result = page.RunExternalBeginMainFrame(
                     state,
                     frame.args,
                     viewport.width,
                     viewport.height,
                     viewport.scale,
-                    &mut |page| {
-                        if dispatch_resize {
-                            let _ = page.Evaluate(
-                                "window.dispatchEvent(new Event('resize'))",
-                                "rechrom:resize",
-                            );
-                        }
-                    },
+                    &mut |_| {},
                 )?;
                 committed = matches!(
                     result,
@@ -4267,7 +4258,6 @@ fn document_sequence(
                     } else {
                         pending_resize_provenance = Some(provenance);
                     }
-                    resize_event_pending = true;
                 }
             }
             Command::InteractionTextSettings(settings) => {

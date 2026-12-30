@@ -97,7 +97,7 @@ impl PageAnimator<'_> {
         Ok(compositor_now)
     }
 
-    pub(in crate::page) fn DispatchScrollEvents(&self) -> io::Result<Vec<Rc<LocalFrame>>> {
+    pub(in crate::page) fn DispatchResizeAndScrollEvents(&self) -> io::Result<Vec<Rc<LocalFrame>>> {
         // PageAnimator::ServiceScriptedAnimations (page_animator.cc:
         // 122-358) runs each HTML "update the rendering" step for every
         // local frame's Document in tree order before the next step.
@@ -122,6 +122,16 @@ impl PageAnimator<'_> {
                 Some(Err(error)) => return Err(io::Error::other(error)),
             }
         }
+        // Step 8 (page_animator.cc:256-262). Dispatch trusted Window
+        // resize events before scroll and rAF, never during layout.
+        let frames = self.state.FrameTree().FramesInTreeOrder();
+        for frame in &frames {
+            if let Some(window) = frame.DomWindow() {
+                if window.DispatchResizeEvent() && frame.IsMainFrame() {
+                    self.state.visual_viewport.resize_pending.set(true);
+                }
+            }
+        }
         // The outermost frame owns the visual viewport. Dispatch its
         // resize and scroll before requestAnimationFrame, outside layout.
         if let Some(window) = self.state.MainFrame().DomWindow() {
@@ -131,7 +141,6 @@ impl PageAnimator<'_> {
         // events each frame's ScrollableAreas queued (they stay off the
         // ordinary task queue so page loading cannot delay scroll-driven
         // lazy loading).
-        let frames = self.state.FrameTree().FramesInTreeOrder();
         for frame in &frames {
             if let Some(window) = frame.DomWindow() {
                 let _trace = browser_tracing::span("lifecycle", "Page.DispatchPendingScrollEvents");
