@@ -9,6 +9,7 @@
 //! property stores; no projection rediscovers syntax from the author source.
 #![allow(non_snake_case)]
 
+use crate::css_property_value_set::PropertySetRef;
 use style_model::css_registry::{CSSModule, CSS_REGISTRY};
 use crate::{
     css_property_value_set::{CSSPropertyValueSet, CSSPropertyValueSetRuleHandle},
@@ -403,13 +404,13 @@ pub enum CSSInlineDeclarationMutation {
 
 pub struct ParsedInlineStyle {
     mode: crate::parser::css_parser_mode::CSSParserMode,
-    properties: Rc<CSSPropertyValueSet>,
+    properties: PropertySetRef,
     declarations:
         std::cell::OnceCell<Rc<Rc<CSSPropertyValueSetRuleHandle>>>,
 }
 
 impl ParsedInlineStyle {
-    pub fn Properties(&self) -> Rc<CSSPropertyValueSet> {
+    pub fn Properties(&self) -> PropertySetRef {
         self.properties.clone()
     }
     pub fn Declarations(
@@ -427,7 +428,7 @@ impl ParsedInlineStyle {
 
 pub fn RetainInlineProperties(
     style: &cssom::CSSInlineStyle,
-    properties: Rc<CSSPropertyValueSet>,
+    properties: PropertySetRef,
     mode: crate::parser::css_parser_mode::CSSParserMode,
 ) -> Rc<ParsedInlineStyle> {
     let parsed = Rc::new(ParsedInlineStyle {
@@ -446,7 +447,7 @@ pub fn RetainInlineProperties(
 /// 6c1d401fcca5e1b0030563a90c2f2bba168e0c15), reached from getAttribute,
 /// attribute iteration, serialization, cloning and [style] selector checks.
 fn RetainLazyInlineProperties(
-    properties: Rc<CSSPropertyValueSet>,
+    properties: PropertySetRef,
     mode: crate::parser::css_parser_mode::CSSParserMode,
 ) -> cssom::CSSInlineStyle {
     let serialized = properties.clone();

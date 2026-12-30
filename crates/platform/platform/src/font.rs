@@ -87,6 +87,9 @@ pub type SystemFontProviderFactory =
 
 #[derive(Clone)]
 pub struct FontServices {
+    /// Decoded font bytes can outlive the Page that fetched them through
+    /// typefaces and strikes retained by the browser's font caches.
+    pub decoded_allocator: memory_allocator::MemoryAllocator,
     pub backend: Option<Arc<dyn font_engine::embedder::FontBackendFactory>>,
     /// Attach a platform typeface to bundled or loader-validated OpenType data.
     /// Ports with a native file backend can leave this unset.
@@ -112,6 +115,7 @@ impl font_engine::system::SystemFontProvider for NoSystemFonts {
 impl Default for FontServices {
     fn default() -> Self {
         Self {
+            decoded_allocator: Default::default(),
             backend: None,
             create_from_data: None,
             create_provider: Arc::new(|| Box::new(NoSystemFonts)),

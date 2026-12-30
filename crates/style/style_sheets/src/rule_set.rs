@@ -47,6 +47,7 @@
 // External import/navigation/clone/container/scope/property/binding/inspector
 // bodies are mandatory typed operations; their source files are not claimed.
 
+use crate::style_rule::StyleRuleRef;
 use crate::cascade_layer::CascadeLayer;
 use crate::cascade_layered::CascadeLayered;
 use crate::media_query_result::{MediaQueryResultFlags, MediaQuerySetResult};
@@ -279,7 +280,7 @@ pub type ApplyMixinsStack = Vec<ApplyingMixin>;
 // into MatchResult.
 fn CloneRule(
     rule: &StyleRuleBase,
-    parent: Option<Rc<StyleRule>>,
+    parent: Option<StyleRuleRef>,
     bindings: Option<Rc<MixinParameterBindings>>,
 ) -> Rc<StyleRuleBase> {
     use crate::style_rule::{
@@ -288,7 +289,7 @@ fn CloneRule(
     };
     fn clone_child(
         child: &StyleRuleBase,
-        parent: Option<Rc<StyleRule>>,
+        parent: Option<StyleRuleRef>,
         bindings: Option<Rc<MixinParameterBindings>>,
     ) -> Rc<StyleRuleBase> {
         let clone_children = |children: &[Rc<StyleRuleBase>]| {
@@ -303,7 +304,7 @@ fn CloneRule(
                     .clone()
                     .map(|parent| parent.SelectorsHandle().clone());
                 let selectors = style.Selectors().Copy().Renest(parent_for_selector);
-                let cloned = Rc::new(StyleRule::Create(
+                let cloned = StyleRule::IntoRef(StyleRule::Create(
                     selectors.as_ref().clone(),
                     style.Properties().ImmutableCopyIfNeeded(),
                     bindings.clone(),
@@ -493,7 +494,7 @@ fn DetermineLinkMatchType(
 
 // cpp: rule_set.h:81-177; rule_set.cc:145-233
 pub struct RuleData {
-    rule: Rc<StyleRule>,
+    rule: StyleRuleRef,
     selector_index: u32,
     position: u32,
     specificity: u32,
@@ -528,7 +529,7 @@ impl RuleData {
     pub const kSelectorIndexBits: usize = 13;
     pub const kPositionBits: usize = 18;
     pub fn new(
-        rule: Rc<StyleRule>,
+        rule: StyleRuleRef,
         selector_index: u32,
         position: u32,
         scope: Option<&StyleScope>,
@@ -560,7 +561,7 @@ impl RuleData {
     pub fn GetPosition(&self) -> u32 {
         self.position
     }
-    pub fn Rule(&self) -> &Rc<StyleRule> {
+    pub fn Rule(&self) -> &StyleRuleRef {
         &self.rule
     }
     #[inline]
@@ -1494,7 +1495,7 @@ impl RuleSet {
     }
     pub fn AddRule(
         &mut self,
-        rule: Rc<StyleRule>,
+        rule: StyleRuleRef,
         selector_index: u32,
         flags: AddRuleFlags,
         container_queries: Option<Rc<ContainerQuerySet>>,
@@ -2048,7 +2049,7 @@ impl RuleSet {
 // A set owns the included handles while hashing only allocation identity.
 // Equal rule contents never make two distinct rules interchangeable in a diff.
 pub struct StyleRuleIdentitySet {
-    rules: HashMap<*const StyleRule, Rc<StyleRule>>,
+    rules: HashMap<*const StyleRule, StyleRuleRef>,
 }
 impl Default for StyleRuleIdentitySet {
     fn default() -> Self {
@@ -2058,15 +2059,15 @@ impl Default for StyleRuleIdentitySet {
     }
 }
 impl StyleRuleIdentitySet {
-    pub fn Insert(&mut self, rule: Rc<StyleRule>) {
+    pub fn Insert(&mut self, rule: StyleRuleRef) {
         self.rules.insert(Rc::as_ptr(&rule), rule);
     }
-    pub fn Contains(&self, rule: &Rc<StyleRule>) -> bool {
+    pub fn Contains(&self, rule: &StyleRuleRef) -> bool {
         self.rules.contains_key(&Rc::as_ptr(rule))
     }
 }
-impl FromIterator<Rc<StyleRule>> for StyleRuleIdentitySet {
-    fn from_iter<T: IntoIterator<Item = Rc<StyleRule>>>(iter: T) -> Self {
+impl FromIterator<StyleRuleRef> for StyleRuleIdentitySet {
+    fn from_iter<T: IntoIterator<Item = StyleRuleRef>>(iter: T) -> Self {
         let mut result = Self::default();
         for rule in iter {
             result.Insert(rule);
@@ -2241,7 +2242,7 @@ impl RuleSet {
 impl RuleSet {
     pub fn AddChildRules(
         &mut self,
-        parent_rule: Option<Rc<StyleRule>>,
+        parent_rule: Option<StyleRuleRef>,
         rules: &[Rc<StyleRuleBase>],
         medium: &MediaQueryEvaluator,
         mixins: Option<&MixinMap>,
@@ -2541,7 +2542,7 @@ impl RuleSet {
     // cpp: rule_set.cc:1200-1292
     pub fn ApplyMixin(
         &mut self,
-        parent_rule: Option<Rc<StyleRule>>,
+        parent_rule: Option<StyleRuleRef>,
         apply_base: Rc<StyleRuleBase>,
         medium: &MediaQueryEvaluator,
         mixins: Option<&MixinMap>,
@@ -2695,8 +2696,8 @@ impl RuleSet {
     // rule directly; clone/renest occurs in @contents/@result above.
     pub fn AddStyleRule(
         &mut self,
-        style_rule: Rc<StyleRule>,
-        _parent_rule: Option<Rc<StyleRule>>,
+        style_rule: StyleRuleRef,
+        _parent_rule: Option<StyleRuleRef>,
         medium: &MediaQueryEvaluator,
         mixins: Option<&MixinMap>,
         flags: AddRuleFlags,

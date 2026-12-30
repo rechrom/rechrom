@@ -9,6 +9,7 @@
 
 #![allow(non_snake_case)]
 
+use crate::style_rule::StyleRuleRef;
 use crate::css_nesting_type::CSSNestingType;
 use crate::css_property_value_set::CSSPropertyValueSetRuleHandle;
 use crate::style_rule::{RuleType, StyleRule};
@@ -20,7 +21,7 @@ use std::rc::Rc;
 // produced by regular nesting or @scope for later re-nesting.
 pub struct StyleRuleNestedDeclarations {
     nesting_type_: CSSNestingType,
-    style_rule_: Rc<StyleRule>,
+    style_rule_: StyleRuleRef,
 }
 
 impl StyleRuleNestedDeclarations {
@@ -28,7 +29,7 @@ impl StyleRuleNestedDeclarations {
     pub fn new(nesting_type: CSSNestingType, style_rule: StyleRule) -> Self {
         Self {
             nesting_type_: nesting_type,
-            style_rule_: Rc::new(style_rule),
+            style_rule_: style_rule.IntoRef(),
         }
     }
 
@@ -38,7 +39,7 @@ impl StyleRuleNestedDeclarations {
     pub fn NestingType(&self) -> CSSNestingType {
         self.nesting_type_
     }
-    pub fn InnerStyleRule(&self) -> &Rc<StyleRule> {
+    pub fn InnerStyleRule(&self) -> &StyleRuleRef {
         &self.style_rule_
     }
 
@@ -52,7 +53,7 @@ impl StyleRuleNestedDeclarations {
 
     /// Consumes the wrapper when the caller needs the same allocation-like
     /// ownership transfer used by StyleRuleBase::Clone.
-    pub fn IntoInnerStyleRule(self) -> Rc<StyleRule> {
+    pub fn IntoInnerStyleRule(self) -> StyleRuleRef {
         self.style_rule_
     }
 }

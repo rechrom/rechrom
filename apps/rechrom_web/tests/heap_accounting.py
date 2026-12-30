@@ -21,13 +21,26 @@ def check(browser, url):
             canvas, url: 'about:blank', mainThreadPolicy: 'shared',
             onError: e => errors.push(String(e)), onTitle: t => document.title = t,
             transport: { async start({url}) {
+                if (url.endsWith('/begin-edits')) {
+                    await new Promise(resolve => { window.runEdits = () => resolve(); });
+                    return {status: 200, headers: [['content-type','text/plain']], body: new Response('ok').body};
+                }
+                if (url.includes('/edits-complete/')) {
+                    window.edited = new URL(url).pathname;
+                    return {status: 200, headers: [['content-type','text/plain']], body: new Response('ok').body};
+                }
                 const module = url.endsWith('/dependency.js');
                 const js = module || url.endsWith('/script.js');
                 const body = module ? '/*' + 'x'.repeat(128 * 1024) + '*/ export const ready = true;' :
                     js ? 'window.payload = "' + 'a'.repeat(256 * 1024) + '";' :
                     '<!doctype html><!--' + 't'.repeat(32768) + '--><style>p{color:navy}</style>' +
                     '<script src="/script.js"></script><script type="module">import "/dependency.js"</script>' +
-                    '<p>Heap accounting</p>';
+                    '<p id="target">Heap accounting</p><script>' +
+                    '(async () => { await fetch("/begin-edits");' +
+                    'const text = document.getElementById("target").firstChild;' +
+                    'for (let i = 0; i < 256; ++i) text.replaceData(0, text.length, "a".repeat(4092) + String(1000+i));' +
+                    'await fetch("/edits-complete/" + text.length + "/" + text.data.slice(-4));' +
+                    '})();</script>';
                 return {status:200, headers:[['content-type', js ? 'text/javascript' : 'text/html']],
                     body:new Response(body).body};
             }}
@@ -70,12 +83,13 @@ def check(browser, url):
                 html: owned(p, 'HTMLParser'), modules: owned(p, 'ModuleLoader'),
                 graph: owned(p, 'HostGraph'), paint: owned(p, 'Paint'),
                 attrs: owned(p, 'Attributes'), styles: owned(p, 'ResolvedStyle'),
-                updates: owned(p, 'StyleUpdates'),
+                updates: owned(p, 'StyleUpdates'), selectors: owned(p, 'SelectorCache'),
+                events: owned(p, 'EventLoop'),
             }));
             return { owners, rust: heap.liveBytes, scoped: instance.liveBytes, pages: browser.children.filter(c => c.name === 'Page').map(c => c.id),
                 cache: bytes('CodeCache'), arena: bytes('LayoutHeap'), canvas: bytes('Canvas'),
                 callFrames: bytes('QuickJSCallFrames'), webIDL: bytes('WebIDL'),
-                ua: bytes('UserAgentStyleSheets'),
+                ua: bytes('UserAgentStyleSheets'), atoms: bytes('AtomicStrings'),
                 wasiHeap };
         };
         window.poll = setInterval(async () => { window.last = await sample(); }, 100);
@@ -91,8 +105,19 @@ def check(browser, url):
                 p.body >= 262144 && p.source >= 262144 &&
                 p.rules > 0 && p.strings > 0 && p.projection > 0 &&
                 p.fragments > 0 && p.bindings > 0 && p.html >= 32768 && p.modules >= 131072 &&
-                p.graph > 0 && p.paint > 0 && p.attrs > 0 && p.styles > 0 && p.updates > 0)""", arg=before["pages"])
+                p.graph > 0 && p.paint > 0 && p.attrs > 0 && p.styles > 0 && p.updates > 0 &&
+                p.selectors > 0 && p.events > 0)""", arg=before["pages"])
+        page.wait_for_function("typeof window.runEdits === 'function'")
         loaded = page.evaluate("sample()")
+        content, = [p for p in loaded["owners"] if p["id"] not in before["pages"]]
+        page.evaluate("runEdits()")
+        page.wait_for_function("window.edited !== undefined")
+        assert page.evaluate("window.edited") == "/edits-complete/4096/1255"
+        edited = page.evaluate("sample()")
+        current, = [p for p in edited["owners"] if p["id"] == content["id"]]
+        # One 4096-unit replacement needs 8 KiB of UTF-16 and its rendering
+        # text. Keeping all 256 revisions would retain more than 2 MiB.
+        assert 0 < current["text"] - content["text"] < 64 * 1024, (content, current)
         page.locator("canvas").focus()
         page.keyboard.press("Control+w")
         page.wait_for_function("""ids => {
@@ -107,6 +132,7 @@ def check(browser, url):
         assert loaded["webIDL"] == after["webIDL"] > 0
         assert loaded["callFrames"] == after["callFrames"] >= 1024 * 1024
         for view in (before, loaded, after):
+            assert view["atoms"] > 0, view
             wasi = view["wasiHeap"]
             assert wasi["usableBytes"] >= view["rust"] >= view["scoped"] > 0
             assert 0 < wasi["skiaNetUsableBytes"] < wasi["usableBytes"], view

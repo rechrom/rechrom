@@ -1,6 +1,6 @@
 //! Transient facts emitted by canonical DOM mutations for Document's editing
-//! supplements. Drained at the synchronous outer mutation boundary; no source
-//! tree, observer record, selection, or marker state is retained here.
+//! supplements. A consumer must drain these at the synchronous outer
+//! mutation boundary. Hosts without a consumer can disable the queue.
 use super::*;
 #[derive(Clone, Debug)]
 pub enum DocumentEditingMutation {
@@ -24,13 +24,13 @@ pub enum DocumentEditingMutation {
 }
 impl PersistentDocument {
     pub(super) fn RecordFragmentAnchorContentChanged(&mut self) {
-        self.editing_mutations
-            .push(DocumentEditingMutation::FragmentAnchorContentChanged {
-                document: self.RootHandle(),
-            });
+        let document = self.RootHandle();
+        if let Some(queue) = &mut self.editing_mutations {
+            queue.push(DocumentEditingMutation::FragmentAnchorContentChanged { document });
+        }
     }
     pub fn TakeEditingMutations(&mut self) -> Vec<DocumentEditingMutation> {
-        std::mem::take(&mut self.editing_mutations)
+        self.editing_mutations.as_mut().map(std::mem::take).unwrap_or_default()
     }
     pub(super) fn RecordEditingCharacterDataReplacement(
         &mut self,
@@ -39,25 +39,45 @@ impl PersistentDocument {
         old_length: usize,
         new_length: usize,
     ) {
-        if self.Node(node).Type() != DOMNodeType::kText {
+        if self.editing_mutations.is_none() || self.Node(node).Type() != DOMNodeType::kText {
             return;
         }
-        self.editing_mutations
-            .push(DocumentEditingMutation::CharacterDataReplaced {
-                document: self.NodeDocumentHandle(node),
-                node: self.Node(node).Id(),
-                offset,
-                old_length,
-                new_length,
-                text: self.CharacterDataUTF16(node),
-                marker_mutation: dom_values::editing_marker_scope::SuggestionMarkerReplacementScope::CurrentMutationKind(),
-            });
+        let change = DocumentEditingMutation::CharacterDataReplaced {
+            document: self.NodeDocumentHandle(node),
+            node: self.Node(node).Id(),
+            offset,
+            old_length,
+            new_length,
+            text: self.CharacterDataUTF16(node),
+            marker_mutation: dom_values::editing_marker_scope::SuggestionMarkerReplacementScope::CurrentMutationKind(),
+        };
+        self.editing_mutations.as_mut().unwrap().push(change);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unobserved_edits_release_prior_text_across_navigation() {
+        let initial = DOM::new_in(MemoryAllocator::new("DOM")).WithoutEditingMutationQueue();
+        let next = initial.NewNavigationDocument();
+        for mut dom in [initial, next] {
+            let document = dom.GetDocumentMut();
+            let node = document.CreateTextUTF16(&[97]);
+            let root = document.CreateElementDefault(DOMNamespace::kHTML, "html".into());
+            document.AppendChild(document.Root(), root);
+            document.AppendChild(root, node);
+            document.ReplaceDataUTF16(node, 0, 1, &[98]).unwrap();
+            let previous = Rc::downgrade(&document.CharacterDataUTF16(node));
+            document.ReplaceDataUTF16(node, 0, 1, &[99]).unwrap();
+            assert!(previous.upgrade().is_none());
+            assert_eq!(document.CharacterDataUTF16Slice(node), &[99]);
+            document.Remove(node);
+            assert!(document.TakeEditingMutations().is_empty());
+        }
+    }
+
     #[test]
     fn compound_character_data_facts_retain_each_primitive_text_and_scope() {
         let mut document = PersistentDocument::new();

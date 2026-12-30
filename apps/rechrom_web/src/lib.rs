@@ -64,6 +64,10 @@ impl Browser {
         };
         // Each Web instance has its own shared memory and global counter.
         let allocator = browser_app::MemoryAllocator::with_heap_capture("Browser", || HEAP.usage());
+        // Native processes can host unrelated Browsers. Here all workers and
+        // the atom table share exactly this instance's linear memory.
+        // A table initialized earlier keeps its original owner.
+        let _ = foundation::atomic_string::set_table_allocator(allocator.child("AtomicStrings"));
         let fetch = Fetch::new(allocator.child("Fetch"));
         let output_allocator = allocator.child("Canvas");
         let wire = Arc::new(fetch.clone());

@@ -76,7 +76,7 @@ use style_sheets::active_style_sheets::ActiveStyleSheet;
 use style_sheets::cascade_layer_map::CascadeLayerMap;
 use style_sheets::rule_set::{Interval, RuleData, RuleSet};
 use style_sheets::selector_filter::SelectorFilter;
-use style_sheets::style_rule::{ContainerQuery, StyleRule};
+use style_sheets::style_rule::{ContainerQuery, StyleRuleRef};
 use style_sheets::style_scope::StyleScope;
 // The concrete classes the collector reads from RuleSet (rule_set.h).
 type CSSPropertyValueSet = style_sheets::css_property_value_set::CSSPropertyValueSetRuleHandle;
@@ -581,7 +581,7 @@ pub fn CanonicalMatchedRuleProximity(proximity: u32) -> u32 {
 pub struct MatchedRule {
     sort_key_: u64,
     position_: u64,
-    rule_: Rc<StyleRule>,
+    rule_: StyleRuleRef,
     link_match_type_: u8,
     valid_property_filter_: ValidPropertyFilter,
     selector_index_: u16,
@@ -599,7 +599,7 @@ impl MatchedRule {
             selector_index_: data.SelectorIndex() as u16,
         }
     }
-    pub fn Rule(&self) -> &Rc<StyleRule> {
+    pub fn Rule(&self) -> &StyleRuleRef {
         &self.rule_
     }
     pub fn LayerOrder(&self) -> u16 {
@@ -637,7 +637,7 @@ impl MatchedRule {
         self.selector_index_
     }
 }
-pub type StyleRuleList = Vec<Rc<StyleRule>>;
+pub type StyleRuleList = Vec<StyleRuleRef>;
 
 // cpp: selector_checker.h:133-270 SelectorCheckingContext, as
 // ElementRuleCollector prepares it once per MatchRequest
@@ -1702,7 +1702,7 @@ pub struct SerializationDeclaration {
     // Preserve selector identity only in inspector builds. Do not serialize
     // selectors during ordinary style resolution or editing.
     #[cfg(feature = "inspector")]
-    pub rule: Rc<StyleRule>,
+    pub rule: StyleRuleRef,
     pub origin: CascadeOrigin,
     pub properties: Rc<style_parser::css_property_value_set::CSSPropertyValueSetRuleHandle>,
 }

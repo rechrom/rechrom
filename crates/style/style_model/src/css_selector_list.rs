@@ -42,6 +42,10 @@ pub struct CSSSelectorList {
 }
 thread_local! { static EMPTY: RefCell<Option<Rc<CSSSelectorList>>> = const { RefCell::new(None) }; }
 impl CSSSelectorList {
+    pub fn allocator(&self) -> &memory_allocator::MemoryAllocator {
+        self.selectors_.allocator()
+    }
+
     // cpp: css_selector_list.cc:42-55
     pub fn Empty() -> Rc<Self> {
         EMPTY.with(|slot| {

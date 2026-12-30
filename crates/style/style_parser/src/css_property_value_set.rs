@@ -191,6 +191,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn immutable_set_header_is_charged_once_until_last_release() {
+        let owner = memory_allocator::MemoryAllocator::new("ParsedRules");
+        let set = ImmutableCSSPropertyValueSet::CreateIn(
+            &[], CSSParserMode::kHTMLStandardMode, false, &owner,
+        );
+        let live = || owner.stats().unwrap().live_bytes;
+        let bytes = live();
+        assert!(bytes >= std::mem::size_of::<CSSPropertyValueSet>());
+        let copy = set.ImmutableCopyIfNeeded();
+        assert!(Rc::ptr_eq(&set, &copy));
+        drop(set);
+        assert_eq!(live(), bytes);
+        drop(copy);
+        assert_eq!(live(), 0);
+    }
+
+    #[test]
     fn packed_fields_preserve_mode_and_bound_immutable_size() {
         let modes = [
             CSSParserMode::kHTMLStandardMode,
@@ -326,6 +343,8 @@ impl PropertyKey<'_> {
         }
     }
 }
+
+pub type PropertySetRef = Rc<CSSPropertyValueSet, memory_allocator::MemoryAllocator>;
 
 #[allow(non_snake_case)]
 pub struct CSSPropertyValueSet {
@@ -587,7 +606,7 @@ impl CSSPropertyValueSet {
     }
     // cpp: css_property_value_set.cc:61-73. The Rc receiver preserves the
     // source identity return for a set that is already immutable.
-    pub fn ImmutableCopyIfNeeded(self: &Rc<Self>) -> Rc<Self> {
+    pub fn ImmutableCopyIfNeeded(self: &PropertySetRef) -> PropertySetRef {
         if !self.IsMutable() {
             return self.clone();
         }
@@ -607,7 +626,7 @@ impl ImmutableCSSPropertyValueSet {
         properties: &[CSSPropertyValue],
         mode: CSSParserMode,
         contains_cursor_hand: bool,
-    ) -> Rc<CSSPropertyValueSet> {
+    ) -> PropertySetRef {
         Self::CreateIn(properties, mode, contains_cursor_hand, &Default::default())
     }
     pub fn CreateIn(
@@ -615,7 +634,7 @@ impl ImmutableCSSPropertyValueSet {
         mode: CSSParserMode,
         contains_cursor_hand: bool,
         owner: &memory_allocator::MemoryAllocator,
-    ) -> Rc<CSSPropertyValueSet> {
+    ) -> PropertySetRef {
         Self::CreateFromVector(properties.to_vec_in(owner.clone()), mode, contains_cursor_hand)
     }
     /// Create over an already-owned property vector (the finished mutable
@@ -625,7 +644,7 @@ impl ImmutableCSSPropertyValueSet {
         properties: Vec<CSSPropertyValue, memory_allocator::MemoryAllocator>,
         mode: CSSParserMode,
         contains_cursor_hand: bool,
-    ) -> Rc<CSSPropertyValueSet> {
+    ) -> PropertySetRef {
         debug_assert!(properties.len() <= CSSPropertyValueSetState::kMaxArraySize as usize);
         let mut set = CSSPropertyValueSet {
             state: CSSPropertyValueSetState::ImmutableBase(
@@ -647,7 +666,8 @@ impl ImmutableCSSPropertyValueSet {
             .iter()
             .any(|p| p.PropertyID() == CSSPropertyID::kAll);
         set.SetBit(CSSPropertyValueSetState::HasAllMask, has_all);
-        Rc::new(set)
+        let owner = set.properties.allocator().clone();
+        Rc::new_in(set, owner)
     }
 }
 
@@ -1088,12 +1108,12 @@ impl MutableCSSPropertyValueSet {
 }
 
 pub enum CSSPropertyValueSetRuleHandle {
-    Immutable(Rc<CSSPropertyValueSet>),
+    Immutable(PropertySetRef),
     Mutable(Rc<std::cell::RefCell<MutableCSSPropertyValueSet>>),
 }
 #[allow(non_snake_case)]
 impl CSSPropertyValueSetRuleHandle {
-    pub fn FromImmutable(set: Rc<CSSPropertyValueSet>) -> Rc<Self> {
+    pub fn FromImmutable(set: PropertySetRef) -> Rc<Self> {
         assert!(!set.IsMutable());
         Rc::new(Self::Immutable(set))
     }

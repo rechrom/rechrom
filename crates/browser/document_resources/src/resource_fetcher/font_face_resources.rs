@@ -205,11 +205,13 @@ impl DocumentResourceFetcher {
                     .GetDecodeEngine()
                     .GetWebFontDecoder()
                     .Decode(bytes)
-                    .and_then(font_engine::embedder::AcceptDecodedWebFont);
+                    .and_then(|bytes| font_engine::embedder::AcceptDecodedWebFontIn(
+                        bytes, self.engine.FontAllocator(),
+                    ));
                 let mut pending = self.MakePendingFontFace(face.clone(), Vec::new());
                 match result {
                     Ok(bytes) => {
-                        pending.decoded = Some(self.CreateFromData(bytes.into()));
+                        pending.decoded = Some(self.CreateFromData(bytes));
                         face.SetLoadStatus(FontFaceLoadStatus::Loaded);
                     }
                     Err(error) => face.SetError(Some(FontFaceError {

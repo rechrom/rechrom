@@ -703,7 +703,7 @@ impl ParsedStyleSheet {
     /// declarations. Mixin clones are routed separately through their bindings.
     pub fn ProjectedRuleIndexForRetainedStyleRule(
         &self,
-        retained: &Rc<StyleRule>,
+        retained: &StyleRuleRef,
     ) -> Option<usize> {
         self.projected_rule_indices
             .get(&(Rc::as_ptr(retained) as usize))
@@ -758,7 +758,7 @@ impl ParsedStyleSheet {
     }
 }
 pub struct ParsedStyleRule {
-    pub rule: Rc<StyleRule>,
+    pub rule: StyleRuleRef,
     pub selector_source: String,
     pub declaration_source: String,
     pub scope_conditions: Vec<Rc<crate::style_scope::StyleScope>>,
@@ -767,7 +767,7 @@ pub struct ParsedStyleRule {
     pub layers: Vec<LayerSegment>,
     pub source_order: u32,
     pub source_range: SourceRange,
-    pub parent_rule_for_nesting: Option<Rc<StyleRule>>,
+    pub parent_rule_for_nesting: Option<StyleRuleRef>,
 }
 pub type StyleRuleFunctionRef = TypedRuleRef<FunctionRuleKind>;
 
@@ -1157,7 +1157,7 @@ fn Flatten(
     scopes: &[Rc<crate::style_scope::StyleScope>],
     layers: &[LayerSegment],
     order: &mut u32,
-    parent: Option<Rc<StyleRule>>,
+    parent: Option<StyleRuleRef>,
     active: bool,
 ) {
     let position = *order;
@@ -1581,7 +1581,7 @@ impl CSSParserImpl<'_> {
         stream: &mut CSSParserTokenStream<'_, T>,
         allowed_rules: AllowedRules,
         nesting_type: CSSNestingType,
-        parent_rule_for_nesting: Option<Rc<StyleRule>>,
+        parent_rule_for_nesting: Option<StyleRuleRef>,
     ) -> Option<Rc<StyleRuleBase>> {
         if !allowed_rules.Has(id) {
             parser.ConsumeErroneousAtRule(stream, id);
@@ -1641,7 +1641,7 @@ impl CSSParserImpl<'_> {
         stream: &mut CSSParserTokenStream<'_, T>,
         allowed_rules: AllowedRules,
         nesting_type: CSSNestingType,
-        parent_rule_for_nesting: Option<Rc<StyleRule>>,
+        parent_rule_for_nesting: Option<StyleRuleRef>,
     ) -> Option<Rc<StyleRuleBase>> {
         let start = stream.LookAheadOffset();
         let result = parser.ConsumeQualifiedRule(
@@ -2284,7 +2284,7 @@ impl CSSParserImpl<'_> {
     }
     pub fn NewKeyframeRule(
         keys: Vec<KeyframeOffset>,
-        properties: Rc<CSSPropertyValueSet>,
+        properties: PropertySetRef,
     ) -> Rc<crate::style_rule_keyframe::StyleRuleKeyframe>
     {
         Rc::new(StyleRuleKeyframe::new(
@@ -2310,7 +2310,7 @@ impl CSSParserImpl<'_> {
             crate::style_rule_nested_declarations::StyleRuleNestedDeclarations::new(nesting, inner),
         )
     }
-    pub fn NewFunctionDeclarationsRule(properties: Rc<CSSPropertyValueSet>)
+    pub fn NewFunctionDeclarationsRule(properties: PropertySetRef)
     -> Rc<crate::style_rule_function_declarations::StyleRuleFunctionDeclarations>{
         Rc::new(
             crate::style_rule_function_declarations::StyleRuleFunctionDeclarations::new(
@@ -2322,7 +2322,7 @@ impl CSSParserImpl<'_> {
         parser: &mut CSSParserImpl<'_>,
         stream: &mut CSSParserTokenStream<'_, T>,
         nesting: CSSNestingType,
-        parent: Rc<StyleRule>,
+        parent: StyleRuleRef,
         rules: &mut Vec<Rc<StyleRuleBase>>,
     ) {
         // css_parser_impl.cc:2696-2731. The fake parent allocation must remain
@@ -2395,7 +2395,7 @@ impl CSSParserImpl<'_> {
         stream: &mut CSSParserTokenStream<'_, T>,
         context: Option<&CSSParserContext>,
         nesting: CSSNestingType,
-        parent: Option<Rc<StyleRule>>,
+        parent: Option<StyleRuleRef>,
         semicolon_aborts_nested_selector: bool,
         sheet: Option<&mut Rc<StyleSheetContents>>,
         observer: Option<&mut SourceObserver>,
@@ -2494,19 +2494,19 @@ impl CSSParserImpl<'_> {
     }
     pub fn NewCounterStyleRule(
         name: AtomicString,
-        properties: Rc<CSSPropertyValueSet>,
+        properties: PropertySetRef,
     ) -> Rc<
         crate::parsed_style_sheet::Unavailable,
     > {
         unavailable("CSSParserImpl::NewCounterStyleRule")
     }
-    pub fn NewFontPaletteValuesRule(name: AtomicString, properties: Rc<CSSPropertyValueSet>)
+    pub fn NewFontPaletteValuesRule(name: AtomicString, properties: PropertySetRef)
     -> Rc<crate::parsed_style_sheet::Unavailable>{
         unavailable("CSSParserImpl::NewFontPaletteValuesRule")
     }
     pub fn NewPositionTryRule(
         name: AtomicString,
-        properties: Rc<CSSPropertyValueSet>,
+        properties: PropertySetRef,
     ) -> Rc<
         crate::parsed_style_sheet::Unavailable,
     > {
@@ -2514,12 +2514,12 @@ impl CSSParserImpl<'_> {
     }
     pub fn NewLocationRule(
         name: AtomicString,
-        properties: Rc<CSSPropertyValueSet>,
+        properties: PropertySetRef,
     ) -> Rc<crate::parsed_style_sheet::Unavailable>
     {
         unavailable("CSSParserImpl::NewLocationRule")
     }
-    pub fn NewViewTransitionRule(properties: Rc<CSSPropertyValueSet>)
+    pub fn NewViewTransitionRule(properties: PropertySetRef)
     -> Rc<crate::parsed_style_sheet::Unavailable>{
         unavailable("CSSParserImpl::NewViewTransitionRule")
     }
@@ -2545,7 +2545,7 @@ impl CSSParserImpl<'_> {
         parser: &mut CSSParserImpl<'_>,
         stream: &mut CSSParserTokenStream<'_, T>,
         nesting: CSSNestingType,
-        parent: Option<Rc<StyleRule>>,
+        parent: Option<StyleRuleRef>,
     ) -> Option<Rc<crate::style_scope::StyleScope>>
     {
         crate::style_scope::StyleScope::Consume(parser, stream, nesting, parent)
@@ -2558,7 +2558,7 @@ impl CSSParserImpl<'_> {
         scope: &mut Rc<
             crate::style_scope::StyleScope,
         >,
-    ) -> Option<Rc<StyleRule>> {
+    ) -> Option<StyleRuleRef> {
         scope.RuleForNesting()
     }
     pub fn ConsumeSyntaxDefinition<T: TokenStreamTokenizer>(

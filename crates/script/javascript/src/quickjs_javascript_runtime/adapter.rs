@@ -106,7 +106,10 @@ fn holder_class() -> JSClassID {
 unsafe fn holder_finalizer(_: *mut JSRuntime, value: JSValue) {
     let opaque = JS_GetOpaque(value, holder_class()).cast::<HostFunctionHolder>();
     if !opaque.is_null() {
-        drop(Box::from_raw(opaque));
+        // The opaque Box and the retained Rc share the exact same owner.
+        // Clone it before the last reference (possibly to another realm) drops.
+        let owner = Rc::allocator(&*opaque).clone();
+        drop(Box::from_raw_in(opaque, owner));
     }
 }
 // Host-owned edges must be visible to QuickJS's ordinary cycle collector.
@@ -2560,6 +2563,9 @@ impl Context {
         }
     }
 
+    pub(super) fn host_function_allocator(&self) -> &MemoryAllocator {
+        &self.owner.agent.host_functions
+    }
     pub(super) fn host_graph_allocator(&self) -> &MemoryAllocator {
         &self.owner.agent.host_graph
     }
@@ -2610,7 +2616,9 @@ impl Context {
             if JS_IsException(capture) != 0 {
                 panic!("host capture allocation: {:?}", self.take_exception());
             }
-            JS_SetOpaque(capture, Box::into_raw(Box::new(holder)).cast());
+            let owner = Rc::allocator(&holder).clone();
+            let (ptr, _) = Box::into_raw_with_allocator(Box::new_in(holder, owner));
+            JS_SetOpaque(capture, ptr.cast());
             // Store JS captures in the engine's real CFunctionData array, whose
             // GC marker and finalizer already own and trace those references.
             let mut values = Vec::with_capacity(data.len() + 1);

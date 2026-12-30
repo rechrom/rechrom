@@ -16,6 +16,7 @@ crate-type = ["cdylib"]
 [target.'cfg(all(target_arch = "wasm32", target_os = "wasi"))'.dependencies]
 browser_tracing = { path = "../../crates/base/tracing", optional = true }
 serde_json = "1"
+foundation = { path = "../../crates/base/foundation" }
 memory_allocator = { path = "../../crates/base/memory_allocator" }
 platform_web = { path = "../../crates/platform/platform_web" }
 browser_app = { path = "../../crates/browser/browser_app" }

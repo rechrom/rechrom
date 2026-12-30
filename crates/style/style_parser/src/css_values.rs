@@ -14,7 +14,7 @@ use style_values::{CSSPropertyID, CSSValueID};
 use foundation::{Length, LengthType};
 use std::cell::OnceCell;
 use std::rc::Rc;
-use crate::css_property_value_set::{CSSPropertyValueSet, MutableCSSPropertyValueSet};
+use crate::css_property_value_set::MutableCSSPropertyValueSet;
 
 mod counter_value;
 pub use counter_value::{counter, CSSCounterValue};
@@ -1913,6 +1913,9 @@ pub fn CreatePrimitiveFromLength(length: &Length, zoom: f32) -> Rc<Value> {
 // thread, and only construct a CSSValue when its slot is first requested.
 const NUMERIC_SLOTS: usize = 256;
 thread_local! {
+    // CSSValuePool's five immutable CSS-wide keywords have no Document,
+    // URL, variable or scope state. Share only the value, not its declaration.
+    static WIDE_CACHE: [OnceCell<Rc<Value>>; 5] = const { [const { OnceCell::new() }; 5] };
     static IDENTIFIER_CACHE: Vec<OnceCell<Rc<Value>>> =
         vec![OnceCell::new(); style_values::kNumCSSValueKeywords as usize];
     static NUMERIC_CACHE: Vec<OnceCell<Rc<Value>>> =
@@ -1986,15 +1989,17 @@ pub fn pending_system_font(system_font_id: CSSValueID) -> Rc<Value> {
     )))
 }
 pub fn wide(id: CSSValueID) -> Option<Rc<Value>> {
-    let payload = match id {
-        CSSValueID::kInherit => CSSValuePayload::kInheritedClass(CSSInheritedValue),
-        CSSValueID::kInitial => CSSValuePayload::kInitialClass(CSSInitialValue),
-        CSSValueID::kUnset => CSSValuePayload::kUnsetClass(CSSUnsetValue),
-        CSSValueID::kRevert => CSSValuePayload::kRevertClass(CSSRevertValue),
-        CSSValueID::kRevertLayer => CSSValuePayload::kRevertLayerClass(CSSRevertLayerValue),
+    let (slot, payload) = match id {
+        CSSValueID::kInherit => (0, CSSValuePayload::kInheritedClass(CSSInheritedValue)),
+        CSSValueID::kInitial => (1, CSSValuePayload::kInitialClass(CSSInitialValue)),
+        CSSValueID::kUnset => (2, CSSValuePayload::kUnsetClass(CSSUnsetValue)),
+        CSSValueID::kRevert => (3, CSSValuePayload::kRevertClass(CSSRevertValue)),
+        CSSValueID::kRevertLayer => (4, CSSValuePayload::kRevertLayerClass(CSSRevertLayerValue)),
         _ => return None,
     };
-    Some(Rc::new(Value::new(payload)))
+    Some(WIDE_CACHE.with(|cache| {
+        cache[slot].get_or_init(|| Rc::new(Value::new(payload))).clone()
+    }))
 }
 
 // cpp: css_value_list.h:32-95; css_value_list.cc:156-221 CustomCSSText/Equals/
@@ -2414,4 +2419,19 @@ impl crate::media_query_exp::MediaQueryExpUnitFlags for Value {
             _ => 0,
         }
     }
+}
+
+#[test]
+fn css_wide_keywords_share_only_identical_values() {
+    let ids = [
+        CSSValueID::kInherit, CSSValueID::kInitial, CSSValueID::kUnset,
+        CSSValueID::kRevert, CSSValueID::kRevertLayer,
+    ];
+    for id in ids {
+        let value = wide(id).unwrap();
+        for other in ids {
+            assert_eq!(Rc::ptr_eq(&value, &wide(other).unwrap()), id == other);
+        }
+    }
+    assert!(wide(CSSValueID::kAuto).is_none());
 }

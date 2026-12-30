@@ -222,38 +222,41 @@ pub struct AttributeStyleChange {
     pub ids: HashSet<String>,
 }
 
+type UpdateSet<T> = HashSet<T, std::hash::RandomState, MemoryAllocator>;
+type UpdateMap<K, V> = HashMap<K, V, std::hash::RandomState, MemoryAllocator>;
+
 pub struct StyleState {
     pub sheet_revision: u64,
-    pub parsed_style_elements: HashSet<u64>,
-    pub dirty_style_elements: HashSet<u64>,
+    pub parsed_style_elements: UpdateSet<u64>,
+    pub dirty_style_elements: UpdateSet<u64>,
     // Media type, viewport width/height, resolution, preferred color scheme.
     pub environment: Option<(u8, Option<f64>, Option<f64>, Option<f64>, u8)>,
     pub all_dirty: bool,
-    pub changes: HashSet<StyleChange>,
+    pub changes: UpdateSet<StyleChange>,
     /// CSSOM's Node::kInlineIndependentStyleChange fact. The resolver combines
     /// it with stronger pending invalidations and inheritance propagation.
-    pub independent_inline_styles: HashSet<usize>,
+    pub independent_inline_styles: UpdateSet<usize>,
     /// Node::SetNeedsStyleRecalc(kSubtreeStyleChange). The resolver expands
     /// these roots when it performs the existing parent-first style walk.
-    pub subtree_style_recalc_roots: HashSet<usize>,
+    pub subtree_style_recalc_roots: UpdateSet<usize>,
     /// Node's local/child style-recalc bits and pending source detach traversal.
-    pub style_recalc_dirty_nodes: HashSet<usize>,
-    pub child_needs_style_recalc: HashSet<usize>,
-    pub detach_parent_recalc_roots: HashSet<usize>,
-    pub attribute_changes: HashMap<usize, AttributeStyleChange>,
+    pub style_recalc_dirty_nodes: UpdateSet<usize>,
+    pub child_needs_style_recalc: UpdateSet<usize>,
+    pub detach_parent_recalc_roots: UpdateSet<usize>,
+    pub attribute_changes: UpdateMap<usize, AttributeStyleChange>,
     /// Nodes whose old or new state can match the left side of a sibling
     /// combinator. Kept separately so StyleChange remains compact and deduped.
-    pub sibling_sensitive_nodes: HashSet<usize>,
+    pub sibling_sensitive_nodes: UpdateSet<usize>,
     /// Nodes whose old or new selector state can affect a descendant target.
     /// This is the small equivalent of Blink's descendant invalidation sets:
     /// ordinary local attribute changes do not dirty the whole subtree.
-    pub descendant_sensitive_nodes: HashSet<usize>,
+    pub descendant_sensitive_nodes: UpdateSet<usize>,
     /// Child-list changes that only appended at the end during this update.
     /// This lets style invalidation resolve the new subtree without revisiting
     /// every existing sibling. A remove or insert-before clears this proof.
-    pub append_only_children: HashSet<usize>,
-    pub non_append_children: HashSet<usize>,
-    pub child_change_boundaries: HashMap<usize, Option<Vec<ChildrenChangeBoundary>>>,
+    pub append_only_children: UpdateSet<usize>,
+    pub non_append_children: UpdateSet<usize>,
+    pub child_change_boundaries: UpdateMap<usize, Option<Vec<ChildrenChangeBoundary>>>,
     /// The element children each parent gained or lost in this batch: the
     /// `changed_element` of StyleEngine::
     /// ScheduleInvalidationsForHasPseudoAffectedByInsertionOrRemoval
@@ -263,18 +266,18 @@ pub struct StyleState {
     /// NeedsHasInvalidationForInsertedOrRemovedElement). None when the change
     /// is not a known element insertion or removal (a slot's flat-tree
     /// reassignment), which keeps the conservative :has() invalidation.
-    pub has_changed_children: HashMap<usize, Option<Vec<usize>>>,
+    pub has_changed_children: UpdateMap<usize, Option<Vec<usize>>>,
     /// Newly connected element subtrees and existing last/last-of-type roots
     /// whose structural pseudo state may have changed after an append.
-    pub inserted_style_subtrees: HashSet<usize>,
-    pub append_affected_subtrees: HashSet<usize>,
+    pub inserted_style_subtrees: UpdateSet<usize>,
+    pub append_affected_subtrees: UpdateSet<usize>,
     /// Unknown/document-wide source input changes require full tree attachment.
     pub layout_inputs_require_tree: bool,
     /// Known dirty attachment roots. An unknown or document-wide input still
     /// sets layout_inputs_require_tree; these identities never replace DOM.
-    pub layout_tree_roots: HashSet<u64, std::hash::RandomState, MemoryAllocator>,
+    pub layout_tree_roots: UpdateSet<u64>,
     /// Style's NeedsReattachLayoutTree result for individual source objects.
-    pub layout_reattach_nodes: HashSet<u64, std::hash::RandomState, MemoryAllocator>,
+    pub layout_reattach_nodes: UpdateSet<u64>,
     pub impact: StyleUpdateImpact,
     pub stats: StyleUpdateStats,
     /// Style inputs not yet delivered to resident LayoutObjects. A synchronous
@@ -282,7 +285,7 @@ pub struct StyleState {
     pub layout_style_nodes: OrderedNodeSet,
     /// Style clients whose fragments/paint still need updating this frame.
     /// Cleared by Paint commit, not by synchronous layout or a second recalc.
-    pub paint_style_nodes: HashSet<u64, std::hash::RandomState, MemoryAllocator>,
+    pub paint_style_nodes: UpdateSet<u64>,
     /// Generated/flattened paint input changes need ordinary fragment export.
     pub paint_style_requires_export: bool,
     /// Geometry-query inputs changed during source style resolution or DOM
@@ -292,7 +295,7 @@ pub struct StyleState {
     pub measurement_geometry_revision: u64,
     /// Attribute metadata awaiting validation by the resident LayoutEngine.
     /// Acknowledging query geometry does not consume the frame's paint impact.
-    pub geometry_input_nodes: HashSet<u64, std::hash::RandomState, MemoryAllocator>,
+    pub geometry_input_nodes: UpdateSet<u64>,
     /// Canonical DOM editing metadata awaiting a resident LayoutObject update.
     pub editing_input_nodes: OrderedNodeSet,
     /// StyleEngine::fonts_need_update_ (style_engine.cc:1363-1366), set by
@@ -314,24 +317,24 @@ impl StyleState {
         Self {
             sheet_revision: 0,
             environment: None,
-            parsed_style_elements: Default::default(),
-            dirty_style_elements: Default::default(),
+            parsed_style_elements: HashSet::new_in(owner.clone()),
+            dirty_style_elements: HashSet::new_in(owner.clone()),
             all_dirty: true,
-            changes: Default::default(),
-            independent_inline_styles: Default::default(),
-            subtree_style_recalc_roots: Default::default(),
-            style_recalc_dirty_nodes: Default::default(),
-            child_needs_style_recalc: Default::default(),
-            detach_parent_recalc_roots: Default::default(),
-            attribute_changes: Default::default(),
-            sibling_sensitive_nodes: Default::default(),
-            descendant_sensitive_nodes: Default::default(),
-            append_only_children: Default::default(),
-            non_append_children: Default::default(),
-            child_change_boundaries: Default::default(),
-            has_changed_children: Default::default(),
-            inserted_style_subtrees: Default::default(),
-            append_affected_subtrees: Default::default(),
+            changes: HashSet::new_in(owner.clone()),
+            independent_inline_styles: HashSet::new_in(owner.clone()),
+            subtree_style_recalc_roots: HashSet::new_in(owner.clone()),
+            style_recalc_dirty_nodes: HashSet::new_in(owner.clone()),
+            child_needs_style_recalc: HashSet::new_in(owner.clone()),
+            detach_parent_recalc_roots: HashSet::new_in(owner.clone()),
+            attribute_changes: HashMap::new_in(owner.clone()),
+            sibling_sensitive_nodes: HashSet::new_in(owner.clone()),
+            descendant_sensitive_nodes: HashSet::new_in(owner.clone()),
+            append_only_children: HashSet::new_in(owner.clone()),
+            non_append_children: HashSet::new_in(owner.clone()),
+            child_change_boundaries: HashMap::new_in(owner.clone()),
+            has_changed_children: HashMap::new_in(owner.clone()),
+            inserted_style_subtrees: HashSet::new_in(owner.clone()),
+            append_affected_subtrees: HashSet::new_in(owner.clone()),
             layout_inputs_require_tree: true,
             layout_tree_roots: HashSet::new_in(owner.clone()),
             layout_reattach_nodes: HashSet::new_in(owner.clone()),

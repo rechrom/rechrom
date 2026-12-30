@@ -1647,7 +1647,7 @@ pub struct PersistentDocument {
     resolved_style_revision: u64,
     root: usize,
     next_id: u64,
-    editing_mutations: Vec<DocumentEditingMutation>,
+    editing_mutations: Option<Vec<DocumentEditingMutation>>,
     layout_tree_detachments: Vec<DocumentLayoutTreeDetachment>,
     // SVGTreeScopeResources of every TreeScope and
     // Document::svg_resources_needing_invalidation_ (document.h).
@@ -1865,6 +1865,7 @@ pub struct PersistentDocument {
     // CharacterData retains exact code units on the same canonical DOM node.
     // The existing DOMNode::data is the scalar rendering/parser projection.
     character_data_utf16: HashMap<u64, CharacterData, TrustedIdentityBuildHasher, MemoryAllocator>,
+    selector_allocator: MemoryAllocator,
     attribute_allocator: MemoryAllocator,
     style_allocator: MemoryAllocator,
     character_data_allocator: MemoryAllocator,
@@ -1936,6 +1937,10 @@ impl PersistentDocument {
         &self.html_parser_allocator
     }
 
+    pub fn SelectorCacheAllocator(&self) -> &MemoryAllocator {
+        &self.selector_allocator
+    }
+
     pub fn StyleSheetAllocators(&self) -> &cssom::StyleSheetAllocators {
         &self.style_sheet_allocators
     }
@@ -1946,6 +1951,7 @@ impl PersistentDocument {
             character_data_allocator: allocator.child("CharacterData"),
             html_parser_allocator: allocator.child("HTMLParser"),
             style_sheet_allocators: cssom::StyleSheetAllocators::new(allocator.child("StyleSheets")),
+            selector_allocator: allocator.child("SelectorCache"),
             attribute_allocator: allocator.child("Attributes"),
             style_allocator: allocator.child("ResolvedStyle"),
             arena: Vec::new_in(allocator.clone()),
@@ -2024,7 +2030,7 @@ impl PersistentDocument {
             resolved_style_revision: 0,
             root: 0,
             next_id: 1,
-            editing_mutations: Vec::new(),
+            editing_mutations: Some(Vec::new()),
             layout_tree_detachments: Vec::new(),
             svg_tree_scope_resources: Default::default(),
             dom_tree_version: std::cell::Cell::new(0),
@@ -7262,11 +7268,12 @@ impl PersistentDocument {
                         observer.ElementRemoved(self, node);
                     }
                 }
-                self.editing_mutations
-                    .push(DocumentEditingMutation::EditorElementRemoved {
+                if let Some(queue) = &mut self.editing_mutations {
+                    queue.push(DocumentEditingMutation::EditorElementRemoved {
                         node: self.arena[node].id,
                         had_undo_stack: self.arena[node].HasUndoStack(),
                     });
+                }
             }
             // Element::RemovedFrom, element.cc:4710-4721. Reuse this
             // existing removal walk; no second Page/document traversal.
@@ -12536,7 +12543,7 @@ impl PersistentDocument {
         if !self.ShouldRecordStyleChange(node) {
             return;
         }
-        let change = self.style_state.attribute_changes.entry(node).or_default();
+        let change = self.style_state.attribute_changes.entry(node).or_insert_with(Default::default);
         // A repeated write of the same attribute in one style batch records
         // the existing name fact; do not allocate a second key string.
         if !change.names.contains(name) {
@@ -13029,10 +13036,23 @@ impl DOM {
         }
     }
 
+    /// Hosts without a consumer for TakeEditingMutations must not accumulate
+    /// a history of every edit, including the UTF-16 buffer of each revision.
+    /// Synchronous observers, invalidation and selection are independent.
+    pub fn WithoutEditingMutationQueue(mut self) -> Self {
+        self.document.editing_mutations = None;
+        self
+    }
+
     /// A new Document has its own node arena and shares the Page's allocator.
     /// Parser handoff moves the entire arena with its original handle.
     pub fn NewNavigationDocument(&self) -> Self {
-        Self::new_in(self.document.arena.allocator().clone())
+        let next = Self::new_in(self.document.arena.allocator().clone());
+        if self.document.editing_mutations.is_none() {
+            next.WithoutEditingMutationQueue()
+        } else {
+            next
+        }
     }
 
     #[inline]
@@ -13242,7 +13262,7 @@ mod task_ownership_tests {
         reset(&mut document);
         document.SetImageResource("shared".into(), Default::default());
         assert_eq!(
-            document.StyleState().changes,
+            document.StyleState().changes.iter().copied().collect::<std::collections::HashSet<_>>(),
             [StyleChange::Resource(first), StyleChange::Resource(second)]
                 .into_iter()
                 .collect()
@@ -13252,7 +13272,7 @@ mod task_ownership_tests {
             reset(&mut document);
             document.SetImageResource(source.into(), Default::default());
             assert_eq!(
-                document.StyleState().changes,
+                document.StyleState().changes.iter().copied().collect::<std::collections::HashSet<_>>(),
                 [StyleChange::Resource(first)].into_iter().collect()
             );
         }
@@ -13274,7 +13294,7 @@ mod task_ownership_tests {
         reset(&mut document);
         document.SetImageResource("replacement".into(), Default::default());
         assert_eq!(
-            document.StyleState().changes,
+            document.StyleState().changes.iter().copied().collect::<std::collections::HashSet<_>>(),
             [StyleChange::Resource(first)].into_iter().collect()
         );
     }
@@ -13305,7 +13325,7 @@ mod task_ownership_tests {
         assert!(document.ImageResourceFailedFor("mask.svg#icon"));
         assert!(document.ImageResourceFor("mask.svg#icon").is_none());
         assert_eq!(
-            document.StyleState().changes,
+            document.StyleState().changes.iter().copied().collect::<std::collections::HashSet<_>>(),
             [StyleChange::Resource(consumer)].into_iter().collect()
         );
         assert!(document.StyleState().impact.layout);

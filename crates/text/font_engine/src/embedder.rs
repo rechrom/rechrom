@@ -43,12 +43,26 @@ pub use crate::string_truncator::{TruncateString, Truncation};
 /// data and verifies that its shaping implementation can open it. Document
 /// resources call it before building a `FontFaceState::Ready` face.
 pub fn AcceptDecodedWebFont(bytes: Vec<u8>) -> std::io::Result<std::sync::Arc<[u8]>> {
+    validate_decoded_font(&bytes)?;
+    Ok(bytes.into())
+}
+
+/// Publish a single shared backing for all users of this decoded face.
+pub fn AcceptDecodedWebFontIn(
+    bytes: Vec<u8>,
+    owner: &memory_allocator::MemoryAllocator,
+) -> std::io::Result<SharedFontBytes> {
+    validate_decoded_font(&bytes)?;
+    Ok(SharedFontBytes::from_decoded(bytes, owner))
+}
+
+fn validate_decoded_font(bytes: &[u8]) -> std::io::Result<()> {
     if bytes.is_empty() {
         return Err(std::io::Error::other("empty font resource"));
     }
-    let validated = std::panic::catch_unwind(|| OpenTypeFont::new(&bytes, 0, 1.0, &[]));
+    let validated = std::panic::catch_unwind(|| OpenTypeFont::new(bytes, 0, 1.0, &[]));
     match validated {
-        Ok(_) => Ok(bytes.into()),
+        Ok(_) => Ok(()),
         Err(error) => {
             let message = error
                 .downcast_ref::<String>()

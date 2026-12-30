@@ -66,11 +66,12 @@ impl PersistentDocument {
             return;
         }
         self.arena[node].is_in_canvas_subtree = value;
-        self.editing_mutations
-            .push(DocumentEditingMutation::ElementCanvasSubtreeChanged {
+        if let Some(queue) = &mut self.editing_mutations {
+            queue.push(DocumentEditingMutation::ElementCanvasSubtreeChanged {
                 node: self.arena[node].id,
                 in_canvas: value,
             });
+        }
         if !value && self.arena[node].IsHTMLElement("canvas") {
             value = true;
         }

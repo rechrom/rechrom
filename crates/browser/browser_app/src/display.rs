@@ -114,12 +114,13 @@ impl Display {
         output: Output,
         config: crate::presentation_runtime::Config,
         font_render: platform::font::FontRenderSettings,
+        raster: crate::MemoryAllocator,
     ) -> Self {
         Self {
             target,
             visible: true,
             viz: viz::adapter::VizEngine::New(),
-            window: crate::window_compositor::WindowCompositor::new(font_render),
+            window: crate::window_compositor::WindowCompositor::new(font_render, raster),
             renderer: renderer::Renderer::new(
                 RendererSkiaBackend::default().WithFontRenderSettings(font_render),
             ),
@@ -1386,6 +1387,7 @@ mod tests {
             output(),
             crate::presentation_runtime::Config { max_saved_frames: 1, ..Default::default() },
             Default::default(),
+            Default::default(),
         );
         let mut size = viewport(600);
         size.height = 400;
@@ -1489,6 +1491,7 @@ mod tests {
             output(),
             Default::default(),
             Default::default(),
+            Default::default(),
         );
         display.scene = Some(root.clone());
         display.last_rendered_placements = Some(Vec::new());
@@ -1532,6 +1535,7 @@ mod tests {
             output(),
             Default::default(),
             Default::default(),
+            Default::default(),
         );
         let mut root = scene(viewport(900));
         root.placements.push(Placement {
@@ -1569,6 +1573,7 @@ mod tests {
             DisplayTarget::with_pixels(vec![0xff11_1111; old.width as usize * old.height as usize]),
             output(),
             crate::presentation_runtime::Config { capture_frames: true, ..Default::default() },
+            Default::default(),
             Default::default(),
         );
         display.scene = Some(scene(old));
@@ -1620,6 +1625,7 @@ mod tests {
             DisplayTarget::Offscreen(Default::default()),
             output(),
             crate::presentation_runtime::Config { capture_frames: true, ..Default::default() },
+            Default::default(),
             Default::default(),
         );
         display.scene = Some(scene(expected));

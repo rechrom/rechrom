@@ -627,6 +627,7 @@ impl BrowserWindow {
         let frames = window_runtime::spawn(
             context.options.presentation_thread.clone(),
             context.options.fonts.render,
+            context.memory_allocator.child("WindowRaster"),
             config,
             target,
             output.clone(),

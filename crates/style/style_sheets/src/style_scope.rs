@@ -2,6 +2,7 @@
 // cpp: style_scope.h:36-84/.cc:19-20,52-154. Copy/Clone (22-50) remain pending
 // until production StyleRuleCloneDependencies preserves complete rule trees.
 #![allow(non_snake_case)]
+use crate::style_rule::StyleRuleRef;
 use crate::{
     css_property_value_set::{CSSPropertyValueSetRuleHandle, ImmutableCSSPropertyValueSet},
     css_selector_list::CSSSelectorList,
@@ -19,12 +20,12 @@ use crate::{
 };
 use std::rc::Rc;
 pub struct StyleScope {
-    from_: Option<Rc<StyleRule>>,
+    from_: Option<StyleRuleRef>,
     to_: Option<Rc<CSSSelectorList>>,
     parent_: Option<Rc<Self>>,
 }
 impl StyleScope {
-    pub fn new(from: Option<Rc<StyleRule>>, to: Option<Rc<CSSSelectorList>>) -> Self {
+    pub fn new(from: Option<StyleRuleRef>, to: Option<Rc<CSSSelectorList>>) -> Self {
         Self {
             from_: from,
             to_: to,
@@ -43,7 +44,7 @@ impl StyleScope {
     pub fn To(&self) -> Option<&CSSSelectorList> {
         self.to_.as_deref()
     }
-    pub fn FromRule(&self) -> Option<Rc<StyleRule>> {
+    pub fn FromRule(&self) -> Option<StyleRuleRef> {
         self.from_.clone()
     }
     pub fn ToList(&self) -> Option<Rc<CSSSelectorList>> {
@@ -60,14 +61,14 @@ impl StyleScope {
         })
     }
     // CSSScopeifiedParentPseudoClass is stable in the mapped source commit.
-    pub fn RuleForNesting(&self) -> Option<Rc<StyleRule>> {
+    pub fn RuleForNesting(&self) -> Option<StyleRuleRef> {
         None
     }
     pub fn Consume<T: TokenStreamTokenizer>(
         parser: &mut CSSParserImpl<'_>,
         s: &mut CSSParserTokenStream<'_, T>,
         nesting: CSSNestingType,
-        parent: Option<Rc<StyleRule>>,
+        parent: Option<StyleRuleRef>,
     ) -> Option<Rc<Self>> {
         let mut from = None;
         let mut to = None;
@@ -79,7 +80,7 @@ impl StyleScope {
                         CSSParserMode::kHTMLStandardMode,
                         false,
                     ));
-                from = Some(Rc::new(StyleRule::Create(
+                from = Some(StyleRule::IntoRef(StyleRule::Create(
                     (*list).clone(),
                     properties,
                     None,
@@ -114,7 +115,7 @@ fn ConsumeEnclosedBoundary<T: TokenStreamTokenizer>(
     parser: &mut CSSParserImpl<'_>,
     s: &mut CSSParserTokenStream<'_, T>,
     nesting: CSSNestingType,
-    parent: Option<Rc<StyleRule>>,
+    parent: Option<StyleRuleRef>,
 ) -> Option<Rc<CSSSelectorList>> {
     let mut block = RestoringBlockGuard::new(s);
     block.ConsumeWhitespace();

@@ -2,12 +2,52 @@
 // atomic_string_table.h/.cc, and atomic_string_hash.h. This is the shared
 // storage and lifetime boundary; the full String and StringImpl API remains
 // unconnected.
+use memory_allocator::MemoryAllocator;
+use std::alloc::{AllocError, Allocator, Layout};
 use std::collections::HashMap;
 use std::fmt;
 use std::hash::{Hash, Hasher};
-use std::sync::{Arc, LazyLock, Mutex, Weak};
+use std::ptr::NonNull;
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, Weak};
 
 use crate::rapidhash::ComputeHashAndMaskTop8Bits;
+
+// AtomicString has exactly one table per process (per shared linear memory
+// on Web). The allocator belongs to the same domain, never to a Document.
+// The first use freezes the choice, including when using the default.
+static TABLE_OWNER: OnceLock<MemoryAllocator> = OnceLock::new();
+
+/// Only the host owning the entire table may bind it, before the first atom.
+/// Native browsers sharing a process must use a shared root or leave it unset.
+pub fn set_table_allocator(owner: MemoryAllocator) -> Result<(), MemoryAllocator> {
+    TABLE_OWNER.set(owner)
+}
+
+#[derive(Clone, Copy, Debug)]
+struct AtomAllocator;
+
+impl AtomAllocator {
+    fn owner() -> &'static MemoryAllocator {
+        TABLE_OWNER.get_or_init(MemoryAllocator::default)
+    }
+}
+
+// SAFETY: every instance forwards allocation and release to the same
+// immutable, process-lifetime backend. A zero-sized handle keeps both the
+// one-pointer AtomicString ABI and the table's weak-entry layout.
+unsafe impl Allocator for AtomAllocator {
+    fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+        Self::owner().allocate(layout)
+    }
+
+    unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
+        unsafe { Self::owner().deallocate(ptr, layout) }
+    }
+}
+
+type AtomRef = Arc<Atom, AtomAllocator>;
+type AtomUnits = Vec<u16, AtomAllocator>;
+type AtomTable = HashMap<AtomUnits, Weak<Atom, AtomAllocator>, std::hash::RandomState, AtomAllocator>;
 
 // HashTrieNode selects slots from StringImpl pointer bits and requires the
 // source's 16-byte alignment for an 8-byte AtomicString handle.
@@ -17,8 +57,8 @@ enum Atom {
     Null,
     Deleted,
     Text {
-        units: Vec<u16>,
-        latin1: Option<Vec<u8>>,
+        units: AtomUnits,
+        latin1: Option<Vec<u8, AtomAllocator>>,
         hash: u32,
     },
 }
@@ -41,22 +81,22 @@ impl Drop for Atom {
     }
 }
 
-static NULL_ATOM: LazyLock<Arc<Atom>> = LazyLock::new(|| Arc::new(Atom::Null));
-static DELETED_ATOM: LazyLock<Arc<Atom>> = LazyLock::new(|| Arc::new(Atom::Deleted));
-static EMPTY_ATOM: LazyLock<Arc<Atom>> = LazyLock::new(|| {
-    Arc::new(Atom::Text {
-        units: Vec::new(),
-        latin1: Some(Vec::new()),
+static NULL_ATOM: LazyLock<AtomRef> = LazyLock::new(|| Arc::new_in(Atom::Null, AtomAllocator));
+static DELETED_ATOM: LazyLock<AtomRef> = LazyLock::new(|| Arc::new_in(Atom::Deleted, AtomAllocator));
+static EMPTY_ATOM: LazyLock<AtomRef> = LazyLock::new(|| {
+    Arc::new_in(Atom::Text {
+        units: Vec::new_in(AtomAllocator),
+        latin1: Some(Vec::new_in(AtomAllocator)),
         hash: ComputeHashAndMaskTop8Bits(&[]),
-    })
+    }, AtomAllocator)
 });
-static ATOM_TABLE: LazyLock<Mutex<HashMap<Vec<u16>, Weak<Atom>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+static ATOM_TABLE: LazyLock<Mutex<AtomTable>> =
+    LazyLock::new(|| Mutex::new(HashMap::new_in(AtomAllocator)));
 
 // cpp: foundation/blink_base/wtf/text/atomic_string.h:61-64,108-125,280-291
 #[derive(Clone, Debug)]
 #[repr(transparent)]
-pub struct AtomicString(Arc<Atom>);
+pub struct AtomicString(AtomRef);
 
 // Blink atomic_string.cc: ASSERT_SIZE(AtomicString, String).
 const _: () = assert!(std::mem::size_of::<AtomicString>() == std::mem::size_of::<crate::BlinkString>());
@@ -77,10 +117,11 @@ impl AtomicString {
         if let Some(atom) = table.get(units).and_then(Weak::upgrade) {
             return Self(atom);
         }
-        let latin1: Option<Vec<u8>> = units
-            .iter()
-            .all(|unit| *unit <= 0xff)
-            .then(|| units.iter().map(|unit| *unit as u8).collect());
+        let latin1 = units.iter().all(|unit| *unit <= 0xff).then(|| {
+            let mut bytes = Vec::with_capacity_in(units.len(), AtomAllocator);
+            bytes.extend(units.iter().map(|unit| *unit as u8));
+            bytes
+        });
         let hash = if let Some(bytes) = latin1.as_ref() {
             ComputeHashAndMaskTop8Bits(bytes)
         } else {
@@ -90,12 +131,12 @@ impl AtomicString {
             }
             ComputeHashAndMaskTop8Bits(&bytes)
         };
-        let atom = Arc::new(Atom::Text {
-            units: units.to_vec(),
+        let atom = Arc::new_in(Atom::Text {
+            units: units.to_vec_in(AtomAllocator),
             latin1,
             hash,
-        });
-        table.insert(units.to_vec(), Arc::downgrade(&atom));
+        }, AtomAllocator);
+        table.insert(units.to_vec_in(AtomAllocator), Arc::downgrade(&atom));
         Self(atom)
     }
 

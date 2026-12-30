@@ -3,6 +3,7 @@
 //! Serialized CSS is only the DOM attribute projection; the returned inline
 //! owner retains the same compiled immutable property set for resolution.
 #![allow(non_snake_case)]
+use style_parser::css_property_value_set::PropertySetRef;
 use crate::{
     css_computed_style_declaration::{CSSComputedStyleDeclaration, ComputedPropertySet},
     css_values::{self as values},
@@ -133,7 +134,7 @@ fn Style(document: &dom::Document, node: usize) -> Result<&ComputedStyle, Error>
 }
 fn Properties(
     declaration: &CSSInlineStyle,
-) -> Result<Rc<CSSPropertyValueSet>, Error> {
+) -> Result<PropertySetRef, Error> {
     declaration
         .ParsedBacking::<ParsedInlineStyle>()
         .map(|parsed| parsed.Properties())

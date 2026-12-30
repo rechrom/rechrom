@@ -1325,6 +1325,9 @@ dependencies = [
 [[package]]
 name = "event_loop"
 version = "0.0.1"
+dependencies = [
+ "memory_allocator",
+]
 
 [[package]]
 name = "executor"
@@ -1441,6 +1444,7 @@ dependencies = [
  "harfrust",
  "icu",
  "icu_properties",
+ "memory_allocator",
  "read-fonts 0.47.0",
  "text_break",
 ]
@@ -4697,6 +4701,7 @@ version = "0.0.1"
 dependencies = [
  "browser_app",
  "browser_tracing",
+ "foundation",
  "memory_allocator",
  "platform",
  "platform_web",
@@ -5404,6 +5409,7 @@ dependencies = [
  "dom_values",
  "foundation",
  "layout_style",
+ "memory_allocator",
  "style_model",
  "style_parser",
  "style_sheets",

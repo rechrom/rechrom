@@ -43,7 +43,8 @@ use dom::persistent_document::{
 };
 use dom::user_interaction_state::UserInteractionState;
 use dom::Document;
-use foundation::{AtomicString, TrustedIdentityHashMap};
+use foundation::{AtomicString, TrustedIdentityBuildHasher, TrustedIdentityHashMap};
+use memory_allocator::MemoryAllocator;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -105,33 +106,57 @@ pub fn AttributeMatches(data: &DOMAttribute, name: &QualifiedName, ignore_case: 
         || name.NamespaceURI().EqualsUtf8(&data.namespace_uri))
 }
 
+type NodeCache<T> = Vec<Option<T>, MemoryAllocator>;
+
 /// The atomized per-element facts Blink keeps on ElementData (class list,
 /// id, attribute atoms) and Element (subtree and attribute/class bloom
 /// filters), keyed by the dom's selector-filter revisions, plus the resident
 /// ancestor SelectorFilter.
-#[derive(Default)]
 struct ElementDataCache {
     ancestor: Rc<RefCell<SelectorFilter>>,
-    subjects: Vec<Option<(u64, u32)>>,
-    subtrees: Vec<Option<(u64, u32)>>,
-    identifiers: Vec<Option<(u64, Rc<Vec<u32>>)>>,
-    classes: Vec<Option<(u64, Rc<[AtomicString]>)>>,
+    subjects: NodeCache<(u64, u32)>,
+    subtrees: NodeCache<(u64, u32)>,
+    identifiers: NodeCache<(u64, Rc<Vec<u32>>)>,
+    classes: NodeCache<(u64, Rc<[AtomicString]>)>,
     // Blink's Attribute stores atomized names and values in ElementData. The
     // compact DOM boundary keeps UTF-8 strings, so retain their exact atoms in
     // the document-owned selector cache instead of re-entering the global atom
     // table for every RuleData candidate.
-    attribute_atoms: TrustedIdentityHashMap<String, AtomicString>,
+    attribute_atoms: HashMap<String, AtomicString, TrustedIdentityBuildHasher, MemoryAllocator>,
     empty_classes: Rc<[AtomicString]>,
-    local_name_atoms: Vec<Option<AtomicString>>,
-    id_atoms: Vec<Option<(u64, AtomicString)>>,
+    local_name_atoms: NodeCache<AtomicString>,
+    id_atoms: NodeCache<(u64, AtomicString)>,
     ancestor_revision: Option<(dom::Node, u64)>,
+}
+
+impl Default for ElementDataCache {
+    fn default() -> Self {
+        Self::new_in(&Default::default())
+    }
+}
+
+impl ElementDataCache {
+    fn new_in(owner: &MemoryAllocator) -> Self {
+        Self {
+            ancestor: Default::default(),
+            subjects: Vec::new_in(owner.clone()),
+            subtrees: Vec::new_in(owner.clone()),
+            identifiers: Vec::new_in(owner.clone()),
+            classes: Vec::new_in(owner.clone()),
+            attribute_atoms: HashMap::with_hasher_in(Default::default(), owner.clone()),
+            empty_classes: Default::default(),
+            local_name_atoms: Vec::new_in(owner.clone()),
+            id_atoms: Vec::new_in(owner.clone()),
+            ancestor_revision: None,
+        }
+    }
 }
 
 fn NodeCacheGet<T>(cache: &[Option<T>], index: usize) -> Option<&T> {
     cache.get(index).and_then(Option::as_ref)
 }
 
-fn NodeCacheInsert<T>(cache: &mut Vec<Option<T>>, index: usize, value: T) {
+fn NodeCacheInsert<T>(cache: &mut NodeCache<T>, index: usize, value: T) {
     if cache.len() <= index {
         cache.resize_with(index + 1, || None);
     }
@@ -1777,7 +1802,9 @@ impl SelectorDocumentState {
             .SelectorFilterKey()
             .map(|(owner, generation)| (owner, generation, document.GetCompatibilityMode()));
         if filter_owner.is_none() || self.filter_owner != filter_owner {
-            self.element_data = Default::default();
+            self.element_data = Rc::new(RefCell::new(ElementDataCache::new_in(
+                document.SelectorCacheAllocator(),
+            )));
             self.filter_owner = filter_owner;
         }
         // Parent-stack membership is distinct from local element facts.
@@ -2063,6 +2090,24 @@ mod tests {
         let i = d.CreateElementDefault(DOMNamespace::kHTML, tag.into());
         d.AppendChild(parent, i);
         i
+    }
+
+    #[test]
+    fn selector_cache_follows_the_bound_document_and_outstanding_readers() {
+        let mut first = dom::DOM::new_in(MemoryAllocator::new("DOM"));
+        let d = first.GetDocumentMut();
+        let html = element(d, d.Root(), "html");
+        let live = || d.SelectorCacheAllocator().stats().unwrap().live_bytes;
+        let mut state = SelectorDocumentState::default();
+        let reader = state.BindDocument(d);
+        reader.ElementLocalName(&html);
+        let bytes = live();
+        assert!(bytes > 0);
+        let second = dom::DOM::new_in(MemoryAllocator::new("DOM"));
+        state.BindDocument(second.GetDocument());
+        assert_eq!(live(), bytes);
+        drop(reader);
+        assert_eq!(live(), 0);
     }
 
     #[test]

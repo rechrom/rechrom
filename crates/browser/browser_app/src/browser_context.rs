@@ -35,6 +35,7 @@ pub(crate) fn create(
     )?;
     let mut features = (app.features)(profile.path.as_deref());
     if app.memory_allocator.is_enabled() {
+        context_options.fonts.decoded_allocator = app.memory_allocator.child("DecodedFonts");
         features.web_api.set_source_allocator(app.memory_allocator.child("WebIDL"));
     }
     Ok(Arc::new(browser::BrowserContext {

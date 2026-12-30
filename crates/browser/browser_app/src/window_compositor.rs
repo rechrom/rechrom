@@ -38,10 +38,10 @@ pub(crate) struct WindowCompositor {
 }
 
 impl WindowCompositor {
-    pub fn new(fonts: platform::font::FontRenderSettings) -> Self {
+    pub fn new(fonts: platform::font::FontRenderSettings, raster: crate::MemoryAllocator) -> Self {
         Self {
             tree: LayerTree::default(),
-            sink: browser::page::NewWindowFrameSink(fonts),
+            sink: browser::page::NewWindowFrameSinkIn(fonts, raster),
             root: None,
             background: BrowserRootFrame::default(),
             background_changed: true,

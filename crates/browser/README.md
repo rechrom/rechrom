@@ -251,7 +251,10 @@ node arena, child lists and character data index of the main frame and its child
 fresh storage with that allocator, which moves with the Document when a
 parser hands it to script. Its `CharacterData` child accounts for the shared
 UTF-16 units (including earlier revisions held by editing records) and the
-rendering text. The document parser, fragment parsers and speculative
+rendering text. The browser has no consumer for the optional editing mutation
+queue. It disables that queue on initial and subsequent documents so old
+text revisions and child changes do not accumulate. Standalone DOM clients
+using `TakeEditingMutations` still receive each edit. The document parser, fragment parsers and speculative
 scanners use its `HTMLParser` child for character and attribute buffers.
 Moving a token transfers its existing allocation. Reusing the tokenizer
 keeps the original allocator.
@@ -262,7 +265,10 @@ The document also provides these owners.
   synchronized snapshots. Names and individual values can have separate
   storage outside this branch.
 - `StyleUpdates` owns ordered editing and layout work lists plus the
-  sets of layout roots, reattachments, geometry and paint updates.
+  sets of layout roots, reattachments, geometry, attribute, child and paint updates.
+- `SelectorCache` owns the selector matcher's per-node arrays, bloom filters
+  and attribute atom index. A reader can retain the old document's cache
+  after another document is bound.
 - `ResolvedStyle` owns shared element and pseudo-element style snapshots.
   Readers can retain a snapshot across invalidation until their last drop.
 
@@ -273,21 +279,29 @@ creation. The document owns its matching indexes even when they refer
 to shared UA sheets. The shared cache keeps the parsed rules and any
 indexes retained by the sheets themselves. Each branch has three children.
 
-- `ParsedRules` owns the main selector arrays, typed property vectors,
+- `ParsedRules` owns style rule and immutable property set allocations,
+  the main selector arrays, typed property vectors,
   projected declaration snapshots, selector ranges, source extents,
   diagnostics and the buckets and backing arrays of the rule maps.
 - `BlinkString` owns shared string headers, UTF-16 units and projections for
   sheet source strings and materialized ranges. CSS variable token vectors
   inherit the source owner. Views share one string allocation even across
   threads. The process-wide AtomicString table has no individual Page owner.
+
+  The Web host binds the table once before first use to `Browser / AtomicStrings`.
+  Workers in one linear memory share this table, including its retained
+  bucket capacity. Native embedders sharing the table across Browsers can
+  configure a common owner or leave it unbound. No Page can rebind it.
 - `CSSOM` owns projected rule and declaration vectors, the selector and
   declaration text of ordinary style rules, their property names and values
   and retained UTF-8 source. Projection clones share the immutable source
   and parsed backing.
 
 `Resources` owns the fetcher's cached response bodies and prepared module
-source text. Its `ImagePixels` child adopts decoded RGBA buffers at publication,
-including animation frames and video fallback images. The shared pixel
+source text. `ResourceRequests` accounts for pending lists and resource lookup
+tables. `ImagePixels` adopts decoded RGBA buffers at publication,
+including animation frames and video fallback images. Converted software
+frames and scaled bitmaps inherit the original pixel allocator. The shared pixel
 buffer keeps the owner until its last lease is released. The default backend
 adopts the existing capacity in place. An injected backend moves the bytes
 into its own allocation. Temporary decoder storage, independent canvas and
@@ -302,10 +316,15 @@ allocator for replay operations. Paint artifacts, moved records and
 compositor leases share the same operation buffer. The allocator survives
 a document reset and follows the actual buffer through copy-on-write.
 
+The Page's `EventLoop` owns ready and delayed task storage and scheduling
+indexes. Decoded font backing can outlive the loading Page through the font
+cache, so the embedder passes `DecodedFonts` from the browser. Window output
+uses `WindowRaster` separately from individual Page rasters.
+
 `QuickJS / ModuleLoader` owns source copies retained in the runtime's
 resolver, separately from the fetcher's prepared module. `HostFunctions`
-owns the callback, its holder, host function handles and the context's weak
-registry. `HostGraph` owns the agent's wrapper indexes, retained graph
+owns the callback, its holder, constant captures, reusable callback arguments,
+host function handles and the context's weak registry. `HostGraph` owns the agent's wrapper indexes, retained graph
 edges, root sets and traced JS references. A traced cell keeps its allocator
 until QuickJS finalizes it, including after namespace adoption. The
 profile's generated DOM bootstrap source lives under `WebIDL`. Each

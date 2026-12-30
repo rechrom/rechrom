@@ -4,6 +4,7 @@
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use memory_allocator::MemoryAllocator;
 use std::rc::Rc;
 
 use crate::javascript_runtime::*;
@@ -741,7 +742,7 @@ enum Action {
     /// captured a receiver, its ExceptionContext and, when every captured
     /// data value is a constant primitive, those values already converted
     /// (see `CreateHostFunction`).
-    Callback(HostMethodRef, bool, Option<HostExceptionContext>, Option<Rc<CallbackConstants>>),
+    Callback(HostMethodRef, bool, Option<HostExceptionContext>, Option<Rc<CallbackConstants, MemoryAllocator>>),
     /// A generated binding member function (`__idlMember`): its call is
     /// one host call naming the member, the receiver first.
     Member(HostBindingMember),
@@ -774,20 +775,27 @@ struct HostFunction {
 ///   `spare` empty and builds a fresh vector by cloning, as before; a panic
 ///   loses the lent vector, and the next call builds a fresh one.
 struct CallbackConstants {
-    values: Box<[HostValue]>,
-    spare: Cell<Option<Vec<HostValue>>>,
+    values: Box<[HostValue], MemoryAllocator>,
+    spare: Cell<Option<Vec<HostValue, MemoryAllocator>>>,
 }
 
 impl CallbackConstants {
-    fn new(values: Box<[HostValue]>) -> Self {
-        Self {
-            values,
-            spare: Cell::new(None),
+    fn capture(data: &[Value], owner: &MemoryAllocator) -> Option<Rc<Self, MemoryAllocator>> {
+        let mut values = Vec::with_capacity_in(data.len(), owner.clone());
+        for value in data {
+            if !is_constant_primitive(value) {
+                return None;
+            }
+            values.push(from_js_primitive(value));
         }
+        Some(Rc::new_in(Self {
+            values: values.into_boxed_slice(),
+            spare: Cell::new(None),
+        }, owner.clone()))
     }
 
     /// `[this, values..]`, with room for `extra` more arguments.
-    fn Arguments(&self, this: HostValue, extra: usize) -> Vec<HostValue> {
+    fn Arguments(&self, this: HostValue, extra: usize) -> Vec<HostValue, MemoryAllocator> {
         match self.spare.take() {
             Some(mut arguments) => {
                 debug_assert_eq!(arguments.len(), 1 + self.values.len());
@@ -796,7 +804,10 @@ impl CallbackConstants {
                 arguments
             }
             None => {
-                let mut arguments = Vec::with_capacity(1 + self.values.len() + extra);
+                let mut arguments = Vec::with_capacity_in(
+                    1 + self.values.len() + extra,
+                    Box::allocator(&self.values).clone(),
+                );
                 arguments.push(this);
                 arguments.extend(self.values.iter().cloned());
                 arguments
@@ -808,7 +819,7 @@ impl CallbackConstants {
     /// call's values drop here in the order the vector's own drop used: the
     /// receiver first, then the call's arguments in order (the constant
     /// prefix, whose drop has no effect, is kept).
-    fn Recycle(&self, mut arguments: Vec<HostValue>) {
+    fn Recycle(&self, mut arguments: Vec<HostValue, MemoryAllocator>) {
         debug_assert!(arguments.len() > self.values.len());
         drop(std::mem::take(&mut arguments[0]));
         arguments.truncate(1 + self.values.len());
@@ -844,7 +855,7 @@ fn invoke_with_receiver(
     ctx: &mut Context,
     state: &Rc<RefCell<State>>,
     call: &HostCall<'_>,
-    arguments: &mut Vec<HostValue>,
+    arguments: &mut [HostValue],
     receiver_origin: Option<(Rc<RefCell<State>>, HostObjectId)>,
     deferred_this: Option<&Value>,
 ) -> HostResult {
@@ -934,7 +945,7 @@ fn invoke_with_receiver(
         }
     }
     let argument_namespace = host.borrow().ArgumentNamespace(&HostCall {
-        arguments: arguments.as_slice(),
+        arguments,
         ..*call
     });
     let runtime_origin = argument_namespace
@@ -960,7 +971,7 @@ fn invoke_with_receiver(
         }
     }
     let local = HostCall {
-        arguments: arguments.as_slice(),
+        arguments,
         ..*call
     };
     // A host function's call (`HostFunction::call`) has already entered its
@@ -1092,7 +1103,10 @@ impl HostCallable for HostFunction {
                             constants.Arguments(receiver, args.len())
                         }
                         None => {
-                            let mut values = Vec::with_capacity(1 + data.len() + args.len());
+                            let mut values = Vec::with_capacity_in(
+                                1 + data.len() + args.len(),
+                                ctx.host_function_allocator().clone(),
+                            );
                             values.push(receiver);
                             values.extend(
                                 data.iter()
@@ -4108,11 +4122,8 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
             // immutable, and a primitive's host value depends on neither the
             // namespace nor the Context (`from_js_primitive`), so each call
             // would convert them to these same values.
-            let constant_data = data
-                .iter()
-                .map(|value| is_constant_primitive(value).then(|| from_js_primitive(value)))
-                .collect::<Option<Box<[HostValue]>>>()
-                .map(|values| Rc::new(CallbackConstants::new(values)));
+            let constant_data =
+                CallbackConstants::capture(&data, self.context.host_function_allocator());
             let capture_receiver = binding.callback.receiver != 0;
             if capture_receiver {
                 data.insert(
@@ -4648,6 +4659,25 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
 mod tests {
     use super::*;
     use crate::javascript_runtime::{HostMethodRef, HostObjectRef};
+
+    #[test]
+    fn callback_captures_and_reentrant_argument_buffers_release_with_the_function() {
+        let owner = MemoryAllocator::new("HostFunctions");
+        let live = || owner.stats().unwrap().live_bytes;
+        let captures = CallbackConstants::capture(&[Value::Undefined], &owner).unwrap();
+        let constants = live();
+        assert!(constants > std::mem::size_of::<HostValue>());
+        let outer = captures.Arguments(HostValue::default(), 2);
+        let first = live();
+        assert!(first > constants);
+        let inner = captures.Arguments(HostValue::default(), 2);
+        assert!(live() > first);
+        captures.Recycle(inner);
+        captures.Recycle(outer);
+        assert_eq!(live(), first);
+        drop(captures);
+        assert_eq!(live(), 0);
+    }
 
     #[test]
     fn host_function_bindings_preserve_receiver_captures_and_realm_ownership() {

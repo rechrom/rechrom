@@ -16,11 +16,19 @@ enum Backing {
     Platform(Arc<dyn PlatformFont>),
     Selected(SharedFontBytes, u32, Box<dyn std::any::Any + Send + Sync>),
     Owned(Arc<[u8]>),
+    Decoded(Box<[u8], memory_allocator::MemoryAllocator>),
     Static(&'static [u8]),
     Mapped(Box<dyn AsRef<[u8]> + Send + Sync>),
 }
 
 impl SharedFontBytes {
+    pub(crate) fn from_decoded(bytes: Vec<u8>, owner: &memory_allocator::MemoryAllocator) -> Self {
+        // A cached face can outlive the decoder by many navigations. Release
+        // the decoder's growth capacity when publishing immutable font data.
+        let data = owner.adopt_vec(bytes).into_boxed_slice();
+        Self(Arc::new(Backing::Decoded(data)))
+    }
+
     pub fn from_platform(font: Arc<dyn PlatformFont>) -> Self {
         Self(Arc::new(Backing::Platform(font)))
     }
@@ -81,7 +89,7 @@ impl SharedFontBytes {
 
     pub fn is_mapped(&self) -> bool {
         match &*self.0 {
-            Backing::Platform(_) | Backing::Owned(_) | Backing::Static(_) => false,
+            Backing::Platform(_) | Backing::Owned(_) | Backing::Decoded(_) | Backing::Static(_) => false,
             Backing::Selected(bytes, ..) => bytes.is_mapped(),
             Backing::Mapped(_) => true,
         }
@@ -103,6 +111,7 @@ impl Deref for SharedFontBytes {
         match &*self.0 {
             Backing::Platform(_) => &[],
             Backing::Owned(bytes) => bytes,
+            Backing::Decoded(bytes) => bytes,
             Backing::Static(bytes) => bytes,
             Backing::Selected(bytes, ..) => bytes,
             Backing::Mapped(mapping) => mapping.as_ref().as_ref(),
@@ -162,6 +171,22 @@ impl<const N: usize> From<&[u8; N]> for SharedFontBytes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn decoded_storage_follows_the_last_selected_face() {
+        let owner = memory_allocator::MemoryAllocator::new("DecodedFonts");
+        let mut input = Vec::with_capacity(256);
+        input.extend_from_slice(b"font");
+        assert!(input.capacity() > input.len());
+        let bytes = SharedFontBytes::from_decoded(input, &owner);
+        let face = bytes.with_platform_typeface(0, 1u32);
+        assert!(SharedFontBytes::ptr_eq(&bytes, &face));
+        drop(bytes);
+        assert_eq!(owner.stats().unwrap().live_bytes, b"font".len());
+        assert_eq!(face.as_ref(), b"font");
+        drop(face);
+        assert_eq!(owner.stats().unwrap().live_bytes, 0);
+    }
+
     #[test]
     fn owned_storage_shares_without_copying_and_compares_content() {
         let bytes: Arc<[u8]> = b"font bytes".as_slice().into();

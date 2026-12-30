@@ -169,7 +169,7 @@ impl MixinParameterBindings {
 // cpp: style_rule.h:56-180 (tag is represented by the enum's real payload)
 pub enum StyleRuleBase {
     Charset(StyleRuleCharset),
-    Style(Rc<StyleRule>),
+    Style(StyleRuleRef),
     Import(Rc<StyleRuleImport>),
     Media(StyleRuleMedia),
     FontFace(StyleRuleFontFace),
@@ -212,7 +212,7 @@ impl StyleRuleBase {
             _ => None,
         }
     }
-    pub fn StyleRef(&self) -> Option<Rc<StyleRule>> {
+    pub fn StyleRef(&self) -> Option<StyleRuleRef> {
         match self {
             Self::Style(rule) => Some(Rc::clone(rule)),
             _ => None,
@@ -471,6 +471,9 @@ pub fn ReplaceStyleRuleInVector<R>(
     usize::MAX
 }
 
+/// Shared rules use the same lifetime and owner as their parsed selectors.
+pub type StyleRuleRef = Rc<StyleRule, memory_allocator::MemoryAllocator>;
+
 // cpp: style_rule.h:348-359
 pub struct StyleRule {
     // Shared with the `&` selectors of nested rules, which store this Rc as
@@ -484,6 +487,11 @@ pub struct StyleRule {
 }
 
 impl StyleRule {
+    pub fn IntoRef(self) -> StyleRuleRef {
+        let allocator = self.selectors_.allocator().clone();
+        Rc::new_in(self, allocator)
+    }
+
     // cpp: style_rule.h:207-261; style_rule.cc:482-517
     pub fn Create(
         selectors: CSSSelectorList,

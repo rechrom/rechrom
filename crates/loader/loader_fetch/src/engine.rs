@@ -58,6 +58,7 @@ impl From<&URLRequest> for ResourceRequestKey {
 /// discovery and application belong to DocumentEngine and Page.
 pub struct ResourceFetcher {
     allocator: MemoryAllocator,
+    decoded_fonts: MemoryAllocator,
     pub(crate) response_bodies: MemoryAllocator,
     pub(crate) image_pixels: MemoryAllocator,
     pub(crate) loader: Rc<RefCell<dyn URLLoader>>,
@@ -155,6 +156,7 @@ impl ResourceFetcher {
         Self {
             response_bodies: allocator.child("ResponseBody"),
             image_pixels: allocator.child("ImagePixels"),
+            decoded_fonts: Default::default(),
             allocator,
             loader,
             decode,
@@ -185,6 +187,15 @@ impl ResourceFetcher {
         Arc::new(image_resource::PixelBuffer::new_in(bytes, &self.image_pixels))
     }
 
+    pub fn WithFontAllocator(mut self, owner: MemoryAllocator) -> Self {
+        self.decoded_fonts = owner;
+        self
+    }
+
+    pub fn FontAllocator(&self) -> &MemoryAllocator {
+        &self.decoded_fonts
+    }
+
     pub fn allocator(&self) -> &MemoryAllocator {
         &self.allocator
     }
@@ -204,6 +215,7 @@ impl ResourceFetcher {
             allocator: self.allocator.clone(),
             response_bodies: self.response_bodies.clone(),
             image_pixels: self.image_pixels.clone(),
+            decoded_fonts: self.decoded_fonts.clone(),
             loader: self.loader.clone(),
             decode: self.decode.clone(),
             document_url: RefCell::new(document_url),

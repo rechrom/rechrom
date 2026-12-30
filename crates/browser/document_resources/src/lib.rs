@@ -1,3 +1,4 @@
+#![feature(allocator_api)]
 #![allow(non_snake_case, non_camel_case_types)]
 //! Document-side resource clients: the ResourceClient owners Chromium keeps
 //! next to the objects that consume a finished resource, not in

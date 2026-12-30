@@ -960,19 +960,24 @@ LinearMemory                  current addressable capacity
 │   │   │   ├── QuickJSCallFrames  shared bytecode call frame arenas
 │   │   │   ├── LayoutHeap    shared GC pages, large objects and metadata
 │   │   │   ├── UserAgentStyleSheets  shared default and media sheets
+│   │   │   ├── AtomicStrings  shared intern table and string storage
+│   │   │   ├── DecodedFonts   shared decoded web font data
+│   │   │   ├── WindowRaster   window compositor raster buffers
 │   │   │   ├── Canvas        software output
 │   │   │   ├── Fetch         headers and response body buffers
 │   │   │   └── Page …        one branch per active Page owner
 │   │   │       ├── Self      direct Page allocations
+│   │   │       ├── EventLoop    scheduling queues and indexes
 │   │   │       ├── DOM
 │   │   │       │   ├── Self          node arena, child lists and text index
 │   │   │       │   ├── Attributes    attribute and UTF-16 record arrays
+│   │   │       │   ├── SelectorCache selector filters and atom indexes
 │   │   │       │   ├── StyleUpdates  layout, editing and paint work lists
 │   │   │       │   ├── ResolvedStyle element and pseudo-element snapshots
 │   │   │       │   ├── CharacterData shared text buffers
 │   │   │       │   ├── HTMLParser    token and attribute storage
 │   │   │       │   └── StyleSheets   ParsedRules, BlinkString and CSSOM
-│   │   │       ├── Resources ResponseBody, ModuleSource and ImagePixels
+│   │   │       ├── Resources ResourceRequests, ResponseBody, ModuleSource and ImagePixels
 │   │   │       ├── Layout    FragmentPaint payloads
 │   │   │       ├── Paint     shared display item buffers
 │   │   │       ├── QuickJS   VM allocations, HostFunctions, ModuleLoader
@@ -988,6 +993,9 @@ LinearMemory                  current addressable capacity
 - A node with children and direct allocations has a `Self` leaf. Allocator
   IDs distinguish identically named nodes within a browser. Pages can also
   host browser controls. Shared buffers stay with their allocating owner.
+- `AtomicStrings` is shared by all workers of one WASM memory. Its table
+  can retain capacity after individual strings are dropped. `DecodedFonts`
+  follows the lifetime of the decoded data, including cached faces.
 - A profile retains its generated WebIDL source. The renderer initializes
   its QuickJS call frame arena on first bytecode execution. Pages sharing
   that renderer reuse the same storage. This is Rust heap backing for VM
@@ -995,7 +1003,8 @@ LinearMemory                  current addressable capacity
 - Both stylesheet branches account for the same kinds of storage. The
   renderer shares its user-agent sheets across Pages on its document
   sequence. Each Document owns the sheets it parses for the site.
-  `ImagePixels` covers retained decoded buffers, including animation frames.
+  `ImagePixels` covers retained decoded buffers, including animation frames,
+  converted software frames and the scaled image cache.
   Count the original allocation once even when a canvas or raster lease
   holds it. The host decoder's temporary JS storage lies outside this ledger.
 - The Web host injects one enclosing Rust counter into each browser root.

@@ -273,7 +273,14 @@ pub fn NewCompositorServicesIn(
 /// Separate UI allocator for the window producer. No Page raster state crosses
 /// the producer boundary, even if their resource ids coincide.
 pub fn NewWindowFrameSink(font_render: raster::FontRenderSettings) -> compositor::slim::FrameSink {
-    compositor::slim::FrameSink::new(Arc::new(NewPageRasterEngine(font_render, Default::default())))
+    NewWindowFrameSinkIn(font_render, Default::default())
+}
+
+pub fn NewWindowFrameSinkIn(
+    font_render: raster::FontRenderSettings,
+    allocator: crate::MemoryAllocator,
+) -> compositor::slim::FrameSink {
+    compositor::slim::FrameSink::new(Arc::new(NewPageRasterEngine(font_render, allocator)))
 }
 
 /// A Page's RasterEngine (one command-buffer identity per engine).

@@ -40,7 +40,7 @@ use crate::parser::css_nesting_type::CSSNestingType;
 use crate::parser::css_parser_impl::{kTopLevelRules, CSSParserImpl};
 use crate::parser::css_parser_token::{BlockType, CSSParserTokenType};
 use crate::parser::css_tokenizer::CSSTokenizer;
-use crate::style_rule::{LayerNameAsString, StyleRule, StyleRuleBase};
+use crate::style_rule::{LayerNameAsString, StyleRuleBase, StyleRuleRef};
 use crate::style_rule_keyframe::StyleRuleKeyframe;
 /// The sheet a CSSStyleSheet wraps (CSSStyleSheet::Contents()).
 pub use crate::style_sheet_contents::StyleSheetContents;
@@ -1179,7 +1179,7 @@ fn ParsesAsBlockContents(chain: &[CSSOMRule]) -> bool {
 }
 
 // css_grouping_rule.cc CalculateNestingContext.
-fn NestingContext(chain: &[CSSOMRule]) -> (CSSNestingType, Option<Rc<StyleRule>>) {
+fn NestingContext(chain: &[CSSOMRule]) -> (CSSNestingType, Option<StyleRuleRef>) {
     for rule in chain.iter().rev() {
         let Some(base) = rule.Base() else { continue };
         match base {

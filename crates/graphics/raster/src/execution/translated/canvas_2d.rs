@@ -693,7 +693,7 @@ fn replay_op(
 }
 
 struct ImageLease {
-    pixels: Arc<Vec<u8>>,
+    pixels: Arc<image_resource::PixelBuffer>,
     size: Size,
     format: SharedImageFormat,
     quality: CpuFilterQuality,

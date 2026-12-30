@@ -60,12 +60,15 @@ impl Page {
             );
         }
         let decode_engine = Rc::new(decode_engine);
-        let resource_engine = Rc::new(ResourceFetcher::WithDecodeEngineIn(
-            loader.clone(),
-            decode_engine,
-            String::new(),
-            host.memory_allocator.child("Resources"),
-        ));
+        let resource_engine = Rc::new(
+            ResourceFetcher::WithDecodeEngineIn(
+                loader.clone(),
+                decode_engine,
+                String::new(),
+                host.memory_allocator.child("Resources"),
+            )
+            .WithFontAllocator(host.font_services.decoded_allocator.clone()),
+        );
         let compositor_executors = (
             if threads.raster {
                 threads.compositor_executor.clone()

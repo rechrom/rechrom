@@ -219,6 +219,10 @@ pub type ResponsiveImageSelector =
         &dyn Fn(&str) -> bool,
     ) -> Option<dom::persistent_document::ResponsiveImageSelection>;
 
+type RequestList<T> = Vec<T, memory_allocator::MemoryAllocator>;
+type RequestSet<T> = HashSet<T, std::hash::RandomState, memory_allocator::MemoryAllocator>;
+type RequestMap<K, V> = HashMap<K, V, std::hash::RandomState, memory_allocator::MemoryAllocator>;
+
 /// The document side of resource loading: the pending sheets, images, videos
 /// and fonts this document waits for, applied to its DOM when they finish
 /// (Chromium's ResourceClients: LinkStyle, ImageLoader, FontFace loading).
@@ -235,7 +239,7 @@ pub struct DocumentResourceFetcher {
     /// The sheets committed for their owner while their @import children
     /// load (CSSStyleSheet::IsLoading), by owner node: the identity and
     /// revision committed, so the loaded sheet replaces only that one.
-    loading_style_sheets: RefCell<HashMap<u64, LoadingStyleSheet>>,
+    loading_style_sheets: RefCell<RequestMap<u64, LoadingStyleSheet>>,
     engine: Rc<ResourceFetcher>,
     allow_stale_resources: std::cell::Cell<bool>,
     document: Rc<RefCell<DOM>>,
@@ -255,18 +259,18 @@ pub struct DocumentResourceFetcher {
     /// supplied).
     font_queries: RefCell<Option<font_engine::system::FontQueryCollector>>,
     base_url: RefCell<Rc<dom::document_base_url::DocumentURLValue>>,
-    image_request_urls: RefCell<HashMap<String, Rc<ImageResourceRequestFacts>>>,
-    style_sheet_signatures: RefCell<HashMap<u64, String>>,
-    pending_style_sheets: RefCell<Vec<PendingStyleSheet>>,
-    pending_svg_resource_documents: RefCell<Vec<svg_resource_document::PendingSVGResourceDocument>>,
-    loaded_image_sources: RefCell<HashSet<String>>,
+    image_request_urls: RefCell<RequestMap<String, Rc<ImageResourceRequestFacts>>>,
+    style_sheet_signatures: RefCell<RequestMap<u64, String>>,
+    pending_style_sheets: RefCell<RequestList<PendingStyleSheet>>,
+    pending_svg_resource_documents: RefCell<RequestList<svg_resource_document::PendingSVGResourceDocument>>,
+    loaded_image_sources: RefCell<RequestSet<String>>,
     referenced_image_owners: RefCell<Option<ReferencedImageOwners>>,
-    pending_images: RefCell<Vec<PendingImage>>,
-    pending_videos: RefCell<Vec<PendingVideo>>,
-    attempted_video_nodes: RefCell<HashSet<u64>>,
-    deferred_images: RefCell<Vec<DeferredImage>>,
+    pending_images: RefCell<RequestList<PendingImage>>,
+    pending_videos: RefCell<RequestList<PendingVideo>>,
+    attempted_video_nodes: RefCell<RequestSet<u64>>,
+    deferred_images: RefCell<RequestList<DeferredImage>>,
     visible_image_sources: RefCell<HashSet<String>>,
-    document_image_sources: RefCell<HashMap<u64, String>>,
+    document_image_sources: RefCell<RequestMap<u64, String>>,
     responsive_image_selector: RefCell<Option<Rc<ResponsiveImageSelector>>>,
     preload_image_selector: RefCell<Option<Rc<PreloadImageSelector>>>,
     preload_media_matcher: RefCell<Option<Rc<dyn Fn(&str) -> bool>>>,
@@ -400,6 +404,7 @@ impl DocumentResourceFetcher {
             &engine,
         );
         let style_sheet_allocators = document.borrow().GetDocument().StyleSheetAllocators().clone();
+        let requests = engine.allocator().child("ResourceRequests");
         let fetcher = Self {
             style_sheet_allocators,
             allow_stale_resources: std::cell::Cell::new(false),
@@ -407,7 +412,7 @@ impl DocumentResourceFetcher {
             html_images: Default::default(),
             archive: None,
             style_sheet_receiver: RefCell::new(None),
-            loading_style_sheets: RefCell::new(HashMap::new()),
+            loading_style_sheets: RefCell::new(HashMap::new_in(requests.clone())),
             engine,
             document,
             images: RefCell::new(Arc::from(Vec::<PaintImage>::new())),
@@ -415,18 +420,18 @@ impl DocumentResourceFetcher {
             font_engine: RefCell::new(None),
             font_queries: RefCell::new(None),
             base_url: RefCell::new(base_url),
-            image_request_urls: RefCell::new(HashMap::new()),
-            style_sheet_signatures: RefCell::new(HashMap::new()),
-            pending_style_sheets: RefCell::new(Vec::new()),
-            pending_svg_resource_documents: RefCell::new(Vec::new()),
-            loaded_image_sources: RefCell::new(HashSet::new()),
+            image_request_urls: RefCell::new(HashMap::new_in(requests.clone())),
+            style_sheet_signatures: RefCell::new(HashMap::new_in(requests.clone())),
+            pending_style_sheets: RefCell::new(Vec::new_in(requests.clone())),
+            pending_svg_resource_documents: RefCell::new(Vec::new_in(requests.clone())),
+            loaded_image_sources: RefCell::new(HashSet::new_in(requests.clone())),
             referenced_image_owners: RefCell::new(None),
-            pending_images: RefCell::new(Vec::new()),
-            pending_videos: RefCell::new(Vec::new()),
-            attempted_video_nodes: RefCell::new(HashSet::new()),
-            deferred_images: RefCell::new(Vec::new()),
+            pending_images: RefCell::new(Vec::new_in(requests.clone())),
+            pending_videos: RefCell::new(Vec::new_in(requests.clone())),
+            attempted_video_nodes: RefCell::new(HashSet::new_in(requests.clone())),
+            deferred_images: RefCell::new(Vec::new_in(requests.clone())),
             visible_image_sources: RefCell::new(HashSet::new()),
-            document_image_sources: RefCell::new(HashMap::new()),
+            document_image_sources: RefCell::new(HashMap::new_in(requests.clone())),
             responsive_image_selector: RefCell::new(None),
             preload_image_selector: RefCell::new(None),
             preload_media_matcher: RefCell::new(None),
@@ -1940,7 +1945,7 @@ impl DocumentResourceFetcher {
             resolve: bool,
             blocks_load: bool,
             referrer_policy: Option<ReferrerPolicy>,
-            admitted: &HashSet<String>,
+            admitted: &RequestSet<String>,
             seen: &mut HashSet<String>,
             requests: &mut Vec<(String, bool, bool, Option<ReferrerPolicy>)>,
         ) {
@@ -1961,7 +1966,7 @@ impl DocumentResourceFetcher {
             i: usize,
             selector: Option<&ResponsiveImageSelector>,
             is_loaded: &dyn Fn(&str) -> bool,
-            _admitted: &HashSet<String>,
+            _admitted: &RequestSet<String>,
             _seen: &mut HashSet<String>,
             _requests: &mut Vec<(String, bool, bool, Option<ReferrerPolicy>)>,
             selections: &mut Vec<(

@@ -41,7 +41,7 @@ pub struct PaintImageLease {
     record: PaintRecord,
     catalog_index: usize,
     document_record: Option<CpuPaintRecordImage>,
-    software_images: Vec<std::sync::OnceLock<Arc<Vec<u8>>>>,
+    software_images: Vec<std::sync::OnceLock<Arc<image_resource::PixelBuffer>>>,
     animation_metadata: Option<super::image_metadata::AnimatedImageMetadata>,
 }
 impl PaintImageLease {
@@ -237,7 +237,7 @@ impl PaintImageLease {
     // straight RGBA once into Skia's native premultiplied N32. A decoder that
     // already published premultiplied pixels only needs native channel order.
     // OnceLock retains that SkImage-equivalent allocation.
-    pub fn GetSwSkImage(&self, frame_index: usize) -> std::io::Result<Arc<Vec<u8>>> {
+    pub fn GetSwSkImage(&self, frame_index: usize) -> std::io::Result<Arc<image_resource::PixelBuffer>> {
         let software_image = self.software_images.get(frame_index).ok_or_else(|| {
             std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
@@ -267,7 +267,7 @@ impl PaintImageLease {
             }
         }
         .ok_or_else(|| std::io::Error::other("invalid software image bitmap allocation"))?;
-        let _ = software_image.set(Arc::new(converted));
+        let _ = software_image.set(Arc::new(pixels.derived(converted)));
         Ok(software_image
             .get()
             .expect("same immutable image backing")

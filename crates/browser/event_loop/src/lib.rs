@@ -1,3 +1,4 @@
+#![feature(allocator_api, btreemap_alloc)]
 #![allow(non_snake_case)]
 
 //! Platform-independent browser event-loop scheduling.
@@ -10,6 +11,7 @@
 //! request to the embedder. The injected executor owns each task's internal
 //! lifecycle, including any required microtask checkpoint.
 
+use memory_allocator::MemoryAllocator;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::Instant;
 
@@ -138,10 +140,10 @@ struct DelayedTask<T> {
 /// The embedding pump applies mutations and calls `OnWake` when a previously
 /// returned `WakeRequest` is delivered.
 pub struct EventLoopEngine<T, F> {
-    ready: [VecDeque<ReadyTask<T>>; TaskPriority::COUNT],
-    delayed: BTreeMap<(Instant, u64), DelayedTask<T>>,
-    rendering_requested: BTreeSet<ExecutionContextId>,
-    pending_rendering: BTreeMap<ExecutionContextId, F>,
+    ready: [VecDeque<ReadyTask<T>, MemoryAllocator>; TaskPriority::COUNT],
+    delayed: BTreeMap<(Instant, u64), DelayedTask<T>, MemoryAllocator>,
+    rendering_requested: BTreeSet<ExecutionContextId, MemoryAllocator>,
+    pending_rendering: BTreeMap<ExecutionContextId, F, MemoryAllocator>,
     next_delayed_order: u64,
     stopped: bool,
     executing: bool,
@@ -153,11 +155,17 @@ pub struct EventLoopEngine<T, F> {
 
 impl<T, F> Default for EventLoopEngine<T, F> {
     fn default() -> Self {
+        Self::new_in(Default::default())
+    }
+}
+
+impl<T, F> EventLoopEngine<T, F> {
+    pub fn new_in(owner: MemoryAllocator) -> Self {
         Self {
-            ready: std::array::from_fn(|_| VecDeque::new()),
-            delayed: BTreeMap::new(),
-            rendering_requested: BTreeSet::new(),
-            pending_rendering: BTreeMap::new(),
+            ready: std::array::from_fn(|_| VecDeque::new_in(owner.clone())),
+            delayed: BTreeMap::new_in(owner.clone()),
+            rendering_requested: BTreeSet::new_in(owner.clone()),
+            pending_rendering: BTreeMap::new_in(owner),
             next_delayed_order: 0,
             stopped: false,
             executing: false,
@@ -165,9 +173,7 @@ impl<T, F> Default for EventLoopEngine<T, F> {
             discrete_input_response_deadline: None,
         }
     }
-}
 
-impl<T, F> EventLoopEngine<T, F> {
     pub fn New() -> Self {
         Self::default()
     }
@@ -453,6 +459,21 @@ mod tests {
             deferrable_for_rendering: false,
             payload,
         })
+    }
+
+    #[test]
+    fn ready_queue_capacity_belongs_to_its_own_loop() {
+        let owner = MemoryAllocator::new("EventLoop");
+        let now = Instant::now();
+        let mut engine = EventLoopEngine::new_in(owner.clone());
+        engine.Apply(task(1, 7, TaskPriority::Normal, "a"), now);
+        let live = owner.stats().unwrap().live_bytes;
+        assert!(live > 0);
+        engine.OnWake(now, &mut TestExecutor::default()).unwrap();
+        // Emptying a queue retains the allocation for the next task.
+        assert_eq!(owner.stats().unwrap().live_bytes, live);
+        drop(engine);
+        assert_eq!(owner.stats().unwrap().live_bytes, 0);
     }
 
     #[test]

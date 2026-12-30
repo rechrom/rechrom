@@ -93,7 +93,7 @@ impl HostImplImageDecodeCache for SoftwareImageOwner {
 }
 struct SoftwareImageLease {
     size: Size,
-    pixels: Arc<Vec<u8>>,
+    pixels: Arc<image_resource::PixelBuffer>,
     scale_adjustment: SizeF,
     src_rect_offset: Vector2dF,
     quality: CpuFilterQuality,
@@ -227,7 +227,7 @@ struct ScaledImage {
     // Reserve the address used by the key without retaining the original
     // bitmap's pixels when its owner retires the frame.
     _source: std::sync::Weak<image_resource::PixelBuffer>,
-    pixels: Arc<Vec<u8>>,
+    pixels: Arc<image_resource::PixelBuffer>,
     size: Size,
     scale_adjustment: SizeF,
     src_rect_offset: Vector2dF,
@@ -329,7 +329,7 @@ fn GenerateScaledImage(
     // JPEGImageDecoder answers with libjpeg-turbo's N/8 scaled IDCT. That
     // decoder is not translated, so every image takes the
     // GenerateCacheEntryFromCandidate full-decode-and-scale path below.
-    let mut target = vec![0; target_len];
+    let mut target = backing.derived(vec![0; target_len]);
     let target_info = SkImageInfo::Make(
         target_size.width(),
         target_size.height(),

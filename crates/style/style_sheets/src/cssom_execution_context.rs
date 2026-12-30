@@ -63,9 +63,7 @@ impl DocumentCSSOMContext {
     pub fn ParseInline(
         &self,
         text: &String,
-    ) -> Rc<
-        crate::css_property_value_set::CSSPropertyValueSet,
-    > {
+    ) -> crate::css_property_value_set::PropertySetRef {
         CSSParserImpl::ParseInlineStyleDeclarationForElement(
             text,
             &mut InlineElement {

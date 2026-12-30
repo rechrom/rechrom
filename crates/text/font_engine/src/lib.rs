@@ -1,3 +1,4 @@
+#![feature(allocator_api)]
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
 //! FontEngine: Chromium platform/fonts (font selection, fallback, shaping
 //! caches) as one retained engine.

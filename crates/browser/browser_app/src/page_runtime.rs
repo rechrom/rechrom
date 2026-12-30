@@ -2690,9 +2690,14 @@ impl event_loop::EventLoopExecutor<Command, MainThreadEvent> for SelectedCommand
     }
 }
 impl DocumentQueue {
+    #[cfg(test)]
     fn new() -> Self {
+        Self::new_in(Default::default())
+    }
+
+    fn new_in(owner: crate::MemoryAllocator) -> Self {
         let mut queue = Self {
-            engine: Default::default(),
+            engine: event_loop::EventLoopEngine::new_in(owner),
             token: 0,
             task_queued: false,
             collection_queued: false,
@@ -3598,6 +3603,7 @@ fn document_sequence(
         session_storage: params.session_storage.clone(),
         wake: Some(document_wake),
     };
+    let event_loop_owner = page_allocator.child("EventLoop");
     let mut page = Page::new_in(config, page_allocator)?;
     let _initial_frame = page.TraceFrameScope();
     // A top-level navigation may allocate a new document sequence after
@@ -3717,7 +3723,7 @@ fn document_sequence(
     let mut reported_content_geometry = None;
     let mut reported_mounts = Vec::new();
     let mut copy_output_fence_pending = false;
-    let mut queue = DocumentQueue::new();
+    let mut queue = DocumentQueue::new_in(event_loop_owner);
     Ok(move || {
         // Keep the input subscription until this sequence is dropped.
         let _subscription = &cursor_metrics_subscription;

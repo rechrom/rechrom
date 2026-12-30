@@ -577,6 +577,11 @@ impl PixelBuffer {
         Self(owner.adopt_vec(bytes))
     }
 
+    /// A derived bitmap is a separate allocation in the source's pixel pool.
+    pub fn derived(&self, bytes: Vec<u8>) -> Self {
+        Self::new_in(bytes, self.0.allocator())
+    }
+
     pub fn as_slice(&self) -> &[u8] {
         &self.0
     }
@@ -881,6 +886,10 @@ mod paint_image_animation_tests {
         let mut lease = image.BitmapPixels().unwrap().clone();
         assert_eq!(lease.as_ptr(), ptr);
         assert_eq!(owner.stats().unwrap().live_bytes, capacity);
+        let scaled = lease.derived(vec![0; 12]);
+        assert_eq!(scaled.as_slice(), &[0; 12]);
+        assert_eq!(owner.stats().unwrap().live_bytes, capacity + scaled.capacity());
+        drop(scaled);
         // A consumer mutating a shared frame owns an independent allocation.
         Arc::make_mut(&mut lease)[0] = 0;
         assert_eq!(image.BitmapPixels().unwrap()[0], 255);

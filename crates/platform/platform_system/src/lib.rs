@@ -62,6 +62,7 @@ impl platform::font::FontProvider for NativeFontProvider {
 pub fn font_services() -> platform::font::FontServices {
     let render = system_font_provider::PlatformFontRenderSettings();
     platform::font::FontServices {
+        decoded_allocator: Default::default(),
         #[cfg(any(target_vendor = "apple", windows))]
         backend: Some(Arc::new(raster::SkiaFontBackendFactory::new(render))),
         #[cfg(not(any(target_vendor = "apple", windows)))]
