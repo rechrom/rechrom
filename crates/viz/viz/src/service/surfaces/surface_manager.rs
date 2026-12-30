@@ -186,6 +186,10 @@ impl SurfaceManager {
             Vec::new()
         };
         self.RecomputeActiveReferencedSurfaces(id);
+        if let Some(surface) = self.surfaces_.get_mut(&id) {
+            let blocked = surface.TakeBlockingAllocationGroups();
+            self.UnregisterBlockedEmbedder(id, blocked, true);
+        }
         self.ApplyAllocationGroupEffects(effects);
     }
     pub fn SurfaceWillBeDrawn(&mut self, id: SurfaceId) {
@@ -235,11 +239,9 @@ impl SurfaceManager {
             .collect();
         let mut removed = Vec::new();
         for id in doomed {
-            self.surfaces_to_destroy_.remove(&id);
-            if let Some(surface) = self.DestroySurface(id) {
+            if let Some(surface) = self.DestroySurfaceInternal(id) {
                 removed.push(surface);
             }
-            self.surfaces_to_destroy_.remove(&id);
         }
         self.MaybeGarbageCollectAllocationGroups();
         removed
@@ -326,21 +328,10 @@ impl SurfaceManager {
         embedder: SurfaceId,
         dependencies: impl IntoIterator<Item = SurfaceId>,
     ) -> FlatSet<SurfaceId> {
-        let previous = self
-            .surfaces_
-            .get(&embedder)
-            .map(|surface| surface.activation_dependencies().clone())
-            .unwrap_or_default();
-        let mut effects = Vec::new();
-        for dependency in previous {
-            let token = dependency.local_surface_id().embed_token();
-            if let Some(group) = self.embed_token_to_allocation_group_.get_mut(&token) {
-                if let Some(effect) = group.UnregisterBlockedEmbedder(embedder, false) {
-                    effects.push(effect);
-                }
-            }
+        if let Some(surface) = self.surfaces_.get_mut(&embedder) {
+            let blocked = surface.TakeBlockingAllocationGroups();
+            self.UnregisterBlockedEmbedder(embedder, blocked, false);
         }
-        self.ApplyAllocationGroupEffects(effects);
 
         let mut groups = FlatSet::new();
         let mut unresolved = FlatSet::new();
@@ -555,35 +546,66 @@ impl SurfaceManager {
         self.surfaces_to_destroy_.contains_key(&id)
     }
 
-    // Source: components/viz/service/surfaces/surface_manager.cc:589-641
+    fn UnregisterBlockedEmbedder(
+        &mut self,
+        embedder: SurfaceId,
+        dependencies: FlatSet<SurfaceId>,
+        activated: bool,
+    ) {
+        for dependency in dependencies {
+            let token = dependency.local_surface_id().embed_token();
+            if let Some(group) = self.embed_token_to_allocation_group_.get_mut(&token) {
+                if group.UnregisterBlockedEmbedder(embedder, activated).is_some() {
+                    self.allocation_groups_need_garbage_collection_ = true;
+                }
+            }
+        }
+    }
+
+    // VizEngine can retire one surface directly on resize, outside the
+    // batch sweep. Both paths must finish the allocation-group GC pass.
+    // Source: components/viz/service/surfaces/surface_manager.cc:207-248
     pub fn DestroySurface(&mut self, id: SurfaceId) -> Option<Surface> {
-        self.temporary_references_.remove(&id);
+        let surface = self.DestroySurfaceInternal(id);
+        self.MaybeGarbageCollectAllocationGroups();
+        surface
+    }
+
+    // Source: components/viz/service/surfaces/surface_manager.cc:359-383,590-601
+    // Source: components/viz/service/surfaces/surface.cc:137-165
+    fn DestroySurfaceInternal(&mut self, id: SurfaceId) -> Option<Surface> {
+        let mut surface = self.surfaces_.remove(&id)?;
         self.surfaces_to_destroy_.remove(&id);
+        if self.HasTemporaryReference(id) {
+            self.DropTemporaryReference(id);
+        }
         if self.display_root_surface_id_ == Some(id) {
             self.display_root_surface_id_ = None;
-            self.RemoveSurfaceReferenceImpl(SurfaceReference::new(self.root_surface_id_, id));
         }
-        if let Some(children) = self.references_.remove(&id) {
-            for child in children {
-                if let Some(parents) = self.reverse_references_.get_mut(&child) {
-                    parents.remove(&id);
+        // A direct retirement can precede either end of the embedding
+        // edge. Use the regular removal path to balance reference counts.
+        for child in self.references_.get(&id).cloned().unwrap_or_default() {
+            self.RemoveSurfaceReferenceImpl(SurfaceReference::new(id, child));
+        }
+        for parent in self.reverse_references_.get(&id).cloned().unwrap_or_default() {
+            self.RemoveSurfaceReferenceImpl(SurfaceReference::new(parent, id));
+        }
+        for child in surface.referenced_allocation_groups() {
+            let token = child.local_surface_id().embed_token();
+            if let Some(group) = self.embed_token_to_allocation_group_.get_mut(&token) {
+                if group.UnregisterActiveEmbedder(id).is_some() {
+                    self.allocation_groups_need_garbage_collection_ = true;
                 }
             }
         }
-        if let Some(parents) = self.reverse_references_.remove(&id) {
-            for parent in parents {
-                if let Some(children) = self.references_.get_mut(&parent) {
-                    children.remove(&id);
-                }
-            }
-        }
+        self.UnregisterBlockedEmbedder(id, surface.TakeBlockingAllocationGroups(), false);
         let token = id.local_surface_id().embed_token();
         if let Some(group) = self.embed_token_to_allocation_group_.get_mut(&token) {
             if group.UnregisterSurface(id).is_some() {
                 self.allocation_groups_need_garbage_collection_ = true;
             }
         }
-        self.surfaces_.remove(&id)
+        Some(surface)
     }
 
     // Source: components/viz/service/surfaces/surface_manager.cc:651-732

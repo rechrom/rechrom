@@ -308,6 +308,15 @@ impl VizEngine {
                 self.damage.SetNewRootSurface(core);
             }
         }
+        // Do not replace a pending frame's dependency registrations when
+        // the new frame cannot be queued (surface.cc:252-283).
+        if !self
+            .manager
+            .GetSurfaceForId(core)
+            .is_some_and(|surface| surface.CanQueueFrame(&frame))
+        {
+            return Err(VizError::InvalidSurface);
+        }
         self.next_submission = self.next_submission.wrapping_add(1).max(1);
         let submission = self.next_submission;
         let counter = self.frame_indices.get_or_insert_with(id, || 0);
@@ -974,6 +983,33 @@ mod tests {
                 .iter()
                 .any(|quad| matches!(quad.material, QuadMaterial::CompositorRenderPass { .. }))
         }));
+    }
+
+    #[test]
+    fn retiring_embedded_surfaces_releases_active_and_pending_registrations() {
+        let mut viz = VizEngine::New();
+        let rect = DeviceRect::FromXYWH(0, 0, 10, 10);
+        let output = DeviceRect::FromXYWH(0, 0, 30, 10);
+        for parent_first in [true, false] {
+            let (parent, child, next) = (SurfaceId(1), SurfaceId(2), SurfaceId(3));
+            viz.SubmitFrame(child, frame(1, rect, true)).unwrap();
+            viz.SubmitFrame(parent, surface_frame(1, output, child, rect)).unwrap();
+            viz.SetRootSurface(parent);
+            let mut pending = surface_frame(2, output, next, rect);
+            pending.metadata.deadline.deadline_in_frames = 1;
+            pending.metadata.activation_dependencies.push(VizEngine::RuntimeSurfaceId(next));
+            viz.SubmitFrame(parent, pending).unwrap();
+            let dependency = VizEngine::CoreId(next);
+            assert!(viz.manager.HasBlockedEmbedder(dependency.frame_sink_id()));
+            let order = if parent_first { [parent, child] } else { [child, parent] };
+            for id in order {
+                viz.DestroySurface(id).unwrap();
+            }
+            for id in [parent, child, next].map(VizEngine::CoreId) {
+                assert!(viz.manager.GetAllocationGroupForSurfaceId(id).is_none());
+                assert!(viz.manager.GetSurfaceReferencedTimestamp(id).is_none());
+            }
+        }
     }
 
     #[test]

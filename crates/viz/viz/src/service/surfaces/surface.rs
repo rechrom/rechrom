@@ -169,7 +169,7 @@ impl Surface {
     // Source: components/viz/service/surfaces/surface.h:183-192
     // Source: components/viz/service/surfaces/surface.cc:252-383
     pub fn QueueFrame(&mut self, frame: FrameData) -> QueueFrameResult {
-        if self.closed_ || !self.FrameMatchesSurface(&frame.frame) {
+        if !self.CanQueueFrame(&frame.frame) {
             return QueueFrameResult::REJECTED;
         }
         if self.max_uncommitted_frames_ == 0 {
@@ -188,11 +188,12 @@ impl Surface {
         }
         QueueFrameResult::ACCEPTED_PENDING
     }
-    fn FrameMatchesSurface(&self, frame: &CompositorFrame) -> bool {
+    pub(crate) fn CanQueueFrame(&self, frame: &CompositorFrame) -> bool {
         let Some(root) = frame.render_pass_list.last() else {
             return false;
         };
-        root.output_rect.width() == self.surface_info_.size_in_pixels().width()
+        !self.closed_
+            && root.output_rect.width() == self.surface_info_.size_in_pixels().width()
             && root.output_rect.height() == self.surface_info_.size_in_pixels().height()
             && frame.metadata.device_scale_factor == self.surface_info_.device_scale_factor()
     }
@@ -296,6 +297,11 @@ impl Surface {
     }
     pub fn activation_dependencies(&self) -> &FlatSet<SurfaceId> {
         &self.activation_dependencies_
+    }
+    // The manager owns the group side of these edges. A deadline can
+    // activate a frame before its last dependency is resolved (surface.cc:699).
+    pub(super) fn TakeBlockingAllocationGroups(&mut self) -> FlatSet<SurfaceId> {
+        std::mem::take(&mut self.blocking_allocation_groups_)
     }
     pub fn HasActiveFrame(&self) -> bool {
         self.active_frame_data_.is_some()
@@ -412,8 +418,6 @@ impl Surface {
         if !self.HasPendingFrame() {
             return;
         }
-        self.activation_dependencies_.clear();
-        self.blocking_allocation_groups_.clear();
         self.ActivatePendingFrame(FrameActivationReason::kDeadline);
     }
     pub fn ActivateFrame(&mut self, frame: FrameData, reason: FrameActivationReason) {
@@ -421,7 +425,6 @@ impl Surface {
             self.RetireFrame(previous);
         }
         self.activation_dependencies_.clear();
-        self.blocking_allocation_groups_.clear();
         self.active_referenced_surfaces_ = frame
             .referenced_surfaces
             .iter()
