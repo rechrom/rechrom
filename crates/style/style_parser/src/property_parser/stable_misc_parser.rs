@@ -1,6 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Font-synthesis and math/legacy ordinal consumers from Chromium.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use super::*;
 pub(super) fn IsProperty(id: CSSPropertyID) -> bool {
     matches!(
@@ -16,7 +17,7 @@ pub(super) fn IsProperty(id: CSSPropertyID) -> bool {
 fn Integer<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if IsMathFunction(s) {
         return ConsumeMath(
             id,
@@ -33,13 +34,13 @@ fn Integer<T: TokenStreamTokenizer>(
     }
     let n = token.NumericValue();
     s.ConsumeIncludingWhitespace();
-    Ok(values::numeric(n, UnitType::kInteger))
+    Ok(values::numeric_in(n, UnitType::kInteger, s.ValueAllocator()))
 }
 pub(super) fn Consume<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if id == CSSPropertyID::kScrollBehavior {
         // css_properties.json5 generated keyword grammar, mojom enum.
         return ConsumeLiteral(id, s, mode, Grammar::Keywords(&["auto", "smooth"]));
@@ -75,7 +76,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
             value
         };
         s.ConsumeWhitespace();
-        return Ok(values::function(CSSValueID::kAdd, vec![value]));
+        return Ok(values::function_in(CSSValueID::kAdd, vec![value], s.ValueAllocator()));
     }
     Integer(id, s)
 }

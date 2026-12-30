@@ -4,6 +4,7 @@
 // 1016-1074,1104-1224,2394-2425,4988-4998;
 // core/css/zoom_adjusted_pixel_value.h:16-21.
 //! Typed computed-value construction over the canonical style owner.
+use style_parser::css_value::ValueRef;
 use crate::css_values::{self as values, Value};
 use font_engine::description::{
     FontVariantCaps, LigaturesState, StyleSyntax, kItalicSlopeValue, kNormalSlopeValue,
@@ -15,35 +16,34 @@ use layout_style::{
     css::{style_auto_color::StyleAutoColor, style_color::StyleColor},
     style::computed_style::ComputedStyle,
 };
-use std::rc::Rc;
 use style_model::css_primitive_value::UnitType;
 use style_parser::css_value::CSSValuePayload;
 use values::ListSeparator;
 
-pub fn ZoomAdjustedPixelValue(value: impl Into<f64>, style: &ComputedStyle) -> Rc<Value> {
+pub fn ZoomAdjustedPixelValue(value: impl Into<f64>, style: &ComputedStyle) -> ValueRef {
     values::numeric(
         value.into() / style.EffectiveZoom() as f64,
         UnitType::kPixels,
     )
 }
-pub fn ZoomAdjustedPixelValueForLength(length: &Length, style: &ComputedStyle) -> Rc<Value> {
+pub fn ZoomAdjustedPixelValueForLength(length: &Length, style: &ComputedStyle) -> ValueRef {
     if length.IsFixed() {
         ZoomAdjustedPixelValue(length.Pixels(), style)
     } else {
         Value::Create(length, style.EffectiveZoom())
     }
 }
-pub fn CurrentColorOrValidColor(style: &ComputedStyle, color: &StyleColor) -> Rc<Value> {
+pub fn CurrentColorOrValidColor(style: &ComputedStyle, color: &StyleColor) -> ValueRef {
     values::color(color.Resolve(style.GetCurrentColor(None), style.UsedColorScheme(), None))
 }
-pub fn ValueForStyleAutoColor(style: &ComputedStyle, color: &StyleAutoColor) -> Rc<Value> {
+pub fn ValueForStyleAutoColor(style: &ComputedStyle, color: &StyleAutoColor) -> ValueRef {
     if color.IsAutoColor() {
         values::color(style.GetCurrentColor(None))
     } else {
         CurrentColorOrValidColor(style, color.ToStyleColor())
     }
 }
-pub fn ValueForFontFamily(style: &ComputedStyle) -> Rc<Value> {
+pub fn ValueForFontFamily(style: &ComputedStyle) -> ValueRef {
     let mut result = Vec::new();
     let mut family = Some(style.GetFontDescription().Family());
     while let Some(current) = family {
@@ -60,15 +60,15 @@ pub fn ValueForFontFamily(style: &ComputedStyle) -> Rc<Value> {
                 _ => CSSValueID::kWebkitBody,
             })
         } else {
-            Rc::new(Value::new(CSSValuePayload::kFontFamilyClass(
+            Value::Shared(CSSValuePayload::kFontFamilyClass(
                 values::CSSFontFamilyValue(name.into()),
-            )))
+            ))
         });
         family = unsafe { current.Next().as_ref() };
     }
     values::list(result, ListSeparator::Comma)
 }
-pub fn ValueForFontStyle(style: &ComputedStyle) -> Rc<Value> {
+pub fn ValueForFontStyle(style: &ComputedStyle) -> ValueRef {
     let font = style.GetFontDescription();
     let slope = font.Style().ClampToObliqueRange();
     match font.GetStyleSyntax() {
@@ -87,13 +87,13 @@ pub fn ValueForFontStyle(style: &ComputedStyle) -> Rc<Value> {
             }
         }
     }
-    Rc::new(Value::new(CSSValuePayload::kFontStyleRangeClass(
+    Value::Shared(CSSValuePayload::kFontStyleRangeClass(
         values::CSSFontStyleRangeValue {
             angle: Some(values::numeric(slope.ToFloat() as f64, UnitType::kDegrees)),
         },
-    )))
+    ))
 }
-pub fn ValueForFontVariantCaps(style: &ComputedStyle) -> Rc<Value> {
+pub fn ValueForFontVariantCaps(style: &ComputedStyle) -> ValueRef {
     use FontVariantCaps as F;
     values::identifier(match style.GetFontDescription().VariantCaps() {
         F::kCapsNormal => CSSValueID::kNormal,
@@ -105,7 +105,7 @@ pub fn ValueForFontVariantCaps(style: &ComputedStyle) -> Rc<Value> {
         F::kTitlingCaps => CSSValueID::kTitlingCaps,
     })
 }
-pub fn ValueForFontVariantLigatures(style: &ComputedStyle) -> Rc<Value> {
+pub fn ValueForFontVariantLigatures(style: &ComputedStyle) -> ValueRef {
     use LigaturesState as L;
     let ligatures = style.GetFontDescription().GetVariantLigatures();
     let states = [
@@ -155,7 +155,7 @@ pub fn ValueForFontVariantLigatures(style: &ComputedStyle) -> Rc<Value> {
         ListSeparator::Space,
     )
 }
-pub fn RenderTextDecorationFlagsToCSSValue(flags: TextDecorationLine) -> Rc<Value> {
+pub fn RenderTextDecorationFlagsToCSSValue(flags: TextDecorationLine) -> ValueRef {
     if flags == TextDecorationLine::kNone {
         return values::identifier(CSSValueID::kNone);
     }

@@ -1,10 +1,10 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! css_scoped_keyword_value.h:26-58 / .cc:12-33, document-root domain.
+use crate::css_value::ValueRef;
 use super::Value;
 use crate::css_value::{CSSValuePayload, CSSValueSubclass, CSSValueTreeScope};
 use foundation::{String};
 use style_values::{CSSValueID, TreeScope};
-use std::rc::Rc;
 
 #[derive(Clone)]
 pub struct CSSScopedKeywordValue {
@@ -56,7 +56,7 @@ impl CSSValueTreeScope for CSSScopedKeywordValue {
         Box::leak(Box::new(value))
     }
 }
-pub fn scoped_keyword(id: CSSValueID) -> Rc<Value> {
+pub fn scoped_keyword(id: CSSValueID) -> ValueRef {
     let mut value = Value::new(CSSValuePayload::kScopedKeywordClass(
         CSSScopedKeywordValue {
             value_id: id,
@@ -65,5 +65,5 @@ pub fn scoped_keyword(id: CSSValueID) -> Rc<Value> {
         },
     ));
     value.StateMut().SetNeedsTreeScopePopulation(true);
-    Rc::new(value)
+    value.IntoShared()
 }

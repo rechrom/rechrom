@@ -174,9 +174,10 @@ fn ApplyContent(
 
 #[cfg(test)]
 mod tests {
+    use style_parser::css_value::ValueRef;
     use super::*;
     use layout_style::style::content_data::ImageContentData;
-    fn value(css: &str) -> std::rc::Rc<Value> {
+    fn value(css: &str) -> ValueRef {
         crate::parser::property_parser::ParseProperty(
             CSSPropertyID::kContent,
             &foundation::String::from(css),

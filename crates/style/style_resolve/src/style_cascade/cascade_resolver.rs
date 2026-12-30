@@ -9,13 +9,12 @@
 // value counters are not tracked yet and report zero.
 #![allow(non_snake_case)]
 
+use style_parser::css_value::ValueRef;
 use crate::cascade_filter::CascadeFilter;
 use crate::cascade_origin::CascadeOrigin;
 use crate::css_property_name::CSSPropertyName;
 use crate::properties::css_property::{CSSProperty, Flags};
-use crate::style_resolver_state::ResolverValue;
 use style_values::CSSPropertyID;
-use std::rc::Rc;
 
 #[derive(Default)]
 pub struct CascadeResolver {
@@ -26,7 +25,7 @@ pub struct CascadeResolver {
     current: Option<CSSPropertyName>,
     // cpp: cascade_resolver.h:225-230 shorthand_cache_ (the last pending-substitution
     // shorthand value and its parsed longhands).
-    shorthand_cache: Option<(Rc<ResolverValue>, Vec<(CSSPropertyID, Rc<ResolverValue>)>)>,
+    shorthand_cache: Option<(ValueRef, Vec<(CSSPropertyID, ValueRef)>)>,
 }
 
 /// cpp: cascade_resolver.h:164-177 CascadeResolver::AutoLock. Restores the previously
@@ -111,20 +110,20 @@ impl CascadeResolver {
     pub fn CurrentPropertyName(&self) -> Option<CSSPropertyName> {
         self.current.clone()
     }
-    pub fn ShorthandCacheValue(&self) -> Option<Rc<ResolverValue>> {
+    pub fn ShorthandCacheValue(&self) -> Option<ValueRef> {
         self.shorthand_cache
             .as_ref()
             .map(|(value, _)| value.clone())
     }
-    pub fn ShorthandCacheProperties(&self) -> Vec<(CSSPropertyID, Rc<ResolverValue>)> {
+    pub fn ShorthandCacheProperties(&self) -> Vec<(CSSPropertyID, ValueRef)> {
         self.shorthand_cache
             .as_ref()
             .map_or_else(Vec::new, |(_, properties)| properties.clone())
     }
     pub fn SetShorthandCache(
         &mut self,
-        value: Rc<ResolverValue>,
-        properties: Vec<(CSSPropertyID, Rc<ResolverValue>)>,
+        value: ValueRef,
+        properties: Vec<(CSSPropertyID, ValueRef)>,
     ) {
         self.shorthand_cache = Some((value, properties));
     }

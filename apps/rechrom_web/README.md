@@ -1080,6 +1080,9 @@ LinearMemory                  current addressable capacity
 - A node with children and direct allocations has a `Self` leaf. Allocator
   IDs distinguish identically named nodes within a browser. Pages can also
   host browser controls. Shared buffers stay with their allocating owner.
+- `ParsedRules` includes CSS value objects and list storage allocated by
+  the sheet parser. References from other documents keep the original
+  owner. Pooled keywords and small numbers stay outside the sheet totals.
 - `AtomicStrings` is shared by all workers of one WASM memory. Its table
   can retain capacity after individual strings are dropped. DOM tag and
   attribute names borrow the UTF-16 units of these atoms. `DecodedFonts`

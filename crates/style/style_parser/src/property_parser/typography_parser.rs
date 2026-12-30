@@ -1,6 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Typography consumers translated from Chromium's longhands and parsing utils.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use super::*;
 #[cfg(test)]
 mod tests {
@@ -40,20 +41,20 @@ mod tests {
         }
     }
 }
-fn Ident<T: TokenStreamTokenizer>(s: &mut Stream<T>, allowed: &[CSSValueID]) -> Option<Rc<Value>> {
+fn Ident<T: TokenStreamTokenizer>(s: &mut Stream<T>, allowed: &[CSSValueID]) -> Option<ValueRef> {
     allowed
         .contains(&s.Peek().Id())
         .then(|| values::identifier(s.ConsumeIncludingWhitespace().Id()))
 }
-fn StringValue<T: TokenStreamTokenizer>(s: &mut Stream<T>) -> Option<Rc<Value>> {
+fn StringValue<T: TokenStreamTokenizer>(s: &mut Stream<T>) -> Option<ValueRef> {
     (s.Peek().GetType() == kStringToken)
-        .then(|| values::string(s.ConsumeIncludingWhitespace().Value().ToString()))
+        .then(|| values::string_in(s.ConsumeIncludingWhitespace().Value().ToString(), s.ValueAllocator()))
 }
 pub(super) fn Consume<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     use CSSPropertyID::*;
     use CSSValueID::*;
     use CSSValueID::{kAll, kLeft, kRight};
@@ -72,7 +73,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
                 fill = Ident(s, &[kFilled, kOpen]);
             }
             match (fill, shape) {
-                (Some(f), Some(m)) => Ok(values::list(vec![f, m], values::ListSeparator::Space)),
+                (Some(f), Some(m)) => Ok(values::list_in(vec![f, m], values::ListSeparator::Space, s.ValueAllocator())),
                 (Some(v), None) | (None, Some(v)) => Ok(v),
                 _ => Err(invalid(id)),
             }
@@ -81,7 +82,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
         kTextEmphasisPosition => {
             if foundation::RuntimeEnabledFeatures::TextEmphasisPositionAutoEnabled() {
                 if let Some(v) = Ident(s, &[kAuto]) {
-                    return Ok(values::list(vec![v], values::ListSeparator::Space));
+                    return Ok(values::list_in(vec![v], values::ListSeparator::Space, s.ValueAllocator()));
                 }
             }
             let (mut vertical, mut horizontal) = (None, None);
@@ -103,7 +104,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
             if let Some(h) = horizontal {
                 list.push(h);
             }
-            Ok(values::list(list, values::ListSeparator::Space))
+            Ok(values::list_in(list, values::ListSeparator::Space, s.ValueAllocator()))
         }
         kHyphenateCharacter => Ident(s, &[kAuto])
             .or_else(|| StringValue(s))
@@ -134,7 +135,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
             if list.is_empty() {
                 Err(invalid(id))
             } else {
-                Ok(values::list(list, values::ListSeparator::Space))
+                Ok(values::list_in(list, values::ListSeparator::Space, s.ValueAllocator()))
             }
         }
         kRubyPosition => Ident(s, &[kOver, kUnder]).ok_or_else(|| invalid(id)),
@@ -158,9 +159,10 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
                 );
             }
             if s.Peek().GetType() == kPercentageToken && s.Peek().NumericValue() >= 0.0 {
-                return Ok(values::numeric(
+                return Ok(values::numeric_in(
                     s.ConsumeIncludingWhitespace().NumericValue(),
                     UnitType::kPercentage,
+                    s.ValueAllocator(),
                 ));
             }
             Err(invalid(id))
@@ -171,7 +173,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
                 return Ok(v);
             }
             if let Some(v) = Ident(s, &[kAll]) {
-                return Ok(values::list(vec![v], values::ListSeparator::Space));
+                return Ok(values::list_in(vec![v], values::ListSeparator::Space, s.ValueAllocator()));
             }
             let (mut start, mut end) = (None, None);
             loop {
@@ -185,7 +187,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
             if list.is_empty() {
                 Err(invalid(id))
             } else {
-                Ok(values::list(list, values::ListSeparator::Space))
+                Ok(values::list_in(list, values::ListSeparator::Space, s.ValueAllocator()))
             }
         }
         _ => Err(unsupported(id, "typography consumer")),

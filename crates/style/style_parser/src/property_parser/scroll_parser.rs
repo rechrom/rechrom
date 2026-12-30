@@ -1,6 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Chromium scrollbar, overscroll, snap and logical scroll-side consumers.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use super::*;
 
 pub(super) fn IsScrollShorthand(id: CSSPropertyID) -> bool {
@@ -32,7 +33,7 @@ fn Ident<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     words: &[&str],
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if !matches(stream.Peek().Id(), words) {
         return Err(invalid(id));
     }
@@ -42,7 +43,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     use CSSPropertyID::*;
     use CSSValueID::*;
     match id {
@@ -53,9 +54,10 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
             }
             let thumb = ConsumeColor(id, stream, mode)?;
             let track = ConsumeColor(id, stream, mode)?;
-            Ok(values::list(
+            Ok(values::list_in(
                 vec![thumb, track],
                 values::ListSeparator::Space,
+                stream.ValueAllocator(),
             ))
         }
         // longhands_custom.cc:8852-8891; canonical stable/both-edges ordering.
@@ -77,9 +79,10 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
                 return Err(invalid(id));
             }
             if both_edges {
-                Ok(values::list(
+                Ok(values::list_in(
                     vec![values::identifier(kStable), values::identifier(kBothEdges)],
                     values::ListSeparator::Space,
+                    stream.ValueAllocator(),
                 ))
             } else {
                 Ok(values::identifier(kStable))
@@ -96,13 +99,13 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
                 return Ok(block);
             }
             let inline = Ident(id, stream, words)?;
-            Ok(Rc::new(Value::new(CSSValuePayload::kValuePairClass(
+            Ok(Value::SharedIn(CSSValuePayload::kValuePairClass(
                 values::CSSValuePair {
                     first: block,
                     second: inline,
                     drop_identical: true,
                 },
-            ))))
+            ), stream.ValueAllocator()))
         }
         // longhands_custom.cc:9127-9159. pair axis is an experimental runtime branch.
         kScrollSnapType => {
@@ -124,13 +127,13 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
                 return Ok(axis);
             }
             let strictness = values::identifier(stream.ConsumeIncludingWhitespace().Id());
-            Ok(Rc::new(Value::new(CSSValuePayload::kValuePairClass(
+            Ok(Value::SharedIn(CSSValuePayload::kValuePairClass(
                 values::CSSValuePair {
                     first: axis,
                     second: strictness,
                     drop_identical: true,
                 },
-            ))))
+            ), stream.ValueAllocator()))
         }
         // longhands_custom.cc:8946-9041; css_parsing_utils.cc:8972-8982.
         // ScrollPadding overrides to standard mode; ScrollMargin preserves the

@@ -1,6 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Chromium anchor positioning consumers, without CSS text reparsing.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use super::*;
 use crate::position_area_keywords::{self as area, Kind};
 // css_parsing_utils.cc:1757-1786. The source requires a double-dash prefix;
@@ -8,7 +9,7 @@ use crate::position_area_keywords::{self as area, Kind};
 pub(super) fn DashedIdent<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
-) -> Result<Option<Rc<Value>>, PropertyParseError> {
+) -> Result<Option<ValueRef>, PropertyParseError> {
     if s.Peek().FunctionId() == Some(CSSValueID::kIdent) {
         return Err(unsupported(id, "ConsumeDashedIdent ident() runtime branch"));
     }
@@ -23,7 +24,7 @@ pub(super) fn DashedIdent<T: TokenStreamTokenizer>(
 fn Names<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let mut list = Vec::new();
     loop {
         list.push(DashedIdent(id, s)?.ok_or_else(|| invalid(id))?);
@@ -32,13 +33,13 @@ fn Names<T: TokenStreamTokenizer>(
         }
         s.ConsumeIncludingWhitespace();
     }
-    Ok(values::list(list, values::ListSeparator::Comma))
+    Ok(values::list_in(list, values::ListSeparator::Comma, s.ValueAllocator()))
 }
 // css_parsing_utils.cc:10437-10451. Shared by AnchorScope and TriggerScope.
 pub(super) fn ConsumeNameScope<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if s.Peek().Id() == CSSValueID::kNone {
         return Ok(values::identifier(s.ConsumeIncludingWhitespace().Id()));
     }
@@ -66,7 +67,7 @@ fn PositionArea<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     allow_any: bool,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let mut first = if allow_any {
         AreaKeywordWithAny(s, true)
     } else {
@@ -120,7 +121,7 @@ fn SingleFallback<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let mut name = None;
     let mut flips = Vec::new();
     loop {
@@ -158,12 +159,12 @@ fn SingleFallback<T: TokenStreamTokenizer>(
         list.push(name);
     }
     list.extend(flips.into_iter().map(values::identifier));
-    Ok(values::list(list, values::ListSeparator::Space))
+    Ok(values::list_in(list, values::ListSeparator::Space, s.ValueAllocator()))
 }
 pub(super) fn ConsumeAnchoredFallbackQueryValue<T: TokenStreamTokenizer>(
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let id = CSSPropertyID::kPositionTryFallbacks;
     let save = s.Save();
     match SingleFallback(id, s, mode) {
@@ -180,7 +181,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     use CSSPropertyID::*;
     match id {
         kAnchorScope => ConsumeNameScope(id, s),
@@ -237,7 +238,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
             if overflow {
                 list.push(values::identifier(CSSValueID::kNoOverflow));
             }
-            Ok(values::list(list, values::ListSeparator::Space))
+            Ok(values::list_in(list, values::ListSeparator::Space, s.ValueAllocator()))
         }
         kPositionTryFallbacks => {
             // css_parsing_utils.cc:10047-10072.
@@ -252,7 +253,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
                 }
                 s.ConsumeIncludingWhitespace();
             }
-            Ok(values::list(list, values::ListSeparator::Comma))
+            Ok(values::list_in(list, values::ListSeparator::Comma, s.ValueAllocator()))
         }
         kPositionTryOrder => ConsumeLiteral(id, s, mode, GrammarFor(id)),
         _ => Err(unsupported(id, "anchor positioning consumer")),

@@ -1,6 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! TransformBuilder and independent transform converters over typed CSS values.
 #![allow(non_snake_case)]
+use style_parser::css_value::ValueRef;
 use super::*;
 use crate::css_math_expression_node::{CSSMathLengthResolver, CalculationResultCategory as C};
 use crate::css_value_clamping_utils::CSSValueClampingUtils as Clamp;
@@ -33,7 +34,7 @@ pub(super) fn IsTransformProperty(id: CSSPropertyID) -> bool {
 fn NoneValue(v: &Value) -> bool {
     matches!(v.Payload(), CSSValuePayload::kIdentifierClass(i) if i.0 == CSSValueID::kNone)
 }
-fn List(id: CSSPropertyID, v: &Value, min: usize, max: usize) -> Converted<&[std::rc::Rc<Value>]> {
+fn List(id: CSSPropertyID, v: &Value, min: usize, max: usize) -> Converted<&[ValueRef]> {
     if let CSSValuePayload::kValueListClass(list) = v.Payload() {
         if list.separator == ListSeparator::Space && (min..=max).contains(&list.values.len()) {
             return Ok(&list.values);

@@ -8,6 +8,7 @@
 //! Grammar tables are generated from current Chromium inputs. Unsupported
 //! consumers produce an explicit typed diagnostic, never an opaque CSS value.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use super::css_parser_context::{CSSParserContext, SecureContextMode};
 use super::css_parser_mode::CSSParserMode;
 use super::css_parser_token::{BlockType, CSSParserTokenType::*, NumericValueType};
@@ -25,6 +26,7 @@ use crate::css_values::{self as values, PropertyValue, Value};
 use foundation::{Color, ColorSpace, HueInterpolationMethod, String, StringView};
 use style_model::css_registry::{CSSLonghand, CSSModule, CSS_REGISTRY};
 use style_values::{CSSPropertyID, CSSValueID};
+#[cfg(test)]
 use std::rc::Rc;
 
 
@@ -281,6 +283,16 @@ pub fn ParsePropertyWithContext(
     important: bool,
     context: &CSSParserContext,
 ) -> Result<Vec<PropertyValue>, PropertyParseError> {
+    ParsePropertyWithContextIn(unresolved, text, important, context, &Default::default())
+}
+
+pub fn ParsePropertyWithContextIn(
+    unresolved: CSSPropertyID,
+    text: &String,
+    important: bool,
+    context: &CSSParserContext,
+    owner: &memory_allocator::MemoryAllocator,
+) -> Result<Vec<PropertyValue>, PropertyParseError> {
     let mode = context.Mode();
     let id = ResolveCSSPropertyID(unresolved);
     if id == CSSPropertyID::kInvalid || id == CSSPropertyID::kVariable {
@@ -306,11 +318,12 @@ pub fn ParsePropertyWithContext(
         data.features |= values::CSSVariableData::HAS_REFERENCES;
     }
     if data.NeedsVariableResolution() {
-        let value = values::unparsed_with_context(
+        let value = values::unparsed_with_context_in(
             data,
             mode,
             context.BaseURL().clone(),
             context.ResourceFetchRestriction(),
+            owner,
         );
         let important = important || parsed_important;
         let longhands = ShorthandFor(id);
@@ -333,7 +346,7 @@ pub fn ParsePropertyWithContext(
     // ConsumeDeclarationValue already tokenized this value and removed the
     // top-level !important annotation. Keep the same token boundaries as
     // substituted declarations and run the property consumers only once.
-    ParsePropertyStream(unresolved, important || parsed_important, context, &data)
+    ParsePropertyStream(unresolved, important || parsed_important, context, &data, owner)
 }
 
 fn ParsePropertyStream(
@@ -341,6 +354,7 @@ fn ParsePropertyStream(
     important: bool,
     context: &CSSParserContext,
     data: &values::CSSVariableData,
+    owner: &memory_allocator::MemoryAllocator,
 ) -> Result<Vec<PropertyValue>, PropertyParseError> {
     let mode = context.Mode();
     let id = ResolveCSSPropertyID(unresolved);
@@ -350,7 +364,8 @@ fn ParsePropertyStream(
     if let Some(error) = ExposureError(id, mode) {
         return Err(error);
     }
-    let stream = &mut CSSParserTokenStream::FromTokenizer(VariableTokenReplay::new(data));
+    let stream = &mut CSSParserTokenStream::FromTokenizer(VariableTokenReplay::new(data))
+        .WithValueAllocator(owner);
     stream.ConsumeWhitespace();
     let mut parsed = Vec::new();
     let first = stream.Peek().Id();
@@ -412,7 +427,7 @@ pub fn ParseCustomPropertyWithContext(
 pub fn ConsumeAnchoredFallbackQueryValue<T: TokenStreamTokenizer>(
     stream: &mut CSSParserTokenStream<'_, T>,
     mode: CSSParserMode,
-) -> Option<Rc<Value>> {
+) -> Option<ValueRef> {
     anchor_parser::ConsumeAnchoredFallbackQueryValue(stream, mode).ok()
 }
 /// Explicit CSSArgumentGrammar context for token declarations admitted by a
@@ -951,7 +966,7 @@ pub fn ParsePropertyTokensWithContext(
     data: &values::CSSVariableData,
     context: &CSSParserContext,
 ) -> Result<Vec<PropertyValue>, PropertyParseError> {
-    ParsePropertyStream(unresolved, false, context, data)
+    ParsePropertyStream(unresolved, false, context, data, &Default::default())
 }
 
 pub struct VariableTokenReplay<'a> {
@@ -1057,13 +1072,13 @@ impl TokenStreamTokenizer for VariableTokenReplay<'_> {
     fn PopBlockStack(&mut self) {} // Replayed tokens already retain their block classification.
 }
 
-fn make_property(id: CSSPropertyID, value: Rc<Value>, important: bool) -> PropertyValue {
+fn make_property(id: CSSPropertyID, value: ValueRef, important: bool) -> PropertyValue {
     PropertyValue::new(&CSSPropertyName::new(id), value, important, false, 0, false)
 }
 fn make_expanded(
     id: CSSPropertyID,
     shorthand: CSSPropertyID,
-    value: Rc<Value>,
+    value: ValueRef,
     implicit: bool,
 ) -> PropertyValue {
     let index = MatchingShorthands(id)
@@ -1083,7 +1098,7 @@ fn ConsumeLonghand<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let context = CSSParserContext::FromMode(
         mode,
         SecureContextMode::kInsecureContext,
@@ -1097,7 +1112,7 @@ fn ConsumeLonghandWithContext<
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     context: &CSSParserContext,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     ConsumeLonghandWithAlias(id, stream, context, false)
 }
 // css_parsing_utils.cc:5764-5782. Reused by physical/logical radius and Corner.
@@ -1105,7 +1120,7 @@ fn ConsumeBorderRadiusCorner<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let grammar = Grammar::Length {
         percent: true,
         nonnegative: true,
@@ -1140,7 +1155,7 @@ fn ConsumeLonghandWithAlias<
     stream: &mut Stream<T>,
     context: &CSSParserContext,
     alias: bool,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let mode = context.Mode();
     style_model::dispatch_css_longhand!(CSS_REGISTRY.Longhand(id), {
         CSSLonghand::TimelineTrigger => timeline_trigger_parser::Consume(id, stream, mode),
@@ -1254,12 +1269,13 @@ fn ConsumeLonghandWithAlias<
             break;
         }
         return Ok(if balance && wrap == Some(CSSValueID::kWrapReverse) {
-            values::list(
+            values::list_in(
                 vec![
                     values::identifier(CSSValueID::kWrapReverse),
                     values::identifier(CSSValueID::kBalance),
                 ],
                 values::ListSeparator::Space,
+                stream.ValueAllocator(),
             )
         } else if balance {
             values::identifier(CSSValueID::kBalance)
@@ -1303,7 +1319,7 @@ fn ConsumeLonghandWithAlias<
             }
             stream.ConsumeIncludingWhitespace();
         }
-        return Ok(values::list(items, values::ListSeparator::Comma));
+        return Ok(values::list_in(items, values::ListSeparator::Comma, stream.ValueAllocator()));
     }
     if CSS_REGISTRY.Contains(CSSModule::Animations) && IsAnimationListConsumer(id) {
         let mut items = Vec::new();
@@ -1317,7 +1333,7 @@ fn ConsumeLonghandWithAlias<
         if id == CSSPropertyID::kTransitionProperty {
             ValidateTransitionPropertyList(id, &items)?;
         }
-        return Ok(values::list(items, values::ListSeparator::Comma));
+        return Ok(values::list_in(items, values::ListSeparator::Comma, stream.ValueAllocator()));
     }
     if super::property_parser_metadata::IsLayerConsumer(id) {
         // cpp: css_parsing_utils.h:963-976 ConsumeCommaSeparatedList.
@@ -1329,7 +1345,7 @@ fn ConsumeLonghandWithAlias<
             }
             stream.ConsumeIncludingWhitespace();
         }
-        return Ok(values::list(layers, values::ListSeparator::Comma));
+        return Ok(values::list_in(layers, values::ListSeparator::Comma, stream.ValueAllocator()));
     }
     if matches!(
         id,
@@ -1375,7 +1391,7 @@ fn ConsumeLonghandWithAlias<
         if dense {
             items.push(values::identifier(CSSValueID::kDense));
         }
-        return Ok(values::list(items, values::ListSeparator::Space));
+        return Ok(values::list_in(items, values::ListSeparator::Space, stream.ValueAllocator()));
     }
     if id == CSSPropertyID::kOverflowClipMargin {
         return ConsumeOverflowClipMargin(id, stream, mode);
@@ -1409,9 +1425,10 @@ fn ConsumeLonghandWithAlias<
             if stream.Peek().GetType() != kPercentageToken || stream.Peek().NumericValue() < 0.0 {
                 return Err(invalid(id));
             }
-            percents.push(values::numeric(
+            percents.push(values::numeric_in(
                 stream.ConsumeIncludingWhitespace().NumericValue(),
                 UnitType::kPercentage,
+                stream.ValueAllocator(),
             ));
             if at_value_end(stream) {
                 break;
@@ -1420,7 +1437,7 @@ fn ConsumeLonghandWithAlias<
         return Ok(if percents.len() == 1 {
             percents.remove(0)
         } else {
-            values::list(percents, values::ListSeparator::Space)
+            values::list_in(percents, values::ListSeparator::Space, stream.ValueAllocator())
         });
     }
     // cpp: longhands_custom.cc Display::ParseSingleValue:3788-3811.
@@ -1564,9 +1581,10 @@ fn ConsumeLonghandWithAlias<
         return ConsumeLiteral(id, stream, mode, Grammar::Number { nonnegative: true });
     }
     if id == CSSPropertyID::kFontFamily {
-        return Ok(values::list(
+        return Ok(values::list_in(
             ConsumeFontFamily(stream)?,
             values::ListSeparator::Comma,
+            stream.ValueAllocator(),
         ));
     }
     // cpp: css_parsing_utils.cc:6481-6523, element font-style permits one angle.
@@ -1602,11 +1620,11 @@ fn ConsumeLonghandWithAlias<
                 if degrees == 0.0 {
                     return Ok(values::identifier(CSSValueID::kNormal));
                 }
-                values::numeric(token.NumericValue(), unit)
+                values::numeric_in(token.NumericValue(), unit, stream.ValueAllocator())
             };
-            return Ok(Rc::new(Value::new(CSSValuePayload::kFontStyleRangeClass(
+            return Ok(Value::SharedIn(CSSValuePayload::kFontStyleRangeClass(
                 values::CSSFontStyleRangeValue { angle: Some(angle) },
-            ))));
+            ), stream.ValueAllocator()));
         }
         return Ok(values::identifier(keyword));
     }
@@ -1655,7 +1673,7 @@ fn ConsumeLonghandWithAlias<
         }
         if stream.Peek().GetType() == kPercentageToken {
             let number = stream.ConsumeIncludingWhitespace().NumericValue() / 100.0;
-            return Ok(values::numeric(number, UnitType::kNumber));
+            return Ok(values::numeric_in(number, UnitType::kNumber, stream.ValueAllocator()));
         }
         return ConsumeLiteral(id, stream, mode, Grammar::Number { nonnegative: false });
     }
@@ -1683,7 +1701,7 @@ fn ConsumeLonghandWithAlias<
         }
         let number = token.NumericValue();
         stream.ConsumeIncludingWhitespace();
-        return Ok(values::numeric(number, UnitType::kInteger));
+        return Ok(values::numeric_in(number, UnitType::kInteger, stream.ValueAllocator()));
     }
     // cpp: css_parsing_utils.cc ConsumeGapLength:6110-6121.
     if matches!(id, CSSPropertyID::kRowGap | CSSPropertyID::kColumnGap) {
@@ -1732,19 +1750,19 @@ fn ContentDistribution(
     distribution: CSSValueID,
     position: CSSValueID,
     overflow: CSSValueID,
-) -> Rc<Value> {
-    Rc::new(Value::new(CSSValuePayload::kCSSContentDistributionClass(
+) -> ValueRef {
+    Value::Shared(CSSValuePayload::kCSSContentDistributionClass(
         values::CSSContentDistributionValue {
             distribution,
             position,
             overflow,
         },
-    )))
+    ))
 }
 fn ConsumeAlignment<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let content = matches!(
         id,
         CSSPropertyID::kAlignContent | CSSPropertyID::kJustifyContent
@@ -1980,7 +1998,7 @@ pub(crate) fn ConsumeMath<T: TokenStreamTokenizer>(
     stream: &mut Stream<T>,
     categories: &[crate::css_math_expression_node::CalculationResultCategory],
     range: crate::css_math_function_value::ValueRange,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if IsRuntimeGatedMathFunction(stream) {
         return Err(unsupported(
             id,
@@ -2012,7 +2030,7 @@ pub(crate) fn ConsumeMath<T: TokenStreamTokenizer>(
 // including computation-time rounding and nonnegative range clamping.
 pub fn ConsumeNonNegativeIntegerOrNumberCalc<T: TokenStreamTokenizer>(
     stream: &mut Stream<T>,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let id = CSSPropertyID::kFontVariantAlternates;
     if IsMathFunction(stream) {
         // Unlike an element property, feature-value math is consumed and
@@ -2054,9 +2072,10 @@ pub fn ConsumeNonNegativeIntegerOrNumberCalc<T: TokenStreamTokenizer>(
     {
         return Err(invalid(id));
     }
-    Ok(values::numeric(
+    Ok(values::numeric_in(
         stream.ConsumeIncludingWhitespace().NumericValue(),
         UnitType::kInteger,
+        stream.ValueAllocator(),
     ))
 }
 
@@ -2068,7 +2087,7 @@ fn ConsumeAnimationNumericMath<T: TokenStreamTokenizer>(
     stream: &mut Stream<T>,
     category: crate::css_math_expression_node::CalculationResultCategory,
     range: crate::css_math_function_value::ValueRange,
-) -> Result<Option<Rc<Value>>, PropertyParseError> {
+) -> Result<Option<ValueRef>, PropertyParseError> {
     use crate::css_math_expression_node::CalculationResultCategory as C;
     if !IsMathFunction(stream) {
         return Ok(None);
@@ -2144,7 +2163,7 @@ fn ConsumeTime<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     nonnegative: bool,
-) -> Result<Option<Rc<Value>>, PropertyParseError> {
+) -> Result<Option<ValueRef>, PropertyParseError> {
     if IsMathFunction(stream) {
         return ConsumeAnimationNumericMath(
             id,
@@ -2166,9 +2185,10 @@ fn ConsumeTime<T: TokenStreamTokenizer>(
         && (!nonnegative || token.NumericValue() >= 0.0)
     {
         let unit = token.GetUnitType();
-        return Ok(Some(values::numeric(
+        return Ok(Some(values::numeric_in(
             stream.ConsumeIncludingWhitespace().NumericValue(),
             unit,
+            stream.ValueAllocator(),
         )));
     }
     Ok(None)
@@ -2178,7 +2198,7 @@ fn ConsumeAnimationName<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     transition: bool,
-) -> Result<Option<Rc<Value>>, PropertyParseError> {
+) -> Result<Option<ValueRef>, PropertyParseError> {
     let token = stream.Peek().clone();
     if token.Id() == CSSValueID::kNone {
         stream.ConsumeIncludingWhitespace();
@@ -2200,9 +2220,9 @@ fn ConsumeAnimationName<T: TokenStreamTokenizer>(
             "revert-layer",
         ];
         return Ok(Some(if reserved.contains(&word.as_str()) {
-            Rc::new(Value::new(CSSValuePayload::kStringClass(
+            Value::SharedIn(CSSValuePayload::kStringClass(
                 values::CSSStringValue(name),
-            )))
+            ), stream.ValueAllocator())
         } else {
             values::custom_ident(&name, CSSPropertyID::kInvalid)
         }));
@@ -2271,7 +2291,7 @@ pub fn ParseEasingFunction(text: &str) -> Option<ParsedEasingFunction> {
 fn ConsumeAnimationTimingFunction<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
-) -> Result<Option<Rc<Value>>, PropertyParseError> {
+) -> Result<Option<ValueRef>, PropertyParseError> {
     let Some(easing) = ConsumeEasingFunction(id, stream)? else {
         return Ok(None);
     };
@@ -2287,7 +2307,7 @@ fn ConsumeAnimationTimingFunction<T: TokenStreamTokenizer>(
             values::CSSLinearTimingFunctionValue(points).into(),
         ),
     };
-    Ok(Some(Rc::new(Value::new(payload))))
+    Ok(Some(Value::SharedIn(payload, stream.ValueAllocator())))
 }
 
 // cpp: css_parsing_utils.cc:206-464,4725-4747. Function guards restore failures.
@@ -2362,9 +2382,10 @@ fn ConsumeEasingFunction<T: TokenStreamTokenizer>(
                 {
                     return Ok(None);
                 }
-                values::numeric(
+                values::numeric_in(
                     guard.ConsumeIncludingWhitespace().NumericValue(),
                     UnitType::kInteger,
+                    guard.ValueAllocator(),
                 )
             };
             let count = AnimationKnownNumber(id, &steps)?;
@@ -2479,7 +2500,7 @@ fn ConsumeAnimationRange<T: TokenStreamTokenizer>(
     stream: &mut Stream<T>,
     mode: CSSParserMode,
     default: f64,
-) -> Result<Option<Rc<Value>>, PropertyParseError> {
+) -> Result<Option<ValueRef>, PropertyParseError> {
     ConsumeAnimationRangeWithAuto(id, stream, mode, default, false)
 }
 fn ConsumeAnimationRangeWithAuto<T: TokenStreamTokenizer>(
@@ -2488,7 +2509,7 @@ fn ConsumeAnimationRangeWithAuto<T: TokenStreamTokenizer>(
     mode: CSSParserMode,
     default: f64,
     allow_auto: bool,
-) -> Result<Option<Rc<Value>>, PropertyParseError> {
+) -> Result<Option<ValueRef>, PropertyParseError> {
     if stream.Peek().Id() == CSSValueID::kNormal
         || allow_auto && stream.Peek().Id() == CSSValueID::kAuto
     {
@@ -2562,13 +2583,13 @@ fn ConsumeAnimationRangeWithAuto<T: TokenStreamTokenizer>(
     Ok(if items.is_empty() {
         None
     } else {
-        Some(values::list(items, values::ListSeparator::Space))
+        Some(values::list_in(items, values::ListSeparator::Space, stream.ValueAllocator()))
     })
 }
 fn ConsumeAnimationTimeline<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
-) -> Result<Option<Rc<Value>>, PropertyParseError> {
+) -> Result<Option<ValueRef>, PropertyParseError> {
     if matches(stream.Peek().Id(), &["none", "auto"]) {
         return Ok(Some(values::identifier(
             stream.ConsumeIncludingWhitespace().Id(),
@@ -2600,7 +2621,7 @@ fn ConsumeAnimationItem<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Option<Rc<Value>>, PropertyParseError> {
+) -> Result<Option<ValueRef>, PropertyParseError> {
     let words: &[&str] = match id {
         CSSPropertyID::kAnimationComposition => &["replace", "add", "accumulate"],
         CSSPropertyID::kAnimationDirection => {
@@ -2651,9 +2672,10 @@ fn ConsumeAnimationItem<T: TokenStreamTokenizer>(
             }
             Ok(
                 if stream.Peek().GetType() == kNumberToken && stream.Peek().NumericValue() >= 0.0 {
-                    Some(values::numeric(
+                    Some(values::numeric_in(
                         stream.ConsumeIncludingWhitespace().NumericValue(),
                         UnitType::kNumber,
+                        stream.ValueAllocator(),
                     ))
                 } else {
                     None
@@ -2718,9 +2740,10 @@ fn ConsumeAnimationItem<T: TokenStreamTokenizer>(
             value.StateMut().SetNeedsTreeScopePopulation(true);
             // Chromium currently rejects multiple attachments for one animation.
             // The enclosing declaration rejects remaining tokens after this item.
-            Ok(Some(values::list(
-                vec![Rc::new(value)],
+            Ok(Some(values::list_in(
+                vec![value.IntoShared()],
                 values::ListSeparator::Space,
+                stream.ValueAllocator(),
             )))
         }
         CSSPropertyID::kAnimationTimeline => ConsumeAnimationTimeline(id, stream),
@@ -2729,7 +2752,7 @@ fn ConsumeAnimationItem<T: TokenStreamTokenizer>(
 }
 fn ValidateTransitionPropertyList(
     id: CSSPropertyID,
-    items: &[Rc<Value>],
+    items: &[ValueRef],
 ) -> Result<(), PropertyParseError> {
     if items.len() > 1 && items.iter().any(|value| matches!(value.Payload(), CSSValuePayload::kIdentifierClass(v) if v.0 == CSSValueID::kNone)) {
         return Err(invalid(id));
@@ -2805,13 +2828,13 @@ fn ParseAnimationShorthand<T: TokenStreamTokenizer>(
         out.push(make_expanded(
             longhand,
             id,
-            values::list(list, values::ListSeparator::Comma),
+            values::list_in(list, values::ListSeparator::Comma, stream.ValueAllocator()),
             false,
         ));
     }
     Ok(())
 }
-fn AnimationInitialItem(id: CSSPropertyID) -> Rc<Value> {
+fn AnimationInitialItem(id: CSSPropertyID) -> ValueRef {
     match id {
         CSSPropertyID::kAnimationDuration | CSSPropertyID::kAnimationTimeline => {
             values::identifier(CSSValueID::kAuto)
@@ -2844,7 +2867,7 @@ fn ConsumeLayer<T: TokenStreamTokenizer>(
     stream: &mut Stream<T>,
     mode: CSSParserMode,
     alias: bool,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if matches!(
         id,
         CSSPropertyID::kBackgroundPositionX
@@ -2944,14 +2967,14 @@ fn ConsumeLayer<T: TokenStreamTokenizer>(
     }
     Err(invalid(id))
 }
-fn Pair(first: Rc<Value>, second: Rc<Value>, drop_identical: bool) -> Rc<Value> {
-    Rc::new(Value::new(CSSValuePayload::kValuePairClass(
+fn Pair(first: ValueRef, second: ValueRef, drop_identical: bool) -> ValueRef {
+    Value::Shared(CSSValuePayload::kValuePairClass(
         values::CSSValuePair {
             first,
             second,
             drop_identical,
         },
-    )))
+    ))
 }
 // cpp: css_parsing_utils.cc:2529-2777. Shared positional grammar keeps the
 // tokenizer savepoints used to fall back from three/four values to one/two.
@@ -2973,7 +2996,7 @@ fn VerticalPositionOnly(value: &Value) -> bool {
         Some(CSSValueID::kTop | CSSValueID::kBottom)
     )
 }
-fn PositionFromOneValue(value: Rc<Value>) -> (Rc<Value>, Rc<Value>) {
+fn PositionFromOneValue(value: ValueRef) -> (ValueRef, ValueRef) {
     let center = values::identifier(CSSValueID::kCenter);
     if VerticalPositionOnly(&value) {
         (center, value)
@@ -2981,7 +3004,7 @@ fn PositionFromOneValue(value: Rc<Value>) -> (Rc<Value>, Rc<Value>) {
         (value, center)
     }
 }
-fn PositionFromTwoValues(first: Rc<Value>, second: Rc<Value>) -> (Rc<Value>, Rc<Value>) {
+fn PositionFromTwoValues(first: ValueRef, second: ValueRef) -> (ValueRef, ValueRef) {
     let xy = HorizontalPositionOnly(&first)
         || VerticalPositionOnly(&second)
         || !first.IsIdentifierValue()
@@ -3000,7 +3023,7 @@ fn ConsumePositionLength<T: TokenStreamTokenizer>(
     mode: CSSParserMode,
     quirks: bool,
     percent: bool,
-) -> Result<Option<Rc<Value>>, PropertyParseError> {
+) -> Result<Option<ValueRef>, PropertyParseError> {
     if IsMathFunction(stream) {
         if matches!(
             id,
@@ -3056,7 +3079,7 @@ fn ConsumePositionComponent<T: TokenStreamTokenizer>(
     quirks: bool,
     horizontal: &mut bool,
     vertical: &mut bool,
-) -> Result<Option<Rc<Value>>, PropertyParseError> {
+) -> Result<Option<ValueRef>, PropertyParseError> {
     if stream.Peek().GetType() != kIdentToken {
         return ConsumePositionLength(id, stream, mode, quirks, true);
     }
@@ -3077,7 +3100,7 @@ fn ConsumePositionComponent<T: TokenStreamTokenizer>(
     stream.ConsumeIncludingWhitespace();
     Ok(Some(values::identifier(keyword)))
 }
-fn PositionFromThreeOrFourValues(items: Vec<Rc<Value>>) -> (Rc<Value>, Rc<Value>) {
+fn PositionFromThreeOrFourValues(items: Vec<ValueRef>) -> (ValueRef, ValueRef) {
     let mut x = None;
     let mut y = None;
     let mut center = None;
@@ -3125,7 +3148,7 @@ fn ConsumePosition<T: TokenStreamTokenizer>(
     mode: CSSParserMode,
     quirks: bool,
     allow_three: bool,
-) -> Result<(Rc<Value>, Rc<Value>), PropertyParseError> {
+) -> Result<(ValueRef, ValueRef), PropertyParseError> {
     let mut horizontal = false;
     let mut vertical = false;
     let first = ConsumePositionComponent(id, stream, mode, quirks, &mut horizontal, &mut vertical)?
@@ -3189,7 +3212,7 @@ fn ConsumeTransformOrigin<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let mut horizontal = false;
     let mut vertical = false;
     let first = ConsumePositionComponent(id, stream, mode, false, &mut horizontal, &mut vertical)?
@@ -3210,13 +3233,13 @@ fn ConsumeTransformOrigin<T: TokenStreamTokenizer>(
     if let Some(z) = ConsumePositionLength(id, stream, mode, false, false)? {
         items.push(z);
     }
-    Ok(values::list(items, values::ListSeparator::Space))
+    Ok(values::list_in(items, values::ListSeparator::Space, stream.ValueAllocator()))
 }
 // cpp: css_parsing_utils.cc:5551-5578; longhands_custom.cc:1219-1224,11639-11644.
 fn ConsumeRepeatStyleValue<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let keyword = stream.Peek().Id();
     let (x, y) = if matches!(keyword, CSSValueID::kRepeatX | CSSValueID::kRepeatY) {
         stream.ConsumeIncludingWhitespace();
@@ -3239,12 +3262,12 @@ fn ConsumeRepeatStyleValue<T: TokenStreamTokenizer>(
     } else {
         return Err(invalid(id));
     };
-    Ok(Rc::new(Value::new(CSSValuePayload::kRepeatStyleClass(
+    Ok(Value::SharedIn(CSSValuePayload::kRepeatStyleClass(
         values::CSSRepeatStyleValue {
             x: values::identifier(x),
             y: values::identifier(y),
         },
-    ))))
+    ), stream.ValueAllocator()))
 }
 // cpp: css_parsing_utils.h:995-1043 ConsumePositionLonghand /
 // ConsumeBackgroundPositionLonghand (SideRelativeBackgroundPosition is stable).
@@ -3253,7 +3276,7 @@ fn ConsumePositionAxis<T: TokenStreamTokenizer>(
     stream: &mut Stream<T>,
     mode: CSSParserMode,
     background: bool,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let horizontal = matches!(
         id,
         CSSPropertyID::kBackgroundPositionX
@@ -3282,7 +3305,7 @@ fn ConsumePositionAxis<T: TokenStreamTokenizer>(
     };
     if !background {
         if let Some(origin) = origin {
-            return Ok(values::numeric(
+            return Ok(values::numeric_in(
                 if origin == start {
                     0.0
                 } else if origin == end {
@@ -3291,6 +3314,7 @@ fn ConsumePositionAxis<T: TokenStreamTokenizer>(
                     50.0
                 },
                 UnitType::kPercentage,
+                stream.ValueAllocator(),
             ));
         }
     } else if origin == Some(CSSValueID::kCenter) {
@@ -3323,7 +3347,7 @@ fn ConsumeBackgroundSize<T: TokenStreamTokenizer>(
     stream: &mut Stream<T>,
     mode: CSSParserMode,
     legacy: bool,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if matches(stream.Peek().Id(), &["contain", "cover"]) {
         return Ok(values::identifier(stream.ConsumeIncludingWhitespace().Id()));
     }
@@ -3363,7 +3387,7 @@ fn ConsumeOverflowClipMargin<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let first = stream.Peek().GetType();
     if !matches!(first, kIdentToken | kDimensionToken) {
         return Err(invalid(id));
@@ -3403,7 +3427,7 @@ fn ConsumeOverflowClipMargin<T: TokenStreamTokenizer>(
     }
     if reference == Some(CSSValueID::kPaddingBox) {
         reference = None;
-        if length.is_none() {length = Some(values::numeric(0.0, UnitType::kPixels));}
+        if length.is_none() {length = Some(values::numeric_in(0.0, UnitType::kPixels, stream.ValueAllocator()));}
     } else if reference.is_some() && length.as_ref().is_some_and(|v| matches!(v.Payload(), CSSValuePayload::kNumericLiteralClass(n) if n.DoubleValue() == 0.0)) {
         length = None;
     }
@@ -3414,14 +3438,14 @@ fn ConsumeOverflowClipMargin<T: TokenStreamTokenizer>(
     if let Some(length) = length {
         items.push(length);
     }
-    Ok(values::list(items, values::ListSeparator::Space))
+    Ok(values::list_in(items, values::ListSeparator::Space, stream.ValueAllocator()))
 }
 // cpp: css_parsing_utils.cc:7291-7385 ConsumeGridLine, numeric/auto/span branches.
 fn ConsumeGridLine<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if stream.Peek().Id() == CSSValueID::kAuto {
         stream.ConsumeIncludingWhitespace();
         return Ok(values::identifier(CSSValueID::kAuto));
@@ -3444,9 +3468,10 @@ fn ConsumeGridLine<T: TokenStreamTokenizer>(
         stream.ConsumeIncludingWhitespace();
         let name = values::custom_ident(&name, CSSPropertyID::kInvalid);
         return Ok(if span {
-            values::list(
+            values::list_in(
                 vec![values::identifier(CSSValueID::kSpan), name],
                 values::ListSeparator::Space,
+                stream.ValueAllocator(),
             )
         } else {
             name
@@ -3496,7 +3521,7 @@ fn ConsumeGridLine<T: TokenStreamTokenizer>(
     if let Some(name) = name {
         items.push(name);
     }
-    Ok(values::list(items, values::ListSeparator::Space))
+    Ok(values::list_in(items, values::ListSeparator::Space, stream.ValueAllocator()))
 }
 // cpp: longhands_custom.cc ValidateDisplayKeywords:3663-3683 / AdjustDisplayKeywords:3689-3743 /
 // ParseDisplayMultipleKeywords:3745-3780. Source adjusts compatible pairs to
@@ -3505,7 +3530,7 @@ fn ConsumeDisplayMultiple<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     first: CSSValueID,
     stream: &mut Stream<T>,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let mut keywords = vec![first];
     for _ in 0..2 {
         if stream.Peek().GetType() == kIdentToken {
@@ -3581,7 +3606,7 @@ fn ConsumeDisplayMultiple<T: TokenStreamTokenizer>(
     if result.len() == 1 {
         Ok(result.remove(0))
     } else {
-        Ok(values::list(result, values::ListSeparator::Space))
+        Ok(values::list_in(result, values::ListSeparator::Space, stream.ValueAllocator()))
     }
 }
 // cpp: ua_counter_style_map.cc:28-467 CollectUACounterStyleRules.
@@ -3656,7 +3681,7 @@ fn ConsumeCounterContent<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     counters: bool,
-) -> Result<Option<Rc<Value>>, PropertyParseError> {
+) -> Result<Option<ValueRef>, PropertyParseError> {
     let value;
     {
         let mut guard = RestoringBlockGuard::new(stream);
@@ -3807,7 +3832,7 @@ fn ConsumeContentImage<
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     context: &CSSParserContext,
-) -> Result<Option<Rc<Value>>, PropertyParseError> {
+) -> Result<Option<ValueRef>, PropertyParseError> {
     Ok(ConsumeUrl(id, stream, context)?.map(values::image_from_url_data))
 }
 // cpp: longhands_custom.cc:3058-3138 ParseContentValue.
@@ -3819,7 +3844,7 @@ fn ConsumeContent<
     stream: &mut Stream<T>,
     mode: CSSParserMode,
     context: &CSSParserContext,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if matches!(stream.Peek().Id(), CSSValueID::kNormal | CSSValueID::kNone) {
         return Ok(values::identifier(stream.ConsumeIncludingWhitespace().Id()));
     }
@@ -3855,8 +3880,9 @@ fn ConsumeContent<
         ) {
             Some(values::identifier(stream.ConsumeIncludingWhitespace().Id()))
         } else if stream.Peek().GetType() == kStringToken {
-            Some(values::string(
+            Some(values::string_in(
                 stream.ConsumeIncludingWhitespace().Value().ToString(),
+                stream.ValueAllocator(),
             ))
         } else if matches!(
             stream.Peek().FunctionId(),
@@ -3917,7 +3943,7 @@ fn ConsumeContent<
     if items.is_empty() {
         return Err(invalid(id));
     }
-    let mut outer = vec![values::list(items, values::ListSeparator::Space)];
+    let mut outer = vec![values::list_in(items, values::ListSeparator::Space, stream.ValueAllocator())];
     if alt_present {
         let mut alt = Vec::new();
         loop {
@@ -3928,8 +3954,9 @@ fn ConsumeContent<
                 let counters = stream.Peek().FunctionId() == Some(CSSValueID::kCounters);
                 ConsumeCounterContent(id, stream, counters)?
             } else if stream.Peek().GetType() == kStringToken {
-                Some(values::string(
+                Some(values::string_in(
                     stream.ConsumeIncludingWhitespace().Value().ToString(),
+                    stream.ValueAllocator(),
                 ))
             } else {
                 None
@@ -3945,9 +3972,9 @@ fn ConsumeContent<
         if alt.is_empty() {
             return Err(invalid(id));
         }
-        outer.push(values::list(alt, values::ListSeparator::Space));
+        outer.push(values::list_in(alt, values::ListSeparator::Space, stream.ValueAllocator()));
     }
-    Ok(values::list(outer, values::ListSeparator::Slash))
+    Ok(values::list_in(outer, values::ListSeparator::Slash, stream.ValueAllocator()))
 }
 
 fn ConsumeLiteral<T: TokenStreamTokenizer>(
@@ -3955,7 +3982,7 @@ fn ConsumeLiteral<T: TokenStreamTokenizer>(
     stream: &mut Stream<T>,
     mode: CSSParserMode,
     grammar: Grammar,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if matches!(grammar, Grammar::Unsupported) {
         return Err(unsupported(
             id,
@@ -4038,14 +4065,14 @@ fn ConsumeLiteral<T: TokenStreamTokenizer>(
         Grammar::Number { nonnegative }
             if token.GetType() == kNumberToken && (!nonnegative || number >= 0.0) =>
         {
-            values::numeric(number, UnitType::kNumber)
+            values::numeric_in(number, UnitType::kNumber, stream.ValueAllocator())
         }
         Grammar::Integer { minimum }
             if token.GetType() == kNumberToken
                 && token.GetNumericValueType() == NumericValueType::kIntegerValueType
                 && number >= minimum as f64 =>
         {
-            values::numeric(number, UnitType::kInteger)
+            values::numeric_in(number, UnitType::kInteger, stream.ValueAllocator())
         }
         Grammar::Length { keywords, .. } if matches(token.Id(), keywords) => {
             values::identifier(token.Id())
@@ -4082,7 +4109,7 @@ fn ConsumeLiteral<T: TokenStreamTokenizer>(
                 }
                 _ => return Err(invalid(id)),
             };
-            values::numeric(number, unit)
+            values::numeric_in(number, unit, stream.ValueAllocator())
         }
         _ => return Err(invalid(id)),
     };
@@ -4098,7 +4125,7 @@ fn ConsumeBackgroundImage<
     stream: &mut Stream<T>,
     mode: CSSParserMode,
     context: &CSSParserContext,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let mut layers = Vec::new();
     loop {
         layers.push(ConsumeSingleBackgroundImage(id, stream, mode, context)?);
@@ -4107,7 +4134,7 @@ fn ConsumeBackgroundImage<
         }
         stream.ConsumeIncludingWhitespace();
     }
-    Ok(values::list(layers, values::ListSeparator::Comma))
+    Ok(values::list_in(layers, values::ListSeparator::Comma, stream.ValueAllocator()))
 }
 
 pub(super) fn ConsumeImageSet<
@@ -4117,7 +4144,7 @@ pub(super) fn ConsumeImageSet<
     stream: &mut Stream<T>,
     mode: CSSParserMode,
     context: &CSSParserContext,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     use crate::css_primitive_value::UnitType;
     let mut options = Vec::new();
     {
@@ -4200,7 +4227,7 @@ fn ConsumeSingleBackgroundImage<
     stream: &mut Stream<T>,
     mode: CSSParserMode,
     context: &CSSParserContext,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if stream.Peek().Id() == CSSValueID::kNone {
         return Ok(values::identifier(stream.ConsumeIncludingWhitespace().Id()));
     }
@@ -4264,7 +4291,7 @@ pub(super) fn ConsumeGeneratedGradient<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     match stream.Peek().FunctionId() {
         Some(CSSValueID::kLinearGradient | CSSValueID::kRepeatingLinearGradient) => {
             ConsumeLinearGradient(id, stream, mode)
@@ -4283,7 +4310,7 @@ fn ConsumeGradientAngle<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     allow_percentage: bool,
-) -> Result<Option<Rc<Value>>, PropertyParseError> {
+) -> Result<Option<ValueRef>, PropertyParseError> {
     if IsMathFunction(stream) {
         use crate::css_math_expression_node::CalculationResultCategory as C;
         use crate::css_math_function_value::ValueRange as R;
@@ -4303,7 +4330,7 @@ fn ConsumeGradientAngle<T: TokenStreamTokenizer>(
     } else {
         token.GetUnitType()
     };
-    let value = values::numeric(token.NumericValue(), unit);
+    let value = values::numeric_in(token.NumericValue(), unit, stream.ValueAllocator());
     stream.ConsumeIncludingWhitespace();
     Ok(Some(value))
 }
@@ -4318,7 +4345,7 @@ fn ConsumeGradientStops<T: TokenStreamTokenizer>(
         id: CSSPropertyID,
         stream: &mut Stream<T>,
         mode: CSSParserMode,
-    ) -> Result<Option<Rc<Value>>, PropertyParseError> {
+    ) -> Result<Option<ValueRef>, PropertyParseError> {
         if IsMathFunction(stream) {
             return Ok(None);
         }
@@ -4341,7 +4368,7 @@ fn ConsumeGradientStops<T: TokenStreamTokenizer>(
         stream: &mut Stream<T>,
         mode: CSSParserMode,
         position: GradientStopPosition,
-    ) -> Result<Option<Rc<Value>>, PropertyParseError> {
+    ) -> Result<Option<ValueRef>, PropertyParseError> {
         stream.EnsureLookAhead();
         let save = stream.Save();
         let result = match position {
@@ -4413,7 +4440,7 @@ fn ConsumeLinearGradient<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let repeating = stream.Peek().FunctionId() == Some(CSSValueID::kRepeatingLinearGradient);
     let gradient;
     {
@@ -4471,16 +4498,16 @@ fn ConsumeLinearGradient<T: TokenStreamTokenizer>(
         };
     }
     stream.ConsumeWhitespace();
-    Ok(Rc::new(Value::new(CSSValuePayload::kLinearGradientClass(
+    Ok(Value::SharedIn(CSSValuePayload::kLinearGradientClass(
         gradient,
-    ))))
+    ), stream.ValueAllocator()))
 }
 
 fn ConsumeRadialGradient<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     use values::{CSSRadialGradientExtent as Extent, CSSRadialGradientShape as Shape};
     let repeating = stream.Peek().FunctionId() == Some(CSSValueID::kRepeatingRadialGradient);
     let gradient;
@@ -4613,16 +4640,16 @@ fn ConsumeRadialGradient<T: TokenStreamTokenizer>(
         };
     }
     stream.ConsumeWhitespace();
-    Ok(Rc::new(Value::new(CSSValuePayload::kRadialGradientClass(
+    Ok(Value::SharedIn(CSSValuePayload::kRadialGradientClass(
         gradient,
-    ))))
+    ), stream.ValueAllocator()))
 }
 
 fn ConsumeConicGradient<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let repeating = stream.Peek().FunctionId() == Some(CSSValueID::kRepeatingConicGradient);
     let gradient;
     {
@@ -4680,9 +4707,9 @@ fn ConsumeConicGradient<T: TokenStreamTokenizer>(
         };
     }
     stream.ConsumeWhitespace();
-    Ok(Rc::new(Value::new(CSSValuePayload::kConicGradientClass(
+    Ok(Value::SharedIn(CSSValuePayload::kConicGradientClass(
         gradient,
-    ))))
+    ), stream.ValueAllocator()))
 }
 
 // css_parsing_utils.cc:2078-2198 ConsumeColorInterpolationSpace. The standard gradient
@@ -4739,12 +4766,12 @@ fn ConsumeShadow<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     fn color<T: TokenStreamTokenizer>(
         id: CSSPropertyID,
         stream: &mut Stream<T>,
         mode: CSSParserMode,
-    ) -> Result<Option<Rc<Value>>, PropertyParseError> {
+    ) -> Result<Option<ValueRef>, PropertyParseError> {
         // ConsumeColor never consumes a math function. Reuse the translated
         // token-level math classifier so the length collaborator sees it.
         if IsMathFunction(stream) {
@@ -4769,7 +4796,7 @@ fn ConsumeShadow<T: TokenStreamTokenizer>(
         stream: &mut Stream<T>,
         mode: CSSParserMode,
         nonnegative: bool,
-    ) -> Result<Option<Rc<Value>>, PropertyParseError> {
+    ) -> Result<Option<ValueRef>, PropertyParseError> {
         // Non-math functions belong to the color alternative, not ConsumeLength.
         if is_function(stream) && !IsMathFunction(stream) {
             return Ok(None);
@@ -4840,7 +4867,7 @@ fn ConsumeShadow<T: TokenStreamTokenizer>(
                 }
             }
         }
-        shadows.push(Rc::new(Value::new(CSSValuePayload::kShadowClass(
+        shadows.push(Value::SharedIn(CSSValuePayload::kShadowClass(
             values::CSSShadowValue {
                 x,
                 y,
@@ -4849,20 +4876,20 @@ fn ConsumeShadow<T: TokenStreamTokenizer>(
                 style,
                 color: color_value,
             },
-        ))));
+        ), stream.ValueAllocator()));
         if stream.Peek().GetType() != kCommaToken {
             break;
         }
         stream.ConsumeIncludingWhitespace();
     }
-    Ok(values::list(shadows, values::ListSeparator::Comma))
+    Ok(values::list_in(shadows, values::ListSeparator::Comma, stream.ValueAllocator()))
 }
 // cpp: css_parsing_utils.cc:9687-9722. Names retain case and order, and are
 // CSSCustomIdentValue objects awaiting the document/shadow scope binding.
 fn ConsumeContainerName<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if stream.Peek().Id() == CSSValueID::kNone {
         return Ok(values::identifier(stream.ConsumeIncludingWhitespace().Id()));
     }
@@ -4896,14 +4923,14 @@ fn ConsumeContainerName<T: TokenStreamTokenizer>(
     if names.is_empty() {
         return Err(invalid(id));
     }
-    Ok(values::list(names, values::ListSeparator::Space))
+    Ok(values::list_in(names, values::ListSeparator::Space, stream.ValueAllocator()))
 }
 // cpp: css_parsing_utils.cc:9724-9775. Source accepts anchored directly;
 // the resulting list has canonical size, scroll-state, anchored order.
 fn ConsumeContainerType<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if stream.Peek().Id() == CSSValueID::kNormal {
         return Ok(values::identifier(stream.ConsumeIncludingWhitespace().Id()));
     }
@@ -4933,7 +4960,7 @@ fn ConsumeContainerType<T: TokenStreamTokenizer>(
     if values.is_empty() {
         return Err(invalid(id));
     }
-    Ok(values::list(values, values::ListSeparator::Space))
+    Ok(values::list_in(values, values::ListSeparator::Space, stream.ValueAllocator()))
 }
 // cpp: css_parsing_utils.cc:6645-6726; longhands_custom.cc:4698-4752.
 // FontVariationSettings longhand requires a numeric value; unlike the optional
@@ -4941,7 +4968,7 @@ fn ConsumeContainerType<T: TokenStreamTokenizer>(
 fn ConsumeFontSettings<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if stream.Peek().Id() == CSSValueID::kNormal {
         return Ok(values::identifier(stream.ConsumeIncludingWhitespace().Id()));
     }
@@ -4966,35 +4993,37 @@ fn ConsumeFontSettings<T: TokenStreamTokenizer>(
             {
                 return Err(invalid(id));
             }
-            values::numeric(
+            values::numeric_in(
                 stream.ConsumeIncludingWhitespace().NumericValue(),
                 if variation {
                     UnitType::kNumber
                 } else {
                     UnitType::kInteger
                 },
+                stream.ValueAllocator(),
             )
         } else if !variation && matches!(stream.Peek().Id(), CSSValueID::kOn | CSSValueID::kOff) {
-            values::numeric(
+            values::numeric_in(
                 (stream.ConsumeIncludingWhitespace().Id() == CSSValueID::kOn) as u8 as f64,
                 UnitType::kNumber,
+                stream.ValueAllocator(),
             )
         } else if !variation {
-            values::numeric(1.0, UnitType::kNumber)
+            values::numeric_in(1.0, UnitType::kNumber, stream.ValueAllocator())
         } else {
             return Err(invalid(id));
         };
-        settings.push(Rc::new(Value::new(if variation {
+        settings.push(Value::SharedIn(if variation {
             CSSValuePayload::kFontVariationClass(values::CSSFontVariationValue { tag, value })
         } else {
             CSSValuePayload::kFontFeatureClass(values::CSSFontFeatureValue { tag, value })
-        })));
+        }, stream.ValueAllocator()));
         if stream.Peek().GetType() != kCommaToken {
             break;
         }
         stream.ConsumeIncludingWhitespace();
     }
-    Ok(values::list(settings, values::ListSeparator::Comma))
+    Ok(values::list_in(settings, values::ListSeparator::Comma, stream.ValueAllocator()))
 }
 
 // cpp: css_parsing_utils.cc ConsumeFontFamily:6368-6389 / ConsumeFamilyName:6414-6427.
@@ -5002,7 +5031,7 @@ fn ConsumeFontSettings<T: TokenStreamTokenizer>(
 // rejects generic identifiers after parsing, while font-family retains them.
 pub fn ConsumeFontFamily<T: TokenStreamTokenizer>(
     stream: &mut Stream<T>,
-) -> Result<Vec<Rc<Value>>, PropertyParseError> {
+) -> Result<Vec<ValueRef>, PropertyParseError> {
     let mut families = Vec::new();
     loop {
         families.push(ConsumeFamily(CSSPropertyID::kFontFamily, stream)?);
@@ -5018,7 +5047,7 @@ pub fn ConsumeFontFamily<T: TokenStreamTokenizer>(
 fn ConsumeFamily<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let token = stream.Peek().clone();
     let family = if token.GetType() == kStringToken {
         stream.ConsumeIncludingWhitespace();
@@ -5061,9 +5090,9 @@ fn ConsumeFamily<T: TokenStreamTokenizer>(
     } else {
         return Err(invalid(id));
     };
-    Ok(Rc::new(Value::new(CSSValuePayload::kFontFamilyClass(
+    Ok(Value::SharedIn(CSSValuePayload::kFontFamilyClass(
         values::CSSFontFamilyValue(family),
-    ))))
+    ), stream.ValueAllocator()))
 }
 // cpp: css_parsing_utils.cc:2368-2400,2487-2499 ParseQuirkyHexColor /
 // ConsumeColorMaybeQuirky. Decode the tokenizer's typed number/unit/identifier.
@@ -5071,7 +5100,7 @@ fn ConsumeBorderColorSide<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     stream.EnsureLookAhead();
     let savepoint = stream.Save();
     let error = match ConsumeColor(id, stream, mode) {
@@ -5110,25 +5139,25 @@ fn ConsumeBorderColorSide<T: TokenStreamTokenizer>(
     }
     let color = u32::from_str_radix(&hex, 16).map_err(|_| invalid(id))?;
     stream.ConsumeIncludingWhitespace();
-    Ok(values::color(Color::FromRGBA(
+    Ok(values::color_in(Color::FromRGBA(
         ((color >> 16) & 255) as i32,
         ((color >> 8) & 255) as i32,
         (color & 255) as i32,
         255,
-    )))
+    ), stream.ValueAllocator()))
 }
 fn ConsumeColorMixOperand<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<(Rc<Value>, Option<Rc<Value>>), PropertyParseError> {
+) -> Result<(ValueRef, Option<ValueRef>), PropertyParseError> {
     let mut percentage = None;
     if stream.Peek().GetType() == kPercentageToken {
         let number = stream.Peek().NumericValue();
         if !(0.0..=100.0).contains(&number) {
             return Err(invalid(id));
         }
-        percentage = Some(values::numeric(number, UnitType::kPercentage));
+        percentage = Some(values::numeric_in(number, UnitType::kPercentage, stream.ValueAllocator()));
         stream.ConsumeIncludingWhitespace();
     }
     let color = ConsumeColor(id, stream, mode)?;
@@ -5137,7 +5166,7 @@ fn ConsumeColorMixOperand<T: TokenStreamTokenizer>(
         if !(0.0..=100.0).contains(&number) {
             return Err(invalid(id));
         }
-        percentage = Some(values::numeric(number, UnitType::kPercentage));
+        percentage = Some(values::numeric_in(number, UnitType::kPercentage, stream.ValueAllocator()));
         stream.ConsumeIncludingWhitespace();
     }
     Ok((color, percentage))
@@ -5212,7 +5241,7 @@ pub fn ConsumeColor<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let token = stream.Peek().clone();
     let keyword = token.Id();
     if keyword != CSSValueID::kInvalid
@@ -5258,12 +5287,12 @@ pub fn ConsumeColor<T: TokenStreamTokenizer>(
             }
         }
         stream.ConsumeIncludingWhitespace();
-        return Ok(values::color(Color::FromRGBA(
+        return Ok(values::color_in(Color::FromRGBA(
             rgba[0] as i32,
             rgba[1] as i32,
             rgba[2] as i32,
             rgba[3] as i32,
-        )));
+        ), stream.ValueAllocator()));
     }
     if token.GetType() == kFunctionToken {
         let function = token.FunctionId();
@@ -5428,7 +5457,7 @@ pub fn ConsumeColor<T: TokenStreamTokenizer>(
                 Color::FromColorSpace(space, param0, param1, param2, alpha)
             };
             stream.ConsumeWhitespace();
-            return Ok(values::color(parsed));
+            return Ok(values::color_in(parsed, stream.ValueAllocator()));
         }
         if !matches!(
             function,
@@ -5477,7 +5506,7 @@ pub fn ConsumeColor<T: TokenStreamTokenizer>(
                 Color::FromColorSpace(ColorSpace::kHSL, hue, saturation, lightness, alpha)
             };
             stream.ConsumeWhitespace();
-            return Ok(values::color(parsed));
+            return Ok(values::color_in(parsed, stream.ValueAllocator()));
         }
         // cpp: ColorFunctionParser RGB legacy-comma and modern-space
         // grammars. Modern syntax retains `none` through the typed Color.
@@ -5543,7 +5572,7 @@ pub fn ConsumeColor<T: TokenStreamTokenizer>(
             }
         };
         stream.ConsumeWhitespace();
-        return Ok(values::color(parsed));
+        return Ok(values::color_in(parsed, stream.ValueAllocator()));
     }
     Err(invalid(id))
 }
@@ -5741,11 +5770,11 @@ fn ParseShorthand<
             stream.ConsumeIncludingWhitespace();
         }
         let longhands = ShorthandFor(id);
-        let single_or_list = |mut items: Vec<Rc<Value>>| {
+        let single_or_list = |mut items: Vec<ValueRef>| {
             if items.len() == 1 {
                 items.pop().unwrap()
             } else {
-                values::list(items, values::ListSeparator::Comma)
+                values::list_in(items, values::ListSeparator::Comma, stream.ValueAllocator())
             }
         };
         out.push(make_expanded(longhands[0], id, single_or_list(xs), false));
@@ -5776,13 +5805,13 @@ fn ParseShorthand<
         out.push(make_expanded(
             CSSPropertyID::kAnimationRangeStart,
             id,
-            values::list(starts, values::ListSeparator::Comma),
+            values::list_in(starts, values::ListSeparator::Comma, stream.ValueAllocator()),
             false,
         ));
         out.push(make_expanded(
             CSSPropertyID::kAnimationRangeEnd,
             id,
-            values::list(ends, values::ListSeparator::Comma),
+            values::list_in(ends, values::ListSeparator::Comma, stream.ValueAllocator()),
             false,
         ));
         return Ok(());
@@ -5952,7 +5981,7 @@ fn ParseShorthand<
             out.push(make_expanded(
                 longhand,
                 id,
-                Rc::new(Value::new(CSSValuePayload::kValuePairClass(pair))),
+                Value::SharedIn(CSSValuePayload::kValuePairClass(pair), stream.ValueAllocator()),
                 false,
             ));
         }
@@ -6112,11 +6141,11 @@ fn ParseShorthand<
             for (longhand, value) in [
                 (
                     CSSPropertyID::kFlexGrow,
-                    values::numeric(0.0, UnitType::kNumber),
+                    values::numeric_in(0.0, UnitType::kNumber, stream.ValueAllocator()),
                 ),
                 (
                     CSSPropertyID::kFlexShrink,
-                    values::numeric(0.0, UnitType::kNumber),
+                    values::numeric_in(0.0, UnitType::kNumber, stream.ValueAllocator()),
                 ),
                 (
                     CSSPropertyID::kFlexBasis,
@@ -6148,7 +6177,7 @@ fn ParseShorthand<
                     context,
                 )?);
                 if grow.is_some() && shrink.is_none() {
-                    shrink = Some(values::numeric(1.0, UnitType::kNumber));
+                    shrink = Some(values::numeric_in(1.0, UnitType::kNumber, stream.ValueAllocator()));
                 }
             } else {
                 return Err(invalid(id));
@@ -6160,15 +6189,15 @@ fn ParseShorthand<
         for (longhand, value) in [
             (
                 CSSPropertyID::kFlexGrow,
-                grow.unwrap_or_else(|| values::numeric(1.0, UnitType::kNumber)),
+                grow.unwrap_or_else(|| values::numeric_in(1.0, UnitType::kNumber, stream.ValueAllocator())),
             ),
             (
                 CSSPropertyID::kFlexShrink,
-                shrink.unwrap_or_else(|| values::numeric(1.0, UnitType::kNumber)),
+                shrink.unwrap_or_else(|| values::numeric_in(1.0, UnitType::kNumber, stream.ValueAllocator())),
             ),
             (
                 CSSPropertyID::kFlexBasis,
-                basis.unwrap_or_else(|| values::numeric(0.0, UnitType::kPercentage)),
+                basis.unwrap_or_else(|| values::numeric_in(0.0, UnitType::kPercentage, stream.ValueAllocator())),
             ),
         ] {
             out.push(make_expanded(longhand, id, value, false));
@@ -6283,7 +6312,7 @@ fn ParseShorthand<
         let origin_index = index(CSSPropertyID::kBackgroundOrigin);
         let clip_index = index(CSSPropertyID::kBackgroundClip);
         let color_index = index(CSSPropertyID::kBackgroundColor);
-        let mut layer_values = vec![Vec::<Rc<Value>>::new(); longhands.len()];
+        let mut layer_values = vec![Vec::<ValueRef>::new(); longhands.len()];
 
         loop {
             let mut parsed = vec![false; longhands.len()];
@@ -6374,7 +6403,7 @@ fn ParseShorthand<
             } else if layer.len() == 1 {
                 layer.pop().unwrap()
             } else {
-                values::list(layer, values::ListSeparator::Comma)
+                values::list_in(layer, values::ListSeparator::Comma, stream.ValueAllocator())
             };
             out.push(make_expanded(longhand, id, value, false));
         }
@@ -7745,6 +7774,47 @@ mod tests {
             &values::numeric(2.0, UnitType::kPixels),
             &values::numeric(2.0, UnitType::kPercentage)
         ));
+        // Shorthand expansion shares one allocation. The small-number pool
+        // must not pin the first sheet or move between documents.
+        let root = memory_allocator::MemoryAllocator::new("CSS");
+        let a = root.child("ParsedRules");
+        let b = root.child("ParsedRules");
+        let mode = CSSParserContext::FromMode(
+            CSSParserMode::kHTMLStandardMode, SecureContextMode::kInsecureContext, None,
+        );
+        let margins = |owner| ParsePropertyWithContextIn(
+            CSSPropertyID::kMargin, &String::from("301.5px"), false, &mode, owner,
+        ).unwrap();
+        let first = margins(&a);
+        let second = margins(&b);
+        assert_eq!(first.len(), 4);
+        let retained = first[0].ValueRef();
+        assert_eq!(Rc::allocator(&retained).id(), a.id());
+        assert!(first.iter().all(|p| Rc::ptr_eq(p.ValueHandle(), &retained)));
+        assert_eq!(Rc::allocator(second[0].ValueHandle()).id(), b.id());
+        let cached = values::numeric_in(4.0, UnitType::kNumber, &a);
+        assert!(Rc::ptr_eq(&cached, &values::numeric_in(4.0, UnitType::kNumber, &b)));
+        assert!(!Rc::allocator(&cached).is_enabled());
+        let live = root.stats().unwrap().live_bytes;
+        drop(first);
+        assert_eq!(root.stats().unwrap().live_bytes, live);
+        drop(retained);
+        assert_eq!(a.stats().unwrap().live_bytes, 0);
+        assert!(b.stats().unwrap().live_bytes > 0);
+        drop(second);
+        assert_eq!(root.stats().unwrap().live_bytes, 0);
+
+        let colors = ParsePropertyWithContextIn(
+            CSSPropertyID::kColor, &String::from("#123456"), false, &mode, &a,
+        ).unwrap();
+        assert_eq!(Rc::allocator(colors[0].ValueHandle()).id(), a.id());
+        let colors = values::list_in(vec![colors[0].ValueRef()], values::ListSeparator::Space, &a);
+        let list = colors.ValueListView();
+        assert_eq!(list.values.allocator().id(), a.id());
+        let copy = list.Copy().IntoValue();
+        assert_eq!(Rc::allocator(&copy).id(), a.id());
+        assert!(Rc::ptr_eq(list.Item(0), copy.ValueListView().Item(0)));
+
         let first = parse(CSSPropertyID::kAnimationTimingFunction, "steps(4)");
         let second = parse(CSSPropertyID::kAnimationTimingFunction, "steps(4)");
         assert!(first[0].Value() == second[0].Value());

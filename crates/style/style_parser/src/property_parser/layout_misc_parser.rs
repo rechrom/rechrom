@@ -1,6 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Layout consumers translated from Blink's property/parser path.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use super::*;
 
 pub(super) fn IsLayoutProperty(id: CSSPropertyID) -> bool {
@@ -25,7 +26,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     use CSSPropertyID::*;
     match id {
         kAspectRatio => ConsumeAspectRatio(id, stream, mode),
@@ -69,9 +70,10 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
                 },
             )?;
             Ok(if has_auto {
-                values::list(
+                values::list_in(
                     vec![values::identifier(CSSValueID::kAuto), length],
                     values::ListSeparator::Space,
+                    stream.ValueAllocator(),
                 )
             } else {
                 length
@@ -86,14 +88,14 @@ fn ConsumeAspectRatio<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let mut has_auto = stream.Peek().Id() == CSSValueID::kAuto;
     if has_auto {
         stream.ConsumeIncludingWhitespace();
     }
     stream.EnsureLookAhead();
     let save = stream.Save();
-    let parsed_ratio: Result<Rc<Value>, PropertyParseError> = (|| {
+    let parsed_ratio: Result<ValueRef, PropertyParseError> = (|| {
         let first = ConsumeLiteral(id, stream, mode, Grammar::Number { nonnegative: true })?;
         let second = if stream.Peek().GetType() == kDelimiterToken
             && stream.Peek().Delimiter() == b'/' as u16
@@ -101,7 +103,7 @@ fn ConsumeAspectRatio<T: TokenStreamTokenizer>(
             stream.ConsumeIncludingWhitespace();
             ConsumeLiteral(id, stream, mode, Grammar::Number { nonnegative: true })?
         } else {
-            values::numeric(1.0, UnitType::kInteger)
+            values::numeric_in(1.0, UnitType::kInteger, stream.ValueAllocator())
         };
         Ok(values::ratio(first, second))
     })();
@@ -129,23 +131,24 @@ fn ConsumeAspectRatio<T: TokenStreamTokenizer>(
         items.push(values::identifier(CSSValueID::kAuto));
     }
     items.push(ratio);
-    Ok(values::list(items, values::ListSeparator::Space))
+    Ok(values::list_in(items, values::ListSeparator::Space, stream.ValueAllocator()))
 }
 
 // cpp: longhands_custom.cc:2834-2886. Canonical list order is source-defined.
 fn ConsumeContain<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     use CSSValueID::*;
     let first = stream.Peek().Id();
     if first == kNone {
         return Ok(values::identifier(stream.ConsumeIncludingWhitespace().Id()));
     }
     if matches!(first, kStrict | kContent) {
-        return Ok(values::list(
+        return Ok(values::list_in(
             vec![values::identifier(stream.ConsumeIncludingWhitespace().Id())],
             values::ListSeparator::Space,
+            stream.ValueAllocator(),
         ));
     }
     let mut slots = [None; 4];
@@ -172,15 +175,15 @@ fn ConsumeContain<T: TokenStreamTokenizer>(
     if items.is_empty() {
         return Err(invalid(id));
     }
-    Ok(values::list(items, values::ListSeparator::Space))
+    Ok(values::list_in(items, values::ListSeparator::Space, stream.ValueAllocator()))
 }
 
 // cpp: shorthands_custom.cc:1934-1989; css_parsing_utils.cc:6089-6108.
 fn ConsumeColumnWidthOrCount<T: TokenStreamTokenizer>(
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-    width: &mut Option<Rc<Value>>,
-    count: &mut Option<Rc<Value>>,
+    width: &mut Option<ValueRef>,
+    count: &mut Option<ValueRef>,
 ) -> Result<bool, PropertyParseError> {
     if stream.Peek().Id() == CSSValueID::kAuto {
         stream.ConsumeIncludingWhitespace();

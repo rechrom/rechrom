@@ -44,6 +44,7 @@ mod presentation_attribute_style;
 #[cfg(test)]
 mod tests;
 
+use style_parser::css_value::ValueRef;
 pub use match_rules::{
     ActiveStyleSheetRuleSet, CSSDefaultStyleSheets, MatchedRuleIdentity, ScopedRuleCollectionCache,
 };
@@ -512,7 +513,7 @@ struct StyleResolverState {
     has_tree_scoped_reference: bool,
     rejected_legacy_overlapping: bool,
     length_conversion_flags: u32,
-    incremental_properties: Vec<(CSSPropertyName, Rc<css_values::Value>)>,
+    incremental_properties: Vec<(CSSPropertyName, ValueRef)>,
 }
 
 /// StyleCascade's resolver-facing members for one element: match_result_,

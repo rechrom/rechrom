@@ -1,6 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 // cpp: property_registration.cc:82-162 (descriptor conversion/independence).
 #![allow(non_snake_case)]
+use style_parser::css_value::ValueRef;
 use crate::{
     css_primitive_value::UnitType,
     css_syntax_definition::{CSSSyntaxDefinition, SyntaxValueError},
@@ -61,7 +62,7 @@ pub fn ComputationallyIndependent(value: &values::Value) -> bool {
 pub fn ConvertInitial(
     value: Option<&values::Value>,
     syntax: &CSSSyntaxDefinition,
-) -> Result<Option<Rc<values::Value>>, SyntaxValueError> {
+) -> Result<Option<ValueRef>, SyntaxValueError> {
     let Some(value) = value else {
         return if syntax.IsUniversal() {
             Ok(None)
@@ -86,7 +87,7 @@ pub struct PropertyRegistrationEffect {
     pub syntax_text: String,
     pub initial_source: Option<Rc<values::CSSVariableData>>,
     pub inherits: bool,
-    pub initial: Option<Rc<values::Value>>,
+    pub initial: Option<ValueRef>,
     pub source_order: u32,
     pub media: Vec<Rc<crate::parsed_style_sheet::QuerySet>>,
     pub layers: Vec<crate::parsed_style_sheet::LayerSegment>,
@@ -96,7 +97,7 @@ pub fn ParseAtPropertyDescriptor<T: TokenStreamTokenizer>(
     id: D,
     s: &mut CSSParserTokenStream<'_, T>,
     context: &CSSParserContext,
-) -> Option<Rc<values::Value>> {
+) -> Option<ValueRef> {
     s.ConsumeWhitespace();
     let result = match id {
         D::Syntax => {

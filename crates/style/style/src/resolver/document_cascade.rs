@@ -9,6 +9,7 @@
 //! serialization of StyleResolver::ComputeValue.
 #![allow(non_snake_case)]
 
+use style_parser::css_value::ValueRef;
 use crate::{
     css_property_name::CSSPropertyName,
     css_value::CSSValuePayload,
@@ -66,9 +67,9 @@ pub(crate) fn ApplyMatchResultWithFilter(
 pub(crate) fn ComputeSerializationValue(
     inputs: StyleCascadeInputs<'_>,
     name: &CSSPropertyName,
-    value: Rc<css_values::Value>,
+    value: ValueRef,
 ) -> Result<
-    Option<Rc<css_values::Value>>,
+    Option<ValueRef>,
     crate::serialization_style_query::SerializationValueError,
 > {
     use crate::serialization_style_query::SerializationValueError;
@@ -140,7 +141,7 @@ pub(crate) fn ComputeSerializationValue(
             return Ok(Some(value.clone()));
         }
         return Ok(custom.Get(&name).map(|data| {
-            Rc::new(css_values::Value::new(
+            css_values::Value::Shared(
                 CSSValuePayload::kUnparsedDeclarationClass(
                     css_values::CSSUnparsedDeclarationValue {
                         data: data.clone(),
@@ -150,7 +151,7 @@ pub(crate) fn ComputeSerializationValue(
                             crate::css_resource_fetch_restriction::ResourceFetchRestriction::kNone,
                     },
                 ),
-            ))
+            )
         }));
     }
     let style = state

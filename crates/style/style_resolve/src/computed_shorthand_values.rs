@@ -49,6 +49,7 @@
 //! transition and animation. Chromium's `nullptr` (a shorthand that cannot
 //! represent its longhands) is `ComputedStyleValueError::NoValue`, which
 //! getComputedStyle serializes as "".
+use style_parser::css_value::ValueRef;
 use crate::{
     computed_layout_values::{TimelineAxisID, ValueForCustomIdentOrNone, ValueForTimelineInset},
     computed_style_utils as utils,
@@ -73,7 +74,6 @@ use layout_style::{
         timeline_inset::TimelineInset,
     },
 };
-use std::rc::Rc;
 use style_model::css_primitive_value::UnitType;
 use style_parser::{
     css_repeat_value::{self, CSSRepeatValue},
@@ -83,27 +83,27 @@ use style_parser::{
 };
 use style_values::{CSSPropertyID as P, CSSValueID as V, ETextBoxTrim, TextWrapMode, TextWrapStyle};
 
-type Longhand<'a> = &'a dyn Fn(P) -> Result<Rc<Value>, ComputedStyleValueError>;
+type Longhand<'a> = &'a dyn Fn(P) -> Result<ValueRef, ComputedStyleValueError>;
 
-fn Ident(id: V) -> Rc<Value> {
+fn Ident(id: V) -> ValueRef {
     values::identifier(id)
 }
-fn SpaceList(items: Vec<Rc<Value>>) -> Rc<Value> {
+fn SpaceList(items: Vec<ValueRef>) -> ValueRef {
     values::list(items, values::ListSeparator::Space)
 }
-fn SlashList(items: Vec<Rc<Value>>) -> Rc<Value> {
+fn SlashList(items: Vec<ValueRef>) -> ValueRef {
     values::list(items, values::ListSeparator::Slash)
 }
-fn CommaList(items: Vec<Rc<Value>>) -> Rc<Value> {
+fn CommaList(items: Vec<ValueRef>) -> ValueRef {
     values::list(items, values::ListSeparator::Comma)
 }
 /// CSSValuePair; `drop_identical` is CSSValuePair::kDropIdenticalValues.
-fn Pair(first: Rc<Value>, second: Rc<Value>, drop_identical: bool) -> Rc<Value> {
-    Rc::new(Value::new(CSSValuePayload::kValuePairClass(values::CSSValuePair {
+fn Pair(first: ValueRef, second: ValueRef, drop_identical: bool) -> ValueRef {
+    Value::Shared(CSSValuePayload::kValuePairClass(values::CSSValuePair {
         first,
         second,
         drop_identical,
-    })))
+    }))
 }
 fn IdentifierID(value: &Value) -> Option<V> {
     match value.Payload() {
@@ -121,7 +121,7 @@ pub(crate) fn ShorthandValue(
     style: &ComputedStyle,
     layout_object: Option<&ComputedStyleLayoutObject>,
     options: ComputedStyleValueOptions,
-) -> Result<Option<Rc<Value>>, ComputedStyleValueError> {
+) -> Result<Option<ValueRef>, ComputedStyleValueError> {
     let longhand = |id: P| CSSValueFromComputedStyleWithLayoutObject(id, style, layout_object, options);
     let longhands = style_model::property_metadata::ShorthandFor(property);
     let no_value = ComputedStyleValueError::NoValue(property);
@@ -455,7 +455,7 @@ pub(crate) fn ShorthandValue(
 fn ValuesForShorthandProperty(
     longhands: &[P],
     longhand: Longhand<'_>,
-) -> Result<Rc<Value>, ComputedStyleValueError> {
+) -> Result<ValueRef, ComputedStyleValueError> {
     let mut list = Vec::with_capacity(longhands.len());
     for &id in longhands {
         list.push(longhand(id)?);
@@ -465,7 +465,7 @@ fn ValuesForShorthandProperty(
 
 // computed_style_utils.cc:3042-3059 ValuesForBorderRadiusCorner: the
 // horizontal and vertical radius (percentages unzoomed).
-fn ValuesForBorderRadiusCorner(radius: (&Length, &Length), style: &ComputedStyle) -> [Rc<Value>; 2] {
+fn ValuesForBorderRadiusCorner(radius: (&Length, &Length), style: &ComputedStyle) -> [ValueRef; 2] {
     let value = |length: &Length| {
         if length.IsPercent() {
             values::numeric(length.PercentValue() as f64, UnitType::kPercentage)
@@ -477,7 +477,7 @@ fn ValuesForBorderRadiusCorner(radius: (&Length, &Length), style: &ComputedStyle
 }
 
 // computed_style_utils.cc:3628-3690 ValueForBorderRadiusShorthand.
-fn ValueForBorderRadiusShorthand(style: &ComputedStyle) -> Rc<Value> {
+fn ValueForBorderRadiusShorthand(style: &ComputedStyle) -> ValueRef {
     let top_left = style.BorderTopLeftRadius();
     let top_right = style.BorderTopRightRadius();
     let bottom_right = style.BorderBottomRightRadius();
@@ -550,7 +550,7 @@ fn AsRepeat(value: &Value) -> Option<&CSSRepeatValue> {
 
 // computed_style_utils.cc:423-452 GetValueListForGapRule: a <gap-rule>
 // [ <line-width> || <line-style> || <color> ] in its shortest form.
-fn GetValueListForGapRule(width_value: &Rc<Value>, style_value: &Rc<Value>, color_value: &Rc<Value>) -> Rc<Value> {
+fn GetValueListForGapRule(width_value: &ValueRef, style_value: &ValueRef, color_value: &ValueRef) -> ValueRef {
     let mut result_list = Vec::new();
     if !IsIdentifier(width_value, V::kMedium) && !width_value.IsInitialValue() {
         result_list.push(width_value.clone());
@@ -574,7 +574,7 @@ fn ValueForGapDecorationRuleShorthand(
     property: P,
     longhands: &[P],
     longhand: Longhand<'_>,
-) -> Result<Rc<Value>, ComputedStyleValueError> {
+) -> Result<ValueRef, ComputedStyleValueError> {
     let no_value = ComputedStyleValueError::NoValue(property);
     let width = longhand(longhands[0])?;
     let style = longhand(longhands[1])?;
@@ -648,7 +648,7 @@ fn ValueForGapDecorationRuleShorthand(
 fn ValueForWhiteSpace(
     style: &ComputedStyle,
     longhand: Longhand<'_>,
-) -> Result<Rc<Value>, ComputedStyleValueError> {
+) -> Result<ValueRef, ComputedStyleValueError> {
     let whitespace = style.WhiteSpace();
     if IsValidWhiteSpace(whitespace) {
         // css_value_id_mappings.h PlatformEnumToCSSValueID(EWhiteSpace).
@@ -697,7 +697,7 @@ fn TextBoxEdgeTypeID(edge_type: TextBoxEdgeType) -> Option<V> {
 fn ValueForTextBox(
     style: &ComputedStyle,
     longhand: Longhand<'_>,
-) -> Result<Rc<Value>, ComputedStyleValueError> {
+) -> Result<ValueRef, ComputedStyleValueError> {
     let trim = style.TextBoxTrim();
     let edge = style.GetTextBoxEdge();
     // If `text-box-edge: auto`, produce `normal` or `<text-box-trim>`.
@@ -725,14 +725,14 @@ fn ValueForTextBox(
 }
 
 // computed_style_utils.cc:3070-3075 ValueForCornerShape.
-fn ValueForCornerShape(superellipse: &Superellipse) -> Rc<Value> {
-    Rc::new(Value::new(CSSValuePayload::kSuperellipseClass(CSSSuperellipseValue::new(
+fn ValueForCornerShape(superellipse: &Superellipse) -> ValueRef {
+    Value::Shared(CSSValuePayload::kSuperellipseClass(CSSSuperellipseValue::new(
         values::numeric(superellipse.Parameter(), UnitType::kNumber),
-    ).into())))
+    ).into()))
 }
 
 // computed_style_utils.cc:3077-3101 ValueForCornerShapeShorthand.
-fn ValueForCornerShapeShorthand(style: &ComputedStyle) -> Rc<Value> {
+fn ValueForCornerShapeShorthand(style: &ComputedStyle) -> ValueRef {
     let top_left = style.CornerTopLeftShape();
     let top_right = style.CornerTopRightShape();
     let bottom_right = style.CornerBottomRightShape();
@@ -759,7 +759,7 @@ fn SingleValueForTimelineShorthand(
     axis: TimelineAxis,
     inset: Option<&TimelineInset>,
     style: &ComputedStyle,
-) -> Rc<Value> {
+) -> ValueRef {
     let mut list = vec![ValueForCustomIdentOrNone(name)];
     if axis != TimelineAxis::kBlock {
         list.push(Ident(TimelineAxisID(axis)));
@@ -778,7 +778,7 @@ fn CSSValueForTimelineShorthand(
     axis_vector: &[TimelineAxis],
     inset_vector: Option<&[TimelineInset]>,
     style: &ComputedStyle,
-) -> Rc<Value> {
+) -> ValueRef {
     let name_length = if name_vector.is_empty() {
         1
     } else {
@@ -836,7 +836,7 @@ fn ValueForFontStretchAsKeyword(style: &ComputedStyle) -> Option<V> {
         .map(|&(_, id)| id)
 }
 
-fn AppendIfNotNormal(list: &mut Vec<Rc<Value>>, value: Rc<Value>) {
+fn AppendIfNotNormal(list: &mut Vec<ValueRef>, value: ValueRef) {
     if !IsIdentifier(&value, V::kNormal) {
         list.push(value);
     }
@@ -847,7 +847,7 @@ fn ValueForFont(
     style: &ComputedStyle,
     options: ComputedStyleValueOptions,
     property: P,
-) -> Result<Rc<Value>, ComputedStyleValueError> {
+) -> Result<ValueRef, ComputedStyleValueError> {
     let no_value = Err(ComputedStyleValueError::NoValue(property));
     let mut list = Vec::new();
     AppendIfNotNormal(&mut list, utils::ValueForFontStyle(style));
@@ -918,7 +918,7 @@ fn ValueForFont(
 }
 
 // computed_style_utils.cc ExpandNoneLigaturesValue.
-fn ExpandNoneLigaturesValue() -> Rc<Value> {
+fn ExpandNoneLigaturesValue() -> ValueRef {
     SpaceList(vec![
         Ident(V::kNoCommonLigatures),
         Ident(V::kNoDiscretionaryLigatures),
@@ -931,7 +931,7 @@ fn ExpandNoneLigaturesValue() -> Rc<Value> {
 fn ValuesForFontVariantProperty(
     property: P,
     longhand: Longhand<'_>,
-) -> Result<Rc<Value>, ComputedStyleValueError> {
+) -> Result<ValueRef, ComputedStyleValueError> {
     #[derive(PartialEq)]
     enum Case {
         AllNormal,
@@ -980,7 +980,7 @@ fn ValuesForFontVariantProperty(
 fn ValuesForFontSynthesisProperty(
     property: P,
     longhand: Longhand<'_>,
-) -> Result<Rc<Value>, ComputedStyleValueError> {
+) -> Result<ValueRef, ComputedStyleValueError> {
     let mut list = Vec::new();
     for &id in style_model::property_metadata::ShorthandFor(property) {
         if !IsIdentifier(&*longhand(id)?, V::kAuto) {
@@ -1005,7 +1005,7 @@ fn ValuesForBackgroundShorthand(
     style: &ComputedStyle,
     options: ComputedStyleValueOptions,
     longhand: Longhand<'_>,
-) -> Result<Rc<Value>, ComputedStyleValueError> {
+) -> Result<ValueRef, ComputedStyleValueError> {
     let mut result = Vec::new();
     let mut current: *const FillLayer = style.BackgroundLayers();
     while let Some(layer) = unsafe { current.as_ref() } {
@@ -1041,12 +1041,12 @@ fn FillImageValue(
     layer: &FillLayer,
     style: &ComputedStyle,
     options: ComputedStyleValueOptions,
-) -> Result<Rc<Value>, ComputedStyleValueError> {
+) -> Result<ValueRef, ComputedStyleValueError> {
     crate::computed_effect_values::ComputedImage(layer.GetImage(), style, options, P::kBackground)
 }
 
 // computed_style_utils.cc:324-331 ValueForFillRepeat.
-pub(crate) fn ValueForFillRepeat(layer: &FillLayer) -> Rc<Value> {
+pub(crate) fn ValueForFillRepeat(layer: &FillLayer) -> ValueRef {
     let axis = |repeat: EFillRepeat| {
         Ident(match repeat {
             EFillRepeat::kRepeatFill => V::kRepeat,
@@ -1056,17 +1056,17 @@ pub(crate) fn ValueForFillRepeat(layer: &FillLayer) -> Rc<Value> {
         })
     };
     let repeat = layer.Repeat();
-    Rc::new(Value::new(CSSValuePayload::kRepeatStyleClass(
+    Value::Shared(CSSValuePayload::kRepeatStyleClass(
         values::CSSRepeatStyleValue {
             x: axis(repeat.x),
             y: axis(repeat.y),
         },
-    )))
+    ))
 }
 
 // computed_style_utils.cc:296-322 CreatePositionListForLayer for
 // background-position.
-pub(crate) fn CreatePositionListForLayer(layer: &FillLayer, style: &ComputedStyle) -> Rc<Value> {
+pub(crate) fn CreatePositionListForLayer(layer: &FillLayer, style: &ComputedStyle) -> ValueRef {
     let x = if layer.IsBackgroundXOriginSet()
         && layer.BackgroundXOrigin() == BackgroundEdgeOrigin::kRight
     {
@@ -1088,7 +1088,7 @@ pub(crate) fn CreatePositionListForLayer(layer: &FillLayer, style: &ComputedStyl
 }
 
 // computed_style_utils.cc:260-283 ValueForFillSize.
-pub(crate) fn ValueForFillSize(fill_size: &FillSize, style: &ComputedStyle) -> Rc<Value> {
+pub(crate) fn ValueForFillSize(fill_size: &FillSize, style: &ComputedStyle) -> ValueRef {
     match fill_size.type_ {
         EFillSizeType::kContain => return Ident(V::kContain),
         EFillSizeType::kCover => return Ident(V::kCover),
@@ -1099,15 +1099,15 @@ pub(crate) fn ValueForFillSize(fill_size: &FillSize, style: &ComputedStyle) -> R
     if width.IsAuto() && height.IsAuto() {
         return utils::ZoomAdjustedPixelValueForLength(width, style);
     }
-    Rc::new(Value::new(CSSValuePayload::kValuePairClass(values::CSSValuePair {
+    Value::Shared(CSSValuePayload::kValuePairClass(values::CSSValuePair {
         first: utils::ZoomAdjustedPixelValueForLength(width, style),
         second: utils::ZoomAdjustedPixelValueForLength(height, style),
         drop_identical: false,
-    })))
+    }))
 }
 
 // css_identifier_value_mappings.h CSSIdentifierValue(EFillBox).
-pub(crate) fn FillBoxIdent(fill_box: EFillBox) -> Result<Rc<Value>, ComputedStyleValueError> {
+pub(crate) fn FillBoxIdent(fill_box: EFillBox) -> Result<ValueRef, ComputedStyleValueError> {
     Ok(Ident(match fill_box {
         EFillBox::kBorder => V::kBorderBox,
         EFillBox::kPadding => V::kPaddingBox,

@@ -42,6 +42,7 @@
 // CSSAlphaColorFunction and CSSContrastColor are enabled in Chromium.
 // Their missing owners stay pending, rather than pretending the flags are off.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use super::*;
 
 pub(super) fn Consume<
@@ -51,7 +52,7 @@ pub(super) fn Consume<
     stream: &mut Stream<T>,
     mode: CSSParserMode,
     context: &CSSParserContext,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     use CSSPropertyID::*;
     match id {
         // longhands_custom.cc:3585-3590,6950-6958,6976-6984,7002-7010.

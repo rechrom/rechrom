@@ -34,6 +34,7 @@
 // Alternate flag branches, resource owners and cross-zoom reapplication remain
 // in the ledgers. No property is declared complete by this selected-scope audit.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use super::*;
 use crate::{
     css_math_expression_node::CalculationResultCategory as C,
@@ -50,7 +51,7 @@ fn LengthValue<T: TokenStreamTokenizer>(
     mode: CSSParserMode,
     percent: bool,
     nonnegative: bool,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if IsMathFunction(stream) {
         return ConsumeMath(
             id,
@@ -79,7 +80,7 @@ fn NumberValue<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if IsMathFunction(stream) {
         return ConsumeMath(id, stream, &[C::Number, C::Percent], R::NonNegative);
     }
@@ -88,7 +89,7 @@ fn NumberValue<T: TokenStreamTokenizer>(
         if number < 0.0 {
             return Err(invalid(id));
         }
-        return Ok(values::numeric(number, UnitType::kPercentage));
+        return Ok(values::numeric_in(number, UnitType::kPercentage, stream.ValueAllocator()));
     }
     ConsumeLiteral(id, stream, mode, Grammar::Number { nonnegative: true })
 }
@@ -100,7 +101,7 @@ fn Filter<
     stream: &mut Stream<T>,
     mode: CSSParserMode,
     context: &CSSParserContext,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if stream.Peek().Id() == kNone {
         stream.ConsumeIncludingWhitespace();
         return Ok(values::identifier(kNone));
@@ -161,7 +162,7 @@ fn Filter<
                             let unit = token.GetUnitType();
                             if token.GetType() == kNumberToken && token.NumericValue() == 0.0 {
                                 guard.ConsumeIncludingWhitespace();
-                                values::numeric(0.0, UnitType::kDegrees)
+                                values::numeric_in(0.0, UnitType::kDegrees, guard.ValueAllocator())
                             } else if token.GetType() == kDimensionToken
                                 && matches!(
                                     unit,
@@ -171,9 +172,10 @@ fn Filter<
                                         | UnitType::kTurns
                                 )
                             {
-                                values::numeric(
+                                values::numeric_in(
                                     guard.ConsumeIncludingWhitespace().NumericValue(),
                                     unit,
+                                    guard.ValueAllocator(),
                                 )
                             } else {
                                 return Err(invalid(id));
@@ -190,7 +192,7 @@ fn Filter<
                             1.0
                         };
                         if number.DoubleValue() > maximum {
-                            value = values::numeric(maximum, number.GetType());
+                            value = values::numeric_in(maximum, number.GetType(), guard.ValueAllocator());
                         }
                     }
                 }
@@ -202,19 +204,19 @@ fn Filter<
             guard.Release();
         }
         stream.ConsumeWhitespace();
-        filters.push(values::function(function, arguments));
+        filters.push(values::function_in(function, arguments, stream.ValueAllocator()));
     }
     if filters.is_empty() {
         return Err(invalid(id));
     }
-    Ok(values::list(filters, values::ListSeparator::Space))
+    Ok(values::list_in(filters, values::ListSeparator::Space, stream.ValueAllocator()))
 }
 // cpp: css_parsing_utils.cc:546-592,9170-9214. Polygon rounding is stable.
 pub(super) fn Polygon<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let mut guard = RestoringBlockGuard::new(stream);
     guard.ConsumeWhitespace();
     let mut wind_rule = foundation::WindRule::RULE_NONZERO;
@@ -255,7 +257,7 @@ pub(super) fn Polygon<T: TokenStreamTokenizer>(
     guard.Release();
     drop(guard);
     stream.ConsumeWhitespace();
-    Ok(Rc::new(Value::new(
+    Ok(Value::SharedIn(
         CSSValuePayload::kBasicShapePolygonClass(
             crate::css_basic_shape_values::CSSBasicShapePolygonValue {
                 wind_rule,
@@ -263,7 +265,8 @@ pub(super) fn Polygon<T: TokenStreamTokenizer>(
                 coordinates,
             }.into(),
         ),
-    )))
+        stream.ValueAllocator(),
+    ))
 }
 
 fn CanStartLength<T: TokenStreamTokenizer>(stream: &mut Stream<T>) -> bool {
@@ -277,7 +280,7 @@ fn ShapeRadius<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Option<Rc<Value>>, PropertyParseError> {
+) -> Result<Option<ValueRef>, PropertyParseError> {
     if matches!(
         stream.Peek().Id(),
         kClosestSide | kFarthestSide | kClosestCorner | kFarthestCorner
@@ -296,7 +299,7 @@ pub(super) fn Circle<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let mut guard = RestoringBlockGuard::new(stream);
     guard.ConsumeWhitespace();
     let radius = ShapeRadius(id, &mut guard, mode)?;
@@ -313,7 +316,7 @@ pub(super) fn Circle<T: TokenStreamTokenizer>(
     guard.Release();
     drop(guard);
     stream.ConsumeWhitespace();
-    Ok(Rc::new(Value::new(
+    Ok(Value::SharedIn(
         CSSValuePayload::kBasicShapeCircleClass(
             crate::css_basic_shape_values::CSSBasicShapeCircleValue {
                 center_x,
@@ -321,14 +324,15 @@ pub(super) fn Circle<T: TokenStreamTokenizer>(
                 radius,
             }.into(),
         ),
-    )))
+        stream.ValueAllocator(),
+    ))
 }
 
 pub(super) fn Ellipse<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let mut guard = RestoringBlockGuard::new(stream);
     guard.ConsumeWhitespace();
     let radius_x = ShapeRadius(id, &mut guard, mode)?;
@@ -350,7 +354,7 @@ pub(super) fn Ellipse<T: TokenStreamTokenizer>(
     guard.Release();
     drop(guard);
     stream.ConsumeWhitespace();
-    Ok(Rc::new(Value::new(
+    Ok(Value::SharedIn(
         CSSValuePayload::kBasicShapeEllipseClass(
             crate::css_basic_shape_values::CSSBasicShapeEllipseValue {
                 center_x,
@@ -359,13 +363,14 @@ pub(super) fn Ellipse<T: TokenStreamTokenizer>(
                 radius_y,
             }.into(),
         ),
-    )))
+        stream.ValueAllocator(),
+    ))
 }
 
 pub(super) fn Path<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let mut guard = RestoringBlockGuard::new(stream);
     guard.ConsumeWhitespace();
     let mut wind_rule = foundation::WindRule::RULE_NONZERO;
@@ -391,16 +396,16 @@ pub(super) fn Path<T: TokenStreamTokenizer>(
     guard.Release();
     drop(guard);
     stream.ConsumeWhitespace();
-    Ok(Rc::new(Value::new(CSSValuePayload::kBasicShapePathClass(
+    Ok(Value::SharedIn(CSSValuePayload::kBasicShapePathClass(
         crate::css_basic_shape_values::CSSPathValue {
             byte_stream,
             wind_rule,
             path_text,
         }.into(),
-    ))))
+    ), stream.ValueAllocator()))
 }
 
-fn CompleteFour(values: &mut Vec<Rc<Value>>) {
+fn CompleteFour(values: &mut Vec<ValueRef>) {
     match values.len() {
         1 => values.extend([values[0].clone(), values[0].clone(), values[0].clone()]),
         2 => values.extend([values[0].clone(), values[1].clone()]),
@@ -414,7 +419,7 @@ fn RadiusList<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Vec<Rc<Value>>, PropertyParseError> {
+) -> Result<Vec<ValueRef>, PropertyParseError> {
     let mut values = Vec::new();
     while values.len() < 4 && CanStartLength(stream) {
         values.push(LengthValue(id, stream, mode, true, true)?);
@@ -431,7 +436,7 @@ pub(super) fn Inset<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let mut guard = RestoringBlockGuard::new(stream);
     guard.ConsumeWhitespace();
     let mut sides = Vec::new();
@@ -465,12 +470,12 @@ pub(super) fn Inset<T: TokenStreamTokenizer>(
     guard.Release();
     drop(guard);
     stream.ConsumeWhitespace();
-    Ok(Rc::new(Value::new(CSSValuePayload::kBasicShapeInsetClass(
+    Ok(Value::SharedIn(CSSValuePayload::kBasicShapeInsetClass(
         crate::css_basic_shape_values::CSSBasicShapeInsetValue {
             sides: std::array::from_fn(|index| sides[index].clone()),
-            radii,
+            radii: radii.map(|corners| Box::new_in(corners, stream.ValueAllocator().clone())),
         }.into(),
-    ))))
+    ), stream.ValueAllocator()))
 }
 
 // cpp: css_parsing_utils.cc:650-684. Unlike inset(), rect() requires exactly
@@ -480,7 +485,7 @@ pub(super) fn Rect<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let mut guard = RestoringBlockGuard::new(stream);
     guard.ConsumeWhitespace();
     let mut sides = Vec::with_capacity(4);
@@ -516,12 +521,12 @@ pub(super) fn Rect<T: TokenStreamTokenizer>(
     guard.Release();
     drop(guard);
     stream.ConsumeWhitespace();
-    Ok(Rc::new(Value::new(CSSValuePayload::kBasicShapeRectClass(
+    Ok(Value::SharedIn(CSSValuePayload::kBasicShapeRectClass(
         crate::css_basic_shape_values::CSSBasicShapeRectValue {
             sides: std::array::from_fn(|index| sides[index].clone()),
-            radii,
+            radii: radii.map(|corners| Box::new_in(corners, stream.ValueAllocator().clone())),
         }.into(),
-    ))))
+    ), stream.ValueAllocator()))
 }
 
 // cpp: css_parsing_utils.cc:682-714. xywh() requires four lengths or
@@ -531,7 +536,7 @@ pub(super) fn Xywh<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let mut guard = RestoringBlockGuard::new(stream);
     guard.ConsumeWhitespace();
     let mut values = Vec::with_capacity(4);
@@ -564,17 +569,17 @@ pub(super) fn Xywh<T: TokenStreamTokenizer>(
     guard.Release();
     drop(guard);
     stream.ConsumeWhitespace();
-    Ok(Rc::new(Value::new(CSSValuePayload::kBasicShapeXYWHClass(
+    Ok(Value::SharedIn(CSSValuePayload::kBasicShapeXYWHClass(
         crate::css_basic_shape_values::CSSBasicShapeXYWHValue {
             x: values[0].clone(),
             y: values[1].clone(),
             width: values[2].clone(),
             height: values[3].clone(),
-            radii,
+            radii: radii.map(|corners| Box::new_in(corners, stream.ValueAllocator().clone())),
         }.into(),
-    ))))
+    ), stream.ValueAllocator()))
 }
-fn BoxValue<T: TokenStreamTokenizer>(stream: &mut Stream<T>, geometry: bool) -> Option<Rc<Value>> {
+fn BoxValue<T: TokenStreamTokenizer>(stream: &mut Stream<T>, geometry: bool) -> Option<ValueRef> {
     let keyword = stream.Peek().Id();
     if matches!(keyword, kContentBox | kPaddingBox | kBorderBox | kMarginBox)
         || geometry && matches!(keyword, kFillBox | kStrokeBox | kViewBox)
@@ -593,7 +598,7 @@ fn Shape<
     stream: &mut Stream<T>,
     mode: CSSParserMode,
     context: &CSSParserContext,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let clip = id == CSSPropertyID::kClipPath;
     if stream.Peek().Id() == kNone {
         stream.ConsumeIncludingWhitespace();
@@ -661,7 +666,7 @@ fn Shape<
             items.push(box_value);
         }
     }
-    Ok(values::list(items, values::ListSeparator::Space))
+    Ok(values::list_in(items, values::ListSeparator::Space, stream.ValueAllocator()))
 }
 // cpp: longhands_custom.cc:3386-3463; generated images are forbidden.
 fn Cursor<
@@ -671,7 +676,7 @@ fn Cursor<
     stream: &mut Stream<T>,
     mode: CSSParserMode,
     context: &CSSParserContext,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let mut items = Vec::new();
     loop {
         let image = if matches!(
@@ -736,7 +741,7 @@ fn Cursor<
         Ok(keyword)
     } else {
         items.push(keyword);
-        Ok(values::list(items, values::ListSeparator::Comma))
+        Ok(values::list_in(items, values::ListSeparator::Comma, stream.ValueAllocator()))
     }
 }
 pub(super) fn Consume<
@@ -746,7 +751,7 @@ pub(super) fn Consume<
     stream: &mut Stream<T>,
     mode: CSSParserMode,
     context: &CSSParserContext,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     style_model::match_css_property!(id, {
         CSSPropertyID::kFilter | CSSPropertyID::kBackdropFilter => {
             Filter(id, stream, mode, context)
@@ -757,9 +762,10 @@ pub(super) fn Consume<
             let value = if IsMathFunction(stream) {
                 ConsumeMath(id, stream, &[C::Number, C::Percent], R::All)?
             } else if stream.Peek().GetType() == kPercentageToken {
-                values::numeric(
+                values::numeric_in(
                     stream.ConsumeIncludingWhitespace().NumericValue(),
                     UnitType::kPercentage,
+                    stream.ValueAllocator(),
                 )
             } else {
                 ConsumeLiteral(id, stream, mode, Grammar::Number { nonnegative: false })?

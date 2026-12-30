@@ -23,6 +23,7 @@
 //! Runtime defaults: runtime_enabled_features.json5:6347-6348 stable;
 //! generated style_property_shorthand.cc:1786-1859 stable *1 lists are reused.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use super::*;
 pub(super) const FIELDS: [CSSPropertyID; 6] = [
     CSSPropertyID::kTimelineTriggerName,
@@ -43,7 +44,7 @@ pub(super) fn IsShorthand(id: CSSPropertyID) -> bool {
 fn Name<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
-) -> Result<Option<Rc<Value>>, PropertyParseError> {
+) -> Result<Option<ValueRef>, PropertyParseError> {
     if s.Peek().Id() == CSSValueID::kNone {
         return Ok(Some(values::identifier(
             s.ConsumeIncludingWhitespace().Id(),
@@ -64,7 +65,7 @@ fn Item<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Option<Rc<Value>>, PropertyParseError> {
+) -> Result<Option<ValueRef>, PropertyParseError> {
     let i = FIELDS.iter().position(|f| *f == id).unwrap();
     match i {
         0 => Name(id, s),
@@ -78,7 +79,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let mut items = Vec::new();
     loop {
         items.push(Item(id, s, mode)?.ok_or_else(|| invalid(id))?);
@@ -87,10 +88,10 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
         }
         s.ConsumeIncludingWhitespace();
     }
-    Ok(values::list(items, values::ListSeparator::Comma))
+    Ok(values::list_in(items, values::ListSeparator::Comma, s.ValueAllocator()))
 }
 // cpp: css_parsing_utils.cc:1048-1060. The implied end retains only the named range.
-pub(super) fn Implied(v: &Option<Rc<Value>>) -> Option<Rc<Value>> {
+pub(super) fn Implied(v: &Option<ValueRef>) -> Option<ValueRef> {
     if let Some(v) = v {
         if let CSSValuePayload::kValueListClass(l) = v.Payload() {
             if l.values[0].IsIdentifierValue() {
@@ -118,9 +119,9 @@ pub(super) fn Expand<T: TokenStreamTokenizer>(
     } else {
         vec![2, 3]
     };
-    let mut lists: Vec<Vec<Rc<Value>>> = (0..6).map(|_| Vec::new()).collect();
+    let mut lists: Vec<Vec<ValueRef>> = (0..6).map(|_| Vec::new()).collect();
     loop {
-        let mut vals: Vec<Option<Rc<Value>>> = (0..6).map(|_| None).collect();
+        let mut vals: Vec<Option<ValueRef>> = (0..6).map(|_| None).collect();
         if full {
             for i in 0..4 {
                 vals[i] = Item(FIELDS[i], s, mode)?;
@@ -174,7 +175,7 @@ pub(super) fn Expand<T: TokenStreamTokenizer>(
         out.push(make_expanded(
             FIELDS[i],
             id,
-            values::list(std::mem::take(&mut lists[i]), values::ListSeparator::Comma),
+            values::list_in(std::mem::take(&mut lists[i]), values::ListSeparator::Comma, s.ValueAllocator()),
             false,
         ));
     }

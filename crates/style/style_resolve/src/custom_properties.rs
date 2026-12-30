@@ -2,6 +2,7 @@
 //! Registered/unregistered custom properties and typed var()/env()/attr() substitution.
 //! cpp: css_variable_data.h/.cc; css_variable_parser.cc; style_cascade.cc.
 #![allow(non_snake_case)]
+use style_parser::css_value::ValueRef;
 use foundation::StableSort;
 use crate::{
     css_value::CSSValuePayload,
@@ -61,7 +62,7 @@ pub enum VariableResolutionError {
 pub struct RegisteredCustomProperty<'a> {
     pub syntax: &'a style_parser::css_syntax_definition::CSSSyntaxDefinition,
     pub inherits: bool,
-    pub initial: Option<&'a Rc<Value>>,
+    pub initial: Option<&'a ValueRef>,
     pub initial_data: Option<&'a Rc<CSSVariableData>>,
 }
 
@@ -82,12 +83,12 @@ impl<'a> RegisteredCustomProperty<'a> {
 /// cascade's length owner.
 // cpp: style_builder_converter.cc:3548-3600,3686-3693.
 pub fn ComputeRegisteredValue(
-    value: &Rc<Value>,
+    value: &ValueRef,
     length: &dyn Fn(
         f64,
         crate::css_primitive_value::UnitType,
     ) -> Result<f64, VariableResolutionError>,
-) -> Result<Rc<Value>, VariableResolutionError> {
+) -> Result<ValueRef, VariableResolutionError> {
     use crate::css_primitive_value::UnitType;
     Ok(match value.Payload() {
         CSSValuePayload::kNumericLiteralClass(n) => {
@@ -196,10 +197,10 @@ pub struct CustomProperties {
     // Chromium StyleVariables shares immutable roots; writes detach only on
     // change. Preserve that contract in the production typed side-table owner.
     pub values: PersistentHashTrieMap<ComputedVariableValue>,
-    pub registered_values: PersistentHashTrieMap<Rc<Value>>,
+    pub registered_values: PersistentHashTrieMap<ValueRef>,
     pub diagnostics: Vec<(std::string::String, VariableResolutionError)>,
     // cpp: style_cascade.cc:1470-1529 CascadeResolver::shorthand_cache_.
-    shorthand_cache: RefCell<Option<(Rc<Value>, Vec<PropertyValue>)>>,
+    shorthand_cache: RefCell<Option<(ValueRef, Vec<PropertyValue>)>>,
     // cpp: style_variables.h:398-415. Chromium's persistent HashTrie updates
     // both hashes when a leaf changes, making StyleVariables::GetHash O(1).
     // Keep the same incremental owner beside the copy-on-write maps instead of
@@ -300,7 +301,7 @@ impl CustomProperties {
             self.values.remove(name);
         }
     }
-    pub fn SetRegistered(&mut self, name: std::string::String, value: Rc<Value>) {
+    pub fn SetRegistered(&mut self, name: std::string::String, value: ValueRef) {
         if let Some(old) = self.registered_values.get(&name) {
             if Rc::ptr_eq(old, &value) || old.as_ref() == value.as_ref() {
                 return;
@@ -548,13 +549,13 @@ struct VariableResolver<'env> {
     ) -> Result<f64, VariableResolutionError>,
     parent_values: PersistentHashTrieMap<ComputedVariableValue>,
     initials: HashMap<std::string::String, ComputedVariableValue>,
-    registered_values: PersistentHashTrieMap<Rc<Value>>,
+    registered_values: PersistentHashTrieMap<ValueRef>,
     inherited_data_hash: u32,
     registered_hash: u32,
     // Attribute cycle nodes record the property stack position on entry.
     attribute_stack: Vec<(AtomicString, usize)>,
     inherited: PersistentHashTrieMap<ComputedVariableValue>,
-    specified: HashMap<std::string::String, Rc<Value>>,
+    specified: HashMap<std::string::String, ValueRef>,
     computed: HashMap<std::string::String, ComputedVariableValue>,
     stack: Vec<std::string::String>,
     cyclic: HashSet<std::string::String>,
@@ -1067,9 +1068,9 @@ fn ParseEnvironmentArguments(
 // cpp: style_cascade.cc:1418-1532 ResolveVariableReference/ResolvePendingSubstitution.
 pub fn ResolvePropertyValue(
     id: CSSPropertyID,
-    value: &Rc<Value>,
+    value: &ValueRef,
     custom: &CustomProperties,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     ResolvePropertyValueWithEnvironment(id, value, custom, None)
 }
 /// Receives the current cascade's environment owner/state by reference.
@@ -1077,10 +1078,10 @@ pub fn ResolvePropertyValue(
 /// geometry can be invalidated independently of this computed variable map.
 pub fn ResolvePropertyValueWithEnvironment(
     id: CSSPropertyID,
-    value: &Rc<Value>,
+    value: &ValueRef,
     custom: &CustomProperties,
     environment: Option<&dyn EnvironmentVariableResolver>,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     ResolvePropertyValueWithContext(
         id,
         value,
@@ -1093,10 +1094,10 @@ pub fn ResolvePropertyValueWithEnvironment(
 }
 pub fn ResolvePropertyValueWithContext(
     id: CSSPropertyID,
-    value: &Rc<Value>,
+    value: &ValueRef,
     custom: &CustomProperties,
     context: SubstitutionContext<'_>,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let (parse_id, declaration) = match value.Payload() {
         CSSValuePayload::kUnparsedDeclarationClass(declaration) => (id, declaration),
         CSSValuePayload::kPendingSubstitutionValueClass(pending) => {
@@ -1189,7 +1190,7 @@ mod tests {
     fn custom(css: &str) -> CustomProperties {
         CustomProperties::Compute(None, declarations(css).iter())
     }
-    fn resolve(id: CSSPropertyID, css: &str, custom: &CustomProperties) -> Rc<Value> {
+    fn resolve(id: CSSPropertyID, css: &str, custom: &CustomProperties) -> ValueRef {
         let parsed = ParseProperty(
             id,
             &String::from(css),

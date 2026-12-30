@@ -12,6 +12,7 @@ use foundation::{AddFloatToHash, AddIntToHash, Color, ColorSpace, HashInt, HashI
 use style_model::css_registry::{CSSModule, CSS_REGISTRY};
 use style_values::{CSSPropertyID, CSSValueID};
 use foundation::{Length, LengthType};
+use memory_allocator::MemoryAllocator;
 use std::cell::OnceCell;
 use std::rc::Rc;
 use crate::css_property_value_set::MutableCSSPropertyValueSet;
@@ -35,7 +36,7 @@ pub use layout_style::css::css_url_data::{CSSUrlData, KURL};
 // cpp: core/css/css_cursor_image_value.h:38-62; .cc:39-73.
 #[derive(Clone)]
 pub struct CSSCursorImageValue {
-    pub image_value: Rc<Value>,
+    pub image_value: ValueRef,
     pub hot_spot: gfx::Point,
     pub hot_spot_specified: bool,
 }
@@ -55,17 +56,17 @@ impl CSSValueSubclass for CSSCursorImageValue {
     }
 }
 pub fn cursor_image(
-    image_value: Rc<Value>,
+    image_value: ValueRef,
     hot_spot_specified: bool,
     hot_spot: gfx::Point,
-) -> Rc<Value> {
-    Rc::new(Value::new(CSSValuePayload::kCursorImageClass(
+) -> ValueRef {
+    Value::Shared(CSSValuePayload::kCursorImageClass(
         CSSCursorImageValue {
             image_value,
             hot_spot_specified,
             hot_spot,
         },
-    )))
+    ))
 }
 
 // cpp: css_identifier_value.h:43-57; css_identifier_value.cc:30-42
@@ -182,8 +183,8 @@ impl CSSValueCustomHash for CSSColor {
 }
 // cpp: css_value_pair.h:33-65; css_value_pair.cc:26-71
 pub struct CSSValuePair {
-    pub first: Rc<Value>,
-    pub second: Rc<Value>,
+    pub first: ValueRef,
+    pub second: ValueRef,
     pub drop_identical: bool,
 }
 
@@ -201,16 +202,16 @@ pub struct CSSLightDarkValuePair {
 // value time. The interpolation space and hue method are retained verbatim for
 // computed-value color conversion.
 pub struct CSSColorMixValue {
-    pub color1: Rc<Value>,
-    pub color2: Rc<Value>,
-    pub percentage1: Option<Rc<Value>>,
-    pub percentage2: Option<Rc<Value>>,
+    pub color1: ValueRef,
+    pub color2: ValueRef,
+    pub percentage1: Option<ValueRef>,
+    pub percentage2: Option<ValueRef>,
     pub color_interpolation_space: ColorSpace,
     pub hue_interpolation_method: HueInterpolationMethod,
 }
 
 impl CSSColorMixValue {
-    fn Percentage(value: Option<&Rc<Value>>) -> Option<f64> {
+    fn Percentage(value: Option<&ValueRef>) -> Option<f64> {
         let CSSValuePayload::kNumericLiteralClass(value) = value?.Payload() else {
             return None;
         };
@@ -239,7 +240,7 @@ impl CSSColorMixValue {
     }
 
     // cpp: CSSColorMixValue::PercentageValuesForSerialization.
-    fn PercentageValuesForSerialization(&self) -> (Option<Rc<Value>>, Option<Rc<Value>>) {
+    fn PercentageValuesForSerialization(&self) -> (Option<ValueRef>, Option<ValueRef>) {
         let first = Self::Percentage(self.percentage1.as_ref());
         let second = Self::Percentage(self.percentage2.as_ref());
         if first == Some(50.0) && (second.is_none() || second == Some(50.0)) {
@@ -337,14 +338,14 @@ impl CSSValueRandom for CSSColorMixValue {
 }
 
 pub fn color_mix(
-    color1: Rc<Value>,
-    color2: Rc<Value>,
-    percentage1: Option<Rc<Value>>,
-    percentage2: Option<Rc<Value>>,
+    color1: ValueRef,
+    color2: ValueRef,
+    percentage1: Option<ValueRef>,
+    percentage2: Option<ValueRef>,
     color_interpolation_space: ColorSpace,
     hue_interpolation_method: HueInterpolationMethod,
-) -> Rc<Value> {
-    Rc::new(Value::new(CSSValuePayload::kColorMixClass(
+) -> ValueRef {
+    Value::Shared(CSSValuePayload::kColorMixClass(
         CSSColorMixValue {
             color1,
             color2,
@@ -353,7 +354,7 @@ pub fn color_mix(
             color_interpolation_space,
             hue_interpolation_method,
         },
-    )))
+    ))
 }
 
 impl CSSValueSubclass for CSSLightDarkValuePair {
@@ -377,8 +378,8 @@ impl CSSLightDarkValuePair {
     }
 }
 
-pub fn light_dark(first: Rc<Value>, second: Rc<Value>) -> Rc<Value> {
-    Rc::new(Value::new(CSSValuePayload::kLightDarkValuePairClass(
+pub fn light_dark(first: ValueRef, second: ValueRef) -> ValueRef {
+    Value::Shared(CSSValuePayload::kLightDarkValuePairClass(
         CSSLightDarkValuePair {
             pair: CSSValuePair {
                 first,
@@ -386,12 +387,12 @@ pub fn light_dark(first: Rc<Value>, second: Rc<Value>) -> Rc<Value> {
                 drop_identical: false,
             },
         },
-    )))
+    ))
 }
 // cpp: css_ratio_value.h:23-51; css_ratio_value.cc:14-36.
 pub struct CSSRatioValue {
-    pub first: Rc<Value>,
-    pub second: Rc<Value>,
+    pub first: ValueRef,
+    pub second: ValueRef,
 }
 impl CSSValueSubclass for CSSRatioValue {
     fn CustomCSSText(&self) -> String {
@@ -409,11 +410,11 @@ impl CSSValueRandom for CSSRatioValue {
         self.first.HasRandomFunctions() || self.second.HasRandomFunctions()
     }
 }
-pub fn ratio(first: Rc<Value>, second: Rc<Value>) -> Rc<Value> {
-    Rc::new(Value::new(CSSValuePayload::kRatioClass(CSSRatioValue {
+pub fn ratio(first: ValueRef, second: ValueRef) -> ValueRef {
+    Value::Shared(CSSValuePayload::kRatioClass(CSSRatioValue {
         first,
         second,
-    })))
+    }))
 }
 impl CSSValueSubclass for CSSValuePair {
     fn CustomCSSText(&self) -> String {
@@ -534,7 +535,7 @@ impl CSSValueTreeScope for CSSCustomIdentValue {
         panic!("CSSCustomIdentValue::PopulateWithTreeScope requires application TreeScope binding")
     }
 }
-pub fn custom_ident(name: &String, property: CSSPropertyID) -> Rc<Value> {
+pub fn custom_ident(name: &String, property: CSSPropertyID) -> ValueRef {
     let mut value = Value::new(CSSValuePayload::kCustomIdentClass(CSSCustomIdentValue {
         name: if property == CSSPropertyID::kInvalid {
             foundation::AtomicString::from_utf16(name.Span16().unwrap_or_default())
@@ -547,24 +548,24 @@ pub fn custom_ident(name: &String, property: CSSPropertyID) -> Rc<Value> {
     value
         .StateMut()
         .SetNeedsTreeScopePopulation(property == CSSPropertyID::kInvalid);
-    Rc::new(value)
+    value.IntoShared()
 }
 /// CSSCustomIdentValue(const ScopedCSSName&), css_custom_ident_value.cc:36-39.
-pub fn scoped_custom_ident(name: &style_values::ScopedCSSName) -> Rc<Value> {
-    Rc::new(Value::new(CSSValuePayload::kCustomIdentClass(
+pub fn scoped_custom_ident(name: &style_values::ScopedCSSName) -> ValueRef {
+    Value::Shared(CSSValuePayload::kCustomIdentClass(
         CSSCustomIdentValue {
             name: name.GetName().clone(),
             property: CSSPropertyID::kInvalid,
             tree_scope: foundation::WeakMember::from_ptr(name.GetTreeScope().cast_mut()),
         },
-    )))
+    ))
 }
 // cpp: css_counter_content_value.h:42-119; .cc:14-70.
 // The document-root production path has no bound TreeScope. Keep the names
 // typed and the scope-population dependency visible until that service exists.
 pub struct CSSCounterContentValue {
-    pub identifier: Rc<Value>,
-    pub list_style: Rc<Value>,
+    pub identifier: ValueRef,
+    pub list_style: ValueRef,
     pub separator: String,
 }
 impl CSSValueSubclass for CSSCounterContentValue {
@@ -608,10 +609,10 @@ impl CSSValueTreeScope for CSSCounterContentValue {
     }
 }
 pub fn counter_content(
-    identifier: Rc<Value>,
-    list_style: Rc<Value>,
+    identifier: ValueRef,
+    list_style: ValueRef,
     separator: String,
-) -> Rc<Value> {
+) -> ValueRef {
     let mut value = Value::new(CSSValuePayload::kCounterContentClass(
         CSSCounterContentValue {
             identifier,
@@ -620,7 +621,7 @@ pub fn counter_content(
         },
     ));
     value.StateMut().SetNeedsTreeScopePopulation(true);
-    Rc::new(value)
+    value.IntoShared()
 }
 // cpp: css_image_value.h:39-107; .cc:49-50,159-175,196-201.
 // This is the un-fetched URL image value. A Document/resource service must
@@ -654,21 +655,21 @@ impl CSSValueUrl for CSSImageValue {
         panic!("CSSImageValue::ReResolveURL requires application Document/URL binding")
     }
 }
-pub fn image(url: String) -> Rc<Value> {
+pub fn image(url: String) -> ValueRef {
     image_from_url_data(CSSUrlData::unresolved(url))
 }
-pub fn image_from_url_data(url_data: CSSUrlData) -> Rc<Value> {
-    Rc::new(Value::new(CSSValuePayload::kImageClass(CSSImageValue {
+pub fn image_from_url_data(url_data: CSSUrlData) -> ValueRef {
+    Value::Shared(CSSValuePayload::kImageClass(CSSImageValue {
         url: url_data.resolved_url.clone(),
         url_data,
-    })))
+    }))
 }
 
 // cpp: css_image_set_option_value.h:21-56 / css_image_set_value.h:41-81. Keep the
 // authored candidates immutable; computed-style application selects one for
 // the current device scale and carries its resolution on StyleFetchedImage.
 pub struct CSSImageSetOptionValue {
-    pub image: Rc<Value>,
+    pub image: ValueRef,
     pub resolution: f32,
 }
 impl CSSValueSubclass for CSSImageSetOptionValue {
@@ -711,17 +712,17 @@ impl CSSValueListSubclass for CSSImageSetValue {
         &self.list
     }
 }
-pub fn image_set_option(image: Rc<Value>, resolution: f32) -> Rc<Value> {
-    Rc::new(Value::new(CSSValuePayload::kImageSetOptionClass(
+pub fn image_set_option(image: ValueRef, resolution: f32) -> ValueRef {
+    Value::Shared(CSSValuePayload::kImageSetOptionClass(
         CSSImageSetOptionValue { image, resolution },
-    )))
+    ))
 }
-pub fn image_set(options: Vec<Rc<Value>>) -> Rc<Value> {
-    Rc::new(Value::new(CSSValuePayload::kImageSetClass(
+pub fn image_set(options: Vec<ValueRef>) -> ValueRef {
+    Value::Shared(CSSValuePayload::kImageSetClass(
         CSSImageSetValue {
             list: CSSValueList::new(options, ListSeparator::Comma),
         },
-    )))
+    ))
 }
 // cpp: css_uri_value.h:23-60. This URL retains parsed identity until the
 // document supplies its real SVG resource binding.
@@ -748,25 +749,25 @@ impl CSSValueUrl for CSSURIValue {
         panic!("CSSURIValue::ReResolveURL requires application Document/URL binding")
     }
 }
-pub fn uri(url: String) -> Rc<Value> {
+pub fn uri(url: String) -> ValueRef {
     uri_from_url_data(CSSUrlData::unresolved(url))
 }
-pub fn uri_from_url_data(url_data: CSSUrlData) -> Rc<Value> {
-    Rc::new(Value::new(CSSValuePayload::kURIClass(CSSURIValue {
+pub fn uri_from_url_data(url_data: CSSUrlData) -> ValueRef {
+    Value::Shared(CSSValuePayload::kURIClass(CSSURIValue {
         url: url_data.resolved_url.clone(),
         url_data,
-    })))
+    }))
 }
 // cpp: css_gradient_value.h:67-86 CSSGradientColorStop, :181-237 CSSLinearGradientValue;
 // css_gradient_value.cc:1192-1276,1649-1669 (unprefixed branches).
 #[derive(Clone, PartialEq)]
 pub struct CSSGradientColorStop {
-    pub color: Option<Rc<Value>>,
-    pub offset: Option<Rc<Value>>,
+    pub color: Option<ValueRef>,
+    pub offset: Option<ValueRef>,
 }
 #[derive(Clone)]
 pub struct CSSLinearGradientValue {
-    pub angle: Option<Rc<Value>>,
+    pub angle: Option<ValueRef>,
     pub end_x: Option<CSSValueID>,
     pub end_y: Option<CSSValueID>,
     pub repeating: bool,
@@ -871,10 +872,10 @@ pub enum CSSRadialGradientExtent {
 pub struct CSSRadialGradientValue {
     pub shape: Option<CSSRadialGradientShape>,
     pub extent: Option<CSSRadialGradientExtent>,
-    pub size_x: Option<Rc<Value>>,
-    pub size_y: Option<Rc<Value>>,
-    pub position_x: Rc<Value>,
-    pub position_y: Rc<Value>,
+    pub size_x: Option<ValueRef>,
+    pub size_y: Option<ValueRef>,
+    pub position_x: ValueRef,
+    pub position_y: ValueRef,
     pub repeating: bool,
     pub color_interpolation_space: ColorSpace,
     pub hue_interpolation_method: HueInterpolationMethod,
@@ -964,9 +965,9 @@ impl CSSValueRandom for CSSRadialGradientValue {
 
 #[derive(Clone)]
 pub struct CSSConicGradientValue {
-    pub angle: Option<Rc<Value>>,
-    pub position_x: Rc<Value>,
-    pub position_y: Rc<Value>,
+    pub angle: Option<ValueRef>,
+    pub position_x: ValueRef,
+    pub position_y: ValueRef,
     pub repeating: bool,
     pub color_interpolation_space: ColorSpace,
     pub hue_interpolation_method: HueInterpolationMethod,
@@ -1052,11 +1053,11 @@ fn AppendCSSTextForColorStops(
 // css_gradient_value.cc:84-99 PositionCSSValueIsDefault, 102-132 AppendPosition.
 fn AppendGradientPosition(
     result: &mut std::string::String,
-    x: &Rc<Value>,
-    y: &Rc<Value>,
+    x: &ValueRef,
+    y: &ValueRef,
     wrote_something: bool,
 ) -> bool {
-    let is_default = |position: &Rc<Value>| match position.Payload() {
+    let is_default = |position: &ValueRef| match position.Payload() {
         CSSValuePayload::kNumericLiteralClass(value) => {
             value.GetType() == UnitType::kPercentage && value.DoubleValue() == 50.0
         }
@@ -1163,7 +1164,7 @@ fn GradientStopsHaveRandom(stops: &[CSSGradientColorStop]) -> bool {
 // cpp: css_font_feature_value.h:42-65; .cc:40-69.
 pub struct CSSFontFeatureValue {
     pub tag: foundation::AtomicString,
-    pub value: Rc<Value>,
+    pub value: ValueRef,
 }
 impl CSSValueSubclass for CSSFontFeatureValue {
     fn CustomCSSText(&self) -> String {
@@ -1189,7 +1190,7 @@ impl CSSValueRandom for CSSFontFeatureValue {
 // cpp: css_font_variation_value.h:18-38; .cc:14-40.
 pub struct CSSFontVariationValue {
     pub tag: foundation::AtomicString,
-    pub value: Rc<Value>,
+    pub value: ValueRef,
 }
 impl CSSValueSubclass for CSSFontVariationValue {
     fn CustomCSSText(&self) -> String {
@@ -1213,12 +1214,12 @@ impl CSSValueRandom for CSSFontVariationValue {
 // Shared by box-shadow and text-shadow. Omitted optional components remain
 // absent in specified values; zero/currentcolor defaults bind in the converter.
 pub struct CSSShadowValue {
-    pub x: Rc<Value>,
-    pub y: Rc<Value>,
-    pub blur: Option<Rc<Value>>,
-    pub spread: Option<Rc<Value>>,
-    pub style: Option<Rc<Value>>,
-    pub color: Option<Rc<Value>>,
+    pub x: ValueRef,
+    pub y: ValueRef,
+    pub blur: Option<ValueRef>,
+    pub spread: Option<ValueRef>,
+    pub style: Option<ValueRef>,
+    pub color: Option<ValueRef>,
 }
 impl CSSValueSubclass for CSSShadowValue {
     fn CustomCSSText(&self) -> String {
@@ -1273,8 +1274,8 @@ impl CSSValueCustomHash for CSSStringValue {
 }
 // cpp: css_repeat_style_value.h:19-45; .cc:12-76.
 pub struct CSSRepeatStyleValue {
-    pub x: Rc<Value>,
-    pub y: Rc<Value>,
+    pub x: ValueRef,
+    pub y: ValueRef,
 }
 impl CSSValueSubclass for CSSRepeatStyleValue {
     fn CustomCSSText(&self) -> String {
@@ -1318,9 +1319,9 @@ impl CSSValueRandom for CSSRepeatStyleValue {
 }
 // cpp: css_trigger_attachment_value.h:30-66; .cc:12-54.
 pub struct CSSTriggerAttachmentValue {
-    pub name: Rc<Value>,
-    pub enter: Rc<Value>,
-    pub exit: Option<Rc<Value>>,
+    pub name: ValueRef,
+    pub enter: ValueRef,
+    pub exit: Option<ValueRef>,
 }
 impl CSSValueSubclass for CSSTriggerAttachmentValue {
     fn CustomCSSText(&self) -> String {
@@ -1373,7 +1374,7 @@ impl CSSValueSubclass for CSSCubicBezierTimingFunctionValue {
     }
 }
 pub struct CSSStepsTimingFunctionValue {
-    pub steps: Rc<Value>,
+    pub steps: ValueRef,
     pub position: CSSValueID,
 }
 impl CSSValueSubclass for CSSStepsTimingFunctionValue {
@@ -1761,7 +1762,7 @@ impl CSSValueRandom for CSSUnparsedDeclarationValue {
 // cpp: css_pending_substitution_value.h:17-46; .cc:12-26.
 pub struct CSSPendingSubstitutionValue {
     pub shorthand: CSSPropertyID,
-    pub value: Rc<Value>,
+    pub value: ValueRef,
 }
 impl CSSValueSubclass for CSSPendingSubstitutionValue {
     fn CustomCSSText(&self) -> String {
@@ -1771,14 +1772,14 @@ impl CSSValueSubclass for CSSPendingSubstitutionValue {
         self.value == other.value
     }
 }
-pub fn unparsed(data: CSSVariableData, mode: crate::css_parser_mode::CSSParserMode) -> Rc<Value> {
+pub fn unparsed(data: CSSVariableData, mode: crate::css_parser_mode::CSSParserMode) -> ValueRef {
     unparsed_with_base(data, mode, KURL::Null)
 }
 pub fn unparsed_with_base(
     data: CSSVariableData,
     mode: crate::css_parser_mode::CSSParserMode,
     base_url: KURL,
-) -> Rc<Value> {
+) -> ValueRef {
     unparsed_with_context(
         data,
         mode,
@@ -1791,20 +1792,31 @@ pub fn unparsed_with_context(
     mode: crate::css_parser_mode::CSSParserMode,
     base_url: KURL,
     resource_fetch_restriction: crate::css_resource_fetch_restriction::ResourceFetchRestriction,
-) -> Rc<Value> {
-    Rc::new(Value::new(CSSValuePayload::kUnparsedDeclarationClass(
+) -> ValueRef {
+    unparsed_with_context_in(data, mode, base_url, resource_fetch_restriction, &Default::default())
+}
+
+pub fn unparsed_with_context_in(
+    data: CSSVariableData,
+    mode: crate::css_parser_mode::CSSParserMode,
+    base_url: KURL,
+    resource_fetch_restriction: crate::css_resource_fetch_restriction::ResourceFetchRestriction,
+    owner: &MemoryAllocator,
+) -> ValueRef {
+    Value::SharedIn(CSSValuePayload::kUnparsedDeclarationClass(
         CSSUnparsedDeclarationValue {
             data: Rc::new(data),
             mode,
             base_url,
             resource_fetch_restriction,
         },
-    )))
+    ), owner)
 }
-pub fn pending_substitution(shorthand: CSSPropertyID, value: Rc<Value>) -> Rc<Value> {
-    Rc::new(Value::new(CSSValuePayload::kPendingSubstitutionValueClass(
+pub fn pending_substitution(shorthand: CSSPropertyID, value: ValueRef) -> ValueRef {
+    let owner = Rc::allocator(&value).clone();
+    Rc::new_in(Value::new(CSSValuePayload::kPendingSubstitutionValueClass(
         CSSPendingSubstitutionValue { shorthand, value },
-    )))
+    )), owner)
 }
 
 // This enum has no inhabitants and cannot become a CSSValue payload. It keeps
@@ -1855,7 +1867,7 @@ impl CSSValueTreeScope for UnavailableCSSValue {
 }
 // CSSValue::Create(const Length&, float) (css_value.cc:119-138) factories.
 // cpp: css_identifier_value.cc:55-83
-pub fn CreateIdentifierFromLength(length: &Length) -> Rc<Value> {
+pub fn CreateIdentifierFromLength(length: &Length) -> ValueRef {
     let id = match length.GetType() {
         LengthType::kAuto => CSSValueID::kAuto,
         LengthType::kMinContent => CSSValueID::kMinContent,
@@ -1868,7 +1880,7 @@ pub fn CreateIdentifierFromLength(length: &Length) -> Rc<Value> {
     identifier(id)
 }
 // cpp: CSSPrimitiveValue::CreateFromLength / CSSMathFunctionValue::Create.
-pub fn CreatePrimitiveFromLength(length: &Length, zoom: f32) -> Rc<Value> {
+pub fn CreatePrimitiveFromLength(length: &Length, zoom: f32) -> ValueRef {
     if length.IsFixed() {
         numeric((length.Pixels() / zoom) as f64, UnitType::kPixels)
     } else if length.IsPercent() {
@@ -1915,40 +1927,48 @@ const NUMERIC_SLOTS: usize = 256;
 thread_local! {
     // CSSValuePool's five immutable CSS-wide keywords have no Document,
     // URL, variable or scope state. Share only the value, not its declaration.
-    static WIDE_CACHE: [OnceCell<Rc<Value>>; 5] = const { [const { OnceCell::new() }; 5] };
-    static IDENTIFIER_CACHE: Vec<OnceCell<Rc<Value>>> =
+    static WIDE_CACHE: [OnceCell<ValueRef>; 5] = const { [const { OnceCell::new() }; 5] };
+    static IDENTIFIER_CACHE: Vec<OnceCell<ValueRef>> =
         vec![OnceCell::new(); style_values::kNumCSSValueKeywords as usize];
-    static NUMERIC_CACHE: Vec<OnceCell<Rc<Value>>> =
+    static NUMERIC_CACHE: Vec<OnceCell<ValueRef>> =
         vec![OnceCell::new(); 3 * NUMERIC_SLOTS];
 }
 // cpp: css_string_value.h:16-31.
-pub fn string(value: String) -> Rc<Value> {
-    Rc::new(Value::new(CSSValuePayload::kStringClass(CSSStringValue(
+pub fn string(value: String) -> ValueRef {
+    string_in(value, &Default::default())
+}
+
+pub fn string_in(value: String, owner: &MemoryAllocator) -> ValueRef {
+    Value::SharedIn(CSSValuePayload::kStringClass(CSSStringValue(
         value,
-    ))))
+    )), owner)
 }
 
 // cpp: longhands_custom.cc:3066-3067,3108 ParseContentValue. Content shares
 // Chromium's CSSValueList payloads, including after attr() replay.
-pub fn content_list(items: Vec<Rc<Value>>) -> Rc<Value> {
+pub fn content_list(items: Vec<ValueRef>) -> ValueRef {
     list(
         vec![list(items, ListSeparator::Space)],
         ListSeparator::Slash,
     )
 }
 
-pub fn identifier(id: CSSValueID) -> Rc<Value> {
+pub fn identifier(id: CSSValueID) -> ValueRef {
     IDENTIFIER_CACHE.with(|cache| {
         cache[id as usize]
             .get_or_init(|| {
-                Rc::new(Value::new(CSSValuePayload::kIdentifierClass(
+                Value::Shared(CSSValuePayload::kIdentifierClass(
                     CSSIdentifierValue(id),
-                )))
+                ))
             })
             .clone()
     })
 }
-pub fn numeric(number: f64, unit: UnitType) -> Rc<Value> {
+pub fn numeric(number: f64, unit: UnitType) -> ValueRef {
+    numeric_in(number, unit, &Default::default())
+}
+
+pub fn numeric_in(number: f64, unit: UnitType, owner: &MemoryAllocator) -> ValueRef {
     let cached_unit = match unit {
         UnitType::kNumber | UnitType::kInteger => Some((0, UnitType::kInteger)),
         UnitType::kPixels => Some((1, unit)),
@@ -1963,32 +1983,36 @@ pub fn numeric(number: f64, unit: UnitType) -> Rc<Value> {
             return NUMERIC_CACHE.with(|cache| {
                 cache[group * NUMERIC_SLOTS + number as usize]
                     .get_or_init(|| {
-                        Rc::new(Value::new(CSSValuePayload::kNumericLiteralClass(
+                        Value::Shared(CSSValuePayload::kNumericLiteralClass(
                             CSSNumericLiteralValue::Create(number, unit),
-                        )))
+                        ))
                     })
                     .clone()
             });
         }
     }
-    Rc::new(Value::new(CSSValuePayload::kNumericLiteralClass(
+    Value::SharedIn(CSSValuePayload::kNumericLiteralClass(
         CSSNumericLiteralValue::Create(number, unit),
-    )))
+    ), owner)
 }
-pub fn color(color: Color) -> Rc<Value> {
-    Rc::new(Value::new(CSSValuePayload::kColorClass(CSSColor(color))))
+pub fn color(color: Color) -> ValueRef {
+    color_in(color, &Default::default())
 }
-pub fn initial_color() -> Rc<Value> {
-    Rc::new(Value::new(CSSValuePayload::kInitialColorValueClass(
+
+pub fn color_in(color: Color, owner: &MemoryAllocator) -> ValueRef {
+    Value::SharedIn(CSSValuePayload::kColorClass(CSSColor(color)), owner)
+}
+pub fn initial_color() -> ValueRef {
+    Value::Shared(CSSValuePayload::kInitialColorValueClass(
         CSSInitialColorValue,
-    )))
+    ))
 }
-pub fn pending_system_font(system_font_id: CSSValueID) -> Rc<Value> {
-    Rc::new(Value::new(CSSValuePayload::kPendingSystemFontValueClass(
+pub fn pending_system_font(system_font_id: CSSValueID) -> ValueRef {
+    Value::Shared(CSSValuePayload::kPendingSystemFontValueClass(
         CSSPendingSystemFontValue { system_font_id },
-    )))
+    ))
 }
-pub fn wide(id: CSSValueID) -> Option<Rc<Value>> {
+pub fn wide(id: CSSValueID) -> Option<ValueRef> {
     let (slot, payload) = match id {
         CSSValueID::kInherit => (0, CSSValuePayload::kInheritedClass(CSSInheritedValue)),
         CSSValueID::kInitial => (1, CSSValuePayload::kInitialClass(CSSInitialValue)),
@@ -1998,7 +2022,7 @@ pub fn wide(id: CSSValueID) -> Option<Rc<Value>> {
         _ => return None,
     };
     Some(WIDE_CACHE.with(|cache| {
-        cache[slot].get_or_init(|| Rc::new(Value::new(payload))).clone()
+        cache[slot].get_or_init(|| Value::Shared(payload)).clone()
     }))
 }
 
@@ -2012,33 +2036,49 @@ pub enum ListSeparator {
     Slash = 2,
 }
 pub struct CSSValueList {
-    pub values: Vec<Rc<Value>>,
+    pub values: Vec<ValueRef, MemoryAllocator>,
     pub separator: ListSeparator,
     scoped: std::cell::OnceCell<Box<Value>>,
 }
 impl CSSValueList {
-    pub fn new(values: Vec<Rc<Value>>, separator: ListSeparator) -> Self {
+    pub fn new(values: Vec<ValueRef>, separator: ListSeparator) -> Self {
+        Self::new_in(values, separator, &Default::default())
+    }
+    fn new_in(values: Vec<ValueRef>, separator: ListSeparator, owner: &MemoryAllocator) -> Self {
         Self {
-            values,
+            values: owner.adopt_vec(values),
             separator,
             scoped: std::cell::OnceCell::new(),
         }
     }
+    /// Keep the backing array and its allocator when editing a copied list.
+    pub fn IntoValue(mut self) -> ValueRef {
+        let owner = self.values.allocator().clone();
+        let needs_scope = self.values.iter().any(|v| v.State().NeedsTreeScopePopulation());
+        self.scoped = OnceCell::new();
+        let mut value = Value::new(CSSValuePayload::kValueListClass(self));
+        value.StateMut().SetNeedsTreeScopePopulation(needs_scope);
+        Rc::new_in(value, owner)
+    }
     // Source css_value_list.cc:35-39,98-117. Copies retain CSSValue owners.
     pub fn Copy(&self) -> Self {
-        Self::new(self.values.clone(), self.separator)
+        Self {
+            values: self.values.clone(),
+            separator: self.separator,
+            scoped: OnceCell::new(),
+        }
     }
     pub fn HasValue(&self, value: &Value) -> bool {
         self.values.iter().any(|item| item.as_ref() == value)
     }
-    pub fn Append(&mut self, value: Rc<Value>) {
+    pub fn Append(&mut self, value: ValueRef) {
         self.values.push(value);
     }
     // css_value_list.h:54-58; css_value_list.cc:65-72.
     pub fn length(&self) -> usize {
         self.values.len()
     }
-    pub fn Item(&self, index: usize) -> &Rc<Value> {
+    pub fn Item(&self, index: usize) -> &ValueRef {
         &self.values[index]
     }
     pub fn RemoveAll(&mut self, value: &Value) -> bool {
@@ -2114,12 +2154,12 @@ impl CSSValueListSubclass for CSSBracketedValueList {
         &self.list
     }
 }
-pub fn grid_line_names(values: Vec<Rc<Value>>) -> Rc<Value> {
-    Rc::new(Value::new(CSSValuePayload::kGridLineNamesClass(
+pub fn grid_line_names(values: Vec<ValueRef>) -> ValueRef {
+    Value::Shared(CSSValuePayload::kGridLineNamesClass(
         CSSBracketedValueList {
             list: CSSValueList::new(values, ListSeparator::Space),
         }.into(),
-    )))
+    ))
 }
 
 // cpp: css_grid_auto_repeat_value.{h,cc}. Auto-repeat retains its keyword
@@ -2153,7 +2193,7 @@ impl CSSValueListSubclass for CSSGridAutoRepeatValue {
 // cpp: css_grid_integer_repeat_value.{h,cc}. Keep the count expression typed
 // until computed-value conversion, and retain the parser's track-count clamp.
 pub struct CSSGridIntegerRepeatValue {
-    pub repetitions: Rc<Value>,
+    pub repetitions: ValueRef,
     pub extra_clamp: u32,
     pub list: CSSValueList,
 }
@@ -2242,13 +2282,17 @@ impl CSSValueListSubclass for CSSFunctionValue {
         &self.arguments
     }
 }
-pub fn function(function_id: CSSValueID, arguments: Vec<Rc<Value>>) -> Rc<Value> {
-    Rc::new(Value::new(CSSValuePayload::kFunctionClass(
+pub fn function(function_id: CSSValueID, arguments: Vec<ValueRef>) -> ValueRef {
+    function_in(function_id, arguments, &Default::default())
+}
+
+pub fn function_in(function_id: CSSValueID, arguments: Vec<ValueRef>, owner: &MemoryAllocator) -> ValueRef {
+    Value::SharedIn(CSSValuePayload::kFunctionClass(
         CSSFunctionValue {
             function_id,
-            arguments: CSSValueList::new(arguments, ListSeparator::Comma),
+            arguments: CSSValueList::new_in(arguments, ListSeparator::Comma, owner),
         },
-    )))
+    ), owner)
 }
 // cpp: css_axis_value.cc:22-114. The computed style list retains typed primitive values.
 pub struct CSSAxisValue {
@@ -2256,7 +2300,7 @@ pub struct CSSAxisValue {
     pub dimensions: CSSValueList,
 }
 impl CSSAxisValue {
-    pub fn new(mut dimensions: Vec<Rc<Value>>) -> Self {
+    pub fn new(mut dimensions: Vec<ValueRef>) -> Self {
         assert_eq!(dimensions.len(), 3);
         let mut axis_name = CSSValueID::kInvalid;
         if let Some(numbers) = dimensions
@@ -2300,17 +2344,12 @@ impl CSSValueListSubclass for CSSAxisValue {
         &self.dimensions
     }
 }
-pub fn list(values: Vec<Rc<Value>>, separator: ListSeparator) -> Rc<Value> {
-    let needs_scope = values
-        .iter()
-        .any(|value| value.State().NeedsTreeScopePopulation());
-    let mut value = Value::new(CSSValuePayload::kValueListClass(CSSValueList {
-        values,
-        separator,
-        scoped: std::cell::OnceCell::new(),
-    }));
-    value.StateMut().SetNeedsTreeScopePopulation(needs_scope);
-    Rc::new(value)
+pub fn list(values: Vec<ValueRef>, separator: ListSeparator) -> ValueRef {
+    list_in(values, separator, &Default::default())
+}
+
+pub fn list_in(values: Vec<ValueRef>, separator: ListSeparator, owner: &MemoryAllocator) -> ValueRef {
+    CSSValueList::new_in(values, separator, owner).IntoValue()
 }
 /// Source named-color table; excludes context-dependent system/current colors.
 pub fn NamedColor(id: CSSValueID) -> Option<Color> {
@@ -2320,10 +2359,10 @@ pub fn NamedColor(id: CSSValueID) -> Option<Color> {
 pub fn math(
     expression: crate::css_math_expression_node::CSSMathExpressionNode,
     range: crate::css_math_function_value::ValueRange,
-) -> Rc<Value> {
-    Rc::new(Value::new(CSSValuePayload::kMathFunctionClass(
+) -> ValueRef {
+    Value::Shared(CSSValuePayload::kMathFunctionClass(
         crate::css_math_function_value::CSSMathFunctionValue::Create(expression, range),
-    )))
+    ))
 }
 
 // cpp: css_alternate_value.h:17-43; css_alternate_value.cc:14-38.
@@ -2351,8 +2390,8 @@ impl CSSValueRandom for CSSAlternateValue {
         self.function.arguments.HasRandomFunctions() || self.aliases.HasRandomFunctions()
     }
 }
-pub fn alternate(function_id: CSSValueID, aliases: Vec<Rc<Value>>) -> Rc<Value> {
-    Rc::new(Value::new(CSSValuePayload::kAlternateClass(
+pub fn alternate(function_id: CSSValueID, aliases: Vec<ValueRef>) -> ValueRef {
+    Value::Shared(CSSValuePayload::kAlternateClass(
         CSSAlternateValue {
             function: CSSFunctionValue {
                 function_id,
@@ -2360,7 +2399,7 @@ pub fn alternate(function_id: CSSValueID, aliases: Vec<Rc<Value>>) -> Rc<Value> 
             },
             aliases: CSSValueList::new(aliases, ListSeparator::Comma),
         },
-    )))
+    ))
 }
 
 /// PropertySetCSSStyleDeclaration's concrete retained mutable-set owner.

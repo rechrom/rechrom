@@ -21,6 +21,7 @@
 // cpp: third_party/blink/renderer/core/css/css_property_value.h:33-85,89-102
 // cpp: third_party/blink/renderer/core/css/css_property_value.cc:41-64
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use crate::css_property_name::CSSPropertyName;
 use crate::css_value::CSSValue;
 use foundation::{AtomicString};
@@ -44,7 +45,7 @@ pub fn IsAffectedByAll(id: CSSPropertyID) -> bool {
 pub struct CSSPropertyValue {
     custom_name_: AtomicString,
     bits_: u32,
-    value_: Rc<CSSValue>,
+    value_: ValueRef,
 }
 impl Clone for CSSPropertyValue {
     fn clone(&self) -> Self {
@@ -65,7 +66,7 @@ impl CSSPropertyValue {
     // unsigned shorthand index truncates to two bits, including negative ints.
     pub fn new(
         name: &CSSPropertyName,
-        value: Rc<CSSValue>,
+        value: ValueRef,
         important: bool,
         is_set_from_shorthand: bool,
         index_in_shorthands_vector: i32,
@@ -125,10 +126,10 @@ impl CSSPropertyValue {
         &self.value_
     }
     // Rust ownership accessor for retaining the actual source Member pointer.
-    pub fn ValueRef(&self) -> Rc<CSSValue> {
+    pub fn ValueRef(&self) -> ValueRef {
         self.value_.clone()
     }
-    pub fn ValueHandle(&self) -> &Rc<CSSValue> {
+    pub fn ValueHandle(&self) -> &ValueRef {
         &self.value_
     }
 }

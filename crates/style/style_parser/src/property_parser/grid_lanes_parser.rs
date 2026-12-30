@@ -1,12 +1,13 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! css_parsing_utils.cc:7673-7857; custom direction/shorthand parse functions.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use super::*;
 use layout_style::style::grid_area::NamedGridAreaMap;
 pub(super) fn Direction<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let orientation = s.Peek().Id();
     if !matches!(
         orientation,
@@ -32,19 +33,19 @@ pub(super) fn Direction<T: TokenStreamTokenizer>(
         previous = Some(reverse);
         items.push(values::identifier(s.ConsumeIncludingWhitespace().Id()));
     }
-    Ok(values::list(items, values::ListSeparator::Space))
+    Ok(values::list_in(items, values::ListSeparator::Space, s.ValueAllocator()))
 }
 pub(super) fn ConsumeDirection<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let v = Direction(id, s)?;
     if !at_value_end(s) {
         return Err(invalid(id));
     }
     Ok(v)
 }
-fn Areas(id: CSSPropertyID, text: &String, columns: bool) -> Result<Rc<Value>, PropertyParseError> {
+fn Areas(id: CSSPropertyID, text: &String, columns: bool) -> Result<ValueRef, PropertyParseError> {
     if text
         .Span16()
         .unwrap_or_default()
@@ -131,9 +132,10 @@ pub(super) fn Expand<T: TokenStreamTokenizer>(
         return Err(invalid(id));
     }
     let direction = direction.unwrap_or_else(|| {
-        values::list(
+        values::list_in(
             vec![values::identifier(CSSValueID::kColumn)],
             values::ListSeparator::Space,
+            s.ValueAllocator(),
         )
     });
     let none = values::identifier(CSSValueID::kNone);

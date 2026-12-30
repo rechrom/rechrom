@@ -1,3 +1,4 @@
+use style_parser::css_value::ValueRef;
 use foundation::{String as CSSString};
 use style_values::{CSSPropertyID as P};
 use foundation::{Length};
@@ -15,7 +16,7 @@ use style::{
     resolver::style_builder::{Apply, StageFontDescription},
     StyleEngine,
 };
-fn parse(id: P, text: &str) -> std::rc::Rc<style::css_values::Value> {
+fn parse(id: P, text: &str) -> ValueRef {
     ParseProperty(
         id,
         &CSSString::from(text),

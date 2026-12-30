@@ -22,6 +22,7 @@
 // core/animation/css/css_animation_data.h:154-169.
 //! The computed values of the animation-* and transition-* list longhands,
 //! read from the element's CSSAnimationData / CSSTransitionData owners.
+use style_parser::css_value::ValueRef;
 use crate::{
     computed_style_utils as utils,
     css_value_from_computed_style::ComputedStyleValueError,
@@ -37,17 +38,16 @@ use layout_style::style::{
         TimelineOffset, TimingDelay, TimingFunction, TransitionBehavior, TransitionProperty,
     },
 };
-use std::rc::Rc;
 use style_model::{css_primitive_value::UnitType, properties::css_property::CSSValuePhase};
 use style_parser::css_value::CSSValuePayload;
 use style_values::{CSSPropertyID as P, CSSValueID as V};
 
-fn Ident(id: V) -> Rc<Value> {
+fn Ident(id: V) -> ValueRef {
     values::identifier(id)
 }
 
 // computed_style_utils.cc:2548-2558 CreateAnimationValueList.
-fn CommaList<T>(items: &[T], item: impl Fn(&T) -> Rc<Value>) -> Rc<Value> {
+fn CommaList<T>(items: &[T], item: impl Fn(&T) -> ValueRef) -> ValueRef {
     values::list(items.iter().map(item).collect(), values::ListSeparator::Comma)
 }
 
@@ -56,7 +56,7 @@ pub(crate) fn AnimationValue(
     property: P,
     style: &ComputedStyle,
     phase: CSSValuePhase,
-) -> Option<Result<Rc<Value>, ComputedStyleValueError>> {
+) -> Option<Result<ValueRef, ComputedStyleValueError>> {
     use style_model::css_registry::{CSSModule, CSS_REGISTRY};
     if !CSS_REGISTRY.Contains(CSSModule::Animations) {
         return None;
@@ -180,10 +180,10 @@ pub(crate) fn AnimationValue(
 /// A one-item comma-separated CSSValueList (CreateAnimationValueList over
 /// the single initial value).
 trait PipeList {
-    fn pipe_list(self) -> Rc<Value>;
+    fn pipe_list(self) -> ValueRef;
 }
-impl PipeList for Rc<Value> {
-    fn pipe_list(self) -> Rc<Value> {
+impl PipeList for ValueRef {
+    fn pipe_list(self) -> ValueRef {
         values::list(vec![self], values::ListSeparator::Comma)
     }
 }
@@ -195,10 +195,10 @@ fn HasSingleInitialTimeline(data: &CSSAnimationData) -> bool {
 }
 
 // computed_style_utils.cc:2563-2576 ValueForAnimationDelay(List).
-fn ValueForAnimationDelay(delay: &TimingDelay) -> Rc<Value> {
+fn ValueForAnimationDelay(delay: &TimingDelay) -> ValueRef {
     values::numeric(delay.time_delay, UnitType::kSeconds)
 }
-fn ValueForAnimationDelayList(timing: Option<&CSSTimingData>) -> Rc<Value> {
+fn ValueForAnimationDelayList(timing: Option<&CSSTimingData>) -> ValueRef {
     match timing {
         Some(timing) => CommaList(timing.DelayStartList(), ValueForAnimationDelay),
         None => ValueForAnimationDelay(&CSSTimingData::InitialDelayStart()).pipe_list(),
@@ -206,7 +206,7 @@ fn ValueForAnimationDelayList(timing: Option<&CSSTimingData>) -> Rc<Value> {
 }
 
 // computed_style_utils.cc:2578-2592.
-fn ValueForAnimationDirection(direction: PlaybackDirection) -> Rc<Value> {
+fn ValueForAnimationDirection(direction: PlaybackDirection) -> ValueRef {
     Ident(match direction {
         PlaybackDirection::NORMAL => V::kNormal,
         PlaybackDirection::ALTERNATE_NORMAL => V::kAlternate,
@@ -216,7 +216,7 @@ fn ValueForAnimationDirection(direction: PlaybackDirection) -> Rc<Value> {
 }
 
 // computed_style_utils.cc:2604-2614.
-fn ValueForAnimationDuration(duration: Option<f64>, resolve_auto_to_zero: bool) -> Rc<Value> {
+fn ValueForAnimationDuration(duration: Option<f64>, resolve_auto_to_zero: bool) -> ValueRef {
     let resolved = if duration.is_none() && resolve_auto_to_zero {
         Some(0.0)
     } else {
@@ -229,7 +229,7 @@ fn ValueForAnimationDuration(duration: Option<f64>, resolve_auto_to_zero: bool) 
 }
 
 // computed_style_utils.cc:2644-2658.
-fn ValueForAnimationFillMode(fill_mode: FillMode) -> Rc<Value> {
+fn ValueForAnimationFillMode(fill_mode: FillMode) -> ValueRef {
     Ident(match fill_mode {
         FillMode::NONE => V::kNone,
         FillMode::FORWARDS => V::kForwards,
@@ -241,7 +241,7 @@ fn ValueForAnimationFillMode(fill_mode: FillMode) -> Rc<Value> {
 }
 
 // computed_style_utils.cc:2669-2676.
-fn ValueForAnimationIterationCount(iteration_count: f64) -> Rc<Value> {
+fn ValueForAnimationIterationCount(iteration_count: f64) -> ValueRef {
     if iteration_count == f64::INFINITY {
         return Ident(V::kInfinite);
     }
@@ -249,7 +249,7 @@ fn ValueForAnimationIterationCount(iteration_count: f64) -> Rc<Value> {
 }
 
 // computed_style_utils.cc:2687-2694.
-fn ValueForAnimationPlayState(play_state: EAnimPlayState) -> Rc<Value> {
+fn ValueForAnimationPlayState(play_state: EAnimPlayState) -> ValueRef {
     Ident(match play_state {
         EAnimPlayState::kPlaying => V::kRunning,
         EAnimPlayState::kPaused => V::kPaused,
@@ -261,7 +261,7 @@ fn ValueForAnimationRange(
     offset: Option<&TimelineOffset>,
     style: &ComputedStyle,
     default_offset: &Length,
-) -> Rc<Value> {
+) -> ValueRef {
     let Some(offset) = offset else {
         return Ident(V::kNormal);
     };
@@ -285,7 +285,7 @@ fn ValueForAnimationRange(
 }
 
 // computed_style_utils.cc:2772-2828 ValueForAnimationTimingFunction.
-fn ValueForAnimationTimingFunction(timing_function: &TimingFunction) -> Rc<Value> {
+fn ValueForAnimationTimingFunction(timing_function: &TimingFunction) -> ValueRef {
     match timing_function {
         TimingFunction::CubicBezierPreset(ease) => Ident(match ease {
             EaseType::EASE => V::kEase,
@@ -293,17 +293,17 @@ fn ValueForAnimationTimingFunction(timing_function: &TimingFunction) -> Rc<Value
             EaseType::EASE_OUT => V::kEaseOut,
             EaseType::EASE_IN_OUT => V::kEaseInOut,
         }),
-        TimingFunction::CubicBezier(points) => Rc::new(Value::new(
+        TimingFunction::CubicBezier(points) => Value::Shared(
             CSSValuePayload::kCubicBezierTimingFunctionClass(
                 values::CSSCubicBezierTimingFunctionValue(*points).into(),
             ),
-        )),
+        ),
         // Canonical form of a step timing function is steps(n, type) or
         // steps(n), even if parsed as step-start or step-end.
         TimingFunction::Steps {
             number_of_steps,
             step_position,
-        } => Rc::new(Value::new(CSSValuePayload::kStepsTimingFunctionClass(
+        } => Value::Shared(CSSValuePayload::kStepsTimingFunctionClass(
             values::CSSStepsTimingFunctionValue {
                 steps: values::numeric(*number_of_steps as f64, UnitType::kNumber),
                 position: match step_position {
@@ -315,10 +315,10 @@ fn ValueForAnimationTimingFunction(timing_function: &TimingFunction) -> Rc<Value
                     StepPosition::JUMP_START => V::kJumpStart,
                 },
             }.into(),
-        ))),
+        )),
         // LinearTimingFunction::IsTrivial: no control points.
         TimingFunction::Linear(points) if points.is_empty() => Ident(V::kLinear),
-        TimingFunction::Linear(points) => Rc::new(Value::new(
+        TimingFunction::Linear(points) => Value::Shared(
             CSSValuePayload::kLinearTimingFunctionClass(values::CSSLinearTimingFunctionValue(
                 points
                     .iter()
@@ -328,10 +328,10 @@ fn ValueForAnimationTimingFunction(timing_function: &TimingFunction) -> Rc<Value
                     })
                     .collect(),
             ).into()),
-        )),
+        ),
     }
 }
-fn ValueForAnimationTimingFunctionList(timing: Option<&CSSTimingData>) -> Rc<Value> {
+fn ValueForAnimationTimingFunctionList(timing: Option<&CSSTimingData>) -> ValueRef {
     match timing {
         Some(timing) => CommaList(timing.TimingFunctionList(), |function| {
             ValueForAnimationTimingFunction(function)
@@ -343,7 +343,7 @@ fn ValueForAnimationTimingFunctionList(timing: Option<&CSSTimingData>) -> Rc<Val
 // computed_style_utils.cc:2839-2876 ValueForAnimationTimeline. The scroll()
 // and view() forms need CSSScrollValue / CSSViewValue, which this value
 // vocabulary does not carry yet (`None`).
-fn ValueForAnimationTimeline(timeline: &StyleTimeline) -> Option<Rc<Value>> {
+fn ValueForAnimationTimeline(timeline: &StyleTimeline) -> Option<ValueRef> {
     match timeline {
         StyleTimeline::Keyword(keyword) => Some(Ident(*keyword)),
         StyleTimeline::Name(name) => Some(ValueForAnimationName(name)),
@@ -369,7 +369,7 @@ fn IsValidIdentAnimationName(name: &AtomicString) -> bool {
 
 // computed_style_utils.cc:2985-2994 ValueForAnimationName: a <string> when
 // the name is not a valid <custom-ident>.
-fn ValueForAnimationName(name: &AtomicString) -> Rc<Value> {
+fn ValueForAnimationName(name: &AtomicString) -> ValueRef {
     if name.empty() {
         return Ident(V::kNone);
     }
@@ -380,7 +380,7 @@ fn ValueForAnimationName(name: &AtomicString) -> Rc<Value> {
 }
 
 // computed_style_utils.cc:2996-3011 ValueForAnimationNameList.
-fn ValueForAnimationNameList(animations: Option<&CSSAnimationData>) -> Rc<Value> {
+fn ValueForAnimationNameList(animations: Option<&CSSAnimationData>) -> ValueRef {
     let Some(data) = animations else {
         return Ident(V::kNone).pipe_list();
     };
@@ -397,34 +397,34 @@ fn ValueForAnimationNameList(animations: Option<&CSSAnimationData>) -> Rc<Value>
 }
 
 /// CSSCustomIdentValue(const AtomicString&).
-pub(crate) fn CustomIdent(name: &AtomicString) -> Rc<Value> {
-    Rc::new(Value::new(CSSValuePayload::kCustomIdentClass(
+pub(crate) fn CustomIdent(name: &AtomicString) -> ValueRef {
+    Value::Shared(CSSValuePayload::kCustomIdentClass(
         values::CSSCustomIdentValue {
             name: name.clone(),
             property: P::kInvalid,
             tree_scope: foundation::WeakMember::default(),
         },
-    )))
+    ))
 }
 
 // computed_style_utils.cc:3420-3434 CreateTransitionPropertyValue: a known
 // property serializes as its (unresolved) property name.
-fn CreateTransitionPropertyValue(property: &TransitionProperty) -> Rc<Value> {
+fn CreateTransitionPropertyValue(property: &TransitionProperty) -> ValueRef {
     match property {
         TransitionProperty::None => Ident(V::kNone),
         TransitionProperty::Unknown(name) => CustomIdent(name),
-        TransitionProperty::Known(id) => Rc::new(Value::new(CSSValuePayload::kCustomIdentClass(
+        TransitionProperty::Known(id) => Value::Shared(CSSValuePayload::kCustomIdentClass(
             values::CSSCustomIdentValue {
                 name: AtomicString::default(),
                 property: *id,
                 tree_scope: foundation::WeakMember::default(),
             },
-        ))),
+        )),
     }
 }
 
 // shorthands_custom.cc:5598-5669 Transition::CSSValueFromComputedStyleInternal.
-pub(crate) fn TransitionShorthandValue(style: &ComputedStyle) -> Rc<Value> {
+pub(crate) fn TransitionShorthandValue(style: &ComputedStyle) -> ValueRef {
     let Some(transition_data) = (unsafe { style.Transitions().Get().as_ref() }) else {
         // transition-property default value.
         return values::list(vec![Ident(V::kAll)], values::ListSeparator::Space);
@@ -507,7 +507,7 @@ fn CheckAnimationNameConflicts(name: &AtomicString) -> AnimationNameConflict {
 // longhands: nullptr (`NoValue`).
 pub(crate) fn AnimationShorthandValue(
     style: &ComputedStyle,
-) -> Result<Rc<Value>, ComputedStyleValueError> {
+) -> Result<ValueRef, ComputedStyleValueError> {
     let Some(animation_data) = (unsafe { style.Animations().Get().as_ref() }) else {
         return Ok(values::list(vec![Ident(V::kNone)], values::ListSeparator::Space));
     };
@@ -591,7 +591,7 @@ pub(crate) fn AnimationShorthandValue(
 // AnimationRangeCSSValueFromComputedStyle (AnimationRange 497-513).
 pub(crate) fn AnimationRangeShorthandValue(
     style: &ComputedStyle,
-) -> Result<Rc<Value>, ComputedStyleValueError> {
+) -> Result<ValueRef, ComputedStyleValueError> {
     let animations: Option<&CSSAnimationData> = unsafe { style.Animations().Get().as_ref() };
     let initial_start = [CSSAnimationData::InitialRangeStart()];
     let initial_end = [CSSAnimationData::InitialRangeEnd()];

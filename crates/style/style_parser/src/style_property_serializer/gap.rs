@@ -1,11 +1,11 @@
 //! style_property_serializer.cc:2236-2700, Chromium 6c1d401fcca5.
+use crate::css_value::ValueRef;
 use super::basic::{AppendValue, IsIdentifier};
 use super::{
     CSSValueID, CSSValuePayload, GapDirection, Id, Shorthand, String, StylePropertySerializer,
     Value,
 };
 use crate::css_repeat_value::CSSRepeatValue;
-use std::rc::Rc;
 fn AllEqual(values: &[&Value]) -> bool {
     values[1..].iter().all(|value| *value == values[0])
 }
@@ -42,7 +42,7 @@ fn Repeat(value: &Value) -> Option<&CSSRepeatValue> {
 // Source's temporary single-item CSSValueList wrapper is a borrowed sequence;
 // the original values and their pointer identity remain unchanged.
 enum Sequence<'a> {
-    List(&'a [Rc<Value>]),
+    List(&'a [ValueRef]),
     Single(&'a Value),
 }
 impl<'a> Sequence<'a> {

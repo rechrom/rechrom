@@ -1,14 +1,15 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Stable grid area and shorthand consumers over the existing typed tracks.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use super::*;
 use crate::css_parser_idioms::{IsCSSSpace, IsNameCodePoint};
 use layout_style::style::grid_area::{GridArea, GridSpan, NamedGridAreaMap};
 
-fn NoneValue() -> Rc<Value> {
+fn NoneValue() -> ValueRef {
     values::identifier(CSSValueID::kNone)
 }
-fn AutoValue() -> Rc<Value> {
+fn AutoValue() -> ValueRef {
     values::identifier(CSSValueID::kAuto)
 }
 fn Slash<T: TokenStreamTokenizer>(stream: &mut Stream<T>) -> bool {
@@ -111,19 +112,19 @@ pub(super) fn ParseAreasRow(
     }
     true
 }
-pub(super) fn Areas(map: NamedGridAreaMap, rows: u32, columns: u32) -> Rc<Value> {
-    Rc::new(Value::new(CSSValuePayload::kGridTemplateAreasClass(
+pub(super) fn Areas(map: NamedGridAreaMap, rows: u32, columns: u32) -> ValueRef {
+    Value::Shared(CSSValuePayload::kGridTemplateAreasClass(
         values::CSSGridTemplateAreasValue {
             grid_area_map: map,
             row_count: rows,
             column_count: columns,
         }.into(),
-    )))
+    ))
 }
 pub(super) fn ConsumeAreas<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if stream.Peek().Id() == CSSValueID::kNone {
         stream.ConsumeIncludingWhitespace();
         return Ok(NoneValue());
@@ -153,7 +154,7 @@ fn ConsumeTrackSize<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Option<Rc<Value>>, PropertyParseError> {
+) -> Result<Option<ValueRef>, PropertyParseError> {
     if stream.Peek().Id() == CSSValueID::kSubgrid {
         return Err(unsupported(id, "ConsumeGridTrackList subgrid"));
     }
@@ -173,7 +174,7 @@ fn ConsumeTrackSize<T: TokenStreamTokenizer>(
             if !args.AtEnd() || !args.Release() {
                 return Err(invalid(id));
             }
-            result = values::function(CSSValueID::kMinmax, vec![min, max]);
+            result = values::function_in(CSSValueID::kMinmax, vec![min, max], args.ValueAllocator());
         }
         stream.ConsumeWhitespace();
         return Ok(Some(result));
@@ -201,7 +202,7 @@ fn ConsumeTrackSize<T: TokenStreamTokenizer>(
             if !args.AtEnd() || !args.Release() {
                 return Err(invalid(id));
             }
-            result = values::function(CSSValueID::kFitContent, vec![length]);
+            result = values::function_in(CSSValueID::kFitContent, vec![length], args.ValueAllocator());
         }
         stream.ConsumeWhitespace();
         return Ok(Some(result));
@@ -218,7 +219,7 @@ fn ConsumeGridBreadth<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Option<Rc<Value>>, PropertyParseError> {
+) -> Result<Option<ValueRef>, PropertyParseError> {
     if stream.Peek().GetType() == kDimensionToken && stream.Peek().GetUnitType() == UnitType::kFlex
     {
         let number = stream.Peek().NumericValue();
@@ -226,7 +227,7 @@ fn ConsumeGridBreadth<T: TokenStreamTokenizer>(
             return Err(invalid(id));
         }
         stream.ConsumeIncludingWhitespace();
-        return Ok(Some(values::numeric(number, UnitType::kFlex)));
+        return Ok(Some(values::numeric_in(number, UnitType::kFlex, stream.ValueAllocator())));
     }
     if !(matches!(
         stream.Peek().GetType(),
@@ -256,7 +257,7 @@ fn ConsumeGridBreadth<T: TokenStreamTokenizer>(
 fn ConsumeLineNames<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let names = {
         let mut args = BlockGuard::new(stream);
         args.ConsumeWhitespace();
@@ -293,7 +294,7 @@ pub(super) fn ConsumeTracks<T: TokenStreamTokenizer>(
     mode: CSSParserMode,
     template: bool,
     no_repeat: bool,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     ConsumeTracksWithGridLanes(id, stream, mode, template, no_repeat, false)
 }
 
@@ -305,7 +306,7 @@ fn ConsumeRepeat<T: TokenStreamTokenizer>(
     stream: &mut Stream<T>,
     mode: CSSParserMode,
     subgrid: bool,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let result;
     {
         let mut args = RestoringBlockGuard::new(stream);
@@ -364,21 +365,21 @@ fn ConsumeRepeat<T: TokenStreamTokenizer>(
             return Err(invalid(id));
         }
         result = if let Some(kind) = auto {
-            Rc::new(Value::new(CSSValuePayload::kGridAutoRepeatClass(
+            Value::SharedIn(CSSValuePayload::kGridAutoRepeatClass(
                 values::CSSGridAutoRepeatValue {
                     kind,
                     list: values::CSSValueList::new(entries, values::ListSeparator::Space),
                 }.into(),
-            )))
+            ), args.ValueAllocator())
         } else {
-            Rc::new(Value::new(CSSValuePayload::kGridIntegerRepeatClass(
+            Value::SharedIn(CSSValuePayload::kGridIntegerRepeatClass(
                 values::CSSGridIntegerRepeatValue {
                     repetitions: repetitions.unwrap(),
                     extra_clamp: layout_style::style::grid_area::K_GRID_MAX_TRACKS as u32
                         / repeated_items,
                     list: values::CSSValueList::new(entries, values::ListSeparator::Space),
                 }.into(),
-            )))
+            ), args.ValueAllocator())
         };
     }
     stream.ConsumeWhitespace();
@@ -393,7 +394,7 @@ pub(super) fn ConsumeTracksWithGridLanes<T: TokenStreamTokenizer>(
     template: bool,
     no_repeat: bool,
     is_grid_lanes: bool,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if template && stream.Peek().Id() == CSSValueID::kNone {
         stream.ConsumeIncludingWhitespace();
         return Ok(NoneValue());
@@ -424,7 +425,7 @@ pub(super) fn ConsumeTracksWithGridLanes<T: TokenStreamTokenizer>(
             }
             return Err(invalid(id));
         }
-        return Ok(values::list(tracks, values::ListSeparator::Space));
+        return Ok(values::list_in(tracks, values::ListSeparator::Space, stream.ValueAllocator()));
     }
     let mut tracks = Vec::new();
     while !at_value_end(stream) && !AtSlash(stream) {
@@ -455,12 +456,12 @@ pub(super) fn ConsumeTracksWithGridLanes<T: TokenStreamTokenizer>(
     if tracks.is_empty() {
         return Err(invalid(id));
     }
-    Ok(values::list(tracks, values::ListSeparator::Space))
+    Ok(values::list_in(tracks, values::ListSeparator::Space, stream.ValueAllocator()))
 }
 struct Template {
-    rows: Rc<Value>,
-    columns: Rc<Value>,
-    areas: Rc<Value>,
+    rows: ValueRef,
+    columns: ValueRef,
+    areas: ValueRef,
 }
 // cpp: css_parsing_utils.cc:7207-7284,7607-7671. Failed explicit-track
 // attempts restore before the area/none alternatives or grid auto-flow fallback.
@@ -526,7 +527,7 @@ fn ConsumeTemplate<T: TokenStreamTokenizer>(
             NoneValue()
         };
         return Ok(Some(Template {
-            rows: values::list(tracks, values::ListSeparator::Space),
+            rows: values::list_in(tracks, values::ListSeparator::Space, stream.ValueAllocator()),
             columns: template_columns,
             areas: Areas(map, rows, columns),
         }));
@@ -546,7 +547,7 @@ fn ConsumeImplicitFlow<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     column: bool,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let dense = if stream.Peek().Id() == CSSValueID::kAutoFlow {
         stream.ConsumeIncludingWhitespace();
         let dense = stream.Peek().Id() == CSSValueID::kDense;
@@ -576,7 +577,7 @@ fn ConsumeImplicitFlow<T: TokenStreamTokenizer>(
     if dense {
         items.push(values::identifier(CSSValueID::kDense));
     }
-    Ok(values::list(items, values::ListSeparator::Space))
+    Ok(values::list_in(items, values::ListSeparator::Space, stream.ValueAllocator()))
 }
 pub(super) fn ParseShorthand<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
@@ -596,9 +597,10 @@ pub(super) fn ParseShorthand<T: TokenStreamTokenizer>(
                 out.push(make_expanded(
                     kGridAutoFlow,
                     id,
-                    values::list(
+                    values::list_in(
                         vec![values::identifier(CSSValueID::kRow)],
                         values::ListSeparator::Space,
+                        stream.ValueAllocator(),
                     ),
                     true,
                 ));

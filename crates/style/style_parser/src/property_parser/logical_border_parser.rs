@@ -32,6 +32,7 @@
 //   76-81,88-93,131-133,144-146,194-196,336-359;
 // omitted DCHECK 80,91. No second computed style border application is introduced.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use super::*;
 
 pub(super) fn IsShorthand(id: CSSPropertyID) -> bool {
@@ -68,7 +69,7 @@ pub(super) fn ParseShorthand<T: TokenStreamTokenizer>(
         kBorderInlineStart
     };
     let components = ShorthandFor(start);
-    let mut parsed: [Option<Rc<Value>>; 3] = [None, None, None];
+    let mut parsed: [Option<ValueRef>; 3] = [None, None, None];
     while parsed.iter().any(Option::is_none) {
         let mut found = false;
         let mut pending = None;

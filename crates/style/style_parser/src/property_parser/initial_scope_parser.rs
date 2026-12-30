@@ -27,13 +27,14 @@
 // Shared extended math expression parser, GC, CSSOM serialization and layout
 // runtime bodies are outside this selected source audit; partial != complete.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use super::*;
 
 fn Size<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let size = ConsumeLiteral(id, s, mode, Grammar::Number { nonnegative: true })?;
     // css_parsing_utils.cc:9080-9084,9096-9100. Only literal numbers are
     // checked here; mathematical values retain their nonnegative range.
@@ -47,7 +48,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     use CSSValueID::*;
     match id {
         CSSPropertyID::kTriggerScope => anchor_parser::ConsumeNameScope(id, s),
@@ -82,7 +83,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
             if matches!(s.Peek().Id(), kDrop | kRaise) {
                 let kind = values::identifier(s.ConsumeIncludingWhitespace().Id());
                 let size = Size(id, s, mode)?;
-                return Ok(values::list(vec![size, kind], values::ListSeparator::Space));
+                return Ok(values::list_in(vec![size, kind], values::ListSeparator::Space, s.ValueAllocator()));
             }
             let size = Size(id, s, mode)?;
             let mut list = vec![size];
@@ -97,7 +98,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
                     Err(e) => return Err(e),
                 }
             }
-            Ok(values::list(list, values::ListSeparator::Space))
+            Ok(values::list_in(list, values::ListSeparator::Space, s.ValueAllocator()))
         }
         _ => Err(unsupported(
             id,

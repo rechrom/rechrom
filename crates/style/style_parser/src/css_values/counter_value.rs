@@ -1,10 +1,11 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! css_counter_value.h:41-83; css_counter_value.cc:14-33.
+use crate::css_value::ValueRef;
 use super::*;
 
 pub struct CSSCounterValue {
-    pub identifier: Rc<Value>,
-    pub value: Option<Rc<Value>>,
+    pub identifier: ValueRef,
+    pub value: Option<ValueRef>,
     pub is_reversed: bool,
 }
 impl CSSValueSubclass for CSSCounterValue {
@@ -39,12 +40,12 @@ impl CSSValueRandom for CSSCounterValue {
                 .is_some_and(|value| value.HasRandomFunctions())
     }
 }
-pub fn counter(identifier: Rc<Value>, value: Option<Rc<Value>>, is_reversed: bool) -> Rc<Value> {
-    Rc::new(Value::new(CSSValuePayload::kCounterClass(
+pub fn counter(identifier: ValueRef, value: Option<ValueRef>, is_reversed: bool) -> ValueRef {
+    Value::Shared(CSSValuePayload::kCounterClass(
         CSSCounterValue {
             identifier,
             value,
             is_reversed,
         },
-    )))
+    ))
 }

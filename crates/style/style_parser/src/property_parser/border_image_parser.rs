@@ -1,13 +1,14 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Chromium border-image longhands/components/shorthand token consumers.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use super::*;
 use crate::css_border_image_slice_value::{quad, slice};
 
 fn Repeat<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
-) -> Result<Option<Rc<Value>>, PropertyParseError> {
+) -> Result<Option<ValueRef>, PropertyParseError> {
     let valid = |k| {
         matches!(
             k,
@@ -24,20 +25,20 @@ fn Repeat<T: TokenStreamTokenizer>(
         first.clone()
     };
     let _ = id;
-    Ok(Some(Rc::new(Value::new(CSSValuePayload::kValuePairClass(
+    Ok(Some(Value::SharedIn(CSSValuePayload::kValuePairClass(
         values::CSSValuePair {
             first,
             second,
             drop_identical: true,
         },
-    )))))
+    ), s.ValueAllocator())))
 }
 // css_parsing_utils.cc:5663-5699 uses percent then number, with the same
 // category-restoring typed math consumer used by animation numeric probes.
 fn SliceSide<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
-) -> Result<Option<Rc<Value>>, PropertyParseError> {
+) -> Result<Option<ValueRef>, PropertyParseError> {
     use crate::{
         css_math_expression_node::CalculationResultCategory as C,
         css_math_function_value::ValueRange as R,
@@ -50,15 +51,16 @@ fn SliceSide<T: TokenStreamTokenizer>(
             return Ok(Some(v));
         }
         if s.Peek().GetType() == token && s.Peek().NumericValue() >= 0.0 {
-            return Ok(Some(values::numeric(
+            return Ok(Some(values::numeric_in(
                 s.ConsumeIncludingWhitespace().NumericValue(),
                 unit,
+                s.ValueAllocator(),
             )));
         }
     }
     Ok(None)
 }
-fn Sides(values: Vec<Rc<Value>>) -> [Rc<Value>; 4] {
+fn Sides(values: Vec<ValueRef>) -> [ValueRef; 4] {
     let top = values[0].clone();
     let right = values.get(1).cloned().unwrap_or_else(|| top.clone());
     let bottom = values.get(2).cloned().unwrap_or_else(|| top.clone());
@@ -69,7 +71,7 @@ fn Slice<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     default_fill: bool,
-) -> Result<Option<Rc<Value>>, PropertyParseError> {
+) -> Result<Option<ValueRef>, PropertyParseError> {
     let fill = s.Peek().Id() == CSSValueID::kFill;
     if fill {
         s.ConsumeIncludingWhitespace();
@@ -102,7 +104,7 @@ fn Quad<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     width: bool,
-) -> Result<Option<Rc<Value>>, PropertyParseError> {
+) -> Result<Option<ValueRef>, PropertyParseError> {
     use crate::{
         css_math_expression_node::CalculationResultCategory as C,
         css_math_function_value::ValueRange as R,
@@ -113,9 +115,10 @@ fn Quad<T: TokenStreamTokenizer>(
         {
             v
         } else if s.Peek().GetType() == kNumberToken && s.Peek().NumericValue() >= 0.0 {
-            values::numeric(
+            values::numeric_in(
                 s.ConsumeIncludingWhitespace().NumericValue(),
                 UnitType::kNumber,
+                s.ValueAllocator(),
             )
         } else if width && s.Peek().Id() == CSSValueID::kAuto {
             values::identifier(s.ConsumeIncludingWhitespace().Id())
@@ -144,11 +147,11 @@ fn Quad<T: TokenStreamTokenizer>(
 }
 #[derive(Default)]
 struct Components {
-    source: Option<Rc<Value>>,
-    slice: Option<Rc<Value>>,
-    width: Option<Rc<Value>>,
-    outset: Option<Rc<Value>>,
-    repeat: Option<Rc<Value>>,
+    source: Option<ValueRef>,
+    slice: Option<ValueRef>,
+    width: Option<ValueRef>,
+    outset: Option<ValueRef>,
+    repeat: Option<ValueRef>,
 }
 // css_parsing_utils.cc:5596-5648. Each component is consumed once; slash
 // width/outset belong to the slice component and absent pieces stay absent.
@@ -216,7 +219,7 @@ pub(super) fn Consume<
     s: &mut Stream<T>,
     mode: CSSParserMode,
     context: &CSSParserContext,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     use CSSPropertyID::*;
     match id {
         kBorderImageSource | kWebkitMaskBoxImageSource => {
@@ -244,7 +247,7 @@ pub(super) fn ConsumeWebkitBorderImage<
     s: &mut Stream<T>,
     mode: CSSParserMode,
     context: &CSSParserContext,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let c = Components(id, s, mode, context, true)?;
     let mut list = Vec::new();
     if let Some(v) = c.source {
@@ -252,14 +255,14 @@ pub(super) fn ConsumeWebkitBorderImage<
     }
     if c.width.is_some() || c.outset.is_some() {
         let slash = c.slice.into_iter().chain(c.width).chain(c.outset).collect();
-        list.push(values::list(slash, values::ListSeparator::Slash));
+        list.push(values::list_in(slash, values::ListSeparator::Slash, s.ValueAllocator()));
     } else if let Some(v) = c.slice {
         list.push(v);
     }
     if let Some(v) = c.repeat {
         list.push(v);
     }
-    Ok(values::list(list, values::ListSeparator::Space))
+    Ok(values::list_in(list, values::ListSeparator::Space, s.ValueAllocator()))
 }
 pub(super) fn ParseShorthand<
     T: TokenStreamTokenizer,
@@ -293,17 +296,17 @@ pub(super) fn ParseShorthand<
     }
     // shorthands_custom.cc:772-817; source InitialValue payloads, rather than
     // shorthand implicit flags. Omitted components reset real computed style fields.
-    let hundred = values::numeric(100.0, UnitType::kPercentage);
-    let one = values::numeric(1.0, UnitType::kNumber);
-    let zero = values::numeric(0.0, UnitType::kNumber);
+    let hundred = values::numeric_in(100.0, UnitType::kPercentage, s.ValueAllocator());
+    let one = values::numeric_in(1.0, UnitType::kNumber, s.ValueAllocator());
+    let zero = values::numeric_in(0.0, UnitType::kNumber, s.ValueAllocator());
     let stretch = values::identifier(CSSValueID::kStretch);
-    let initial_repeat = Rc::new(Value::new(CSSValuePayload::kValuePairClass(
+    let initial_repeat = Value::SharedIn(CSSValuePayload::kValuePairClass(
         values::CSSValuePair {
             first: stretch.clone(),
             second: stretch,
             drop_identical: true,
         },
-    )));
+    ), s.ValueAllocator());
     for (property, value, initial) in [
         (
             CSSPropertyID::kBorderImageSource,

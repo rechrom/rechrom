@@ -1,4 +1,5 @@
 //! CSSRepeatValue: css_repeat_value.h:20-49/.cc:11-60, Chromium 6c1d401fcca5.
+use crate::css_value::ValueRef;
 use crate::{
     css_value::{CSSValuePayload, CSSValueRandom, CSSValueSubclass},
     css_values::{CSSValueList, Value},
@@ -6,11 +7,11 @@ use crate::{
 use foundation::String;
 use std::rc::Rc;
 pub struct CSSRepeatValue {
-    repetitions: Option<Rc<Value>>,
-    values: Rc<Value>,
+    repetitions: Option<ValueRef>,
+    values: ValueRef,
 }
 impl CSSRepeatValue {
-    pub fn new(repetitions: Option<Rc<Value>>, values: Rc<Value>) -> Self {
+    pub fn new(repetitions: Option<ValueRef>, values: ValueRef) -> Self {
         assert!(values.IsValueList());
         assert!(repetitions
             .as_ref()
@@ -29,7 +30,7 @@ impl CSSRepeatValue {
     /// The shared repetitions value (`None` for `auto`), for callers that
     /// rebuild a repeat() around the same count (ComputedStyleUtils::
     /// ValueForGapDecorationRuleShorthand).
-    pub fn RepetitionsValue(&self) -> Option<&Rc<Value>> {
+    pub fn RepetitionsValue(&self) -> Option<&ValueRef> {
         self.repetitions.as_ref()
     }
     pub fn IsAutoRepeatValue(&self) -> bool {
@@ -69,8 +70,8 @@ impl CSSValueRandom for CSSRepeatValue {
             || self.values.HasRandomFunctions()
     }
 }
-pub fn repeat(repetitions: Option<Rc<Value>>, values: Rc<Value>) -> Rc<Value> {
-    Rc::new(Value::new(CSSValuePayload::kRepeatClass(
+pub fn repeat(repetitions: Option<ValueRef>, values: ValueRef) -> ValueRef {
+    Value::Shared(CSSValuePayload::kRepeatClass(
         CSSRepeatValue::new(repetitions, values),
-    )))
+    ))
 }

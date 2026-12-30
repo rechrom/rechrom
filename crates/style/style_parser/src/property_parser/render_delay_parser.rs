@@ -17,19 +17,20 @@
 //! 7703-7708,7725-7733,8240-8245,8261-8266,8268-8281,9364-9372,9393-9401;
 //! style_builder_converter.cc:228-268,1835-1844,1942-1951,3891-3895;
 //! css_dynamic_range_limit_mix_value.h:18-25,27,31-36,39-40;
-//! .cc:14-27,29-42,44-56. The production Rc<Value> owner retains child values;
+//! .cc:14-27,29-42,44-56. The production ValueRef owner retains child values;
 //! Blink GC Trace methods are outside the selected owner-method count.
 //! reused computed style flow_tolerance.h:20-31,33-50; style_interest_delay.h:17-25,28-34;
 //! cc/paint/paint_flags.h:95-100,104-123,130-131 (runtime HDR methods excluded).
 //! Runtime defaults: platform/runtime_enabled_features.json5:1615-1616 stable,
 //! 1641-1643 experimental. InterestDelay has no runtime flag in css_properties.json5.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use super::*;
 pub(super) fn Consume<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     style_model::match_css_property!(id, {
         CSSPropertyID::kDynamicRangeLimit => Limit(id, s),
         CSSPropertyID::kFlowTolerance => ConsumeLiteral(
@@ -55,7 +56,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
 fn Limit<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if matches!(
         s.Peek().Id(),
         CSSValueID::kStandard | CSSValueID::kNoLimit | CSSValueID::kConstrained
@@ -86,9 +87,10 @@ fn Limit<T: TokenStreamTokenizer>(
             {
                 return Err(invalid(id));
             }
-            values::numeric(
+            values::numeric_in(
                 guard.ConsumeIncludingWhitespace().NumericValue(),
                 UnitType::kPercentage,
+                guard.ValueAllocator(),
             )
         };
         if let CSSValuePayload::kNumericLiteralClass(n) = percentage.Payload() {
@@ -112,14 +114,15 @@ fn Limit<T: TokenStreamTokenizer>(
     guard.Release();
     drop(guard);
     s.ConsumeWhitespace();
-    Ok(Rc::new(Value::new(
+    Ok(Value::SharedIn(
         CSSValuePayload::kDynamicRangeLimitMixClass(
             crate::css_dynamic_range_limit_mix_value::CSSDynamicRangeLimitMixValue::new(
                 limits,
                 percentages,
             ).into(),
         ),
-    )))
+        s.ValueAllocator(),
+    ))
 }
 #[cfg(test)]
 mod tests {

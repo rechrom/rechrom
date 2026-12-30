@@ -1,6 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Canonical stable grid values; track construction is shared with the converter.
 #![allow(non_snake_case)]
+use style_parser::css_value::ValueRef;
 use super::*;
 use crate::css_values::ListSeparator;
 use crate::resolver::position_repeat_application::ConvertLength;
@@ -92,7 +93,7 @@ fn Position(
 fn List(
     id: CSSPropertyID,
     v: &Value,
-) -> std::result::Result<&[std::rc::Rc<Value>], LonghandApplicationError> {
+) -> std::result::Result<&[ValueRef], LonghandApplicationError> {
     match v.Payload() {
         CSSValuePayload::kValueListClass(list)
             if list.separator == ListSeparator::Space && !list.values.is_empty() =>

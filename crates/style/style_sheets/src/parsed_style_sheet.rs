@@ -5,6 +5,7 @@
 //! does not exist at this revision).
 //! Source ranges come from the parser's SourceObserver calls, never a brace walker.
 #![allow(non_snake_case, unused_variables)]
+use style_parser::css_value::ValueRef;
 use foundation::StableSort;
 use memory_allocator::MemoryAllocator;
 use style_model::css_registry::{CSSModule, CSS_REGISTRY};
@@ -1671,7 +1672,7 @@ fn ParseFontFaceDescriptor(
     text: &String,
     source_offset: u32,
     context: &CSSParserContext,
-) -> Result<Rc<values::Value>, DiagnosticKind> {
+) -> Result<ValueRef, DiagnosticKind> {
     use style_parser::font_face_descriptors as font;
     let kind = |kind| match kind {
         font::DiagnosticKind::Invalid => DiagnosticKind::Invalid,
@@ -1822,9 +1823,12 @@ impl CSSParserImpl<'_> {
         context: Option<&CSSParserContext>,
         properties: &mut Vec<CSSPropertyValue>,
         rule: RuleType,
+        owner: &MemoryAllocator,
     ) {
         let text = ConsumeOriginalComponentValue(stream);
-        match crate::parser::property_parser::ParsePropertyWithContext(property, &text, false, context.unwrap()) {
+        match crate::parser::property_parser::ParsePropertyWithContextIn(
+            property, &text, false, context.unwrap(), owner,
+        ) {
             Ok(parsed) if allow_important || parsed.iter().all(|value| !value.IsImportant()) => properties.extend(parsed),
             Ok(_) => {},
             // cpp: css_parser_impl.cc:3366-3378. A generated property whose
@@ -1852,7 +1856,7 @@ impl CSSParserImpl<'_> {
         context: &CSSParserContext,
         allow_important: bool,
         important: &mut bool,
-    ) -> Option<Rc<crate::css_value::CSSValue>> {
+    ) -> Option<ValueRef> {
         let saved = stream.Save();
         let text = ConsumeOriginalComponentValue(stream);
         let result = crate::parser::property_parser::ParseCustomPropertyWithContext(
@@ -1906,15 +1910,17 @@ impl CSSParserImpl<'_> {
     pub fn NewCSSUnparsedDeclarationValue(
         data: Rc<CSSVariableData>,
         context: &CSSParserContext,
-    ) -> Rc<crate::css_value::CSSValue> {
-        Rc::new(values::Value::new(
+        owner: &MemoryAllocator,
+    ) -> ValueRef {
+        values::Value::SharedIn(
             CSSValuePayload::kUnparsedDeclarationClass(values::CSSUnparsedDeclarationValue {
                 data,
                 mode: context.Mode(),
                 base_url: context.BaseURL().clone(),
                 resource_fetch_restriction: context.ResourceFetchRestriction(),
             }),
-        ))
+            owner,
+        )
     }
     pub fn VisitedColumnRuleColorFeature() -> Feature {
         Feature::Property
@@ -2332,7 +2338,7 @@ impl CSSParserImpl<'_> {
     pub fn ConsumeFontFamily<T: TokenStreamTokenizer>(
         stream: &mut CSSParserTokenStream<'_, T>,
         context: &CSSParserContext,
-    ) -> Option<Vec<Rc<crate::css_value::CSSValue>>> {
+    ) -> Option<Vec<ValueRef>> {
         crate::parser::property_parser::ConsumeFontFamily(stream).ok()
     }
     pub fn FontFamilyValue(
@@ -2343,7 +2349,7 @@ impl CSSParserImpl<'_> {
     pub fn ConsumeNonNegativeIntegerOrNumberCalc<T: TokenStreamTokenizer>(
         stream: &mut CSSParserTokenStream<'_, T>,
         context: &CSSParserContext,
-    ) -> Option<Rc<crate::css_value::CSSValue>> {
+    ) -> Option<ValueRef> {
         let start = stream.LookAheadOffset();
         match crate::parser::property_parser::ConsumeNonNegativeIntegerOrNumberCalc(
             stream,
@@ -2471,7 +2477,7 @@ impl CSSParserImpl<'_> {
         syntax: &ParserSyntax,
         context: &CSSParserContext,
         name: &String,
-    ) -> Option<Option<Rc<crate::css_value::CSSValue>>> {
+    ) -> Option<Option<ValueRef>> {
         match crate::property_registration::ConvertInitial(value, syntax) {
             Ok(value) => Some(value),
             Err(crate::css_syntax_definition::SyntaxValueError::Unsupported(_)) => {
@@ -3130,7 +3136,7 @@ mod tests {
     fn property(
         properties: &CSSPropertyValueSetRuleHandle,
         id: CSSPropertyID,
-    ) -> Option<Rc<values::Value>> {
+    ) -> Option<ValueRef> {
         CSSPropertyValueSetRuleHandle::GetPropertyCSSValue(properties, id)
     }
     #[test]

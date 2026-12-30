@@ -882,7 +882,7 @@ impl CSSParserImpl<'_> {
             ) else {
                 return false;
             };
-            CSSParserImpl::NewCSSUnparsedDeclarationValue(data, context)
+            CSSParserImpl::NewCSSUnparsedDeclarationValue(data, context, &self.allocator)
         };
         self.parsed_properties_.push(CSSPropertyValue::new(
             &crate::css_property_name::CSSPropertyName::custom(name.clone()),
@@ -912,6 +912,7 @@ impl CSSParserImpl<'_> {
             self.context_,
             &mut self.parsed_properties_,
             rule,
+            &self.allocator,
         );
     }
     // cpp: css_parser_impl.h:181-186; css_parser_impl.cc:207-227

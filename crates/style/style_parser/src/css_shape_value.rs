@@ -1,16 +1,15 @@
 //! Source css_shape_value.h:28-203 and css_shape_value.cc:20-168.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use crate::{
     css_value::{CSSValueRandom, CSSValueSubclass},
     css_value_keywords::CSSValueID,
-    css_values::Value,
 };
 use foundation::{svg_path_byte_stream::SvgPathCommand, String, WindRule};
-use std::rc::Rc;
 #[derive(PartialEq)]
 pub enum CSSShapeEndPoint {
-    Pair([Rc<Value>; 2]),
-    Axis(Rc<Value>),
+    Pair([ValueRef; 2]),
+    Axis(ValueRef),
 }
 impl CSSShapeEndPoint {
     fn CSSText(&self) -> std::string::String {
@@ -29,12 +28,12 @@ impl CSSShapeEndPoint {
 #[derive(PartialEq)]
 pub struct CSSShapeControlPoint {
     pub origin: CSSValueID,
-    pub point: [Rc<Value>; 2],
+    pub point: [ValueRef; 2],
 }
 #[derive(PartialEq)]
 pub struct CSSShapeArc {
-    pub angle: Rc<Value>,
-    pub radius: [Rc<Value>; 2],
+    pub angle: ValueRef,
+    pub radius: [ValueRef; 2],
     pub direction_agnostic: bool,
     pub large: bool,
     pub sweep: bool,
@@ -136,7 +135,7 @@ impl CSSShapeCommand {
 }
 pub struct CSSShapeValue {
     pub wind_rule: WindRule,
-    pub origin: [Rc<Value>; 2],
+    pub origin: [ValueRef; 2],
     pub commands: Vec<CSSShapeCommand>,
 }
 impl CSSValueSubclass for CSSShapeValue {

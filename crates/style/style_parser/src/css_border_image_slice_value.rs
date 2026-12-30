@@ -1,12 +1,12 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Canonical typed CSSQuadValue and CSSBorderImageSliceValue payloads.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use crate::{
     css_value::{CSSValuePayload, CSSValueRandom, CSSValueSubclass},
     css_values::Value,
 };
 use foundation::String;
-use std::rc::Rc;
 
 // css_quad_value.h:34-83; .cc:13-53. Border-image consumers use quad
 // serialization; the rect form is retained for the actual source subclass.
@@ -16,7 +16,7 @@ pub enum TypeForSerialization {
     kSerializeAsQuad,
 }
 pub struct CSSQuadValue {
-    pub sides: [Rc<Value>; 4], // top, right, bottom, left
+    pub sides: [ValueRef; 4], // top, right, bottom, left
     pub serialization_type: TypeForSerialization,
 }
 impl CSSValueSubclass for CSSQuadValue {
@@ -58,15 +58,15 @@ impl CSSValueRandom for CSSQuadValue {
         self.sides.iter().any(|v| v.HasRandomFunctions())
     }
 }
-pub fn quad(sides: [Rc<Value>; 4]) -> Rc<Value> {
-    Rc::new(Value::new(CSSValuePayload::kQuadClass(CSSQuadValue {
+pub fn quad(sides: [ValueRef; 4]) -> ValueRef {
+    Value::Shared(CSSValuePayload::kQuadClass(CSSQuadValue {
         sides,
         serialization_type: TypeForSerialization::kSerializeAsQuad,
-    })))
+    }))
 }
 // css_border_image_slice_value.h:35-62; .cc:41-65.
 pub struct CSSBorderImageSliceValue {
-    pub slices: Rc<Value>,
+    pub slices: ValueRef,
     pub fill: bool,
 }
 impl CSSValueSubclass for CSSBorderImageSliceValue {
@@ -86,9 +86,9 @@ impl CSSValueRandom for CSSBorderImageSliceValue {
         self.slices.HasRandomFunctions()
     }
 }
-pub fn slice(slices: Rc<Value>, fill: bool) -> Rc<Value> {
+pub fn slice(slices: ValueRef, fill: bool) -> ValueRef {
     assert!(matches!(slices.Payload(), CSSValuePayload::kQuadClass(_)));
-    Rc::new(Value::new(CSSValuePayload::kBorderImageSliceClass(
+    Value::Shared(CSSValuePayload::kBorderImageSliceClass(
         CSSBorderImageSliceValue { slices, fill },
-    )))
+    ))
 }

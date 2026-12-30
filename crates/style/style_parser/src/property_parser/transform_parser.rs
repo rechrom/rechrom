@@ -1,6 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Typed Transform/Translate/Rotate/Scale/Perspective consumers.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use super::*;
 use crate::css_math_expression_node::CalculationResultCategory as C;
 use crate::css_math_function_value::ValueRange as R;
@@ -27,7 +28,7 @@ fn ConsumeArgument<T: TokenStreamTokenizer>(
     stream: &mut Stream<T>,
     mode: CSSParserMode,
     argument: Argument,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if IsMathFunction(stream) {
         let (categories, range): (&[C], R) = match argument {
             Argument::Number => (&[C::Number], R::All),
@@ -47,9 +48,10 @@ fn ConsumeArgument<T: TokenStreamTokenizer>(
             ConsumeLiteral(id, stream, mode, Grammar::Number { nonnegative: false })
         }
         Argument::NumberOrPercent if stream.Peek().GetType() == kPercentageToken => {
-            Ok(values::numeric(
+            Ok(values::numeric_in(
                 stream.ConsumeIncludingWhitespace().NumericValue() / 100.0,
                 UnitType::kNumber,
+                stream.ValueAllocator(),
             ))
         }
         Argument::NumberOrPercent => ConsumeArgument(id, stream, mode, Argument::Number),
@@ -68,7 +70,7 @@ fn ConsumeArgument<T: TokenStreamTokenizer>(
             let token = stream.Peek();
             if token.GetType() == kNumberToken && zero && token.NumericValue() == 0.0 {
                 stream.ConsumeIncludingWhitespace();
-                return Ok(values::numeric(0.0, UnitType::kDegrees));
+                return Ok(values::numeric_in(0.0, UnitType::kDegrees, stream.ValueAllocator()));
             }
             let unit = token.GetUnitType();
             if token.GetType() != kDimensionToken
@@ -82,9 +84,10 @@ fn ConsumeArgument<T: TokenStreamTokenizer>(
             {
                 return Err(invalid(id));
             }
-            Ok(values::numeric(
+            Ok(values::numeric_in(
                 stream.ConsumeIncludingWhitespace().NumericValue(),
                 unit,
+                stream.ValueAllocator(),
             ))
         }
     }
@@ -95,7 +98,7 @@ pub(super) fn ConsumeAngle<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Option<Rc<Value>>, PropertyParseError> {
+) -> Result<Option<ValueRef>, PropertyParseError> {
     if IsMathFunction(s) {
         return ConsumeAnimationNumericMath(id, s, C::Angle, R::All);
     }
@@ -137,7 +140,7 @@ fn ConsumePerspective<T: TokenStreamTokenizer>(
     stream: &mut Stream<T>,
     mode: CSSParserMode,
     alias: bool,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if stream.Peek().Id() == CSSValueID::kNone {
         return Ok(values::identifier(stream.ConsumeIncludingWhitespace().Id()));
     }
@@ -147,7 +150,7 @@ fn ConsumePerspective<T: TokenStreamTokenizer>(
             return Err(invalid(id));
         }
         stream.ConsumeIncludingWhitespace();
-        return Ok(values::numeric(n, UnitType::kPixels));
+        return Ok(values::numeric_in(n, UnitType::kPixels, stream.ValueAllocator()));
     }
     if alias && IsMathFunction(stream) {
         let value = ConsumeMath(id, stream, &[C::Length, C::Number], R::NonNegative)?;
@@ -163,9 +166,10 @@ fn ConsumePerspective<T: TokenStreamTokenizer>(
             let known = math.ComputeValue(&mut no_lengths, None).map_err(|_| {
                 unsupported(id, "ConsumePerspective GetValueIfKnown length context")
             })?;
-            return Ok(values::numeric(
+            return Ok(values::numeric_in(
                 crate::css_value_clamping_utils::CSSValueClampingUtils::ClampDouble(known),
                 UnitType::kPixels,
+                stream.ValueAllocator(),
             ));
         }
         return Ok(value);
@@ -178,7 +182,7 @@ fn ConsumeTransformFunction<T: TokenStreamTokenizer>(
     stream: &mut Stream<T>,
     mode: CSSParserMode,
     alias: bool,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     use CSSValueID::*;
     let function = stream.Peek().FunctionId().ok_or_else(|| invalid(id))?;
     let (arguments, optional): (Vec<Argument>, bool) = match function {
@@ -243,7 +247,7 @@ fn ConsumeTransformFunction<T: TokenStreamTokenizer>(
         guard.Release();
     }
     stream.ConsumeWhitespace();
-    Ok(values::function(function, values_))
+    Ok(values::function_in(function, values_, stream.ValueAllocator()))
 }
 fn Known(value: &Value) -> Option<f64> {
     match value.Payload() {
@@ -265,7 +269,7 @@ fn ConsumeRotate<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let mut angle = if MatchesArgument(stream, Argument::Angle(false)) && !IsMathFunction(stream) {
         Some(ConsumeArgument(id, stream, mode, Argument::Angle(false))?)
     } else {
@@ -288,9 +292,10 @@ fn ConsumeRotate<T: TokenStreamTokenizer>(
     if matches!(named, CSSValueID::kX | CSSValueID::kY | CSSValueID::kZ) {
         stream.ConsumeIncludingWhitespace();
         for axis in [CSSValueID::kX, CSSValueID::kY, CSSValueID::kZ] {
-            dimensions.push(values::numeric(
+            dimensions.push(values::numeric_in(
                 if axis == named { 1.0 } else { 0.0 },
                 UnitType::kNumber,
+                stream.ValueAllocator(),
             ));
         }
     } else if MatchesArgument(stream, Argument::Number) {
@@ -307,7 +312,7 @@ fn ConsumeRotate<T: TokenStreamTokenizer>(
     {
         for index in 0..3 {
             if numbers[index] < 0.0 && (0..3).all(|other| other == index || numbers[other] == 0.0) {
-                dimensions[index] = values::numeric(1.0, UnitType::kNumber);
+                dimensions[index] = values::numeric_in(1.0, UnitType::kNumber, stream.ValueAllocator());
                 negative_axis = true;
                 break;
             }
@@ -320,7 +325,7 @@ fn ConsumeRotate<T: TokenStreamTokenizer>(
     if negative_axis {
         angle = match angle.Payload() {
             CSSValuePayload::kNumericLiteralClass(n) => {
-                values::numeric(-n.DoubleValue(), n.GetType())
+                values::numeric_in(-n.DoubleValue(), n.GetType(), stream.ValueAllocator())
             }
             CSSValuePayload::kMathFunctionClass(m) => values::math(
                 crate::css_math_expression_node::CSSMathExpressionNode::Operation {
@@ -345,18 +350,18 @@ fn ConsumeRotate<T: TokenStreamTokenizer>(
     if !dimensions.is_empty() {
         let axis = values::CSSAxisValue::new(dimensions);
         if axis.axis_name != CSSValueID::kZ {
-            list.push(Rc::new(Value::new(CSSValuePayload::kAxisClass(axis))));
+            list.push(Value::SharedIn(CSSValuePayload::kAxisClass(axis), stream.ValueAllocator()));
         }
     }
     list.push(angle);
-    Ok(values::list(list, values::ListSeparator::Space))
+    Ok(values::list_in(list, values::ListSeparator::Space, stream.ValueAllocator()))
 }
 pub(super) fn Consume<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
     alias: bool,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if stream.Peek().Id() == CSSValueID::kNone {
         return Ok(values::identifier(stream.ConsumeIncludingWhitespace().Id()));
     }
@@ -377,7 +382,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
         if functions.is_empty() {
             return Err(invalid(id));
         }
-        return Ok(values::list(functions, values::ListSeparator::Space));
+        return Ok(values::list_in(functions, values::ListSeparator::Space, stream.ValueAllocator()));
     }
     let arguments = if id == CSSPropertyID::kTranslate {
         [
@@ -402,7 +407,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
                 z = None;
             }
             if Known(&y) == Some(0.0) && !HasPercentage(&y) && z.is_none() {
-                return Ok(values::list(list, values::ListSeparator::Space));
+                return Ok(values::list_in(list, values::ListSeparator::Space, stream.ValueAllocator()));
             }
             list.push(y);
             if let Some(z) = z {
@@ -415,5 +420,5 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
             list.push(y);
         }
     }
-    Ok(values::list(list, values::ListSeparator::Space))
+    Ok(values::list_in(list, values::ListSeparator::Space, stream.ValueAllocator()))
 }

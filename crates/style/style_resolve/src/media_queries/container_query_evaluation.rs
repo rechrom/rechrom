@@ -3,6 +3,7 @@
 //! the sheet layer's DocumentMediaValues and ContainerState
 //! (style_sheets::media_queries::media_values_dynamic): style() and
 //! anchored() features read the container's computed custom properties.
+use style_parser::css_value::ValueRef;
 use style_sheets::media_queries::{
     color_space_gamut::ColorSpaceGamut,
     device_posture_provider::DevicePostureType,
@@ -50,7 +51,7 @@ pub use style_sheets::media_queries::media_values_dynamic::{
 /// These required methods retain syntax/initial/inheritance semantics outside
 /// the evaluator and supply its real CSSValueFromComputedStyle read.
 pub struct RegisteredContainerPropertyResult {
-    pub value: Option<Rc<Value>>,
+    pub value: Option<ValueRef>,
     pub conversion_flags: u32,
     pub has_random: bool,
     pub unsupported: Option<&'static str>,
@@ -327,7 +328,7 @@ impl<'a> ContainerStyleResolver<'a> {
     pub fn EqualsIgnoringAttrTainting(&self, a: &CSSVariableData, b: &CSSVariableData) -> bool {
         a.original_text == b.original_text
     }
-    pub fn ComputedPropertyValue(&self, name: &AtomicString) -> Option<Rc<Value>> {
+    pub fn ComputedPropertyValue(&self, name: &AtomicString) -> Option<ValueRef> {
         if self
             .registered
             .is_some_and(|r| r.Registration(&name.Utf8()).is_some())
@@ -487,7 +488,7 @@ fn NumericOperand(value: &Operand) -> Option<MediaQueryExpValue<CSSNumericLitera
         MediaQueryExpValue::Id(id) => MediaQueryExpValue::Id(id),
         MediaQueryExpValue::Value(v) => match v.Payload() {
             CSSValuePayload::kNumericLiteralClass(v) => {
-                MediaQueryExpValue::Value(Rc::new(v.clone()))
+                MediaQueryExpValue::Value(Rc::new_in(v.clone(), Default::default()))
             }
             _ => return None,
         },
@@ -498,7 +499,10 @@ fn NumericOperand(value: &Operand) -> Option<MediaQueryExpValue<CSSNumericLitera
             let CSSValuePayload::kNumericLiteralClass(b) = pair.1.Payload() else {
                 return None;
             };
-            MediaQueryExpValue::Ratio(Rc::new((Rc::new(a.clone()), Rc::new(b.clone()))))
+            MediaQueryExpValue::FromRatio(
+                Rc::new_in(a.clone(), Default::default()),
+                Rc::new_in(b.clone(), Default::default()),
+            )
         }
     })
 }

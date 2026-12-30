@@ -24,6 +24,7 @@
 // CSSPropertyValueSetState retains the exact eight-byte packed base state.
 // Property storage below is backed by real CSSPropertyValue/CSSValue payloads.
 
+use crate::css_value::ValueRef;
 use crate::at_rule_descriptors::{AtRuleDescriptorID, AtRuleDescriptorIDAsCSSPropertyID};
 use crate::css_parser_mode::CSSParserMode;
 use crate::css_property_names::CSSPropertyID;
@@ -441,7 +442,7 @@ impl CSSPropertyValueSet {
     pub fn GetPropertyValueRef<'a>(
         &self,
         key: impl Into<PropertyKey<'a>>,
-    ) -> Option<Rc<CSSValue>> {
+    ) -> Option<ValueRef> {
         let i = self.FindPropertyIndex(key);
         if i < 0 {
             None
@@ -854,7 +855,7 @@ impl MutableCSSPropertyValueSet {
     }
     // cpp: css_property_value_set.cc:627-651. This streamlined overload does
     // not remove all-affected properties and does not perform equality checks.
-    pub fn SetLonghandPropertyValue(&mut self, id: CSSPropertyID, value: Rc<CSSValue>) {
+    pub fn SetLonghandPropertyValue(&mut self, id: CSSPropertyID, value: ValueRef) {
         debug_assert!(ShorthandForProperty(id).is_empty());
         let property =
             CSSPropertyValue::new(&CSSPropertyName::new(id), value, false, false, 0, false);
@@ -893,7 +894,7 @@ impl MutableCSSPropertyValueSet {
     pub fn SetPropertyName(
         &mut self,
         name: &CSSPropertyName,
-        value: Rc<CSSValue>,
+        value: ValueRef,
         important: bool,
     ) {
         if name.IsCustomProperty() {
@@ -904,7 +905,7 @@ impl MutableCSSPropertyValueSet {
             self.SetProperty(name.Id(), value, important);
         }
     }
-    pub fn SetProperty(&mut self, id: CSSPropertyID, value: Rc<CSSValue>, important: bool) {
+    pub fn SetProperty(&mut self, id: CSSPropertyID, value: ValueRef, important: bool) {
         debug_assert_ne!(id, CSSPropertyID::kVariable);
         // EditingStyle can synthesize a declaration directly from a tag or a
         // command, without going through the parser's property-name lookup.
@@ -1167,7 +1168,7 @@ impl CSSPropertyValueSetRuleHandle {
             Self::Mutable(set) => Some(set.clone()),
         }
     }
-    pub fn GetPropertyCSSValue(&self, id: CSSPropertyID) -> Option<Rc<CSSValue>> {
+    pub fn GetPropertyCSSValue(&self, id: CSSPropertyID) -> Option<ValueRef> {
         match self {
             Self::Immutable(set) => set.GetPropertyValueRef(id),
             Self::Mutable(set) => set.borrow().GetPropertyValueRef(id),

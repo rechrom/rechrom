@@ -1,6 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Chromium text box, fitting and spacing token consumers.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use super::*;
 #[cfg(test)]
 mod tests {
@@ -83,7 +84,7 @@ mod tests {
         }
     }
 }
-fn Ident<T: TokenStreamTokenizer>(s: &mut Stream<T>, ids: &[CSSValueID]) -> Option<Rc<Value>> {
+fn Ident<T: TokenStreamTokenizer>(s: &mut Stream<T>, ids: &[CSSValueID]) -> Option<ValueRef> {
     ids.contains(&s.Peek().Id())
         .then(|| values::identifier(s.ConsumeIncludingWhitespace().Id()))
 }
@@ -91,7 +92,7 @@ fn Ident<T: TokenStreamTokenizer>(s: &mut Stream<T>, ids: &[CSSValueID]) -> Opti
 fn Edge<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     use CSSValueID::*;
     if let Some(v) = Ident(s, &[kAuto]) {
         return Ok(v);
@@ -105,9 +106,10 @@ fn Edge<T: TokenStreamTokenizer>(
         {
             return Ok(over);
         }
-        return Ok(values::list(
+        return Ok(values::list_in(
             vec![over, under],
             values::ListSeparator::Space,
+            s.ValueAllocator(),
         ));
     }
     if matches!(over.Payload(),CSSValuePayload::kIdentifierClass(k) if k.0==kText) {
@@ -120,7 +122,7 @@ fn Edge<T: TokenStreamTokenizer>(
 fn Percent<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if IsMathFunction(s) {
         return ConsumeMath(
             id,
@@ -130,9 +132,10 @@ fn Percent<T: TokenStreamTokenizer>(
         );
     }
     if s.Peek().GetType() == kPercentageToken && s.Peek().NumericValue() >= 0.0 {
-        return Ok(values::numeric(
+        return Ok(values::numeric_in(
             s.ConsumeIncludingWhitespace().NumericValue(),
             UnitType::kPercentage,
+            s.ValueAllocator(),
         ));
     }
     Err(invalid(id))
@@ -141,7 +144,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     use CSSPropertyID::*;
     use CSSValueID::*;
     match id {
@@ -169,7 +172,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
                     s.Restore(save);
                 }
             }
-            Ok(values::list(list, values::ListSeparator::Space))
+            Ok(values::list_in(list, values::ListSeparator::Space, s.ValueAllocator()))
         }
         kTextDecorationInset => {
             if let Some(v) = Ident(s, &[kAuto]) {

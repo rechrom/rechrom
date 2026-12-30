@@ -1,13 +1,14 @@
 //! style_property_serializer.cc:109-143,2745-2768,3028-3283.
+use crate::css_value::ValueRef;
 use super::basic::{AppendValue, IsIdentifier, SerializeBorderValues};
 use super::{CSSValueID, CSSValuePayload, Id, Shorthand, String, StylePropertySerializer, Value};
 use crate::css_primitive_value::UnitType;
 use crate::css_values::{self as values, CSSValuePair};
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
-thread_local! {static INITIALS:RefCell<HashMap<Id,Rc<Value>>>=RefCell::new(HashMap::new());}
+use std::{cell::RefCell, collections::HashMap};
+thread_local! {static INITIALS:RefCell<HashMap<Id,ValueRef>>=RefCell::new(HashMap::new());}
 /// The actual Longhand::InitialValue constructors needed by the source
 /// serializer. No string parsing or computed-style reconstruction occurs.
-pub(super) fn InitialSpecified(id: Id) -> Rc<Value> {
+pub(super) fn InitialSpecified(id: Id) -> ValueRef {
     INITIALS.with(|cache| {
         cache
             .borrow_mut()
@@ -38,11 +39,11 @@ pub(super) fn InitialSpecified(id: Id) -> Rc<Value> {
                 }
                 Id::kBorderImageRepeat => {
                     let stretch = values::identifier(CSSValueID::kStretch);
-                    Rc::new(Value::new(CSSValuePayload::kValuePairClass(CSSValuePair {
+                    Value::Shared(CSSValuePayload::kValuePairClass(CSSValuePair {
                         first: stretch.clone(),
                         second: stretch,
                         drop_identical: true,
-                    })))
+                    }))
                 }
                 // longhands_custom.cc:4218-4220,4350-4352,4950-4952,5039-5041,5149-5151.
                 Id::kFlexDirection | Id::kGridAutoFlow => values::identifier(CSSValueID::kRow),

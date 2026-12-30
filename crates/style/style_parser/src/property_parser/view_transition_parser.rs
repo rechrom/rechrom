@@ -3,11 +3,12 @@
 //! CSSViewTransitionAutoName flag (runtime_enabled_features.json5:2118-2120)
 //! is disabled at stable defaults. ident() remains a typed collaborator.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use super::*;
 pub(super) fn Consume<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let keyword = s.Peek().Id();
     match id {
         CSSPropertyID::kViewTransitionName => {
@@ -30,7 +31,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
                     break;
                 }
             }
-            Ok(values::list(names, values::ListSeparator::Space))
+            Ok(values::list_in(names, values::ListSeparator::Space, s.ValueAllocator()))
         }
         CSSPropertyID::kViewTransitionGroup => {
             if matches!(

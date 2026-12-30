@@ -42,6 +42,7 @@
 //! Computed values of the visual-effect, image, transform-individual,
 //! offset, generated-content, list and scrollbar longhands (and the
 //! shorthands that read the same owners).
+use style_parser::css_value::ValueRef;
 use crate::{
     computed_animation_values::CustomIdent,
     computed_shorthand_values::{
@@ -97,7 +98,6 @@ use layout_style::{
         style_ray::{RaySize, StyleRay},
     },
 };
-use std::rc::Rc;
 use style_model::{css_primitive_value::UnitType, properties::css_property::CSSValuePhase};
 use style_parser::{
     css_basic_shape_values::{
@@ -111,31 +111,31 @@ use style_parser::{
 };
 use style_values::{CSSPropertyID as P, CSSValueID as V};
 
-type Computed = Result<Rc<Value>, ComputedStyleValueError>;
+type Computed = Result<ValueRef, ComputedStyleValueError>;
 
-fn Ident(id: V) -> Rc<Value> {
+fn Ident(id: V) -> ValueRef {
     values::identifier(id)
 }
-fn SpaceList(items: Vec<Rc<Value>>) -> Rc<Value> {
+fn SpaceList(items: Vec<ValueRef>) -> ValueRef {
     values::list(items, values::ListSeparator::Space)
 }
-fn CommaList(items: Vec<Rc<Value>>) -> Rc<Value> {
+fn CommaList(items: Vec<ValueRef>) -> ValueRef {
     values::list(items, values::ListSeparator::Comma)
 }
-fn SlashList(items: Vec<Rc<Value>>) -> Rc<Value> {
+fn SlashList(items: Vec<ValueRef>) -> ValueRef {
     values::list(items, values::ListSeparator::Slash)
 }
-fn Pair(first: Rc<Value>, second: Rc<Value>, drop_identical: bool) -> Rc<Value> {
-    Rc::new(Value::new(CSSValuePayload::kValuePairClass(values::CSSValuePair {
+fn Pair(first: ValueRef, second: ValueRef, drop_identical: bool) -> ValueRef {
+    Value::Shared(CSSValuePayload::kValuePairClass(values::CSSValuePair {
         first,
         second,
         drop_identical,
-    })))
+    }))
 }
-fn Number(value: f64) -> Rc<Value> {
+fn Number(value: f64) -> ValueRef {
     values::numeric(value, UnitType::kNumber)
 }
-fn Degrees(value: f64) -> Rc<Value> {
+fn Degrees(value: f64) -> ValueRef {
     values::numeric(value, UnitType::kDegrees)
 }
 fn AtomicToString(value: &AtomicString) -> foundation::String {
@@ -288,7 +288,7 @@ pub(crate) fn EffectValue(
                         utils::ZoomAdjustedPixelValue(length.Pixels(), style)
                     }
                 };
-                Ok(Rc::new(Value::new(CSSValuePayload::kQuadClass(CSSQuadValue {
+                Ok(Value::Shared(CSSValuePayload::kQuadClass(CSSQuadValue {
                     sides: [
                         side(clip.Top()),
                         side(clip.Right()),
@@ -296,7 +296,7 @@ pub(crate) fn EffectValue(
                         side(clip.Left()),
                     ],
                     serialization_type: TypeForSerialization::kSerializeAsRect,
-                }))))
+                })))
             }
         },
         // longhands_custom.cc:2313-2341.
@@ -341,9 +341,9 @@ pub(crate) fn EffectValue(
                 }
                 let mut list = Vec::new();
                 if x != 0.0 || y != 0.0 || z != 1.0 {
-                    list.push(Rc::new(Value::new(CSSValuePayload::kAxisClass(
+                    list.push(Value::Shared(CSSValuePayload::kAxisClass(
                         values::CSSAxisValue::new(vec![Number(x), Number(y), Number(z)]),
-                    ))));
+                    )));
                 }
                 list.push(Degrees(angle));
                 SpaceList(list)
@@ -528,7 +528,7 @@ fn BackgroundImageOrMaskImage(
 
 // computed_style_utils.cc:538-568
 // BackgroundPositionXOrWebkitMaskPositionX / ...YOrWebkitMaskPositionY.
-fn PositionXOrY(style: &ComputedStyle, layers: &FillLayer, x: bool) -> Rc<Value> {
+fn PositionXOrY(style: &ComputedStyle, layers: &FillLayer, x: bool) -> ValueRef {
     CommaList(
         Layers(layers)
             .map(|layer| {
@@ -552,7 +552,7 @@ fn PositionXOrY(style: &ComputedStyle, layers: &FillLayer, x: bool) -> Rc<Value>
 
 // computed_style_utils.cc:397-417 AppendValuesForMaskClipAndOrigin.
 fn AppendValuesForMaskClipAndOrigin(
-    result_list: &mut Vec<Rc<Value>>,
+    result_list: &mut Vec<ValueRef>,
     origin: EFillBox,
     clip: EFillBox,
 ) -> Result<(), ComputedStyleValueError> {
@@ -652,19 +652,19 @@ fn CompositingOperatorID(operator: CompositingOperator) -> V {
 }
 
 // computed_style_utils.cc:3856-3873 ValueForShadowData.
-fn ValueForShadowData(shadow: &ShadowData, style: &ComputedStyle, use_spread: bool) -> Rc<Value> {
-    Rc::new(Value::new(CSSValuePayload::kShadowClass(values::CSSShadowValue {
+fn ValueForShadowData(shadow: &ShadowData, style: &ComputedStyle, use_spread: bool) -> ValueRef {
+    Value::Shared(CSSValuePayload::kShadowClass(values::CSSShadowValue {
         x: utils::ZoomAdjustedPixelValue(shadow.X(), style),
         y: utils::ZoomAdjustedPixelValue(shadow.Y(), style),
         blur: Some(utils::ZoomAdjustedPixelValue(shadow.BlurValue(), style)),
         spread: use_spread.then(|| utils::ZoomAdjustedPixelValue(shadow.Spread(), style)),
         style: (shadow.Style() != ShadowStyle::kNormal).then(|| Ident(V::kInset)),
         color: Some(utils::CurrentColorOrValidColor(style, shadow.GetColor())),
-    })))
+    }))
 }
 
 // computed_style_utils.cc:3875-3890 ValueForShadowList.
-fn ValueForShadowList(list: Option<&ShadowList>, style: &ComputedStyle, use_spread: bool) -> Rc<Value> {
+fn ValueForShadowList(list: Option<&ShadowList>, style: &ComputedStyle, use_spread: bool) -> ValueRef {
     match list {
         None => Ident(V::kNone),
         Some(list) => CommaList(
@@ -690,7 +690,7 @@ fn ValueForFilter(style: &ComputedStyle, filters: &FilterOperations, property: P
         let pointer = operation as *const _ as *const u8;
         let color_matrix = || unsafe { &*(pointer as *const BasicColorMatrixFilterOperation) }.Amount();
         let component = || unsafe { &*(pointer as *const BasicComponentTransferFilterOperation) }.Amount();
-        let function = |id: V, argument: Rc<Value>| values::function(id, vec![argument]);
+        let function = |id: V, argument: ValueRef| values::function(id, vec![argument]);
         list.push(match operation.GetType() {
             FilterType::kReference => {
                 let reference = unsafe { &*(pointer as *const ReferenceFilterOperation) };
@@ -725,7 +725,7 @@ fn ValueForFilter(style: &ComputedStyle, filters: &FilterOperations, property: P
 }
 
 // computed_style_utils.cc:570-581 ValueForImageSlice.
-fn ValueForImageSlice(slice: &Length, zoom: f32) -> Rc<Value> {
+fn ValueForImageSlice(slice: &Length, zoom: f32) -> ValueRef {
     if slice.IsCalculated() {
         values::CreatePrimitiveFromLength(slice, zoom)
     } else if slice.IsPercent() {
@@ -742,8 +742,8 @@ fn DeduplicatedQuad<T: PartialEq>(
     right: &T,
     bottom: &T,
     left: &T,
-    value: impl Fn(&T) -> Rc<Value>,
-) -> [Rc<Value>; 4] {
+    value: impl Fn(&T) -> ValueRef,
+) -> [ValueRef; 4] {
     let top_value = value(top);
     if right == top && bottom == top && left == top {
         return [top_value.clone(), top_value.clone(), top_value.clone(), top_value];
@@ -762,7 +762,7 @@ fn DeduplicatedQuad<T: PartialEq>(
 }
 
 // computed_style_utils.cc:583-620 ValueForNinePieceImageSlice.
-fn ValueForNinePieceImageSlice(image: &NinePieceImage, zoom: f32) -> Rc<Value> {
+fn ValueForNinePieceImageSlice(image: &NinePieceImage, zoom: f32) -> ValueRef {
     let slices = image.ImageSlices();
     let sides = DeduplicatedQuad(slices.Top(), slices.Right(), slices.Bottom(), slices.Left(), |side| {
         ValueForImageSlice(side, zoom)
@@ -771,7 +771,7 @@ fn ValueForNinePieceImageSlice(image: &NinePieceImage, zoom: f32) -> Rc<Value> {
 }
 
 // computed_style_utils.cc:622-630 ValueForBorderImageLength.
-fn ValueForBorderImageLength(length: &BorderImageLength, style: &ComputedStyle) -> Rc<Value> {
+fn ValueForBorderImageLength(length: &BorderImageLength, style: &ComputedStyle) -> ValueRef {
     if length.IsNumber() {
         Number(length.Number())
     } else {
@@ -780,7 +780,7 @@ fn ValueForBorderImageLength(length: &BorderImageLength, style: &ComputedStyle) 
 }
 
 // computed_style_utils.cc:632-666 ValueForNinePieceImageQuad.
-fn ValueForNinePieceImageQuad(quad: &BorderImageLengthBox, style: &ComputedStyle) -> Rc<Value> {
+fn ValueForNinePieceImageQuad(quad: &BorderImageLengthBox, style: &ComputedStyle) -> ValueRef {
     border_image_slice::quad(DeduplicatedQuad(
         quad.Top(),
         quad.Right(),
@@ -792,7 +792,7 @@ fn ValueForNinePieceImageQuad(quad: &BorderImageLengthBox, style: &ComputedStyle
 
 // computed_style_utils.cc:668-696 ValueForRepeatRule /
 // ValueForNinePieceImageRepeat.
-fn ValueForNinePieceImageRepeat(image: &NinePieceImage) -> Rc<Value> {
+fn ValueForNinePieceImageRepeat(image: &NinePieceImage) -> ValueRef {
     let rule = |rule: ENinePieceImageRule| {
         Ident(match rule {
             ENinePieceImageRule::kRepeatImageRule => V::kRepeat,
@@ -831,7 +831,7 @@ fn ValueForNinePieceImage(
 }
 
 // computed_style_utils.cc:144-157 ValueForPosition.
-fn ValueForPosition(position: &LengthPoint, style: &ComputedStyle) -> Rc<Value> {
+fn ValueForPosition(position: &LengthPoint, style: &ComputedStyle) -> ValueRef {
     if position.X().IsAuto() {
         return Ident(V::kAuto);
     }
@@ -960,12 +960,12 @@ fn ValueForOffsetPath(style: &ComputedStyle, property: P) -> Computed {
 }
 
 // basic_shape_functions.cc:386-392 ValueForLengthSize.
-fn ValueForLengthSize(size: &foundation::LengthSize, zoom: f32) -> [Rc<Value>; 2] {
+fn ValueForLengthSize(size: &foundation::LengthSize, zoom: f32) -> [ValueRef; 2] {
     [Value::Create(size.Width(), zoom), Value::Create(size.Height(), zoom)]
 }
 
 // basic_shape_functions.cc:394-410 BasicShapeRadiusToCSSValue.
-fn BasicShapeRadiusToCSSValue(radius: &BasicShapeRadius, zoom: f32) -> Rc<Value> {
+fn BasicShapeRadiusToCSSValue(radius: &BasicShapeRadius, zoom: f32) -> ValueRef {
     match radius.GetType() {
         RadiusType::kValue => Value::Create(radius.Value(), zoom),
         RadiusType::kClosestSide => Ident(V::kClosestSide),
@@ -982,7 +982,7 @@ fn ValueForBasicShape(style: &ComputedStyle, shape: &dyn BasicShape, _property: 
     let center = |center: &LengthPoint| {
         (Value::Create(center.X(), zoom), Value::Create(center.Y(), zoom))
     };
-    Ok(Rc::new(Value::new(match shape.GetType() {
+    Ok(Value::Shared(match shape.GetType() {
         ShapeType::kStyleRayType => {
             use style_model::css_registry::{CSSValueFamily, CSS_REGISTRY};
             if !const { CSS_REGISTRY.HasValueFamily(CSSValueFamily::Ray) } {
@@ -1059,7 +1059,7 @@ fn ValueForBasicShape(style: &ComputedStyle, shape: &dyn BasicShape, _property: 
             CSSValuePayload::kBasicShapeInsetClass(CSSBasicShapeInsetValue {
                 sides: [inset.Top(), inset.Right(), inset.Bottom(), inset.Left()]
                     .map(|side| values::CreatePrimitiveFromLength(side, zoom)),
-                radii: Some([tl, tr, br, bl]),
+                radii: Some(Box::new_in([tl, tr, br, bl], Default::default())),
             }.into())
         }
         // basic_shape_functions.cc:461-476.
@@ -1071,7 +1071,7 @@ fn ValueForBasicShape(style: &ComputedStyle, shape: &dyn BasicShape, _property: 
             let shape = unsafe { &*(pointer as *const StyleShape) };
             return Ok(crate::computed_path_values::ValueForStyleShape(shape, style));
         }
-    })))
+    }))
 }
 
 // computed_style_utils.cc:3475-3487 ValueForQuoteType.
@@ -1090,13 +1090,13 @@ fn CounterValueFromCounterData(counter: &CounterContentData, property: P) -> Com
     if !counter.GetSymbolsCounterStyle().is_null() {
         return Unsupported(property);
     }
-    Ok(Rc::new(Value::new(CSSValuePayload::kCounterContentClass(
+    Ok(Value::Shared(CSSValuePayload::kCounterContentClass(
         values::CSSCounterContentValue {
             identifier: CustomIdent(counter.Identifier()),
             list_style: CustomIdent(counter.ListStyle()),
             separator: AtomicToString(counter.Separator()),
         },
-    ))))
+    )))
 }
 
 // computed_style_utils.cc:3509-3555 ValueForContentData. Each arm casts to
@@ -1154,7 +1154,7 @@ fn ValueForContentData(
 // computed_style_utils.cc:3557-3588 ValueForCounterDirectives.
 fn ValueForCounterDirectives(
     list: *mut layout_style::style::counter_directives::CounterPropertyList,
-) -> Rc<Value> {
+) -> ValueRef {
     match unsafe { list.as_ref() } {
         Some(list) if !list.is_empty() => SpaceList(
             list.iter()
@@ -1172,7 +1172,7 @@ fn ValueForCounterDirectives(
 }
 
 // computed_style_utils.cc:5000-5023 ValueForIntrinsicLength.
-fn ValueForIntrinsicLength(style: &ComputedStyle, intrinsic_length: &StyleIntrinsicLength) -> Rc<Value> {
+fn ValueForIntrinsicLength(style: &ComputedStyle, intrinsic_length: &StyleIntrinsicLength) -> ValueRef {
     if intrinsic_length.IsNoOp() {
         return Ident(V::kNone);
     }

@@ -1,6 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! css_to_style_map.cc:740-800; generated longhands.cc:16994-17300.
 #![allow(non_snake_case)]
+use style_parser::css_value::ValueRef;
 use super::*;
 use layout_style::style::css_timing_data::{
     CSSAnimationData, StyleTimeline, TimelineNamedRange, TimelineOffset, TimelineOffsetOrAuto,
@@ -125,7 +126,7 @@ pub(super) fn Apply(
             TimelineTriggerNameList,
             TimelineTriggerNameListMut,
             InitialTimelineTriggerName,
-            |item: &std::rc::Rc<Value>| {
+            |item: &ValueRef| {
                 if item.IsInitialValue()
                     || matches!(item.Payload(),CSSValuePayload::kIdentifierClass(k) if k.0==CSSValueID::kNone)
                 {
@@ -139,7 +140,7 @@ pub(super) fn Apply(
             TimelineTriggerSourceList,
             TimelineTriggerSourceListMut,
             InitialTimelineTriggerSource,
-            |item: &std::rc::Rc<Value>| {
+            |item: &ValueRef| {
                 if item.IsInitialValue() {
                     return Ok(CSSAnimationData::InitialTimelineTriggerSource());
                 }
@@ -162,25 +163,25 @@ pub(super) fn Apply(
             TimelineTriggerActivationRangeStartList,
             TimelineTriggerActivationRangeStartListMut,
             InitialTimelineTriggerActivationRangeStart,
-            |item: &std::rc::Rc<Value>| Range(id, item, b, root, media, 0.0)
+            |item: &ValueRef| Range(id, item, b, root, media, 0.0)
         ),
         kTimelineTriggerActivationRangeEnd => list!(
             TimelineTriggerActivationRangeEndList,
             TimelineTriggerActivationRangeEndListMut,
             InitialTimelineTriggerActivationRangeEnd,
-            |item: &std::rc::Rc<Value>| Range(id, item, b, root, media, 100.0)
+            |item: &ValueRef| Range(id, item, b, root, media, 100.0)
         ),
         kTimelineTriggerActiveRangeStart => list!(
             TimelineTriggerActiveRangeStartList,
             TimelineTriggerActiveRangeStartListMut,
             InitialTimelineTriggerActiveRangeStart,
-            |item: &std::rc::Rc<Value>| Active(id, item, b, root, media, 0.0)
+            |item: &ValueRef| Active(id, item, b, root, media, 0.0)
         ),
         kTimelineTriggerActiveRangeEnd => list!(
             TimelineTriggerActiveRangeEndList,
             TimelineTriggerActiveRangeEndListMut,
             InitialTimelineTriggerActiveRangeEnd,
-            |item: &std::rc::Rc<Value>| Active(id, item, b, root, media, 100.0)
+            |item: &ValueRef| Active(id, item, b, root, media, 100.0)
         ),
         _ => Err(LonghandApplicationError::Unsupported(id)),
     }

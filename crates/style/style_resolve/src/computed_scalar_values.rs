@@ -1,15 +1,15 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Direct numeric/length computed-style virtuals from fixed Chromium
 //! longhands_custom.cc. The original computed fields and zoom are borrowed.
+use style_parser::css_value::ValueRef;
 use crate::{
     computed_style_utils as utils,
-    css_values::{self as values, Value},
+    css_values as values,
 };
 use style_values::CSSPropertyID as P;
 use layout_style::style::computed_style::ComputedStyle;
-use std::rc::Rc;
 use style_model::css_primitive_value::UnitType;
-pub fn ScalarValue(property: P, style: &ComputedStyle) -> Option<Rc<Value>> {
+pub fn ScalarValue(property: P, style: &ComputedStyle) -> Option<ValueRef> {
     Some(style_model::match_css_property!(property, {
         // longhands_custom.cc:3536-3542.
         P::kCx => utils::ZoomAdjustedPixelValueForLength(style.Cx(), style),

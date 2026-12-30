@@ -2,6 +2,7 @@
 //! Concrete branches of StyleBuilder/StyleBuilderConverter. Untranslated
 //! values remain typed errors; no CSS text participates in property application.
 #![allow(non_snake_case)]
+use style_parser::css_value::ValueRef;
 use foundation::StableSort;
 use crate::{
     css_primitive_value::UnitType,
@@ -1800,7 +1801,7 @@ pub fn CurrentComputedLineHeight(builder: &ComputedStyleBuilder) -> f32 {
 fn ResolveNumericMathList(
     id: CSSPropertyID,
     v: &Value,
-) -> std::result::Result<Option<std::rc::Rc<Value>>, LonghandApplicationError> {
+) -> std::result::Result<Option<ValueRef>, LonghandApplicationError> {
     match v.Payload() {
         CSSValuePayload::kMathFunctionClass(m) => {
             if matches!(

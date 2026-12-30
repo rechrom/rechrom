@@ -36,6 +36,7 @@
 // exist; alternate flags stay in the ledger. Ordinary border/outline reuse the
 // same computed style color converter rather than adding another application path.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use super::*;
 use CSSPropertyID::*;
 use CSSValueID::*;
@@ -62,7 +63,7 @@ pub(super) fn IsColorUIProperty(id: CSSPropertyID) -> bool {
 fn ColorScheme<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if stream.Peek().Id() == kNormal {
         stream.ConsumeIncludingWhitespace();
         return Ok(values::identifier(kNormal));
@@ -82,7 +83,7 @@ fn ColorScheme<T: TokenStreamTokenizer>(
             let value = values::identifier(stream.ConsumeIncludingWhitespace().Id());
             if !items.is_empty() {
                 items.push(value);
-                return Ok(values::list(items, values::ListSeparator::Space));
+                return Ok(values::list_in(items, values::ListSeparator::Space, stream.ValueAllocator()));
             }
             only = Some(value);
             continue;
@@ -112,13 +113,13 @@ fn ColorScheme<T: TokenStreamTokenizer>(
     if let Some(only) = only {
         items.push(only);
     }
-    Ok(values::list(items, values::ListSeparator::Space))
+    Ok(values::list_in(items, values::ListSeparator::Space, stream.ValueAllocator()))
 }
 pub(super) fn Consume<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     // cpp: css_parsing_utils.cc:2448-2451. Outline's explicit focus-ring
     // consumer precedes ConsumeColor and intentionally bypasses this gate.
     let keyword = stream.Peek().Id();
@@ -152,9 +153,10 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
             } else {
                 ConsumeColor(id, stream, mode)?
             };
-            Ok(values::list(
+            Ok(values::list_in(
                 vec![first, second],
                 values::ListSeparator::Space,
+                stream.ValueAllocator(),
             ))
         }
         // cpp: longhands_custom.cc:5870-5876 delegates OutlineColor:7464-7473.

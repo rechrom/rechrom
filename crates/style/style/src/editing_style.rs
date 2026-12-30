@@ -3,6 +3,7 @@
 //! Serialized CSS is only the DOM attribute projection; the returned inline
 //! owner retains the same compiled immutable property set for resolution.
 #![allow(non_snake_case)]
+use style_parser::css_value::ValueRef;
 use style_parser::css_property_value_set::PropertySetRef;
 use crate::{
     css_computed_style_declaration::{CSSComputedStyleDeclaration, ComputedPropertySet},
@@ -16,7 +17,6 @@ use cssom::{
 use foundation::{TextDirection};
 use style_values::{CSSPropertyID as P, CSSValueID as V};
 use layout_style::style::computed_style::ComputedStyle;
-use std::rc::Rc;
 use style_model::css_registry::{CSSModule, CSS_REGISTRY};
 use style_model::properties::css_property::CSSProperty;
 use style_parser::{
@@ -160,7 +160,7 @@ fn IsTransparent(value: &values::Value) -> bool {
 fn BackgroundInEffect(
     document: &dom::Document,
     mut node: usize,
-) -> Result<Option<Rc<values::Value>>, Error> {
+) -> Result<Option<ValueRef>, Error> {
     loop {
         if let Ok(style) = Style(document, node) {
             let declaration = CSSComputedStyleDeclaration::new(Some(style), Default::default());
@@ -362,7 +362,7 @@ pub fn QueryEditingStyleApplication(
                             let mut list = list.Copy();
                             list.RemoveAll(values::identifier(*value_id).as_ref());
                             (!list.values.is_empty())
-                                .then(|| values::list(list.values, list.separator))
+                                .then(|| list.IntoValue())
                         }
                         _ => None,
                     });

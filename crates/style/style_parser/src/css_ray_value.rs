@@ -1,18 +1,17 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! core/css/css_ray_value.h:26-66 / .cc:17-77.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use crate::{
     css_value::{CSSValuePayload, CSSValueRandom, CSSValueSubclass},
-    css_values::Value,
 };
 use foundation::{String};
 use style_values::{CSSValueID};
-use std::rc::Rc;
 pub struct CSSRayValue {
-    pub angle: Rc<Value>,
-    pub size: Rc<Value>,
-    pub contain: Option<Rc<Value>>,
-    pub center: Option<(Rc<Value>, Rc<Value>)>,
+    pub angle: ValueRef,
+    pub size: ValueRef,
+    pub contain: Option<ValueRef>,
+    pub center: Option<(ValueRef, ValueRef)>,
 }
 impl CSSValueSubclass for CSSRayValue {
     fn CustomCSSText(&self) -> String {

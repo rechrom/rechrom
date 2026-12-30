@@ -1,6 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! ConsumeFontPalette and UA-only internal keyword consumers.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use super::*;
 pub(super) fn IsUAOnly(id: CSSPropertyID) -> bool {
     matches!(
@@ -13,7 +14,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     use CSSPropertyID::*;
     if id == kInternalAlignContentBlock {
         return ConsumeLiteral(id, s, mode, Grammar::Keywords(&["center", "normal"]));

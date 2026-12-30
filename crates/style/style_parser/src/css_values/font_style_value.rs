@@ -1,13 +1,12 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! css_font_style_range_value.{h,cc}: typed oblique angle for element style.
+use crate::css_value::ValueRef;
 use crate::{
     css_value::{CSSValueRandom, CSSValueSubclass},
-    css_values::Value,
 };
 use foundation::String;
-use std::rc::Rc;
 pub struct CSSFontStyleRangeValue {
-    pub angle: Option<Rc<Value>>,
+    pub angle: Option<ValueRef>,
 }
 impl CSSValueSubclass for CSSFontStyleRangeValue {
     fn CustomCSSText(&self) -> String {

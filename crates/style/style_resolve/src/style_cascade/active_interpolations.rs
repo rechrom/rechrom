@@ -4,10 +4,10 @@
 // animation and transition stacks StyleCascade::AddInterpolations consumes.
 #![allow(non_snake_case)]
 
+use style_parser::css_value::ValueRef;
 use super::apply::CascadeFallback;
 use crate::css_property_name::CSSPropertyName;
 use crate::css_property_value::CSSPropertyValue;
-use crate::css_values::Value;
 use style_model::css_parser_mode::CSSParserMode;
 use style_parser::property_parser::ParseDeclarationList;
 use std::collections::BTreeMap;
@@ -29,7 +29,7 @@ pub struct ActiveInterpolations {
     // Low-to-high composite order. The current cross-package sample contract
     // can represent replacement samples only, so the last effect is the value
     // produced by InvalidatableInterpolation::ApplyStack.
-    pub(crate) values: Vec<Rc<Value>>,
+    pub(crate) values: Vec<ValueRef>,
 }
 
 #[derive(Clone, Default)]
@@ -42,12 +42,12 @@ impl ActiveInterpolationsMap {
         effects: impl IntoIterator<Item = Vec<CSSPropertyValue>>,
         kind: InterpolationKind,
     ) -> Self {
-        let mut stacks = Vec::<(CSSPropertyName, Vec<Rc<Value>>)>::new();
+        let mut stacks = Vec::<(CSSPropertyName, Vec<ValueRef>)>::new();
         for effect in effects {
             // A keyframe effect contributes at most one sampled replacement
             // per expanded longhand. Later declarations in the effect win.
             let mut effect_values =
-                Vec::<(CSSPropertyName, Rc<Value>)>::new();
+                Vec::<(CSSPropertyName, ValueRef)>::new();
             for property in effect {
                 let name = property.Name();
                 if let Some((_, value)) = effect_values

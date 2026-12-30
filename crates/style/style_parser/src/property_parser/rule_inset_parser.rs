@@ -1,6 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! css_parsing_utils.cc:8071-8205; shorthands_custom.cc:1261-1921.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use super::*;
 
 pub(super) fn IsShorthand(id: CSSPropertyID) -> bool {
@@ -28,7 +29,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     ConsumeLiteral(
         id,
         s,
@@ -45,7 +46,7 @@ fn PairValues<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<[Rc<Value>; 2], PropertyParseError> {
+) -> Result<[ValueRef; 2], PropertyParseError> {
     let first = Consume(id, s, mode)?;
     let second = if at_value_end(s) || AtSlash(s) {
         first.clone()

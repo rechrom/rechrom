@@ -7,6 +7,7 @@
 // (media_query_exp.cc:491-530) and the style-range grammar
 // (media_query_parser.cc:223-255,341-395) are the style FeatureSet's.
 #![allow(non_snake_case)]
+use style_parser::css_value::ValueRef;
 use style_model::css_registry::{CSSModule, CSS_REGISTRY};
 use crate::{
     container_query::{ContainerQuery, ContainerQuerySet},
@@ -56,7 +57,7 @@ impl ContainerFeatureSet<'_> {
         s: &mut CSSParserTokenStream<'_, T>,
         allow_important: bool,
         comparison_ends: bool,
-    ) -> Option<Rc<values::Value>> {
+    ) -> Option<ValueRef> {
         let mut tokens = Vec::new();
         let mut annotation = None;
         CollectComponentTokens(s, comparison_ends, &mut tokens, Some(&mut annotation));
@@ -156,7 +157,7 @@ pub fn CollectComponentTokens<T: TokenStreamTokenizer>(
 
 // Rechrom glue: wraps a parsed numeric literal as the CSSValue the container
 // feature set evaluates (Blink keeps the CSSPrimitiveValue itself).
-fn CSSValueFromNumericLiteral(value: &CSSNumericLiteralValue) -> Rc<values::Value> {
+fn CSSValueFromNumericLiteral(value: &CSSNumericLiteralValue) -> ValueRef {
     if let Some(math) = value.MathValue() {
         values::math(math.expression.clone(), math.range)
     } else {

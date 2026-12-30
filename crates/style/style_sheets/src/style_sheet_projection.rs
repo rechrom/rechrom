@@ -9,6 +9,7 @@
 //! property stores; no projection rediscovers syntax from the author source.
 #![allow(non_snake_case)]
 
+use style_parser::css_value::ValueRef;
 use crate::css_property_value_set::PropertySetRef;
 use style_model::css_registry::{CSSModule, CSS_REGISTRY};
 use crate::{
@@ -950,7 +951,7 @@ use style_values::{CSSPropertyID};
 pub fn SetInlineCSSPropertyValue(
     style: &cssom::CSSInlineStyle,
     id: style_values::CSSPropertyID,
-    value: Rc<crate::css_value::CSSValue>,
+    value: ValueRef,
     standard_mode: bool,
 ) -> CSSInlineDeclarationMutation {
     if !CSS_REGISTRY.HasCanonical(id) {

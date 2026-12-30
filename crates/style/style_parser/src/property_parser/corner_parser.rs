@@ -1,6 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Chromium corner shape consumers and stable/internal shorthand expansion.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use super::*;
 pub(super) fn IsShorthand(id: CSSPropertyID) -> bool {
     use CSSPropertyID::*;
@@ -22,7 +23,7 @@ fn Shape<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Option<Rc<Value>>, PropertyParseError> {
+) -> Result<Option<ValueRef>, PropertyParseError> {
     use CSSValueID::*;
     if matches!(
         s.Peek().Id(),
@@ -43,7 +44,7 @@ fn Shape<T: TokenStreamTokenizer>(
         } else {
             f64::NEG_INFINITY
         };
-        values::numeric(infinity, UnitType::kNumber)
+        values::numeric_in(infinity, UnitType::kNumber, guard.ValueAllocator())
     } else {
         ConsumeLiteral(id, &mut guard, mode, Grammar::Number { nonnegative: false })?
     };
@@ -53,11 +54,12 @@ fn Shape<T: TokenStreamTokenizer>(
     guard.Release();
     drop(guard);
     s.ConsumeWhitespace();
-    Ok(Some(Rc::new(Value::new(
+    Ok(Some(Value::SharedIn(
         CSSValuePayload::kSuperellipseClass(
             crate::css_superellipse_value::CSSSuperellipseValue::new(param).into(),
         ),
-    ))))
+        s.ValueAllocator(),
+    )))
 }
 // css_parsing_utils.cc:5823-5850. normal resets both fields, and a radius and
 // shape are required for every other corner item, in either source order.
@@ -65,13 +67,13 @@ fn Corner<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<(Rc<Value>, Rc<Value>), PropertyParseError> {
+) -> Result<(ValueRef, ValueRef), PropertyParseError> {
     if s.Peek().Id() == CSSValueID::kNormal {
         s.ConsumeIncludingWhitespace();
         return Ok((
             Pair(
-                values::numeric(0., UnitType::kPixels),
-                values::numeric(0., UnitType::kPixels),
+                values::numeric_in(0., UnitType::kPixels, s.ValueAllocator()),
+                values::numeric_in(0., UnitType::kPixels, s.ValueAllocator()),
                 true,
             ),
             values::identifier(CSSValueID::kRound),
@@ -88,7 +90,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if id == CSSPropertyID::kBorderShape {
         return BorderShape(id, s, mode);
     }
@@ -119,7 +121,7 @@ fn ExpandInternal<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Vec<(CSSPropertyID, Rc<Value>)>, PropertyParseError> {
+) -> Result<Vec<(CSSPropertyID, ValueRef)>, PropertyParseError> {
     let longhands = ShorthandFor(id);
     let mut out = Vec::new();
     if crate::corner_features::IsExposed(id) {
@@ -169,7 +171,7 @@ fn BasicShapeAndBox<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Option<Rc<Value>>, PropertyParseError> {
+) -> Result<Option<ValueRef>, PropertyParseError> {
     use CSSValueID::*;
     let shape = match s.Peek().FunctionId() {
         Some(kPolygon) => effects_parser::Polygon(id, s, mode)?,
@@ -202,7 +204,7 @@ fn BorderShape<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if s.Peek().Id() == CSSValueID::kNone {
         return Ok(values::identifier(s.ConsumeIncludingWhitespace().Id()));
     }
@@ -213,8 +215,9 @@ fn BorderShape<T: TokenStreamTokenizer>(
     if outer.IsValuePair() && inner.IsValuePair() && outer == inner {
         return Ok(outer);
     }
-    Ok(values::list(
+    Ok(values::list_in(
         vec![outer, inner],
         values::ListSeparator::Space,
+        s.ValueAllocator(),
     ))
 }

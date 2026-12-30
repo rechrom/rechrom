@@ -4,6 +4,7 @@
 // individual method ranges below); shorthands/shorthands_custom.cc:5245-5300.
 //! CSSProperty's typed resolved-value dispatch for editing. Unsupported
 //! properties remain explicit rather than producing a partial style snapshot.
+use style_parser::css_value::ValueRef;
 use crate::{
     computed_style_utils as utils,
     css_values::{self as values, Value},
@@ -15,7 +16,6 @@ use layout_style::{
     css::{style_color::StyleColor, white_space::WhiteSpaceCollapse},
     style::{computed_style::ComputedStyle, computed_style_constants::EVerticalAlign},
 };
-use std::rc::Rc;
 use style_model::{css_primitive_value::UnitType, properties::css_property::CSSValuePhase};
 use style_parser::css_value::CSSValuePayload;
 
@@ -48,10 +48,10 @@ impl Default for ComputedStyleValueOptions {
 fn Resolved(options: ComputedStyleValueOptions) -> bool {
     options.value_phase == CSSValuePhase::kResolvedValue
 }
-fn Ident(id: V) -> Rc<Value> {
+fn Ident(id: V) -> ValueRef {
     values::identifier(id)
 }
-fn List(items: Vec<Rc<Value>>) -> Rc<Value> {
+fn List(items: Vec<ValueRef>) -> ValueRef {
     values::list(items, values::ListSeparator::Space)
 }
 
@@ -104,7 +104,7 @@ pub struct ComputedStyleLayoutObject {
     pub in_top_layer: bool,
 }
 
-fn UnzoomedPixels(value: f64) -> Rc<Value> {
+fn UnzoomedPixels(value: f64) -> ValueRef {
     values::numeric(value, UnitType::kPixels)
 }
 
@@ -112,7 +112,7 @@ pub fn CSSValueFromComputedStyle(
     property: P,
     style: &ComputedStyle,
     options: ComputedStyleValueOptions,
-) -> Result<Rc<Value>, ComputedStyleValueError> {
+) -> Result<ValueRef, ComputedStyleValueError> {
     CSSValueFromComputedStyleWithLayoutObject(property, style, None, options)
 }
 
@@ -124,7 +124,7 @@ pub fn CSSValueFromComputedStyleWithLayoutObject(
     style: &ComputedStyle,
     layout_object: Option<&ComputedStyleLayoutObject>,
     options: ComputedStyleValueOptions,
-) -> Result<Rc<Value>, ComputedStyleValueError> {
+) -> Result<ValueRef, ComputedStyleValueError> {
     if !style_model::css_registry::CSS_REGISTRY.HasBuiltin(property) {
         return Err(ComputedStyleValueError::UnsupportedProperty(property));
     }
@@ -266,13 +266,13 @@ pub fn CSSValueFromComputedStyleWithLayoutObject(
                 P::kBorderBottomRightRadius => style.BorderBottomRightRadius(),
                 _ => unreachable!(),
             };
-            Rc::new(Value::new(CSSValuePayload::kValuePairClass(
+            Value::Shared(CSSValuePayload::kValuePairClass(
                 values::CSSValuePair {
                     first: utils::ZoomAdjustedPixelValueForLength(radius.Width(), style),
                     second: utils::ZoomAdjustedPixelValueForLength(radius.Height(), style),
                     drop_identical: true,
                 },
-            )))
+            ))
         },
         // longhands_custom.cc:164-220,337-362,7475-7497; identical
         // helpers serve the justify family (cc:6126-6168).
@@ -607,7 +607,7 @@ pub fn CSSValueFromComputedStyleWithLayoutObject(
 
 // computed_style_utils.cc:3381-3391 ComputedTransformList with no layout
 // object (box size 0x0), over ValueForTransformList (3347-3361).
-fn ComputedTransformList(style: &ComputedStyle) -> Rc<Value> {
+fn ComputedTransformList(style: &ComputedStyle) -> ValueRef {
     let operations = style.Transform();
     if operations.size() == 0 {
         return Ident(V::kNone);
@@ -624,7 +624,7 @@ fn ComputedTransformList(style: &ComputedStyle) -> Rc<Value> {
 }
 
 // computed_style_utils.cc:3117-3143 ValueForTransform.
-fn ValueForTransform(matrix: &gfx::Transform, zoom: f32, force_matrix3d: bool) -> Rc<Value> {
+fn ValueForTransform(matrix: &gfx::Transform, zoom: f32, force_matrix3d: bool) -> ValueRef {
     let number = |value: f64| values::numeric(value, UnitType::kNumber);
     let mut unzoomed = matrix.clone();
     unzoomed.Zoom(1.0 / zoom);
@@ -653,7 +653,7 @@ fn ValueForTransform(matrix: &gfx::Transform, zoom: f32, force_matrix3d: bool) -
 // computed_style_utils.cc:3197-3345 ValueForTransformOperation (box size
 // 0x0). The operation's concrete class follows its GetType(), as Blink's
 // To<...TransformOperation> downcasts do.
-fn ValueForTransformOperation(operation: &dyn foundation::TransformOperation, zoom: f32) -> Rc<Value> {
+fn ValueForTransformOperation(operation: &dyn foundation::TransformOperation, zoom: f32) -> ValueRef {
     use foundation::TransformOperationType as T;
     let number = |value: f64| values::numeric(value, UnitType::kNumber);
     let degrees = |value: f64| values::numeric(value, UnitType::kDegrees);
@@ -766,7 +766,7 @@ fn ValueForTransformOperation(operation: &dyn foundation::TransformOperation, zo
 }
 
 // longhands_custom.cc:3849-3894; css_value_id_mappings.h (EDisplay).
-fn DisplayValue(style: &ComputedStyle) -> Result<Rc<Value>, ComputedStyleValueError> {
+fn DisplayValue(style: &ComputedStyle) -> Result<ValueRef, ComputedStyleValueError> {
     use EDisplay as D;
     let ids: &[V] = match style.Display() {
         D::kLayoutCustom | D::kInlineLayoutCustom => {
@@ -822,7 +822,7 @@ fn BoxModelValue(
     style: &ComputedStyle,
     layout_object: Option<&ComputedStyleLayoutObject>,
     options: ComputedStyleValueOptions,
-) -> Result<Option<Rc<Value>>, ComputedStyleValueError> {
+) -> Result<Option<ValueRef>, ComputedStyleValueError> {
     use foundation::Length;
     let side = |property: P| match property {
         P::kMarginTop | P::kPaddingTop | P::kTop => 0,
@@ -1073,7 +1073,7 @@ fn BoxModelValue(
         // computed_style_utils.cc:4356-4370 ValuesForGapShorthand.
         P::kGap => {
             let longhands = style_model::property_metadata::ShorthandFor(property);
-            Rc::new(Value::new(CSSValuePayload::kValuePairClass(values::CSSValuePair {
+            Value::Shared(CSSValuePayload::kValuePairClass(values::CSSValuePair {
                 first: CSSValueFromComputedStyleWithLayoutObject(
                     longhands[0],
                     style,
@@ -1087,7 +1087,7 @@ fn BoxModelValue(
                     options,
                 )?,
                 drop_identical: true,
-            })))
+            }))
         },
         // shorthands_custom.cc:4515-4527 (Overflow).
         P::kOverflow => {

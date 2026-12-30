@@ -1,18 +1,17 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! css_dynamic_range_limit_mix_value.h:17-44 / .cc:15-73.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use crate::{
     css_value::{CSSValueRandom, CSSValueSubclass},
-    css_values::Value,
 };
 use foundation::String;
-use std::rc::Rc;
 pub struct CSSDynamicRangeLimitMixValue {
-    pub limits: Vec<Rc<Value>>,
-    pub percentages: Vec<Rc<Value>>,
+    pub limits: Vec<ValueRef>,
+    pub percentages: Vec<ValueRef>,
 }
 impl CSSDynamicRangeLimitMixValue {
-    pub fn new(limits: Vec<Rc<Value>>, percentages: Vec<Rc<Value>>) -> Self {
+    pub fn new(limits: Vec<ValueRef>, percentages: Vec<ValueRef>) -> Self {
         assert_eq!(limits.len(), percentages.len());
         Self {
             limits,

@@ -2,13 +2,13 @@
 //! computed-property reads. No RuleSet, selector service or resolver cache is
 //! exposed at the package boundary. Canonical declaration handles remain shared.
 //! Chromium style_resolver.cc:2445-2458; editing_style.cc:1568-1587,1606-1651.
+use style_parser::css_value::ValueRef;
 use crate::css_computed_style_declaration::{
     CSSComputedStyleDeclaration, ComputedStyleValueError, ComputedStyleValueOptions,
 };
 use style_match::cascade_origin::CascadeOrigin;
 use style_values::CSSPropertyID;
 use layout_style::style::computed_style::ComputedStyle;
-use std::rc::Rc;
 use style_parser::css_property_value_set::CSSPropertyValueSet;
 use style_parser::css_values::Value;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,7 +50,7 @@ impl SerializationStyleQuery<'_> {
     pub fn GetComputedProperty(
         &self,
         property: CSSPropertyID,
-    ) -> Result<Option<Rc<Value>>, ComputedStyleValueError> {
+    ) -> Result<Option<ValueRef>, ComputedStyleValueError> {
         CSSComputedStyleDeclaration::new(self.computed, ComputedStyleValueOptions::default())
             .GetPropertyCSSValue(property)
     }

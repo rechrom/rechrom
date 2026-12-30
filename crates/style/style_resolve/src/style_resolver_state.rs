@@ -34,6 +34,7 @@
 
 mod cascade_operations;
 
+use style_parser::css_value::ValueRef;
 pub use cascade_operations::SupportsBaseAppearance;
 
 use crate::custom_properties::{CustomProperties, SubstitutionContext};
@@ -182,7 +183,7 @@ pub struct StyleResolverState<'a> {
     link_color: Option<foundation::Color>,
     visited_link_color: Option<foundation::Color>,
     active_link_color: Option<foundation::Color>,
-    transparent_image: OnceCell<Rc<ResolverValue>>,
+    transparent_image: OnceCell<ValueRef>,
     document_element: OnceCell<Rc<ElementResolveContext>>,
     document_element_style: OnceCell<ComputedStyleHandle>,
     is_document_element: Cell<bool>,
@@ -489,7 +490,7 @@ impl<'a> StyleResolverState<'a> {
             CSSParserMode::kHTMLStandardMode
         }
     }
-    pub fn ResolveLightDarkPair(&self, value: Rc<ResolverValue>) -> Rc<ResolverValue> {
+    pub fn ResolveLightDarkPair(&self, value: ValueRef) -> ValueRef {
         if let CSSValuePayload::kLightDarkValuePairClass(pair) = value.Payload() {
             let resolved = if self.StyleBuilder().UsedColorScheme() == ColorScheme::kLight {
                 pair.AsValuePair().first.clone()
@@ -503,7 +504,7 @@ impl<'a> StyleResolverState<'a> {
     // cpp: style_resolver_state.cc:83-94,471-514. Gradient, image-set and
     // cross-fade values keep their specified light-dark() pairs: their
     // per-stop resolution happens when the StyleImage is created.
-    fn TransparentImage(&self) -> Rc<ResolverValue> {
+    fn TransparentImage(&self) -> ValueRef {
         self.transparent_image
             .get_or_init(|| {
                 // cpp: CSSColorImageValue (transparent). Not translated yet.
@@ -517,9 +518,9 @@ impl<'a> StyleResolverState<'a> {
     }
     fn ResolveGradientsImpl(
         &self,
-        value: Rc<ResolverValue>,
+        value: ValueRef,
         _mode: ValueResolutionMode,
-    ) -> Rc<ResolverValue> {
+    ) -> ValueRef {
         let was_pair = value.IsLightDarkValuePair();
         let resolved = self.ResolveLightDarkPair(value);
         if was_pair && self.IsNoneValue(&resolved) {
@@ -527,10 +528,10 @@ impl<'a> StyleResolverState<'a> {
         }
         resolved
     }
-    pub fn ResolveGradients(&self, value: Rc<ResolverValue>) -> Rc<ResolverValue> {
+    pub fn ResolveGradients(&self, value: ValueRef) -> ValueRef {
         self.ResolveGradientsImpl(value, ValueResolutionMode::Const)
     }
-    pub fn ResolveGradientsMutable(&self, value: Rc<ResolverValue>) -> Rc<ResolverValue> {
+    pub fn ResolveGradientsMutable(&self, value: ValueRef) -> ValueRef {
         self.ResolveGradientsImpl(value, ValueResolutionMode::Mutable)
     }
     // cpp: style_resolver_state.cc:516-544. The StyleBuilder already staged

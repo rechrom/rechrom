@@ -15,6 +15,7 @@
 //! StyleGeneratedImage keeps the CSS value as parsed beside the resolved
 //! gradient data, so the ResolveValuesIfNeeded substitutions read the
 //! resolved numbers from that data here.
+use style_parser::css_value::ValueRef;
 use crate::{
     computed_style_utils as utils,
     css_values::{
@@ -28,14 +29,13 @@ use layout_style::style::{
     generated_gradient_image::{GeneratedGradientData, GradientLength, GradientStop, ResolvedGradientValue},
     style_image::StyleImage,
 };
-use std::rc::Rc;
 use style_model::css_primitive_value::UnitType;
 use style_parser::css_value::CSSValuePayload;
 use style_values::CSSValueID as V;
 
 /// StyleGeneratedImage::ComputedCSSValue for a gradient; `None` when the image
 /// is not a gradient or did not record its CSS value.
-pub(crate) fn ValueForGeneratedImage(image: &StyleImage, style: &ComputedStyle) -> Option<Rc<Value>> {
+pub(crate) fn ValueForGeneratedImage(image: &StyleImage, style: &ComputedStyle) -> Option<ValueRef> {
     let gradient = ResolvedGradientValue(image)?;
     let source = gradient.SourceCSSValue()?.downcast_ref::<Value>()?;
     let zoom = style.EffectiveZoom();
@@ -84,7 +84,7 @@ pub(crate) fn ValueForGeneratedImage(image: &StyleImage, style: &ComputedStyle) 
         }
         _ => return None,
     };
-    Some(Rc::new(Value::new(payload)))
+    Some(Value::Shared(payload))
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -192,7 +192,7 @@ fn ToLength(resolved: GradientLength) -> Length {
 }
 
 // css_gradient_value.cc:964-975 ResolveLength.
-fn ResolveLength(value: &Rc<Value>, resolved: GradientLength, zoom: f32) -> Rc<Value> {
+fn ResolveLength(value: &ValueRef, resolved: GradientLength, zoom: f32) -> ValueRef {
     if !NeedsResolution(value) {
         return value.clone();
     }
@@ -201,7 +201,7 @@ fn ResolveLength(value: &Rc<Value>, resolved: GradientLength, zoom: f32) -> Rc<V
 
 // css_gradient_value.cc:977-1010 ResolveAngle. A percentage keeps its own
 // value; every other angle is canonicalized to degrees.
-fn ResolveAngle(value: &Rc<Value>, degrees: f64) -> Rc<Value> {
+fn ResolveAngle(value: &ValueRef, degrees: f64) -> ValueRef {
     if !NeedsResolution(value) {
         return value.clone();
     }
@@ -211,7 +211,7 @@ fn ResolveAngle(value: &Rc<Value>, degrees: f64) -> Rc<Value> {
 // css_gradient_value.cc:1012-1069 ComputedPositionOrigin / ResolvePosition.
 // `resolved` is the position the style builder already resolved from the
 // same value (keywords and edge offsets included).
-fn ResolvePosition(value: &Rc<Value>, resolved: GradientLength, zoom: f32) -> Rc<Value> {
+fn ResolvePosition(value: &ValueRef, resolved: GradientLength, zoom: f32) -> ValueRef {
     match value.Payload() {
         CSSValuePayload::kIdentifierClass(keyword) => match keyword.0 {
             V::kCenter | V::kLeft | V::kTop | V::kRight | V::kBottom => {

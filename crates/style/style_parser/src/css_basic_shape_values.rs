@@ -1,25 +1,24 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Chromium css_basic_shape_values.h:108-156 polygon subtype; original value ownership.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use crate::{
     css_value::{CSSValueCustomHash, CSSValuePayload, CSSValueRandom, CSSValueSubclass},
-    css_values::Value,
 };
 use foundation::{String, WindRule};
 use layout_style::style::svg_path_byte_stream::SVGPathByteStream;
-use std::rc::Rc;
 
 pub struct CSSBasicShapeCircleValue {
-    pub center_x: Option<Rc<Value>>,
-    pub center_y: Option<Rc<Value>>,
-    pub radius: Option<Rc<Value>>,
+    pub center_x: Option<ValueRef>,
+    pub center_y: Option<ValueRef>,
+    pub radius: Option<ValueRef>,
 }
 
 pub struct CSSBasicShapeEllipseValue {
-    pub center_x: Option<Rc<Value>>,
-    pub center_y: Option<Rc<Value>>,
-    pub radius_x: Option<Rc<Value>>,
-    pub radius_y: Option<Rc<Value>>,
+    pub center_x: Option<ValueRef>,
+    pub center_y: Option<ValueRef>,
+    pub radius_x: Option<ValueRef>,
+    pub radius_y: Option<ValueRef>,
 }
 
 pub struct CSSPathValue {
@@ -30,9 +29,9 @@ pub struct CSSPathValue {
 
 fn CenterAndRadiusText(
     name: &str,
-    radii: &[Option<&Rc<Value>>],
-    center_x: Option<&Rc<Value>>,
-    center_y: Option<&Rc<Value>>,
+    radii: &[Option<&ValueRef>],
+    center_x: Option<&ValueRef>,
+    center_y: Option<&ValueRef>,
 ) -> String {
     let mut items = radii
         .iter()
@@ -47,7 +46,7 @@ fn CenterAndRadiusText(
     String::from(format!("{name}({})", items.join(" ")).as_str())
 }
 
-fn IsClosestSide(value: Option<&Rc<Value>>) -> bool {
+fn IsClosestSide(value: Option<&ValueRef>) -> bool {
     matches!(
         value.map(|value| value.Payload()),
         Some(CSSValuePayload::kIdentifierClass(id)) if id.0 == style_values::CSSValueID::kClosestSide
@@ -148,39 +147,43 @@ impl CSSValueCustomHash for CSSPathValue {
 // cpp: css_basic_shape_values.h:108-156; .cc:237-327.
 pub struct CSSBasicShapePolygonValue {
     pub wind_rule: WindRule,
-    pub rounding_radius: Option<Rc<Value>>,
-    pub coordinates: Vec<Rc<Value>>,
+    pub rounding_radius: Option<ValueRef>,
+    pub coordinates: Vec<ValueRef>,
 }
+
+// Only rounded rectangles need these eight references. Keeping them inline
+// would enlarge the CSSValue union for every number, color and keyword.
+pub type CornerRadii = Box<[[ValueRef; 2]; 4], memory_allocator::MemoryAllocator>;
 
 /// css_basic_shape_values.h:158-220.  The four inset sides and optional
 /// corner radii stay typed until the resolver converts them to
 /// `BasicShapeInset`; no paint geometry is manufactured in the parser.
 pub struct CSSBasicShapeInsetValue {
-    pub sides: [Rc<Value>; 4],              // top, right, bottom, left
-    pub radii: Option<[[Rc<Value>; 2]; 4]>, // tl, tr, br, bl; horizontal, vertical
+    pub sides: [ValueRef; 4],              // top, right, bottom, left
+    pub radii: Option<CornerRadii>, // tl, tr, br, bl; horizontal, vertical
 }
 
 /// css_basic_shape_values.h:219-281. `rect()` keeps edge coordinates until
 /// computed-value conversion, where Chromium lowers it to the equivalent
 /// `inset(top calc(100% - right) calc(100% - bottom) left)` shape.
 pub struct CSSBasicShapeRectValue {
-    pub sides: [Rc<Value>; 4],              // top, right, bottom, left
-    pub radii: Option<[[Rc<Value>; 2]; 4]>, // tl, tr, br, bl; horizontal, vertical
+    pub sides: [ValueRef; 4],              // top, right, bottom, left
+    pub radii: Option<CornerRadii>, // tl, tr, br, bl; horizontal, vertical
 }
 
 /// css_basic_shape_values.h:283-345. `xywh()` retains its origin and
 /// non-negative size until computed-value conversion lowers it to inset().
 pub struct CSSBasicShapeXYWHValue {
-    pub x: Rc<Value>,
-    pub y: Rc<Value>,
-    pub width: Rc<Value>,
-    pub height: Rc<Value>,
-    pub radii: Option<[[Rc<Value>; 2]; 4]>, // tl, tr, br, bl; horizontal, vertical
+    pub x: ValueRef,
+    pub y: ValueRef,
+    pub width: ValueRef,
+    pub height: ValueRef,
+    pub radii: Option<CornerRadii>, // tl, tr, br, bl; horizontal, vertical
 }
 
 impl CSSValueSubclass for CSSBasicShapeInsetValue {
     fn CustomCSSText(&self) -> String {
-        fn four(values: &[Rc<Value>; 4]) -> Vec<&Rc<Value>> {
+        fn four(values: &[ValueRef; 4]) -> Vec<&ValueRef> {
             let mut count = 4;
             if values[3].as_ref() == values[1].as_ref() {
                 count = 3;
@@ -204,7 +207,7 @@ impl CSSValueSubclass for CSSBasicShapeInsetValue {
         // css_basic_shape_values.cc:116-162 AppendRoundedCorners: radii that
         // de-duplicate to one 0px value in both directions are the default
         // and are not serialized.
-        let is_zero_px = |value: &Rc<Value>| {
+        let is_zero_px = |value: &ValueRef| {
             matches!(value.Payload(), CSSValuePayload::kNumericLiteralClass(n)
                 if n.DoubleValue() == 0.0
                     && n.GetType() == crate::css_primitive_value::UnitType::kPixels)

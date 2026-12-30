@@ -36,6 +36,7 @@
 //! Computed values of the grid, SVG paint, anchor positioning, timeline, gap
 //! rule and text-decoration-adjacent longhands, and the layout-box resolved
 //! transform-origin / perspective-origin.
+use style_parser::css_value::ValueRef;
 use crate::{
     computed_animation_values::CustomIdent,
     computed_style_utils as utils,
@@ -63,7 +64,6 @@ use layout_style::style::{
     svg_paint::{SVGPaint, SVGPaintType},
     timeline_inset::TimelineInset,
 };
-use std::rc::Rc;
 use style_model::css_primitive_value::UnitType;
 use style_parser::css_value::CSSValuePayload;
 use style_values::{
@@ -71,29 +71,29 @@ use style_values::{
     TextEmphasisFill, TextEmphasisMark,
 };
 
-fn Ident(id: V) -> Rc<Value> {
+fn Ident(id: V) -> ValueRef {
     values::identifier(id)
 }
-fn SpaceList(items: Vec<Rc<Value>>) -> Rc<Value> {
+fn SpaceList(items: Vec<ValueRef>) -> ValueRef {
     values::list(items, values::ListSeparator::Space)
 }
-fn CommaList(items: Vec<Rc<Value>>) -> Rc<Value> {
+fn CommaList(items: Vec<ValueRef>) -> ValueRef {
     values::list(items, values::ListSeparator::Comma)
 }
-fn Pair(first: Rc<Value>, second: Rc<Value>, drop_identical: bool) -> Rc<Value> {
-    Rc::new(Value::new(CSSValuePayload::kValuePairClass(values::CSSValuePair {
+fn Pair(first: ValueRef, second: ValueRef, drop_identical: bool) -> ValueRef {
+    Value::Shared(CSSValuePayload::kValuePairClass(values::CSSValuePair {
         first,
         second,
         drop_identical,
-    })))
+    }))
 }
-fn Number(value: f64) -> Rc<Value> {
+fn Number(value: f64) -> ValueRef {
     values::numeric(value, UnitType::kNumber)
 }
-fn StringValue(value: &AtomicString) -> Rc<Value> {
+fn StringValue(value: &AtomicString) -> ValueRef {
     values::string(foundation::String::from(value.Utf8().as_str()))
 }
-fn Uri(url: &AtomicString) -> Rc<Value> {
+fn Uri(url: &AtomicString) -> ValueRef {
     values::uri(foundation::String::from(url.Utf8().as_str()))
 }
 
@@ -104,7 +104,7 @@ pub(crate) fn LayoutValue(
     style: &ComputedStyle,
     layout_object: Option<&ComputedStyleLayoutObject>,
     options: ComputedStyleValueOptions,
-) -> Option<Result<Rc<Value>, ComputedStyleValueError>> {
+) -> Option<Result<ValueRef, ComputedStyleValueError>> {
     Some(Ok(style_model::match_css_property!(property, {
         // ---- Grid ----
         // longhands_custom.cc:4941-4948,5030-5037.
@@ -133,13 +133,13 @@ pub(crate) fn LayoutValue(
         P::kGridRowEnd => ValueForGridPosition(style.GridRowEnd()),
         // longhands_custom.cc:5136-5147.
         P::kGridTemplateAreas => match unsafe { style.GridTemplateAreas().Get().as_ref() } {
-            Some(areas) => Rc::new(Value::new(CSSValuePayload::kGridTemplateAreasClass(
+            Some(areas) => Value::Shared(CSSValuePayload::kGridTemplateAreasClass(
                 values::CSSGridTemplateAreasValue {
                     grid_area_map: areas.named_areas.clone(),
                     row_count: areas.row_count,
                     column_count: areas.column_count,
                 }.into(),
-            ))),
+            )),
             None => Ident(V::kNone),
         },
         // computed_style_utils.cc:2121-2246 ValueForGridTrackList without a
@@ -676,7 +676,7 @@ fn PaintOrderArray(paint_order: EPaintOrder) -> [EPaintOrderType; 3] {
 }
 
 // computed_style_utils.cc:4975-4981 ValueForCustomIdentOrNone.
-pub(crate) fn ValueForCustomIdentOrNone(ident: &AtomicString) -> Rc<Value> {
+pub(crate) fn ValueForCustomIdentOrNone(ident: &AtomicString) -> ValueRef {
     if ident.empty() {
         Ident(V::kNone)
     } else {
@@ -685,7 +685,7 @@ pub(crate) fn ValueForCustomIdentOrNone(ident: &AtomicString) -> Rc<Value> {
 }
 
 // computed_style_utils.cc:2888-2897 ValueForTimelineInset.
-pub(crate) fn ValueForTimelineInset(inset: &TimelineInset, style: &ComputedStyle) -> Rc<Value> {
+pub(crate) fn ValueForTimelineInset(inset: &TimelineInset, style: &ComputedStyle) -> ValueRef {
     Pair(
         utils::ZoomAdjustedPixelValueForLength(inset.GetStart(), style),
         utils::ZoomAdjustedPixelValueForLength(inset.GetEnd(), style),
@@ -694,7 +694,7 @@ pub(crate) fn ValueForTimelineInset(inset: &TimelineInset, style: &ComputedStyle
 }
 
 // computed_style_utils.cc:3708-3737 ValueForSVGPaint.
-fn ValueForSVGPaint(paint: &SVGPaint, style: &ComputedStyle) -> Rc<Value> {
+fn ValueForSVGPaint(paint: &SVGPaint, style: &ComputedStyle) -> ValueRef {
     match paint.paint_type {
         SVGPaintType::kColor => utils::CurrentColorOrValidColor(style, paint.GetColor()),
         SVGPaintType::kNone => Ident(V::kNone),
@@ -717,8 +717,8 @@ fn ValueForSVGPaint(paint: &SVGPaint, style: &ComputedStyle) -> Rc<Value> {
 // GetGapDecorationPropertyValue for T.
 fn ValueForGapDecorationPropertyDataList<T: GapValue>(
     gap_data_list: &GapDataList<T>,
-    value: impl Fn(&T) -> Rc<Value>,
-) -> Rc<Value> {
+    value: impl Fn(&T) -> ValueRef,
+) -> ValueRef {
     let mut list = Vec::new();
     for gap_data in gap_data_list.GetGapDataList().iter() {
         if gap_data.IsRepeaterData() {
@@ -740,7 +740,7 @@ fn ValueForGapDecorationPropertyDataList<T: GapValue>(
 }
 
 // computed_style_utils.cc:2261-2292 ValueForGridPosition.
-fn ValueForGridPosition(position: &GridPosition) -> Rc<Value> {
+fn ValueForGridPosition(position: &GridPosition) -> ValueRef {
     if position.IsAuto() {
         return Ident(V::kAuto);
     }
@@ -766,7 +766,7 @@ fn ValueForGridPosition(position: &GridPosition) -> Rc<Value> {
 }
 
 // computed_style_utils.cc:1635-1666 SpecifiedValueForGridTrackSize.
-fn SpecifiedValueForGridTrackSize(track_size: &GridTrackSize, style: &ComputedStyle) -> Rc<Value> {
+fn SpecifiedValueForGridTrackSize(track_size: &GridTrackSize, style: &ComputedStyle) -> ValueRef {
     let length = |length: &Length| utils::ZoomAdjustedPixelValueForLength(length, style);
     match track_size.GetType() {
         GridTrackSizeType::kLengthTrackSizing => length(track_size.MinTrackBreadth()),
@@ -786,7 +786,7 @@ fn SpecifiedValueForGridTrackSize(track_size: &GridTrackSize, style: &ComputedSt
 }
 
 // computed_style_utils.cc:1884-1899 ValueForGridAutoTrackList.
-fn ValueForGridAutoTrackList(auto_track_list: &GridTrackList, style: &ComputedStyle) -> Rc<Value> {
+fn ValueForGridAutoTrackList(auto_track_list: &GridTrackList, style: &ComputedStyle) -> ValueRef {
     let mut list = Vec::new();
     if auto_track_list.RepeaterCount() == 1 {
         for index in 0..auto_track_list.RepeatSize(0) {
@@ -825,7 +825,7 @@ impl OrderedNamedLinesCollector<'_> {
     // CollectLineNamesForIndex.
     fn CollectLineNamesForIndex(
         &self,
-        line_names: &mut Vec<Rc<Value>>,
+        line_names: &mut Vec<ValueRef>,
         index: u32,
         kind: NamedLinesType,
         is_in_repeat: bool,
@@ -855,7 +855,7 @@ impl OrderedNamedLinesCollector<'_> {
 fn AddValuesForNamedGridLinesAtIndex(
     collector: &OrderedNamedLinesCollector<'_>,
     index: u32,
-    list: &mut Vec<Rc<Value>>,
+    list: &mut Vec<ValueRef>,
     kind: NamedLinesType,
     is_in_repeat: bool,
 ) {
@@ -873,7 +873,7 @@ fn AddValuesForNamedGridLinesAtIndex(
 
 // computed_style_utils.cc:1942-1958 PopulateNonRepeater.
 fn PopulateNonRepeater(
-    list: &mut Vec<Rc<Value>>,
+    list: &mut Vec<ValueRef>,
     collector: &OrderedNamedLinesCollector<'_>,
     track_list: &GridTrackList,
     repeater_index: u32,
@@ -891,7 +891,7 @@ fn PopulateNonRepeater(
 
 // computed_style_utils.cc:1960-2010 PopulateAutoRepeater.
 fn PopulateAutoRepeater(
-    list: &mut Vec<Rc<Value>>,
+    list: &mut Vec<ValueRef>,
     collector: &OrderedNamedLinesCollector<'_>,
     track_list: &GridTrackList,
     repeater_index: u32,
@@ -931,7 +931,7 @@ fn PopulateAutoRepeater(
     if is_subgrid && repeat_size == 0 {
         repeated_values.push(values::grid_line_names(Vec::new()));
     }
-    list.push(Rc::new(Value::new(CSSValuePayload::kGridAutoRepeatClass(
+    list.push(Value::Shared(CSSValuePayload::kGridAutoRepeatClass(
         values::CSSGridAutoRepeatValue {
             kind: if repeat_type == GridTrackRepeatType::kAutoFill {
                 V::kAutoFill
@@ -940,13 +940,13 @@ fn PopulateAutoRepeater(
             },
             list: values::CSSValueList::new(repeated_values, values::ListSeparator::Space),
         }.into(),
-    ))));
+    )));
 }
 
 // computed_style_utils.cc:2013-2060 PopulateIntegerRepeater: returns the
 // number of tracks populated after expanding repetitions.
 fn PopulateIntegerRepeater(
-    list: &mut Vec<Rc<Value>>,
+    list: &mut Vec<ValueRef>,
     collector: &OrderedNamedLinesCollector<'_>,
     track_list: &GridTrackList,
     repeater_index: u32,
@@ -984,20 +984,20 @@ fn PopulateIntegerRepeater(
     } else if repeat_size == 0 {
         repeated_values.push(values::grid_line_names(Vec::new()));
     }
-    list.push(Rc::new(Value::new(CSSValuePayload::kGridIntegerRepeatClass(
+    list.push(Value::Shared(CSSValuePayload::kGridIntegerRepeatClass(
         values::CSSGridIntegerRepeatValue {
             repetitions: Number(number_of_repetitions as f64),
             // extra_clamp = std::nullopt.
             extra_clamp: u32::MAX,
             list: values::CSSValueList::new(repeated_values, values::ListSeparator::Space),
         }.into(),
-    ))));
+    )));
     repeat_size * number_of_repetitions
 }
 
 // computed_style_utils.cc:2062-2117 PopulateGridTrackListComputedValues.
 fn PopulateGridTrackListComputedValues(
-    list: &mut Vec<Rc<Value>>,
+    list: &mut Vec<ValueRef>,
     collector: &OrderedNamedLinesCollector<'_>,
     track_list: &GridTrackList,
     style: &ComputedStyle,
@@ -1054,7 +1054,7 @@ fn PopulateGridTrackListComputedValues(
 fn ValueForGridTrackListWithoutContainer(
     computed: &ComputedGridTrackList,
     style: &ComputedStyle,
-) -> Rc<Value> {
+) -> ValueRef {
     let track_list = computed.GetTrackList();
     let is_track_list_empty = track_list.RepeaterCount() == 0;
     let is_subgrid_specified = computed.IsSubgriddedAxis();
@@ -1089,7 +1089,7 @@ pub(crate) fn GridTrackListForGridTemplate(
     style: &ComputedStyle,
     layout_object: Option<&ComputedStyleLayoutObject>,
     property: P,
-) -> Result<Rc<Value>, ComputedStyleValueError> {
+) -> Result<ValueRef, ComputedStyleValueError> {
     let computed = if columns {
         style.GridTemplateColumns()
     } else {
@@ -1242,7 +1242,7 @@ fn ToUnambiguousInline(value: V) -> V {
 }
 
 // computed_style_utils.cc:5173-5216 ValueForPositionArea.
-fn ValueForPositionArea(area: &PositionArea) -> Rc<Value> {
+fn ValueForPositionArea(area: &PositionArea) -> ValueRef {
     use crate::style_builder_converter::IsRepeatedPositionAreaValue;
     if area.FirstStart() == PositionAreaRegion::kNone {
         return Ident(V::kNone);

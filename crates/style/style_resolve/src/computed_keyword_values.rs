@@ -3,11 +3,11 @@
 //! Generated from fixed Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 //! longhands_custom.cc and the same css_properties.json5 keyword mappings.
 //! Enum matches are typed and exhaustive; no enum ordinals or CSS text are read.
-use crate::css_values::{self as values, Value};
+use style_parser::css_value::ValueRef;
+use crate::css_values as values;
 use style_values::{CSSPropertyID as P, CSSValueID as V};
 use layout_style::style::computed_style::ComputedStyle;
-use std::rc::Rc;
-pub fn KeywordValue(property: P, style: &ComputedStyle) -> Option<Rc<Value>> {
+pub fn KeywordValue(property: P, style: &ComputedStyle) -> Option<ValueRef> {
     let id = style_model::match_css_property!(property, {
         // longhands_custom.cc:212-218.
         P::kAlignmentBaseline => match style.AlignmentBaseline() {

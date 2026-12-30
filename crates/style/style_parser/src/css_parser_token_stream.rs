@@ -61,6 +61,7 @@ pub type State = u32;
 // cpp: css_parser_token_stream.h:697-706
 pub struct CSSParserTokenStream<'a, T: TokenStreamTokenizer> {
     tokenizer_: T,
+    value_allocator: memory_allocator::MemoryAllocator,
     next_: CSSParserToken,
     #[cfg(debug_assertions)]
     peeked_at_next_: Cell<bool>,
@@ -71,6 +72,16 @@ pub struct CSSParserTokenStream<'a, T: TokenStreamTokenizer> {
 }
 
 impl<'a, T: TokenStreamTokenizer> CSSParserTokenStream<'a, T> {
+    /// The retained declaration owner is independent of the token text.
+    pub fn ValueAllocator(&self) -> &memory_allocator::MemoryAllocator {
+        &self.value_allocator
+    }
+
+    pub(crate) fn WithValueAllocator(mut self, owner: &memory_allocator::MemoryAllocator) -> Self {
+        self.value_allocator = owner.clone();
+        self
+    }
+
     // cpp: css_parser_token_stream.h:158-159,697-706
     pub fn new(text: StringView, offset: u32) -> Self {
         Self::FromTokenizer(T::new(text, offset))
@@ -81,6 +92,7 @@ impl<'a, T: TokenStreamTokenizer> CSSParserTokenStream<'a, T> {
     pub fn FromTokenizer(tokenizer: T) -> Self {
         Self {
             tokenizer_: tokenizer,
+            value_allocator: Default::default(),
             next_: CSSParserToken::new(kEOFToken, BlockType::kNotBlock),
             #[cfg(debug_assertions)]
             peeked_at_next_: Cell::new(false),

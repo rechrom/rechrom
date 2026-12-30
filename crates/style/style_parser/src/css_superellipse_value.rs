@@ -1,21 +1,20 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! CSSSuperellipseValue: css_superellipse_value.h:18-38 / .cc:16-31.
+use crate::css_value::ValueRef;
 use crate::{
     css_value::{CSSValueCustomHash, CSSValueRandom, CSSValueSubclass},
-    css_values::Value,
 };
 use foundation::String;
-use std::rc::Rc;
 
 pub struct CSSSuperellipseValue {
-    param: Rc<Value>,
+    param: ValueRef,
 }
 #[allow(non_snake_case)]
 impl CSSSuperellipseValue {
-    pub fn new(param: Rc<Value>) -> Self {
+    pub fn new(param: ValueRef) -> Self {
         Self { param }
     }
-    pub fn Param(&self) -> &Rc<Value> {
+    pub fn Param(&self) -> &ValueRef {
         &self.param
     }
 }

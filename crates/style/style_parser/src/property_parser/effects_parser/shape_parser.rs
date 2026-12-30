@@ -1,5 +1,6 @@
 //! Source css_parsing_utils.cc:8465-8860, computed shape() admission.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use super::*;
 use crate::css_shape_value::{
     CSSShapeArc, CSSShapeCommand, CSSShapeControlPoint, CSSShapeEndPoint, CSSShapeValue,
@@ -9,7 +10,7 @@ fn CoordinatePair<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<[Rc<Value>; 2], PropertyParseError> {
+) -> Result<[ValueRef; 2], PropertyParseError> {
     Ok([
         LengthValue(id, s, mode, true, false)?,
         LengthValue(id, s, mode, true, false)?,
@@ -19,7 +20,7 @@ fn Position<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<[Rc<Value>; 2], PropertyParseError> {
+) -> Result<[ValueRef; 2], PropertyParseError> {
     let (x, y) = super::super::ConsumePosition(id, s, mode, false, false)?;
     Ok([x, y])
 }
@@ -76,7 +77,7 @@ pub(crate) fn ShapeFunction<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let mut s = RestoringBlockGuard::new(stream);
     s.ConsumeWhitespace();
     let wind_rule = match s.Peek().Id() {
@@ -194,7 +195,7 @@ pub(crate) fn ShapeFunction<T: TokenStreamTokenizer>(
                     }
                     let (direction_agnostic, radius) = radius.ok_or_else(|| invalid(id))?;
                     command.arc = Some(CSSShapeArc {
-                        angle: angle.unwrap_or_else(|| values::numeric(0., UnitType::kDegrees)),
+                        angle: angle.unwrap_or_else(|| values::numeric_in(0., UnitType::kDegrees, s.ValueAllocator())),
                         radius,
                         direction_agnostic,
                         large: large.unwrap_or(false),
@@ -246,13 +247,13 @@ pub(crate) fn ShapeFunction<T: TokenStreamTokenizer>(
     s.Release();
     drop(s);
     stream.ConsumeWhitespace();
-    Ok(Rc::new(Value::new(CSSValuePayload::kBasicShapeShapeClass(
+    Ok(Value::SharedIn(CSSValuePayload::kBasicShapeShapeClass(
         CSSShapeValue {
             wind_rule,
             origin,
             commands,
         }.into(),
-    ))))
+    ), stream.ValueAllocator()))
 }
 
 #[cfg(test)]

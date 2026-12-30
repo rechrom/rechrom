@@ -1,4 +1,5 @@
 //! Chromium ComputedStyleUtils.cc:913-986,5348-5364; original typed values.
+use style_parser::css_value::ValueRef;
 use crate::css_values::{self as values, Value};
 use foundation::{Member};
 use style_values::{CSSValueID as V, ScopedCSSNameList, StyleNameScope};
@@ -10,19 +11,18 @@ use layout_style::style::{
     style_content_alignment_data::StyleContentAlignmentData,
     style_self_alignment_data::StyleSelfAlignmentData,
 };
-use std::rc::Rc;
 use style_parser::css_value::CSSValuePayload;
-fn ident(id: V) -> Rc<Value> {
+fn ident(id: V) -> ValueRef {
     values::identifier(id)
 }
-fn pair(first: V, second: V) -> Rc<Value> {
-    Rc::new(Value::new(CSSValuePayload::kValuePairClass(
+fn pair(first: V, second: V) -> ValueRef {
+    Value::Shared(CSSValuePayload::kValuePairClass(
         values::CSSValuePair {
             first: ident(first),
             second: ident(second),
             drop_identical: true,
         },
-    )))
+    ))
 }
 fn overflow(value: O) -> V {
     match value {
@@ -51,7 +51,7 @@ fn item(value: I) -> V {
         I::kRight => V::kRight,
     }
 }
-pub fn SelfAlignment(data: &StyleSelfAlignmentData) -> Rc<Value> {
+pub fn SelfAlignment(data: &StyleSelfAlignmentData) -> ValueRef {
     if data.PositionType() == ItemPositionType::kLegacy {
         debug_assert!(matches!(
             data.GetPosition(),
@@ -77,7 +77,7 @@ pub fn SelfAlignment(data: &StyleSelfAlignmentData) -> Rc<Value> {
         }
     }
 }
-pub fn ContentAlignment(data: &StyleContentAlignmentData) -> Rc<Value> {
+pub fn ContentAlignment(data: &StyleContentAlignmentData) -> ValueRef {
     let distribution = match data.Distribution() {
         D::kDefault => V::kInvalid,
         D::kSpaceBetween => V::kSpaceBetween,
@@ -114,15 +114,15 @@ pub fn ContentAlignment(data: &StyleContentAlignmentData) -> Rc<Value> {
             }
         }
     };
-    Rc::new(Value::new(CSSValuePayload::kCSSContentDistributionClass(
+    Value::Shared(CSSValuePayload::kCSSContentDistributionClass(
         values::CSSContentDistributionValue {
             distribution,
             position,
             overflow: overflow_id,
         },
-    )))
+    ))
 }
-pub fn Names(names: &ScopedCSSNameList) -> Rc<Value> {
+pub fn Names(names: &ScopedCSSNameList) -> ValueRef {
     values::list(
         names
             .GetNames()
@@ -132,13 +132,13 @@ pub fn Names(names: &ScopedCSSNameList) -> Rc<Value> {
         values::ListSeparator::Comma,
     )
 }
-pub fn NameList(names: &Member<ScopedCSSNameList>) -> Rc<Value> {
+pub fn NameList(names: &Member<ScopedCSSNameList>) -> ValueRef {
     match names.GetNonNull() {
         Some(names) => Names(unsafe { names.as_ref() }),
         None => ident(V::kNone),
     }
 }
-pub fn NameScope(scope: &StyleNameScope) -> Rc<Value> {
+pub fn NameScope(scope: &StyleNameScope) -> ValueRef {
     if scope.IsNone() {
         ident(V::kNone)
     } else if scope.IsAll() {

@@ -1,13 +1,13 @@
 //! CSSOMUtils, cssom_utils.cc:16-275, Chromium 6c1d401fcca5.
 //! Results contain original CSSValue Rc aliases; grid-area strings are the
 //! exact source serialization of the existing named-area owner.
+use crate::css_value::ValueRef;
 use crate::css_value::CSSValuePayload;
 use crate::css_values::{
     self as values, CSSGridTemplateAreasValue, CSSValueList, ListSeparator, Value,
 };
 use foundation::{String};
 use style_values::{CSSValueID};
-use std::rc::Rc;
 fn Identifier(value: &Value) -> Option<CSSValueID> {
     match value.Payload() {
         CSSValuePayload::kIdentifierClass(value) => Some(value.0),
@@ -89,10 +89,10 @@ pub fn SerializeGridAreaText(
     out
 }
 pub fn ComputedValueForGridTemplateShorthand(
-    rows: Rc<Value>,
-    columns: Rc<Value>,
-    areas: Option<Rc<Value>>,
-) -> Rc<Value> {
+    rows: ValueRef,
+    columns: ValueRef,
+    areas: Option<ValueRef>,
+) -> ValueRef {
     let initial_rows = IsNoneValue(&rows);
     let initial_columns = IsNoneValue(&columns);
     let initial_areas = areas.as_ref().is_none_or(|value| IsNoneValue(value));
@@ -142,10 +142,10 @@ pub fn ComputedValueForGridTemplateShorthand(
     values::list(result, ListSeparator::Slash)
 }
 pub fn ComputedValueForGridLanesShorthand(
-    tracks: Option<Rc<Value>>,
-    areas: Option<Rc<Value>>,
-    direction: Rc<Value>,
-) -> Rc<Value> {
+    tracks: Option<ValueRef>,
+    areas: Option<ValueRef>,
+    direction: ValueRef,
+) -> ValueRef {
     let initial_tracks = tracks.as_ref().is_none_or(|value| IsNoneValue(value));
     let initial_areas = areas.as_ref().is_none_or(|value| IsNoneValue(value));
     let mut result = Vec::new();

@@ -1,3 +1,4 @@
+use style_parser::css_value::ValueRef;
 use super::*;
 use crate::serialization_style_query::{SerializationRuleScope, SerializationStyleQuery};
 impl DocumentStyleEngine {
@@ -138,9 +139,9 @@ impl DocumentStyleEngine {
         document: &Document,
         index: usize,
         name: &CSSPropertyName,
-        value: Rc<Value>,
+        value: ValueRef,
         environment_variables: Option<&dyn EnvironmentVariableResolver>,
-    ) -> Result<Option<Rc<Value>>, crate::serialization_style_query::SerializationValueError> {
+    ) -> Result<Option<ValueRef>, crate::serialization_style_query::SerializationValueError> {
         use crate::resolver::document_cascade::{
             ComputeSerializationValue, StyleCascadeInputs,
         };

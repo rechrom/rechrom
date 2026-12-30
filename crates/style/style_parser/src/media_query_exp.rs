@@ -42,6 +42,7 @@
 // CSSValue::CssText and typed math values remain owned by their real production
 // backends rather than by a parallel media-query value representation.
 use style_values::CSSValueID;
+use crate::css_value::ValueRef;
 use std::rc::Rc;
 
 // CSSValue serialization ownership boundary; implementations must call the
@@ -191,8 +192,8 @@ impl<V: MediaQueryExpSerialization, U: MediaQueryExpSerialization> MediaQueryExp
 pub enum MediaQueryExpValue<V> {
     Invalid,
     Id(CSSValueID),
-    Value(Rc<V>),
-    Ratio(Rc<(Rc<V>, Rc<V>)>),
+    Value(ValueRef<V>),
+    Ratio(Rc<(ValueRef<V>, ValueRef<V>)>),
 }
 impl<V> Default for MediaQueryExpValue<V> {
     fn default() -> Self {
@@ -214,10 +215,10 @@ impl<V> MediaQueryExpValue<V> {
     pub fn FromId(id: CSSValueID) -> Self {
         Self::Id(id)
     }
-    pub fn FromValue(value: Rc<V>) -> Self {
+    pub fn FromValue(value: ValueRef<V>) -> Self {
         Self::Value(value)
     }
-    pub fn FromRatio(numerator: Rc<V>, denominator: Rc<V>) -> Self {
+    pub fn FromRatio(numerator: ValueRef<V>, denominator: ValueRef<V>) -> Self {
         Self::Ratio(Rc::new((numerator, denominator)))
     }
     // cpp: third_party/blink/renderer/core/css/media_query_exp.h:74-77
@@ -283,7 +284,7 @@ impl<V: MediaQueryExpUnitFlags> MediaQueryExpValue<V> {
         }
     }
 }
-fn ValuesEquivalent<V: PartialEq>(a: &Rc<V>, b: &Rc<V>) -> bool {
+fn ValuesEquivalent<V: PartialEq>(a: &ValueRef<V>, b: &ValueRef<V>) -> bool {
     Rc::ptr_eq(a, b) || **a == **b
 }
 impl<V: PartialEq> PartialEq for MediaQueryExpValue<V> {
@@ -643,14 +644,14 @@ mod tests {
         assert!(invalid_id.IsValid());
         assert!(invalid_id.IsId());
         assert!(invalid != invalid_id);
-        let nan = Rc::new(f64::NAN);
+        let nan = Rc::new_in(f64::NAN, Default::default());
         let a = MediaQueryExpValue::FromValue(nan.clone());
         assert!(a == a.clone());
-        assert!(a != MediaQueryExpValue::FromValue(Rc::new(f64::NAN)));
-        let ratio = MediaQueryExpValue::FromRatio(nan.clone(), Rc::new(1.0));
+        assert!(a != MediaQueryExpValue::FromValue(Rc::new_in(f64::NAN, Default::default())));
+        let ratio = MediaQueryExpValue::FromRatio(nan.clone(), Rc::new_in(1.0, Default::default()));
         assert!(ratio == ratio.clone());
-        assert!(ratio == MediaQueryExpValue::FromRatio(nan, Rc::new(1.0)));
-        assert!(ratio != MediaQueryExpValue::FromRatio(Rc::new(f64::NAN), Rc::new(1.0)));
+        assert!(ratio == MediaQueryExpValue::FromRatio(nan, Rc::new_in(1.0, Default::default())));
+        assert!(ratio != MediaQueryExpValue::FromRatio(Rc::new_in(f64::NAN, Default::default()), Rc::new_in(1.0, Default::default())));
         assert_eq!(*ratio.Denominator(), 1.0);
         let comparison = MediaQueryExpComparison::new(&invalid, MediaQueryOperator::kLt);
         let bounds = MediaQueryExpBounds::FromRight(&comparison);
@@ -1007,8 +1008,8 @@ pub fn ConsumeMediaQueryExpValue<T: TokenStreamTokenizer>(
             value
         };
         return Some(MediaQueryExpValue::FromRatio(
-            Rc::new(numerator),
-            Rc::new(denominator),
+            Rc::new_in(numerator, Default::default()),
+            Rc::new_in(denominator, Default::default()),
         ));
     }
     let valid = match feature {
@@ -1030,5 +1031,5 @@ pub fn ConsumeMediaQueryExpValue<T: TokenStreamTokenizer>(
         DevicePixelRatio | Transform3d => value.IsNumber(),
         _ => false,
     };
-    valid.then(|| MediaQueryExpValue::FromValue(Rc::new(value)))
+    valid.then(|| MediaQueryExpValue::FromValue(Rc::new_in(value, Default::default())))
 }

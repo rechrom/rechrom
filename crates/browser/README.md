@@ -358,7 +358,13 @@ indexes retained by the sheets themselves. Each branch has three children.
   immutable property sets, the main selector arrays, typed property vectors,
   sheet rule lists, projection indexes, declaration snapshots, selector ranges, source extents,
   diagnostics, rule map storage, vector buckets, attribute invalidation
-  indexes and selector invalidation sets. A document's matching index
+  indexes and selector invalidation sets. CSS declarations pass this owner
+  to their token stream for non-pooled numbers, colors, strings, lists,
+  function arguments and other typed values. Shorthand longhands can share
+  a single value. Cloning a reference leaves its allocation with the sheet
+  until the last reference is released. The keyword and small-number pools
+  are independent of every document and stay outside this branch.
+  A document's matching index
   uses its own allocator even when matching a shared user-agent sheet.
 - `BlinkString` owns shared string headers, UTF-16 units and projections for
   sheet sources, materialized ranges, and parser base URLs. Resolved URLs

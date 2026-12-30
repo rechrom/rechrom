@@ -1,6 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Chromium typography computed style fields and converter branches.
 #![allow(non_snake_case)]
+use style_parser::css_value::ValueRef;
 use super::*;
 use foundation::{AtomicString};
 use style_values::{TextDecorationSkipSpaces};
@@ -98,7 +99,7 @@ mod tests {
 fn List<'a>(
     id: CSSPropertyID,
     v: &'a Value,
-) -> std::result::Result<&'a [std::rc::Rc<Value>], LonghandApplicationError> {
+) -> std::result::Result<&'a [ValueRef], LonghandApplicationError> {
     match v.Payload() {
         CSSValuePayload::kValueListClass(l)
             if l.separator == crate::css_values::ListSeparator::Space =>

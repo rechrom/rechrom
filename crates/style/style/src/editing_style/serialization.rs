@@ -85,7 +85,7 @@ fn MergeEditing(
                     }
                     target.SetProperty(
                         id,
-                        values::list(result.values, result.separator),
+                        result.IntoValue(),
                         property.IsImportant(),
                     );
                     continue;

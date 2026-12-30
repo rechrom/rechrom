@@ -1,9 +1,9 @@
 //! style_property_serializer.cc:941-1038,1348-1734.
+use crate::css_value::ValueRef;
 use super::basic::{AppendValue, Identifier, IsIdentifier};
 use super::{CSSValueID, CSSValuePayload, Id, Shorthand, String, StylePropertySerializer, Value};
 use crate::css_values as values;
-use std::rc::Rc;
-fn StretchKeyword(value: &Value) -> Option<Rc<Value>> {
+fn StretchKeyword(value: &Value) -> Option<ValueRef> {
     if Identifier(value).is_some() {
         return None;
     } // caller keeps the original identifier allocation

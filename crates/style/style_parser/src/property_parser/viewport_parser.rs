@@ -43,6 +43,7 @@
 // direct Size computed style application is tested without constructing fake page rules.
 // Page's source/computed style field is AtomicString, not ScopedCSSName.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use super::*;
 
 fn Length<T: TokenStreamTokenizer>(
@@ -52,7 +53,7 @@ fn Length<T: TokenStreamTokenizer>(
     nonnegative: bool,
     quirks: bool,
     keywords: &'static [&'static str],
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     // ConsumeLength's SVG mode forbids calc(), unlike ConsumeLengthOrPercent.
     if mode == CSSParserMode::kSVGAttributeMode && stream.Peek().GetType() == kFunctionToken {
         return Err(invalid(id));
@@ -74,7 +75,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     use CSSPropertyID::*;
     match id {
         // longhands_custom.cc:12722-12750. The use counter is omitted.
@@ -97,7 +98,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
                     return Err(invalid(id));
                 }
                 stream.ConsumeIncludingWhitespace();
-                return Ok(values::numeric(percent, UnitType::kPercentage));
+                return Ok(values::numeric_in(percent, UnitType::kPercentage, stream.ValueAllocator()));
             }
             ConsumeLiteral(id, stream, mode, Grammar::Number { nonnegative: true })
         }
@@ -136,9 +137,9 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
                 if !guard.AtEnd() || !guard.Release() {
                     return Err(invalid(id));
                 }
-                value=Rc::new(Value::new(CSSValuePayload::kQuadClass(values::CSSQuadValue {
+                value=Value::SharedIn(CSSValuePayload::kQuadClass(values::CSSQuadValue {
                     sides:[top,right,bottom,left], serialization_type:crate::css_border_image_slice_value::TypeForSerialization::kSerializeAsRect,
-                })));
+                }), guard.ValueAllocator());
             }
             stream.ConsumeWhitespace();
             Ok(value)
@@ -173,8 +174,9 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
             if stream.Peek().GetType() != kStringToken {
                 return Err(invalid(id));
             }
-            Ok(values::string(
+            Ok(values::string_in(
                 stream.ConsumeIncludingWhitespace().Value().ToString(),
+                stream.ValueAllocator(),
             ))
         }
         // longhands_custom.cc:7274-7293. Object-view-box accepts only the
@@ -195,7 +197,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
     }
 }
 
-fn PageSize<T: TokenStreamTokenizer>(stream: &mut Stream<T>) -> Option<Rc<Value>> {
+fn PageSize<T: TokenStreamTokenizer>(stream: &mut Stream<T>) -> Option<ValueRef> {
     if matches!(
         stream.Peek().Id(),
         CSSValueID::kA3
@@ -217,14 +219,15 @@ fn PageSize<T: TokenStreamTokenizer>(stream: &mut Stream<T>) -> Option<Rc<Value>
 fn ConsumeSize<T: TokenStreamTokenizer>(
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     // longhands_custom.cc:9327-9333,9368-9411; canonical page-size before
     // orientation and redundant portrait omitted exactly as the source.
     let id = CSSPropertyID::kSize;
     if stream.Peek().Id() == CSSValueID::kAuto {
-        return Ok(values::list(
+        return Ok(values::list_in(
             vec![values::identifier(stream.ConsumeIncludingWhitespace().Id())],
             values::ListSeparator::Space,
+            stream.ValueAllocator(),
         ));
     }
     if stream.Peek().GetType() != kIdentToken {
@@ -238,7 +241,7 @@ fn ConsumeSize<T: TokenStreamTokenizer>(
         } else {
             stream.Restore(save);
         }
-        return Ok(values::list(items, values::ListSeparator::Space));
+        return Ok(values::list_in(items, values::ListSeparator::Space, stream.ValueAllocator()));
     }
     let mut page = PageSize(stream);
     let orientation = if matches!(
@@ -262,5 +265,5 @@ fn ConsumeSize<T: TokenStreamTokenizer>(
             items.push(values::identifier(orientation));
         }
     }
-    Ok(values::list(items, values::ListSeparator::Space))
+    Ok(values::list_in(items, values::ListSeparator::Space, stream.ValueAllocator()))
 }

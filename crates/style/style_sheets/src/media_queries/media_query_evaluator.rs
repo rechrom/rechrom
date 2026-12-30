@@ -1096,8 +1096,11 @@ use style_values::{CSSValueID};
     #[test]
     fn color_scheme_boolean_and_identifier_queries_match_source() {
         let boolean = MediaQueryExpValue::<f64>::default();
-        let numeric = MediaQueryExpValue::FromValue(std::rc::Rc::new(1.0));
-        let ratio = MediaQueryExpValue::FromRatio(std::rc::Rc::new(1.0), std::rc::Rc::new(1.0));
+        let numeric = MediaQueryExpValue::FromValue(std::rc::Rc::new_in(1.0, Default::default()));
+        let ratio = MediaQueryExpValue::FromRatio(
+            std::rc::Rc::new_in(1.0, Default::default()),
+            std::rc::Rc::new_in(1.0, Default::default()),
+        );
         for scheme in [PreferredColorScheme::kDark, PreferredColorScheme::kLight] {
             let values = MediaValuesCached::new(&MediaValuesCachedData {
                 preferred_color_scheme: scheme,
@@ -1406,10 +1409,10 @@ use style_values::{CSSValueID};
         };
         let evaluator = MediaQueryEvaluator::new(&values);
         let px = |v| {
-            MediaQueryExpValue::FromValue(std::rc::Rc::new(CSSNumericLiteralValue::Create(
-                v,
-                UnitType::kPixels,
-            )))
+            MediaQueryExpValue::FromValue(std::rc::Rc::new_in(
+                CSSNumericLiteralValue::Create(v, UnitType::kPixels),
+                Default::default(),
+            ))
         };
         assert_eq!(
             evaluator.EvalNode(&feature("inline-size", px(80.0)), None, None),

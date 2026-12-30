@@ -5,14 +5,14 @@
 //! Synchronous computed declaration over Element's canonical style owner.
 //! The document host completes the source lifecycle before lending this borrow;
 //! no DOM callbacks, CSS serialization, parser, or copied style is involved.
+use style_parser::css_value::ValueRef;
 use style_values::{CSSPropertyID, CSSValueID};
 use layout_style::style::computed_style::ComputedStyle;
-use std::rc::Rc;
 use style_model::css_property_name::CSSPropertyName;
 use style_parser::{
     css_property_value::CSSPropertyValue, css_property_value_set::MutableCSSPropertyValueSet,
 };
-use style_parser::css_values::{self as values, Value};
+use style_parser::css_values as values;
 pub use style_resolve::css_value_from_computed_style::{
     CSSValueFromComputedStyle, CSSValueFromComputedStyleWithLayoutObject,
     ComputedStyleLayoutObject, ComputedStyleValueError, ComputedStyleValueOptions,
@@ -86,7 +86,7 @@ impl<'a> CSSComputedStyleDeclaration<'a> {
     pub fn GetPropertyCSSValue(
         &self,
         property: CSSPropertyID,
-    ) -> Result<Option<Rc<Value>>, ComputedStyleValueError> {
+    ) -> Result<Option<ValueRef>, ComputedStyleValueError> {
         if property == CSSPropertyID::kVariable {
             return Ok(None);
         }
@@ -217,7 +217,7 @@ impl LayoutObjectFacts {
     }
 }
 impl CSSComputedStyleDeclaration<'_> {
-    pub fn GetFontSizeCSSValuePreferringKeyword(&self) -> Option<Rc<Value>> {
+    pub fn GetFontSizeCSSValuePreferringKeyword(&self) -> Option<ValueRef> {
         let style = self.style?;
         let font = style.GetFontDescription();
         let keyword = match font.KeywordSize() {

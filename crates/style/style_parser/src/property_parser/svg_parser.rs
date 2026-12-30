@@ -1,6 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! SVG longhands using the shared production token/color/length consumers.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use super::*;
 
 pub(super) fn IsSVGProperty(id: CSSPropertyID) -> bool {
@@ -37,7 +38,7 @@ pub(super) fn ConsumeLength<T: TokenStreamTokenizer>(
     percent: bool,
     nonnegative: bool,
     keywords: &'static [&'static str],
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if mode == CSSParserMode::kSVGAttributeMode && IsMathFunction(stream) {
         if !percent {
             return Err(invalid(id));
@@ -71,7 +72,7 @@ pub(super) fn Consume<
     stream: &mut Stream<T>,
     mode: CSSParserMode,
     context: &CSSParserContext,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     use CSSPropertyID::*;
     if matches!(id, kFillRule | kClipRule) {
         return ConsumeLiteral(id, stream, mode, Grammar::Keywords(&["nonzero", "evenodd"]));
@@ -97,9 +98,10 @@ pub(super) fn Consume<
             } else {
                 ConsumeColor(id, stream, mode)?
             };
-            return Ok(values::list(
+            return Ok(values::list_in(
                 vec![url, fallback],
                 values::ListSeparator::Space,
+                stream.ValueAllocator(),
             ));
         }
         return ConsumeColor(id, stream, mode);
@@ -135,7 +137,7 @@ pub(super) fn Consume<
         }) {
             canonical.push(values::identifier(components[1]));
         }
-        return Ok(values::list(canonical, values::ListSeparator::Space));
+        return Ok(values::list_in(canonical, values::ListSeparator::Space, stream.ValueAllocator()));
     }
     if id == kStrokeDasharray {
         // longhands_custom.cc:9565-9594; comma or whitespace, no trailing comma.
@@ -158,7 +160,7 @@ pub(super) fn Consume<
                 break;
             }
         }
-        return Ok(values::list(dashes, values::ListSeparator::Comma));
+        return Ok(values::list_in(dashes, values::ListSeparator::Comma, stream.ValueAllocator()));
     }
     if id == kPathLength {
         // longhands_custom.cc:3560-3570: ordinary nonnegative length or none.

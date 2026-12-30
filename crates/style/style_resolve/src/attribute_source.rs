@@ -56,6 +56,7 @@ impl PersistentAttributeSource<'_> {
 
 #[cfg(test)]
 mod tests {
+    use style_parser::css_value::ValueRef;
     use crate::custom_properties::{
         CustomProperties, ResolvePropertyValueWithContext, SubstitutionContext,
     };
@@ -139,7 +140,7 @@ mod tests {
         assert!(state.HasAttrFunction());
         result
     }
-    fn resolve(id: CSSPropertyID, css: &str, source: &Source) -> Rc<values::Value> {
+    fn resolve(id: CSSPropertyID, css: &str, source: &Source) -> ValueRef {
         let state = AttributeResolutionState::new();
         let reader = source.reader();
         let attributes = AttributeResolver::new(&reader, &state, false);

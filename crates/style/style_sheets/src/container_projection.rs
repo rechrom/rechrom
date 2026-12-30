@@ -3,6 +3,7 @@
 //! Rechrom glue: projects parsed container conditions into the cssom crate's
 //! retained CSSOM rule storage (Blink builds CSSRule wrappers over StyleRule).
 #![allow(non_snake_case)]
+use style_parser::css_value::ValueRef;
 use crate::{
     css_primitive_value::UnitType,
     css_value::CSSValuePayload,
@@ -15,7 +16,6 @@ use ::cssom as cssom_crate;
 use cssom_crate::*;
 use foundation::{AtomicString, String, StringView};
 use style_values::{CSSPropertyID};
-use std::rc::Rc;
 pub fn ProjectContainerUnit(u: UnitType) -> CSSContainerUnit {
     match u {
         UnitType::kUnknown => CSSContainerUnit::kUnknown,
@@ -394,7 +394,7 @@ fn ProjectValue(v: &values::Value) -> Result<CSSContainerOperand, CSSContainerUn
         _ => return Err(CSSContainerUnsupportedReason::ValueClass),
     })
 }
-pub fn RestoreContainerOperand(o: &CSSContainerOperand) -> Option<Rc<values::Value>> {
+pub fn RestoreContainerOperand(o: &CSSContainerOperand) -> Option<ValueRef> {
     use CSSContainerOperand::*;
     Some(match o {
         Invalid | Ratio(..) => return None,

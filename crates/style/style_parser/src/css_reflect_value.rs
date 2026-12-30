@@ -1,6 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! css_reflect_value.h:40-65 and .cc:34-51 typed reflection payload.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use crate::{
     css_value::{CSSValuePayload, CSSValueRandom, CSSValueSubclass},
     css_values::Value,
@@ -8,9 +9,9 @@ use crate::{
 use foundation::String;
 use std::rc::Rc;
 pub struct CSSReflectValue {
-    pub direction: Rc<Value>,
-    pub offset: Rc<Value>,
-    pub mask: Option<Rc<Value>>,
+    pub direction: ValueRef,
+    pub offset: ValueRef,
+    pub mask: Option<ValueRef>,
 }
 impl CSSValueSubclass for CSSReflectValue {
     fn CustomCSSText(&self) -> String {
@@ -40,12 +41,12 @@ impl CSSValueRandom for CSSReflectValue {
             || self.mask.as_ref().is_some_and(|m| m.HasRandomFunctions())
     }
 }
-pub fn reflect(direction: Rc<Value>, offset: Rc<Value>, mask: Option<Rc<Value>>) -> Rc<Value> {
-    Rc::new(Value::new(CSSValuePayload::kReflectClass(
+pub fn reflect(direction: ValueRef, offset: ValueRef, mask: Option<ValueRef>) -> ValueRef {
+    Value::Shared(CSSValuePayload::kReflectClass(
         CSSReflectValue {
             direction,
             offset,
             mask,
         }.into(),
-    )))
+    ))
 }

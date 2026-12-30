@@ -1,6 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Chromium text consumers at stable runtime-feature defaults.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use super::*;
 
 pub(super) fn IsTextProperty(id: CSSPropertyID) -> bool {
@@ -23,7 +24,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     use CSSPropertyID::*;
     use CSSValueID::*;
     match id {
@@ -63,9 +64,10 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
                 return Err(invalid(id));
             }
             stream.ConsumeIncludingWhitespace();
-            Ok(values::list(
+            Ok(values::list_in(
                 vec![values::identifier(keyword)],
                 values::ListSeparator::Space,
+                stream.ValueAllocator(),
             ))
         }
         // css_parsing_utils.cc:10121-10130. TextOverflowString is experimental.
@@ -95,9 +97,10 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
             }
             if matches!(keyword, kSpellingError | kGrammarError) {
                 stream.ConsumeIncludingWhitespace();
-                return Ok(values::list(
+                return Ok(values::list_in(
                     vec![values::identifier(keyword)],
                     values::ListSeparator::Space,
+                    stream.ValueAllocator(),
                 ));
             }
             let order = [kUnderline, kOverline, kLineThrough, kBlink];
@@ -121,7 +124,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
             if list.is_empty() {
                 return Err(invalid(id));
             }
-            Ok(values::list(list, values::ListSeparator::Space))
+            Ok(values::list_in(list, values::ListSeparator::Space, stream.ValueAllocator()))
         }
         // longhands_custom.cc:10000-10049. CssTextIndent is stable.
         kTextIndent => {
@@ -166,7 +169,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
             if each_line {
                 list.push(values::identifier(kEachLine));
             }
-            Ok(values::list(list, values::ListSeparator::Space))
+            Ok(values::list_in(list, values::ListSeparator::Space, stream.ValueAllocator()))
         }
         // longhands_custom.cc:10277-10307, canonical order independent of input.
         kTextUnderlinePosition => {
@@ -195,7 +198,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
             if list.is_empty() {
                 return Err(invalid(id));
             }
-            Ok(values::list(list, values::ListSeparator::Space))
+            Ok(values::list_in(list, values::ListSeparator::Space, stream.ValueAllocator()))
         }
         // longhands_custom.cc:10108-10123, legacy distribute normalization.
         kTextJustify => {

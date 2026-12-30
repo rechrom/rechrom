@@ -83,7 +83,7 @@ fn DiffDecorations(result: &mut ComputedPropertySet, property: P, base: Option<&
     } else {
         result.SetProperty(
             property,
-            values::list(difference.values, difference.separator),
+            difference.IntoValue(),
             important,
         );
     }

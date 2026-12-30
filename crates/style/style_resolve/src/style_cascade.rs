@@ -44,6 +44,7 @@ pub mod active_interpolations;
 pub mod apply;
 pub mod cascade_resolver;
 
+use style_parser::css_value::ValueRef;
 pub use active_interpolations::{
     ActiveInterpolations, ActiveInterpolationsMap, InterpolationKind,
     ParseAnimationInterpolations, ParseTransitionInterpolations,
@@ -466,12 +467,12 @@ impl<'a, 's> StyleCascade<'a, 's> {
     pub fn Resolve(
         &mut self,
         name: &CSSPropertyName,
-        value: Rc<ResolverValue>,
+        value: ValueRef,
         tree_scope: Option<Rc<dyn TreeScope>>,
         mixin: Option<Rc<MixinParameterBindings>>,
         origin: CascadeOrigin,
         resolver: &mut CascadeResolver,
-    ) -> Option<Rc<ResolverValue>> {
+    ) -> Option<ValueRef> {
         if !name.IsCustomProperty() && !CSS_REGISTRY.HasCanonical(name.Id()) {
             return None;
         }
@@ -497,7 +498,7 @@ impl<'a, 's> StyleCascade<'a, 's> {
         Some(resolved)
     }
     // cpp: style_cascade.cc:380-417
-    pub fn GetCascadedValues(&self) -> HashMap<CSSPropertyName, Rc<ResolverValue>> {
+    pub fn GetCascadedValues(&self) -> HashMap<CSSPropertyName, ValueRef> {
         let mut result = HashMap::new();
         for id in self.map_.NativeBitset().begin() {
             let name = CSSPropertyName::new(id);
@@ -521,10 +522,10 @@ impl<'a, 's> StyleCascade<'a, 's> {
     pub fn ResolveForState(
         state: &'a StyleResolverState<'s>,
         name: &CSSPropertyName,
-        value: Rc<ResolverValue>,
+        value: ValueRef,
         scope: Option<Rc<dyn TreeScope>>,
         mixin: Option<Rc<MixinParameterBindings>>,
-    ) -> Option<Rc<ResolverValue>> {
+    ) -> Option<ValueRef> {
         let mut cascade = Self::new(state);
         let mut resolver = CascadeResolver::new(CascadeFilter::new());
         cascade.Resolve(
@@ -1057,7 +1058,7 @@ impl<'a, 's> StyleCascade<'a, 's> {
     }
     // cpp: style_cascade.cc:145-166; matched-property data access uses the
     // actual erased CSSPropertyValueSet class API, not another property model.
-    fn ValueAt(&self, priority: CascadePriority) -> Rc<ResolverValue> {
+    fn ValueAt(&self, priority: CascadePriority) -> ValueRef {
         self.state_.PropertyValueAt(
             self.match_result_.GetMatchedProperties()[priority.GetRuleIndex()]
                 .properties
@@ -1221,13 +1222,13 @@ impl<'a, 's> StyleCascade<'a, 's> {
         &mut self,
         property: &CSSProperty,
         name: &CSSPropertyName,
-        value: Rc<ResolverValue>,
+        value: ValueRef,
         scope: Option<Rc<dyn TreeScope>>,
         mixin: Option<Rc<MixinParameterBindings>>,
         priority: CascadePriority,
         origin: &mut CascadeOrigin,
         resolver: &mut CascadeResolver,
-    ) -> Rc<ResolverValue> {
+    ) -> ValueRef {
         let result = self
             .ResolveSubstitutionsValue(property, name, value, scope.clone(), mixin, resolver)
             .expect("Chromium Resolve requires non-null substitution result");
@@ -1267,7 +1268,7 @@ impl<'a, 's> StyleCascade<'a, 's> {
         priority: CascadePriority,
         origin: &mut CascadeOrigin,
         resolver: &mut CascadeResolver,
-    ) -> Rc<ResolverValue> {
+    ) -> ValueRef {
         let target = match *origin {
             CascadeOrigin::kUserAgent => CascadeOrigin::kNone,
             CascadeOrigin::kUser => CascadeOrigin::kUserAgent,
@@ -1291,7 +1292,7 @@ impl<'a, 's> StyleCascade<'a, 's> {
         priority: CascadePriority,
         origin: &mut CascadeOrigin,
         resolver: &mut CascadeResolver,
-    ) -> Rc<ResolverValue> {
+    ) -> ValueRef {
         let p = self
             .map_
             .FindRevertLayer(name, priority.ForLayerComparison())
@@ -1306,7 +1307,7 @@ impl<'a, 's> StyleCascade<'a, 's> {
         priority: CascadePriority,
         origin: &mut CascadeOrigin,
         resolver: &mut CascadeResolver,
-    ) -> Rc<ResolverValue> {
+    ) -> ValueRef {
         let Some(p) = p.filter(|p| p.HasOrigin() && *p < priority) else {
             *origin = CascadeOrigin::kNone;
             return self.state_.NewUnsetValue();
@@ -1328,9 +1329,9 @@ impl<'a, 's> StyleCascade<'a, 's> {
     fn ResolveMathFunction(
         &self,
         property: &CSSProperty,
-        value: Rc<ResolverValue>,
+        value: ValueRef,
         scope: Option<Rc<dyn TreeScope>>,
-    ) -> Rc<ResolverValue> {
+    ) -> ValueRef {
         let b = self.state_;
         if !b.MathValueHasAnchorFunctions(&value) {
             return value;
@@ -1350,11 +1351,11 @@ impl<'a, 's> StyleCascade<'a, 's> {
         &mut self,
         property: &CSSProperty,
         name: &CSSPropertyName,
-        value: Rc<ResolverValue>,
+        value: ValueRef,
         scope: Option<Rc<dyn TreeScope>>,
         mut mixin: Option<Rc<MixinParameterBindings>>,
         resolver: &mut CascadeResolver,
-    ) -> Option<Rc<ResolverValue>> {
+    ) -> Option<ValueRef> {
         if !CSS_REGISTRY.Contains(CSSModule::Mixins) || mixin.is_none() {
             return self.ResolveSubstitutionsInScope(property, name, value, scope, None, resolver);
         }
@@ -1381,11 +1382,11 @@ impl<'a, 's> StyleCascade<'a, 's> {
         &mut self,
         property: &CSSProperty,
         name: &CSSPropertyName,
-        value: Rc<ResolverValue>,
+        value: ValueRef,
         scope: Option<Rc<dyn TreeScope>>,
         frame: Option<Frame>,
         resolver: &mut CascadeResolver,
-    ) -> Option<Rc<ResolverValue>> {
+    ) -> Option<ValueRef> {
         if value.IsUnparsedDeclaration() {
             return if name.IsCustomProperty() {
                 Some(self.ResolveCustomProperty(property, name, value, scope, frame, resolver))
@@ -1404,13 +1405,13 @@ impl<'a, 's> StyleCascade<'a, 's> {
         &mut self,
         property: &CSSProperty,
         name: &CSSPropertyName,
-        value: Rc<ResolverValue>,
+        value: ValueRef,
         scope: Option<Rc<dyn TreeScope>>,
         chain: &[Rc<MixinParameterBindings>],
         index: usize,
         frame: Option<Frame>,
         resolver: &mut CascadeResolver,
-    ) -> Option<Rc<ResolverValue>> {
+    ) -> Option<ValueRef> {
         if index == chain.len() {
             return self.ResolveSubstitutionsInScope(property, name, value, scope, frame, resolver);
         }
@@ -1491,11 +1492,11 @@ impl<'a, 's> StyleCascade<'a, 's> {
         &mut self,
         _property: &CSSProperty,
         name: &CSSPropertyName,
-        value: Rc<ResolverValue>,
+        value: ValueRef,
         scope: Option<Rc<dyn TreeScope>>,
         frame: Option<Frame>,
         resolver: &mut CascadeResolver,
-    ) -> Rc<ResolverValue> {
+    ) -> ValueRef {
         let node = self.state_.PropertyCycleNode(name);
         self.WithResolverLock(resolver, node, |this, resolver| {
             let b = this.state_;
@@ -1547,11 +1548,11 @@ impl<'a, 's> StyleCascade<'a, 's> {
         &mut self,
         property: &CSSProperty,
         name: &CSSPropertyName,
-        value: Rc<ResolverValue>,
+        value: ValueRef,
         scope: Option<Rc<dyn TreeScope>>,
         frame: Option<Frame>,
         resolver: &mut CascadeResolver,
-    ) -> Rc<ResolverValue> {
+    ) -> ValueRef {
         let node = self.state_.PropertyCycleNode(name);
         self.WithResolverLock(resolver, node, |this, resolver| {
             let b = this.state_;
@@ -1589,11 +1590,11 @@ impl<'a, 's> StyleCascade<'a, 's> {
         &mut self,
         property: &CSSProperty,
         name: &CSSPropertyName,
-        value: Rc<ResolverValue>,
+        value: ValueRef,
         scope: Option<Rc<dyn TreeScope>>,
         frame: Option<Frame>,
         resolver: &mut CascadeResolver,
-    ) -> Rc<ResolverValue> {
+    ) -> ValueRef {
         let node = self.state_.PropertyCycleNode(name);
         self.WithResolverLock(resolver, node, |this, resolver| {
             let b = this.state_;
@@ -2311,7 +2312,7 @@ impl<'a, 's> StyleCascade<'a, 's> {
         &self,
         data: &CSSVariableData,
         context: &ParserContext,
-    ) -> Option<Rc<ResolverValue>> {
+    ) -> Option<ValueRef> {
         let text = self.state_.VariableText(data);
         let mut stream = TokenStream::new(StringView::from(&text), 0);
         stream.ConsumeWhitespace();
@@ -2381,10 +2382,10 @@ impl<'a, 's> StyleCascade<'a, 's> {
     // preserving the source nullable result and static state-local resolver.
     pub fn ResolveSubstitutionsForState(
         state: &'a StyleResolverState<'s>,
-        value: Rc<ResolverValue>,
+        value: ValueRef,
         scope: Option<Rc<dyn TreeScope>>,
         _mixin: Option<Rc<MixinParameterBindings>>,
-    ) -> Option<Rc<ResolverValue>> {
+    ) -> Option<ValueRef> {
         let mut cascade = Self::new(state);
         let mut resolver = CascadeResolver::new(CascadeFilter::new());
         let context = cascade.GetParserContext(&value);
@@ -2756,10 +2757,10 @@ impl<'a, 's> StyleCascade<'a, 's> {
     // cpp: style_cascade.cc:2619-2731.
     pub fn CoerceIntoNumericValueForState(
         state: &'a StyleResolverState<'s>,
-        value: Rc<ResolverValue>,
+        value: ValueRef,
         scope: Option<Rc<dyn TreeScope>>,
         context: &ParserContext,
-    ) -> Option<Rc<ResolverValue>> {
+    ) -> Option<ValueRef> {
         let mut cascade = Self::new(state);
         let mut resolver = CascadeResolver::new(CascadeFilter::new());
         let mut tainted = false;
@@ -2776,14 +2777,14 @@ impl<'a, 's> StyleCascade<'a, 's> {
     }
     fn CoerceIntoNumericValueInternal(
         &mut self,
-        value: Rc<ResolverValue>,
+        value: ValueRef,
         scope: Option<Rc<dyn TreeScope>>,
         resolver: &mut CascadeResolver,
         context: &ParserContext,
         frame: Option<Frame>,
         local: &mut CSSParserLocalContext,
         tainted: &mut bool,
-    ) -> Option<Rc<ResolverValue>> {
+    ) -> Option<ValueRef> {
         let b = self.state_;
         let text = b.VariableText(&b.UnparsedData(&value));
         let text = StringView::from(&text);
@@ -2975,7 +2976,7 @@ impl<'a, 's> StyleCascade<'a, 's> {
             KleeneValue::kFalse
         }
     }
-    fn QueryCSSValue(value: &MediaQueryExpValue<ResolverValue>) -> Rc<ResolverValue> {
+    fn QueryCSSValue(value: &MediaQueryExpValue<ResolverValue>) -> ValueRef {
         match value {
             MediaQueryExpValue::Value(value) => value.clone(),
             _ => unreachable!("source GetCSSValue requires CSSValue"),

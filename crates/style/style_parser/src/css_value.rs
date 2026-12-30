@@ -468,11 +468,32 @@ impl CSSValueState {
     }
 }
 
+/// The allocation follows the value through shorthand expansion, CSSOM
+/// copies and style-cache hits. Only the last reference releases it.
+pub type ValueRef<V = CSSValue> = Rc<V, memory_allocator::MemoryAllocator>;
+
 pub struct CSSValue {
     state_: CSSValueState,
     payload_: CSSValuePayload,
 }
+
+// Keep the per-value footprint within the original wasm32 budget.
+#[cfg(target_arch = "wasm32")]
+const _: () = assert!(std::mem::size_of::<CSSValue>() <= 64);
+
 impl CSSValue {
+    pub fn Shared(payload: CSSValuePayload) -> ValueRef {
+        Self::new(payload).IntoShared()
+    }
+
+    pub fn SharedIn(payload: CSSValuePayload, owner: &memory_allocator::MemoryAllocator) -> ValueRef {
+        Rc::new_in(Self::new(payload), owner.clone())
+    }
+
+    pub fn IntoShared(self) -> ValueRef {
+        Rc::new_in(self, Default::default())
+    }
+
     pub fn new(payload: CSSValuePayload) -> Self {
         Self {
             state_: CSSValueState::new(payload.GetClassType()),
@@ -892,7 +913,7 @@ impl CSSValue {
         self.GetClassType() == ClassType::kTriggerAttachmentClass
     }
     // cpp: third_party/blink/renderer/core/css/css_value.cc:119-138
-    pub fn Create(value: &Length, zoom: f32) -> Rc<Self> {
+    pub fn Create(value: &Length, zoom: f32) -> ValueRef {
         match value.GetType() {
             LengthType::kAuto
             | LengthType::kMinContent

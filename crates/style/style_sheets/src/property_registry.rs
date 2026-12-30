@@ -6,13 +6,14 @@
 // Custom-property resolution and container style() queries read this
 // registry directly (style_resolve::custom_properties,
 // style_resolve::media_queries::container_query_evaluation).
+use style_parser::css_value::ValueRef;
 use crate::{
     css_syntax_component::{CSSSyntaxComponent, CSSSyntaxRepeat as R, CSSSyntaxType as T},
     css_syntax_definition::{CSSSyntaxDefinition, SyntaxValueError},
     media_queries::media_values_dynamic::DocumentMediaValues,
     parser::media_query_parser::ParseMediaQuerySet,
     container_projection::RestoreContainerVariableData,
-    css_values::{CSSVariableData, Value},
+    css_values::CSSVariableData,
 };
 use style_model::cascade_origin::CascadeOrigin;
 use cssom::{CSSPropertyRule, CSSPropertySyntaxRepeat as NR, CSSPropertySyntaxType as NT};
@@ -23,7 +24,7 @@ use std::{cell::Cell, collections::HashMap, rc::Rc};
 pub struct PropertyRegistration {
     pub syntax: CSSSyntaxDefinition,
     pub inherits: bool,
-    pub initial: Option<Rc<Value>>,
+    pub initial: Option<ValueRef>,
     pub initial_data: Option<Rc<CSSVariableData>>,
     referenced: Cell<bool>,
 }
@@ -34,7 +35,7 @@ impl PropertyRegistration {
     pub fn Inherits(&self) -> bool {
         self.inherits
     }
-    pub fn Initial(&self) -> Option<&Rc<Value>> {
+    pub fn Initial(&self) -> Option<&ValueRef> {
         self.initial.as_ref()
     }
     /// The typed CSS.registerProperty entry point validates through the same

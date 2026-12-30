@@ -1,6 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Line/pagination consumers from Chromium's custom longhands/shorthands.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use super::*;
 
 pub(super) fn IsLineShorthand(id: CSSPropertyID) -> bool {
@@ -18,12 +19,12 @@ fn PositiveInteger<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     ConsumeLiteral(id, s, mode, Grammar::Integer { minimum: 1 })
 }
 #[derive(Default)]
 struct ClampParts {
-    number: Option<Rc<Value>>,
+    number: Option<ValueRef>,
     auto: bool,
     ellipsis: Option<CSSValueID>,
     legacy: bool,
@@ -80,7 +81,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     use CSSPropertyID::*;
     use CSSValueID::*;
     match id {
@@ -202,7 +203,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
             if p.legacy {
                 list.push(values::identifier(kWebkitLegacy));
             }
-            Ok(values::list(list, values::ListSeparator::Space))
+            Ok(values::list_in(list, values::ListSeparator::Space, s.ValueAllocator()))
         }
         kContinue => ConsumeLiteral(
             id,
@@ -258,7 +259,7 @@ fn ClampShorthandValues<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Vec<(CSSPropertyID, Rc<Value>)>, PropertyParseError> {
+) -> Result<Vec<(CSSPropertyID, ValueRef)>, PropertyParseError> {
     use CSSPropertyID::*;
     use CSSValueID::*;
     // shorthands_custom.cc:5775-5869,5898-5940; gated alternatives retain
@@ -291,7 +292,7 @@ fn ClampShorthandValues<T: TokenStreamTokenizer>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn internal(id: CSSPropertyID, text: &str) -> Rc<Value> {
+    fn internal(id: CSSPropertyID, text: &str) -> ValueRef {
         let text = String::from(text);
         let mut s: Stream = Stream::new(StringView::from(&text), 0);
         let value = Consume(id, &mut s, CSSParserMode::kHTMLStandardMode).unwrap();

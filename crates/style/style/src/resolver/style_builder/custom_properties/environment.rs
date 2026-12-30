@@ -5,6 +5,7 @@ pub use style_resolve::custom_properties::EnvironmentVariableResolver;
 
 #[cfg(test)]
 mod tests {
+    use style_parser::css_value::ValueRef;
     use super::super::{
         CustomProperties, ResolvePropertyValue, ResolvePropertyValueWithEnvironment,
         VariableResolutionError,
@@ -21,7 +22,7 @@ mod tests {
                 ParseCustomProperty, ParseDeclarationList, ParseProperty, PropertyParseErrorKind,
             },
         },
-        css_values::{PropertyValue, Value},
+        css_values::PropertyValue,
     };
     use foundation::{String};
 use style_values::{CSSPropertyID};
@@ -163,7 +164,7 @@ use style_values::{CSSPropertyID};
             environment,
         }
     }
-    fn resolve(id: CSSPropertyID, value: &str, context: &Context) -> Rc<Value> {
+    fn resolve(id: CSSPropertyID, value: &str, context: &Context) -> ValueRef {
         let declarations = ParseProperty(
             id,
             &String::from(value),

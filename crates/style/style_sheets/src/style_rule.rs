@@ -29,6 +29,7 @@
 
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
 
+use style_parser::css_value::ValueRef;
 use crate::css_at_rule_id::CSSAtRuleID;
 use crate::css_markup::SerializeIdentifierTo;
 use crate::css_property_names::CSSPropertyID;
@@ -790,18 +791,18 @@ impl StyleRuleProperty {
     }
     pub fn GetSyntax(
         &self,
-    ) -> Option<Rc<CSSValue>> {
+    ) -> Option<ValueRef> {
         self.properties_.GetPropertyCSSValue(CSSPropertyID::kSyntax)
     }
     pub fn Inherits(
         &self,
-    ) -> Option<Rc<CSSValue>> {
+    ) -> Option<ValueRef> {
         self.properties_
             .GetPropertyCSSValue(CSSPropertyID::kInherits)
     }
     pub fn GetInitialValue(
         &self,
-    ) -> Option<Rc<CSSValue>> {
+    ) -> Option<ValueRef> {
         self.properties_
             .GetPropertyCSSValue(CSSPropertyID::kInitialValue)
     }

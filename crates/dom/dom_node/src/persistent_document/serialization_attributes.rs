@@ -3,11 +3,12 @@
 //! Chromium editing_style.cc:337-416,1198-1227; html_font_element.cc:53-156;
 //! styled_markup_serializer.cc:278-304. Parse once per original attribute
 //! mutation, in the DOM owner; serialization borrows/clones canonical values.
+use style_parser::css_value::ValueRef;
 use super::*;
 use style_values::{CSSPropertyID, CSSValueID};
 use style_parser::{
     css_parser_context::{CSSParserContext, SecureContextMode},
-    css_values::{self, Value},
+    css_values,
     property_parser::{
         ParsePropertyWithContext, PropertyParseError,
         PropertyParseErrorKind,
@@ -22,11 +23,11 @@ use style_parser::{
 pub(super) struct SerializationAttributeValues {
     secure: bool,
     implicit: Option<Rc<CSSPropertyValueSetRuleHandle>>,
-    background: Option<Rc<Value>>,
+    background: Option<ValueRef>,
     // HtmlAttributeEquivalent parses dir independently as direction and
     // unicode-bidi. Keep these separate from serializer wrapping style.
-    direction: Option<Rc<Value>>,
-    unicode_bidi: Option<Rc<Value>>,
+    direction: Option<ValueRef>,
+    unicode_bidi: Option<ValueRef>,
 }
 
 // HTMLFontElement::ParseFontSize preserves the source prefix-integer grammar,
@@ -226,7 +227,7 @@ impl PersistentDocument {
     pub fn BackgroundAttributeImage(
         &self,
         element: usize,
-    ) -> Result<Option<Rc<Value>>, PropertyParseError> {
+    ) -> Result<Option<ValueRef>, PropertyParseError> {
         self.EnsureSerializationAttributeValues(element)?;
         Ok(self.arena[element]
             .serialization_attribute_values
@@ -242,7 +243,7 @@ impl PersistentDocument {
         &self,
         element: usize,
         property: CSSPropertyID,
-    ) -> Result<Option<Rc<Value>>, PropertyParseError> {
+    ) -> Result<Option<ValueRef>, PropertyParseError> {
         self.EnsureSerializationAttributeValues(element)?;
         let values = self.arena[element].serialization_attribute_values.borrow();
         let values = values.as_ref().unwrap();

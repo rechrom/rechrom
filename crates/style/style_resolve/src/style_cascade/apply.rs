@@ -6,6 +6,7 @@
 // declarations through the same StyleBuilder without cascading).
 #![allow(non_snake_case)]
 
+use style_parser::css_value::ValueRef;
 use super::active_interpolations::ActiveInterpolationsMap;
 use super::StyleCascade;
 use crate::cascade_filter::CascadeFilter;
@@ -166,7 +167,7 @@ pub fn ApplyMatchResult(
 pub fn ApplyInlineProperties(
     mut inputs: StyleCascadeInputs<'_>,
     builder: &mut ComputedStyleBuilder,
-    properties: &[(CSSPropertyName, Rc<css_values::Value>)],
+    properties: &[(CSSPropertyName, ValueRef)],
 ) -> Result<u32, Vec<CascadeFallback>> {
     // cpp: StyleResolver::ApplyBaseStyleNoCache MISU branch
     // (style_resolver.cc:1736-1944) applies each inline declaration through

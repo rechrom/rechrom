@@ -1,6 +1,7 @@
 //! Source AtRuleDescriptorParser.cc:23-433 and css_parsing_utils.cc:6447-6700.
 //! The single production font descriptor parser used by stylesheet rules and
 //! imperative FontFace. Values remain the original compiled CSSValue owners.
+use crate::css_value::ValueRef;
 use crate::{
     css_parser_context::{CSSParserContext, ParserModeOverridingScope},
     css_parser_mode::CSSParserMode,
@@ -13,7 +14,6 @@ use crate::{
 };
 use foundation::{String, StringView};
 use style_values::{CSSPropertyID, CSSValueID};
-use std::rc::Rc;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiagnosticKind {
     Invalid,
@@ -26,7 +26,7 @@ pub fn ParseFontFaceDescriptor(
 ) -> DescriptorResult {
     ParseFontFaceDescriptorWithDiagnostics(id, text, 0, context, &mut |_, _| {})
 }
-pub type DescriptorResult = Result<Rc<values::Value>, DiagnosticKind>;
+pub type DescriptorResult = Result<ValueRef, DiagnosticKind>;
 pub fn ConsumeFamilyName<T: TokenStreamTokenizer>(
     stream: &mut CSSParserTokenStream<'_, T>,
     descriptor: bool,
@@ -207,18 +207,18 @@ pub fn ParseFontFaceDescriptorWithDiagnostics(
     let value = match id {
         D::FontFamily => {
             let family = ConsumeFamilyName(&mut stream, true).ok_or(DiagnosticKind::Invalid)?;
-            Rc::new(values::Value::new(CSSValuePayload::kFontFamilyClass(
+            values::Value::Shared(CSSValuePayload::kFontFamilyClass(
                 values::CSSFontFamilyValue(family),
-            )))
+            ))
         }
         D::Src => {
             let mut sources = Vec::new();
             loop {
                 let offset = source_offset + stream.LookAheadOffset();
                 match ConsumeFontSource(&mut stream, context) {
-                    Ok(value) => sources.push(Rc::new(values::Value::new(
+                    Ok(value) => sources.push(values::Value::Shared(
                         CSSValuePayload::kFontFaceSrcClass(value),
-                    ))),
+                    )),
                     Err(kind) => {
                         diagnostic(kind, offset);
                         stream.SkipUntilPeekedTypeIs(&[kCommaToken]);
@@ -246,12 +246,12 @@ pub fn ParseFontFaceDescriptorWithDiagnostics(
                 if from < 0 || from > to || to > 0x10ffff {
                     return Err(DiagnosticKind::Invalid);
                 }
-                ranges.push(Rc::new(values::Value::new(
+                ranges.push(values::Value::Shared(
                     CSSValuePayload::kUnicodeRangeClass(values::CSSUnicodeRangeValue {
                         from: from as u32,
                         to: to as u32,
                     }),
-                )));
+                ));
                 if stream.Peek().GetType() != kCommaToken {
                     break;
                 }
@@ -449,11 +449,11 @@ fn ConsumeFontRange<T: TokenStreamTokenizer>(
         // Stable FontStyleObliqueZeroDegreeAsNormal; math is unresolved here.
         if range.iter().all(|v| matches!(v.Payload(),CSSValuePayload::kNumericLiteralClass(n) if n.DoubleValue()==0.0)) { return Ok(values::identifier(CSSValueID::kNormal)); }
         let angles = values::list(range, values::ListSeparator::Space);
-        return Ok(Rc::new(values::Value::new(
+        return Ok(values::Value::Shared(
             CSSValuePayload::kFontStyleRangeClass(values::CSSFontStyleRangeValue {
                 angle: Some(angles),
             }),
-        )));
+        ));
     }
     Ok(if range.len() == 1 {
         range.remove(0)
@@ -468,14 +468,14 @@ fn ConsumeFontRange<T: TokenStreamTokenizer>(
 pub struct CompiledFontFaceDescriptors(
     pub  Vec<(
         crate::at_rule_descriptors::AtRuleDescriptorID,
-        Rc<values::Value>,
+        ValueRef,
     )>,
 );
 impl CompiledFontFaceDescriptors {
     pub fn Get(
         &self,
         id: crate::at_rule_descriptors::AtRuleDescriptorID,
-    ) -> Option<Rc<values::Value>> {
+    ) -> Option<ValueRef> {
         self.0
             .iter()
             .find(|(key, _)| *key == id)

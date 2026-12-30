@@ -1,5 +1,6 @@
 //! Chromium ComputedStyleUtils.cc:1075-1103,1226-1503,1514-1522;
 //! longhands_custom.cc:4432-4487,4587-4700,4754-4830.
+use style_parser::css_value::ValueRef;
 use crate::css_values::{self as values, Value};
 use font_engine::description::{
     EastAsianForm, EastAsianWidth, FontSizeAdjust, FontSynthesisSmallCaps, FontSynthesisStyle,
@@ -9,13 +10,12 @@ use font_engine::description::{
 use foundation::{AtomicString, String as BlinkString};
 use style_values::{CSSPropertyID as P, CSSValueID as V};
 use layout_style::style::computed_style::ComputedStyle;
-use std::rc::Rc;
 use style_model::css_primitive_value::UnitType;
 use style_parser::css_value::CSSValuePayload;
-fn ident(id: V) -> Rc<Value> {
+fn ident(id: V) -> ValueRef {
     values::identifier(id)
 }
-fn number(value: f64) -> Rc<Value> {
+fn number(value: f64) -> ValueRef {
     values::numeric(value, UnitType::kNumber)
 }
 fn atom_string(atom: &AtomicString) -> BlinkString {
@@ -24,13 +24,13 @@ fn atom_string(atom: &AtomicString) -> BlinkString {
 fn tag(tag: u32) -> AtomicString {
     AtomicString::from_utf16(&tag.to_be_bytes().map(u16::from))
 }
-fn list(ids: Vec<V>) -> Rc<Value> {
+fn list(ids: Vec<V>) -> ValueRef {
     values::list(
         ids.into_iter().map(ident).collect(),
         values::ListSeparator::Space,
     )
 }
-pub fn FontValue(property: P, style: &ComputedStyle) -> Option<Rc<Value>> {
+pub fn FontValue(property: P, style: &ComputedStyle) -> Option<ValueRef> {
     let font = style.GetFontDescription();
     Some(style_model::match_css_property!(property, {
         P::kFontStretch => values::numeric(font.Stretch().ToFloat() as f64, UnitType::kPercentage),
@@ -90,13 +90,13 @@ pub fn FontValue(property: P, style: &ComputedStyle) -> Option<Rc<Value>> {
                             Metric::kIcWidth => V::kIcWidth,
                             Metric::kIcHeight => V::kIcHeight,
                         };
-                        Rc::new(Value::new(CSSValuePayload::kValuePairClass(
+                        Value::Shared(CSSValuePayload::kValuePairClass(
                             values::CSSValuePair {
                                 first: ident(id),
                                 second: value,
                                 drop_identical: false,
                             },
-                        )))
+                        ))
                     }
                 }
             }
@@ -110,12 +110,12 @@ pub fn FontValue(property: P, style: &ComputedStyle) -> Option<Rc<Value>> {
                     settings
                         .iter()
                         .map(|feature| {
-                            Rc::new(Value::new(CSSValuePayload::kFontFeatureClass(
+                            Value::Shared(CSSValuePayload::kFontFeatureClass(
                                 values::CSSFontFeatureValue {
                                     tag: tag(feature.Tag()),
                                     value: number(feature.Value() as f64),
                                 },
-                            )))
+                            ))
                         })
                         .collect(),
                     values::ListSeparator::Comma,
@@ -133,12 +133,12 @@ pub fn FontValue(property: P, style: &ComputedStyle) -> Option<Rc<Value>> {
                     settings
                         .iter()
                         .map(|axis| {
-                            Rc::new(Value::new(CSSValuePayload::kFontVariationClass(
+                            Value::Shared(CSSValuePayload::kFontVariationClass(
                                 values::CSSFontVariationValue {
                                     tag: tag(axis.Tag()),
                                     value: number(axis.Value() as f64),
                                 },
-                            )))
+                            ))
                         })
                         .collect(),
                     values::ListSeparator::Comma,

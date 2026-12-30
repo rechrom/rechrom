@@ -1,13 +1,14 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Typed Chromium interaction/render-hint longhand consumers.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use super::*;
 
 pub(super) fn Consume<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     use CSSPropertyID::*;
     use CSSValueID::*;
     match id {
@@ -17,9 +18,10 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
             let first = s.Peek().Id();
             if matches!(first, kAuto | kNone | kManipulation) {
                 s.ConsumeIncludingWhitespace();
-                return Ok(values::list(
+                return Ok(values::list_in(
                     vec![values::identifier(first)],
                     values::ListSeparator::Space,
+                    s.ValueAllocator(),
                 ));
             }
             let mut axes = [None; 3];
@@ -45,7 +47,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
             if items.is_empty() {
                 return Err(invalid(id));
             }
-            Ok(values::list(items, values::ListSeparator::Space))
+            Ok(values::list_in(items, values::ListSeparator::Space, s.ValueAllocator()))
         }
         // longhands_custom.cc:12432-12480. Tokens must be identifiers; the
         // shared custom-ident consumer enforces default and CSS-wide exclusions.
@@ -79,7 +81,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
                 }
                 s.ConsumeIncludingWhitespace();
             }
-            Ok(values::list(items, values::ListSeparator::Comma))
+            Ok(values::list_in(items, values::ListSeparator::Comma, s.ValueAllocator()))
         }
         // longhands_custom.cc:11007-11023; css_parser_fast_paths.cc:1142-1150,
         //1467-1488; css_parser.cc:197-204,256-260 normalize aliases before
@@ -148,7 +150,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
             if items.is_empty() {
                 return Err(invalid(id));
             }
-            Ok(values::list(items, values::ListSeparator::Space))
+            Ok(values::list_in(items, values::ListSeparator::Space, s.ValueAllocator()))
         }
         // longhands_custom.cc:6871-6929. Collapse both block sides to block.
         kMarginTrim => {
@@ -180,9 +182,10 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
                 3 => kBlock,
                 _ => return Err(invalid(id)),
             };
-            Ok(values::list(
+            Ok(values::list_in(
                 vec![values::identifier(k)],
                 values::ListSeparator::Space,
+                s.ValueAllocator(),
             ))
         }
         _ => Err(invalid(id)),
@@ -192,7 +195,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn parse(id: CSSPropertyID, text: &str) -> Result<Rc<Value>, PropertyParseError> {
+    fn parse(id: CSSPropertyID, text: &str) -> Result<ValueRef, PropertyParseError> {
         let mut s: Stream = Stream::new(StringView::from(text), 0);
         s.ConsumeWhitespace();
         let v = Consume(id, &mut s, CSSParserMode::kHTMLStandardMode)?;

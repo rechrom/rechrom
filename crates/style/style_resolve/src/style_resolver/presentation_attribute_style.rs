@@ -11,6 +11,7 @@
 // (style_resolver.cc:1566-1595).
 #![allow(non_snake_case)]
 
+use style_parser::css_value::ValueRef;
 use super::*;
 
 use crate::css_primitive_value::UnitType;
@@ -128,7 +129,7 @@ impl<'d> StyleResolver<'d> {
         &self,
         set: &Rc<CSSPropertyValueSetRuleHandle>,
         property: CSSPropertyID,
-        value: &Rc<css_values::Value>,
+        value: &ValueRef,
         important: bool,
     ) {
         let CSSPropertyValueSetRuleHandle::Mutable(set) = set.as_ref() else {
@@ -771,7 +772,7 @@ impl<'d> StyleResolver<'d> {
         attribute_name: &str,
         allow_percentages: bool,
         nonnegative: bool,
-    ) -> Option<Rc<css_values::Value>> {
+    ) -> Option<ValueRef> {
         let attribute = self
             .document
             .Node(element)
@@ -803,7 +804,7 @@ impl<'d> StyleResolver<'d> {
         &self,
         properties: &Rc<CSSPropertyValueSetRuleHandle>,
         property: CSSPropertyID,
-        value: Rc<css_values::Value>,
+        value: ValueRef,
     ) {
         if !CSS_REGISTRY.HasBuiltin(property) {
             return;

@@ -1,12 +1,13 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Token consumers for counter directives, quotes and list-style.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use super::*;
 
 fn CustomIdent<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     CustomIdentWithNone(id, stream, false)
 }
 // Shared ConsumeCustomIdent grammar. The source excludes none only where
@@ -15,7 +16,7 @@ pub(super) fn CustomIdentWithNone<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     allow_none: bool,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if stream.Peek().FunctionId() == Some(CSSValueID::kIdent) {
         return Err(unsupported(id, "ConsumeCustomIdent ident() collaborator"));
     }
@@ -36,7 +37,7 @@ fn Counters<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if stream.Peek().Id() == CSSValueID::kNone {
         return Ok(values::identifier(stream.ConsumeIncludingWhitespace().Id()));
     }
@@ -57,20 +58,22 @@ fn Counters<T: TokenStreamTokenizer>(
             if stream.Peek().GetNumericValueType() != NumericValueType::kIntegerValueType {
                 return Err(invalid(id));
             }
-            values::numeric(
+            values::numeric_in(
                 stream.ConsumeIncludingWhitespace().NumericValue(),
                 UnitType::kInteger,
+                stream.ValueAllocator(),
             )
         } else if IsMathFunction(stream) {
             ConsumeLiteral(id, stream, mode, Grammar::Integer { minimum: i32::MIN })?
         } else {
-            values::numeric(
+            values::numeric_in(
                 if id == CSSPropertyID::kCounterIncrement {
                     1.0
                 } else {
                     0.0
                 },
                 UnitType::kInteger,
+                stream.ValueAllocator(),
             )
         };
         list.push(values::counter(identifier, Some(value), false));
@@ -78,39 +81,41 @@ fn Counters<T: TokenStreamTokenizer>(
             break;
         }
     }
-    Ok(values::list(list, values::ListSeparator::Space))
+    Ok(values::list_in(list, values::ListSeparator::Space, stream.ValueAllocator()))
 }
 // cpp: longhands_custom.cc:8388-8415.
 fn Quotes<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if matches!(stream.Peek().Id(), CSSValueID::kNone | CSSValueID::kAuto) {
         return Ok(values::identifier(stream.ConsumeIncludingWhitespace().Id()));
     }
     let mut strings = Vec::new();
     while stream.Peek().GetType() == kStringToken {
-        strings.push(values::string(
+        strings.push(values::string_in(
             stream.ConsumeIncludingWhitespace().Value().ToString(),
+            stream.ValueAllocator(),
         ));
     }
     if strings.is_empty() || strings.len() % 2 != 0 {
         return Err(invalid(id));
     }
-    Ok(values::list(strings, values::ListSeparator::Space))
+    Ok(values::list_in(strings, values::ListSeparator::Space, stream.ValueAllocator()))
 }
 // cpp: longhands_custom.cc:6610-6630; css_parsing_utils.cc:9824-9840.
 fn ListType<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if stream.Peek().Id() == CSSValueID::kNone {
         return Ok(values::identifier(stream.ConsumeIncludingWhitespace().Id()));
     }
     if stream.Peek().GetType() == kStringToken {
-        return Ok(values::string(
+        return Ok(values::string_in(
             stream.ConsumeIncludingWhitespace().Value().ToString(),
+            stream.ValueAllocator(),
         ));
     }
     if stream.Peek().FunctionId() == Some(CSSValueID::kSymbols) {
@@ -146,7 +151,7 @@ pub(super) fn ListImage<
     stream: &mut Stream<T>,
     mode: CSSParserMode,
     context: &CSSParserContext,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if stream.Peek().Id() == CSSValueID::kNone {
         return Ok(values::identifier(stream.ConsumeIncludingWhitespace().Id()));
     }
@@ -185,7 +190,7 @@ pub(super) fn Consume<
     stream: &mut Stream<T>,
     mode: CSSParserMode,
     context: &CSSParserContext,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     use CSSPropertyID::*;
     match id {
         kCounterIncrement | kCounterReset | kCounterSet => Counters(id, stream, mode),

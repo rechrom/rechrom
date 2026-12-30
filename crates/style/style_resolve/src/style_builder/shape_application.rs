@@ -1,5 +1,6 @@
 //! Source basic_shape_functions.cc:92-242,736-745; shape_functions.h:13-41.
 #![allow(non_snake_case)]
+use style_parser::css_value::ValueRef;
 use super::effects_application::{LengthValue, Number};
 use super::*;
 use foundation::{svg_path_byte_stream::SvgPathCommand as C};
@@ -7,7 +8,6 @@ use foundation::{Length, LengthPoint, LengthSize};
 use layout_style::style::style_shape::{
     ArcSegment, ControlPoint, ControlPointOrigin, CurveSegment, Segment, StyleShape,
 };
-use std::rc::Rc;
 use style_parser::css_shape_value::{
     CSSShapeCommand, CSSShapeControlPoint, CSSShapeEndPoint, CSSShapeValue,
 };
@@ -52,7 +52,7 @@ fn Axis(
 }
 fn Point(
     id: CSSPropertyID,
-    p: &[Rc<Value>; 2],
+    p: &[ValueRef; 2],
     b: &ComputedStyleBuilder,
     root: f32,
     media: &MediaValuesCachedData,

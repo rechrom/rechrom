@@ -12,6 +12,7 @@
 // cpp: third_party/blink/renderer/core/css/resolver/style_builder.cc
 #![allow(non_snake_case, dead_code, unused_variables)]
 
+use style_parser::css_value::ValueRef;
 use style_sheets::style_rule::StyleRuleBaseRef;
 use super::{ComputedStyleHandle, ElementResolveContext, ResolverValue, StyleResolverState};
 use crate::cascade_expansion;
@@ -202,16 +203,16 @@ fn ResolveSystemFontLonghand(
     system_font: CSSValueID,
     document: &dom::Document,
     settings: &font_engine::system::SystemFontSettings,
-) -> Result<Rc<css_values::Value>, ()> {
+) -> Result<ValueRef, ()> {
     {
         use CSSPropertyID::*;
         let value = match property {
             kFontFamily => css_values::list(
-                vec![Rc::new(css_values::Value::new(
+                vec![css_values::Value::Shared(
                     CSSValuePayload::kFontFamilyClass(css_values::CSSFontFamilyValue(
                         foundation::String::from(SystemFontFamily(system_font, settings).as_str()),
                     )),
-                ))],
+                )],
                 css_values::ListSeparator::Comma,
             ),
             // Keep a negative result: FontBuilder::SetSize rejects it and
@@ -412,7 +413,7 @@ impl<'a> StyleResolverState<'a> {
             fallbacks.push(fallback);
         }
     }
-    pub(crate) fn unset(&self) -> Rc<ResolverValue> {
+    pub(crate) fn unset(&self) -> ValueRef {
         css_values::wide(CSSValueID::kUnset)
             .expect("unset is a concrete production CSSValue")
     }
@@ -607,7 +608,7 @@ impl<'a> StyleResolverState<'a> {
     pub(crate) fn ApplySampledInterpolation(
         &self,
         interpolations: &ActiveInterpolations,
-        mut value: Rc<css_values::Value>,
+        mut value: ValueRef,
         origin: CascadeOrigin,
         state: &StyleResolverState<'_>,
         cascade: &mut StyleCascade<'_, '_>,
@@ -928,7 +929,7 @@ impl<'a> StyleResolverState<'a> {
     pub(crate) fn PendingShorthand(
         &self,
         value: &ResolverValue,
-    ) -> (CSSPropertyID, Rc<ResolverValue>) {
+    ) -> (CSSPropertyID, ValueRef) {
         match value.Payload() {
             CSSValuePayload::kPendingSubstitutionValueClass(v) => (v.shorthand, v.value.clone()),
             _ => {
@@ -941,12 +942,12 @@ impl<'a> StyleResolverState<'a> {
         &self,
         data: Variable,
         context: Option<Rc<ParserContext>>,
-    ) -> Rc<ResolverValue> {
+    ) -> ValueRef {
         let mode = context
             .as_ref()
             .map(|context| context.Mode())
             .unwrap_or(CSSParserMode::kHTMLStandardMode);
-        Rc::new(ResolverValue::new(
+        ResolverValue::Shared(
             CSSValuePayload::kUnparsedDeclarationClass(
                 css_values::CSSUnparsedDeclarationValue {
                     data,
@@ -961,19 +962,19 @@ impl<'a> StyleResolverState<'a> {
                     ),
                 },
             ),
-        ))
+        )
     }
-    pub(crate) fn NewCyclicVariableValue(&self) -> Rc<ResolverValue> {
+    pub(crate) fn NewCyclicVariableValue(&self) -> ValueRef {
         self.unset()
     }
-    pub(crate) fn NewInvalidVariableValue(&self) -> Rc<ResolverValue> {
+    pub(crate) fn NewInvalidVariableValue(&self) -> ValueRef {
         self.unset()
     }
     pub(crate) fn ConsumeCSSWideKeyword(
         &self,
         stream: &mut TokenStream<'_>,
         context: &ParserContext,
-    ) -> Option<Rc<ResolverValue>> {
+    ) -> Option<ValueRef> {
         // cpp: css_parsing_utils::ConsumeCSSWideKeyword reads the ident token
         // in place; compare the remaining text's code units directly instead
         // of copying it to a String, trimming and lowercasing a second copy
@@ -1017,7 +1018,7 @@ impl<'a> StyleResolverState<'a> {
         id: CSSPropertyID,
         stream: &mut TokenStream<'_>,
         context: &ParserContext,
-    ) -> Option<Rc<ResolverValue>> {
+    ) -> Option<ValueRef> {
         style_sheets::parser::property_parser::ParsePropertyWithContext(
             id,
             &stream.RemainingText().ToString(),
@@ -1034,7 +1035,7 @@ impl<'a> StyleResolverState<'a> {
         id: CSSPropertyID,
         stream: &mut TokenStream<'_>,
         context: Option<&ParserContext>,
-    ) -> Option<Vec<(CSSPropertyID, Rc<ResolverValue>)>> {
+    ) -> Option<Vec<(CSSPropertyID, ValueRef)>> {
         let strict;
         let context = if let Some(context) = context {
             context
@@ -1096,7 +1097,7 @@ impl<'a> StyleResolverState<'a> {
         context: &ParserContext,
         local: &mut CSSParserLocalContext,
         animation_tainted: bool,
-    ) -> Option<Rc<ResolverValue>> {
+    ) -> Option<ValueRef> {
         let source = String::from(format!("--registered:{}", text.Utf8()).as_str());
         let parsed = ParseDeclarationList(&source, context.Mode());
         let data = parsed.properties.into_iter().find_map(|property| {
@@ -1111,9 +1112,9 @@ impl<'a> StyleResolverState<'a> {
     pub(crate) fn ConvertRegisteredPropertyValue(
         &self,
         state: &StyleResolverState<'_>,
-        value: Rc<ResolverValue>,
+        value: ValueRef,
         context: &ParserContext,
-    ) -> Rc<ResolverValue> {
+    ) -> ValueRef {
         value
     }
     pub(crate) fn ConvertRegisteredPropertyVariableData(
@@ -1214,7 +1215,7 @@ impl<'a> StyleResolverState<'a> {
         &self,
         stream: &mut TokenStream<'_>,
         context: &ParserContext,
-    ) -> Rc<ResolverValue> {
+    ) -> ValueRef {
         use style_sheets::parser::{
             css_parser_token::{CSSParserTokenType::*, NumericValueType},
             css_parser_token_stream::RestoringBlockGuard,
@@ -1268,7 +1269,7 @@ impl<'a> StyleResolverState<'a> {
         }
         drop(guard);
         stream.ConsumeWhitespace();
-        Rc::new(ResolverValue::new(CSSValuePayload::kFunctionClass(
+        ResolverValue::Shared(CSSValuePayload::kFunctionClass(
             css_values::CSSFunctionValue {
                 function_id: CSSValueID::kIdent,
                 arguments: css_values::CSSValueList::new(
@@ -1276,7 +1277,7 @@ impl<'a> StyleResolverState<'a> {
                     css_values::ListSeparator::Space,
                 ),
             },
-        )))
+        ))
     }
     pub(crate) fn ComputeIdent(
         &self,
@@ -1296,10 +1297,10 @@ impl<'a> StyleResolverState<'a> {
     pub(crate) fn FlipRevertedValue(
         &self,
         from: CSSPropertyID,
-        value: Rc<ResolverValue>,
+        value: ValueRef,
         flip: &ResolverValue,
         state: &StyleResolverState<'_>,
-    ) -> Rc<ResolverValue> {
+    ) -> ValueRef {
         value
     }
     pub(crate) fn EnterAnchorScope(
@@ -1581,7 +1582,7 @@ impl<'a> StyleResolverState<'a> {
         value: String,
         context: &ParserContext,
         local: &mut CSSParserLocalContext,
-    ) -> Option<Rc<ResolverValue>> {
+    ) -> Option<ValueRef> {
         match ParseAttributeValue(&value, *attr_type) {
             Ok(Some(data)) => Some(self.NewUnparsedValue(data, None)),
             Ok(None) => None,
@@ -1788,7 +1789,7 @@ impl<'a> StyleResolverState<'a> {
         local: &mut CSSParserLocalContext,
         animation_tainted: bool,
         attr_tainted: bool,
-    ) -> Option<Rc<ResolverValue>> {
+    ) -> Option<ValueRef> {
         let data = Self::numeric_variable_data(&text)?;
         match CSSSyntaxDefinition::CreateNumericSyntax().ParseTokens(&data) {
             Ok(value) => Some(value),
@@ -1908,7 +1909,7 @@ impl<'a> StyleResolverState<'a> {
             Length::Fixed(0.0)
         })
     }
-    pub(crate) fn PrimitiveCreateFromLength(&self, length: Length, zoom: f32) -> Rc<ResolverValue> {
+    pub(crate) fn PrimitiveCreateFromLength(&self, length: Length, zoom: f32) -> ValueRef {
         if length.IsFixed() {
             css_values::numeric(length.Pixels() as f64 / zoom as f64, UnitType::kPixels)
         } else if length.IsPercent() {
@@ -1972,7 +1973,7 @@ impl<'a> StyleResolverState<'a> {
     ) -> f64 {
         self.compute_primitive(value, state, "primitive-resolution")
     }
-    pub(crate) fn NewNumericLiteralValue(&self, value: f64, unit: UnitType) -> Rc<ResolverValue> {
+    pub(crate) fn NewNumericLiteralValue(&self, value: f64, unit: UnitType) -> ValueRef {
         css_values::numeric(value, unit)
     }
     pub(crate) fn FeatureBounds(
@@ -1987,9 +1988,9 @@ impl<'a> StyleResolverState<'a> {
     pub(crate) fn FeatureReferenceValue(
         &self,
         feature: &MediaQueryFeatureExpNode,
-    ) -> Rc<ResolverValue> {
+    ) -> ValueRef {
         let value = feature.ReferenceValue();
-        Rc::new(ResolverValue::new(
+        ResolverValue::Shared(
             CSSValuePayload::kUnparsedDeclarationClass(
                 css_values::CSSUnparsedDeclarationValue {
                     data: value.data.clone(),
@@ -1998,7 +1999,7 @@ impl<'a> StyleResolverState<'a> {
                     resource_fetch_restriction: value.resource_fetch_restriction,
                 },
             ),
-        ))
+        )
     }
     pub(crate) fn EvalStyleRange(
         &self,
@@ -2070,7 +2071,7 @@ impl<'a> StyleResolverState<'a> {
         &self,
         set: &dyn MatchedPropertySet,
         declaration: usize,
-    ) -> Rc<ResolverValue> {
+    ) -> ValueRef {
         {
             let Some(set) = set
                 .AsAny()
@@ -2479,12 +2480,12 @@ impl<'a> StyleResolverState<'a> {
     }
     pub(crate) fn EnsureScopedValue(
         &self,
-        value: Rc<ResolverValue>,
+        value: ValueRef,
         scope: Option<&dyn TreeScope>,
-    ) -> Rc<ResolverValue> {
+    ) -> ValueRef {
         value
     }
-    pub(crate) fn NewUnsetValue(&self) -> Rc<ResolverValue> {
+    pub(crate) fn NewUnsetValue(&self) -> ValueRef {
         self.unset()
     }
     pub(crate) fn MathValueHasAnchorFunctions(&self, value: &ResolverValue) -> bool {

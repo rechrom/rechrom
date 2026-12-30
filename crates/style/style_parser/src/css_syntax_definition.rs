@@ -4,6 +4,7 @@
 // ordinary declarations. Image/url dependencies remain explicit until their
 // parser context owner is available here.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use crate::{
     css_numeric_literal_value::IsLength,
     css_parser_token::{CSSParserTokenType::*, NumericValueType},
@@ -18,6 +19,7 @@ use crate::{
 };
 use foundation::{String};
 use style_values::{CSSPropertyID};
+#[cfg(test)]
 use std::rc::Rc;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CSSSyntaxDefinition {
@@ -158,7 +160,7 @@ impl CSSSyntaxDefinition {
     pub fn ParseTokens(
         &self,
         data: &values::CSSVariableData,
-    ) -> Result<Rc<values::Value>, SyntaxValueError> {
+    ) -> Result<ValueRef, SyntaxValueError> {
         use crate::css_parser_mode::CSSParserMode;
         if self.IsUniversal() {
             let visible = data
@@ -206,7 +208,7 @@ impl CSSSyntaxDefinition {
 fn ConsumeTransformSyntax(
     syntax: &CSSSyntaxComponent,
     data: &values::CSSVariableData,
-) -> Result<Rc<values::Value>, SyntaxValueError> {
+) -> Result<ValueRef, SyntaxValueError> {
     use SyntaxValueError::*;
     let ty = syntax.GetType();
     let mut parsed = ParsePropertyTokens(
@@ -236,7 +238,7 @@ fn ConsumeTransformSyntax(
 fn ConsumeComponentValues<T: TokenStreamTokenizer>(
     syntax: &CSSSyntaxComponent,
     s: &mut CSSParserTokenStream<'_, T>,
-) -> Result<Rc<values::Value>, SyntaxValueError> {
+) -> Result<ValueRef, SyntaxValueError> {
     match syntax.GetRepeat() {
         CSSSyntaxRepeat::kNone => ConsumeSingleType(syntax, s),
         repeat => {
@@ -268,7 +270,7 @@ fn ConsumeComponentValues<T: TokenStreamTokenizer>(
 fn ConsumeSingleType<T: TokenStreamTokenizer>(
     syntax: &CSSSyntaxComponent,
     s: &mut CSSParserTokenStream<'_, T>,
-) -> Result<Rc<values::Value>, SyntaxValueError> {
+) -> Result<ValueRef, SyntaxValueError> {
     use CSSSyntaxType::*;
     use SyntaxValueError::*;
     let ty = syntax.GetType();

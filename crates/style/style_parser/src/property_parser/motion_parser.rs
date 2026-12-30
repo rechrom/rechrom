@@ -2,10 +2,11 @@
 //! css_parsing_utils.cc:8861-8927,8984-9028,9039-9063;
 //! shorthands_custom.cc:4393-4474, ordered Offset shorthand expansion.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use super::*;
 use CSSPropertyID as P;
 use CSSValueID::*;
-fn CoordBox<T: TokenStreamTokenizer>(s: &mut Stream<T>) -> Option<Rc<Value>> {
+fn CoordBox<T: TokenStreamTokenizer>(s: &mut Stream<T>) -> Option<ValueRef> {
     if matches!(
         s.Peek().Id(),
         kContentBox | kPaddingBox | kBorderBox | kFillBox | kStrokeBox | kViewBox
@@ -19,7 +20,7 @@ fn Ray<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Option<Rc<Value>>, PropertyParseError> {
+) -> Result<Option<ValueRef>, PropertyParseError> {
     if s.Peek().FunctionId() != Some(kRay) {
         return Ok(None);
     }
@@ -60,20 +61,20 @@ fn Ray<T: TokenStreamTokenizer>(
     guard.Release();
     drop(guard);
     s.ConsumeWhitespace();
-    Ok(Some(Rc::new(Value::new(CSSValuePayload::kRayClass(
+    Ok(Some(Value::SharedIn(CSSValuePayload::kRayClass(
         crate::css_ray_value::CSSRayValue {
             angle,
             size: size.unwrap_or_else(|| values::identifier(kClosestSide)),
             contain,
             center,
         }.into(),
-    )))))
+    ), s.ValueAllocator())))
 }
 fn Path<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Option<Rc<Value>>, PropertyParseError> {
+) -> Result<Option<ValueRef>, PropertyParseError> {
     if s.Peek().Id() == kNone {
         s.ConsumeIncludingWhitespace();
         return Ok(Some(values::identifier(kNone)));
@@ -116,13 +117,13 @@ fn Path<T: TokenStreamTokenizer>(
     {
         list.extend(coord);
     }
-    Ok(Some(values::list(list, values::ListSeparator::Space)))
+    Ok(Some(values::list_in(list, values::ListSeparator::Space, s.ValueAllocator())))
 }
 fn Rotate<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Option<Rc<Value>>, PropertyParseError> {
+) -> Result<Option<ValueRef>, PropertyParseError> {
     let mut angle = transform_parser::ConsumeAngle(id, s, mode)?;
     let keyword = if matches!(s.Peek().Id(), kAuto | kReverse) {
         Some(values::identifier(s.ConsumeIncludingWhitespace().Id()))
@@ -135,16 +136,17 @@ fn Rotate<T: TokenStreamTokenizer>(
     if angle.is_none() {
         angle = transform_parser::ConsumeAngle(id, s, mode)?;
     }
-    Ok(Some(values::list(
+    Ok(Some(values::list_in(
         keyword.into_iter().chain(angle).collect(),
         values::ListSeparator::Space,
+        s.ValueAllocator(),
     )))
 }
 fn Distance<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Option<Rc<Value>>, PropertyParseError> {
+) -> Result<Option<ValueRef>, PropertyParseError> {
     if IsMathFunction(s) {
         let v = ConsumeAnimationNumericMath(
             id,
@@ -199,7 +201,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     match id {
         P::kOffsetPath => Path(id, s, mode)?.ok_or_else(|| invalid(id)),
         P::kOffsetRotate => Rotate(id, s, mode)?.ok_or_else(|| invalid(id)),
@@ -211,7 +213,7 @@ fn OptionalPosition<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Option<Rc<Value>>, PropertyParseError> {
+) -> Result<Option<ValueRef>, PropertyParseError> {
     s.EnsureLookAhead();
     let save = s.Save();
     match ConsumeLonghand(id, s, mode) {
@@ -255,7 +257,7 @@ pub(super) fn ParseShorthand<T: TokenStreamTokenizer>(
         (
             P::kOffsetDistance,
             distance,
-            values::numeric(0.0, UnitType::kPixels),
+            values::numeric_in(0.0, UnitType::kPixels, s.ValueAllocator()),
         ),
         (P::kOffsetRotate, rotate, values::identifier(kAuto)),
         (P::kOffsetAnchor, anchor, values::identifier(kAuto)),

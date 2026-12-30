@@ -18,6 +18,7 @@
 // ValueForScrollSnapAlign 4014-4021).
 //! Computed values of the longhands whose CSSValueFromComputedStyleInternal
 //! reads a single ComputedStyle field through a small typed projection.
+use style_parser::css_value::ValueRef;
 use crate::{
     computed_animation_values::CustomIdent,
     computed_style_utils as utils,
@@ -34,7 +35,6 @@ use layout_style::style::{
     scroll_snap_data::cc::{SnapAlignment, SnapAxis, SnapStrictness},
     text_overflow_data::TextOverflowType,
 };
-use std::rc::Rc;
 use style_model::{css_primitive_value::UnitType, properties::css_property::CSSValuePhase};
 use style_parser::css_value::CSSValuePayload;
 use style_values::{
@@ -42,21 +42,21 @@ use style_values::{
     ECursor, EColumnSpan, EOrder, ETextDecorationSkipInk, ETransformStyle3D,
 };
 
-fn Ident(id: V) -> Rc<Value> {
+fn Ident(id: V) -> ValueRef {
     values::identifier(id)
 }
-fn SpaceList(items: Vec<Rc<Value>>) -> Rc<Value> {
+fn SpaceList(items: Vec<ValueRef>) -> ValueRef {
     values::list(items, values::ListSeparator::Space)
 }
-fn CommaList(items: Vec<Rc<Value>>) -> Rc<Value> {
+fn CommaList(items: Vec<ValueRef>) -> ValueRef {
     values::list(items, values::ListSeparator::Comma)
 }
-fn Pair(first: Rc<Value>, second: Rc<Value>, drop_identical: bool) -> Rc<Value> {
-    Rc::new(Value::new(CSSValuePayload::kValuePairClass(values::CSSValuePair {
+fn Pair(first: ValueRef, second: ValueRef, drop_identical: bool) -> ValueRef {
+    Value::Shared(CSSValuePayload::kValuePairClass(values::CSSValuePair {
         first,
         second,
         drop_identical,
-    })))
+    }))
 }
 
 /// The longhands this module serializes; `None` for any other property.
@@ -65,7 +65,7 @@ pub(crate) fn MiscValue(
     style: &ComputedStyle,
     layout_object: Option<&ComputedStyleLayoutObject>,
     options: ComputedStyleValueOptions,
-) -> Option<Result<Rc<Value>, ComputedStyleValueError>> {
+) -> Option<Result<ValueRef, ComputedStyleValueError>> {
     let resolved = options.value_phase == CSSValuePhase::kResolvedValue;
     Some(Ok(style_model::match_css_property!(property, {
         // longhands_custom.cc:9050-9084.

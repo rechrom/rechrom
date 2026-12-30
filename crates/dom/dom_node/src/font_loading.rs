@@ -2,6 +2,7 @@
 //! font_face_set.cc:24-62,158-184,272-325; font_face_set_document.cc:68-171.
 //! Font resource work stays in document_resources (over document_loader::font_resource). These are the retained face,
 //! callback and set owners, shared by CSS demand and the imperative API.
+use style_parser::css_value::ValueRef;
 use crate::render_blocking_resource_manager::{FontFaceOwner, RenderBlockingResourceManager};
 use foundation::{AtomicString, String as BlinkString};
 use std::{
@@ -98,7 +99,7 @@ pub struct FontFace {
     world: weborigin::content_security_policy::CSPWorld,
     context: Weak<FontLoadingDocument>,
     family: RefCell<AtomicString>,
-    descriptors: RefCell<HashMap<u16, Rc<Value>>>,
+    descriptors: RefCell<HashMap<u16, ValueRef>>,
     status: Cell<FontFaceLoadStatus>,
     error: RefCell<Option<Rc<FontFaceError>>>,
     callbacks: RefCell<Vec<Rc<dyn LoadFontCallback>>>,
@@ -148,10 +149,10 @@ impl FontFace {
             context.Push(FontLoadingEffect::FaceDescriptorChanged { face: self.clone() });
         }
     }
-    pub fn Descriptor(&self, id: D) -> Option<Rc<Value>> {
+    pub fn Descriptor(&self, id: D) -> Option<ValueRef> {
         self.descriptors.borrow().get(&(id as u16)).cloned()
     }
-    pub fn SetDescriptor(self: &Rc<Self>, id: D, value: Rc<Value>) {
+    pub fn SetDescriptor(self: &Rc<Self>, id: D, value: ValueRef) {
         self.descriptors.borrow_mut().insert(id as u16, value);
         if let Some(context) = self.context.upgrade() {
             context.Push(FontLoadingEffect::FaceDescriptorChanged { face: self.clone() });
@@ -665,7 +666,7 @@ pub const FONT_FACE_DESCRIPTORS: &[(D, &str, &str)] = &[
     (D::SizeAdjust, "sizeAdjust", "100%"),
 ];
 impl FontFace {
-    pub fn InitializeDescriptor(&self, id: D, value: Rc<Value>) {
+    pub fn InitializeDescriptor(&self, id: D, value: ValueRef) {
         self.descriptors.borrow_mut().insert(id as u16, value);
     }
     pub fn InitializeFromStrings(

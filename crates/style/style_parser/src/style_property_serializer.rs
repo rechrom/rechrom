@@ -2,6 +2,7 @@
 //! The declaration is borrowed in place. The synthetic `all` entries retain
 //! references to the original all CSSValue; no property-set copy is produced.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use crate::css_value::CSSValuePayload;
 use crate::css_values::Value;
 use style_values::css_property_id::{
@@ -9,7 +10,7 @@ use style_values::css_property_id::{
 };
 use foundation::{String};
 use style_values::{CSSPropertyID as Id, CSSValueID};
-use std::{collections::HashSet, rc::Rc};
+use std::collections::HashSet;
 use crate::css_property_value::CSSPropertyValue;
 use crate::css_property_value_set::CSSPropertyValueSet;
 use style_model::{css_property_name::CSSPropertyName, properties::css_property::CSSProperty};
@@ -163,7 +164,7 @@ impl<'a> CSSPropertyValueSetForSerializer<'a> {
         }
         id as i32 - kIntFirstCSSProperty
     }
-    pub fn GetOwner(&self, id: Id) -> Option<Rc<Value>> {
+    pub fn GetOwner(&self, id: Id) -> Option<ValueRef> {
         let index = self.FindPropertyIndex(id);
         if index == -1 {
             return None;
@@ -195,7 +196,7 @@ impl<'a> StylePropertySerializer<'a> {
     pub(super) fn Get(&self, id: Id) -> Option<&'a Value> {
         self.property_set.Get(id)
     }
-    pub(super) fn RequiredOwner(&self, id: Id) -> Rc<Value> {
+    pub(super) fn RequiredOwner(&self, id: Id) -> ValueRef {
         self.property_set
             .GetOwner(id)
             .expect("common checks prove original longhand value owner")

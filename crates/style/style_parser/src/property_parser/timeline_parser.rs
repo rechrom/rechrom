@@ -40,6 +40,7 @@
 // CSSAnimationData/ScopedCSSName. Shadow TreeScope/HasTreeScopedReference
 // are consumption-side collaborators outside this batch, never fabricated.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use super::*;
 
 // css_parsing_utils.cc:1757-1785,4949-4961. CSSIdentFunction is test-only,
@@ -48,7 +49,7 @@ fn Name<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     none: bool,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if none && s.Peek().Id() == CSSValueID::kNone {
         return Ok(values::identifier(s.ConsumeIncludingWhitespace().Id()));
     }
@@ -64,7 +65,7 @@ fn Name<T: TokenStreamTokenizer>(
 fn Axis<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     if !matches!(
         s.Peek().Id(),
         CSSValueID::kBlock | CSSValueID::kInline | CSSValueID::kX | CSSValueID::kY
@@ -78,7 +79,7 @@ fn Side<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     svg_parser::ConsumeLength(id, s, mode, true, false, &["auto"])
 }
 
@@ -87,7 +88,7 @@ fn Inset<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let first = Side(id, s, mode)?;
     s.EnsureLookAhead();
     let saved = s.Save();
@@ -101,20 +102,20 @@ fn Inset<T: TokenStreamTokenizer>(
             first.clone()
         }
     };
-    Ok(Rc::new(Value::new(CSSValuePayload::kValuePairClass(
+    Ok(Value::SharedIn(CSSValuePayload::kValuePairClass(
         values::CSSValuePair {
             first,
             second,
             drop_identical: true,
         },
-    ))))
+    ), s.ValueAllocator()))
 }
 
 pub(super) fn Consume<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     use CSSPropertyID::*;
     if id == kTimelineScope && s.Peek().Id() == CSSValueID::kNone {
         return Ok(values::identifier(s.ConsumeIncludingWhitespace().Id()));
@@ -134,7 +135,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
         }
         s.ConsumeIncludingWhitespace();
     }
-    Ok(values::list(items, values::ListSeparator::Comma))
+    Ok(values::list_in(items, values::ListSeparator::Comma, s.ValueAllocator()))
 }
 
 // shorthands_custom.cc:5073-5170,5210-5219,5671-5680. A name is mandatory
@@ -184,13 +185,13 @@ pub(super) fn ParseShorthand<T: TokenStreamTokenizer>(
         axes.push(axis.unwrap_or_else(|| values::identifier(CSSValueID::kBlock)));
         if view {
             insets.push(inset.unwrap_or_else(|| {
-                Rc::new(Value::new(CSSValuePayload::kValuePairClass(
+                Value::SharedIn(CSSValuePayload::kValuePairClass(
                     values::CSSValuePair {
                         first: values::identifier(CSSValueID::kAuto),
                         second: values::identifier(CSSValueID::kAuto),
                         drop_identical: true,
                     },
-                )))
+                ), s.ValueAllocator())
             }));
         }
         if s.Peek().GetType() != kCommaToken {
@@ -202,20 +203,20 @@ pub(super) fn ParseShorthand<T: TokenStreamTokenizer>(
     out.push(make_expanded(
         longhands[0],
         id,
-        values::list(names, values::ListSeparator::Comma),
+        values::list_in(names, values::ListSeparator::Comma, s.ValueAllocator()),
         false,
     ));
     out.push(make_expanded(
         longhands[1],
         id,
-        values::list(axes, values::ListSeparator::Comma),
+        values::list_in(axes, values::ListSeparator::Comma, s.ValueAllocator()),
         false,
     ));
     if view {
         out.push(make_expanded(
             longhands[2],
             id,
-            values::list(insets, values::ListSeparator::Comma),
+            values::list_in(insets, values::ListSeparator::Comma, s.ValueAllocator()),
             false,
         ));
     }

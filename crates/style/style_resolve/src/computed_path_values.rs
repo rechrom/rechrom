@@ -9,6 +9,7 @@
 // core/css/basic_shape_functions.cc:91-97 LengthPointToCSSValue, 242-384
 // ShapeSegmentToShapeCommandVisitor, 464-476 ValueForBasicShape(kStyleShapeType).
 //! Computed values of the path() and shape() basic shapes.
+use style_parser::css_value::ValueRef;
 use crate::css_values::{self as values, Value};
 use foundation::svg_path_byte_stream::{ParseSvgByteStream, SvgPathCommand, SvgPathSegmentData};
 use foundation::{Length, LengthPoint};
@@ -18,7 +19,6 @@ use layout_style::style::{
     style_path::StylePath,
     style_shape::{ArcSegment, ControlPoint, ControlPointOrigin, CurveSegment, Segment, StyleShape},
 };
-use std::rc::Rc;
 use style_model::css_primitive_value::UnitType;
 use style_parser::{
     css_basic_shape_values::CSSPathValue,
@@ -147,17 +147,17 @@ fn BuildAbsoluteStringFromByteStream(bytes: &[u8]) -> std::string::String {
 
 /// style_path.cc:44-47 StylePath::ComputedCSSValue: a CSSPathValue that
 /// serializes the byte stream in absolute form.
-pub(crate) fn ValueForStylePath(path: &StylePath) -> Rc<Value> {
+pub(crate) fn ValueForStylePath(path: &StylePath) -> ValueRef {
     let text = BuildAbsoluteStringFromByteStream(path.ByteStream().Span());
-    Rc::new(Value::new(CSSValuePayload::kBasicShapePathClass(CSSPathValue {
+    Value::Shared(CSSValuePayload::kBasicShapePathClass(CSSPathValue {
         byte_stream: path.ByteStream().clone(),
         wind_rule: path.GetWindRule(),
         path_text: foundation::String::from(text.as_str()),
-    }.into())))
+    }.into()))
 }
 
 // basic_shape_functions.cc:91-97 LengthPointToCSSValue.
-fn LengthPointToCSSValue(point: &LengthPoint, zoom: f32) -> [Rc<Value>; 2] {
+fn LengthPointToCSSValue(point: &LengthPoint, zoom: f32) -> [ValueRef; 2] {
     [
         values::CreatePrimitiveFromLength(point.X(), zoom),
         values::CreatePrimitiveFromLength(point.Y(), zoom),
@@ -225,7 +225,7 @@ fn ArcCommand(command: SvgPathCommand, segment: &ArcSegment, zoom: f32) -> CSSSh
 }
 
 /// basic_shape_functions.cc:464-476 ValueForBasicShape for kStyleShapeType.
-pub(crate) fn ValueForStyleShape(shape: &StyleShape, style: &ComputedStyle) -> Rc<Value> {
+pub(crate) fn ValueForStyleShape(shape: &StyleShape, style: &ComputedStyle) -> ValueRef {
     use SvgPathCommand as C;
     let zoom = style.EffectiveZoom();
     let commands = shape
@@ -253,9 +253,9 @@ pub(crate) fn ValueForStyleShape(shape: &StyleShape, style: &ComputedStyle) -> R
             Segment::Close => CSSShapeCommand::new(C::Close, None),
         })
         .collect();
-    Rc::new(Value::new(CSSValuePayload::kBasicShapeShapeClass(CSSShapeValue {
+    Value::Shared(CSSValuePayload::kBasicShapeShapeClass(CSSShapeValue {
         wind_rule: shape.GetWindRule(),
         origin: LengthPointToCSSValue(shape.GetOrigin(), zoom),
         commands,
-    }.into())))
+    }.into()))
 }

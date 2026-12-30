@@ -1,6 +1,8 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! EditingStyle/StyleChange operations consumed by translated ApplyStyleCommand.
+use style_parser::css_value::ValueRef;
 use super::*;
+use std::rc::Rc;
 use cssom::editing_style::{
     ApplyStyleChange, ApplyStyleConflict, ApplyStyleExtraction as Extract,
     ApplyStyleOperation as Op, ApplyStyleResult as Out,
@@ -78,7 +80,7 @@ fn ImplicitValue(
     node: usize,
     attribute: &str,
     property: P,
-) -> Result<Option<Rc<values::Value>>, Error> {
+) -> Result<Option<ValueRef>, Error> {
     let Some(attribute) = document.Node(node).FindAttribute(attribute) else {
         return Ok(None);
     };
@@ -287,7 +289,7 @@ fn Change(
             if !remaining.values.is_empty() {
                 properties.SetProperty(
                     P::kTextDecorationLine,
-                    values::list(remaining.values, remaining.separator),
+                    remaining.IntoValue(),
                     false,
                 );
             }
@@ -579,7 +581,7 @@ pub fn QueryApplyEditingStyle(document: &dom::Document, operation: Op) -> Result
                     if list.values.is_empty() {
                         values::identifier(V::kNone)
                     } else {
-                        values::list(list.values, list.separator)
+                        list.IntoValue()
                     }
                 }
                 Some(CSSValuePayload::kIdentifierClass(v)) if v.0 == V::kNone => {

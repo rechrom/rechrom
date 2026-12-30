@@ -5,6 +5,7 @@
 //! size/state features evaluated by the media feature dispatch over the
 //! container's DocumentMediaValues. No declaration tokenization or substitute
 //! string comparison lives here.
+use style_parser::css_value::ValueRef;
 use style_sheets::media_queries::conditional_exp_node::{ConditionalExpNode, ConditionalExpNodeVisitor};
 use style_sheets::media_queries::media_query_evaluator::{EvalStyleRange, MediaQueryEvaluator};
 use style_sheets::media_queries::media_query_exp::{
@@ -71,7 +72,7 @@ pub fn ConversionFlagsToUnitFlags(flags: u32) -> u32 {
 /// custom-property data or the registered computed CSSValue.
 pub enum StyleQueryComputedValue {
     Unparsed(Option<Rc<CSSVariableData>>),
-    Registered(Option<Rc<Value>>),
+    Registered(Option<ValueRef>),
 }
 pub struct StyleQueryComputedResult {
     pub value: StyleQueryComputedValue,
@@ -232,11 +233,11 @@ fn NumericExpValue(
         MediaQueryExpValue::Invalid => MediaQueryExpValue::Invalid,
         MediaQueryExpValue::Id(id) => MediaQueryExpValue::Id(*id),
         MediaQueryExpValue::Value(value) => {
-            MediaQueryExpValue::Value(Rc::new(NumericValue(value, values)?))
+            MediaQueryExpValue::Value(Rc::new_in(NumericValue(value, values)?, Default::default()))
         }
         MediaQueryExpValue::Ratio(pair) => MediaQueryExpValue::Ratio(Rc::new((
-            Rc::new(NumericValue(&pair.0, values)?),
-            Rc::new(NumericValue(&pair.1, values)?),
+            Rc::new_in(NumericValue(&pair.0, values)?, Default::default()),
+            Rc::new_in(NumericValue(&pair.1, values)?, Default::default()),
         ))),
     })
 }

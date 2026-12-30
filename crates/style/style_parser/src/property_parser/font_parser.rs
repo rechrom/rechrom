@@ -22,6 +22,7 @@
 // Stable defaults: CSSFontSizeAdjust=true; FontLanguageOverride=true;
 // CSSIdentFunction=false (status=test). Alternate feature branches stay in ledger.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use super::*;
 use CSSPropertyID::*;
 use CSSValueID::*;
@@ -68,7 +69,7 @@ fn Group(id: CSSPropertyID, value: CSSValueID) -> Option<usize> {
         _ => return None,
     })
 }
-fn Finalize(id: CSSPropertyID, mut items: Vec<(usize, Rc<Value>)>) -> Rc<Value> {
+fn Finalize(id: CSSPropertyID, mut items: Vec<(usize, ValueRef)>) -> ValueRef {
     if items.is_empty() {
         return values::identifier(kNormal);
     }
@@ -97,7 +98,7 @@ fn Finalize(id: CSSPropertyID, mut items: Vec<(usize, Rc<Value>)>) -> Rc<Value> 
 // repeat; functional alternates have one occurrence and custom-ident arguments.
 fn ConsumeAlternate<T: TokenStreamTokenizer>(
     stream: &mut Stream<T>,
-) -> Result<Option<(usize, Rc<Value>)>, PropertyParseError> {
+) -> Result<Option<(usize, ValueRef)>, PropertyParseError> {
     let id = kFontVariantAlternates;
     if stream.Peek().Id() == kHistoricalForms {
         stream.ConsumeIncludingWhitespace();
@@ -152,7 +153,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     // cpp: css_parsing_utils.cc:6735-6789. Validate original UTF-16 length before
     // trimming trailing CSS whitespace; preserve case and do not pad tags.
     if id == kFontLanguageOverride {
@@ -175,7 +176,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
         if text.is_empty() {
             return Err(invalid(id));
         }
-        return Ok(values::string(String::from(text)));
+        return Ok(values::string_in(String::from(text), stream.ValueAllocator()));
     }
     // cpp: css_parsing_utils.cc:9926-9953. ex-height is the implicit metric.
     if id == kFontSizeAdjust {
@@ -207,13 +208,13 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
         return Ok(if !has_metric || metric == kExHeight {
             value
         } else {
-            Rc::new(Value::new(CSSValuePayload::kValuePairClass(
+            Value::SharedIn(CSSValuePayload::kValuePairClass(
                 values::CSSValuePair {
                     first: values::identifier(metric),
                     second: value,
                     drop_identical: false,
                 },
-            )))
+            ), stream.ValueAllocator())
         });
     }
     // cpp: longhands_custom.cc:4543-4688; position/emoji keyword consumers.
@@ -282,7 +283,7 @@ pub(super) fn ParseShorthand<T: TokenStreamTokenizer>(
             }
             return Ok(());
         }
-        let mut groups: Vec<Vec<(usize, Rc<Value>)>> = vec![Vec::new(); longhands.len()];
+        let mut groups: Vec<Vec<(usize, ValueRef)>> = vec![Vec::new(); longhands.len()];
         let mut found = false;
         loop {
             let mut consumed = false;
@@ -366,10 +367,10 @@ pub(super) fn ParseShorthand<T: TokenStreamTokenizer>(
 }
 
 struct FontShorthand {
-    optional: [Option<Rc<Value>>; 4],
-    size: Rc<Value>,
-    height: Rc<Value>,
-    family: Rc<Value>,
+    optional: [Option<ValueRef>; 4],
+    size: ValueRef,
+    height: ValueRef,
+    family: ValueRef,
 }
 
 // CSSParser::ParseFont and declaration parsing consume the same grammar.
@@ -471,7 +472,7 @@ pub fn ParseFontForMatching(text: &str) -> Option<FontMatchStyle> {
     if !stream.AtEnd() {
         return None;
     }
-    let keyword = |value: &Option<Rc<Value>>| {
+    let keyword = |value: &Option<ValueRef>| {
         value.as_ref().map_or_else(|| String::from("normal"), |v| v.CssText())
     };
     Some(FontMatchStyle {

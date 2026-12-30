@@ -1,6 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Chromium gap-rule consumers used by standard column-rule properties.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use super::*;
 pub(super) fn IsShorthand(id: CSSPropertyID) -> bool {
     matches!(
@@ -23,7 +24,7 @@ fn Entry<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     use CSSPropertyID::*;
     if s.Peek().FunctionId() == Some(CSSValueID::kRepeat) {
         return Err(unsupported(
@@ -64,7 +65,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-) -> Result<Rc<Value>, PropertyParseError> {
+) -> Result<ValueRef, PropertyParseError> {
     let mut list = Vec::new();
     if s.AtEnd() {
         return Err(invalid(id));
@@ -89,7 +90,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
     if list.is_empty() {
         Err(invalid(id))
     } else {
-        Ok(values::list(list, values::ListSeparator::Comma))
+        Ok(values::list_in(list, values::ListSeparator::Comma, s.ValueAllocator()))
     }
 }
 pub(super) fn ParseShorthand<T: TokenStreamTokenizer>(
@@ -148,7 +149,7 @@ pub(super) fn ParseShorthand<T: TokenStreamTokenizer>(
     // css_parsing_utils.cc:7901-7972,8209-8266. Greedy width/style/color
     // per comma segment, with explicit medium/none/currentcolor defaults.
     let properties = [kColumnRuleWidth, kColumnRuleStyle, kColumnRuleColor];
-    let mut lists: [Vec<Rc<Value>>; 3] = std::array::from_fn(|_| Vec::new());
+    let mut lists: [Vec<ValueRef>; 3] = std::array::from_fn(|_| Vec::new());
     while !s.AtEnd() {
         if s.Peek().FunctionId() == Some(kRepeat) {
             return Err(unsupported(
@@ -156,7 +157,7 @@ pub(super) fn ParseShorthand<T: TokenStreamTokenizer>(
                 "ConsumeGapDecorationsShorthandRepeatFunction / CSSRepeatValue owner",
             ));
         }
-        let mut segment: [Option<Rc<Value>>; 3] = std::array::from_fn(|_| None);
+        let mut segment: [Option<ValueRef>; 3] = std::array::from_fn(|_| None);
         while !s.AtEnd() && s.Peek().GetType() != kCommaToken {
             let mut success = false;
             for (index, &property) in properties.iter().enumerate() {
@@ -202,7 +203,7 @@ pub(super) fn ParseShorthand<T: TokenStreamTokenizer>(
     // RowRule:1185-1211 and Rule:6057-6085 share the same consumed
     // lists. Rule adds the column direction first and then the row direction;
     // it does not reset cap/inset/junction/visibility longhands.
-    let lists = lists.map(|list| values::list(list, values::ListSeparator::Comma));
+    let lists = lists.map(|list| values::list_in(list, values::ListSeparator::Comma, s.ValueAllocator()));
     let column = [kColumnRuleWidth, kColumnRuleStyle, kColumnRuleColor];
     let row = [kRowRuleWidth, kRowRuleStyle, kRowRuleColor];
     for direction in [column, row] {

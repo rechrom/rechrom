@@ -1,6 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! css_parsing_utils.cc:5384-5548 ParseBackgroundOrMask, mask branch.
 #![allow(non_snake_case)]
+use crate::css_value::ValueRef;
 use super::*;
 const FIELDS: [CSSPropertyID; 9] = [
     CSSPropertyID::kMaskImage,
@@ -13,18 +14,18 @@ const FIELDS: [CSSPropertyID; 9] = [
     CSSPropertyID::kMaskComposite,
     CSSPropertyID::kMaskMode,
 ];
-fn Initial(index: usize) -> Rc<Value> {
+fn Initial(index: usize) -> ValueRef {
     use CSSValueID::*;
     match index {
         0 => values::identifier(kNone),
         1 | 2 => values::numeric(0.0, UnitType::kPercentage),
         3 => values::identifier(kAuto),
-        4 => Rc::new(Value::new(CSSValuePayload::kRepeatStyleClass(
+        4 => Value::Shared(CSSValuePayload::kRepeatStyleClass(
             values::CSSRepeatStyleValue {
                 x: values::identifier(kRepeat),
                 y: values::identifier(kRepeat),
             },
-        ))),
+        )),
         5 | 6 => values::identifier(kBorderBox),
         7 => values::identifier(kAdd),
         8 => values::identifier(kMatchSource),
@@ -41,9 +42,9 @@ pub(super) fn ParseShorthand<
     context: &CSSParserContext,
     out: &mut Vec<PropertyValue>,
 ) -> Result<(), PropertyParseError> {
-    let mut longhands: [Vec<Rc<Value>>; 9] = std::array::from_fn(|_| Vec::new());
+    let mut longhands: [Vec<ValueRef>; 9] = std::array::from_fn(|_| Vec::new());
     loop {
-        let mut parsed: [Option<Rc<Value>>; 9] = std::array::from_fn(|_| None);
+        let mut parsed: [Option<ValueRef>; 9] = std::array::from_fn(|_| None);
         let mut found_any = false;
         loop {
             let mut found = false;
@@ -127,7 +128,7 @@ pub(super) fn ParseShorthand<
         let value = if values.len() == 1 {
             values.pop().unwrap()
         } else {
-            values::list(values, values::ListSeparator::Comma)
+            values::list_in(values, values::ListSeparator::Comma, s.ValueAllocator())
         };
         out.push(make_expanded(property, id, value, false));
     }

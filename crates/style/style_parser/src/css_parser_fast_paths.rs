@@ -13,14 +13,14 @@
 
 #![allow(non_snake_case)]
 
+use crate::css_value::ValueRef;
 use crate::css_parser_mode::{CSSParserMode, IsQuirksModeBehavior};
 use crate::css_primitive_value::UnitType;
 use crate::css_property_parser::CssValueKeywordID;
 use crate::css_value_keywords::IsValueAllowedInMode;
-use crate::css_values::{self as values, Value};
+use crate::css_values as values;
 use foundation::{Color, StringView};
 use style_values::{CSSPropertyID, CSSValueID};
-use std::rc::Rc;
 
 // cpp: core/html/parser/html_parser_idioms.h:91-107 IsHTMLSpace.
 #[inline]
@@ -115,7 +115,7 @@ fn ParseSimpleLengthValue(
     property_id: CSSPropertyID,
     string: &[u8],
     css_parser_mode: CSSParserMode,
-) -> Option<Rc<Value>> {
+) -> Option<ValueRef> {
     debug_assert!(!string.is_empty());
     let mut accepts_negative_numbers = false;
     if !IsSimpleLengthPropertyID(property_id, &mut accepts_negative_numbers) {
@@ -790,7 +790,7 @@ fn ParseColor(
 fn ParseTransformTranslateArguments(
     chars: &mut &[u8],
     mut expected_count: u32,
-    arguments: &mut Vec<Rc<Value>>,
+    arguments: &mut Vec<ValueRef>,
 ) -> bool {
     while expected_count != 0 {
         let terminator = if expected_count == 1 { b')' } else { b',' };
@@ -813,7 +813,7 @@ fn ParseTransformTranslateArguments(
 }
 
 // cpp: css_parser_fast_paths.cc:2024-2047
-fn ParseTransformRotateArgument(chars: &mut &[u8], arguments: &mut Vec<Rc<Value>>) -> bool {
+fn ParseTransformRotateArgument(chars: &mut &[u8], arguments: &mut Vec<ValueRef>) -> bool {
     let Some(delimiter) = chars.iter().position(|&c| c == b')') else {
         return false;
     };
@@ -838,7 +838,7 @@ fn ParseTransformRotateArgument(chars: &mut &[u8], arguments: &mut Vec<Rc<Value>
 fn ParseTransformNumberArguments(
     chars: &mut &[u8],
     mut expected_count: u32,
-    arguments: &mut Vec<Rc<Value>>,
+    arguments: &mut Vec<ValueRef>,
 ) -> bool {
     while expected_count != 0 {
         let terminator = if expected_count == 1 { b')' } else { b',' };
@@ -860,7 +860,7 @@ fn ParseTransformNumberArguments(
 const kShortestValidTransformStringLength: usize = 12;
 
 // cpp: css_parser_fast_paths.cc:2071-2156
-fn ParseSimpleTransformValue(chars: &mut &[u8]) -> Option<Rc<Value>> {
+fn ParseSimpleTransformValue(chars: &mut &[u8]) -> Option<ValueRef> {
     if chars.len() < kShortestValidTransformStringLength {
         return None;
     }
@@ -973,7 +973,7 @@ fn TransformCanLikelyUseFastPath(chars: &[u8]) -> bool {
 }
 
 // cpp: css_parser_fast_paths.cc:2217-2247
-fn ParseSimpleTransform(property_id: CSSPropertyID, chars: &[u8]) -> Option<Rc<Value>> {
+fn ParseSimpleTransform(property_id: CSSPropertyID, chars: &[u8]) -> Option<ValueRef> {
     debug_assert!(!chars.is_empty());
     if property_id != CSSPropertyID::kTransform {
         return None;
@@ -1006,7 +1006,7 @@ pub fn MaybeParseValue(
     property_id: CSSPropertyID,
     string: &StringView,
     mode: CSSParserMode,
-) -> Option<Rc<Value>> {
+) -> Option<ValueRef> {
     // Non-ASCII strings never match these fast paths.
     let chars = string.Span8()?;
     if chars.is_empty() {
