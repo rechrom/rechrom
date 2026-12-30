@@ -10,29 +10,29 @@ use interaction::{
 pub(super) struct Divider {
     grab: Option<(Option<u32>, f64)>,
     last_percent: Option<f64>,
-    guide: Option<f64>,
+    start_percent: Option<f64>,
     hovered: bool,
 }
 
 impl BrowserWindow {
     pub(super) fn reset_divider(&mut self) {
-        self.sidebar.grab = None;
-        self.show_divider_guide(None);
+        if matches!(self.sidebar.grab.take(), Some((Some(_), _))) {
+            self.set_divider_percent(self.sidebar.start_percent);
+        }
         self.divider_cursor(false);
     }
 
-    fn show_divider_guide(&mut self, percent: Option<f64>) {
-        if self.sidebar.guide == percent {
+    fn set_divider_percent(&mut self, percent: Option<f64>) {
+        // A release usually repeats the last move, as do moves at a limit.
+        if self.sidebar.last_percent == percent {
             return;
         }
-        self.sidebar.guide = percent;
-        if let Some(root) = &self.toolbar {
-            root.page.visual_patch(Patch::Attribute {
-                id: "split-guide".into(),
-                name: "style".into(),
-                value: percent.map(|p| format!("display:block;right:{p:.3}%")),
-            });
-        }
+        self.sidebar.last_percent = percent;
+        self.patch_toolbar(vec![Patch::Attribute {
+            id: "sidebar".into(),
+            name: "style".into(),
+            value: percent.map(|p| format!("flex-basis:{p:.3}%")),
+        }]);
     }
 
     fn divider_cursor(&mut self, hovered: bool) {
@@ -122,6 +122,7 @@ impl BrowserWindow {
             else {
                 return false;
             };
+            self.sidebar.start_percent = self.sidebar.last_percent;
             self.sidebar.grab = Some((touch, dx));
             self.divider_cursor(touch.is_none());
             return true;
@@ -139,23 +140,10 @@ impl BrowserWindow {
             (18000.0 / width).min(32.0),
             if width < 800.0 { 50.0 } else { 200.0 / 3.0 },
         );
-        // A touch move can otherwise rebuild both child surfaces for every
-        // sample. Preview in the parent and commit the final contact once.
-        if touch.is_some() && !up {
-            self.show_divider_guide(Some(percent));
-            return true;
-        }
-        // Release usually repeats the last move. A drag against either
-        // limit can also supply the same clamped width for many frames.
-        if self.sidebar.last_percent.replace(percent) != Some(percent) {
-            self.patch_toolbar(vec![Patch::Attribute {
-                id: "sidebar".into(),
-                name: "style".into(),
-                value: Some(format!("flex-basis:{percent:.3}%")),
-            }]);
-        }
+        self.set_divider_percent(Some(percent));
         if up {
-            self.reset_divider();
+            self.sidebar.grab = None;
+            self.divider_cursor(false);
         }
         true
     }

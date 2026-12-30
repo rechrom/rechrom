@@ -2750,19 +2750,6 @@ impl DocumentQueue {
                 Command::ResizeTask
             }
             Command::Patch(mut patches) => {
-                // Multiple preview positions can arrive before the next UI
-                // task. Only replace adjacent, unversioned visual writes.
-                // Every embedding revision still needs its own acknowledgement.
-                if let (
-                    Some((None, Patch::Attribute { id, name, value })),
-                    [(None, Patch::Attribute { id: next_id, name: next_name, value: next })],
-                ) = (self.pending_patches.last_mut(), patches.as_mut_slice())
-                {
-                    if id == next_id && name == next_name {
-                        *value = next.take();
-                        return;
-                    }
-                }
                 self.pending_patches.append(&mut patches);
                 if self.patches_queued {
                     return;
