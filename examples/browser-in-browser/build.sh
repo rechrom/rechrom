@@ -5,7 +5,7 @@ bash apps/rechrom_web/build.sh "$@"
 target="${CARGO_TARGET_DIR:-$PWD/target}"
 out="$target/examples/browser-in-browser"
 mkdir -p "$out/rechrom"
-cp "$target/web/"{rechrom.js,worker.js,wasi.js,text_input.js,fonts.js,images.js,rechrom.wasm} "$out/rechrom/"
+cp "$target/web/"{rechrom.js,worker.js,wasi.js,memory.js,text_input.js,fonts.js,images.js,rechrom.wasm} "$out/rechrom/"
 if [[ -f $target/web/scriptruntime.js ]]; then
   cp "$target/web/scriptruntime.js" "$out/rechrom/"
 else

@@ -17,7 +17,7 @@ rustup target add wasm32-wasip1-threads
 bash apps/rechrom_web/build.sh
 ```
 
-The build writes `rechrom.js`, `fonts.js`, `images.js`, `text_input.js`, `worker.js`, `wasi.js` and `rechrom.wasm`
+The build writes `rechrom.js`, `fonts.js`, `images.js`, `memory.js`, `text_input.js`, `worker.js`, `wasi.js` and `rechrom.wasm`
 in `target/web/`. The default build also writes `intl.js`. Deploy the files
 from the same build together.
 To create a local npm tarball run `npm pack` from the output directory.
@@ -883,73 +883,79 @@ memory limit remains 1 GiB.
 
 ### Heap statistics
 
-Call `memoryStats()` on the host handle returned by `createBrowser`.
-The Promise resolves to a sample of this browser's shared memory, in bytes.
+Call `memoryStats()` on the host handle returned by `createBrowser`. Each
+browser has its own WebAssembly memory. A snapshot contains one ledger for
+that memory. Only leaves carry `bytes`. A branch's `totalBytes` is the sum
+of its leaves. To measure live heap blocks, start at the WASI branch.
 
 ```js
-const { heap, instance, wasiHeap, linearBytes, limitBytes } = await browser.memoryStats();
-console.log(heap.liveBytes, heap.peakBytes, linearBytes, limitBytes);
-console.log(instance.liveBytes, Math.max(0, heap.liveBytes - instance.liveBytes));
-console.table(instance.children);
-if (wasiHeap) console.log(wasiHeap.usableBytes, wasiHeap.skiaNetUsableBytes);
+const sample = await browser.memoryStats();
+if (sample.status === 'balanced') {
+  const wasi = sample.ledger.children.find(c => c.name === 'WASI');
+  const rust = wasi.children.find(c => c.name === 'Rust');
+  const browserTree = rust.children.find(c => c.name === 'Browser');
+  console.log(wasi.totalBytes, rust.totalBytes);
+  console.table(browserTree.children);
+}
 ```
 
-- `linearBytes` is the current addressable length of the shared WASM memory.
-  `limitBytes` is the configured growth limit. Neither measures resident RAM.
-- `instance` is the allocator tree injected into this browser. It includes
-  explicitly routed requests. Each call to `createBrowser` owns an independent
-  WebAssembly memory and instance tree. IDs are local to that tree.
-- `heap` keeps the Rust global total and the same top-level children for SDK
-  compatibility. The Web product routes explicit requests through Rust Global,
-  so its global live bytes already include the instance. Their difference
-  estimates unattributed Rust bytes. Do not add the two totals or subtract peaks.
-- `platform` contains the host measurements sampled by the kernel. The Web
-  provider reports `linearBytes` and `limitBytes`. Resident memory and
-  system pressure are unknown and reported as `null`. The top-level linear
-  size is read again when the worker sends the response.
-- The allocator tree is sampled in bytes. Each node has an `id`, a `name`,
-  `liveBytes`, `peakBytes`, `directBytes` and `children`. IDs distinguish
-  simultaneous Pages with the same name. A Page can also host browser controls.
-- `liveBytes` includes descendants. Instance nodes track `directBytes` on
-  allocation and add children when sampled. The SDK's `heap.directBytes`
-  is the global remainder after subtracting those children.
-- `heap.peakBytes` tracks the global high-water mark after the temporary
-  startup reservation. Leaves record direct peaks on allocation. A parent's
-  `peakBytes` retains the largest sampled total, direct peak or individual
-  child peak observed so far. Brief overlaps between samples can be missed.
-- The root covers Rust global allocations across WASI workers. Each Page
-  includes its state, DOM node arenas, EventTiming widget, QuickJS agent
-  allocations, compiler heap and raster pixel buffers. `Canvas` owns software output, `Fetch`
-  tracks request header and response body buffers, and `CodeCache` owns
-  serialized script data shared across a profile. `LayoutHeap` tracks
-  regular pages, separately allocated objects and major GC metadata arrays.
-  A free slot inside a retained page remains part of the page's allocation.
-  Ordinary Rust collections without an explicit allocator remain at the root.
-  Direct libc requests, allocator slack, host JS and GPU memory are outside
-  this Rust count.
-- Counters are sampled while workers run. Totals can change during a read.
-  Concurrent callers share a request. Disposal rejects pending and subsequent
-  calls with `AbortError`. A module without the statistics export reports
-  `heap: null`. Older modules can report a heap without an instance or platform.
+```text
+LinearMemory                  current addressable capacity
+├── WASI                      usable sizes of observed live libc blocks
+│   ├── Rust                  live Rust allocation requests
+│   │   ├── Browser           injected owner tree
+│   │   │   ├── CodeCache     shared across Pages in the profile
+│   │   │   ├── LayoutHeap    shared GC pages, large objects and metadata
+│   │   │   ├── Canvas        software output
+│   │   │   ├── Fetch         headers and response body buffers
+│   │   │   └── Page …        one branch per active Page owner
+│   │   │       ├── Self      direct Page allocations
+│   │   │       └── …         DOM, QuickJS, raster, compiler, event timing
+│   │   └── UnattributedRust  Rust requests outside the injected tree
+│   └── OtherWASI             remaining usable bytes, including rounding
+└── OutsideWASI               capacity outside those measured blocks
+```
 
-#### WASI and Skia counters
+- A node with children and direct allocations has a `Self` leaf. Allocator
+  IDs distinguish identically named nodes within a browser. Pages can also
+  host browser controls. Shared buffers stay with their allocating owner.
+- The Web host injects one enclosing Rust counter into each browser root.
+  The browser computes the difference before serialization. The
+  `UnattributedRust` leaf carries `source: 'host'` and appears once, outside
+  the named Browser modules. For compatibility, `heap.otherBytes` exposes
+  the same number. Older modules only expose totals, so the SDK computes
+  their difference locally without that marker.
+- WASI uses `malloc_usable_size` at malloc, calloc, realloc, aligned_alloc,
+  posix_memalign and free. `OtherWASI` includes direct C allocations, WASI
+  worker stacks and Rust allocator padding. `OutsideWASI` can include
+  static data, the initial stack, unused space, allocator bookkeeping and
+  allocations that bypass the observed symbols. It is not a free-space
+  measurement. Neither linear capacity nor `limitBytes` measures resident RAM.
+- `diagnostics.spawnedWorkers` excludes the UI reactor and JS image decoder.
+  `diagnostics.skiaNetUsableBytes` is the signed net flow through Skia's CPU
+  C entry points. Skia can release foreign buffers, so this counter stays
+  outside the ledger. Rust collections used by Skia count under Rust.
+- `balanced` means that the arithmetic checks passed. Workers keep running
+  during a read. If the counters disagree, the SDK retries once and then
+  returns `status: 'inconsistent'` with `ledger: null`. A module missing the
+  required counters returns `status: 'unavailable'` with `ledger: null`.
+  Concurrent callers share one request. Disposal rejects pending and
+  subsequent calls with `AbortError`.
 
-`wasiHeap.usableBytes` tracks usable block sizes at the WASI malloc, calloc,
-realloc, aligned_alloc, posix_memalign and free entry points. This includes
-Rust System, direct C allocations and worker stacks allocated by WASI. The
-counter reads `malloc_usable_size` while each block is live. It includes
-rounding, excludes free arena space and cannot see calls that bypass those
-symbols. `wasiHeap.spawnedWorkers` counts the WASI worker threads still
-registered by the host, excluding the UI reactor and JS image decoder.
-Older SDK modules return `null` for `wasiHeap`.
+#### Compatibility
 
-`wasiHeap.skiaNetUsableBytes` measures the signed balance through Skia's
-CPU C allocation and release functions. Externally adopted buffers can be
-freed through these functions. Rust collections used by Skia and the
-raster tile buffers belong to the Rust view. Neither counter maintains an
-address table or adds allocation headers. The counters occupy two 32-bit
-integers per shared Web memory. All views overlap. Never sum WASI, Skia,
-Rust and the injected tree, or interpret the difference as a leak.
+Direct access to `heap`, `instance`, `wasiHeap`, `linearBytes` and `platform`
+remains available. These overlapping views are non-enumerable. JSON,
+object spread and structured cloning now carry the ledger, status, limit
+and diagnostics. Read legacy fields explicitly before exporting them.
+A module with no statistics export reports `heap: null`.
+
+`heap` contains the global Rust total. Its children mirror the top-level
+children of `instance`, the injected tree. There, `liveBytes` includes
+descendants and `directBytes` covers only the owner's own requests.
+`heap.peakBytes` records the global high-water mark after startup.
+A parent allocator's peak may miss short overlaps between samples.
+Peaks from different owners cannot be added.
 
 ### Canvas output
 

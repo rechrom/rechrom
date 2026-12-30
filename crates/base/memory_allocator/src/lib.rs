@@ -71,15 +71,42 @@ pub struct MemoryStats {
 // Only injected backends need a vtable. The default path calls Global directly.
 type Backend = Arc<dyn Allocator + Send + Sync>;
 
+/// Requested heap bytes from a host-selected counter for one scope.
+/// The peak and current value must cover the same enclosing heap.
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HeapUsage {
+    pub live_bytes: usize,
+    pub peak_bytes: usize,
+}
+
+/// Inclusive host counters for this root. Only other_bytes is additional
+/// to the explicitly attributed tree. None indicates a skewed sample or
+/// a branch whose custom backend can bypass the observed heap.
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CapturedHeap {
+    pub live_bytes: usize,
+    pub peak_bytes: usize,
+    pub other_bytes: Option<usize>,
+}
+
+type Capture = Box<dyn Fn() -> HeapUsage + Send + Sync>;
+
+struct Tree {
+    next_id: AtomicUsize,
+    capture: Option<Capture>,
+}
+
 struct Node {
     id: usize,
     name: String,
     // Keep the path visible while a descendant survives its original owner.
     // Allocation and release never follow this link.
-    _parent: MemoryAllocator,
+    parent: MemoryAllocator,
     children: Mutex<Vec<Weak<Node>>>,
     counters: Counters,
-    next_id: Arc<AtomicUsize>,
+    tree: Arc<Tree>,
     custom_backend: Option<Backend>,
 }
 
@@ -91,7 +118,17 @@ pub struct MemoryAllocator(Option<Arc<Node>>);
 
 impl MemoryAllocator {
     pub fn new(name: impl Into<String>) -> Self {
-        Self::default().attach(name.into(), None)
+        Self::default().attach(name.into(), None, None)
+    }
+
+    /// Provide the enclosing heap's requested bytes at report time. Use one
+    /// root per observation domain. For a process shared by several browsers,
+    /// pass each browser a separate child and sample the root in the host.
+    pub fn with_heap_capture(
+        name: impl Into<String>,
+        read: impl Fn() -> HeapUsage + Send + Sync + 'static,
+    ) -> Self {
+        Self::default().attach(name.into(), None, Some(Box::new(read)))
     }
 
     pub fn with_backend(
@@ -106,7 +143,7 @@ impl MemoryAllocator {
         let Some(parent) = &self.0 else {
             return Self::default();
         };
-        self.attach(name.into(), parent.custom_backend.clone())
+        self.attach(name.into(), parent.custom_backend.clone(), None)
     }
 
     /// Aggregate this branch in the same tree while routing its allocations
@@ -117,21 +154,29 @@ impl MemoryAllocator {
         name: impl Into<String>,
         backend: impl Allocator + Send + Sync + 'static,
     ) -> Self {
-        self.attach(name.into(), Some(Arc::new(backend)))
+        self.attach(name.into(), Some(Arc::new(backend)), None)
     }
 
-    fn attach(&self, name: String, custom_backend: Option<Backend>) -> Self {
-        let next_id = match &self.0 {
-            Some(parent) => parent.next_id.clone(),
-            None => Arc::new(AtomicUsize::new(1)),
+    fn attach(
+        &self,
+        name: String,
+        custom_backend: Option<Backend>,
+        capture: Option<Capture>,
+    ) -> Self {
+        let tree = match &self.0 {
+            Some(parent) => parent.tree.clone(),
+            None => Arc::new(Tree {
+                next_id: AtomicUsize::new(1),
+                capture,
+            }),
         };
         let node = Arc::new(Node {
-            id: next_id.fetch_add(1, Relaxed),
+            id: tree.next_id.fetch_add(1, Relaxed),
             name,
-            _parent: self.clone(),
+            parent: self.clone(),
             children: Mutex::default(),
             counters: Counters::new(),
-            next_id,
+            tree,
             custom_backend,
         });
         if let Some(parent) = &self.0 {
@@ -151,7 +196,32 @@ impl MemoryAllocator {
     }
 
     pub fn stats(&self) -> Option<MemoryStats> {
-        self.0.as_deref().map(Node::stats)
+        self.0.as_deref().map(|node| node.stats(&mut false))
+    }
+
+    /// Sample the host before allocating the snapshot. Children see only
+    /// their own tree, even when they request a report independently.
+    pub fn stats_with_capture(&self) -> (Option<MemoryStats>, Option<CapturedHeap>) {
+        let Some(root) = self.0.as_deref() else {
+            return (None, None);
+        };
+        let usage = if root.parent.is_enabled() {
+            None
+        } else {
+            root.tree.capture.as_ref().map(|read| read())
+        };
+        let mut custom = false;
+        let stats = root.stats(&mut custom);
+        let captured = usage.map(|total| CapturedHeap {
+            live_bytes: total.live_bytes,
+            peak_bytes: total.peak_bytes,
+            other_bytes: if custom {
+                None
+            } else {
+                total.live_bytes.checked_sub(stats.live_bytes)
+            },
+        });
+        (Some(stats), captured)
     }
 
     #[inline]
@@ -168,7 +238,8 @@ impl MemoryAllocator {
 }
 
 impl Node {
-    fn stats(&self) -> MemoryStats {
+    fn stats(&self, custom: &mut bool) -> MemoryStats {
+        *custom |= self.custom_backend.is_some();
         let owners: Vec<_> = self
             .children
             .lock()
@@ -181,7 +252,7 @@ impl Node {
         let mut child_peak = 0;
         let mut children = Vec::with_capacity(owners.len());
         for owner in owners {
-            let child = owner.stats();
+            let child = owner.stats(custom);
             live_bytes = live_bytes.saturating_add(child.live_bytes);
             // Siblings need not peak together. Never add their peaks.
             child_peak = child_peak.max(child.peak_bytes);

@@ -204,7 +204,7 @@ fi
 mkdir -p "$out"
 cp "$wasm" "$out/rechrom.wasm"
 cp crates/platform/platform_web/canvas.js "$out/rechrom.js"
-cp crates/platform/platform_web/{worker,wasi,text_input,fonts,images}.js apps/rechrom_web/{package.json,README.md} "$out/"
+cp crates/platform/platform_web/{worker,wasi,memory,text_input,fonts,images}.js apps/rechrom_web/{package.json,README.md} "$out/"
 if [[ -n $scroll_probe ]]; then
   cat apps/rechrom_web/scroll_probe.js >> "$out/worker.js"
 fi

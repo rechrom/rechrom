@@ -1,3 +1,4 @@
+import { memorySnapshot } from './memory.js';
 import { createTextInput } from './text_input.js';
 export { createTextInput };
 
@@ -297,17 +298,19 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
     worker.onmessage = ({ data: m }) => {
       if (signal.aborted) return;
       switch (m.type) {
-        case 'memoryStats':
+        case 'memoryStats': {
+          if (!pendingStats) break;
           // The UI reactor and image decoder have no WASI-spawned stack.
-          pendingStats?.resolve({
-            heap: m.heap, instance: m.instance ?? null, platform: m.platform ?? null,
-            wasiHeap: m.wasiHeap ? {
-              ...m.wasiHeap, spawnedWorkers: workers.size - 1 - (images ? 1 : 0),
-            } : null,
-            linearBytes: m.linearBytes, limitBytes: maximum * 65536,
-          });
+          const stats = memorySnapshot(m, maximum * 65536, workers.size - 1 - (images ? 1 : 0));
+          if (stats.status === 'inconsistent' && !pendingStats.retried) {
+            pendingStats.retried = true;
+            post('memoryStats');
+            break;
+          }
+          pendingStats.resolve(stats);
           pendingStats = undefined;
           break;
+        }
         case 'images': connectImages(m.port); break;
         case 'spawn': startWorker({ tid: m.tid, arg: m.arg }); break;
         case 'finished': workers.delete(worker); break;

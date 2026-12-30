@@ -307,12 +307,41 @@ browser or changes a backend. Libraries can omit it entirely. Mobile product
 build scripts enable the optional `global_heap_stats` feature. The desktop
 app emits a JSON sample every second when `RECHROM_MEMORY_DIAGNOSTICS` is set.
 
-Compare the observer against a host group only when every branch goes
-through the observed Rust global allocator. In that case the difference in
-live bytes is unassigned, including ordinary collections without explicit
-owners. Direct `System` or arena backends may bypass or overlap the global
-counter. Keep those totals separate. The Web SDK documents its
-[coverage](../../apps/rechrom_web/README.md#heap-statistics).
+### Optional enclosing heap capture
+
+A host can attach a read-only counter to the allocator it already injects.
+Use a dedicated root when the counter covers a single browser, as in one
+WebAssembly memory. The callback returns requested heap bytes in the same
+units as the owner tree. It can read any compatible counter.
+
+```rust
+let options = browser_app::Options {
+    memory_allocator: browser_app::MemoryAllocator::with_heap_capture(
+        "Browser", || HEAP.usage(),
+    ),
+    ..browser_app::Options::default()
+};
+```
+
+`application.memory_report()` reads the counter once before building the
+tree. `report.heap` still contains only explicitly routed requests.
+`report.captured_heap` holds the enclosing live and peak values. Only
+`other_bytes` is additional. It includes unassigned allocations in the
+host scope, which may also contain host code. When present, the identity is
+`heap.live_bytes + other_bytes == captured_heap.live_bytes`. Peaks can occur
+at different times and have no analogous subtraction.
+
+`MemoryAllocator::new` has no capture. A shared process should attach its
+counter once to a host group and pass a different child to each browser.
+Only the group can see the capture via `stats_with_capture()`. A child's
+report has no access to sibling or process totals. Never supply the same
+process-wide total to multiple independent browser roots.
+
+`other_bytes` is unknown if a custom backend may bypass the counter or the
+owner tree exceeds the sampled total. Pure tree reads via `memory_stats()`
+never call the provider. This hook never runs during allocation, never
+changes allocation policy and never consumes resident or linear capacity
+as a heap total. See the Web SDK's [accounting rules](../../apps/rechrom_web/README.md#heap-statistics).
 
 ## Selecting providers
 

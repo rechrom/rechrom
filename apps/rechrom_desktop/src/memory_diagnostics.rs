@@ -14,10 +14,9 @@ pub(crate) fn start_sampler(
                 let _phase = browser_tracing::diagnostics::AllocationScope::new(17);
                 loop {
                     {
-                        let global = super::ALLOCATOR.usage();
                         let report = browser_app::MemoryReport::sample(&scope, &provider);
                         let json = serde_json::json!({
-                            "global": global, "instance": report.heap, "platform": report.platform,
+                            "global": report.captured_heap, "instance": report.heap, "platform": report.platform,
                         });
                         eprintln!("memory-report {json}");
                     }

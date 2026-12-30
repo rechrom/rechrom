@@ -4,14 +4,8 @@ use std::{
     sync::atomic::Ordering::Relaxed,
 };
 
-/// Requested bytes observed at one Rust global entry point. This includes
-/// any explicitly owned allocations backed by Global. Never add the two.
-#[derive(Clone, Copy, Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GlobalUsage {
-    pub live_bytes: usize,
-    pub peak_bytes: usize,
-}
+/// Compatibility name for the Rust global allocator's requested bytes.
+pub type GlobalUsage = super::HeapUsage;
 
 /// Install once at link time. One Rust global heap covers the whole process
 /// (one shared memory on Web), including allocations before Options exists.

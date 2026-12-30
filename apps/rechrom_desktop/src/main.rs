@@ -37,7 +37,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let Some((mut options, headless, port)) = cli::parse()? else {
         return Ok(());
     };
-    options.memory_allocator = browser_app::MemoryAllocator::new("Browser");
+    // This standalone process owns one browser root. Native embedders
+    // with multiple windows can keep the enclosing capture at group level.
+    options.memory_allocator =
+        browser_app::MemoryAllocator::with_heap_capture("Browser", || ALLOCATOR.usage());
     memory_diagnostics::start_sampler(options.memory_allocator.clone(), context_options.memory.clone());
     if !headless && options.user_data_dir.is_none() {
         options.user_data_dir = platform_desktop::system_info::user_data_directory("Rechrom");

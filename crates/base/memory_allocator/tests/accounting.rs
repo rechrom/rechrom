@@ -11,7 +11,7 @@ static HEAP: GlobalHeap<System> = GlobalHeap::new(System);
 #[test]
 fn global_requests_are_counted_once_and_follow_their_original_owner() {
     assert_eq!(size_of::<MemoryAllocator>(), size_of::<usize>());
-    let root = MemoryAllocator::new("Group");
+    let root = MemoryAllocator::with_heap_capture("Group", || HEAP.usage());
     let first = root.child("Page");
     let second = root.child("Page");
     let module = first.child("Module");
@@ -19,7 +19,12 @@ fn global_requests_are_counted_once_and_follow_their_original_owner() {
     let mut bytes = Vec::<u8, _>::with_capacity_in(4096, module.clone());
     bytes.resize(4096, 7);
     assert_eq!(HEAP.usage().live_bytes, baseline + 4096);
-    let sample = root.stats().unwrap();
+    // The host is sampled before the tree allocates snapshot storage.
+    let (sample, capture) = root.stats_with_capture();
+    let capture = capture.unwrap();
+    assert_eq!(capture.live_bytes, baseline + 4096);
+    assert_eq!(capture.other_bytes, Some(baseline));
+    let sample = sample.unwrap();
     assert_eq!(sample.live_bytes, 4096);
     assert_eq!(sample.direct_bytes, 0);
     assert_ne!(sample.children[0].id, sample.children[1].id);
@@ -54,7 +59,12 @@ fn global_requests_are_counted_once_and_follow_their_original_owner() {
     let second = root.child("Browser");
     let left = Vec::<u8, _>::with_capacity_in(1024, first.child("Page"));
     let right = Vec::<u8, _>::with_capacity_in(2048, second.child("Page"));
-    let tree = root.stats().unwrap();
+    let (tree, capture) = root.stats_with_capture();
+    let tree = tree.unwrap();
+    let capture = capture.unwrap();
+    assert_eq!(capture.other_bytes, Some(capture.live_bytes - 3072));
+    assert!(first.stats_with_capture().1.is_none());
+    assert!(second.stats_with_capture().1.is_none());
     assert_eq!(tree.children.len(), 2);
     assert_ne!(first.id(), second.id());
     assert_eq!(Some(tree.children[1].id), second.id());
@@ -76,6 +86,7 @@ fn global_requests_are_counted_once_and_follow_their_original_owner() {
     other.try_reserve_exact(1024).unwrap();
     assert_eq!(unrestricted.stats().unwrap().live_bytes, 1024);
     assert_eq!(root.stats().unwrap().live_bytes, 1088);
+    assert!(root.stats_with_capture().1.unwrap().other_bytes.is_none());
     assert_eq!(buffer[63], 1);
     assert_eq!(isolated.stats().unwrap().live_bytes, 64);
     assert_eq!(isolated.stats().unwrap().peak_bytes, 64);

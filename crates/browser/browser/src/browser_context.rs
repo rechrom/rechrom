@@ -12,12 +12,15 @@ use crate::page::{Page, PageClient, ScriptEnvironment, WorkerThreadHost};
 use javascript::javascript_runtime::JavaScriptRuntime;
 use std::{cell::RefCell, io, rc::Rc, sync::Arc};
 
-/// Only the subtree injected into this context. Host facts have a separate
-/// scope and must never be added to the allocator's requested bytes.
+/// The injected tree and optional enclosing heap. Platform observations
+/// remain separate from requested bytes.
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MemoryReport {
     pub heap: Option<crate::MemoryStats>,
+    /// The host total includes heap. Only other_bytes is outside the tree.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub captured_heap: Option<memory_allocator::CapturedHeap>,
     pub platform: platform::memory::MemoryInfo,
 }
 
@@ -26,11 +29,8 @@ impl MemoryReport {
         scope: &crate::MemoryAllocator,
         provider: &platform::memory::MemoryProvider,
     ) -> Self {
-        let platform = provider();
-        Self {
-            heap: scope.stats(),
-            platform,
-        }
+        let (heap, captured_heap) = scope.stats_with_capture();
+        Self { heap, captured_heap, platform: provider() }
     }
 }
 

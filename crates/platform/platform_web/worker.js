@@ -190,7 +190,7 @@ self.onmessage = async ({ data: msg }) => {
         const children = instance?.children ?? [];
         const heap = global ? {
           id: 0, name: 'Rust', ...global, children,
-          directBytes: Math.max(0, global.liveBytes - children.reduce((sum, child) => sum + child.liveBytes, 0)),
+          directBytes: global.liveBytes - children.reduce((sum, child) => sum + child.liveBytes, 0),
         } : sample;
         send({ type: 'memoryStats', heap, instance, wasiHeap, platform: scoped?.platform, linearBytes: memory.buffer.byteLength });
         break;
