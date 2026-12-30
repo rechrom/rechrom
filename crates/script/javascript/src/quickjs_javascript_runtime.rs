@@ -2867,7 +2867,18 @@ fn call(
 ) -> JavaScriptResult {
     // Browser task owners enclose this callback and its later checkpoint in
     // their own task span. Reentrant event/observer calls remain nested here.
-    let mut trace = browser_tracing::timeline::page_span("FunctionCall");
+    use browser_tracing::timeline;
+    let mut trace = timeline::span(timeline::TIMELINE, "FunctionCall", &|| {
+        let mut data = timeline::frame().data();
+        if let Some(f) = callback.Implementation::<JsObject>().and_then(JsObject::trace_location) {
+            data["functionName"] = f.function_name.into();
+            data["url"] = f.url.into();
+            data["scriptId"] = f.script_id.to_string().into();
+            data["lineNumber"] = f.line.into();
+            data["columnNumber"] = f.column.into();
+        }
+        timeline::json!({"data": data})
+    });
     trace.set("argc", arguments.len() as f64);
     let boundary = bridge_profile::Measurement::start();
     let value = (|| {

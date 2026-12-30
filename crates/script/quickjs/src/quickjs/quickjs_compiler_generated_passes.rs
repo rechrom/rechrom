@@ -13975,6 +13975,11 @@ vm_block = if (((skip_bits) & (((1 as i32)).wrapping_shl(((2 as i32)) as u32))))
 }
 // C line 36578
 241 => {
+// cpp: v8/src/parsing/parser.cc:2944-2948. V8 records the opening
+// parenthesis as the scope start. Keep QuickJS's own pc2line unchanged.
+if func_type != JS_PARSE_FUNC_ARROW && !ptr.is_null() && ptr < (*s).token.ptr {
+    js_host_parser_position(s, ptr, (*s).token.ptr);
+}
 let _ = js_parse_skip_parens_token(s, core::ptr::addr_of_mut!(skip_bits), (0 as i32));
 vm_block = 240; continue;
 }

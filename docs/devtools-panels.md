@@ -112,16 +112,19 @@ Rechrom 入口　`crates/browser/browser/src/browser_context/network.rs`、`crat
 | 状态 | 操作与采集位置 | 必要协议或 trace 事件 | 关键数据与行为 |
 |---|---|---|---|
 | 已有 | 录制、停止与排空 | `Tracing.start` 选择 `ReportEvents` 和 `recordUntilFull`。按需 `Page.reload`，接收 `Tracing.bufferUsage`、发送 `Tracing.end`、收集 `Tracing.dataCollected.value`，以 `Tracing.tracingComplete` 结束 | Reload & record 在启动成功后导航，主文档 load 后等待 1.5 秒再停止，期间可手动结束。批次可能跨线程和区间，保留到完成并检查 `dataLossOccurred`。普通录制无需 `Performance.snapshot` |
-| 已有 | 任务、脚本和导航 | `thread_name`、`TracingStartedInBrowser`、`FrameCommittedInBrowser`、`navigationStart`、`RunTask`、`ParseHTML`、`EvaluateScript`、`FunctionCall`、`RunMicrotasks`、`EventDispatch` | 按 pid 和 tid 分轨，保留区间、参数和异步端点。函数级采样和完整调用栈仍有缺口 |
+| 已有 | 任务、脚本和导航 | `thread_name`、`TracingStartedInBrowser`、`FrameCommittedInBrowser`、`navigationStart`、`RunTask`、`ParseHTML`、`EvaluateScript`、`FunctionCall`、`RunMicrotasks`、`EventDispatch` | 按 pid 和 tid 分轨，保留区间、参数和异步端点。回调入口记录可用的函数名、脚本 ID、URL 和行列号 |
+| 部分 | JS 函数采样 | `disabled-by-default-v8.cpu_profiler` 类别的 `Profile`、`ProfileChunk` | QuickJS 在已有中断检查点读取执行栈。主线程火焰图、Call tree、Bottom-up 共用按采样估算的函数区间和选区内的 Self time。短函数可能漏采 |
 | 部分 | 样式失效到帧提交、激活和绘制 | `UpdateLayoutTree`、`Layout`、`PrePaint`、`Paint`、`Layerize`、`RasterTask`、`BeginFrame`、`Commit`、`ActivateLayerTree`、`DrawFrame` | 按源帧、合成帧及各自的标识关联。文档 frame ID 不等于 BeginFrame 序号。缺少判定信号时不能把未绘制的一帧标为 `DroppedFrame` |
 | 部分 | 加载、首绘与交互 | `ResourceSendRequest`、`ResourceReceiveResponse`、`ResourceReceivedData`、`ResourceFinish`、`firstPaint`、`firstContentfulPaint`、`EventTiming` | Network 轨道按请求 ID 和 URL 匹配重定向各跳。主数据来自 trace，离线也能看。录制时按同一次传输的发送或响应头时刻校准两边时钟，补上只由 Network 域报告的请求。暂停 Network 日志不影响 Performance 录制。交互端点按异步 ID 配对 |
-| 部分 | 页面体验和诊断 | `largestContentfulPaint::Candidate`、`LayoutShift` | 在候选内容真正呈现、布局偏移计分时采集。录制后从事件重建 LCP、FCP、布局偏移、网络请求和帧区间。Profile、ProfileChunk、内存和截图轨道尚未接入 |
+| 部分 | 页面体验和诊断 | `largestContentfulPaint::Candidate`、`LayoutShift` | 在候选内容真正呈现、布局偏移计分时采集。录制后从事件重建 LCP、FCP、布局偏移、网络请求和帧区间。内存和截图轨道尚未接入 |
 
 **本地指标**　首次打开 Performance 时调用 `PerformanceTimeline.enable`，订阅 `largest-contentful-paint` 和 `layout-shift`，空列表取消订阅。窗口复用 PerformanceObserver 所用的条目，先回放缓冲区，再通知新条目。`PerformanceTimeline.timelineEventAdded` 的时间为 Unix 秒。`Performance.getMetrics` 提供 Timestamp、NavigationStart、Nodes、Frames。另有 Rechrom 指标 TimeOrigin，单位为 Unix 秒，用于计算 LCP 相对时间。CLS 排除最近有输入的偏移，取相邻间隔小于 1 秒且总长小于 5 秒的窗口中的最大累计值。本地指标无需启动 Tracing。
 
 **交互指标**　Rechrom 额外支持 `PerformanceTimeline.enable` 的 `event` 类型，内置客户端在检测到 TimeOrigin 时启用。主文档已有的 Event Timing 条目提供非零 interactionId、输入时间、processingStart、processingEnd 和已取整的 duration，时间单位均为秒。交互按 ID 取最长事件，通过 ID 步长估计交互总数，从最长十组中选取第 98 百分位的近似值。实时和录制的样本窗口、精度可能不同，结果是本地估计。连接上游 Chromium 时，内置客户端只订阅两个标准类型。
 
-**客户端**　消费 M、X、I、i、R 和异步 b/e。按线程和起止时间构建嵌套区间。缩放后先裁剪区间，再扣除直接子区间的时间。普通火焰图按层从右向左绘制，同一 CSS 像素起点只绘制一次，缩放和命中测试仍使用原始事件。网络瀑布图逐条绘制。Summary、Bottom-up、Call tree 和 Event log 使用同一选区。交互单独分轨，跨线程累计时间可大于选区长度。事件列表一次显示前 300 条，点击事件查看参数。CPU 概览对渲染主线程的已记录区间扣除子区间并分桶，表示被记录活动的时间分布。Insights 展开 LCP 分段、存在阻塞证据的请求、网络耗时、长任务和交互，点击条目定位时间线。Annotations 在当前录制内保存带备注的选区。
+**客户端**　消费 M、X、I、i、R、P 和异步 b/e。按线程和起止时间构建嵌套区间。缩放后先裁剪区间，再扣除直接子区间的时间。普通火焰图按层从右向左绘制，同一 CSS 像素起点只绘制一次，缩放和命中测试仍使用原始事件。网络瀑布图逐条绘制。Summary、Bottom-up、Call tree 和 Event log 使用同一选区。交互单独分轨，跨线程累计时间可大于选区长度。事件列表一次显示前 300 条，点击事件查看参数。CPU 概览对渲染主线程的已记录区间扣除子区间并分桶，表示被记录活动的时间分布。Insights 展开 LCP 分段、存在阻塞证据的请求、网络耗时、长任务和交互，点击条目定位时间线。Annotations 在当前录制内保存带备注的选区。
+
+**JS 瀑布图**　按进程和 profile ID 拼接分块，以 `Profile` 的线程和时间戳为准。用累计的微秒差还原每个样本的时刻，从叶节点沿父节点重建调用路径。连续样本合并相同的栈前缀，在原生区间结束时关闭其中打开的函数。选中函数可查看声明位置、样本数和最近一次叶节点的位置。Bottom-up 优先显示自身耗时最长的函数，递归的总时间只计一次。采样间隔受中断检查点密度影响，未采到的时间留在上层事件中。
 
 **请求瀑布图**　按发起时间排列同屏请求，缩放后重排。每张画布展示最多 64 行，超出时继续创建画布。颜色按资源类别区分，左侧细线表示发送前的时间，浅色表示等待响应头，实色表示下载。有 finishTime 时，右侧细线表示传输结束到消费端收到完成通知之间的时间。缺少发送时刻时，详情只给出等到响应头的总时间。录制停止时未结束的请求标为 Pending。点击请求可查看时间、状态、大小和可展开的原始字段。只有仍在 Network 列表中的同一请求才能跳转。Network 的 250 行列表上限不限制 Performance 轨道。
 
@@ -137,7 +140,7 @@ Rechrom 入口　`devtools/backend/src/agents/tracing.rs`、`crates/browser/brow
 
 1. 继续对照 Chromium 的工具栏、侧边栏和停靠尺寸。
 2. 验证跨文档及子帧切换、长列表、搜索、键盘焦点和失效句柄。
-3. 继续补齐跨帧拾取、样式批量写入、Console 日志对象句柄、网络控制、跨文档指标和独立 CPU 采样。
+3. 继续补齐跨帧拾取、样式批量写入、Console 日志对象句柄、网络控制、跨文档指标和独立的 CDP Profiler 域。
 4. **以交互结果验收**。固定页面、停靠宽度、缩放和主题，先对比能否完成同一操作，再对照 Chromium 的布局、行高、文字截断、选中状态和键盘行为。将截图差异与协议缺字段分开记录。此清单针对这四个面板，直接加载上游整个前端还需要更多域和目标管理能力。
 
 **时间单位**　Network 的 `timestamp` 为单调秒，`wallTime` 为 Unix 秒，`timing.requestTime` 为基准秒，其余阶段通常是相对毫秒。Runtime 和 Log 的时间戳是 Unix 毫秒，trace 的 `ts/dur` 是微秒。当前 Network 使用独立的本地时钟原点，跨面板先用身份关联，不能直接相减。

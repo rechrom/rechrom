@@ -347,9 +347,18 @@ fn connect(
 2. 内置路径使用私有宿主绑定。可选远程服务提供目标发现和 WebSocket 连接。两者都采用 CDP 消息格式，支持 id、sessionId 和事件推送。实现并记录前端启动实际使用的 Target 自动附加、Page、Runtime、Network 等依赖。仅提供 Tracing 域无法保证完整原版前端启动。远程服务继续限制 loopback、Host、可信 Origin、连接数和消息大小，拒绝无权访问目标的网页。
 3. `Tracing.start` 由协议层持有独占句柄。通过 browser_app 的命令通道把初始化排到目标文档序列，在该序列安装采集并写入 frame 元数据，完成后才返回空 result，见 [OnRecordingEnabled](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/content/browser/devtools/protocol/tracing_handler.cc#L959-L975)。收集期间按请求发送 `Tracing.bufferUsage`，无需轮询全量 snapshot。
 4. `Tracing.end` 确认停止请求，后台完成 flush。分批发送 `Tracing.dataCollected { value: [...] }`，最后且仅一次 `Tracing.tracingComplete { dataLossOccurred }`。使用有界批次，保持顺序，慢客户端不能阻塞引擎线程。ReturnAsStream、IO.read 和 proto 单列后续能力，不能冒充 ReportEvents。
-5. QuickJS 和原生采样器不具备 V8 的所有事件语义。首期显式标注 JS 采样和截图等能力缺口，联机前检查面板默认选项。协议不支持的请求给出可诊断的错误，不合成 V8 栈、物理显示时间或不存在的轨道。
+5. QuickJS 和原生采样器不具备 V8 的所有事件语义。JS 栈由 QuickJS 提供，当前仍缺少 V8 专有的优化、反优化和截图等事件。协议不支持的请求给出可诊断的错误，不合成 V8 栈、物理显示时间或不存在的轨道。
 
 ## 5. 采集点映射
+
+### JS 函数与采样
+
+- [回调入口](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/third_party/blink/renderer/core/inspector/inspector_trace_events.cc#L1328-L1363)　`FunctionCall.args.data` 直接读取绑定目标的字节码元数据。脚本 ID 由编译源惰性分配，行、列从 1 开始，列使用 UTF-16 单位。普通函数的[参数列表起点](https://github.com/v8/v8/blob/96550751177dbdb761b1708431616374148bc0eb/src/parsing/parser.cc#L2944-L2948)在解析时记录，随源码位置表保存在代码缓存中。读取时不调用页面 getter。
+- [采样格式](https://github.com/v8/v8/blob/96550751177dbdb761b1708431616374148bc0eb/src/profiler/profile-generator.cc#L684-L819)　Performance 在 `Tracing.start` 中显式请求 `disabled-by-default-v8.cpu_profiler`。`quickjs_job_stack_profile.rs` 复用现有中断检查点，最多读取 48 层。普通和 `.hires` 类别分别以 1 ms 和 100 µs 为最短间隔，检查点之间不补样。每个样本占用录制容量中的一个槽。
+- [分块解析](https://github.com/ChromeDevTools/devtools-frontend/blob/843cc0298b46117caf45fd01c0cef17eae26f1fe/front_end/models/trace/handlers/SamplesHandler.ts#L178-L231)　`crates/base/tracing/src/js_profile.rs` 按线程输出 P 相位的 `Profile` 和 `ProfileChunk`。节点保存从 0 开始的函数行列，样本保存从 1 开始的叶节点执行行列。`timeDeltas` 从 `Profile.ts` 起跨块累加，最后一块携带 `endTime`。
+- [函数区间](https://github.com/ChromeDevTools/devtools-frontend/blob/843cc0298b46117caf45fd01c0cef17eae26f1fe/front_end/models/trace/helpers/SamplesIntegrator.ts#L119-L250)　客户端在调用事件内合并采样。耗时来自相邻的真实样本及事件边界，无法分辨两次采样之间完成的调用。该链路只依赖 Tracing 域。
+
+### 基础清单
 
 这里选取 **40 个事件名** 作为第一组对齐清单，涵盖常见的载入、交互和渲染路径。每行左侧链接指向固定 Chromium 版本的实际采集调用，右侧链接指向 Rechrom 应复用或补齐的生命周期边界。右侧链接来自重构前的基线，最后一列列出对应的采集条件及上游字段要求。事件已接入并不保证参数和触发条件完整一致。表中字段均相对 `args`。类别缩写只用于表格，导出保留完整类别名。
 

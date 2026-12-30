@@ -692,6 +692,9 @@ pub struct JsSymbol(Rc<OwnedRaw>);
 #[derive(Clone)]
 pub struct JsObject(OwnedRaw);
 impl JsObject {
+    pub(super) fn trace_location(&self) -> Option<browser_tracing::js_profile::CallFrame> {
+        unsafe { JS_CaptureFunctionLocation(self.0.owner.ctx, self.0.raw) }
+    }
     pub(super) fn identity(&self) -> (usize, usize) {
         (
             self.0.owner.rt as usize,

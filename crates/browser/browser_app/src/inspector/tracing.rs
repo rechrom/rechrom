@@ -37,6 +37,7 @@ impl TraceBackend for Tracing {
             matches!(
                 c.as_str(),
                 trace::timeline::TIMELINE | trace::timeline::DETAIL | trace::timeline::FRAMES
+                    | trace::js_profile::CATEGORY | trace::js_profile::HIRES
             )
         }) {
             opts.target_id = self.0;

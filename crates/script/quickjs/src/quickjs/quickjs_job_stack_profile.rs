@@ -110,7 +110,116 @@ pub(crate) unsafe fn js_job_stack_profile_atom(rt: *mut JSRuntime, atom: JSAtom)
     result
 }
 
+// Use the same live/saved PC convention for trace samples and slow job reports.
+unsafe fn profile_pc(
+    frame: *mut JSStackFrame,
+    b: *mut JSFunctionBytecode,
+    live: *const u8,
+) -> Option<u32> {
+    let pc = if live.is_null() {
+        (*frame).cur_pc
+    } else {
+        live
+    };
+    (pc as usize)
+        .checked_sub((*b).byte_code_buf as usize)
+        .filter(|offset| *offset <= (*b).byte_code_len as usize)
+        .map(|offset| {
+            if live.is_null() {
+                offset.saturating_sub(1) as u32
+            } else {
+                offset as u32
+            }
+        })
+}
+
+unsafe fn trace_frame(
+    ctx: *mut JSContext,
+    b: *mut JSFunctionBytecode,
+    pc: Option<u32>,
+) -> (browser_tracing::js_profile::CallFrame, (i32, i32)) {
+    let rt = (*ctx).rt;
+    let source =
+        with_exception_diagnostics(rt, |state| state.sources.get(&(b as usize)).cloned()).flatten();
+    let position = |offset| {
+        let mut column = 0;
+        let line = find_line_num(ctx, b, offset, &mut column);
+        if let Some(source) = source.as_ref().filter(|_| line > 0 && column > 0) {
+            let index = source
+                .positions
+                .get_or_init(|| DiagnosticSourceIndex::new(source));
+            let raw = index.raw_source_offset(source, line, column);
+            let raw = if offset == u32::MAX { raw.max(source.mapped_offset(raw)) } else { raw };
+            let point = index.point_at_offset(source, raw);
+            return (point.line as i32, point.column as i32 + 1);
+        }
+        (line, column)
+    };
+    let (line, column) = position(u32::MAX);
+    let frame = browser_tracing::js_profile::CallFrame {
+        function_name: js_host_atom_text(rt, (*b).func_name),
+        url: if (*b).has_debug() != 0 {
+            js_host_atom_text(rt, (*b).debug.filename)
+        } else {
+            String::new()
+        },
+        script_id: source
+            .as_ref()
+            .map_or(0, |s| *s.script_id.get_or_init(browser_tracing::next_id)),
+        line,
+        column,
+    };
+    (frame, pc.map(position).unwrap_or_default())
+}
+
+// cpp: third_party/blink/renderer/core/inspector/inspector_trace_events.cc:1328-1363
+/// Read a live callback's bytecode without invoking a JS name getter.
+pub unsafe fn JS_CaptureFunctionLocation(
+    ctx: *mut JSContext,
+    mut function: JSValueConst,
+) -> Option<browser_tracing::js_profile::CallFrame> {
+    while JS_VALUE_GET_TAG(function) == JS_TAG_OBJECT {
+        let p = JS_VALUE_GET_PTR(function).cast::<JSObject>();
+        if (*p).class_id as u32 != JS_CLASS_BOUND_FUNCTION {
+            break;
+        }
+        function = (*(*p).u.bound_function).func_obj;
+    }
+    let b = JS_GetFunctionBytecode(function);
+    (!b.is_null()).then(|| trace_frame(ctx, b, None).0)
+}
+
+unsafe fn capture_trace_stack(
+    ctx: *mut JSContext,
+    current_pc: *const u8,
+    stack: &mut Vec<browser_tracing::js_profile::CallFrame>,
+) -> (i32, i32) {
+    let mut frame = (*(*ctx).rt).current_stack_frame;
+    let mut leaf = (0, 0);
+    for depth in 0..48 {
+        if frame.is_null() {
+            break;
+        }
+        let b = JS_GetFunctionBytecode((*frame).cur_func);
+        if !b.is_null() {
+            let pc = if stack.is_empty() {
+                profile_pc(frame, b, if depth == 0 { current_pc } else { ptr::null() })
+            } else {
+                None
+            };
+            let (call, position) = trace_frame(ctx, b, pc);
+            if stack.is_empty() {
+                leaf = position;
+            }
+            stack.push(call);
+        }
+        frame = (*frame).prev_frame;
+    }
+    leaf
+}
+
 pub(crate) unsafe fn js_job_stack_profile_poll(ctx: *mut JSContext, current_pc: *const u8) {
+    browser_tracing::js_profile::sample(&|stack| capture_trace_stack(ctx, current_pc, stack));
     if !js_job_stack_profile_enabled() {
         return;
     }
@@ -146,14 +255,7 @@ pub(crate) unsafe fn js_job_stack_profile_poll(ctx: *mut JSContext, current_pc: 
                     // VM backward-branch polls supply their live PC without
                     // modifying frame.cur_pc. Caller frames retain saved PCs.
                     let live_pc = depth == 0 && !current_pc.is_null();
-                    let pc = if live_pc {
-                        current_pc
-                    } else {
-                        (*frame).cur_pc
-                    };
-                    let offset = (pc as usize).checked_sub((*bytecode).byte_code_buf as usize)
-                        .filter(|offset| *offset <= (*bytecode).byte_code_len as usize)
-                        .map(|offset| if live_pc { offset as u32 } else { offset.saturating_sub(1) as u32 });
+                    let offset = profile_pc(frame, bytecode, if live_pc { current_pc } else { ptr::null() });
                     let mut column = 0;
                     let line = offset.map(|offset| find_line_num(ctx, bytecode, offset, &mut column))
                         .unwrap_or(0);

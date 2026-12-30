@@ -3,6 +3,7 @@
 pub mod allocation;
 pub mod diagnostics;
 pub mod timeline;
+pub mod js_profile;
 use serde::{Deserialize, Serialize};
 use std::{
     cell::RefCell,
@@ -198,6 +199,7 @@ pub fn start(mut options: StartOptions) -> Result<u64, String> {
     while s.recordings.len() >= 3 {
         s.recordings.pop_front();
     }
+    js_profile::configure(&r.options.included_categories);
     s.recordings.push_back(r);
     ACTIVE.store(id, Ordering::Release);
     Ok(id)
@@ -214,6 +216,7 @@ pub fn stop_recording(id: u64) -> Result<u64, String> {
     let r = s.recordings.iter().find(|r| r.id == id).ok_or("No active recording")?;
     ACTIVE.compare_exchange(id, 0, Ordering::SeqCst, Ordering::Relaxed)
         .map_err(|_| "Recording is no longer active")?;
+    js_profile::configure(&[]);
     let end = Instant::now();
     while r.writers.load(Ordering::SeqCst) != 0 {
         std::thread::yield_now();
@@ -298,6 +301,7 @@ fn attach(category: &str) -> Option<(Arc<Recording>, Arc<ThreadBuffer>, Context,
             let b = Arc::new(ThreadBuffer {
                 sender,
                 receiver: Mutex::new(receiver),
+                profile: Mutex::new(None),
             });
             buffers.push(b.clone());
             drop(buffers);
@@ -348,10 +352,14 @@ fn attach(category: &str) -> Option<(Arc<Recording>, Arc<ThreadBuffer>, Context,
 // The channel is bounded by Recording.count's lifetime event allowance. A
 // collector can drain/clone its archive without taking the producer's lock.
 struct ThreadBuffer {
+    profile: Mutex<Option<Box<js_profile::Profile>>>,
     sender: mpsc::Sender<Event>,
     receiver: Mutex<mpsc::Receiver<Event>>,
 }
 fn push(r: &Recording, b: &ThreadBuffer, e: Event) {
+    write(r, || b.sender.send(e).is_ok());
+}
+fn write(r: &Recording, send: impl FnOnce() -> bool) {
     r.writers.fetch_add(1, Ordering::SeqCst);
     if ACTIVE.load(Ordering::SeqCst) != r.id {
         r.writers.fetch_sub(1, Ordering::SeqCst);
@@ -364,7 +372,7 @@ fn push(r: &Recording, b: &ThreadBuffer, e: Event) {
         .is_err()
     {
         r.dropped.fetch_add(1, Ordering::Relaxed);
-    } else if b.sender.send(e).is_err() {
+    } else if !send() {
         r.dropped.fetch_add(1, Ordering::Relaxed);
     }
     r.writers.fetch_sub(1, Ordering::SeqCst);
@@ -696,7 +704,7 @@ pub fn snapshot(id: Option<u64>) -> Result<Snapshot, String> {
         // full Event and moving those copies through two maps multiplies the
         // inspection peak without protecting any additional producer state.
         let mut archive = r.archive.lock().unwrap();
-        for b in buffers {
+        for b in &buffers {
             archive.extend(b.receiver.lock().unwrap().try_iter());
         }
         let mut starts = HashMap::new();
@@ -735,6 +743,11 @@ pub fn snapshot(id: Option<u64>) -> Result<Snapshot, String> {
         }
         (spans, instants)
     };
+    for b in buffers {
+        if let Some(profile) = b.profile.lock().unwrap().as_ref() {
+            profile.append(&mut instants, end, stop.is_some());
+        }
+    }
     // End events whose Begin was dropped remain explicitly represented as loss.
     spans.sort_by_key(|e| (e.start_ns, e.id));
     instants.sort_by_key(|e| (e.start_ns, e.id));

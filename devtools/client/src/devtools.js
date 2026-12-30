@@ -1507,7 +1507,8 @@ async function record(reload) {
       transferMode:'ReportEvents', bufferUsageReportingInterval:1000,
       traceConfig:{recordMode:'recordUntilFull', traceBufferSizeInKb:65536, includedCategories:[
         '-*','blink.console','blink.user_timing','v8.execute','loading','navigation','rail','devtools.timeline',
-        'disabled-by-default-devtools.timeline','disabled-by-default-devtools.timeline.frame'
+        'disabled-by-default-devtools.timeline','disabled-by-default-devtools.timeline.frame',
+        'disabled-by-default-v8.cpu_profiler'
       ]}
     });
     trace = {reload, start:Infinity, end:0, events:[],names:new Map(),async:new Map()};
@@ -1546,12 +1547,115 @@ async function stopRecording() {
   $('guide').textContent = 'Reading trace events…';
   try { await send('Tracing.end'); } catch (error) { reset(); throw error; }
 }
+// SamplesHandler.ts:178-231. Profile identifies the sampled thread. Chunks
+// can arrive on a different thread and deltas continue across chunks.
+function collectProfile(e,thread) {
+  const profiles=trace.profiles ??= new Map();
+  const key=e.pid+':'+e.id;
+  if (!profiles.has(key)) profiles.set(key,{nodes:new Map(),samples:[],elapsed:0});
+  const p=profiles.get(key);
+  if (e.name==='Profile') {
+    p.thread=thread;
+    p.start=e.ts;
+    return;
+  }
+  const {cpuProfile,timeDeltas,lines,columns}=e.args?.data || {};
+  for (const node of cpuProfile?.nodes || []) {
+    const f=node.callFrame;
+    node.key=JSON.stringify([String(f.scriptId),f.url,f.lineNumber,f.columnNumber,f.functionName]);
+    p.nodes.set(node.id,node);
+  }
+  const samples=cpuProfile?.samples;
+  if (!samples || samples.length!==timeDeltas?.length) return;
+  for (let i=0;i<samples.length;i++) {
+    p.elapsed+=timeDeltas[i];
+    p.samples.push({id:samples[i],start:p.elapsed,line:lines?.[i],column:columns?.[i]});
+  }
+}
+const byTime=(a,b)=>a.start-b.start || b.end-a.end;
+// SamplesIntegrator.ts:119-250,348-424. Native intervals lock the existing
+// JS stack. New frames inside an invocation cannot outlive that invocation.
+function integrateSamples(data) {
+  if (!data.profiles) return;
+  const threads=new Map();
+  for (const p of data.profiles.values()) {
+    if (!p.thread) continue;
+    if (!threads.has(p.thread)) threads.set(p.thread,[]);
+    const events=threads.get(p.thread);
+    for (const s of p.samples) {
+      s.start+=p.start;
+      s.end=s.start;
+      s.profile=p;
+      events.push(s);
+    }
+  }
+  for (const e of data.events) if (e.end>e.start) threads.get(e.thread)?.push(e);
+  for (const [thread,events] of threads) {
+    const scopes=[],stack=[];
+    function close(depth,at) {
+      while (stack.length>depth) stack.pop().end=at;
+    }
+    let last;
+    for (const e of events.sort(byTime)) {
+      while (scopes.length && scopes[scopes.length-1].end<=e.start) {
+        const scope=scopes.pop();
+        close(scope.depth,scope.end);
+      }
+      if (!e.profile) {
+        if (!scopes.length) close(0,last);
+        scopes.push({name:e.name,end:e.end,depth:stack.length});
+        continue;
+      }
+      const scope=scopes[scopes.length-1];
+      if (scope && !/^(FunctionCall|EvaluateScript|RunMicrotasks|EvaluateModule|v8\.run|V8\.Execute)$/.test(scope.name)) continue;
+      last=e.start;
+      const path=[];
+      for (let n=e.profile.nodes.get(e.id);n && n.parent && path.length<e.profile.nodes.size;n=e.profile.nodes.get(n.parent)) {
+        if (n.callFrame.codeType==='other') break;
+        path.push(n);
+      }
+      path.reverse();
+      let depth=scope?.depth || 0;
+      while (depth<stack.length && stack[depth].profile===path[depth]) depth++;
+      close(depth,e.start);
+      for (;depth<path.length;depth++) {
+        const profile=path[depth],f=profile.callFrame;
+        const call={profile,name:f.functionName || '(anonymous)',thread,type:1,
+          start:e.start,end:e.start,args:{data:f},samples:0};
+        stack.push(call);
+        data.events.push(call);
+      }
+      for (const call of stack) call.samples++;
+      if (stack.length && e.line) stack[stack.length-1].position=[e.line,e.column];
+    }
+    while (scopes.length) {
+      const scope=scopes.pop();
+      close(scope.depth,scope.end);
+    }
+    close(0,last);
+  }
+  delete data.profiles;
+}
+function scriptLocation(e) {
+  const f=e.args?.data;
+  if (!f?.url || (!e.profile && e.name!=='FunctionCall')) return '';
+  const offset=e.profile?1:0;
+  return f.url+(f.lineNumber+offset>0?':'+(f.lineNumber+offset)+':'+(f.columnNumber+offset):'');
+}
+function eventLabel(e) {
+  const name=e.args?.data?.functionName;
+  return !e.profile && e.name==='FunctionCall' && name ? 'Function Call · '+name : e.name;
+}
 function collect(events) {
   if (!trace) return;
   for (const e of events) {
     const thread = e.pid + ':' + e.tid;
     if (e.ph === 'M') {
       if (e.name === 'thread_name') trace.names.set(thread,e.args.name);
+      continue;
+    }
+    if (e.ph === 'P') {
+      if (e.name==='Profile' || e.name==='ProfileChunk') collectProfile(e,thread);
       continue;
     }
     if (e.ph === 'e') {
@@ -1579,6 +1683,7 @@ function finish(loss) {
   const data = recording = trace;
   data.document=documentSerial;
   trace = selectedEvent = null;
+  integrateSamples(data);
   phase('idle',data.events.length + ' events' + (loss ? ' · data lost' : ''));
   if (!data.events.length) { reset(); $('guide').textContent = 'No events collected.'; return; }
   $('guide').textContent='Record a page interaction or reload to measure page load.';
@@ -1587,8 +1692,10 @@ function finish(loss) {
   $('selection').hidden = true;
   foldedTracks.clear();
   const stacks = new Map();
-  data.events.sort((a,b) => a.start-b.start || b.end-a.end);
+  data.events.sort(byTime);
   for (const e of data.events) {
+    data.start=Math.min(data.start,e.start);
+    data.end=Math.max(data.end,e.end);
     if (!stacks.has(e.thread)) stacks.set(e.thread,[]);
     const stack = stacks.get(e.thread);
     while (stack.length && (stack[stack.length-1].end <= e.start || stack[stack.length-1].end < e.end)) stack.pop();
@@ -1688,6 +1795,7 @@ function deriveTracks(data) {
   data.lanes.set('Network',network);
   data.lanes.set('Frames',frames);
   for (const e of data.events) {
+    if (e.profile) continue;
     const a=e.args || {}, d=a.data || {};
     const id=d.requestId;
     if (e.name==='ResourceReceiveResponse' && id && id===nav?.args.data.navigationId) response=e;
@@ -1830,7 +1938,7 @@ function deriveTracks(data) {
   section('Render-blocking requests',recent.filter(n=>blocking.has(n.name) ||
     n.args.data.renderBlocking==='blocking').sort(slowest).map(resource));
   section('Network requests',recent.sort(slowest).map(resource));
-  section('Long main thread tasks',data.events.filter(e=>e.name==='RunTask' &&
+  section('Long main thread tasks',data.events.filter(e=>!e.profile && e.name==='RunTask' &&
     data.names.get(e.thread)==='CrRendererMain' && elapsed(e)>=50000).sort(slowest)
     .map(e=>['At '+ms(e.start-data.start),elapsed(e),e]));
   section('Longest interactions',inputs.longest.map(v=>v.e)
@@ -1865,9 +1973,14 @@ function choose(e) {
   selectedEvent = e;
   const detail = $('selection');
   detail.hidden = false;
-  detail.textContent = e.name + '  ·  ' + (recording.names.get(e.thread)||e.thread) +
+  detail.textContent = eventLabel(e) + '  ·  ' + (recording.names.get(e.thread)||e.thread) +
     '  ·  ' + ms(e.start-recording.start) + ' – ' + ms(e.end-recording.start) +
     '  ·  ' + ms(e.end-e.start);
+  if (e.profile || e.name==='FunctionCall') {
+    add(detail,'div','',scriptLocation(e));
+    if (e.self!==undefined) add(detail,'div','', 'Self time in range '+ms(e.self)+
+      (e.profile?' · '+e.samples+' samples'+(e.position?' · Last position '+e.position.join(':'):''):''));
+  }
   if (e.thread==='Network') add(detail,'div','',requestSummary(e));
   const args=e.args?.data || e.args;
   if (args && Object.keys(args).length) showJSON(add(detail,'div',''),args);
@@ -2071,7 +2184,7 @@ function paintTrace() {
   }
   for (const lane of lanes) {
     const name = data.names.get(lane.id);
-    const nav=lane.events.find(e=>e.name==='navigationStart');
+    const nav=lane.events.find(e=>!e.profile && e.name==='navigationStart');
     const label = name === 'CrRendererMain' ? 'Main · '+(nav?.args?.data?.documentLoaderURL || lane.id) : name || lane.id;
     const folded = foldedTracks.has(lane.id);
     const isNetwork=lane.id==='Network';
@@ -2124,7 +2237,7 @@ function paintTrace() {
           g.fillRect(x,y,w,30);
           if (w > 44) {
             g.fillStyle = '#202124';
-            g.fillText(e.name.slice(0,Math.floor((w-10)/14)),x+4,y+22);
+            g.fillText(eventLabel(e).slice(0,Math.floor((w-10)/14)),x+4,y+22);
           }
         }
       }
@@ -2148,7 +2261,7 @@ function paintTrace() {
       };
       canvas.addEventListener('mousemove',event=>{
         const e=hit(event);
-        const title=e?e.name+' · '+ms(e.end-e.start)+(isNetwork?'\n'+requestSummary(e):''):'';
+        const title=e?[eventLabel(e)+' · '+ms(e.end-e.start),isNetwork?requestSummary(e):scriptLocation(e)].filter(Boolean).join('\n'):'';
         if (canvas.title!==title) canvas.title=title;
       });
       canvas.addEventListener('click',event=>{
@@ -2203,10 +2316,19 @@ function breakdown() {
     }
     let group = rows;
     for (const node of path) {
-      const name = view === 'sum' ? tracks[node.type][0] : node.name;
-      if (!group.has(name)) group.set(name,{name,sample:node,self:0,total:0,count:0,children:new Map()});
-      const row = group.get(name);
-      row.total += view === 'up' ? e.total : e.self;
+      const name = view === 'sum' ? tracks[node.type][0] : eventLabel(node);
+      const key = view !== 'sum' && node.profile ? node.profile.key : name;
+      if (!group.has(key)) group.set(key,{name,sample:node,self:0,total:0,count:0,children:new Map()});
+      const row = group.get(key);
+      // TraceTree.ts:485-515,673. Count recursive inclusive time once per thread.
+      if (view==='up') {
+        const ends=row.ends ??= new Map();
+        const end=Math.min(right,e.end), from=Math.max(left,e.start,ends.get(e.thread) ?? -Infinity);
+        if (end>from) {
+          row.total+=end-from;
+          ends.set(e.thread,end);
+        }
+      } else row.total+=e.self;
       if (node === e || view === 'up') { row.self += e.self; row.count++; }
       group = row.children;
     }
@@ -2219,6 +2341,10 @@ function breakdown() {
     line.style.paddingLeft = (9+depth*12) + 'px';
     span(line,'dot').style.backgroundColor = tracks[e.type][1];
     const title = span(line,'grow',(row.children?.size ? '▶ ' : '') + row.name);
+    if (view!=='sum' && scriptLocation(e)) {
+      title.title=scriptLocation(e);
+      span(line,'muted',title.title.split('/').pop());
+    }
     const time = span(line,'time',ms(view === 'events' ? e.start-recording.start : row.self));
     if (view!=='events' && row.self>0) {
       const bar=span(time,'share');
@@ -2237,11 +2363,13 @@ function breakdown() {
     });
   }
   function visit(group,parent,depth) {
-    const sorted = Array.from(group.values()).sort((a,b) => b.total-a.total);
+    // TimelineTreeView.ts:1397-1410.
+    const sorted = Array.from(group.values()).sort((a,b) =>
+      view==='up' ? b.self-a.self || b.total-a.total : b.total-a.total);
     for (const row of sorted) draw(row,parent,depth);
   }
   if (view === 'events') {
-    for (const e of items.slice(0,300)) draw({sample:e,name:e.name,total:e.total},root,0);
+    for (const e of items.slice(0,300)) draw({sample:e,name:eventLabel(e),total:e.total},root,0);
     if (items.length > 300) add(root,'div','lane muted','First 300 events in range · zoom in to narrow the list');
   } else visit(rows,root,0);
 }

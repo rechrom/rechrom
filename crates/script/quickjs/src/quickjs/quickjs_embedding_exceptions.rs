@@ -12,7 +12,10 @@ pub struct JSExceptionLocation {
     pub source_line: String,
 }
 pub(crate) struct DiagnosticSource {
+    pub(crate) script_id: std::sync::OnceLock<u64>,
     pub(crate) text: String,
+    // Call tokens map back to the expression start. Function declarations
+    // map forward to their parameter list. These are disjoint token offsets.
     pub(crate) call_sites: Mutex<DiagnosticMap<usize, usize>>,
     pub(crate) positions: std::sync::OnceLock<DiagnosticSourceIndex>,
 }
@@ -99,11 +102,15 @@ impl DiagnosticSourceIndex {
         }
         source.len()
     }
-    pub(crate) fn position_at_offset(&self, filename: String, source: &str, index: usize) -> JSExceptionLocation {
+    pub(crate) fn point_at_offset(&self, source: &str, index: usize) -> DiagnosticCheckpoint {
         let next = self.checkpoints.partition_point(|point| point.offset <= index);
         let mut point = self.checkpoints[next.saturating_sub(1)];
         let start = point.offset;
         for (relative, ch) in source[start..index].char_indices() { point.Advance(start + relative, ch); }
+        point
+    }
+    pub(crate) fn position_at_offset(&self, filename: String, source: &str, index: usize) -> JSExceptionLocation {
+        let point = self.point_at_offset(source, index);
         let separator = self.separators.partition_point(|&offset| offset < point.line_start);
         let end = self.separators.get(separator).copied().unwrap_or(source.len());
         JSExceptionLocation { filename, line: point.line, column: point.column,
@@ -111,6 +118,10 @@ impl DiagnosticSourceIndex {
     }
 }
 impl DiagnosticSource {
+    pub(crate) fn mapped_offset(&self, offset: usize) -> usize {
+        self.call_sites.lock().unwrap_or_else(|e| e.into_inner())
+            .get(&offset).copied().unwrap_or(offset)
+    }
     pub(crate) fn raw_source_offset(&self, line: i32, column: i32) -> usize {
         self.positions.get_or_init(|| DiagnosticSourceIndex::new(&self.text))
             .raw_source_offset(&self.text, line, column)
@@ -157,11 +168,7 @@ impl DiagnosticLocation {
         };
         let mut index = source.raw_source_offset(data.raw_line, data.raw_column);
         if data.creation {
-            if let Some(&expression_start) = source.call_sites.lock()
-                .unwrap_or_else(|e| e.into_inner()).get(&index)
-            {
-                index = expression_start;
-            }
+            index = index.min(source.mapped_offset(index));
         }
         source.position_at_offset(data.filename.clone(), index)
     }
@@ -347,6 +354,7 @@ impl JSHostSourceScope {
                 text: String::from_utf8_lossy(core::slice::from_raw_parts(input.cast::<u8>(), len))
                     .into_owned(),
                 call_sites: Mutex::new(DiagnosticMap::new()),
+                script_id: Default::default(),
                 positions: std::sync::OnceLock::new(),
             }));
         }).is_some();
@@ -397,9 +405,8 @@ pub struct JSCompiledSourceMetadata {
     pub(crate) source: DiagnosticArc<DiagnosticSource>,
 }
 impl JSCompiledSourceMetadata {
-    /// The parse-time call-site map (call token offset -> expression start)
-    /// the parser recorded for the compiled source. A code cache persists it
-    /// beside the bytecode: it cannot be rebuilt without reparsing.
+    /// Parser offsets for calls and function declarations. The code cache persists them
+    /// beside the bytecode so the original tokens need not be parsed again.
     pub fn CallSites(&self) -> Vec<(usize, usize)> {
         self.source.call_sites.lock().unwrap_or_else(|e| e.into_inner())
             .iter().map(|(&call, &start)| (call, start)).collect()
@@ -416,6 +423,7 @@ impl JSCompiledSourceMetadata {
         let source = DiagnosticArc::new(DiagnosticSource {
             text,
             call_sites: Mutex::new(call_sites),
+            script_id: Default::default(),
             positions: std::sync::OnceLock::new(),
         });
         source.positions.get_or_init(|| DiagnosticSourceIndex::new(&source.text));
@@ -736,14 +744,14 @@ pub(crate) unsafe fn js_host_error_creation(
     }
 }
 
-pub(crate) unsafe fn js_host_parser_callsite(
-    s: *mut JSParseState, call_token: *const u8, expression: *const u8,
+pub(crate) unsafe fn js_host_parser_position(
+    s: *mut JSParseState, token: *const u8, location: *const u8,
 ) {
     let Some(source) = with_exception_diagnostics((*(*s).ctx).rt,
         |state| state.compiling.last().cloned()).flatten()
     else { return; };
-    let call = call_token.offset_from((*s).buf_start);
-    let start = expression.offset_from((*s).buf_start);
+    let call = token.offset_from((*s).buf_start);
+    let start = location.offset_from((*s).buf_start);
     if call >= 0 && start >= 0 && (call as usize) <= source.len() && (start as usize) <= source.len() {
         source.call_sites.lock().unwrap_or_else(|e| e.into_inner())
             .insert(call as usize, start as usize);
@@ -791,6 +799,7 @@ mod diagnostic_source_index_tests {
                 let _held_a = state_a.lock().unwrap();
                 let source = DiagnosticArc::new(DiagnosticSource {
                     text: "\n\nthrow 1".into(), call_sites: Mutex::new(DiagnosticMap::new()),
+                    script_id: Default::default(),
                     positions: std::sync::OnceLock::new(),
                 });
                 with_exception_diagnostics(b, |state| state.pending = Some(DiagnosticLocation::new(

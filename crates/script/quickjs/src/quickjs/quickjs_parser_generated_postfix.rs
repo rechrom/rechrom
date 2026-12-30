@@ -368,7 +368,7 @@ vm_block = match opcode { x if x == (OP_eval as i32) => 50, x if x == (OP_scope_
 }
 // C line 27215
 56 => {
-js_host_parser_callsite(s, op_token_ptr, host_expression_start);
+js_host_parser_position(s, op_token_ptr, host_expression_start);
 let _ = emit_source_pos(s, op_token_ptr);
 vm_block = 55; continue;
 }
@@ -579,7 +579,7 @@ vm_block = match opcode { x if x == (OP_eval as i32) => 97, x if x == (OP_scope_
 }
 // C line 27261 labels: emit_func_call
 102 => {
-js_host_parser_callsite(s, op_token_ptr, host_expression_start);
+js_host_parser_position(s, op_token_ptr, host_expression_start);
 let _ = emit_source_pos(s, op_token_ptr);
 vm_block = 101; continue;
 }
@@ -1478,7 +1478,7 @@ vm_block = 302; continue;
 }
 // C line 26905
 304 => {
-js_host_parser_callsite(s, (*(s)).token.ptr, host_expression_start);
+js_host_parser_position(s, (*(s)).token.ptr, host_expression_start);
 let _ = emit_source_pos(s, ((*(s)).token).ptr);
 vm_block = 303; continue;
 }

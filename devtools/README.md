@@ -135,7 +135,12 @@ summarizes durations, instants and marks. The optional Rechrom
 `PerformanceTimeline.enable` type `event` reuses ready Event Timing entries
 for live interaction estimates. The standard types remain independently
 selectable. The CPU overview bins recorded renderer activity by category.
-It does not sample JS stacks.
+Performance also requests `disabled-by-default-v8.cpu_profiler` through
+`Tracing.start`. QuickJS samples live bytecode frames at interrupt polls,
+up to 48 frames deep. The client joins `Profile` and `ProfileChunk` by
+process and profile ID and merges the samples into Main, Call tree and
+Bottom-up. Durations are estimates. Short calls can fall between polls.
+`FunctionCall` records callback metadata independently of sampling.
 
 Support covers a CDP subset. Tracing handles JSON ReportEvents in bounded
 record-until-full mode. Buffer size is estimated in event slots. Rechrom
