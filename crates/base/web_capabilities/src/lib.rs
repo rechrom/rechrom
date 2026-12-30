@@ -10,7 +10,11 @@ pub struct SvgRendering(());
 pub struct XmlParsing(());
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LegacyFormEncoding(());
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WebModules {
+    pub legacy_form_encoding: Option<LegacyFormEncoding>,
     pub xml: Option<XmlParsing>,
     pub svg: Option<SvgRendering>,
     pub api: WebApiModules,
@@ -35,6 +39,7 @@ macro_rules! modules {
                 api.offscreen_canvas &= api.image_bitmap;
                 api.canvas_encoding &= api.offscreen_canvas;
                 Self {
+                    legacy_form_encoding: Some(LegacyFormEncoding(())),
                     xml: Some(XmlParsing(())),
                     svg: if svg { Some(SvgRendering(())) } else { None },
                     api,
@@ -43,6 +48,7 @@ macro_rules! modules {
 
             pub const fn from_names(names: &str) -> Self {
                 let mut modules = Self {
+                    legacy_form_encoding: None,
                     xml: None,
                     svg: None,
                     api: WebApiModules { $($field: false,)+ },
@@ -55,6 +61,7 @@ macro_rules! modules {
                     }
                     let (name, tail) = rest.split_at(n);
                     match name {
+                        b"legacy-form-encoding" => modules.legacy_form_encoding = Some(LegacyFormEncoding(())),
                         b"xml" => modules.xml = Some(XmlParsing(())),
                         b"svg" => modules.svg = Some(SvgRendering(())),
                         $($name => modules.api.$field = true,)+

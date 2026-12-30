@@ -10,7 +10,7 @@ intl=host
 unset RECHROM_SKIA_RUNTIME_EFFECTS RECHROM_HOST_SCRIPT RECHROM_NO_SCRIPT RECHROM_MINIMAL_WEB_API RECHROM_GUEST_WASM RECHROM_WEB_CRYPTO RECHROM_WEB_MEDIA RECHROM_WEB_IMAGES RECHROM_BUILTIN_AVIF RECHROM_CSS_CORE RECHROM_CSS_MODULES
 # One selection for Window, worker IDL and the renderer. Keep module names
 # in a stable order regardless of command line order.
-modules=(performance-timeline stream-pipes xml svg svg-dom dom-geometry image-data image-bitmap offscreen-canvas canvas-encoding canvas-2d html-media xpath url-pattern web-animations font-loading)
+modules=(performance-timeline stream-pipes legacy-form-encoding xml svg svg-dom dom-geometry image-data image-bitmap offscreen-canvas canvas-encoding canvas-2d html-media xpath url-pattern web-animations font-loading)
 include=,
 exclude=,
 features=()
@@ -78,7 +78,7 @@ for flag in "$@"; do
       if [[ $intl == host ]]; then intl=$flag; continue; fi ;;
     --compact|--dedup|--with-names) if [[ -z $mode ]]; then mode=$flag; continue; fi ;;
   esac
-  echo "Usage: bash apps/rechrom_web/build.sh [--compact | --dedup | --with-names] [--scroll-probe] [--no-intl | --full-intl] [--minimal-web-api] [--font-loading | --no-font-loading] [--performance-timeline | --no-performance-timeline] [--stream-pipes | --no-stream-pipes] [--runtime-effects | --no-runtime-effects] [--xml | --no-xml] [--svg | --no-svg] [--svg-dom | --no-svg-dom] [--dom-geometry | --no-dom-geometry] [--image-data | --no-image-data] [--image-bitmap | --no-image-bitmap] [--offscreen-canvas | --no-offscreen-canvas] [--canvas-encoding | --no-canvas-encoding] [--canvas-2d | --no-canvas-2d] [--xpath | --no-xpath] [--url-pattern | --no-url-pattern] [--web-animations | --no-web-animations] [--no-script | --host-script] [--guest-wasm | --no-guest-wasm] [--web-crypto | --no-web-crypto] [--html-media | --no-html-media] [--media | --no-media | --audio-only | --video-only] [--images | --no-images] [--builtin-avif] [--css-core | --css-modules=NAME,...]" >&2
+  echo "Usage: bash apps/rechrom_web/build.sh [--compact | --dedup | --with-names] [--scroll-probe] [--no-intl | --full-intl] [--minimal-web-api] [--font-loading | --no-font-loading] [--performance-timeline | --no-performance-timeline] [--stream-pipes | --no-stream-pipes] [--runtime-effects | --no-runtime-effects] [--legacy-form-encoding | --no-legacy-form-encoding] [--xml | --no-xml] [--svg | --no-svg] [--svg-dom | --no-svg-dom] [--dom-geometry | --no-dom-geometry] [--image-data | --no-image-data] [--image-bitmap | --no-image-bitmap] [--offscreen-canvas | --no-offscreen-canvas] [--canvas-encoding | --no-canvas-encoding] [--canvas-2d | --no-canvas-2d] [--xpath | --no-xpath] [--url-pattern | --no-url-pattern] [--web-animations | --no-web-animations] [--no-script | --host-script] [--guest-wasm | --no-guest-wasm] [--web-crypto | --no-web-crypto] [--html-media | --no-html-media] [--media | --no-media | --audio-only | --video-only] [--images | --no-images] [--builtin-avif] [--css-core | --css-modules=NAME,...]" >&2
   exit 2
 done
 # SVG documents and image decoding are independent of script bindings.
@@ -207,7 +207,7 @@ fi
 mkdir -p "$out"
 cp "$wasm" "$out/rechrom.wasm"
 cp crates/platform/platform_web/canvas.js "$out/rechrom.js"
-cp crates/platform/platform_web/{worker,wasi,memory,text_input,fonts,images}.js apps/rechrom_web/{package.json,README.md} "$out/"
+cp crates/platform/platform_web/{worker,wasi,memory,text_codec,text_input,fonts,images}.js apps/rechrom_web/{package.json,README.md} "$out/"
 if [[ -n $scroll_probe ]]; then
   cat apps/rechrom_web/scroll_probe.js >> "$out/worker.js"
 fi

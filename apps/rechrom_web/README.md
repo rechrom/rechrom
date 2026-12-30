@@ -17,7 +17,8 @@ rustup target add wasm32-wasip1-threads
 bash apps/rechrom_web/build.sh
 ```
 
-The build writes `rechrom.js`, `fonts.js`, `images.js`, `memory.js`, `text_input.js`, `worker.js`, `wasi.js` and `rechrom.wasm`
+The build writes `rechrom.js`, `fonts.js`, `images.js`, `memory.js`, `text_codec.js`,
+`text_input.js`, `worker.js`, `wasi.js` and `rechrom.wasm`
 in `target/web/`. The default build also writes `intl.js`. Deploy the files
 from the same build together.
 To create a local npm tarball run `npm pack` from the output directory.
@@ -300,6 +301,26 @@ Conflicting explicit selections fail before compilation.
 HTMLCanvasElement retains its width, height and getContext method.
 Unregistered contexts return null. DOMRect, CSS transforms, other context
 factories, the image decoder and the host display canvas remain independent.
+
+### Text codecs
+
+Ship `text_codec.js` alongside `worker.js` in every preset. Each worker
+uses the host's `TextDecoder` for non-UTF-8 input. The engine handles UTF-8
+directly. For HTML and text resources, a UTF-8 or UTF-16 byte order mark
+takes precedence over the response charset, even across network chunks.
+The document exposes the selected encoding through `characterSet`,
+`charset` and `inputEncoding`.
+
+Form submission has a separate set of output encodings. The standard build
+includes the legacy encoders. The minimal and script-free presets retain
+UTF-8 and Windows-1252. Use `--legacy-form-encoding` to include the other
+encoders or `--no-legacy-form-encoding` to omit them. The corresponding
+`RECHROM_WEB_MODULES` entry is `legacy-form-encoding`.
+
+Forms use the first supported label in `accept-charset`, then the document
+encoding if supported, then UTF-8. For example, a form that requests GBK
+on a GBK page submits UTF-8 in the minimal preset. This selection leaves
+input decoding unchanged. The JavaScript `TextEncoder` always emits UTF-8.
 
 ### XML parsing
 

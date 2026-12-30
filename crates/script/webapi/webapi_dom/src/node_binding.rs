@@ -2209,6 +2209,11 @@ impl DocumentImpl for NodeBinding<'_> {
     fn referrer(&self) -> IDLResult<DOMString> {
         Ok(Text(self.document.Referrer().to_owned()))
     }
+    // Document::characterSet and the two legacy aliases share the actual
+    // decoder selection, including overrides from a split byte order mark.
+    fn characterSet(&self) -> IDLResult<DOMString> {
+        Ok(Text(self.document.EncodingNameFor(self.index).to_owned()))
+    }
     // Document::contentType (document.cc:2048-2060) of this Document node:
     // its MIME type (DOMParser's), its loader's, or SuggestedMIMEType.
     fn contentType(&self) -> IDLResult<DOMString> {

@@ -31,12 +31,14 @@ pub enum DocumentTextEncoding {
     #[default]
     UTF8,
     Windows1252,
+    Other(&'static str),
 }
 impl DocumentTextEncoding {
     pub fn Name(self) -> &'static str {
         match self {
             Self::UTF8 => "UTF-8",
             Self::Windows1252 => "windows-1252",
+            Self::Other(name) => name,
         }
     }
 }
@@ -176,8 +178,11 @@ impl PersistentDocument {
         self.document_metadata.entry(id).or_default().encoding = encoding;
     }
     pub fn EncodingName(&self) -> &'static str {
+        self.EncodingNameFor(self.Root())
+    }
+    pub fn EncodingNameFor(&self, document: usize) -> &'static str {
         self.document_metadata
-            .get(&self.Node(self.Root()).Id())
+            .get(&self.Node(document).Id())
             .map_or(DocumentTextEncoding::default(), |data| data.encoding)
             .Name()
     }

@@ -1,7 +1,8 @@
 // Chromium identifiers keep their source spelling.
 #![allow(non_snake_case, non_upper_case_globals)]
 
-pub(crate) mod text_decoder;
+mod text_decoder;
+pub use text_decoder::DecodeTextResource;
 
 pub mod diagnostic_scanner;
 pub mod html_parser;

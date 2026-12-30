@@ -1357,7 +1357,6 @@ checksum = "28dea519a9695b9977216879a3ebfddf92f1c08c05d984f8996aecd6ecdc811d"
 name = "fileapi"
 version = "0.0.1"
 dependencies = [
- "encoding_rs",
  "foundation",
  "weborigin",
 ]
@@ -6432,7 +6431,6 @@ dependencies = [
  "canvas",
  "dom",
  "dom_values",
- "encoding_rs",
  "flate2",
  "foundation",
  "getrandom 0.4.3",

@@ -1,3 +1,4 @@
+import { textCodecImports } from './text_codec.js';
 import { fontImports } from './fonts.js';
 import { wasiImports } from './wasi.js';
 
@@ -140,6 +141,7 @@ self.onmessage = async ({ data: msg }) => {
       case 'boot': {
         ({ memory, counters } = msg);
         const imports = wasiImports(memory, counters, send);
+        imports.text_codec = textCodecImports(memory);
         imports.fonts = fontImports(memory, msg.fonts);
         const modules = new Set(WebAssembly.Module.imports(msg.module).map(i => i.module));
         if (modules.has('images')) imports.images = imageImports();

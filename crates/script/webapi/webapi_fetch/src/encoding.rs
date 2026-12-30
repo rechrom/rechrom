@@ -1,9 +1,8 @@
 //! Blink modules/encoding TextEncoder and TextDecoder (text_encoder.cc,
 //! text_decoder.cc:40-149; text_encoder.idl, text_decoder.idl and their
 //! dictionaries) behind the generated `TextEncoderImpl` /
-//! `TextDecoderImpl`. Blink's TextCodec registry is the WHATWG Encoding
-//! Standard's codec set, which `encoding_rs` implements (labels, names,
-//! decoders, the replacement encoding).
+//! `TextDecoderImpl`. The shared TextCodec provider owns the incremental
+//! decoding state. Web API flags and BOM removal stay on the wrapper.
 //!
 //! Both are wrapper objects of the Window's store (`StoreAt`); a
 //! TextDecoder keeps its codec between streaming decode() calls
@@ -15,7 +14,7 @@
 //! code points that fit).
 
 use crate::wrapper_store::FetchBindingsHost;
-use encoding_rs::{CoderResult, Decoder, DecoderResult, Encoding, REPLACEMENT, UTF_16BE, UTF_16LE, UTF_8};
+use foundation::text_codec::{Decoder, TextEncoding};
 use interaction::script::ScriptNativeObject;
 use javascript::javascript_runtime::{HostObjectRef, HostResult, HostValue, JavaScriptHostRuntime};
 use std::{any::Any, cell::RefCell, rc::Rc, sync::Arc};
@@ -35,7 +34,7 @@ impl ScriptNativeObject for TextEncoderOwner {
 
 /// A TextDecoder (text_decoder.h): its encoding, flags and streaming codec.
 pub struct TextDecoderOwner {
-    encoding: &'static Encoding,
+    encoding: TextEncoding,
     fatal: bool,
     ignore_bom: bool,
     state: RefCell<DecoderState>,
@@ -66,12 +65,17 @@ impl TextDecoderOwner {
     /// whitespace must name an encoding other than replacement.
     pub fn Create(label: &str, fatal: bool, ignore_bom: bool) -> IDLResult<Self> {
         let trimmed = label.trim_matches(IsASCIIWhiteSpace);
-        match Encoding::for_label(trimmed.as_bytes()) {
-            Some(encoding) if encoding != REPLACEMENT => Ok(Self {
+        match TextEncoding::for_label(trimmed.as_bytes()) {
+            Some(encoding) => Ok(Self {
                 encoding,
                 fatal,
                 ignore_bom,
-                state: RefCell::default(),
+                state: RefCell::new(DecoderState {
+                    codec: Some(Decoder::new(encoding, fatal).ok_or_else(|| {
+                        IDLException::RangeError(format!("The encoding label provided ('{label}') is invalid."))
+                    })?),
+                    ..DecoderState::default()
+                }),
             }),
             _ => Err(IDLException::RangeError(format!(
                 "The encoding label provided ('{label}') is invalid."
@@ -100,14 +104,13 @@ impl TextDecoderOwner {
         let mut state = self.state.borrow_mut();
         if !state.do_not_flush {
             if state.codec.is_none() {
-                state.codec = Some(self.encoding.new_decoder_without_bom_handling());
+                state.codec = Decoder::new(self.encoding, self.fatal);
             }
             state.bom_seen = false;
         }
         state.do_not_flush = stream;
         let last = !stream;
-        let codec = state.codec.as_mut().expect("TextDecoder codec");
-        let decoded = DecodeChunk(codec, input, last, self.fatal);
+        let decoded = state.codec.as_mut().and_then(|codec| codec.decode(input, last));
         let mut text = match decoded {
             Some(text) => text,
             None => {
@@ -118,53 +121,19 @@ impl TextDecoderOwner {
                 return Err(IDLException::TypeError("The encoded data was not valid.".into()));
             }
         };
-        // A flushed codec is reused (`!do_not_flush_` keeps `codec_`), but
-        // encoding_rs decoders end at `last`: start a fresh one.
+        // A final decode ends this stream, including the host handle.
         if last {
             state.codec = None;
         }
         if !self.ignore_bom && !state.bom_seen && !text.is_empty() {
             state.bom_seen = true;
             if text.starts_with('\u{feff}')
-                && (self.encoding == UTF_8 || self.encoding == UTF_16LE || self.encoding == UTF_16BE)
+                && self.encoding.is_unicode()
             {
                 text.drain(..'\u{feff}'.len_utf8());
             }
         }
         Ok(text)
-    }
-}
-
-/// One codec call, growing the output until the input is consumed. `None`
-/// when `fatal` and the input is malformed.
-fn DecodeChunk(codec: &mut Decoder, input: &[u8], last: bool, fatal: bool) -> Option<String> {
-    let mut out = String::new();
-    let mut read = 0;
-    loop {
-        let needed = if fatal {
-            codec.max_utf8_buffer_length_without_replacement(input.len() - read)
-        } else {
-            codec.max_utf8_buffer_length(input.len() - read)
-        }
-        .unwrap_or(input.len() - read + 16);
-        out.reserve(needed.max(16));
-        if fatal {
-            let (result, consumed) =
-                codec.decode_to_string_without_replacement(&input[read..], &mut out, last);
-            read += consumed;
-            match result {
-                DecoderResult::InputEmpty => return Some(out),
-                DecoderResult::Malformed(..) => return None,
-                DecoderResult::OutputFull => continue,
-            }
-        } else {
-            let (result, consumed, _) = codec.decode_to_string(&input[read..], &mut out, last);
-            read += consumed;
-            match result {
-                CoderResult::InputEmpty => return Some(out),
-                CoderResult::OutputFull => continue,
-            }
-        }
     }
 }
 

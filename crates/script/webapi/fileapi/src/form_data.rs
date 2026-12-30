@@ -4,7 +4,41 @@
 //! UTF-8 form entries retain immutable File owners; encoded output copies only
 //! final network bytes. The embedding supplies the random boundary bytes.
 use crate::File;
+use foundation::text_codec::TextEncoding;
 use std::sync::Arc;
+
+// TextEncoder in the Web host only emits UTF-8. Keep the other output
+// codecs independent of the decoders exposed on every worker.
+const LEGACY_ENCODER: Option<fn(TextEncoding, &str) -> Vec<u8>> =
+    match foundation::WEB_MODULES.legacy_form_encoding {
+        Some(_) => Some(TextEncoding::encode_legacy),
+        None => None,
+    };
+
+// TextCodecLatin1::Encode: the windows-1252 C1 range is non-contiguous.
+// Form submission uses decimal references for unencodable characters.
+fn encode_windows_1252(value: &str) -> Vec<u8> {
+    use std::io::Write;
+    const C1: [u16; 32] = [
+        0x20ac, 0x81, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021,
+        0x2c6, 0x2030, 0x160, 0x2039, 0x152, 0x8d, 0x17d, 0x8f,
+        0x90, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014,
+        0x2dc, 0x2122, 0x161, 0x203a, 0x153, 0x9d, 0x17e, 0x178,
+    ];
+    let mut out = Vec::with_capacity(value.len());
+    for c in value.chars() {
+        let cp = c as u32;
+        if matches!(cp, 0..=0x7f | 0xa0..=0xff) {
+            out.push(cp as u8);
+        } else if let Some(index) = C1.iter().position(|&n| u32::from(n) == cp) {
+            out.push(0x80 + index as u8);
+        } else {
+            write!(out, "&#{cp};").unwrap();
+        }
+    }
+    out
+}
+
 #[derive(Debug)]
 pub enum FormDataStateRestoreError {
     NativeFileReaderUnavailable,
@@ -24,7 +58,7 @@ pub struct Entry {
 #[derive(Clone)]
 pub struct FormData {
     entries: Vec<Entry>,
-    encoding: &'static encoding_rs::Encoding,
+    encoding: TextEncoding,
     contains_password_data: bool,
 }
 impl Default for FormData {
@@ -100,32 +134,30 @@ impl FormData {
         }
         Ok(Some(data))
     }
+    fn OutputEncoding(label: &str) -> Option<TextEncoding> {
+        let encoding = TextEncoding::for_label(label.as_bytes())?.output();
+        (encoding == TextEncoding::UTF8
+            || encoding == TextEncoding::WINDOWS1252
+            || LEGACY_ENCODER.is_some())
+            .then_some(encoding)
+    }
+
     pub fn WithEncoding(label: &str) -> Self {
-        let encoding =
-            encoding_rs::Encoding::for_label(label.as_bytes()).expect("valid source form encoding");
-        let encoding = if matches!(encoding.name(), "UTF-16LE" | "UTF-16BE") {
-            encoding_rs::UTF_8
-        } else {
-            encoding
-        };
         Self {
             entries: Vec::new(),
-            encoding,
+            encoding: Self::OutputEncoding(label).unwrap_or(TextEncoding::UTF8),
             contains_password_data: false,
         }
     }
-    /// FormDataEncoder.cc:102-119, TextEncoding.cc:93-96. The fallback is the
-    /// original Document decoder's actual encoding, not an HTTP label guess.
+    /// FormDataEncoder.cc:102-119, TextEncoding.cc:93-96. Select only
+    /// registered output encodings, so _charset_ always matches the bytes.
     pub fn EncodingFromAcceptCharset(accept: &str, fallback: &str) -> &'static str {
         accept
-            .replace(',', " ")
-            .split(' ')
+            .split(|c: char| c == ',' || c.is_ascii_whitespace())
             .filter(|part| !part.is_empty())
-            .find_map(|part| encoding_rs::Encoding::for_label(part.as_bytes()))
-            .unwrap_or_else(|| {
-                encoding_rs::Encoding::for_label(fallback.as_bytes())
-                    .expect("actual document encoding")
-            })
+            .find_map(Self::OutputEncoding)
+            .or_else(|| Self::OutputEncoding(fallback))
+            .unwrap_or(TextEncoding::UTF8)
             .name()
     }
     pub fn GenerateIdentifier() -> i64 {
@@ -204,7 +236,14 @@ impl FormData {
         }
     }
     fn Encode(&self, value: &str) -> Vec<u8> {
-        self.encoding.encode(value).0.into_owned()
+        if self.encoding == TextEncoding::UTF8 {
+            return value.as_bytes().to_vec();
+        }
+        if let Some(encode) = LEGACY_ENCODER {
+            return encode(self.encoding, value);
+        }
+        debug_assert!(self.encoding == TextEncoding::WINDOWS1252);
+        encode_windows_1252(value)
     }
     pub fn EncodeFormData(&self, plain_text: bool) -> Vec<u8> {
         let mut output = Vec::new();

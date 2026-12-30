@@ -225,6 +225,9 @@ fn main() {
                 "referrer",
                 // Document::contentType (document.cc:2048-2060).
                 "contentType",
+                "characterSet",
+                "charset",
+                "inputEncoding",
             ],
             host: &[
                 "queryCommandEnabled",

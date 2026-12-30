@@ -412,14 +412,7 @@ pub fn ToBinaryString(bytes: &[u8]) -> Vec<u16> {
 /// the supplied encoding when it is valid, UTF-8 otherwise; a BOM always
 /// overrides it.
 pub fn ToTextString(bytes: &[u8], encoding: &str) -> String {
-    if bytes.is_empty() {
-        return String::new();
-    }
-    let encoding = encoding_rs::Encoding::for_label(encoding.trim().as_bytes())
-        .unwrap_or(encoding_rs::UTF_8);
-    // Encoding::decode sniffs the BOM, which overrides `encoding`.
-    let (text, _, _) = encoding.decode(bytes);
-    text.into_owned()
+    foundation::text_codec::TextEncoding::decode_file(bytes, encoding)
 }
 
 /// ToDataURL (file_reader_data.cc): "data:" + the MIME type

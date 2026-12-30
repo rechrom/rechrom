@@ -82,7 +82,7 @@ const home = readFileSync(resolve(site, 'index.html'), 'utf8')
 const files = new Map([
   'main.js', 'proxy.mjs', 'style.css', 'welcome.html', 'rechrom/rechrom.wasm',
   'rechrom/rechrom.js', 'rechrom/wasi.js', 'rechrom/worker.js', 'rechrom/intl.js',
-  'rechrom/fonts.js', 'rechrom/images.js', 'rechrom/memory.js', 'rechrom/text_input.js', 'rechrom/scriptruntime.js',
+  'rechrom/fonts.js', 'rechrom/images.js', 'rechrom/memory.js', 'rechrom/text_codec.js', 'rechrom/text_input.js', 'rechrom/scriptruntime.js',
 ].map(name => ['/' + name, name]));
 const server = http.createServer({ maxHeaderSize: 65536, headersTimeout: 10000,
   requestTimeout: 60000, keepAliveTimeout: 10000 }, (req, res) => {

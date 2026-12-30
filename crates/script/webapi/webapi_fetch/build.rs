@@ -311,7 +311,7 @@ fn main() {
             native: &["constructor", "formData"],
             host: &[],
         },
-        // `encoding` (modules/encoding over encoding_rs), dispatched by
+        // `encoding` (modules/encoding over TextCodec), dispatched by
         // the facade's store; encodeInto ([ViewReference]) writes into the
         // caller's view through the realm runtime.
         Binding {

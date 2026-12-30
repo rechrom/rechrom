@@ -33,9 +33,6 @@ image_resource = { path = "../../../base/image_resource" }
 liburlpattern = { path = "../../../base/liburlpattern" }
 # XMLHttpRequest::open's CompleteURL and SetUser / SetPass (KURL).
 url = "2.5.8"
-# modules/encoding TextDecoder / TextEncoder: the WHATWG Encoding Standard
-# codecs Blink's TextCodec registry provides (also fileapi's FileReader).
-encoding_rs = "0.8"
 # base::RandBytes, the random source of the body interfaces and
 # XMLHttpRequest (`window_fetch::RandomBytes`).
 getrandom = "0.4"
