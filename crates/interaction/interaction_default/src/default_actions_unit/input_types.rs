@@ -626,8 +626,7 @@ pub fn CloseFormDialog(c: &InputTypeContext<'_>, form: u64, submitter: Option<u6
                             .collect::<Vec<_>>(),
                     )
                 } else {
-                    node.AttributeValueUTF16("value")
-                        .unwrap_or_else(|| Rc::from([]))
+                    Rc::from(node.AttributeValueUTF16Slice("value").unwrap_or_default())
                 }
             })
         })
@@ -2259,7 +2258,7 @@ pub fn ResumeFormEntryList(
                 document.FormControlClass(index) == Some(dom::DOMFormControlClass::TextArea)
                     && !document.IsDisabledFormControl(index)
                     && node
-                        .AttributeValueUTF16("name")
+                        .AttributeValueUTF16Slice("name")
                         .is_some_and(|name| !name.is_empty())
             })
             .unwrap_or(false)
@@ -2349,15 +2348,15 @@ pub(crate) struct PageControlFormData<'a, 'b> {
 impl PageControlFormData<'_, '_> {
     fn Attribute(&self, name: &str) -> Rc<[u16]> {
         ReadNode(&self.c.document, self.node, |_, node, _| {
-            node.AttributeValueUTF16(name)
+            node.AttributeValueUTF16Slice(name).map(Rc::from)
         })
         .flatten()
         .unwrap_or_default()
     }
     fn Direction(&self) -> Option<(Rc<[u16]>, Rc<[u16]>)> {
         ReadNode(&self.c.document, self.node, |document, node, index| {
-            node.AttributeValueUTF16("dirname")
-                .map(|name| (name, document.TextControlDirectionForFormData(index)))
+            node.AttributeValueUTF16Slice("dirname")
+                .map(|name| (Rc::from(name), document.TextControlDirectionForFormData(index)))
         })
         .flatten()
     }

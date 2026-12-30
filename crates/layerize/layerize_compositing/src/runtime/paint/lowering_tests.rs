@@ -20,7 +20,8 @@ fn record_over_ops(artifact: &paint::artifact::PaintArtifact) -> cc_paint::Paint
 
 #[test]
 fn lowering_retains_prepaint_canonical_filter_owner() {
-    let services = crate::runtime::paint::NewMainPaintServices(
+    let owner = memory_allocator::MemoryAllocator::new("CompositorPaint");
+    let services = crate::runtime::paint::NewMainPaintServicesIn(
         PaintFeatureValues {
             cc_slimming: false,
             singular_transform_fix: false,
@@ -42,6 +43,7 @@ fn lowering_retains_prepaint_canonical_filter_owner() {
             verbose_level: 0,
             histogram: false,
         },
+        owner.clone(),
     )
     .unwrap();
     let canonical_filters =
@@ -63,6 +65,27 @@ fn lowering_retains_prepaint_canonical_filter_owner() {
         panic!("filter item must remain a native source lease");
     };
     assert_eq!(source.op().canonical_filters.len(), 1);
+
+    // Releasing the recording moves its allocation. A shared lease keeps it
+    // alive while the recorder starts a second buffer with the same owner.
+    let mut recorder = cc_paint::CpuPaintOpBuffer::new(services.PaintValues());
+    for op in lowered {
+        recorder.push(op);
+    }
+    let bytes = recorder.allocation_capacity();
+    assert_eq!(owner.stats().unwrap().live_bytes, bytes);
+    let record = recorder.ReleaseAsRecord();
+    let retained = record.clone();
+    let recorded = owner.stats().unwrap().live_bytes;
+    assert!(recorded > bytes);
+    drop(record);
+    assert_eq!(owner.stats().unwrap().live_bytes, recorded);
+    recorder.push(CpuPaintOp::Noop);
+    assert_eq!(owner.stats().unwrap().live_bytes, recorded + recorder.allocation_capacity());
+    drop(retained);
+    assert_eq!(owner.stats().unwrap().live_bytes, recorder.allocation_capacity());
+    drop(recorder);
+    assert_eq!(owner.stats().unwrap().live_bytes, 0);
 }
 
 #[test]

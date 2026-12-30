@@ -40,14 +40,14 @@ impl PersistentDocument {
                     a.namespace_uri == "http://www.w3.org/XML/1998/namespace"
                         && a.local_name == "lang"
                 }) {
-                    return n.AttributesUTF16()[index].value.clone();
+                    return Rc::from(n.AttributesUTF16()[index].value.as_ref());
                 }
                 if matches!(n.Namespace(), DOMNamespace::kHTML | DOMNamespace::kSVG) {
                     if let Some(index) = attrs
                         .iter()
                         .position(|a| a.namespace_uri.is_empty() && a.local_name == "lang")
                     {
-                        return n.AttributesUTF16()[index].value.clone();
+                        return Rc::from(n.AttributesUTF16()[index].value.as_ref());
                     }
                 }
             } else if n.Type() == DOMNodeType::kDocument {

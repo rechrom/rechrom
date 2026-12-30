@@ -180,13 +180,11 @@ impl FormStateDocument for FormDocument {
                 {
                     continue;
                 }
-                let name = node
-                    .AttributeValueUTF16("name")
-                    .unwrap_or_else(|| Rc::from([]));
+                let name = node.AttributeValueUTF16Slice("name").unwrap_or_default();
                 if name.is_empty() {
                     continue;
                 }
-                signature.extend_from_slice(&name);
+                signature.extend_from_slice(name);
                 signature.push(32);
                 named += 1;
                 if named == 2 {
@@ -199,8 +197,7 @@ impl FormStateDocument for FormDocument {
     }
     fn ControlName(&self, control: u64) -> StateString {
         self.Read(control, |_, node, _| {
-            node.AttributeValueUTF16("name")
-                .unwrap_or_else(|| Rc::from([]))
+            Rc::from(node.AttributeValueUTF16Slice("name").unwrap_or_default())
         })
     }
     fn ControlType(&self, control: u64) -> StateString {

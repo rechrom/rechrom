@@ -72,7 +72,7 @@ impl PatternCache {
     // Source: base_text_input_type.cc:102-140.
     pub fn PatternMismatchPerValue(
         &self,
-        raw: TextValue,
+        raw: &[u16],
         value: &[u16],
         factory: &dyn ScriptRegexpFactory,
     ) -> bool {
@@ -80,19 +80,19 @@ impl PatternCache {
             return false;
         }
         let missing = self.regexp_.borrow().is_none();
-        if missing || self.pattern_for_regexp_.borrow().as_ref() != Some(&raw) {
-            let regexp = factory.CreateUnicodeSetsCaseSensitive(&raw);
+        if missing || self.pattern_for_regexp_.borrow().as_deref() != Some(raw) {
+            let regexp = factory.CreateUnicodeSetsCaseSensitive(raw);
             if !regexp.IsValid() {
-                factory.InvalidPatternConsoleMessage(&raw, &regexp.ExceptionMessage());
+                factory.InvalidPatternConsoleMessage(raw, &regexp.ExceptionMessage());
                 *self.regexp_.borrow_mut() = Some(regexp);
-                *self.pattern_for_regexp_.borrow_mut() = Some(raw);
+                *self.pattern_for_regexp_.borrow_mut() = Some(Rc::from(raw));
                 return false;
             }
             let mut pattern: TextString = "^(?:".encode_utf16().collect();
-            pattern.extend_from_slice(&raw);
+            pattern.extend_from_slice(raw);
             pattern.extend(")$".encode_utf16());
             *self.regexp_.borrow_mut() = Some(factory.CreateUnicodeSetsCaseSensitive(&pattern));
-            *self.pattern_for_regexp_.borrow_mut() = Some(raw);
+            *self.pattern_for_regexp_.borrow_mut() = Some(Rc::from(raw));
         } else if !self.regexp_.borrow().as_ref().unwrap().IsValid() {
             return false;
         }

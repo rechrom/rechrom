@@ -220,9 +220,12 @@ impl LayerTreeView {
         config: &CompositorConfig,
         to_impl: MainToImplQueue,
         main_task_runner: layerize::commit::main_callbacks::TaskRunner,
+        page_allocator: &crate::MemoryAllocator,
     ) -> io::Result<Box<layerize::commit::proxy::ProxyImplInit>> {
         assert!(!self.HasHost(), "one main compositor half per widget");
-        let threaded = layerize::host::CreateThreaded(config, to_impl, main_task_runner)?;
+        let threaded = layerize::host::CreateThreadedIn(
+            config, to_impl, main_task_runner, page_allocator.child("CompositorPaint"),
+        )?;
         let endpoint = threaded.proxy.Endpoint().clone();
         let _ = self.host.set(LayerTreeHost {
             proxy: RefCell::new(threaded.proxy),
@@ -1804,6 +1807,7 @@ impl Page {
             ),
             to_impl,
             widget.MainTaskRunner(),
+            std::rc::Rc::allocator(&state),
         )?;
         layers.layer_tree.Start(Some(init));
         layers.layer_tree.SetViewport(viewport)?;

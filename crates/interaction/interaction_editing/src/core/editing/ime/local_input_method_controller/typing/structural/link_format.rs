@@ -9,7 +9,7 @@ impl StructuralCommand {
     pub(crate) fn CopyFormatBlockStyle(&self, from: u64, to: u64) -> EditResult {
         let style = self
             .dom
-            .Read(from, |_, node, _| node.AttributeValueUTF16("style"))
+            .Read(from, |_, node, _| node.AttributeValueUTF16Slice("style").map(Rc::from))
             .flatten();
         if let Some(style) = style {
             self.SetApplyAttribute(

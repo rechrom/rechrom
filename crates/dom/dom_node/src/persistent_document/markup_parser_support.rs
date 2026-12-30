@@ -91,7 +91,7 @@ impl PersistentDocument {
             attribute,
             false,
             crate::attribute_lifecycle::AttributeModificationReason::ByParser,
-            Some(Rc::from(units)),
+            Some(units),
             Some(name),
         );
     }

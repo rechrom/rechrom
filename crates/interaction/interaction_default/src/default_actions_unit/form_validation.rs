@@ -116,7 +116,7 @@ pub fn StepUpControl(
         return Err(StepUpError::NotSteppable);
     };
     let node = document.Node(index);
-    let attribute = |name: &str| node.AttributeValueUTF16(name).unwrap_or_else(|| Rc::from([]));
+    let attribute = |name: &str| node.AttributeValueUTF16Slice(name).unwrap_or_default();
     let value = document.ControlValueUTF16(index);
     let min = attribute("min");
     let max = attribute("max");
@@ -137,10 +137,10 @@ pub fn StepUpControl(
         min_length: -1,
         max_length: -1,
         pattern: None,
-        minimum: &min,
-        maximum: &max,
+        minimum: min,
+        maximum: max,
         step,
-        value_attribute: &original,
+        value_attribute: original,
     };
     let parser = crate::core::html::parser::html_parser_idioms::NumberTypeParser::FromDoubleConversion(
         Rc::new(foundation::number_conversion::double_conversion::ChromiumDoubleConversion),
@@ -200,8 +200,7 @@ pub fn ControlValidity(
             let kind = d.InputType(i).expect("input type owner");
             let node = d.Node(i);
             let attribute = |name: &str| {
-                node.AttributeValueUTF16(name)
-                    .unwrap_or_else(|| Rc::from([]))
+                node.AttributeValueUTF16Slice(name).unwrap_or_default()
             };
             let value = d.ControlValueUTF16(i);
             let inner = d.TextControlInnerEditorValueUTF16(i);
@@ -249,11 +248,11 @@ pub fn ControlValidity(
                 user_edit: d.TextControlLastChangeWasUserEdit(i),
                 min_length: d.TextControlMinLength(i),
                 max_length: d.TextControlMaxLength(i),
-                pattern: node.AttributeValueUTF16("pattern"),
-                minimum: &min,
-                maximum: &max,
+                pattern: node.AttributeValueUTF16Slice("pattern"),
+                minimum: min,
+                maximum: max,
                 step,
-                value_attribute: &original,
+                value_attribute: original,
             };
             let pattern = state
                 .validation
@@ -295,7 +294,7 @@ pub fn ControlValidity(
                 && !validity.value_missing
                 && !validity.type_mismatch
             {
-                sub_message = attribute("title");
+                sub_message = Rc::from(attribute("title"));
             }
         }
         Some(C::TextArea) => {
@@ -393,8 +392,8 @@ pub fn ControlValidity(
         if validity.pattern_mismatch {
             sub_message = d
                 .Node(i)
-                .AttributeValueUTF16("title")
-                .unwrap_or_else(|| Rc::from([]));
+                .AttributeValueUTF16Slice("title")
+                .map(Rc::from).unwrap_or_default();
         }
     } else {
         validity.custom_error = !custom.is_empty();
@@ -648,28 +647,25 @@ fn TemporalOwner(
     owner.borrow_mut().SynchronizeValue(kind, &value, revision);
     let minimum = d
         .Node(i)
-        .AttributeValueUTF16("min")
-        .unwrap_or_else(|| Rc::from([]));
+        .AttributeValueUTF16Slice("min").unwrap_or_default();
     let maximum = d
         .Node(i)
-        .AttributeValueUTF16("max")
-        .unwrap_or_else(|| Rc::from([]));
+        .AttributeValueUTF16Slice("max").unwrap_or_default();
     let value_attribute = d
         .Node(i)
-        .AttributeValueUTF16("value")
-        .unwrap_or_else(|| Rc::from([]));
+        .AttributeValueUTF16Slice("value").unwrap_or_default();
     let step = d
         .Node(i)
         .FindAttribute("step")
         .map_or("", |a| a.value.as_str());
     if !owner
         .borrow()
-        .NeedsLayout(&minimum, &maximum, &value_attribute, step)
+        .NeedsLayout(minimum, maximum, value_attribute, step)
     {
         return owner;
     }
     let (seconds, milliseconds) =
-        input_validation::TemporalPrecision(kind, &value, &minimum, step, &state.numbers);
+        input_validation::TemporalPrecision(kind, &value, minimum, step, &state.numbers);
     let layout = state
         .validation
         .temporal_locale

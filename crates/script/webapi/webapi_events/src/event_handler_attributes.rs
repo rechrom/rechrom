@@ -263,7 +263,7 @@ pub trait ContentAttributeRealm {
 /// until its first use.
 pub struct ContentAttributeHandler {
     function_name: String,
-    script_body: std::rc::Rc<[u16]>,
+    script_body: dom::persistent_document::SharedUTF16,
     handler_type: HandlerType,
     did_compile: Cell<bool>,
     compiled: RefCell<Option<ListenerCallback>>,
@@ -274,7 +274,7 @@ impl ContentAttributeHandler {
     /// JSEventHandlerForContentAttribute::Create / constructor (cc:20-53).
     pub fn new(
         function_name: String,
-        script_body: std::rc::Rc<[u16]>,
+        script_body: dom::persistent_document::SharedUTF16,
         handler_type: HandlerType,
         realm: Weak<dyn ContentAttributeRealm>,
     ) -> Self {
@@ -342,7 +342,7 @@ impl ContentAttributeHandler {
             &[
                 HostValue::String(self.function_name.clone()),
                 HostValue::String(parameters),
-                HostValue::String16(self.script_body.clone()),
+                HostValue::String16(std::rc::Rc::from(self.script_body.as_ref())),
                 object(scope.document),
                 object(scope.form_owner),
                 object(scope.element),

@@ -1,6 +1,7 @@
 //! Synchronous attribute lifecycle across the embedding's RefCell boundary.
 //! Attribute storage records typed facts while borrowed. The transaction owner
 //! drains them immediately after releasing that borrow, before script reentry.
+use crate::persistent_document::{ShareUTF16, SharedUTF16};
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
@@ -28,8 +29,8 @@ pub struct AttributeChange {
     pub old_value: Option<String>,
     pub new_value: Option<String>,
     /// Original AtomicString values retained at the mutation commit point.
-    pub old_value_utf16: Option<Rc<[u16]>>,
-    pub new_value_utf16: Option<Rc<[u16]>>,
+    pub old_value_utf16: Option<SharedUTF16>,
+    pub new_value_utf16: Option<SharedUTF16>,
     pub reason: AttributeModificationReason,
     /// Source ParseAttribute's connection predicate at the setter call point,
     /// before an exclusively borrowed parser continues inserting this node.
@@ -142,7 +143,7 @@ pub struct EventHandlerAttributeChange {
     /// The attribute's local name (`onclick`), the compiled function's name.
     pub name: String,
     /// The new value; `None` when the attribute was removed.
-    pub value: Option<Rc<[u16]>>,
+    pub value: Option<SharedUTF16>,
 }
 
 /// One HTMLMediaElement / HTMLSourceElement lifecycle fact for the media
@@ -205,7 +206,7 @@ impl AttributeLifecycleQueue {
     /// `EventHandlerAttributeChange`). Only no-namespace attributes can name
     /// an event handler (the AttributeTriggers table is keyed by
     /// no-namespace names, html_element.cc:840-843).
-    pub fn RecordEventHandlerAttribute(&self, node: u64, name: &str, value: Option<Rc<[u16]>>) {
+    pub fn RecordEventHandlerAttribute(&self, node: u64, name: &str, value: Option<SharedUTF16>) {
         if name.len() > 2 && name.starts_with("on") {
             self.event_handler_pending
                 .borrow_mut()
@@ -367,7 +368,7 @@ impl AttributeLifecycleQueue {
                     change
                         .new_value
                         .as_ref()
-                        .map(|value| value.encode_utf16().collect::<Vec<_>>().into())
+                        .map(|value| ShareUTF16(&value.encode_utf16().collect::<Vec<_>>(), &Default::default()))
                 }),
             );
         }
@@ -875,7 +876,7 @@ mod tests {
             old_value: None,
             new_value: Some(String::new()),
             old_value_utf16: None,
-            new_value_utf16: Some(Rc::from([])),
+            new_value_utf16: Some(ShareUTF16(&[], &Default::default())),
             reason: AttributeModificationReason::Directly,
             was_connected: false,
         }

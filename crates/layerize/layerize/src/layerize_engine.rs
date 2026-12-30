@@ -32,7 +32,7 @@ use crate::{
         main_host::LayerTreeHost,
         pac_scroll::{PacScrollCallbacks, PacScrollEffects},
         paint::{
-            CpuPaintRecord, CpuPaintValueServices, NewMainPaintServices, PaintArtifact,
+            CpuPaintRecord, CpuPaintValueServices, NewMainPaintServicesIn, PaintArtifact,
             PaintChunkSubset, PaintConfigurationError, PaintInput, PropertyTreeState,
         },
         paint_services::MainPaintServices,
@@ -580,7 +580,16 @@ impl LayerizeEngine {
         diagnostics: SkiaPaintDiagnostics,
         init: MainHostInit,
     ) -> Result<Self, PaintConfigurationError> {
-        let paint = Arc::new(NewMainPaintServices(features, diagnostics)?);
+        Self::new_in(features, diagnostics, init, Default::default())
+    }
+
+    pub fn new_in(
+        features: PaintFeatureValues,
+        diagnostics: SkiaPaintDiagnostics,
+        init: MainHostInit,
+        allocator: memory_allocator::MemoryAllocator,
+    ) -> Result<Self, PaintConfigurationError> {
+        let paint = Arc::new(NewMainPaintServicesIn(features, diagnostics, allocator)?);
         Ok(Self::WithPaintServices(paint, init))
     }
 

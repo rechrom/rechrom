@@ -12,6 +12,7 @@ publish = false
 # package; the impl half depends on `layerize_commit` only
 # (guard: tests/layerize_boundary.rs).
 [dependencies]
+memory_allocator = { path = "../../base/memory_allocator" }
 layerize_commit = { path = "../layerize_commit" }
 layerize_compositing = { path = "../layerize_compositing" }
 compositor_tree = { path = "../../compositor/compositor_tree" }

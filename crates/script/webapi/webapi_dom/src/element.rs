@@ -228,25 +228,19 @@ pub fn AttributeOperation(
     {
         return type_error("setAttributeNS namespace does not match qualified name").into();
     }
-    let attribute = node
-        .Attributes()
-        .iter()
-        .find(|attribute| {
+    if member == "getAttribute" || member == "hasAttribute" {
+        let index = node.Attributes().iter().position(|attribute| {
             attribute.local_name == local_name && attribute.namespace_uri == namespace_uri
-        })
-        .map(|attribute| attribute.value.clone());
-    if member == "getAttribute" {
-        let units = node
-            .Attributes()
-            .iter()
-            .position(|attribute| {
-                attribute.local_name == local_name && attribute.namespace_uri == namespace_uri
-            })
-            .map(|i| node.AttributesUTF16()[i].value.clone());
-        return value(units.map_or(HostValue::Null(JavaScriptNull), HostValue::String16)).into();
-    }
-    if member == "hasAttribute" {
-        return value(HostValue::Boolean(attribute.is_some())).into();
+        });
+        if member == "hasAttribute" {
+            return value(HostValue::Boolean(index.is_some())).into();
+        }
+        // The JS result owns its code units beyond this DOM borrow. Avoid
+        // cloning the lossy UTF-8 projection or looking up the name twice.
+        let result = index.map_or(HostValue::Null(JavaScriptNull), |i| {
+            HostValue::String16(std::rc::Rc::from(node.AttributesUTF16()[i].value.as_ref()))
+        });
+        return value(result).into();
     }
     let utf16_value = if setter {
         match arguments.get(if namespaced { 2 } else { 1 }) {

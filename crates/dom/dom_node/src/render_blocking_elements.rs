@@ -2,7 +2,7 @@
 //! DOM emits only the source media-evaluation input; the loading owner evaluates
 //! it synchronously before script reentry and registers on the same manager.
 use crate::{
-    persistent_document::PersistentDocument,
+    persistent_document::{PersistentDocument, ShareUTF16, SharedUTF16},
     render_blocking_resource_manager::{
         ExpectLinkOwner, HasRenderBlockingToken, RenderBlockingLevel,
     },
@@ -45,7 +45,7 @@ pub enum RenderBlockingDocumentMutation {
         has_body: bool,
     },
     Target {
-        id: Rc<[u16]>,
+        id: SharedUTF16,
         in_shadow_tree: bool,
         has_body: bool,
     },
@@ -358,7 +358,7 @@ impl PersistentDocument {
                 if id.iter().any(|c| (b'A' as u16..=b'Z' as u16).contains(c)) {
                     self.ProcessRenderBlockingValue(
                         element,
-                        id.iter()
+                        ShareUTF16(&id.iter()
                             .map(|c| {
                                 if (b'A' as u16..=b'Z' as u16).contains(c) {
                                     c + 32
@@ -366,8 +366,7 @@ impl PersistentDocument {
                                     *c
                                 }
                             })
-                            .collect::<Vec<_>>()
-                            .into(),
+                            .collect::<Vec<_>>(), Rc::allocator(&id)),
                     );
                 }
             }
@@ -379,7 +378,7 @@ impl PersistentDocument {
             self.ProcessRenderBlockingValue(element, id);
         }
     }
-    fn ProcessRenderBlockingValue(&mut self, element: usize, id: Rc<[u16]>) {
+    fn ProcessRenderBlockingValue(&mut self, element: usize, id: SharedUTF16) {
         if self.GetRenderBlockingResourceManager().is_none() || !self.IsConnectedToDocument(element)
         {
             return;

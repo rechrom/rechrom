@@ -231,6 +231,8 @@ impl std::ops::DerefMut for CpuPaintFlags {
 /// borrows the actual buffer. No tile/layerization/invalidation policy lives here.
 // Kept: PaintOpBuffer analysis and tracing under the embedder paint diagnostics (SkiaPaintDiagnostics), impl in layerize_layer_tree
 pub trait CpuPaintValueServices: Send + Sync {
+    /// The recording can outlive its producer and be released by a raster worker.
+    fn PaintOpAllocator(&self) -> &memory_allocator::MemoryAllocator;
     fn Metadata(&self, buffer: &CpuPaintOpBuffer) -> CpuBufferMetadata;
     fn AnalyzeAddedOp(
         &self,
@@ -403,7 +405,7 @@ pub enum CpuPaintOp {
 }
 pub enum CpuPaintStorage {
     PaintRecord(PaintRecord),
-    Converted(Vec<CpuPaintOp>),
+    Converted(Vec<CpuPaintOp, memory_allocator::MemoryAllocator>),
 }
 pub struct CpuPaintOpBuffer {
     storage: CpuPaintStorage,
@@ -413,7 +415,7 @@ pub struct CpuPaintOpBuffer {
 impl CpuPaintOpBuffer {
     pub fn new(values: Arc<dyn CpuPaintValueServices>) -> Self {
         Self {
-            storage: CpuPaintStorage::Converted(Vec::new()),
+            storage: CpuPaintStorage::Converted(Vec::new_in(values.PaintOpAllocator().clone())),
             metadata: paint_artifact::cc::paint::paint_op_buffer::PaintOpBufferMetadata::new(
                 ContentColorUsage::kSRGB,
             ),
@@ -444,7 +446,7 @@ impl CpuPaintOpBuffer {
     pub fn values(&self) -> &Arc<dyn CpuPaintValueServices> {
         &self.values
     }
-    fn converted_mut(&mut self) -> &mut Vec<CpuPaintOp> {
+    fn converted_mut(&mut self) -> &mut Vec<CpuPaintOp, memory_allocator::MemoryAllocator> {
         match &mut self.storage {
             CpuPaintStorage::Converted(ops) => ops,
             CpuPaintStorage::PaintRecord(_) => panic!("immutable native record cannot be edited"),
@@ -455,7 +457,7 @@ impl CpuPaintOpBuffer {
 /// retain their real buffer allocation; cloning never copies replay operations.
 pub enum CpuPaintRecord {
     Empty,
-    Buffer(Arc<CpuPaintOpBuffer>),
+    Buffer(Arc<CpuPaintOpBuffer, memory_allocator::MemoryAllocator>),
 }
 impl Clone for CpuPaintRecord {
     fn clone(&self) -> Self {
@@ -498,7 +500,11 @@ impl CpuPaintOpBuffer {
 }
 impl CpuPaintRecord {
     pub fn from_source(record: PaintRecord, values: Arc<dyn CpuPaintValueServices>) -> Self {
-        Self::Buffer(Arc::new(CpuPaintOpBuffer::from_source(record, values)))
+        Self::from_buffer(CpuPaintOpBuffer::from_source(record, values))
+    }
+    pub(crate) fn from_buffer(buffer: CpuPaintOpBuffer) -> Self {
+        let owner = buffer.values.PaintOpAllocator().clone();
+        Self::Buffer(Arc::new_in(buffer, owner))
     }
     pub fn buffer(&self) -> Option<&CpuPaintOpBuffer> {
         match self {
@@ -746,16 +752,20 @@ impl CpuPaintOpBuffer {
         canvas.Playback(self, params, local_ctm, offsets)
     }
     pub fn ReleaseAsRecord(&mut self) -> CpuPaintRecord {
-        let ops = std::mem::take(self.converted_mut());
+        // Transfer the existing allocation without recharging it. Reusing
+        // this recorder must keep allocating on the same Page.
+        let ops = self.converted_mut();
+        let empty = Vec::new_in(ops.allocator().clone());
+        let ops = std::mem::replace(ops, empty);
         let metadata = std::mem::replace(
             &mut self.metadata,
             paint_artifact::cc::paint::paint_op_buffer::PaintOpBufferMetadata::new(ContentColorUsage::kSRGB),
         );
-        CpuPaintRecord::Buffer(Arc::new(Self {
+        CpuPaintRecord::from_buffer(Self {
             storage: CpuPaintStorage::Converted(ops),
             metadata,
             values: self.values.clone(),
-        }))
+        })
     }
     pub fn ShrinkToFit(&mut self) {
         self.converted_mut().shrink_to_fit()
@@ -939,11 +949,11 @@ impl CpuPaintOpBuffer {
             CpuPaintStorage::PaintRecord(r) => CpuPaintStorage::PaintRecord(r.clone()),
             CpuPaintStorage::Converted(ops) => CpuPaintStorage::Converted(ops.clone()),
         };
-        CpuPaintRecord::Buffer(Arc::new(Self {
+        CpuPaintRecord::from_buffer(Self {
             storage,
             metadata: self.metadata.clone(),
             values: self.values.clone(),
-        }))
+        })
     }
     pub fn RetainOpAt(&self, index: usize) -> CpuPaintOp {
         match &self.storage {

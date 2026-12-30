@@ -350,7 +350,7 @@ impl WavyGeometry {
                 path: Arc::new(crate::skia_backend::FromPaintPath(&self.path)),
                 flags: stroke,
             });
-            self.tile_record = CpuPaintRecord::Buffer(Arc::new(tile));
+            self.tile_record = CpuPaintRecord::from_buffer(tile);
             self.tile_record_color = Some(color);
         }
         self.tile_record.clone()

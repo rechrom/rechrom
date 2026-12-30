@@ -168,7 +168,7 @@ impl PersistentDocument {
             }
             let new_name = self.arena[node]
                 .AttributeValueUTF16("name")
-                .unwrap_or_else(|| Rc::from([]));
+                .unwrap_or_else(|| ShareUTF16(&[], &self.attribute_allocator));
             self.slots_by_name
                 .entry(root)
                 .or_default()

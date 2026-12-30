@@ -1052,7 +1052,7 @@ LinearMemory                  current addressable capacity
 │   │   │       ├── EventLoop    scheduling queues and indexes
 │   │   │       ├── DOM
 │   │   │       │   ├── Self          node arena, child lists and text index
-│   │   │       │   ├── Attributes    attribute and UTF-16 record arrays
+│   │   │       │   ├── Attributes    attribute arrays and shared UTF-16 values
 │   │   │       │   ├── SelectorCache selector filters and atom indexes
 │   │   │       │   ├── MatchedProperties  matched style cache entries and weak keys
 │   │   │       │   ├── StyleUpdates  layout, editing and paint work lists
@@ -1067,6 +1067,7 @@ LinearMemory                  current addressable capacity
 │   │   │       │   └── FragmentPaint   fragment sidecars, state and payloads
 │   │   │       ├── Paint     shared display item buffers
 │   │   │       │   └── PrePaint   client directory, walk buffers and property maps
+│   │   │       ├── CompositorPaint   converted CPU operations and shared records
 │   │   │       ├── QuickJS   VM allocations, HostFunctions, ModuleLoader
 │   │   │       │   ├── HostGraph       wrapper indexes, release callbacks and traced references
 │   │   │       │   └── SourceMetadata  diagnostic source and positions
@@ -1080,6 +1081,9 @@ LinearMemory                  current addressable capacity
 - A node with children and direct allocations has a `Self` leaf. Allocator
   IDs distinguish identically named nodes within a browser. Pages can also
   host browser controls. Shared buffers stay with their allocating owner.
+- `Attributes` counts each exact UTF-16 value once, including when clones and
+  pending change records share it. Separate UTF-8 projections and copies
+  passed to Web IDL can still appear under `UnattributedRust`.
 - `ParsedRules` includes CSS value objects and list storage allocated by
   the sheet parser. References from other documents keep the original
   owner. Pooled keywords and small numbers stay outside the sheet totals.

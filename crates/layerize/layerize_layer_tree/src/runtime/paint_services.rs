@@ -76,8 +76,11 @@ impl MainLayerServices {
     pub fn Create(
         features: PaintFeatureValues,
         diagnostics: SkiaPaintDiagnostics,
+        allocator: memory_allocator::MemoryAllocator,
     ) -> Result<MainLayerServices, PaintConfigurationError> {
-        let platform = SkiaPaintPlatform::Create(diagnostics, features.opaque_solid_color_layers_only)?;
+        let platform = SkiaPaintPlatform::Create(
+            diagnostics, features.opaque_solid_color_layers_only, allocator,
+        )?;
         Ok(MainLayerServices::new(features, platform.Values(), platform))
     }
 }

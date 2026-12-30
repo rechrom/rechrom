@@ -1157,11 +1157,11 @@ pub fn TryApplyDOMMutations(
                             .expect("qualified attribute write retains UTF-16 value"),
                         mutation.inline_style_independent,
                     );
-                } else if let Some(units) = mutation.utf16_value.clone().or_else(|| {
+                } else if let Some(units) = mutation.utf16_value.as_deref().or_else(|| {
                     mutation
                         .inline_style
                         .as_ref()
-                        .map(|style| Rc::from(style.SourceTextUTF16()))
+                        .map(|style| style.SourceTextUTF16())
                 }) {
                     // The typed CSSOM source owns exact UTF-16 text. Its legacy
                     // UTF-8 projection must not replace that value or discard

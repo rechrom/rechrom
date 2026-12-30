@@ -16,7 +16,6 @@ use super::{
 };
 use crate::core::html::parser::html_parser_idioms::NumberTypeParser;
 use crate::platform::wtf::decimal::Decimal;
-use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ValidationRequired {
@@ -40,7 +39,7 @@ pub struct InputValidationFacts<'a> {
     pub user_edit: bool,
     pub min_length: i32,
     pub max_length: i32,
-    pub pattern: Option<Rc<[u16]>>,
+    pub pattern: Option<&'a [u16]>,
     pub minimum: &'a [u16],
     pub maximum: &'a [u16],
     pub step: &'a str,
@@ -544,14 +543,14 @@ pub fn Evaluate(
             facts.dirty,
             facts.user_edit,
         );
-        if let Some(raw) = facts.pattern.as_ref().filter(|_| !facts.value.is_empty()) {
+        if let Some(raw) = facts.pattern.filter(|_| !facts.value.is_empty()) {
             let engine = engine.ok_or(ValidationRequired::PatternEngine)?;
             if facts.kind == Type::kEmail && facts.multiple {
                 result.pattern_mismatch = EmailInputType::ParseMultipleValues(facts.value)
-                    .any(|value| pattern.PatternMismatchPerValue(raw.clone(), value, engine));
+                    .any(|value| pattern.PatternMismatchPerValue(raw, value, engine));
             } else {
                 result.pattern_mismatch =
-                    pattern.PatternMismatchPerValue(raw.clone(), facts.value, engine);
+                    pattern.PatternMismatchPerValue(raw, facts.value, engine);
             }
         }
     }

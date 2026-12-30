@@ -333,11 +333,11 @@ impl EditingDocument {
     /// Element::getAttribute; `style` reads the compiled inline declaration.
     pub fn Attribute(&self, node: &u64, name: &QualifiedName) -> Option<EditingAttributeValue> {
         self.Read(*node, |_, n, _| {
-            n.AttributeValueUTF16(&name.LocalName().Utf8()).map(|value| {
+            n.AttributeValueUTF16Slice(&name.LocalName().Utf8()).map(|value| {
                 if name.LocalName().EqualsUtf8("style") {
                     EditingAttributeValue::Inline(n.InlineStyle())
                 } else {
-                    EditingAttributeValue::Text(value)
+                    EditingAttributeValue::Text(Rc::from(value))
                 }
             })
         })
@@ -354,7 +354,7 @@ impl EditingDocument {
                     {
                         EditingAttributeValue::Inline(n.InlineStyle())
                     } else {
-                        EditingAttributeValue::Text(attribute.value.clone())
+                        EditingAttributeValue::Text(Rc::from(attribute.value.as_ref()))
                     };
                     (name, value)
                 })

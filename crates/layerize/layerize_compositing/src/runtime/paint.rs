@@ -43,7 +43,7 @@ pub use validation::{PaintInputError, ValidateArtifact};
 // The raster-invalidation diagnostics backend and the main paint services
 // constructor over the Skia CPU paint platform (layerize_commit).
 mod services;
-pub use services::{NewMainPaintServices, PlatformRasterInvalidationTracking};
+pub use services::{NewMainPaintServices, NewMainPaintServicesIn, PlatformRasterInvalidationTracking};
 #[cfg(test)]
 mod lowering_tests;
 /// Retains the actual producer artifact, including resources and recording basis.

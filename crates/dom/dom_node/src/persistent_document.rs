@@ -17,7 +17,15 @@ use std::sync::OnceLock;
 
 /// Shared by the node, clones and pending editing records. The allocation
 /// stays with its original document until the last reference goes away.
-pub type CharacterData = Rc<[u16], MemoryAllocator>;
+pub type SharedUTF16 = Rc<[u16], MemoryAllocator>;
+pub type CharacterData = SharedUTF16;
+
+pub(crate) fn ShareUTF16(units: &[u16], owner: &MemoryAllocator) -> SharedUTF16 {
+    let mut owned = Rc::<[u16], _>::new_uninit_slice_in(units.len(), owner.clone());
+    Rc::get_mut(&mut owned).unwrap().write_copy_of_slice(units);
+    // SAFETY: the copy above initializes the entire unique slice.
+    unsafe { owned.assume_init() }
+}
 
 mod svg_document_extensions;
 mod svg_use_instances;
@@ -433,11 +441,11 @@ impl<'a> From<&'a foundation::QualifiedName> for DOMQualifiedNameUTF16<'a> {
 #[derive(Clone, Debug)]
 pub struct DOMAttributeUTF16 {
     pub name: foundation::QualifiedName,
-    pub value: Rc<[u16]>,
+    pub value: SharedUTF16,
 }
 impl Default for DOMAttributeUTF16 {
     fn default() -> Self {
-        Self::FromAttribute(&DOMAttribute::default())
+        Self::new(&DOMAttribute::default(), None, None, &MemoryAllocator::default())
     }
 }
 impl PartialEq for DOMAttributeUTF16 {
@@ -451,14 +459,11 @@ impl DOMAttributeUTF16 {
         (&self.name).into()
     }
 
-    fn FromAttribute(attribute: &DOMAttribute) -> Self {
-        Self::new(attribute, None, None)
-    }
-
     fn new(
         attribute: &DOMAttribute,
         name: Option<&foundation::QualifiedName>,
-        value: Option<Rc<[u16]>>,
+        value: Option<&[u16]>,
+        owner: &MemoryAllocator,
     ) -> Self {
         Self {
             name: name.cloned().unwrap_or_else(|| foundation::QualifiedName::new(
@@ -466,7 +471,10 @@ impl DOMAttributeUTF16 {
                 foundation::AtomicString::from_str(&attribute.local_name),
                 foundation::AtomicString::from_str(&attribute.namespace_uri),
             )),
-            value: value.unwrap_or_else(|| attribute.value.encode_utf16().collect()),
+            value: match value {
+                Some(units) => ShareUTF16(units, owner),
+                None => ShareUTF16(&attribute.value.encode_utf16().collect::<Vec<_>>(), owner),
+            },
         }
     }
 }
@@ -857,7 +865,13 @@ impl DOMNode {
             .get()
             .map_or(&self.attribute_utf16, |synced| &synced.1)
     }
-    pub fn AttributeValueUTF16(&self, name: &str) -> Option<Rc<[u16]>> {
+    pub fn AttributeValueUTF16(&self, name: &str) -> Option<SharedUTF16> {
+        self.AttributeValueStorage(name).cloned()
+    }
+    pub fn AttributeValueUTF16Slice(&self, name: &str) -> Option<&[u16]> {
+        self.AttributeValueStorage(name).map(AsRef::as_ref)
+    }
+    fn AttributeValueStorage(&self, name: &str) -> Option<&SharedUTF16> {
         let (attributes, utf16) = if name == "style" {
             self.SynchronizedAttributeStorage()
         } else {
@@ -866,7 +880,7 @@ impl DOMNode {
         let index = attributes
             .iter()
             .position(|a| a.namespace_uri.is_empty() && a.local_name == name)?;
-        Some(utf16[index].value.clone())
+        Some(&utf16[index].value)
     }
     pub fn Name(&self) -> &str {
         &self.name
@@ -912,7 +926,7 @@ impl DOMNode {
                     .position(|a| a.local_name == "style" && a.namespace_uri.is_empty())
                 {
                     attributes[index].value = style.SourceText().to_owned();
-                    utf16[index].value = Rc::from(style.SourceTextUTF16());
+                    utf16[index].value = ShareUTF16(style.SourceTextUTF16(), utf16.allocator());
                 }
             }
             Box::new((attributes, utf16))
@@ -941,7 +955,8 @@ impl DOMNode {
             .position(|a| a.local_name == "style" && a.namespace_uri.is_empty())
         {
             self.attributes[index].value = style.SourceText().to_owned();
-            self.attribute_utf16[index].value = Rc::from(style.SourceTextUTF16());
+            self.attribute_utf16[index].value =
+                ShareUTF16(style.SourceTextUTF16(), self.attribute_utf16.allocator());
         }
     }
     /// Drop a synchronized view before an `&mut` change to the attribute
@@ -1039,26 +1054,22 @@ impl DOMNode {
                 return style.clone();
             }
         }
-        let source = self
-            .AttributeValueUTF16("style")
-            .unwrap_or_else(|| Rc::from([]));
+        let source = self.AttributeValueUTF16Slice("style").unwrap_or_default();
         let mut retained = self.inline_style.borrow_mut();
         if let Some(style) = retained
             .as_ref()
-            .filter(|style| style.SourceTextUTF16() == source.as_ref())
+            .filter(|style| style.SourceTextUTF16() == source)
         {
             return style.clone();
         }
-        let style = cssom::CSSInlineStyle::FromUTF16(&source);
+        let style = cssom::CSSInlineStyle::FromUTF16(source);
         *retained = Some(style.clone());
         style
     }
 
     pub(crate) fn RetainInlineStyle(&self, style: cssom::CSSInlineStyle) {
-        let source = self
-            .AttributeValueUTF16("style")
-            .unwrap_or_else(|| Rc::from([]));
-        if style.SourceTextUTF16() == source.as_ref() {
+        let source = self.AttributeValueUTF16Slice("style").unwrap_or_default();
+        if style.SourceTextUTF16() == source {
             *self.inline_style.borrow_mut() = Some(style);
         }
     }
@@ -1635,7 +1646,7 @@ pub struct PersistentDocument {
     named_item_counts: HashMap<String, usize>,
     // SlotAssignment's native named-slot membership; the same owner answers
     // AssignedSlot and drives canvas flat-tree lifecycle, not a second tree.
-    slots_by_name: TrustedIdMap<usize, HashMap<Rc<[u16]>, HashSet<usize>>>,
+    slots_by_name: TrustedIdMap<usize, HashMap<SharedUTF16, HashSet<usize>>>,
     image_map_state: RefCell<html_image_map::ImageMapDocumentState>,
     node_reference_observers: crate::node_references::NodeReferenceObservers,
     node_removal_observer:
@@ -3453,12 +3464,7 @@ impl PersistentDocument {
     }
 
     fn ShareCharacterData(&self, units: &[u16]) -> CharacterData {
-        let mut owned = Rc::<[u16], _>::new_uninit_slice_in(
-            units.len(), self.character_data_allocator.clone(),
-        );
-        Rc::get_mut(&mut owned).unwrap().write_copy_of_slice(units);
-        // SAFETY: the copy above initializes the entire unique slice.
-        unsafe { owned.assume_init() }
+        ShareUTF16(units, &self.character_data_allocator)
     }
 
     fn AllocateWithData(
@@ -3510,7 +3516,9 @@ impl PersistentDocument {
         let attributes = self.attribute_allocator.adopt_vec(attributes);
         let mut attribute_utf16 =
             Vec::with_capacity_in(attributes.len(), self.attribute_allocator.clone());
-        attribute_utf16.extend(attributes.iter().map(DOMAttributeUTF16::FromAttribute));
+        attribute_utf16.extend(attributes.iter().map(|attr| {
+            DOMAttributeUTF16::new(attr, None, None, &self.attribute_allocator)
+        }));
         self.character_data_utf16.insert(id, units);
         self.arena.push(DOMNode {
             id,
@@ -5952,9 +5960,9 @@ impl PersistentDocument {
             if is_shadow_scope && arena[node].IsHTMLElement("slot") {
                 let name = arena[node]
                     .AttributeValueUTF16("name")
-                    .unwrap_or_else(|| Rc::from([]));
+                    .unwrap_or_else(|| ShareUTF16(&[], arena[node].attribute_utf16.allocator()));
                 if add {
-                    slots.entry(name.clone()).or_default().insert(node);
+                    slots.entry(name).or_default().insert(node);
                 } else if let Some(nodes) = slots.get_mut(&name) {
                     nodes.remove(&node);
                 }
@@ -6598,9 +6606,9 @@ impl PersistentDocument {
             return (self.ContainingShadowRoot(slot) == Some(root)).then_some(slot);
         }
         let requested_name = self.arena[node]
-            .AttributeValueUTF16("slot")
-            .unwrap_or_else(|| Rc::from([]));
-        let matches = self.slots_by_name.get(&root)?.get(&requested_name)?;
+            .AttributeValueUTF16Slice("slot")
+            .unwrap_or_default();
+        let matches = self.slots_by_name.get(&root)?.get(requested_name)?;
         if matches.len() == 1 {
             return matches.iter().copied().next();
         }
@@ -7641,16 +7649,16 @@ impl PersistentDocument {
     }
     /// Element::setAttribute's DOMString value, retaining lone surrogates.
     pub fn SetAttributeUTF16(&mut self, element: usize, attribute: DOMAttribute, value: &[u16]) {
-        self.SetAttributeUTF16WithInlineStyleChange(element, attribute, Rc::from(value), false);
+        self.SetAttributeUTF16WithInlineStyleChange(element, attribute, value, false);
     }
     pub(crate) fn SetAttributeUTF16WithInlineStyleChange(
         &mut self,
         element: usize,
         mut attribute: DOMAttribute,
-        value: Rc<[u16]>,
+        value: &[u16],
         independent: bool,
     ) {
-        attribute.value = String::from_utf16_lossy(&value);
+        attribute.value = String::from_utf16_lossy(value);
         self.SetAttributeWithReasonAndInlineStyleChange(
             element,
             attribute,
@@ -7690,7 +7698,7 @@ impl PersistentDocument {
             attribute,
             independent,
             crate::attribute_lifecycle::AttributeModificationReason::Directly,
-            Some(value),
+            Some(&value),
             Some(name),
         );
     }
@@ -7784,14 +7792,15 @@ impl PersistentDocument {
                 local_name: "style".into(),
                 ..DOMAttribute::default()
             };
-            let utf16_attribute = DOMAttributeUTF16::FromAttribute(&attribute);
+            let utf16_attribute = DOMAttributeUTF16::new(&attribute, None, None, &self.attribute_allocator);
             node.attributes.push(attribute);
             node.attribute_utf16.push(utf16_attribute);
             node.attributes.len() - 1
         });
         if style.IsSourceSynchronized() {
             node.attributes[index].value = style.SourceText().to_owned();
-            node.attribute_utf16[index].value = Rc::from(style.SourceTextUTF16());
+            node.attribute_utf16[index].value =
+                ShareUTF16(style.SourceTextUTF16(), node.attribute_utf16.allocator());
             node.style_attribute_needs_sync = false;
         } else {
             node.style_attribute_needs_sync = true;
@@ -7806,7 +7815,7 @@ impl PersistentDocument {
         mut attribute: DOMAttribute,
         independent: bool,
         reason: crate::attribute_lifecycle::AttributeModificationReason,
-        exact_value: Option<Rc<[u16]>>,
+        exact_value: Option<&[u16]>,
         exact_name: Option<&foundation::QualifiedName>,
     ) {
         if self.arena[element].node_type != DOMNodeType::kElement {
@@ -7974,7 +7983,9 @@ impl PersistentDocument {
         let retained_name = exact_name.map(|name| {
             existing.map_or(name, |index| &self.arena[element].attribute_utf16[index].name)
         });
-        let utf16_attribute = DOMAttributeUTF16::new(&attribute, retained_name, exact_value);
+        let utf16_attribute = DOMAttributeUTF16::new(
+            &attribute, retained_name, exact_value, &self.attribute_allocator,
+        );
         let changed = !existing.is_some_and(|i| {
             self.arena[element].attributes[i] == attribute
                 && self.arena[element].attribute_utf16[i] == utf16_attribute
@@ -10584,7 +10595,7 @@ impl PersistentDocument {
         self.input_value_attribute_utf16
             .get(&self.arena[node].id)
             .cloned()
-            .or_else(|| self.arena[node].AttributeValueUTF16("value"))
+            .or_else(|| self.arena[node].AttributeValueUTF16Slice("value").map(Rc::from))
     }
     pub fn SetInputValueAttributeUTF16(&mut self, node: usize, value: Rc<[u16]>) {
         self.SetAttribute(
@@ -13465,6 +13476,7 @@ mod collection_membership_epoch_tests {
         let node = &document.arena[child];
         assert_eq!(node.attributes.allocator().id(), attrs.id());
         assert_eq!(node.attribute_utf16.allocator().id(), attrs.id());
+        assert_eq!(Rc::allocator(&node.attribute_utf16[0].value).id(), attrs.id());
         assert!(std::ptr::eq(
             node.NameUTF16(),
             node.TagQName().LocalName().utf16_units().unwrap(),
@@ -13484,11 +13496,16 @@ mod collection_membership_epoch_tests {
             name.LocalName().utf16_units().unwrap(),
         ));
         assert_eq!(&*exact.value, &[0xdc00]);
+        assert!(Rc::ptr_eq(&exact.value, &document.Node(child).AttributesUTF16()[1].value));
+        assert_eq!(Rc::allocator(&exact.value).id(), attrs.id());
+        let retained = exact.value.clone();
         assert!(attrs.stats().unwrap().live_bytes > 0);
         assert_eq!(document.arena[document.Root()].children.allocator().id(), owner.id());
         document.SetAttribute(child, id("other"));
         assert_eq!(document.ElementsByIdInTreeScope(document.Root(), "other"), vec![child]);
         drop(document);
+        assert!(attrs.stats().unwrap().live_bytes > 0);
+        drop(retained);
         assert_eq!(owner.stats().unwrap().live_bytes, 0);
     }
 
@@ -13736,9 +13753,7 @@ impl PersistentDocument {
         };
         let element = &self.arena[node];
         let attribute = |name: &str| {
-            element
-                .AttributeValueUTF16(name)
-                .unwrap_or_else(|| Rc::from([]))
+            element.AttributeValueUTF16Slice(name).unwrap_or_default()
         };
         let minimum = attribute("min");
         let maximum = attribute("max");
@@ -13746,9 +13761,9 @@ impl PersistentDocument {
         sanitizer.SanitizeValue(crate::input_value::DOMInputValueRequest {
             kind,
             proposed,
-            minimum: &minimum,
-            maximum: &maximum,
-            value_attribute: &value_attribute,
+            minimum,
+            maximum,
+            value_attribute,
             step: element
                 .FindAttribute("step")
                 .map_or("", |a| a.value.as_str()),

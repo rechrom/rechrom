@@ -263,23 +263,23 @@ impl PersistentDocument {
     // Source: html_option_element.cc:513-519. Unlike DisplayLabel, label()
     // preserves an explicitly present empty label attribute.
     pub fn OptionLabelUTF16(&self, option: usize) -> Rc<[u16]> {
-        if let Some(label) = self.arena[option].AttributeValueUTF16("label") {
-            return label;
+        if let Some(label) = self.arena[option].AttributeValueUTF16Slice("label") {
+            return Rc::from(label);
         }
         self.OptionDisplayLabelUTF16(option)
     }
     pub fn OptionDisplayLabelUTF16(&self, option: usize) -> Rc<[u16]> {
-        if let Some(label) = self.arena[option].AttributeValueUTF16("label") {
+        if let Some(label) = self.arena[option].AttributeValueUTF16Slice("label") {
             if !label.is_empty() {
-                return label;
+                return Rc::from(label);
             }
         }
         self.OptionInnerTextUTF16(option)
     }
     // HTMLOptionElement::value, cc:339-345. Value does not use label=.
     pub fn OptionValueUTF16(&self, option: usize) -> Rc<[u16]> {
-        if let Some(value) = self.arena[option].AttributeValueUTF16("value") {
-            return value;
+        if let Some(value) = self.arena[option].AttributeValueUTF16Slice("value") {
+            return Rc::from(value);
         }
         self.OptionInnerTextUTF16(option)
     }

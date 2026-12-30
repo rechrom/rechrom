@@ -49,7 +49,7 @@ pub(crate) mod runtime;
 pub mod host {
     pub use crate::runtime::layer_tree_host_client::LayerTreeHostClient;
     pub use crate::runtime::main_host_params::{
-        CreateMainHostParams, CreateThreaded, MainHostParams, ThreadedLayerTreeHost,
+        CreateMainHostParams, CreateThreaded, CreateThreadedIn, MainHostParams, ThreadedLayerTreeHost,
     };
     pub use crate::runtime::proxy_main::{MainFrameResult, ProxyMain, ProxyMainState};
 }

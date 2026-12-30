@@ -494,7 +494,7 @@ impl PersistentDocument {
         };
         let name = self
             .Node(node)
-            .AttributeValueUTF16("name")
+            .AttributeValueUTF16Slice("name").map(Rc::from)
             .unwrap_or_default();
         let sandbox = attribute("sandbox").map_or(SandboxFlags::default(), |value| {
             weborigin::security::ParseSandboxPolicy(&value).0
@@ -586,7 +586,7 @@ impl PersistentDocument {
                 if let Some(frame) = self.ContentFrame(node) {
                     self.FrameLoadEffect(FrameOwnerLoadEffect::SrcDocChanged {
                         frame_identity: frame.Identity(),
-                        value: change.new_value_utf16.clone().unwrap_or_default(),
+                        value: Rc::from(change.new_value_utf16.as_deref().unwrap_or_default()),
                     });
                 }
                 if change.new_value.is_some() {
@@ -603,7 +603,7 @@ impl PersistentDocument {
                 change.new_value_utf16.as_deref().unwrap_or(&[]),
             )),
             "id" | "name" => {
-                *state.name.borrow_mut() = change.new_value_utf16.clone().unwrap_or_default();
+                *state.name.borrow_mut() = Rc::from(change.new_value_utf16.as_deref().unwrap_or_default());
                 None
             }
             "loading" => {
@@ -697,7 +697,7 @@ impl PersistentDocument {
                 let state = self.Node(node).frame_element_loading.as_ref().unwrap();
                 *state.name.borrow_mut() = self
                     .Node(node)
-                    .AttributeValueUTF16("name")
+                    .AttributeValueUTF16Slice("name").map(Rc::from)
                     .unwrap_or_default();
                 // SetNameAndOpenURL -> OpenURL's header default is true.
                 self.OpenFrameElementURL(node, true, services)

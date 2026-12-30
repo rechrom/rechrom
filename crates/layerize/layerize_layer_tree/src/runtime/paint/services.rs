@@ -117,10 +117,14 @@ impl CpuPaintAnalysisTrace for AnalysisTrace {
 }
 
 pub struct SkiaPaintValueServices {
+    allocator: memory_allocator::MemoryAllocator,
     opaque_solid_color_layers_only: bool,
     diagnostics: Arc<Diagnostics>,
 }
 impl CpuPaintValueServices for SkiaPaintValueServices {
+    fn PaintOpAllocator(&self) -> &memory_allocator::MemoryAllocator {
+        &self.allocator
+    }
     fn Metadata(&self, b: &CpuPaintOpBuffer) -> CpuBufferMetadata {
         super::metadata::project(b)
     }
@@ -552,6 +556,7 @@ impl SkiaPaintPlatform {
     pub fn Create(
         diagnostics: SkiaPaintDiagnostics,
         opaque_solid_color_layers_only: bool,
+        allocator: memory_allocator::MemoryAllocator,
     ) -> Result<Arc<SkiaPaintPlatform>, PaintConfigurationError> {
         let mut seed = [0u8; 8];
         getrandom::fill(&mut seed)
@@ -563,6 +568,7 @@ impl SkiaPaintPlatform {
             diagnostic_dump_count: AtomicU64::new(0),
         });
         let values = Arc::new(SkiaPaintValueServices {
+            allocator,
             opaque_solid_color_layers_only,
             diagnostics: diagnostics.clone(),
         });

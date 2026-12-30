@@ -326,10 +326,12 @@ keeps the original allocator.
 
 The document also provides these owners.
 
-- `Attributes` owns the attribute arrays, the parallel UTF-16 records and
-  synchronized snapshots. Tag and attribute names reuse the UTF-16 units
-  of their qualified name atoms. Individual attribute values can have
-  separate storage outside this branch.
+- `Attributes` owns the attribute arrays, synchronized snapshots and exact
+  UTF-16 values. Clones, event handlers and mutation notifications keep
+  the original allocation until the last reference drops. Attribute readers
+  can borrow a slice. The separate UTF-8 projection and copies crossing
+  other API boundaries can still use the global heap. Tag and attribute
+  names reuse the UTF-16 units of their qualified name atoms.
 - `StyleUpdates` owns ordered editing and layout work lists plus the
   sets of layout roots, reattachments, geometry, attribute, child and paint updates.
 - `SelectorCache` owns the selector matcher's per-node arrays, bloom filters
@@ -409,6 +411,11 @@ The Page supplies a separate `Paint` allocator for replay operations. Its
 buffers. Paint artifacts, moved records and
 compositor leases share the same operation buffer. The allocator survives
 a document reset and follows the actual buffer through copy-on-write.
+
+`CompositorPaint` owns the converted CPU operation vectors and shared
+record allocations for that Page. Releasing a recording moves the vector
+to the record. Reuse allocates a new vector under the same owner. A source
+paint item referenced from the converted record stays under `Paint`.
 
 The Page's `EventLoop` owns ready and delayed task storage and scheduling
 indexes. Decoded font backing can outlive the loading Page through the font

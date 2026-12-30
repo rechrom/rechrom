@@ -219,8 +219,8 @@ impl<'a> HTMLElementBinding<'a> {
     pub(crate) fn ReflectString(&self, name: &str) -> IDLResult<DOMString> {
         Ok(self
             .Node()
-            .AttributeValueUTF16(name)
-            .map_or_else(DOMString::default, DOMString::Units))
+            .AttributeValueUTF16Slice(name)
+            .map_or_else(DOMString::default, |units| DOMString::Units(Rc::from(units))))
     }
 
     pub(crate) fn SetReflectString(&self, name: &str, value: DOMString) -> IDLResult<()> {
@@ -363,7 +363,7 @@ pub(crate) fn SetAttributeMutation(receiver: u64, name: &str, value: &DOMString)
 
 impl Reflection for HTMLElementBinding<'_> {
     fn ReflectedAttribute(&self, name: &str) -> Option<Rc<[u16]>> {
-        self.Node().AttributeValueUTF16(name)
+        self.Node().AttributeValueUTF16Slice(name).map(Rc::from)
     }
     fn SetReflectedAttribute(&self, name: &str, value: Option<DOMString>) -> IDLResult<()> {
         match value {
@@ -376,8 +376,8 @@ impl Reflection for HTMLElementBinding<'_> {
     fn ReflectedURL(&self, name: &str) -> IDLResult<DOMString> {
         Ok(self
             .Node()
-            .AttributeValueUTF16(name)
-            .map_or_else(DOMString::default, |value| self.CompleteURL(&value)))
+            .AttributeValueUTF16Slice(name)
+            .map_or_else(DOMString::default, |value| self.CompleteURL(value)))
     }
 }
 

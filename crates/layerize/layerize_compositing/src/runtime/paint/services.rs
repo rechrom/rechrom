@@ -56,10 +56,18 @@ pub fn NewMainPaintServices(
     features: PaintFeatureValues,
     diagnostics: SkiaPaintDiagnostics,
 ) -> Result<MainPaintServices, PaintConfigurationError> {
+    NewMainPaintServicesIn(features, diagnostics, Default::default())
+}
+
+pub fn NewMainPaintServicesIn(
+    features: PaintFeatureValues,
+    diagnostics: SkiaPaintDiagnostics,
+    allocator: memory_allocator::MemoryAllocator,
+) -> Result<MainPaintServices, PaintConfigurationError> {
     if features.paint_under_invalidation_checking {
         return Err(PaintConfigurationError::UnderInvalidationRasterBackendRequired);
     }
-    let cc = Arc::new(MainLayerServices::Create(features, diagnostics)?);
+    let cc = Arc::new(MainLayerServices::Create(features, diagnostics, allocator)?);
     let tracking = Arc::new(PlatformRasterInvalidationTracking {
         platform: cc.Platform().clone(),
     });

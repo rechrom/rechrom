@@ -300,6 +300,7 @@ impl MainCompositor {
             ),
             to_impl.clone(),
             widget.MainTaskRunner(),
+            std::rc::Rc::allocator(&page),
         )?;
         self.layer_tree.Start(None);
         self.layer_tree.SetVisible(viewport.visible);
