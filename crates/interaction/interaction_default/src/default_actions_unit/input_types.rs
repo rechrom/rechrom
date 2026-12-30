@@ -104,16 +104,17 @@ struct RetainedSelectState {
 }
 impl Default for DefaultActionState {
     fn default() -> Self {
+        let numbers = HTMLNumberParser::FromDoubleConversion(Rc::new(
+            foundation::number_conversion::double_conversion::ChromiumDoubleConversion,
+        ));
         Self {
             input_preferences: Default::default(),
             anchors: RefCell::new(HashMap::new()),
             select_host: RefCell::new(None),
             select_lifecycle: RefCell::new(None),
             select_frame: RefCell::new(None),
-            validation: Default::default(),
-            numbers: HTMLNumberParser::FromDoubleConversion(Rc::new(
-                foundation::number_conversion::double_conversion::ChromiumDoubleConversion,
-            )),
+            validation: super::form_validation::FormValidationState::new(numbers.clone()),
+            numbers,
             labels: RefCell::new(HashMap::new()),
             selects: RefCell::new(foundation::IdMap::new()),
             form_controls: RefCell::new(HashMap::new()),

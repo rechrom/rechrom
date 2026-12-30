@@ -1440,7 +1440,7 @@ mod tests {
         );
         let page = cssom::StyleSheetAllocators::new(memory_allocator::MemoryAllocator::new("Page"));
         let sheet = ParseUserAgentCSSIn(
-            ".example { color: red }",
+            ".example .child { color: red }",
             cssom::CSSUserAgentStyleSheetRole::kHTML,
             &shared,
         );
@@ -1450,6 +1450,11 @@ mod tests {
         let rules = parsed.BuildRuleSetIn(&medium, &page);
         assert_eq!(shared.parsed.stats().unwrap().live_bytes, before);
         assert!(page.parsed.stats().unwrap().live_bytes > 0);
+        let sets = &rules.Features().attribute_invalidation;
+        assert!(!sets.is_empty());
+        for entry in sets.values() {
+            assert_eq!(Rc::allocator(&entry.set).id(), page.parsed.id());
+        }
         drop(rules);
         assert_eq!(page.parsed.stats().unwrap().live_bytes, 0);
     }

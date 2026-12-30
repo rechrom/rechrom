@@ -1048,6 +1048,7 @@ LinearMemory                  current addressable capacity
 │   │   │       │   ├── Self          node arena, child lists and text index
 │   │   │       │   ├── Attributes    attribute and UTF-16 record arrays
 │   │   │       │   ├── SelectorCache selector filters and atom indexes
+│   │   │       │   ├── MatchedProperties  matched style cache entries and weak keys
 │   │   │       │   ├── StyleUpdates  layout, editing and paint work lists
 │   │   │       │   ├── ResolvedStyle element and pseudo-element snapshots
 │   │   │       │   ├── CharacterData shared text buffers
@@ -1074,7 +1075,8 @@ LinearMemory                  current addressable capacity
   IDs distinguish identically named nodes within a browser. Pages can also
   host browser controls. Shared buffers stay with their allocating owner.
 - `AtomicStrings` is shared by all workers of one WASM memory. Its table
-  can retain capacity after individual strings are dropped. `DecodedFonts`
+  can retain capacity after individual strings are dropped. DOM tag and
+  attribute names borrow the UTF-16 units of these atoms. `DecodedFonts`
   follows the lifetime of the decoded data, including cached faces.
 - A profile retains its generated WebIDL source. The Web host binds the
   shared WebIDL lookup tables before any realm accesses them. The renderer initializes

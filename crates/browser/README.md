@@ -293,13 +293,17 @@ keeps the original allocator.
 The document also provides these owners.
 
 - `Attributes` owns the attribute arrays, the parallel UTF-16 records and
-  synchronized snapshots. Names and individual values can have separate
-  storage outside this branch.
+  synchronized snapshots. Tag and attribute names reuse the UTF-16 units
+  of their qualified name atoms. Individual attribute values can have
+  separate storage outside this branch.
 - `StyleUpdates` owns ordered editing and layout work lists plus the
   sets of layout roots, reattachments, geometry, attribute, child and paint updates.
 - `SelectorCache` owns the selector matcher's per-node arrays, bloom filters
   and attribute atom index. A reader can retain the old document's cache
   after another document is bound.
+- `MatchedProperties` owns the document's style cache table, weak lookup
+  keys, entry lists and shared entry records. Referenced styles and rule
+  data keep their original owners through cache hits and eviction.
 - `ResolvedStyle` owns shared element and pseudo-element style snapshots.
   Readers can retain a snapshot across invalidation until their last drop.
 - `Bindings` owns the document's prototype and method tables, live collection
@@ -319,7 +323,9 @@ indexes retained by the sheets themselves. Each branch has three children.
 - `ParsedRules` owns the shared rule and selector list headers, style rules,
   immutable property sets, the main selector arrays, typed property vectors,
   sheet rule lists, projection indexes, declaration snapshots, selector ranges, source extents,
-  diagnostics and the buckets and backing arrays of the rule maps.
+  diagnostics, rule map storage, vector buckets, attribute invalidation
+  indexes and selector invalidation sets. A document's matching index
+  uses its own allocator even when matching a shared user-agent sheet.
 - `BlinkString` owns shared string headers, UTF-16 units and projections for
   sheet sources, materialized ranges, and parser base URLs. Resolved URLs
   inherit the input string owner or fall back to the base URL owner.

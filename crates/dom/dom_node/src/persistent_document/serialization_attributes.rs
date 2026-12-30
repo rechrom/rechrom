@@ -269,8 +269,8 @@ impl PersistentDocument {
         first.len() == second.len()
             && first.iter().all(|attribute| {
                 second.iter().any(|other| {
-                    attribute.name.local_name == other.name.local_name
-                        && attribute.name.namespace_uri == other.name.namespace_uri
+                    attribute.QualifiedNameUTF16().local_name == other.QualifiedNameUTF16().local_name
+                        && attribute.QualifiedNameUTF16().namespace_uri == other.QualifiedNameUTF16().namespace_uri
                         && attribute.value == other.value
                 })
             })

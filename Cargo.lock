@@ -5418,6 +5418,7 @@ dependencies = [
  "dom_node",
  "foundation",
  "layout_style",
+ "memory_allocator",
  "style_model",
 ]
 
@@ -5484,6 +5485,7 @@ dependencies = [
  "html_parser",
  "layout_style",
  "layout_style_paint",
+ "memory_allocator",
  "paint_input_types",
  "style_match",
  "style_model",

@@ -4,6 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+memory_allocator = { path = "../../base/memory_allocator" }
 browser_tracing = { path = "../../base/tracing" }
 # The node tree below Layout (`dom_node`), named `dom` in source; Style no
 # longer sits above Layout through the LayoutTreeBuilder host.

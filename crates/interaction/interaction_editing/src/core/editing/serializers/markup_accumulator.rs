@@ -53,7 +53,7 @@ impl<'a> MarkupDocument<'a> {
         }
     }
     pub fn ElementNamespace(&self, node: usize) -> &'a [u16] {
-        &self.0.Node(node).QualifiedNameUTF16().namespace_uri
+        self.0.Node(node).QualifiedNameUTF16().namespace_uri
     }
     pub fn IsHTMLElement(&self, node: usize) -> bool {
         let node = self.0.Node(node);
@@ -98,7 +98,7 @@ impl<'a> MarkupDocument<'a> {
         if !result.is_empty() {
             result.push(58);
         }
-        result.extend_from_slice(&name.local_name);
+        result.extend_from_slice(name.local_name);
         result
     }
     pub fn Data(&self, node: usize) -> &'a [u16] {
@@ -156,10 +156,11 @@ impl<'a> MarkupDocument<'a> {
     }
     pub fn Attribute(&self, node: usize, index: usize) -> MarkupAttribute<'a> {
         let attribute = &self.0.Node(node).AttributesUTF16()[index];
+        let name = attribute.QualifiedNameUTF16();
         MarkupAttribute {
-            prefix: &attribute.name.prefix,
-            local_name: &attribute.name.local_name,
-            namespace: &attribute.name.namespace_uri,
+            prefix: name.prefix,
+            local_name: name.local_name,
+            namespace: name.namespace_uri,
             value: &attribute.value,
         }
     }

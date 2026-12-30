@@ -36,10 +36,11 @@ use super::match_result::{
     MixinParameterBindings,
 };
 use super::style_resolver_state::ComputedStyleHandle;
-use foundation::{HashInts, TrustedIdentityHashMap};
+use foundation::{HashInts, TrustedIdentityBuildHasher};
 use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
 use layout_style::style::computed_style_constants::PseudoId;
 use layout_style::style::computed_style_initial_values::ComputedStyleInitialValues;
+use memory_allocator::MemoryAllocator;
 use std::cell::Cell;
 use std::rc::{Rc, Weak};
 // cpp: matched_properties_cache.h:52-57
@@ -76,20 +77,21 @@ pub struct Entry<E, D = ()> {
     pub additional_data: D,
 }
 // cpp: matched_properties_cache.h:45-57,98-117
+pub type EntryRef<E, D = ()> = Rc<Entry<E, D>, MemoryAllocator>;
+
 pub struct CachedMatchedProperties<E, D = ()> {
-    pub matched_properties: Vec<CachedMatchedPropertiesKey>,
-    pub entries: Vec<Rc<Entry<E, D>>>,
+    pub matched_properties: Vec<CachedMatchedPropertiesKey, MemoryAllocator>,
+    pub entries: Vec<EntryRef<E, D>, MemoryAllocator>,
 }
 impl<E, D> CachedMatchedProperties<E, D> {
     // cpp: matched_properties_cache.cc:64-79
-    fn new(entry: Entry<E, D>, properties: &[MatchedProperties]) -> Self {
-        Self {
-            matched_properties: properties
-                .iter()
-                .map(CachedMatchedPropertiesKey::new)
-                .collect(),
-            entries: vec![Rc::new(entry)],
-        }
+    fn new(entry: EntryRef<E, D>, properties: &[MatchedProperties]) -> Self {
+        let owner = Rc::allocator(&entry);
+        let mut matched_properties = Vec::with_capacity_in(properties.len(), owner.clone());
+        matched_properties.extend(properties.iter().map(CachedMatchedPropertiesKey::new));
+        let mut entries = Vec::with_capacity_in(1, owner.clone());
+        entries.push(entry);
+        Self { matched_properties, entries }
     }
     // cpp: matched_properties_cache.cc:81-84
     pub fn Clear(&mut self) {
@@ -246,7 +248,10 @@ pub struct MatchedPropertiesCache<E, D = ()> {
     // cpp: matched_properties_cache.h HashMap<unsigned, ..., AlreadyHashedTraits>:
     // the key is already the MatchedProperties hash, so it is not rehashed with
     // SipHash.
-    cache_: TrustedIdentityHashMap<u32, CachedMatchedProperties<E, D>>,
+    cache_: std::collections::HashMap<
+        u32, CachedMatchedProperties<E, D>, TrustedIdentityBuildHasher, MemoryAllocator,
+    >,
+    owner: MemoryAllocator,
     cache_entries_: u32,
     clock_: u32,
 }
@@ -258,8 +263,13 @@ impl<E: Eq, D: Clone + Default> Default for MatchedPropertiesCache<E, D> {
 impl<E: Eq, D: Clone + Default> MatchedPropertiesCache<E, D> {
     // cpp: matched_properties_cache.cc:86
     pub fn new() -> Self {
+        Self::new_in(Default::default())
+    }
+
+    pub fn new_in(owner: MemoryAllocator) -> Self {
         Self {
-            cache_: Default::default(),
+            cache_: std::collections::HashMap::with_hasher_in(Default::default(), owner.clone()),
+            owner,
             cache_entries_: 0,
             clock_: 0,
         }
@@ -282,7 +292,7 @@ impl<E: Eq, D: Clone + Default> MatchedPropertiesCache<E, D> {
             &ComputedStyle,
             &ComputedStyle,
         ) -> bool,
-    ) -> Option<Rc<Entry<E, D>>> {
+    ) -> Option<EntryRef<E, D>> {
         self.FindForNonHighlightWithStylesAndData(
             key,
             element_type,
@@ -311,7 +321,7 @@ impl<E: Eq, D: Clone + Default> MatchedPropertiesCache<E, D> {
             &ComputedStyle,
             &ComputedStyle,
         ) -> bool,
-    ) -> Option<Rc<Entry<E, D>>> {
+    ) -> Option<EntryRef<E, D>> {
         let item = self.cache_.get(&key.hash_)?;
         if !item.CorrespondsTo(key.result_.GetMatchedProperties()) {
             self.cache_entries_ = self.cache_entries_.wrapping_sub(item.entries.len() as u32);
@@ -416,6 +426,7 @@ impl<E: Eq, D: Clone + Default> MatchedPropertiesCache<E, D> {
             additional_data,
         };
         self.clock_ = self.clock_.wrapping_add(1);
+        let entry = Rc::new_in(entry, self.owner.clone());
         match self.cache_.entry(key.hash_) {
             std::collections::hash_map::Entry::Vacant(bucket) => {
                 bucket.insert(CachedMatchedProperties::new(
@@ -424,7 +435,7 @@ impl<E: Eq, D: Clone + Default> MatchedPropertiesCache<E, D> {
                 ));
             }
             std::collections::hash_map::Entry::Occupied(mut bucket) => {
-                bucket.get_mut().entries.push(Rc::new(entry));
+                bucket.get_mut().entries.push(entry);
             }
         }
         self.cache_entries_ = self.cache_entries_.wrapping_add(1);

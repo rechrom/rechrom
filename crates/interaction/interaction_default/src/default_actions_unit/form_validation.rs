@@ -6,6 +6,8 @@ use super::{DefaultActionState, InputTypeContext, InteractionDocument, ReadNode}
 use crate::core::html::forms::{
     html_input_element::HTMLInputElement, input_type_view::InputTypeView,
 };
+use crate::core::html::parser::html_parser_idioms::NumberTypeParser;
+use crate::core::html::forms::temporal_input_type::TemporalInputType;
 use dom::{DOMFormControlClass as C, DOMInputType as T};
 pub use input_validation::ValidationRequired;
 use crate::core::html::forms::base_text_input_type::ScriptRegexpFactory;
@@ -58,31 +60,23 @@ pub struct FormValidationState {
     locale: ConstraintValidationLocale,
     temporal_locale: RefCell<Option<Rc<super::temporal_input_locale::TemporalInputLocaleData>>>,
     engine: RefCell<Option<Rc<dyn ScriptRegexpFactory>>>,
-    input_values: RefCell<Option<std::rc::Weak<dyn dom::input_value::DOMInputValueSanitizer>>>,
+    input_values: Rc<PageInputValueSanitizer>,
     message_anchors: RefCell<HashSet<dom::Node>>,
-    temporal: RefCell<
-        HashMap<
-            dom::Node,
-            Rc<
-                RefCell<
-                    crate::core::html::forms::temporal_input_type::TemporalInputType,
-                >,
-            >,
-        >,
-    >,
     patterns: RefCell<HashMap<dom::Node, Rc<PatternCache>>>,
 }
-impl Default for FormValidationState {
-    fn default() -> Self {
+impl FormValidationState {
+    pub(super) fn new(numbers: NumberTypeParser) -> Self {
         Self {
             // The embedding currently declares English resources. This is a
             // resource backend, never a fallback constraint algorithm.
             locale: ConstraintValidationLocale,
             temporal_locale: RefCell::new(None),
             engine: RefCell::new(None),
-            input_values: RefCell::new(None),
+            input_values: Rc::new(PageInputValueSanitizer {
+                numbers,
+                temporal: RefCell::new(HashMap::new()),
+            }),
             message_anchors: RefCell::new(HashSet::new()),
-            temporal: RefCell::new(HashMap::new()),
             patterns: RefCell::new(HashMap::new()),
         }
     }
@@ -93,7 +87,7 @@ impl DefaultActionState {
         locale: Rc<super::temporal_input_locale::TemporalInputLocaleData>,
     ) {
         *self.validation.temporal_locale.borrow_mut() = Some(locale);
-        for owner in self.validation.temporal.borrow().values() {
+        for owner in self.validation.input_values.temporal.borrow().values() {
             owner.borrow_mut().InvalidateLayout();
         }
     }
@@ -639,6 +633,7 @@ fn TemporalOwner(
     let value = d.ControlValueUTF16(i);
     let owner = state
         .validation
+        .input_values
         .temporal
         .borrow_mut()
         .entry(d.NodeHandle(i))
@@ -979,8 +974,12 @@ impl PageTemporalInput<'_> {
     }
 }
 
+// The Document keeps this service alive, including after frame detachment.
+// DefaultActionState caches anchors whose event targets retain the Document.
+// Share only the converters and temporal controls needed for value updates.
 struct PageInputValueSanitizer {
-    state: Rc<DefaultActionState>,
+    numbers: NumberTypeParser,
+    temporal: RefCell<HashMap<dom::Node, Rc<RefCell<TemporalInputType>>>>,
 }
 impl dom::input_value::DOMInputValueSanitizer for PageInputValueSanitizer {
     fn ValueMode(&self, kind: T) -> dom::input_value::DOMInputValueMode {
@@ -1016,7 +1015,7 @@ impl dom::input_value::DOMInputValueSanitizer for PageInputValueSanitizer {
         };
         let value = crate::core::html::forms::input_value::SanitizeValue(
             &facts,
-            &self.state.numbers,
+            &self.numbers,
         );
         if value.as_slice() == request.proposed.as_ref() {
             request.proposed
@@ -1033,16 +1032,17 @@ impl dom::input_value::DOMInputValueSanitizer for PageInputValueSanitizer {
     ) {
         if IsTemporal(kind) {
             let source = super::input_types::SourceType(kind);
-            let temporal=self.state.validation.temporal.borrow_mut().entry(identity).or_insert_with(||Rc::new(RefCell::new(crate::core::html::forms::temporal_input_type::TemporalInputType::new(source,value,revision)))).clone();
+            let temporal = self.temporal.borrow_mut()
+                .entry(identity)
+                .or_insert_with(|| Rc::new(RefCell::new(
+                    TemporalInputType::new(source, value, revision),
+                )))
+                .clone();
             temporal
                 .borrow_mut()
                 .SynchronizeValue(source, value, revision);
         } else {
-            self.state
-                .validation
-                .temporal
-                .borrow_mut()
-                .remove(&identity);
+            self.temporal.borrow_mut().remove(&identity);
         }
     }
 }
@@ -1050,24 +1050,10 @@ pub fn InstallInputValueSanitizer(
     document: &InteractionDocument,
     state: Rc<DefaultActionState>,
 ) {
-    let cached = state
-        .validation
-        .input_values
-        .borrow()
-        .as_ref()
-        .and_then(|weak| weak.upgrade());
-    let sanitizer = cached.unwrap_or_else(|| {
-        let sanitizer: Rc<dyn dom::input_value::DOMInputValueSanitizer> =
-            Rc::new(PageInputValueSanitizer {
-                state: state.clone(),
-            });
-        *state.validation.input_values.borrow_mut() = Some(Rc::downgrade(&sanitizer));
-        sanitizer
-    });
     document
         .borrow_mut()
         .GetDocumentMut()
-        .InstallInputValueSanitizer(sanitizer);
+        .InstallInputValueSanitizer(state.validation.input_values.clone());
 }
 
 /// Standalone DOM bindings use the identical source value lifecycle.

@@ -35,6 +35,7 @@ def check(browser, url):
                     js ? 'window.payload = "' + 'a'.repeat(256 * 1024) + '";' :
                     '<!doctype html><!--' + 't'.repeat(32768) + '--><style>p{color:navy}</style>' +
                     '<script src="/script.js"></script><script type="module">import "/dependency.js"</script>' +
+                    '<a href="#target" style="position:fixed;inset:0;display:block">Link</a>' +
                     '<p id="target">Heap accounting</p><script>' +
                     '(async () => { const el = document.getElementById("target");' +
                     'const record = await new Promise(resolve => {' +
@@ -98,6 +99,7 @@ def check(browser, url):
                 graph: owned(p, 'HostGraph'), domBindings: owned(p, 'Bindings'), paint: owned(p, 'Paint'),
                 attrs: owned(p, 'Attributes'), styles: owned(p, 'ResolvedStyle'),
                 updates: owned(p, 'StyleUpdates'), selectors: owned(p, 'SelectorCache'),
+                matches: owned(p, 'MatchedProperties'),
                 events: owned(p, 'EventLoop'), script: owned(p, 'QuickJS'),
             }));
             return { owners, rust: heap.liveBytes, scoped: instance.liveBytes, pages: browser.children.filter(c => c.name === 'Page').map(c => c.id),
@@ -124,12 +126,16 @@ def check(browser, url):
                 p.objects > 0 && p.prePaint > 0 && p.fragments > 0 &&
                 p.bindings > 0 && p.html >= 32768 && p.modules >= 131072 &&
                 p.graph > 0 && p.domBindings > 0 && p.paint > 0 && p.attrs > 0 && p.styles > 0 && p.updates > 0 &&
-                p.selectors > 0 && p.events > 0)""", arg=before["pages"])
+                p.selectors > 0 && p.matches > 0 && p.events > 0)""", arg=before["pages"])
         # A retained mutation record and its target have crossed the observer
         # callback, and a MessagePort delivered the attribute value.
         page.wait_for_function("typeof window.runEdits === 'function'")
         loaded = page.evaluate("sample()")
         content, = [p for p in loaded["owners"] if p["id"] not in before["pages"]]
+        # Anchor default actions cache their target and document. A sanitizer
+        # owned by the document must not keep those actions alive on close.
+        page.mouse.move(320, 250)
+        page.mouse.wheel(0, 240)
         page.evaluate("runEdits()")
         page.wait_for_function("window.edited !== undefined")
         assert page.evaluate("window.edited") == "/edits-complete/4096/1255"

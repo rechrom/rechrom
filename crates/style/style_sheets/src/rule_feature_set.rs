@@ -10,6 +10,7 @@ use crate::{
     media_query_result::MediaQueryResultFlags,
 };
 use foundation::AtomicString;
+use memory_allocator::MemoryAllocator;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -24,8 +25,8 @@ pub struct AttributeInvalidation {
     pub cross_tree: bool,
 }
 
-#[derive(Default)]
 pub struct RuleFeatureSet {
+    owner: MemoryAllocator,
     pub uses_window_inactive_selector: bool,
     /// A non-subject :has() this set cannot express as a descendant or
     /// sibling invalidation set (inside @scope, under a shadow combinator,
@@ -40,7 +41,9 @@ pub struct RuleFeatureSet {
     /// that carry the features of the last compound in that adjacent chain,
     /// or their descendants with the subject's features.
     pub has_sibling_invalidation: Option<crate::invalidation::invalidation_set::InvalidationSetRef>,
-    pub attribute_invalidation: HashMap<AttributeInvalidationKey, AttributeInvalidation>,
+    pub attribute_invalidation: HashMap<
+        AttributeInvalidationKey, AttributeInvalidation, std::hash::RandomState, MemoryAllocator,
+    >,
     /// RuleInvalidationData::{classes,ids,attributes}_in_has_argument_
     /// (rule_invalidation_data.h): the keys a :has() argument names. A class,
     /// id or attribute change walks the :has anchors only for these keys
@@ -81,7 +84,33 @@ pub struct RuleFeatureSet {
         PseudoTypeMap<crate::invalidation::invalidation_set::InvalidationSetRef>,
 }
 
+impl Default for RuleFeatureSet {
+    fn default() -> Self {
+        Self::new_in(&MemoryAllocator::default())
+    }
+}
+
 impl RuleFeatureSet {
+    pub(crate) fn new_in(owner: &MemoryAllocator) -> Self {
+        Self {
+            owner: owner.clone(),
+            uses_window_inactive_selector: false,
+            non_descendant_has_invalidation: false,
+            has_sibling_invalidation: None,
+            attribute_invalidation: HashMap::new_in(owner.clone()),
+            has_argument_keys: Default::default(),
+            has_argument_tag_names: Default::default(),
+            universal_in_has_argument: false,
+            not_pseudo_in_has_argument: false,
+            has_argument_pseudos: Default::default(),
+            scope_pseudo_states: Default::default(),
+            non_descendant_pseudo_states: Default::default(),
+            media_query_result_flags: Default::default(),
+            pseudo_state_invalidation: Default::default(),
+            pseudo_sibling_invalidation: Default::default(),
+        }
+    }
+
     // cpp: RuleFeatureSet::CollectFeaturesFromSelector, called by
     // RuleSet::AddRule (rule_set.cc:213-233) for each selector.
     pub fn CollectFeaturesFromSelector(
@@ -104,7 +133,9 @@ impl RuleFeatureSet {
         if metadata.empty_subject {
             use crate::invalidation::invalidation_set::DescendantInvalidationSet;
             self.pseudo_state_invalidation
-                .get_or_insert_with(PseudoType::kPseudoEmpty, DescendantInvalidationSet::Create)
+                .get_or_insert_with(PseudoType::kPseudoEmpty, || {
+                    DescendantInvalidationSet::CreateIn(&self.owner)
+                })
                 .borrow_mut()
                 .SetInvalidatesSelf();
         }
@@ -389,6 +420,7 @@ fn collect_has_sibling_features(
     selector: CSSSelectorComplex<'_>,
 ) -> bool {
     collect_pseudo_sibling_features(
+        &features.owner,
         &mut features.has_sibling_invalidation,
         selector,
         PseudoType::kPseudoHas,
@@ -401,6 +433,7 @@ fn collect_has_sibling_features(
 /// holding `pseudo` that a `+` / `~` chain reaches into `slot`. Returns false
 /// where neither set reaches the subject, as for :has().
 fn collect_pseudo_sibling_features(
+    owner: &MemoryAllocator,
     slot: &mut Option<crate::invalidation::invalidation_set::InvalidationSetRef>,
     selector: CSSSelectorComplex<'_>,
     pseudo: PseudoType,
@@ -481,7 +514,7 @@ fn collect_pseudo_sibling_features(
         };
         if has && !is_subject {
             if let Some((sibling_compound, sibling_is_subject)) = sibling {
-                let set = SiblingInvalidationSet::Create(None);
+                let set = SiblingInvalidationSet::CreateIn(None, owner);
                 {
                     let mut value = set.borrow_mut();
                     collect_user_action_subject(&mut value, sibling_compound);
@@ -706,7 +739,7 @@ fn collect_attribute_features(
             .attribute_invalidation
             .entry(key)
             .or_insert_with(|| AttributeInvalidation {
-                set: DescendantInvalidationSet::Create(),
+                set: DescendantInvalidationSet::CreateIn(&features.owner),
                 siblings: false,
                 cross_tree: false,
             });
@@ -745,7 +778,7 @@ fn collect_user_action_features(
             let siblings = &mut features.pseudo_sibling_invalidation;
             let mut slot = siblings.get(&pseudo).cloned();
             let vacant = slot.is_none();
-            if !collect_pseudo_sibling_features(&mut slot, selector, pseudo) {
+            if !collect_pseudo_sibling_features(&features.owner, &mut slot, selector, pseudo) {
                 if element_state_pseudo(pseudo) {
                     pseudos.remove(&pseudo);
                 } else {
@@ -769,7 +802,7 @@ fn collect_user_action_features(
     for pseudo in pseudos.iter() {
         let mut set = features
             .pseudo_state_invalidation
-            .get_or_insert_with(pseudo, DescendantInvalidationSet::Create)
+            .get_or_insert_with(pseudo, || DescendantInvalidationSet::CreateIn(&features.owner))
             .borrow_mut();
         // Scope activation can depend on a user-action selector outside this rule.
         if scoped.contains(&pseudo) {

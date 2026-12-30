@@ -84,6 +84,8 @@ use crate::style_rule::{
 };
 use style_model::valid_property_filter::ValidPropertyFilter;
 
+type RuleBucket = Vec<RuleData, memory_allocator::MemoryAllocator>;
+
 // cpp: rule_set.h:63-69
 pub type AddRuleFlags = u32;
 pub const kRuleHasNoSpecialState: AddRuleFlags = 0;
@@ -1055,7 +1057,7 @@ fn AddToMapBucket(
     key: &AtomicString,
     map: &mut RuleMap,
     rule_data: &RuleData,
-    universal_rules: &mut Vec<RuleData>,
+    universal_rules: &mut RuleBucket,
     need_compaction: &mut bool,
 ) {
     if map.IsCompacted() {
@@ -1070,7 +1072,7 @@ fn AddToMapBucket(
     *need_compaction = true;
 }
 fn AddToVectorBucket(
-    rules: &mut Vec<RuleData>,
+    rules: &mut RuleBucket,
     rule_data: &RuleData,
     need_compaction: &mut bool,
 ) {
@@ -1138,18 +1140,18 @@ pub struct RuleSet {
     ua_shadow_pseudo_element_rules: RuleMap,
     input_rules: RuleMap,
     attr_substring_matchers: HashMap<AtomicString, SubstringSetMatcher>,
-    link_pseudo_class_rules: Vec<RuleData>,
-    cue_pseudo_rules: Vec<RuleData>,
-    focus_pseudo_class_rules: Vec<RuleData>,
-    focus_visible_pseudo_class_rules: Vec<RuleData>,
-    scrollbar_rules: Vec<RuleData>,
-    universal_rules: Vec<RuleData>,
-    shadow_host_rules: Vec<RuleData>,
-    part_pseudo_rules: Vec<RuleData>,
-    slotted_pseudo_element_rules: Vec<RuleData>,
-    active_view_transition_rules: Vec<RuleData>,
-    unbounded_pseudo_class_rules: Vec<RuleData>,
-    root_element_rules: Vec<RuleData>,
+    link_pseudo_class_rules: RuleBucket,
+    cue_pseudo_rules: RuleBucket,
+    focus_pseudo_class_rules: RuleBucket,
+    focus_visible_pseudo_class_rules: RuleBucket,
+    scrollbar_rules: RuleBucket,
+    universal_rules: RuleBucket,
+    shadow_host_rules: RuleBucket,
+    part_pseudo_rules: RuleBucket,
+    slotted_pseudo_element_rules: RuleBucket,
+    active_view_transition_rules: RuleBucket,
+    unbounded_pseudo_class_rules: RuleBucket,
+    root_element_rules: RuleBucket,
     features: RuleFeatureSet,
     page_rules: Vec<CascadeLayered<TypedRuleRef<PageRuleKind>>>,
     font_face_rules: style_model::css_module_storage!(
@@ -1202,18 +1204,18 @@ impl RuleSet {
             ua_shadow_pseudo_element_rules: RuleMap::new_in(owner),
             input_rules: RuleMap::new_in(owner),
             attr_substring_matchers: HashMap::new(),
-            link_pseudo_class_rules: Vec::new(),
-            cue_pseudo_rules: Vec::new(),
-            focus_pseudo_class_rules: Vec::new(),
-            focus_visible_pseudo_class_rules: Vec::new(),
-            scrollbar_rules: Vec::new(),
-            universal_rules: Vec::new(),
-            shadow_host_rules: Vec::new(),
-            part_pseudo_rules: Vec::new(),
-            slotted_pseudo_element_rules: Vec::new(),
-            active_view_transition_rules: Vec::new(),
-            unbounded_pseudo_class_rules: Vec::new(),
-            root_element_rules: Vec::new(),
+            link_pseudo_class_rules: Vec::new_in(owner.clone()),
+            cue_pseudo_rules: Vec::new_in(owner.clone()),
+            focus_pseudo_class_rules: Vec::new_in(owner.clone()),
+            focus_visible_pseudo_class_rules: Vec::new_in(owner.clone()),
+            scrollbar_rules: Vec::new_in(owner.clone()),
+            universal_rules: Vec::new_in(owner.clone()),
+            shadow_host_rules: Vec::new_in(owner.clone()),
+            part_pseudo_rules: Vec::new_in(owner.clone()),
+            slotted_pseudo_element_rules: Vec::new_in(owner.clone()),
+            active_view_transition_rules: Vec::new_in(owner.clone()),
+            unbounded_pseudo_class_rules: Vec::new_in(owner.clone()),
+            root_element_rules: Vec::new_in(owner.clone()),
             page_rules: Vec::new(),
             font_face_rules: Default::default(),
             font_feature_values_rules: Default::default(),
@@ -1229,7 +1231,7 @@ impl RuleSet {
             container_query_intervals: Default::default(),
             scope_intervals: Vec::new(),
             bloom_hash_backing: Vec::new(),
-            features: RuleFeatureSet::default(),
+            features: RuleFeatureSet::new_in(owner),
             navigation_state: None,
             has_bucket_for_style_attr: false,
             must_check_universal_bucket_for_shadow_host: false,
@@ -2112,7 +2114,7 @@ impl RuleMap {
         other: &Self,
         only_include: &StyleRuleIdentitySet,
         transfer: &mut DiffRuleTransfer<'_>,
-        universal: &mut Vec<RuleData>,
+        universal: &mut RuleBucket,
     ) {
         if self.compacted {
             self.Uncompact();
@@ -2121,7 +2123,7 @@ impl RuleMap {
                    key: &AtomicString,
                    data: &RuleData,
                    transfer: &mut DiffRuleTransfer<'_>,
-                   universal: &mut Vec<RuleData>| {
+                   universal: &mut RuleBucket| {
             if !only_include.Contains(&data.rule) {
                 return;
             }
@@ -2170,7 +2172,7 @@ impl RuleSet {
         other: &[RuleData],
         only_include: &StyleRuleIdentitySet,
         transfer: &mut DiffRuleTransfer<'_>,
-        destination: &mut Vec<RuleData>,
+        destination: &mut RuleBucket,
     ) {
         for data in other {
             if only_include.Contains(&data.rule) {

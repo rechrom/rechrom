@@ -338,7 +338,11 @@ impl DocumentStyleEngine {
             typed_sheet_source_parses: 0,
             translated_rule_sets: Default::default(),
             translated_forced_media_rule_sets: Default::default(),
-            matched_properties_cache: Default::default(),
+            matched_properties_cache: Rc::new(RefCell::new(
+                crate::resolver::matched_properties_cache::MatchedPropertiesCache::new_in(
+                    owner.GetDocument().MatchedPropertiesAllocator().clone(),
+                ),
+            )),
             declarations,
             vtt_style_sheets: Default::default(),
             text_link_colors: Default::default(),

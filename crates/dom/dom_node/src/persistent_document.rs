@@ -412,36 +412,61 @@ pub struct DOMAttribute {
     pub value: String,
 }
 
-/// Canonical WTF-16 storage borrowed while the Document read guard is held.
-/// DOMAttribute's UTF-8 fields remain the legacy scalar projection.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DOMQualifiedNameUTF16 {
-    pub prefix: Rc<[u16]>,
-    pub local_name: Rc<[u16]>,
-    pub namespace_uri: Rc<[u16]>,
+/// Borrow the canonical WTF-16 units already owned by the atom table.
+/// A null atom and an empty atom both project to an empty DOM name part.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DOMQualifiedNameUTF16<'a> {
+    pub prefix: &'a [u16],
+    pub local_name: &'a [u16],
+    pub namespace_uri: &'a [u16],
 }
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+impl<'a> From<&'a foundation::QualifiedName> for DOMQualifiedNameUTF16<'a> {
+    fn from(name: &'a foundation::QualifiedName) -> Self {
+        Self {
+            prefix: name.Prefix().utf16_units().unwrap_or_default(),
+            local_name: name.LocalName().utf16_units().unwrap_or_default(),
+            namespace_uri: name.NamespaceURI().utf16_units().unwrap_or_default(),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct DOMAttributeUTF16 {
-    pub name: DOMQualifiedNameUTF16,
+    pub name: foundation::QualifiedName,
     pub value: Rc<[u16]>,
 }
+impl Default for DOMAttributeUTF16 {
+    fn default() -> Self {
+        Self::FromAttribute(&DOMAttribute::default())
+    }
+}
+impl PartialEq for DOMAttributeUTF16 {
+    fn eq(&self, other: &Self) -> bool {
+        self.QualifiedNameUTF16() == other.QualifiedNameUTF16() && self.value == other.value
+    }
+}
+impl Eq for DOMAttributeUTF16 {}
 impl DOMAttributeUTF16 {
+    pub fn QualifiedNameUTF16(&self) -> DOMQualifiedNameUTF16<'_> {
+        (&self.name).into()
+    }
+
     fn FromAttribute(attribute: &DOMAttribute) -> Self {
+        Self::new(attribute, None, None)
+    }
+
+    fn new(
+        attribute: &DOMAttribute,
+        name: Option<&foundation::QualifiedName>,
+        value: Option<Rc<[u16]>>,
+    ) -> Self {
         Self {
-            name: DOMQualifiedNameUTF16 {
-                prefix: attribute.prefix.encode_utf16().collect::<Vec<_>>().into(),
-                local_name: attribute
-                    .local_name
-                    .encode_utf16()
-                    .collect::<Vec<_>>()
-                    .into(),
-                namespace_uri: attribute
-                    .namespace_uri
-                    .encode_utf16()
-                    .collect::<Vec<_>>()
-                    .into(),
-            },
-            value: attribute.value.encode_utf16().collect::<Vec<_>>().into(),
+            name: name.cloned().unwrap_or_else(|| foundation::QualifiedName::new(
+                foundation::AtomicString::from_str(&attribute.prefix),
+                foundation::AtomicString::from_str(&attribute.local_name),
+                foundation::AtomicString::from_str(&attribute.namespace_uri),
+            )),
+            value: value.unwrap_or_else(|| attribute.value.encode_utf16().collect()),
         }
     }
 }
@@ -681,8 +706,6 @@ pub struct DOMNode {
     has_undo_stack: std::cell::Cell<bool>,
     namespace: DOMNamespace,
     tag_qname: foundation::QualifiedName,
-    tag_qname_utf16: DOMQualifiedNameUTF16,
-    name_utf16: Rc<[u16]>,
     attribute_utf16: Vec<DOMAttributeUTF16, MemoryAllocator>,
     // ElementRareData::IsValue, set at creation and preserved by clone;
     // subsequent mutations of the is attribute do not alter this owner.
@@ -815,10 +838,10 @@ impl DOMNode {
         &self.tag_qname
     }
     pub fn NameUTF16(&self) -> &[u16] {
-        &self.name_utf16
+        self.tag_qname.LocalName().utf16_units().unwrap_or_default()
     }
-    pub fn QualifiedNameUTF16(&self) -> &DOMQualifiedNameUTF16 {
-        &self.tag_qname_utf16
+    pub fn QualifiedNameUTF16(&self) -> DOMQualifiedNameUTF16<'_> {
+        (&self.tag_qname).into()
     }
     /// Element::Attributes / attributes(): synchronizes a dirty style
     /// attribute first (element.cc SynchronizeAllAttributes).
@@ -1508,7 +1531,6 @@ struct NodeCloneOriginal {
     attributes: Vec<DOMAttribute>,
     attribute_utf16: Vec<DOMAttributeUTF16>,
     tag: foundation::QualifiedName,
-    tag_utf16: DOMQualifiedNameUTF16,
     is_value: Option<Rc<[u16]>>,
     is_cdata: bool,
     vtt: Option<Rc<dyn vtt_node::VTTElementSource>>,
@@ -1866,6 +1888,7 @@ pub struct PersistentDocument {
     // The existing DOMNode::data is the scalar rendering/parser projection.
     character_data_utf16: HashMap<u64, CharacterData, TrustedIdentityBuildHasher, MemoryAllocator>,
     selector_allocator: MemoryAllocator,
+    matched_properties_allocator: MemoryAllocator,
     attribute_allocator: MemoryAllocator,
     style_allocator: MemoryAllocator,
     character_data_allocator: MemoryAllocator,
@@ -1945,6 +1968,10 @@ impl PersistentDocument {
         &self.selector_allocator
     }
 
+    pub fn MatchedPropertiesAllocator(&self) -> &MemoryAllocator {
+        &self.matched_properties_allocator
+    }
+
     pub fn StyleSheetAllocators(&self) -> &cssom::StyleSheetAllocators {
         &self.style_sheet_allocators
     }
@@ -1956,6 +1983,7 @@ impl PersistentDocument {
             html_parser_allocator: allocator.child("HTMLParser"),
             style_sheet_allocators: cssom::StyleSheetAllocators::new(allocator.child("StyleSheets")),
             selector_allocator: allocator.child("SelectorCache"),
+            matched_properties_allocator: allocator.child("MatchedProperties"),
             attribute_allocator: allocator.child("Attributes"),
             style_allocator: allocator.child("ResolvedStyle"),
             arena: Vec::new_in(allocator.clone()),
@@ -3479,12 +3507,6 @@ impl PersistentDocument {
                     .map_or("", |a| a.value.as_str()),
             );
         }
-        let name_utf16: Rc<[u16]> = name.encode_utf16().collect::<Vec<_>>().into();
-        let tag_qname_utf16 = DOMQualifiedNameUTF16 {
-            prefix: Rc::from([]),
-            local_name: name_utf16.clone(),
-            namespace_uri: namespace_uri.encode_utf16().collect::<Vec<_>>().into(),
-        };
         let attributes = self.attribute_allocator.adopt_vec(attributes);
         let mut attribute_utf16 =
             Vec::with_capacity_in(attributes.len(), self.attribute_allocator.clone());
@@ -3517,8 +3539,6 @@ impl PersistentDocument {
             has_undo_stack: std::cell::Cell::new(false),
             namespace,
             tag_qname,
-            tag_qname_utf16,
-            name_utf16,
             attribute_utf16,
             is_value: None,
             serialization_attribute_values: RefCell::new(None),
@@ -3854,13 +3874,6 @@ impl PersistentDocument {
             String::new(),
             attributes,
         );
-        self.arena[element].name_utf16 =
-            Rc::from(tag.LocalName().utf16_units().unwrap_or_default());
-        self.arena[element].tag_qname_utf16 = DOMQualifiedNameUTF16 {
-            prefix: Rc::from(tag.Prefix().utf16_units().unwrap_or_default()),
-            local_name: self.arena[element].name_utf16.clone(),
-            namespace_uri: Rc::from(tag.NamespaceURI().utf16_units().unwrap_or_default()),
-        };
         self.arena[element].tag_qname = tag;
         if let Some(is_value) = is_value {
             self.SetElementIsValueUTF16(element, is_value);
@@ -4077,7 +4090,6 @@ impl PersistentDocument {
             attributes: attributes.to_vec(),
             attribute_utf16: attribute_utf16.to_vec(),
             tag: original.tag_qname.clone(),
-            tag_utf16: original.tag_qname_utf16.clone(),
             is_value: original.is_value.clone(),
             is_cdata: original.IsCDATASection(),
             vtt: self.VTTElementOf(source),
@@ -4139,7 +4151,6 @@ impl PersistentDocument {
             attributes,
             attribute_utf16,
             tag,
-            tag_utf16,
             is_value,
             is_cdata,
             vtt,
@@ -4156,7 +4167,6 @@ impl PersistentDocument {
         let clone = self.AllocateWithData(kind, namespace, name, data, attributes, units);
         self.VTTElementCloned(vtt, clone);
         self.arena[clone].tag_qname = tag;
-        self.arena[clone].tag_qname_utf16 = tag_utf16;
         self.arena[clone].attribute_utf16 = self.attribute_allocator.adopt_vec(attribute_utf16);
         // Element::CloneAttributesFrom runs AttributeChanged(kByCloning) for
         // each copied attribute (element.cc), so the clone's ParseAttribute
@@ -4164,10 +4174,10 @@ impl PersistentDocument {
         if kind == DOMNodeType::kElement {
             let id = self.arena[clone].id;
             for attribute in &self.arena[clone].attribute_utf16 {
-                if attribute.name.namespace_uri.is_empty() {
+                if attribute.name.NamespaceURI().empty() {
                     self.attribute_lifecycle.RecordEventHandlerAttribute(
                         id,
-                        &String::from_utf16_lossy(&attribute.name.local_name),
+                        &attribute.name.LocalName().Utf8(),
                         Some(attribute.value.clone()),
                     );
                 }
@@ -7877,9 +7887,9 @@ impl PersistentDocument {
                 .attribute_utf16
                 .iter()
                 .position(|candidate| {
-                    candidate.name.local_name.as_ref()
+                    candidate.QualifiedNameUTF16().local_name
                         == name.LocalName().utf16_units().unwrap_or_default()
-                        && candidate.name.namespace_uri.as_ref()
+                        && candidate.QualifiedNameUTF16().namespace_uri
                             == name.NamespaceURI().utf16_units().unwrap_or_default()
                 })
         } else {
@@ -7959,19 +7969,12 @@ impl PersistentDocument {
             self.SetDisplayLockHiddenUntilFound(element, attribute.value == "until-found");
         }
         self.IncDOMTreeVersion();
-        let mut utf16_attribute = DOMAttributeUTF16::FromAttribute(&attribute);
-        if let Some(name) = exact_name {
-            utf16_attribute.name = existing
-                .map(|index| self.arena[element].attribute_utf16[index].name.clone())
-                .unwrap_or_else(|| DOMQualifiedNameUTF16 {
-                    prefix: Rc::from(name.Prefix().utf16_units().unwrap_or_default()),
-                    local_name: Rc::from(name.LocalName().utf16_units().unwrap_or_default()),
-                    namespace_uri: Rc::from(name.NamespaceURI().utf16_units().unwrap_or_default()),
-                });
-        }
-        if let Some(value) = exact_value {
-            utf16_attribute.value = value;
-        }
+        // Namespace writes retain an existing prefix. Parser writes already
+        // supply both atoms and exact units, including unpaired surrogates.
+        let retained_name = exact_name.map(|name| {
+            existing.map_or(name, |index| &self.arena[element].attribute_utf16[index].name)
+        });
+        let utf16_attribute = DOMAttributeUTF16::new(&attribute, retained_name, exact_value);
         let changed = !existing.is_some_and(|i| {
             self.arena[element].attributes[i] == attribute
                 && self.arena[element].attribute_utf16[i] == utf16_attribute
@@ -8389,13 +8392,9 @@ impl PersistentDocument {
     /// last-attribute order and cloning reason in the canonical DOM owner.
     pub fn RemoveAllAttributesForCloning(&mut self, element: usize) {
         while let Some(attribute) = self.arena[element].attribute_utf16.last() {
-            let name = foundation::QualifiedName::new(
-                foundation::AtomicString::from_utf16(&attribute.name.prefix),
-                foundation::AtomicString::from_utf16(&attribute.name.local_name),
-                foundation::AtomicString::from_utf16(&attribute.name.namespace_uri),
-            );
-            let local = String::from_utf16_lossy(&attribute.name.local_name);
-            let namespace = String::from_utf16_lossy(&attribute.name.namespace_uri);
+            let name = attribute.name.clone();
+            let local = name.LocalName().Utf8();
+            let namespace = name.NamespaceURI().Utf8();
             self.RemoveAttributeWithQualifiedNameAndReason(
                 element,
                 &local,
@@ -8447,9 +8446,9 @@ impl PersistentDocument {
                 .attribute_utf16
                 .iter()
                 .position(|attribute| {
-                    attribute.name.local_name.as_ref()
+                    attribute.QualifiedNameUTF16().local_name
                         == name.LocalName().utf16_units().unwrap_or_default()
-                        && attribute.name.namespace_uri.as_ref()
+                        && attribute.QualifiedNameUTF16().namespace_uri
                             == name.NamespaceURI().utf16_units().unwrap_or_default()
                 })
         } else {
@@ -13466,6 +13465,25 @@ mod collection_membership_epoch_tests {
         let node = &document.arena[child];
         assert_eq!(node.attributes.allocator().id(), attrs.id());
         assert_eq!(node.attribute_utf16.allocator().id(), attrs.id());
+        assert!(std::ptr::eq(
+            node.NameUTF16(),
+            node.TagQName().LocalName().utf16_units().unwrap(),
+        ));
+        // The spelling of a qualified name can contain an unpaired surrogate.
+        // Retain the parser's exact atom through cloning and serialization.
+        let name = foundation::QualifiedName::new(
+            Default::default(),
+            foundation::AtomicString::from_utf16(&[0x61, 0xd800]),
+            Default::default(),
+        );
+        document.SetAttributeByQualifiedNameUTF16(child, &name, Rc::from([0xdc00]), false);
+        let clone = document.CloneNode(child, false);
+        let exact = &document.Node(clone).AttributesUTF16()[1];
+        assert!(std::ptr::eq(
+            exact.QualifiedNameUTF16().local_name,
+            name.LocalName().utf16_units().unwrap(),
+        ));
+        assert_eq!(&*exact.value, &[0xdc00]);
         assert!(attrs.stats().unwrap().live_bytes > 0);
         assert_eq!(document.arena[document.Root()].children.allocator().id(), owner.id());
         document.SetAttribute(child, id("other"));

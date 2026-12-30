@@ -88,6 +88,7 @@ pub fn ParseToDoubleForNumberType(
 // Source assembly for the existing StepRange/RangeInputType parser interface.
 // The two conversion algorithms are explicit constructor dependencies. This
 // owner does not install a guessed formatter/parser when a leaf is missing.
+#[derive(Clone)]
 pub struct NumberTypeParser {
     formatter_: Rc<DoubleToStringConverter>,
     parser_: Rc<StringToNumberConverter>,

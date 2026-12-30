@@ -55,6 +55,7 @@ use super::element;
 use super::invalidation_flags::InvalidationFlags;
 use dom::Document;
 use foundation::{g_null_atom, AtomicString, HashSet};
+use memory_allocator::MemoryAllocator;
 use std::cell::{RefCell, RefMut};
 use std::collections::hash_set;
 use std::ops::Deref;
@@ -407,6 +408,7 @@ pub(crate) fn BackingEqual<const TYPE: u8>(
 // carry the corresponding state; callers cannot create a mismatched tag.
 #[derive(Clone)]
 pub struct InvalidationSet {
+    owner: MemoryAllocator,
     type_: InvalidationType,
     classes_: Backing<0>,
     ids_: Backing<1>,
@@ -427,7 +429,7 @@ struct SiblingState {
     descendant_invalidation_set_: Option<InvalidationSetRef>,
 }
 
-pub type InvalidationSetRef = Rc<RefCell<InvalidationSet>>;
+pub type InvalidationSetRef = Rc<RefCell<InvalidationSet>, MemoryAllocator>;
 pub type InvalidationSetVector = Vec<InvalidationSetRef>;
 #[derive(Clone, Default)]
 pub struct InvalidationLists {
@@ -441,30 +443,35 @@ pub struct SiblingInvalidationSet;
 pub struct NthSiblingInvalidationSet;
 impl DescendantInvalidationSet {
     pub fn Create() -> InvalidationSetRef {
-        Rc::new(RefCell::new(InvalidationSet::new(
-            InvalidationType::kInvalidateDescendants,
-            None,
-        )))
+        Self::CreateIn(&MemoryAllocator::default())
+    }
+
+    pub fn CreateIn(owner: &MemoryAllocator) -> InvalidationSetRef {
+        InvalidationSet::new_in(InvalidationType::kInvalidateDescendants, None, owner)
     }
 }
 impl SiblingInvalidationSet {
     pub const kDirectAdjacentMax: u32 = u32::MAX;
     pub fn Create(descendants: Option<InvalidationSetRef>) -> InvalidationSetRef {
+        let owner = descendants.as_ref().map(Rc::allocator).cloned().unwrap_or_default();
+        Self::CreateIn(descendants, &owner)
+    }
+
+    pub fn CreateIn(
+        descendants: Option<InvalidationSetRef>,
+        owner: &MemoryAllocator,
+    ) -> InvalidationSetRef {
         debug_assert!(descendants
             .as_ref()
             .is_none_or(|d| d.borrow().IsDescendantInvalidationSet()));
-        Rc::new(RefCell::new(InvalidationSet::new(
-            InvalidationType::kInvalidateSiblings,
-            descendants,
-        )))
+        InvalidationSet::new_in(InvalidationType::kInvalidateSiblings, descendants, owner)
     }
 }
 impl NthSiblingInvalidationSet {
     pub fn Create() -> InvalidationSetRef {
-        Rc::new(RefCell::new(InvalidationSet::new(
-            InvalidationType::kInvalidateNthSiblings,
-            None,
-        )))
+        InvalidationSet::new_in(
+            InvalidationType::kInvalidateNthSiblings, None, &MemoryAllocator::default(),
+        )
     }
 }
 
@@ -507,8 +514,13 @@ impl InvalidationSet {
         target.borrow_mut().Combine(&other.borrow());
     }
     // cpp: invalidation_set.cc:114-118,579-587
-    fn new(type_: InvalidationType, descendants: Option<InvalidationSetRef>) -> Self {
-        Self {
+    fn new_in(
+        type_: InvalidationType,
+        descendants: Option<InvalidationSetRef>,
+        owner: &MemoryAllocator,
+    ) -> InvalidationSetRef {
+        let set = Self {
+            owner: owner.clone(),
             type_,
             classes_: Backing::default(),
             ids_: Backing::default(),
@@ -529,7 +541,8 @@ impl InvalidationSet {
                 sibling_descendant_invalidation_set_: None,
                 descendant_invalidation_set_: descendants,
             }),
-        }
+        };
+        Rc::new_in(RefCell::new(set), owner.clone())
     }
 
     pub fn GetType(&self) -> InvalidationType {
@@ -834,7 +847,7 @@ impl InvalidationSet {
             .as_mut()
             .expect("sibling set")
             .sibling_descendant_invalidation_set_
-            .get_or_insert_with(DescendantInvalidationSet::Create);
+            .get_or_insert_with(|| DescendantInvalidationSet::CreateIn(&self.owner));
         set.borrow_mut()
     }
     pub fn EnsureDescendants(&mut self) -> RefMut<'_, Self> {
@@ -843,7 +856,7 @@ impl InvalidationSet {
             .as_mut()
             .expect("sibling set")
             .descendant_invalidation_set_
-            .get_or_insert_with(DescendantInvalidationSet::Create);
+            .get_or_insert_with(|| DescendantInvalidationSet::CreateIn(&self.owner));
         set.borrow_mut()
     }
 
@@ -863,7 +876,7 @@ impl InvalidationSet {
                     .as_mut()
                     .unwrap()
                     .sibling_descendant_invalidation_set_
-                    .get_or_insert_with(DescendantInvalidationSet::Create);
+                    .get_or_insert_with(|| DescendantInvalidationSet::CreateIn(&self.owner));
                 Self::CombineSets(target, descendants);
             }
             if let Some(descendants) = other.Descendants() {
@@ -872,7 +885,7 @@ impl InvalidationSet {
                     .as_mut()
                     .unwrap()
                     .descendant_invalidation_set_
-                    .get_or_insert_with(DescendantInvalidationSet::Create);
+                    .get_or_insert_with(|| DescendantInvalidationSet::CreateIn(&self.owner));
                 Self::CombineSets(target, descendants);
             }
         }

@@ -226,11 +226,11 @@ impl PersistentDocument {
         let equal = |value: &[u16], ascii: &str| value.iter().copied().eq(ascii.encode_utf16());
         let href = attributes
             .iter()
-            .find(|a| a.name.namespace_uri.is_empty() && equal(&a.name.local_name, "href"))
+            .find(|a| a.name.NamespaceURI().empty() && equal(a.QualifiedNameUTF16().local_name, "href"))
             .or_else(|| {
                 attributes.iter().find(|a| {
-                    equal(&a.name.namespace_uri, "http://www.w3.org/1999/xlink")
-                        && equal(&a.name.local_name, "href")
+                    equal(a.QualifiedNameUTF16().namespace_uri, "http://www.w3.org/1999/xlink")
+                        && equal(a.QualifiedNameUTF16().local_name, "href")
                 })
             })
             .map_or(&[][..], |a| a.value.as_ref());

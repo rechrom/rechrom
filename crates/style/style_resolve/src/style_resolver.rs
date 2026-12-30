@@ -94,7 +94,7 @@ use crate::element_rule_collector::{
 };
 use crate::layout_theme::SystemColorContext;
 use crate::matched_properties_cache::{
-    AdditionalHash, Entry as MatchedPropertiesCacheEntry, Key as MatchedPropertiesCacheKey,
+    AdditionalHash, EntryRef as MatchedPropertiesCacheEntry, Key as MatchedPropertiesCacheKey,
     MatchedPropertiesCache,
 };
 use crate::media_queries::forced_colors::ForcedColors;
@@ -543,7 +543,7 @@ struct ElementAnimations {
 struct CacheSuccess {
     key_hash: u32,
     cached_matched_properties:
-        Option<Rc<MatchedPropertiesCacheEntry<ElementTypeForCache, CachedCustomProperties>>>,
+        Option<MatchedPropertiesCacheEntry<ElementTypeForCache, CachedCustomProperties>>,
 }
 
 impl CacheSuccess {
@@ -1004,10 +1004,11 @@ impl<'d> StyleResolver<'d> {
             mathml_user_agent_rules,
             author_rule_sets,
         } = inputs;
-        let matched_properties_cache = collaborators
-            .matched_properties_cache
-            .clone()
-            .unwrap_or_default();
+        let matched_properties_cache = collaborators.matched_properties_cache.clone().unwrap_or_else(|| {
+            Rc::new(RefCell::new(MatchedPropertiesCache::new_in(
+                document.MatchedPropertiesAllocator().clone(),
+            )))
+        });
         let selectors = collaborators.selectors.clone().unwrap_or_default();
         if let Some(scrollbar) = collaborators.scrollbar.as_ref() {
             selectors.borrow_mut().page_is_active = scrollbar.page_active;
@@ -2674,7 +2675,7 @@ impl<'d> StyleResolver<'d> {
         element_type: &ElementTypeForCache,
         style_type: PseudoId,
         state: &StyleResolverState,
-    ) -> Option<Rc<MatchedPropertiesCacheEntry<ElementTypeForCache, CachedCustomProperties>>> {
+    ) -> Option<MatchedPropertiesCacheEntry<ElementTypeForCache, CachedCustomProperties>> {
         if self.collaborators.animations.is_some()
             || self.collaborators.transitions.is_some()
             || IsHighlightPseudoElement(state.pseudo_id)

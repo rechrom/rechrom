@@ -349,13 +349,8 @@ impl EditingDocument {
             n.AttributesUTF16()
                 .iter()
                 .map(|attribute| {
-                    let name = QualifiedName::new(
-                        AtomicString::from_utf16(&attribute.name.prefix),
-                        AtomicString::from_utf16(&attribute.name.local_name),
-                        AtomicString::from_utf16(&attribute.name.namespace_uri),
-                    );
-                    let value = if attribute.name.local_name.as_ref() == [115, 116, 121, 108, 101]
-                        && attribute.name.namespace_uri.is_empty()
+                    let name = attribute.name.clone();
+                    let value = if name.LocalName().EqualsUtf8("style") && name.NamespaceURI().empty()
                     {
                         EditingAttributeValue::Inline(n.InlineStyle())
                     } else {
