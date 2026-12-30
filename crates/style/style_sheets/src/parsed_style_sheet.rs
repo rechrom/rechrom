@@ -5,6 +5,7 @@
 //! does not exist at this revision).
 //! Source ranges come from the parser's SourceObserver calls, never a brace walker.
 #![allow(non_snake_case, unused_variables)]
+use style_parser::css_property_value_set::RulePropertySetRef;
 use style_parser::css_value::ValueRef;
 use foundation::StableSort;
 use memory_allocator::MemoryAllocator;
@@ -542,7 +543,7 @@ struct ProjectedRuleDeclaration {
     // ParsedProjectionRule::Identity: the retained StyleRule this projected
     // index stands for (Blink's RuleData::Rule()).
     identity: usize,
-    retained: Rc<CSSPropertyValueSetRuleHandle>,
+    retained: RulePropertySetRef,
     properties: ProjectedProperties,
     source_range: SourceRange,
 }
@@ -582,7 +583,7 @@ impl ParsedProjectionRule<'_> {
         }
     }
 
-    fn Properties(&self) -> Rc<CSSPropertyValueSetRuleHandle> {
+    fn Properties(&self) -> RulePropertySetRef {
         match self {
             Self::Style(rule) => rule.rule.Properties(),
             Self::NestedDeclarations(rule) => rule.rule.Properties(),
@@ -684,7 +685,7 @@ impl ParsedStyleSheet {
     pub fn RetainedDeclarationsForProjectedRule(
         &self,
         rule_index: usize,
-    ) -> Option<Rc<CSSPropertyValueSetRuleHandle>> {
+    ) -> Option<RulePropertySetRef> {
         let entry = self.projected_rule_declarations.get(rule_index)?;
         Some(entry.retained.clone())
     }
@@ -1223,14 +1224,7 @@ fn Flatten(
                 return;
             }
             output.font_faces.push(ParsedFontFaceRule {
-                rule: StyleRuleFontFace::new(match rule.Properties() {
-                    CSSPropertyValueSetRuleHandle::Immutable(set) => {
-                        CSSPropertyValueSetRuleHandle::FromImmutable(set.clone())
-                    }
-                    CSSPropertyValueSetRuleHandle::Mutable(set) => {
-                        CSSPropertyValueSetRuleHandle::FromMutable(set.clone())
-                    }
-                }),
+                rule: StyleRuleFontFace::new(rule.SharedProperties()),
                 declaration_source: SourceSlice(source, range.body_start, range.body_end),
                 media: media.to_vec(),
                 layers: layers.to_vec(),

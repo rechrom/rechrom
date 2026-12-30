@@ -204,7 +204,27 @@ mod tests {
         assert!(Rc::ptr_eq(&set, &copy));
         drop(set);
         assert_eq!(live(), bytes);
-        drop(copy);
+        let handle = CSSPropertyValueSetRuleHandle::FromImmutable(copy);
+        let with_handle = live();
+        assert!(with_handle > bytes);
+        let shared = handle.ImmutableCopyIfNeeded();
+        assert!(Rc::ptr_eq(&handle, &shared));
+        let weak = Rc::downgrade(&shared);
+        let mutable = handle.MutableCopy();
+        let editable_bytes = live() - with_handle;
+        assert!(editable_bytes > 0);
+        drop((handle, shared));
+        assert!(weak.upgrade().is_none());
+        assert_eq!(live(), with_handle - bytes + editable_bytes);
+        drop(weak);
+        assert_eq!(live(), editable_bytes);
+
+        let editable = CSSPropertyValueSetRuleHandle::FromMutable(mutable);
+        let snapshot = editable.ImmutableCopyIfNeeded();
+        drop(editable);
+        assert!(!snapshot.IsMutable());
+        assert_eq!(live(), with_handle);
+        drop(snapshot);
         assert_eq!(live(), 0);
     }
 
@@ -676,13 +696,20 @@ impl ImmutableCSSPropertyValueSet {
 impl MutableCSSPropertyValueSet {
     // cpp: css_property_value_set.cc:96-107
     pub fn new(mode: CSSParserMode) -> Self {
+        Self::new_in(mode, Default::default())
+    }
+    pub fn new_in(mode: CSSParserMode, owner: memory_allocator::MemoryAllocator) -> Self {
         Self {
             set: CSSPropertyValueSet {
                 state: CSSPropertyValueSetState::MutableBase(mode),
-                properties: Vec::new_in(Default::default()),
+                properties: Vec::new_in(owner),
             },
             cssom_wrapper_: None,
         }
+    }
+    pub fn IntoShared(self) -> MutablePropertySetRef {
+        let owner = self.properties.allocator().clone();
+        Rc::new_in(std::cell::RefCell::new(self), owner)
     }
     pub fn FromProperties(properties: &[CSSPropertyValue]) -> Self {
         let mut set = Self::new(CSSParserMode::kHTMLStandardMode);
@@ -1083,7 +1110,7 @@ impl MutableCSSPropertyValueSet {
     }
     // cpp: css_property_value_set.cc:886-899
     pub fn EnsureCSSStyleDeclaration(
-        owner: &Rc<std::cell::RefCell<Self>>,
+        owner: &MutablePropertySetRef,
         context: Option<&Rc<ExecutionContext>>,
     ) -> Rc<PropertySetCSSStyleDeclaration> {
         if let Some(wrapper) = owner
@@ -1108,28 +1135,38 @@ impl MutableCSSPropertyValueSet {
     }
 }
 
+pub type MutablePropertySetRef =
+    Rc<std::cell::RefCell<MutableCSSPropertyValueSet>, memory_allocator::MemoryAllocator>;
+
+/// One identity shared by the rule, match result and weak cache key.
+/// The handle and its declaration block use the same allocator.
+pub type RulePropertySetRef =
+    Rc<CSSPropertyValueSetRuleHandle, memory_allocator::MemoryAllocator>;
+
 pub enum CSSPropertyValueSetRuleHandle {
     Immutable(PropertySetRef),
-    Mutable(Rc<std::cell::RefCell<MutableCSSPropertyValueSet>>),
+    Mutable(MutablePropertySetRef),
 }
 #[allow(non_snake_case)]
 impl CSSPropertyValueSetRuleHandle {
-    pub fn FromImmutable(set: PropertySetRef) -> Rc<Self> {
+    pub fn FromImmutable(set: PropertySetRef) -> RulePropertySetRef {
         assert!(!set.IsMutable());
-        Rc::new(Self::Immutable(set))
+        let owner = Rc::allocator(&set).clone();
+        Rc::new_in(Self::Immutable(set), owner)
     }
 
     // cpp: css_property_value_set.cc:61-73. The rule-layer handle retains
     // identity for immutable stores and snapshots mutable stores.
-    pub fn ImmutableCopyIfNeeded(self: &Rc<Self>) -> Rc<Self> {
+    pub fn ImmutableCopyIfNeeded(self: &RulePropertySetRef) -> RulePropertySetRef {
         match self.as_ref() {
             Self::Immutable(_) => self.clone(),
             Self::Mutable(set) => {
                 let set = set.borrow();
-                Self::FromImmutable(ImmutableCSSPropertyValueSet::Create(
+                Self::FromImmutable(ImmutableCSSPropertyValueSet::CreateIn(
                     set.Properties(),
                     set.CssParserMode(),
                     false,
+                    set.properties.allocator(),
                 ))
             }
         }
@@ -1150,19 +1187,18 @@ impl CSSPropertyValueSetRuleHandle {
     pub fn IsMutable(&self) -> bool {
         matches!(self, Self::Mutable(_))
     }
-    pub fn MutableCopy(&self) -> Rc<std::cell::RefCell<MutableCSSPropertyValueSet>> {
+    pub fn MutableCopy(&self) -> MutablePropertySetRef {
         let copy = match self {
             Self::Immutable(set) => set.MutableCopy(),
             Self::Mutable(set) => set.borrow().MutableCopy(),
         };
-        Rc::new(std::cell::RefCell::new(copy))
+        copy.IntoShared()
     }
-    pub fn FromMutable(set: Rc<std::cell::RefCell<MutableCSSPropertyValueSet>>) -> Rc<Self> {
-        Rc::new(Self::Mutable(set))
+    pub fn FromMutable(set: MutablePropertySetRef) -> RulePropertySetRef {
+        let owner = Rc::allocator(&set).clone();
+        Rc::new_in(Self::Mutable(set), owner)
     }
-    pub fn MutablePropertySet(
-        &self,
-    ) -> Option<Rc<std::cell::RefCell<MutableCSSPropertyValueSet>>> {
+    pub fn MutablePropertySet(&self) -> Option<MutablePropertySetRef> {
         match self {
             Self::Immutable(_) => None,
             Self::Mutable(set) => Some(set.clone()),

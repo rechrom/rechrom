@@ -11,22 +11,22 @@
 
 #![allow(non_snake_case)]
 
+use style_parser::css_property_value_set::RulePropertySetRef;
 use crate::css_property_value_set::{
     CSSPropertyValueSetRuleHandle,
-    MutableCSSPropertyValueSet,
+    MutablePropertySetRef,
 };
 use crate::style_rule::RuleType;
 use std::cell::RefCell;
-use std::rc::Rc;
 
 // cpp: style_rule_function_declarations.h:15-45
 pub struct StyleRuleFunctionDeclarations {
-    properties_: RefCell<Rc<CSSPropertyValueSetRuleHandle>>,
+    properties_: RefCell<RulePropertySetRef>,
 }
 
 impl StyleRuleFunctionDeclarations {
     // cpp: style_rule_function_declarations.h:18-19
-    pub fn new(properties: Rc<CSSPropertyValueSetRuleHandle>) -> Self {
+    pub fn new(properties: RulePropertySetRef) -> Self {
         Self {
             properties_: RefCell::new(properties),
         }
@@ -37,12 +37,12 @@ impl StyleRuleFunctionDeclarations {
     }
 
     // cpp: style_rule_function_declarations.h:24
-    pub fn Properties(&self) -> Rc<CSSPropertyValueSetRuleHandle> {
+    pub fn Properties(&self) -> RulePropertySetRef {
         self.properties_.borrow().clone()
     }
 
     // cpp: style_rule_function_declarations.h:26-31
-    pub fn MutableProperties(&self) -> Rc<RefCell<MutableCSSPropertyValueSet>> {
+    pub fn MutableProperties(&self) -> MutablePropertySetRef {
         let current = self.properties_.borrow().clone();
         if !current.IsMutable() {
             *self.properties_.borrow_mut() =

@@ -15,7 +15,7 @@ use foundation::{Length, LengthType};
 use memory_allocator::MemoryAllocator;
 use std::cell::OnceCell;
 use std::rc::Rc;
-use crate::css_property_value_set::MutableCSSPropertyValueSet;
+use crate::css_property_value_set::MutablePropertySetRef;
 
 mod counter_value;
 pub use counter_value::{counter, CSSCounterValue};
@@ -2407,15 +2407,14 @@ pub fn alternate(function_id: CSSValueID, aliases: Vec<ValueRef>) -> ValueRef {
 pub struct PropertySetCSSStyleDeclaration {
     execution_context:
         Option<Rc<crate::execution_context::ExecutionContext>>,
-    pub(crate) properties:
-        Rc<std::cell::RefCell<MutableCSSPropertyValueSet>>,
+    pub(crate) properties: MutablePropertySetRef,
 }
 impl PropertySetCSSStyleDeclaration {
     // cpp: css_property_value_set.cc:886-899 (MakeGarbageCollected<
     // PropertySetCSSStyleDeclaration>(execution_context, *this)).
     pub fn new(
         context: Option<&Rc<crate::execution_context::ExecutionContext>>,
-        set: Rc<std::cell::RefCell<MutableCSSPropertyValueSet>>,
+        set: MutablePropertySetRef,
     ) -> Rc<Self> {
         Rc::new(Self {
             properties: set,
@@ -2430,9 +2429,7 @@ impl PropertySetCSSStyleDeclaration {
             .filter(|context| !context.IsContextDestroyed())
             .cloned()
     }
-    pub fn PropertySetOwner(
-        &self,
-    ) -> Rc<std::cell::RefCell<MutableCSSPropertyValueSet>> {
+    pub fn PropertySetOwner(&self) -> MutablePropertySetRef {
         self.properties.clone()
     }
 }

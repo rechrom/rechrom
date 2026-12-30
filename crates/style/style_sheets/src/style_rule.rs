@@ -29,6 +29,7 @@
 
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
 
+use style_parser::css_property_value_set::RulePropertySetRef;
 use style_parser::css_value::ValueRef;
 use crate::css_at_rule_id::CSSAtRuleID;
 use crate::css_markup::SerializeIdentifierTo;
@@ -118,7 +119,7 @@ type StyleRuleLocation = Unavailable;
 
 // cpp: css_property_value_set.cc:874-876 MutableCopy, as the rule classes call it: the
 // rule keeps a handle to the new mutable store.
-fn MutableCopy(properties: &CSSPropertyValueSet) -> Rc<CSSPropertyValueSet> {
+fn MutableCopy(properties: &CSSPropertyValueSet) -> RulePropertySetRef {
     CSSPropertyValueSetRuleHandle::FromMutable(properties.MutableCopy())
 }
 
@@ -484,7 +485,7 @@ pub struct StyleRule {
     // Shared with the `&` selectors of nested rules, which store this Rc as
     // their parent (CSSSelector::ParentRule, css_selector.h:975 parent_rule_).
     selectors_: CSSSelectorListRef,
-    properties_: RefCell<Option<Rc<CSSPropertyValueSet>>>,
+    properties_: RefCell<Option<RulePropertySetRef>>,
     lazy_state_: RefCell<Option<Rc<CSSLazyParsingState>>>,
     child_rules_: RefCell<Option<Vec<StyleRuleBaseRef>>>,
     mixin_parameter_bindings_: style_model::css_module_storage!(Mixins, Option<Rc<MixinParameterBindings>>),
@@ -500,7 +501,7 @@ impl StyleRule {
     // cpp: style_rule.h:207-261; style_rule.cc:482-517
     pub fn Create(
         selectors: CSSSelectorList,
-        properties: Rc<CSSPropertyValueSet>,
+        properties: RulePropertySetRef,
         mut mixin_parameter_bindings: Option<Rc<MixinParameterBindings>>,
     ) -> Self {
         Self {
@@ -549,7 +550,7 @@ impl StyleRule {
         }
     }
     // cpp: style_rule.h:265-268
-    pub fn SetProperties(&self, properties: Rc<CSSPropertyValueSet>) {
+    pub fn SetProperties(&self, properties: RulePropertySetRef) {
         debug_assert!(self.properties_.borrow().is_none());
         *self.properties_.borrow_mut() = Some(properties);
     }
@@ -595,7 +596,7 @@ impl StyleRule {
         self.selectors_.SelectorsText()
     }
     // cpp: style_rule.cc:520-527
-    pub fn Properties(&self) -> Rc<CSSPropertyValueSet> {
+    pub fn Properties(&self) -> RulePropertySetRef {
         if self.properties_.borrow().is_none() {
             let state = self.lazy_state_.borrow();
             let state = state
@@ -609,7 +610,7 @@ impl StyleRule {
         Rc::clone(self.properties_.borrow().as_ref().unwrap())
     }
     // cpp: style_rule.cc:542-548
-    pub fn MutableProperties(&self) -> Rc<CSSPropertyValueSet> {
+    pub fn MutableProperties(&self) -> RulePropertySetRef {
         let properties = self.Properties();
         if !properties.IsMutable() {
             *self.properties_.borrow_mut() = Some(MutableCopy(&properties));
@@ -737,7 +738,7 @@ impl StyleRuleCondition {
 
 // cpp: style_rule.h:362-397,468-508; style_rule.cc:823-881,978-1013
 // The base pointer changes to a MutableCopy only when the real store is immutable.
-fn EnsureMutable(properties: &mut Rc<CSSPropertyValueSet>) -> Rc<CSSPropertyValueSet> {
+fn EnsureMutable(properties: &mut RulePropertySetRef) -> RulePropertySetRef {
     if !properties.IsMutable() {
         *properties = MutableCopy(properties);
     }
@@ -747,10 +748,10 @@ fn EnsureMutable(properties: &mut Rc<CSSPropertyValueSet>) -> Rc<CSSPropertyValu
 
 // cpp: style_rule.h:362-374; style_rule.cc:867-879
 pub struct StyleRuleFontFace {
-    properties_: Rc<CSSPropertyValueSet>,
+    properties_: RulePropertySetRef,
 }
 impl StyleRuleFontFace {
-    pub fn new(properties: Rc<CSSPropertyValueSet>) -> Self {
+    pub fn new(properties: RulePropertySetRef) -> Self {
         Self {
             properties_: properties,
         }
@@ -761,17 +762,20 @@ impl StyleRuleFontFace {
     pub fn Properties(&self) -> &CSSPropertyValueSet {
         &self.properties_
     }
-    pub fn MutableProperties(&mut self) -> Rc<CSSPropertyValueSet> {
+    pub(crate) fn SharedProperties(&self) -> RulePropertySetRef {
+        self.properties_.clone()
+    }
+    pub fn MutableProperties(&mut self) -> RulePropertySetRef {
         EnsureMutable(&mut self.properties_)
     }
 }
 // cpp: style_rule.h:376-393; style_rule.cc:823-860
 pub struct StyleRuleProperty {
     name_: String,
-    properties_: Rc<CSSPropertyValueSet>,
+    properties_: RulePropertySetRef,
 }
 impl StyleRuleProperty {
-    pub fn new(name: String, properties: Rc<CSSPropertyValueSet>) -> Self {
+    pub fn new(name: String, properties: RulePropertySetRef) -> Self {
         Self {
             name_: name,
             properties_: properties,
@@ -783,7 +787,7 @@ impl StyleRuleProperty {
     pub fn Properties(&self) -> &CSSPropertyValueSet {
         &self.properties_
     }
-    pub fn MutableProperties(&mut self) -> Rc<CSSPropertyValueSet> {
+    pub fn MutableProperties(&mut self) -> RulePropertySetRef {
         EnsureMutable(&mut self.properties_)
     }
     pub fn GetName(&self) -> &String {
@@ -880,13 +884,13 @@ impl StyleRuleLayerStatement {
 // cpp: style_rule.h:468-489; style_rule.cc:978-990
 pub struct StyleRulePage {
     group_: StyleRuleGroup,
-    properties_: Rc<CSSPropertyValueSet>,
+    properties_: RulePropertySetRef,
     selector_list_: CSSSelectorListRef,
 }
 impl StyleRulePage {
     pub fn new(
         selector_list: CSSSelectorListRef,
-        properties: Rc<CSSPropertyValueSet>,
+        properties: RulePropertySetRef,
         child_rules: Vec<StyleRuleBaseRef>,
     ) -> Self {
         Self {
@@ -904,7 +908,7 @@ impl StyleRulePage {
     pub fn Properties(&self) -> &CSSPropertyValueSet {
         &self.properties_
     }
-    pub fn MutableProperties(&mut self) -> Rc<CSSPropertyValueSet> {
+    pub fn MutableProperties(&mut self) -> RulePropertySetRef {
         EnsureMutable(&mut self.properties_)
     }
     pub fn WrapperAdoptSelectorList(&mut self, selectors: CSSSelectorListRef) {
@@ -914,10 +918,10 @@ impl StyleRulePage {
 // cpp: style_rule.h:491-507; style_rule.cc:998-1013
 pub struct StyleRulePageMargin {
     id_: CSSAtRuleID,
-    properties_: Rc<CSSPropertyValueSet>,
+    properties_: RulePropertySetRef,
 }
 impl StyleRulePageMargin {
-    pub fn new(id: CSSAtRuleID, properties: Rc<CSSPropertyValueSet>) -> Self {
+    pub fn new(id: CSSAtRuleID, properties: RulePropertySetRef) -> Self {
         Self {
             id_: id,
             properties_: properties,
@@ -932,7 +936,7 @@ impl StyleRulePageMargin {
     pub fn Properties(&self) -> &CSSPropertyValueSet {
         &self.properties_
     }
-    pub fn MutableProperties(&mut self) -> Rc<CSSPropertyValueSet> {
+    pub fn MutableProperties(&mut self) -> RulePropertySetRef {
         EnsureMutable(&mut self.properties_)
     }
 }

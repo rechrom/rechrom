@@ -11,6 +11,7 @@
 // (style_resolver.cc:1566-1595).
 #![allow(non_snake_case)]
 
+use memory_allocator::{AllocatedString, MemoryAllocator};
 use style_parser::css_value::ValueRef;
 use super::*;
 
@@ -93,14 +94,14 @@ impl<'d> StyleResolver<'d> {
     pub(super) fn NewMutableCSSPropertyValueSet(
         &self,
         mode: CSSParserMode,
-    ) -> Rc<Rc<CSSPropertyValueSetRuleHandle>> {
-        let mutable = Rc::new(RefCell::new(MutableCSSPropertyValueSet::new(mode)));
-        Rc::new(CSSPropertyValueSetRuleHandle::FromMutable(mutable))
+    ) -> RulePropertySetRef {
+        let mutable = MutableCSSPropertyValueSet::new_in(mode, self.declarations.owner.clone());
+        CSSPropertyValueSetRuleHandle::FromMutable(mutable.IntoShared())
     }
 
     // cpp: CSSPropertyValueSet::IsEmpty.
-    pub(super) fn PropertyValueSetIsEmpty(&self, set: &Rc<CSSPropertyValueSetRuleHandle>) -> bool {
-        match set.as_ref() {
+    pub(super) fn PropertyValueSetIsEmpty(&self, set: &CSSPropertyValueSetRuleHandle) -> bool {
+        match set {
             CSSPropertyValueSetRuleHandle::Immutable(v) => v.Properties().is_empty(),
             CSSPropertyValueSetRuleHandle::Mutable(v) => v.borrow().Properties().is_empty(),
         }
@@ -109,14 +110,14 @@ impl<'d> StyleResolver<'d> {
     // cpp: MutableCSSPropertyValueSet::SetLonghandProperty(id, identifier).
     pub(super) fn SetLonghandProperty(
         &self,
-        set: &Rc<CSSPropertyValueSetRuleHandle>,
+        set: &CSSPropertyValueSetRuleHandle,
         property: CSSPropertyID,
         value: CSSValueID,
     ) {
         if !CSS_REGISTRY.HasBuiltin(property) {
             return;
         }
-        let CSSPropertyValueSetRuleHandle::Mutable(set) = set.as_ref() else {
+        let CSSPropertyValueSetRuleHandle::Mutable(set) = set else {
             self.unsupported("immutable-declaration-cache");
             return;
         };
@@ -127,12 +128,12 @@ impl<'d> StyleResolver<'d> {
     // cpp: MutableCSSPropertyValueSet::SetProperty(id, value, important).
     pub(super) fn SetProperty(
         &self,
-        set: &Rc<CSSPropertyValueSetRuleHandle>,
+        set: &CSSPropertyValueSetRuleHandle,
         property: CSSPropertyID,
         value: &ValueRef,
         important: bool,
     ) {
-        let CSSPropertyValueSetRuleHandle::Mutable(set) = set.as_ref() else {
+        let CSSPropertyValueSetRuleHandle::Mutable(set) = set else {
             self.unsupported("base:immutable-declaration-cache");
             return;
         };
@@ -148,7 +149,7 @@ impl<'d> StyleResolver<'d> {
     /// origin. Invalid attribute values are ignored by the source parser.
     fn AddPresentationAttributeProperty(
         &self,
-        properties: &Rc<CSSPropertyValueSetRuleHandle>,
+        properties: &CSSPropertyValueSetRuleHandle,
         property: CSSPropertyID,
         value: &str,
     ) {
@@ -163,7 +164,7 @@ impl<'d> StyleResolver<'d> {
         ) else {
             return;
         };
-        let CSSPropertyValueSetRuleHandle::Mutable(properties) = properties.as_ref() else {
+        let CSSPropertyValueSetRuleHandle::Mutable(properties) = properties else {
             self.unsupported("base:immutable-presentation-attribute-style");
             return;
         };
@@ -181,7 +182,7 @@ impl<'d> StyleResolver<'d> {
     /// or % length to the presentation-attribute style.
     fn AddHTMLLengthPresentationAttribute(
         &self,
-        properties: &Rc<CSSPropertyValueSetRuleHandle>,
+        properties: &CSSPropertyValueSetRuleHandle,
         property: CSSPropertyID,
         value: &str,
         allow_percentage: bool,
@@ -259,7 +260,7 @@ impl<'d> StyleResolver<'d> {
         attribute_name: &str,
         value: &str,
         other_attribute: &dyn Fn(&str) -> Option<String>,
-        properties: &Rc<CSSPropertyValueSetRuleHandle>,
+        properties: &CSSPropertyValueSetRuleHandle,
     ) {
         let length = |this: &Self, property, percentages, zero| {
             this.AddHTMLLengthPresentationAttribute(properties, property, value, percentages, zero)
@@ -802,14 +803,14 @@ impl<'d> StyleResolver<'d> {
 
     fn SetMathMLLengthPresentationAttribute(
         &self,
-        properties: &Rc<CSSPropertyValueSetRuleHandle>,
+        properties: &CSSPropertyValueSetRuleHandle,
         property: CSSPropertyID,
         value: ValueRef,
     ) {
         if !CSS_REGISTRY.HasBuiltin(property) {
             return;
         }
-        let CSSPropertyValueSetRuleHandle::Mutable(properties) = properties.as_ref() else {
+        let CSSPropertyValueSetRuleHandle::Mutable(properties) = properties else {
             self.unsupported("base:immutable-presentation-attribute-style");
             return;
         };
@@ -908,7 +909,7 @@ impl<'d> StyleResolver<'d> {
     pub(super) fn PresentationAttributeStyle(
         &self,
         element: usize,
-    ) -> Option<Rc<Rc<CSSPropertyValueSetRuleHandle>>> {
+    ) -> Option<RulePropertySetRef> {
         let cache = self.declarations.presentation_attributes.first()?;
         let node = self.document.Node(element);
         let namespace = node.Namespace();
@@ -959,7 +960,7 @@ impl<'d> StyleResolver<'d> {
         // resolution; never replay its partial style from the cache.
         if clean_before && self.failures.borrow().is_empty() {
             cache.borrow_mut()
-                .Insert(hash, key.ToEntry(style.clone()));
+                .Insert(hash, key.ToEntry(style.clone(), &self.declarations.owner));
         }
         style
     }
@@ -967,7 +968,7 @@ impl<'d> StyleResolver<'d> {
     fn CreatePresentationAttributeStyle(
         &self,
         element: usize,
-    ) -> Option<Rc<Rc<CSSPropertyValueSetRuleHandle>>> {
+    ) -> Option<RulePropertySetRef> {
         let node = self.document.Node(element);
         let has_html_presentation_attribute = node.Namespace() == DOMNamespace::kHTML
             && node.AttributesWithoutUpdate().iter().any(|attribute| {
@@ -1025,7 +1026,7 @@ impl<'d> StyleResolver<'d> {
             // retained property-set owner as other presentational hints. Do
             // not bypass MatchPresentationalHints or repair fill/stroke after
             // the cascade: author rules must override these declarations.
-            if let CSSPropertyValueSetRuleHandle::Mutable(set) = properties.as_ref().as_ref() {
+            if let CSSPropertyValueSetRuleHandle::Mutable(set) = properties.as_ref() {
                 let mut set = set.borrow_mut();
                 for property in crate::svg_presentation_attributes::CollectPresentationAttributes(
                     self.document,
@@ -1206,7 +1207,7 @@ impl<'d> StyleResolver<'d> {
     pub(super) fn AdditionalPresentationAttributeStyle(
         &self,
         element: usize,
-    ) -> Option<Rc<Rc<CSSPropertyValueSetRuleHandle>>> {
+    ) -> Option<RulePropertySetRef> {
         let cache = self.declarations.table_cell_padding.first()?;
         let node = self.document.Node(element);
         if node.Namespace() != DOMNamespace::kHTML || !matches!(node.Name(), "td" | "th") {
@@ -1303,20 +1304,21 @@ impl<'d> StyleResolver<'d> {
 /// (see StyleResolver::PresentationAttributeStyle). One entry per hash, a
 /// colliding key is not cached, and the cache is cleared past
 /// kPresentationAttributeCacheMaximumSize entries, as in Blink.
-#[derive(Default)]
 pub(super) struct PresentationAttributeCache {
-    entries: std::collections::HashMap<u64, PresentationAttributeCacheEntry>,
+    entries: std::collections::HashMap<
+        u64, PresentationAttributeCacheEntry, std::hash::RandomState, MemoryAllocator,
+    >,
 }
 
 pub(super) struct PresentationAttributeCacheEntry {
     namespace: DOMNamespace,
-    tag_name: std::string::String,
+    tag_name: AllocatedString,
     // (namespace URI, local name, value) of every attribute but `style`, in
     // attribute order (later presentation hints override earlier ones).
-    attributes: Vec<(std::string::String, std::string::String, std::string::String)>,
+    attributes: Vec<(AllocatedString, AllocatedString, AllocatedString), MemoryAllocator>,
     direction: Option<TextDirection>,
     outermost_svg: bool,
-    pub(super) value: Option<Rc<Rc<CSSPropertyValueSetRuleHandle>>>,
+    pub(super) value: Option<RulePropertySetRef>,
 }
 
 struct PresentationAttributeCacheKey<'k> {
@@ -1357,21 +1359,21 @@ impl PresentationAttributeCacheKey<'_> {
 
     fn ToEntry(
         &self,
-        value: Option<Rc<Rc<CSSPropertyValueSetRuleHandle>>>,
+        value: Option<RulePropertySetRef>,
+        owner: &MemoryAllocator,
     ) -> PresentationAttributeCacheEntry {
+        let mut attributes = Vec::with_capacity_in(self.attributes.len(), owner.clone());
+        attributes.extend(self.KeyAttributes().map(|attribute| {
+            (
+                AllocatedString::copy_in(&attribute.namespace_uri, owner),
+                AllocatedString::copy_in(&attribute.local_name, owner),
+                AllocatedString::copy_in(&attribute.value, owner),
+            )
+        }));
         PresentationAttributeCacheEntry {
             namespace: self.namespace,
-            tag_name: self.tag_name.to_owned(),
-            attributes: self
-                .KeyAttributes()
-                .map(|attribute| {
-                    (
-                        attribute.namespace_uri.clone(),
-                        attribute.local_name.clone(),
-                        attribute.value.clone(),
-                    )
-                })
-                .collect(),
+            tag_name: AllocatedString::copy_in(self.tag_name, owner),
+            attributes,
             direction: self.direction,
             outermost_svg: self.outermost_svg,
             value,
@@ -1404,6 +1406,12 @@ impl PresentationAttributeCache {
     // cpp: presentation_attribute_style.cc:173
     // kPresentationAttributeCacheMaximumSize.
     const kMaximumSize: usize = 4096;
+
+    pub(super) fn new_in(owner: MemoryAllocator) -> Self {
+        Self {
+            entries: std::collections::HashMap::with_hasher_in(Default::default(), owner),
+        }
+    }
 
     fn Get(&self, hash: u64) -> Option<&PresentationAttributeCacheEntry> {
         self.entries.get(&hash)

@@ -42,6 +42,7 @@
 // requests kCollectingCSSRules or passes a usage tracker.
 #![allow(non_snake_case, non_camel_case_types)]
 
+use style_parser::css_property_value_set::RulePropertySetRef;
 use style_model::css_registry::{CSSModule, CSS_REGISTRY};
 use crate::container_query_evaluator::{
     ApplyContainerUnitDependencies, ContainerQueryEvaluator, ContainerSelector,
@@ -918,7 +919,7 @@ impl<'a, 'd> ElementRuleCollector<'a, 'd> {
     // cpp: element_rule_collector.cc:492-545
     pub fn AddElementStyleProperties(
         &mut self,
-        set: Option<Rc<CSSPropertyValueSet>>,
+        set: Option<RulePropertySetRef>,
         origin: CascadeOrigin,
         cacheable: bool,
         inline: bool,
@@ -1704,7 +1705,7 @@ pub struct SerializationDeclaration {
     #[cfg(feature = "inspector")]
     pub rule: StyleRuleRef,
     pub origin: CascadeOrigin,
-    pub properties: Rc<style_parser::css_property_value_set::CSSPropertyValueSetRuleHandle>,
+    pub properties: RulePropertySetRef,
 }
 
 pub struct RuleMatchCollection {

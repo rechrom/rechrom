@@ -39,6 +39,8 @@ use style_parser::css_property_value_set::{CSSPropertyValueSet, CSSPropertyValue
 // Kept: Blink CSSPropertyValueSet is virtual (Immutable/Mutable subclasses);
 // matched sets arrive as the plain set (inline style, presentation hints) or
 // as a rule's Immutable/Mutable handle.
+pub type MatchedPropertySetRef = Rc<dyn MatchedPropertySet, memory_allocator::MemoryAllocator>;
+
 pub trait MatchedPropertySet {
     fn AsAny(&self) -> &dyn std::any::Any;
     fn Equals(&self, other: &dyn MatchedPropertySet) -> bool;
@@ -182,14 +184,14 @@ pub struct MatchedPropertiesHash {
 // cpp: match_result.h:49-102
 #[derive(Clone)]
 pub struct MatchedProperties {
-    pub properties: Rc<dyn MatchedPropertySet>,
+    pub properties: MatchedPropertySetRef,
     mixin_parameter_bindings: style_model::css_module_storage!(Mixins, Option<Rc<MixinParameterBindings>>),
     pub data_: MatchedPropertiesData,
 }
 
 impl MatchedProperties {
     pub fn new(
-        properties: Rc<dyn MatchedPropertySet>,
+        properties: MatchedPropertySetRef,
         mut mixin_parameter_bindings: Option<Rc<MixinParameterBindings>>,
         data: MatchedPropertiesData,
     ) -> Self {
@@ -294,7 +296,7 @@ impl MatchResult {
     // cpp: match_result.cc:49-82
     pub fn AddMatchedProperties(
         &mut self,
-        properties: Rc<dyn MatchedPropertySet>,
+        properties: MatchedPropertySetRef,
         mixin_parameter_bindings: Option<Rc<MixinParameterBindings>>,
         mut data: MatchedPropertiesData,
     ) {
@@ -325,7 +327,7 @@ impl MatchResult {
     /// the remaining UA/author rules (style_resolver.cc:593-602,1767-1778).
     pub fn PrependMatchedProperties(
         &mut self,
-        properties: Rc<dyn MatchedPropertySet>,
+        properties: MatchedPropertySetRef,
         mixin_parameter_bindings: Option<Rc<MixinParameterBindings>>,
         mut data: MatchedPropertiesData,
     ) {
@@ -558,10 +560,10 @@ mod tests {
         result.AddFlags(MatchFlag::kAffectedByHover as MatchFlags);
         result.AddCustomHighlightName(AtomicString::from_str("mark"));
 
-        let properties: Rc<dyn MatchedPropertySet> = Rc::new(PropertySet {
+        let properties: MatchedPropertySetRef = Rc::new_in(PropertySet {
             hash: 0x55,
             modified: false,
-        });
+        }, Default::default());
         let bindings = Rc::new(MixinParameterBindings::new(
             Default::default(),
             Default::default(),
@@ -595,10 +597,10 @@ mod tests {
     #[test]
     fn modified_property_set_disables_matched_properties_cache() {
         let mut result = MatchResult::default();
-        let properties: Rc<dyn MatchedPropertySet> = Rc::new(PropertySet {
+        let properties: MatchedPropertySetRef = Rc::new_in(PropertySet {
             hash: 7,
             modified: true,
-        });
+        }, Default::default());
         let mut data = MatchedPropertiesData::default();
         data.origin = CascadeOrigin::kUserAgent;
         result.AddMatchedProperties(properties, None, data);

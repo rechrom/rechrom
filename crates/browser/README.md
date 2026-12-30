@@ -340,6 +340,9 @@ The document also provides these owners.
 - `MatchedProperties` owns the document's style cache table, weak lookup
   keys, entry lists and shared entry records. Referenced styles and rule
   data keep their original owners through cache hits and eviction.
+  Its `PresentationAttributes` child accounts for cached HTML and SVG
+  presentation hints, their key strings and attribute vectors, shared cell
+  padding, and synthesized direction and forced-color declarations.
 - `ResolvedStyle` owns shared element and pseudo-element style snapshots.
   Readers can retain a snapshot across invalidation until their last drop.
 - `Bindings` owns the document's prototype and method tables, live collection
@@ -357,14 +360,16 @@ to shared UA sheets. The shared cache keeps the parsed rules and any
 indexes retained by the sheets themselves. Each branch has three children.
 
 - `ParsedRules` owns the shared rule and selector list headers, style rules,
-  immutable property sets, the main selector arrays, typed property vectors,
+  immutable property sets, their rule handles, the main selector arrays, typed property vectors,
   sheet rule lists, projection indexes, declaration snapshots, selector ranges, source extents,
   diagnostics, rule map storage, vector buckets, attribute invalidation
   indexes and selector invalidation sets. CSS declarations pass this owner
   to their token stream for non-pooled numbers, colors, strings, lists,
   function arguments and other typed values. Shorthand longhands can share
-  a single value. Cloning a reference leaves its allocation with the sheet
-  until the last reference is released. The keyword and small-number pools
+  a single value. Editing a rule and freezing a new snapshot preserve the
+  declaration allocator. Match results share the rule handle. A weak cache
+  key can retain its allocation after the last strong reference drops, while
+  the declaration data can already be freed. The keyword and small-number pools
   are independent of every document and stay outside this branch.
   A document's matching index
   uses its own allocator even when matching a shared user-agent sheet.

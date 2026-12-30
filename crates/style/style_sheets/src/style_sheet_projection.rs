@@ -9,6 +9,7 @@
 //! property stores; no projection rediscovers syntax from the author source.
 #![allow(non_snake_case)]
 
+use style_parser::css_property_value_set::RulePropertySetRef;
 use style_parser::css_value::ValueRef;
 use crate::css_property_value_set::PropertySetRef;
 use style_model::css_registry::{CSSModule, CSS_REGISTRY};
@@ -408,23 +409,16 @@ pub enum CSSInlineDeclarationMutation {
 pub struct ParsedInlineStyle {
     mode: crate::parser::css_parser_mode::CSSParserMode,
     properties: PropertySetRef,
-    declarations:
-        std::cell::OnceCell<Rc<Rc<CSSPropertyValueSetRuleHandle>>>,
+    declarations: std::cell::OnceCell<RulePropertySetRef>,
 }
 
 impl ParsedInlineStyle {
     pub fn Properties(&self) -> PropertySetRef {
         self.properties.clone()
     }
-    pub fn Declarations(
-        &self,
-    ) -> Rc<Rc<CSSPropertyValueSetRuleHandle>> {
+    pub fn Declarations(&self) -> RulePropertySetRef {
         self.declarations
-            .get_or_init(|| {
-                Rc::new(CSSPropertyValueSetRuleHandle::FromImmutable(
-                    self.properties.clone(),
-                ))
-            })
+            .get_or_init(|| CSSPropertyValueSetRuleHandle::FromImmutable(self.properties.clone()))
             .clone()
     }
 }
@@ -510,7 +504,8 @@ fn ResolveInlineStyleInternal(
         // Element::EnsureMutableInlineStyle creates an empty store directly;
         // no source needs tokenizing before the first CSSOM property write.
         trace.set("empty_init", 1.0);
-        crate::css_property_value_set::ImmutableCSSPropertyValueSet::Create(&[], mode, false)
+        let owner = context.map(|context| context.DeclarationAllocator().clone()).unwrap_or_default();
+        crate::css_property_value_set::ImmutableCSSPropertyValueSet::CreateIn(&[], mode, false, &owner)
     } else if let Some(context) = context {
         context.ParseInline(style.SourceTextValue())
     } else {
@@ -676,7 +671,8 @@ pub fn SetInlineCSSText(
     // MutableCSSPropertyValueSet::ParseDeclarationList clears the set and
     // parses the whole list with the declaration's parser mode.
     let properties = if text.is_empty() {
-        crate::css_property_value_set::ImmutableCSSPropertyValueSet::Create(&[], mode, false)
+        let owner = context.map(|context| context.DeclarationAllocator().clone()).unwrap_or_default();
+        crate::css_property_value_set::ImmutableCSSPropertyValueSet::CreateIn(&[], mode, false, &owner)
     } else if let Some(context) = context {
         context.ParseInline(&source)
     } else {

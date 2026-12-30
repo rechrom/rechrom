@@ -672,6 +672,12 @@ fn translated_svg_presentation_attributes_reach_computed_style_style() {
     );
     let initial = InitialStyleForDocument(&media, ColorSchemeSettings::default());
     let empty = rule_set("", &media);
+    let allocator = memory_allocator::MemoryAllocator::new("PresentationAttributes");
+    let declarations = Rc::new(StyleResolverDeclarationCache::new_in(
+        Default::default(), allocator.clone(),
+    ));
+    let mut collaborators = StyleResolverInputs::ordinary(media.em_size);
+    collaborators.declarations = Some(declarations.clone());
     let output = StyleResolver::ResolveStyleForElement(BaseStyleInputs {
         matching: RuleMatchingInputs {
             document: owner.GetDocument(),
@@ -683,7 +689,7 @@ fn translated_svg_presentation_attributes_reach_computed_style_style() {
             author_rule_sets: Rc::new(Vec::new()),
         },
         parent: Some(initial),
-        collaborators: StyleResolverInputs::ordinary(media.em_size),
+        collaborators,
     })
     .expect("SVG hints must stay on the translated resolver path");
     let style = unsafe { &*output.style.Get() };
@@ -699,6 +705,10 @@ fn translated_svg_presentation_attributes_reach_computed_style_style() {
     assert_eq!(style.StrokeWidth().length().Pixels(), 2.0);
     assert_eq!(style.CapStyle(), foundation::LineCap::kRoundCap);
     assert_eq!(style.Transform().size(), 1);
+    drop(output);
+    assert!(allocator.stats().unwrap().live_bytes > 0);
+    drop(declarations);
+    assert_eq!(allocator.stats().unwrap().live_bytes, 0);
 }
 
 #[test]

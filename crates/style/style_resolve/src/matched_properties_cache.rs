@@ -45,7 +45,7 @@ use std::cell::Cell;
 use std::rc::{Rc, Weak};
 // cpp: matched_properties_cache.h:52-57
 pub struct CachedMatchedPropertiesKey {
-    properties: Weak<dyn MatchedPropertySet>,
+    properties: Weak<dyn MatchedPropertySet, MemoryAllocator>,
     mixin_parameter_bindings: style_model::css_module_storage!(Mixins, Option<Weak<MixinParameterBindings>>),
     data: MatchedPropertiesData,
 }

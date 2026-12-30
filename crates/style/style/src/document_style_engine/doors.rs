@@ -317,8 +317,9 @@ impl DocumentStyleEngine {
         let cssom_document =
             Rc::new(crate::cssom_execution_context::DocumentCSSOMSource::default());
         let declarations = Rc::new(
-            crate::resolver::style_resolver::StyleResolverDeclarationCache::new(
+            crate::resolver::style_resolver::StyleResolverDeclarationCache::new_in(
                 cssom_document.clone(),
+                owner.GetDocument().MatchedPropertiesAllocator().child("PresentationAttributes"),
             ),
         );
         Self {

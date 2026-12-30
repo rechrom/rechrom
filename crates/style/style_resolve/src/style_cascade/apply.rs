@@ -6,6 +6,7 @@
 // declarations through the same StyleBuilder without cascading).
 #![allow(non_snake_case)]
 
+use style_parser::css_property_value_set::RulePropertySetRef;
 use style_parser::css_value::ValueRef;
 use super::active_interpolations::ActiveInterpolationsMap;
 use super::StyleCascade;
@@ -125,7 +126,7 @@ thread_local! {
     // process cache; the Rust production path keeps the same immutable typed
     // property-set identity per style thread.
     static DOCUMENT_ELEMENT_USER_AGENT_DECLARATIONS:
-        Rc<CSSPropertyValueSetRuleHandle> = {
+        RulePropertySetRef = {
             let property = CSSPropertyValue::new(
                 &CSSPropertyName::new(CSSPropertyID::kColor),
                 css_values::initial_color(),
@@ -147,7 +148,7 @@ thread_local! {
 // cpp: style_resolver.cc:593-602. StyleResolver::ApplyBaseStyleNoCache
 // (style_resolver.cc:1767-1776) adds it to the cascade's MatchResult for the
 // document element, after the forced-colors declarations.
-pub fn DocumentElementUserAgentDeclarations() -> Rc<CSSPropertyValueSetRuleHandle> {
+pub fn DocumentElementUserAgentDeclarations() -> RulePropertySetRef {
     DOCUMENT_ELEMENT_USER_AGENT_DECLARATIONS.with(Clone::clone)
 }
 

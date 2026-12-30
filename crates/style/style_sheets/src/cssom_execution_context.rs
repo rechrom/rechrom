@@ -53,6 +53,9 @@ impl DocumentCSSOMContext {
     pub fn ParserContext(&self) -> &Rc<CSSParserContext> {
         self.element_sheet.ParserContext()
     }
+    pub(crate) fn DeclarationAllocator(&self) -> &memory_allocator::MemoryAllocator {
+        &self.element_sheet.allocator
+    }
     pub fn InlineMode(&self) -> CSSParserMode {
         if self.is_html_element && !self.in_quirks_mode {
             CSSParserMode::kHTMLStandardMode
@@ -74,11 +77,7 @@ impl DocumentCSSOMContext {
     }
     pub fn EnsurePropertySetDeclaration(
         &self,
-        properties: &Rc<
-            std::cell::RefCell<
-                crate::css_property_value_set::MutableCSSPropertyValueSet,
-            >,
-        >,
+        properties: &crate::css_property_value_set::MutablePropertySetRef,
     ) -> Rc<crate::css_values::PropertySetCSSStyleDeclaration> {
         crate::css_property_value_set::MutableCSSPropertyValueSet::EnsureCSSStyleDeclaration(
             properties,

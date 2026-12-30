@@ -3,6 +3,7 @@
 //! Chromium editing_style.cc:337-416,1198-1227; html_font_element.cc:53-156;
 //! styled_markup_serializer.cc:278-304. Parse once per original attribute
 //! mutation, in the DOM owner; serialization borrows/clones canonical values.
+use style_parser::css_property_value_set::RulePropertySetRef;
 use style_parser::css_value::ValueRef;
 use super::*;
 use style_values::{CSSPropertyID, CSSValueID};
@@ -22,7 +23,7 @@ use style_parser::{
 #[derive(Clone)]
 pub(super) struct SerializationAttributeValues {
     secure: bool,
-    implicit: Option<Rc<CSSPropertyValueSetRuleHandle>>,
+    implicit: Option<RulePropertySetRef>,
     background: Option<ValueRef>,
     // HtmlAttributeEquivalent parses dir independently as direction and
     // unicode-bidi. Keep these separate from serializer wrapping style.
@@ -101,7 +102,10 @@ impl PersistentDocument {
             },
             None,
         );
-        let mut implicit = MutableCSSPropertyValueSet::new(CSSParserMode::kHTMLQuirksMode);
+        let mut implicit = MutableCSSPropertyValueSet::new_in(
+            CSSParserMode::kHTMLQuirksMode,
+            self.MatchedPropertiesAllocator().clone(),
+        );
         let mut background = None;
         let mut direction = None;
         let mut unicode_bidi = None;
@@ -195,9 +199,7 @@ impl PersistentDocument {
             }
         }
         let implicit = (!implicit.Properties().is_empty()).then(|| {
-            Rc::new(CSSPropertyValueSetRuleHandle::Mutable(Rc::new(
-                RefCell::new(implicit),
-            )))
+            CSSPropertyValueSetRuleHandle::FromMutable(implicit.IntoShared())
         });
         *node.serialization_attribute_values.borrow_mut() = Some(SerializationAttributeValues {
             secure,
@@ -212,7 +214,7 @@ impl PersistentDocument {
         &self,
         element: usize,
     ) -> Result<
-        Option<Rc<CSSPropertyValueSetRuleHandle>>,
+        Option<RulePropertySetRef>,
         PropertyParseError,
     > {
         self.EnsureSerializationAttributeValues(element)?;

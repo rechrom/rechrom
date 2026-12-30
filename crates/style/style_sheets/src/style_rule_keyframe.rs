@@ -40,6 +40,7 @@ impl Default for KeyframeOffset {
     }
 }
 
+use style_parser::css_property_value_set::RulePropertySetRef;
 use crate::css_property_value_set::CSSPropertyValueSetRuleHandle;
 use crate::parser::css_parser_context::CSSParserContext;
 use crate::parser::css_parser_impl::CSSParserImpl;
@@ -47,18 +48,17 @@ use crate::css_values::{self as values};
 use crate::parsed_style_sheet::Backend;
 use foundation::String;
 use std::cell::RefCell;
-use std::rc::Rc;
 
 type PropertySet = CSSPropertyValueSetRuleHandle;
 
 // cpp: style_rule_keyframe.h:20-58
 pub struct StyleRuleKeyframe {
-    properties_: RefCell<Rc<PropertySet>>,
+    properties_: RefCell<RulePropertySetRef>,
     keys_: Vec<KeyframeOffset>,
 }
 impl StyleRuleKeyframe {
     // cpp: style_rule_keyframe.cc:15-19
-    pub fn new(keys: Vec<KeyframeOffset>, properties: Rc<PropertySet>) -> Self {
+    pub fn new(keys: Vec<KeyframeOffset>, properties: RulePropertySetRef) -> Self {
         Self {
             properties_: RefCell::new(properties),
             keys_: keys,
@@ -103,12 +103,12 @@ impl StyleRuleKeyframe {
     pub fn Keys(&self) -> &[KeyframeOffset] {
         &self.keys_
     }
-    pub fn Properties(&self) -> Rc<PropertySet> {
+    pub fn Properties(&self) -> RulePropertySetRef {
         self.properties_.borrow().clone()
     }
 
     // cpp: style_rule_keyframe.cc:58-63
-    pub fn MutableProperties(&self) -> Rc<PropertySet> {
+    pub fn MutableProperties(&self) -> RulePropertySetRef {
         let current = self.properties_.borrow().clone();
         if !current.IsMutable() {
             *self.properties_.borrow_mut() = PropertySet::FromMutable(current.MutableCopy());

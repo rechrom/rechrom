@@ -9,11 +9,10 @@
 
 #![allow(non_snake_case)]
 
+use style_parser::css_property_value_set::RulePropertySetRef;
 use crate::style_rule::StyleRuleRef;
 use crate::css_nesting_type::CSSNestingType;
-use crate::css_property_value_set::CSSPropertyValueSetRuleHandle;
 use crate::style_rule::{RuleType, StyleRule};
-use std::rc::Rc;
 
 // cpp: style_rule_nested_declarations.h:27-74
 // This wrapper retains the identity of its non-observable inner StyleRule. The
@@ -44,10 +43,10 @@ impl StyleRuleNestedDeclarations {
     }
 
     // cpp: style_rule_nested_declarations.h:41-48
-    pub fn Properties(&self) -> Rc<CSSPropertyValueSetRuleHandle> {
+    pub fn Properties(&self) -> RulePropertySetRef {
         self.style_rule_.Properties()
     }
-    pub fn MutableProperties(&mut self) -> Rc<CSSPropertyValueSetRuleHandle> {
+    pub fn MutableProperties(&mut self) -> RulePropertySetRef {
         self.style_rule_.MutableProperties()
     }
 

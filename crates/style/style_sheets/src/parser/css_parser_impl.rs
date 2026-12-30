@@ -1090,7 +1090,12 @@ impl CSSParserImpl<'_> {
             None,
             false,
         );
-        CreateCSSPropertyValueSet(&mut parser.parsed_properties_, mode, Some(&document))
+        CreateCSSPropertyValueSetIn(
+            &mut parser.parsed_properties_,
+            mode,
+            Some(&document),
+            &parser.allocator,
+        )
     }
 }
 impl CSSParserImpl<'_> {
@@ -2130,7 +2135,7 @@ impl CSSParserImpl<'_> {
         }
         let mut guard = BlockGuard::new(stream);
         self.ObserveRuleHeaderAndBody(RuleType::kSupports, start, end, guard.Offset());
-        let text = SimplifyWhiteSpace(guard.StringRangeAt(start, end - start));
+        let text = SimplifyWhiteSpace(guard.StringRangeAt(start, end - start), &self.allocator);
         let mut rules = Vec::new();
         self.ConsumeRuleListOrNestedDeclarationList(&mut guard, nesting, parent, &mut rules);
         self.EndObservedRuleBody(guard.Offset());
@@ -3513,7 +3518,7 @@ fn IsValidIdentAnimationName(name: &StringView, revert_rule_enabled: bool) -> bo
 
 // WTF::String::SimplifyWhiteSpace uses unicode::IsSpaceOrNewline.
 // Work directly on UTF-16 so surrogates and the source predicate are preserved.
-fn SimplifyWhiteSpace(text: StringView) -> String {
+fn SimplifyWhiteSpace(text: StringView, owner: &memory_allocator::MemoryAllocator) -> String {
     let mut units = Vec::new();
     let mut pending_space = false;
     for &unit in text.Span16() {
@@ -3527,7 +3532,7 @@ fn SimplifyWhiteSpace(text: StringView) -> String {
             units.push(unit);
         }
     }
-    String::from_utf16(&units)
+    String::from_utf16_in(&units, owner)
 }
 
 // cpp: css_parser_impl.cc:693-742

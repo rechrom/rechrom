@@ -1055,6 +1055,7 @@ LinearMemory                  current addressable capacity
 │   │   │       │   ├── Attributes    attribute arrays and shared UTF-16 values
 │   │   │       │   ├── SelectorCache selector filters and atom indexes
 │   │   │       │   ├── MatchedProperties  matched style cache entries and weak keys
+│   │   │       │   │   └── PresentationAttributes  hint keys and declaration storage
 │   │   │       │   ├── StyleUpdates  layout, editing and paint work lists
 │   │   │       │   ├── ResolvedStyle element and pseudo-element snapshots
 │   │   │       │   ├── CharacterData shared text buffers
@@ -1084,9 +1085,10 @@ LinearMemory                  current addressable capacity
 - `Attributes` counts each exact UTF-16 value once, including when clones and
   pending change records share it. Separate UTF-8 projections and copies
   passed to Web IDL can still appear under `UnattributedRust`.
-- `ParsedRules` includes CSS value objects and list storage allocated by
-  the sheet parser. References from other documents keep the original
-  owner. Pooled keywords and small numbers stay outside the sheet totals.
+- `ParsedRules` includes CSS value objects, rule declaration handles and
+  list storage allocated by the sheet parser. Style matching and editable
+  copies preserve the declaration owner. A weak cache key can keep a
+  handle allocation alive after the declaration payload is freed. Pooled keywords and small numbers stay outside the sheet totals.
 - `AtomicStrings` is shared by all workers of one WASM memory. Its table
   can retain capacity after individual strings are dropped. DOM tag and
   attribute names borrow the UTF-16 units of these atoms. `DecodedFonts`

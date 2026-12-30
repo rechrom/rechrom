@@ -17,11 +17,11 @@ use crate::{
     resolver::{
         cascade_filter::CascadeFilter,
         cascade_origin::CascadeOrigin,
-        match_result::{MatchedPropertiesData, MatchedPropertySet, TreeScope},
+        match_result::{MatchedPropertiesData, TreeScope},
     },
 };
 use layout_style::style::computed_style::ComputedStyle;
-use std::{cell::RefCell, rc::Rc};
+use std::rc::Rc;
 use style_parser::css_property_value_set::CSSPropertyValueSetRuleHandle;
 use style_resolve::style_resolver_state::{
     ComputedStyleHandle, ElementResolveContext, StyleRequest, StyleResolverState,
@@ -106,9 +106,7 @@ pub(crate) fn ComputeSerializationValue(
     let mut set =
         crate::css_property_value_set::MutableCSSPropertyValueSet::new(state.GetParserMode());
     set.SetPropertyName(name, value, false);
-    let set: Rc<dyn MatchedPropertySet> = Rc::new(CSSPropertyValueSetRuleHandle::Mutable(Rc::new(
-        RefCell::new(set),
-    )));
+    let set = CSSPropertyValueSetRuleHandle::FromMutable(set.IntoShared());
     {
         let mut cascade = StyleCascade::new(&state);
         cascade

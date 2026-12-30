@@ -1,3 +1,4 @@
+use style_parser::css_property_value_set::RulePropertySetRef;
 use style_parser::css_value::ValueRef;
 use super::*;
 use crate::serialization_style_query::{SerializationRuleScope, SerializationStyleQuery};
@@ -242,7 +243,7 @@ impl DocumentStyleEngine {
         document: &Document,
         index: usize,
     ) -> Result<
-        Option<Rc<CSSPropertyValueSetRuleHandle>>,
+        Option<RulePropertySetRef>,
         DocumentStyleError,
     > {
         self.EnsureAttached()?;
@@ -282,6 +283,6 @@ impl DocumentStyleEngine {
                 ),
         };
         // The element's retained declaration handle, shared (no copy).
-        Ok(Some(Rc::clone(&*parsed.Declarations())))
+        Ok(Some(parsed.Declarations()))
     }
 }

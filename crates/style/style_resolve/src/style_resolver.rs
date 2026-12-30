@@ -44,6 +44,7 @@ mod presentation_attribute_style;
 #[cfg(test)]
 mod tests;
 
+use style_parser::css_property_value_set::RulePropertySetRef;
 use style_parser::css_value::ValueRef;
 pub use match_rules::{
     ActiveStyleSheetRuleSet, CSSDefaultStyleSheets, MatchedRuleIdentity, ScopedRuleCollectionCache,
@@ -205,9 +206,10 @@ pub type SharedMatchedPropertiesCache =
 /// the document's CSSOM execution context.
 pub struct StyleResolverDeclarationCache {
     cssom_document: Rc<DocumentCSSOMSource>,
-    left_to_right: style_model::css_module_storage!(WritingModes, OnceCell<Rc<Rc<CSSPropertyValueSetRuleHandle>>>),
-    right_to_left: style_model::css_module_storage!(WritingModes, OnceCell<Rc<Rc<CSSPropertyValueSetRuleHandle>>>),
-    forced_colors: style_model::css_module_storage!(Colors, OnceCell<Rc<Rc<CSSPropertyValueSetRuleHandle>>>),
+    owner: memory_allocator::MemoryAllocator,
+    left_to_right: style_model::css_module_storage!(WritingModes, OnceCell<RulePropertySetRef>),
+    right_to_left: style_model::css_module_storage!(WritingModes, OnceCell<RulePropertySetRef>),
+    forced_colors: style_model::css_module_storage!(Colors, OnceCell<RulePropertySetRef>),
     // cpp: presentation_attribute_style.cc PresentationAttributeCache and
     // ElementData::PresentationAttributeStyle (see
     // StyleResolver::PresentationAttributeStyle).
@@ -216,7 +218,9 @@ pub struct StyleResolverDeclarationCache {
     // cpp: HTMLTableElement shared_cell_style_ (cellpadding), by padding.
     table_cell_padding: style_model::css_module_storage!(
         BoxModel,
-        RefCell<std::collections::HashMap<u32, Rc<Rc<CSSPropertyValueSetRuleHandle>>>>
+        RefCell<std::collections::HashMap<
+            u32, RulePropertySetRef, std::hash::RandomState, memory_allocator::MemoryAllocator,
+        >>
     ),
 }
 
@@ -228,13 +232,25 @@ impl Default for StyleResolverDeclarationCache {
 
 impl StyleResolverDeclarationCache {
     pub fn new(cssom_document: Rc<DocumentCSSOMSource>) -> Self {
+        Self::new_in(cssom_document, Default::default())
+    }
+
+    pub fn new_in(
+        cssom_document: Rc<DocumentCSSOMSource>,
+        owner: memory_allocator::MemoryAllocator,
+    ) -> Self {
         Self {
             cssom_document,
             left_to_right: Default::default(),
             right_to_left: Default::default(),
             forced_colors: Default::default(),
-            presentation_attributes: Default::default(),
-            table_cell_padding: Default::default(),
+            presentation_attributes: std::array::from_fn(|_| {
+                RefCell::new(presentation_attribute_style::PresentationAttributeCache::new_in(owner.clone()))
+            }),
+            table_cell_padding: std::array::from_fn(|_| {
+                RefCell::new(std::collections::HashMap::with_hasher_in(Default::default(), owner.clone()))
+            }),
+            owner,
         }
     }
 
@@ -245,7 +261,7 @@ impl StyleResolverDeclarationCache {
         document: &Document,
         index: usize,
         mode: CSSParserMode,
-    ) -> Rc<Rc<CSSPropertyValueSetRuleHandle>> {
+    ) -> RulePropertySetRef {
         let inline = document.Node(index).InlineStyle();
         // Element::InlineStyle() returns the retained parsed set; the
         // ElementSheet parser context is only needed for its first parse.
@@ -1020,7 +1036,11 @@ impl<'d> StyleResolver<'d> {
             selectors.BindDocument(document)
         });
         let default_style_sheets = collaborators.resolver_batch.clone().unwrap_or_default();
-        let declarations = collaborators.declarations.clone().unwrap_or_default();
+        let declarations = collaborators.declarations.clone().unwrap_or_else(|| {
+            Rc::new(StyleResolverDeclarationCache::new_in(
+                Default::default(), document.MatchedPropertiesAllocator().clone(),
+            ))
+        });
         let vtt_style_sheets = collaborators.vtt_style_sheets.clone().unwrap_or_default();
         let resolver = Self {
             matched_properties_cache_: matched_properties_cache,
@@ -1276,7 +1296,7 @@ impl<'d> StyleResolver<'d> {
     // incremental path; a mutable block is an unsupported external owner.
     fn PropertySetProperties<'p>(
         &self,
-        set: &'p Rc<CSSPropertyValueSetRuleHandle>,
+        set: &'p RulePropertySetRef,
     ) -> &'p [CSSPropertyValue] {
         match set.as_ref() {
             CSSPropertyValueSetRuleHandle::Immutable(set) => set.Properties(),
@@ -2138,7 +2158,7 @@ impl<'d> StyleResolver<'d> {
     fn AddCascadeMatchedProperties(
         &self,
         cascade: &mut ElementCascade,
-        properties: &Rc<CSSPropertyValueSetRuleHandle>,
+        properties: &RulePropertySetRef,
         origin: CascadeOrigin,
     ) {
         let mut data = MatchedPropertiesData::default();

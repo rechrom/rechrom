@@ -4,7 +4,6 @@
 #![allow(non_snake_case)]
 use crate::{
     css_property_name::CSSPropertyName,
-    css_property_value_set::CSSPropertyValueSetRuleHandle,
     css_selector::{CSSSelector, GetPseudoId, MatchType, PseudoType, PseudoTypeMap, RelationType},
     css_selector_list::CSSSelectorList,
     css_value::CSSValuePayload,

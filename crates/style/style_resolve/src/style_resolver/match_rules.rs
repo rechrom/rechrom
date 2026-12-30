@@ -8,6 +8,7 @@
 // MatchRequest (RuleSetGroup, scope, ScopedStyleResolver).
 #![allow(non_snake_case)]
 
+use style_parser::css_property_value_set::RulePropertySetRef;
 use super::*;
 
 use crate::element_rule_collector::{
@@ -486,7 +487,7 @@ impl<'d> StyleResolver<'d> {
     // ---- Shared UA declarations (style_resolver.cc:571-629) ----
 
     // cpp: style_resolver.cc:571-580
-    fn LeftToRightDeclaration(&self) -> Option<Rc<Rc<CSSPropertyValueSetRuleHandle>>> {
+    fn LeftToRightDeclaration(&self) -> Option<RulePropertySetRef> {
         let declaration = self
             .declarations
             .left_to_right
@@ -499,7 +500,7 @@ impl<'d> StyleResolver<'d> {
     }
 
     // cpp: style_resolver.cc:582-591
-    fn RightToLeftDeclaration(&self) -> Option<Rc<Rc<CSSPropertyValueSetRuleHandle>>> {
+    fn RightToLeftDeclaration(&self) -> Option<RulePropertySetRef> {
         let declaration = self
             .declarations
             .right_to_left
@@ -512,7 +513,7 @@ impl<'d> StyleResolver<'d> {
     }
 
     // cpp: style_resolver.cc:607-615
-    pub(super) fn ForcedColorsUserAgentDeclarations(&self) -> Option<Rc<Rc<CSSPropertyValueSetRuleHandle>>> {
+    pub(super) fn ForcedColorsUserAgentDeclarations(&self) -> Option<RulePropertySetRef> {
         let declaration = self
             .declarations
             .forced_colors
@@ -533,7 +534,7 @@ impl<'d> StyleResolver<'d> {
     // cpp: Element::InlineStyle. CSSParserImpl::
     // ParseInlineStyleDeclarationForElement (css_parser_impl.cc:370-387) uses
     // standard mode only for HTML elements outside quirks mode.
-    pub(super) fn InlineStyle(&self, element: usize) -> Option<Rc<Rc<CSSPropertyValueSetRuleHandle>>> {
+    pub(super) fn InlineStyle(&self, element: usize) -> Option<RulePropertySetRef> {
         self.document
             .Node(element)
             .FindAttributeWithoutUpdate("style")?;
@@ -937,7 +938,7 @@ impl<'d> StyleResolver<'d> {
         if self.IsStyledElement(element) && request_pseudo_id == PseudoId::kPseudoIdNone {
             if let Some(inline_style) = self.InlineStyle(element) {
                 collector.AddElementStyleProperties(
-                    Some((*inline_style).clone()),
+                    Some(inline_style),
                     CascadeOrigin::kAuthor,
                     true,
                     true,
@@ -1311,14 +1312,14 @@ impl<'d> StyleResolver<'d> {
         if self.IsStyledElement(element) && !state.pseudo {
             let properties = self.PresentationAttributeStyle(element);
             collector.AddElementStyleProperties(
-                properties.as_deref().cloned(),
+                properties,
                 CascadeOrigin::kAuthorPresentationalHint,
                 true,
                 false,
             );
             let additional_properties = self.AdditionalPresentationAttributeStyle(element);
             collector.AddElementStyleProperties(
-                additional_properties.as_deref().cloned(),
+                additional_properties,
                 CascadeOrigin::kAuthorPresentationalHint,
                 true,
                 false,
@@ -1334,7 +1335,7 @@ impl<'d> StyleResolver<'d> {
                         self.RightToLeftDeclaration()
                     };
                 collector.AddElementStyleProperties(
-                    direction.as_deref().cloned(),
+                    direction,
                     CascadeOrigin::kAuthorPresentationalHint,
                     true,
                     false,
