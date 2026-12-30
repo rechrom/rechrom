@@ -8,7 +8,7 @@ use crate::encoding::TextDecoderOwner;
 use crate::streams::{TransformStream, TransformStreamDefaultController, TransformStreamTransformer};
 use interaction::script::{ScriptInvocation, ScriptNativeObject, Value};
 use std::{any::Any, cell::Cell, rc::Rc};
-use webapi_bindings::idl::IDLException;
+use webapi_bindings::idl::{IDLException, IDLExceptionData};
 
 fn Units(message: &str) -> Vec<u16> {
     message.encode_utf16().collect()
@@ -16,18 +16,18 @@ fn Units(message: &str) -> Vec<u16> {
 
 /// The exception of an IDLException raised by a native step.
 pub(crate) fn ExceptionValue(i: &dyn ScriptInvocation, exception: IDLException) -> Value {
-    match exception {
-        IDLException::RangeError(message) => i.RangeError(&Units(&message)),
-        IDLException::TypeError(message) => i.TypeError(&Units(&message)),
-        IDLException::DOMException { name, message } => {
+    match exception.Data() {
+        Some(IDLExceptionData::RangeError(message)) => i.RangeError(&Units(message)),
+        Some(IDLExceptionData::TypeError(message)) => i.TypeError(&Units(message)),
+        Some(IDLExceptionData::DOMException { name, message }) => {
             let name: &'static str = match name.as_str() {
                 "InvalidStateError" => "InvalidStateError",
                 "NotSupportedError" => "NotSupportedError",
                 _ => "OperationError",
             };
-            i.DOMException(name, &message)
+            i.DOMException(name, message)
         }
-        IDLException::NotImplemented | IDLException::Script(_) => i.TypeError(&Units("The operation failed.")),
+        None | Some(IDLExceptionData::Script(_)) => i.TypeError(&Units("The operation failed.")),
     }
 }
 

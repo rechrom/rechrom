@@ -28,7 +28,7 @@ use std::io;
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
-use webapi_bindings::idl::IDLException;
+use webapi_bindings::idl::{IDLException, IDLExceptionData};
 
 /// One channel of the worker: its client and its one-shot timer.
 struct Channel {
@@ -107,13 +107,13 @@ impl NetworkChannelHost for WorkerChannelHost<'_> {
 
 /// A DOMException the bootstrap throws: `[name, message]`.
 fn Failure(error: IDLException) -> HostResult {
-    let (name, message) = match error {
-        IDLException::DOMException { name, message } => (name, message),
-        IDLException::TypeError(message) => {
-            return HostResult::Failure(JavaScriptExceptionKind::kTypeError, &message)
+    let (name, message) = match error.IntoData() {
+        Some(IDLExceptionData::DOMException { name, message }) => (name, message),
+        Some(IDLExceptionData::TypeError(message)) => {
+            return HostResult::Failure(JavaScriptExceptionKind::kTypeError, message)
         }
-        IDLException::RangeError(message) => {
-            return HostResult::Failure(JavaScriptExceptionKind::kRangeError, &message)
+        Some(IDLExceptionData::RangeError(message)) => {
+            return HostResult::Failure(JavaScriptExceptionKind::kRangeError, message)
         }
         _ => ("InvalidStateError".to_owned(), "The operation failed.".to_owned()),
     };

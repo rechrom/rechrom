@@ -61,7 +61,7 @@ impl NamedPropertyCallback {
 
 /// Whether `entry` declares the special operation `special`.
 fn Declares(entry: &IDLInterfaceEntry, special: IDLSpecial) -> bool {
-    entry.members.iter().any(|member| member.special == Some(special))
+    entry.members.iter().any(|member| member.metadata.special == Some(special))
 }
 
 /// The named property handler of a wrapper of interface `entry` (whose IDL

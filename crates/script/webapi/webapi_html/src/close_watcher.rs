@@ -155,10 +155,7 @@ pub struct CloseWatcherBinding<'a, 'r> {
 }
 
 fn InvalidState(message: String) -> IDLException {
-    IDLException::DOMException {
-        name: "InvalidStateError".into(),
-        message,
-    }
+    IDLException::DOM("InvalidStateError", message)
 }
 
 impl CloseWatcherBinding<'_, '_> {

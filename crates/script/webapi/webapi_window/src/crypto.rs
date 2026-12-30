@@ -38,30 +38,28 @@ pub fn CheckRandomValuesView(type_name: &str, byte_length: usize) -> IDLResult<(
             | "BigUint64Array"
     );
     if !integer {
-        return Err(IDLException::DOMException {
-            name: "TypeMismatchError".into(),
-            message: format!(
+        return Err(IDLException::DOM(
+            "TypeMismatchError",
+            format!(
                 "The provided ArrayBufferView is of type '{type_name}', which is not an integer array type."
             ),
-        });
+        ));
     }
     if byte_length > 65536 {
-        return Err(IDLException::DOMException {
-            name: "QuotaExceededError".into(),
-            message: format!(
+        return Err(IDLException::DOM(
+            "QuotaExceededError",
+            format!(
                 "The ArrayBufferView's byte length ({byte_length}) exceeds the number of bytes of entropy available via this API (65536)."
             ),
-        });
+        ));
     }
     Ok(())
 }
 
 /// crypto::RandBytes over the view's bytes (crypto.cc:72).
 fn FillRandomValues(provider: Option<&dyn CryptoProvider>, bytes: &mut [u8]) -> IDLResult<()> {
-    webcrypto::fill_random(provider, bytes).map_err(|error| IDLException::DOMException {
-        name: error.error.Name().into(),
-        message: error.message,
-    })
+    webcrypto::fill_random(provider, bytes)
+        .map_err(|error| IDLException::DOM(error.error.Name(), error.message))
 }
 
 /// WTF CreateCanonicalUuidString (wtf/uuid.cc): a version 4, variant 1

@@ -707,6 +707,35 @@ impl<'a> DictionaryInput<'a> {
         self.Member(index, name).map_or(default, ToBoolean)
     }
 
+    /// Missing and undefined are absent. Keep structured tails, nullable
+    /// values and conversions with IDL attributes on their own wire paths.
+    #[inline(never)]
+    pub fn OptionalMember<T: FromIDLValue>(
+        &self,
+        index: usize,
+        name: &str,
+        context: &IDLContext,
+    ) -> IDLResult<Option<T>> {
+        self.Member(index, name)
+            .map(|value| T::FromIDLValue(value, context))
+            .transpose()
+    }
+
+    /// Construct the default only when the member was not supplied.
+    #[inline(never)]
+    pub fn StringMember(
+        &self,
+        index: usize,
+        name: &str,
+        default: &str,
+        context: &IDLContext,
+    ) -> IDLResult<DOMString> {
+        match self.Member(index, name) {
+            Some(value) => DOMString::FromIDLValue(value, context),
+            None => Ok(DOMString::Text(default.into())),
+        }
+    }
+
     /// Plain numeric fields of inherited dictionaries (e.g. MouseEventInit).
     /// Keep the lookup and conversion shared across all derived dictionaries.
     #[inline(never)]

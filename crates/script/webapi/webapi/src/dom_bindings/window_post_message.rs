@@ -113,12 +113,10 @@ impl DOMJavaScriptBindings {
             });
             let (value, channels) = match moved {
                 Ok(result) => result,
-                Err(webapi_bindings::idl::IDLException::DOMException { name, message })
-                    if name == "DataCloneError" =>
-                {
-                    return window_global::DataCloneError(runtime, &message);
-                }
-                Err(error) => return error.IntoHostResult(),
+                Err(error) => match error.AsDOM() {
+                    Some(("DataCloneError", message)) => return window_global::DataCloneError(runtime, message),
+                    _ => return error.IntoHostResult(),
+                },
             };
             let (entangled, ports) = MessagePort::EntanglePorts(&*store, channels);
             if let Some(runner) = store.MessagePortTaskRunner() {

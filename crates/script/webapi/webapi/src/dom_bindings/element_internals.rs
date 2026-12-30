@@ -8,10 +8,7 @@ use webapi_html::internals_bindings::{InternalsArea, InternalsServices};
 /// A DOM engine exception as an IDL exception (the DOM area's names).
 fn IDLDOMException(error: &dom::error::DOMException) -> webapi_bindings::idl::IDLException {
     match webapi_dom::dom_exception::DOMExceptionName(error.kind) {
-        Some(name) => webapi_bindings::idl::IDLException::DOMException {
-            name: name.into(),
-            message: error.message.into(),
-        },
+        Some(name) => webapi_bindings::idl::IDLException::DOM(name, error.message),
         None => webapi_bindings::idl::IDLException::TypeError(error.message.into()),
     }
 }

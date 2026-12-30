@@ -42,10 +42,7 @@ fn Tokens(value: &str) -> Vec<String> {
 }
 
 fn SyntaxError() -> IDLException {
-    IDLException::DOMException {
-        name: "SyntaxError".into(),
-        message: "The token provided must not be empty.".into(),
-    }
+    IDLException::DOM("SyntaxError", "The token provided must not be empty.")
 }
 
 /// dom_token_list.cc CheckEmptyToken / CheckTokenWithWhitespace.
@@ -57,12 +54,12 @@ fn CheckEmpty(token: &str) -> IDLResult<()> {
 }
 fn CheckWhitespace(token: &str) -> IDLResult<()> {
     if token.contains(IsHTMLSpace) {
-        return Err(IDLException::DOMException {
-            name: "InvalidCharacterError".into(),
-            message: format!(
+        return Err(IDLException::DOM(
+            "InvalidCharacterError",
+            format!(
                 "The token provided ('{token}') contains HTML space characters, which are not valid in tokens."
             ),
-        });
+        ));
     }
     Ok(())
 }

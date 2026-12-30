@@ -48,10 +48,22 @@ pub enum IDLMemberKind {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IDLMemberEntry {
     pub name: &'static str,
-    /// The member's key in its interface's generated `Dispatch<Name>`: its
-    /// name, or `static <name>` for a static operation sharing its
-    /// identifier with a regular one (Response.json and Body's json()).
-    pub dispatch_name: &'static str,
+    pub metadata: &'static IDLMemberMetadata,
+}
+
+impl IDLMemberEntry {
+    /// Only a static operation sharing a regular name (e.g. Response.json)
+    /// has a separate key. The common case stores the name just once.
+    pub fn DispatchName(&self) -> &'static str {
+        self.metadata.dispatch_override.unwrap_or(self.name)
+    }
+}
+
+/// Shared immutable descriptors. The generator emits references to promoted
+/// constants, so members with identical IDL rules share one record.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IDLMemberMetadata {
+    pub dispatch_override: Option<&'static str>,
     pub kind: IDLMemberKind,
     pub is_static: bool,
     /// [CEReactions]
@@ -95,12 +107,13 @@ pub struct IDLInterfaceEntry {
 
 impl IDLInterfaceEntry {
     /// Resolve a named facade call to the same local member index used by
-    /// __idlMember. Only native members participate. The sorted permutation
+    /// __idlMember. Synthetic keys like `static json` are handled before
+    /// this lookup. Only ordinary native names participate. The permutation
     /// leaves declaration order, overload grouping and JS indices intact.
     #[inline(never)]
     pub fn DispatchIndex(&self, name: &str, indices: &[u16]) -> Option<u16> {
         let position = indices.binary_search_by(|&index| {
-            let key = self.members[usize::from(index)].dispatch_name;
+            let key = self.members[usize::from(index)].name;
             key.len().cmp(&name.len()).then_with(|| key.cmp(name))
         }).ok()?;
         Some(indices[position])
@@ -133,7 +146,7 @@ impl<'a> IDLDispatchKey<'a> {
 
     pub fn Resolve(self, interface: &IDLInterfaceEntry, indices: &[u16]) -> Option<u16> {
         if let Some(index) = self.index {
-            debug_assert_eq!(interface.members[usize::from(index)].dispatch_name, self.name);
+            debug_assert_eq!(interface.members[usize::from(index)].DispatchName(), self.name);
             return Some(index);
         }
         interface.DispatchIndex(self.name, indices)
@@ -162,7 +175,7 @@ impl IDLRegistry {
             let members = entry.members.iter().enumerate().map(|(i, member)| {
                 // A static operation sharing a name uses "static <name>".
                 // Only the regular operation is addressed by the bare name.
-                let index = (member.dispatch_name == member.name)
+                let index = member.metadata.dispatch_override.is_none()
                     .then(|| u16::try_from(i).expect("WebIDL member index overflow"));
                 IDLDispatchKey { name: member.name, index }
             });
@@ -217,7 +230,7 @@ impl IDLRegistry {
         let mut current = self.Interface(name);
         while let Some(entry) = current {
             if let Some(member) =
-                entry.members.iter().find(|member| member.special == Some(special))
+                entry.members.iter().find(|member| member.metadata.special == Some(special))
             {
                 return Some(member.name);
             }
@@ -231,7 +244,7 @@ impl IDLRegistry {
     /// CEReactionsScope (custom_element_reaction_stack.cc).
     pub fn CEReactions(&self, name: &str, member: &str) -> bool {
         self.FindMember(name, member)
-            .is_some_and(|(_, entry)| entry.ce_reactions)
+            .is_some_and(|(_, entry)| entry.metadata.ce_reactions)
     }
 
     /// True when `name` is `ancestor` or inherits from it through

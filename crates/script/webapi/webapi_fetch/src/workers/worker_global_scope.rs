@@ -57,7 +57,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use url::{quirks, Url};
-use webapi_bindings::idl::IDLException;
+use webapi_bindings::idl::{IDLException, IDLExceptionData};
 use webapi_bindings::web_crypto::PendingCryptoOperation;
 use webapi_bindings::webcrypto::{self, CryptoProvider};
 use weborigin::security::StorageKey;
@@ -1192,11 +1192,11 @@ fn Number(runtime: &mut dyn JavaScriptHostRuntime, value: &HostValue) -> f64 {
 
 /// An IDL exception of a shared native implementation, thrown as is.
 fn IDLFailure(error: IDLException) -> HostResult {
-    match error {
-        IDLException::RangeError(message) => {
+    match error.Data() {
+        Some(IDLExceptionData::RangeError(message)) => {
             HostResult::Failure(JavaScriptExceptionKind::kRangeError, message)
         }
-        IDLException::TypeError(message) => {
+        Some(IDLExceptionData::TypeError(message)) => {
             HostResult::Failure(JavaScriptExceptionKind::kTypeError, message)
         }
         _ => HostResult::Failure(JavaScriptExceptionKind::kTypeError, "The operation failed."),

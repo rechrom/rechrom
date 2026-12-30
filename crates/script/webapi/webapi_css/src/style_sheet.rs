@@ -1381,12 +1381,12 @@ impl CSSKeyframeRuleImpl for CSSRuleBinding<'_, '_> {
         MutateSheet(self.services, self.sheet, &text, |current| {
             rules::SetKeyText(current, path.Indices(), &text)
         })
-        .map_err(|error| match error {
-            IDLException::DOMException { name, .. } if name == "SyntaxError" => IDLException::DOM(
+        .map_err(|error| match error.AsDOM() {
+            Some(("SyntaxError", _)) => IDLException::DOM(
                 "SyntaxError",
                 format!("The key '{text}' is invalid and cannot be parsed"),
             ),
-            error => error,
+            _ => error,
         })?;
         Ok(())
     }
@@ -1686,11 +1686,13 @@ pub fn RuleStyleNamedProperty(
             };
             match declaration.Write(&property.name, value, "") {
                 Ok(()) => HostResult::default(),
-                Err(IDLException::DOMException { name, message }) => HostResult {
-                    thrown: Some(exception(&name, &message)),
-                    ..HostResult::default()
+                Err(error) => match error.AsDOM() {
+                    Some((name, message)) => HostResult {
+                        thrown: Some(exception(name, message)),
+                        ..HostResult::default()
+                    },
+                    None => error.IntoHostResult(),
                 },
-                Err(error) => error.IntoHostResult(),
             }
         }
         _ => {

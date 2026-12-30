@@ -37,18 +37,21 @@ pub enum IDLOperation {
     Construct,
 }
 
-/// An exception an implementation or a conversion raises (Blink
-/// ExceptionState::ThrowTypeError / ThrowRangeError / ThrowDOMException).
+/// A typed callback either declines a member or raises an exception.
+/// Keep the payload out of IDLResult's success path. In particular the
+/// common NotImplemented fallback and successful calls need no exception allocation.
 #[derive(Clone, Debug, PartialEq)]
 pub enum IDLException {
+    NotImplemented,
+    Raised(Box<IDLExceptionData>),
+}
+
+/// Blink ExceptionState::ThrowTypeError / ThrowRangeError / ThrowDOMException.
+#[derive(Clone, Debug, PartialEq)]
+pub enum IDLExceptionData {
     TypeError(String),
     RangeError(String),
-    /// DOMException `name` (e.g. "IndexSizeError") and message.
     DOMException { name: String, message: String },
-    /// The member is declared by the copied IDL but has no native
-    /// implementation yet; the dispatch answers "unhandled" so the caller's
-    /// existing fallback (or its "not implemented" TypeError) stays in place.
-    NotImplemented,
     /// An exception script already threw while the implementation ran it
     /// (an author callback's exception), or a script value the
     /// implementation throws as is (AbortSignal::throwIfAborted's reason):
@@ -79,29 +82,74 @@ impl PartialEq for ScriptException {
 }
 
 impl IDLException {
+    #[cold]
+    pub fn TypeError(message: String) -> Self {
+        Self::Raised(Box::new(IDLExceptionData::TypeError(message)))
+    }
+
+    #[cold]
+    pub fn RangeError(message: String) -> Self {
+        Self::Raised(Box::new(IDLExceptionData::RangeError(message)))
+    }
+
+    #[cold]
+    pub fn Script(error: ScriptException) -> Self {
+        Self::Raised(Box::new(IDLExceptionData::Script(error)))
+    }
+
+    #[cold]
     pub fn DOM(name: &str, message: impl Into<String>) -> Self {
-        Self::DOMException {
+        Self::Raised(Box::new(IDLExceptionData::DOMException {
             name: name.into(),
             message: message.into(),
+        }))
+    }
+
+    pub fn Data(&self) -> Option<&IDLExceptionData> {
+        match self {
+            Self::NotImplemented => None,
+            Self::Raised(data) => Some(data),
         }
+    }
+
+    pub fn IntoData(self) -> Option<IDLExceptionData> {
+        match self {
+            Self::NotImplemented => None,
+            Self::Raised(data) => Some(*data),
+        }
+    }
+
+    pub fn AsDOM(&self) -> Option<(&str, &str)> {
+        match self.Data()? {
+            IDLExceptionData::DOMException { name, message } => Some((name, message)),
+            _ => None,
+        }
+    }
+
+    /// Promise rejection preserves the original value, including its identity.
+    pub fn IntoThrown(mut self) -> IDLResult<HostValue> {
+        let Self::Raised(data) = &mut self else { return Err(self) };
+        let IDLExceptionData::Script(error) = data.as_mut() else { return Err(self) };
+        error.thrown.take().ok_or(self)
     }
 
     pub fn IntoHostResult(self) -> HostResult {
         use javascript::javascript_runtime::JavaScriptExceptionKind;
-        match self {
-            Self::TypeError(message) => {
+        let Some(data) = self.IntoData() else {
+            return crate::host_result::unhandled();
+        };
+        match data {
+            IDLExceptionData::TypeError(message) => {
                 HostResult::Failure(JavaScriptExceptionKind::kTypeError, message)
             }
-            Self::RangeError(message) => {
+            IDLExceptionData::RangeError(message) => {
                 HostResult::Failure(JavaScriptExceptionKind::kRangeError, message)
             }
-            // The bootstrap wrapper rethrows `{exceptionName, message}` as a
-            // DOMException (dom_exception::DOMExceptionRecord).
-            Self::DOMException { name, message } => {
+            // The bootstrap wrapper rethrows the record as a DOMException.
+            IDLExceptionData::DOMException { name, message } => {
                 crate::dom_exception::DOMExceptionRecord(&name, &message)
             }
-            Self::NotImplemented => crate::host_result::unhandled(),
-            Self::Script(ScriptException { thrown, exception }) => HostResult {
+            IDLExceptionData::Script(ScriptException { thrown, exception }) => HostResult {
                 thrown,
                 exception,
                 ..Default::default()
@@ -144,10 +192,7 @@ pub fn FromHostResult(result: HostResult) -> IDLResult<HostValue> {
             })
         };
         if let Some(name) = field("exceptionName") {
-            return Err(IDLException::DOMException {
-                name,
-                message: field("message").unwrap_or_default(),
-            });
+            return Err(IDLException::DOM(&name, field("message").unwrap_or_default()));
         }
     }
     Ok(result.value)
@@ -161,7 +206,7 @@ pub fn ReturnValue<T: IntoIDLValue>(result: IDLResult<T>, raises: bool) -> IDLRe
     if let Err(error) = &result {
         // Conversions inside an implementation can still throw TypeErrors.
         debug_assert!(
-            raises || !matches!(error, IDLException::DOMException { .. }),
+            raises || error.AsDOM().is_none(),
             "a member without [RaisesException] threw {error:?}"
         );
     }

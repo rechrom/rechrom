@@ -369,8 +369,10 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   members) as an argument of a buffer type does; a static and a regular
   operation sharing an identifier (Response.json / Body.json()) are
   separate members, the static one dispatching as `static <name>`. A static operation crosses as `__idlStatic` with its
-  interface and name. `IDLException::Script` carries an exception script
-  already threw (a callback's, or a value thrown as is). Buffer sources (ArrayBuffer, ArrayBufferView, BufferSource,
+  interface and name. `IDLException` keeps `NotImplemented` inline and boxes
+  the payload only when an exception is raised. Inspect it with `Data()`
+  or `AsDOM()`. `IntoThrown()` moves the original script value into a
+  rejection without changing its identity. Buffer sources (ArrayBuffer, ArrayBufferView, BufferSource,
   typed arrays) are brand-checked by their internal slots
   (`idlIsBufferSource`, also the overload test) and cross as a copied
   ArrayBuffer (`idlBufferSource` -> `HostValue::Bytes` ->
@@ -2213,9 +2215,11 @@ member, ...)` string entry are deleted.
   member (index = `Emitter::MemberIndex`, the member's position in
   `<Name>_INTERFACE.members`) and calls it as `M(this, ...wire)`; the
   constructor is `<Name>$construct`, a [LegacyFactoryFunction] `FM`.
-  `IDLMemberEntry::dispatch_name` (`static <name>` for Response.json) and
-  `IDLInterfaceEntry::legacy_factory_function` are new registration
-  fields. idl_runtime.js has no `invoke`: EventHandler accessors and the
+  Each `IDLMemberEntry` stores the name and a reference to shared
+  `IDLMemberMetadata`. `DispatchName()` returns the name unless a static
+  operation collides with an instance member (e.g. `static json` for
+  Response.json). `IDLInterfaceEntry::legacy_factory_function` records
+  the factory name. idl_runtime.js has no `invoke`: EventHandler accessors and the
   iterable step are member functions too; the brand check, getter
   creation, fetch()'s load and the [HTMLConstructor] step are the realm's
   own host functions (`__domHasInterface`, `__domCreateGetter`,

@@ -863,7 +863,9 @@ impl Emitter<'_> {
             let field = RustIdent(&member.name);
             let convert = Self::Convert(&res, &ext, 0);
             let key = Escape(&member.name);
-            let lookup = if tails.contains(&member.name) {
+            let structured = tails.contains(&member.name);
+            let plain = !structured && Self::SpecialConversion(&res, &ext, 0).is_none();
+            let lookup = if structured {
                 format!("input.StructuredMember({index}, \"{key}\").as_deref()")
             } else {
                 format!("input.Member({index}, \"{key}\")")
@@ -880,7 +882,10 @@ impl Emitter<'_> {
                 // Shared by the inherited fields of the EventInit dictionaries.
                 ("bool".into(), format!("input.BooleanMember({index}, \"{key}\", {default})"))
             } else if let Some(default) = &member.default {
-                if matches!(res, Res::Int(..) | Res::Float { .. }) && Self::SpecialConversion(&res, &ext, 0).is_none() {
+                if let (true, Res::Str("DOMString"), Literal::String(text)) = (plain, &res, default) {
+                    let text = Escape(text);
+                    (Self::RustType(&res), format!(r#"input.StringMember({index}, "{key}", "{text}", ctx)?"#))
+                } else if plain && matches!(res, Res::Int(..) | Res::Float { .. }) {
                     let value = self.Default(&res, default, &owner);
                     (Self::RustType(&res), format!("input.NumericMember({index}, \"{key}\", {value}, &ctx)?"))
                 } else {
@@ -892,6 +897,9 @@ impl Emitter<'_> {
                         ),
                     )
                 }
+            } else if plain {
+                let ty = Self::RustType(&res);
+                (format!("Option<{ty}>"), format!(r#"input.OptionalMember::<{ty}>({index}, "{key}", ctx)?"#))
             } else {
                 (
                     format!("Option<{}>", Self::RustType(&res)),
@@ -978,7 +986,7 @@ impl Emitter<'_> {
 
     /// The member name a static operation group dispatches under: its
     /// identifier, or `static <identifier>` when a regular operation shares
-    /// it (the registration entry's `dispatch_name`, which the static
+    /// it (the registration entry's `DispatchName()`, which the static
     /// member function's call dispatches under).
     pub(crate) fn DispatchKey(operations: &[(String, Vec<&Operation>)], name: &str, is_static: bool) -> String {
         let shared = operations
@@ -1130,7 +1138,7 @@ impl Emitter<'_> {
                     }
                     let _ = writeln!(
                         entries,
-                        "        R::IDLMemberEntry {{ name: \"{0}\", dispatch_name: \"{0}\", kind: R::IDLMemberKind::Attribute {{ readonly: {1}, lenient_this: {2}, replaceable: {3}, put_forwards: {4} }}, is_static: {5}, ce_reactions: {6}, raises_exception: {7}, unforgeable: {8}, special: None, stringifier: {9} }},",
+                        "        R::IDLMemberEntry {{ name: \"{0}\", metadata: &R::IDLMemberMetadata {{ dispatch_override: None, kind: R::IDLMemberKind::Attribute {{ readonly: {1}, lenient_this: {2}, replaceable: {3}, put_forwards: {4} }}, is_static: {5}, ce_reactions: {6}, raises_exception: {7}, unforgeable: {8}, special: None, stringifier: {9} }} }},",
                         attribute.name,
                         attribute.readonly,
                         Has(&attribute.ext, "LegacyLenientThis"),
@@ -1154,7 +1162,7 @@ impl Emitter<'_> {
                     };
                     let _ = writeln!(
                         entries,
-                        "        R::IDLMemberEntry {{ name: \"{0}\", dispatch_name: \"{0}\", kind: R::IDLMemberKind::Constant({value}), is_static: true, ce_reactions: false, raises_exception: false, unforgeable: false, special: None, stringifier: false }},",
+                        "        R::IDLMemberEntry {{ name: \"{0}\", metadata: &R::IDLMemberMetadata {{ dispatch_override: None, kind: R::IDLMemberKind::Constant({value}), is_static: true, ce_reactions: false, raises_exception: false, unforgeable: false, special: None, stringifier: false }} }},",
                         constant.name
                     );
                 }
@@ -1191,8 +1199,14 @@ impl Emitter<'_> {
                 );
                 self.Overloads(&name, op_name, &base, &installed, &helper, false, &mut trait_methods, &mut helpers, &mut claim);
                 let index = Self::MemberIndex(interface, MemberTarget::Operation(op_name, group[0].is_static));
-                native_indices.push((key, index));
-                let _ = writeln!(indexed, "            (R::IDLOperation::Call, {index}) => {helper}(imp, arguments),");
+                if key == *op_name {
+                    native_indices.push((key, index));
+                    let _ = writeln!(indexed, "            (R::IDLOperation::Call, {index}) => {helper}(imp, arguments),");
+                } else {
+                    // Resolve the rare static/instance collision like other
+                    // protocol keys. Ordinary binary search needs only names.
+                    let _ = writeln!(arms, "        (R::IDLOperation::Call, \"{key}\") => {helper}(imp, arguments),");
+                }
             }
             let first = group[0];
             let special = first.special.map(|special| {
@@ -1209,9 +1223,14 @@ impl Emitter<'_> {
                 }
             });
             let dispatch_name = Self::DispatchKey(&operations, op_name, first.is_static);
+            let dispatch_override = if dispatch_name == *op_name {
+                "None".to_string()
+            } else {
+                format!("Some(\"{dispatch_name}\")")
+            };
             let _ = writeln!(
                 entries,
-                "        R::IDLMemberEntry {{ name: \"{op_name}\", dispatch_name: \"{dispatch_name}\", kind: R::IDLMemberKind::Operation {{ length: {} }}, is_static: {}, ce_reactions: {}, raises_exception: {}, unforgeable: {}, special: {}, stringifier: {} }},",
+                "        R::IDLMemberEntry {{ name: \"{op_name}\", metadata: &R::IDLMemberMetadata {{ dispatch_override: {dispatch_override}, kind: R::IDLMemberKind::Operation {{ length: {} }}, is_static: {}, ce_reactions: {}, raises_exception: {}, unforgeable: {}, special: {}, stringifier: {} }} }},",
                 installed.iter().map(|o| Required(&o.args)).min().unwrap_or(0),
                 first.is_static,
                 group.iter().any(|o| Has(&o.ext, "CEReactions")),
@@ -1249,7 +1268,7 @@ impl Emitter<'_> {
             }
             let _ = writeln!(
                 entries,
-                "        R::IDLMemberEntry {{ name: \"constructor\", dispatch_name: \"constructor\", kind: R::IDLMemberKind::Constructor {{ length: {} }}, is_static: true, ce_reactions: {}, raises_exception: {}, unforgeable: false, special: None, stringifier: false }},",
+                "        R::IDLMemberEntry {{ name: \"constructor\", metadata: &R::IDLMemberMetadata {{ dispatch_override: None, kind: R::IDLMemberKind::Constructor {{ length: {} }}, is_static: true, ce_reactions: {}, raises_exception: {}, unforgeable: false, special: None, stringifier: false }} }},",
                 installed.iter().map(|o| Required(&o.args)).min().unwrap_or(0),
                 constructors.iter().any(|o| Has(&o.ext, "CEReactions")),
                 constructors.iter().any(|o| Has(&o.ext, "RaisesException")),

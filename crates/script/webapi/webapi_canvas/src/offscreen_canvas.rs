@@ -34,7 +34,7 @@ use javascript::javascript_runtime::{
     HostObjectRef, HostResult, HostValue, JavaScriptExceptionKind, JavaScriptHostRuntime,
     JavaScriptNull,
 };
-use webapi_bindings::idl::{IDLException, IDLOperation, IDLResult};
+use webapi_bindings::idl::{IDLException, IDLExceptionData, IDLOperation, IDLResult};
 
 use crate::canvas_rendering_context_2d::{CanvasRenderingContext2DObject, Exception, ObjectOf};
 use crate::idl::{
@@ -144,21 +144,17 @@ pub(crate) fn RejectPromise<S: CanvasStore + ?Sized>(
             format!("{prefix}: {message}")
         }
     };
-    let reason = match error {
-        IDLException::TypeError(message) => {
-            runtime.NewError(JavaScriptExceptionKind::kTypeError, &with_prefix(&message))
+    let reason = match error.Data() {
+        Some(IDLExceptionData::TypeError(message)) => {
+            runtime.NewError(JavaScriptExceptionKind::kTypeError, &with_prefix(message))
         }
-        IDLException::RangeError(message) => {
-            runtime.NewError(JavaScriptExceptionKind::kRangeError, &with_prefix(&message))
+        Some(IDLExceptionData::RangeError(message)) => {
+            runtime.NewError(JavaScriptExceptionKind::kRangeError, &with_prefix(message))
         }
-        IDLException::DOMException { name, message } => {
-            store.Exception(&name, &with_prefix(&message))
+        Some(IDLExceptionData::DOMException { name, message }) => {
+            store.Exception(name, &with_prefix(message))
         }
-        IDLException::Script(webapi_bindings::idl::ScriptException {
-            thrown: Some(reason),
-            ..
-        }) => reason,
-        error => return Err(error),
+        _ => error.IntoThrown()?,
     };
     let capability = runtime.NewPromiseCapability().map_err(|exception| {
         IDLException::Script(webapi_bindings::idl::ScriptException {

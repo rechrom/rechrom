@@ -8,10 +8,7 @@ use webapi_bindings::idl::{DOMString, IDLException, IDLResult};
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 fn InvalidCharacter(message: &str) -> IDLException {
-    IDLException::DOMException {
-        name: "InvalidCharacterError".into(),
-        message: message.into(),
-    }
+    IDLException::DOM("InvalidCharacterError", message)
 }
 
 /// The Latin-1 bytes of `value`, or `None` when a code unit is above

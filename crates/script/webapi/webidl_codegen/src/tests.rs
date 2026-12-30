@@ -84,7 +84,7 @@ fn emits_character_data_trait_dispatch_and_entry() {
         "inherits: Some(\"Node\"),",
         "unresolved_includes: &[\"ChildNode\", \"NonDocumentTypeChildNode\"],",
         "exposed: &[\"Window\"],",
-        "name: \"substringData\", dispatch_name: \"substringData\", kind: R::IDLMemberKind::Operation { length: 2 }",
+        "name: \"substringData\", metadata: &R::IDLMemberMetadata { dispatch_override: None, kind: R::IDLMemberKind::Operation { length: 2 }",
         "pub static INTERFACES: &[&R::IDLInterfaceEntry] = &[&CharacterData_INTERFACE];",
     ] {
         assert!(code.contains(expected), "missing `{expected}` in:\n{code}");
@@ -102,7 +102,7 @@ fn emits_text_constructor_defaults_and_implemented_as() {
         "fn splitText(&mut self, offset: u32) -> R::IDLResult<R::HostObjectRef>;",
         "fn assignedSlotForBinding(&self) -> R::IDLResult<Option<R::HostObjectRef>>;",
         "(R::IDLOperation::Construct, _) => Text_construct(imp, arguments),",
-        "name: \"constructor\", dispatch_name: \"constructor\", kind: R::IDLMemberKind::Constructor { length: 0 }",
+        "name: \"constructor\", metadata: &R::IDLMemberMetadata { dispatch_override: None, kind: R::IDLMemberKind::Constructor { length: 0 }",
     ] {
         assert!(code.contains(expected), "missing `{expected}` in:\n{code}");
     }
@@ -183,7 +183,7 @@ fn merges_partials_and_mixins_and_selects_overloads_by_count() {
         "Some(R::HostValue::Number(n)) if *n == 1.0 => Thing_call_go_1(imp, &arguments[1..]),",
         "includes: &[\"ChildNode\"],",
         "unresolved_includes: &[],",
-        "name: \"remove\", dispatch_name: \"remove\", kind: R::IDLMemberKind::Operation { length: 0 }, is_static: false, ce_reactions: true, raises_exception: true",
+        "name: \"remove\", metadata: &R::IDLMemberMetadata { dispatch_override: None, kind: R::IDLMemberKind::Operation { length: 0 }, is_static: false, ce_reactions: true, raises_exception: true",
     ] {
         assert!(code.contains(expected), "missing `{expected}` in:\n{code}");
     }

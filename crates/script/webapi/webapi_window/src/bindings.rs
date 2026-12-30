@@ -383,10 +383,7 @@ impl WindowGlobalBinding<'_, '_> {
             ScrollBehavior::Smooth => "smooth",
         };
         (self.scroll_viewport)(relative, left, top, behavior).map_err(|message| {
-            IDLException::DOMException {
-                name: "NotSupportedError".into(),
-                message,
-            }
+            IDLException::DOM("NotSupportedError", message)
         })?;
         (self.post_scroll_resolution)(capability.resolve);
         Ok(capability.promise)

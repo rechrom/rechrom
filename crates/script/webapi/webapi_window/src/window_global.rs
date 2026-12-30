@@ -820,7 +820,7 @@ pub fn IsWindowEventHandler(member: &str) -> bool {
     member.len() > 2
         && member.starts_with("on")
         && matches!(
-            crate::idl::Window_INTERFACE.Member(member).map(|entry| entry.kind),
+            crate::idl::Window_INTERFACE.Member(member).map(|entry| entry.metadata.kind),
             Some(IDLMemberKind::Attribute { readonly: false, .. })
         )
 }

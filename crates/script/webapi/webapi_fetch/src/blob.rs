@@ -25,7 +25,7 @@ use interaction::script::ScriptNativeObject;
 use interaction::fileapi::File;
 use javascript::javascript_runtime::{HostObjectRef, HostValue, JavaScriptHostRuntime};
 use std::{any::Any, rc::Rc, sync::Arc};
-use webapi_bindings::idl::{DOMString, IDLException, IDLResult, ScriptException};
+use webapi_bindings::idl::{DOMString, IDLException, IDLResult};
 
 /// Blob / File (blob.h, file.h): the shared immutable data owner.
 pub struct Blob {
@@ -330,11 +330,5 @@ pub(crate) fn RejectPromise(
     _exception: &dyn Fn(&str, &str) -> HostValue,
     error: IDLException,
 ) -> IDLResult<HostValue> {
-    match error {
-        IDLException::Script(ScriptException {
-            thrown: Some(reason),
-            ..
-        }) => RejectedWith(runtime, reason),
-        error => Err(error),
-    }
+    RejectedWith(runtime, error.IntoThrown()?)
 }

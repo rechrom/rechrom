@@ -35,15 +35,15 @@ pub fn BindingMemberOf(
         HostBindingKind::Iterate => interface.iterable.is_some(),
         HostBindingKind::LegacyFactoryFunction => interface.legacy_factory_function.is_some(),
         HostBindingKind::Constructor => {
-            matches!(entry.map(|entry| entry.kind), Some(IDLMemberKind::Constructor { .. }))
+            matches!(entry.map(|entry| entry.metadata.kind), Some(IDLMemberKind::Constructor { .. }))
         }
         HostBindingKind::Operation | HostBindingKind::Static => {
-            matches!(entry.map(|entry| entry.kind), Some(IDLMemberKind::Operation { .. } | IDLMemberKind::Attribute { .. }))
+            matches!(entry.map(|entry| entry.metadata.kind), Some(IDLMemberKind::Operation { .. } | IDLMemberKind::Attribute { .. }))
         }
         HostBindingKind::Setter
         | HostBindingKind::EventHandlerGetter
         | HostBindingKind::EventHandlerSetter => {
-            matches!(entry.map(|entry| entry.kind), Some(IDLMemberKind::Attribute { .. }))
+            matches!(entry.map(|entry| entry.metadata.kind), Some(IDLMemberKind::Attribute { .. }))
         }
     };
     valid.then(|| HostBindingMember {
@@ -65,7 +65,7 @@ fn ExceptionContextOf(
     entry: Option<&'static IDLMemberEntry>,
     kind: HostBindingKind,
 ) -> Option<HostExceptionContext> {
-    let attribute = matches!(entry.map(|entry| entry.kind), Some(IDLMemberKind::Attribute { .. }));
+    let attribute = matches!(entry.map(|entry| entry.metadata.kind), Some(IDLMemberKind::Attribute { .. }));
     let (kind, class_name, property_name) = match kind {
         HostBindingKind::Constructor => {
             (HostExceptionContextType::kConstructorOperationInvoke, interface.name, "constructor")
@@ -155,7 +155,7 @@ impl BindingMemberRef {
             HostBindingKind::LegacyFactoryFunction => {
                 self.interface.legacy_factory_function.unwrap_or("constructor")
             }
-            _ => self.member.map_or("", |member| member.dispatch_name),
+            _ => self.member.map_or("", IDLMemberEntry::DispatchName),
         }
     }
 
@@ -208,6 +208,6 @@ impl BindingMemberRef {
     /// Whether the call runs inside a CEReactionsScope: the member's
     /// [CEReactions] (custom_element_reaction_stack.cc).
     pub fn CEReactions(&self) -> bool {
-        self.member.is_some_and(|member| member.ce_reactions)
+        self.member.is_some_and(|member| member.metadata.ce_reactions)
     }
 }
