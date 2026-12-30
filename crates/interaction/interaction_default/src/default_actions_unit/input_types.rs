@@ -67,9 +67,9 @@ pub struct DefaultActionState {
     select_frame: RefCell<Option<SelectFrame>>,
     pub numbers: HTMLNumberParser,
     pub validation: super::form_validation::FormValidationState,
-    form_resets: RefCell<HashMap<u64, Rc<FormResetState>>>,
+    form_resets: RefCell<foundation::IdMap<u64, Rc<FormResetState>>>,
     forms: RefCell<HashMap<dom::Node, Rc<FormSubmissionState>>>,
-    selects: RefCell<HashMap<u64, RetainedSelectState>>,
+    selects: RefCell<foundation::IdMap<u64, RetainedSelectState>>,
     form_controls: RefCell<
         HashMap<dom::Node, Rc<RetainedFormControlSubmission>>,
     >,
@@ -82,7 +82,7 @@ pub struct DefaultActionState {
     /// Each SpinButtonElement's own members (spin_button_element.h:97-102),
     /// keyed by the spin button's node id.
     spin_buttons: RefCell<
-        HashMap<u64, crate::core::html::forms::spin_button_element::SpinButtonState>,
+        foundation::IdMap<u64, crate::core::html::forms::spin_button_element::SpinButtonState>,
     >,
     /// TextFieldInputType::has_registered_wheel_event_handler_
     /// (text_field_input_type.h), keyed by the input's node id.
@@ -115,11 +115,11 @@ impl Default for DefaultActionState {
                 foundation::number_conversion::double_conversion::ChromiumDoubleConversion,
             )),
             labels: RefCell::new(HashMap::new()),
-            selects: RefCell::new(HashMap::new()),
+            selects: RefCell::new(foundation::IdMap::new()),
             form_controls: RefCell::new(HashMap::new()),
-            form_resets: RefCell::new(HashMap::new()),
+            form_resets: RefCell::new(foundation::IdMap::new()),
             forms: RefCell::new(HashMap::new()),
-            spin_buttons: RefCell::new(HashMap::new()),
+            spin_buttons: RefCell::new(foundation::IdMap::new()),
             registered_wheel_event_handlers: RefCell::new(std::collections::HashSet::new()),
         }
     }

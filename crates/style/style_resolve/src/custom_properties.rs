@@ -2,6 +2,7 @@
 //! Registered/unregistered custom properties and typed var()/env()/attr() substitution.
 //! cpp: css_variable_data.h/.cc; css_variable_parser.cc; style_cascade.cc.
 #![allow(non_snake_case)]
+use foundation::StableSort;
 use crate::{
     css_value::CSSValuePayload,
     parser::{
@@ -442,7 +443,7 @@ impl CustomProperties {
             }
         }
         let mut names = resolver.specified.keys().cloned().collect::<Vec<_>>();
-        names.sort();
+        names.stable_sort();
         for name in names {
             resolver.ResolveName(&name);
         }

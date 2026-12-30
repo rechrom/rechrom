@@ -8,6 +8,7 @@
 //! moved. The Page routes each id to Layout as a `SelectionPaint` mutation;
 //! the membership decision is this module's.
 
+use foundation::StableSort;
 use layout::result::{FragmentKind, PaintFragmentCursor};
 use layout::values::DocumentSelection;
 use std::collections::HashMap;
@@ -99,7 +100,7 @@ pub fn SelectionPaintInvalidationNodes(
             }
         }
     }
-    affected.sort_unstable();
+    affected.stable_sort();
     affected.dedup();
     affected
 }

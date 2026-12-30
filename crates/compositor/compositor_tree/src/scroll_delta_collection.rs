@@ -8,7 +8,7 @@ use crate::{
 use std::{collections::BTreeMap, sync::{Arc, RwLock}};
 
 pub type SyncedScrollOffset = SyncedProperty<AdditionGroup<PointF, Vector2dF>>;
-pub type SyncedScrollOffsetMap = BTreeMap<ElementId, Arc<RwLock<SyncedScrollOffset>>>;
+pub type SyncedScrollOffsetMap = base_containers::FlatMap<ElementId, Arc<RwLock<SyncedScrollOffset>>>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScrollDeltaUpdate<Snap> {
@@ -59,7 +59,7 @@ pub fn CollectScrollDeltas<Snap: Clone>(
     let mut trace = browser_tracing::span("compositor.tree", "Compositor.Tree.CollectScrollDeltas");
     let mut updates = Vec::new();
     let mut stats = ScrollDeltaCollectionStats::default();
-    for (element_id, offset) in offsets {
+    for (element_id, offset) in offsets.iter() {
         stats.offsets_visited += 1;
         let interrupted = animation_interrupted(*element_id);
         stats.interrupted_animations += usize::from(interrupted);
@@ -143,7 +143,7 @@ mod tests {
     fn rounds_non_fractional_delta_without_changing_current_value() {
         let id = ElementId::new(2);
         let offset = active_offset(PointF::new(1.25, 2.75));
-        let offsets = BTreeMap::from([(id, Arc::clone(&offset))]);
+        let offsets = [(id, Arc::clone(&offset))].into_iter().collect();
         let (updates, _) = CollectScrollDeltas::<()>(
             &offsets,
             ElementId::default(),

@@ -2,6 +2,8 @@
 //! indices contiguous. Insertions and removals move the suffix, so prefer
 //! bulk construction for large inputs and trees for high-churn collections.
 
+mod id_map;
+pub use id_map::{IdEntry, IdMap};
 mod stable_sort;
 pub use stable_sort::StableSort;
 
@@ -49,6 +51,10 @@ impl<K, V> FlatMap<K, V> {
         self.0.iter().map(|(_, value)| value)
     }
 
+    pub fn into_values(self) -> impl DoubleEndedIterator<Item = V> + ExactSizeIterator {
+        self.0.into_iter().map(|(_, value)| value)
+    }
+
     pub fn values_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut V> + ExactSizeIterator {
         self.0.iter_mut().map(|(_, value)| value)
     }
@@ -76,6 +82,12 @@ impl<K: Ord, V> FlatMap<K, V> {
     }
 
     pub fn insert(&mut self, key: K, value: V) -> Option<V> {
+        // Publishing a map in key order (e.g. pending scroll offsets)
+        // should only append, with no search or shifting.
+        if self.0.last().is_none_or(|(last, _)| *last < key) {
+            self.0.push((key, value));
+            return None;
+        }
         match self.find(&key) {
             Ok(i) => Some(std::mem::replace(&mut self.0[i].1, value)),
             Err(i) => {

@@ -3,6 +3,7 @@
 //! invalidation, slot/tree-scope dirtiness and the retained rule-candidate
 //! index (Blink StyleInvalidator, PendingInvalidations, RuleFeatureSet).
 #![allow(non_snake_case)]
+use foundation::StableSort;
 use super::*;
 
 pub(super) struct StyleSelector {
@@ -93,8 +94,8 @@ impl RetainedRuleSignature {
         for (_, _, proximity) in &mut values {
             *proximity = crate::element_rule_collector::CanonicalMatchedRuleProximity(*proximity);
         }
-        values[..base_len].sort_unstable();
-        values[base_len..].sort_unstable();
+        values[..base_len].stable_sort();
+        values[base_len..].stable_sort();
         Self {
             style_complete: false,
             variable_dependencies: None,
@@ -179,7 +180,7 @@ impl RuleCandidateIndex {
                 result.extend_from_slice(rules);
             }
         }
-        result.sort_unstable();
+        result.stable_sort();
         result.dedup();
         result
     }

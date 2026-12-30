@@ -530,8 +530,8 @@ thread_local! {
     // differs from the global's own context when another realm reads a
     // same-origin Window (`iframe.contentWindow[0]`), so the hook finds the
     // interceptor from the object it was asked about.
-    static GLOBAL_INDEXED_INTERCEPTORS: RefCell<HashMap<usize, Rc<dyn IndexedPropertyInterceptor>>> =
-        RefCell::new(HashMap::new());
+    static GLOBAL_INDEXED_INTERCEPTORS: RefCell<foundation::IdMap<usize, Rc<dyn IndexedPropertyInterceptor>>> =
+        RefCell::new(foundation::IdMap::new());
 }
 static GLOBAL_OBJECT_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
     get_own_property: Some(global_get_own_property),
@@ -605,7 +605,7 @@ struct CallbackState {
     job_exception_handler: std::cell::OnceCell<JobExceptionHandler>,
     owner: Weak<EngineOwner>,
     functions: RefCell<Vec<Weak<Holder, MemoryAllocator>, MemoryAllocator>>,
-    native_jobs: RefCell<HashMap<u64, Rc<dyn HostCallable>>>,
+    native_jobs: RefCell<foundation::IdMap<u64, Rc<dyn HostCallable>>>,
     next_native_job: Cell<u64>,
     function_sweep_threshold: Cell<usize>,
     tracker: RefCell<Option<Box<dyn RejectionTracker>>>,
@@ -615,7 +615,7 @@ struct CallbackState {
     loader: RefCell<Option<Box<dyn ModuleLoader>>>,
     pending_dynamic_imports: RefCell<Vec<PendingDynamicImport>>,
     modules: RefCell<HashMap<String, Value>>,
-    prepared_modules: RefCell<HashMap<usize, Value>>,
+    prepared_modules: RefCell<foundation::IdMap<usize, Value>>,
     last_exception_location: RefCell<Option<JSExceptionLocation>>,
     intrinsics: HashMap<&'static str, JSValue>,
     proxy_class: JSClassID,
@@ -1379,7 +1379,7 @@ impl Context {
         let callbacks = Box::into_raw(Box::new(CallbackState {
             owner: Weak::new(),
             functions: RefCell::new(Vec::new_in(agent.host_functions.clone())),
-            native_jobs: RefCell::new(HashMap::new()),
+            native_jobs: RefCell::new(foundation::IdMap::new()),
             next_native_job: Cell::new(1),
             function_sweep_threshold: Cell::new(64),
             job_exception_handler: Default::default(),
@@ -1390,7 +1390,7 @@ impl Context {
             loader: RefCell::new(None),
             pending_dynamic_imports: RefCell::new(Vec::new()),
             modules: RefCell::new(HashMap::new()),
-            prepared_modules: RefCell::new(HashMap::new()),
+            prepared_modules: RefCell::new(foundation::IdMap::new()),
             last_exception_location: RefCell::new(None),
             intrinsics: HashMap::new(),
             proxy_class: 0,
@@ -2909,7 +2909,7 @@ impl Context {
             ctx: &mut Context,
             name: &str,
             module: &Value,
-            seen: &mut HashMap<usize, Value>,
+            seen: &mut foundation::IdMap<usize, Value>,
         ) -> JsResult<()> {
             module.checked(ctx)?;
             if JS_VALUE_GET_TAG(module.raw()) != JS_TAG_MODULE {
@@ -2966,16 +2966,15 @@ impl Context {
             }
             Ok(())
         }
-        let mut seen = HashMap::new();
+        let mut seen = foundation::IdMap::new();
         visit(self, root_name, root, &mut seen)?;
         Ok(seen.into_values().collect())
     }
     pub fn mark_module_graph_prepared(&mut self, modules: Vec<Value>) {
-        self.data().prepared_modules.borrow_mut().extend(
-            modules
-                .into_iter()
-                .map(|module| (JS_VALUE_GET_PTR(module.raw()) as usize, module)),
-        );
+        let mut prepared = self.data().prepared_modules.borrow_mut();
+        for module in modules {
+            prepared.insert(JS_VALUE_GET_PTR(module.raw()) as usize, module);
+        }
     }
     pub fn lookup_module(&self, name: &str) -> Option<Value> {
         self.data().modules.borrow().get(name).cloned()

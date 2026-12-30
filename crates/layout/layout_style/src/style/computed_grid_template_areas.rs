@@ -1,3 +1,4 @@
+use foundation::StableSort;
 use foundation::{StrCat, String, Visitor};
 
 use super::grid_area::{GridSpan, NamedGridAreaMap};
@@ -35,12 +36,12 @@ impl ComputedGridTemplateAreas {
                 .entry(StrCat(&[name.clone(), String::from("-start")]))
                 .or_default();
             start.push(area_span.StartLine());
-            start.sort();
+            start.stable_sort();
             let end = named_grid_lines
                 .entry(StrCat(&[name.clone(), String::from("-end")]))
                 .or_default();
             end.push(area_span.EndLine());
-            end.sort();
+            end.stable_sort();
         }
         named_grid_lines
     }

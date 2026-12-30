@@ -24,7 +24,10 @@ pub struct FontPreloadMutation {
 }
 impl PersistentDocument {
     fn LinkPreloads(&self) -> &std::cell::RefCell<std::collections::VecDeque<FontPreloadMutation>> {
-        &self.document_metadata[&self.Node(self.Root()).Id()].link_preloads
+        &self.document_metadata
+            .get(&self.Node(self.Root()).Id())
+            .expect("document root has metadata")
+            .link_preloads
     }
 
     pub fn TakeLinkPreloads(&self) -> std::collections::VecDeque<FontPreloadMutation> {

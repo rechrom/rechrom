@@ -1,3 +1,4 @@
+use foundation::StableSort;
 use crate::grid_named_line_collection::GridNamedLineCollection;
 use foundation::{AtomicString, IsParallelWritingMode, Persistent, StrCat, String};
 use layout_style::style::{
@@ -642,7 +643,7 @@ fn MergeNamedGridLinesWithParent(
         }
         if let Some(existing) = subgrid.get(name) {
             merged.extend(existing.iter().copied());
-            merged.sort_unstable();
+            merged.stable_sort();
             merged.dedup();
         }
         if !merged.is_empty() {
@@ -703,7 +704,7 @@ fn ExpandAutoRepeatTracksFromParent(
             }
             if let Some(existing) = subgrid.get(name) {
                 merged.extend(existing.iter().copied());
-                merged.sort_unstable();
+                merged.stable_sort();
             }
             if !merged.is_empty() {
                 subgrid.Set(name.clone(), merged.clone());

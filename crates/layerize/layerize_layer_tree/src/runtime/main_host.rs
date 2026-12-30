@@ -3,6 +3,7 @@
 //! implementation. Request/sequence effects are independent injected capabilities.
 //! Moved from compositor/src/runtime/main_host.rs; concrete over the
 //! cc value types.
+use base_containers::FlatMap;
 use super::{layer_tree_host_proxy::Proxy, paint::ForeignLayerRef, paint_services::MainLayerServices};
 use crate::{
     cc::{
@@ -38,7 +39,7 @@ use crate::{
     },
 };
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::HashMap,
     sync::Arc,
 };
 /// Source: cc/trees/layer_tree_host.h:146-1198. The main-thread cc::LayerTreeHost of
@@ -46,8 +47,8 @@ use std::{
 pub struct LayerTreeHost {
     // Source: cc/trees/layer_tree_host.h:1180-1188. Rust fields drop forward,
     // matching the callback-before-token-map C++ reverse declaration order.
-    view_transition_callbacks: BTreeMap<u32, Option<ViewTransitionCaptureCallback>>,
-    view_transition_needs_new_lsid: BTreeMap<[u64; 2], bool>,
+    view_transition_callbacks: FlatMap<u32, Option<ViewTransitionCaptureCallback>>,
+    view_transition_needs_new_lsid: FlatMap<[u64; 2], bool>,
     // Source: cc/trees/layer_tree_host.h:1093-1095,1132,1146-1150.
     property_trees: MainPropertyTrees,
     pending: CommitState,
@@ -59,7 +60,7 @@ pub struct LayerTreeHost {
     next_ui_resource_id: i32,
     // Immutable UIResourceClient bitmaps, shared with the commit queue.
     // Their lifetime follows Create/Delete, independent of impl eviction.
-    ui_resources: BTreeMap<UIResourceId, UIBitmap>,
+    ui_resources: FlatMap<UIResourceId, UIBitmap>,
     // Source: cc/trees/layer_tree_host.h:1097-1100,1129; source external Proxy/
     // task-runner effects are lent via one independent typed capability.
     settings: LayerTreeSettings,
@@ -93,8 +94,8 @@ impl LayerTreeHost {
         pending.needs_full_tree_sync = true;
         pending.debug_state = settings.initial_debug_state.clone();
         Self {
-            view_transition_callbacks: BTreeMap::new(),
-            view_transition_needs_new_lsid: BTreeMap::new(),
+            view_transition_callbacks: FlatMap::new(),
+            view_transition_needs_new_lsid: FlatMap::new(),
             property_trees,
             pending,
             unsafe_state: ThreadUnsafeCommitState::new(mutator),
@@ -103,7 +104,7 @@ impl LayerTreeHost {
             in_paint_layer_contents: false,
             inside_will_commit: false,
             next_ui_resource_id: 1,
-            ui_resources: BTreeMap::new(),
+            ui_resources: FlatMap::new(),
             settings,
             id,
             threaded,
@@ -831,7 +832,7 @@ impl LayerTreeHost {
     // Existing requests take precedence, including those from a deferred commit.
     pub fn RecreateUIResources(&mut self) {
         let requests = &mut self.pending.ui_resource_request_queue;
-        for (&id, bitmap) in &self.ui_resources {
+        for (&id, bitmap) in self.ui_resources.iter() {
             if !requests.iter().any(|request| request.id == id) {
                 requests.push(UIResourceRequest::new(
                     UIResourceRequestType::kCreate, id, bitmap.clone(),

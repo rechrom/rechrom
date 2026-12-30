@@ -8,6 +8,7 @@ mod svg_resource_document;
 mod image_downloader;
 mod embedded_image;
 pub use image_downloader::IconURL;
+use foundation::StableSort;
 use loader::document_loader::{DecodeText, RequireResponse, ResolveUrl, ResourceLoadResult, ResourceLoader};
 use cssom::{CSSFontFaceRule, CSSStyleSheet};
 use dom::font_loading::WEB_FONT_RESOURCES;
@@ -1559,7 +1560,7 @@ impl DocumentResourceFetcher {
         // preserves completion/event order within each visibility class.
         self.pending_images
             .borrow_mut()
-            .sort_by_key(|image| !sources.contains(&image.source));
+            .stable_sort_by_key(|image| !sources.contains(&image.source));
         (count, prioritized)
     }
 

@@ -2,6 +2,7 @@
 //! Chromium 6c1d401f services/network/public/cpp/cors/cors.cc:98-123,145-201,
 //! 246-278,367-470 and services/network/cors/preflight_controller.cc:87-163.
 mod preflight_cache;
+use foundation::StableSort;
 use crate::FetchCredentialsMode;
 use http::header::HeaderMap;
 pub(crate) use preflight_cache::PreflightResult;
@@ -150,7 +151,7 @@ pub(crate) fn UnsafeNames(author: &[(String, String)], current: &HeaderMap) -> V
     if size > 1024 {
         names.extend(safe);
     }
-    names.sort_unstable();
+    names.stable_sort();
     names.dedup();
     names
 }

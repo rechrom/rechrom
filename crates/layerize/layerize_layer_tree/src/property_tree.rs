@@ -3,6 +3,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+use base_containers::FlatMap;
 use super::{
     clip_node::ClipNode,
     effect_node::EffectNode,
@@ -91,7 +92,7 @@ pub struct TransformTree<T: PropertyTreeTransform> {
     cached_data_: Vec<TransformCachedNodeData<T>>,
     sticky_position_data_: Vec<StickyPositionNodeData>,
     anchor_position_scroll_data_: Vec<AnchorPositionScrollData>,
-    drawn_elastic_overscroll_: BTreeMap<ElementId, Vector2dF>,
+    drawn_elastic_overscroll_: FlatMap<ElementId, Vector2dF>,
 }
 impl<T: PropertyTreeTransform> std::ops::Deref for TransformTree<T> {
     type Target = PropertyTree<TransformNode<T>>;
@@ -152,7 +153,7 @@ impl<T: PropertyTreeTransform> TransformTree<T> {
             cached_data_: vec![TransformCachedNodeData::default()],
             sticky_position_data_: Vec::new(),
             anchor_position_scroll_data_: Vec::new(),
-            drawn_elastic_overscroll_: BTreeMap::new(),
+            drawn_elastic_overscroll_: FlatMap::new(),
         }
     }
     // Source: cc/trees/property_tree.h:185; cc/trees/property_tree.cc:88-90.
@@ -345,7 +346,7 @@ impl<T: PropertyTreeTransform> TransformTree<T> {
         if elastic_overscroll.IsZero() {
             return self.drawn_elastic_overscroll_.remove(&id).is_some();
         }
-        let current_overscroll = self.drawn_elastic_overscroll_.entry(id).or_default();
+        let current_overscroll = self.drawn_elastic_overscroll_.get_or_insert_with(id, Vector2dF::default);
         let changed = *current_overscroll != *elastic_overscroll;
         *current_overscroll = *elastic_overscroll;
         changed
@@ -378,7 +379,7 @@ impl<T: PropertyTreeTransform> TransformTree<T> {
                 }
             }
         } else {
-            for (element_id, stretch_amount) in &self.drawn_elastic_overscroll_ {
+            for (element_id, stretch_amount) in self.drawn_elastic_overscroll_.iter() {
                 if let Some(scroll_node) = scroll_tree.FindNodeFromElementId(*element_id) {
                     if scroll_node.transform_id == transform_id {
                         return (*element_id, *stretch_amount);
@@ -955,10 +956,10 @@ impl<T: PropertyTreeTransform> TransformTree<T> {
         &self.cached_data_
     }
     // Source: cc/trees/property_tree.h:355-361.
-    pub fn drawn_elastic_overscroll(&self) -> &BTreeMap<ElementId, Vector2dF> {
+    pub fn drawn_elastic_overscroll(&self) -> &FlatMap<ElementId, Vector2dF> {
         &self.drawn_elastic_overscroll_
     }
-    pub fn drawn_elastic_overscroll_mut(&mut self) -> &mut BTreeMap<ElementId, Vector2dF> {
+    pub fn drawn_elastic_overscroll_mut(&mut self) -> &mut FlatMap<ElementId, Vector2dF> {
         &mut self.drawn_elastic_overscroll_
     }
 }
@@ -1606,14 +1607,14 @@ pub use crate::runtime::pac_scroll::PacScrollCallbacks;
 // active/pending trees. Trees and all their nodes remain independently resident.
 // RwLock instead of RefCell: the main tree is lent to the impl thread inside
 // the protected sequence; the lock is uncontended.
-pub type SyncedScrollOffsetMap = BTreeMap<ElementId, Arc<RwLock<SyncedScrollOffset>>>;
+pub type SyncedScrollOffsetMap = compositor_tree::scroll_delta_collection::SyncedScrollOffsetMap;
 pub struct ScrollTree {
     base_: PropertyTree<ScrollNode>,
     currently_scrolling_node_id_: i32,
     scroll_offset_map_: BTreeMap<ElementId, PointF>,
     synced_scroll_offset_map_: SyncedScrollOffsetMap,
-    elastic_overscroll_: BTreeMap<ElementId, Vector2dF>,
-    scrolling_contents_cull_rects_: BTreeMap<ElementId, Rect>,
+    elastic_overscroll_: FlatMap<ElementId, Vector2dF>,
+    scrolling_contents_cull_rects_: FlatMap<ElementId, Rect>,
     callbacks_: Option<Weak<PacScrollCallbacks>>,
 }
 impl std::ops::Deref for ScrollTree {
@@ -1650,9 +1651,9 @@ impl ScrollTree {
             base_: PropertyTree::new(owner),
             currently_scrolling_node_id_: kInvalidPropertyNodeId,
             scroll_offset_map_: BTreeMap::new(),
-            synced_scroll_offset_map_: BTreeMap::new(),
-            elastic_overscroll_: BTreeMap::new(),
-            scrolling_contents_cull_rects_: BTreeMap::new(),
+            synced_scroll_offset_map_: FlatMap::new(),
+            elastic_overscroll_: FlatMap::new(),
+            scrolling_contents_cull_rects_: FlatMap::new(),
             callbacks_: None,
         }
     }
@@ -2005,8 +2006,7 @@ impl ScrollTree {
         for (id, main_offset) in &main.scroll_offset_map_ {
             let offset = self
                 .synced_scroll_offset_map_
-                .entry(*id)
-                .or_insert_with(|| Arc::new(RwLock::new(SyncedScrollOffset::default())));
+                .get_or_insert_with(*id, || Arc::new(RwLock::new(SyncedScrollOffset::default())));
             let mut offset = offset.write().unwrap();
             let mut needs_update = offset.PushMainToPending(*main_offset);
             if !fractional {
@@ -2035,7 +2035,7 @@ impl ScrollTree {
         debug_assert!(!pending_state.is_main_thread_);
         debug_assert!(!pending_state.is_active_);
         self.synced_scroll_offset_map_.clear();
-        for (id, offset) in &pending.synced_scroll_offset_map_ {
+        for (id, offset) in pending.synced_scroll_offset_map_.iter() {
             self.synced_scroll_offset_map_
                 .insert(*id, Arc::clone(offset));
             let changed = offset.write().unwrap().PushPendingToActive();
@@ -2122,7 +2122,7 @@ impl ScrollTree {
         if overscroll.IsZero() {
             return self.elastic_overscroll_.remove(&element_id).is_some();
         }
-        let current = self.elastic_overscroll_.entry(element_id).or_default();
+        let current = self.elastic_overscroll_.get_or_insert_with(element_id, Vector2dF::default);
         let changed = *current != *overscroll;
         *current = *overscroll;
         changed
@@ -2151,7 +2151,7 @@ impl ScrollTree {
                 }
             }
         } else {
-            for (element, amount) in &self.elastic_overscroll_ {
+            for (element, amount) in self.elastic_overscroll_.iter() {
                 if self
                     .FindNodeFromElementId(*element)
                     .is_some_and(|node| node.transform_id == id)
@@ -2178,8 +2178,7 @@ impl ScrollTree {
         id: ElementId,
     ) -> RwLockWriteGuard<'_, SyncedScrollOffset> {
         self.synced_scroll_offset_map_
-            .entry(id)
-            .or_insert_with(|| Arc::new(RwLock::new(SyncedScrollOffset::default())))
+            .get_or_insert_with(id, || Arc::new(RwLock::new(SyncedScrollOffset::default())))
             .write().unwrap()
     }
     // Source: cc/trees/property_tree.cc:2330-2339.
@@ -2333,16 +2332,16 @@ impl ScrollTree {
     pub fn synced_scroll_offset_map_mut(&mut self) -> &mut SyncedScrollOffsetMap {
         &mut self.synced_scroll_offset_map_
     }
-    pub fn scrolling_contents_cull_rects(&self) -> &BTreeMap<ElementId, Rect> {
+    pub fn scrolling_contents_cull_rects(&self) -> &FlatMap<ElementId, Rect> {
         &self.scrolling_contents_cull_rects_
     }
-    pub fn scrolling_contents_cull_rects_mut(&mut self) -> &mut BTreeMap<ElementId, Rect> {
+    pub fn scrolling_contents_cull_rects_mut(&mut self) -> &mut FlatMap<ElementId, Rect> {
         &mut self.scrolling_contents_cull_rects_
     }
-    pub fn elastic_overscroll(&self) -> &BTreeMap<ElementId, Vector2dF> {
+    pub fn elastic_overscroll(&self) -> &FlatMap<ElementId, Vector2dF> {
         &self.elastic_overscroll_
     }
-    pub fn elastic_overscroll_mut(&mut self) -> &mut BTreeMap<ElementId, Vector2dF> {
+    pub fn elastic_overscroll_mut(&mut self) -> &mut FlatMap<ElementId, Vector2dF> {
         &mut self.elastic_overscroll_
     }
 }

@@ -2,6 +2,7 @@
 //! Concrete branches of StyleBuilder/StyleBuilderConverter. Untranslated
 //! values remain typed errors; no CSS text participates in property application.
 #![allow(non_snake_case)]
+use foundation::StableSort;
 use crate::{
     css_primitive_value::UnitType,
     css_value::CSSValuePayload,
@@ -785,7 +786,7 @@ fn ResolveStyleImage(
                     _ => None,
                 })
                 .collect::<Vec<_>>();
-            options.sort_by(|left, right| left.resolution.total_cmp(&right.resolution));
+            options.stable_sort_by(|left, right| left.resolution.total_cmp(&right.resolution));
             // StyleImageSet::SelectImage uses the effective device scale for
             // the current style environment. Page zoom participates in that
             // scale, so a zoom-only lifecycle must be able to reselect a

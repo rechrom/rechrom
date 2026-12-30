@@ -103,7 +103,7 @@ struct ScheduledPopupTask {
 #[derive(Default)]
 pub(super) struct PagePopupTasks {
     next_id: Cell<u64>,
-    tasks: RefCell<HashMap<u64, ScheduledPopupTask>>,
+    tasks: RefCell<foundation::IdMap<u64, ScheduledPopupTask>>,
     ready_order: RefCell<BTreeMap<(Instant, u64), ()>>,
 }
 impl PagePopupTasks {

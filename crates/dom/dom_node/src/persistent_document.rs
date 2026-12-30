@@ -4,7 +4,7 @@ use crate::error::{invalid_argument, logic_error};
 use crate::{ImageResourceMetadata, VideoFrameMetadata};
 use cssom::{CSSDeclaration, CSSOMAdoptionError, CSSOMEvent, CSSOMMutation, CSSStyleSheet, CSSOM};
 use text_break::bidi_paragraph::BidiParagraph;
-use foundation::{Persistent, TrustedIdentityBuildHasher, TrustedIdentityHashMap, TrustedIdentityHashSet};
+use foundation::{Persistent, TrustedIdMap, TrustedIdentityBuildHasher, TrustedIdentityHashMap, TrustedIdentityHashSet};
 use foundation::{StringView, TextDirection};
 use paint_input_types::layout_input::TrackedElementSubRect;
 use layout_style::style::computed_style::ComputedStyle as StyleComputedStyle;
@@ -1560,13 +1560,13 @@ pub struct PersistentDocument {
     // Arena indices, Node handles and node IDs are allocated by the document.
     // Keep randomized hashing for author-controlled keys, including names in
     // nested tables such as tree_scope_elements_by_id and slots_by_name.
-    media_elements: RefCell<TrustedIdentityHashMap<u64, Rc<HTMLMediaElementState>>>,
+    media_elements: RefCell<TrustedIdMap<u64, Rc<HTMLMediaElementState>>>,
     media_source_attachments: RefCell<HashMap<String, Rc<dyn DOMMediaSourceAttachment>>>,
     load_event_delay_counts:
         RefCell<TrustedIdentityHashMap<crate::Node, Rc<crate::load_event_delay_count::LoadEventDelayCounter>>>,
     picture_in_picture_state: std::cell::OnceCell<Rc<DOMPictureInPictureState>>,
-    canvas_elements: RefCell<TrustedIdentityHashMap<u64, Rc<RefCell<canvas::HTMLCanvasElementState>>>>,
-    canvas_transforms: TrustedIdentityHashMap<u64, gfx::Transform>,
+    canvas_elements: RefCell<TrustedIdMap<u64, Rc<RefCell<canvas::HTMLCanvasElementState>>>>,
+    canvas_transforms: TrustedIdMap<u64, gfx::Transform>,
     canvas_runtime_features: std::cell::Cell<(bool, bool)>,
     canvas_document_owner_state: TrustedIdentityHashMap<crate::Node, bool>,
     drag_js_file_objects: std::cell::Cell<bool>,
@@ -1595,7 +1595,7 @@ pub struct PersistentDocument {
     // HTMLAnchorElement::cached_scroll_target_ of each <a> in a
     // scroll-target-group focus group (html_anchor_element.cc:665-666).
     scroll_target_group_anchor_targets: TrustedIdentityHashMap<usize, usize>,
-    date_time_custom_styles: TrustedIdentityHashMap<u64, date_time_custom_style::DateTimeCustomStyleEntry>,
+    date_time_custom_styles: TrustedIdMap<u64, date_time_custom_style::DateTimeCustomStyleEntry>,
     canvas_child_records: RefCell<Option<std::sync::Arc<canvas::CanvasChildRecordPublication>>>,
     display_lock_document_state: RefCell<DisplayLockDocumentState>,
     focusgroup_features: dom_values::focusgroup_flags::FocusgroupFeatures,
@@ -1605,7 +1605,7 @@ pub struct PersistentDocument {
     // scopes own the live ID membership. Duplicate IDs remain an unordered
     // set here; the uncommon ordered query walks only to order those matches,
     // as Blink's TreeOrderedMap does lazily.
-    tree_scope_elements_by_id: TrustedIdentityHashMap<usize, HashMap<String, HashSet<usize>>>,
+    tree_scope_elements_by_id: TrustedIdMap<usize, HashMap<String, HashSet<usize>>>,
     // cpp: HTMLDocument::named_item_counts_ (html_document.h; AddNamedItem /
     // RemoveNamedItem from Element::UpdateNamedItemRegistration). The
     // non-empty name attributes of the document tree's named-item elements
@@ -1613,7 +1613,7 @@ pub struct PersistentDocument {
     named_item_counts: HashMap<String, usize>,
     // SlotAssignment's native named-slot membership; the same owner answers
     // AssignedSlot and drives canvas flat-tree lifecycle, not a second tree.
-    slots_by_name: TrustedIdentityHashMap<usize, HashMap<Rc<[u16]>, HashSet<usize>>>,
+    slots_by_name: TrustedIdMap<usize, HashMap<Rc<[u16]>, HashSet<usize>>>,
     image_map_state: RefCell<html_image_map::ImageMapDocumentState>,
     node_reference_observers: crate::node_references::NodeReferenceObservers,
     node_removal_observer:
@@ -1668,10 +1668,10 @@ pub struct PersistentDocument {
     default_font_size: f32,
     default_fixed_font_size: f32,
     editing_font_settings: editing_font_settings::EditingFontSettings,
-    document_types: TrustedIdentityHashMap<u64, DOMDocumentType>,
+    document_types: TrustedIdMap<u64, DOMDocumentType>,
     pub(crate) content_security_policy:
         std::sync::Arc<crate::content_security_policy::DocumentContentSecurityPolicy>,
-    pub(crate) document_metadata: TrustedIdentityHashMap<u64, crate::document_metadata::DocumentMetadata>,
+    pub(crate) document_metadata: TrustedIdMap<u64, crate::document_metadata::DocumentMetadata>,
     pub(crate) navigation_lifecycle:
         Rc<crate::document_parser_lifecycle::DocumentNavigationLifecycle>,
     // Document::design_mode_ is off at construction. The JS setter is not
@@ -1687,10 +1687,10 @@ pub struct PersistentDocument {
     // cpp: element.h:1129-1132; shadow_root.h:97-110.  Shadow roots are not
     // ordinary children of their hosts.  These two maps retain the two sides
     // of Blink's Element/ShadowRoot ownership without changing Parent().
-    shadow_roots: TrustedIdentityHashMap<usize, (usize, DOMShadowRootMode, DOMSlotAssignmentMode)>,
+    shadow_roots: TrustedIdMap<usize, (usize, DOMShadowRootMode, DOMSlotAssignmentMode)>,
     shadow_roots_delegating_focus: TrustedIdentityHashSet<usize>,
     shadow_hosts: TrustedIdentityHashMap<usize, usize>,
-    shadow_reference_targets: TrustedIdentityHashMap<usize, String>,
+    shadow_reference_targets: TrustedIdMap<usize, String>,
     // cpp: shadow_root.h is_declarative_shadow_root_, serializable_,
     // clonable_ (declarative_shadow_root.rs).
     declarative_shadow_roots: TrustedIdentityHashSet<usize>,
@@ -1699,7 +1699,7 @@ pub struct PersistentDocument {
     // cpp: html_template_element.h override_insertion_target_.
     template_override_insertion_targets: TrustedIdentityHashMap<usize, usize>,
     // cpp: document.h declarative_shadow_root_allow_state_, per Document node.
-    declarative_shadow_root_allow_states: TrustedIdentityHashMap<u64, DeclarativeShadowRootAllowState>,
+    declarative_shadow_root_allow_states: TrustedIdMap<u64, DeclarativeShadowRootAllowState>,
     /// Element::RareData's ExplicitlySetAttrElementsMap: per (element,
     /// attribute) the ordered explicitly set attr-elements (one for an
     /// Element? reflection, any number for a FrozenArray<Element>? one).
@@ -1713,19 +1713,19 @@ pub struct PersistentDocument {
     // flat_tree_node_data.h manually_assigned_slot_. The forward sequence
     // preserves assign() order; the reverse owner survives disconnection and
     // is validated against the current manual ShadowRoot on lookup.
-    manually_assigned_nodes: TrustedIdentityHashMap<usize, Vec<usize>>,
+    manually_assigned_nodes: TrustedIdMap<usize, Vec<usize>>,
     manually_assigned_slots: TrustedIdentityHashMap<usize, usize>,
     // cpp: html/forms/text_control_inner_elements.h; input_type.cc.
     // Text controls retain their UA-shadow implementation element separately
     // from the light-DOM child list. CSS ::placeholder addresses this actual
     // element through its ShadowPseudoId, rather than a virtual pseudo node.
-    shadow_pseudo_ids: TrustedIdentityHashMap<usize, String>,
+    shadow_pseudo_ids: TrustedIdMap<usize, String>,
     ultimate_originating_elements: TrustedIdentityHashMap<usize, usize>,
-    ua_shadow_pseudo_elements: TrustedIdentityHashMap<usize, HashMap<String, usize>>,
+    ua_shadow_pseudo_elements: TrustedIdMap<usize, HashMap<String, usize>>,
     generated_pseudo_elements:
-        TrustedIdentityHashMap<usize, HashMap<layout_style::style::computed_style_constants::PseudoId, usize>>,
-    generated_pseudo_facts: TrustedIdentityHashMap<usize, DOMPseudoElementFacts>,
-    range_slider_shadow_parts: TrustedIdentityHashMap<usize, (usize, DOMRangeShadowPart)>,
+        TrustedIdMap<usize, HashMap<layout_style::style::computed_style_constants::PseudoId, usize>>,
+    generated_pseudo_facts: TrustedIdMap<usize, DOMPseudoElementFacts>,
+    range_slider_shadow_parts: TrustedIdMap<usize, (usize, DOMRangeShadowPart)>,
     text_field_spin_button_hosts: TrustedIdentityHashMap<usize, usize>,
     /// SpinButtonElement::up_down_state_ == kUp (spin_button_element.h:100);
     /// absent is kDown, the constructor's value (spin_button_element.cc:48).
@@ -1745,14 +1745,14 @@ pub struct PersistentDocument {
     color_swatches: TrustedIdentityHashMap<usize, usize>,
     // cpp: MultipleFieldsTemporalInputTypeView::CreateShadowSubtree. The
     // date/time UA nodes per temporal input, and each field element's pseudo id.
-    date_time_edits: TrustedIdentityHashMap<usize, date_time_edit::DateTimeEditNodes>,
-    date_time_fields: TrustedIdentityHashMap<usize, date_time_edit::FieldKind>,
+    date_time_edits: TrustedIdMap<usize, date_time_edit::DateTimeEditNodes>,
+    date_time_fields: TrustedIdMap<usize, date_time_edit::FieldKind>,
     // cpp: FileInputType::CreateShadowSubtree. File controls retain the real
     // input[type=button] and status span used by html.css and layout. The
     // platform FileList/chooser remains outside this DOM projection.
     file_upload_buttons: TrustedIdentityHashMap<usize, usize>,
     file_status_elements: TrustedIdentityHashMap<usize, usize>,
-    suggested_value_state: TrustedIdentityHashMap<u64, String>,
+    suggested_value_state: TrustedIdMap<u64, String>,
     // cpp: HTMLSelectElement::suggested_option_. Retain option identity so
     // removal and reassociation clear preview state by owner, not by value.
     select_suggested_options: TrustedIdentityHashMap<u64, u64>,
@@ -1770,13 +1770,13 @@ pub struct PersistentDocument {
     // cpp: element.cc:3809; node_rare_data.cc:376-382. Parsed exportparts
     // mappings are element-owned retained state, not a style-time string
     // projection.
-    part_names_maps: TrustedIdentityHashMap<usize, DOMPartNamesMap>,
+    part_names_maps: TrustedIdMap<usize, DOMPartNamesMap>,
     // cpp: css_animation_update.h:318-332. Sampled animations and sampled
     // transitions are distinct retained cascade buckets even when an effect
     // producer publishes the same declaration representation for both.
-    animated_styles: TrustedIdentityHashMap<u64, BTreeMap<u64, Vec<CSSDeclaration>>>,
+    animated_styles: TrustedIdMap<u64, BTreeMap<u64, Vec<CSSDeclaration>>>,
     animation_property_flags: TrustedIdentityHashMap<u64, (bool, bool)>,
-    transitioned_styles: TrustedIdentityHashMap<u64, BTreeMap<u64, Vec<CSSDeclaration>>>,
+    transitioned_styles: TrustedIdMap<u64, BTreeMap<u64, Vec<CSSDeclaration>>>,
     cssom: CSSOM<crate::Node>,
     // Ownerless sheets appended through Document are explicitly attached to
     // the document TreeScope here. Constructed sheets use CSSOM's separate
@@ -1787,7 +1787,7 @@ pub struct PersistentDocument {
         RefCell<Option<image_resource::platform_resources::BrokenImageResourceVariants>>,
     // HTMLVideoElement owns current-frame identity and natural dimensions;
     // pixels remain in the immutable PaintImage resource catalog.
-    video_frames: TrustedIdentityHashMap<u64, VideoFrameMetadata>,
+    video_frames: TrustedIdMap<u64, VideoFrameMetadata>,
     // SVGImage/ImageResourceContent type is resource-owned metadata. Style
     // needs it to apply image-set resolution only to bitmap images, matching
     // StyleFetchedImage::ApplyImageResolution without depending on Decode.
@@ -1800,14 +1800,14 @@ pub struct PersistentDocument {
     // core/frame/UseCounter is sticky document state. LayoutImage reports the
     // two image features through exact resource-client and paint facts below.
     use_counter: crate::use_counter::UseCounter,
-    responsive_image_selections: TrustedIdentityHashMap<usize, ResponsiveImageSelection>,
+    responsive_image_selections: TrustedIdMap<usize, ResponsiveImageSelection>,
     // HTMLImageLoader/ImageResourceContent client relation. Attribute and
     // responsive candidate changes retain the exact <img> consumers so
     // completion does not rediscover them by scanning the DOM.
     replaced_image_consumers: HashMap<String, BTreeSet<usize>>,
     // HTMLImageElement::last_auto_sizes_width_. Kept on the DOM/image-loader
     // owner because it survives source reselection but is reset by removal.
-    responsive_image_auto_sizes: TrustedIdentityHashMap<usize, f64>,
+    responsive_image_auto_sizes: TrustedIdMap<usize, f64>,
     // Document::ObserveForLazyLoadedAutoSizedImg /
     // UnobserveForLazyLoadedAutoSizedImg (document.cc): the targets of the
     // Document's lazily created auto-sizes ResizeObserver. Only these images
@@ -1826,13 +1826,13 @@ pub struct PersistentDocument {
     style_state: crate::style_state::StyleState,
     control_checked_state: TrustedIdentityHashMap<u64, bool>,
     radio_groups: HashMap<(DOMRadioGroupScope, String), radio_button_group_scope::RadioButtonGroup>,
-    radio_memberships: TrustedIdentityHashMap<usize, (DOMRadioGroupScope, String)>,
+    radio_memberships: TrustedIdMap<usize, (DOMRadioGroupScope, String)>,
     input_type_lifecycle_owners: TrustedIdentityHashSet<u64>,
-    input_file_no_file_labels: TrustedIdentityHashMap<u64, String>,
-    input_file_lists: RefCell<TrustedIdentityHashMap<u64, Rc<fileapi::FileList>>>,
-    input_image_click_locations: RefCell<TrustedIdentityHashMap<u64, Rc<std::cell::Cell<(i32, i32)>>>>,
-    input_image_fallback_states: RefCell<TrustedIdentityHashMap<u64, Rc<std::cell::Cell<bool>>>>,
-    input_image_locales: RefCell<TrustedIdentityHashMap<u64, Rc<dyn InputAltTextLocale>>>,
+    input_file_no_file_labels: TrustedIdMap<u64, String>,
+    input_file_lists: RefCell<TrustedIdMap<u64, Rc<fileapi::FileList>>>,
+    input_image_click_locations: RefCell<TrustedIdMap<u64, Rc<std::cell::Cell<(i32, i32)>>>>,
+    input_image_fallback_states: RefCell<TrustedIdMap<u64, Rc<std::cell::Cell<bool>>>>,
+    input_image_locales: RefCell<TrustedIdMap<u64, Rc<dyn InputAltTextLocale>>>,
     // cpp: HTMLOptionElement::is_selected_/is_dirty_. Selectedness is live
     // state; the selected content attribute is only defaultSelected and stops
     // driving selectedness after the IDL selection has become dirty.
@@ -1843,23 +1843,23 @@ pub struct PersistentDocument {
     // type changes.
     control_indeterminate_state: TrustedIdentityHashMap<u64, bool>,
     // Canonical WTF-16 value; UTF-8 ControlValue is only a display projection.
-    control_value_state: TrustedIdentityHashMap<u64, foundation::NullableUTF16String>,
+    control_value_state: TrustedIdMap<u64, foundation::NullableUTF16String>,
     // cpp: text_control_element.h value_before_first_user_edit_ (null when
     // absent): the value a text control had before the user's first edit
     // since the last change event.
-    value_before_first_user_edit: TrustedIdentityHashMap<u64, Rc<[u16]>>,
+    value_before_first_user_edit: TrustedIdMap<u64, Rc<[u16]>>,
     // cpp: color_input_type.h chooser_ (non-null while the color input's
     // ColorChooser is open): the color inputs whose chooser is open.
     color_chooser_open: TrustedIdentityHashSet<u64>,
     control_value_dirty: TrustedIdentityHashSet<u64>,
-    input_value_attribute_utf16: TrustedIdentityHashMap<u64, Rc<[u16]>>,
+    input_value_attribute_utf16: TrustedIdMap<u64, Rc<[u16]>>,
     input_value_sanitizer: Option<Rc<dyn crate::input_value::DOMInputValueSanitizer>>,
-    text_control_runtime: TrustedIdentityHashMap<u64, DOMTextControlRuntimeState>,
+    text_control_runtime: TrustedIdMap<u64, DOMTextControlRuntimeState>,
     // TextControlElement::cached_selection_start_/end_/direction_ of each
     // text control, keyed by element id. Interior-mutable like the other
     // element caches the editing classes write through a shared Document
     // borrow (text_control_element.cc CacheSelection).
-    text_control_selections: RefCell<TrustedIdentityHashMap<u64, crate::text_control_selection::TextControlSelection>>,
+    text_control_selections: RefCell<TrustedIdMap<u64, crate::text_control_selection::TextControlSelection>>,
     should_update_selection_after_layout: bool,
     scheduled_selectionchange_targets: TrustedIdentityHashSet<u64>,
     // CharacterData retains exact code units on the same canonical DOM node.
@@ -1874,7 +1874,7 @@ pub struct PersistentDocument {
     // cpp: HTMLFormControlElement::autofill_state_. This is live form state,
     // separate from attributes and from the suggested text rendered in the UA
     // shadow tree.
-    control_autofill_state: TrustedIdentityHashMap<u64, DOMAutofillState>,
+    control_autofill_state: TrustedIdMap<u64, DOMAutofillState>,
     // cpp: document.h TopLayerElements; html_dialog_element.h is_modal_;
     //      popover_data.h visibility_state_. Attribute `open` is deliberately
     // not used as modal or top-layer state.
@@ -1896,15 +1896,15 @@ pub struct PersistentDocument {
     // writes this state, immediately before its Style/Layout/Paint lifecycle.
     viewport_style: Option<Persistent<StyleComputedStyle>>,
     svg_pan_translate: [f32; 2],
-    svg_user_transforms: TrustedIdentityHashMap<usize, [f32; 2]>,
+    svg_user_transforms: TrustedIdMap<usize, [f32; 2]>,
     svg_image_view_root: Option<u64>,
     svg_image_view_spec: Option<SVGImageViewSpec>,
     // cpp: svg/svg_element_rare_data.h corresponding_element_. SVG <use>
     // instance-tree construction owns this relation; selector matching only
     // observes it. Ordinary SVG elements have no corresponding element.
     corresponding_svg_elements: TrustedIdentityHashMap<u64, u64>,
-    svg_use_instances: TrustedIdentityHashMap<usize, svg_use_instances::SVGUseInstancePlan>,
-    svg_use_instance_status: TrustedIdentityHashMap<usize, SVGUseInstanceStatus>,
+    svg_use_instances: TrustedIdMap<usize, svg_use_instances::SVGUseInstancePlan>,
+    svg_use_instance_status: TrustedIdMap<usize, SVGUseInstanceStatus>,
     // The SVGResourceDocumentContent of each external <use> document URL
     // and the fetches not yet handed to the resource fetcher.
     svg_resource_documents: HashMap<String, svg_use_instances::SVGResourceDocumentState>,
@@ -11349,7 +11349,7 @@ impl PersistentDocument {
         }
     }
     fn SetSampledStyle(
-        styles: &mut TrustedIdentityHashMap<u64, BTreeMap<u64, Vec<CSSDeclaration>>>,
+        styles: &mut TrustedIdMap<u64, BTreeMap<u64, Vec<CSSDeclaration>>>,
         node: u64,
         effect: u64,
         declarations: Vec<CSSDeclaration>,
@@ -12974,7 +12974,7 @@ impl PersistentDocument {
                 });
             }
         }
-        for (&host, &(root, _, _)) in &self.shadow_roots {
+        for (&host, &(root, _, _)) in self.shadow_roots.iter() {
             queue.push(C::Shadow {
                 host: self.arena[host].id,
                 root: self.arena[root].id,

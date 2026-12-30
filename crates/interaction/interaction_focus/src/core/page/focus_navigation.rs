@@ -7,6 +7,7 @@
 // Navigation retains only per-call owner/reading-flow maps. DOM identities,
 // slot assignment and layout reading order are read from their original owners.
 
+use foundation::StableSort;
 use dom::Element;
 use crate::public::mojom::input::focus_type::FocusType;
 use std::{collections::HashMap, rc::Rc};
@@ -187,7 +188,7 @@ pub fn ElementReadingFlowChildren(tree: &FocusNavigationTree, node: Node) -> Vec
         }
         child = tree.LayoutTreeBuilderNextSibling(node);
     }
-    children.sort_by_key(|&node| tree.Facts(node).reading_order);
+    children.stable_sort_by_key(|&node| tree.Facts(node).reading_order);
     children
 }
 

@@ -5,6 +5,7 @@
 // retains each segmented face's range and the source retains its lifetime.
 #![allow(non_snake_case)]
 
+use foundation::StableSort;
 use std::collections::HashSet;
 
 use super::font::Font;
@@ -210,7 +211,7 @@ impl<'a> FontFallbackIterator<'a> {
                     .is_none_or(|ranks| ranks[index].is_some())
             })
             .collect();
-        indices.sort_by(|&left, &right| {
+        indices.stable_sort_by(|&left, &right| {
             host_ranks
                 .as_ref()
                 .map(|ranks| ranks[left].cmp(&ranks[right]))

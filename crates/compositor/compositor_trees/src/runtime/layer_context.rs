@@ -466,7 +466,8 @@ use compositor_layers::cc::layers::scrollbar_layer_impl_base::context::Scrollbar
 use crate::cc::input::scrollbar::ScrollbarOrientation;
 use crate::cc::layers::scrollbar_layer_impl_base::ScrollbarLayerImplBase;
 use crate::cc::trees::layer_tree_impl::{CurrentScrollbarInitializationClient, ScrollbarLayerIds};
-use std::collections::{BTreeMap, BTreeSet};
+use base_containers::FlatMap;
+use std::collections::BTreeSet;
 
 // 'r is the registration projection's own (invariant) field lifetime.
 pub struct RegistrationParts<'a, 'r> {
@@ -544,10 +545,10 @@ impl ScrollbarRegistrationContext
     fn IsActiveTree(&self) -> bool {
         self.read_host.IsActiveTree(self.fields.id)
     }
-    fn Registry(&self) -> &BTreeMap<ElementId, ScrollbarLayerIds> {
+    fn Registry(&self) -> &FlatMap<ElementId, ScrollbarLayerIds> {
         self.fields.scrollbar_ids
     }
-    fn RegistryMut(&mut self) -> &mut BTreeMap<ElementId, ScrollbarLayerIds> {
+    fn RegistryMut(&mut self) -> &mut FlatMap<ElementId, ScrollbarLayerIds> {
         self.fields.scrollbar_ids
     }
     fn PropertyTrees(&self) -> &PropertyTreesFor {

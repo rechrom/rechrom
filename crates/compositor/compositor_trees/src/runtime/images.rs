@@ -3,6 +3,7 @@
 //! Source algorithms stay in the three owner types below. Decode storage and
 //! worker execution are injected through `ImageDecodeCacheBackend`; the service
 //! retains no Page, Host, Layer, TileManager, or raster-resource owner.
+use base_containers::FlatMap;
 use crate::runtime::skia::SkRegion;
 use crate::cc::trees::layer_tree_host_impl::services::HostImageDecodingMode;
 use crate::cc::raster::tile_task::TileTaskRef;
@@ -330,7 +331,7 @@ struct DecodedImageLock {
     expiration_time: compositor_scheduler::TimeTicks,
 }
 struct CpuDecodedImageTrackerState {
-    locked: BTreeMap<compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageId, DecodedImageLock>,
+    locked: FlatMap<compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageId, DecodedImageLock>,
     sync_tree_frame_number: i32,
     controller: CpuImageControllerHandle,
 }
@@ -351,7 +352,7 @@ impl CpuDecodedImageTracker {
     ) -> Self {
         Self {
             state: Arc::new(Mutex::new(CpuDecodedImageTrackerState {
-                locked: BTreeMap::new(),
+                locked: FlatMap::new(),
                 sync_tree_frame_number: -1,
                 controller,
             })),
@@ -368,24 +369,18 @@ impl CpuDecodedImageTracker {
         let (controller, expired, next) = {
             let mut state = state.lock().expect("decoded image tracker lock poisoned");
             let frame = state.sync_tree_frame_number;
-            let expired_ids: Vec<_> = state
-                .locked
-                .iter()
-                .filter_map(|(id, lock)| {
-                    (lock.expiration_frame < frame || lock.expiration_time <= now)
-                        .then_some(id.clone())
-                })
-                .collect();
-            let expired = expired_ids
-                .into_iter()
-                .filter_map(|id| state.locked.remove(&id).map(|lock| lock.request))
-                .collect::<Vec<_>>();
-            let next = state
-                .locked
-                .values()
-                .map(|lock| lock.expiration_time - now)
-                .min()
-                .unwrap_or(compositor_scheduler::TimeDelta::Max());
+            // Compact once, preserving ID order for the unlock callbacks.
+            let mut expired = Vec::new();
+            let mut next = compositor_scheduler::TimeDelta::Max();
+            state.locked.retain(|_, lock| {
+                if lock.expiration_frame < frame || lock.expiration_time <= now {
+                    expired.push(lock.request);
+                    false
+                } else {
+                    next = next.min(lock.expiration_time - now);
+                    true
+                }
+            });
             (state.controller.clone(), expired, next)
         };
         for request in expired {
@@ -626,7 +621,7 @@ pub struct CpuCheckerImageTracker {
     decode_priority_allowed: Option<DecodeType>,
     outstanding_image_decode: Option<compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageId>,
     image_async_decode_state: BTreeMap<compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageId, CheckerDecodeState<crate::runtime::paint::CpuDrawImage>>,
-    image_id_to_decode: BTreeMap<compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageId, u64>,
+    image_id_to_decode: FlatMap<compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageId, u64>,
     decoding_mode_map: BTreeMap<compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageId, HostImageDecodingMode>,
     completions: Arc<Mutex<Vec<CheckerCompletion<compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageId>>>>,
 }
@@ -923,7 +918,7 @@ impl CpuImageServices {
                 decode_priority_allowed: None,
                 outstanding_image_decode: None,
                 image_async_decode_state: BTreeMap::new(),
-                image_id_to_decode: BTreeMap::new(),
+                image_id_to_decode: FlatMap::new(),
                 decoding_mode_map: BTreeMap::new(),
                 completions: Arc::new(Mutex::new(Vec::new())),
             },

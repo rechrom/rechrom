@@ -76,7 +76,10 @@ impl PersistentDocument {
             } else {
                 // Native allocation constructs this ListedElement owner.
                 // Its pending work is completed before the immutable Style loan.
-                self.text_control_runtime[&self.arena[node].id].cached_validity
+                self.text_control_runtime
+                    .get(&self.arena[node].id)
+                    .expect("native control has a ListedElement")
+                    .cached_validity
             }
     }
     pub fn MatchesUserValidityPseudoClass(&self, node: usize, valid: bool) -> bool {

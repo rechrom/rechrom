@@ -23,6 +23,7 @@
 //! transitionrun / transitionstart / transitionend / transitioncancel events.
 #![allow(non_snake_case)]
 
+use foundation::StableSort;
 use super::*;
 use crate::css_animation_objects::{CSSAnimationObjectState, CSSAnimationPlayback, CSSPlaybackMut};
 use crate::ScriptAnimationSlot;
@@ -492,7 +493,7 @@ impl CSSTransitions {
             .iter()
             .map(|((node_id, property), running)| Self::Object(*node_id, property, running))
             .collect::<Vec<_>>();
-        objects.sort_by(|left, right| {
+        objects.stable_sort_by(|left, right| {
             (left.node_id, left.generation, &left.property).cmp(&(
                 right.node_id,
                 right.generation,

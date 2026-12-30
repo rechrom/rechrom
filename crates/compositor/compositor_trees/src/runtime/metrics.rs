@@ -4,6 +4,7 @@
 //! configuration. State that affects compositor behavior (active sequences,
 //! event ownership and first-contentful-paint) remains real in either mode.
 
+use base_containers::{FlatMap, FlatSet};
 use super::{
     host_metrics::{FrameSequenceTrackers, ReportingController},
     host_owners::{AverageLagTrackingManager, EventsMetricsManager, FrameSorter},
@@ -28,7 +29,6 @@ use compositor_scheduler::TimeTicks;
 use crate::cc::scheduler::commit_earlyout_reason::CommitEarlyOutReason;
 use crate::cc::scheduler::scheduler::FrameSkippedReason;
 use std::{
-    collections::BTreeMap,
     sync::{Arc, Mutex},
 };
 
@@ -281,14 +281,14 @@ impl CompositorFrameReportingController<crate::cc::scheduler::scheduler::FacadeS
 
 #[derive(Default)]
 struct TrackerState {
-    active: BTreeMap<u8, SmoothEffectDrivingThread>,
+    active: FlatMap<u8, SmoothEffectDrivingThread>,
     smooth_main_thread_count: i32,
     custom_results_callback: Option<HostImplWeak>,
     begin_frames: u64,
     paused: bool,
     scrolling_thread: SmoothEffectDrivingThread,
-    custom_active: std::collections::BTreeSet<usize>,
-    custom_terminating: std::collections::BTreeSet<usize>,
+    custom_active: FlatSet<usize>,
+    custom_terminating: FlatSet<usize>,
 }
 pub struct CpuFrameSequenceTrackers {
     enabled: bool,

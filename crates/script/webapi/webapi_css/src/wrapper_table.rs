@@ -51,7 +51,7 @@ pub enum CSSWrapperKey {
 
 #[derive(Default)]
 pub struct CSSWrapperTable {
-    keys: HashMap<u64, CSSWrapperKey>,
+    keys: foundation::IdMap<u64, CSSWrapperKey>,
     ids: HashMap<CSSWrapperKey, u64>,
     /// The declaration wrappers whose interceptor object exists (the
     /// runtime keeps it as the id's wrapper once created).
@@ -61,10 +61,10 @@ pub struct CSSWrapperTable {
 
 #[derive(Default)]
 struct FontWrappers {
-    sets: HashMap<u64, Rc<FontFaceSetDocument>>,
+    sets: foundation::IdMap<u64, Rc<FontFaceSetDocument>>,
     /// The FontFace of each FontFace wrapper (the ScriptWrappable its V8
     /// wrapper keeps alive), by DOM owner identity.
-    font_faces: HashMap<u64, Rc<DOMFontFace>>,
+    font_faces: foundation::IdMap<u64, Rc<DOMFontFace>>,
     /// Each FontFace's `loaded` promise (FontFace::loaded_property_'s
     /// promise in the main world), by DOM owner identity. Shared with the
     /// continuations that create it.

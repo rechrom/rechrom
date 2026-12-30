@@ -115,10 +115,10 @@ pub trait ScrollbarRegistrationContext:
     fn IsActiveTree(&self) -> bool;
     fn Registry(
         &self,
-    ) -> &std::collections::BTreeMap<ElementId, crate::cc::layers::layer_impl::layer_tree_impl::ScrollbarLayerIds>;
+    ) -> &base_containers::FlatMap<ElementId, crate::cc::layers::layer_impl::layer_tree_impl::ScrollbarLayerIds>;
     fn RegistryMut(
         &mut self,
-    ) -> &mut std::collections::BTreeMap<
+    ) -> &mut base_containers::FlatMap<
         ElementId,
         crate::cc::layers::layer_impl::layer_tree_impl::ScrollbarLayerIds,
     >;

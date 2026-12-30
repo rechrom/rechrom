@@ -552,7 +552,7 @@ impl LayoutShiftTracker {
             .iter()
             .flat_map(|rect| [rect.x, rect.right])
             .collect();
-        xs.sort_unstable();
+        xs.stable_sort();
         xs.dedup();
         let mut area = 0.0;
         for slab in xs.windows(2) {
@@ -563,7 +563,7 @@ impl LayoutShiftTracker {
                 .filter(|rect| rect.x <= left && rect.right >= right)
                 .map(|rect| (rect.y, rect.bottom))
                 .collect();
-            spans.sort_unstable();
+            spans.stable_sort();
             let mut covered = 0i64;
             let mut current: Option<(i64, i64)> = None;
             for (top, bottom) in spans {

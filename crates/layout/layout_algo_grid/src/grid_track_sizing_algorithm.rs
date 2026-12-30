@@ -1,3 +1,4 @@
+use foundation::StableSort;
 use foundation::{kIndefiniteSize, LayoutUnit};
 use foundation::{MinimumValueForLength};
 use layout_base::internal::{
@@ -92,7 +93,7 @@ impl GridTrackSizingAlgorithm {
         if multiple.is_empty() {
             return;
         }
-        multiple.sort_unstable_by_key(|p| unsafe { &**p }.StartLine(direction));
+        multiple.stable_sort_by_key(|p| unsafe { &**p }.StartLine(direction));
         for property in [
             PropertyId::kHasFlexibleTrack,
             PropertyId::kHasIntrinsicTrack,
@@ -730,7 +731,7 @@ impl GridTrackSizingAlgorithm {
                 reordered.push(item);
             }
         }
-        reordered.sort_unstable_by(|a, b| {
+        reordered.stable_sort_by(|a, b| {
             let a = unsafe { &**a };
             let b = unsafe { &**b };
             let af = a.IsSpanningFlexibleTrack(direction);

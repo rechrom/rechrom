@@ -658,6 +658,7 @@ dependencies = [
 name = "compositor_layers"
 version = "0.0.1"
 dependencies = [
+ "base_containers",
  "browser_tracing",
  "cc_raster",
  "compositor_animation",
@@ -727,6 +728,7 @@ dependencies = [
 name = "compositor_tree"
 version = "0.0.1"
 dependencies = [
+ "base_containers",
  "browser_tracing",
  "cc_base",
  "image_resource",

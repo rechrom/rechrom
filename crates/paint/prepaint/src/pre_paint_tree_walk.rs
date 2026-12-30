@@ -1,5 +1,6 @@
 #![allow(non_snake_case)]
 
+use foundation::StableSort;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
@@ -7909,7 +7910,7 @@ impl PrePaintTreeWalk {
         self.layout_shift_subframes
             .retain(|owner, _| live_frames.contains_key(owner));
         let mut owners: Vec<u64> = self.layout_shift_subframes.keys().copied().collect();
-        owners.sort_unstable();
+        owners.stable_sort();
         for owner in owners {
             let weighting = self.LayoutShiftSubframeWeightingFactor(owner);
             let frame = self

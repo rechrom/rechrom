@@ -1,5 +1,7 @@
 //! Stable-id reconciliation for retained effect-tree render surfaces.
 
+use base_containers::StableSort;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RenderSurfaceReuse {
     /// Index after the old surfaces have been reordered by
@@ -37,9 +39,9 @@ pub fn PlanRenderSurfaceLifecycle<StableId: Copy + Ord>(
         "Compositor.Tree.PlanRenderSurfaceLifecycle",
     );
     let mut sorted_old: Vec<_> = old_stable_ids.iter().copied().enumerate().collect();
-    sorted_old.sort_by_key(|(_, stable_id)| *stable_id);
+    sorted_old.stable_sort_by_key(|(_, stable_id)| *stable_id);
     let mut sorted_required = required_surfaces.to_vec();
-    sorted_required.sort();
+    sorted_required.stable_sort();
 
     let mut reuse = Vec::new();
     let mut create = Vec::new();

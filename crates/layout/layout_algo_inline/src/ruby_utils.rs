@@ -3,6 +3,7 @@
 // kerning interfaces remain cross-package dependencies.
 #![allow(non_snake_case)]
 
+use foundation::StableSort;
 use font_engine::description::FontBaseline;
 use font_engine::description::FontHeight;
 use font_engine::shaping::HanKerning;
@@ -1202,8 +1203,8 @@ impl RubyLine {
     pub fn SortChildren(&mut self) {
         let compare_abs_level =
             |line: &Member<RubyLine>| unsafe { &*line.Get() }.Level().last().unwrap().abs();
-        self.over_children_.sort_unstable_by_key(compare_abs_level);
-        self.under_children_.sort_unstable_by_key(compare_abs_level);
+        self.over_children_.stable_sort_by_key(compare_abs_level);
+        self.under_children_.stable_sort_by_key(compare_abs_level);
     }
 
     // cpp: layoutng_inline/ruby_utils.cc:1506-1517
@@ -1559,7 +1560,7 @@ impl RubyBlockPositionCalculator {
             return self;
         }
 
-        self.ruby_lines_.sort_unstable_by(|line1, line2| {
+        self.ruby_lines_.stable_sort_by(|line1, line2| {
             let line1 = unsafe { &*line1.Get() };
             let line2 = unsafe { &*line2.Get() };
             if line1.LessThan(line2) {

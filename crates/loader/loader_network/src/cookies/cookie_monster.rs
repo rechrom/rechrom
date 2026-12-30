@@ -6,6 +6,7 @@
 //! PersistentCookieStore its persistent cookies are loaded on first use
 //! and every change to one is handed to the store (sync_to_store).
 
+use foundation::StableSort;
 use super::canonical_cookie::CanonicalCookie;
 use super::cookie_util;
 use super::persistent_cookie_store::PersistentCookieStore;
@@ -255,7 +256,7 @@ impl CookieMonster {
         if deleted {
             state.version += 1;
         }
-        included.sort_by(Self::CookieSorter);
+        included.stable_sort_by(Self::CookieSorter);
         included
     }
 
@@ -348,7 +349,7 @@ impl CookieMonster {
             });
             if cookies.len() > kDomainMaxCookies {
                 let purge = cookies.len() - (kDomainMaxCookies - kDomainPurgeCookies);
-                cookies.sort_by_key(|cookie| (cookie.SecureAttribute(), cookie.LastAccessDate()));
+                cookies.stable_sort_by_key(|cookie| (cookie.SecureAttribute(), cookie.LastAccessDate()));
                 for cookie in cookies.drain(..purge) {
                     self.SyncDeletedCookie(&cookie);
                 }
@@ -362,14 +363,14 @@ impl CookieMonster {
                     all.push((cookie.LastAccessDate(), key.clone(), index));
                 }
             }
-            all.sort();
+            all.stable_sort();
             let purge = total - (kMaxCookies - kPurgeCookies);
             let mut doomed: HashMap<String, Vec<usize>> = HashMap::new();
             for (_, key, index) in all.into_iter().take(purge) {
                 doomed.entry(key).or_default().push(index);
             }
             for (key, mut indices) in doomed {
-                indices.sort_unstable_by(|a, b| b.cmp(a));
+                indices.stable_sort_by(|a, b| b.cmp(a));
                 if let Some(cookies) = state.cookies.get_mut(&key) {
                     for index in indices {
                         let removed = cookies.remove(index);
@@ -392,7 +393,7 @@ impl CookieMonster {
             .filter(|cookie| !cookie.IsExpired(current))
             .cloned()
             .collect();
-        cookies.sort_by(Self::CookieSorter);
+        cookies.stable_sort_by(Self::CookieSorter);
         cookies
     }
 }

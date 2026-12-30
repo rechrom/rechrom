@@ -2,6 +2,7 @@
 //! The DOM/Paint boundary supplies immutable catalog faces; this module owns
 //! fallback selection, HarfBuzz shaping and variable-font outline expansion.
 
+use foundation::StableSort;
 use crate::{OpenTypeFont, OpenTypeVariation, SharedFontBytes, TextDirection};
 use harfrust::GlyphId;
 use read_fonts::model::glyph::outline::{DrawMemory, DrawOptions, PathSink};
@@ -166,7 +167,7 @@ pub fn ShapeClipText(
         .filter(|face| !face.bytes.is_empty())
         .map(|face| (face, OnceCell::new()))
         .collect();
-    candidates.sort_by(|(a, _), (b, _)| {
+    candidates.stable_sort_by(|(a, _), (b, _)| {
         a.family_rank(request)
             .cmp(&b.family_rank(request))
             .then_with(|| (a.italic != request.italic).cmp(&(b.italic != request.italic)))

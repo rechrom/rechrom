@@ -1,6 +1,7 @@
 //! PlainTextRange uses the translated TextIterator over live DOM and resident
 //! OffsetMapping, including rendered whitespace, BRs and atomic inline objects.
 //! Source: editing/plain_text_range.cc:59-205.
+use foundation::StableSort;
 use text_break::word_break_iterator::TextBreakLocale;
 use super::*;
 use dom::persistent_document::DOMShadowRootMode;
@@ -1435,7 +1436,7 @@ pub fn QueryCompositionText(
                     _ => None,
                 })
                 .collect();
-            invalidated.sort_unstable();
+            invalidated.stable_sort();
             invalidated.dedup();
             Some(CompositionTextResult::Markers {
                 ranges: update.owner.0.CompositionMarkersForPaint(),

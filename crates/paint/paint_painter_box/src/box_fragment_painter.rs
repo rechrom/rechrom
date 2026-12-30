@@ -4,6 +4,7 @@
 // painter base, paint_artifact, prepaint, layout and value roots; other
 // families are reached through the PainterRegistry.
 
+use foundation::StableSort;
 use std::cell::RefCell;
 #[allow(unused_imports)]
 use paint_painter_base::ObjectPaintChunkProperties;
@@ -7989,9 +7990,9 @@ fn AppendUnionBoundary(input: &[PaintRect], path: &mut Vec<PaintPathCommand>) {
     if rects.is_empty() {
         return;
     }
-    xs.sort_by(f64::total_cmp);
+    xs.stable_sort_by(f64::total_cmp);
     xs.dedup_by(|left, right| *left == *right);
-    ys.sort_by(f64::total_cmp);
+    ys.stable_sort_by(f64::total_cmp);
     ys.dedup_by(|left, right| *left == *right);
     let columns = xs.len() - 1;
     let rows = ys.len() - 1;

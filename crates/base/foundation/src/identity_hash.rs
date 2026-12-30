@@ -91,3 +91,6 @@ impl Hasher for TrustedIdentityHasher {
 pub type TrustedIdentityBuildHasher = BuildHasherDefault<TrustedIdentityHasher>;
 pub type TrustedIdentityHashMap<K, V> = HashMap<K, V, TrustedIdentityBuildHasher>;
 pub type TrustedIdentityHashSet<K> = HashSet<K, TrustedIdentityBuildHasher>;
+
+/// Shared index for sparse engine-owned ID tables with distinct payloads.
+pub type TrustedIdMap<K, V> = base_containers::IdMap<K, V, TrustedIdentityBuildHasher>;

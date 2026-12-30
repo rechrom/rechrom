@@ -6,6 +6,8 @@
 //! the source-size and effective device scale selected by CSS/media owners.
 #![allow(non_snake_case)]
 
+use foundation::StableSort;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ImageCandidate {
     pub source: String,
@@ -302,7 +304,7 @@ pub fn BestFitSourceForImageAttributesWithCache(
             candidate.density = 1.0;
         }
     }
-    candidates.sort_by(|left, right| left.density.total_cmp(&right.density));
+    candidates.stable_sort_by(|left, right| left.density.total_cmp(&right.density));
     let mut deduplicated = Vec::new();
     let mut previous_density = -1.0;
     for candidate in candidates {

@@ -1,3 +1,4 @@
+use foundation::StableSort;
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -230,7 +231,7 @@ impl ImageDependencyIndex {
                 }
                 ids.extend_from_slice(&chunk_ids);
             }
-            ids.sort_unstable();
+            ids.stable_sort();
             ids.dedup();
             for &image_id in &ids {
                 by_image
@@ -732,7 +733,7 @@ impl PaintRecording {
             }
         }
         for record in &mut revisions {
-            record.sort_unstable();
+            record.stable_sort();
             record.dedup();
         }
         let changed: Vec<_> = self
@@ -1049,7 +1050,7 @@ mod paint_artifact_tests {
         };
         let index = ImageDependencyIndex::build(&items, &[record], &[]);
         let mut ids = index.image_ids().collect::<Vec<_>>();
-        ids.sort_unstable();
+        ids.stable_sort();
         assert_eq!(ids, vec![7, 8]);
         assert!(index.dependencies(3160).is_empty());
     }

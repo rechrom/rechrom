@@ -1,3 +1,4 @@
+use foundation::StableSort;
 use foundation::{Length};
 use std::{rc::Rc, time::Duration};
 pub const MINIMUM_THRESHOLD: f32 = f32::MIN_POSITIVE;
@@ -90,7 +91,7 @@ impl IntersectionObserverParams {
             {
                 return Err(ObserverOptionsError::ThresholdRange);
             }
-            self.thresholds.sort_by(f32::total_cmp);
+            self.thresholds.stable_sort_by(f32::total_cmp);
             if self.track_visibility && self.delay < Duration::from_millis(100) {
                 return Err(ObserverOptionsError::VisibilityDelay);
             }

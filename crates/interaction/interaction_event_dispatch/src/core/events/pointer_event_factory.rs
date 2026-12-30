@@ -7,6 +7,7 @@
 // Rust modules replace includes/namespaces; Rc/Weak preserve Member/WeakMember
 // ownership. Methods below follow the .cc source order.
 
+use foundation::StableSort;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
@@ -743,7 +744,7 @@ impl PointerEventFactory {
             .iter()
             .filter_map(|(id, attributes)| (!attributes.hovering).then_some(*id as PointerId))
             .collect();
-        mapped_ids.sort_unstable();
+        mapped_ids.stable_sort();
         mapped_ids
     }
 

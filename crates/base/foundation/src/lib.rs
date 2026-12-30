@@ -127,7 +127,7 @@ pub use heap_hash_containers::{
 };
 pub use heap_vector::{BasicHeapVector, GCedHeapVector, HeapVector};
 pub use identity_hash::{
-    TrustedIdentityBuildHasher, TrustedIdentityHashMap, TrustedIdentityHashSet,
+    TrustedIdMap, TrustedIdentityBuildHasher, TrustedIdentityHashMap, TrustedIdentityHashSet,
     TrustedIdentityHasher,
 };
 pub use image_animation_enum::ImageAnimationEnum;
@@ -160,7 +160,7 @@ pub mod threading_traits;
 pub mod touch_action;
 pub mod unicode;
 pub mod values_equivalent;
-pub use base_containers::StableSort;
+pub use base_containers::{IdMap, StableSort};
 pub mod vector_ext;
 pub mod wtf_size_t;
 pub mod wtf_uchar;

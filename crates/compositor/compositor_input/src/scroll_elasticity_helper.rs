@@ -151,7 +151,7 @@ impl ScrollElasticityHelperImpl {
     ) {
         let active_map = active.elastic_overscroll();
         let mut to_remove = Vec::new();
-        for (&id, _) in transform.drawn_elastic_overscroll() {
+        for (&id, _) in transform.drawn_elastic_overscroll().iter() {
             if !active_map.contains_key(&id) {
                 to_remove.push(id);
             }
@@ -174,7 +174,7 @@ impl ScrollElasticityHelperImpl {
                 effect,
             );
         }
-        for (&id, amount) in active_map {
+        for (&id, amount) in active_map.iter() {
             let Some(node) = target.FindNodeFromElementId(id) else {
                 continue;
             };

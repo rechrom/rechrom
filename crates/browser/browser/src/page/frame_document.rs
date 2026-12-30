@@ -62,7 +62,7 @@ pub(crate) struct FrameDocument {
     /// HTMLVideoElement's original decoded planes. Layout and software
     /// Paint consume the separate PaintImage fallback; Browser retains this
     /// producer value for VideoFrameSubmitter/compositor publication.
-    pub(super) video_frame_resources: RefCell<HashMap<u64, image_resource::VideoFrameResource>>,
+    pub(super) video_frame_resources: RefCell<foundation::IdMap<u64, image_resource::VideoFrameResource>>,
     /// The Document's connected link/style/script resource discovery
     /// (Node::InsertedInto → HTMLLinkElement / HTMLStyleElement /
     /// ScriptLoader).

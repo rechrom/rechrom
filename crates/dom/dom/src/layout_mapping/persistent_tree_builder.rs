@@ -1,4 +1,5 @@
 #![allow(non_snake_case)]
+use foundation::StableSort;
 use crate::layout_mapping::layout_object_tree_builder::*;
 use crate::persistent_document::{
     DOMInputType, DOMNamespace, DOMNodeType, DOMShadowRootMode, PseudoContent, PseudoElement,
@@ -2439,7 +2440,7 @@ pub(super) fn RebuildLayoutTree(
             roots.push(root);
         }
     }
-    roots.sort_unstable();
+    roots.stable_sort();
     roots.dedup();
     roots.retain(|&root| {
         document

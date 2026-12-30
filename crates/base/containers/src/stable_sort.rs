@@ -5,6 +5,13 @@
 use std::cmp::Ordering;
 
 pub trait StableSort<T> {
+    fn stable_sort(&mut self)
+    where
+        T: Ord,
+    {
+        self.stable_sort_by(T::cmp);
+    }
+
     fn stable_sort_by(&mut self, compare: impl FnMut(&T, &T) -> Ordering);
 
     fn stable_sort_by_key<K: Ord>(&mut self, mut key: impl FnMut(&T) -> K) {

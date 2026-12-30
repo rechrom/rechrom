@@ -1,5 +1,6 @@
 
 pub mod services;
+use base_containers::FlatMap;
 #[allow(unused_imports)]
 use crate::traits::*;
 use layerize_commit::geometry::TracedValue as _;
@@ -164,7 +165,7 @@ pub struct LayerTreeImpl {
     device_viewport_rect_: Rect,
     max_safe_area_inset_bottom_: f32,
     layer_list_: crate::cc::layers::layer_collections::OwnedLayerImplList,
-    element_id_to_scrollbar_layer_ids_: BTreeMap<ElementId, ScrollbarLayerIds>,
+    element_id_to_scrollbar_layer_ids_: FlatMap<ElementId, ScrollbarLayerIds>,
     show_scrollbar_requests_: BTreeSet<ElementId>,
     surface_layer_ranges_: BTreeSet<compositor_values::surface_id::SurfaceRange>,
     render_surface_list_: Vec<i32>,
@@ -244,7 +245,7 @@ impl LayerTreeImpl {
             device_viewport_rect_: Rect::default(),
             max_safe_area_inset_bottom_: 0.0,
             layer_list_: crate::cc::layers::layer_collections::OwnedLayerImplList::default(),
-            element_id_to_scrollbar_layer_ids_: BTreeMap::new(),
+            element_id_to_scrollbar_layer_ids_: FlatMap::new(),
             show_scrollbar_requests_: BTreeSet::new(),
             surface_layer_ranges_: BTreeSet::new(),
             render_surface_list_: Vec::new(),
@@ -442,7 +443,7 @@ struct LayerTreeScrollFacade<'a, H: mutation::LayerTreeScrollHost + ?Sized> {
     id: LayerTreeId,
     host: &'a mut H,
     layer_list: &'a mut dyn LayerTreeScrollStore,
-    scrollbar_ids: &'a BTreeMap<ElementId, ScrollbarLayerIds>,
+    scrollbar_ids: &'a FlatMap<ElementId, ScrollbarLayerIds>,
     viewport: &'a ViewportPropertyIds,
     page_scale: &'a Rc<RefCell<SyncedScale>>,
     needs_update_draw_properties: &'a mut bool,
@@ -707,7 +708,7 @@ impl LayerTreeImpl {
             needs_update_draw_properties: &mut self.needs_update_draw_properties_,
             show_requests: &mut self.show_scrollbar_requests_,
         };
-        for (id, _) in &self.element_id_to_scrollbar_layer_ids_ {
+        for (id, _) in self.element_id_to_scrollbar_layer_ids_.iter() {
             if let Some(node) = scroll_tree.FindNodeFromElementId(*id) {
                 facade.UpdateScrollbarGeometries(node, scroll_tree, state);
             }
@@ -5224,7 +5225,7 @@ pub struct LayerTreeLayerFields<'a> {
     pub device_viewport_rect: &'a Rect,
     pub device_viewport_rect_changed: &'a bool,
     pub viewport_property_ids: &'a ViewportPropertyIds,
-    pub scrollbar_ids: &'a mut BTreeMap<ElementId, ScrollbarLayerIds>,
+    pub scrollbar_ids: &'a mut FlatMap<ElementId, ScrollbarLayerIds>,
     pub show_scrollbar_requests: &'a mut BTreeSet<ElementId>,
 }
 impl LayerTreeImpl {
@@ -5390,7 +5391,7 @@ pub fn RegisterScrollbarWithContext(
         return;
     }
     let orientation = scrollbar.orientation();
-    let ids = context.RegistryMut().entry(element).or_default();
+    let ids = context.RegistryMut().get_or_insert_with(element, ScrollbarLayerIds::default);
     let old = if orientation == ScrollbarOrientation::kHorizontal {
         ids.horizontal
     } else {
@@ -5399,7 +5400,7 @@ pub fn RegisterScrollbarWithContext(
     if old != -1 {
         UnregisterScrollbarWithContext(scrollbar, context);
     }
-    let ids = context.RegistryMut().entry(element).or_default();
+    let ids = context.RegistryMut().get_or_insert_with(element, ScrollbarLayerIds::default);
     if orientation == ScrollbarOrientation::kHorizontal {
         ids.horizontal = scrollbar.base().id();
     } else {
@@ -5431,7 +5432,7 @@ pub fn UnregisterScrollbarWithContext(
         return;
     }
     let orientation = scrollbar.orientation();
-    let ids = context.RegistryMut().entry(element).or_default();
+    let ids = context.RegistryMut().get_or_insert_with(element, ScrollbarLayerIds::default);
     if orientation == ScrollbarOrientation::kHorizontal {
         ids.horizontal = -1;
     } else {
@@ -5453,7 +5454,7 @@ pub struct CurrentScrollbarInitializationClient<'a, 's> {
     pub current_identity: usize,
     pub current: &'a mut crate::cc::layers::scrollbar_layer_impl_base::ScrollbarLayerImplBase,
     pub remaining: &'a mut crate::cc::layers::layer_collections::LayerStorageRemaining<'s>,
-    pub registry: &'a BTreeMap<ElementId, ScrollbarLayerIds>,
+    pub registry: &'a FlatMap<ElementId, ScrollbarLayerIds>,
     pub geometry:
         &'a mut dyn compositor_layers::cc::layers::scrollbar_layer_impl_base::context::ScrollbarGeometryContext,
 }

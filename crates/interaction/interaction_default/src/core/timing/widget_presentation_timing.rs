@@ -5,7 +5,7 @@ use super::window_performance::{
 };
 use interaction_input::base::time::time::TimeTicks;
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::VecDeque,
     rc::{Rc, Weak},
 };
 /// A presentation-time callback of another frame owner
@@ -54,14 +54,14 @@ struct AfterSwap {
 /// Registrations contain weak original WindowPerformance identities.
 pub struct WidgetPresentationTiming {
     next_request: u64,
-    unswapped: HashMap<u64, Registration>,
+    unswapped: foundation::IdMap<u64, Registration>,
     callbacks: VecDeque<(u32, Vec<AfterSwap>)>,
 }
 impl WidgetPresentationTiming {
     pub fn new() -> Self {
         Self {
             next_request: 0,
-            unswapped: HashMap::new(),
+            unswapped: foundation::IdMap::new(),
             callbacks: VecDeque::new(),
         }
     }

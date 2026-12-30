@@ -14,6 +14,7 @@
 //! keyframe-model cache. Calls that can enter Host code take the selected owner out
 //! of the mutex first, so no owner lock survives a synchronous source callback.
 
+use base_containers::{FlatMap, FlatSet};
 use super::{
     geometry::{PointF, Vector2dF},
     input_types::ElementId,
@@ -51,7 +52,6 @@ use compositor_values::layer_tree_mutator::LayerTreeMutator;
 use scroll_animation::{TimeDelta, TimeTicks};
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex, MutexGuard,
@@ -76,20 +76,20 @@ impl BoundElementAnimations for ElementAnimations {
 #[derive(Default)]
 struct ElementState {
     handle: Option<Arc<ElementAnimations>>,
-    animations: BTreeSet<i32>,
+    animations: FlatSet<i32>,
 }
 
 struct AnimationState {
     scroll: Option<ScrollOffsetAnimationsImpl>,
-    timelines: BTreeMap<i32, ScrollTimelineRef>,
-    animations: BTreeMap<i32, AnimationHandle>,
-    source_scroll_animations: BTreeMap<i32, AnimationHandle>,
-    source_property_animations: BTreeMap<u64, (i32, AnimationHandle)>,
+    timelines: FlatMap<i32, ScrollTimelineRef>,
+    animations: FlatMap<i32, AnimationHandle>,
+    source_scroll_animations: FlatMap<i32, AnimationHandle>,
+    source_property_animations: FlatMap<u64, (i32, AnimationHandle)>,
     source_scroll_completions:
         Vec<scroll_animation::compositor_mutation::ScrollAnimationCompletion>,
     scroll_updates: compositor_animation::scroll_offset_animations::ScrollOffsetAnimations,
-    ticking: BTreeSet<i32>,
-    elements: BTreeMap<ElementId, ElementState>,
+    ticking: FlatSet<i32>,
+    elements: FlatMap<ElementId, ElementState>,
     layer_tree_mutator: Option<Box<LayerTreeMutator>>,
     next_frame_has_pending_raf: bool,
     current_frame_had_raf: bool,
@@ -149,14 +149,14 @@ impl AnimationHostOwner {
             host,
             state: Arc::new(Mutex::new(AnimationState {
                 scroll: Some(ScrollOffsetAnimationsImpl::new(host)),
-                timelines: BTreeMap::new(),
-                animations: BTreeMap::new(),
-                source_scroll_animations: BTreeMap::new(),
-                source_property_animations: BTreeMap::new(),
+                timelines: FlatMap::new(),
+                animations: FlatMap::new(),
+                source_scroll_animations: FlatMap::new(),
+                source_property_animations: FlatMap::new(),
                 source_scroll_completions: Vec::new(),
                 scroll_updates: Default::default(),
-                ticking: BTreeSet::new(),
-                elements: BTreeMap::new(),
+                ticking: FlatSet::new(),
+                elements: FlatMap::new(),
                 layer_tree_mutator: None,
                 next_frame_has_pending_raf: false,
                 current_frame_had_raf: false,
@@ -931,7 +931,7 @@ impl AnimationHostOwner {
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .id()
             })
-            .collect::<BTreeSet<_>>();
+            .collect::<FlatSet<_>>();
         let timelines_impl: Vec<(i32, ScrollTimelineRef)> = host_impl
             .lock()
             .timelines
@@ -1495,7 +1495,7 @@ impl AnimationContext<Curve> for AnimationCall<'_> {
         assert_eq!(host, self.owner.host);
         let mut state = self.owner.lock();
         assert!(state.animations.contains_key(&animation));
-        let entry = state.elements.entry(element).or_default();
+        let entry = state.elements.get_or_insert_with(element, ElementState::default);
         entry.animations.insert(animation);
         entry
             .handle

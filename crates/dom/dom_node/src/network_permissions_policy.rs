@@ -3,6 +3,7 @@
 //! network permissions_policy.cc:199-253,579-636; features.json5:21-33,406-431.
 //! Structured syntax uses Chromium sfv 0.15's RFC8941/lenient configuration.
 pub use crate::permissions_policy_features::PermissionsPolicyFeature as NetworkPolicyFeature;
+use foundation::StableSort;
 use crate::permissions_policy_features::{
     feature_default_all, feature_descriptors, is_client_hint,
 };
@@ -240,7 +241,7 @@ fn parse_allowlist(
     if result.all {
         result.origins.clear();
     }
-    result.origins.sort();
+    result.origins.stable_sort();
     result
 }
 
@@ -391,7 +392,7 @@ impl ParsedPermissionsPolicy {
                 allowlist
                     .origins
                     .extend(parent_allowlist.origins.iter().cloned());
-                allowlist.origins.sort();
+                allowlist.origins.stable_sort();
                 allowlist.origins.dedup();
             }
             self.declarations.push(ParsedPermissionsPolicyDeclaration {
