@@ -588,7 +588,9 @@ impl Application {
         let modifiers = event.modifiers;
         #[cfg(feature = "devtools-panel")]
         if key == "F12" {
-            self.open_devtools();
+            if !event.repeat {
+                self.open_devtools();
+            }
             return true;
         }
         if let Some(command) = crate::input::accelerator(key, modifiers) {

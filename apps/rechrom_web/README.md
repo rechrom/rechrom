@@ -95,7 +95,10 @@ A message has a string `type` and a string `payload` that defaults to `""`.
 The bridge is scoped to this browser. Tabs, frames and the mounted inspector
 do not receive `window.browserHost`. CDP traffic uses its own channel.
 
-With `--devtools-ui` the SDK handles `devtools.open` by default. Providing a
+With `--devtools-ui`, a host button can call
+`browser.sendBrowserMessage({ type: 'devtools.toggle' })` even when the
+canvas lacks focus. This runs the same command as F12 and the browser menu.
+The SDK handles the resulting `devtools.open` by default. Providing a
 handler takes over that responsibility. Send the original payload back
 unchanged to identify the request. The following handler shows the sequence.
 

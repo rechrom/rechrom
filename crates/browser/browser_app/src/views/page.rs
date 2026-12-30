@@ -84,6 +84,7 @@ impl BrowserView {
 .navbutton{{height:{size}px;width:{size}px;border-radius:{radius}px}}
 #omnibox{{display:flex;align-items:center;flex:1;min-width:48px;height:{size}px;border:2px solid transparent;border-radius:{radius}px;background:{fill};margin-right:{gap}px}}
 input{{flex:1;min-width:8px;width:100%;height:{input}px;padding:0 10px 0 {left}px;border:0;background:transparent;color:#202124;font:{font}px sans-serif;outline:none}}
+@media(max-width:220px){{#navigation #forward[disabled]{{display:none}}#omnibox{{min-width:0;overflow:hidden}}}}
 "#,
             height=nav.height(),padding=nav.padding,radius=size/2,
             gap=if nav.after_address.is_empty() { 0 } else { nav.address_gap },

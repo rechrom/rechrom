@@ -16,6 +16,15 @@ pub(super) fn install(
         let events = contents.events.clone();
         window.browser_host.on_message(move |message| {
             let ready = match message.kind.as_str() {
+                "devtools.toggle" => {
+                    events(
+                        crate::browser_window::TOOLBAR,
+                        crate::page_runtime::Event::ControlActivated {
+                            target: Some("devtools".into()),
+                        },
+                    );
+                    return;
+                }
                 "devtools.ready" => true,
                 "devtools.error" => false,
                 _ => return,

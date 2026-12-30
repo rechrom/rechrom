@@ -79,6 +79,8 @@ impl BrowserView {
                     },
                     "",
                 ));
+                #[cfg(feature = "devtools-panel")]
+                rows.push(action("devtools", "Developer tools", "F12"));
                 rows.push(action("home", "Home", ""));
                 rows.push(action("close", "Close tab", ""));
                 rows
@@ -92,6 +94,13 @@ impl BrowserView {
                 action("close", "Close tab", "⌘W"),
             ],
         };
+        let (x, width) = self.menu_bounds(kind, window_width);
+        let row_height = if nav.expandable() { nav.button_size } else { 32 };
+        Menu { x, width, rows, row_height }
+    }
+
+    pub fn menu_bounds(&self, kind: MenuKind, window_width: f64) -> (f64, f64) {
+        let nav = self.layout.navigation;
         let width = f64::from(self.layout.menu_width).min((window_width - 16.0).max(1.0));
         let right = (window_width - width - 8.0).max(0.0);
         let x = match kind {
@@ -108,16 +117,6 @@ impl BrowserView {
             }
             MenuKind::Browser | MenuKind::Tabs => right,
         };
-        let row_height = if nav.expandable() {
-            nav.button_size
-        } else {
-            32
-        };
-        Menu {
-            x,
-            width,
-            rows,
-            row_height,
-        }
+        (x, width)
     }
 }

@@ -32,25 +32,12 @@ pub(crate) fn chrome_hover_chain(page: &Page, target: Option<u64>) -> Vec<u64> {
     let mut chain = Vec::new();
     while let Some(i) = index {
         let node = doc.Node(i);
-        if let Some(id) = node.FindAttribute("id") {
-            if id.value.starts_with("tab-")
-                || id.value.starts_with("close-")
-                || matches!(
-                    id.value.as_str(),
-                    "omnibox"
-                        | "back"
-                        | "forward"
-                        | "reload"
-                        | "site"
-                        | "menu"
-                        | "clear"
-                        | "cancel"
-                        | "tabsearch"
-                        | "newtab"
-                )
-            {
-                chain.push(node.Id());
-            }
+        if node.IsHTMLElement("button")
+            || node
+                .FindAttribute("id")
+                .is_some_and(|id| id.value == "omnibox" || id.value.starts_with("tab-"))
+        {
+            chain.push(node.Id());
         }
         index = node.Parent();
     }

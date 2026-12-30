@@ -105,11 +105,20 @@ fn embedded_insets(
 
 struct Popup {
     page: Handle,
+    kind: MenuKind,
     x: f64,
     width: f64,
     height: f64,
     actions: Vec<String>,
     selected: Option<usize>,
+}
+
+impl Popup {
+    fn contains(&self, point: Offset, viewport: Viewport) -> bool {
+        let y = point.y - viewport.content_top_dip();
+        point.x >= self.x && point.x < self.x + self.width
+            && y >= 0.0 && y < self.height.min(viewport.content_height())
+    }
 }
 /// The popup widget of a content Page's `<select>` (WebPagePopupImpl for an
 /// InternalPopupMenu): an independent Page built from the PopupMenuRequest
@@ -1799,9 +1808,10 @@ impl BrowserWindow {
         )?;
         self.popup = Some(Popup {
             page,
+            kind,
             x,
             width,
-            height: (rows.len() as f64 * f64::from(row_height) + 18.0).min(self.viewport.content_height()),
+            height: rows.len() as f64 * f64::from(row_height) + 18.0,
             actions: rows.iter().map(|r| r.0.clone()).collect(),
             selected: None,
         });
@@ -1852,11 +1862,7 @@ impl BrowserWindow {
                 Ok(())
             }
             #[cfg(feature = "devtools-panel")]
-            "devtools" => {
-                self.dismiss_popup();
-                self.scene();
-                self.command(Command::ToggleDevTools)
-            }
+            "devtools" => self.command(Command::ToggleDevTools),
             "menu" => self.popup(MenuKind::Browser),
             "tabsearch" => self.popup(MenuKind::Tabs),
             "site" => self.popup(MenuKind::Site),
@@ -1927,7 +1933,24 @@ impl BrowserWindow {
         let viewport = resize.viewport;
         let previous_toolbar = self.viewport.widget();
         self.viewport = viewport;
-        self.dismiss_popup();
+        self.close_select_popup(Some(interaction::embedder::popup::PopupMenuClose::Cancel));
+        // Keep the open browser menu and its input region anchored together.
+        // The page owns the current selection and scroll position.
+        if let (Some(toolbar), Some(popup)) = (&self.toolbar, &mut self.popup) {
+            let (x, width) = toolbar.view.menu_bounds(popup.kind, viewport.logical_width());
+            if (popup.x, popup.width) != (x, width) {
+                popup.x = x;
+                popup.width = width;
+                popup.page.patch(Patch::Attribute {
+                    id: "popup".into(),
+                    name: "style".into(),
+                    value: Some(format!("left:{x}px;width:{width}px")),
+                });
+            }
+        }
+        if let Some(popup) = &self.popup {
+            popup.page.resize(resize.for_page(self.overlay_viewport(), self.overlay_insets()));
+        }
         if let Some(toolbar) = &mut self.toolbar {
             if viewport.widget() != previous_toolbar {
                 toolbar.content_geometry = None;
@@ -1963,6 +1986,10 @@ impl BrowserWindow {
             }
             #[cfg(feature = "devtools-panel")]
             Command::ToggleDevTools => {
+                if self.panel_open() || self.popup.is_some() || self.select_popup.is_some() {
+                    self.dismiss_popup();
+                    self.scene();
+                }
                 if let Some(root) = &self.toolbar {
                     if let Err(error) = self.devtools.toggle(&self.cdp, &root.page) {
                         (self.output.notify)(UserEvent::Message(error.to_string()));
@@ -2643,11 +2670,7 @@ impl BrowserWindow {
             }
         }
         if let Some(popup) = &self.popup {
-            if point.x >= popup.x
-                && point.x < popup.x + popup.width
-                && point.y >= self.viewport.content_top_dip()
-                && point.y < self.viewport.content_top_dip() + popup.height
-            {
+            if popup.contains(point, self.viewport) {
                 return Some(SurfaceRoute {
                     document: popup.page.document,
                     origin: content_origin,
@@ -2974,8 +2997,13 @@ impl BrowserWindow {
             }
         }
         #[cfg(feature = "devtools-panel")]
-        if matches!(&input, InputEvent::Key(key) if key.r#type == KeyEventType::kDown && key.key == "F12") {
-            return self.command(Command::ToggleDevTools);
+        if let InputEvent::Key(key) = &input {
+            if key.r#type == KeyEventType::kDown && key.key == "F12" {
+                if !key.repeat {
+                    self.command(Command::ToggleDevTools)?;
+                }
+                return Ok(());
+            }
         }
         if matches!(&input, InputEvent::Mouse(e) if e.r#type == MouseEventType::kDown) {
             let focus = hit.and_then(|route| crate::PageId::from_document(route.document));
@@ -3147,11 +3175,7 @@ impl BrowserWindow {
                 return Ok(());
             }
             if let InputEvent::Mouse(e) = &mut input {
-                let inside = e.position.x >= popup.x
-                    && e.position.x < popup.x + popup.width
-                    && e.position.y >= self.viewport.content_top_dip()
-                    && e.position.y < self.viewport.content_top_dip() + popup.height;
-                if inside {
+                if popup.contains(e.position, self.viewport) {
                     e.position.y -= self.viewport.content_top_dip();
                     popup.page.input(input, queued_at, samples);
                     return Ok(());
