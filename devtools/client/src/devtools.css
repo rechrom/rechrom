@@ -206,11 +206,30 @@ canvas { display: block; width: 100%; height: 89px }
 .block { position: absolute; height: 100%; min-width: 2px; top: 0 }
 #summary { padding: 0 }
 
-#flame { flex: 1; min-height: 110px; overflow: auto }
-#flame canvas,#overview,#summary .lane { cursor: pointer }
+#flame { flex: 1; min-height: 80px; overflow: auto; overscroll-behavior: contain; overflow-anchor: none }
+#flame,#overview,.split { touch-action: none; user-select: none }
+#flame canvas { cursor: grab }
+#flame.dragging canvas { cursor: grabbing }
+#overview { cursor: crosshair }
+#summary .lane { cursor: pointer }
 #flame canvas { background: #fff }
 #flame .ruler { cursor: default; height: 16px; position: sticky; top: 0; z-index: 1 }
-#selection { max-height: 90px; padding: 4px 9px; overflow: auto; background: var(--toolbar); overflow-wrap: anywhere }
+#selection { padding: 6px 10px; overflow-wrap: anywhere; user-select: text }
+#selection .heading { display: flex; align-items: center; gap: 6px; background: transparent; padding: 0 0 5px; font: inherit }
+#selection .heading .dot { flex: none; width: 10px; height: 10px }
+#selection button { height: 20px; padding: 0 4px }
+.event-field { display: flex; line-height: 18px }
+.event-field > :first-child { flex: 0 0 30%; max-width: 130px; color: var(--subtle) }
+#selection .event-field > :last-child { flex: 1; min-width: 0 }
+.range-summary { padding: 5px 10px; max-width: 460px }
+.range-summary .event-field { align-items: center }
+.range-summary .grow { margin-left: 8px }
+.range-summary .grow div { height: 10px; min-width: 1px }
+#selection .actions { display: flex; flex-wrap: wrap; margin: 5px -4px 0 }
+#selection .blue:hover { text-decoration: underline }
+#capture-status { height: 100%; display: flex; align-items: center; justify-content: center; padding: 12px }
+#capture-status .vital { width: 340px; max-width: 100% }
+#capture-info { color: var(--subtle); margin-top: 6px }
 #summary .lane:hover { background: var(--toolbar) }
 .time { text-align: right; width: 27%; max-width: 74px; font-variant-numeric: tabular-nums }
 .declarations { width: 80%; height: 24px; border: 1px solid #8ab4f8 }
@@ -278,11 +297,13 @@ canvas { display: block; width: 100%; height: 89px }
 #state { text-align: left; background: var(--toolbar); height: 20px; max-width: 160px; margin: 0 4px }
 #state:disabled { background: #e4e4e4; color: #9a9a9a }
 #live,#analysis { display: flex; height: 100%; min-width: 0 }
-#analysis { min-height: 405px }
+#analysis { min-height: 260px }
 #insights,#tracks,#details { display: flex; flex-direction: column; min-width: 0; min-height: 0 }
-#insights { flex: 0 0 236px; max-width: 52% }
+#insights { flex: 0 0 240px; max-width: 52% }
 #tracks { flex: 1; overflow-y: auto }
-#details { flex: 0 1 34%; min-height: 94px }
+#details { flex: 0 1 32%; min-height: 96px }
+#views { overflow-x: auto; scrollbar-width: none }
+#views button { flex: none }
 #overview { flex: none; height: 80px; border-bottom: 1px solid var(--divider) }
 #metrics { display: flex; border-bottom: 1px solid var(--divider); padding: 3px 0 6px }
 #metrics button { flex: 1; height: 51px; color: #1f1f1f; text-align: left }
@@ -296,8 +317,7 @@ canvas { display: block; width: 100%; height: 89px }
 #tracks .heading { padding: 2px 7px; font-weight: 400; font-size: 11px }
 #tracks .bar { height: 23px }
 #range { font-size: 11px }
-#selection { flex: none; white-space: pre-wrap }
-#selection > button.blue { display: block }
+@media (max-height: 460px) { #overview { height: 44px } }
 #summary .lane { height: 21px; padding: 0 5px; font-size: 11px }
 .time { position: relative }
 .share { position: absolute; bottom: 0; left: 0; height: 2px }

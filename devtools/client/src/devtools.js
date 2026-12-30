@@ -457,6 +457,8 @@ window.addEventListener('resize', () => {
   clearTimeout(resizeTimer);
   if (!$('network').hidden) {
     resizeTimer = setTimeout(drawNetwork,150);
+  } else if (!$('performance').hidden && !$('analysis').hidden) {
+    resizeTimer = setTimeout(() => { sidebar(); paintTrace(); },100);
   } else if (computed && !$('elements').hidden) {
     resizeTimer = setTimeout(() => refreshStyle().catch(report), 150);
   }
@@ -1451,6 +1453,11 @@ const foldedTracks = new Set();
 const ms = us => (us/1000).toFixed(2) + ' ms';
 function phase(name, description) {
   const busy=name!=='idle', active=name==='recording';
+  $('capture-status').hidden=!busy;
+  $('capture-title').textContent=description;
+  $('capture-info').textContent='';
+  $('stop-recording').disabled=!active;
+  if (busy) $('live').hidden=$('analysis').hidden=$('sidebar').hidden=true;
   $('reload-record').disabled = $('load-trace').disabled = busy;
   $('home').disabled=$('state').disabled=busy || !recording;
   const label=active ? 'Stop' : 'Record';
@@ -1467,7 +1474,7 @@ function reset() {
   trace = recording = selectedEvent = null;
   for (const id of ['metrics','diagnostics','bookmarks']) $(id).textContent='';
   $('note').value='';
-  for (const id of ['summary','selection','flame']) $(id).textContent = '';
+  for (const id of ['summary','flame']) $(id).textContent = '';
   analysis(false);
   $('guide').textContent = 'Record a page interaction or reload to measure page load.';
   phase('idle','Live metrics');
@@ -1476,18 +1483,22 @@ function analysis(open) {
   $('live').hidden=open;
   $('analysis').hidden=$('sidebar').hidden=!open;
   $('home').disabled=!open;
-  if (open) sidebar(sidebarOpen);
+  if (open) sidebar();
 }
-let sidebarOpen=true;
-function sidebar(visible) {
-  sidebarOpen=pressed('sidebar',visible);
+// TimelinePanel.ts:2333-2354. Preserve an explicit choice across recordings.
+// In a narrow dock leave the whole width for the chart on first use.
+let sidebarChoice;
+function sidebar(visible=sidebarChoice ?? document.documentElement.clientWidth>=900) {
+  pressed('sidebar',visible);
+  $('sidebar').setAttribute('aria-label',$('sidebar').title=visible?'Hide Insights':'Show Insights');
   $('insights').hidden=$('insight-split').hidden=!visible;
 }
-onClick('sidebar',()=>{sidebar(!sidebarOpen);paintTrace();});
+onClick('sidebar',()=>{sidebarChoice=$('insights').hidden;sidebar();paintTrace();});
 onClick('home',()=>analysis(false));
 onClick('state',()=>{if (recording) {analysis(true);paintTrace();}});
 for (const id of ['record','start']) onClick(id,()=>trace?stopRecording():record(false));
 onClick('load-trace',()=>record(true));
+onClick('stop-recording',stopRecording);
 onClick('reset',reset);
 onClick('reload-record',() => record(true));
 // Performance and the Network log share one CDP session. Pausing the
@@ -1512,7 +1523,6 @@ async function record(reload) {
       ]}
     });
     trace = {reload, start:Infinity, end:0, events:[],names:new Map(),async:new Map()};
-    analysis(false);
     phase('recording','Recording');
     captureProgress();
     if (reload) {
@@ -1520,14 +1530,14 @@ async function record(reload) {
     }
   } catch (error) {
     if (trace) await stopRecording();
-    else {releaseNetwork();phase('idle','Live metrics');}
+    else {releaseNetwork();phase('idle','Live metrics');analysis(false);}
     throw error;
   }
 }
 function captureProgress(count) {
   if (!trace || $('record').disabled) return;
   const subject = trace.reload ? 'page load' : 'page activity';
-  $('guide').textContent = 'Recording ' + subject + (count === undefined ? '…' : ' · ' + count + ' events');
+  $('capture-info').textContent = 'Recording ' + subject + (count === undefined ? '…' : ' · ' + count + ' events');
 }
 // Page.loadEventFired can precede image batches and late fetches. Give
 // reload recordings a quiet period, bounded for pages that keep polling.
@@ -1544,7 +1554,7 @@ async function stopRecording() {
   clearTimeout(stopTimer);
   phase('stopping','Processing…');
   releaseNetwork();
-  $('guide').textContent = 'Reading trace events…';
+  $('capture-info').textContent = 'Reading trace events…';
   try { await send('Tracing.end'); } catch (error) { reset(); throw error; }
 }
 // SamplesHandler.ts:178-231. Profile identifies the sampled thread. Chunks
@@ -1640,7 +1650,8 @@ function scriptLocation(e) {
   const f=e.args?.data;
   if (!f?.url || (!e.profile && e.name!=='FunctionCall')) return '';
   const offset=e.profile?1:0;
-  return f.url+(f.lineNumber+offset>0?':'+(f.lineNumber+offset)+':'+(f.columnNumber+offset):'');
+  const line=f.lineNumber+offset, column=f.columnNumber+offset;
+  return f.url+(line>0?':'+line+(column>0?':'+column:''):'');
 }
 function eventLabel(e) {
   const name=e.args?.data?.functionName;
@@ -1689,7 +1700,8 @@ function finish(loss) {
   $('guide').textContent='Record a page interaction or reload to measure page load.';
   $('bookmarks').textContent=$('note').value='';
   analysis(true);
-  $('selection').hidden = true;
+  setView('sum');
+  $('flame').scrollTop=0;
   foldedTracks.clear();
   const stacks = new Map();
   data.events.sort(byTime);
@@ -1701,6 +1713,8 @@ function finish(loss) {
     while (stack.length && (stack[stack.length-1].end <= e.start || stack[stack.length-1].end < e.end)) stack.pop();
     e.depth = stack.length;
     e.parent = stack[stack.length-1];
+    e.selfTime=e.end-e.start;
+    if (e.parent) e.parent.selfTime=Math.max(0,e.parent.selfTime-e.selfTime);
     if (e.end > e.start) stack.push(e);
   }
   deriveTracks(data);
@@ -1946,9 +1960,11 @@ function deriveTracks(data) {
   if (!panel.childElementCount) add(panel,'div','hint','Record a page load or an interaction to see insights.');
 }
 function focusEvent(e) {
-  choose(e);
+  selectedEvent=e;
+  setView('sum');
   const size=Math.max(50000,(e.end-e.start)*1.6,recording.duration/20);
-  zoom(size/(right-left),(e.start+e.end)/2);
+  changeWindow((e.start+e.end)/2,size,.5);
+  scheduleTrace(); // Selection can change even at the same scale.
 }
 function insightTab(notes) {
   $('notes').hidden=!notes;
@@ -1969,27 +1985,69 @@ onClick('pin',()=>{
   $('note').value='';
 });
 $('note').addEventListener('keydown',e=>{if (e.key==='Enter') $('pin').click();});
+// TimelineDetailsView.ts:432-469. The Summary tab alternates between the
+// selected event and the visible time range. Do not clip event durations.
+function setView(name) {
+  view=name;
+  for (const child of $('views').children) child.setAttribute('aria-selected',String(child.id===view));
+  $('summary').scrollTop=0;
+}
 function choose(e) {
-  selectedEvent = e;
-  const detail = $('selection');
-  detail.hidden = false;
-  detail.textContent = eventLabel(e) + '  ·  ' + (recording.names.get(e.thread)||e.thread) +
-    '  ·  ' + ms(e.start-recording.start) + ' – ' + ms(e.end-recording.start) +
-    '  ·  ' + ms(e.end-e.start);
-  if (e.profile || e.name==='FunctionCall') {
-    add(detail,'div','',scriptLocation(e));
-    if (e.self!==undefined) add(detail,'div','', 'Self time in range '+ms(e.self)+
-      (e.profile?' · '+e.samples+' samples'+(e.position?' · Last position '+e.position.join(':'):''):''));
+  selectedEvent=e;
+  setView('sum');
+  paintTrace();
+}
+function eventSummary(root,e) {
+  const detail=add(root,'div','');
+  detail.id='selection';
+  const d=e.args?.data || e.args || {};
+  const network=e.thread==='Network';
+  const title=add(detail,'div','heading');
+  span(title,'dot').style.backgroundColor=e.color || tracks[e.type][1];
+  const name=network ? e.name.split('?')[0].split('/').pop() || 'Network request' : eventLabel(e);
+  span(title,'grow',name).title=e.name;
+  const clear=add(title,'button','icon','×');
+  clear.title='Clear selection (Esc)';
+  clear.addEventListener('click',()=>choose(null));
+  function field(label,value,cls='') {
+    if (value==null || value==='' || typeof value==='object') return;
+    const row=add(detail,'div','event-field');
+    span(row,'',label);
+    span(row,cls,value);
   }
-  if (e.thread==='Network') add(detail,'div','',requestSummary(e));
-  const args=e.args?.data || e.args;
-  if (args && Object.keys(args).length) showJSON(add(detail,'div',''),args);
-  if (e.args?.data?.nodeId && recording?.document===documentSerial) {
-    add(detail,'button','blue','Reveal in Elements').addEventListener('click',()=>inspected(e.args.data.nodeId).catch(report));
+  field('Duration',ms(e.end-e.start));
+  if (e.selfTime!=null) field('Self time',ms(e.selfTime));
+  field('Start time',ms(e.start-recording.start));
+  if (network) {
+    field('URL',e.name);
+    field('Request',[d.requestMethod,d.statusCode,e.state,d.resourceType,d.protocol].filter(Boolean).join(' · '));
+    if (d.encodedDataLength!=null) field('Transferred',sizeLabel(d.encodedDataLength));
+    if (e.sent!=null) field('Before send',ms(e.sent-e.start));
+    if (e.headers!=null) {
+      field('Waiting',ms(e.headers-(e.sent??e.start)));
+      if (!e.state) field('Download',ms((e.finish??e.end)-e.headers));
+    }
+    if (e.finish<e.end) field('Processing',ms(e.end-e.finish));
+  } else {
+    field('Source',scriptLocation(e) || d.url || d.scriptName,'code');
+    field('Samples',e.samples);
+    field('Thread',recording.names.get(e.thread)||e.thread);
+    for (const [key,label] of [['type','Type'],['timerId','Timer ID'],['frameSeqId','Frame'],
+        ['nodeName','Node'],['dirtyObjects','Nodes needing layout'],['totalObjects','Layout tree size'],
+        ['elementCount','Elements affected'],['score','Score'],['interactionId','Interaction ID']]) {
+      field(label,d[key]);
+    }
+    if (d.timeout!=null) field('Timeout',d.timeout+' ms');
   }
-  const requestId=e.args?.data?.requestId;
-  if (requestId && requests.has(requestId) && (!e.args.data.url || requests.get(requestId).url===e.args.data.url)) {
-    add(detail,'button','blue','Reveal in Network').addEventListener('click',async () => {
+  const links=add(detail,'div','actions');
+  add(links,'button','blue','Zoom to event').addEventListener('click',()=>focusEvent(e));
+  if (e.parent) add(links,'button','blue','Parent · '+eventLabel(e.parent)).addEventListener('click',()=>choose(e.parent));
+  if (d.nodeId && recording.document===documentSerial) {
+    add(links,'button','blue','Reveal in Elements').addEventListener('click',()=>inspected(d.nodeId).catch(report));
+  }
+  const requestId=d.requestId;
+  if (requestId && requests.has(requestId) && (!d.url || requests.get(requestId).url===d.url)) {
+    add(links,'button','blue','Reveal in Network').addEventListener('click',async () => {
       resourceType='All';
       netRange=null;
       $('errors').checked=false;
@@ -2000,41 +2058,129 @@ function choose(e) {
     });
   }
 }
+// ChartViewport.ts:220-267, modern navigation. Keep the time under the
+// cursor (or the midpoint of the pinch) fixed while changing the scale.
+let paintPending=false;
+function changeWindow(start,width,anchor=0) {
+  width=Math.min(recording.duration,Math.max(1,width));
+  const next=Math.max(recording.start,Math.min(recording.start+recording.duration-width,start-width*anchor));
+  if (left===next && right===next+width) return;
+  left=next;
+  right=left+width;
+  scheduleTrace();
+}
+function scheduleTrace() {
+  if (paintPending) return;
+  paintPending=true;
+  requestAnimationFrame(()=>{paintPending=false;paintTrace();});
+}
 function zoom(factor,mid) {
   if (!recording) return;
-  const width = Math.min(recording.duration,Math.max(1,(right-left)*factor));
-  mid = mid ?? (selectedEvent ? (selectedEvent.start+selectedEvent.end)/2 : (left+right)/2);
-  left = Math.max(recording.start,Math.min(recording.start+recording.duration-width,mid-width/2));
-  right = left + width;
-  paintTrace();
+  mid=mid ?? (selectedEvent ? (selectedEvent.start+selectedEvent.end)/2 : (left+right)/2);
+  changeWindow(mid,(right-left)*factor,.5);
 }
 onClick('in',() => zoom(0.5));
 onClick('out',() => zoom(2));
 onClick('full',() => zoom(Infinity));
-let anchor;
-function timeAt(x) {
-  const box = $('overview').getBoundingClientRect();
-  return recording.start + Math.min(1,Math.max(0,(x-box.left)/box.width))*recording.duration;
+const flame=$('flame'), overviewStrip=$('overview');
+function fraction(x,box) {
+  return Math.max(0,Math.min(1,(x-box.left)/Math.max(1,box.width)));
 }
-$('overview').addEventListener('mousedown',event => {
-  if (event.button === 0 && recording) {
-    event.preventDefault();
-    anchor=event.clientX;
+function chartWheel(event) {
+  if (!recording) return;
+  const scale=event.deltaMode===1 ? 16 : event.deltaMode===2 ? flame.clientHeight : 1;
+  const x=event.deltaX*scale, y=event.deltaY*scale;
+  const step=(y||x)/53*flame.clientHeight/8;
+  const width=right-left;
+  const box=event.currentTarget.getBoundingClientRect();
+  if (event.shiftKey || Math.abs(x)>Math.abs(y)) {
+    changeWindow(left+(event.shiftKey?step:x)*width/box.width,width);
+  } else if (event.ctrlKey || event.metaKey) {
+    const anchor=fraction(event.clientX,box);
+    changeWindow(left+width*anchor,width*Math.pow(1.2,y/53),anchor);
+  } else {
+    flame.scrollTop+=step;
   }
+  event.preventDefault();
+}
+for (const el of [flame,overviewStrip]) el.addEventListener('wheel',chartWheel,{passive:false});
+
+// Capture on the stable container. Zooming replaces the individual canvases.
+const fingers=new Map();
+let drag, dragged=false;
+function gesture() {
+  const [a,b]=fingers.values();
+  if (!b) return {x:a.clientX,y:a.clientY};
+  return {x:(a.clientX+b.clientX)/2,y:(a.clientY+b.clientY)/2,
+    distance:Math.max(1,Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY))};
+}
+flame.addEventListener('pointerdown',event=>{
+  if (event.button!==0 || !recording) return;
+  if (!fingers.size) dragged=false;
+  fingers.set(event.pointerId,event);
+  drag={...gesture(),box:flame.getBoundingClientRect(),left,width:right-left,top:flame.scrollTop};
 });
-document.addEventListener('mouseup',event => {
-  if (anchor === undefined || !recording) return;
-  const start=anchor;
-  anchor=undefined;
-  if (Math.abs(event.clientX-start)<4) return zoom(0.5,timeAt(start));
-  left=timeAt(Math.min(start,event.clientX));
-  right=timeAt(Math.max(start,event.clientX));
-  if (right<=left) return zoom(Infinity);
-  paintTrace();
+document.addEventListener('pointermove',event=>{
+  if (!fingers.has(event.pointerId) || !recording) return;
+  fingers.set(event.pointerId,event);
+  const pos=gesture();
+  if (!dragged && !pos.distance && Math.hypot(pos.x-drag.x,pos.y-drag.y)<4) return;
+  dragged=true;
+  flame.classList.add('dragging');
+  for (const id of fingers.keys()) if (!flame.hasPointerCapture(id)) flame.setPointerCapture(id);
+  flame.scrollTop=drag.top+drag.y-pos.y;
+  const anchor=drag.left+drag.width*fraction(drag.x,drag.box);
+  const scale=pos.distance ? drag.distance/pos.distance : 1;
+  changeWindow(anchor,drag.width*scale,fraction(pos.x,drag.box));
+});
+function endGesture(event) {
+  if (!fingers.delete(event.pointerId)) return;
+  if (fingers.size) drag={...gesture(),box:drag.box,left,width:right-left,top:flame.scrollTop};
+  else {drag=null;flame.classList.remove('dragging');}
+}
+document.addEventListener('pointerup',endGesture);
+document.addEventListener('pointercancel',endGesture);
+flame.addEventListener('lostpointercapture',event=>{if (event.target===flame) endGesture(event);});
+
+// Overview and splitters use the same primary-pointer drag for mouse and touch.
+function dragHandle(el,begin) {
+  el.addEventListener('pointerdown',event=>{
+    if (event.button!==0 || !event.isPrimary) return;
+    const update=begin(event);
+    if (!update) return;
+    event.preventDefault();
+    el.setPointerCapture(event.pointerId);
+    const move=e=>{if (e.pointerId===event.pointerId) update(e,false);};
+    const end=e=>{
+      if (e.pointerId!==event.pointerId) return;
+      el.removeEventListener('pointermove',move);
+      el.removeEventListener('pointerup',end);
+      el.removeEventListener('pointercancel',end);
+      el.removeEventListener('lostpointercapture',end);
+      if (e.type==='pointerup') update(e,true);
+    };
+    el.addEventListener('pointermove',move);
+    el.addEventListener('pointerup',end);
+    el.addEventListener('pointercancel',end);
+    el.addEventListener('lostpointercapture',end);
+  });
+}
+dragHandle(overviewStrip,event=>{
+  if (!recording) return;
+  const box=overviewStrip.getBoundingClientRect();
+  const time=x=>recording.start+fraction(x,box)*recording.duration;
+  const start=time(event.clientX);
+  return (e,done)=>{
+    if (Math.abs(e.clientX-event.clientX)<4) {
+      if (done) zoom(.5,start);
+      return;
+    }
+    const end=time(e.clientX);
+    changeWindow(Math.min(start,end),Math.abs(start-end));
+  };
 });
 for (const name of ['sum','up','tree-view','events']) onClick(name,() => {
-  view = name;
-  for (const child of $('views').children) child.setAttribute('aria-selected',String(child.id === view));
+  setView(name);
   breakdown();
 });
 // TimelineEventOverviewCPUActivity. Bin exclusive renderer time, not
@@ -2146,7 +2292,7 @@ function drawRequest(g,e,y,px) {
 }
 function paintTrace() {
   const data = recording;
-  if (!data || $('analysis').hidden) return;
+  if (!data || $('analysis').hidden || $('performance').hidden) return;
   const width = right-left;
   $('range').title=$('range').textContent = ms(left-data.start) + ' – ' + ms(right-data.start);
   const threads = new Map();
@@ -2163,7 +2309,7 @@ function paintTrace() {
     lane.events.push(e);
     lane.rows = Math.max(lane.rows,e.depth+1);
   }
-  const flame = $('flame');
+  const scroll=flame.scrollTop;
   flame.textContent = '';
   const ruler=add(flame,'canvas','ruler');
   ruler.height=32;
@@ -2202,10 +2348,10 @@ function paintTrace() {
     // Batch tall waterfalls into bounded canvases. A deep row must have
     // the same base offset for drawing, hovering and selection.
     const rowsPerCanvas=isNetwork?64:100;
-    if (isNetwork) {
+    if (lane.rows>rowsPerCanvas) {
       const chunks=[];
       for (const e of lane.events) {
-        const index=Math.floor(e.row/rowsPerCanvas);
+        const index=Math.floor((e.row??e.depth)/rowsPerCanvas);
         (chunks[index]??=[]).push(e);
       }
       chunks.forEach((events,i)=>paintRows(events,i*rowsPerCanvas));
@@ -2214,7 +2360,7 @@ function paintTrace() {
       const canvas = add(flame,'canvas',isNetwork?'request-track':'');
       const pixels=canvas.width=Math.max(240,flame.clientWidth*2);
       const pitch=isNetwork?34:32;
-      const px=t=>(t-left)*pixels/width;
+      const from=left, px=t=>(t-from)*pixels/width;
       canvas.height = Math.min(rowsPerCanvas,lane.rows-base)*pitch;
       canvas.style.height = (canvas.height/2) + 'px';
       const g = canvas.getContext('2d');
@@ -2231,10 +2377,15 @@ function paintTrace() {
           const x=2*Math.floor(Math.max(0,px(e.start))/2);
           if (x>=lastDrawOffset[e.depth] && e!==selectedEvent) continue;
           lastDrawOffset[e.depth]=x;
-          const y=e.depth*32;
+          const y=(e.depth-base)*pitch;
           const w = Math.max(2,pixels*e.total/width);
-          g.fillStyle = e===selectedEvent?'#a8c7fa':tracks[e.type][1];
+          g.fillStyle = tracks[e.type][1];
           g.fillRect(x,y,w,30);
+          if (e===selectedEvent) {
+            g.strokeStyle='#0b57d0';
+            g.lineWidth=3;
+            g.strokeRect(x+1,y+1,Math.max(2,w-2),28);
+          }
           if (w > 44) {
             g.fillStyle = '#202124';
             g.fillText(eventLabel(e).slice(0,Math.floor((w-10)/14)),x+4,y+22);
@@ -2248,7 +2399,7 @@ function paintTrace() {
       }
       const hit=event=>{
         const box=canvas.getBoundingClientRect();
-        const time=left+(event.clientX-box.left)*width/box.width;
+        const time=from+(event.clientX-box.left)*width/box.width;
         const depth=base+Math.floor((event.clientY-box.top)*2/pitch);
         let nearest;
         for (const e of events) {
@@ -2265,60 +2416,74 @@ function paintTrace() {
         if (canvas.title!==title) canvas.title=title;
       });
       canvas.addEventListener('click',event=>{
-        const e=hit(event);
-        if (e) { choose(e); if (isNetwork) paintTrace(); }
+        if (!dragged) choose(hit(event));
       });
     }
   }
+  flame.scrollTop=scroll;
   breakdown();
 }
 // Share one resize gesture across the Elements split and timeline panes.
 function splitter(id,pane,axis,reverse) {
-  $(id).addEventListener('mousedown',event=>{
-    if (event.button!==0) return;
-    event.preventDefault();
+  dragHandle($(id),event=>{
     const el=$(pane), column=axis==='x' || (axis==='auto' && document.documentElement.clientWidth>680);
     const dim=column?'width':'height', pos=column?'clientX':'clientY';
     const size=el.getBoundingClientRect()[dim], limit=el.parentElement.getBoundingClientRect()[dim];
-    const move=e=>{
+    return (e,done)=>{
       const next=size+(e[pos]-event[pos])*(reverse?-1:1);
-      el.style.flexBasis=Math.max(90,Math.min(limit-(axis==='y'?235:140),next))+'px';
+      el.style.flexBasis=Math.max(90,Math.min(limit-(axis==='y'?165:140),next))+'px';
+      if (done && id==='insight-split') paintTrace();
     };
-    const stop=()=>{
-      document.removeEventListener('mousemove',move);
-      document.removeEventListener('mouseup',stop);
-      if (id==='insight-split') paintTrace();
-    };
-    document.addEventListener('mousemove',move);
-    document.addEventListener('mouseup',stop);
   });
 }
 splitter('elements-split','style-pane','auto',true);
 splitter('insight-split','insights','x',false);
 splitter('net-split','detail','y',true);
 splitter('summary-split','details','y',true);
+// TimelineRangeSummaryView.ts:38-73. Category bars use the same exclusive
+// renderer intervals as the overview. The total includes idle time.
+function rangeSummary(root) {
+  const totals=tracks.map(([name,color])=>({name,color,time:0}));
+  for (const e of recording.visible) {
+    if (recording.names.get(e.thread)==='CrRendererMain') totals[e.type].time+=e.self;
+  }
+  const box=add(root,'div','range-summary');
+  add(box,'div','muted','Range: '+$('range').textContent);
+  for (const {name,color,time} of totals.sort((a,b)=>b.time-a.time)) {
+    if (!time) continue;
+    const row=add(box,'div','event-field');
+    span(row,'',name);
+    span(row,'time',ms(time));
+    const bar=add(row,'div','grow');
+    const fill=add(bar,'div','');
+    fill.style.width=Math.min(100,time*100/(right-left))+'%';
+    fill.style.backgroundColor=color;
+  }
+  const total=add(box,'div','event-field');
+  span(total,'','Total');
+  span(total,'time',ms(right-left));
+}
 // Aggregate self time once per stack. Inclusive times are shown separately.
 function breakdown() {
   const root = $('summary');
   root.textContent = '';
+  if (view==='sum') return selectedEvent ? eventSummary(root,selectedEvent) : rangeSummary(root);
   const header = add(root,'div','lane muted');
-  span(header,'grow',view === 'sum' ? 'Activity across threads' : 'Activity');
+  span(header,'grow','Activity');
   span(header,'time',view === 'events' ? 'Start' : 'Self');
-  span(header,'time',view === 'sum' ? 'Events' : 'Total');
+  span(header,'time','Total');
   const rows = new Map();
   const items = recording.visible;
   if (view !== 'events') for (const e of items) {
     if (e.thread==='Interactions') continue;
     const path = [e];
-    if (view === 'up' || view === 'tree-view') {
-      for (let p = e.parent; p; p=p.parent) path.push(p);
-      if (view === 'tree-view') path.reverse();
-    }
+    for (let p = e.parent; p; p=p.parent) path.push(p);
+    if (view === 'tree-view') path.reverse();
     let group = rows;
     for (const node of path) {
-      const name = view === 'sum' ? tracks[node.type][0] : eventLabel(node);
-      const key = view !== 'sum' && node.profile ? node.profile.key : name;
-      if (!group.has(key)) group.set(key,{name,sample:node,self:0,total:0,count:0,children:new Map()});
+      const name = eventLabel(node);
+      const key = node.profile?.key ?? name;
+      if (!group.has(key)) group.set(key,{name,sample:node,self:0,total:0,children:new Map()});
       const row = group.get(key);
       // TraceTree.ts:485-515,673. Count recursive inclusive time once per thread.
       if (view==='up') {
@@ -2329,7 +2494,7 @@ function breakdown() {
           ends.set(e.thread,end);
         }
       } else row.total+=e.self;
-      if (node === e || view === 'up') { row.self += e.self; row.count++; }
+      if (node === e || view === 'up') row.self += e.self;
       group = row.children;
     }
   }
@@ -2341,7 +2506,7 @@ function breakdown() {
     line.style.paddingLeft = (9+depth*12) + 'px';
     span(line,'dot').style.backgroundColor = tracks[e.type][1];
     const title = span(line,'grow',(row.children?.size ? '▶ ' : '') + row.name);
-    if (view!=='sum' && scriptLocation(e)) {
+    if (scriptLocation(e)) {
       title.title=scriptLocation(e);
       span(line,'muted',title.title.split('/').pop());
     }
@@ -2351,12 +2516,11 @@ function breakdown() {
       bar.style.width=Math.min(100,100*row.self/(right-left))+'%';
       bar.style.backgroundColor=tracks[e.type][1];
     }
-    span(line,'time',view === 'sum' ? row.count : ms(row.total));
+    span(line,'time',ms(row.total));
     const nested = row.children?.size ? add(parent,'div','') : null;
     if (nested) nested.hidden = true;
     line.addEventListener('click',() => {
-      choose(e);
-      if (!nested) return;
+      if (!nested) return choose(e);
       nested.hidden = !nested.hidden;
       title.textContent = (nested.hidden ? '▶ ' : '▼ ') + row.name;
       if (!nested.childElementCount) visit(row.children,nested,depth+1);
@@ -2383,6 +2547,7 @@ document.addEventListener('keydown',event => {
   else if (mod && key==='l' && !$('console').hidden) clearMessages().catch(report);
   else if (mod && key==='e' && (event.shiftKey || !$('performance').hidden)) show('performance').then(() => trace ? stopRecording() : record(event.shiftKey)).catch(report);
   else if (key==='escape' && picking) setPicker(false).catch(report);
+  else if (key==='escape' && selectedEvent && !$('performance').hidden && !$('analysis').hidden) choose(null);
   else if (key==='escape' && detail && !$('network').hidden) {detail=null; drawNetwork();}
   else if (!$('analysis').hidden && !$('performance').hidden && event.target!==$('note') && recording && ['a','d','w','s'].includes(key)) {
     if (key==='w' || key==='s') zoom(key==='w'?0.5:2);

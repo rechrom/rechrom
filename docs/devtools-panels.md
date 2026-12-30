@@ -107,7 +107,9 @@ Rechrom 入口　`crates/browser/browser/src/browser_context/network.rs`、`crat
 
 ## Performance
 
-**交互目标**　上方为录制控制和概览，中央为 Network、Frames、Main 与线程轨道，底部为选中区间的 Summary、Bottom-up、Call tree、Event log。选择、拖动和缩放在同一时间范围内联动。
+**布局**　首次进入时显示实时指标和录制入口，录制期间显示状态与停止按钮。录制完成后，上方为概览，中央为 Network、Frames、Main 与线程轨道，底部为 Summary、Bottom-up、Call tree 和 Event log。参考 [TimelinePanel](https://github.com/ChromeDevTools/devtools-frontend/blob/843cc0298b46117caf45fd01c0cef17eae26f1fe/front_end/panels/timeline/TimelinePanel.ts#L2333-L2354)，首次查看录制时可展示 Insights。Rechrom 为侧边停靠留出绘图空间，面板宽度不足 900 CSS 像素时默认收起，手动开关在当前面板内跨录制保留。
+
+**时间线**　拖动概览选择区间。在火焰图中纵向滚动浏览轨道，横向滚动或按住 Shift 滚动平移时间，按住 Ctrl 或 ⌘ 滚动以指针为中心缩放。支持拖动和双指缩放。交互由客户端监听页面的 wheel 和 pointer 事件，参考 [ChartViewport](https://github.com/ChromeDevTools/devtools-frontend/blob/843cc0298b46117caf45fd01c0cef17eae26f1fe/front_end/ui/legacy/components/perf_ui/ChartViewport.ts#L220-L267)。Summary 默认按类别汇总可见区间的渲染主线程自身耗时，总时长含空闲时间。选中事件后显示完整事件的耗时、可用的来源和类型相关字段，按 Esc 或点击关闭按钮回到区间统计。
 
 | 状态 | 操作与采集位置 | 必要协议或 trace 事件 | 关键数据与行为 |
 |---|---|---|---|

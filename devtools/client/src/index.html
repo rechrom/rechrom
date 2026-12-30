@@ -120,7 +120,7 @@
 </section>
 <section id="performance" role="tabpanel" hidden>
   <div class="bar" id="perf-tools">
-    <button id="sidebar" class="tool" aria-pressed="true" title="Toggle sidebar" aria-label="Toggle sidebar" hidden>
+    <button id="sidebar" class="tool" aria-pressed="false" title="Show Insights" aria-label="Show Insights" hidden>
       <svg width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 2.5h13v11h-13zM6 3v10" stroke="currentColor" stroke-width="1.5" fill="none"/></svg>
     </button>
     <button id="record" class="tool recorder" title="Record (Ctrl+E)" aria-label="Record" aria-pressed="false"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><circle cx="10" cy="10" r="6.75" fill="none" stroke="currentColor" stroke-width="1.5"/><circle class="start-mark" cx="10" cy="10" r="4"/><rect class="stop-mark" x="7" y="7" width="6" height="6"/></svg></button>
@@ -171,6 +171,13 @@
         <div id="recommend" class="vital" hidden></div>
       </div>
     </div>
+    <div id="capture-status" hidden>
+      <div class="vital">
+        <div id="capture-title" role="status"></div>
+        <div id="capture-info"></div>
+        <button id="stop-recording" class="primary">Stop</button>
+      </div>
+    </div>
     <div id="analysis" hidden>
       <aside id="insights">
         <div class="tabs"><button id="insight-tab" aria-selected="true">Insights</button><button id="annotations-tab">Annotations</button></div>
@@ -191,8 +198,7 @@
           <button id="out" title="Zoom out (S)">−</button><button id="in" title="Zoom in (W)">+</button>
           <button id="full">Fit</button>
         </div>
-        <div id="flame"></div>
-        <div id="selection" class="code" hidden></div>
+        <div id="flame" tabindex="0" aria-label="Performance timeline"></div>
         <div id="summary-split" class="split" role="separator"></div>
         <div id="details">
           <div class="tabs" id="views">
