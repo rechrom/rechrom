@@ -89,14 +89,8 @@ pub struct WindowJavaScriptBindings {
     pub(crate) present_video_frame: Option<webapi_html::doors::PresentVideoFrame>,
     features: crate::WebApiFeatures,
     natives: std::collections::HashMap<&'static str, Box<dyn crate::features::WindowNative>>,
-    /// The Window's media elements (HTMLMediaElement's players), the id of
-    /// their media task source on the Window's task runner and the Document
-    /// slot they serve.
-    media: Option<(
-        Rc<webapi_html::html_media_element::WindowMediaElements>,
-        u64,
-        Rc<crate::media_host::MediaDocumentSlot>,
-    )>,
+    // Exclude the player owner and its drop glue from builds without HTML media.
+    media: [Option<crate::media_host::WindowMedia>; crate::modules::HTMLMedia::AVAILABLE as usize],
 }
 
 impl WindowJavaScriptBindings {
@@ -165,7 +159,7 @@ impl WindowJavaScriptBindings {
             present_video_frame: None,
             features,
             natives: Default::default(),
-            media: None,
+            media: Default::default(),
         }
     }
     pub(crate) fn AudioDecoder(&self) -> Option<Arc<dyn media::AudioDecoderProvider>> {
@@ -182,7 +176,11 @@ impl WindowJavaScriptBindings {
     /// from other threads, and the DOM's media lifecycle facts) becomes a
     /// cross-thread source of the Window's task runner.
     pub(crate) fn BindMedia(&mut self, dom: &Rc<RefCell<crate::dom_bindings::DOMJavaScriptBindings>>) {
-        if self.media.is_some() {
+        if !crate::modules::HTMLMedia::installed(&self.features) {
+            return;
+        }
+        let Some(owner) = self.media.first_mut() else { return };
+        if owner.is_some() {
             return;
         }
         let (media, slot) = crate::media_host::CreateWindowMedia(
@@ -207,20 +205,21 @@ impl WindowJavaScriptBindings {
             }) as Rc<dyn Fn()>
         };
         let source = self.scope.host_tasks.RegisterCrossThreadSource(has_posted, take);
-        self.media = Some((media, source, slot));
+        *owner = Some(crate::media_host::WindowMedia { elements: media, source, slot });
     }
     /// The Window's media elements, once bound (their video frame callbacks
     /// run in the rendering steps).
+    #[inline]
     pub fn MediaElements(&self) -> Option<Rc<webapi_html::html_media_element::WindowMediaElements>> {
-        self.media.as_ref().map(|(media, _, _)| media.clone())
+        Some(self.media.first()?.as_ref()?.elements.clone())
     }
     /// A new Document reuses the Window: the old Document's media elements
     /// stop (HTMLMediaElement::ContextDestroyed) and the elements serve the
     /// new Document's bindings.
     pub(crate) fn RebindMediaDocument(&mut self, dom: &Rc<RefCell<crate::dom_bindings::DOMJavaScriptBindings>>) {
-        if let Some((media, _, slot)) = &self.media {
-            media.ContextDestroyed();
-            slot.Bind(dom);
+        if let Some(Some(media)) = self.media.first() {
+            media.elements.ContextDestroyed();
+            media.slot.Bind(dom);
         }
     }
     /// LocalDOMWindow's own state (read-only): its Location, timers,
@@ -291,9 +290,9 @@ impl WindowJavaScriptBindings {
     pub fn ResetForNewWindow(&mut self) {
         self.natives.clear();
         // HTMLMediaElement::ContextDestroyed: the Window's players stop.
-        if let Some((media, source, _)) = self.media.take() {
-            self.scope.host_tasks.UnregisterCrossThreadSource(source);
-            media.ContextDestroyed();
+        if let Some(media) = self.media.first_mut().and_then(Option::take) {
+            self.scope.host_tasks.UnregisterCrossThreadSource(media.source);
+            media.elements.ContextDestroyed();
         }
         self.scope.ResetForNewWindow();
         self.xhr.borrow_mut().Clear();
@@ -473,7 +472,7 @@ impl WindowJavaScriptBindings {
     ///   undefined or null;
     /// - the remaining arms match other members (`chrome` methods,
     ///   `on*` EventHandlers, `__domHasInterface`, `__webcrypto`,
-    ///   `__media`, `reportError`, `structuredClone`, the
+    ///   `reportError`, `structuredClone`, the
     ///   `WINDOW_GLOBAL_NAMES`), another operation (kGet / kSet) or a
     ///   nonzero `call.receiver`. Only the Window natives
     ///   (`IsNative`, registered by name at run time) are not excluded by
@@ -670,7 +669,7 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
             }
         }
         // A generated call on a Document object (`document.body`,
-        // `document.getElementById(...)`): the media, reportError,
+        // `document.getElementById(...)`): the reportError,
         // structuredClone and supplement arms below and every arm of
         // `scope.Prepare` decline it (`WindowPreparation::Document`), and
         // `InvocationDOM` selects the current Document's bindings
@@ -679,22 +678,6 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
             let bindings = self.dom.clone();
             let mut bindings = bindings.borrow_mut();
             return bindings.PrepareInvocation(call);
-        }
-        // HTMLMediaElement's native (Blink core/html/media over the `media`
-        // engine): the element's algorithms run synchronously; pipeline and
-        // network results arrive as Window tasks (`BindMedia`).
-        if call.receiver == 0
-            && call.operation == HostOperation::kCall
-            && call.symbol == HostSymbol::kNone
-            && call.binding.is_none()
-            && call.member == window_global::MEDIA_NATIVE
-        {
-            let arguments = call.arguments.to_vec();
-            let media = self.media.as_ref().map(|(media, _, _)| media.clone());
-            return Some(Box::new(move |_runtime| match media {
-                Some(media) => media.Invoke(&arguments),
-                None => HostResult::default(),
-            }));
         }
         // Error handlers can synchronously call back into this Window.
         if call.receiver == 0

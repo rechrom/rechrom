@@ -7,7 +7,7 @@ target_dir="${CARGO_TARGET_DIR:-$PWD/target}"
 out="$target_dir/web"
 mode=
 intl=host
-unset RECHROM_HOST_SCRIPT RECHROM_NO_SCRIPT RECHROM_MINIMAL_WEB_API RECHROM_WEB_FONT_LOADING RECHROM_WEB_PERFORMANCE_TIMELINE RECHROM_WEB_STREAM_PIPES RECHROM_WEB_DOM_GEOMETRY RECHROM_WEB_CANVAS_2D RECHROM_WEB_XPATH RECHROM_WEB_URL_PATTERN RECHROM_WEB_ANIMATIONS RECHROM_GUEST_WASM RECHROM_WEB_CRYPTO RECHROM_WEB_MEDIA RECHROM_WEB_IMAGES RECHROM_BUILTIN_AVIF RECHROM_CSS_CORE RECHROM_CSS_MODULES
+unset RECHROM_HOST_SCRIPT RECHROM_NO_SCRIPT RECHROM_MINIMAL_WEB_API RECHROM_WEB_FONT_LOADING RECHROM_WEB_PERFORMANCE_TIMELINE RECHROM_WEB_STREAM_PIPES RECHROM_WEB_DOM_GEOMETRY RECHROM_WEB_CANVAS_2D RECHROM_WEB_XPATH RECHROM_WEB_URL_PATTERN RECHROM_WEB_ANIMATIONS RECHROM_GUEST_WASM RECHROM_WEB_CRYPTO RECHROM_WEB_MEDIA RECHROM_WEB_HTML_MEDIA RECHROM_WEB_IMAGES RECHROM_BUILTIN_AVIF RECHROM_CSS_CORE RECHROM_CSS_MODULES
 features=()
 scroll_probe=
 for flag in "$@"; do
@@ -44,6 +44,11 @@ for flag in "$@"; do
     --canvas-2d|--no-canvas-2d)
       if [[ -z ${RECHROM_WEB_CANVAS_2D:-} ]]; then
         if [[ $flag == --canvas-2d ]]; then export RECHROM_WEB_CANVAS_2D=1; else export RECHROM_WEB_CANVAS_2D=0; fi
+        continue
+      fi ;;
+    --html-media|--no-html-media)
+      if [[ -z ${RECHROM_WEB_HTML_MEDIA:-} ]]; then
+        if [[ $flag == --html-media ]]; then export RECHROM_WEB_HTML_MEDIA=1; else export RECHROM_WEB_HTML_MEDIA=0; fi
         continue
       fi ;;
     --xpath|--no-xpath)
@@ -95,7 +100,7 @@ for flag in "$@"; do
       if [[ $intl == host ]]; then intl=$flag; continue; fi ;;
     --compact|--dedup|--with-names) if [[ -z $mode ]]; then mode=$flag; continue; fi ;;
   esac
-  echo "Usage: bash apps/rechrom_web/build.sh [--compact | --dedup | --with-names] [--scroll-probe] [--no-intl | --full-intl] [--minimal-web-api] [--font-loading | --no-font-loading] [--performance-timeline | --no-performance-timeline] [--stream-pipes | --no-stream-pipes] [--dom-geometry | --no-dom-geometry] [--canvas-2d | --no-canvas-2d] [--xpath | --no-xpath] [--url-pattern | --no-url-pattern] [--web-animations | --no-web-animations] [--no-script | --host-script] [--guest-wasm | --no-guest-wasm] [--web-crypto | --no-web-crypto] [--media | --no-media | --audio-only | --video-only] [--images | --no-images] [--builtin-avif] [--css-core | --css-modules=NAME,...]" >&2
+  echo "Usage: bash apps/rechrom_web/build.sh [--compact | --dedup | --with-names] [--scroll-probe] [--no-intl | --full-intl] [--minimal-web-api] [--font-loading | --no-font-loading] [--performance-timeline | --no-performance-timeline] [--stream-pipes | --no-stream-pipes] [--dom-geometry | --no-dom-geometry] [--canvas-2d | --no-canvas-2d] [--xpath | --no-xpath] [--url-pattern | --no-url-pattern] [--web-animations | --no-web-animations] [--no-script | --host-script] [--guest-wasm | --no-guest-wasm] [--web-crypto | --no-web-crypto] [--html-media | --no-html-media] [--media | --no-media | --audio-only | --video-only] [--images | --no-images] [--builtin-avif] [--css-core | --css-modules=NAME,...]" >&2
   exit 2
 done
 if [[ -z ${RECHROM_WEB_PERFORMANCE_TIMELINE:-} && -n ${RECHROM_MINIMAL_WEB_API:-}${RECHROM_NO_SCRIPT:-} ]]; then
@@ -109,6 +114,17 @@ if [[ -z ${RECHROM_WEB_DOM_GEOMETRY:-} && -n ${RECHROM_MINIMAL_WEB_API:-}${RECHR
 fi
 if [[ -z ${RECHROM_WEB_CANVAS_2D:-} && -n ${RECHROM_MINIMAL_WEB_API:-}${RECHROM_NO_SCRIPT:-} ]]; then
   export RECHROM_WEB_CANVAS_2D=0
+fi
+# HTML playback bindings and decoder services can be selected independently.
+if [[ -z ${RECHROM_WEB_HTML_MEDIA:-} ]]; then
+  case ${RECHROM_WEB_MEDIA:-} in
+    none) export RECHROM_WEB_HTML_MEDIA=0 ;;
+    audio|video|full) export RECHROM_WEB_HTML_MEDIA=1 ;;
+    *)
+      if [[ -n ${RECHROM_MINIMAL_WEB_API:-}${RECHROM_NO_SCRIPT:-} ]]; then
+        export RECHROM_WEB_HTML_MEDIA=0
+      fi ;;
+  esac
 fi
 if [[ -z ${RECHROM_WEB_XPATH:-} && -n ${RECHROM_MINIMAL_WEB_API:-}${RECHROM_NO_SCRIPT:-} ]]; then
   export RECHROM_WEB_XPATH=0

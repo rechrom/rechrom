@@ -101,7 +101,7 @@ fn main() {
         .into_iter()
         .chain(VALIDATION)
         .collect();
-    webidl_codegen::GenerateReflectingBindings(&[
+    let core = &[
         // html_element.idl (with the HTMLOrSVGOrMathMLElement mixin).
         Binding {
             interface: "HTMLElement",
@@ -312,18 +312,7 @@ fn main() {
         Binding {
             interface: "HTMLMediaElement",
             native: &["src", "crossOrigin", "autoplay", "loop", "controls", "defaultMuted"],
-            // textTracks: the element's [SameObject] empty TextTrackList, a
-            // generic EventTarget of the Window's store (the facade's
-            // `text_track_lists`).
-            host: &["textTracks"],
-        },
-        // text_track_list.idl: no TextTrack exists, so length and
-        // getTrackById are the facade's 0 and null; onchange /
-        // onaddtrack / onremovetrack are generated EventHandler attributes.
-        Binding {
-            interface: "TextTrackList",
-            native: &[],
-            host: &["length", "getTrackById"],
+            host: &[],
         },
         Binding {
             interface: "HTMLVideoElement",
@@ -633,5 +622,25 @@ fn main() {
             native: &[],
             host: &[],
         },
-    ]);
+    ];
+    let media = &[
+        // text_track_list.idl: no TextTrack exists, so length and
+        // getTrackById are the facade's 0 and null; onchange /
+        // onaddtrack / onremovetrack are generated EventHandler attributes.
+        Binding {
+            interface: "TextTrackList",
+            native: &[],
+            host: &["length", "getTrackById"],
+        },
+    ];
+    let media_members = &[Binding {
+        interface: "HTMLMediaElement",
+        native: &[],
+        host: &["textTracks"],
+    }];
+    webidl_codegen::GenerateReflectingBindingsWithPartials(
+        core,
+        &[("HTML_MEDIA", media)],
+        &[("HTML_MEDIA_MEMBERS", media_members)],
+    );
 }

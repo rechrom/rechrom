@@ -76,6 +76,11 @@ pub(crate) fn GeneratedBindings() -> &'static GeneratedBindingTable {
                 &[]
             }),
             (IDLArea::Html, webapi_html::bindings::INTERFACES),
+            (IDLArea::Html, if crate::modules::HTMLMedia::AVAILABLE {
+                webapi_html::idl::HTML_MEDIA_INTERFACES
+            } else {
+                &[]
+            }),
             (IDLArea::Css, webapi_css::bindings::INTERFACES),
             // Native receiver dispatch only. The Window's installed
             // interfaces are selected separately by WebApiFeatures.

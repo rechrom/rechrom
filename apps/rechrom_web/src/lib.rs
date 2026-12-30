@@ -82,6 +82,9 @@ impl Browser {
                 if browser_app::web_modules::Canvas2D::AVAILABLE {
                     features.web_api.register(browser_app::web_modules::Canvas2D);
                 }
+                if browser_app::web_modules::HTMLMedia::AVAILABLE {
+                    features.web_api.register(browser_app::web_modules::HTMLMedia);
+                }
                 if browser_app::web_modules::XPath::AVAILABLE {
                     features.web_api.register(browser_app::web_modules::XPath);
                 }

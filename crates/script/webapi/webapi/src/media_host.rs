@@ -18,6 +18,14 @@ use webapi_window::task_queue::WindowTaskQueue;
 use crate::dom_bindings::DOMJavaScriptBindings;
 use webapi_fetch::xml_http_request::XMLHttpRequestLoader;
 
+/// The elements, their cross-thread task source and the current Document
+/// share a Window lifetime, including initial Document replacement.
+pub(crate) struct WindowMedia {
+    pub elements: Rc<WindowMediaElements>,
+    pub source: u64,
+    pub slot: Rc<MediaDocumentSlot>,
+}
+
 /// The Document bindings the Window's media elements currently serve
 /// (rebound when a new Document reuses the Window).
 #[derive(Default)]

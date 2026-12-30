@@ -24,7 +24,7 @@ pub use image_decoders::{DefaultImageProvider, ImageProvider, image_decoder};
 pub use webcrypto::{CryptoCompletion, CryptoError, CryptoOperation, CryptoProvider, DefaultCryptoProvider};
 pub mod web_modules {
     pub use crate::web_features::DedicatedWorker;
-    pub use webapi::modules::{Canvas2D, DOMGeometry, FontLoading, IndexedDB, PerformanceTimeline, StreamPipes, URLPattern, WebAnimations, WebAudio, WebGL, WebGPU, XPath};
+    pub use webapi::modules::{Canvas2D, DOMGeometry, FontLoading, HTMLMedia, IndexedDB, PerformanceTimeline, StreamPipes, URLPattern, WebAnimations, WebAudio, WebGL, WebGPU, XPath};
 }
 pub mod dom_mutation;
 mod form_submission;
@@ -342,6 +342,9 @@ pub fn CreatePageHostEnvironmentWithPlatform(
     }
     if web_modules::Canvas2D::AVAILABLE {
         host.web_api.register(web_modules::Canvas2D);
+    }
+    if web_modules::HTMLMedia::AVAILABLE {
+        host.web_api.register(web_modules::HTMLMedia);
     }
     if web_modules::XPath::AVAILABLE {
         host.web_api.register(web_modules::XPath);

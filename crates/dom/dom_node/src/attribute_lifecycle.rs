@@ -2,7 +2,7 @@
 //! Attribute storage records typed facts while borrowed. The transaction owner
 //! drains them immediately after releasing that borrow, before script reentry.
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::VecDeque,
     rc::{Rc, Weak},
 };
@@ -175,9 +175,19 @@ pub struct AttributeLifecycleQueue {
     pending: RefCell<VecDeque<LifecycleChange>>,
     popup_pending: RefCell<VecDeque<PopupLifecycleChange>>,
     event_handler_pending: RefCell<VecDeque<EventHandlerAttributeChange>>,
+    media_disabled: Cell<bool>,
     media_pending: RefCell<VecDeque<MediaLifecycleChange>>,
 }
 impl AttributeLifecycleQueue {
+    /// Preserve pre-binding parser changes for a media owner. A document
+    /// without one must not accumulate src mutations (including images).
+    pub fn SetMediaLifecycleEnabled(&self, enabled: bool) {
+        self.media_disabled.set(!enabled);
+        if !enabled {
+            self.media_pending.take();
+        }
+    }
+
     /// Whether a media lifecycle fact waits for the media element owner.
     pub fn HasMediaLifecycleChanges(&self) -> bool {
         !self.media_pending.borrow().is_empty()
@@ -187,7 +197,9 @@ impl AttributeLifecycleQueue {
         std::mem::take(&mut *self.media_pending.borrow_mut())
     }
     fn RecordMedia(&self, change: MediaLifecycleChange) {
-        self.media_pending.borrow_mut().push_back(change);
+        if !self.media_disabled.get() {
+            self.media_pending.borrow_mut().push_back(change);
+        }
     }
     /// Records an `on*` content attribute change (see
     /// `EventHandlerAttributeChange`). Only no-namespace attributes can name

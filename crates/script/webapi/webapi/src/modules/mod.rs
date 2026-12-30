@@ -11,6 +11,7 @@ use webapi_bindings::wrapper_store::{NativeObjectStore, WrapperStore};
 mod audio;
 mod database;
 mod gpu;
+mod html_media;
 mod webgl;
 mod worker;
 
@@ -18,6 +19,7 @@ pub use crate::{WebApiFeature, WebApiFeatures, WebApiRegistry};
 pub use audio::WebAudio;
 pub use database::IndexedDB;
 pub use gpu::WebGPU;
+pub use html_media::HTMLMedia;
 pub use webgl::WebGL;
 pub use worker::Worker;
 

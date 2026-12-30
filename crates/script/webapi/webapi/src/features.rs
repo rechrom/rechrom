@@ -55,11 +55,6 @@ impl WebApiFeatures {
         for native in &self.registry.natives {
             crate::AppendInstaller(&mut source, native.name, native.installer);
         }
-        crate::AppendInstaller(
-            &mut source,
-            webapi_html::html_media_element::MEDIA_NATIVE,
-            webapi_html::html_media_element::BOOTSTRAP_SOURCE,
-        );
         source
     }
 

@@ -17,7 +17,10 @@ impl DOMJavaScriptBindings {
     /// HTMLMediaElement::textTracks of media element `element`: its one
     /// TextTrackList wrapper.
     pub(super) fn TextTracksOf(&self, element: HostObjectId) -> HostResult {
-        let existing = self.text_track_lists.borrow().get(&element).copied();
+        let Some(lists) = &self.text_track_lists else {
+            return Self::type_error("Illegal invocation");
+        };
+        let existing = lists.borrow().get(&element).copied();
         let id = match existing {
             Some(id) => id,
             None => {
@@ -32,7 +35,7 @@ impl DOMJavaScriptBindings {
                         rooted: true,
                     },
                 );
-                self.text_track_lists.borrow_mut().insert(element, id);
+                lists.borrow_mut().insert(element, id);
                 id
             }
         };
@@ -41,6 +44,7 @@ impl DOMJavaScriptBindings {
 
     /// Whether wrapper `receiver` is a media element's TextTrackList.
     pub(super) fn IsTextTrackList(&self, receiver: HostObjectId) -> bool {
-        self.text_track_lists.borrow().values().any(|&id| id == receiver)
+        crate::modules::HTMLMedia::AVAILABLE && self.text_track_lists.as_ref()
+            .is_some_and(|lists| lists.borrow().values().any(|&id| id == receiver))
     }
 }

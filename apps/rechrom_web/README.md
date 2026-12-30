@@ -397,31 +397,40 @@ available. Untyped URLs may still be fetched to identify their contents.
 
 ### Media
 
-Select HTML media playback separately from the Web Audio graph.
+Select HTML playback bindings independently of Web Audio and the decoder
+provider. Explicit decoder choices override the preset.
 
-| Build flags | Audio decoding | Video decoding |
-| --- | --- | --- |
-| Default or `--media` | Yes | Yes |
-| `--minimal-web-api` or `--no-media` | No | No |
-| `--audio-only` | Yes | No |
-| `--video-only` | No | Yes |
+| Build flags | HTML playback API | Audio decoding | Video decoding |
+| --- | --- | --- | --- |
+| Default or `--media` | Yes | Yes | Yes |
+| `--minimal-web-api` or `--no-media` | No | No | No |
+| `--audio-only` | Yes | Yes | No |
+| `--video-only` | Yes | No | Yes |
+| `--no-media --html-media` | Yes | No | No |
+| `--audio-only --no-html-media` | No | Yes | No |
 
-An explicit selection overrides the preset. For example,
-`--minimal-web-api --video-only` enables video playback with a silent
-clock. The equivalent Rust configuration is
-`media: Some(Arc::new(browser_app::DefaultMediaProvider::video_only()))`.
-Use `audio_only()` or `default()` to select audio or both streams.
-With `media: None`, HTML media elements and poster images remain available.
-If Web Audio is enabled, its graph still works but `decodeAudioData`
-rejects with `EncodingError` without audio decoding. AVIF images use
-the image decoder independently of AV1 playback.
+Use `--html-media` or `--no-html-media` to override just the API column.
+With no explicit media selection, `--no-script` also omits the bindings.
+The optional API installs playback methods and state, text tracks, time
+ranges, errors, video playback quality and video frame callbacks. Without it,
+the DOM still creates audio and video elements, including `new Audio()`,
+and reflects attributes such as `src`, `width`, `height` and `poster`.
+Poster images use the normal image loader and require the appropriate
+image provider. Use `--images` for bitmap posters in a minimal build.
 
-In an audio-only build a `<video>` element can play an audio track.
-An untyped `src` may still require a request to identify the tracks.
-Use `--no-media` to omit playback entirely. To omit it from a custom
-build, start from `Options::with_features` and leave `media` unset.
-Constructing a full provider and clearing it later can keep its code
-reachable at link time.
+For custom profiles, register `browser_app::web_modules::HTMLMedia` in
+`features.web_api` for the playback API and set `Options.media` for the
+decoder provider. For example, `--minimal-web-api --video-only` selects
+HTMLMedia with `Some(Arc::new(browser_app::DefaultMediaProvider::video_only()))`.
+Video runs with a silent clock. An audio-only provider can play the audio
+track of a video. Untyped sources can require a request to identify tracks.
+Leave `media` unset and omit HTMLMedia to exclude both. Constructing a
+full provider and clearing it later can keep its code reachable at link time.
+
+With the API enabled and `media: None`, `canPlayType` returns the empty
+string. The Web Audio graph remains independently selectable. Its
+`decodeAudioData` rejects with `EncodingError` without an audio decoder.
+AVIF images use the image decoder independently of AV1 playback.
 
 ### Linker regression checks
 

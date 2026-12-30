@@ -122,6 +122,8 @@ impl DOMJavaScriptBindings {
             .borrow()
             .GetDocument()
             .SetReadyState(dom::document_parser_lifecycle::DocumentReadyState::Loading);
+        let html_media = crate::modules::HTMLMedia::installed(&host.web_api);
+        document.borrow().GetDocument().AttributeLifecycle().SetMediaLifecycleEnabled(html_media);
         let collections = Rc::new(RefCell::new(HashMap::new()));
         let live_collection_ids = Rc::new(RefCell::new(HashMap::new()));
         let records = Rc::new(RefCell::new(HashMap::new()));
@@ -271,7 +273,7 @@ impl DOMJavaScriptBindings {
             element_internals: Default::default(),
             dom_implementations: Default::default(),
             attr_nodes: Default::default(),
-            text_track_lists: Default::default(),
+            text_track_lists: html_media.then(Default::default),
             selection_object: Rc::new(dom_objects::SelectionOwner),
             _mutation_observer_host: mutation_observer_host,
             task_attribution_tracker: Default::default(),

@@ -7,6 +7,7 @@ from pathlib import Path
 def check(
     module: bytes, name: str, *, worker: bool, guest_wasm: bool,
     crypto: bool, media: str, images: bool, runtime: str = 'quickjs', host_images: bool = False,
+    html_media: bool | None = None,
 ) -> None:
     if not module.startswith(b"\0asm\x01\0\0\0"):
         raise AssertionError(f"Expected a Wasm module for {name}")
@@ -43,6 +44,13 @@ def check(
     expect("Web Crypto AES", b"AES key data must be 128 or 256 bits", crypto)
     expect("Web Crypto RSA", b"webcrypto/src/rsa_keys.rs", crypto)
     expect("Web Crypto curve backend", b"curve25519-dalek-", crypto)
+    # A missing decoder pipeline alone does not prove that the Window's
+    # media bootstrap and HTMLMediaElement implementation were removed.
+    if html_media is None:
+        html_media = media != "none"
+    playback = root / "crates/script/webapi/webapi_html/src/media_element.js"
+    expect("HTML media bootstrap", playback.read_bytes(), html_media)
+    expect("HTML media element algorithms", b"webapi_html/src/html_media_element.rs", html_media)
     # AVIF images also use rav1d. Only the video adapter is specific to playback.
     expect("HTML media pipeline", b"media-pipeline", media != "none")
     expect("Opus audio decoder", b"opus-decoder-", media in ("full", "audio"))
@@ -64,7 +72,7 @@ def check(
     expect("TIFF codec", b"/tiff-", False)
     print(
         f"{name}: runtime={runtime}, DedicatedWorker={worker}, guest WebAssembly={guest_wasm}, "
-        f"Web Crypto backend={crypto}, media={media}, images={images}"
+        f"Web Crypto backend={crypto}, HTML media={html_media}, media={media}, images={images}"
     )
 
 

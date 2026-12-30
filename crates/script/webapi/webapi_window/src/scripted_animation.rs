@@ -57,7 +57,7 @@ pub struct ScriptedAnimationController {
     animation_dispatching: bool,
     last_animation_frame: Option<Instant>,
     begin_frame_source: Option<Arc<dyn BeginFrameSource>>,
-    video_frame_callbacks: Rc<VideoFrameCallbackScheduling>,
+    video_frame_callbacks: Option<Rc<VideoFrameCallbackScheduling>>,
 }
 
 impl ScriptedAnimationController {
@@ -107,8 +107,11 @@ impl ScriptedAnimationController {
 
     /// The scheduling the Window's media elements share (bound when they
     /// are created).
-    pub fn VideoFrameCallbackScheduling(&self) -> Rc<VideoFrameCallbackScheduling> {
-        self.video_frame_callbacks.clone()
+    pub fn VideoFrameCallbackScheduling(&mut self) -> Rc<VideoFrameCallbackScheduling> {
+        self.video_frame_callbacks.get_or_insert_with(|| Rc::new(VideoFrameCallbackScheduling {
+            begin_frame_source: RefCell::new(self.begin_frame_source.clone()),
+            ..Default::default()
+        })).clone()
     }
 
     /// ScriptedAnimationController::ExecuteVideoFrameCallbacks' gate, run
@@ -116,21 +119,22 @@ impl ScriptedAnimationController {
     /// (page_animator.cc:326-337): whether executions are queued for a
     /// frame newer than the last one; the queue's mark is taken.
     pub fn TakeVideoFrameCallbacksExecution(&mut self, frame_time: Instant) -> bool {
+        let Some(video) = &self.video_frame_callbacks else { return false };
         if self.animation_dispatching
-            || !self.video_frame_callbacks.pending.get()
+            || !video.pending.get()
             || self.last_animation_frame.is_some_and(|last| frame_time <= last)
         {
             return false;
         }
-        self.video_frame_callbacks.pending.set(false);
-        self.video_frame_callbacks.fallback_due.set(None);
+        video.pending.set(false);
+        video.fallback_due.set(None);
         true
     }
 
     /// HasFrameCallback: requestAnimationFrame callbacks or queued video
     /// frame callback executions.
     pub fn HasPendingAnimationFrames(&self) -> bool {
-        self.video_frame_callbacks.pending.get()
+        self.video_frame_callbacks.as_ref().is_some_and(|video| video.pending.get())
             || !self.animation_callbacks.is_empty()
             || self
                 .animation_callbacks_to_invoke
@@ -150,8 +154,10 @@ impl ScriptedAnimationController {
     }
 
     pub fn SetBeginFrameSource(&mut self, source: Option<Arc<dyn BeginFrameSource>>) {
-        *self.video_frame_callbacks.begin_frame_source.borrow_mut() = source.clone();
-        self.video_frame_callbacks.fallback_due.set(None);
+        if let Some(video) = &self.video_frame_callbacks {
+            *video.begin_frame_source.borrow_mut() = source.clone();
+            video.fallback_due.set(None);
+        }
         self.begin_frame_source = source;
         self.animation_fallback_due = None;
         self.ScheduleAnimationFrame();
@@ -160,7 +166,8 @@ impl ScriptedAnimationController {
     /// Headless users without an embedder source retain a natural timed
     /// frame fallback; this is its deadline.
     pub fn FallbackDue(&self) -> Option<Instant> {
-        match (self.animation_fallback_due, self.video_frame_callbacks.fallback_due.get()) {
+        let video_due = self.video_frame_callbacks.as_ref().and_then(|video| video.fallback_due.get());
+        match (self.animation_fallback_due, video_due) {
             (Some(raf), Some(vfc)) => Some(raf.min(vfc)),
             (raf, vfc) => raf.or(vfc),
         }
@@ -179,7 +186,9 @@ impl ScriptedAnimationController {
             && next_timer_due.is_none_or(|timer_due| due <= timer_due)
         {
             self.animation_fallback_due = None;
-            self.video_frame_callbacks.fallback_due.set(None);
+            if let Some(video) = &self.video_frame_callbacks {
+                video.fallback_due.set(None);
+            }
             return true;
         }
         false
@@ -250,8 +259,10 @@ impl ScriptedAnimationController {
         self.animation_callbacks_to_invoke.clear();
         self.animation_fallback_due = None;
         self.begin_frame_source = None;
-        self.video_frame_callbacks.pending.set(false);
-        self.video_frame_callbacks.fallback_due.set(None);
-        *self.video_frame_callbacks.begin_frame_source.borrow_mut() = None;
+        if let Some(video) = self.video_frame_callbacks.take() {
+            video.pending.set(false);
+            video.fallback_due.set(None);
+            *video.begin_frame_source.borrow_mut() = None;
+        }
     }
 }

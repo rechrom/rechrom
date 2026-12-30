@@ -55,7 +55,7 @@ document wake can use the same features. Low-level callers can provide
 
 - `WebFeatures::new()` keeps the core DOM, events, HTML, CSS, Window, fetch,
   MessageChannel, BroadcastChannel, DOMRect and bitmap rendering.
-  The full preset adds DOMGeometry, Canvas2D, PerformanceTimeline, StreamPipes,
+  The full preset adds DOMGeometry, Canvas2D, HTMLMedia, PerformanceTimeline, StreamPipes,
   XPath, URLPattern, WebAnimations,
   FontLoading, IndexedDB, WebGPU, WebGL, Web Audio and DedicatedWorker. Registering WebGL preserves context availability checks.
 - `WebFeature::install` is a browser assembly step. The browser hands each
@@ -79,6 +79,12 @@ document wake can use the same features. Low-level callers can provide
   CanvasPattern, TextMetrics and Path2D. Set `RECHROM_WEB_CANVAS_2D=0` to
   omit their bindings and backend factories. ImageData, ImageBitmap and
   bitmaprenderer remain available. Workers inherit both module selections.
+- `web_modules::HTMLMedia` installs HTMLMediaElement playback, TextTrackList,
+  MediaError, TimeRanges, video playback quality and video frame callbacks.
+  The Window owns the player task source and rebinds it on Document reuse.
+  Set `RECHROM_WEB_HTML_MEDIA=0` to omit the module at build time.
+  Core HTML retains audio and video element creation, reflected attributes
+  and poster loading. The decoder provider and Web Audio remain independent.
 - `web_modules::XPath` installs XPathEvaluator, XPathExpression, XPathResult
   and the Document methods createExpression, createNSResolver and evaluate.
   Set `RECHROM_WEB_XPATH=0` to exclude them at build time.
@@ -124,8 +130,8 @@ document wake can use the same features. Low-level callers can provide
   `BrowserContext.media`. The standard app and standalone Page select
   `DefaultMediaProvider`. Explicit assembly starts with no playback.
   `PageHostEnvironment::set_media_provider` binds the selected decoders
-  to the platform once. Each Window shares that factory and creates its
-  own players on demand. Without it, `canPlayType` returns the empty
+  to the platform once. Windows with HTMLMedia share that factory and create
+  their own players on demand. Without a provider, `canPlayType` returns the empty
   string, resource selection reports the unsupported source and the
   document skips first-frame fetching. Poster images load independently.
   Web Audio graph registration remains a separate feature. File decoding

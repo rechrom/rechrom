@@ -71,13 +71,14 @@ pub fn GenerateSelectedModules(
     modules: &[(&str, &[Binding])],
     select: impl FnOnce(&mut model::Model),
 ) {
-    GenerateGroups(core, modules, &[], select);
+    GenerateGroups(core, modules, &[], false, select);
 }
 
 fn GenerateGroups(
     core: &[Binding],
     modules: &[(&str, &[Binding])],
     partials: &[(&str, &[Binding])],
+    reflect: bool,
     select: impl FnOnce(&mut model::Model),
 ) {
     let mut bindings = core.to_vec();
@@ -108,14 +109,24 @@ fn GenerateGroups(
             };
         }
     }
-    Write(Some(bindings), false, modules, partials, select);
+    Write(Some(bindings), reflect, modules, partials, select);
 }
 
 /// [`GenerateBindings`] with the [Reflect] default methods (see
 /// [`Options::reflect`]): the area implements `R::Reflection` for its
 /// element receiver.
 pub fn GenerateReflectingBindings(bindings: &[Binding]) {
-    Write(Some(bindings.to_vec()), true, &[], &[], |_| {});
+    GenerateReflectingBindingsWithPartials(bindings, &[], &[]);
+}
+
+/// Split optional HTML interfaces and members while keeping reflected
+/// attributes on the same element binding.
+pub fn GenerateReflectingBindingsWithPartials(
+    core: &[Binding],
+    modules: &[(&str, &[Binding])],
+    partials: &[(&str, &[Binding])],
+) {
+    GenerateGroups(core, modules, partials, true, |_| {});
 }
 
 /// Select the surface of an area's interfaces before computing member
@@ -131,7 +142,7 @@ pub fn GenerateBindingsWithPartials(
     modules: &[(&str, &[Binding])],
     partials: &[(&str, &[Binding])],
 ) {
-    GenerateGroups(core, modules, partials, |_| {});
+    GenerateGroups(core, modules, partials, false, |_| {});
 }
 
 fn Write(

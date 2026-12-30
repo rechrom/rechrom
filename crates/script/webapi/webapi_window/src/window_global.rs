@@ -65,9 +65,6 @@ pub const WINDOW_GLOBAL_NAMES: &[&str] = &[
     "__performanceNow",
     "__performanceTiming",
     "__performanceNavigation",
-    // HTMLMediaElement's native (`MEDIA_NATIVE`): the Window bootstrap
-    // captures and removes it.
-    MEDIA_NATIVE,
     // The embedder's `window.chrome` (`chrome_object`).
     crate::chrome_object::CHROME_GLOBAL,
 ];
@@ -78,12 +75,6 @@ pub const WINDOW_GLOBAL_NAMES: &[&str] = &[
 /// the operation's parameters; the facade's realm global host starts the
 /// operation through the provider and settles it in a Window task.
 pub const WEB_CRYPTO_NATIVE: &str = "__webcrypto";
-
-/// HTMLMediaElement's native operation on the realm global (Blink core/html/
-/// media over the `media` engine): the Window bootstrap's HTMLMediaElement
-/// members (`webapi_html::html_media_element`) call it; the facade's realm
-/// global host answers it with the Window's media elements.
-pub const MEDIA_NATIVE: &str = "__media";
 
 /// A wrapper of the Window's native wrapper store (the Window store's
 /// Performance, the document's Selection), `None` until the
@@ -451,10 +442,9 @@ impl WindowGlobalScope {
                 return Some(StructuredClone(&mut **runtime.as_mut().unwrap(), args));
             }
         }
-        // SubtleCrypto's and HTMLMediaElement's natives: read as the global's
-        // operations (their calls are the facade's prepared continuations).
+        // SubtleCrypto's native call runs in a prepared continuation.
         if receiver == 0
-            && (name == MEDIA_NATIVE || (name == WEB_CRYPTO_NATIVE && self.crypto.is_some()))
+            && name == WEB_CRYPTO_NATIVE && self.crypto.is_some()
             && call.operation == HostOperation::kGet
         {
             return Some(method(0, name));
@@ -981,7 +971,7 @@ pub fn DataCloneError(runtime: &mut (dyn JavaScriptHostRuntime + '_), message: &
 /// with the same function for every read (the bound Window members are
 /// installed by the generated bootstrap).
 pub fn IsGlobalOperation(name: &str) -> bool {
-    matches!(name, "reportError" | "structuredClone" | MEDIA_NATIVE)
+    matches!(name, "reportError" | "structuredClone")
 }
 
 /// window.idl `[Replaceable] readonly attribute Navigator navigator`,

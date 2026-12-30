@@ -220,7 +220,8 @@ pub(super) fn FrameWindowDOMHost(
         // and kept across their navigations.
         session_storage: domain.upgrade().map(|tree| tree.session_storage.borrow().clone()),
         audio_output: media.audio.clone(),
-        present_video_frame: Some(FrameVideoPresentation(&doc)),
+        present_video_frame: webapi::modules::HTMLMedia::installed(agent.Factory().WebApiFeatures())
+            .then(|| FrameVideoPresentation(&doc)),
         project_window_view: Some(agent.WindowViewProjector()),
         read_layout_zoom: Some({
             let doc = Rc::downgrade(&doc);

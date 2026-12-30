@@ -631,8 +631,8 @@ impl DOMJavaScriptBindings {
             // HTMLMediaElement::textTracks ([SameObject], `text_tracks`) and
             // the empty TextTrackList's length (text_track_list.cc length:
             // no TextTrack exists).
-            ("HTMLMediaElement", "textTracks") => Some(self.TextTracksOf(receiver)),
-            ("TextTrackList", "length") => Some(Self::value(HostValue::Number(0.0))),
+            ("HTMLMediaElement", "textTracks") if crate::modules::HTMLMedia::AVAILABLE => Some(self.TextTracksOf(receiver)),
+            ("TextTrackList", "length") if crate::modules::HTMLMedia::AVAILABLE => Some(Self::value(HostValue::Number(0.0))),
             // HTMLSelectElement::length (html_select_element.cc): the
             // number of the select's option list items (its setter is
             // `options_collection::SetLength` through

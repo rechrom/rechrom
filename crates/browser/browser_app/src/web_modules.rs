@@ -27,6 +27,9 @@ pub fn full(profile: Option<&std::path::Path>) -> WebFeatures {
     if Canvas2D::AVAILABLE {
         features.web_api.register(Canvas2D);
     }
+    if HTMLMedia::AVAILABLE {
+        features.web_api.register(HTMLMedia);
+    }
     if XPath::AVAILABLE {
         features.web_api.register(XPath);
     }
