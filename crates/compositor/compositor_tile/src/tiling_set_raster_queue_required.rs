@@ -262,17 +262,12 @@ impl TilingIterator {
         self
     }
     // Borrow-only call expression shared by source cc120-121 and158-159.
-    // Priority rect is computed before the canonical same-package tiling call.
+    // Required queues have no region phase. Classify the selected tile once.
     fn MakePrioritizedTile(
         tiling: PictureLayerTilingId,
         tile: TileId,
         context: &dyn RasterQueueContext,
     ) -> PrioritizedTile {
-        let rect_type = context
-            .TilingById(tiling)
-            .ComputePriorityRectTypeForTile(context.TileById(tile), context);
-        super::raster_tile_priority_queue::MakePrioritizedTile(
-            context, tiling, tile, rect_type, false,
-        )
+        super::raster_tile_priority_queue::MakePrioritizedTile(context, tiling, tile, None, false)
     }
 }

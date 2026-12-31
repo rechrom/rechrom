@@ -750,6 +750,8 @@ mod injection_tests {
             ITileInvalidationEngine, ITileReuseEngine, InvalidatedTiles, TileInvalidation,
             ITileOcclusionEngine, ITileRequirementEngine, TileActivationContext, TileOcclusionContext,
             TileOcclusionEngine, TileRequirementEngine, TileVisibility,
+            ITilePredecodeEngine, ITileRankingEngine, PriorityRectType, TilePredecodeEngine,
+            TilePriority, TileRankingContext, TileRankingEngine,
             TileInvalidationEngine, TileReuseContext, TileReuseEngine, WhichTree,
             IRasterScaleEngine, ITileSizeEngine, PictureLayerEngines, RasterScaleContext,
             RasterScaleEngine, RasterScaleSelection, Size as TileSize, TileSizeEngine, TileSizeParams,
@@ -803,6 +805,10 @@ mod injection_tests {
             draw_checks: Cell<u32>,
             occlusion_checks: Cell<u32>,
             local_occlusion_checks: Cell<u32>,
+            ranked: Cell<u32>,
+            phase_hints: Cell<u32>,
+            image_only_checks: Cell<u32>,
+            checker_checks: Cell<u32>,
             geometry: Cell<u32>,
             live_rects: Cell<u32>,
             controllers: Cell<u32>,
@@ -1025,6 +1031,45 @@ mod injection_tests {
                 TileOcclusionEngine.IsTileOccluded(input)
             }
         }
+        impl ITileRankingEngine for TileCalls {
+            fn ClassifyTile(
+                &self,
+                input: &TileRankingContext<'_>,
+                phase: Option<PriorityRectType>,
+            ) -> PriorityRectType {
+                if phase.is_some() {
+                    self.phase_hints.set(self.phase_hints.get() + 1);
+                }
+                TileRankingEngine.ClassifyTile(input, phase)
+            }
+            fn ComputePriority(
+                &self,
+                input: &TileRankingContext<'_>,
+                kind: PriorityRectType,
+                occluded: bool,
+            ) -> TilePriority {
+                self.ranked.set(self.ranked.get() + 1);
+                let priority = TileRankingEngine.ComputePriority(input, kind, occluded);
+                if kind <= PriorityRectType::PENDING_VISIBLE_RECT {
+                    assert_eq!(priority.distance_to_visible, 0.);
+                }
+                priority
+            }
+        }
+        impl ITilePredecodeEngine for TileCalls {
+            fn ShouldDecodeCheckeredImages(&self, input: &TileRankingContext<'_>) -> bool {
+                self.checker_checks.set(self.checker_checks.get() + 1);
+                TilePredecodeEngine.ShouldDecodeCheckeredImages(input)
+            }
+            fn ShouldProcessImagesOnly(
+                &self,
+                input: &TileRankingContext<'_>,
+                priority: &TilePriority,
+            ) -> bool {
+                self.image_only_checks.set(self.image_only_checks.get() + 1);
+                TilePredecodeEngine.ShouldProcessImagesOnly(input, priority)
+            }
+        }
         impl ITileReuseEngine for TileCalls {
             fn ShouldCreateTileAt(&self, input: TileReuseContext<'_>) -> bool {
                 assert_eq!(input.pending.tree(), WhichTree::PENDING_TREE);
@@ -1210,6 +1255,8 @@ mod injection_tests {
                     tiles.clone(),
                     tiles.clone(),
                     tiles.clone(),
+                    tiles.clone(),
+                    tiles.clone(),
                 ),
                 tiles.clone(),
             ));
@@ -1298,6 +1345,10 @@ mod injection_tests {
                 assert!(tiles.scales.get() > 0);
                 assert!(tiles.sizes.get() > 0);
                 assert!(tiles.activation_checks.get() > 0);
+                assert!(tiles.phase_hints.get() > 0);
+                assert!(tiles.ranked.get() >= tiles.phase_hints.get());
+                assert_eq!(tiles.image_only_checks.get(), tiles.ranked.get());
+                assert!(tiles.checker_checks.get() >= tiles.ranked.get());
                 assert!(tiles.draw_checks.get() > 0);
                 assert!(tiles.occlusion_checks.get() > 0);
                 assert!(tiles.local_occlusion_checks.get() >= tiles.occlusion_checks.get());

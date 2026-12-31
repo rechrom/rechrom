@@ -740,10 +740,14 @@ Each set shares its
 `IPictureLayerTilingEngine` and `ITilingPriorityGeometryEngine` with
 other sets while retaining its own tilings and visible rect history.
 `PictureLayerTilingEngine::new` shares `ITileReuseEngine`,
-`ITileInvalidationEngine`, `ITileRequirementEngine` and `ITileOcclusionEngine`
-through one `Rc<TilingPolicies>` per resolution. They borrow the live tilings,
-selected tile and invalidation region. The tiling writes the activation and
-draw flags in order. Resource traversal uses the same occlusion engine with
+`ITileInvalidationEngine`, `ITileRequirementEngine`, `ITileOcclusionEngine`,
+`ITileRankingEngine` and `ITilePredecodeEngine` through one `Rc<TilingPolicies>`
+per resolution. They borrow the live tilings, selected tile and invalidation
+region. Queues own traversal order. Ranking classifies each tile, accepts
+the iterator's region when known and computes the bin and screen distance.
+The tiling writes activation and draw flags before computing priority.
+Predecode consumes that priority and also handles checker image queries
+during queue admission. Resource traversal uses the same occlusion engine with
 a lazy twin lookup. Activation moves pending tiles into the active tiling
 and rebinds their ids in the resident store.
 The host retains the tile engine across attachments. Each attachment calls

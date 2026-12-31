@@ -185,7 +185,7 @@ The default `PictureLayerTilingSetEngine` takes two shared engines.
   the live area in raster coordinates under the current memory policy.
   Each tiling clips this area to its bounds and updates the resident tiles.
 
-`PictureLayerTilingEngine::new(reuse, invalidation, requirements, occlusion)`
+`PictureLayerTilingEngine::new(reuse, invalidation, requirements, occlusion, ranking, predecode)`
 shares one `Rc<TilingPolicies>` with each resolution at creation.
 
 - `ITileReuseEngine` decides whether a pending tile with an active twin
@@ -204,6 +204,16 @@ shares one `Rc<TilingPolicies>` with each resolution at creation.
   Drawing and checker image decoding can query a single tree. Raster and
   eviction queues and resource traversal can also query the opposite tree.
   The default resolves that twin only for an occluded active tile.
+- `ITileRankingEngine` classifies each candidate and computes its priority
+  bin and screen distance. Raster and eviction iterators pass their current
+  region. Required queues and tracing supply no region, so the default
+  classifies from the live bounds. The traversal stage and tile priority
+  can differ. A pending-visible tile can be visited in the SOON stage and
+  still have NOW priority and zero distance.
+- `ITilePredecodeEngine` checks whether a checker image should be decoded
+  both during queue admission and when building the prioritized tile.
+  It also uses the computed distance and preraster limits to decide whether
+  prepaint should process images only. The manager retains task ownership.
 
 The tiling applies removals and replacements. Activation moves pending
 tiles and updates their manager identities before releasing replaced tiles.

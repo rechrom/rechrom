@@ -71,6 +71,7 @@ pub mod compositing {
         IRasterScaleEngine, ITileSizeEngine, PictureLayerEngines, RasterScaleEngine, TileSizeEngine,
         ITileInvalidationEngine, ITileReuseEngine, TileInvalidationEngine, TileReuseEngine,
         ITileOcclusionEngine, ITileRequirementEngine, TileOcclusionEngine, TileRequirementEngine,
+        ITilePredecodeEngine, ITileRankingEngine, TilePredecodeEngine, TileRankingEngine,
         EvictionTilePriorityQueue, ITileAssignmentEngine, ITileEngine, ITilePriorityEngine,
         ITileManager, TileEvent, TileEventResult, TileImages, TileManagerCommand, TileManagerContext,
         TileManagerId, TileManagerInit, TileResources, ITileStore, ITileStoreEngine, ResidentTiles,

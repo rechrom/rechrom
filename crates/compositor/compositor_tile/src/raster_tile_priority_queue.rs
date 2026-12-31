@@ -42,12 +42,12 @@ pub fn MakePrioritizedTile(
     context: &dyn RasterQueueContext,
     tiling: PictureLayerTilingId,
     tile: TileId,
-    kind: PriorityRectType,
+    phase: Option<PriorityRectType>,
     occluded: bool,
 ) -> PrioritizedTile {
     context
         .TilingById(tiling)
-        .MakePrioritizedTile(tile, kind, occluded, context)
+        .MakePrioritizedTile(tile, phase, occluded, context)
 }
 // The PictureLayerImpl* reads of RasterTilePriorityQueue{All,Required}::Build
 // and EvictionTilePriorityQueue::Build (cc/tiles/raster_tile_priority_queue_all.cc,

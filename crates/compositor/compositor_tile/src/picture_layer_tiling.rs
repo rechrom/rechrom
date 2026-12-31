@@ -4,7 +4,9 @@
 // found in the LICENSE file.
 // Source: cc/tiles/picture_layer_tiling.h:1-77,80-84,92-96,263-275,444,453,462,468,474,485,493-495;
 //         cc/tiles/picture_layer_tiling.cc:1-32,941.
+pub(crate) mod ranking;
 pub(crate) mod visibility;
+use ranking::TileRankingContext;
 use visibility::{TileActivationContext, TileOcclusionContext, TileVisibility};
 use crate::tile_priority::GlobalStateThatImpactsTilePriority;
 use crate::{
@@ -844,14 +846,9 @@ impl PictureLayerTiling {
         tile: &Tile,
         q: &dyn PictureLayerTilingQueries,
     ) -> bool {
-        self.state_.ShouldDecodeCheckeredImagesForTile(
-            tile,
-            q,
-            SelectedTile {
-                state: &self.state_,
-                tile,
-            },
-        )
+        self.policies
+            .predecode
+            .ShouldDecodeCheckeredImages(&TileRankingContext::new(&self.state_, tile, q))
     }
     // Source: cc/tiles/picture_layer_tiling.h:257;
     //         cc/tiles/picture_layer_tiling.cc:694-700.
@@ -875,7 +872,7 @@ impl PictureLayerTiling {
     pub fn MakePrioritizedTile(
         &self,
         id: TileId,
-        kind: PriorityRectType,
+        phase: Option<PriorityRectType>,
         occluded: bool,
         q: &dyn PictureLayerTilingQueries,
     ) -> PrioritizedTile {
@@ -886,7 +883,9 @@ impl PictureLayerTiling {
             .and_then(|t| t.as_deref())
             .expect("source nonnull tile");
         Self::ValidateEntry(state, id.index, tile, id);
-        state.MakePrioritizedTile(tile, kind, occluded, q)
+        let input = TileRankingContext::new(state, tile, q);
+        let kind = state.policies.ranking.ClassifyTile(&input, phase);
+        state.MakePrioritizedTile(&input, kind, occluded)
     }
     // Actual map entry provenance replaces the source DCHECK(TileAt(i,j)==tile)
     // while flags are exclusively borrowed. This verifies every identity part
@@ -943,10 +942,7 @@ impl PictureLayerTiling {
         for (index, tile) in &mut self.tiles_ {
             let tile = tile.as_deref_mut().expect("source nonnull tile");
             Self::ValidateEntry(state, *index, tile, tile.identity());
-            let priority = state.ComputePriorityRectTypeForTile(tile, q);
-            let occluded = state.IsTileOccluded(tile, q);
-            let prioritized = state.MakePrioritizedTile(tile, priority, occluded, q);
-            result.insert(tile.identity(), prioritized);
+            result.insert(tile.identity(), state.PrioritizeForTracing(tile, q));
         }
         result
     }
@@ -974,7 +970,9 @@ impl PictureLayerTiling {
                 .map(|t| t.identity()),
             Some(tile.identity())
         );
-        self.state_.ComputePriorityRectTypeForTile(tile, q)
+        self.policies
+            .ranking
+            .ClassifyTile(&TileRankingContext::new(&self.state_, tile, q), None)
     }
     pub fn ComputePriorityForTile(
         &self,
@@ -988,7 +986,9 @@ impl PictureLayerTiling {
                 .map(|t| t.identity()),
             Some(tile.identity())
         );
-        self.state_.ComputePriorityForTile(tile, kind, occluded, q)
+        let input = TileRankingContext::new(&self.state_, tile, q);
+        debug_assert_eq!(self.policies.ranking.ClassifyTile(&input, None), kind);
+        self.policies.ranking.ComputePriority(&input, kind, occluded)
     }
     // Source: cc/tiles/picture_layer_tiling.h:252-253;
     //         cc/tiles/picture_layer_tiling.cc:831-838.
@@ -1001,9 +1001,7 @@ impl PictureLayerTiling {
         for (index, tile) in &mut self.tiles_ {
             let tile = tile.as_deref_mut().expect("source nonnull tile");
             Self::ValidateEntry(state, *index, tile, tile.identity());
-            let kind = state.ComputePriorityRectTypeForTile(tile, q);
-            let occluded = state.IsTileOccluded(tile, q);
-            output.push(state.MakePrioritizedTile(tile, kind, occluded, q));
+            output.push(state.PrioritizeForTracing(tile, q));
         }
     }
     // Source: cc/tiles/picture_layer_tiling.h:254;
@@ -1258,26 +1256,6 @@ impl PictureLayerTilingState {
         self.IsTileOccludedWithTwin(tile, || resolve.next().flatten().map(TwinRead::Resident))
     }
 
-    // Source: cc/tiles/picture_layer_tiling.cc:661-692.
-    fn ShouldDecodeCheckeredImagesForTile(
-        &self,
-        tile: &Tile,
-        q: &dyn PictureLayerTilingQueries,
-        selected: SelectedTile<'_>,
-    ) -> bool {
-        if self.tree_ == WhichTree::PENDING_TREE {
-            return !self.IsTileOccludedOnCurrentTree(tile);
-        }
-        debug_assert_eq!(self.tree_, WhichTree::ACTIVE_TREE);
-        let twin = self.Twin(q, selected);
-        let Some(twin) = twin else {
-            return !self.IsTileOccludedOnCurrentTree(tile);
-        };
-        if !self.TilingMatchesTileIndices(twin.state()) || twin.HasTileMatching(tile) {
-            return false;
-        }
-        !twin.state().IsTileOccludedOnCurrentTree(tile)
-    }
     // Source: cc/tiles/picture_layer_tiling.cc:694-700.
     fn UpdateRequiredStatesOnTile(&self, tile: &Tile, q: &dyn PictureLayerTilingQueries) {
         self.ApplyRequirements(tile, None, self.IsTileOccluded(tile, q), q);
@@ -1296,96 +1274,45 @@ impl PictureLayerTilingState {
         tile.set_required_for_activation(activation);
         tile.set_required_for_draw(self.policies.requirements.IsRequiredForDraw(candidate));
     }
+    fn PrioritizeForTracing(
+        &self,
+        tile: &Tile,
+        q: &dyn PictureLayerTilingQueries,
+    ) -> PrioritizedTile {
+        let input = TileRankingContext::new(self, tile, q);
+        let kind = self.policies.ranking.ClassifyTile(&input, None);
+        self.MakePrioritizedTile(&input, kind, self.IsTileOccluded(tile, q))
+    }
     // Source: cc/tiles/picture_layer_tiling.cc:708-746.
     fn MakePrioritizedTile(
         &self,
-        tile: &Tile,
+        input: &TileRankingContext<'_>,
         kind: PriorityRectType,
-        is_tile_occluded: bool,
-        q: &dyn PictureLayerTilingQueries,
+        occluded: bool,
     ) -> PrioritizedTile {
+        let tile = input.candidate.tile;
         debug_assert!(self.source().IntersectsRect(*tile.enclosing_layer_rect()));
-        self.ApplyRequirements(tile, Some(kind == PriorityRectType::VISIBLE_RECT), is_tile_occluded, q);
-        let priority = self.ComputePriorityForTile(tile, kind, is_tile_occluded, q);
+        self.ApplyRequirements(
+            tile,
+            Some(kind == PriorityRectType::VISIBLE_RECT),
+            occluded,
+            input.queries,
+        );
+        let priority = self.policies.ranking.ComputePriority(input, kind, occluded);
         debug_assert!(
             (!tile.required_for_activation() && !tile.required_for_draw())
                 || priority.priority_bin == PriorityBin::NOW
-                || !WithTilingClient(q, self.client_, |client| client.HasValidTilePriorities())
+                || !input.HasValidTilePriorities()
         );
-        let images_only = priority.distance_to_visible > self.min_preraster_distance_
-            && (priority.distance_to_visible > self.max_preraster_distance_
-                || priority.distance_to_visible > 0.5 * self.max_skewport_extent_in_screen_space_);
+        let predecode = &self.policies.predecode;
         PrioritizedTile::new(
             Some(tile.identity()),
             Some(self.id_),
             &priority,
-            is_tile_occluded,
-            images_only,
-            self.ShouldDecodeCheckeredImagesForTile(tile, q, SelectedTile { state: self, tile }),
+            occluded,
+            predecode.ShouldProcessImagesOnly(input, &priority),
+            predecode.ShouldDecodeCheckeredImages(input),
         )
-    }
-    // Source: cc/tiles/picture_layer_tiling.cc:768-807.
-    fn ComputePriorityForTile(
-        &self,
-        tile: &Tile,
-        kind: PriorityRectType,
-        occluded: bool,
-        q: &dyn PictureLayerTilingQueries,
-    ) -> TilePriority {
-        debug_assert_eq!(self.ComputePriorityRectTypeForTile(tile, q), kind);
-        // TileAt equality is checked by the caller's actual map-entry proof.
-        let mut bin = if WithTilingClient(q, self.client_, |client| client.HasValidTilePriorities())
-        {
-            if occluded {
-                PriorityBin::SOON
-            } else {
-                PriorityBin::NOW
-            }
-        } else {
-            PriorityBin::EVENTUALLY
-        };
-        match kind {
-            PriorityRectType::VISIBLE_RECT | PriorityRectType::PENDING_VISIBLE_RECT => {
-                return TilePriority::new(self.resolution_, bin, 0.);
-            }
-            PriorityRectType::SKEWPORT_RECT | PriorityRectType::SOON_BORDER_RECT => {
-                if bin < PriorityBin::SOON {
-                    bin = PriorityBin::SOON;
-                }
-            }
-            PriorityRectType::EVENTUALLY_RECT => bin = PriorityBin::EVENTUALLY,
-        }
-        let bounds = self
-            .tiling_data_
-            .TileBounds(tile.tiling_i_index(), tile.tiling_j_index());
-        debug_assert!(self.current_content_to_screen_scale_ > 0.);
-        let distance = self.current_content_to_screen_scale_
-            * self.current_visible_rect_.ManhattanInternalDistance(bounds) as f32;
-        TilePriority::new(self.resolution_, bin, distance)
-    }
-    // Source: cc/tiles/picture_layer_tiling.cc:809-829.
-    fn ComputePriorityRectTypeForTile(
-        &self,
-        tile: &Tile,
-        q: &dyn PictureLayerTilingQueries,
-    ) -> PriorityRectType {
-        let bounds = self
-            .tiling_data_
-            .TileBounds(tile.tiling_i_index(), tile.tiling_j_index());
-        if self.current_visible_rect_.Intersects(bounds) {
-            return PriorityRectType::VISIBLE_RECT;
-        }
-        if self.pending_visible_rect(q).Intersects(bounds) {
-            return PriorityRectType::PENDING_VISIBLE_RECT;
-        }
-        if self.current_skewport_rect_.Intersects(bounds) {
-            return PriorityRectType::SKEWPORT_RECT;
-        }
-        if self.current_soon_border_rect_.Intersects(bounds) {
-            return PriorityRectType::SOON_BORDER_RECT;
-        }
-        debug_assert!(self.current_eventually_rect_.Intersects(bounds));
-        PriorityRectType::EVENTUALLY_RECT
     }
     // Source: cc/tiles/picture_layer_tiling.h:407-433.
     pub fn has_visible_rect_tiles(&self) -> bool {

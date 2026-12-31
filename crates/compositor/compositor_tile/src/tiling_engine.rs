@@ -1,5 +1,9 @@
 //! Picture-layer tiling decisions on the impl sequence. The layer owns the
 //! set, the set owns each resolution, and only the algorithms are shared.
+pub use crate::picture_layer_tiling::ranking::{
+    ITilePredecodeEngine, ITileRankingEngine, TilePredecodeEngine, TileRankingContext,
+    TileRankingEngine,
+};
 pub use crate::picture_layer_tiling::visibility::{
     ITileOcclusionEngine, ITileRequirementEngine, TileActivationContext, TileOcclusionContext,
     TileOcclusionEngine, TileRequirementEngine, TileTwin, TileVisibility,
@@ -102,6 +106,8 @@ pub struct TilingPolicies {
     pub invalidation: Rc<dyn ITileInvalidationEngine>,
     pub requirements: Rc<dyn ITileRequirementEngine>,
     pub occlusion: Rc<dyn ITileOcclusionEngine>,
+    pub ranking: Rc<dyn ITileRankingEngine>,
+    pub predecode: Rc<dyn ITilePredecodeEngine>,
 }
 
 pub struct PictureLayerTilingEngine {
@@ -114,9 +120,18 @@ impl PictureLayerTilingEngine {
         invalidation: Rc<dyn ITileInvalidationEngine>,
         requirements: Rc<dyn ITileRequirementEngine>,
         occlusion: Rc<dyn ITileOcclusionEngine>,
+        ranking: Rc<dyn ITileRankingEngine>,
+        predecode: Rc<dyn ITilePredecodeEngine>,
     ) -> Self {
         Self {
-            policies: Rc::new(TilingPolicies { reuse, invalidation, requirements, occlusion }),
+            policies: Rc::new(TilingPolicies {
+                reuse,
+                invalidation,
+                requirements,
+                occlusion,
+                ranking,
+                predecode,
+            }),
         }
     }
 }
@@ -128,6 +143,8 @@ impl Default for PictureLayerTilingEngine {
             Rc::new(TileInvalidationEngine),
             Rc::new(TileRequirementEngine),
             Rc::new(TileOcclusionEngine),
+            Rc::new(TileRankingEngine),
+            Rc::new(TilePredecodeEngine),
         )
     }
 }

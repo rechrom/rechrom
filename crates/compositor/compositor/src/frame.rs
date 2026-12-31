@@ -143,11 +143,12 @@ pub mod tiling {
     };
     pub use layerize_commit::geometry::{Size, Vector2dF};
     pub use compositor_tile::{
-        picture_layer_tiling::{PictureLayerTiling, PictureLayerTilingState},
+        picture_layer_tiling::{PictureLayerTiling, PictureLayerTilingState, PriorityRectType},
         picture_layer_tiling_set::PictureLayerTilingSet,
         picture_layer_tiling_types::PictureLayerTilingClientId,
         occlusion::Occlusion,
         tile::CreateInfo as TileCreateInfo,
+        tile_priority::{PriorityBin, TilePriority, TileResolution},
         tile_index::TileIndex,
         tile_types::{PictureLayerTilingId, RasterSource, RasterTransform},
         tiling_engine::{
@@ -156,7 +157,8 @@ pub mod tiling {
             TileInvalidationEngine, TileReuseContext, TileReuseEngine, TilingPolicies,
             ITileOcclusionEngine, ITileRequirementEngine, TileActivationContext,
             TileOcclusionContext, TileOcclusionEngine, TileRequirementEngine, TileTwin,
-            TileVisibility,
+            TileVisibility, ITilePredecodeEngine, ITileRankingEngine, TilePredecodeEngine,
+            TileRankingContext, TileRankingEngine,
             ITilingPriorityGeometryEngine, PictureLayerTilingEngine, PictureLayerTilingInit,
             PictureLayerTilingSetEngine, PictureLayerTilingSetInit, TilingPriorityGeometryEngine,
             TilingPriorityInput, TilingPriorityRects,
@@ -171,6 +173,7 @@ pub use tiling::{
     IRasterScaleEngine, ITileSizeEngine, PictureLayerEngines, RasterScaleEngine, TileSizeEngine,
     ITileInvalidationEngine, ITileReuseEngine, TileInvalidationEngine, TileReuseEngine,
     ITileOcclusionEngine, ITileRequirementEngine, TileOcclusionEngine, TileRequirementEngine,
+    ITilePredecodeEngine, ITileRankingEngine, TilePredecodeEngine, TileRankingEngine,
 };
 
 /// Tile policy and borrowed operations. The host keeps the resident trees,

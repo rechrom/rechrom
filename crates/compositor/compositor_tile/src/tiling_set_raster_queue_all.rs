@@ -384,7 +384,7 @@ impl OnePriorityRectIterator {
                 context,
                 tiling,
                 tile,
-                self.priority_rect_type_.unwrap(),
+                self.priority_rect_type_,
                 is_tile_occluded,
             );
             break;
@@ -416,7 +416,7 @@ impl OnePriorityRectIterator {
             context,
             tiling,
             tile,
-            self.priority_rect_type_.unwrap(),
+            self.priority_rect_type_,
             is_tile_occluded,
         );
         true

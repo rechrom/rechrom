@@ -425,7 +425,7 @@ impl EvictionRectIterator {
             .IsTileOccluded(context.TileById(tile), context);
         self.prioritized_tile_ = context.TilingById(tiling).MakePrioritizedTile(
             tile,
-            priority_rect_type,
+            Some(priority_rect_type),
             is_occluded,
             context,
         );

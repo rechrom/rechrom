@@ -252,6 +252,7 @@ use browser::compositing::{
     ImageControllerEngine, PictureLayerEngines, PictureLayerTilingEngine,
     PictureLayerTilingSetEngine, RasterScaleEngine, TileSizeEngine,
     TileReuseEngine, TileInvalidationEngine, TileRequirementEngine, TileOcclusionEngine,
+    TileRankingEngine, TilePredecodeEngine,
     TilingPriorityGeometryEngine, TileEngine, TilePriorityEngine, TileStoreEngine,
     TileTaskEngine, TreeSyncEngine,
 };
@@ -263,6 +264,8 @@ let tiles = TileEngine::new(
                 Rc::new(TileInvalidationEngine),
                 Rc::new(TileRequirementEngine),
                 Rc::new(TileOcclusionEngine),
+                Rc::new(TileRankingEngine),
+                Rc::new(TilePredecodeEngine),
             )),
             Rc::new(TilingPriorityGeometryEngine),
         )),
@@ -339,6 +342,8 @@ that implement the following contracts from `browser::compositing`.
 | `ITileInvalidationEngine` | Tiling | Compute affected indices, detect intersections and clip damage for partial raster. |
 | `ITileRequirementEngine` | Tiling | Decide which tiles are required for activation and which are required for drawing. |
 | `ITileOcclusionEngine` | Tiling | Test local occlusion and resolve the opposite tree only when needed. |
+| `ITileRankingEngine` | Tiling | Classify the tile and compute its priority bin and screen distance. |
+| `ITilePredecodeEngine` | Tiling | Decide when to decode checker images and when prepaint should only process images. |
 | `ITilingPriorityGeometryEngine` | Tiling set | Compute priority areas once per update from the viewport and recent scroll history. |
 | `ITileStoreEngine` | Tile engine | Create an empty index for the attached manager. |
 | `IImageControllerEngine` | Tile engine | Create the controller and both trackers once per manager attachment. |

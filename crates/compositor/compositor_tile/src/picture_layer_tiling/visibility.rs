@@ -9,7 +9,7 @@ use super::{
 #[derive(Clone, Copy)]
 pub struct TileVisibility<'a> {
     pub tiling: &'a PictureLayerTilingState,
-    tile: &'a Tile,
+    pub(super) tile: &'a Tile,
     queue_visible: Option<bool>,
 }
 
