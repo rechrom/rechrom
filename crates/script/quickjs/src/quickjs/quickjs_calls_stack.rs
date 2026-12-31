@@ -24,5 +24,8 @@ pub(crate) unsafe fn js_get_stack_pointer() -> usize {
 // c: quickjs.c:2048
 #[inline(always)]
 pub(crate) unsafe fn js_check_stack_overflow(rt: *mut JSRuntime, alloca_size: usize) -> JS_BOOL {
-    (js_get_stack_pointer().wrapping_sub(alloca_size) < (*rt).stack_limit) as i32
+    let limit = (*rt).stack_limit;
+    #[cfg(target_arch = "wasm32")]
+    let limit = if limit == 0 { 0 } else { limit.saturating_add((*rt).suspended_stack_size) };
+    (js_get_stack_pointer().saturating_sub(alloca_size) < limit) as i32
 }

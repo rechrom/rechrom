@@ -70,6 +70,21 @@ let mut vm_block: u16 = 290;
 // computed-goto SWITCH(pc) does (quickjs.c `#define BREAK SWITCH(pc)`), so
 // the table jump follows each operation instead of one shared restart block;
 // a fetched OP_nop returns here.
+// Native callbacks and accessors can re-enter the interpreter without
+// passing a bytecode call opcode. Guard that separate host stack as well.
+// In Chromium a getter exhausts the host at ~450 entries and Function.call
+// at ~400 (two entries per call). Leave room to construct the exception.
+#[cfg(target_arch = "wasm32")]
+{
+    let runtime = (*caller_ctx).rt;
+    if (*runtime).host_call_depth >= 256 {
+        return JS_ThrowStackOverflow(caller_ctx);
+    }
+    (*runtime).host_call_depth += 1;
+}
+let mut callers = Vec::new();
+loop {
+let result = 'activation: {
 'vm_dispatch: loop {
 while vm_block == 287 {
 // The official *pc++ bytecode switch: retain constant patterns at opt0.
@@ -113,7 +128,7 @@ continue 'cfg_5;
 // C line 20592
 let _ = { let assigned = (*(sf)).prev_frame; (*(rt)).current_stack_frame = assigned; assigned };
 // C line 20593
-return ret_val;
+break 'activation ret_val;
 }
 }
 }
@@ -141,7 +156,7 @@ continue 'cfg_5;
 // C line 20592
 let _ = { let assigned = (*(sf)).prev_frame; (*(rt)).current_stack_frame = assigned; assigned };
 // C line 20593
-return ret_val;
+break 'activation ret_val;
 }
 }
 }
@@ -209,7 +224,7 @@ let _ = { let assigned = sp; (*(sf)).cur_sp = assigned; assigned };
 // C line 20592
 let _ = { let assigned = (*(sf)).prev_frame; (*(rt)).current_stack_frame = assigned; assigned };
 // C line 20593
-return ret_val;
+break 'activation ret_val;
 }
 }
 } else {
@@ -237,7 +252,7 @@ let _ = { let assigned = sp; (*(sf)).cur_sp = assigned; assigned };
 // C line 20592
 let _ = { let assigned = (*(sf)).prev_frame; (*(rt)).current_stack_frame = assigned; assigned };
 // C line 20593
-return ret_val;
+break 'activation ret_val;
 }
 }
 } else {
@@ -408,7 +423,7 @@ let _ = { let assigned = sp; (*(sf)).cur_sp = assigned; assigned };
 // C line 20592
 let _ = { let assigned = (*(sf)).prev_frame; (*(rt)).current_stack_frame = assigned; assigned };
 // C line 20593
-return ret_val;
+break 'activation ret_val;
 }
 }
 }
@@ -428,7 +443,7 @@ let _ = { let assigned = sp; (*(sf)).cur_sp = assigned; assigned };
 // C line 20592
 let _ = { let assigned = (*(sf)).prev_frame; (*(rt)).current_stack_frame = assigned; assigned };
 // C line 20593
-return ret_val;
+break 'activation ret_val;
 }
 }
 }
@@ -448,7 +463,7 @@ let _ = { let assigned = sp; (*(sf)).cur_sp = assigned; assigned };
 // C line 20592
 let _ = { let assigned = (*(sf)).prev_frame; (*(rt)).current_stack_frame = assigned; assigned };
 // C line 20593
-return ret_val;
+break 'activation ret_val;
 }
 }
 }
@@ -468,7 +483,7 @@ let _ = { let assigned = sp; (*(sf)).cur_sp = assigned; assigned };
 // C line 20592
 let _ = { let assigned = (*(sf)).prev_frame; (*(rt)).current_stack_frame = assigned; assigned };
 // C line 20593
-return ret_val;
+break 'activation ret_val;
 }
 }
 }
@@ -488,7 +503,7 @@ let _ = { let assigned = sp; (*(sf)).cur_sp = assigned; assigned };
 // C line 20592
 let _ = { let assigned = (*(sf)).prev_frame; (*(rt)).current_stack_frame = assigned; assigned };
 // C line 20593
-return ret_val;
+break 'activation ret_val;
 }
 }
 }
@@ -6104,7 +6119,14 @@ let _ = { let assigned = (sp).offset(-((call_argc) as isize)); call_argv = assig
 // C line 18252
 let _ = { let assigned = pc; (*(sf)).cur_pc = assigned; assigned };
 // C line 18253
+if vm_suspend_call(rt, *call_argv.sub(1)) {
+    vm_block = 291;
+    continue 'vm_dispatch;
+}
 let _ = { let assigned = JS_CallInternal(ctx, *(call_argv).offset((((1 as i32)).wrapping_neg()) as isize), *(call_argv).offset((((2 as i32)).wrapping_neg()) as isize), JSValue { u: JSValueUnion { uint64: (((((0 as i32)) as u32)) as u64) }, tag: (((JS_TAG_UNDEFINED as i32)) as i64) }, call_argc, call_argv, (0 as i32)); ret_val = assigned; assigned };
+vm_block = 292; continue 'vm_dispatch;
+}
+292 => {
 // C line 18255
 if ((((!(((!((JS_IsException(ret_val)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
@@ -6185,7 +6207,14 @@ let _ = { let assigned = (sp).offset(-((call_argc) as isize)); call_argv = assig
 // C line 18216
 let _ = { let assigned = pc; (*(sf)).cur_pc = assigned; assigned };
 // C line 18217
+if vm_suspend_call(rt, *call_argv.sub(1)) {
+    vm_block = 291;
+    continue 'vm_dispatch;
+}
 let _ = { let assigned = JS_CallInternal(ctx, *(call_argv).offset((((1 as i32)).wrapping_neg()) as isize), JSValue { u: JSValueUnion { uint64: (((((0 as i32)) as u32)) as u64) }, tag: (((JS_TAG_UNDEFINED as i32)) as i64) }, JSValue { u: JSValueUnion { uint64: (((((0 as i32)) as u32)) as u64) }, tag: (((JS_TAG_UNDEFINED as i32)) as i64) }, call_argc, call_argv, (0 as i32)); ret_val = assigned; assigned };
+vm_block = 293; continue 'vm_dispatch;
+}
+293 => {
 // C line 18219
 if ((((!(((!((JS_IsException(ret_val)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
@@ -6870,8 +6899,19 @@ let _ = { let assigned = (((size_of::<JSValue>() as usize)).wrapping_mul(((((arg
 // C line 17863
 if (js_check_stack_overflow(rt, alloca_size)) != 0 {
 // C line 17864
-return JS_ThrowStackOverflow(caller_ctx);
+break 'activation JS_ThrowStackOverflow(caller_ctx);
 } else {
+// C lines 17866-17872. A suspended JSStackFrame must keep a stable
+// address across caller vector growth, just like its operands and varrefs.
+let header = if callers.is_empty() { 0 } else { size_of::<JSStackFrame>() };
+let Some(storage) = vm_local_storage.allocate(header + alloca_size, caller_ctx) else {
+    break 'activation JS_EXCEPTION;
+};
+if header != 0 {
+    sf = storage.cast::<JSStackFrame>();
+    sf.write(core::mem::zeroed());
+}
+local_buf = storage.byte_add(header).cast::<JSValue>();
 // C line 17866
 let _ = { let assigned = (((*(b)).js_mode) as i32); (*(sf)).js_mode = assigned; assigned };
 // C line 17867
@@ -6882,8 +6922,6 @@ let _ = { let assigned = argc; (*(sf)).arg_count = assigned; assigned };
 let _ = { let assigned = func_obj; (*(sf)).cur_func = assigned; assigned };
 // C line 17870
 let _ = { let assigned = (((*(p)).u).func).var_refs; var_refs = assigned; assigned };
-// C line 17872
-let _ = { let assigned = ((match vm_local_storage.allocate((alloca_size) as usize, caller_ctx) { Some(p) => p, None => return JS_EXCEPTION }) as *mut JSValue); local_buf = assigned; assigned };
 // C line 17873
 if ((((!(((!((arg_allocated_size) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 // C line 17874
@@ -6935,11 +6973,11 @@ let mut call_func: Option<JSClassCall>;
 let mut s: *mut JSAsyncFunctionState;
 rt = (*(caller_ctx)).rt;
 // C line 17780
-sf = core::ptr::addr_of_mut!(sf_s);
+if callers.is_empty() { sf = core::ptr::addr_of_mut!(sf_s); }
 // C line 17813
 if (js_poll_interrupts(caller_ctx)) != 0 {
 // C line 17814
-return JSValue { u: JSValueUnion { uint64: (((((0 as i32)) as u32)) as u64) }, tag: (((JS_TAG_EXCEPTION as i32)) as i64) };
+break 'activation JSValue { u: JSValueUnion { uint64: (((((0 as i32)) as u32)) as u64) }, tag: (((JS_TAG_EXCEPTION as i32)) as i64) };
 } else {
 // C line 17815
 if ((((!(((!((((((((func_obj).tag) as i32)) != ((JS_TAG_OBJECT as i32))) as i32)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
@@ -6983,7 +7021,7 @@ vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as
 {
 
 // C line ? labels: not_a_function
-return JS_ThrowTypeError(caller_ctx, c"not a function".as_ptr());
+break 'activation JS_ThrowTypeError(caller_ctx, c"not a function".as_ptr());
 }
 }
 } else {
@@ -6998,11 +7036,11 @@ if ((!((call_func).is_some()) as i32)) != 0 {
 {
 
 // C line ? labels: not_a_function
-return JS_ThrowTypeError(caller_ctx, c"not a function".as_ptr());
+break 'activation JS_ThrowTypeError(caller_ctx, c"not a function".as_ptr());
 }
 } else {
 // C line 17849
-return (call_func).expect("checked class call")(caller_ctx, func_obj, this_obj, argc, argv, flags);
+break 'activation (call_func).expect("checked class call")(caller_ctx, func_obj, this_obj, argc, argv, flags);
 }
 } else {
 // C line 17852
@@ -7022,6 +7060,36 @@ vm_block = 289; continue 'vm_dispatch;
 }
 }
 
+// QuickJS quickjs.c:18217, 18253. Save only state live across the call.
+// The same return and exception blocks run for both dispatch paths.
+291 => {
+    if callers.try_reserve(1).is_err() {
+        JS_ThrowOutOfMemory(ctx);
+        vm_block = 259;
+        continue 'vm_dispatch;
+    }
+    callers.push((
+        caller_ctx, func_obj, this_obj, new_target, argc, argv, ctx, p, b, sf, pc,
+        opcode, local_buf, stack_buf, var_buf, arg_buf, sp, var_refs, call_argc,
+        call_argv, core::mem::replace(&mut vm_local_storage, VmCallFrameStorage::new()),
+    ));
+    #[cfg(target_arch = "wasm32")]
+    { (*rt).suspended_stack_size += VM_WEB_FRAME_BYTES; }
+    caller_ctx = ctx;
+    func_obj = *call_argv.sub(1);
+    this_obj = if matches!(opcode as u16, OP_call_method | OP_tail_call_method) {
+        *call_argv.sub(2)
+    } else {
+        JS_UNDEFINED
+    };
+    new_target = JS_UNDEFINED;
+    argc = call_argc;
+    argv = call_argv;
+    flags = 0;
+    vm_block = 290;
+    continue 'vm_dispatch;
+}
+
 // BREAK fetched OP_nop: CASE(OP_nop) is BREAK.
 OP_nop => { vm_block = 287; continue 'vm_dispatch; }
 0..=255 => {
@@ -7031,4 +7099,20 @@ vm_block = 259; continue 'vm_dispatch;
 }
 _ => std::process::abort(),
 } }
+};
+let Some(saved) = callers.pop() else {
+    #[cfg(target_arch = "wasm32")]
+    { (*rt).host_call_depth -= 1; }
+    return result;
+};
+#[cfg(target_arch = "wasm32")]
+{ (*rt).suspended_stack_size -= VM_WEB_FRAME_BYTES; }
+(
+    caller_ctx, func_obj, this_obj, new_target, argc, argv, ctx, p, b, sf, pc,
+    opcode, local_buf, stack_buf, var_buf, arg_buf, sp, var_refs, call_argc,
+    call_argv, vm_local_storage,
+) = saved;
+ret_val = result;
+vm_block = if matches!(opcode as u16, OP_call_method | OP_tail_call_method) { 292 } else { 293 };
+}
 }

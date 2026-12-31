@@ -139,3 +139,21 @@ pub(crate) fn tag_is_number(tag: u32) -> JS_BOOL {
     (tag == JS_TAG_INT as u32 || tag == JS_TAG_FLOAT64 as u32
         || tag == JS_TAG_BIG_INT as u32 || tag == JS_TAG_SHORT_BIG_INT as u32) as JS_BOOL
 }
+
+// V8 96550751 src/interpreter/interpreter-assembler.cc:831-890 saves the
+// bytecode offset across JS calls. Preserve the QuickJS call and return
+// semantics (quickjs.c:17860-17877, 18216-18228, 18252-18264). WebAssembly
+// has a second, host-controlled call stack with no guest-visible limit.
+// Once calls are deep, dispatch ordinary bytecode children in the same
+// interpreter loop. Native, constructor and generator entries retain their
+// existing calling convention. Keep charging the measured Web frame size
+// against the runtime stack budget even when the host frame is elided.
+pub(crate) const VM_WEB_FRAME_BYTES: usize = 1024;
+
+#[inline(always)]
+pub(crate) unsafe fn vm_suspend_call(rt: *mut JSRuntime, callee: JSValue) -> bool {
+    cfg!(target_arch = "wasm32")
+        && (*rt).stack_top.saturating_sub(js_get_stack_pointer()) >= 64 * 1024
+        && JS_IsObject(callee) != 0
+        && (*JS_VALUE_GET_OBJ(callee)).class_id as i32 == JS_CLASS_BYTECODE_FUNCTION as i32
+}

@@ -46,6 +46,11 @@ pub struct JSRuntime {
     pub(crate) stack_size: usize,
     pub(crate) stack_top: usize,
     pub(crate) stack_limit: usize,
+    // Stack budget charged to interpreter frames that do not nest host calls.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) suspended_stack_size: usize,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) host_call_depth: usize,
     pub(crate) current_exception: JSValue,
     pub(crate) current_exception_is_uncatchable: i8,
     pub(crate) in_out_of_memory: i8,

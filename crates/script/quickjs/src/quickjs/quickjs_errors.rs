@@ -463,6 +463,11 @@ pub unsafe fn JS_ThrowOutOfMemory(ctx: *mut JSContext) -> JSValue {
     JS_EXCEPTION
 }
 pub(crate) unsafe fn JS_ThrowStackOverflow(ctx: *mut JSContext) -> JSValue {
+    // V8 Isolate::StackOverflow (96550751 src/execution/isolate.cc:2496-2540).
+    // Keep the QuickJS exception for standalone runtimes.
+    if (*(*ctx).rt).v8_error_stack != 0 {
+        return JS_ThrowRangeError(ctx, c"Maximum call stack size exceeded".as_ptr());
+    }
     JS_ThrowInternalError(ctx, c"stack overflow".as_ptr())
 }
 pub(crate) unsafe fn JS_ThrowTypeErrorOrFalse<'a>(
