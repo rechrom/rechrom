@@ -199,6 +199,7 @@ fi
 # Match the native renderer's optimization level without increasing the
 # default code size of the rest of the Web engine.
 cargo rustc --config profile.release.package.skia.opt-level=3 \
+  --config profile.release.package.video_sampling.opt-level=3 \
   --config profile.release.package.software_renderer.opt-level=3 \
   --config profile.release.package.renderer.opt-level=3 \
   --config profile.release.package.render_contracts.opt-level=3 \

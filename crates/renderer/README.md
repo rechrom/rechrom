@@ -13,7 +13,7 @@ and owns the occlusion culler separately. `SoftwareRenderer` and
 `SkiaRenderer` derive from that base. Rechrom splits the display path at
 [`VizOutput`](../viz/README.md). The `viz` package aggregates surfaces and
 `renderer` coordinates drawing. The `software_renderer` package follows
-[SoftwareRenderer](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/components/viz/service/display/software_renderer.h#L30-L48)
+[SoftwareRenderer](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/components/viz/service/display/software_renderer.h#L29-L48)
 and draws on the CPU through Skia Canvas. Chromium uses `SkiaRenderer` for
 the GPU path. Its renderer process has a much broader scope.
 
@@ -23,8 +23,9 @@ the GPU path. Its renderer process has a much broader scope.
 IRendererEngine<T> = RendererEngine<T>
 ├─ IOcclusionEngine = OcclusionEngine
 └─ IDirectRendererEngine<T> = DirectRendererEngine<B>
-   ├─ RendererBackend<Target = T> = SoftwareRenderer
-   └─ IQuadOrderEngine = QuadOrderEngine
+   ├─ IQuadOrderEngine = QuadOrderEngine
+   └─ RendererBackend<Target = T> = SoftwareRenderer
+      └─ IVideoSamplingEngine = VideoSamplingEngine
 ```
 
 | Package | Direct dependencies in this family | What the caller gets |
@@ -33,40 +34,49 @@ IRendererEngine<T> = RendererEngine<T>
 | [occlusion](occlusion/src/lib.rs) | `render_contracts` | In-place reduction of overdraw using the selected thresholds |
 | [direct_renderer](direct/direct_renderer/src/lib.rs) | `quad_order`, `render_contracts` | Damage tracking, pass allocation, clipping and recovery across draws |
 | [quad_order](direct/quad_order/src/lib.rs) | `render_contracts` | Back-to-front pass-local indices and optional borrowed BSP fragments |
-| [software_renderer](software/software_renderer/src/lib.rs) | `render_contracts` | Software playback, retained pass bitmaps, filters and host storage |
+| [software_renderer](software/software_renderer/src/lib.rs) | `render_contracts`, `video_sampling` | Software playback, retained pass bitmaps, filters and host storage |
+| [video_sampling](software/video_sampling/src/lib.rs) | None | Tightly packed RGBA8 pixels sampled from a leased NV12 video resource |
 | [render_contracts](render_contracts/src/lib.rs) | None | Engine and backend interfaces, settings, shared geometry and output values |
 
 The [browser display](../browser/browser/src/display_engines.rs) chooses
 the concrete backend. Its type stays local to `DirectRendererEngine<B>`.
 A caller can replace the whole direct renderer without supplying a backend
 or a quad walk. To replace one stage, assemble from the leaves up through
-the `renderer` exports.
+the `renderer` and `software_renderer` exports. The `direct/` and `software/`
+directories group related packages. Each package has a flat `src/` tree.
 
 ```rust
 use renderer::{
     DirectRendererEngine, IQuadOrderEngine, IRendererEngine, OcclusionEngine,
     QuadOrderEngine, RendererEngine, RendererSettings,
 };
-use software_renderer::{RenderTarget, SoftwareRenderer};
+use software_renderer::{IVideoSamplingEngine, RenderTarget, SoftwareRenderer, VideoSamplingEngine};
 
-fn display(order: Box<dyn IQuadOrderEngine>) -> Box<dyn IRendererEngine<RenderTarget>> {
+fn display(
+    order: Box<dyn IQuadOrderEngine>,
+    video: Box<dyn IVideoSamplingEngine>,
+) -> Box<dyn IRendererEngine<RenderTarget>> {
     let settings = RendererSettings {
         partial_swap_enabled: true,
         ..Default::default()
     };
     let culler = OcclusionEngine::new(settings.occlusion_culler_settings.clone());
-    let direct = DirectRendererEngine::new(settings, SoftwareRenderer::default(), order);
+    let backend = SoftwareRenderer::new(Default::default(), video);
+    let direct = DirectRendererEngine::new(settings, backend, order);
     Box::new(RendererEngine::new(Box::new(culler), Box::new(direct)))
 }
 
-let renderer = display(Box::new(QuadOrderEngine));
+let renderer = display(Box::new(QuadOrderEngine), Box::new(VideoSamplingEngine));
 ```
 
 Calls to `Renderer::new(backend)` migrate to this assembly. The public
-renderer type parameter changes from the backend to its target. For the
-visible window, supply `SoftwareRenderer::new(fonts)` with the same
-font settings as the raster service. The copy path keeps its original
-default font settings and creates fresh pass storage per copy.
+renderer type parameter changes from the backend to its target. Replace
+`renderer_skia::RendererSkiaBackend` with `software_renderer::SoftwareRenderer`
+and import target and surface types from `software_renderer`. For the
+visible window, pass the raster service's font settings as the first
+argument to `SoftwareRenderer::new`. The copy path uses
+`SoftwareRenderer::default()`, which supplies the default fonts and a
+fresh video sampler through the same constructor.
 
 ## A frame through the display
 
@@ -89,15 +99,36 @@ default font settings and creates fresh pass storage per copy.
 4. On success the backend releases the target. A draw error aborts the
    frame, discards partially written backings and forces a full redraw on
    the next call. The caller supplies a new target and withholds `DidDraw`
-   for the failed frame. Dropping the renderer releases both services.
+   for the failed frame. Dropping the renderer releases its child engines.
 5. [Tab copies](../browser/browser_app/src/display/tab_frames.rs) draw a
    separate `AggregateForCopy` transaction without consuming window damage
    or presentation feedback.
 
-The [display test](../browser/browser/src/display_engines/tests.rs) changes
-the visible rect through the selected culler, observes the draw order and
-fails inside a BSP visit. It checks pixel ownership, an independent copy,
-idle reuse, recovery and teardown. The
+## Video textures
+
+The [software backend](software/software_renderer/src/engine.rs) chooses
+whether a pass with a single video quad can be bypassed. An ordinary
+texture uses the resource size. A bypass uses the transformed device size
+so that interpolation happens before color conversion. Both paths call
+the same sampler with a borrowed `RasterResourceLease`. The default sampler
+maps it through Raster, performs centered 4:2:0 [sampling](software/video_sampling/src/conversion.rs)
+and applies the frame's [transfer function](software/video_sampling/src/transfer.rs).
+The [adapter](software/software_renderer/src/adapter.rs) checks the exact
+byte length and transfers the RGBA buffer to SkData. Skia releases it
+with the last reader. The sampler never receives the canvas or pass cache.
+
+Chromium's [software texture draw](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/components/viz/service/display/software_renderer.cc#L440-L492)
+borrows an image from a software resource provider. Rechrom also supports
+NV12 on the CPU. Its fast path follows the single-quad
+[bypass decision](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/components/viz/service/display/skia_renderer.cc#L2075-L2165)
+and [texture color handling](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/components/viz/service/display/skia_renderer.cc#L2713-L2741)
+of Chromium's GPU renderer.
+
+The [display tests](../browser/browser/src/display_engines/tests.rs)
+change the visible rect, observe the quad order and fail inside a BSP
+visit. The video test presents one surface first at source size and then
+scaled. It checks the lease identity, sampler output, short-buffer failure,
+retry, independent copy and teardown. The
 [crate ladder](../../tools/crate_ladder/tests/ladder.rs) checks the package
 map separately.
 
@@ -114,15 +145,18 @@ compresses the optimized module. All sizes are bytes.
 | --- | ---: | ---: | ---: |
 | Renderer with external culler and direct renderer | 248,109 | 197,547 | 71,833 |
 | Add occlusion only | 334,712 | 265,151 | 94,894 |
-| Direct renderer and Skia, external culler and order | 3,449,609 | 2,727,168 | 796,591 |
-| Direct renderer, Skia and quad order, external culler | 3,467,553 | 2,742,211 | 801,917 |
-| Previous defaults | 3,491,316 | 2,760,739 | 808,474 |
+| Direct renderer and software backend, external culler and order | 3,450,280 | 2,728,058 | 796,647 |
+| Direct renderer, software backend and order, external culler | 3,468,224 | 2,743,109 | 802,738 |
+| Defaults at `ce9b5fa8b` | 3,491,316 | 2,760,739 | 808,474 |
 | Defaults after the management split | 3,492,583 | 2,761,612 | 807,907 |
-| Change with defaults | +1,267 | +873 | -567 |
+| All except the externally supplied video sampler | 3,455,700 | 2,728,729 | 801,387 |
+| Current defaults | 3,493,260 | 2,762,407 | 809,597 |
+| Change with defaults from `ce9b5fa8b` | +1,944 | +1,668 | +1,123 |
 
 The base link map keeps `Render` and excludes `OcclusionEngine`,
 `DirectRendererEngine`, `QuadOrderEngine` and `SoftwareRenderer`.
-External rows omit the supplied implementations. The full set is the
+The external sampler probe keeps the software backend and excludes
+`video_sampling` and `MapVideoResourceForRead`. The full set is the
 smallest self-contained software renderer shipped here. Replacing services
 changes which shared dependencies remain reachable, so individual size
 differences can overlap. These measurements cover the renderer in

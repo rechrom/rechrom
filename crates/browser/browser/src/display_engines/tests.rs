@@ -198,3 +198,161 @@ fn renderer_reuses_supplied_stages_and_recovers_the_bound_target() {
     drop(display);
     assert_eq!(Rc::strong_count(&calls), 1);
 }
+
+#[test]
+fn merged_and_bypassed_video_share_one_sampler_and_lease() {
+    use gfx::geometry::RectF;
+    use image_resource::{
+        ImageOrientation, VideoColorMatrix, VideoColorPrimaries, VideoColorRange, VideoColorSpace,
+        VideoFrameResource, VideoPixelFormat, VideoTransferFunction,
+    };
+    use software_renderer::IVideoSamplingEngine;
+    use std::sync::{Arc, Weak};
+    use viz_common::raster_resource_lease::RasterResourceLease;
+
+    struct Sampler {
+        calls: Rc<Cell<usize>>,
+        original: Weak<dyn RasterResourceLease>,
+    }
+    impl IVideoSamplingEngine for Sampler {
+        fn Sample(&mut self, lease: &dyn RasterResourceLease, output: Size) -> io::Result<Vec<u8>> {
+            let original = self.original.upgrade().unwrap();
+            assert!(std::ptr::addr_eq(lease, original.as_ref()));
+            let call = self.calls.get() + 1;
+            self.calls.set(call);
+            let expected = if call == 1 {
+                Size::new(2, 1)
+            } else {
+                Size::new(4, 2)
+            };
+            assert_eq!(output, expected);
+            let mut pixels = VideoSamplingEngine.Sample(lease, output)?;
+            if call == 2 {
+                // A truncated result must fail before Skia reads the image.
+                pixels.pop();
+            } else {
+                for pixel in pixels.chunks_exact_mut(4) {
+                    pixel[0] = 255;
+                }
+            }
+            Ok(pixels)
+        }
+    }
+
+    let raster = raster::RasterEngine::new(93, 0, Default::default());
+    let resource = raster
+        .CreateImmutableVideoTransferableResource(&VideoFrameResource {
+            width: 2,
+            height: 1,
+            orientation: ImageOrientation::kDefault,
+            format: VideoPixelFormat::Nv12,
+            color_space: VideoColorSpace {
+                primaries: VideoColorPrimaries::Bt709,
+                transfer: VideoTransferFunction::Bt709Apple,
+                matrix: VideoColorMatrix::Bt709,
+                range: VideoColorRange::Limited,
+            },
+            y_stride: 2,
+            uv_stride: 2,
+            y_plane: Arc::new(vec![16, 16]),
+            uv_plane: Arc::new(vec![16, 114]),
+        })
+        .unwrap();
+    let original = Arc::downgrade(&resource.RasterReadLease().unwrap());
+    let calls = Rc::new(Cell::new(0));
+    let mut display = DisplayEngines::new(Default::default());
+    display.renderer = display_renderer(SoftwareRenderer::new(
+        Default::default(),
+        Box::new(Sampler {
+            calls: calls.clone(),
+            original: original.clone(),
+        }),
+    ));
+
+    let child = SurfaceId(2);
+    let parent = SurfaceId(1);
+    let source = Rect::FromXYWH(0, 0, 2, 1);
+    let output = Rect::FromXYWH(0, 0, 4, 2);
+    let placements = [SurfacePlacement {
+        surface_id: parent,
+        destination: output,
+    }];
+    let surface = |bounds, token| {
+        let mut frame = CompositorFrame::default();
+        frame.metadata.frame_token = token;
+        frame.metadata.device_scale_factor = 1.;
+        let mut pass = CompositorRenderPass::new(1);
+        pass.id = RenderPassId(1);
+        pass.output_rect = bounds;
+        pass.damage_rect = bounds;
+        let id = pass.AppendSharedQuadState();
+        let state = pass.SharedQuadStateMutable(id);
+        state.quad_layer_rect = bounds;
+        state.visible_quad_layer_rect = bounds;
+        frame.render_pass_list.push(Box::new(pass));
+        (frame, id)
+    };
+    let (mut video, id) = surface(source, 1);
+    video.render_pass_list[0].AppendTextureQuad(
+        id,
+        source,
+        source,
+        false,
+        resource.id,
+        RectF::FromXYWH(0., 0., 1., 1.),
+        true,
+        Color4f::default(),
+        false,
+        false,
+        true,
+        true,
+    );
+    video.resource_list.push(resource);
+    display.viz.SubmitFrame(child, video).unwrap();
+    // Viz merges the child at 1:1. Scaling the same surface preserves its
+    // pass, so the software renderer can sample directly at device size.
+    let embed = |token, bounds| {
+        let (mut frame, id) = surface(output, token);
+        frame.render_pass_list[0].AppendSurfaceQuad(
+            id,
+            bounds,
+            bounds,
+            false,
+            viz::adapter::VizEngine::RuntimeSurfaceRange(child),
+            Color4f::default(),
+            true,
+            false,
+            true,
+        );
+        frame
+    };
+
+    display.viz.SubmitFrame(parent, embed(1, source)).unwrap();
+    let mut merged = display.viz.Aggregate(output, &placements).unwrap();
+    assert_eq!(merged.Frame().RenderPasses().len(), 1);
+    let (_, first) = display.renderer.Render(&mut merged, target()).unwrap();
+    assert_eq!(&first.pixels[..4], &[0xff0022ff, 0xff0022ff, 0, 0]);
+    display.viz.DidDraw(merged);
+
+    display.viz.SubmitFrame(parent, embed(2, output)).unwrap();
+    let mut separate = display.viz.Aggregate(output, &placements).unwrap();
+    assert_eq!(separate.Frame().RenderPasses().len(), 2);
+    let failure = display.renderer.Render(&mut separate, first).err().unwrap();
+    assert_eq!(failure.kind(), io::ErrorKind::InvalidData);
+    drop(separate);
+    let mut retry = display.viz.Aggregate(output, &placements).unwrap();
+    let (_, result) = display.renderer.Render(&mut retry, target()).unwrap();
+    assert!(result.pixels.iter().all(|&p| p == 0xff0022ff));
+    display.viz.DidDraw(retry);
+
+    let mut copy = display.viz.AggregateForCopy(parent, output).unwrap();
+    let (_, image) = (display.create_copy_renderer)()
+        .Render(&mut copy, target())
+        .unwrap();
+    assert!(image.pixels.iter().all(|&p| p == 0xff002200));
+    assert_eq!(calls.get(), 3);
+    drop(copy);
+    drop(display);
+    assert_eq!(Rc::strong_count(&calls), 1);
+    assert!(original.upgrade().is_none());
+}

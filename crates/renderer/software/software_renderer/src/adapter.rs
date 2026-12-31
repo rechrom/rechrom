@@ -4,11 +4,11 @@
 //! converts those borrowed values into the concrete translated primitives
 //! used for one synchronous draw or publication call.
 
-use crate::{PixelFormat, RenderTarget};
+use crate::{IVideoSamplingEngine, PixelFormat, RenderTarget};
 use foundation::IdMap;
 use gfx::{
     color4f::Color4f,
-    geometry::{RRectF, Rect, RectF},
+    geometry::{RRectF, Rect, RectF, Size},
 };
 use raster::MapResourceForRead;
 use skia::{
@@ -23,12 +23,9 @@ use skia::{
         core::{
             SkBlendMode::SkBlendMode, SkCanvas::SrcRectConstraint, SkColor::SkColor4f,
             SkData::SkData, SkImageInfo::SkImageInfo, SkMatrix::SkMatrix, SkPaint::SkPaint,
-            SkPixmap::SkPixmap, SkPoint::SkPoint, SkRRect::SkRRect, SkRect::SkRect,
+            SkPoint::SkPoint, SkRRect::SkRRect, SkRect::SkRect,
         },
-        image::{
-            SkImage::SkImage,
-            SkImage_RasterFactories::{RasterFromData, RasterFromPixmapCopy},
-        },
+        image::{SkImage::SkImage, SkImage_RasterFactories::RasterFromData},
     },
 };
 use std::{io, sync::Arc};
@@ -283,39 +280,52 @@ pub(crate) fn image_info(
     ))
 }
 
-pub(crate) fn image_from_bytes(
-    pixels: &[u8],
-    width: i32,
-    height: i32,
-    row_bytes: usize,
-    format: SharedImageFormat,
+// Source: components/viz/service/display/software_renderer.cc:440-492.
+// Keep conversion independent from the Canvas. SkData takes ownership of
+// the sampled allocation so SkImage needs no second full-frame copy.
+pub(crate) fn video_image(
+    sampler: &mut dyn IVideoSamplingEngine,
+    lease: &dyn RasterResourceLease,
+    output: Size,
 ) -> io::Result<Arc<dyn SkImage>> {
-    if width <= 0 || height <= 0 {
-        return Err(io::Error::other("translated image has empty dimensions"));
+    if output.IsEmpty() {
+        return Err(io::Error::other("translated video output size is empty"));
     }
+    let row_bytes = (output.width() as usize)
+        .checked_mul(4)
+        .ok_or_else(|| io::Error::other("translated video stride overflow"))?;
     let required = row_bytes
-        .checked_mul(height as usize)
-        .ok_or_else(|| io::Error::other("translated image byte count overflow"))?;
-    if row_bytes < width as usize * 4 || pixels.len() < required {
-        return Err(io::Error::other(
-            "translated image pixels do not match their dimensions",
+        .checked_mul(output.height() as usize)
+        .ok_or_else(|| io::Error::other("translated video byte count overflow"))?;
+    let pixels = sampler.Sample(lease, output)?;
+    if pixels.len() != required {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "sampled video pixels do not match the requested size",
         ));
     }
-    let info = image_info(width, height, format)?;
-    let pixmap = SkPixmap::new(&info, pixels.as_ptr(), row_bytes);
-    unsafe { RasterFromPixmapCopy(&pixmap) }
+    let info = image_info(
+        output.width(),
+        output.height(),
+        SinglePlaneFormat::RGBA_8888,
+    )?;
+    // The Vec owns the entire checked RGBA image. Moving its descriptor
+    // keeps the pixel address stable. Only SkData can free it from here.
+    let ptr = pixels.as_ptr();
+    let context = Box::into_raw(Box::new(pixels)).cast();
+    let data =
+        unsafe { SkData::MakeWithProc(ptr, required, Some(release_owner::<Vec<u8>>), context) };
+    unsafe { RasterFromData(&info, Some(data), row_bytes) }
         .ok_or_else(|| io::Error::other("translated immutable image allocation failed"))
 }
 
-unsafe extern "C" fn release_raster_lease(_pixels: *const u8, context: *mut core::ffi::c_void) {
-    // RasterFromData may release the immutable storage on any thread. The
-    // lease contract is Send + Sync and the boxed Arc is the one retained
-    // owner corresponding to this release callback.
-    unsafe {
-        drop(Box::from_raw(
-            context.cast::<Arc<dyn RasterResourceLease>>(),
-        ));
-    }
+// Each caller transfers exactly one Box<T> to SkData.
+// Its last reference may be dropped on a different thread.
+unsafe extern "C" fn release_owner<T: Send + 'static>(
+    _: *const u8,
+    context: *mut core::ffi::c_void,
+) {
+    unsafe { drop(Box::from_raw(context.cast::<T>())) }
 }
 
 pub(crate) fn lease_image(lease: Arc<dyn RasterResourceLease>) -> io::Result<Arc<dyn SkImage>> {
@@ -347,7 +357,14 @@ pub(crate) fn lease_image(lease: Arc<dyn RasterResourceLease>) -> io::Result<Arc
     let length = mapping.bytes().len();
     drop(mapping);
     let context = Box::into_raw(Box::new(lease)).cast();
-    let data = unsafe { SkData::MakeWithProc(pixels, length, Some(release_raster_lease), context) };
+    let data = unsafe {
+        SkData::MakeWithProc(
+            pixels,
+            length,
+            Some(release_owner::<Arc<dyn RasterResourceLease>>),
+            context,
+        )
+    };
     unsafe { RasterFromData(&info, Some(data), row_bytes) }
         .ok_or_else(|| io::Error::other("translated immutable image allocation failed"))
 }

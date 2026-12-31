@@ -110,6 +110,7 @@ members = [
     "crates/renderer/direct/direct_renderer",
     "crates/renderer/direct/quad_order",
     "crates/renderer/software/software_renderer",
+    "crates/renderer/software/video_sampling",
     "crates/dom/dom",
     "crates/dom/dom_node",
     "crates/base/navigation_history",
@@ -276,6 +277,9 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.render_contracts]
+opt-level = 3
+
+[profile.dev.package.video_sampling]
 opt-level = 3
 
 [profile.dev.package.software_renderer]

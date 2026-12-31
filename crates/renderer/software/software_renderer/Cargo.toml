@@ -4,6 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+video_sampling = { path = "../video_sampling" }
 browser_tracing = { path = "../../../base/tracing" }
 render_contracts = { path = "../../render_contracts" }
 bytemuck = "1.24"

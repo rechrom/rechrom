@@ -3,7 +3,7 @@
 use renderer::{
     DirectRendererEngine, OcclusionEngine, QuadOrderEngine, RendererEngine, RendererSettings,
 };
-use software_renderer::SoftwareRenderer;
+use software_renderer::{SoftwareRenderer, VideoSamplingEngine};
 
 pub type DisplayRenderer = Box<dyn renderer::IRendererEngine<software_renderer::RenderTarget>>;
 
@@ -18,25 +18,21 @@ impl DisplayEngines {
     pub fn new(fonts: raster::FontRenderSettings) -> Self {
         Self {
             viz: Box::new(viz::adapter::VizEngine::New()),
-            renderer: software_renderer(fonts),
-            create_copy_renderer: || software_renderer(Default::default()),
+            renderer: display_renderer(SoftwareRenderer::new(fonts, Box::new(VideoSamplingEngine))),
+            create_copy_renderer: || display_renderer(SoftwareRenderer::default()),
         }
     }
 }
 
 // Both paths use the same assembly. Each copy has its own target lifetime
 // and starts without retained bitmaps or damage from the window.
-fn software_renderer(fonts: raster::FontRenderSettings) -> DisplayRenderer {
+fn display_renderer(backend: SoftwareRenderer) -> DisplayRenderer {
     let settings = RendererSettings {
         partial_swap_enabled: true,
         ..Default::default()
     };
     let occlusion = OcclusionEngine::new(settings.occlusion_culler_settings.clone());
-    let direct = DirectRendererEngine::new(
-        settings,
-        SoftwareRenderer::new(fonts),
-        Box::new(QuadOrderEngine),
-    );
+    let direct = DirectRendererEngine::new(settings, backend, Box::new(QuadOrderEngine));
     Box::new(RendererEngine::new(Box::new(occlusion), Box::new(direct)))
 }
 

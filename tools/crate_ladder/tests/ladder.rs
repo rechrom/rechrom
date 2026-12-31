@@ -275,11 +275,13 @@ const ENGINES: &[Engine] = &[
     Engine {
         name: "Renderer",
         pipeline: true,
-        // Only the backend depends on raster. The display assembles it
+        // Only the software branch uses raster. The display assembles it
         // with the renderer through render_contracts (AGENTS.md 1.3).
         facades: &["renderer", "software_renderer"],
-        internals: &["render_contracts", "occlusion", "direct_renderer", "quad_order"],
-        // Picture playback goes through the raster replay service.
+        internals: &[
+            "render_contracts", "occlusion", "direct_renderer", "quad_order", "video_sampling",
+        ],
+        // Raster replays pictures and maps host video leases.
         uses: &["viz", "raster"],
     },
     // Side engines (AGENTS.md 1.4) with the facades their contract names.
@@ -990,6 +992,7 @@ const CC_PACKAGES_NAMED_BELOW_CC: &[(&str, &[&str])] = &[
     ("direct_renderer", &["cc_base"]),
     ("quad_order", &["cc_base"]),
     ("software_renderer", &["cc_base"]),
+    ("video_sampling", &[]),
     // The cc/raster interfaces it implements and the cc/paint records it
     // replays.
     ("raster", &["cc_raster", "cc_paint"]),
@@ -1039,7 +1042,8 @@ fn renderer_packages_follow_assembly() {
             &["quad_order", "render_contracts"],
         ),
         ("direct/quad_order", &["render_contracts"]),
-        ("software/software_renderer", &["render_contracts"]),
+        ("software/software_renderer", &["render_contracts", "video_sampling"]),
+        ("software/video_sampling", &[]),
         ("render_contracts", &[]),
     ];
     let expected: BTreeMap<_, _> = packages
@@ -1099,10 +1103,12 @@ fn renderer_packages_follow_assembly() {
                 "dependencies of {name}"
             );
             if name != "software_renderer" {
-                assert!(
-                    !deps.contains("skia") && !deps.contains("raster"),
-                    "{name} selects playback"
-                );
+                assert!(!deps.contains("skia"), "{name} selects Skia playback");
+            }
+            if name == "video_sampling" {
+                assert_eq!(deps, BTreeSet::from(["gfx".into(), "raster".into(), "viz_common".into()]));
+            } else if name != "software_renderer" {
+                assert!(!deps.contains("raster"), "{name} selects raster playback");
             }
         } else if name == "platform" {
             assert_eq!(local, BTreeSet::from(["render_contracts"]));

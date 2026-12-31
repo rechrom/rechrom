@@ -11,8 +11,7 @@
 use crate::{
     adapter::*,
     filters::{self, BlurredBackdrop},
-    video::{video_lease_image, video_lease_image_scaled},
-    RenderTarget,
+    IVideoSamplingEngine, RenderTarget, VideoSamplingEngine,
 };
 use foundation::{FlatSet, IdMap};
 use gfx::geometry::{PointF, Rect, RectF, Size};
@@ -99,8 +98,8 @@ fn CanDrawRootDirect(
         && output == target_bounds
 }
 
-#[derive(Default)]
 pub struct SoftwareRenderer {
+    video: Box<dyn IVideoSamplingEngine>,
     render_pass_bitmaps: IdMap<RenderPassId, PassBacking>,
     backdrops: IdMap<RenderPassId, BlurredBackdrop>,
     video_bypass_passes: FlatSet<RenderPassId>,
@@ -121,13 +120,38 @@ pub struct SoftwareRenderer {
     font_render_settings: raster::FontRenderSettings,
 }
 
+impl Default for SoftwareRenderer {
+    fn default() -> Self {
+        Self::new(Default::default(), Box::new(VideoSamplingEngine))
+    }
+}
+
 impl SoftwareRenderer {
     /// The embedding supplies the same text rendering settings it gives the
     /// Page's RasterEngine, so Picture quads replay text as tiles do.
-    pub fn new(font_render_settings: raster::FontRenderSettings) -> Self {
+    /// Both ordinary and bypassed video draws borrow the same sampler.
+    pub fn new(
+        font_render_settings: raster::FontRenderSettings,
+        video: Box<dyn IVideoSamplingEngine>,
+    ) -> Self {
         Self {
+            video,
             font_render_settings,
-            ..Self::default()
+            render_pass_bitmaps: IdMap::default(),
+            backdrops: IdMap::default(),
+            video_bypass_passes: FlatSet::default(),
+            settings: RendererSettings::default(),
+            update: RenderUpdate::default(),
+            current_pass: None,
+            current_rect: Rect::default(),
+            scissor_rect: None,
+            profile_input: false,
+            framebuffer_damage: IdMap::default(),
+            drawn_damage: IdMap::default(),
+            pending_draws: Vec::new(),
+            pending_clear: None,
+            frame_target: None,
+            direct_root_pass: None,
         }
     }
 
@@ -146,7 +170,7 @@ impl SoftwareRenderer {
         // video: Y and UV must be sampled at the final device resolution
         // before color conversion, rather than materialized into a 1x RGB
         // backing and scaled afterward.
-        // Source: components/viz/service/display/skia_renderer.cc:1990-2239.
+        // Source: components/viz/service/display/skia_renderer.cc:2075-2312,3346-3359.
         for parent in input.Frame().RenderPasses() {
             if input.RootDestination(parent.RenderPassId()).is_none() {
                 continue;
@@ -854,7 +878,7 @@ impl SoftwareRenderer {
                 RectF::from(quad.geometry.rect),
                 RectF::from(quad.geometry.visible_rect),
             );
-            let image = video_lease_image(lease)?;
+            let image = video_image(self.video.as_mut(), lease.as_ref(), size)?;
             let sampling = SkSamplingOptions::with_filter(if *nearest_neighbor {
                 SkFilterMode::kNearest
             } else {
@@ -1314,7 +1338,11 @@ impl SoftwareRenderer {
             .clamp(1.0, i32::MAX as f64) as i32;
         let lease = resource(input, *resource_id)?;
         let image_started = self.profile_input.then(std::time::Instant::now);
-        let image = video_lease_image_scaled(lease, output_width, output_height)?;
+        let image = video_image(
+            self.video.as_mut(),
+            lease.as_ref(),
+            Size::new(output_width, output_height),
+        )?;
         if let Some(started) = image_started {
             self.update.tile_image_ns = self
                 .update
