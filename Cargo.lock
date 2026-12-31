@@ -3,6 +3,30 @@
 version = 4
 
 [[package]]
+name = "active_sheets"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "cssom",
+ "dom_node",
+ "style_model",
+]
+
+[[package]]
+name = "adjuster"
+version = "0.0.1"
+dependencies = [
+ "appearance",
+ "dom_node",
+ "font_engine",
+ "foundation",
+ "layout_style",
+ "style_computed",
+ "style_model",
+ "style_values",
+]
+
+[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -115,6 +139,17 @@ dependencies = [
  "cssom",
  "foundation",
  "scroll_animation",
+ "style_values",
+]
+
+[[package]]
+name = "appearance"
+version = "0.0.1"
+dependencies = [
+ "dom_node",
+ "foundation",
+ "layout_style",
+ "style_computed",
  "style_values",
 ]
 
@@ -493,6 +528,29 @@ name = "canvas_resource"
 version = "0.0.1"
 dependencies = [
  "image_resource",
+]
+
+[[package]]
+name = "cascade"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "cssom",
+ "dom_node",
+ "font_engine",
+ "foundation",
+ "gfx",
+ "layout_style",
+ "layout_style_paint",
+ "matching",
+ "paint_input_types",
+ "style_builder",
+ "style_computed",
+ "style_model",
+ "style_parser",
+ "style_sheets",
+ "style_values",
+ "style_variables",
 ]
 
 [[package]]
@@ -2730,6 +2788,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "invalidator"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "cssom",
+ "dom_node",
+ "foundation",
+ "layout_style",
+ "matching",
+ "rule_changes",
+ "style_invalidation",
+ "style_model",
+ "style_parser",
+ "style_sheets",
+ "traversal",
+]
+
+[[package]]
 name = "ipnet"
 version = "2.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3378,6 +3454,25 @@ name = "log"
 version = "0.4.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
+
+[[package]]
+name = "matching"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "cssom",
+ "dom_node",
+ "dom_values",
+ "foundation",
+ "html_parser",
+ "layout_style",
+ "memory_allocator",
+ "style_model",
+ "style_parser",
+ "style_sheets",
+ "style_values",
+ "style_variables",
+]
 
 [[package]]
 name = "media"
@@ -4876,6 +4971,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "recalc"
+version = "0.0.1"
+dependencies = [
+ "dom_node",
+ "layout_style",
+ "style_invalidation",
+]
+
+[[package]]
 name = "rechrom_android"
 version = "0.0.1"
 dependencies = [
@@ -5058,6 +5162,32 @@ name = "resize_observer"
 version = "0.0.1"
 
 [[package]]
+name = "resolver"
+version = "0.0.1"
+dependencies = [
+ "adjuster",
+ "browser_tracing",
+ "cascade",
+ "cssom",
+ "dom_node",
+ "font_engine",
+ "foundation",
+ "html_parser",
+ "layout_style",
+ "layout_style_paint",
+ "matching",
+ "memory_allocator",
+ "style_builder",
+ "style_computed",
+ "style_model",
+ "style_parser",
+ "style_sheets",
+ "style_values",
+ "style_variables",
+ "text_break",
+]
+
+[[package]]
 name = "resources"
 version = "0.0.1"
 dependencies = [
@@ -5116,6 +5246,35 @@ dependencies = [
  "spki",
  "subtle",
  "zeroize",
+]
+
+[[package]]
+name = "rule_changes"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "cssom",
+ "dom_node",
+ "foundation",
+ "html_parser",
+ "layout_style",
+ "matching",
+ "style_invalidation",
+ "style_model",
+ "style_parser",
+ "style_sheets",
+]
+
+[[package]]
+name = "rule_sync"
+version = "0.0.1"
+dependencies = [
+ "cssom",
+ "dom_node",
+ "foundation",
+ "style_model",
+ "style_parser",
+ "style_sheets",
 ]
 
 [[package]]
@@ -5392,6 +5551,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sheet_update"
+version = "0.0.1"
+dependencies = [
+ "active_sheets",
+ "dom_node",
+ "rule_sync",
+]
+
+[[package]]
 name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5615,48 +5783,24 @@ dependencies = [
  "gfx",
  "html_parser",
  "image_resource",
+ "invalidator",
  "layout",
  "layout_style",
  "layout_style_paint",
+ "matching",
  "paint_input_types",
+ "recalc",
+ "resolver",
+ "sheet_update",
  "style_computed_declaration",
  "style_invalidation",
- "style_invalidation_engine",
- "style_match",
  "style_model",
  "style_parser",
- "style_recalc",
- "style_resolve",
- "style_sheet_engine",
  "style_sheets",
  "style_values",
  "style_variables",
  "url",
  "weborigin",
-]
-
-[[package]]
-name = "style_active_sheets"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
- "cssom",
- "dom_node",
- "style_model",
-]
-
-[[package]]
-name = "style_adjuster"
-version = "0.0.1"
-dependencies = [
- "dom_node",
- "font_engine",
- "foundation",
- "layout_style",
- "style_computed",
- "style_control_appearance",
- "style_model",
- "style_values",
 ]
 
 [[package]]
@@ -5674,29 +5818,6 @@ dependencies = [
  "style_values",
  "text_break",
  "url",
-]
-
-[[package]]
-name = "style_cascade"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
- "cssom",
- "dom_node",
- "font_engine",
- "foundation",
- "gfx",
- "layout_style",
- "layout_style_paint",
- "paint_input_types",
- "style_builder",
- "style_computed",
- "style_match",
- "style_model",
- "style_parser",
- "style_sheets",
- "style_values",
- "style_variables",
 ]
 
 [[package]]
@@ -5724,17 +5845,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "style_control_appearance"
-version = "0.0.1"
-dependencies = [
- "dom_node",
- "foundation",
- "layout_style",
- "style_computed",
- "style_values",
-]
-
-[[package]]
 name = "style_invalidation"
 version = "0.0.1"
 dependencies = [
@@ -5744,54 +5854,6 @@ dependencies = [
  "layout_style",
  "memory_allocator",
  "style_model",
-]
-
-[[package]]
-name = "style_invalidation_engine"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
- "cssom",
- "dom_node",
- "foundation",
- "layout_style",
- "style_invalidation",
- "style_invalidation_traversal",
- "style_match",
- "style_model",
- "style_parser",
- "style_rule_set_invalidation",
- "style_sheets",
-]
-
-[[package]]
-name = "style_invalidation_traversal"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
- "dom_node",
- "foundation",
- "layout_style",
- "style_invalidation",
-]
-
-[[package]]
-name = "style_match"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
- "cssom",
- "dom_node",
- "dom_values",
- "foundation",
- "html_parser",
- "layout_style",
- "memory_allocator",
- "style_model",
- "style_parser",
- "style_sheets",
- "style_values",
- "style_variables",
 ]
 
 [[package]]
@@ -5819,79 +5881,6 @@ dependencies = [
  "style_values",
  "url",
  "weborigin",
-]
-
-[[package]]
-name = "style_recalc"
-version = "0.0.1"
-dependencies = [
- "dom_node",
- "layout_style",
- "style_invalidation",
-]
-
-[[package]]
-name = "style_resolve"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
- "cssom",
- "dom_node",
- "font_engine",
- "foundation",
- "html_parser",
- "layout_style",
- "layout_style_paint",
- "memory_allocator",
- "style_adjuster",
- "style_builder",
- "style_cascade",
- "style_computed",
- "style_match",
- "style_model",
- "style_parser",
- "style_sheets",
- "style_values",
- "style_variables",
- "text_break",
-]
-
-[[package]]
-name = "style_rule_set_invalidation"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
- "cssom",
- "dom_node",
- "foundation",
- "html_parser",
- "layout_style",
- "style_invalidation",
- "style_match",
- "style_model",
- "style_parser",
- "style_sheets",
-]
-
-[[package]]
-name = "style_rule_set_sync"
-version = "0.0.1"
-dependencies = [
- "cssom",
- "dom_node",
- "foundation",
- "style_model",
- "style_parser",
- "style_sheets",
-]
-
-[[package]]
-name = "style_sheet_engine"
-version = "0.0.1"
-dependencies = [
- "dom_node",
- "style_active_sheets",
- "style_rule_set_sync",
 ]
 
 [[package]]
@@ -6368,6 +6357,17 @@ dependencies = [
  "url_loader",
  "weborigin",
  "webpki-roots",
+]
+
+[[package]]
+name = "traversal"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "dom_node",
+ "foundation",
+ "layout_style",
+ "style_invalidation",
 ]
 
 [[package]]

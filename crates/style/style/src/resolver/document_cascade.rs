@@ -1,9 +1,9 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
-//! Facade entry points into the cascade (`style_resolve::style_cascade`).
+//! Facade entry points into the cascade (`::resolver::style_cascade`).
 //! Rechrom glue: the facade wrapper that supplies the document's initial style.
 //!
 //! StyleCascade, StyleResolverState and the operations they perform live in
-//! `style_cascade`, exposed by `style_resolve`. The document owns the initial
+//! `cascade`, exposed by `resolver`. The document owns the initial
 //! style used as the root element's parent (style_resolver.cc:1796-1802)
 //! and the computed-value serialization of StyleResolver::ComputeValue.
 #![allow(non_snake_case)]
@@ -20,19 +20,19 @@ use crate::resolver::{
 };
 use layout_style::style::computed_style::ComputedStyle;
 use std::rc::Rc;
-use style_resolve::style_resolver::engine::{IStyleResolverEngine, StyleValueRequest};
-use style_resolve::style_resolver_state::{
+use ::resolver::style_resolver::engine::{IStyleResolverEngine, StyleValueRequest};
+use ::resolver::style_resolver_state::{
     ComputedStyleHandle, ElementResolveContext, StyleRequest, StyleResolverState,
 };
 
 #[cfg(test)]
-use style_resolve::style_cascade::{
+use ::resolver::style_cascade::{
     ActiveInterpolationsMap, CascadeFallback, DocumentScope, StyleCascadeOutput,
 };
-pub(crate) use style_resolve::style_cascade::{
+pub(crate) use ::resolver::style_cascade::{
     ParseAnimationInterpolations, ParseTransitionInterpolations, StyleCascadeInputs,
 };
-pub(crate) use style_resolve::style_resolver_state::SupportsBaseAppearance;
+pub(crate) use ::resolver::style_resolver_state::SupportsBaseAppearance;
 
 fn StyleRef(handle: &ComputedStyleHandle) -> &ComputedStyle {
     unsafe { &*handle.Get() }
@@ -60,7 +60,7 @@ fn ApplyMatchResultWithFilter(
             inputs.color_scheme_settings,
         ));
     }
-    style_resolve::style_cascade::ApplyMatchResultWithFilter(inputs, filter)
+    ::resolver::style_cascade::ApplyMatchResultWithFilter(inputs, filter)
 }
 
 /// StyleResolver::ComputeValue (style_resolver.cc:3020-3086). The source

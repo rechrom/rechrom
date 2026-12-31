@@ -10,8 +10,8 @@
 //! It consumes parsed model values (`style_model`, `style_parser`) and the
 //! invalidation sets RuleSet's RuleFeatureSet carries (`style_invalidation`).
 //! It does not match selectors against elements, run the cascade, recalc
-//! styles or orchestrate a document lifecycle: `style_match`, `style_resolve`,
-//! `style_recalc` and the `style` facade sit above it. Its trace category
+//! styles or orchestrate a document lifecycle: `matching`, `resolver`,
+//! `recalc` and the `style` facade sit above it. Its trace category
 //! keeps the name `style_rules` so traces stay comparable.
 
 // Lower-layer modules under the crate-root names the translated files use.

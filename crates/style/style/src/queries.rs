@@ -8,7 +8,7 @@ pub use crate::css_computed_style_declaration::{
     CSSComputedStyleDeclaration, ComputedStyleLayoutObject, ComputedStyleValueOptions,
     LayoutObjectFacts,
 };
-pub use crate::document_style_engine::engine_lifecycle::IStyleEngine;
+pub use crate::document_style_engine::IStyleEngine;
 pub use crate::cssom_execution_context::DocumentCSSOMSource;
 pub use crate::property_registry::PropertyRegistry;
 pub use crate::document_style_engine::{CustomPropertyMemoryDiagnostics, StyleQueries, StyleQuery};

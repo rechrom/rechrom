@@ -468,16 +468,16 @@ engines and does not own computed layout or pixels.
 **Style**: `style` is the facade and lifecycle orchestrator (Blink
 StyleEngine and Document's style lifecycle: resolver setup and commit onto the
 element). Its sheet branch under `crates/style/sheets/` has a local root
-`style_sheet_engine` and two children, `style_active_sheets` (author
-collection and UA reuse) and `style_rule_set_sync` (RuleSet synchronization
+`sheet_update` and two children, `active_sheets` (author
+collection and UA reuse) and `rule_sync` (RuleSet synchronization
 and the per-document RuleSetCache). Under `crates/style/invalidation/`,
-`style_invalidation_engine` assembles `style_invalidation_traversal`
-(StyleInvalidator and pending-set traversal) and `style_rule_set_invalidation`
+`invalidator` assembles `traversal`
+(StyleInvalidator and pending-set traversal) and `rule_changes`
 (changed RuleSets, media differences and tree-scope invalidation). In each
 branch only the local root directly depends on its two children.
 The resolution branch under `crates/style/resolve/` has a local root,
-`style_resolve`. It assembles `style_cascade` and the root of its
-`adjustment/` branch, `style_adjuster`, which selects `style_control_appearance`.
+`resolver`. It assembles `cascade` and the root of its
+`adjustment/` branch, `adjuster`, which selects `appearance`.
 `style_builder` contains property application and conversion for the
 resolver and cascade. Shared element predicates, LayoutTheme system colors
 and font staging belong to `style_computed`. Keep those concrete operations
@@ -491,14 +491,14 @@ computed style and property-specific layout facts. Both readback and
 application use `style_model::properties::css_direction_aware_resolver` for
 logical properties. Keep this mapping independent of the property writer.
 
-`style_recalc` schedules recalc and flat-tree traversal, propagates
+`recalc` schedules recalc and flat-tree traversal, propagates
 StyleRecalcChange and compares old and new ComputedStyles. The document
-supplies `style_resolve` (StyleResolver and the matched-properties cache)
+supplies `resolver` (StyleResolver and the matched-properties cache)
 with the selected services. Only the document package imports that
-resolution root. The resolver uses `style_cascade` (StyleCascade and the
+resolution root. The resolver uses `cascade` (StyleCascade and the
 temporary StyleResolverState) and `style_builder` to apply declarations.
 Resolution, invalidation and document queries all borrow the shared
-collector and retained signatures in `style_match` (ElementRuleCollector,
+collector and retained signatures in `matching` (ElementRuleCollector,
 StyleRuleMatchingEngine, SelectorChecker, container evaluation and element
 and pseudo requests). `style_variables` owns computed custom properties,
 their persistent storage and typed substitutions shared with the cascade.
@@ -564,7 +564,7 @@ Use one `StyleEngine::new(owner, components)` for defaults, selected
 services and successor documents. Only `StyleComponents::default()`
 chooses the normal algorithms. Set the named `fonts` field to replace
 font computations. Attach each document's own FontCache using
-`StyleMutation::AttachFontEngine` before its first update. The `style_sheet_engine` package assembles
+`StyleMutation::AttachFontEngine` before its first update. The `sheet_update` package assembles
 `IActiveStyleSheetsEngine` and `IRuleSetSynchronizationEngine`. The document
 synchronizes CSSOM owners first. The sheet engine reuses both committed
 lists when the document revision and UA sheets match. On a miss the
@@ -575,7 +575,7 @@ translates `StyleSheetError` to `DocumentStyleError` at the boundary. Before
 the finish phase the document retains old RuleSets for invalidation and
 establishes typed contents. Media changes can require synchronization
 without recollection. The selected synchronizer decides which rules to
-rebuild. In `style_rule_set_sync`, RuleSetCache holds the primary and supplemental
+rebuild. In `rule_sync`, RuleSetCache holds the primary and supplemental
 UA indexes, weak sharing entries and last committed medium for one document.
 Only synchronization changes those indexes. `ActiveRuleSets` in
 `style_sheets` lends current primary rules by sheet identity and revision.
@@ -593,7 +593,7 @@ calls `StyleInvalidationContext::Finish` once to restrict an element query
 and build ancestor paths. The resulting `DirtyPathVisitSet` belongs to
 `style_invalidation`. The document lends the same set to the recalc walk
 and retains control of commit and detach. The
-`style_invalidation_engine` package assembles `StyleInvalidationEngine`
+`invalidator` package assembles `StyleInvalidationEngine`
 from two required instances. It schedules attribute, non-subject `:has()` and pseudo-state
 batches for `IInvalidationTraversalEngine` and consumes the DOM marks once
 per traversal, even for an empty pending map. On incremental updates it
@@ -601,13 +601,13 @@ dispatches document, media and shadow-scope rule changes together to
 `IRuleSetInvalidationEngine` after DOM changes. The child borrows the old
 and current sheet owners and adds subjects to the same dirty set. It
 uses the document's selected matcher. Selector keys, collection and retained
-signature values live together in `style_match`. The
+signature values live together in `matching`. The
 document releases its own state on detach. Both children receive the
 detaching document handle. Keep RuleSets, selector caches and
 writable DOM access private.
 
 The document supplies the selected `IStyleRecalcEngine` to the
-`style_recalc` walk on each update. The engine decides which visited
+`recalc` walk on each update. The engine decides which visited
 elements need resolution and which groups of children need traversal. The walk
 keeps the original sibling order, slot assignment and parentless inactive
 branches. A script query follows only the requested element's missing
@@ -618,7 +618,7 @@ the document. An empty traversal requires no scheduling calls.
 `ResolverRuleSets::ResolveStyle` binds the active rules to the selected
 `IStyleResolverEngine` for ordinary and ensured elements, highlights,
 generated pseudos, overscroll parents and uncached scrollbar parts.
-`style_resolve` validates the request before dispatch and announces font
+`resolver` validates the request before dispatch and announces font
 use on success. Preserve the resolver's builder and dependency facts
 through document adjustments and one TakeStyle. Keep match-only editing
 and inspector queries on their retained rule collection path.
@@ -630,7 +630,7 @@ initial viewport values and root/body propagation in `style_resolver/viewport.rs
 The document alone commits through `SetViewportStyle` and preserves the old
 object when the returned style is equal.
 
-The document owns one `DocumentResolverState` in `style_resolve`. Pass it
+The document owns one `DocumentResolverState` in `resolver`. Pass it
 through `ResolverRuleSets::ResolveStyle` on every document path. Only the
 selected built-in resolver binds the matched-properties and declaration
 caches, on its first accepted request. A custom resolver returning an
@@ -640,9 +640,9 @@ first use. These operations must not allocate either cache. On detach,
 `Dispose` releases both owners before notifying the selected services.
 
 The built-in `StyleResolverEngine` assembles an `IStyleCascadeEngine` and
-an `IStyleAdjusterEngine`. Only `style_resolve` depends directly on
-`style_cascade` and `style_adjuster`. Only `style_resolve` and
-`style_cascade` use `style_builder` directly. Only the adjuster depends on `style_control_appearance`.
+an `IStyleAdjusterEngine`. Only `resolver` depends directly on
+`cascade` and `adjuster`. Only `resolver` and
+`cascade` use `style_builder` directly. Only the adjuster depends on `appearance`.
 The resolver decides when to use a matched-properties cache entry, when to
 apply independent inline changes, and when to run another pass for legacy
 overlap or animation samples. Its child applies declarations to the temporary
@@ -673,7 +673,7 @@ builder, sees document detach and has no dependency on the resolver or
 Page. System color resolution remains shared with the cascade.
 
 The document handles `TextControlInnerEditorElement` and
-`EditingViewPortElement` in `document_style_engine/text_control_inner_elements.rs`.
+`EditingViewPortElement` in `engine/controls.rs`.
 Identify the part and its host once per element. Use that host for inheritance
 when its computed style is available. Apply the part's custom style after
 resolution and before pseudo processing. For an inner editor, adjust white
@@ -685,7 +685,7 @@ pseudo rule collection, editing and inspector queries, and rule-set
 invalidation. `ElementRuleCollector` keeps candidate order, rejection by
 bucket filters, scope, dependency flags even on a miss, the early return
 on the first invalidating match, container checks, sorting and transfer.
-The matching service in `style_match` checks each admitted selector.
+The matching service in `matching` checks each admitted selector.
 The collector prepares one SelectorCheckingContext per request, including
 the pseudo ancestor chain. Only the resolved scope, selector and visited
 flag vary between candidates. Borrow the same session and a fresh result

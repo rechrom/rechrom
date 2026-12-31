@@ -4,8 +4,8 @@
 //! style_engine.cc:3391-3399,3499-3511,3621-3643.
 #![allow(non_snake_case)]
 // Custom-property resolution and container style() queries read this
-// registry directly (style_resolve::custom_properties,
-// style_resolve::media_queries::container_query_evaluation).
+// registry directly (::resolver::custom_properties,
+// ::resolver::media_queries::container_query_evaluation).
 use style_parser::css_value::ValueRef;
 use crate::{
     css_syntax_component::{CSSSyntaxComponent, CSSSyntaxRepeat as R, CSSSyntaxType as T},

@@ -3,7 +3,7 @@
 // RuleData classifies its selector when the RuleSet is built
 // (rule_set.cc:169-179, RuleData::ComputeEntirelyCoveredByBucketing), so the static
 // classification lives with the RuleSet; EasySelectorChecker::Match stays with
-// selector matching (style_match).
+// selector matching (matching).
 #![allow(non_snake_case)]
 use crate::css_selector::{CSSSelectorComplex, MatchType, PseudoType, RelationType};
 use foundation::AtomicString;

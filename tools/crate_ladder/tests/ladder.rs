@@ -165,22 +165,22 @@ const ENGINES: &[Engine] = &[
             "style_parser",
             "style_computed_declaration",
             "style_sheets",
-            "style_active_sheets",
-            "style_rule_set_sync",
-            "style_sheet_engine",
+            "active_sheets",
+            "rule_sync",
+            "sheet_update",
             "style_invalidation",
-            "style_invalidation_engine",
-            "style_invalidation_traversal",
-            "style_rule_set_invalidation",
-            "style_recalc",
+            "invalidator",
+            "traversal",
+            "rule_changes",
+            "recalc",
             "style_variables",
-            "style_match",
+            "matching",
             "style_computed",
-            "style_control_appearance",
-            "style_adjuster",
+            "appearance",
+            "adjuster",
             "style_builder",
-            "style_cascade",
-            "style_resolve",
+            "cascade",
+            "resolver",
         ],
         // StyleResolver::ApplyAnimatedStyle -> CSSAnimations::CalculateAnimationUpdate
         // (core/animation/css/css_animations.cc): Style computes each element's
@@ -1624,21 +1624,21 @@ const STYLE_ORDER: &[&str] = &[
     "style_computed_declaration",
     "style_invalidation",
     "style_sheets",
-    "style_active_sheets",
-    "style_rule_set_sync",
-    "style_sheet_engine",
+    "active_sheets",
+    "rule_sync",
+    "sheet_update",
     "style_variables",
-    "style_match",
+    "matching",
     "style_computed",
-    "style_control_appearance",
-    "style_adjuster",
+    "appearance",
+    "adjuster",
     "style_builder",
-    "style_cascade",
-    "style_resolve",
-    "style_recalc",
-    "style_invalidation_traversal",
-    "style_rule_set_invalidation",
-    "style_invalidation_engine",
+    "cascade",
+    "resolver",
+    "recalc",
+    "traversal",
+    "rule_changes",
+    "invalidator",
     "style",
 ];
 
@@ -1738,8 +1738,8 @@ fn style_three_doors() {
         .map(|manifest| (normalize(manifest.parent().unwrap()), manifest_path_deps(manifest).0))
         .collect();
     let facade_dir = packages.iter().find(|(_, name)| *name == "style").expect("style facade").0.clone();
-    let resolver_dir = packages.iter().find(|(_, name)| *name == "style_resolve").expect("style resolver").0;
-    let collector = packages.iter().find(|(_, name)| *name == "style_match").expect("style matcher").0.join("src/element_rule_collector.rs");
+    let resolver_dir = packages.iter().find(|(_, name)| *name == "resolver").expect("style resolver").0;
+    let collector = packages.iter().find(|(_, name)| *name == "matching").expect("style matcher").0.join("src/element_rule_collector.rs");
     let mut on_disk: Vec<_> = packages.values().cloned().collect();
     on_disk.sort();
     let mut listed: Vec<String> = STYLE_ORDER.iter().map(|name| name.to_string()).collect();
@@ -1755,36 +1755,36 @@ fn style_three_doors() {
         for to in deps.iter().filter_map(|dep| packages.get(dep)) {
             // Only the local composition root selects a collector or
             // synchronizer. Other Style crates borrow the assembled service.
-            if matches!(to.as_str(), "style_active_sheets" | "style_rule_set_sync")
-                && name != "style_sheet_engine"
+            if matches!(to.as_str(), "active_sheets" | "rule_sync")
+                && name != "sheet_update"
             {
-                violations.push(format!("{name} -> {to}: enter the sheet branch through style_sheet_engine"));
+                violations.push(format!("{name} -> {to}: enter the sheet branch through sheet_update"));
             }
-            if matches!(to.as_str(), "style_invalidation_traversal" | "style_rule_set_invalidation")
-                && name != "style_invalidation_engine"
+            if matches!(to.as_str(), "traversal" | "rule_changes")
+                && name != "invalidator"
             {
-                violations.push(format!("{name} -> {to}: enter the invalidation branch through style_invalidation_engine"));
+                violations.push(format!("{name} -> {to}: enter the invalidation branch through invalidator"));
             }
-            if to == "style_control_appearance" && name != "style_adjuster" {
-                violations.push(format!("{name} -> {to}: select control appearance through style_adjuster"));
+            if to == "appearance" && name != "adjuster" {
+                violations.push(format!("{name} -> {to}: select control appearance through adjuster"));
             }
-            if to == "style_adjuster" && name != "style_resolve" {
-                violations.push(format!("{name} -> {to}: select adjustment through style_resolve"));
+            if to == "adjuster" && name != "resolver" {
+                violations.push(format!("{name} -> {to}: select adjustment through resolver"));
             }
             // The document selects sibling engines. Borrow rule indexes,
             // matching evidence and recalc marks from the lower packages.
             if matches!(to.as_str(),
-                "style_sheet_engine" | "style_invalidation_engine" | "style_recalc" | "style_resolve"
+                "sheet_update" | "invalidator" | "recalc" | "resolver"
             ) && name != "style" {
                 violations.push(format!("{name} -> {to}: only the document assembles this Style branch"));
             }
             if to == "style_computed_declaration" && name != "style" {
                 violations.push(format!("{name} -> {to}: read computed declarations through style"));
             }
-            if to == "style_cascade" && name != "style_resolve" {
-                violations.push(format!("{name} -> {to}: select the cascade through style_resolve"));
+            if to == "cascade" && name != "resolver" {
+                violations.push(format!("{name} -> {to}: select the cascade through resolver"));
             }
-            if to == "style_builder" && !matches!(name.as_str(), "style_cascade" | "style_resolve") {
+            if to == "style_builder" && !matches!(name.as_str(), "cascade" | "resolver") {
                 violations.push(format!("{name} -> {to}: shared property application belongs to the resolution branch"));
             }
             match STYLE_ORDER.iter().position(|other| *other == to.as_str()) {

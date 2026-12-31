@@ -1,9 +1,0 @@
-[package]
-name = "style_recalc"
-version = "0.0.1"
-edition = "2021"
-
-[dependencies]
-style_invalidation = { path = "../style_invalidation" }
-dom = { package = "dom_node", path = "../../dom/dom_node" }
-layout_style = { path = "../../layout/layout_style" }

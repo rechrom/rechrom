@@ -6,7 +6,7 @@ use style_parser::css_value::ValueRef;
 use crate::css_computed_style_declaration::{
     CSSComputedStyleDeclaration, ComputedStyleValueError, ComputedStyleValueOptions,
 };
-use style_match::cascade_origin::CascadeOrigin;
+use matching::cascade_origin::CascadeOrigin;
 use style_values::CSSPropertyID;
 use layout_style::style::computed_style::ComputedStyle;
 use style_parser::css_property_value_set::CSSPropertyValueSet;
@@ -31,7 +31,7 @@ impl SerializationRuleScope {
         }
     }
 }
-pub(crate) use style_match::element_rule_collector::SerializationDeclaration;
+pub(crate) use matching::element_rule_collector::SerializationDeclaration;
 /// The immutable matched list pins original rule declarations, like Blink's
 /// StyleRuleList. Computed values borrow the Element's original ComputedStyle.
 pub struct SerializationStyleQuery<'a> {

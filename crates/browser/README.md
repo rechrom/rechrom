@@ -324,7 +324,7 @@ other result types. Queries that compute lists can allocate, and mutating
 an artifact shared with an older frame can trigger copy-on-write.
 
 Construct each document with `StyleEngine::new(&document.borrow(), components)`.
-The [named fields](../style/style/src/document_style_engine/assembly.rs) of
+The [named fields](../style/style/src/engine/assembly.rs) of
 `StyleComponents` hold the selected instances. Supply all fields to build
 without constructing defaults. To replace only the stylesheet engine,
 use the `style_sheets` field.
@@ -382,9 +382,9 @@ animation from the image. All container sizes use one image clock.
 Each published use compares its own sampled values before painting, so
 a delayed animation cannot suppress another size's frame.
 
-The [sheet engine](../style/sheets/style_sheet_engine/src/lib.rs) assembles
-the [collector](../style/sheets/style_active_sheets/src/lib.rs) and
-[rule synchronizer](../style/sheets/style_rule_set_sync/src/lib.rs).
+The [sheet engine](../style/sheets/sheet_update/src/engine.rs) assembles
+the [collector](../style/sheets/active_sheets/src/engine.rs) and
+[rule synchronizer](../style/sheets/rule_sync/src/engine.rs).
 Select either child through the browser exports. This example combines
 a custom collector with the default synchronizer.
 
@@ -437,9 +437,9 @@ first and add subjects. The document restricts element queries to missing
 ancestors and constructs the traversal paths once. Key any retained state
 by the document root handle and release it on `DidDetach`.
 
-The [invalidation base](../style/invalidation/style_invalidation_engine/src/lib.rs)
-assembles the [pending traversal](../style/invalidation/style_invalidation_traversal/src/lib.rs)
-and [rule-set invalidator](../style/invalidation/style_rule_set_invalidation/src/lib.rs).
+The [invalidation base](../style/invalidation/invalidator/src/engine.rs)
+assembles the [pending traversal](../style/invalidation/traversal/src/engine.rs)
+and [rule-set invalidator](../style/invalidation/rule_changes/src/engine.rs).
 Select both through
 `browser::StyleInvalidationEngine::new(traversal, rule_sets)`. Supply a
 `Box<dyn browser::IInvalidationTraversalEngine>` and a
@@ -468,7 +468,7 @@ or call `InvalidateAll()`. Earlier DOM marks survive either choice.
 To change recalc scheduling independently of invalidation, pass an
 `Rc<dyn browser::IStyleRecalcEngine>` in
 `StyleComponents::recalc`. `Rc::new(browser::StyleRecalcEngine)`
-selects the [default scheduler](../style/style_recalc/src/engine.rs).
+selects the [default scheduler](../style/recalc/src/engine.rs).
 `ShouldRecalcStyleFor` receives the visited element and the reasons it may
 need fresh style. A replacement must account for missing styles, inherited
 changes and explicit dependencies as well as invalidation marks.
@@ -480,7 +480,7 @@ even a hidden child with no cached style may need resolution. `RecalcSubtree`
 also sets the children's `subtree` flag. Honor that flag in both decisions
 to propagate a full recalc.
 
-The [walk](../style/style_recalc/src/traversal.rs) schedules children before
+The [walk](../style/recalc/src/traversal.rs) schedules children before
 the parent commits its new style. Use the change flags in the context for
 this decision. The parent commits before the walk visits the children.
 The walk preserves shadow and slot order, including fallback content
@@ -491,7 +491,7 @@ The same scheduler serves subsequent documents and receives `DidDetach`
 once per document.
 
 Pass an `Rc<dyn browser::IStyleResolverEngine>` in
-`StyleComponents::resolver` to select the [style resolver](../style/resolve/style_resolve/src/style_resolver/engine.rs).
+`StyleComponents::resolver` to select the [style resolver](../style/resolve/resolver/src/engine.rs).
 The document calls `ResolveStyle` for ordinary elements, missing styles on
 a query path, highlights, generated pseudos, overscroll parents and uncached
 scrollbar parts. The request lends the document, element, media, parent,
@@ -518,8 +518,8 @@ Use `request.InitialStyle()` for the initial viewport without propagation.
 The document commits that result even on updates with no dirty elements,
 retaining the old object when the values are equal.
 
-The built-in resolver assembles [declaration application](../style/resolve/style_cascade/src/style_cascade/engine.rs)
-and [style adjustment](../style/resolve/adjustment/style_adjuster/src/engine.rs).
+The built-in resolver assembles [declaration application](../style/resolve/cascade/src/engine.rs)
+and [style adjustment](../style/resolve/adjustment/adjuster/src/engine.rs).
 Supply both instances to its constructor. To replace only one, use
 `Box::new(StyleCascadeEngine)` or `Box::new(StyleAdjusterEngine::default())` for its sibling.
 
@@ -567,7 +567,7 @@ element. The two passes also run after an independent inline update or
 animated recascade. Returning an error rejects that style. The resolver
 forwards document detach to the adjuster before the cascade.
 
-For a custom [control appearance](../style/resolve/adjustment/style_control_appearance/src/lib.rs),
+For a custom [control appearance](../style/resolve/adjustment/appearance/src/engine.rs),
 construct `StyleAdjusterEngine::new(appearance)` with a
 `Box<dyn IControlAppearanceEngine>`. The adjuster keeps the display and
 overflow rules. It calls the child during the uncacheable pass only for
@@ -578,7 +578,7 @@ sizes, or delegate to `ControlAppearanceEngine.AdjustStyle(context)`.
 The child receives the original document's `DidDetach` on navigation.
 System colors remain part of the document environment.
 
-The [rule matcher](../style/style_match/src/selector_checker/rule_matching.rs)
+The [rule matcher](../style/matching/src/engine.rs)
 checks each selector that survives bucket, pseudo and starting-style
 filters. The document shares this service across all collectors. Use
 `context.Purpose()` to distinguish resolution, pseudo rule collection,
