@@ -1414,15 +1414,11 @@ impl DOMJavaScriptBindings {
         // is the same, and a generated getter or member call (kCall) no
         // longer reads the Document's root here.
         if call.operation == HostOperation::kGet
-            && matches!(
-                call.member,
-                "URL" | "documentURI" | "domain" | "location" | "cookie"
-            )
+            && call.member == "location"
             && self.DocumentHostObjectId() == Some(call.receiver)
         {
-            // An old Document remains in its original namespace after the
-            // Window's current Document changes. Its URL and detached-Window
-            // state must not be read from the new Window's equal native id.
+            // document.idl:94. The unforgeable location is an instance
+            // member. A detached Document has no Window location.
             return self.get(call.receiver, call.member);
         }
         // Blink installs regular IDL attributes/methods on interface prototypes.

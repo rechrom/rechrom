@@ -101,13 +101,17 @@ impl WindowJavaScriptBindings {
         user_agent: String,
         animation_tick: Option<Box<dyn FnMut(f64)>>,
     ) -> Self {
-        Self::WithPerformanceTiming(
+        // A standalone Window owns its Document too, with no cookie manager.
+        let document = crate::dom_bindings::WindowDocumentHandle(&dom, None);
+        let mut window = Self::WithPerformanceTiming(
             dom,
             xhr_transport,
             user_agent,
             animation_tick,
             Rc::new(WindowPerformanceTiming::new()),
-        )
+        );
+        window.BindDocument(document);
+        window
     }
     pub fn WithPerformanceTiming(
         dom: Rc<RefCell<crate::dom_bindings::DOMJavaScriptBindings>>,
@@ -459,9 +463,10 @@ impl WindowJavaScriptBindings {
     /// Document's own wrapper (the global host answers the current
     /// Document's id, `ObjectHost`).
     ///
-    /// No Window branch can answer such a call, and it runs in the current
-    /// Document's bindings (`self.dom`), as Blink's generated callback
-    /// calls the receiver's C++ method directly:
+    /// Except for the current Document's Window-backed attributes
+    /// (DocumentAttribute), it runs in the current Document's bindings
+    /// (`self.dom`), as Blink's generated callback calls the receiver's
+    /// C++ method directly:
     /// - every Window-object branch (`window_calls::SupplementGetter`,
     ///   `ScriptSupplementGetter`, `CryptoGetRandomValues`,
     ///   `NavigatorUADataGetHighEntropyValues`, `NavigatorSendBeacon`,
@@ -514,10 +519,8 @@ impl WindowJavaScriptBindings {
         if call.operation == HostOperation::kGet && self.IsNative(call) {
             return webapi_bindings::host_result::method(0, call.member);
         }
-        // A generated call on a Document object: `scope.Invoke` and the
-        // EventHandler access below both decline it and `InvocationDOM`
-        // selects the current Document's bindings
-        // (`IsDocumentObjectCall`); the IsNative arm above answers kGet only.
+        // Generated calls on DOM wrappers that did not need a Window
+        // continuation during preparation belong to the DOM bindings.
         if Self::IsDocumentObjectCall(call) {
             let bindings = self.dom.clone();
             let mut bindings = bindings.borrow_mut();
@@ -669,13 +672,13 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
                 return Some(self.natives[native.name].prepare(self, call.arguments));
             }
         }
-        // A generated call on a Document object (`document.body`,
-        // `document.getElementById(...)`): the reportError,
-        // structuredClone and supplement arms below and every arm of
-        // `scope.Prepare` decline it (`WindowPreparation::Document`), and
-        // `InvocationDOM` selects the current Document's bindings
-        // (`IsDocumentObjectCall`); the natives were checked above.
         if Self::IsDocumentObjectCall(call) {
+            // The WindowDocument handle borrows the current Document.
+            // Dispatch before borrowing DOM bindings: their mutation scope
+            // would otherwise consume even a non-mutating IDL setter.
+            if let Some(result) = self.scope.DocumentAttribute(call) {
+                return Some(Box::new(move |_| result));
+            }
             let bindings = self.dom.clone();
             let mut bindings = bindings.borrow_mut();
             return bindings.PrepareInvocation(call);
@@ -762,8 +765,8 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
         self.dom.borrow().IsHTMLDDA(id)
     }
     fn UsesOrdinaryProperties(&self, id: u64) -> bool {
-        // Window still supplies Document's location/URL/cookie/domain access
-        // through property interception. Its other DOM wrappers use the
+        // Document.location still uses instance property interception.
+        // The other DOM wrappers use the
         // already installed ordinary IDL descriptors supplied by DOM (the
         // Window store's Performance among them: reading performance.now is
         // a property load). Location, Navigator, Screen and the plugin

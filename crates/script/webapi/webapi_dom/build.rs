@@ -230,6 +230,10 @@ fn main() {
                 "inputEncoding",
             ],
             host: &[
+                // document.idl:37-38,95-97. Regular attributes belong to
+                // Document.prototype. The current Window supplies their
+                // host state. The unforgeable location is instance-owned.
+                "URL", "documentURI", "domain", "cookie",
                 "queryCommandEnabled",
                 "queryCommandIndeterm", "queryCommandState", "queryCommandSupported",
                 "queryCommandValue",

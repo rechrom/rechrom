@@ -70,6 +70,9 @@ impl IDOMParserEngine for DOMParserEngine {
             })?)
         };
         let created = document.CreateXMLDocument(kind);
+        // DOMParser::ParseFromStringWithoutTrustedTypes (dom_parser.cc:36-43)
+        // supplies the Window URL to DocumentInit before parsing any markup.
+        document.SetCreatedDocumentURL(created, document.DocumentURL().to_owned());
         let target = document.NodeHandle(created);
         // dom_parser.cc:43-46: no declarative shadow roots. Set the MIME
         // type only after the selected parser has populated this document.

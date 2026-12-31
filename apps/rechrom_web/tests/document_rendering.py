@@ -57,6 +57,15 @@ function report() {
   // An invalid identifier must still fail at canonicalization.
   let invalidTag;
   try { Intl.getCanonicalLocales('en_US'); } catch (e) { invalidTag = e.name; }
+  const descriptor = name => Object.getOwnPropertyDescriptor(Document.prototype, name);
+  const accessors = ['cookie', 'domain', 'URL', 'documentURI'].map(name => {
+    const d = descriptor(name);
+    return d && [typeof d.get, typeof d.set, d.configurable, d.enumerable];
+  });
+  const parsed = new DOMParser().parseFromString('<body></body>', 'text/html');
+  const created = document.implementation.createHTMLDocument('detached');
+  let domainError;
+  try { created.domain = location.hostname; } catch (e) { domainError = e.name; }
   const result = [
     byId('large').parentElement.parentElement.tagName,
     getComputedStyle(byId('large')).fontSize,
@@ -68,7 +77,8 @@ function report() {
     getComputedStyle(byId('spectrum')).backgroundImage, tracks,
     byId('generated').offsetHeight,
     new Date(2026, 2, 5).toLocaleString('default', {month: 'long'}),
-    Intl.getCanonicalLocales(['ABCDE-us', 'iw-IL']), invalidTag
+    Intl.getCanonicalLocales(['ABCDE-us', 'iw-IL']), invalidTag,
+    accessors, document.URL, parsed.documentURI, created.URL, domainError
   ];
   fetch('/result?' + encodeURIComponent(JSON.stringify(result)));
 }

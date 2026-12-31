@@ -33,7 +33,7 @@ pub fn GetDocumentAttribute(
                 HostValue::String(String::new())
             })
         }
-        "URL" | "documentURI" => value(HostValue::String(document.DocumentURL().to_owned())),
+        "URL" | "documentURI" => value(HostValue::String(document.URLForBinding(index).to_owned())),
         "domain" => value(HostValue::String(if document.HasDOMWindow() {
             document.SecurityContext().Origin().Domain()
         } else {
