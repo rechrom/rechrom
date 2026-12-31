@@ -175,12 +175,7 @@ impl StyleQueries for DocumentStyleEngine {
         if !CSS_REGISTRY.Contains(CSSModule::ContainerQueries) {
             return false;
         }
-        self.active_sheets.iter().any(|(sheet, _)| {
-            sheet
-                .rules
-                .iter()
-                .any(|rule| !rule.container_conditions.is_empty())
-        })
+        self.active_sheets.iter().any(|(sheet, _)| sheet.HasContainerQueries())
     }
     #[inline]
     fn NeedsContainerSizes(&self) -> bool {

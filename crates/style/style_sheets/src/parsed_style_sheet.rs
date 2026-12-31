@@ -158,6 +158,25 @@ pub fn ValueDiagnostic(
         })
     });
 }
+// css_lazy_parsing_state.cc:12-43. ParserContext retains its own weak
+// document. The sheet owns the rules, so keep only shared text and context.
+pub struct CSSLazyParsingState {
+    pub(crate) text: String,
+    pub(crate) context: Rc<CSSParserContext>,
+    pub(crate) allocator: MemoryAllocator,
+}
+
+impl CSSLazyParsingState {
+    pub(crate) fn ParseProperties(&self, offset: u32) -> RulePropertySetRef {
+        let _edges = MediaEdges::new();
+        CSSPropertyValueSetRuleHandle::FromImmutable(
+            CSSParserImpl::ParseDeclarationListForLazyStyle(
+                &self.text, offset, &self.context, &self.allocator,
+            ),
+        )
+    }
+}
+
 struct MediaEdges(Vec<Rc<QuerySet>>, Vec<Diagnostic>);
 impl MediaEdges {
     fn new() -> Self {
@@ -539,13 +558,12 @@ pub struct ParsedStyleSheet {
 
 pub type ProjectedProperties = Rc<Vec<PropertyValue, MemoryAllocator>, MemoryAllocator>;
 
+// RuleData::Rule (rule_set.h:100) identifies the same StyleRule used by
+// ElementRuleCollector::SortAndTransferMatchedRules (element_rule_collector.cc:
+// 1278-1285). Building the order index must never ask it for Properties().
 struct ProjectedRuleDeclaration {
-    // ParsedProjectionRule::Identity: the retained StyleRule this projected
-    // index stands for (Blink's RuleData::Rule()).
-    identity: usize,
-    retained: RulePropertySetRef,
-    properties: ProjectedProperties,
-    source_range: SourceRange,
+    rule: StyleRuleRef,
+    properties: std::cell::OnceCell<ProjectedProperties>,
 }
 
 /// Result of looking up the declaration vector for one projected CSSOM rule.
@@ -576,19 +594,13 @@ impl ParsedProjectionRule<'_> {
         }
     }
 
-    fn SourceRange(&self) -> &SourceRange {
+    fn StyleRule(&self) -> &StyleRuleRef {
         match self {
-            Self::Style(rule) => &rule.source_range,
-            Self::NestedDeclarations(rule) => &rule.source_range,
+            Self::Style(rule) => &rule.rule,
+            Self::NestedDeclarations(rule) => rule.rule.InnerStyleRule(),
         }
     }
 
-    fn Properties(&self) -> RulePropertySetRef {
-        match self {
-            Self::Style(rule) => rule.rule.Properties(),
-            Self::NestedDeclarations(rule) => rule.rule.Properties(),
-        }
-    }
 }
 
 impl ParsedStyleSheet {
@@ -687,7 +699,7 @@ impl ParsedStyleSheet {
         rule_index: usize,
     ) -> Option<RulePropertySetRef> {
         let entry = self.projected_rule_declarations.get(rule_index)?;
-        Some(entry.retained.clone())
+        Some(entry.rule.Properties())
     }
 
     /// Distinguishes an out-of-range index from a retained typed rule.
@@ -696,7 +708,14 @@ impl ParsedStyleSheet {
         rule_index: usize,
     ) -> Option<ProjectedRuleDeclarations> {
         let entry = self.projected_rule_declarations.get(rule_index)?;
-        Some(ProjectedRuleDeclarations::Typed(entry.properties.clone()))
+        let properties = entry.properties.get_or_init(|| {
+            let owner = &self.allocators.parsed;
+            let values = entry.rule.Properties().WithPropertySet(|set| {
+                set.Properties().to_vec_in(owner.clone())
+            });
+            Rc::new_in(values, owner.clone())
+        });
+        Some(ProjectedRuleDeclarations::Typed(properties.clone()))
     }
 
     /// Maps translated RuleSet ownership back to the CSSOM projection without
@@ -720,7 +739,7 @@ impl ParsedStyleSheet {
     pub fn ProjectedRuleIdentity(&self, rule_index: usize) -> Option<usize> {
         self.projected_rule_declarations
             .get(rule_index)
-            .map(|entry| entry.identity)
+            .map(|entry| Rc::as_ptr(&entry.rule) as usize)
     }
 
     pub fn ProjectionRulesInSourceOrder(&self) -> Vec<ParsedProjectionRule<'_>> {
@@ -738,31 +757,36 @@ impl ParsedStyleSheet {
         rules
     }
 
-    fn BuildProjectedRuleDeclarations(&mut self) {
+    fn BuildProjectedRuleIndex(&mut self) {
         let rules = self.ProjectionRulesInSourceOrder();
         let mut indices = HashMap::with_capacity_in(rules.len(), self.allocators.parsed.clone());
         let mut declarations = Vec::with_capacity_in(rules.len(), self.allocators.parsed.clone());
         for rule in rules {
-            let retained = rule.Properties();
-            let identity = rule.Identity();
-            indices.insert(identity, declarations.len());
-            let owner = &self.allocators.parsed;
-            let properties = retained.WithPropertySet(|set| set.Properties().to_vec_in(owner.clone()));
+            indices.insert(rule.Identity(), declarations.len());
             declarations.push(ProjectedRuleDeclaration {
-                identity,
-                retained,
-                properties: Rc::new_in(properties, owner.clone()),
-                source_range: rule.SourceRange().clone(),
+                rule: rule.StyleRule().clone(),
+                properties: std::cell::OnceCell::new(),
             });
         }
         self.projected_rule_indices = indices;
         self.projected_rule_declarations = declarations;
     }
 }
+/// SourceObserver ranges are UTF-16 offsets into the retained sheet text.
+/// Keep views until a CSSOM client needs a serialized selector or block.
+#[derive(Clone, Debug)]
+pub struct StyleRuleSource(StringView);
+
+impl StyleRuleSource {
+    pub fn Utf8(&self) -> std::string::String {
+        std::string::String::from_utf16_lossy(self.0.Span16())
+    }
+}
+
 pub struct ParsedStyleRule {
     pub rule: StyleRuleRef,
-    pub selector_source: String,
-    pub declaration_source: String,
+    pub selector_source: StyleRuleSource,
+    pub declaration_source: StyleRuleSource,
     pub scope_conditions: Vec<Rc<crate::style_scope::StyleScope>>,
     pub container_conditions: cssom::ContainerConditions<Rc<ContainerSet>>,
     pub media: Vec<Rc<QuerySet>>,
@@ -1063,6 +1087,26 @@ pub(crate) fn ParseWithImportPolicy(
     allow_import_rules: bool,
     allocators: &cssom::StyleSheetAllocators,
 ) -> (ParsedStyleSheet, ParseSheetResult) {
+    ParseSheet(text, context, allow_import_rules, CSSDeferPropertyParsing::kNo, allocators)
+}
+
+/// StyleSheetContents::ParseAuthorStyleSheet (style_sheet_contents.cc:435-462).
+/// Rechrom retains rule extents for CSSOM edits even without an inspector.
+pub(crate) fn ParseAuthorStyleSheet(
+    text: &String,
+    context: Rc<CSSParserContext>,
+    allocators: &cssom::StyleSheetAllocators,
+) -> ParsedStyleSheet {
+    ParseSheet(text, context, true, CSSDeferPropertyParsing::kYes, allocators).0
+}
+
+fn ParseSheet(
+    text: &String,
+    context: Rc<CSSParserContext>,
+    allow_import_rules: bool,
+    defer: CSSDeferPropertyParsing,
+    allocators: &cssom::StyleSheetAllocators,
+) -> (ParsedStyleSheet, ParseSheetResult) {
     let _edges = MediaEdges::new();
     let mut contents = StyleSheetContents::new_in(
         context.clone(), String::default(), None, allocators.parsed.clone(),
@@ -1072,13 +1116,13 @@ pub(crate) fn ParseWithImportPolicy(
         source: text.clone(),
         ..SourceObserver::default()
     };
-    let result = if !allow_import_rules {
+    let result = if !allow_import_rules || defer == CSSDeferPropertyParsing::kYes {
         CSSParserImpl::ParseStyleSheetWithObserver(
             text,
             &context,
             &mut contents,
-            CSSDeferPropertyParsing::kNo,
-            false,
+            defer,
+            allow_import_rules,
             Some(&mut observer),
         )
     } else {
@@ -1140,7 +1184,7 @@ pub(crate) fn ParseWithImportPolicy(
             true,
         );
     }
-    output.BuildProjectedRuleDeclarations();
+    output.BuildProjectedRuleIndex();
     (output, result)
 }
 fn TakeRange(ranges: &mut Vec<SourceRange>, rule_type: RuleType) -> Option<SourceRange> {
@@ -1172,12 +1216,12 @@ fn Flatten(
             let source_view = StringView::from(source);
             output.rules.push(ParsedStyleRule {
                 rule: rule.clone(),
-                selector_source: source_view
-                    .Substring(range.header_start, range.header_end - range.header_start)
-                    .ToString(),
-                declaration_source: source_view
-                    .Substring(range.body_start, range.declaration_end - range.body_start)
-                    .ToString(),
+                selector_source: StyleRuleSource(source_view.Substring(
+                    range.header_start, range.header_end - range.header_start,
+                )),
+                declaration_source: StyleRuleSource(source_view.Substring(
+                    range.body_start, range.declaration_end - range.body_start,
+                )),
                 scope_conditions: scopes.to_vec(),
                 container_conditions: containers.iter().cloned().collect(),
                 media: media.to_vec(),
@@ -2137,17 +2181,11 @@ impl CSSParserImpl<'_> {
             span.set("length", length as f64);
         });
     }
-    pub fn NewLazyParsingState(
-        context: &CSSParserContext,
-        text: &String,
-        sheet: &mut Rc<StyleSheetContents>,
-    ) -> Unavailable {
-        unavailable("CSSParserImpl::NewLazyParsingState")
-    }
     pub fn AnyOwnerDocument(
         sheet: &Rc<StyleSheetContents>,
     ) -> Option<DocumentHandle> {
-        unavailable("CSSParserImpl::AnyOwnerDocument")
+        // A network sheet has no client Document while it is being parsed.
+        sheet.ParserContext().GetDocument()
     }
     pub fn MinimumTextPosition() -> Unavailable {
         unavailable("CSSParserImpl::MinimumTextPosition")
@@ -2437,21 +2475,6 @@ impl CSSParserImpl<'_> {
             Some(has_visited_pseudo),
         );
         start..arena.len()
-    }
-    pub fn HasAVX2AndPCLMUL() -> bool {
-        unavailable("CSSParserImpl::HasAVX2AndPCLMUL")
-    }
-    pub fn FindLengthOfDeclarationList(text: &StringView) -> usize {
-        unavailable("CSSParserImpl::FindLengthOfDeclarationList")
-    }
-    pub fn FindLengthOfDeclarationListAVX2(text: &StringView) -> usize {
-        unavailable("CSSParserImpl::FindLengthOfDeclarationListAVX2")
-    }
-    pub fn LazyParsingStateHandle(
-        state: &Unavailable,
-    ) -> Rc<crate::parsed_style_sheet::Unavailable>
-    {
-        unavailable("CSSParserImpl::LazyParsingStateHandle")
     }
     pub fn CSSNestingFeature() -> Feature {
         Feature::Rule

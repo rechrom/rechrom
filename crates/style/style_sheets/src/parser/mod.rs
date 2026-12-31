@@ -9,6 +9,7 @@ pub use style_parser::css_parser_fast_paths;
 pub use style_parser::css_parser_context;
 pub use style_parser::css_parser_idioms;
 pub mod css_parser_impl;
+mod find_length_of_declaration_list;
 pub mod css_parser_local_context;
 pub use style_parser::css_parser_mode;
 pub use style_parser::css_parser_token;

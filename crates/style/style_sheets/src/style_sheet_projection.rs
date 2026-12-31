@@ -162,9 +162,12 @@ fn PreserveStyleSheetOwnerMetadata(source: &CSSStyleSheet, target: &mut CSSStyle
     // rule. Reapply that view without changing the reparsed typed owner; the
     // resolver consumes owner media at the sheet boundary.
     for media in source.owner_media_conditions.iter().rev() {
-        for rule in &mut target.rules {
-            rule.media_conditions.insert(0, media.clone());
-        }
+        let outer = media.clone();
+        target.TransformRuleProjection(move |rules| {
+            for rule in rules {
+                rule.media_conditions.insert(0, outer.clone());
+            }
+        });
         for face in target.font_faces.iter_mut() {
             face.media_conditions.insert(0, media.clone());
         }
@@ -361,6 +364,12 @@ fn ParseCSSWithMode(
         SourceURL::Value(foundation::String::FromUtf8In(url.as_bytes(), &allocators.strings))
     });
     let context = StyleSheetParserContext(mode, base);
+    if base_url.is_some() && mode == crate::parser::css_parser_mode::CSSParserMode::kHTMLStandardMode {
+        let parsed = Rc::new(crate::parsed_style_sheet::ParseAuthorStyleSheet(
+            &source, context, allocators,
+        ));
+        return ProjectAuthorStyleSheet(parsed);
+    }
     let parsed = Rc::new(ParseStyleSheetWithContextIn(&source, context, false, allocators));
     let mut projection = ProjectStyleSheet(&parsed);
     projection.AttachParsedBacking(text, parsed);
@@ -1035,17 +1044,42 @@ pub fn SetCSSDeclaration(
 /// declaration list; unsupported declarations remain in `declaration_text`.
 /// DOM sets `owner_node_id` when attaching this projection to an owner node.
 pub fn ProjectStyleSheet(sheet: &ParsedStyleSheet) -> CSSStyleSheet {
+    let mut output = ProjectSheetMetadata(sheet);
+    output.rules = ProjectStyleRules(sheet);
+    output
+}
+
+fn ProjectAuthorStyleSheet(sheet: Rc<ParsedStyleSheet>) -> CSSStyleSheet {
+    let mut output = ProjectSheetMetadata(&sheet);
+    let mut metadata = cssom::css_style_sheet::StyleRuleMetadata::default();
+    for rule in &sheet.rules {
+        metadata.count += 1;
+        metadata.scoped |= !rule.scope_conditions.is_empty();
+        metadata.container_queries |= !rule.container_conditions.is_empty();
+        metadata.media_queries |= !rule.media.is_empty();
+    }
+    for rule in &sheet.nested_declarations {
+        metadata.count += 1;
+        metadata.scoped |= !rule.scope_conditions.is_empty();
+        metadata.container_queries |= !rule.container_conditions.is_empty();
+        metadata.media_queries |= !rule.media.is_empty();
+    }
+    output.AttachDeferredRules(sheet.source.clone(), sheet, metadata, ProjectStyleRules);
+    output
+}
+
+fn ProjectStyleRules(sheet: &ParsedStyleSheet) -> Vec<CSSStyleRule, memory_allocator::MemoryAllocator> {
     let owner = &sheet.allocators.projection;
-    let mut output = CSSStyleSheet::new_in(owner.clone());
-    output.rules.extend(sheet
-        .ProjectionRulesInSourceOrder()
-        .into_iter()
-        .map(|rule| match rule {
-            ParsedProjectionRule::Style(rule) => ProjectStyleRule(rule, owner),
-            ParsedProjectionRule::NestedDeclarations(rule) => {
-                ProjectNestedDeclarationsRule(rule, owner)
-            }
-        }));
+    let mut rules = Vec::with_capacity_in(sheet.rules.len() + sheet.nested_declarations.len(), owner.clone());
+    rules.extend(sheet.ProjectionRulesInSourceOrder().into_iter().map(|rule| match rule {
+        ParsedProjectionRule::Style(rule) => ProjectStyleRule(rule, owner),
+        ParsedProjectionRule::NestedDeclarations(rule) => ProjectNestedDeclarationsRule(rule, owner),
+    }));
+    rules
+}
+
+fn ProjectSheetMetadata(sheet: &ParsedStyleSheet) -> CSSStyleSheet {
+    let mut output = CSSStyleSheet::new_in(sheet.allocators.projection.clone());
     if CSS_REGISTRY.Contains(CSSModule::Fonts) {
         output.font_faces = sheet.font_faces.iter().map(ProjectFontFaceRule).collect();
     }
@@ -1101,9 +1135,9 @@ fn ProjectStyleRule(rule: &ParsedStyleRule, owner: &memory_allocator::MemoryAllo
         selector_text: if rule.parent_rule_for_nesting.is_some() {
             AllocatedString::copy_in(rule.rule.Selectors().SelectorsTextInternal(true, 0).as_str(), owner)
         } else {
-            AllocatedString::copy_in(rule.selector_source.as_str(), owner)
+            AllocatedString::new_in(rule.selector_source.Utf8(), owner)
         },
-        declaration_text: AllocatedString::copy_in(rule.declaration_source.as_str(), owner),
+        declaration_text: AllocatedString::new_in(rule.declaration_source.Utf8(), owner),
         declarations: ProjectRuleDeclarations(rule.rule.Properties().as_ref(), owner),
         media_conditions: rule
             .media
@@ -1457,29 +1491,50 @@ mod tests {
     }
 
     #[test]
-    fn sheet_clones_share_source_and_charge_only_their_own_projection() {
+    fn sheet_clones_share_source_and_project_only_on_demand() {
         let root = memory_allocator::MemoryAllocator::new("StyleSheets");
         let owners = cssom::StyleSheetAllocators::new(root.clone());
-        let css = ".示例 { color: red }";
+        let css = ".示例 { color: red } .unused { width: 27px }";
         let sheet = ParseCSSWithBaseIn(css, "https://example.org/", &owners);
-        let parsed = owners.parsed.stats().unwrap().live_bytes;
-        let strings = owners.strings.stats().unwrap().live_bytes;
-        let projection = owners.projection.stats().unwrap().live_bytes;
-        assert!(parsed > 0 && strings > css.len() && projection > css.len());
+        let other = sheet.clone();
+        let parsed = sheet.ParsedBacking::<ParsedStyleSheet>().unwrap();
+        assert_eq!(parsed.source.as_str().as_ptr(), sheet.SourceText().as_ptr());
+        assert_eq!(sheet.RuleCount(), 2);
+        let medium = crate::parsed_style_sheet::CachedMediaQueryEvaluator::Screen(800.0, 600.0);
+        let rules = parsed.BuildRuleSet(&medium);
+        assert_eq!(rules.RuleCount(), 2);
+        assert!(parsed.rules.iter().all(|r| !r.rule.HasParsedProperties()));
+        assert_eq!(owners.projection.stats().unwrap().live_bytes, 0);
+
+        let properties = parsed.rules[0].rule.Properties();
+        assert!(Rc::ptr_eq(&properties, &parsed.rules[0].rule.Properties()));
+        assert!(!parsed.rules[1].rule.HasParsedProperties());
+        assert!(!sheet.HasRuleProjection());
         let rule = &sheet.rules[0];
         let declaration = &rule.declarations[0];
         for text in [&rule.selector_text, &rule.declaration_text, &declaration.property, &declaration.value] {
             assert_eq!(text.allocator().id(), owners.projection.id());
         }
-        let other = sheet.clone();
+        assert!(std::ptr::eq(rule, &other.rules[0]));
         assert_eq!(sheet.SourceText().as_ptr(), other.SourceText().as_ptr());
-        assert_eq!(owners.parsed.stats().unwrap().live_bytes, parsed);
-        assert_eq!(owners.strings.stats().unwrap().live_bytes, strings);
-        assert!(owners.projection.stats().unwrap().live_bytes > projection);
-        drop(other);
-        assert_eq!(root.stats().unwrap().live_bytes, parsed + strings + projection);
-        drop(sheet);
+        drop((rules, properties, parsed, other, sheet));
         assert_eq!(root.stats().unwrap().live_bytes, 0);
+    }
+
+    #[test]
+    fn deferred_author_blocks_preserve_offsets_and_fallback_grammar() {
+        let css = r#".😀 { content: "}"; color: red; color: blue !important }
+                     .complex { /* } */ width: 10px; & .child { opacity: 0.5 } }
+                     .escape { content: "\7d " }
+                     .tail { height: calc(2px + 3px) }"#;
+        let author = ParseCSSWithBase(css, "https://example.org/style.css");
+        let parsed = author.ParsedBacking::<ParsedStyleSheet>().unwrap();
+        assert!(!parsed.rules.first().unwrap().rule.HasParsedProperties());
+        assert!(parsed.rules[1].rule.HasParsedProperties());
+        assert!(!parsed.rules.last().unwrap().rule.HasParsedProperties());
+        let eager = ParseCSS(css);
+        assert_eq!(author.rules, eager.rules);
+        assert_eq!(author.SourceText(), css);
     }
 
     #[test]

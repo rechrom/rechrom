@@ -265,8 +265,7 @@ pub(super) fn ChangedRuleSetSheetIdentities(
                 Some((old, owner)) if *old == sheet.as_ref() => owner.clone(),
                 _ => {
                     let metadata = Rc::new(SheetQueryMetadata {
-                        queries: !sheet.owner_media_conditions.is_empty()
-                            || sheet.rules.iter().any(|r| !r.media_conditions.is_empty()),
+                        queries: sheet.HasMediaQueries(),
                         unit_flags: rules.Features().media_query_result_flags.unit_flags,
                     });
                     owners.insert(key, (sheet, metadata.clone()));
@@ -357,7 +356,7 @@ impl DocumentStyleEngine {
             let transferred = sheet
                 .ParsedBacking::<crate::parsed_style_sheet::ParsedStyleSheet>()
                 .filter(|parsed| {
-                    parsed.source.Utf8() == sheet.SourceText()
+                    parsed.source.as_str() == sheet.SourceText()
                         && parsed.contents.ParserContext().Mode() == expected_mode
                 });
             let parsed = if let Some(transferred) = transferred {

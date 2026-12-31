@@ -100,7 +100,7 @@ use crate::style_scope::StyleScope;
 use std::collections::HashMap;
 type CSSPropertyValueSet = CSSPropertyValueSetRuleHandle;
 type CSSValue = values::Value;
-type CSSLazyParsingState = Unavailable;
+use crate::parsed_style_sheet::CSSLazyParsingState;
 type MediaQuerySet = QuerySet;
 type ContainerQuerySet = ContainerSet;
 pub type ContainerQuery = ContainerQueryClass<values::Value, values::CSSUnparsedDeclarationValue>;
@@ -597,17 +597,15 @@ impl StyleRule {
     }
     // cpp: style_rule.cc:520-527
     pub fn Properties(&self) -> RulePropertySetRef {
-        if self.properties_.borrow().is_none() {
-            let state = self.lazy_state_.borrow();
-            let state = state
-                .as_ref()
-                .expect("incomplete StyleRule: no lazy state or properties");
-            // cpp: CSSParserImpl::ParseDeclarationListForLazyStyle(lazy_state_,
-            // lazy_offset_). CSSLazyParsingState is not translated (uninhabited):
-            // CSSParserImpl never creates a lazy rule, so no state reaches here.
-            match **state {}
+        if let Some(properties) = self.properties_.borrow().as_ref() {
+            return properties.clone();
         }
-        Rc::clone(self.properties_.borrow().as_ref().unwrap())
+        let state = self.lazy_state_.borrow().as_ref().cloned()
+            .expect("incomplete StyleRule: no lazy state or properties");
+        let properties = state.ParseProperties(self.lazy_offset_ as u32);
+        *self.properties_.borrow_mut() = Some(properties.clone());
+        self.lazy_state_.borrow_mut().take();
+        properties
     }
     // cpp: style_rule.cc:542-548
     pub fn MutableProperties(&self) -> RulePropertySetRef {

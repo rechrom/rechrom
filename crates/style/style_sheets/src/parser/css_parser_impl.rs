@@ -43,7 +43,7 @@ use crate::css_selector::{CSSSelector, MatchType, PseudoType, QualifiedName};
 use crate::css_selector_list::{CSSSelectorList, CSSSelectorListRef};
 use crate::css_value::CSSValuePayload;
 use crate::css_values::CSSVariableData;
-use crate::parsed_style_sheet::{Backend, QuerySet, SourceObserver, Unavailable};
+use crate::parsed_style_sheet::{Backend, CSSLazyParsingState, QuerySet, SourceObserver};
 use crate::style_rule::{RuleType, StyleRule, StyleRuleBase, StyleRuleBaseRef, StyleRuleRef};
 use crate::style_rule_import::CSSUrlRequestModifiers;
 use crate::style_rule_keyframe::KeyframeOffset;
@@ -392,7 +392,7 @@ pub struct CSSParserImpl<'a> {
     pub context_: Option<&'a CSSParserContext>,
     pub style_sheet_: Option<&'a mut Rc<StyleSheetContents>>,
     pub observer_: Option<&'a mut SourceObserver>,
-    pub lazy_state_: Option<&'a mut Unavailable>,
+    lazy_state_: Option<Rc<CSSLazyParsingState>>,
     pub arena_: Vec<CSSSelector>,
     pub in_nested_style_rule_: bool,
     pub in_mixin_: bool,
@@ -688,12 +688,16 @@ impl CSSParserImpl<'_> {
         text: &String,
         offset: u32,
         context: &CSSParserContext,
+        allocator: &memory_allocator::MemoryAllocator,
     ) -> PropertySetRef
     {
         let mut stream: CSSParserTokenStream<CSSTokenizer> =
             CSSParserTokenStream::new(StringView::from(text), offset);
+        stream.EnsureLookAhead();
+        debug_assert_eq!(stream.Peek().GetType(), kLeftBraceToken);
         let mut guard = BlockGuard::new(&mut stream);
         let mut parser = CSSParserImpl::new(Some(context), None);
+        parser.allocator = allocator.clone();
         parser.ConsumeBlockContents(
             &mut guard,
             RuleType::kStyle,
@@ -703,12 +707,7 @@ impl CSSParserImpl<'_> {
             None,
             false,
         );
-        let document = context.GetDocument();
-        CreateCSSPropertyValueSet(
-            &mut parser.parsed_properties_,
-            context.Mode(),
-            document.as_ref(),
-        )
+        parser.TakePropertySet(context.Mode())
     }
     // cpp: css_parser_impl.cc:3425-3551
     pub fn ConsumeDeclaration<T: TokenStreamTokenizer>(
@@ -1191,13 +1190,17 @@ impl CSSParserImpl<'_> {
         CSSParserImpl::TraceBeginStyleSheetParse();
         let mut stream: CSSParserTokenStream<CSSTokenizer> =
             CSSParserTokenStream::new(StringView::from(text), 0);
-        let mut lazy = if defer == CSSDeferPropertyParsing::kYes {
-            Some(CSSParserImpl::NewLazyParsingState(context, text, sheet))
-        } else {
-            None
-        };
+        // css_parser_impl.cc:508-512. The state is shared by every deferred
+        // rule and owns no reference to the rules or their StyleSheetContents.
+        let lazy = (defer == CSSDeferPropertyParsing::kYes).then(|| {
+            Rc::new(CSSLazyParsingState {
+                context: sheet.ParserContext().clone(),
+                text: text.clone(),
+                allocator: sheet.allocator.clone(),
+            })
+        });
         let mut parser = CSSParserImpl::new(Some(context), Some(sheet));
-        parser.lazy_state_ = lazy.as_mut();
+        parser.lazy_state_ = lazy;
         parser.observer_ = observer;
         let mut result = ParseSheetResult::kSucceeded;
         let first_rule_valid = parser.ConsumeRuleListWithParser(
@@ -1411,24 +1414,24 @@ impl CSSParserImpl<'_> {
                 *invalid_rule_error = true;
                 return None;
             }
-            if self.observer_.is_none() && self.lazy_state_.is_some() {
-                debug_assert!(self.style_sheet_.is_some());
+            // css_parser_impl.cc:3080-3107. Inspector parses never set
+            // lazy_state_. Author sheets keep only the block extent here for
+            // CSSOM splices, without asking for individual declaration events.
+            if let Some(lazy) = &self.lazy_state_ {
                 let text = stream.RemainingText();
-                let text = text.Substring(1, text.length() - 1);
-                #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-                let len = if CSSParserImpl::HasAVX2AndPCLMUL() {
-                    CSSParserImpl::FindLengthOfDeclarationListAVX2(&text)
-                } else {
-                    CSSParserImpl::FindLengthOfDeclarationList(&text)
-                };
-                #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
-                let len = CSSParserImpl::FindLengthOfDeclarationList(&text);
+                let len = super::find_length_of_declaration_list::FindLengthOfDeclarationList(
+                    &text.Span16()[1..],
+                );
                 if len != 0 {
-                    let start = stream.Offset();
-                    stream.SkipToEndOfBlock((len + 2) as u32);
+                    let start = stream.LookAheadOffset();
+                    stream.SkipToEndOfBlock(len + 2);
+                    if let Some(observer) = &mut self.observer_ {
+                        observer.StartRuleBody(start + 1);
+                        observer.EndRuleBody(start + 1 + len);
+                    }
                     return Some(StyleRule::IntoRef(StyleRule::CreateLazy(
                         CSSSelectorList::FromSelectorsIn(selectors, &self.allocator),
-                        CSSParserImpl::LazyParsingStateHandle(self.lazy_state_.as_deref().unwrap()),
+                        lazy.clone(),
                         start as usize,
                     )));
                 }

@@ -29,18 +29,25 @@ pub fn ResolveCSSStyleSheetURLs(
         Ok(())
     }
 
-    let resolve_text = |text: &mut AllocatedString| -> io::Result<()> {
-        if let (_, Some(replacement)) = RebaseCSSURLs(text, base_url)? {
-            *text = AllocatedString::new_in(replacement, text.allocator());
+    // Typed URL values use CSSParserContext. Only legacy CSSOM consumers
+    // need the serialized, rebased declaration strings. ResolveUrl returns
+    // the serialized URL even for invalid input (see ResolveURLUTF16).
+    let base = base_url.to_owned();
+    sheet.TransformRuleProjection(move |rules| {
+        let resolve_text = |text: &mut AllocatedString| {
+            if let (_, Some(replacement)) = RebaseCSSURLs(text, &base)
+                .expect("the URL resolver serializes valid and invalid URLs")
+            {
+                *text = AllocatedString::new_in(replacement, text.allocator());
+            }
+        };
+        for rule in rules {
+            resolve_text(&mut rule.declaration_text);
+            for declaration in &mut rule.declarations {
+                resolve_text(&mut declaration.value);
+            }
         }
-        Ok(())
-    };
-    for rule in &mut sheet.rules {
-        resolve_text(&mut rule.declaration_text)?;
-        for declaration in &mut rule.declarations {
-            resolve_text(&mut declaration.value)?;
-        }
-    }
+    });
     for rule in sheet.font_faces.iter_mut() {
         resolve_block(&mut rule.declaration_text, &mut rule.declarations, base_url)?;
     }

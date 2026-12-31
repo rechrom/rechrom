@@ -3,6 +3,7 @@
 use memory_allocator::{AllocatedString, MemoryAllocator};
 use std::{
     any::Any,
+    cell::OnceCell,
     fmt,
     rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
@@ -212,20 +213,70 @@ pub enum CSSUserAgentStyleSheetRole {
     kMathML,
 }
 
+// CSSStyleSheet::item (core/css/css_style_sheet.cc:395-412). The typed
+// rules remain authoritative. Only consumers of the legacy contiguous rule
+// array need a fully serialized view. The DOM CSSRule bindings read individual
+// typed rules directly through CSSOMRule.
+#[derive(Clone)]
+pub struct StyleRuleProjection {
+    pub rules: Vec<CSSStyleRule, MemoryAllocator>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct StyleRuleMetadata {
+    pub count: usize,
+    pub scoped: bool,
+    pub container_queries: bool,
+    pub media_queries: bool,
+}
+
+#[derive(Clone)]
+struct DeferredRules {
+    metadata: StyleRuleMetadata,
+    project: Rc<dyn Fn() -> StyleRuleProjection>,
+}
+
+#[derive(Clone)]
+enum SheetSource {
+    Owned(Rc<AllocatedString>),
+    Shared(foundation::String),
+}
+
 /// The immutable projection shared by the resource, CSSOM and active
 /// sheet snapshots. Owner state and live CSSOM edits stay on the wrapper.
 /// cpp: core/css/css_style_sheet.cc:234-249 (WillMutateRules).
 #[derive(Clone)]
 pub struct CSSStyleSheetContents {
-    pub rules: Vec<CSSStyleRule, MemoryAllocator>,
+    projection: OnceCell<StyleRuleProjection>,
+    deferred: Option<DeferredRules>,
     pub font_faces: FontFaceRules<CSSFontFaceRule>,
     pub keyframes: Vec<CSSKeyframesRule>,
     pub scopes: Vec<crate::CSSScopeRule>,
     pub property_rules: Vec<crate::CSSPropertyRule>,
     pub layer_order: Vec<String>,
-    source_text: Option<Rc<AllocatedString>>,
+    source_text: Option<SheetSource>,
     parsed_backing: Option<Rc<dyn Any>>,
     resolved_base: Option<String>,
+}
+
+impl std::ops::Deref for CSSStyleSheetContents {
+    type Target = StyleRuleProjection;
+
+    fn deref(&self) -> &Self::Target {
+        self.projection.get_or_init(|| {
+            (self.deferred.as_ref().expect("missing stylesheet projection").project)()
+        })
+    }
+}
+
+impl std::ops::DerefMut for CSSStyleSheetContents {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        // An edit to the array invalidates its original metadata. The
+        // enclosing CSSStyleSheet has already made this contents private.
+        let _ = std::ops::Deref::deref(self);
+        self.deferred = None;
+        self.projection.get_mut().unwrap()
+    }
 }
 
 #[derive(Clone)]
@@ -303,7 +354,7 @@ impl fmt::Debug for CSSStyleSheet {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("CSSStyleSheet")
-            .field("rules", &self.rules)
+            .field("rules", &self.contents.projection.get().map(|view| &view.rules))
             .field("font_faces", &self.font_faces)
             .field("keyframes", &self.keyframes)
             .field("scopes", &self.scopes)
@@ -332,21 +383,21 @@ impl PartialEq for CSSStyleSheet {
         if std::ptr::eq(self, other) {
             return true;
         }
-        (Rc::ptr_eq(&self.contents, &other.contents)
-            || (self.rules == other.rules
-                && self.font_faces == other.font_faces
-                && self.keyframes == other.keyframes
-                && self.scopes == other.scopes
-                && self.property_rules == other.property_rules
-                && self.layer_order == other.layer_order
-                && self.SourceText() == other.SourceText()))
-            && self.owner_node_id == other.owner_node_id
+        self.owner_node_id == other.owner_node_id
             && self.disabled == other.disabled
             && self.alternate == other.alternate
             && self.title == other.title
             && self.owner_media_conditions == other.owner_media_conditions
             && self.loading == other.loading
             && self.provenance.user_agent_role == other.provenance.user_agent_role
+            && (Rc::ptr_eq(&self.contents, &other.contents)
+                || (self.SourceText() == other.SourceText()
+                    && self.font_faces == other.font_faces
+                    && self.keyframes == other.keyframes
+                    && self.scopes == other.scopes
+                    && self.property_rules == other.property_rules
+                    && self.layer_order == other.layer_order
+                    && self.rules == other.rules))
             && match (self.LiveEditOwner(), other.LiveEditOwner()) {
                 (None, None) => true,
                 (Some(a), Some(b)) => Rc::ptr_eq(a, b),
@@ -366,7 +417,8 @@ impl Default for CSSStyleSheet {
 impl CSSStyleSheet {
     pub fn new_in(owner: MemoryAllocator) -> Self {
         Self::FromContents(Rc::new(CSSStyleSheetContents {
-            rules: Vec::new_in(owner),
+            projection: OnceCell::from(StyleRuleProjection { rules: Vec::new_in(owner) }),
+            deferred: None,
             font_faces: Default::default(),
             keyframes: Vec::new(),
             scopes: Vec::new(),
@@ -418,11 +470,78 @@ impl CSSStyleSheet {
     pub fn AttachParsedBacking<T: Any>(&mut self, source_text: &str, parsed: Rc<T>) {
         self.InitializeIdentity();
         let contents = Rc::make_mut(&mut self.contents);
-        contents.source_text = Some(Rc::new(AllocatedString::copy_in(
+        contents.source_text = Some(SheetSource::Owned(Rc::new(AllocatedString::copy_in(
             source_text, contents.rules.allocator(),
-        )));
+        ))));
         contents.parsed_backing = Some(parsed);
         self.provenance.source_is_current = true;
+    }
+
+    /// Attach author contents without copying the parser's source or
+    /// forcing StyleRule::Properties on every rule in the sheet.
+    pub fn AttachDeferredRules<T: Any>(
+        &mut self,
+        source: foundation::String,
+        parsed: Rc<T>,
+        metadata: StyleRuleMetadata,
+        project: fn(&T) -> Vec<CSSStyleRule, MemoryAllocator>,
+    ) {
+        self.InitializeIdentity();
+        let contents = Rc::make_mut(&mut self.contents);
+        contents.source_text = Some(SheetSource::Shared(source));
+        contents.parsed_backing = Some(parsed.clone());
+        contents.projection = OnceCell::new();
+        contents.deferred = Some(DeferredRules {
+            metadata,
+            project: Rc::new(move || StyleRuleProjection { rules: project(&parsed) }),
+        });
+        self.provenance.source_is_current = true;
+    }
+
+    pub fn HasRuleProjection(&self) -> bool {
+        self.contents.projection.get().is_some()
+    }
+
+    pub fn RuleCount(&self) -> usize {
+        self.contents.deferred.as_ref().map_or_else(|| self.rules.len(), |d| d.metadata.count)
+    }
+
+    pub fn HasScopedRules(&self) -> bool {
+        self.contents.deferred.as_ref().map_or_else(
+            || self.rules.iter().any(|rule| !rule.scope_conditions.is_empty()),
+            |d| d.metadata.scoped,
+        )
+    }
+
+    pub fn HasContainerQueries(&self) -> bool {
+        self.contents.deferred.as_ref().map_or_else(
+            || self.rules.iter().any(|rule| !rule.container_conditions.is_empty()),
+            |d| d.metadata.container_queries,
+        )
+    }
+
+    pub fn HasMediaQueries(&self) -> bool {
+        !self.owner_media_conditions.is_empty() || self.contents.deferred.as_ref().map_or_else(
+            || self.rules.iter().any(|rule| !rule.media_conditions.is_empty()),
+            |d| d.metadata.media_queries,
+        )
+    }
+
+    /// URL rebasing and outer media apply to the serialized view only.
+    /// Compose these operations with a pending projection on this owner.
+    pub fn TransformRuleProjection(&mut self, transform: impl Fn(&mut [CSSStyleRule]) + 'static) {
+        let contents = Rc::make_mut(&mut self.contents);
+        if let Some(projection) = contents.projection.get_mut() {
+            transform(&mut projection.rules);
+        } else {
+            let deferred = contents.deferred.as_mut().unwrap();
+            let project = deferred.project.clone();
+            deferred.project = Rc::new(move || {
+                let mut projection = project();
+                transform(&mut projection.rules);
+                projection
+            });
+        }
     }
 
     pub fn Identity(&self) -> u64 {
@@ -434,7 +553,11 @@ impl CSSStyleSheet {
     }
 
     pub fn SourceText(&self) -> &str {
-        self.contents.source_text.as_deref().map_or("", |text| &**text)
+        match &self.contents.source_text {
+            Some(SheetSource::Shared(text)) => text.as_str(),
+            Some(SheetSource::Owned(text)) => text.as_str(),
+            None => "",
+        }
     }
 
     pub fn HasCurrentSource(&self) -> bool {
@@ -482,13 +605,17 @@ impl CSSStyleSheet {
     pub(crate) fn PrepareOwnerReplacement(&mut self, previous: &Self) {
         let replacement_has_fresh_owner = self.provenance.identity != previous.provenance.identity
             || self.provenance.revision > previous.provenance.revision;
-        let contents_changed = self.rules != previous.rules
-            || self.font_faces != previous.font_faces
-            || self.keyframes != previous.keyframes
-            || self.scopes != previous.scopes
-            || self.property_rules != previous.property_rules
-            || self.layer_order != previous.layer_order
-            || self.SourceText() != previous.SourceText();
+        // A replacement carrying its own typed result never needs to
+        // serialize either sheet to detect edits to an old projection.
+        let projection_edited = !replacement_has_fresh_owner
+            && !Rc::ptr_eq(&self.contents, &previous.contents)
+            && (self.SourceText() != previous.SourceText()
+                || self.font_faces != previous.font_faces
+                || self.keyframes != previous.keyframes
+                || self.scopes != previous.scopes
+                || self.property_rules != previous.property_rules
+                || self.layer_order != previous.layer_order
+                || self.rules != previous.rules);
         self.provenance.identity = previous.provenance.identity;
         self.provenance.user_agent_role = previous.provenance.user_agent_role;
         self.provenance.revision = previous
@@ -496,7 +623,7 @@ impl CSSStyleSheet {
             .revision
             .checked_add(1)
             .expect("stylesheet revision exhausted");
-        if contents_changed && !replacement_has_fresh_owner {
+        if projection_edited {
             // A caller edited a cloned CSSOM projection directly. Never expose
             // the old typed owner under the new revision; StyleEngine can
             // recover once from exact source when one is available.
@@ -524,9 +651,12 @@ impl CSSStyleSheet {
         }
         let media = media.to_owned();
         self.owner_media_conditions.push(media.clone());
-        for rule in &mut self.rules {
-            rule.media_conditions.insert(0, media.clone());
-        }
+        let outer = media.clone();
+        self.TransformRuleProjection(move |rules| {
+            for rule in rules {
+                rule.media_conditions.insert(0, outer.clone());
+            }
+        });
         for face in self.font_faces.iter_mut() {
             face.media_conditions.insert(0, media.clone());
         }
@@ -601,14 +731,14 @@ fn AppendNestedSheet(
     if !outer_layer.is_empty() {
         AppendUnique(&mut destination.layer_order, outer_layer.to_owned());
     }
-    let nested = Rc::unwrap_or_clone(nested.contents);
-    for layer in nested.layer_order {
+    let mut nested = Rc::unwrap_or_clone(nested.contents);
+    for layer in &nested.layer_order {
         AppendUnique(
             &mut destination.layer_order,
-            QualifiedLayerName(outer_layer, &layer),
+            QualifiedLayerName(outer_layer, layer),
         );
     }
-    for mut rule in nested.rules {
+    for mut rule in nested.rules.drain(..) {
         rule.layer_name = QualifiedLayerName(outer_layer, &rule.layer_name);
         if let Some(condition) = media_condition {
             rule.media_conditions.insert(0, condition.to_owned());

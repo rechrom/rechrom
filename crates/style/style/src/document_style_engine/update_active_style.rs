@@ -207,15 +207,10 @@ impl DocumentStyleEngine {
                     &active_sheets,
                     &DocumentMediaValues::new(document, media),
                 );
-                let has_scope_rules = active_sheets.iter().any(|(sheet, _)| {
-                    sheet
-                        .rules
-                        .iter()
-                        .any(|rule| !rule.scope_conditions.is_empty())
-                });
+                let has_scope_rules = active_sheets.iter().any(|(sheet, _)| sheet.HasScopedRules());
                 let structural_scope_rules = has_scope_rules
                     && active_sheets.iter().any(|(sheet, _)| {
-                        if sheet.rules.iter().all(|rule| rule.scope_conditions.is_empty()) {
+                        if !sheet.HasScopedRules() {
                             return false;
                         }
                         let typed = sheet
@@ -461,7 +456,7 @@ impl DocumentStyleEngine {
                                         .map(|data| Rc::as_ptr(data.Rule()) as usize)
                                         .collect::<HashSet<_>>()
                                         .len()
-                                        == sheet.rules.len()
+                                        == sheet.RuleCount()
                             })
                     });
                 self.ordinary_signature_sheets_complete = Some(complete);
