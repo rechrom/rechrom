@@ -214,7 +214,7 @@ pub(super) fn FrameWindowDOMHost(
         // The Document's AnimationEngine (Document::Timeline,
         // Element::animate): every frame's Window reaches its own.
         animation: webapi::modules::WebAnimations::installed(agent.Factory().WebApiFeatures())
-            .then(|| super::web_animations::CreateFrameAnimationHost(&doc)),
+            .then(|| super::web_animations::CreateFrameAnimationHost(&doc)).flatten(),
         // Window.localStorage: every frame's Window of every Page shares the
         // profile's areas (ProcessLocalStorage).
         local_storage: Some(ProcessLocalStorage()),

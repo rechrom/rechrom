@@ -500,10 +500,10 @@ impl SynchronousPresenter {
             let owned_target = target.to_vec();
             let (update, rendered_target) = self.renderer.Render(
                 &mut viz_output,
-                renderer_skia::RenderTarget {
+                software_renderer::RenderTarget {
                     width,
                     height,
-                    pixels: renderer_skia::PixelStorage::owned(owned_target),
+                    pixels: software_renderer::PixelStorage::owned(owned_target),
                     format,
                     row_stride: stride,
                     framebuffer_damage: if retained && self.rendered_surface == Some(surface) {
@@ -803,7 +803,7 @@ mod injection_tests {
             TilingPriorityInput, TilingPriorityRects,
         };
         use crate::compositing::resource_pool::ResourcePoolServices;
-        use renderer_skia::RenderTarget;
+        use software_renderer::RenderTarget;
 
         #[derive(Default)]
         struct Scheduling {

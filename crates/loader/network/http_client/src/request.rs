@@ -45,21 +45,21 @@ pub use super::client::{
 
 pub(crate) struct Scheduler {
     pub(crate) options: HTTPTransportOptions,
-    admission: Admission,
-    client: Arc<dyn HTTPTransport>,
+    pub(super) admission: Admission,
+    pub(super) client: Arc<dyn HTTPTransport>,
     /// Keep
     /// visible/deferred and parser/render-blocking traffic on distinct
     /// connection pools so a large ordinary script/image multiplex cannot
     /// consume all body bandwidth after a higher-priority stream's response
     /// headers arrive.
-    priority_clients: Vec<Arc<dyn HTTPTransport>>,
-    critical_clients: Vec<Arc<dyn HTTPTransport>>,
+    pub(super) priority_clients: Vec<Arc<dyn HTTPTransport>>,
+    pub(super) critical_clients: Vec<Arc<dyn HTTPTransport>>,
 }
 
 pub(super) use super::admission::{Admission, ScheduledClient, ScheduledSlot};
 
 impl Scheduler {
-    fn new(options: HTTPTransportOptions, provider: &dyn HTTPPoolProvider) -> io::Result<Self> {
+    pub(super) fn new(options: HTTPTransportOptions, provider: &dyn HTTPPoolProvider) -> io::Result<Self> {
         if options.max_parallel_requests == 0 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -106,7 +106,7 @@ impl Scheduler {
         self.admission.acquire_slot(priority).await
     }
 
-    fn client_for_slot(&self, slot: &ScheduledSlot) -> &Arc<dyn HTTPTransport> {
+    pub(super) fn client_for_slot(&self, slot: &ScheduledSlot) -> &Arc<dyn HTTPTransport> {
         match &slot.client {
             ScheduledClient::Ordinary => &self.client,
             ScheduledClient::Priority(lane) => &self.priority_clients[lane.index],
@@ -115,8 +115,8 @@ impl Scheduler {
     }
 }
 
-pub(super) use super::policy::ResponseStart;
-pub(crate) use super::policy::{protocol_error, TransferError};
+pub(super) use http_exchange::ResponseStart;
+pub(crate) use http_exchange::{protocol_error, TransferError};
 fn network_error(error: io::Error) -> TransferError {
     TransferError::new(error.to_string(), network_transport::is_transient(&error))
 }
@@ -216,7 +216,7 @@ struct PooledExchange<'a> {
     checker: Arc<Mutex<url_loader::fetch_policy::RawLocalNetworkAccessChecker>>,
     pending: Arc<super::local::LocalNetworkPermissionPending>,
 }
-impl super::policy::Exchange for PooledExchange<'_> {
+impl http_exchange::Exchange for PooledExchange<'_> {
     fn prepare(&self, request: &mut Request<Bytes>, url: &Url, redirect: bool) {
         if let Some(fetch) = self.fetch {
             if redirect || fetch.IsScriptRequest() {
@@ -242,11 +242,11 @@ impl super::policy::Exchange for PooledExchange<'_> {
     async fn send(
         &self,
         request: Request<Bytes>,
-    ) -> Result<super::policy::WireStart, TransferError> {
+    ) -> Result<http_exchange::WireStart, TransferError> {
         self.pending
             .WithStallTimeout(
                 async {
-                    super::policy::send_wire(self.client, request)
+                    http_exchange::send_wire(self.client, request)
                         .await
                         .map_err(network_error)
                 },
@@ -273,7 +273,7 @@ pub(super) async fn fetch_response(
         )),
         pending: Arc::default(),
     };
-    super::policy::fetch_response(request, &scheduler.options, &exchange, trace, attempt).await
+    http_exchange::fetch_response(request, &scheduler.options.policy(), &exchange, trace, attempt).await
 }
 
 async fn transfer_traced(
@@ -343,7 +343,7 @@ async fn transfer_traced(
 }
 
 #[cfg(test)]
-async fn transfer(
+pub(super) async fn transfer(
     request: &HTTPRequestData,
     scheduler: &Scheduler,
 ) -> Result<HTTPResponseData, TransferError> {
@@ -362,7 +362,7 @@ async fn execute(mut request: HTTPRequestData, state: Arc<State>) {
             "HTTPRequestAwaitingSlot",
             &[(
                 "ordinary_available",
-                state.scheduler.admission.slots.available_permits() as f64,
+                state.scheduler.admission.available_permits() as f64,
             )],
         );
         let slot = loop {
@@ -707,8 +707,3 @@ impl super::client::Client for PooledClient {
         )?))
     }
 }
-
-// These tests build a scheduler with private lanes and custom test roots.
-#[cfg(test)]
-#[path = "tls.rs"]
-mod tls_tests;

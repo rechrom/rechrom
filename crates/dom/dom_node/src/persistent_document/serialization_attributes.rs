@@ -31,39 +31,21 @@ pub(super) struct SerializationAttributeValues {
     unicode_bidi: Option<ValueRef>,
 }
 
-// HTMLFontElement::ParseFontSize preserves the source prefix-integer grammar,
-// including relative +/- values and checked integer-overflow behavior.
-fn font_size(units: &[u16]) -> Option<CSSValueID> {
-    let mut i = 0;
-    while units
-        .get(i)
-        .is_some_and(|c| matches!(*c, 9 | 10 | 12 | 13 | 32))
-    {
-        i += 1;
-    }
-    let mode = match units.get(i) {
-        Some(43) => {
-            i += 1;
-            1
-        }
-        Some(45) => {
-            i += 1;
-            -1
-        }
+/// HTMLFontElement::ParseFontSize and CssValueFromFontSizeNumber
+/// (core/html/html_font_element.cc:44-114,131-157 at 6c1d401f).
+/// Only the ASCII prefix matters for both UTF-8 and WTF-16 attributes.
+pub fn CssValueFromFontSizeNumber<T: Copy + Into<u16>>(units: &[T]) -> Option<CSSValueID> {
+    let mut chars = units.iter().copied().map(Into::into).peekable();
+    while chars.next_if(|c| matches!(*c, 9 | 10 | 12 | 13 | 32)).is_some() {}
+    let mode = match chars.next_if(|c| matches!(*c, 43 | 45)) {
+        Some(43) => 1,
+        Some(45) => -1,
         _ => 0,
     };
-    let start = i;
-    while units.get(i).is_some_and(|c| (48..=57).contains(c)) {
-        i += 1;
-    }
-    if start == i {
-        return None;
-    }
-    let mut value = units[start..i]
-        .iter()
-        .try_fold(0i32, |n, c| {
-            n.checked_mul(10)?.checked_add(i32::from(*c - 48))
-        })
+    let mut digits = chars.take_while(|c| (48..=57).contains(c));
+    let first = i32::from(digits.next()? - 48);
+    let mut value = digits
+        .try_fold(first, |n, c| n.checked_mul(10)?.checked_add(i32::from(c - 48)))
         .unwrap_or(0);
     value = match mode {
         1 => value.checked_add(3).unwrap_or(value),
@@ -118,7 +100,7 @@ impl PersistentDocument {
                     "color" => Some(CSSPropertyID::kColor),
                     "face" => Some(CSSPropertyID::kFontFamily),
                     "size" => {
-                        if let Some(id) = font_size(&utf16.value) {
+                        if let Some(id) = CssValueFromFontSizeNumber(&utf16.value) {
                             implicit.SetProperty(
                                 CSSPropertyID::kFontSize,
                                 css_values::identifier(id),

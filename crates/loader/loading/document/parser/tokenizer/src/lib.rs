@@ -1,17 +1,12 @@
-//! Token and character stream processing shared by HTML parsing and scanning.
+//! The HTML tokenizer state machine. Streaming input and reusable token
+//! storage retain their identity across parser and scanner calls.
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
-#![feature(allocator_api)]
 
-pub mod entities;
-pub mod entity_search;
-pub mod entity_table;
-pub mod idioms;
-pub mod literal_buffer;
 pub mod markup;
 pub mod options;
-pub mod preprocessor;
-pub mod ranges;
-pub mod segmented_string;
-pub mod tags;
-pub mod token;
 pub mod tokenizer;
+
+pub use html_input::{
+    entities, entity_search, entity_table, preprocessor, stream as segmented_string,
+};
+pub use html_tokens::{buffer as literal_buffer, idioms, ranges, tags, token};

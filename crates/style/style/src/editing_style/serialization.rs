@@ -9,6 +9,7 @@ use crate::{
     serialization_style_query::{IsSerializationPercentage, SerializationRuleScope},
 };
 use cssom::editing_style::SerializationStyleOperation as SerializationOp;
+pub(super) use dom::persistent_document::CssValueFromFontSizeNumber;
 
 fn Empty(document: &dom::Document) -> ComputedPropertySet {
     ComputedPropertySet::new(Mode(document))
@@ -269,53 +270,6 @@ fn AddImplicit(
         }
     }
     Ok(())
-}
-/// html_font_element.cc:45–158. Preserve the signed relative-size and trailing
-/// junk behavior of the HTML algorithm, including checked integer overflow.
-pub(super) fn CssValueFromFontSizeNumber(input: &[u8]) -> Option<V> {
-    let mut position = 0;
-    while input
-        .get(position)
-        .is_some_and(|c| matches!(c, 9 | 10 | 12 | 13 | 32))
-    {
-        position += 1;
-    }
-    let sign = match input.get(position) {
-        Some(b'+') => {
-            position += 1;
-            1
-        }
-        Some(b'-') => {
-            position += 1;
-            -1
-        }
-        _ => 0,
-    };
-    let start = position;
-    while input.get(position).is_some_and(u8::is_ascii_digit) {
-        position += 1;
-    }
-    if start == position {
-        return None;
-    }
-    let mut value = std::str::from_utf8(&input[start..position])
-        .ok()?
-        .parse::<i32>()
-        .unwrap_or(0);
-    if sign == 1 {
-        value = value.checked_add(3).unwrap_or(value);
-    } else if sign == -1 {
-        value = 3i32.checked_sub(value).unwrap_or(value);
-    }
-    Some(match value.clamp(1, 7) {
-        1 => V::kXSmall,
-        2 => V::kSmall,
-        3 => V::kMedium,
-        4 => V::kLarge,
-        5 => V::kXLarge,
-        6 => V::kXxLarge,
-        _ => V::kXxxLarge,
-    })
 }
 fn Wrapping(
     engine: &mut DocumentStyleEngine,

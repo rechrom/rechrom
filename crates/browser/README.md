@@ -187,7 +187,13 @@ for the frame, document loader, parser, fetch, decode and transport slots.
 | `├─ DocumentEngines` | `—` | `browser/browser/src/page/document_engines.rs` | `DocumentEngines` |
 | `│  ├─ IDocumentEngine` | `browser/document/src/page_document.rs` | `browser/document/src/lib.rs` | `DocumentEngine` |
 | `│  ├─ IStyleEngine` | `style/style/src/engine.rs` | `style/style/src/engine.rs` | `DocumentStyleEngine` |
-| `│  └─ ILayoutEngine` | `layout/layout/src/engine_lifecycle.rs` | `layout/layout/src/engine.rs` | `LayoutEngine` |
+| `│  ├─ ILayoutEngine` | `layout/layout/src/engine_lifecycle.rs` | `layout/layout/src/engine.rs` | `LayoutEngine` |
+| `│  └─ IAnimationEngine` | `animation/animation/src/engine.rs` | `animation/animation/src/engine.rs` | `AnimationEngine` |
+| `│     ├─ IAnimationTimelineEngine` | `animation/animation_data/src/timeline.rs` | `animation/document_timeline/src/engine.rs` | `AnimationTimelineEngine` |
+| `│     ├─ ICSSAnimationEngine` | `animation/css/css_animations/src/engine.rs` | `animation/css/css_animations/src/engine.rs` | `CSSAnimationEngine` |
+| `│     │  ├─ ICSSTransitionEngine` | `animation/css/transitions/src/engine.rs` | `animation/css/transitions/src/engine.rs` | `CSSTransitionEngine` |
+| `│     │  └─ ICompositorAnimationPlanningEngine` | `animation/css/compositor_planning/src/engine.rs` | `animation/css/compositor_planning/src/engine.rs` | `CompositorAnimationPlanningEngine` |
+| `│     └─ IWebAnimationEngine` | `animation/web_animations/src/engine.rs` | `animation/web_animations/src/engine.rs` | `WebAnimationEngine` |
 | `├─ IPageLoaderEngine` | `loader/page_contracts/src/lib.rs` | `loader/page/src/browser.rs` | `BrowserLoader` |
 | `├─ IPaintEngine` | `paint/paint/src/paint_engine/engine_lifecycle.rs` | `paint/paint/src/paint_engine.rs` | `PaintEngine` |
 | `├─ ICompositorEngine` | `browser/browser/src/page/widget/main_compositor.rs` | `browser/browser/src/page/widget/main_compositor.rs` | `MainCompositor` |
@@ -228,6 +234,7 @@ let rendering = PageRendering::new(
 | `loader` | One `Box<dyn PageLoader>` consumed at Page startup. Each frame receives its own `Rc<dyn IFrameLoaderEngine>` and borrows its status through `FrameLoaderQueries`. |
 | `interaction` | An optional `InteractionModule` owns one boxed engine and its Page callbacks. The widget supplies its clock and preferences before input. |
 | `initial.document` | `Rc<dyn IDocumentEngine>` owns the initial DOM. The result of `for_document` must adopt the exact arena committed by the loader. |
+| `initial.animation` | A `Box<dyn IAnimationEngine>` owns one document's effects and clock. See [animation assembly](../animation/README.md) for the constructor and nested selections. |
 | `initial.style` | `Rc<RefCell<T>>` holds the style engine. The Page supplies its FontCache at attachment if the engine has no font selector. |
 | `initial.layout` | `Rc<RefCell<T>>` holds the layout engine and its resident tree. Each document gets an independent tree. |
 | `paint` | The supplied engine records the local root and its descendants into a PaintArtifact. Its document state resets on navigation. |
@@ -246,6 +253,12 @@ The names below refer to the public exports of `browser`.
 | `IDocumentLoaderEngine` | `default_document_loader_engine(fetcher)` returns a boxed instance |
 | `IResourceFetchEngine` | `page_resource_fetch_engine()` for initial Page binding or `default_resource_fetch_engine(context)` for a standalone document |
 | `IDocumentEngine` | `DocumentEngine` |
+| `IAnimationEngine` | `AnimationEngine` |
+| `IAnimationTimelineEngine` | `AnimationTimelineEngine` |
+| `ICSSAnimationEngine` | `CSSAnimationEngine` |
+| `ICSSTransitionEngine` | `CSSTransitionEngine` |
+| `ICompositorAnimationPlanningEngine` | `CompositorAnimationPlanningEngine` |
+| `IWebAnimationEngine` | `WebAnimationEngine` |
 | `IStyleEngine` | `StyleEngine` |
 | `IStyleSheetEngine` | `StyleSheetEngine` |
 | `IActiveStyleSheetsEngine` | `ActiveStyleSheetsEngine` |
@@ -267,7 +280,7 @@ The names below refer to the public exports of `browser`.
 | `IImplCompositorEngine` | `ImplCompositorEngine` |
 | `IRasterEngine` | `RasterEngine` |
 | `IVizEngine` | `VizEngine` |
-| `IRendererEngine<T>` | `RendererEngine<B>` for a backend with target `T` |
+| `IRendererEngine<T>` | [`RendererEngine<T>`](../renderer/README.md) with a culler and direct renderer |
 
 For document requests, `BrowserLoader::new` takes the frame attachment,
 initial fetcher, decoder and optional transport. The browser resolves open
@@ -297,7 +310,7 @@ host borrows the document engine as `&mut dyn DocumentParserDriver`.
 To supply a different engine, implement `browser::IStyleEngine`,
 `browser::ILayoutEngine` or `browser::IPaintEngine` and pass the instance
 in `Rc<RefCell<T>>` in the corresponding field. Page adapts it to the
-frame lifecycle. Style and layout implement `for_document` to create new
+frame lifecycle. Style, layout and animation implement `for_document` to create new
 state for each commit or child frame. Paint receives `ResetForDocument`
 on the existing instance.
 
@@ -893,8 +906,16 @@ again after shutdown.
 Each window shares its display across Pages. Set `browser_app::Options::display`
 to create a `DisplayEngines` on the display thread. Supply a
 `browser::IVizEngine` and a `browser::IRendererEngine<RenderTarget>`.
-A separate copy renderer keeps thumbnail draws from evicting visible passes.
+The [renderer assembly](../renderer/README.md#assembly) selects a culler
+and a direct renderer. The direct renderer receives a backend, a pass
+planner and a quad walk. A separate copy renderer keeps thumbnail draws
+from evicting visible passes.
 The host owns the OutputDevice. The default engines use Viz and Skia.
+
+Use [Viz assembly](../viz/README.md#select-the-engines) to replace a whole
+Surface or aggregation engine, or only its damage tracker or frame resolver.
+The window owns the scheduler. Set `browser_app::Options::display_scheduler`
+to supply a live instance before the presentation thread starts.
 
 Construct only the instances needed by the binary so the linker can discard
 unused implementations. A struct update that eagerly constructs a full browser
@@ -920,6 +941,7 @@ let rendering = browser::PageRendering::new(
         document,
         Some(Rc::new(RefCell::new(style))),
         Some(Rc::new(RefCell::new(layout))),
+        Box::new(browser::AnimationEngine::WithoutScript()),
     ),
     Box::new(browser::BrowserLoader::default()),
     None,
@@ -987,6 +1009,7 @@ let rendering = browser::PageRendering::new(
         document,
         Some(Rc::new(RefCell::new(style))),
         None,
+        Box::new(browser::AnimationEngine::WithoutScript()),
     ),
     Box::new(browser::BrowserLoader::default()),
     None,
@@ -1104,6 +1127,7 @@ let rendering = browser::PageRendering::new(
         document,
         Some(Rc::new(RefCell::new(style))),
         Some(Rc::new(RefCell::new(layout))),
+        Box::new(browser::AnimationEngine::WithoutScript()),
     ),
     Box::new(browser::BrowserLoader::default()),
     Some(Rc::new(RefCell::new(paint))),
@@ -1205,6 +1229,7 @@ let rendering = browser::PageRendering::new(
         document,
         Some(Rc::new(RefCell::new(style))),
         Some(Rc::new(RefCell::new(layout))),
+        Box::new(browser::AnimationEngine::WithoutScript()),
     ),
     Box::new(browser::BrowserLoader::default()),
     Some(Rc::new(RefCell::new(paint))),
@@ -1249,8 +1274,12 @@ The default `PrePaintEngine` accepts three instances from
 `paint::registry::pre_paint`. An `IPaintPropertyTreeBuilder` updates the
 current object's property slots through a borrowed `PaintPropertyUpdate`.
 An `IPaintInvalidator` compares geometry and manages delayed invalidations.
+[PaintInvalidator::new](../paint/prepaint/README.md#select-the-engines)
+accepts the selected object, box and table cell engines. It keeps those
+three instances across documents.
 An `ICullRectUpdater` decides infinite coverage and maps rects between
 property spaces, including for clean visits, direct transforms and drag images.
+Scroll admission checks the same updater's `HasScrolledEnough` decision.
 The walk owns the Layout leases, property store, sidecar writes and visit
 order. It resets all three instances before dropping the old document.
 Isolated SVG image documents have their own assembly.

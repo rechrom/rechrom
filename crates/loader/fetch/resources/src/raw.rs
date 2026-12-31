@@ -1,74 +1,13 @@
 //! RawResource::Fetch and ResourceFetcher's nonblocking loader ownership.
 //! Chromium raw_resource.cc:65-72; resource_fetcher.cc:2755-2828,
 //! 2582-2612/2683-2687. Every native raw request owns its original transfer.
-use crate::{ResourceFetchContext, ResourceLoadStatus, ResourceLoader};
+use crate::{ResourceFetchContext, ResourceLoadStatus, RawResource};
 use weborigin::content_security_policy::{
     CSPCheckHeaderType, CSPRedirectStatus, CSPReportingDisposition, CSPRequest,
 };
 use std::sync::Arc;
 use url_loader::{FetchKeepaliveRequestState, FetchMode, URLRequest};
 
-/// Source Resource object identity/status, not a URL callback or image client.
-pub struct RawResource {
-    loader: ResourceLoader,
-}
-impl RawResource {
-    /// A client of an admitted transfer. The fetch engine keeps polling the
-    /// original loader and retiring its quota even if this client goes away.
-    pub fn FromLoader(loader: &ResourceLoader) -> Self {
-        Self {
-            loader: ResourceLoader::FromShared(loader.Shared()),
-        }
-    }
-
-    pub fn Identity(&self) -> u64 {
-        self.loader.Identity()
-    }
-    pub fn Request(&self) -> Option<Arc<URLRequest>> {
-        self.loader.Request()
-    }
-    pub fn RegisterCancellationClient(
-        &self,
-        client: &std::rc::Rc<dyn crate::ResourceCancellationClient>,
-    ) {
-        self.loader.RegisterCancellationClient(client);
-    }
-    pub fn UnregisterCancellationClient(
-        &self,
-        client: &std::rc::Rc<dyn crate::ResourceCancellationClient>,
-    ) {
-        self.loader.UnregisterCancellationClient(client);
-    }
-    pub fn GetStatus(&self) -> ResourceLoadStatus {
-        self.loader.Status()
-    }
-    pub fn Error(&self) -> String {
-        self.loader.Error()
-    }
-    /// Quota rejection happens after WillSendRequest has published the ID.
-    pub fn RejectPrepared(mut loader: ResourceLoader, reason: &str) -> Self {
-        loader.FailPrepared(reason);
-        Self { loader }
-    }
-
-    pub fn FailedWithRequest(request: URLRequest, reason: impl ToString) -> Self {
-        let mut loader = ResourceLoader::Prepare(&request);
-        let reason = reason.to_string();
-        loader.FailPrepared(&reason);
-        browser_tracing::instant_with_text(
-            "resource",
-            "RawResourceAdmissionRejected",
-            &reason,
-            &[("resource_id", loader.Identity() as f64)],
-        );
-        Self { loader }
-    }
-    pub fn Failed(reason: impl ToString) -> Self {
-        Self {
-            loader: ResourceLoader::Failed(reason),
-        }
-    }
-}
 /// ResourceLoadObserver receives original immutable request values, identity
 /// and terminal state. It cannot mutate the fetcher's policy or transfer owner.
 pub trait RawResourceObserver {
@@ -99,7 +38,7 @@ impl ResourceFetchContext {
         if let Some(fetch) = request.fetch.as_mut() {
             // Retain only the source wake slot weakly. A detached network task
             // must not retain/call the Document's scheduler callback.
-            fetch.policy_effect_wake = self.wake_callback.borrow().as_ref().map(|wake| {
+            fetch.policy_effect_wake = self.WakeCallback().as_ref().map(|wake| {
                 let weak = Arc::downgrade(wake);
                 let detached = fetch.context_detached.clone();
                 Arc::new(move || {

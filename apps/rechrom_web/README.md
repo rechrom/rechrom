@@ -24,7 +24,7 @@ from the same build together.
 To create a local npm tarball run `npm pack` from the output directory.
 
 The Web build defaults to Rust `opt-level="s"`, ThinLTO and 16 codegen units.
-It keeps `skia`, `renderer_skia` and `renderer` at level 3 for the pixel loops.
+It keeps `skia` and the [renderer packages](../../crates/renderer/README.md) at level 3 for the pixel loops.
 Set `CARGO_PROFILE_RELEASE_OPT_LEVEL` or `CARGO_PROFILE_RELEASE_LTO` to
 override the Web defaults for a build.
 
@@ -971,6 +971,13 @@ and measures glyphs in a worker-local `OffscreenCanvas`. Skia caches the
 resulting alpha masks. There is no font enumeration, Local Font Access
 permission request or extra font download for this backend. The host needs
 fonts covering the scripts you want to display.
+
+Canvas does not expose a system font's line gap. On hosts supporting CSS
+`lh`, a worker asks the embedding document for the computed height of
+`1lh` on a hidden, empty element. Only the requested font and language
+cross that boundary. The worker caches up to 256 measurements and falls
+back to the Canvas ascent and descent if measurement is unavailable.
+File-backed fonts use the line gap from their OpenType tables.
 
 Rust embedders can inject a `browser_app::FontProvider` through
 `browser_app::Options::fonts`. With `None`, the platform selects its default,

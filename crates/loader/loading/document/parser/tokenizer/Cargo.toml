@@ -5,6 +5,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
-dom_values = { path = "../../../../../base/dom_values" }
+html_input = { path = "../html_input" }
+html_tokens = { path = "../html_tokens" }
 foundation = { path = "../../../../../base/foundation" }
 memory_allocator = { path = "../../../../../base/memory_allocator" }

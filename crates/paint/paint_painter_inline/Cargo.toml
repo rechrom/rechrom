@@ -15,7 +15,7 @@ paint_painter_base = { path = "../paint_painter_base" }
 [dev-dependencies]
 layout = { path = "../../layout/layout" }
 paint_input_types = { path = "../../layout/paint_input_types" }
-prepaint = { path = "../prepaint" }
+prepaint = { path = "../prepaint/prepaint" }
 # The line box test reaches the box family's region-capture recording
 # through the registry (inline_box_fragment_painter.cc).
 paint_painter_box = { path = "../paint_painter_box" }

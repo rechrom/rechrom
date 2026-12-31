@@ -27,7 +27,6 @@ viz_common = { path = "../../viz/viz_common" }
 cc_raster = { path = "../cc_raster" }
 foundation = { path = "../../base/foundation" }
 skia = { path = "../../base/skia" }
-getrandom = "0.4"
 
 [dev-dependencies]
 paint_input_types = { path = "../../layout/paint_input_types" }

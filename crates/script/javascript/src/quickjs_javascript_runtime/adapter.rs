@@ -1417,6 +1417,7 @@ impl Context {
         }
         let ctx = JS_NewContext(rt);
         assert!(!ctx.is_null(), "QuickJS context allocation");
+        assert!(JS_InstallLegacyFunctionCaller(ctx) > 0, "Function.prototype.caller");
         // V8 CompilationCache::LookupRegExp / PutRegExp: repeated RegExp
         // construction from the same source and flags reuses its bytecode.
         JS_EnableRegExpCompileCache(ctx, true);

@@ -1,13 +1,9 @@
-//! Default URL dispatcher. Scheme implementations are private; every caller
-//! uses the same URL request, response and operation interfaces.
+//! Route a URL to the selected service for its scheme.
 #![allow(non_snake_case)]
-use data_url::DecodeDataURL;
-use crate::{
-    file::FileURLLoad, http::HTTPURLLoad, memory::MemoryURLs,
-    metadata::invalid, ready::ReadyURLLoad,
-};
-use crate::{URLLoadOperation, URLLoader, URLRequest};
 use crate::http_transport::{HTTPRequestTransport, HTTPTransportOptions};
+use crate::{http::HTTPURLLoad, memory::MemoryURLs, metadata::invalid, ready::ReadyURLLoad};
+use crate::{URLLoadOperation, URLLoader, URLRequest};
+use data_url::DecodeDataURL;
 use std::io;
 
 // cpp: resource_loader/default_resource_loader.h:9
@@ -17,6 +13,7 @@ pub type DefaultURLLoaderOptions = HTTPTransportOptions;
 pub struct DefaultURLLoader {
     options: DefaultURLLoaderOptions,
     http: HTTPRequestTransport,
+    files: Box<dyn URLLoader + Send + Sync>,
     memory_urls: MemoryURLs,
     accept: crate::accept::AcceptHeaders,
 }
@@ -24,6 +21,16 @@ pub struct DefaultURLLoader {
 impl DefaultURLLoader {
     // cpp: resource_loader/default_resource_loader.cc:294-314
     pub fn new(options: DefaultURLLoaderOptions) -> io::Result<Self> {
+        let files = Box::new(file_url::FileURLLoader::new(options.max_response_bytes));
+        Self::with_files(options, files)
+    }
+
+    /// Use the same file service for whole responses and incremental reads.
+    /// The selected service owns file access and its response size limit.
+    pub fn with_files(
+        options: DefaultURLLoaderOptions,
+        files: Box<dyn URLLoader + Send + Sync>,
+    ) -> io::Result<Self> {
         let http = HTTPRequestTransport::new(options.clone())?;
         if options.connect_timeout_ms <= 0
             || options.timeout_ms < 0
@@ -36,6 +43,7 @@ impl DefaultURLLoader {
         Ok(Self {
             options,
             http,
+            files,
             memory_urls: MemoryURLs::default(),
             accept: crate::accept::AcceptHeaders::new(&["image/avif", "image/webp", "image/apng"]),
         })
@@ -87,10 +95,7 @@ impl URLLoader for DefaultURLLoader {
             )?));
         }
         if request.url.starts_with("file://") {
-            return Ok(Box::new(crate::file_stream::FileURLStream::new(
-                request.clone(),
-                self.options.max_response_bytes,
-            )?));
+            return self.files.LoadStream(request);
         }
         Ok(Box::new(url_loader::BufferedURLStream::new(
             self.Load(request)?,
@@ -110,13 +115,14 @@ impl URLLoader for DefaultURLLoader {
             }));
         }
         if request.url.starts_with("file://") {
-            return Ok(Box::new(FileURLLoad::new(
-                request.clone(),
-                self.options.max_response_bytes,
-            )?));
+            return self.files.Load(request);
         }
         if request.url.starts_with("http://") || request.url.starts_with("https://") {
-            return Ok(Box::new(HTTPURLLoad::new(request, &mut self.http, &self.accept)?));
+            return Ok(Box::new(HTTPURLLoad::new(
+                request,
+                &mut self.http,
+                &self.accept,
+            )?));
         }
         Err(invalid(format!("unsupported URL: {}", request.url)))
     }

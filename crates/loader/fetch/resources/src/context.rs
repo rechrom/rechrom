@@ -21,17 +21,15 @@ use std::{
 pub struct ResourceFetchContext {
     allocator: MemoryAllocator,
     decoded_fonts: MemoryAllocator,
-    pub(crate) response_bodies: MemoryAllocator,
+    loads: resource_load::LoadContext,
     encoded_images: MemoryAllocator,
     image_pixels: MemoryAllocator,
-    pub(crate) loader: Rc<RefCell<dyn URLLoader>>,
     decode: Rc<dyn IDecodeEngine>,
     document_url: RefCell<String>,
     document_referrer_policy: Rc<Cell<ReferrerPolicy>>,
     pub(crate) active: Cell<bool>,
     context_detached: Arc<std::sync::atomic::AtomicBool>,
     fetcher_task_runner: RefCell<Option<Rc<dyn crate::FetcherTaskRunner>>>,
-    pub(crate) wake_callback: RefCell<Option<URLWakeCallback>>,
     /// This fetcher's decode completion wake. The decode service is shared
     /// with every Document of the Page, but each Blink ResourceFetcher posts
     /// its completions to its own freezable task runner
@@ -48,8 +46,6 @@ pub struct ResourceFetchContext {
     >,
     raw_metrics: Arc<url_loader::FetchKeepaliveMetrics>,
     pub(crate) raw_observer: RefCell<Option<Rc<dyn crate::raw::RawResourceObserver>>>,
-    /// The FetchContext's resource timing slot (Context().AddResourceTiming).
-    pub(crate) resource_timing: Rc<crate::timing::ResourceTimingReporter>,
     /// The SVGImages this Document's fetches created. The decode service is
     /// shared with every Document of the Page (ForDocument); as each Blink
     /// ResourceFetcher's ImageResourceContents own their own SVGImage, this
@@ -65,25 +61,22 @@ impl ResourceFetchContext {
         allocator: MemoryAllocator,
     ) -> Self {
         Self {
-            response_bodies: allocator.child("ResponseBody"),
+            loads: resource_load::LoadContext::new(loader, allocator.child("ResponseBody")),
             encoded_images: allocator.child("EncodedImages"),
             image_pixels: allocator.child("ImagePixels"),
             decoded_fonts: Default::default(),
             allocator,
-            loader,
             decode,
             document_url: RefCell::new(document_url),
             document_referrer_policy: Rc::new(Cell::new(ReferrerPolicy::default())),
             active: Cell::new(true),
             context_detached: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             fetcher_task_runner: RefCell::new(None),
-            wake_callback: RefCell::new(None),
             decode_wake: Default::default(),
             next_image_id: Rc::new(Cell::new(1)),
             platform_images: Rc::new(RefCell::new(HashMap::new())),
             raw_metrics: Arc::new(Default::default()),
             raw_observer: RefCell::new(None),
-            resource_timing: Rc::new(Default::default()),
             owned_document_images: RefCell::new(std::collections::BTreeSet::new()),
         }
     }
@@ -113,42 +106,47 @@ impl ResourceFetchContext {
     pub fn ForDocument(&self, document_url: String) -> Self {
         Self {
             allocator: self.allocator.clone(),
-            response_bodies: self.response_bodies.clone(),
+            loads: self.loads.ForDocument(),
             encoded_images: self.encoded_images.clone(),
             image_pixels: self.image_pixels.clone(),
             decoded_fonts: self.decoded_fonts.clone(),
-            loader: self.loader.clone(),
             decode: self.decode.clone(),
             document_url: RefCell::new(document_url),
             document_referrer_policy: Rc::new(Cell::new(ReferrerPolicy::default())),
             active: Cell::new(true),
             context_detached: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             fetcher_task_runner: RefCell::new(self.fetcher_task_runner.borrow().clone()),
-            wake_callback: RefCell::new(self.wake_callback.borrow().clone()),
             decode_wake: std::sync::Arc::new(std::sync::Mutex::new(
-                self.wake_callback.borrow().clone(),
+                self.loads.WakeCallback(),
             )),
             next_image_id: self.next_image_id.clone(),
             platform_images: self.platform_images.clone(),
             raw_metrics: self.raw_metrics.clone(),
             raw_observer: RefCell::new(self.raw_observer.borrow().clone()),
-            resource_timing: Rc::new(Default::default()),
             owned_document_images: RefCell::new(std::collections::BTreeSet::new()),
         }
     }
 
+    pub fn Loads(&self) -> &resource_load::LoadContext {
+        &self.loads
+    }
+
+    pub fn PrepareRawLoad(&self, request: &URLRequest) -> crate::ResourceLoader {
+        self.loads.PrepareRawLoad(request)
+    }
+
     /// Use the same transport for document streams and subresource loads.
     pub fn Transport(&self) -> Rc<RefCell<dyn URLLoader>> {
-        self.loader.clone()
+        self.loads.Transport()
     }
 
     pub fn SetWakeCallback(&self, callback: URLWakeCallback) {
-        *self.wake_callback.borrow_mut() = Some(callback.clone());
+        self.loads.SetWakeCallback(callback.clone());
         *self.decode_wake.lock().unwrap_or_else(|e| e.into_inner()) = Some(callback);
     }
 
     pub fn WakeCallback(&self) -> Option<URLWakeCallback> {
-        self.wake_callback.borrow().clone()
+        self.loads.WakeCallback()
     }
 
     /// Detach this context only. Already dispatched keepalive requests
@@ -157,7 +155,7 @@ impl ResourceFetchContext {
         self.context_detached
             .store(true, std::sync::atomic::Ordering::Release);
         self.active.set(false);
-        self.resource_timing.SetContext(None);
+        self.loads.SetTimingContext(None);
         *self.decode_wake.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
@@ -213,9 +211,9 @@ impl ResourceFetchContext {
     /// frame installs it; `None` (and ClearFetchContext) stops reporting.
     pub fn SetResourceTimingContext(
         &self,
-        context: Option<Rc<dyn crate::timing::ResourceTimingContext>>,
+        context: Option<Rc<dyn crate::ResourceTimingContext>>,
     ) {
-        self.resource_timing.SetContext(context);
+        self.loads.SetTimingContext(context);
     }
 
     pub fn NormalizeRequest(&self, mut request: URLRequest) -> URLRequest {
@@ -245,7 +243,7 @@ impl ResourceFetchContext {
     /// queued.  Re-posting through the embedding callback preserves those
     /// task identities instead of relying on an unrelated frame or timer.
     pub fn RequestWake(&self) {
-        let callback = self.wake_callback.borrow().clone();
+        let callback = self.loads.WakeCallback();
         if let Some(callback) = callback {
             callback();
         }

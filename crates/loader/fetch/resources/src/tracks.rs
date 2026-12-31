@@ -1,7 +1,7 @@
 //! RawResource::FetchTextTrack (raw_resource.cc:80-87) over the original
 //! Fetch/CORS transport, with RawResourceClient streaming and cancellation.
 use crate::{
-    raw::RawRequestKind, loader::NextResourceLoadIdentity, RawResource,
+    raw::RawRequestKind, RawResource,
     ResourceFetchContext, ResourceLoadStatus,
 };
 use std::{
@@ -37,12 +37,12 @@ impl TextTrackResource {
         let (id, request, stream, status, blocked_owner) =
             match context.PrepareRawResourceRequest(request, RawRequestKind::TextTrack) {
                 Ok(request) => {
-                    let id = NextResourceLoadIdentity();
+                    let id = resource_load::NextResourceLoadIdentity();
                     let request = Arc::new(request);
                     if let Some(observer) = context.raw_observer.borrow().clone() {
                         observer.WillSendRequest(id, &request);
                     }
-                    match context.loader.borrow_mut().LoadStream(&request) {
+                    match context.Transport().borrow_mut().LoadStream(&request) {
                         Ok(stream) => (
                             id,
                             request,
@@ -71,7 +71,7 @@ impl TextTrackResource {
             notified: Cell::new(false),
             _blocked: blocked_owner,
         });
-        if let Some(wake) = context.wake_callback.borrow().clone() {
+        if let Some(wake) = context.WakeCallback() {
             resource.SetWakeCallback(wake);
         }
         resource

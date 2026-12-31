@@ -40,6 +40,23 @@ pub enum RequestDestination {
     kReport,
 }
 
+impl RequestDestination {
+    // cpp: resource_loader/default_resource_loader.cc:75-88
+    pub fn DefaultMimeType(self) -> &'static str {
+        match self {
+            RequestDestination::kDocument => "text/html",
+            RequestDestination::kStyleSheet => "text/css",
+            RequestDestination::kScript => "text/javascript",
+            RequestDestination::kImage
+            | RequestDestination::kVideo
+            | RequestDestination::kTrack
+            | RequestDestination::kFetch
+            | RequestDestination::kReport
+            | RequestDestination::kFont => "application/octet-stream",
+        }
+    }
+}
+
 /// Fetch scheduling intent supplied by the script owner. Async/defer/module
 /// requests do not block the HTML parser (Blink FetchParameters::kLazyLoad).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

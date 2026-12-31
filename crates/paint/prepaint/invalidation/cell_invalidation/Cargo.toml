@@ -1,0 +1,9 @@
+[package]
+name = "cell_invalidation"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+foundation = { path = "../../../../base/foundation" }
+layout = { path = "../../../../layout/layout" }
+paint_input_types = { path = "../../../../layout/paint_input_types" }

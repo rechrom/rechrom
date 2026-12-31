@@ -1,0 +1,20 @@
+[package]
+name = "http_exchange"
+description = "Apply shared HTTP admission, metadata, access and redirect rules to a single-hop transport"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+url_loader = { path = "../url_loader" }
+cookies = { path = "../cookies" }
+cors = { path = "../cors" }
+network_transport = { path = "../../../base/network_transport" }
+weborigin = { path = "../../../base/weborigin" }
+navigation_history = { path = "../../../base/navigation_history" }
+browser_tracing = { path = "../../../base/tracing" }
+base64 = "0.22"
+bytes = "1"
+http = "1"
+percent-encoding = "2"
+url = "2.5.8"
+tokio = { version = "1", features = ["sync", "macros"] }

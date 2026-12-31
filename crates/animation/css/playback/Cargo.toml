@@ -1,0 +1,8 @@
+[package]
+name = "playback"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+animation_data = { path = "../../animation_data" }
+web_animations = { path = "../../web_animations" }

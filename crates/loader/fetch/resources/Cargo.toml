@@ -11,7 +11,7 @@ weborigin = { path = "../../../base/weborigin" }
 image_codec = { path = "../../decode/image_codec" }
 executor = { path = "../../../base/executor" }
 web_font_base = { path = "../../../text/web_font_base" }
-foundation = { path = "../../../base/foundation" }
+resource_load = { path = "../resource_load" }
 browser_tracing = { path = "../../../base/tracing" }
 url_loader = { path = "../../network/url_loader" }
 image_resource = { path = "../../../base/image_resource" }

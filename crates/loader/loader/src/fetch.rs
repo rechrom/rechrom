@@ -1,7 +1,7 @@
 //! Page and standalone assembly for platform/loader/fetch.
 use std::rc::Rc;
 
-pub use crate::context::{
+pub use document_fetch::{
     DocumentRequestOrigin, FetchClientSettings, FetchContext, FrameFetchSecurity,
     FrameFetchSecurityForChildFrame, RawResourceFetchOptions,
 };

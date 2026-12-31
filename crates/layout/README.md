@@ -876,7 +876,7 @@ old `layoutng_*` source-package names at the repository boundary.
   `global_paint_export.rs` owns canvas and main-thread-scroll facts,
   and `sticky_paint_export.rs` owns sticky constraint projection.
   Logical-parent occurrences and sliced-inline stitching are resolved by
-  PrePaint (`pre_paint_tree_walk.rs`, `inline_stitched_decoration.rs`) and
+  PrePaint ([walk.rs](../paint/prepaint/prepaint/src/walk.rs), `inline_stitched_decoration.rs`) and
   the client-rect walk, not per publication. The successful layout
   transaction's preorder source
   collection and sticky update are grouped with their trace phase in

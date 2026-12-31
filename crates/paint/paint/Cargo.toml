@@ -34,4 +34,4 @@ paint_painter_svg = { path = "../paint_painter_svg" }
 paint_painter_table = { path = "../paint_painter_table" }
 paint_shape = { path = "../paint_shape" }
 paint_walk = { path = "../paint_walk" }
-prepaint = { path = "../prepaint" }
+prepaint = { path = "../prepaint/prepaint" }

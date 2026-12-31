@@ -18,4 +18,4 @@ paint_artifact = { path = "../paint_artifact" }
 # conversion (paint_record_builder.cc).
 paint_chunk_conversion = { path = "../paint_chunk_conversion" }
 paint_input_types = { path = "../../layout/paint_input_types" }
-prepaint = { path = "../prepaint" }
+prepaint = { path = "../prepaint/prepaint" }

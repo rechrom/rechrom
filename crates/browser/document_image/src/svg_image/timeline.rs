@@ -5,7 +5,7 @@
 
 use super::IsolatedSVGDocument;
 use animation::{
-    AnimationCascadeOrigin, AnimationEffect, AnimationEngine, AnimationMutation, AnimationOutput,
+    AnimationCascadeOrigin, AnimationEffect, IAnimationEngine, AnimationMutation, AnimationOutput,
     DocumentMutation,
 };
 use dom::DOM;
@@ -13,7 +13,7 @@ use std::io;
 use std::time::{Duration, Instant};
 
 pub(super) struct ImageTimeline {
-    engine: AnimationEngine,
+    engine: Box<dyn IAnimationEngine>,
     origin: Instant,
     needs_frame: bool,
 }
@@ -35,7 +35,7 @@ impl IsolatedSVGDocument {
                 Some(timeline) => timeline,
                 None => {
                     let mut timeline = Box::new(ImageTimeline {
-                        engine: AnimationEngine::WithoutScript(),
+                        engine: self.animation.for_document(),
                         origin: Instant::now(),
                         needs_frame: false,
                     });

@@ -20,18 +20,26 @@ pub(super) const PACKAGES: &[(&str, &str)] = &[
     ("loading/document/parser/document_parser", "document_parser"),
     ("loading/document/parser/html_parser", "html_parser"),
     ("loading/document/parser/html", "html"),
+    ("loading/document/parser/html_scanner", "html_scanner"),
     ("loading/document/parser/tokenizer", "tokenizer"),
+    ("loading/document/parser/html_tokens", "html_tokens"),
+    ("loading/document/parser/html_input", "html_input"),
     ("loading/document/parser/xml_parser", "xml_parser"),
     ("fetch/fetcher", "fetcher"),
     ("fetch/resources", "resources"),
+    ("fetch/document_fetch", "document_fetch"),
+    ("fetch/resource_load", "resource_load"),
     ("decode/decoder", "decoder"),
     ("decode/decode_jobs", "decode_jobs"),
     ("decode/image_codec", "image_codec"),
+    ("decode/avif_decoder", "avif_decoder"),
     ("image_decoders", "image_decoders"),
     ("network/url_loader", "url_loader"),
     ("network/data_url", "data_url"),
+    ("network/file_url", "file_url"),
     ("network/cors", "cors"),
     ("network/http_client", "http_client"),
+    ("network/http_exchange", "http_exchange"),
     ("network/xhr_contracts", "xhr_contracts"),
     ("network/xhr", "xhr"),
     ("network/transport", "transport"),
@@ -85,6 +93,7 @@ const TREE: &[&str] = &[
     "│  ├─ DocumentImageDecoder",
     "│  └─ IWebFontEngine",
     "├─ URLLoader",
+    "│  └─ file: URLLoader",
     "└─ XMLHttpRequestTransport",
     "WebSocketTransport",
 ];
@@ -147,6 +156,15 @@ fn loader_assembly_matches_modules() {
         .map(|row| row.split('`').nth(1).unwrap())
         .collect();
     assert_eq!(tree, TREE, "Loader constructor tree changed");
+
+    // The dispatcher takes an implementation of the same URLLoader contract.
+    // Check the file implementation and selection independently of Page's slot.
+    check_binding("URLLoader", "file_url", "file_url::FileURLLoader::new");
+    check_binding(
+        "URLLoader",
+        "transport::dispatcher",
+        "transport::dispatcher::DefaultURLLoader::with_files",
+    );
 
     let mut contracts = BTreeMap::new();
     for &(package, _) in PACKAGES {
@@ -273,6 +291,11 @@ fn check_binding(interface: &str, implementation: &str, entry: &str) {
                 "Rc<dyn IDecodeEngine>",
                 "String",
             ],
+        ),
+        "URLLoader" if implementation == "file_url" => ("FileURLLoader", &["usize"]),
+        "URLLoader" if entry.ends_with("::with_files") => (
+            "DefaultURLLoader",
+            &["DefaultURLLoaderOptions", "Box<dyn URLLoader + Send + Sync>"],
         ),
         "URLLoader" => ("DefaultURLLoader", &["DefaultURLLoaderOptions"]),
         "ImageDecoder" => ("SkiaImageDecoder", &[]),

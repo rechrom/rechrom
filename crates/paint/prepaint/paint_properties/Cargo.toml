@@ -1,0 +1,20 @@
+[package]
+name = "paint_properties"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+memory_allocator = { path = "../../../base/memory_allocator" }
+style_values = { path = "../../../base/style_values" }
+gfx = { path = "../../../base/gfx" }
+font_engine = { path = "../../../text/font_engine" }
+foundation = { path = "../../../base/foundation" }
+image_resource = { path = "../../../base/image_resource" }
+layout_style = { path = "../../../layout/layout_style" }
+layout_style_paint = { path = "../../../layout/layout_style_paint" }
+layout_geometry = { path = "../../../layout/layout_geometry" }
+layout = { path = "../../../layout/layout" }
+paint_input_types = { path = "../../../layout/paint_input_types" }
+paint_artifact = { path = "../../paint_artifact" }
+paint_shape = { path = "../../paint_shape" }
+prepaint_data = { path = "../prepaint_data" }

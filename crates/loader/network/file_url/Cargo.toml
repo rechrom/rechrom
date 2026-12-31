@@ -1,0 +1,9 @@
+[package]
+name = "file_url"
+description = "Read local file URLs in bounded buffered and streaming operations"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+url_loader = { path = "../url_loader" }
+percent-encoding = "2"

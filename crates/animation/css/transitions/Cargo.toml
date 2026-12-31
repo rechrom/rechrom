@@ -1,0 +1,12 @@
+[package]
+name = "transitions"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+animation_data = { path = "../../animation_data" }
+browser_tracing = { path = "../../../base/tracing" }
+cssom = { path = "../../../dom/cssom" }
+foundation = { path = "../../../base/foundation" }
+playback = { path = "../playback" }
+web_animations = { path = "../../web_animations" }

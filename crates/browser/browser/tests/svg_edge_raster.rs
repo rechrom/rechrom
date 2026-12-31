@@ -96,7 +96,7 @@ fn render(page: &Page, label: &str) -> Vec<u32> {
         200,
         1.0,
         &mut result,
-        renderer_skia::PixelFormat::Rgba8888,
+        software_renderer::PixelFormat::Rgba8888,
         320,
     )
     .unwrap();
@@ -200,7 +200,7 @@ fn gradient_dither_phase_is_invariant_through_picture_layer_raster() {
             200,
             1.0,
             &mut composited,
-            renderer_skia::PixelFormat::Rgba8888,
+            software_renderer::PixelFormat::Rgba8888,
             320,
         )
         .unwrap();
@@ -319,7 +319,7 @@ fn clipped_asset_edges_match_at_device_scales_fractional_placement_and_backgroun
                         height,
                         scale,
                         &mut pixels,
-                        renderer_skia::PixelFormat::Rgba8888,
+                        software_renderer::PixelFormat::Rgba8888,
                         width as usize,
                     )
                     .unwrap();
