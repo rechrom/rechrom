@@ -204,3 +204,66 @@ fn injected_http_sends_one_prepared_exchange_per_hop() {
     assert_eq!(requests[1].method(), "GET");
     assert!(requests[1].body().is_empty());
 }
+
+#[test]
+fn websocket_override_keeps_the_same_http_backend() {
+    use crate::websocket::*;
+    use crate::xhr_transport::CreateHTTPXMLHttpRequestTransport;
+
+    #[derive(Debug, Default)]
+    struct Service(AtomicUsize);
+
+    struct Connection(Mutex<Option<WebSocketEvent>>);
+    impl WebSocketConnection for Connection {
+        fn Send(&self, _: WebSocketSend) {}
+        fn Poll(&self) -> Option<WebSocketEvent> {
+            self.0.lock().unwrap().take()
+        }
+        fn HasEvent(&self) -> bool {
+            self.0.lock().unwrap().is_some()
+        }
+        fn SetWakeCallback(&self, _: URLWakeCallback) {}
+    }
+    impl WebSocketTransport for Service {
+        fn connect(&self, request: WebSocketRequest) -> io::Result<Box<dyn WebSocketConnection>> {
+            if self.0.fetch_add(1, Ordering::Relaxed) == 0 {
+                return Err(io::Error::other("rejected connection"));
+            }
+            let event = WebSocketEvent::TextMessage(request.url);
+            Ok(Box::new(Connection(Mutex::new(Some(event)))))
+        }
+    }
+
+    let wire = Arc::new(Wire::default());
+    let mut options = HTTPTransportOptions {
+        backend: NetworkTransport::same_origin("https://example.test", wire.clone()).unwrap(),
+        ..Default::default()
+    };
+    let request = WebSocketRequest {
+        url: "wss://example.test/events".into(),
+        ..Default::default()
+    };
+    let err = StartWebSocket(request.clone(), &options).err().unwrap();
+    assert_eq!(err.kind(), io::ErrorKind::Unsupported);
+
+    let service = Arc::new(Service::default());
+    options.backend = options.backend.with_websocket(service.clone());
+    let mut client = CreateHTTPXMLHttpRequestTransport(&options).unwrap();
+    let err = client.StartWebSocket(request.clone()).err().unwrap();
+    assert_eq!(err.to_string(), "rejected connection");
+    let first = client.StartWebSocket(request.clone()).unwrap();
+    let second = StartWebSocket(request.clone(), &options).unwrap();
+    assert!(matches!(first.Poll(), Some(WebSocketEvent::TextMessage(url)) if url == request.url));
+    assert!(!first.HasEvent() && second.HasEvent());
+    assert!(wire.requests.lock().unwrap().is_empty());
+
+    let response = client
+        .Start(&get("redirect"))
+        .unwrap()
+        .Poll()
+        .unwrap()
+        .unwrap();
+    assert_eq!(response.final_url, "https://example.test/ok");
+    assert_eq!(wire.requests.lock().unwrap().len(), 2);
+    assert_eq!(service.0.load(Ordering::Relaxed), 3);
+}

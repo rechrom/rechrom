@@ -186,7 +186,7 @@ for the frame, document loader, parser, fetch, decode and transport slots.
 | `PageRendering` | `—` | `browser/browser/src/page/page_rendering.rs` | `PageRendering` |
 | `├─ DocumentEngines` | `—` | `browser/browser/src/page/document_engines.rs` | `DocumentEngines` |
 | `│  ├─ IDocumentEngine` | `browser/document/src/page_document.rs` | `browser/document/src/lib.rs` | `DocumentEngine` |
-| `│  ├─ IStyleEngine` | `style/style/src/document_style_engine/engine_lifecycle.rs` | `style/style/src/document_style_engine.rs` | `DocumentStyleEngine` |
+| `│  ├─ IStyleEngine` | `style/style/src/engine.rs` | `style/style/src/engine.rs` | `DocumentStyleEngine` |
 | `│  └─ ILayoutEngine` | `layout/layout/src/engine_lifecycle.rs` | `layout/layout/src/engine.rs` | `LayoutEngine` |
 | `├─ IPageLoaderEngine` | `loader/page_contracts/src/lib.rs` | `loader/page/src/browser.rs` | `BrowserLoader` |
 | `├─ IPaintEngine` | `paint/paint/src/paint_engine/engine_lifecycle.rs` | `paint/paint/src/paint_engine.rs` | `PaintEngine` |

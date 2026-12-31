@@ -4,7 +4,8 @@ use super::Calls;
 use dom::{document_policy::DocumentPolicyFeatureState, Document};
 use html_parser::{
     document_parser::{
-        DocumentParser, HTMLParserEngine, IHTMLParserEngine, ScriptableDocumentParser,
+        DocumentParser, DocumentParserEngine, HTMLParserEngine, IDocumentParserEngine,
+        IHTMLParserEngine, ScriptableDocumentParser, SelectedParser, XMLParserEngine,
     },
     html_parser::ParserSynchronizationPolicy,
     HTMLParserHost,
@@ -20,7 +21,34 @@ use loader::{
 };
 use std::{io, rc::Rc};
 
-pub(super) struct ObservedParser(pub Rc<Calls>);
+pub(super) struct ObservedSelection {
+    inner: DocumentParserEngine,
+    calls: Rc<Calls>,
+}
+
+impl ObservedSelection {
+    pub(super) fn new(calls: Rc<Calls>) -> Self {
+        Self {
+            inner: DocumentParserEngine::new(
+                Box::new(ObservedParser(calls.clone())),
+                Box::new(XMLParserEngine),
+            ),
+            calls,
+        }
+    }
+}
+
+impl IDocumentParserEngine for ObservedSelection {
+    fn SelectParser(&self, mime: &str) -> io::Result<SelectedParser<'_>> {
+        self.calls.selections.borrow_mut().push(mime.to_owned());
+        if self.calls.reject_selection.replace(false) {
+            return Err(io::Error::other("rejected parser selection"));
+        }
+        self.inner.SelectParser(mime)
+    }
+}
+
+struct ObservedParser(Rc<Calls>);
 
 impl IHTMLParserEngine for ObservedParser {
     fn CreateParser(

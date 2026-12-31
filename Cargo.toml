@@ -138,6 +138,8 @@ members = [
     "crates/loader/image_decoders",
     "crates/loader/network/url_loader",
     "crates/loader/network/transport",
+    "crates/loader/network/websocket",
+    "crates/loader/network/native_websocket",
     "crates/loader/network/cookies",
     "crates/loader/network/filename",
     "vendor/xml",

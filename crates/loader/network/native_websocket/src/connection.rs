@@ -9,8 +9,6 @@ use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
 use url::Url;
 
-use crate::URLWakeCallback;
-
 /// The GUID RFC 6455 4.2.2 appends to Sec-WebSocket-Key.
 const kWebSocketGuid: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 /// The largest response head the handshake reads
@@ -93,26 +91,22 @@ impl Drop for NativeChannel {
     }
 }
 
-/// WebSocket::Connect over the network context of `options` (its user
-/// agent, accept language, cookie store and connect timeout).
-pub fn StartWebSocket(
-    request: WebSocketRequest,
-    options: &HTTPTransportOptions,
-    provider: Arc<dyn HTTPPoolProvider>,
-) -> io::Result<WebSocketChannel> {
-    let executor = crate::http_transport::http_request::runtime()?;
-    let (commands, receiver) = mpsc::unbounded_channel();
-    let shared = Arc::new(Shared::default());
-    let task_shared = shared.clone();
-    let options = options.clone();
-    let task = executor.spawn(async move {
-        Run(request, options, receiver, task_shared, provider).await;
-    });
-    Ok(WebSocketChannel(Box::new(NativeChannel {
-        commands,
-        shared,
-        task,
-    })))
+impl WebSocketTransport for NativeWebSockets {
+    fn connect(&self, request: WebSocketRequest) -> io::Result<Box<dyn WebSocketConnection>> {
+        let (commands, receiver) = mpsc::unbounded_channel();
+        let shared = Arc::new(Shared::default());
+        let task_shared = shared.clone();
+        let options = self.options.clone();
+        let provider = self.provider.clone();
+        let task = self.executor.spawn(async move {
+            Run(request, options, receiver, task_shared, provider).await;
+        });
+        Ok(Box::new(NativeChannel {
+            commands,
+            shared,
+            task,
+        }))
+    }
 }
 
 /// base::RandBytes for the handshake key and the frame masks: each 64-bit
@@ -259,7 +253,7 @@ struct Established {
 
 async fn Connect(
     url: &Url,
-    options: &HTTPTransportOptions,
+    options: &HandshakeOptions,
     provider: &dyn HTTPPoolProvider,
 ) -> Result<Box<dyn Duplex>, String> {
     let host = url
@@ -292,7 +286,7 @@ async fn Connect(
 async fn Handshake(
     request: &WebSocketRequest,
     url: &Url,
-    options: &HTTPTransportOptions,
+    options: &HandshakeOptions,
     provider: &dyn HTTPPoolProvider,
 ) -> Result<Established, String> {
     let mut stream = Connect(url, options, provider).await?;
@@ -329,17 +323,17 @@ async fn Handshake(
     // URLRequestHttpJob's cookie header for the handshake request, against
     // the http(s) form of the URL.
     let cookie_url = CookieURL(url);
-    let cookie_options = crate::cookies::CookieOptions::ForHTTP(match &request.site_for_cookies {
-        Some((scheme, host)) => crate::cookies::ComputeSameSiteContext(
+    let cookie_options = cookies::CookieOptions::ForHTTP(match &request.site_for_cookies {
+        Some((scheme, host)) => cookies::ComputeSameSiteContext(
             cookie_url.as_ref().map_or(url.as_str(), Url::as_str),
             Some((scheme.as_str(), host.as_str())),
         ),
-        None => crate::cookies::SameSiteCookieContext::CrossSite,
+        None => cookies::SameSiteCookieContext::CrossSite,
     });
     if let (Some(store), Some(cookie_url)) = (&options.cookie_store, &cookie_url) {
         let cookies = store.GetCookieListWithOptions(cookie_url, &cookie_options);
         if !cookies.is_empty() {
-            let line = crate::cookies::CanonicalCookie::BuildCookieLine(&cookies);
+            let line = cookies::CanonicalCookie::BuildCookieLine(&cookies);
             if !line.contains(['\r', '\n']) {
                 head.push_str(&format!("Cookie: {line}\r\n"));
             }
@@ -386,14 +380,14 @@ async fn Handshake(
         let server_time = response
             .Values("date")
             .next()
-            .and_then(crate::cookies::ParseCookieExpirationTime);
+            .and_then(cookies::ParseCookieExpirationTime);
         for line in response.Values("set-cookie") {
-            if let Some(cookie) = crate::cookies::CanonicalCookie::Create(
+            if let Some(cookie) = cookies::CanonicalCookie::Create(
                 cookie_url,
                 line,
                 store.CurrentTime(),
                 server_time,
-                crate::cookies::CookieSourceType::HTTP,
+                cookies::CookieSourceType::HTTP,
             ) {
                 store.SetCanonicalCookie(cookie, cookie_url, &cookie_options);
             }
@@ -769,7 +763,7 @@ impl Connection {
 /// channel is dropped.
 async fn Run(
     request: WebSocketRequest,
-    options: HTTPTransportOptions,
+    options: HandshakeOptions,
     mut commands: mpsc::UnboundedReceiver<WebSocketSend>,
     shared: Arc<Shared>,
     provider: Arc<dyn HTTPPoolProvider>,

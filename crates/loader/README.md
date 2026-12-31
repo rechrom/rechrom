@@ -32,6 +32,11 @@ of the default, and injection means a selected instance reaches execution.
 | `│  ├─ DocumentImageDecoder` | ✅ | ✅ | ✅ |
 | `│  └─ IWebFontEngine` | ✅ | ✅ | ✅ |
 | `└─ URLLoader` | ✅ | ✅ | ✅ |
+| `WebSocketTransport` | ✅ | ✅ | ✅ |
+
+The two roots have different owners. The Page selects its loader. The
+network context selects a [message service](#selecting-the-websocket-service)
+alongside HTTP. A WebSocket does not go through the Page’s URL loader.
 
 The [Page](../browser/browser/src/page/page_rendering.rs) accepts one boxed
 `IPageLoaderEngine`, exported by the browser as `PageLoader`.
@@ -83,6 +88,8 @@ lead to the manifest and the code that uses the selected dependency.
 | [`document_loader`](loading/document/document_loader/Cargo.toml) | A document built from a response stream | `parser_contracts` provides `IDocumentParserEngine` | [document_loader_with_parser](loading/document/document_loader/src/assembly.rs) |
 | [`document_parser`](loading/document/parser/document_parser/Cargo.toml) | A parser selected by MIME type | `html`, `xml_parser` | [DocumentParserEngine::new](loading/document/parser/document_parser/src/lib.rs) |
 | [`html`](loading/document/parser/html/Cargo.toml) | A DOM built incrementally from HTML | `tokenizer` | [HTMLDocumentParserState](loading/document/parser/html/src/document.rs) |
+| [`transport`](network/transport/Cargo.toml) | One network context with independently selected HTTP and WebSocket services | `websocket`, plus `native_websocket` on native targets | [Service selection](network/transport/src/websocket.rs) |
+| [`native_websocket`](network/native_websocket/Cargo.toml) | A message service using the embedding’s pool provider and cookie store | `websocket`, `cookies`, `network_transport` | [NativeWebSockets::new](network/native_websocket/src/lib.rs) |
 
 The frame selects the document loader. The loop calls it through its
 interface. To verify this distinction, compare the direct dependencies
@@ -114,6 +121,7 @@ checks](#assembly-checks) cover which installed instances receive calls.
 | `LoaderDocumentPipeline` | `loader_contracts` | `script_runner::document_pipeline` | `script_runner::document_pipeline::ParserServices::CreateDocumentPipeline` |
 | `IResourceFetchEngine` | `resources::assembly` | `fetcher::engine` | `fetcher::engine::ResourceFetcher::WithDecodeEngine` |
 | `URLLoader` | `url_loader::loader` | `transport::dispatcher` | `transport::dispatcher::DefaultURLLoader::new` |
+| `WebSocketTransport` | `websocket` | `native_websocket::connection` | `native_websocket::NativeWebSockets::new` |
 | `IDecodeEngine` | `decode_jobs::assembly` | `decoder` | `decoder::DecodeEngine::new` |
 | `ImageDecoder` | `image_codec` | `image_decoders::skia_image_decoder` | `image_decoders::skia_image_decoder::SkiaImageDecoder` |
 | `DocumentImageDecoder` | `image_resource` | `document_image::svg_image` | `document_image::svg_image::SVGImageDecoder::new` |
@@ -153,7 +161,9 @@ to [`page`](page/src/lib.rs) and [`page_contracts`](page_contracts/src/lib.rs).
 | [`decode/decode_jobs`](decode/decode_jobs/src/lib.rs) | platform/loader/fetch, FontResource | IDecodeEngine, decode jobs, cancellation and completion wake |
 | [`decode/decoder`](decode/decoder/src/lib.rs) | platform/graphics, SVGImage, video, fonts | DecodeEngine, codec selection and resident document images |
 | [`network/url_loader`](network/url_loader/src/loader.rs) | services/network/public | URLLoader, request and response values, operation and stream contracts, fetch policy |
-| [`network/transport`](network/transport/src/dispatcher.rs) | services/network, net | DefaultURLLoader for HTTP, file, data and memory, HTTP transport, XHR and WebSocket |
+| [`network/transport`](network/transport/src/dispatcher.rs) | services/network, net | DefaultURLLoader for HTTP, file, data and memory, HTTP transport, XHR and WebSocket selection |
+| [`network/websocket`](network/websocket/src/lib.rs) | WebSocketChannel | Open and drive one connection through the selected WebSocketTransport |
+| [`network/native_websocket`](network/native_websocket/src/lib.rs) | services/network/WebSocket | Handshake, message framing and close on the network executor |
 | [`network/cookies`](network/cookies/src/lib.rs) | net/cookies | Cookie validation, storage and access |
 | [`network/filename`](network/filename/src/lib.rs) | net/base | Content-Disposition and suggested filenames |
 | [`decode/image_codec`](decode/image_codec/src/lib.rs) | platform/image-decoders | ImageDecoder, metadata, pixel buffers and video frame validation |
@@ -329,6 +339,33 @@ and reports `Unsupported` when absent.
 memory implementations. The XHR adapter uses that same network runtime and
 remains available from `loader::fetch::xhr_transport`. No Fetch package
 depends on the default URL loader.
+
+### Selecting the WebSocket service
+
+```text
+📁 network/
+├── 📦 transport/           binds the service for XHR and standalone callers
+│   └── src/websocket.rs    private selection, public start and exports
+├── 📦 websocket/           shared message API and channel
+│   └── src/lib.rs          WebSocketTransport, WebSocketConnection, WebSocketChannel
+└── 📦 native_websocket/    native implementation of WebSocketTransport
+    ├── src/lib.rs          NativeWebSockets::new(provider, executor, options)
+    └── src/connection.rs   private handshake, frames, wake and shutdown
+```
+
+[NetworkTransport::pooled](network/transport/src/http_transport/http_request.rs)
+selects one pool provider for HTTP and native WebSockets.
+[with_websocket](network/transport/src/http_transport/transport.rs) replaces
+only the message service. HTTP-only hosts report `Unsupported`.
+[CreateObservedHTTPTransport](network/transport/src/xhr_transport/http_xml_http_request.rs)
+binds the selected service once per script transport. Only the native
+constructor receives the network executor, user agent, language, timeout
+and the live cookie store. The Wasm host supplies its own service.
+
+Each `StartWebSocket` asks the bound service for one owned connection.
+Dropping the native channel clears the wake callback and aborts that
+connection’s task. The handshake and frame loop share a stream and close
+state, so they stay private to the same package.
 
 ### Selecting the document fetcher
 
@@ -646,7 +683,10 @@ The size probes below supply each replacement as an opaque input instead.
 |---|---|---|
 | BrowserLoader → frame attachment | 🟢 | `injected_engines_drive_updates_after_navigation` follows a supplied HTML parser through the ordinary attachment engine to each replacement DOM, followed by style, layout, paint and compositing. |
 | BrowserLoader → fetch and decode | 🟢 | `page_rejects_an_already_bound_fetcher_before_any_request` checks failure and release. `navigation_reaches_child_frames` observes the selected bitmap codec before binding and on successor documents. |
-| PageLoader → per-frame instance | 🟢 | `navigation_reaches_child_frames` observes separate main and child instances and both drops. |
+| PageLoader → per-frame instance | 🟢 | `navigation_reaches_child_frames` compares each returned frame with the installed `Rc`, retries on the original main frame and observes both drops. |
+| Commit → document pipeline | 🟢 | The [host wrapper](../browser/browser/src/page/layout_output_tests/loader_assembly/pipeline.rs) checks fetcher identity at commit. `navigation_reaches_child_frames` rejects one start before selection. `committed_pipeline_drives_scripts_after_navigation` checks script turns, the title set by each script and release on replacement and teardown. |
+| Document loader → parser selection | 🟢 | The [selector](../browser/browser/src/page/layout_output_tests/loader_assembly/document.rs) rejects one MIME choice before the HTML leaf runs. The next navigation fails at the leaf, then a retry parses the new DOM. |
+| Network context → WebSocket service | 🟢 | [Host override](network/transport/src/http_transport/host/tests.rs) checks refusal, independent channels and HTTP redirect delivery. [Native loopback](network/transport/tests/url_loader.rs) checks a later cookie write, handshake headers, wake and failure delivery. |
 | FrameLoader → loading engine | 🟢 | The [outer observer](../browser/browser/src/page/layout_output_tests/loader_assembly.rs) stops a borrowed engine and sees the next navigation. |
 | Child initial document | 🟢 | The initial owner records the suppressed finish. The srcdoc observer receives the exact body, sees resource replies and records no transport or host-supplied parsing call. |
 | Module request cancellation | 🟢 | `graph_failure_is_terminal_and_cancellation_releases_pending_operations` checks final release. `identical_get_subresources_share_one_transport_operation` checks the remaining clients. |

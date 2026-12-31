@@ -221,11 +221,7 @@ impl XMLHttpStreamOperation for StreamOperation {
 struct Transport {
     observer: Option<TransferObserver>,
     transport: HTTPRequestTransport,
-    /// The network context's options (WebSocket connections share its user
-    /// agent, accept language, cookie store and connect timeout).
-    options: HTTPTransportOptions,
-    /// The options' cookie store, shared with every transport built from
-    /// the same options.
+    sockets: Option<std::sync::Arc<dyn crate::websocket::WebSocketTransport>>,
     cookie_store: Option<std::sync::Arc<crate::cookies::CookieMonster>>,
 }
 // cpp: xhr_transport/http_xml_http_request.cc:39-59
@@ -261,7 +257,7 @@ impl XMLHttpRequestTransport for Transport {
         &mut self,
         request: crate::websocket::WebSocketRequest,
     ) -> io::Result<crate::websocket::WebSocketChannel> {
-        crate::websocket::StartWebSocket(request, &self.options)
+        crate::websocket::open(self.sockets.as_deref(), request)
     }
 }
 
@@ -280,7 +276,7 @@ pub fn CreateObservedHTTPTransport(
     Ok(Box::new(Transport {
         observer,
         transport: HTTPRequestTransport::new(defaults.clone())?,
-        options: defaults.clone(),
+        sockets: crate::websocket::bind(defaults)?,
         cookie_store: defaults.cookie_store.clone(),
     }))
 }
