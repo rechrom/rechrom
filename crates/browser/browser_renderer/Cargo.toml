@@ -1,0 +1,13 @@
+[package]
+name = "browser_renderer"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[features]
+testing = []
+
+[dependencies]
+browser_tracing = { path = "../../base/tracing" }
+platform = { path = "../../platform/platform" }
+executor = { path = "../../base/executor" }

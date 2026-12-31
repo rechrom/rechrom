@@ -81,7 +81,7 @@ impl EventTaskTurn<'_> {
         let Some(window) = self.window.upgrade() else {
             return;
         };
-        let document = self.doc.document.Handle();
+        let document = self.doc.engines.document.Handle();
         let interaction = window.interaction.clone();
         let mut event = Some(event);
         // The listeners run in this Window's ScriptState; an exception is
@@ -177,7 +177,7 @@ impl FrameDocument {
             return;
         }
         let ticket = {
-            let owner = self.document.borrow();
+            let owner = self.engines.document.borrow();
             let doc = owner.GetDocument();
             doc.FindNodeById(id)
                 .and_then(|node| doc.ExistingHTMLImageLoader(node))
@@ -193,7 +193,7 @@ impl FrameDocument {
                 return;
             }
             let delay = {
-                let owner = turn.doc.document.borrow();
+                let owner = turn.doc.engines.document.borrow();
                 let doc = owner.GetDocument();
                 if doc
                     .FindNodeById(id)
@@ -206,7 +206,7 @@ impl FrameDocument {
             };
             if let Some(_delay) = delay {
                 let skip = {
-                    let owner = turn.doc.document.borrow();
+                    let owner = turn.doc.engines.document.borrow();
                     let doc = owner.GetDocument();
                     doc.FindNodeById(id)
                         .is_some_and(|node| doc.HTMLImageLoaderShouldSkipEventDispatch(node))
@@ -242,7 +242,7 @@ impl FrameDocument {
             return;
         }
         let request = {
-            let owner = self.document.borrow();
+            let owner = self.engines.document.borrow();
             let tree = owner.GetDocument();
             if !tree.FindNodeById(id).is_some_and(|i| tree.Node(i).IsHTMLElement("link")) {
                 return;
@@ -257,7 +257,7 @@ impl FrameDocument {
                 return;
             }
             let current_request = {
-                let owner = turn.doc.document.borrow();
+                let owner = turn.doc.engines.document.borrow();
                 let tree = owner.GetDocument();
                 tree.FindNodeById(id).is_some_and(|i| {
                     let node = tree.Node(i);
@@ -303,7 +303,7 @@ impl FrameDocument {
         if !self.HasEventWindow() {
             return;
         }
-        if !self
+        if !self.engines
             .document
             .borrow_mut()
             .GetDocumentMut()
@@ -313,7 +313,7 @@ impl FrameDocument {
         }
         self.PostEventTask(move |turn| {
             let connected = {
-                let mut owner = turn.doc.document.borrow_mut();
+                let mut owner = turn.doc.engines.document.borrow_mut();
                 let document = owner.GetDocumentMut();
                 document.ClearScheduledSelectionchangeEvent(target);
                 document.IsActive() && document.FindNodeById(target).is_some()
@@ -343,7 +343,7 @@ impl super::local_frame::FrameTree {
         self.FramesInTreeOrder().iter().any(|frame| {
             frame
                 .CurrentDocument()
-                .is_some_and(|runtime| runtime.document.HasPendingScrollEvents())
+                .is_some_and(|runtime| runtime.engines.document.HasPendingScrollEvents())
         })
     }
     /// The child half of "run the scroll steps" in update the rendering:
@@ -358,14 +358,14 @@ impl super::local_frame::FrameTree {
             let Some(runtime) = frame.CurrentDocument() else {
                 continue;
             };
-            if !runtime.document.HasPendingScrollEvents() {
+            if !runtime.engines.document.HasPendingScrollEvents() {
                 continue;
             }
             // A Document without a current Window has no listeners; its
             // queue empties.
             let Some(window) = runtime.Window() else {
-                runtime.document.TakePendingScrollEvents();
-                runtime
+                runtime.engines.document.TakePendingScrollEvents();
+                runtime.engines
                     .document
                     .borrow()
                     .GetDocument()

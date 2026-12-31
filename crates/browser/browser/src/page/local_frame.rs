@@ -183,7 +183,7 @@ impl LocalFrameView {
     pub(super) fn ShouldSkipLifecycle(&self, doc: &FrameDocument) -> bool {
         self.lifecycle_updates_throttled.set(
             !self.DidFirstLayout()
-                && !doc
+                && !doc.engines
                     .document
                     .borrow()
                     .GetDocument()
@@ -226,7 +226,7 @@ impl FrameTree {
         // The parent LayoutView's objects read their nodes on the parent
         // document's sequence (LayoutObject::GetNode).
         let parent = self.FrameDocument(frame.parent).expect("native frame parent Document");
-        let _document_lease = super::LeaseLayoutDocument(&parent.document);
+        let _document_lease = super::LeaseLayoutDocument(&parent.engines.document);
         let value = read(&*parent.Layout().borrow());
         value
     }
@@ -273,7 +273,7 @@ impl FrameTree {
             };
             // The parent LayoutView's owner reads below run on the parent
             // document's sequence (LayoutObject::GetNode).
-            let parent_document_lease = super::LeaseLayoutDocument(&parent_runtime.document);
+            let parent_document_lease = super::LeaseLayoutDocument(&parent_runtime.engines.document);
             if parent_layout
                 .Query().Output()
                 .and_then(|output| output.Node(owner.Id()))
@@ -285,7 +285,7 @@ impl FrameTree {
             // FrameView owns the movement history. Use the same resident
             // IntersectionGeometry path as FrameView::UpdateViewportIntersection,
             // rather than substituting an embedded element's bounding box.
-            let standardized_zoom = parent_runtime
+            let standardized_zoom = parent_runtime.engines
                 .document
                 .borrow()
                 .GetDocument()
@@ -335,14 +335,14 @@ impl FrameTree {
             if runtime.Layout().borrow().GetLayoutResult().is_none() {
                 return Err(io::Error::other("child LayoutView result required"));
             }
-            let is_cross_origin = !parent_runtime
+            let is_cross_origin = !parent_runtime.engines
                 .document
                 .borrow()
                 .GetDocument()
                 .SecurityContext()
                 .Origin()
                 .CanAccess(
-                    runtime
+                    runtime.engines
                         .document
                         .borrow()
                         .GetDocument()
@@ -351,7 +351,7 @@ impl FrameTree {
                         .as_ref(),
                 );
             let index = prepared.len();
-            let lifecycle = runtime.document.borrow().GetDocument().Lifecycle().clone();
+            let lifecycle = runtime.engines.document.borrow().GetDocument().Lifecycle().clone();
             prepared.push(LocalFramePaint {
                 frame: frame.clone(),
                 runtime: runtime.clone(),
@@ -384,7 +384,7 @@ impl FrameTree {
     pub fn ChildDocuments(prepared: &[LocalFramePaint]) -> Vec<std::cell::Ref<'_, dom::DOM>> {
         prepared
             .iter()
-            .map(|child| child.runtime.document.borrow())
+            .map(|child| child.runtime.engines.document.borrow())
             .collect()
     }
     pub fn PaintInputs<'a>(
@@ -427,7 +427,7 @@ impl FrameTree {
     /// paint commit, as the local root's does after the Page's commit.
     pub fn CommitPaint(&self, prepared: Vec<LocalFramePaint>) {
         for child in prepared {
-            child.runtime.document.borrow_mut().DidCommitPaint();
+            child.runtime.engines.document.borrow_mut().DidCommitPaint();
             child.frame.ApplyAnimationMutation(animation::AnimationMutation::CommitPaint);
             child.frame.Loader().DidBeginRendering();
             if let Some(performance) = child
@@ -588,7 +588,7 @@ impl FrameTree {
         let mut frame = self.FrameOrMain(parent).ok_or(missing)?;
         loop {
             let current = frame.CurrentDocument().ok_or(missing)?;
-            let owner = current.document.borrow();
+            let owner = current.engines.document.borrow();
             let document = owner.GetDocument();
             if document.SecurityContext().Origin().IsOpaque() {
                 request.referrer.clear();
@@ -609,7 +609,7 @@ impl FrameTree {
         self.FrameOrMain(token)?.CurrentDocument()
     }
     pub fn Document(&self, token: u64) -> Option<Rc<dyn document::engine::IDocumentEngine>> {
-        Some(self.FrameDocument(token)?.document.clone())
+        Some(self.FrameDocument(token)?.engines.document.clone())
     }
     pub fn Resources(&self, token: u64) -> Option<Rc<DocumentResourceFetcher>> {
         self.FrameDocument(token)?.Resources()
@@ -646,7 +646,7 @@ impl FrameTree {
             .FrameDocument(parent)
             .ok_or(FrameOwnerLoadError::ParentFrameFacts)?;
         let policy = {
-            let dom = parent_document.document.borrow();
+            let dom = parent_document.engines.document.borrow();
             let doc = dom.GetDocument();
             let index = doc
                 .FindNodeById(owner.Id())
@@ -662,12 +662,12 @@ impl FrameTree {
             None,
             Rc::downgrade(self),
             parent,
-            Rc::downgrade(&parent_document.document),
+            Rc::downgrade(&parent_document.engines.document),
             Rc::from(name),
             self.GenerateUniqueName(parent, name, is_created_by_script),
             Some(policy.clone()),
         );
-        parent_document
+        parent_document.engines
             .document
             .borrow_mut()
             .GetDocumentMut()
@@ -881,15 +881,13 @@ impl LocalFrame {
         let arena = Rc::new(RefCell::new(
             DOM::new_in(page.dom_allocator.clone()).WithoutEditingMutationQueue(),
         ));
-        let document = parent.document.for_document(arena.clone());
-        if !Rc::ptr_eq(&arena, &document.Handle()) {
-            return Err(FrameOwnerLoadError::CreateLocalFrame);
-        }
-        let engines = parent.EnginesForDocument(document.clone(), page.layout_allocator.clone());
+        let engines = parent.engines.for_document(arena, page.layout_allocator.clone())
+            .map_err(|_| FrameOwnerLoadError::CreateLocalFrame)?;
+        let document = &engines.document;
         document
             .borrow_mut()
             .GetDocumentMut()
-            .InitializeInitialLocalFrameDocument(parent.document.borrow().GetDocument(), policy);
+            .InitializeInitialLocalFrameDocument(parent.engines.document.borrow().GetDocument(), policy);
         // LocalFrameView's child constructor is unsized until its owning
         // LayoutEmbeddedContent supplies the physical content-box dimensions
         // (the new view's layout size is empty).
@@ -924,7 +922,7 @@ impl LocalFrame {
             let origin = document.SecurityContext().Origin().clone();
             document.InitializeSecurityContextForNavigation(origin, false);
         }
-        let resources = FrameDocument::CreateFetcher(self, document, fetcher.clone());
+        let resources = FrameDocument::CreateFetcher(self, &engines, fetcher.clone());
         self.InstallInitialDocument(engines, fetcher, resources, web_client, None)
     }
     /// FrameLoader::Init's install of the frame's initial empty Document, one
@@ -960,7 +958,7 @@ impl LocalFrame {
         credentialless: bool,
     ) -> Result<Rc<FrameDocument>, FrameOwnerLoadError> {
         let page = self.Page().ok_or(FrameOwnerLoadError::MissingClient)?;
-        let DocumentEngines { document, style, layout, animation } = engines;
+        let document = &engines.document;
         let view = self.View();
         // Blink: the outermost Document creates the CSSFontSelector for
         // this Page. Child StyleEngines share it (style_engine.cc:251-286).
@@ -984,19 +982,17 @@ impl LocalFrame {
             doc.BindDOMWindow();
             doc.SetLifecycleActive(true);
         }
-        if let Some(engine) = &style {
-            engine.Attach(&page, &document, &view, main);
-        }
+        page.AttachStyle(&engines, &view, main);
         let runtime = Rc::new(FrameDocument {
             window_credentialless: !main && credentialless,
-            ..FrameDocument::new(document, style, layout, animation, view)
+            ..FrameDocument::new(engines, view)
         });
         // A navigation replaces this frame's document timeline, while the
         // local root's compositor survives.
         if let Some(previous) = self.CurrentDocument() {
             let mut removals = runtime.pending_property_animation_removals.borrow_mut();
             removals.extend(previous.pending_property_animation_removals.borrow().iter().copied());
-            removals.extend(previous.animation_engine.borrow_mut().CancelAllCompositorAnimations());
+            removals.extend(previous.engines.animation.borrow_mut().CancelAllCompositorAnimations());
         }
         self.ConnectDocument(&runtime, resources);
         // A new Document's Layout has nothing laid out yet; its first
@@ -1021,7 +1017,7 @@ impl LocalFrame {
                 });
             client
         });
-        dom::frame_owner_loading::BindFrameOwnerLoadingClient(&runtime.document.Handle(), client);
+        dom::frame_owner_loading::BindFrameOwnerLoadingClient(&runtime.engines.document.Handle(), client);
         if let Some(page) = self.Page() {
             resources.SetFontDataFactory(page.font_data_factory.clone());
         }
@@ -1050,7 +1046,7 @@ impl LocalFrame {
                 Rc::new(webapi::realm_global::WindowPerformanceTiming::new());
         }
         let timing = self.window_performance_timing.borrow().clone();
-        self.BindWindowEventTiming(&runtime.document, &timing);
+        self.BindWindowEventTiming(&runtime.engines.document, &timing);
         let old = self.runtime.borrow_mut().take();
         if let Some(old) = old {
             // The replaced Document leaves its Window (the commit took it
@@ -1074,13 +1070,13 @@ impl LocalFrame {
             // Document::View() is null once the Document leaves its frame
             // (DisplayLockContext::ConnectedToView, display_lock_context.cc:
             // 1098-1100).
-            old.document.borrow_mut().GetDocumentMut().SetDisplayLockDocumentHasView(false);
+            old.engines.document.borrow_mut().GetDocumentMut().SetDisplayLockDocumentHasView(false);
             if reuse_window {
                 // The reused Window outlives the Document it served
                 // (document_loader.cc:2836-2848).
-                old.document.borrow().GetDocument().ShutdownForWindowReuse();
+                old.engines.document.borrow().GetDocument().ShutdownForWindowReuse();
             } else {
-                old.document
+                old.engines.document
                     .borrow()
                     .GetDocument()
                     .SetLifecycleActive(false);
@@ -1103,7 +1099,7 @@ impl LocalFrame {
         // LocalFrameView: its DisplayLockContexts are ConnectedToView
         // (display_lock_context.cc:1098-1100), so a forced update scope
         // (getBoundingClientRect inside a closed <details>) dirties layout.
-        runtime.document.borrow_mut().GetDocumentMut().SetDisplayLockDocumentHasView(true);
+        runtime.engines.document.borrow_mut().GetDocumentMut().SetDisplayLockDocumentHasView(true);
         if let Some(page) = self.Page() {
             if self.IsLocalRoot() {
                 // The local root's widget, PaintController and Page-level
@@ -1146,7 +1142,7 @@ impl LocalFrame {
     fn InstallDocumentLifecycle(runtime: &Rc<FrameDocument>) {
         // LocalFrame::SetView: the frame's LocalFrameView serves the
         // Document's lifecycle requests (Document::UpdateStyleAndLayout*).
-        let lifecycle = runtime.document.borrow().GetDocument().Lifecycle().clone();
+        let lifecycle = runtime.engines.document.borrow().GetDocument().Lifecycle().clone();
         super::lifecycle::FrameLifecycleHost::Install(Rc::downgrade(runtime), &lifecycle);
     }
 
@@ -1163,7 +1159,7 @@ impl LocalFrame {
             return;
         };
         let token = self.state.Identity();
-        let document = runtime.document.Handle();
+        let document = runtime.engines.document.Handle();
         // LocalFrame::GetFrameScheduler (the frame's task runners and
         // clocks).
         let scheduler = super::frame_scheduler::LocalFrameScheduler::For(self);
@@ -1210,7 +1206,7 @@ impl LocalFrame {
     ) {
         let invalidation = {
             let layout = runtime.Layout().borrow();
-            runtime.document.borrow_mut().SetUserInteractionState(
+            runtime.engines.document.borrow_mut().SetUserInteractionState(
                 &mut runtime.interaction_state.borrow_mut(),
                 mutation.state,
                 &|id| layout.Query().HasEffectiveAppearance(id),
@@ -1239,7 +1235,7 @@ impl LocalFrame {
         // while it still holds it (the parser's stylesheet receiver lends the
         // Document under its mutable arena borrow). That owner already
         // scheduled its own lifecycle (Document::ScheduleLayoutTreeUpdate).
-        let lifecycle = runtime
+        let lifecycle = runtime.engines
             .document
             .Handle()
             .try_borrow()
@@ -1336,11 +1332,11 @@ impl ContentFrameSource for LocalFrame {
                 if let Some(root) = domain.main_frame.CurrentDocument() {
                     let mut removals = root.pending_property_animation_removals.borrow_mut();
                     removals.extend(runtime.pending_property_animation_removals.borrow().iter().copied());
-                    removals.extend(runtime.animation_engine.borrow_mut().CancelAllCompositorAnimations());
+                    removals.extend(runtime.engines.animation.borrow_mut().CancelAllCompositorAnimations());
                 }
             }
             runtime.Shutdown();
-            runtime
+            runtime.engines
                 .document
                 .borrow()
                 .GetDocument()

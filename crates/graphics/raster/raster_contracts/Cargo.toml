@@ -1,0 +1,16 @@
+[package]
+name = "raster_contracts"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+paint_artifact = { path = "../../../paint/paint_artifact" }
+paint_input_types = { path = "../../../layout/paint_input_types" }
+canvas = { path = "../../canvas/canvas" }
+cc_paint = { path = "../../../compositor/cc_paint" }
+cc_raster = { path = "../../../compositor/cc_raster" }
+font_engine = { path = "../../../text/font_engine" }
+gfx = { path = "../../../base/gfx" }
+image_resource = { path = "../../../base/image_resource" }
+viz_common = { path = "../../../viz/viz_common" }

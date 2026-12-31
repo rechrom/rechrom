@@ -46,7 +46,7 @@ impl LocalFrame {
         // (EnqueueScrollEventIfNeeded -> Document::EnqueueScrollEventForNode),
         // as the main frame's PageState::ApplyNativeScrollResult does.
         for update in &result.offsets {
-            runtime.document.EnqueueScrollEventForScroller(update.node_id);
+            runtime.engines.document.EnqueueScrollEventForScroller(update.node_id);
         }
         for request in result.programmatic_requests {
             self.SetProgrammaticScrollOffset(
@@ -67,7 +67,7 @@ impl LocalFrame {
             );
         }
         if result.did_scroll {
-            runtime.document.borrow_mut().InvalidatePaint();
+            runtime.engines.document.borrow_mut().InvalidatePaint();
             self.ScheduleVisualUpdate();
         }
         if let Some(bubble) = result.bubble {
@@ -101,14 +101,14 @@ impl LocalFrame {
             return;
         };
         if !bubble.params.cross_origin_boundaries {
-            let can_access = parent_document
+            let can_access = parent_document.engines
                 .document
                 .borrow()
                 .GetDocument()
                 .SecurityContext()
                 .Origin()
                 .CanAccess(
-                    runtime
+                    runtime.engines
                         .document
                         .borrow()
                         .GetDocument()
@@ -148,7 +148,7 @@ impl FrameDocument {
     /// the Page's color-scheme and forced-colors preferences. The Document's
     /// own CSSFontSelector is kept (its StyleEngine created it).
     fn ApplyFrameMediaFacts(&self, environment: &super::frame_api::FrameStyleEnvironment) {
-        let Some(style) = &self.style else { return };
+        let Some(style) = &self.engines.style else { return };
         let facts = crate::page::lifecycle::FrameMediaFactsFor(
             &self.view,
             &environment.frame_environment,
@@ -156,10 +156,10 @@ impl FrameDocument {
             environment.forced_colors,
             environment.pointer_device,
         );
-        let invalidation = style.MediaChanged(&self.document, &facts);
+        let invalidation = style.MediaChanged(&self.engines.document, &facts);
         // The frame's next style update recalcs.
         if invalidation.style {
-            self.document.borrow().GetDocument().Lifecycle().ScheduleVisualUpdate();
+            self.engines.document.borrow().GetDocument().Lifecycle().ScheduleVisualUpdate();
         }
     }
     /// StyleEngine::StyleEngine / the Document attaching to this frame: bind

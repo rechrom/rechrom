@@ -104,7 +104,7 @@ pub(super) fn BeginForcedUpdateForNode(
     phase: DisplayLockForcedPhase,
 ) -> Option<ForcedUpdateScopes> {
     let scope = {
-        let mut owner = doc.document.borrow_mut();
+        let mut owner = doc.engines.document.borrow_mut();
         let document = owner.GetDocumentMut();
         let index = document
             .FindNodeById(node_id)
@@ -120,7 +120,7 @@ pub(super) fn BeginForcedUpdateForNode(
             break;
         };
         let scope = {
-            let mut owner = parent_doc.document.borrow_mut();
+            let mut owner = parent_doc.engines.document.borrow_mut();
             let document = owner.GetDocumentMut();
             let Some(index) = document.FindNodeById(owner_element.Id()) else {
                 break;
@@ -143,7 +143,7 @@ pub(super) fn BeginForcedUpdateForNode(
 pub(super) fn EndForcedUpdate(frame: &LocalFrame, scopes: ForcedUpdateScopes) {
     for (doc, scope) in scopes.0 {
         let (effects, rules) = {
-            let mut owner = doc.document.borrow_mut();
+            let mut owner = doc.engines.document.borrow_mut();
             let document = owner.GetDocumentMut();
             document.EndDisplayLockForcedUpdate(scope);
             (
@@ -201,7 +201,7 @@ pub(super) fn UpdateLifecycleToPrePaintClean(state: &PageState) -> Option<()> {
                     && state.PaintEngine().borrow().Query().ResidentHitTest(fragments).is_some()
             })
     };
-    let lifecycle = main.document.borrow().GetDocument().Lifecycle().GetState();
+    let lifecycle = main.engines.document.borrow().GetDocument().Lifecycle().GetState();
     // LocalFrameView::UpdateLifecyclePhases walks every non-throttled local
     // frame (ForAllNonThrottledLocalFrameViews, local_frame_view.cc), so a
     // child Document whose lifecycle a style or layout invalidation rewound
@@ -218,7 +218,7 @@ pub(super) fn UpdateLifecycleToPrePaintClean(state: &PageState) -> Option<()> {
             if !doc.view.LifecycleUpdatesActive() || doc.view.should_throttle.get() {
                 return false;
             }
-            let owner = doc.document.borrow();
+            let owner = doc.engines.document.borrow();
             let document = owner.GetDocument();
             let child = document.Lifecycle().GetState();
             document.IsActive() && child < LifecycleState::PrePaintClean
@@ -264,8 +264,8 @@ impl FramePresentation {
         self.rendering_has_begun
             || (state.MainFrameLoader().Query().HasCommittedDocument()
                 && state.MainFrame().CurrentDocument().is_some_and(|main| {
-                    main.document.borrow().GetDocument().HaveRenderBlockingResourcesLoaded()
-                        && main.document.HasRenderableRoot()
+                    main.engines.document.borrow().GetDocument().HaveRenderBlockingResourcesLoaded()
+                        && main.engines.document.HasRenderableRoot()
                 }))
     }
 
@@ -349,7 +349,7 @@ impl PageLifecycle<'_> {
         if let Some(paint) = &self.state.paint {
             return paint.UpdateFrame(self, discover_images);
         }
-        if !self.state.has_style {
+        if !self.state.MainFrame().CurrentDocument().is_some_and(|doc| doc.engines.style.is_some()) {
             return Ok(());
         }
         // The loader owns completion budgets. Discover stylesheets now and
@@ -514,7 +514,7 @@ impl PageLifecycle<'_> {
         let mut due = false;
         for frame in self.state.FrameTree().FramesInTreeOrder() {
             if let Some(doc) = frame.CurrentDocument() {
-                due |= doc.animation_engine.borrow_mut().TakeDueService(now);
+                due |= doc.engines.animation.borrow_mut().TakeDueService(now);
             }
         }
         if due {
@@ -535,7 +535,7 @@ impl PageLifecycle<'_> {
         };
         // ScrollableArea::DidCompositorScroll committed an offset: the caret
         // updates after the layout step, not before a property-only scroll.
-        let defer_caret_for_scroll = main.document.HasPendingScrollUpdates();
+        let defer_caret_for_scroll = main.engines.document.HasPendingScrollUpdates();
         // FrameSelection::DidLayout; a deferred task turn only services the
         // caret's blink timer and selection/focus scheduling.
         if !defer_caret_for_scroll
@@ -641,7 +641,7 @@ impl PageLifecycle<'_> {
         // Replaced-content sizes change only with layout or resources.
         if main_laid_out
             || self.state.paint_resources_dirty.get()
-            || !main.document.borrow().GetStyleImpact().IsEmpty()
+            || !main.engines.document.borrow().GetStyleImpact().IsEmpty()
             || !self.presentation.rendering_has_begun
         {
             self.ReconcileResponsiveAutoSizes()?;
@@ -675,9 +675,9 @@ impl PageLifecycle<'_> {
             // DirectlyUpdateScrollOffsetTransform recorded nothing; other
             // Paint work (a child frame, a resource, the caret) still records.
             let other_paint_work = self.state.paint_resources_dirty.get()
-                || !main.document.borrow().GetStyleImpact().IsEmpty()
+                || !main.engines.document.borrow().GetStyleImpact().IsEmpty()
                 || child_paint.iter().any(|child| {
-                    child.runtime.document.borrow().GetDocument().Lifecycle().GetState()
+                    child.runtime.engines.document.borrow().GetDocument().Lifecycle().GetState()
                         != LifecycleState::PaintClean
                 });
             trace.set("scroll_records_reused", (!other_paint_work) as u8 as f64);
@@ -701,9 +701,9 @@ impl PageLifecycle<'_> {
                 // presented before the update.
                 self.state.widget.InvalidatePreparedArtifact();
                 self.StartCompositorAnimations(main, &update.bindings)?;
-                let lifecycle = main.document.borrow().GetDocument().Lifecycle().clone();
+                let lifecycle = main.engines.document.borrow().GetDocument().Lifecycle().clone();
                 CommitRetainedPaintLifecycle(&lifecycle);
-                main.document.borrow_mut().DidCommitPaint();
+                main.engines.document.borrow_mut().DidCommitPaint();
                 self.state.ApplyAnimationMutation(animation::AnimationMutation::CommitPaint);
                 self.state.widget.ClearNeedsBeginMainFrame();
                 // A direct update never enters the paint lifecycle: no
@@ -736,14 +736,14 @@ impl PageLifecycle<'_> {
         let mut bindings = Vec::new();
         if animation::CSS_ANIMATIONS_ENABLED {
             for doc in std::iter::once(main).chain(child_paint.iter().map(|child| &child.runtime)) {
-                let targets = doc.animation_engine.borrow().CompositorCandidates()
+                let targets = doc.engines.animation.borrow().CompositorCandidates()
                     .into_iter()
                     .map(|candidate| candidate.key.node_id)
                     .collect::<BTreeSet<_>>();
                 if targets.is_empty() {
                     continue;
                 }
-                let _document_lease = crate::page::LeaseLayoutDocument(&doc.document);
+                let _document_lease = crate::page::LeaseLayoutDocument(&doc.engines.document);
                 let layout = doc.Layout().borrow();
                 let layout_output = layout.GetLayoutResult()
                     .expect("a committed Paint borrows the resident LayoutView result");
@@ -790,11 +790,11 @@ impl PageLifecycle<'_> {
             // (LocalFrameView::PerformPostLayoutTasks, PageState::
             // UpdateFrameLayout), not by the paint commit.
         }
-        let lifecycle = main.document.borrow().GetDocument().Lifecycle().clone();
+        let lifecycle = main.engines.document.borrow().GetDocument().Lifecycle().clone();
         CommitRetainedPaintLifecycle(&lifecycle);
         // LocalFrameView::paint_frame_count_ across the main Documents.
         self.presentation.DidPaint();
-        main.document.borrow_mut().DidCommitPaint();
+        main.engines.document.borrow_mut().DidCommitPaint();
         if painted {
             self.state.ApplyAnimationMutation(animation::AnimationMutation::CommitPaint);
         }
@@ -838,7 +838,7 @@ impl PageState {
         }
         let invalidated = {
             let mut layout = doc.Layout().borrow_mut();
-            let owner = doc.document.borrow();
+            let owner = doc.engines.document.borrow();
             pending.into_iter().fold(false, |changed, node_id| {
                 layout
                     .Apply(owner.GetDocument(), layout::mutation::LayoutMutation::Selection(
@@ -851,7 +851,7 @@ impl PageState {
             })
         };
         if invalidated {
-            doc.document.borrow().GetDocument().Lifecycle().ScheduleLayout();
+            doc.engines.document.borrow().GetDocument().Lifecycle().ScheduleLayout();
         }
         invalidated
     }
@@ -859,8 +859,8 @@ impl PageState {
     /// Document::UpdateStyleAndLayout for frame `token`'s Document, its
     /// ancestors first (LocalOwner()->GetDocument().UpdateStyleAndLayout).
     pub(super) fn UpdateStyleAndLayoutForFrame(&self, token: u64) -> io::Result<()> {
-        if let Some(layout) = self.MainFrame().CurrentDocument().and_then(|doc| doc.layout.clone()) {
-            return layout.update(self, token);
+        if self.MainFrame().CurrentDocument().is_some_and(|doc| doc.engines.layout.is_some()) {
+            return self.RunLayoutForFrame(token);
         }
         self.UpdateStyleAndLayoutTree(token);
         Ok(())
@@ -902,7 +902,7 @@ impl PageState {
     /// `doc` has no pending style recalc and no Paint-visible impact since
     /// its last committed Paint.
     pub(super) fn FrameStyleAndImpactClean(&self, doc: &FrameDocument) -> bool {
-        let owner = doc.document.borrow();
+        let owner = doc.engines.document.borrow();
         StyleClean(owner.GetDocument())
             && owner.GetStyleImpact().IsEmpty()
             && !owner.GetDocument().HasPendingGeometryInputs()
@@ -927,8 +927,8 @@ impl PageState {
             } else if !doc.view.DidFirstLayout() || doc.view.ShouldSkipLifecycle(&doc) {
                 return true;
             }
-            !doc.document.HasPendingScrollUpdates()
-                && doc.document.borrow().GetDocument().Lifecycle().GetState()
+            !doc.engines.document.HasPendingScrollUpdates()
+                && doc.engines.document.borrow().GetDocument().Lifecycle().GetState()
                     == LifecycleState::PaintClean
                 && self.FrameStyleAndImpactClean(&doc)
         });
@@ -962,7 +962,7 @@ impl PageState {
             };
             let mut invalidation = foundation::LifecycleInvalidation::NONE;
             {
-                let owner = doc.document.borrow();
+                let owner = doc.engines.document.borrow();
                 let canvases = owner.GetDocument().SnapshotCanvasPaintResources();
                 let mut engine = doc.Layout().borrow_mut();
                 if engine.Query().Canvases()[..] != canvases[..] {
@@ -979,7 +979,7 @@ impl PageState {
                 }
             }
             if invalidation.layout {
-                doc.document.borrow().GetDocument().Lifecycle().ScheduleLayout();
+                doc.engines.document.borrow().GetDocument().Lifecycle().ScheduleLayout();
             }
             if invalidation.paint || invalidation.paint_resources {
                 self.paint_resources_dirty.set(true);
@@ -993,7 +993,7 @@ impl PageState {
         if !doc.editing.selections.layout_selection.borrow().HasPendingSelection() {
             return;
         }
-        let owner = doc.document.borrow();
+        let owner = doc.engines.document.borrow();
         let document = owner.GetDocument();
         // The selection engine lends the traversal for this commit. An empty
         // selection still clears any pending highlight in LayoutSelection.
@@ -1024,7 +1024,7 @@ impl PageState {
         for frame in self.FrameTree().FramesInTreeOrder() {
             if let Some(doc) = frame.CurrentDocument() {
                 self.CommitFrameLayoutSelection(&doc);
-                doc.document.borrow().EmitEditingState(doc.editing.clone(), |document, mutation| {
+                doc.engines.document.borrow().EmitEditingState(doc.editing.clone(), |document, mutation| {
                     doc.Layout().borrow_mut().Apply(document, mutation);
                 });
             }
@@ -1047,7 +1047,7 @@ impl PageState {
         doc: &FrameDocument,
         mutation: animation::AnimationMutation,
     ) {
-        let output = doc.animation_engine.borrow_mut().ApplyMutation(mutation).unwrap_or_else(|_| {
+        let output = doc.engines.animation.borrow_mut().ApplyMutation(mutation).unwrap_or_else(|_| {
             dom::error::invalid_argument("animation time must be finite and frame ordered")
         });
         self.ApplyFrameAnimationOutput(frame, doc, output);
@@ -1064,7 +1064,7 @@ impl PageState {
         output: animation::AnimationOutput,
     ) {
         for mutation in output.document {
-            let effects = doc.document.ApplyAnimationMutation(mutation);
+            let effects = doc.engines.document.ApplyAnimationMutation(mutation);
             frame.ApplyInvalidation(effects.invalidation);
         }
         for mutation in output.paint {
@@ -1087,7 +1087,7 @@ impl PageState {
         // The CSS transition / animation events: Document::
         // EnqueueAnimationFrameEvent, for the next animation frame's step 11.
         if animation::CSS_ANIMATIONS_ENABLED && !output.events.is_empty() {
-            let invalidation = doc.document.EnqueueCSSAnimationEvents(output.events);
+            let invalidation = doc.engines.document.EnqueueCSSAnimationEvents(output.events);
             frame.ApplyInvalidation(invalidation);
         }
     }
@@ -1096,7 +1096,7 @@ impl PageState {
     /// lifecycle returns to kStyleClean.
     pub(super) fn InvalidateLayoutOutput(&self) {
         if let Some(main) = self.MainFrame().CurrentDocument() {
-            main.document.borrow().GetDocument().Lifecycle().ScheduleLayout();
+            main.engines.document.borrow().GetDocument().Lifecycle().ScheduleLayout();
         }
     }
 
@@ -1140,7 +1140,7 @@ impl PageState {
             {
                 // A Document whose arena is lent up the stack (its parser)
                 // takes the facts at the next update.
-                let Ok(owner) = doc.document.Cell().try_borrow() else {
+                let Ok(owner) = doc.engines.document.Cell().try_borrow() else {
                     continue;
                 };
                 invalidation |= doc.Layout().borrow_mut().Apply(
@@ -1232,7 +1232,7 @@ impl PageState {
             .map(|view| view.owner.paint.DisplayItemClientId())
             .collect();
         // Borrowed after the visual viewport, which may write the Document.
-        let dom = main.document.borrow();
+        let dom = main.engines.document.borrow();
         let document = records.then(|| dom.GetDocument().CanvasDocumentIdentity());
         let mut result = self.PaintEngine().borrow_mut().Update(
             paint::PaintUpdateInput {
@@ -1327,7 +1327,7 @@ fn UpdateColorSchemeBackground(
     // Not translated: SupportsDarkColorScheme for a root without style and
     // the AboutBlankPageRespectsDarkModeOnUserAction adjustment.
     let (root_is_dark, on_initial_empty_document) = {
-        let Ok(owner) = doc.document.Cell().try_borrow() else {
+        let Ok(owner) = doc.engines.document.Cell().try_borrow() else {
             return (UseColorAdjustBackground::kNo, WHITE);
         };
         let document = owner.GetDocument();
@@ -1371,7 +1371,7 @@ fn UpdateColorSchemeBackground(
             .Owner()
             .zip(frame.Parent().and_then(|parent| parent.CurrentDocument()))
             .is_some_and(|(owner, parent)| {
-                let Ok(parent) = parent.document.Cell().try_borrow() else {
+                let Ok(parent) = parent.engines.document.Cell().try_borrow() else {
                     return false;
                 };
                 let document = parent.GetDocument();
@@ -1457,7 +1457,7 @@ impl PageState {
             return false;
         }
         let meta = if set.viewport_meta_enabled {
-            doc.document.borrow().GetDocument().ViewportMetaContent()
+            doc.engines.document.borrow().GetDocument().ViewportMetaContent()
         } else {
             None
         };

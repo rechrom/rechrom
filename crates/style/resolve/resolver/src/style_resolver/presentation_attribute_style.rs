@@ -249,6 +249,7 @@ impl<'d> StyleResolver<'d, '_> {
                 attribute_name,
                 "width" | "height" | "border" | "vspace" | "hspace" | "align" | "valign"
             ),
+            "video" => matches!(attribute_name, "width" | "height"),
             "iframe" => matches!(attribute_name, "width" | "height" | "align" | "frameborder"),
             _ => false,
         }
@@ -596,8 +597,9 @@ impl<'d> StyleResolver<'d, '_> {
             }
         }
 
-        if element_name == "img" {
-            // cpp: core/html/html_image_element.cc
+        if matches!(element_name, "img" | "video") {
+            // cpp: core/html/media/html_video_element.cc:318-340 and
+            // core/html/html_image_element.cc
             // HTMLImageElement::CollectStyleForPresentationAttribute: each of
             // width/height also maps both attributes to `aspect-ratio: auto
             // w / h` (HTMLElement::ApplyAspectRatioToStyle) when the other one
@@ -629,6 +631,12 @@ impl<'d> StyleResolver<'d, '_> {
                     }
                     return;
                 }
+                _ => {}
+            }
+        }
+
+        if element_name == "img" {
+            match attribute_name {
                 "vspace" => {
                     length(self, CSSPropertyID::kMarginTop, true, true);
                     length(self, CSSPropertyID::kMarginBottom, true, true);

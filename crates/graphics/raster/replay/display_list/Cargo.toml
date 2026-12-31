@@ -1,0 +1,8 @@
+[package]
+name = "display_list"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+raster_contracts = { path = "../../raster_contracts" }

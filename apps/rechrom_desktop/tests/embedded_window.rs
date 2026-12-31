@@ -1,7 +1,10 @@
 //! Exercise the public application entry from an externally owned event loop.
 //! The test uses memory buffers and headless services. No native window,
 //! DevTools server or platform event loop is needed.
-use browser_app::{layout::BrowserLayout, Application, Options, UserEvent};
+use browser_app::{
+    layout::BrowserLayout, Application, BrowserApp, BrowserSession, Executor, ExecutorTask, Options,
+    BrowserRenderer, UserEvent,
+};
 use platform::{
     display::{DisplayProvider, ScreenInfo, ScreenRect},
     host::{drag, output::*, window::*},
@@ -11,7 +14,10 @@ use std::{
     cell::Cell,
     io,
     rc::Rc,
-    sync::{mpsc, Arc},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        mpsc, Arc,
+    },
     time::{Duration, Instant},
 };
 
@@ -137,7 +143,39 @@ impl Samples {
     }
 }
 
+// Count work at execution time so a renderer silently substituted by the
+// host cannot pass the pixel assertions using the session's default pool.
+struct ObservedRaster {
+    inner: Arc<dyn Executor>,
+    tasks: Arc<AtomicUsize>,
+}
+
+impl ObservedRaster {
+    fn observe(&self, task: ExecutorTask) -> ExecutorTask {
+        let tasks = self.tasks.clone();
+        Box::new(move || {
+            tasks.fetch_add(1, Ordering::Relaxed);
+            task();
+        })
+    }
+}
+
+impl Executor for ObservedRaster {
+    fn execute(&self, task: ExecutorTask) -> io::Result<()> {
+        self.inner.execute(self.observe(task))
+    }
+
+    fn execute_after(&self, delay: Duration, task: ExecutorTask) -> io::Result<()> {
+        self.inner.execute_after(delay, self.observe(task))
+    }
+
+    fn is_inline(&self) -> bool {
+        self.inner.is_inline()
+    }
+}
+
 struct EmbeddedWindow {
+    raster_tasks: Arc<AtomicUsize>,
     app: Application,
     events: mpsc::Receiver<UserEvent>,
     width: Rc<Cell<i32>>,
@@ -155,9 +193,22 @@ fn attach_window(
     let (post, events) = mpsc::channel::<UserEvent>();
     let width = Rc::new(Cell::new(1200));
     let timer = services.create_timer.clone();
-    let mut app = Application::new(
-        options,
-        services,
+    let session = BrowserSession::new(options, services, false).unwrap();
+    let context = session.context().clone();
+    let raster_tasks = Arc::new(AtomicUsize::new(0));
+    let raster = Arc::new(ObservedRaster {
+        inner: context.threads.raster_executor.clone(),
+        tasks: raster_tasks.clone(),
+    });
+    let renderer = BrowserRenderer::new(
+        session.main_scheduler(),
+        session.compositor_scheduler().unwrap(),
+        raster,
+    );
+    let browser = BrowserApp::new(session, renderer);
+    assert!(Arc::ptr_eq(browser.context(), &context));
+    let mut app = Application::attach_browser(
+        browser,
         Arc::new(move |e| {
             let _ = post.send(e);
         }),
@@ -188,6 +239,7 @@ fn attach_window(
 
     app.handle_event(&Window, WindowEvent::Attached(binding));
     EmbeddedWindow {
+        raster_tasks,
         app,
         events,
         width,
@@ -220,8 +272,167 @@ fn wait_for_frame<T: std::fmt::Debug>(
 }
 
 #[test]
+fn failed_input_binding_releases_the_window_and_its_controller() {
+    #[derive(Default)]
+    struct ClosingWindow(Cell<bool>);
+    impl PlatformWindow for ClosingWindow {
+        fn exit(&self) {
+            self.0.set(true);
+        }
+        fn set_title(&self, _: &str) {}
+        fn set_cursor(&self, _: &Cursor) {}
+        fn start_drag(&self, _: drag::Start) {
+            panic!("unexpected drag")
+        }
+    }
+
+    let platform = platform_system::options();
+    let timer = platform.create_timer.clone();
+    let client = TextInput::default();
+    client.commands.connect(|_, _| {}).unwrap();
+    let controls = Rc::new(WindowControls::default());
+    let weak = Rc::downgrade(&controls);
+    let (released, receiver) = mpsc::channel::<()>();
+    let binding = WindowBinding {
+        text_input: Box::new(client),
+        controls,
+        display: Box::new(Monitor(Rc::new(Cell::new(1200)), 1.0)),
+        metrics: WindowMetrics {
+            pixels: OutputSize { width: 390, height: 400, scale: 1.0 },
+            origin_dip: Some((0, 0)),
+            content_safe_area: None,
+        },
+        services: platform_desktop::headless_services(),
+        output: Box::new(Target {
+            format: PixelFormat::Rgba8888,
+            // The display thread owns the final sender until shutdown.
+            on_frame: Arc::new(move |_| { let _ = &released; }),
+        }),
+        connect_vsync: Box::new(move |_, notify| {
+            platform_system::vsync::timer(Duration::from_millis(16), &timer, notify)
+        }),
+    };
+    let host = ClosingWindow::default();
+    let mut app = Application::new(Options::default(), platform, Arc::new(|_| {})).unwrap();
+    app.handle_event(&host, WindowEvent::Attached(binding));
+    assert!(host.0.get());
+    assert!(weak.upgrade().is_none());
+    assert!(matches!(
+        receiver.recv_timeout(Duration::from_secs(5)),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    ));
+    assert!(app.finish().unwrap_err().to_string().contains("IME already connected"));
+}
+
+#[test]
 fn external_run_loop_keeps_the_document_and_surface_across_suspension() {
     exercise_window(Options::default(), 0, 1);
+}
+
+#[test]
+fn external_impl_reuses_and_releases_the_supplied_tile_receiver() {
+    use browser::raster_engines::{ITilePlaybackEngine, RasterPlayback, TileTarget};
+    use std::sync::{
+        atomic::{AtomicU8, Ordering},
+        OnceLock,
+    };
+
+    // The factory is a function pointer. Only the impl-side instance should
+    // see both paints, even though the window and Page also request engines.
+    static RELEASED: OnceLock<mpsc::Sender<()>> = OnceLock::new();
+    struct Tiles {
+        inner: Arc<dyn ITilePlaybackEngine>,
+        paints: AtomicU8,
+    }
+    impl ITilePlaybackEngine for Tiles {
+        fn Raster(
+            &self,
+            request: RasterPlayback<'_, '_>,
+            target: TileTarget<'_>,
+        ) -> io::Result<()> {
+            let size = target.size();
+            let format = target.format();
+            let color_space = target.color_space().clone();
+            let pixels = target.into_pixels();
+            self.inner.Raster(
+                request,
+                TileTarget::new(size, format, &color_space, pixels)?,
+            )?;
+
+            // Distinguish these pixels from default playback in the final
+            // window buffer. All four colors are invariant under R/B swizzle.
+            let mut paints = 0;
+            for pixel in pixels.chunks_exact_mut(4) {
+                if pixel == [255, 0, 255, 255] {
+                    pixel.copy_from_slice(&[192, 32, 192, 255]);
+                    paints |= 1;
+                } else if pixel == [0, 255, 0, 255] {
+                    pixel.copy_from_slice(&[24, 128, 24, 255]);
+                    paints |= 2;
+                }
+            }
+            self.paints.fetch_or(paints, Ordering::Relaxed);
+            Ok(())
+        }
+    }
+    impl Drop for Tiles {
+        fn drop(&mut self) {
+            if *self.paints.get_mut() == 3 {
+                let _ = RELEASED.get().unwrap().send(());
+            }
+        }
+    }
+    let (send, released) = mpsc::channel();
+    RELEASED.set(send).unwrap();
+    let mut options = Options {
+        address: concat!(
+            "data:text/html,<!doctype html><style>body{margin:0}",
+            "div{width:240px;height:120px;background:magenta;box-shadow:2px 1px 1px black}",
+            "@media(device-width:700px){div{background:lime}}</style><div></div>"
+        )
+        .into(),
+        ..Options::default()
+    };
+    options.compositor.raster = |fonts, allocator| {
+        let mut components = browser::default_raster_components(fonts);
+        components.playback = Arc::new(Tiles {
+            inner: components.playback,
+            paints: AtomicU8::new(0),
+        });
+        browser::NewPageRasterEngine(components, allocator)
+    };
+    let (send, pixels) = mpsc::channel();
+    let EmbeddedWindow {
+        mut app,
+        events,
+        width,
+        metrics,
+        ..
+    } = attach_window(
+        options,
+        platform_system::options(),
+        1,
+        400,
+        Target {
+            format: PixelFormat::Rgba8888,
+            on_frame: Arc::new(move |buffer| {
+                let _ = send.send(Samples::read(buffer, 48).content);
+            }),
+        },
+    );
+    wait_for_frame(&mut app, &events, &pixels, "injected tile", |p| {
+        *p == [192, 32, 192]
+    });
+    app.handle_event(&Window, WindowEvent::Suspended);
+    width.set(700);
+    app.handle_event(&Window, WindowEvent::Resumed(metrics));
+    wait_for_frame(&mut app, &events, &pixels, "repainted tile", |p| {
+        *p == [24, 128, 24]
+    });
+    assert!(released.try_recv().is_err());
+    app.handle_event(&Window, WindowEvent::Exiting);
+    app.finish().unwrap();
+    released.recv_timeout(Duration::from_secs(12)).unwrap();
 }
 
 fn viewport_window(
@@ -329,11 +540,14 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
             "data:text/html,<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'>",
             "<style>body{background:red}",
             "body.ready{background:blue}@media(device-width:700px){body.ready{background:lime}}",
-            "</style><body><script>if(screen.width===1200&&innerHeight===HEIGHT)document.body.className='ready'</script>"
+            // A solid background alone can skip tile rasterization.
+            "</style><body><div style='width:32px;height:32px;border-radius:50%;background:white'></div>",
+            "<script>if(screen.width===1200&&innerHeight===HEIGHT)document.body.className='ready'</script>"
         ).replace("HEIGHT", &(400 - toolbar_height).to_string());
     let services = platform_system::options();
     let (target, pixels) = mpsc::channel();
     let EmbeddedWindow {
+        raster_tasks,
         mut app,
         events,
         width,
@@ -367,6 +581,7 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
         });
     };
     wait_for(&mut app, [0, 0, 255]);
+    assert!(raster_tasks.load(Ordering::Relaxed) > 0, "unused renderer");
     app.handle_event(&window, WindowEvent::Suspended);
     app.handle_event(&window, WindowEvent::Suspended);
     width.set(700);
@@ -854,7 +1069,7 @@ fn mobile_raw_contacts_resume_fling_and_brake_in_bgra_frames() {
     // Discard callbacks queued before the new contact on a busy worker.
     let moving = window.pixels.try_iter().last().unwrap_or(moving);
 
-    // browser_app/src/display.rs, Message::Redraw (viz/display.cc:1172-1177).
+    // browser_window/src/controller/display.rs, Message::Redraw (viz/display.cc:1172-1177).
     // Allow a swap in flight, then require fresh output while the finger
     // is held. A stalled display must not count as braking.
     let redraw = |window: &mut PanWindow| {

@@ -139,7 +139,7 @@ fn supplied_block_controls_simplified_layout_and_full_retry() {
                 },
                 Some(crate::CreateViewportGeometry(width, 200)),
             ));
-            doc.document.borrow_mut().InvalidateLayoutGeometry();
+            doc.engines.document.borrow_mut().InvalidateLayoutGeometry();
             page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
             assert_eq!(block.updates.load(Relaxed), attempt);
             assert_eq!(block.layouts.load(Relaxed) > calls[2], attempt == 2);

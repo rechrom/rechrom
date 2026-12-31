@@ -47,7 +47,8 @@ URL / input
   -> Paint       prepaint, paint_*
   -> Layerize    layerize (facade) over layerize_compositing, layerize_layer_tree, layerize_commit
                                                   (cc main side: PaintArtifactCompositor, LayerTreeHost, commit)
-  -> Compositor  compositor, compositor_*        (cc impl side: layers, tiles, raster scheduling, draw)
+  -> Compositor  main_compositor                (document side: LayerTreeView, snapshot and commit)
+                 compositor, compositor_*        (cc impl side: layers, tiles, raster scheduling, draw)
   -> Viz         viz                 (surface aggregation, display scheduling)
   -> Renderer    renderer (facade) over occlusion and direct_renderer, with software_renderer
   -> host render target / display
@@ -66,7 +67,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | Folder | Packages |
 |---|---|
 | `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values`, `display_values` and `dom_values`, `browser_tracing`, `memory_allocator`, `executor`, `skia`, `icu`, `image_resource`, `navigation_history`, `record_log` (the checksummed append log under the profile's IndexedDB and cookie files), `liburlpattern` (third_party/liburlpattern, under URLPattern) |
-| `loader/` | `loader`, `page_contracts`, `page`, `frame_contracts`, `frame`, `loader_contracts`, `load_loop`, `document_state`, `document_loader`, `parser_contracts`, `document_parser`, `html_parser`, `html`, `html_scanner`, `tokenizer`, `html_input`, `html_tokens`, `xml_parser`, `resources`, `resource_load`, `document_fetch`, `fetcher`, `url_loader`, `data_url`, `file_url`, `cors`, `http_client`, `http_exchange`, `xhr_contracts`, `xhr`, `transport`, `websocket`, `native_websocket`, `cookies`, `filename`, `decode_jobs`, `decoder`, `image_codec`, `avif_decoder`, `image_decoders` |
+| `loader/` | `loader`, `page_contracts`, `page`, `frame_contracts`, `frame`, `loader_contracts`, `load_loop`, `document_state`, `document_loader`, `parser_contracts`, `document_parser`, `html_parser`, `dom_parser`, `html`, `html_scanner`, `tokenizer`, `html_input`, `html_tokens`, `xml_parser`, `resources`, `resource_load`, `document_fetch`, `fetcher`, `url_loader`, `data_url`, `file_url`, `cors`, `http_client`, `http_exchange`, `xhr_contracts`, `xhr`, `transport`, `websocket`, `native_websocket`, `cookies`, `filename`, `decode_jobs`, `decoder`, `image_codec`, `avif_decoder`, `image_decoders` |
 | `dom/` | `dom`, `dom_node`, `cssom`, `css_parser` |
 | `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |
 | `viz/` | `viz`, `surface_store`, `display_damage`, `aggregator`, `frame_resolution`, `display_scheduler`, `surface_data`, `viz_common` |
@@ -75,10 +76,10 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | `animation/` | `animation`, `document_timeline`, `web_animations`, `animation_data`, `css/{css_animations,transitions,compositor_planning,playback}` |
 | `text/` | `font_engine`, `text_break`, `web_font_base`, `web_font` |
 | `script/` | `javascript`, `script_runner`, `quickjs`, `quickjs_tools`, `wasm_engine`, `webapi/*` |
-| `graphics/` | `raster`, `canvas/*`, `gpu/*` |
+| `graphics/` | `raster/*` (`raster`, `raster_contracts`, `replay/*`, `drag/*`, `image_scaler`, `ui_surface`), `canvas/*`, `gpu/*` |
 | `media/` | `webaudio` (Blink modules/webaudio + platform/audio), `media` (Chromium media/ playback + Blink platform/media WebMediaPlayerImpl) |
 | `platform/` | `platform` (host contracts), `platform_system` (system defaults), `platform_desktop` (shared window backend), `platform_linux`, `platform_macos`, `platform_windows`, `platform_ios`, `platform_android` (native providers), `platform_web` (web canvas host) |
-| `browser/` | the assembly: `browser`, `browser_app`, `browser_inspection`, `url_formatter`, `document`, `document_resources`, `document_image`, `event_loop` |
+| `browser/` | the assembly: `browser`, `browser_app`, `browser_profile`, `browser_window`, `browser_renderer`, `web_contents`, `browser_inspection`, `url_formatter`, `document`, `document_engines`, `document_contracts`, `document_mutations`, `document_animation`, `animation_events`, `document_scroll`, `scroll_events`, `document_resources`, `document_image`, `event_loop` |
 
 Engine owners write probes at the source through `browser_tracing`. The
 browser URLLoader shares a request ID with its optional resource observer.
@@ -192,8 +193,22 @@ branch, keeps loader, script and frame-client owners off the Page and
 keeps one `loader::LocalFrameClient` implementation.
 `crates/browser/browser_app` is the shared application library.
 `browser_app::Application` manages one browser window on the UI sequence.
-`BrowserWindow` assembles WebContents, Page runtimes, input and presentation.
-The UI loop holds a `WindowHandle` until shutdown. BrowserView
+`BrowserSession` owns the `browser_profile::BrowserProfile` and a shared
+`BrowserContext`. Profile storage, the cookie store and User-Agent metadata
+belong to the profile. Check the offscreen viewport before opening it.
+`browser_renderer::BrowserRenderer::new` takes a live main scheduler,
+compositor scheduler and raster executor. Each Page gets its own queues.
+`browser_window::BrowserWindow::new` connects a context and renderer to one
+window. Pass one `WindowTarget` prepared from the native binding or from
+an offscreen surface. The window owns the target's event handling and IME
+subscription. Its private controller owns tabs, Page runtimes, input and
+presentation. Keep command senders, timing, frame mailboxes and output
+devices inside the window. Forward application effects via `WindowAction`.
+`web_contents::WebContents::new` takes a Page handle, status, navigation
+controller and session storage namespace. The window chooses the Page
+handle and navigation metadata types. Neither Page nor WebContents depends
+on the other's package. The UI loop owns the BrowserWindow until shutdown.
+BrowserView
 owns the shared Rust components, control updates, menus and frame layout.
 In a window with browser chrome its full-window Page embeds the active
 WebContents and popup Surfaces in layout boxes. BrowserWindow binds Surface
@@ -201,10 +216,13 @@ identities through typed patches. Viz aggregates from this one Page root
 and can reuse its frame when a child alone updates. Content-only windows
 place their own roots directly.
 Keep the controls Page adapter and the `BrowserLayout::DESKTOP` and
-`BrowserLayout::MOBILE` presets in this library.
+`BrowserLayout::MOBILE` presets in `browser_window`. The application
+re-exports the layout API.
 Concrete applications under `apps/` select a layout and inject platform
-services. `apps/rechrom_desktop` (package `rechrom_app`) supplies an event
-loop to `browser_app::run`. `apps/rechrom_ios` creates an `Application` for
+services. `apps/rechrom_desktop` (package `rechrom_app`) passes a live
+`BrowserSession` and `BrowserRenderer` to `BrowserApp::new` before selecting
+the native event loop or headless pump. Both use `BrowserApp::open_window`.
+`apps/rechrom_ios` creates an `Application` for
 a native host with its own event loop. The host supplies BeginFrame clocks
 and render targets. The iOS target links its Rust library into the UIKit
 scene entry in `apps/rechrom_ios/ios`. Keep UIKit event handling, display
@@ -216,8 +234,8 @@ The Android font matcher lives alongside CoreText in `platform_system`.
 `apps/rechrom_web` assembles the same `browser_app` for WebAssembly. Keep
 Canvas, Fetch, Workers, WASI and animation frame requests in `platform_web`.
 `examples/browser-in-browser` consumes the packaged ES module.
-Keep standalone Page construction independent of
-`browser_app`.
+Keep standalone Page construction independent of `browser_app`,
+`browser_profile`, `browser_window`, `web_contents` and `browser_renderer`.
 
 The host injects the memory allocator through `Options::memory_allocator`.
 `BrowserContext` provides each Page with a named child. Pass a child handle
@@ -234,7 +252,7 @@ owners**. Boundary 6 is the only document → compositor thread crossing and
 **moves** `CommitState` (cc's ProxyMain/ProxyImpl commit). Boundaries 7–9 can
 cross threads and **move** each frame. Nothing is copied or snapshotted.
 
-The Page constructs and runs `LayerizeEngine` and its `ProxyMain` on its
+The main compositor runs the supplied `LayerizeEngine` and its `ProxyMain` on the
 document thread and pushes its artifact inside `ProxyMain::BeginMainFrame`; no
 `PaintArtifact` crosses to the compositor thread.
 
@@ -309,6 +327,7 @@ loading/
     parser/
       parser_contracts  parser contracts, script borrows and scanner protocols
       html_parser       public DOM and fragment entry points
+      dom_parser        detached documents built by DOMParser
       document_parser   DocumentParserEngine selects HTML or XML
       html              HTMLParserEngine, document parsing and tree building
       html_scanner      charset detection, preload and diagnostic scans
@@ -345,9 +364,62 @@ image_decoders    platform/image-decoders: codecs only
 
 `PageRendering::new` accepts the initial `DocumentEngines`, a boxed
 `PageLoader`, optional paint, compositor and `InteractionModule` instances.
-Keep assembly in `browser/src/page/page_rendering.rs` and the initial document,
-style, layout and animation group in `page/document_engines.rs`. The application and
-`PageRendering::default_in` use the same constructor.
+Keep Page assembly in `browser/src/page/page_rendering.rs`. The application
+and `PageRendering::default_in` use the same constructor. Each
+`FrameDocument` stores one [DocumentEngines](crates/browser/document_engines/src/lib.rs).
+The `document_engines` package assembles `document`, `style`, `layout` and
+`animation`. Each replacement uses the selected animation implementation
+with fresh per-document timelines.
+Child frames and commits call the current group's `for_document` before
+installing a replacement. Check the supplied DOM, style owner and independent
+layout tree before retiring the previous group. Disconnect resource clients
+first, then let the group detach layout before style. Keep font attachment,
+frame services and rendering updates with Page. Select the desktop pinch
+limit through `ContextOptions::desktop_maximum_page_scale` in the host.
+
+[main_compositor](crates/compositor/main_compositor/src/lib.rs) owns
+`ICompositorEngine`, main proxy startup, the layer tree, synchronous commit
+reuse and snapshot submission. The application selects `CompositorFactories.main`
+on the document sequence. It receives the live layerizer and raster engine
+and defaults to `MainCompositor::new`. Pass the resulting instance through
+`PageRendering::with_compositor_in`. Use `PageRendering::with_synchronous_engines`
+for an injected in-process impl and display. External windows supply these
+on their own threads. Keep the widget, presenter and child surfaces in
+`browser`. Output borrows `LayerTreeViewDelegate` for the duration of the
+operation. Stop the synchronous presenter before shutting down the main tree.
+
+The packages under `browser/document/` assemble the resident document.
+Window code uses `document_contracts::IDocumentEngine` without the default
+owner. `DocumentEngine::new(dom, components)` adopts the exact arena. A new
+frame or commit shares its mutation and animation services and asks the
+selected scroll engine for empty queues. `DocumentMutationEngine::new(parser)`
+lends its markup parser to DOM mutations. The fragment parser and DOMParser
+are selected through `MarkupParserEngine::new(fragment, detached)` independently
+of navigation. The markup parser returns one `dom::Node`. The DOM transaction
+checks the handle in its own arena and chooses the insertion target, including
+template contents. Check a detached document against its reserved ID, document
+class and MIME type even when the whole markup parser is replaced.
+`DOMParserEngine::new(html, xml)` fills a detached document
+through the supplied inert HTML parser or optional XML engine. Check XML
+availability before allocation. For XML only the root target installs the frame
+parser. Static external SVG use resources follow the document's selected
+detached parser after the fetcher validates the response.
+A streaming stylesheet goes through the same selected mutation service
+using the parser's mutable Document borrow. Never reborrow the swapped-out
+facade.
+`DocumentAnimationEngine::new(events)` filters missing targets before
+asking `animation_events` to create each record. The frame owns the animation
+timeline and effects. Document packages depend on `animation_data` for the
+samples and events it delivers. The scroll engine shares its selected
+`scroll_events` policy across documents. Ask `ShouldEnqueue(node_id)` before
+borrowing the event queue. Only the scroll engine deduplicates and appends
+targets in arrival order. Keep both queues
+in `DocumentScrollEngine` and preserve the original scroller for paint
+even when the event targets the Document. Layout reports clamping and
+anchoring through `Scroll().TakeScrollEventTargets()`. Release the Layout
+borrow before calling `IDocumentEngine::DidLayoutScroll`. The document
+retires published paint work and uses its selected event policy. Only the
+document scroll service queues targets for dispatch by the Window.
 
 `browser::PageLoader` exposes `loader::IPageLoaderEngine`. Its contract
 lives in `page_contracts`. `BrowserLoader::new` accepts the frame
@@ -420,7 +492,8 @@ Keep the [Loader assembly tree](crates/loader/README.md#assembly-tree)
 aligned with the modules checked by `loader_assembly_matches_modules`.
 The parser owns its decoder and pause state. Require the selected
 `IXMLParserEngine` for SVG.
-Only a detached XML document uses the standalone factory directly.
+Pass the frame root to the navigation parser. The detached parser instead
+receives the new document node in the same arena through the same contract.
 For child `about:` navigations, `OpenAbout` hands the original request and
 local body to `IDocumentLoaderEngine::StartLoadingAbout`. The engine owns
 the bounded parser, resource turn and completion decision for local and
@@ -585,9 +658,9 @@ Assembly through `style::embedder` selects the required
 `IStyleSheetEngine`, `IStyleInvalidationEngine`, `IStyleRecalcEngine`,
 `IStyleResolverEngine`, `IStyleRuleMatchingEngine` and the font components.
 Each new document shares these implementations and starts with fresh
-pending changes and caches. `MainCompositor::into_rendering_with_style`
-binds the selected StyleComponents directly to the initial document and
-passes the same algorithms to PagePaint for isolated SVG image documents.
+pending changes and caches. Pass the same StyleComponents to
+`DocumentEngines::default_in` for the initial document and
+`default_page_paint` for isolated SVG image documents.
 Use one `StyleEngine::new(owner, components)` for defaults, selected
 services and successor documents. Only `StyleComponents::default()`
 chooses the normal algorithms. Set the named `fonts` field to replace
@@ -1101,7 +1174,8 @@ paint property nodes are read only here and, through their handles, in the
 `paint_chunk_conversion` value root.
 Outside `crates/layerize` code names only the doors and the
 `layerize::{mutation, queries, host, commit}` topics (`layerize::testing`
-in tests); the compositor names only the commit vocabulary and may depend
+in tests). The main compositor uses those public doors. The impl compositor
+names only the commit vocabulary and may depend
 on `layerize_commit` directly. Layerize packages depend only on the cc
 shared roots (below), never on a Compositor impl package or the
 `compositor` facade. `tools/crate_ladder` (`layerize_three_doors`) and
@@ -1229,7 +1303,7 @@ including `NotifyReadyToCommit` and `BeginMainFrameAborted`);
 for every other outside input (`Input`, `DidReceiveCompositorFrameAck`,
 `DidPresentCompositorFrame`, `ReclaimResources`, `SetNeedsRedraw`); and
 `Poll()` (one owner turn of the work cc posted to its task runner). Outside
-`crates/compositor` only `browser` and `browser_app` depend on the facade,
+`crates/compositor` only `browser` and `browser_window` depend on the facade,
 and they name only the engine and its construction values
 (`CompositorEngine`, `CompositorConfig`, `CompositorServices`,
 `CompositorExecutor`, `CompositorRasterProvider`,
@@ -1304,9 +1378,11 @@ new adapter name or module fails it.
   spaces and SkColor4f, which `compositor_tree::geometry` and
   `compositor_values` re-export; `paint_artifact`, `foundation`, `skia`,
   `browser_tracing`, `image_resource`), and never own
-  Page, facade or thread lifecycle. Every other `crates/compositor` package
-  is impl-only: neither Layerize nor any crate outside the compositor family
-  may depend on it. Impl packages implement their own facets (occlusion,
+  Page, facade or thread lifecycle. The `main_compositor` package owns the
+  document-side compositor and uses the public Layerize facade. Dependencies
+  between the main and impl compositors are forbidden in both directions.
+  All remaining packages here are impl-only. Only the impl facade and its
+  own internal packages may depend on the impl internals. Impl packages implement their own facets (occlusion,
   damage, scrollbar) for the shared values. Trace categories are
   `compositor.<package>`; packages report their own work counts.
 - Each instance belongs to exactly one Page and consumes only that Page's
@@ -1379,7 +1455,8 @@ owns sorting contexts and BSP traversal. The platform and backend share
 `SoftwareRenderer::new` takes an `IPicturePlaybackEngine`, an
 `IRenderPassFilterEngine` and an `IVideoSamplingEngine`. The backend owns
 the output target, pass backings, draw queue and Canvas state. The display
-gives Picture playback the same font settings as Raster. The filter engine
+gives Picture playback the same font settings as Raster and a separate
+`IDisplayListEngine` for the outer and nested scrolling lists. The filter engine
 retains backdrop pixels until eviction, visibility loss or abort. Both
 ordinary and bypassed video draws lend the original lease to the sampler.
 The management crates never depend on Skia, Raster or native windows
@@ -1667,8 +1744,22 @@ host. No GPU playback backend exists yet.
   `webapi_html::html_media_element`.
 - **`raster`**: input is raster work selected by Compositor (moved, records
   shared by `Arc`); output is raster resources and typed completions. Owns the
-  backend-neutral raster-command vocabulary, Skia replay and tile pixel
-  resources. Replay uses CoreText on Apple, DirectWrite on Windows, a
+  raster-command vocabulary, replay and tile pixel resources.
+  [RasterEngine](crates/graphics/raster/README.md) accepts tile playback,
+  drag replay, decode scaling and UI surface instances in `RasterComponents`.
+  The Page supplies its live Raster instance before widget attachment.
+  Tile and drag receivers share a Page's `ReplayFonts` through `paint_canvas`.
+  `DragReplayEngine` selects `ILinkDragEngine` for shaped labels and
+  `IRecordDragEngine` for frame records, then applies opacity and exports
+  straight RGBA. Its `IImageDragEngine` draws bitmaps and SVG records.
+  DataTransfer can retain that receiver independently of the Page.
+  `PaintReplayEngine` owns the tile shader cache.
+  Its `IRasterSourceEngine` prepares the borrowed canvas and selects
+  opaque clear bands through `IOpaqueRasterEngine`. Its `IDisplayListEngine`
+  handles top-level and nested scrolling lists. The decode cache retains
+  only the selected scaler. RasterEngine owns write
+  admission, partial replay selection, publication and sync tokens. Its
+  children borrow unpublished pixels or return images. Replay uses CoreText on Apple, DirectWrite on Windows, a
   Canvas-backed SkTypeface for Web host fonts and Fontations elsewhere.
   On Windows it also uses Fontations for the CBDT/CBLC, COLRv1, sbix,
   CFF2 and avar2 faces Blink's WebFontTypefaceFactory sends to Fontations.
@@ -1715,7 +1806,7 @@ host. No GPU playback backend exists yet.
   lazy WindowProxy access use that Document's registration.
   Keep display properties and the frame source
   per view. The embedder supplies `PagePreferences` as a unit.
-- `browser::WebContents<P>` holds the primary and optional pending Page
+- `web_contents::WebContents<P, Host>` holds the primary and optional pending Page
   handles, a `NavigationController` and session storage across replacements.
   Only the current pending generation can attach or commit a new producer.
   The controller selects cancellation, in-place traversal or a new load for
@@ -1730,7 +1821,7 @@ host. No GPU playback backend exists yet.
   sequence and raster state. The embedding may inject shared finite worker
   pools (like Chromium's process worker pools), but Page state, sequencing,
   cancellation and outputs stay independent. In `browser_app`, inject the
-  same `RendererRuntime` into window controllers that share a renderer.
+  same `BrowserRenderer` into window controllers that share a renderer.
   Its compositor thread multiplexes independent Page impl sequences.
   The host selects shared, dedicated or fixed-pool main threads through
   `Options::main_thread_policy`. Construct, drive and drop each Page on its
@@ -1777,16 +1868,16 @@ host. No GPU playback backend exists yet.
   `softbuffer` and raw window handles inside this backend.
 - `platform_linux`, `platform_macos`, `platform_windows`, `platform_ios` and `platform_android` own native
   providers. Select these crates with target-specific Cargo dependencies.
-  Keep platform packages independent of `browser`, `browser_app` and all concrete apps.
+  Keep platform packages independent of the browser assembly packages and concrete apps.
   Concrete apps select native providers and install media services.
-  `browser_app` owns shared chrome, accelerators, navigation, input routing
+  `browser_window` owns shared chrome, accelerators, navigation, input routing
   and hit testing.
 - The UI sequence consumes ordered `WindowEvent` values and issues commands
   through a borrowed `PlatformWindow`. A host with its own event pump uses
   `Application::handle_event` directly. Attach the surface once. Suspension
   hides the current widgets and pauses frame delivery. Resume with fresh
-  window metrics and preserve all WebContents until final shutdown. The app publishes caption regions
-  and deadlines in per-window controls. Keep native hit testing independent
+  window metrics and preserve all WebContents until final shutdown. The native window binding publishes
+  caption regions and deadlines in per-window controls. Keep native hit testing independent
   of app callbacks. Key and character delivery share one shortcut decision.
   File and color choosers complete asynchronously through a one-shot reply.
 - The platform reports wheel samples. Native input and replay share one

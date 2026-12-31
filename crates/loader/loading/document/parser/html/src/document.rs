@@ -3317,32 +3317,50 @@ pub fn ParseHTMLBytes(html: &[u8]) -> DOM {
     owner
 }
 
-/// Document::SetContent (document.cc:1957-1976: open(), the parser's
-/// Append(content), close()) for the HTML Document node `target` of this
-/// arena, a Document without a browsing context: DOMParser::
-/// ParseFromStringWithoutTrustedTypes's text/html Document (dom_parser.cc:
-/// 37-45 -> Document::SetContentFromDOMParser's full-parser path,
-/// document.cc:1978-2024). The tree is built into `target`, not the frame
-/// Document. Its scripts never run (no ScriptRunner serves a Document
-/// without a Window): the parser resumes at once after each one.
-pub fn ParseHTMLIntoDocument(document: &mut PersistentDocument, target: usize, html: &[u16]) {
-    foundation::InitStringStatics();
-    let mut host = InertHTMLParserHost;
-    let mut parser = HTMLDocumentParser {
-        storage_: Box::new(HTMLDocumentParserStorage::WithDocumentNode(
-            document,
-            &mut host,
-            None,
-            Some(target),
-        )),
-    };
-    parser.AppendUTF16(html);
-    parser.FinishInput();
-    while !parser.IsFinished() {
-        let result = parser.Pump(usize::MAX);
-        if result.status == HTMLParserStatus::kWaitingForScript {
-            parser.ResumeAfterScript();
+/// DOMParser's inert HTML document (dom_parser.cc:37-45, document.cc:
+/// 1957-2024). The full parser builds into the detached node. Without
+/// a browsing context there is no ScriptRunner to serve its scripts.
+#[derive(Default)]
+pub struct HTMLDocumentParserEngine;
+
+impl parser_contracts::IHTMLDocumentParserEngine for HTMLDocumentParserEngine {
+    fn ParseInto(
+        &self,
+        document: &mut PersistentDocument,
+        target: dom::Node,
+        html: &[u16],
+    ) -> Result<(), dom::dom_mutation::DOMMutationError> {
+        use dom::persistent_document::DOMDocumentType;
+        let target = target
+            .Index(document)
+            .filter(|&index| {
+                index != document.Root()
+                    && document.Node(index).Type() == DOMNodeType::kDocument
+                    && document.DocumentType(index) == DOMDocumentType::kHTML
+            })
+            .ok_or(dom::error::DOMException {
+                kind: dom::error::DOMExceptionKind::InvalidArgument,
+                message: "invalid detached HTML document",
+            })?;
+        foundation::InitStringStatics();
+        let mut host = InertHTMLParserHost;
+        let mut parser = HTMLDocumentParser {
+            storage_: Box::new(HTMLDocumentParserStorage::WithDocumentNode(
+                document,
+                &mut host,
+                None,
+                Some(target),
+            )),
+        };
+        parser.AppendUTF16(html);
+        parser.FinishInput();
+        while !parser.IsFinished() {
+            let result = parser.Pump(usize::MAX);
+            if result.status == HTMLParserStatus::kWaitingForScript {
+                parser.ResumeAfterScript();
+            }
         }
+        Ok(())
     }
 }
 
@@ -3400,20 +3418,7 @@ pub fn ParseHTMLFragmentWithDeclarativeShadowRoots(
             }
             index
         });
-    // cpp: fragment_parser.cc:79-81.
-    if let Some(owner) = document.Node(context_index).OwnerDocumentNode() {
-        document.setAllowDeclarativeShadowRoots(
-            owner,
-            parse_declarative_shadows == ParseDeclarativeShadowRoots::kParse,
-        );
-    }
-    ParseHTMLFragmentUTF16WithPolicy(
-        document,
-        context_index,
-        &html.encode_utf16().collect::<Vec<_>>(),
-        ParserContentPolicy::AllowScriptingContent,
-        false,
-    )
+    crate::fragment::ParseInContext(document, context_index, html, parse_declarative_shadows)
 }
 
 /// HTMLDocumentParser::ParseDocumentFragment / HTMLTreeBuilder cc:390–420.

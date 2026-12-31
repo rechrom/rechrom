@@ -1,0 +1,25 @@
+[package]
+name = "paint_canvas"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+raster_contracts = { path = "../../raster_contracts" }
+canvas = { path = "../../../canvas/canvas" }
+cc_paint = { path = "../../../../compositor/cc_paint" }
+font_engine = { path = "../../../../text/font_engine" }
+gfx = { path = "../../../../base/gfx" }
+image_resource = { path = "../../../../base/image_resource" }
+viz_common = { path = "../../../../viz/viz_common" }
+browser_tracing = { path = "../../../../base/tracing" }
+bytemuck = "1.24"
+foundation = { path = "../../../../base/foundation" }
+paint_artifact = { path = "../../../../paint/paint_artifact" }
+paint_input_types = { path = "../../../../layout/paint_input_types" }
+skia = { path = "../../../../base/skia" }
+style_values = { path = "../../../../base/style_values" }
+
+[dev-dependencies]
+raster_source = { path = "../source/raster_source" }
+paint = { path = "../../../../paint/paint" }

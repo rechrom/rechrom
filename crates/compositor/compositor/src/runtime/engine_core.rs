@@ -407,7 +407,9 @@ impl crate::cc::scheduler::scheduler::SchedulerClient for EngineCore {
             let _query = self.scheduler_queries.Enter(scheduler.IsReadyToActivate());
             self.PrepareTiles();
         }
-        self.FlushTilePreparation(scheduler);
+        if self.lifecycle.TakeCompletedTilePreparation() {
+            scheduler.DidPrepareTiles();
+        }
     }
     fn ScheduledActionInvalidateLayerTreeFrameSink(
         &mut self,

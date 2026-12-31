@@ -159,6 +159,26 @@ impl HostLifecycle {
         Some(event)
     }
 
+    // WillPrepareTiles has already consumed the request for this action.
+    // Updating priorities can enqueue more requests before DidPrepareTiles
+    // clears them. Acknowledge those together without re-entering PREPARE_TILES.
+    // Leave later requests (or all requests if no work ran) for the outer drain.
+    pub(crate) fn TakeCompletedTilePreparation(&self) -> bool {
+        let mut effects = self.effects.0.lock().expect("impl lifecycle effect queue");
+        let Some(last) = effects.iter().rposition(|effect| {
+            matches!(effect, HostLifecycleEffect::TilePreparation(TilePreparation::DidPrepareTiles))
+        }) else {
+            return false;
+        };
+        let mut index = 0;
+        effects.retain(|effect| {
+            let keep = index > last || !matches!(effect, HostLifecycleEffect::TilePreparation(_));
+            index += 1;
+            keep
+        });
+        true
+    }
+
     pub(crate) fn SetNeedsCommit(&self) {
         self.effects.Push(HostLifecycleEffect::SetNeedsCommit);
     }
@@ -290,6 +310,27 @@ impl Drop for HostDrawScope<'_> {
 #[cfg(test)]
 mod tests {
     use super::{HostLifecycle, HostLifecycleEffect, HostLifecycleEffects, TilePreparation};
+
+    #[test]
+    fn tile_preparation_only_acknowledges_requests_covered_by_the_action() {
+        let effects = HostLifecycleEffects::default();
+        let lifecycle = HostLifecycle::new(effects.clone());
+        lifecycle.SetNeedsPrepareTiles();
+        lifecycle.SetNeedsCommit();
+        lifecycle.DidPrepareTiles();
+        lifecycle.RenewTreePriority();
+        lifecycle.SetNeedsPrepareTiles();
+
+        assert!(lifecycle.TakeCompletedTilePreparation());
+        assert!(!lifecycle.TakeCompletedTilePreparation());
+        assert!(matches!(effects.Pop(), Some(HostLifecycleEffect::SetNeedsCommit)));
+        assert!(matches!(effects.Pop(), Some(HostLifecycleEffect::RenewTreePriority)));
+        assert!(matches!(
+            effects.Pop(),
+            Some(HostLifecycleEffect::TilePreparation(TilePreparation::SetNeedsPrepareTiles))
+        ));
+        assert!(effects.IsEmpty());
+    }
 
     #[test]
     fn tile_preparation_callbacks_are_consumed_once_in_the_current_deadline() {

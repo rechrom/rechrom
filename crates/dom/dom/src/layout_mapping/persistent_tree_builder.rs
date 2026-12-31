@@ -1291,6 +1291,13 @@ fn AppendSelectedChildren<'a>(
             tree.UseBrokenImageResource(unsafe { &mut *object }, variants);
         } else if let Some(update) = image_resource_update {
             LayoutTreeBuilder::UpdateHTMLImageResource(unsafe { &mut *object }, update);
+        } else if newly_attached_media && document.IsVideoElement(child) {
+            // core/html/media/html_video_element.cc:244-254 and
+            // core/loader/image_loader.cc:858-870. A cached poster can
+            // complete before HTMLVideoElement::AttachLayoutTree.
+            if let Some(update) = document.ImageLoaderLayoutUpdate(child) {
+                LayoutTreeBuilder::UpdateVideoPosterResource(unsafe { &mut *object }, update);
+            }
         }
         if range {
             let mut track_builder = ComputedStyleBuilder::from_style(attached_style);

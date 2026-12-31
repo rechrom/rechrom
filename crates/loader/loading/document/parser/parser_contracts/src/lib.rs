@@ -4,6 +4,10 @@
 #![allow(non_snake_case, non_camel_case_types)]
 
 pub mod html_parser_host;
+mod markup;
+pub use markup::{
+    IDOMParserEngine, IHTMLDocumentParserEngine, IHTMLFragmentParserEngine, IMarkupParserEngine,
+};
 mod scanner;
 mod script;
 pub mod text_decoder;
@@ -66,12 +70,16 @@ pub struct HTMLParserResult {
     pub script: Option<ParserScript>,
 }
 
-/// Document::CreateParser for a frame's SVG document (document.cc:3661–3685).
-/// The selected instance may own state across navigations. A failed creation
-/// must leave the document without a parser.
-// Kept: Blink XMLDocumentParser / XMLDocumentParserRs selection for SVG.
+/// Document::CreateParser (document.cc:3661–3685). Only the arena root
+/// installs the frame's parser. A detached XML or SVG document gets its
+/// own lifecycle. Failure must leave the frame parser untouched.
+// Kept: navigation and detached documents select XML independently.
 pub trait IXMLParserEngine {
-    fn CreateParser(&self, document: &Document) -> io::Result<Box<dyn ScriptableDocumentParser>>;
+    fn CreateParser(
+        &self,
+        document: &Document,
+        target: dom::Node,
+    ) -> io::Result<Box<dyn ScriptableDocumentParser>>;
 }
 
 /// HTMLDocumentParser::CreateForDocument (html_document_parser.cc:357–393).
@@ -106,7 +114,7 @@ impl SelectedParser<'_> {
     ) -> io::Result<Box<dyn ScriptableDocumentParser>> {
         match self {
             Self::HTML(html) => html.CreateParser(document, host, policy),
-            Self::SVG(xml) => xml.CreateParser(document),
+            Self::SVG(xml) => xml.CreateParser(document, document.RootHandle()),
         }
     }
 }
@@ -135,7 +143,3 @@ pub trait ScriptableDocumentParser {
         budget: Duration,
     ) -> io::Result<HTMLParserResult>;
 }
-
-/// None targets the frame document. A node index targets a detached
-/// document in the same arena without replacing the frame's lifecycle.
-pub type XMLParserFactory = fn(&Document, Option<usize>) -> Box<dyn ScriptableDocumentParser>;

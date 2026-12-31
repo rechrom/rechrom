@@ -1,4 +1,6 @@
 use super::*;
+mod document_assembly;
+mod document_branches;
 mod engine_lifecycle;
 mod loader_assembly;
 mod layout_geometry;
@@ -64,9 +66,9 @@ fn state(html: &str) -> Fixture {
 fn main_document(state: &PageState) -> Rc<FrameDocument> {
     state.MainFrame().CurrentDocument().expect("the main frame has a current Document")
 }
-fn id(state: &PageState, name: &str) -> u64 {
+pub(super) fn id(state: &PageState, name: &str) -> u64 {
     let current_main = main_document(&state);
-    let owner = current_main.document.borrow();
+    let owner = current_main.engines.document.borrow();
     let document = owner.GetDocument();
     (0..document.NodeCount())
         .find_map(|i| {
@@ -90,7 +92,7 @@ fn layout_invalidated(state: &PageState) -> bool {
 /// Document::NeedsLayoutTreeUpdate's style half is clean.
 fn styles_resolved(state: &PageState) -> bool {
     let main = main_document(&state);
-    let owner = main.document.borrow();
+    let owner = main.engines.document.borrow();
     let document = owner.GetDocument();
     let pending = document.StyleState();
     document.Lifecycle().GetState() >= dom::document_lifecycle::LifecycleState::StyleClean
@@ -127,7 +129,7 @@ fn preview_paints_without_installing_input_on_document_replacement() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
         assert!(context.script.is_none());
-        let rendering = PageRendering::default_in(&context.memory_allocator, None);
+        let rendering = PageRendering::default_in(&context.memory_allocator, context.options.fonts.render, None);
         let mut config = PageConfig::new(&context, 320., 200., rendering);
         config.scripts = ScriptConfig::Enabled;
         assert!(matches!(Page::new(config), Err(e) if e.kind() == io::ErrorKind::InvalidInput));
@@ -143,12 +145,12 @@ fn preview_paints_without_installing_input_on_document_replacement() {
         };
         let mut engines = DocumentEngines::default_in(&context.memory_allocator, components.clone());
         let frames = Rc::new(RefCell::new(Vec::new()));
-        engines.animation = engine_lifecycle::with_frame_log(frames.clone());
+        *engines.animation.get_mut() = engine_lifecycle::with_frame_log(frames.clone());
         let rendering = PageRendering::new(
             engines,
             Box::new(BrowserLoader::default()),
             Some(default_page_paint(&context.memory_allocator, components)),
-            Some(Box::new(MainCompositor::default())),
+            Some(Box::new(default_page_compositor(&context.memory_allocator, context.options.fonts.render))),
             None,
         );
         let mut preview = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
@@ -161,6 +163,7 @@ fn preview_paints_without_installing_input_on_document_replacement() {
         let identity = std::ptr::from_ref(engine.as_ref()).cast::<()>();
         let rendering = PageRendering::default_in(
             &context.memory_allocator,
+            context.options.fonts.render,
             Some(InteractionModule::new(engine)),
         );
         let mut reference = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
@@ -243,7 +246,7 @@ fn preview_paints_without_installing_input_on_document_replacement() {
 fn navigation_engines() -> PageRendering {
     PageRendering::new(
         DocumentEngines::new(
-            Rc::new(DocumentEngine::new()), None, None,
+            Rc::new(DocumentEngine::default()), None, None,
             Box::new(crate::AnimationEngine::WithoutScript()),
         ),
         Box::new(BrowserLoader::default()),
@@ -272,13 +275,16 @@ fn page_rendering_keeps_standalone_parsing_independent_and_checks_dependencies()
         assert_eq!(doc.borrow().GetDocument().Title(), "standalone");
 
         let context = crate::BrowserContext::with_script_provider(None);
-        let mut without_style = PageRendering::default_in(&context.memory_allocator, None);
+        let mut without_style = PageRendering::default_in(&context.memory_allocator, context.options.fonts.render, None);
         without_style.initial.style = None;
-        let mut without_layout = PageRendering::default_in(&context.memory_allocator, None);
+        let mut without_layout = PageRendering::default_in(&context.memory_allocator, context.options.fonts.render, None);
         without_layout.initial.layout = None;
-        let mut without_paint = PageRendering::default_in(&context.memory_allocator, None);
+        let mut without_paint = PageRendering::default_in(&context.memory_allocator, context.options.fonts.render, None);
         without_paint.paint = None;
-        for rendering in [without_style, without_layout, without_paint] {
+        let mut snapshot = PageRendering::default_in(&context.memory_allocator, context.options.fonts.render, None)
+            .with_synchronous_engines(crate::SynchronousEngines::new(Default::default()));
+        snapshot.compositor = Some(Box::new(crate::SnapshotCompositor));
+        for rendering in [without_style, without_layout, without_paint, snapshot] {
             let config = PageConfig::new(&context, 320., 200., rendering);
             assert!(
                 matches!(Page::new(config), Err(e) if e.kind() == io::ErrorKind::InvalidInput)
@@ -351,7 +357,7 @@ fn navigation_shares_the_loader_dom_without_visual_services() {
             ..navigation_engines()
         };
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
-        assert!(page.MainDocument().style.is_none());
+        assert!(page.MainDocument().engines.style.is_none());
         assert!(!page.HasStyle() && !page.HasRendering());
         assert_eq!(
             page.UpdateStyle().unwrap_err().kind(),
@@ -372,7 +378,7 @@ fn navigation_shares_the_loader_dom_without_visual_services() {
             assert_eq!(page.Title(), title);
             page.ResizeViewport(480., 300., 1.).unwrap();
             assert!(page.MainDocument().FontEngine().is_none());
-            assert!(page.MainDocument().style.is_none() && page.MainDocument().layout.is_none());
+            assert!(page.MainDocument().engines.style.is_none() && page.MainDocument().engines.layout.is_none());
             assert!(!page.MemoryDiagnostics().styles_resolved);
             let handle = id(&page.state, "target");
             let doc = page.Document();
@@ -394,7 +400,7 @@ fn navigation_shares_the_loader_dom_without_visual_services() {
 fn initial_engines_are_the_supplied_instances_and_commits_replace_them() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
-        let document = Rc::new(DocumentEngine::new());
+        let document = Rc::new(DocumentEngine::default());
         let style = Rc::new(RefCell::new(style::StyleEngine::new(&document.borrow(), Default::default())));
         let layout = Rc::new(RefCell::new(layout::LayoutEngine::new(&crate::CreateLayoutRegistry())));
         let animation: Box<dyn crate::IAnimationEngine> =
@@ -407,10 +413,10 @@ fn initial_engines_are_the_supplied_instances_and_commits_replace_them() {
         );
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
         let first = page.MainDocument();
-        assert!(std::ptr::addr_eq(first.document.as_ref(), document.as_ref()));
+        assert!(std::ptr::addr_eq(first.engines.document.as_ref(), document.as_ref()));
         assert!(std::ptr::addr_eq(first.Style(), style.as_ref()));
         assert!(std::ptr::addr_eq(first.Layout(), layout.as_ref()));
-        assert!(std::ptr::addr_eq(first.animation_engine.borrow().as_ref(), initial));
+        assert!(std::ptr::addr_eq(first.engines.animation.borrow().as_ref(), initial));
         assert!(style.borrow().Query().FontEngine().is_some());
         for title in ["first", "second"] {
             let previous = page.MainDocument();
@@ -420,12 +426,12 @@ fn initial_engines_are_the_supplied_instances_and_commits_replace_them() {
             page.ParseDocumentSource(&format!("<title>{title}</title>")).unwrap();
             assert_eq!(page.Title(), title);
             let current = page.MainDocument();
-            assert!(!Rc::ptr_eq(&previous.document, &current.document));
-            assert_eq!(previous.animation_engine.borrow().LastTime(), 42.);
-            assert_eq!(current.animation_engine.borrow().LastTime(), 0.);
+            assert!(!Rc::ptr_eq(&previous.engines.document, &current.engines.document));
+            assert_eq!(previous.engines.animation.borrow().LastTime(), 42.);
+            assert_eq!(current.engines.animation.borrow().LastTime(), 0.);
             assert!(!std::ptr::eq(previous.Style(), current.Style()));
-            assert!(!Rc::ptr_eq(previous.layout.as_ref().unwrap(), current.layout.as_ref().unwrap()));
-            assert!(current.Style().borrow().Query().BelongsTo(current.document.borrow().GetDocument()));
+            assert!(!Rc::ptr_eq(previous.engines.layout.as_ref().unwrap(), current.engines.layout.as_ref().unwrap()));
+            assert!(current.Style().borrow().Query().BelongsTo(current.engines.document.borrow().GetDocument()));
             assert!(previous.Style().borrow().Query().IsDetached());
         }
     });
@@ -436,9 +442,49 @@ fn rejected_style_owner_is_not_silently_replaced() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
         let mut rendering = styled_engines();
-        rendering.initial.document = Rc::new(DocumentEngine::new());
+        rendering.initial.document = Rc::new(DocumentEngine::default());
         let result = Page::new(PageConfig::new(&context, 320., 200., rendering));
         assert!(matches!(result, Err(e) if e.kind() == io::ErrorKind::InvalidInput));
+    });
+}
+
+#[test]
+fn stale_replacement_engines_leave_the_current_document_attached() {
+    struct StaleStyle(Rc<RefCell<style::StyleEngine>>);
+    impl PageStyle for StaleStyle {
+        fn for_document(&self, _: &DOM) -> Rc<dyn PageStyle> {
+            self.0.clone()
+        }
+        fn style(&self) -> &RefCell<dyn crate::IStyleEngine> {
+            self.0.as_ref()
+        }
+    }
+    struct StaleLayout(Rc<RefCell<layout::LayoutEngine>>);
+    impl PageLayout for StaleLayout {
+        fn for_document(&self, _: crate::MemoryAllocator) -> Rc<dyn PageLayout> {
+            self.0.clone()
+        }
+        fn layout(&self) -> &RefCell<dyn crate::ILayoutEngine> {
+            self.0.as_ref()
+        }
+    }
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut stale_style = navigation_engines();
+        let style = style::StyleEngine::new(&stale_style.initial.document.borrow(), Default::default());
+        stale_style.initial.style = Some(Rc::new(StaleStyle(Rc::new(RefCell::new(style)))));
+        let mut stale_layout = styled_engines();
+        let layout = layout::LayoutEngine::new(&crate::CreateLayoutRegistry());
+        stale_layout.initial.layout = Some(Rc::new(StaleLayout(Rc::new(RefCell::new(layout)))));
+        for rendering in [stale_style, stale_layout] {
+            let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
+            let previous = page.MainDocument();
+            let error = page.ParseDocumentSource("<title>rejected</title>").unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+            assert!(Rc::ptr_eq(&previous, &page.MainDocument()));
+            assert!(!previous.Style().borrow().Query().IsDetached());
+            page.UpdateStyle().unwrap();
+        }
     });
 }
 
@@ -482,7 +528,7 @@ fn page_keeps_the_selected_xhr_across_windows() {
         let allocator = context.memory_allocator.child("Page");
         let rendering = PageRendering {
             loader: Box::new(loader),
-            ..PageRendering::default_in(&allocator, Some(crate::InteractionModule::default()))
+            ..PageRendering::default_in(&allocator, context.options.fonts.render, Some(crate::InteractionModule::default()))
         };
         let mut config = PageConfig::new(&context, 320., 200., rendering);
         config.allocator = Some(allocator);
@@ -533,7 +579,7 @@ fn committed_pipeline_drives_scripts_after_navigation() {
         let allocator = context.memory_allocator.child("Page");
         let rendering = PageRendering {
             loader: loader.install(),
-            ..PageRendering::default_in(&allocator, Some(crate::InteractionModule::default()))
+            ..PageRendering::default_in(&allocator, context.options.fonts.render, Some(crate::InteractionModule::default()))
         };
         let mut config = PageConfig::new(&context, 320., 200., rendering);
         config.allocator = Some(allocator);
@@ -648,12 +694,12 @@ fn navigation_reaches_child_frames() {
         assert!(Rc::ptr_eq(&committed.navigation, &frame.Query().DocumentOwners().navigation));
         assert!(!Rc::ptr_eq(&committed.navigation, &frames[1].Loader().GetDocumentLoader()));
         let child = frames[1].CurrentDocument().unwrap();
-        assert!(child.style.is_none() && child.layout.is_none());
-        assert_eq!(child.document.borrow().GetDocument().Title(), "child");
+        assert!(child.engines.style.is_none() && child.engines.layout.is_none());
+        assert_eq!(child.engines.document.borrow().GetDocument().Title(), "child");
         // Initial blank and srcdoc each get their own resident parser.
         assert_eq!(child_log.parsers.borrow().len(), 2);
         assert_ne!(child_log.parsers.borrow()[0], child_log.parsers.borrow()[1]);
-        assert_eq!(child_log.parsers.borrow()[1], child.document.borrow().GetDocument().RootHandle());
+        assert_eq!(child_log.parsers.borrow()[1], child.engines.document.borrow().GetDocument().RootHandle());
         assert_eq!(main.parsers.borrow().len(), 1);
         drop(child);
         drop(frames);
@@ -706,7 +752,7 @@ fn navigation_reaches_child_frames() {
         assert_eq!(main.starts.get(), main.opens.get());
         assert_eq!(main.replacements.get(), replacements + 5);
         assert_eq!(main.parsers.borrow().len(), 3);
-        assert_eq!(main.parsers.borrow()[2], main_document(&page.state).document.borrow().GetDocument().RootHandle());
+        assert_eq!(main.parsers.borrow()[2], main_document(&page.state).engines.document.borrow().GetDocument().RootHandle());
         assert!(main.pumps.get() > pumps);
         assert_eq!(main.stops.get(), 1);
         assert!(!Rc::ptr_eq(&committed.lifecycle, &frame.LifecycleState()));
@@ -963,7 +1009,7 @@ fn child_engines_share_fonts_but_own_their_trees() {
         let context = crate::BrowserContext::with_script_provider(None);
         let mut rendering = layout_engines();
         let clocks = Rc::new(RefCell::new(Vec::new()));
-        rendering.initial.animation = engine_lifecycle::with_frame_log(clocks.clone());
+        *rendering.initial.animation.get_mut() = engine_lifecycle::with_frame_log(clocks.clone());
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
         page.Navigate("data:text/html,%3Ciframe%20srcdoc=%22%3Cp%3Echild%3C/p%3E%22%3E%3C/iframe%3E").unwrap();
         for _ in 0..100 {
@@ -976,7 +1022,7 @@ fn child_engines_share_fonts_but_own_their_trees() {
         assert_eq!(frames.len(), 2);
         let main = page.MainDocument();
         let child = frames[1].CurrentDocument().unwrap();
-        assert!(!Rc::ptr_eq(&main.document, &child.document));
+        assert!(!Rc::ptr_eq(&main.engines.document, &child.engines.document));
         assert!(!std::ptr::eq(main.Style(), child.Style()));
         assert!(!std::ptr::eq(main.Layout(), child.Layout()));
         frames[1].ApplyAnimationMutation(animation::AnimationMutation::BeginFrame {
@@ -984,8 +1030,8 @@ fn child_engines_share_fonts_but_own_their_trees() {
         });
         assert_eq!(clocks.borrow().last(), Some(&(8, 17)));
         frames[1].ApplyAnimationTick(AnimationTick { monotonic_time: 3., ..Default::default() });
-        assert_eq!(child.animation_engine.borrow().LastTime(), 3.);
-        assert_eq!(main.animation_engine.borrow().LastTime(), 0.);
+        assert_eq!(child.engines.animation.borrow().LastTime(), 3.);
+        assert_eq!(main.engines.animation.borrow().LastTime(), 0.);
         let main_style = main.Style().borrow();
         let child_style = child.Style().borrow();
         assert!(child_style.Query().FontEngine().unwrap().ptr_eq(main_style.Query().FontEngine().unwrap()));
@@ -1069,8 +1115,8 @@ fn document_page_styles_child_frames_without_begin_frames() {
         let frames = page.state.FrameTree().FramesInTreeOrder();
         assert_eq!(frames.len(), 2);
         let child = frames[1].CurrentDocument().unwrap();
-        assert!(child.layout.is_none());
-        let owner = child.document.borrow();
+        assert!(child.engines.layout.is_none());
+        let owner = child.engines.document.borrow();
         let tree = owner.GetDocument();
         for calls in [&sheets.collections, &sheets.synchronized, &invalidation.0] {
             assert!(calls.borrow().contains(&page.Document().GetDocument().RootHandle()));
@@ -1095,6 +1141,12 @@ fn snapshot_keeps_selected_layout_and_painters_across_documents() {
             PaintRect, PaintResult,
         };
         use std::sync::atomic::{AtomicUsize, Ordering};
+        use paint::registry::pre_paint::{CullRect, PrePaintFragmentData};
+        const DRAG_RECT: PaintRect = PaintRect { x: 1., y: 1., width: 11., height: 8. };
+        fn cull_pair(cursor: PaintFragmentCursor<'_>) -> (CullRect, CullRect) {
+            let data = cursor.PrePaintData::<PrePaintFragmentData>().unwrap();
+            (data.GetCullRect(), data.GetContentsCullRect())
+        }
         struct CountingLayerPainter(Rc<Cell<usize>>);
         impl IPaintLayerPainter for CountingLayerPainter {
             fn Paint(
@@ -1104,7 +1156,10 @@ fn snapshot_keeps_selected_layout_and_painters_across_documents() {
                 frames: &dyn LocalFrameRoots,
                 flags: PaintFlags,
             ) -> PaintResult {
-                assert_eq!(flags, PaintFlag::kNoFlag);
+                if flags != PaintFlag::kNoFlag {
+                    assert_eq!(flags, PaintFlag::kSelectionDragImageOnly | PaintFlag::kOmitCompositingInfo);
+                    assert_eq!(cull_pair(root).0, CullRect::FromRect(DRAG_RECT));
+                }
                 self.0.set(self.0.get() + 1);
                 PaintLayerPainter.Paint(root, context, frames, flags)
             }
@@ -1237,6 +1292,7 @@ fn snapshot_keeps_selected_layout_and_painters_across_documents() {
         }
 
         let context = crate::BrowserContext::with_script_provider(None);
+        pre_paint::verify_independent_replacements(&context);
         let frames = Rc::new(Cell::new(0));
         let mut layout = layout::LayoutRegistry {
             paint: Some(Arc::new(layout::registry::LayoutPaintEngine::default())),
@@ -1260,7 +1316,7 @@ fn snapshot_keeps_selected_layout_and_painters_across_documents() {
         let roots = Rc::new(Cell::new(0));
         let paint = paint::PaintEngine::new(
             Default::default(),
-            Box::new(pre_paint::assemble(&probes)),
+            Box::new(pre_paint::assemble(probes.each_ref().map(Some))),
             Box::new(CountingLayerPainter(roots.clone())),
             painters,
         );
@@ -1284,6 +1340,7 @@ fn snapshot_keeps_selected_layout_and_painters_across_documents() {
             page.PaintInto(96, 64, 1., &mut pixels, PixelFormat::Rgba8888, 96)
                 .unwrap();
             assert_eq!(pixels[0], expected);
+            pre_paint::assert_dispatched(&probes);
             // A cell change propagates through row and section, stopping at the table.
             assert_eq!(probes[5].propagation.take(), [true, true, false]);
             assert_eq!(probes[3].ancestor_clients.take(), 1);
@@ -1297,7 +1354,7 @@ fn snapshot_keeps_selected_layout_and_painters_across_documents() {
                 .borrow()
                 .ScrollCullRectAdmission(
                     &*doc.Layout().borrow(),
-                    doc.document.borrow().GetDocument(),
+                    doc.engines.document.borrow().GetDocument(),
                     &[scroll],
                 )
                 .unwrap();
@@ -1305,6 +1362,22 @@ fn snapshot_keeps_selected_layout_and_painters_across_documents() {
             assert_eq!(probes[2].scroll_checks.get(), checks + 1);
             assert_eq!(roots.get(), before_roots + 1);
             assert!(calls.load(Ordering::Relaxed) > boxes);
+
+            // Special paint uses the same updater without expansion. On return
+            // both layer rects must match the committed document again.
+            let _lease = page.LeaseLayoutDocument().unwrap();
+            let root_culls = || cull_pair(doc.Layout().borrow().GetLayoutResult().unwrap().PaintCursor());
+            let original = root_culls();
+            assert_ne!(original.0, CullRect::FromRect(DRAG_RECT));
+            let editing = doc.editing.PaintState(doc.engines.document.borrow().GetDocument());
+            paint.borrow_mut().RecordSelectionDragImage(
+                DRAG_RECT,
+                editing,
+                &PagePaintLifecycle(page.state.DocumentLifecycle()),
+            ).expect("selection drag recording");
+            probes[2].assert_culling(0.0);
+            assert_eq!(roots.get(), before_roots + 2);
+            assert_eq!(root_culls(), original);
             for (index, probe) in probes.iter().enumerate() {
                 assert!(probe.updates.get() > before[index], "PrePaint component {index} skipped");
                 if color == "blue" {
@@ -1313,6 +1386,28 @@ fn snapshot_keeps_selected_layout_and_painters_across_documents() {
             }
         }
         assert_eq!(frames.get(), 2);
+
+        // Scroll the second document. Each rebuilt node classifies once.
+        // Additional calls must come from parents reusing their property slots.
+        let checks = probes[2].scroll_checks.get();
+        page.state.MainFrame().SetScrollOffset(ScrollMutation {
+            target_node_id: id(&page.state, "scroller"),
+            offset: Offset { x: 0., y: 8. },
+            scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
+        });
+        let frame_time = std::time::Instant::now();
+        let interval = std::time::Duration::from_millis(16);
+        page.UpdateRendering(foundation::begin_frame::BeginFrameArgs {
+            source_id: 1,
+            sequence_number: 1,
+            frame_time,
+            deadline: frame_time + interval,
+            interval,
+        }).unwrap();
+        assert!(probes[2].scroll_checks.get() > checks);
+        let stats = paint.borrow().GetPrePaintUpdateStats();
+        assert!(stats.clean_visits > 0, "{stats:?}");
+        probes[0].assert_classified_beyond(stats.computed_nodes);
     });
 }
 
@@ -1332,6 +1427,7 @@ fn scriptless_page_dispatches_registered_input_on_frame_or_task() {
         let context = crate::BrowserContext::default();
         let rendering = PageRendering::default_in(
             &context.memory_allocator,
+            context.options.fonts.render,
             Some(InteractionModule::default()),
         );
         let config = PageConfig::new(&context, 320., 200., rendering);
@@ -1379,7 +1475,7 @@ fn scriptless_page_dispatches_registered_input_on_frame_or_task() {
 fn closing_page_releases_initial_document_and_scroll_controllers() {
     crate::test_thread::run(|| {
         let mut page = Page::ForTesting(constraints());
-        let initial_dom = Rc::downgrade(&main_document(&page.state).document.Handle());
+        let initial_dom = Rc::downgrade(&main_document(&page.state).engines.document.Handle());
         page.ParseDocumentSource("<!doctype html><div style='height:2000px'></div>")
             .unwrap();
         page.EnsureInteractionScrollOwners();
@@ -1416,7 +1512,7 @@ fn empty_animation_tick_same_scroll_same_interaction_and_failed_resource_keep_la
         );
         let (document_id, next_id) = {
             let current_main = main_document(&state);
-            let owner = current_main.document.borrow();
+            let owner = current_main.engines.document.borrow();
             (
                 owner.GetDocument().Node(owner.GetDocument().Root()).Id(),
                 owner.GetDocument().NextNodeId(),
@@ -1569,16 +1665,16 @@ fn changed_scroll_animation_viewport_font_and_image_invalidate_layout() {
                     .expect("source FontFaceCache mutation");
             });
         }
-        let invalidation = main_document(&state).document.borrow_mut().FontsNeedUpdate();
+        let invalidation = main_document(&state).engines.document.borrow_mut().FontsNeedUpdate();
         state.MainFrame().ApplyInvalidation(invalidation);
         assert!(layout_invalidated(&state));
         assert!(
             !styles_resolved(&state),
             "web-font completion must recompute font-relative ch/ex/cap/ic lengths"
         );
-        assert!(main_document(&state).document.borrow().GetStyleImpact().layout);
+        assert!(main_document(&state).engines.document.borrow().GetStyleImpact().layout);
         assert!(
-            !main_document(&state)
+            !main_document(&state).engines
                 .document
                 .borrow()
                 .GetDocument()
@@ -1589,7 +1685,7 @@ fn changed_scroll_animation_viewport_font_and_image_invalidate_layout() {
         let _ = geometry(&state, node);
         assert!(styles_resolved(&state));
         let invalidation = dom::image_resource::ImageNotifyFinished(
-            &mut main_document(&state).document.borrow_mut(),
+            &mut main_document(&state).engines.document.borrow_mut(),
             &mut Default::default(),
             "fixture.png".into(),
             PaintImage {
@@ -1757,6 +1853,25 @@ fn opacity_queries_retain_geometry_but_frame_exports_current_paint() {
             200,
         )
         );
+    });
+}
+
+#[test]
+fn desktop_zoom_limits_follow_the_context_and_leave_mobile_limits_alone() {
+    crate::test_thread::run(|| {
+        let create = |limit, mobile| {
+            let mut context = crate::BrowserContext::with_script_provider(None);
+            context.options.desktop_maximum_page_scale = limit;
+            let mut config = PageConfig::new(&context, 320., 200., navigation_engines());
+            config.preferences.viewport_enabled = mobile;
+            Page::new(config)
+        };
+        let first = create(3., false).unwrap();
+        let second = create(4., false).unwrap();
+        let mobile = create(3., true).unwrap();
+        let limit = |page: &Page| page.state.visual_viewport.zoom.borrow().Settings().maximum_scale;
+        assert_eq!((limit(&first), limit(&second), limit(&mobile)), (3., 4., 5.));
+        assert!(matches!(create(f32::NAN, false), Err(e) if e.kind() == io::ErrorKind::InvalidInput));
     });
 }
 

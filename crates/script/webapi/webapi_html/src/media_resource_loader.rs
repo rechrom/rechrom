@@ -7,11 +7,12 @@
 //! Window's transport) with a `Range: bytes=<first>-` header, as
 //! ResourceMultiBufferDataProvider::Start sends; a 206 answer marks the
 //! server range-capable (UrlData::set_range_supported) and its
-//! Content-Range gives the resource length, a 200 answer restarts the
-//! cache at byte 0. When the data source asks for another position (the
-//! demuxer read outside the running load), the running load is cancelled
-//! and a new one starts there. A scheme the transport cannot stream (the
-//! transport refuses StartStream) is loaded whole.
+//! Content-Range gives the resource length. On a 200 or an overlapping
+//! 206 the provider skips bytes preceding the requested position. When
+//! the data source asks for another position (the demuxer read outside
+//! the running load), the load is cancelled and a new one starts there.
+//! A scheme the transport cannot stream (the transport refuses StartStream)
+//! is loaded whole.
 //!
 //! The transport wakes the Window's media task source on the network
 //! thread; [`MediaResourceLoader::Poll`] runs from that task (the URL
@@ -37,6 +38,8 @@ pub(crate) struct MediaResourceLoader {
     whole: Option<Box<dyn XMLHttpRequestOperation>>,
     /// The first byte the running load asked for.
     offset: u64,
+    /// The response may start earlier than the provider's byte position.
+    bytes_to_discard: u64,
     /// The element's CORS mode (its crossorigin attribute): None for no
     /// CORS, Some(true) for use-credentials.
     cors: Option<bool>,
@@ -53,6 +56,7 @@ impl MediaResourceLoader {
             stream: None,
             whole: None,
             offset: 0,
+            bytes_to_discard: 0,
             cors,
             would_taint: false,
         }
@@ -99,6 +103,7 @@ impl MediaResourceLoader {
         self.stream = None;
         self.whole = None;
         self.offset = offset;
+        self.bytes_to_discard = 0;
         let mut headers = vec![("Range".to_owned(), format!("bytes={offset}-"))];
         // A CORS request names its origin (the server's Access-Control-
         // Allow-Origin answers it).
@@ -170,13 +175,33 @@ impl MediaResourceLoader {
                         self.source.DidFail();
                         break;
                     }
-                    let (offset, total, range_supported) = ResponseRange(status, self.offset, &headers);
-                    self.source
-                        .DidReceiveResponse(offset, total, range_supported, Some(final_url).filter(|url| !url.is_empty()));
+                    // resource_multi_buffer_data_provider.cc:285-315,380-383.
+                    // Keep the provider at the requested position while skipping
+                    // an earlier prefix. Otherwise a waiting reader can replace
+                    // this very load on every arrival of an out-of-window byte.
+                    let Some(range) = ResponseRange(status, self.offset, &headers) else {
+                        self.stream = None;
+                        self.source.Fail();
+                        break;
+                    };
+                    self.bytes_to_discard = range.bytes_to_discard;
+                    self.source.DidReceiveResponse(
+                        self.offset,
+                        range.total,
+                        range.range_supported,
+                        Some(final_url).filter(|url| !url.is_empty()),
+                    );
                 }
                 Ok(Some(XMLHttpStreamEvent::Data(bytes))) => {
                     moved += bytes.len();
-                    self.source.DidReceiveData(&bytes);
+                    // resource_multi_buffer_data_provider.cc:414-429. Count
+                    // skipped input towards the per-task budget, not the cache.
+                    let discard = self.bytes_to_discard.min(bytes.len() as u64);
+                    self.bytes_to_discard -= discard;
+                    let data = &bytes[discard as usize..];
+                    if !data.is_empty() {
+                        self.source.DidReceiveData(data);
+                    }
                 }
                 Ok(Some(XMLHttpStreamEvent::Finished)) => {
                     self.stream = None;
@@ -228,34 +253,43 @@ fn Header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
         .map(|(_, value)| value.trim())
 }
 
-// ResourceMultiBufferDataProvider::DidReceiveResponse
-// (resource_multi_buffer_data_provider.cc): a 206 answers the range it
-// names (Content-Range: bytes first-last/length); any other success starts
-// at byte 0 with Content-Length as the length (an encoded body's length is
-// unknown).
-fn ResponseRange(status: i64, requested: u64, headers: &[(String, String)]) -> (u64, Option<u64>, bool) {
-    let accept_ranges = Header(headers, "accept-ranges").is_some_and(|value| value.eq_ignore_ascii_case("bytes"));
+struct MediaResponseRange {
+    bytes_to_discard: u64,
+    total: Option<u64>,
+    range_supported: bool,
+}
+
+// ResourceMultiBufferDataProvider::ParseContentRange and VerifyPartialResponse
+// (resource_multi_buffer_data_provider.cc:521-562,584-607). A partial
+// response must identify the span and cover the requested byte or its EOF.
+fn ResponseRange(status: i64, requested: u64, headers: &[(String, String)]) -> Option<MediaResponseRange> {
     if status == 206 {
-        let mut offset = requested;
-        let mut total = None;
-        if let Some(range) = Header(headers, "content-range") {
-            let range = range.trim_start_matches("bytes").trim();
-            if let Some((span, length)) = range.split_once('/') {
-                if let Some((first, _)) = span.split_once('-') {
-                    if let Ok(first) = first.trim().parse::<u64>() {
-                        offset = first;
-                    }
-                }
-                total = length.trim().parse::<u64>().ok();
-            }
+        let range = Header(headers, "content-range")?.strip_prefix("bytes ")?;
+        let (span, length) = range.split_once('/')?;
+        let (first, last) = span.split_once('-')?;
+        let position = |value: &str| u64::try_from(value.parse::<i64>().ok()?).ok();
+        let first = position(first)?;
+        let last = position(last)?;
+        let total = if length == "*" { None } else { Some(position(length)?) };
+        if last < first || total.is_some_and(|size| last >= size) || first > requested || last + 1 < requested {
+            return None;
         }
-        return (offset, total, true);
+        return Some(MediaResponseRange {
+            bytes_to_discard: requested - first,
+            total,
+            range_supported: true,
+        });
     }
+    let accept_ranges = Header(headers, "accept-ranges").is_some_and(|value| value.eq_ignore_ascii_case("bytes"));
     let encoded = Header(headers, "content-encoding").is_some_and(|value| !value.eq_ignore_ascii_case("identity"));
     let total = if encoded {
         None
     } else {
         Header(headers, "content-length").and_then(|value| value.parse::<u64>().ok())
     };
-    (0, total, accept_ranges)
+    Some(MediaResponseRange {
+        bytes_to_discard: if status == 200 { requested } else { 0 },
+        total,
+        range_supported: accept_ranges,
+    })
 }

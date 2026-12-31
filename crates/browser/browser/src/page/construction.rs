@@ -38,6 +38,7 @@ impl Page {
         let scripting = scripting.map(|environment| (environment, &WindowBindings::SCRIPTED));
         let rendering = PageRendering::default_in(
             &host.memory_allocator,
+            host.font_services.render,
             Some(InteractionModule::default()),
         );
         Self::Assemble(loader, images, document_images, host, scripting, client, threads, rendering)
@@ -169,7 +170,6 @@ impl PageState {
         let compositor_raster_executor = Arc::new(PageCompositorExecutor::new(
             compositor_executors.1.clone(),
         ));
-        let raster_allocator = memory_allocator.child("Raster");
         // The host's initial values: the Page's environment (one Arc every
         // frame's Layout holds) and the main LocalFrameView's widget size.
         let frame_environment = Arc::new(layout::values::FrameEnvironment {
@@ -223,7 +223,6 @@ impl PageState {
         let dom_allocator = memory_allocator.child("DOM");
         let layout_allocator = memory_allocator.child("Layout");
         let engines = rendering.initial;
-        let has_style = engines.style.is_some();
         let timing_allocator = memory_allocator.child("EventTiming");
         // LocalFrame::LocalFrame creates one EventHandlerRegistry per
         // interactive local root. All child frames consult that root.
@@ -242,9 +241,8 @@ impl PageState {
                 compositor_executor.clone(),
                 compositor_raster_executor.clone(),
                 font_services.settings.LcdTextEnabled(),
-                font_services.render,
-                raster_allocator,
                 rendering.compositor,
+                rendering.synchronous,
             ),
             compositor_executor,
             compositor_raster_executor,
@@ -264,7 +262,6 @@ impl PageState {
             })),
             should_clear_document_background: Rc::new(Cell::new(true)),
             dom_allocator,
-            has_style,
             frame_attachment: frames,
             layout_allocator,
             paint: rendering.paint,
@@ -305,8 +302,8 @@ impl PageState {
         }, memory_allocator);
         // The local root's WebFrameWidget (WebFrameWidgetImpl::BindLocalRoot).
         state.widget.BindLocalRoot(state.MainFrame());
-        if let Some(installed) = &state.interaction {
-            installed.BindPage(&state);
+        if let Some(engine) = state.InteractionEngine() {
+            Self::BindInteraction(&state, engine);
         }
         // The main LocalFrame: FrameLoader::Init with the host binding, then
         // its initial empty Document installed as a child frame's is.
@@ -333,6 +330,49 @@ impl PageState {
         Ok(state)
     }
 
+    fn BindInteraction(
+        state: &Rc<Self, crate::MemoryAllocator>,
+        engine: &dyn interaction::embedder::IInteractionEngine,
+    ) {
+        // WebFrameWidgetImpl::SetCursor: cursor changes reach the embedder.
+        let cursor_state = Rc::downgrade(state);
+        engine.Bind(interaction::mutation::PageBinding::Cursor(Rc::new(
+            move |cursor| {
+                if let Some(state) = cursor_state.upgrade() {
+                    state.view_client.borrow_mut().DidChangeCursor(cursor);
+                }
+            },
+        )));
+        // ChromeClientImpl: the engine's ChromeClient effects reach the
+        // embedder's ChromeClient as they are emitted.
+        let chrome_state = Rc::downgrade(state);
+        engine.Bind(interaction::mutation::PageBinding::Chrome(Rc::new(
+            move |effect| {
+                if let Some(state) = chrome_state.upgrade() {
+                    state.ApplyChromeOutput(effect);
+                }
+            },
+        )));
+        // The Page's one Interaction output sink: each frame's EventHandler
+        // and Editor outputs reach the frame that produced them.
+        let output_state = Rc::downgrade(state);
+        engine.SetOutput(Rc::new(
+            move |frame: u64, output: interaction::output::InteractionOutput| {
+                if let Some(state) = output_state.upgrade() {
+                    state.ApplyInteractionOutput(frame, output);
+                }
+            },
+        ));
+        // The Page's ValidationMessageClient host and markup host,
+        // before the first frame attaches.
+        Self::InstallValidationMessageSink(state, engine);
+        frame_selection_host::InstallMarkupHost(
+            engine,
+            state.FrameTree(),
+            state.FrameEnvironment().font_components.clone(),
+        );
+    }
+
     /// The local root's half of a main-frame commit
     /// (LocalFrame::InstallPreparedDocument of the outermost frame): the new
     /// Document's FontCache session and font inputs, a fresh root
@@ -353,7 +393,7 @@ impl PageState {
         // The code cache partition follows the new top-level site.
         if let Some(code_cache_host) = &self.code_cache_host {
             code_cache_host
-                .DidCommitMainFrameDocument(main.document.borrow().GetDocument().DocumentURL());
+                .DidCommitMainFrameDocument(main.engines.document.borrow().GetDocument().DocumentURL());
         }
         self.ApplyPageInteraction(interaction::mutation::PageInteractionMutation::HideValidationMessageImmediately);
         if let Some(paint) = &self.paint { paint.ResetForDocument(); }
@@ -379,7 +419,7 @@ impl PageState {
         let Some(main) = self.MainFrame().CurrentDocument() else {
             return;
         };
-        let document = main.document.borrow().GetDocument().RootHandle();
+        let document = main.engines.document.borrow().GetDocument().RootHandle();
         self.chrome_client.popup_tasks.RetainDocument(document);
     }
 
@@ -396,6 +436,7 @@ impl PageState {
         }
         let rendering = PageRendering::default_in(
             &host.memory_allocator,
+            host.font_services.render,
             Some(InteractionModule::default()),
         );
         Self::WithEngines(

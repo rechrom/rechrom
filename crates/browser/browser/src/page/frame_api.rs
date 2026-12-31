@@ -131,7 +131,7 @@ impl LocalFrame {
             // An owner that reports while it still holds its Document (a
             // focus-state or parser receiver) already scheduled that
             // Document's update; never re-borrow it here.
-            if let Ok(owner) = doc.document.Handle().try_borrow() {
+            if let Ok(owner) = doc.engines.document.Handle().try_borrow() {
                 owner.GetDocument().Lifecycle().ScheduleVisualUpdate();
             }
         }
@@ -161,6 +161,23 @@ pub(super) struct FrameStyleEnvironment {
 
 #[allow(non_snake_case)]
 impl PageState {
+    pub(super) fn InteractionEngine(
+        &self,
+    ) -> Option<&dyn interaction::embedder::IInteractionEngine> {
+        self.interaction
+            .as_ref()
+            .map(|registered| registered.engine())
+    }
+
+    pub(super) fn ApplyPageInteraction(
+        &self,
+        mutation: interaction::mutation::PageInteractionMutation<'_>,
+    ) {
+        if let Some(engine) = self.InteractionEngine() {
+            engine.ApplyPage(mutation);
+        }
+    }
+
     /// The Page's frame tree (Page::MainFrame and its descendants).
     pub(super) fn FrameTree(&self) -> &Rc<FrameTree> {
         &self.local_frames

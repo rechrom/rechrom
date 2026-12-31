@@ -15,7 +15,7 @@ use paint_input_types::layout_input::{Offset, Size};
 use paint_input_types::paint_input::PaintCornerRadii;
 
 use crate::compositing_reason_finder::CompositingReasonFinder;
-use crate::cull_rect_updater::{CullRectUpdater, ICullRectUpdater};
+use crate::cull_rect_updater::{CullRectUpdater, FragmentCullRects, ICullRectUpdater};
 use crate::fragment_data::{PrePaintFragmentData, PrePaintWalkRecord};
 use crate::object_paint_properties::ObjectPaintPropertySlot;
 use crate::paint_invalidator::{IPaintInvalidator, PaintInvalidationInput, PaintInvalidator, PaintInvalidatorContext};
@@ -29,7 +29,6 @@ use paint_artifact::paint_property_tree::{
 use crate::visit::FragmentPaintPropertyTreeBuilder;
 use paint_properties::PropertyWriter;
 use prepaint_data::slots::PaintPropertySlotNodeRef;
-use paint_properties::engine as paint_property_tree_builder;
 use paint_properties::{
     CanvasContentsContext, ChildContext, InheritedContext,
     Intersect, IsSvgLayoutChild, MaskAdjustedOpacityOf,
@@ -458,16 +457,21 @@ pub(crate) struct PrePaintDocument {
 
 impl Default for PrePaintTreeWalk {
     fn default() -> Self {
+        Self::default_in(MemoryAllocator::default())
+    }
+}
+
+impl PrePaintTreeWalk {
+    /// Keep the standard child selection here for both Page and standalone Paint.
+    pub fn default_in(owner: MemoryAllocator) -> Self {
         Self::new(
-            MemoryAllocator::default(),
+            owner,
             Box::new(PaintPropertyTreeBuilder),
             Box::new(PaintInvalidator::default()),
             Box::new(CullRectUpdater),
         )
     }
-}
 
-impl PrePaintTreeWalk {
     pub fn new(
         owner: MemoryAllocator,
         property_builder: Box<dyn IPaintPropertyTreeBuilder>,
@@ -491,8 +495,6 @@ impl PrePaintTreeWalk {
     }
 
     pub fn Stats(&self) -> &PrePaintUpdateStats { &self.document.stats }
-    pub fn PropertyNodes(&self) -> &PaintPropertyNodeStore { &self.document.property_node_store }
-    pub fn PropertyNodesMut(&mut self) -> &mut PaintPropertyNodeStore { &mut self.document.property_node_store }
     pub fn NextPropertyId(&self) -> u64 { self.document.next_property_id }
 }
 
@@ -1783,8 +1785,7 @@ impl PrePaintTreeWalk {
         if own_change >= PaintPropertyChangeType::NodeAddedOrRemoved {
             fragment.paint.SetPaintingLayerNeedsRepaint();
         }
-        CullRectUpdater::PaintPropertiesChanged(
-            self.cull_rect_updater.as_ref(),
+        self.cull_rect_updater.PaintPropertiesChanged(
             cursor,
             &fragment,
             own_change,
@@ -1902,9 +1903,11 @@ impl PrePaintTreeWalk {
         let t_invalidated = checkpoint();
         self.document.stats.profile_invalidation_ns += ProfileNs(t_built, t_invalidated);
         // This visit's final cull rects, also on the occurrence's FragmentData.
-        unsafe {
-            CullRectUpdater::SetFragmentCullRects(cursor, node.self_cull_rect, node.cull_rect)
-        };
+        // SAFETY: the walk holds the source lease and has finished all
+        // earlier reads of this occurrence's PrePaint data.
+        if let Some(target) = unsafe { FragmentCullRects::ForLayer(cursor) } {
+            self.cull_rect_updater.SetFragmentCullRects(target, node.self_cull_rect, node.cull_rect);
+        }
         // The context the children inherit (WalkChildren).
         {
             let children = &mut node.cache.as_mut().unwrap().children;
@@ -2869,7 +2872,7 @@ impl PrePaintTreeWalk {
             paint_offset: ChildGeometryOrigin(fragment, FragmentPaintOffset(data), scroll_origin),
             cull: StoredCullRects(data, Some(inherited.cull)).1,
             fixed_background_acts_as_scroll: inherited.fixed_background_acts_as_scroll
-                || paint_property_tree_builder::EstablishesFixedBackgroundContainingBlock(
+                || self.property_builder.EstablishesFixedBackgroundContainingBlock(
                     fragment,
                     inherited.root,
                 ),
@@ -2887,7 +2890,7 @@ impl PrePaintTreeWalk {
             can_inherit_backface_visibility: !preserves_3d,
             directly_composited_container_paint_offset_subpixel_delta: Offset::default(),
             subtree_should_use_infinite_cull_rect,
-            flex_or_grid_items: paint_property_tree_builder::ChildrenAreFlexOrGridItems(fragment),
+            flex_or_grid_items: self.property_builder.ChildrenAreFlexOrGridItems(fragment),
         }
     }
 
@@ -2935,7 +2938,7 @@ impl PrePaintTreeWalk {
         let (new_self, new_contents, expanded) = if infinite.use_infinite || self.document.IsUnclippedLayoutView(fragment) {
             (None, None, (false, false))
         } else {
-            let expansion_ratio = crate::cull_rect_updater::ExpansionRatio(
+            let expansion_ratio = self.cull_rect_updater.ExpansionRatio(
                 cursor.DocumentResources().map(|resources| &**resources),
             );
             let (new_self, self_expanded) = self.cull_rect_updater.MapCullRect(
@@ -3018,7 +3021,9 @@ impl PrePaintTreeWalk {
             }
             // SAFETY: the walk is the occurrence's single PrePaint writer
             // here; no reference into the slot is live.
-            unsafe { CullRectUpdater::SetFragmentCullRects(cursor, new_self, new_contents) };
+            if let Some(target) = unsafe { FragmentCullRects::ForLayer(cursor) } {
+                self.cull_rect_updater.SetFragmentCullRects(target, new_self, new_contents);
+            }
         } else {
             // WriteRechromPaintDataTo's rule: an object without a PaintLayer
             // keeps its own rects only when they differ from its paint
@@ -4137,7 +4142,7 @@ impl PrePaintTreeWalk {
         // were cleared above; schedule the delayed targets for the next pass.
         self.paint_invalidator.FinishPass();
         // Source: cull_rect_updater.cc:279-280,353-354, after the walk.
-        CullRectUpdater::FinishUpdate(root.Cursor());
+        self.cull_rect_updater.FinishUpdate(root.Cursor());
         self.document.local_frame_ancestors = std::mem::take(&mut self.document.next_local_frame_ancestors);
         // DisplayLockContext: a pending child walk of an object the walk did
         // not reach went with the object.
@@ -4250,7 +4255,7 @@ impl PrePaintTreeWalk {
     /// ScrollTranslation updated in place) is not such a change: the stored
     /// cull rects are in the scroll contents space and CullRectUpdater's
     /// expanded window covers the scroll (HasScrolledEnough).
-    pub fn PropertyValuesChangedOutsideWalk(&mut self) {
+    pub(crate) fn PropertyValuesChangedOutsideWalk(&mut self) {
         self.document.properties_changed_outside_walk = true;
     }
 
@@ -4638,7 +4643,7 @@ impl PrePaintTreeWalk {
                     return Err(8);
                 }
             } else {
-                let expansion_ratio = crate::cull_rect_updater::ExpansionRatio(
+                let expansion_ratio = self.cull_rect_updater.ExpansionRatio(
                     cursor.DocumentResources().map(|resources| &**resources),
                 );
                 let local_state = data.LocalBorderBoxProperties();
@@ -4965,12 +4970,6 @@ impl PrePaintTreeWalk {
         }
         trace.set("admitted", 1.0);
         Some(update)
-    }
-
-    /// Objects whose full invalidation remains delayed after this PrePaint
-    /// pass. The walk has already re-armed them on their LayoutObjects.
-    pub fn PendingDelayedPaintInvalidations(&self) -> &HashSet<u64> {
-        self.paint_invalidator.PendingDelayedPaintInvalidations()
     }
 
     /// Record that Paint recorded an artifact from the current PrePaint

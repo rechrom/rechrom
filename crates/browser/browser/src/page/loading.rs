@@ -183,7 +183,7 @@ impl super::lifecycle::PageLifecycle<'_> {
             let Some(doc) = frame.CurrentDocument() else {
                 break;
             };
-            let font_loading = doc.document.borrow().GetDocument().FontLoading();
+            let font_loading = doc.engines.document.borrow().GetDocument().FontLoading();
             let effects = font_loading.TakeEffects();
             if effects.is_empty() {
                 break;

@@ -1,7 +1,7 @@
 //! Main/impl compositor split guard.
 //!
 //! `layerize` is the main-thread half and never depends on `compositor`.
-//! The impl half (`crates/compositor`) may name only `layerize_commit` (the
+//! The impl half may name only `layerize_commit` (the
 //! commit vocabulary package), never the `layerize` facade,
 //! `layerize_compositing` or `layerize_layer_tree` (whose layer types it
 //! names through the `layerize_commit` re-exports), and
@@ -11,7 +11,7 @@
 //! The S4 package classification
 //! extends this: every package under `crates/compositor/` and
 //! `crates/layerize/` is a cc shared value root, an impl package, a main
-//! package or one of the two facades, and dependencies follow the class.
+//! package or a facade, and dependencies follow the class.
 
 use std::path::{Path, PathBuf};
 
@@ -87,11 +87,15 @@ fn compositor_names_only_the_commit_vocabulary() {
     let mut violations = Vec::new();
     for path in found {
         let relative = relative(&path);
+        // The main compositor calls the public layerize facade. Internal
+        // layerization packages and paint property nodes stay private.
+        let main = relative.starts_with("crates/compositor/main_compositor/");
         let text = std::fs::read_to_string(&path).unwrap();
         for (number, line) in text.lines().enumerate() {
             let line = code(line);
             for (index, _) in line
                 .match_indices("layerize::")
+                .filter(|_| !main)
                 .chain(line.match_indices("layerize_compositing::"))
                 .chain(line.match_indices("layerize_layer_tree::"))
             {
@@ -142,8 +146,10 @@ enum Class {
     Main,
     /// The impl side's Page-facing engine package.
     ImplFacade,
-    /// The main side's Page-facing engine package.
+    /// The Layerize API for the main thread.
     MainFacade,
+    /// The local root's main compositor uses the public Layerize API.
+    MainCompositor,
 }
 
 use Class::*;
@@ -170,6 +176,7 @@ const CLASSIFICATION: &[(&str, Class)] = &[
     ("compositor_resource", Impl),
     ("compositor_raster", Impl),
     ("compositor", ImplFacade),
+    ("main_compositor", MainCompositor),
     // The main cc layer tree, LayerTreeHost, CommitState and AnimationHost.
     // Main, not Shared: the impl side reaches it only through the
     // `layerize_commit` re-exports (impl_side_does_not_depend_on_main).
@@ -309,6 +316,9 @@ fn every_compositor_package_is_classified() {
                 "{}: `{}` is not classified",
                 manifest.path, manifest.package
             )),
+            Some(MainCompositor) if manifest.path != "crates/compositor/main_compositor/Cargo.toml" => {
+                violations.push(format!("{}: main compositor must live in its own package", manifest.path))
+            }
             Some(Main | MainFacade) if !manifest.path.starts_with("crates/layerize/") => {
                 violations.push(format!(
                     "{}: main package `{}` must live under crates/layerize/",
@@ -336,11 +346,16 @@ fn every_compositor_package_is_classified() {
 fn main_side_depends_only_on_shared_roots() {
     let mut violations = Vec::new();
     for manifest in manifests() {
-        if !matches!(class(&manifest.package), Some(Main | MainFacade)) {
+        let Some(owner @ (Main | MainFacade | MainCompositor)) = class(&manifest.package) else {
             continue;
-        }
+        };
         for dependency in &manifest.dependencies {
-            if let Some(other @ (Impl | ImplFacade | MainFacade)) = class(dependency) {
+            let Some(other) = class(dependency) else { continue };
+            let allowed = match owner {
+                MainCompositor => matches!(other, Shared | MainFacade),
+                _ => matches!(other, Shared | Main),
+            };
+            if !allowed {
                 violations.push(format!(
                     "{}: `{}` depends on `{dependency}` ({other:?})",
                     manifest.path, manifest.package
@@ -350,7 +365,7 @@ fn main_side_depends_only_on_shared_roots() {
     }
     assert!(
         violations.is_empty(),
-        "layerize packages may depend only on cc shared roots and main packages:\n{}",
+        "main compositor must use the Layerize facade and shared roots; Layerize must stay independent of both compositors:\n{}",
         violations.join("\n")
     );
 }
@@ -397,7 +412,7 @@ fn impl_side_does_not_depend_on_main() {
             continue;
         }
         for dependency in &manifest.dependencies {
-            let main = matches!(class(dependency), Some(Main | MainFacade));
+            let main = matches!(class(dependency), Some(Main | MainFacade | MainCompositor));
             // The commit vocabulary package; sources name it as layerize_commit
             // (compositor_names_only_the_commit_vocabulary). compositor_input
             // reads LayerTreeSettings and ScrollNode through it (InputHandler).

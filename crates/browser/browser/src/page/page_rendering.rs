@@ -13,6 +13,8 @@ pub struct PageRendering {
     pub paint: Option<Rc<dyn PagePaint>>,
     pub compositor: Option<Box<dyn ICompositorEngine>>,
     pub interaction: Option<InteractionModule>,
+    /// The in-process display, when an embedder supplies its own engines.
+    pub synchronous: Option<crate::SynchronousEngines>,
 }
 
 /// Assemble the ordinary paint pipeline independently of the output engine.
@@ -21,13 +23,7 @@ pub fn default_page_paint(
     components: crate::StyleComponents,
 ) -> Rc<dyn PagePaint> {
     let paint_allocator = allocator.child("Paint");
-    use paint::registry::pre_paint::{CullRectUpdater, PaintInvalidator, PaintPropertyTreeBuilder};
-    let pre_paint = paint::registry::PrePaintEngine::new(
-        paint_allocator.child("PrePaint"),
-        Box::new(PaintPropertyTreeBuilder),
-        Box::new(PaintInvalidator::default()),
-        Box::new(CullRectUpdater),
-    );
+    let pre_paint = paint::registry::PrePaintEngine::default_in(paint_allocator.child("PrePaint"));
     let paint = paint::PaintEngine::new(
         paint_allocator,
         Box::new(pre_paint),
@@ -35,6 +31,19 @@ pub fn default_page_paint(
         paint::registry::Full(),
     );
     <dyn PagePaint>::with_document_image_style(paint, components)
+}
+
+/// Allocate the Page's command buffer before attaching the widget. The
+/// compositor keeps this exact instance across navigation and reattachment.
+pub fn default_page_compositor(
+    allocator: &crate::MemoryAllocator,
+    fonts: raster::FontRenderSettings,
+) -> MainCompositor {
+    let raster = NewPageRasterEngine(raster::default_raster_components(fonts), allocator.child("Raster"));
+    MainCompositor::new(
+        Rc::new(RefCell::new(crate::LayerizeEngine::default())),
+        raster,
+    )
 }
 
 impl PageRendering {
@@ -51,12 +60,31 @@ impl PageRendering {
             paint,
             compositor,
             interaction,
+            synchronous: None,
         }
+    }
+
+    /// Supply the impl and display for a synchronous layered output.
+    pub fn with_synchronous_engines(mut self, engines: crate::SynchronousEngines) -> Self {
+        self.synchronous = Some(engines);
+        self
     }
 
     /// Standard rendering. Pass None for a preview without widget input.
     pub fn default_in(
         allocator: &crate::MemoryAllocator,
+        fonts: raster::FontRenderSettings,
+        interaction: Option<InteractionModule>,
+    ) -> Self {
+        let compositor = default_page_compositor(allocator, fonts);
+        Self::with_compositor_in(allocator, Box::new(compositor), interaction)
+    }
+
+    /// Assemble the standard document and paint engines around a live
+    /// compositor supplied by the application's document sequence.
+    pub fn with_compositor_in(
+        allocator: &crate::MemoryAllocator,
+        compositor: Box<dyn ICompositorEngine>,
         interaction: Option<InteractionModule>,
     ) -> Self {
         let components = crate::StyleComponents::default();
@@ -64,33 +92,14 @@ impl PageRendering {
             DocumentEngines::default_in(allocator, components.clone()),
             Box::new(BrowserLoader::default()),
             Some(default_page_paint(allocator, components)),
-            Some(Box::new(MainCompositor::default())),
+            Some(compositor),
             interaction,
         )
     }
 
     pub(in crate::page) fn validate_page(&self, scripted: bool) -> io::Result<()> {
         let interaction = self.interaction.is_some();
-        if let Some(style) = &self.initial.style {
-            let owner = self.initial.document.borrow();
-            if !style
-                .style()
-                .borrow()
-                .Query()
-                .BelongsTo(owner.GetDocument())
-            {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "StyleEngine must belong to the initial Document",
-                ));
-            }
-        }
-        if self.initial.layout.is_some() && self.initial.style.is_none() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "layout requires style",
-            ));
-        }
+        self.initial.validate()?;
         if self.paint.is_some() && self.initial.layout.is_none() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -101,6 +110,14 @@ impl PageRendering {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "a compositor requires paint",
+            ));
+        }
+        if self.synchronous.is_some()
+            && self.compositor.as_ref().and_then(|output| output.Layers()).is_none()
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "synchronous engines require a layered output",
             ));
         }
         if interaction

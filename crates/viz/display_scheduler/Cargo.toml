@@ -2,3 +2,6 @@
 name = "display_scheduler"
 version = "0.0.1"
 edition = "2021"
+
+[dependencies]
+viz_common = { path = "../viz_common" }

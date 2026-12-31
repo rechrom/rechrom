@@ -304,6 +304,16 @@ const ENGINES: &[Engine] = &[
         // Raster replays pictures and maps host video leases.
         uses: &["viz", "raster"],
     },
+    // The main compositor coordinates Layerize on the document sequence.
+    // Snapshot submission also uses the borrowed renderer target. It never
+    // links the impl facade or its internal packages.
+    Engine {
+        name: "MainCompositor",
+        pipeline: false,
+        facades: &[MAIN_COMPOSITOR],
+        internals: &[],
+        uses: &["layerize", "paint", "canvas", "raster", "renderer", "software_renderer"],
+    },
     // Side engines (AGENTS.md 1.4) with the facades their contract names.
     Engine {
         name: "event_loop",
@@ -318,7 +328,7 @@ const ENGINES: &[Engine] = &[
         // Fragment and SVG parsing are public even for standalone callers.
         facades: &["loader", "html_parser"],
         internals: &[
-            "parser_contracts", "document_parser", "html",
+            "parser_contracts", "document_parser", "dom_parser", "html",
             "tokenizer", "html_tokens", "html_input", "html_scanner", "xml_parser",
             "cookies", "filename",
             "page_contracts", "page", "frame_contracts", "frame", "loader_contracts", "load_loop",
@@ -488,7 +498,11 @@ const ENGINES: &[Engine] = &[
         name: "raster",
         pipeline: false,
         facades: &["raster"],
-        internals: &[],
+        internals: &[
+            "raster_contracts", "image_scaler", "paint_replay", "ui_surface",
+            "raster_source", "opaque_raster", "display_list", "paint_canvas",
+            "drag_replay", "link_drag", "record_drag", "image_drag",
+        ],
         // Canvas2D playback and canvas snapshot images replay the canvas
         // engine's records and frames.
         uses: &["canvas"],
@@ -521,6 +535,10 @@ const ASSEMBLY: &[&str] = &[
     "url_formatter",
     "rechrom_app",
     "browser_app",
+    "browser_profile",
+    "browser_window",
+    "browser_renderer",
+    "web_contents",
     "rechrom_ios",
     "rechrom_android",
     "rechrom_web",
@@ -539,6 +557,13 @@ const ASSEMBLY: &[&str] = &[
     "platform_web",
     "platform_windows",
     "document",
+    "document_engines",
+    "document_contracts",
+    "document_animation",
+    "animation_events",
+    "document_mutations",
+    "document_scroll",
+    "scroll_events",
     // Document-side ResourceClients (LinkStyle, ImageLoader, FontFace,
     // ModuleScriptLoader): they parse CSS, admit fonts and images into the
     // Layout resource catalog and compile modules, over the Loader's
@@ -787,6 +812,9 @@ fn runtime_consumers_use_injected_platform_services() {
     let mut consumers = Vec::new();
     for dir in [
         "crates/interaction", "crates/browser/browser/src", "crates/browser/browser_app/src",
+        "crates/browser/browser_window/src", "crates/browser/browser_renderer/src",
+        "crates/browser/web_contents/src", "crates/browser/browser_profile/src",
+        "crates/browser/document_engines/src",
         "crates/style", "crates/layout", "crates/paint", "crates/layerize",
         "crates/compositor", "crates/viz", "crates/text/font_engine", "crates/base/executor",
         "crates/script/webapi/webapi_fetch", "crates/script/webapi/webapi_webgpu",
@@ -817,16 +845,22 @@ fn runtime_consumers_use_injected_platform_services() {
     for path in [
         "crates/browser/browser_app/src/app.rs",
         "crates/browser/browser_app/src/headless.rs",
-        "crates/browser/browser_app/src/profile.rs",
-        "crates/browser/browser_app/src/user_agent_metadata.rs",
-        "crates/browser/browser_app/src/browser_context.rs",
-        "crates/browser/browser_app/src/browser_window.rs",
-        "crates/browser/browser_app/src/renderer_runtime.rs",
-        "crates/browser/browser_app/src/display.rs",
-        "crates/browser/browser_app/src/engine.rs",
-        "crates/browser/browser_app/src/page_runtime.rs",
-        "crates/browser/browser_app/src/window_runtime.rs",
-        "crates/browser/browser_app/src/worker_threads.rs",
+        "crates/browser/browser_profile/src/lib.rs",
+        "crates/browser/browser_profile/src/agent.rs",
+        "crates/browser/browser_app/src/session.rs",
+        "crates/browser/browser_window/src/lib.rs",
+        "crates/browser/browser_window/src/native.rs",
+        "crates/browser/browser_window/src/headless.rs",
+        "crates/browser/browser_window/src/controller/mod.rs",
+        "crates/browser/browser_app/src/lib.rs",
+        "crates/browser/browser_renderer/src/lib.rs",
+        "crates/browser/browser_renderer/src/sequence.rs",
+        "crates/browser/browser_renderer/src/scheduler.rs",
+        "crates/browser/browser_window/src/controller/display.rs",
+        "crates/browser/browser_window/src/controller/engine.rs",
+        "crates/browser/browser_window/src/controller/page_runtime.rs",
+        "crates/browser/browser_window/src/controller/window_runtime.rs",
+        "crates/browser/browser_app/src/web_modules.rs",
         "crates/browser/browser/src/lib.rs",
         "crates/browser/browser/src/browser_context.rs",
         "crates/browser/browser/src/page/canvas_2d.rs",
@@ -884,6 +918,10 @@ fn desktop_window_dependencies_stay_at_the_platform_boundary() {
     let providers = ["platform_linux", "platform_macos", "platform_ios", "platform_android", "platform_web", "platform_windows"];
     let mut shared = vec![
         "crates/browser/browser_app".to_owned(),
+        "crates/browser/browser_profile".to_owned(),
+        "crates/browser/browser_window".to_owned(),
+        "crates/browser/browser_renderer".to_owned(),
+        "crates/browser/web_contents".to_owned(),
         "apps/rechrom_ios".to_owned(),
         "apps/rechrom_android".to_owned(),
         "apps/rechrom_web".to_owned(),
@@ -892,7 +930,7 @@ fn desktop_window_dependencies_stay_at_the_platform_boundary() {
     ];
     for library in ["platform", "platform_system", "platform_desktop"].into_iter().chain(providers) {
         let deps = &graph[library];
-        assert!(!deps.contains("browser") && !deps.contains("rechrom_app") && !deps.contains("browser_app") && !deps.contains("rechrom_ios") && !deps.contains("rechrom_android") && !deps.contains("rechrom_web"),
+        assert!(!deps.contains("browser") && !deps.contains("rechrom_app") && !deps.contains("browser_app") && !deps.contains("browser_profile") && !deps.contains("browser_renderer") && !deps.contains("browser_window") && !deps.contains("web_contents") && !deps.contains("rechrom_ios") && !deps.contains("rechrom_android") && !deps.contains("rechrom_web"),
             "{library} calls back into the browser or application");
         if library != "platform_desktop" {
             assert!(!deps.contains("platform_desktop"), "{library} owns a desktop backend");
@@ -1029,6 +1067,18 @@ const CC_PACKAGES_NAMED_BELOW_CC: &[(&str, &[&str])] = &[
     // The cc/raster interfaces it implements and the cc/paint records it
     // replays.
     ("raster", &["cc_raster", "cc_paint"]),
+    ("raster_contracts", &["cc_raster", "cc_paint"]),
+    ("paint_replay", &[]),
+    ("paint_canvas", &["cc_paint"]),
+    ("drag_replay", &[]),
+    ("link_drag", &[]),
+    ("record_drag", &[]),
+    ("image_drag", &[]),
+    ("display_list", &[]),
+    ("raster_source", &[]),
+    ("opaque_raster", &[]),
+    ("image_scaler", &[]),
+    ("ui_surface", &["cc_raster"]),
 ];
 
 #[test]
@@ -1232,6 +1282,48 @@ fn viz_packages_follow_assembly() {
     }
 }
 
+/// The facade assembles the services. A replacement needs only the contracts,
+/// and no leaf may select a sibling or reach back into the allocation owner.
+#[test]
+fn raster_components_are_independent() {
+    let family = root().join("crates/graphics/raster");
+    let mut manifests = Vec::new();
+    manifests_under(&family, &mut manifests);
+    let packages: BTreeSet<_> = engine_packages("raster").into_iter().collect();
+    let graph = graph();
+    let mut found = BTreeSet::new();
+    for manifest in manifests {
+        let dir = manifest.parent().unwrap();
+        let name = parse_manifest(dir).name;
+        assert_eq!(dir.file_name().unwrap(), name.as_str());
+        let deps = &graph[&name];
+        let local: BTreeSet<_> = deps.iter().map(String::as_str)
+            .filter(|dep| packages.contains(dep)).collect();
+        let expected = match name.as_str() {
+            "raster" => BTreeSet::from([
+                "raster_contracts", "paint_replay", "drag_replay", "paint_canvas",
+                "image_scaler", "ui_surface",
+            ]),
+            "paint_replay" => BTreeSet::from([
+                "raster_contracts", "raster_source", "display_list", "paint_canvas",
+            ]),
+            "drag_replay" => BTreeSet::from([
+                "raster_contracts", "link_drag", "record_drag", "image_drag", "paint_canvas",
+            ]),
+            "link_drag" | "record_drag" | "image_drag" => BTreeSet::from(["raster_contracts", "paint_canvas"]),
+            "raster_source" => BTreeSet::from(["raster_contracts", "opaque_raster"]),
+            "raster_contracts" => BTreeSet::new(),
+            _ => BTreeSet::from(["raster_contracts"]),
+        };
+        assert_eq!(local, expected, "direct dependencies of {name}");
+        if !matches!(name.as_str(), "paint_canvas" | "link_drag" | "image_scaler" | "ui_surface") {
+            assert!(!deps.contains("skia"), "{name} must not select Skia directly");
+        }
+        found.insert(name);
+    }
+    assert_eq!(found.iter().map(String::as_str).collect::<BTreeSet<_>>(), packages);
+}
+
 /// Page document-side modules: everything in `crates/browser/browser/src/page.rs`
 /// and `crates/browser/browser/src/page/` except the modules that own the impl
 /// `CompositorEngine` instance (the Page's synchronous presenter and its
@@ -1270,6 +1362,8 @@ fn page_document_side_names_no_compositor() {
     let browser = root().join("crates/browser/browser/src");
     let mut found = vec![browser.join("page.rs")];
     rust_files(&browser.join("page"), &mut found);
+    rust_files(&root().join("crates/browser/document_engines/src"), &mut found);
+    rust_files(&root().join("crates/compositor/main_compositor/src"), &mut found);
     let mut violations = Vec::new();
     for path in found {
         let relative = path.strip_prefix(root()).unwrap().to_string_lossy().replace('\\', "/");
@@ -2166,7 +2260,7 @@ const LAYERIZE_DOORS: &[&str] = &["LayerizeEngine"];
 /// read view, the ProxyMain host and the boundary-6 commit vocabulary.
 const LAYERIZE_TOPICS: &[&str] = &["mutation", "queries", "host", "commit"];
 
-/// Topics of the facade the impl side (`crates/compositor/**`) may name:
+/// Topics of the facade the impl side may name:
 /// only the commit vocabulary (boundary 6; also
 /// crates/layerize/layerize/tests/layerize_boundary.rs).
 const LAYERIZE_COMPOSITOR_TOPICS: &[&str] = &["commit"];
@@ -2222,7 +2316,7 @@ fn layerize_item_allowed(segment: &str, in_test: bool) -> bool {
     LAYERIZE_DOORS.contains(&segment) || LAYERIZE_TOPICS.contains(&segment) || (in_test && segment == "testing")
 }
 
-/// Whether `layerize::<segment>` may be named from `crates/compositor/**`.
+/// Whether `layerize::<segment>` may be named by the impl side.
 fn layerize_compositor_item_allowed(segment: &str, _in_test: bool) -> bool {
     LAYERIZE_COMPOSITOR_TOPICS.contains(&segment)
 }
@@ -2232,9 +2326,9 @@ fn layerize_compositor_item_allowed(segment: &str, _in_test: bool) -> bool {
 /// (a) outside `crates/layerize/**`, Rust source names the `layerize` facade
 ///     only through `LAYERIZE_DOORS`, `LAYERIZE_TOPICS` and
 ///     `layerize::testing` in test code (the rules of `paint_three_doors`);
-///     `crates/compositor/**` names only `layerize::commit`. No outside
+///     the impl side names only `layerize::commit`. No outside
 ///     manifest depends on an internal Layerize package, except that
-///     `crates/compositor/**` may depend on `LAYERIZE_COMMIT_PACKAGE`;
+///     impl packages may depend on `LAYERIZE_COMMIT_PACKAGE`;
 /// (b) `crates/layerize` has no adapter layer: no `*Backend`, `*Family`,
 ///     `*Adapter`, `*Collaborators`, `Production*` or `Persistent*` names
 ///     and no `adapter` module, beyond the cc shared-root names; no
@@ -2292,23 +2386,23 @@ fn layerize_three_doors() {
         if dir.starts_with(&family_root) {
             continue;
         }
-        let in_compositor = dir.starts_with(&compositor_root);
         let (from, deps) = manifest_path_deps(&manifest);
+        let in_impl = dir.starts_with(&compositor_root) && from != MAIN_COMPOSITOR;
         let mut names_facade = false;
         for to in deps.iter().filter_map(|dep| family.get(dep)) {
             if to == facade {
                 names_facade = true;
-            } else if !(in_compositor && to == LAYERIZE_COMMIT_PACKAGE) {
+            } else if !(in_impl && to == LAYERIZE_COMMIT_PACKAGE) {
                 violations.push(format!(
                     "{from} -> {to}: outside Layerize, depend on the `layerize` facade only \
-                     (crates/compositor may take `{LAYERIZE_COMMIT_PACKAGE}`)"
+                     (impl packages may take `{LAYERIZE_COMMIT_PACKAGE}`)"
                 ));
             }
         }
         if !names_facade {
             continue;
         }
-        let allowed: &dyn Fn(&str, bool) -> bool = if in_compositor {
+        let allowed: &dyn Fn(&str, bool) -> bool = if in_impl {
             &layerize_compositor_item_allowed as &dyn Fn(&str, bool) -> bool
         } else {
             &layerize_item_allowed
@@ -2322,7 +2416,7 @@ fn layerize_three_doors() {
     if !found.is_empty() {
         violations.push(format!(
             "outside crates/layerize, name the layerize facade only through its doors (layerize::{{{}}}) and \
-             topics (layerize::{{{}}}::..; layerize::testing only in tests); crates/compositor names only \
+             topics (layerize::{{{}}}::..; layerize::testing only in tests); the impl side names only \
              layerize::{{{}}}:",
             LAYERIZE_DOORS.join(", "),
             LAYERIZE_TOPICS.join(", "),
@@ -2421,7 +2515,7 @@ const COMPOSITOR_TOPICS: &[&str] = &["mutation", "input", "output", "frame", "re
 /// The only crates outside `crates/compositor` that depend on the facade:
 /// the Page assembly (its synchronous presenter and compositor input owner)
 /// and the embedding that owns the impl runner (AGENTS.md 1.5).
-const COMPOSITOR_FACADE_USERS: &[&str] = &["browser", "browser_app"];
+const COMPOSITOR_FACADE_USERS: &[&str] = &["browser", "browser_window"];
 
 /// The cc shared roots under `crates/compositor`
 /// (crates/compositor/README.md): any crate may name them; they name no
@@ -2467,7 +2561,8 @@ const COMPOSITOR_ORDER: &[&str] = &[
 /// and snap) and `compositor_scheduler` (the BeginFrame state machine).
 const COMPOSITOR_LEAVES: &[&str] = &["compositor_input", "compositor_scheduler"];
 
-/// The facade package.
+/// The two facades share value roots and communicate only through queues.
+const MAIN_COMPOSITOR: &str = "main_compositor";
 const COMPOSITOR_FACADE: &str = "compositor";
 
 /// Adapter-style names the compositor family names but does not own as an
@@ -2552,9 +2647,9 @@ fn compositor_three_doors() {
     let compositor_engine = ENGINES.iter().find(|engine| engine.name == "Compositor").expect("Compositor engine");
     for name in family.values() {
         let name = name.as_str();
-        if !is_impl(name) && !COMPOSITOR_SHARED_ROOTS.contains(&name) {
+        if name != MAIN_COMPOSITOR && !is_impl(name) && !COMPOSITOR_SHARED_ROOTS.contains(&name) {
             violations.push(format!(
-                "{name}: in neither COMPOSITOR_ORDER, COMPOSITOR_LEAVES nor COMPOSITOR_SHARED_ROOTS; classify it"
+                "{name}: classify as a main facade, impl package or shared root"
             ));
         }
         if is_impl(name) && !compositor_engine.facades.contains(&name) && !compositor_engine.internals.contains(&name)
@@ -2567,6 +2662,9 @@ fn compositor_three_doors() {
         let rank = COMPOSITOR_ORDER.iter().position(|other| *other == name);
         for to in deps.iter().filter_map(|dep| family.get(dep)) {
             let to = to.as_str();
+            if to == MAIN_COMPOSITOR {
+                violations.push(format!("{name} -> {to}: impl packages and shared roots cannot own the main compositor"));
+            }
             if !is_impl(to) {
                 continue;
             }
@@ -2580,7 +2678,7 @@ fn compositor_three_doors() {
             if !ok {
                 violations.push(format!(
                     "{name} -> {to}: an impl package names only the leaves and impl packages below it in \
-                     COMPOSITOR_ORDER; leaves and shared roots name no impl package"
+                     COMPOSITOR_ORDER; the main facade, leaves and shared roots name no impl package"
                 ));
             }
         }
@@ -2611,7 +2709,7 @@ fn compositor_three_doors() {
                 }
             } else if is_impl(to) {
                 violations.push(format!(
-                    "{from} -> {to}: outside crates/compositor, depend on the `compositor` facade or a cc shared \
+                    "{from} -> {to}: outside crates/compositor, depend on a facade or a cc shared \
                      root only"
                 ));
             }
@@ -3547,7 +3645,8 @@ fn loader_three_doors() {
                         "document_loader" | "document_state" | "decoder" | "decode_jobs" |
                         "fetcher" | "resources" | "document_fetch" | "transport" | "html_parser" | "image_codec"),
                     "html_parser" => matches!(to.as_str(),
-                        "document_parser" | "parser_contracts" | "html" | "xml_parser"),
+                        "document_parser" | "dom_parser" | "parser_contracts" | "html"),
+                    "dom_parser" => matches!(to.as_str(), "parser_contracts" | "html" | "xml_parser"),
                     "document_parser" => matches!(to.as_str(),
                         "parser_contracts" | "html" | "xml_parser"),
                     "html" => matches!(to.as_str(), "html_scanner" | "tokenizer" | "parser_contracts"),

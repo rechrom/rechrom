@@ -20,7 +20,7 @@ impl Page {
         if let Some(scripts) = main.native_scripts.get() {
             return scripts.run(id, script);
         }
-        let document = main.document.Handle();
+        let document = main.engines.document.Handle();
         let bindings = frame.EnsureDomWindow(&main)?.map(|window| {
             window.interaction.BindingsForDocument(&document)
                 .ok_or_else(|| io::Error::other("detached Window"))
@@ -157,8 +157,8 @@ impl Page {
         if self.state.LinkHighlightDeadline().is_some_and(|end| end <= std::time::Instant::now()) {
             self.state.SetTapHighlight(None);
         }
-        if let Some(layout) = &self.MainDocument().layout {
-            layout.run_tasks(&self.state);
+        if self.MainDocument().engines.layout.is_some() {
+            self.state.RunTextOverflowLayoutInvalidationTasks();
         }
         {
             // IntersectionObserverController::DeliverNotifications posted on
@@ -180,7 +180,7 @@ impl Page {
             // The main frame's task turn (each child frame's runs in
             // FrameTree::RunChildLoaderTaskTurns).
             if let Some(main) = self.state.MainFrame().CurrentDocument() {
-                main.document
+                main.engines.document
                     .borrow()
                     .GetDocument()
                     .FireDueRenderBlockingTimers(std::time::Instant::now());
@@ -364,7 +364,7 @@ impl PageScheduler<'_> {
         // The main frame's task turn fires its Document's render-blocking
         // timers (`RunTaskTurn`).
         let render_blocking_deadline = self.frames.main_frame.CurrentDocument().and_then(|doc| {
-            doc.document
+            doc.engines.document
                 .borrow()
                 .GetDocument()
                 .NextRenderBlockingTimerDeadline()
@@ -387,7 +387,7 @@ impl PageScheduler<'_> {
             .filter_map(|frame| {
                 frame
                     .CurrentDocument()?
-                    .animation_engine
+                    .engines.animation
                     .borrow()
                     .NextServiceDeadline()
             })

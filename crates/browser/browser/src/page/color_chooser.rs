@@ -48,7 +48,7 @@ impl Page {
             .FrameOrMain(frame)
             .and_then(|local| local.CurrentDocument())
             .is_some_and(|doc| {
-                doc.document.borrow().GetDocument().RootHandle().Identity()
+                doc.engines.document.borrow().GetDocument().RootHandle().Identity()
                     == request.document_identity
             });
         if !current {

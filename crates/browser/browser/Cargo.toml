@@ -33,7 +33,8 @@ style = { path = "../../style/style" }
 browser_tracing = { path = "../../base/tracing" }
 url = "2"
 document_resources = { path = "../document_resources" }
-document = { path = "../document" }
+document = { path = "../document/document" }
+document_engines = { path = "../document_engines" }
 loader = { path = "../../loader/loader" }
 memory_allocator = { path = "../../base/memory_allocator" }
 script_runner = { path = "../../script/script_runner" }
@@ -53,10 +54,11 @@ paint = { path = "../../paint/paint" }
 paint_skia = { path = "../../paint/paint_skia" }
 renderer = { path = "../../renderer/renderer" }
 software_renderer = { path = "../../renderer/software/software_renderer" }
-raster = { path = "../../graphics/raster" }
+raster = { path = "../../graphics/raster/raster" }
 foundation = { path = "../../base/foundation" }
 web_font = { path = "../../text/web_font" }
 font_engine = { path = "../../text/font_engine" }
+main_compositor = { path = "../../compositor/main_compositor" }
 compositor = { path = "../../compositor/compositor" }
 layerize = { path = "../../layerize/layerize" }
 viz = { path = "../../viz/viz" }

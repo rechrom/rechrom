@@ -8,16 +8,17 @@ use super::local_frame::LocalFrame;
 use super::*;
 
 impl FrameDocument {
-    /// FrameFetchContext for the Document `document` a commit created in
+    /// FrameFetchContext for the Document a commit created in
     /// `frame`, over the navigation's request context `fetcher`: the
     /// Document's security sources and the Page's responsive-image and
     /// preload media selection (MediaValues of the frame's view with the
     /// Page's media preferences, `LocalFrame::MediaValues`).
     pub(super) fn CreateFetcher(
         frame: &Rc<LocalFrame>,
-        document: &Rc<dyn document::engine::IDocumentEngine>,
+        engines: &DocumentEngines,
         fetcher: Rc<dyn IResourceFetchEngine>,
     ) -> Rc<DocumentResourceFetcher> {
+        let document = &engines.document;
         let environment = frame
             .Page()
             .map(|page| page.FrameEnvironment())
@@ -37,7 +38,7 @@ impl FrameDocument {
             document.Handle(),
             &environment,
         ));
-        if !frame.Page().is_some_and(|page| page.has_style) {
+        if engines.style.is_none() {
             return resources;
         }
         let media_frame = Rc::downgrade(frame);
@@ -90,24 +91,27 @@ impl FrameDocument {
         resources.SetResourceTimingContext(Some(Rc::new(FrameResourceTimingContext {
             document: Rc::downgrade(self),
         })));
-        let Some(style) = &self.style else {
+        let Some(style) = &self.engines.style else {
             *self.resources.borrow_mut() = Some(resources);
             return;
         };
         let receiver = Rc::downgrade(self);
         resources.SetStyleSheetReceiver(Rc::new(move |document, sheet| {
-            let effects = DocumentEngine::AppendStyleSheetTo(document, sheet);
+            let Some(owner) = receiver.upgrade() else {
+                return;
+            };
+            let effects = owner.engines.document.AppendStyleSheetTo(document, sheet);
             // A newly connected sheet can change both geometry and the set of
             // referenced @font-face/image resources. CSSOM owns rule
             // invalidation; the frame owns lifecycle and resource discovery.
             // The parser lends this exact Document under its mutable arena
             // borrow; merging the flags never re-borrows it.
-            if let Some(frame) = receiver.upgrade().and_then(|doc| doc.CurrentFrame()) {
+            if let Some(frame) = owner.CurrentFrame() {
                 frame.ApplyInvalidation(effects.invalidation);
             }
         }));
-        if let Some(layout) = &self.layout {
-            layout.ConnectImages(self, &resources);
+        if self.engines.layout.is_some() {
+            self.ConnectLayoutImages(&resources);
         }
         style.style()
             .borrow()
@@ -131,11 +135,17 @@ impl FrameDocument {
             let Some(frame) = doc.CurrentFrame() else {
                 return;
             };
-            let Some(result) = doc.Layout()
-                .borrow_mut()
-                .Resources()
-                .UpdateHTMLImageResource(node, update)
-            else {
+            // ImageLoader runs outside LayoutEngine::Update. LayoutVideo::
+            // ImageChanged reads the live element to select poster or player
+            // dimensions (core/layout/layout_video.cc:56-105).
+            let result = {
+                let _document_lease = LeaseLayoutDocument(&doc.engines.document);
+                doc.Layout()
+                    .borrow_mut()
+                    .Resources()
+                    .UpdateHTMLImageResource(node, update)
+            };
+            let Some(result) = result else {
                 return;
             };
             frame.ApplyInvalidation(foundation::LifecycleInvalidation {
@@ -184,16 +194,9 @@ impl FrameDocument {
         rendering_opportunity: bool,
         drain_render_blocking_styles: bool,
     ) -> io::Result<usize> {
-        let Some(style) = &self.style else { return Ok(0) };
-        style.LoadResources(self, allowance, rendering_opportunity, drain_render_blocking_styles)
-    }
-
-    pub(super) fn LoadStyleResources(
-        self: &Rc<Self>,
-        allowance: usize,
-        rendering_opportunity: bool,
-        drain_render_blocking_styles: bool,
-    ) -> io::Result<usize> {
+        if self.engines.style.is_none() {
+            return Ok(0);
+        }
         let mut trace = browser_tracing::span("lifecycle", "Page.ResolveStylesAndLoadResources");
         trace.set(
             "drain_render_blocking_styles",
@@ -229,7 +232,7 @@ impl FrameDocument {
         // the last pass, or a resolved style naming new image sources.
         trace.set("dirty_flags_from_invalidations", discovery.0 as f64);
         if discover_now {
-            let revision = self
+            let revision = self.engines
                 .document
                 .borrow()
                 .GetDocument()
@@ -251,7 +254,7 @@ impl FrameDocument {
                 return Err(error);
             }
         }
-        if self.layout.is_some() && discovery.Contains(super::ResourceReferenceDirty::IMAGES) {
+        if self.engines.layout.is_some() && discovery.Contains(super::ResourceReferenceDirty::IMAGES) {
             let _discovery = browser_tracing::span("lifecycle", "Page.DiscoverImages");
             if let Err(error) = resources.QueueReferencedImages() {
                 self.MarkResourceReferencesDirty(super::ResourceReferenceDirty(
@@ -263,7 +266,7 @@ impl FrameDocument {
         // SVGUseElement::UpdateTargetReference requests a structurally
         // external use element's resource document from the style update
         // that built its instance plan (Document::UpdateUseShadowTreesIfNeeded).
-        if self.layout.is_some() { resources.QueueSVGResourceDocuments(); }
+        if self.engines.layout.is_some() { resources.QueueSVGResourceDocuments(); }
         // Web font admission (FontFaceSetDocument / CSSFontSelector demand)
         // runs in PollPendingFontsWithBudget below on every pass. Raw
         // keepalive fetches share the completion turn without entering
@@ -295,7 +298,15 @@ impl FrameDocument {
         };
         let svg_documents = {
             let _trace = browser_tracing::span("lifecycle", "Page.PollSVGResourceDocuments");
-            resources.PollPendingSVGResourceDocuments(&mut client)
+            let responses = resources.PollPendingSVGResourceDocuments();
+            let completed = responses.len();
+            for (url, markup) in responses {
+                let invalidation = self.engines.document.DidLoadSVGResourceDocument(&url, markup);
+                if let Some(frame) = self.CurrentFrame() {
+                    frame.ApplyInvalidation(invalidation);
+                }
+            }
+            completed
         };
         trace.set("svg_document_completions", svg_documents as f64);
         trace.set("image_completions", images as f64);

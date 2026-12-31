@@ -878,7 +878,7 @@ impl LayoutEngine {
         );
         true
     }
-    /// ImageLoader::UpdateLayoutObject on the resident native LayoutImage.
+    /// ImageLoader::UpdateLayoutObject on the resident LayoutImage or LayoutVideo.
     /// The LayoutImageResource callback owns the completed-candidate swap;
     /// DOM's ordinary geometry mutation still owns lifecycle invalidation.
     pub fn UpdateHTMLImageResource(
@@ -895,72 +895,50 @@ impl LayoutEngine {
         else {
             return None;
         };
-        // ImageLoader is shared by image-like HTML elements (including video
-        // poster handling), while this entry point is specifically
-        // ImageLoader::UpdateLayoutObject for LayoutImage. Keep the native
-        // type admission ahead of the LayoutImageResource facts query and
-        // downcast; specialized media objects use their own updater below.
-        if !unsafe { &*object }.IsLayoutImage() {
-            return None;
-        }
-        let factory = self.registry_.objects.Replaced();
-        let replaced = object.cast::<crate::internal::layout_replaced::LayoutReplaced>();
-        let before = factory.ImageResourceFacts(unsafe { &*replaced });
-        if !LayoutTreeBuilder::UpdateHTMLImageResource(unsafe { &mut *object }, update) {
-            return None;
-        }
-        let after = factory.ImageResourceFacts(unsafe { &*replaced });
-        let natural =
-            |facts: crate::internal::layout_object_factory_set::ReplacedImageResourceFacts| {
-                facts.metadata.map(|metadata| {
-                    let size = metadata.NaturalSize(true);
-                    (
-                        size.0 * facts.device_pixel_ratio as f64,
-                        size.1 * facts.device_pixel_ratio as f64,
-                    )
-                })
-            };
-        let needs_layout = natural(before) != natural(after);
-        if needs_layout {
-            unsafe { &mut *object }.SetNeedsLayoutAndIntrinsicWidthsRecalcAndFullPaintInvalidation(
-                &raw const crate::internal::layout_invalidation_reason::kSizeChanged,
-            );
+        // core/loader/image_loader.cc:836-854,896-909. A poster uses
+        // LayoutVideo's inherited image resource. LayoutVideo::ImageChanged
+        // owns its size invalidation, including the active display mode.
+        let needs_layout = if unsafe { &*object }.IsVideo() {
+            if !LayoutTreeBuilder::UpdateVideoPosterResource(unsafe { &mut *object }, update) {
+                return None;
+            }
+            self.tree_.as_ref()?.Root().NeedsLayout()
+        } else if unsafe { &*object }.IsLayoutImage() {
+            let factory = self.registry_.objects.Replaced();
+            let replaced = object.cast::<crate::internal::layout_replaced::LayoutReplaced>();
+            let before = factory.ImageResourceFacts(unsafe { &*replaced });
+            if !LayoutTreeBuilder::UpdateHTMLImageResource(unsafe { &mut *object }, update) {
+                return None;
+            }
+            let after = factory.ImageResourceFacts(unsafe { &*replaced });
+            let natural =
+                |facts: crate::internal::layout_object_factory_set::ReplacedImageResourceFacts| {
+                    facts.metadata.map(|metadata| {
+                        let size = metadata.NaturalSize(true);
+                        (
+                            size.0 * facts.device_pixel_ratio as f64,
+                            size.1 * facts.device_pixel_ratio as f64,
+                        )
+                    })
+                };
+            let needs_layout = natural(before) != natural(after);
+            if needs_layout {
+                unsafe { &mut *object }.SetNeedsLayoutAndIntrinsicWidthsRecalcAndFullPaintInvalidation(
+                    &raw const crate::internal::layout_invalidation_reason::kSizeChanged,
+                );
+            } else {
+                unsafe { &mut *object }.SetShouldDoFullPaintInvalidationWithoutLayoutChange(
+                    foundation::PaintInvalidationReason::kImage,
+                );
+            }
+            needs_layout
         } else {
-            unsafe { &mut *object }.SetShouldDoFullPaintInvalidationWithoutLayoutChange(
-                foundation::PaintInvalidationReason::kImage,
-            );
-        }
+            return None;
+        };
         RefreshCompatiblePaintCache(&mut self.boundary_cache_);
         self.pending_paint_ids_.insert(node_id);
         self.tree_facts_ = None;
         Some(HTMLImageResourceUpdate { needs_layout })
-    }
-    /// HTMLVideoElement's poster ImageLoader installs its same retained
-    /// ImageResourceContent on LayoutVideo's inherited LayoutImageResource.
-    pub fn UpdateVideoPosterResource(
-        &mut self,
-        node_id: u64,
-        update: image_resource::ImageResourceContentUpdate,
-    ) -> Option<VideoLayoutUpdate> {
-        let _scope = LayoutPassScope::new(&self.registry_.algorithms, &self.registry_.objects);
-        let object = self
-            .tree_
-            .as_mut()
-            .and_then(|tree| tree.GetLayoutObjectForNodeMut(node_id))
-            .map(std::ptr::from_mut)?;
-        if !LayoutTreeBuilder::UpdateVideoPosterResource(unsafe { &mut *object }, update) {
-            return None;
-        }
-        let needs_layout = self
-            .tree_
-            .as_ref()
-            .expect("video native tree")
-            .Root()
-            .NeedsLayout();
-        RefreshCompatiblePaintCache(&mut self.boundary_cache_);
-        self.pending_paint_ids_.insert(node_id);
-        self.tree_facts_ = None;
-        Some(VideoLayoutUpdate { needs_layout })
     }
     pub fn TakeDetachedLayoutParent(
         &mut self,

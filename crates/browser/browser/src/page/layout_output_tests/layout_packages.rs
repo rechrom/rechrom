@@ -215,7 +215,7 @@ fn replaced_measurement_and_image_updates_use_the_same_engine() {
             ..Default::default()
         });
         // The page paint service supplies the SVG document image decoder.
-        let mut rendering = PageRendering::default_in(&context.memory_allocator, None);
+        let mut rendering = PageRendering::default_in(&context.memory_allocator, context.options.fonts.render, None);
         rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
         drop(registry);
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();

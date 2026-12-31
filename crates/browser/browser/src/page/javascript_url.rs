@@ -29,7 +29,7 @@ impl LocalFrame {
             return;
         };
         {
-            let owner = doc.document.borrow();
+            let owner = doc.engines.document.borrow();
             let document = owner.GetDocument();
             document.QueueJavaScriptUrl(
                 dom::document_parser_lifecycle::PendingJavaScriptURL {
@@ -46,7 +46,7 @@ impl LocalFrame {
     /// The frame's Document has javascript: URLs waiting for their task.
     pub(super) fn HasPendingJavaScriptUrls(&self) -> bool {
         self.CurrentDocument().is_some_and(|doc| {
-            doc.document
+            doc.engines.document
                 .borrow()
                 .GetDocument()
                 .HasPendingJavaScriptUrls()
@@ -66,7 +66,7 @@ impl LocalFrame {
         let Some(doc) = self.CurrentDocument() else {
             return Ok(());
         };
-        let urls = doc
+        let urls = doc.engines
             .document
             .borrow()
             .GetDocument()
@@ -88,7 +88,7 @@ impl LocalFrame {
             let dispatched = if let Some(window) = doc.Window() {
                 window.DispatchInitialDocumentLoadEvent() && window.IsCurrent()
             } else {
-                doc.document.borrow().GetDocument().SetLoadEventProgress(
+                doc.engines.document.borrow().GetDocument().SetLoadEventProgress(
                     dom::document_parser_lifecycle::DocumentLoadEventProgress::Completed,
                 );
                 true
@@ -125,7 +125,7 @@ impl LocalFrame {
         // "javascript:" scheme.
         let decoded = loader::DecodeJavaScriptURL(url);
         let (csp, base_url) = {
-            let owner = doc.document.borrow();
+            let owner = doc.engines.document.borrow();
             let document = owner.GetDocument();
             (
                 document.ContentSecurityPolicy(),
@@ -207,7 +207,7 @@ impl LocalFrame {
         {
             return Ok(());
         }
-        let source = doc.document.borrow().GetDocument().RootHandle();
+        let source = doc.engines.document.borrow().GetDocument().RootHandle();
         self.Loader()
             .CommitJavaScriptURL(source, result, window.credentialless)
     }

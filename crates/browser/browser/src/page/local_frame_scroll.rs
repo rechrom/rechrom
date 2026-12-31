@@ -24,7 +24,7 @@ impl FrameDocument {
         registry: &interaction::events::EventHandlerRegistryTargets,
     ) {
         let document = Rc::downgrade(self);
-        let document_handle = self.document.borrow().GetDocument().RootHandle();
+        let document_handle = self.engines.document.borrow().GetDocument().RootHandle();
         let document_root = document_handle.Id();
         registry
             .SetBlockingWheelInvalidation(document_handle, Rc::new(move |node| {
@@ -33,7 +33,7 @@ impl FrameDocument {
                 };
                 let node = node.filter(|node| *node != document_root);
                 {
-                    let owner = doc.document.borrow();
+                    let owner = doc.engines.document.borrow();
                     let mut layout = doc.Layout().borrow_mut();
                     let target = layout.EventRegistry().EventRegistryLayout(node);
                     if let Some(target) = target {
@@ -51,7 +51,7 @@ impl FrameDocument {
                 // The frame's own Document repaints its registry and asks
                 // its frame for an update (PageAnimator::ScheduleVisualUpdate).
                 if let Some(frame) = doc.CurrentFrame() {
-                    doc.document.borrow_mut().InvalidatePaint();
+                    doc.engines.document.borrow_mut().InvalidatePaint();
                     frame.ScheduleVisualUpdate();
                 }
             }));
@@ -66,7 +66,7 @@ impl FrameDocument {
         let Some(registry) = self.Frame().and_then(|frame| frame.GetEventHandlerRegistry()) else {
             return Vec::new().into();
         };
-        let document = self.document.borrow().GetDocument().RootHandle();
+        let document = self.engines.document.borrow().GetDocument().RootHandle();
         registry.BlockingWheelEventHandlerTargets(document)
     }
     /// A programmatic scroll of `node` in this Document, routed to its frame
@@ -116,8 +116,7 @@ impl FrameTree {
                 // (core/scroll/scrollable_area.cc ->
                 // Document::EnqueueScrollEventForNode).
                 if update.before != update.offset {
-                    runtime
-                        
+                    runtime.engines
                         .document
                         .EnqueueScrollEventForScroller(update.target_node_id);
                     runtime.compositor_scroll_pending.set(true);
@@ -134,7 +133,7 @@ impl FrameTree {
                 continue;
             };
             if runtime.compositor_scroll_pending.replace(false) {
-                runtime.document.borrow_mut().InvalidatePaint();
+                runtime.engines.document.borrow_mut().InvalidatePaint();
                 frame.ScheduleVisualUpdate();
             }
         }
@@ -150,7 +149,7 @@ impl FrameTree {
                 continue;
             };
             let target = {
-                let _document_lease = super::LeaseLayoutDocument(&runtime.document);
+                let _document_lease = super::LeaseLayoutDocument(&runtime.engines.document);
                 let target = runtime
                     .Layout()
                     .borrow()
@@ -164,7 +163,7 @@ impl FrameTree {
             let changed = !runtime
                 .Layout()
                 .borrow_mut()
-                .Apply(runtime.document.borrow().GetDocument(), layout::mutation::LayoutMutation::Scroll(
+                .Apply(runtime.engines.document.borrow().GetDocument(), layout::mutation::LayoutMutation::Scroll(
                     layout::mutation::ScrollMutation::UpdateScrollbarsHiddenIfOverlay {
                         node_id: target,
                         hidden,
@@ -172,7 +171,7 @@ impl FrameTree {
                 ))
                 .is_empty();
             if changed {
-                runtime.document.borrow_mut().InvalidatePaint();
+                runtime.engines.document.borrow_mut().InvalidatePaint();
                 frame.ScheduleVisualUpdate();
             }
             return changed;
@@ -189,14 +188,14 @@ impl FrameTree {
                 continue;
             };
             let target = {
-                let _document_lease = super::LeaseLayoutDocument(&runtime.document);
+                let _document_lease = super::LeaseLayoutDocument(&runtime.engines.document);
                 let target = runtime.Layout().borrow().Query().CompositorScrollbarOwner(element);
                 target
             };
             let Some(target) = target else {
                 continue;
             };
-            if runtime.document.borrow_mut().InvalidatePaintForNode(target) {
+            if runtime.engines.document.borrow_mut().InvalidatePaintForNode(target) {
                 frame.ScheduleVisualUpdate();
             }
             return true;

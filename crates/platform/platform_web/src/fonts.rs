@@ -37,7 +37,7 @@ impl platform::font::FontProvider for WebFontProvider {
                 services.engines.outlines = Some(Arc::new(outlines::WebOutlines(engine)));
             }
             let cache = Arc::new(Mutex::new(VecDeque::new()));
-            services.engines.raster = Some(Arc::new(raster::SkiaFontBackendFactory::new(
+            services.engines.raster = Some(Arc::new(raster::FontRasterBackendFactory::new(
                 services.render,
             )));
             services.create_provider = Arc::new(move || {

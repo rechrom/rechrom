@@ -8,25 +8,7 @@ use super::*;
 use foundation::begin_frame::BeginFrameSource;
 use std::ffi::CString;
 
-/// Vertical insets in device pixels. Permanent controls bound the layout
-/// viewport. Temporary occlusion only reduces the visible viewport inside it.
-/// See WebViewImpl::ResizeWithBrowserControls (web_view_impl.cc:1422-1485).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ViewportInsets {
-    pub top: u32,
-    pub bottom: u32,
-    pub occluded: u32,
-}
-
-impl ViewportInsets {
-    pub fn layout_height(self, surface_height: u32) -> u32 {
-        surface_height.saturating_sub(self.top).saturating_sub(self.bottom).max(1)
-    }
-
-    pub(super) fn visible_height(self, layout_height: i32) -> i32 {
-        (layout_height - self.occluded.min(i32::MAX as u32) as i32).max(0)
-    }
-}
+pub use main_compositor::ViewportInsets;
 
 /// One host input to the Page. Each variant names the Blink or Chromium
 /// call the embedding makes.

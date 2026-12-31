@@ -164,17 +164,7 @@ pub(super) fn ListImage<
     ) {
         return crate::property_parser::ConsumeImageSet(id, stream, mode, context);
     }
-    if matches!(
-        stream.Peek().FunctionId(),
-        Some(
-            CSSValueID::kLinearGradient
-                | CSSValueID::kRepeatingLinearGradient
-                | CSSValueID::kRadialGradient
-                | CSSValueID::kRepeatingRadialGradient
-                | CSSValueID::kConicGradient
-                | CSSValueID::kRepeatingConicGradient
-        )
-    ) {
+    if crate::property_parser::IsGeneratedGradient(stream.Peek().FunctionId()) {
         return crate::property_parser::ConsumeGeneratedGradient(id, stream, mode);
     }
     Err(if is_function(stream) {

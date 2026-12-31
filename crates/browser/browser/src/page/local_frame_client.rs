@@ -101,7 +101,7 @@ impl loader::LocalFrameClient for LocalFrameClientImpl {
         // DocumentToken and URL. Its policy snapshot already installed both.
         if !commit.reason.IsReplacement() {
             runtime.CommitNavigationDocumentURL(url);
-            runtime
+            runtime.engines
                 .document
                 .borrow_mut()
                 .GetDocumentMut()
@@ -138,7 +138,7 @@ impl loader::LocalFrameClient for LocalFrameClientImpl {
         // InitializeWindow's navigation state: the committed HistoryItem
         // (named by the frame's unique name) and the Window's Navigation
         // API, after the frame's history restore state.
-        loader.EnsureHistoryItemForWindow(runtime.document.borrow().GetDocument());
+        loader.EnsureHistoryItemForWindow(runtime.engines.document.borrow().GetDocument());
         self.InstallHistoryRestore(loader);
         match &window {
             // The Window's Navigation API publishes the committed entry.
@@ -228,7 +228,7 @@ impl loader::LocalFrameClient for LocalFrameClientImpl {
         frame.state.SetIsLoading(false);
         if let Some(runtime) = frame.CurrentDocument() {
             // The parser finished with the Document's load.
-            runtime
+            runtime.engines
                 .document
                 .borrow()
                 .GetDocument()
@@ -453,12 +453,12 @@ impl ScriptLoadClient for FrameScriptLoadClient {
         // allocation/attribute lifecycle effects complete before the
         // scheduler admits queued parser or async scripts.
         runtime.MarkResourceReferencesDirty(super::ResourceReferenceDirty::ALL);
-        if let Ok(owner) = runtime.document.Handle().try_borrow() {
+        if let Ok(owner) = runtime.engines.document.Handle().try_borrow() {
             let lifecycle = owner.GetDocument().Lifecycle();
             lifecycle.ScheduleLayout();
             lifecycle.ScheduleVisualUpdate();
         }
-        dom::attribute_lifecycle::DrainAttributeLifecycle(&runtime.document.Handle());
+        dom::attribute_lifecycle::DrainAttributeLifecycle(&runtime.engines.document.Handle());
         frame.DrainPopupLifecycleWithoutScript();
         frame.ScheduleVisualUpdate();
     }
@@ -489,7 +489,7 @@ impl ScriptLoadClient for FrameScriptLoadClient {
         // invalidates geometry is decided by the computed-style diff, as in
         // Blink's style/layout lifecycle split.
         runtime.MarkResourceReferencesDirty(super::ResourceReferenceDirty::ALL);
-        if let Ok(owner) = runtime.document.Handle().try_borrow() {
+        if let Ok(owner) = runtime.engines.document.Handle().try_borrow() {
             owner.GetDocument().Lifecycle().ScheduleVisualUpdate();
         }
         frame.ScheduleVisualUpdate();
@@ -863,7 +863,7 @@ impl LocalFrame {
         let navigation = loader::ChildFrameNavigation(
             owner,
             policy,
-            runtime.document.borrow().GetDocument(),
+            runtime.engines.document.borrow().GetDocument(),
             resources.ReferrerPolicy(),
             request,
             load_type,
@@ -947,10 +947,9 @@ impl LocalFrame {
             .CurrentDocument()
             .ok_or_else(|| io::Error::other("a LocalFrame always has a Document"))?;
         let page = self.Page().ok_or_else(|| io::Error::other("detached frame"))?;
-        let document = previous.document.for_document(created.document.clone());
-        if !Rc::ptr_eq(&created.document, &document.Handle()) {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "document must adopt the loader arena"));
-        }
+        let engines = previous.engines.for_document(
+            created.document.clone(), page.layout_allocator.clone(),
+        )?;
         // NavigationPolicyContainerBuilder::ComputeInheritedPolicies
         // (navigation_policy_container_builder.cc:264-276) clones the parent
         // policies for srcdoc, including the referrer policy
@@ -965,8 +964,7 @@ impl LocalFrame {
                 .ok_or_else(|| io::Error::other("detached srcdoc parent"))?;
             commit.resources.Context().SetReferrerPolicy(parent.ReferrerPolicy());
         }
-        let resources = FrameDocument::CreateFetcher(self, &document, commit.resources.clone());
-        let engines = previous.EnginesForDocument(document, page.layout_allocator.clone());
+        let resources = FrameDocument::CreateFetcher(self, &engines, commit.resources.clone());
         let runtime = self
             .PrepareDocument(engines, resources, created.credentialless)
             .map_err(|error| io::Error::other(format!("{error:?}")))?;
@@ -976,7 +974,7 @@ impl LocalFrame {
             interaction
                 .Apply(
                     interaction::mutation::InteractionMutation::CaptureMouseEventsToWidget(false),
-                    interaction::mutation::TurnScope::Document(&previous.document.Handle()),
+                    interaction::mutation::TurnScope::Document(&previous.engines.document.Handle()),
                 )
                 .unwrap_or_else(|error| panic!("{error}"));
         }
@@ -1002,7 +1000,7 @@ impl LocalFrame {
         let runtime = self
             .CurrentDocument()
             .expect("the committed Document is the frame's current Document");
-        if !runtime
+        if !runtime.engines
             .document
             .borrow()
             .GetDocument()
@@ -1013,7 +1011,7 @@ impl LocalFrame {
                 None,
                 Rc::new(dom::persistent_document::SecurityOriginSchemeRegistry::default()),
             );
-            runtime
+            runtime.engines
                 .document
                 .borrow_mut()
                 .GetDocumentMut()
@@ -1025,16 +1023,16 @@ impl LocalFrame {
             layout: true,
             ..Default::default()
         });
-        if runtime.style.is_none() {
+        if runtime.engines.style.is_none() {
             return LoaderDocumentServices {
-                document: runtime.document.Handle(),
+                document: runtime.engines.document.Handle(),
                 parser: Box::new(script_runner::document_pipeline::HTMLParserServices(
                     self.ScriptLoadClient(),
                 )),
             };
         }
         FrameDocumentServices(
-            runtime.document.Handle(),
+            runtime.engines.document.Handle(),
             runtime.Resources().expect("a committed Document has its fetcher"),
             match runtime.Window() {
                 Some(window) => {
@@ -1082,7 +1080,7 @@ impl FrameDocument {
     /// Document takes its committed navigation token and its
     /// ResourceFetcher (FrameFetchContext) the committed URL.
     pub(super) fn CommitNavigationDocumentURL(&self, url: &str) {
-        self.document
+        self.engines.document
             .borrow()
             .GetDocument()
             .CommitNavigationDocumentToken();
@@ -1102,7 +1100,7 @@ impl LocalFrame {
     ) {
         use dom::document_parser_lifecycle::CancelParsingStage;
         let Some(doc) = self.CurrentDocument() else { return };
-        let mut cancellation = doc.document.borrow().GetDocument().BeginCancelParsing(true);
+        let mut cancellation = doc.engines.document.borrow().GetDocument().BeginCancelParsing(true);
         loop {
             match cancellation.Next() {
                 CancelParsingStage::RegisterParserAbortedStickyFeature => {
@@ -1112,7 +1110,7 @@ impl LocalFrame {
                     if let Some(events) = events {
                         events.DispatchReadyStateChanged();
                     } else if let Some(engine) = doc.Interaction() {
-                        engine.DispatchReadyStateChanged(&doc.document.Handle());
+                        engine.DispatchReadyStateChanged(&doc.engines.document.Handle());
                     }
                 }
                 CancelParsingStage::CancelledHttpRefresh => {}
@@ -1132,7 +1130,7 @@ impl LocalFrame {
         let lifecycle = &self.navigation_lifecycle;
         if !lifecycle.IsNavigationAllowed()
             || self.CurrentDocument().is_some_and(|doc| {
-                doc.document.borrow().GetDocument().PageDismissalEventBeingDispatched()
+                doc.engines.document.borrow().GetDocument().PageDismissalEventBeingDispatched()
                     != PageDismissalType::NoDismissal
             })
         {

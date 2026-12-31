@@ -18,7 +18,7 @@ fn document() -> (Page, InteractionDocument, Rc<PageFormController>, usize) {
     let page = Page::ForTesting(crate::CreatePageHostEnvironment(320, 200));
     let frame = page.state.MainFrame().CurrentDocument().unwrap();
     let controller = frame.form_controller.get().unwrap().clone();
-    let document = frame.document.Handle();
+    let document = frame.engines.document.Handle();
     let element = {
         let mut owner = document.borrow_mut();
         let d = owner.GetDocumentMut();

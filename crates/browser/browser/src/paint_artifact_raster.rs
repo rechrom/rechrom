@@ -26,11 +26,7 @@ fn RootPaintRecord(artifact: &PaintArtifact) -> cc_paint::PaintRecord {
     SharedRootPaintRecord(&Arc::new(artifact.clone()))
 }
 
-pub(crate) fn SharedRootPaintRecord(artifact: &Arc<PaintArtifact>) -> cc_paint::PaintRecord {
-    paint::artifact::paint_property_tree::PropertyTreeState::WithRoot(|root| {
-        paint::artifact::PaintRecordForArtifact(artifact, root)
-    })
-}
+use main_compositor::SharedRootPaintRecord;
 
 /// Rasterize a Paint publication onto an opaque white RGBA target.
 pub fn RasterizePaintArtifact(artifact: &PaintArtifact, width: u32, height: u32) -> Vec<u8> {

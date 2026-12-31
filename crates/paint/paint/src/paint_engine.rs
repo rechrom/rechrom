@@ -921,9 +921,7 @@ fn RecordPaint(
     // FrameCaret::PaintCaret (frame_caret.cc:281-293): an updated caret
     // effect node needs a full PaintArtifactCompositor update.
     if state.caret_effect.TakePaintArtifactCompositorNeedsUpdate() {
-        pre_paint
-            .PropertyNodesMut()
-            .SetPaintArtifactCompositorNeedsUpdate("caret_effect");
+        pre_paint.SetPaintArtifactCompositorNeedsUpdate("caret_effect");
     }
     let subsequences = {
         let _trace = browser_tracing::span("paint_chunk", "PaintChunk.Finish");
@@ -1237,13 +1235,7 @@ fn SameEditingPaintInputs(last: &EditingPaintState, editing: &EditingPaintState)
 impl Default for PaintEngine {
     fn default() -> Self {
         let allocator = memory_allocator::MemoryAllocator::default();
-        use crate::registry::pre_paint::{CullRectUpdater, PaintInvalidator, PaintPropertyTreeBuilder};
-        let pre_paint = Box::new(PrePaintEngine::new(
-            allocator.child("PrePaint"),
-            Box::new(PaintPropertyTreeBuilder),
-            Box::new(PaintInvalidator::default()),
-            Box::new(CullRectUpdater),
-        ));
+        let pre_paint = Box::new(PrePaintEngine::default_in(allocator.child("PrePaint")));
         Self::new(allocator, pre_paint, Box::new(PaintLayerPainter), crate::registry::Full())
     }
 }
@@ -1895,18 +1887,7 @@ impl PaintEngine {
         );
         trace.set("records_reused", result.is_ok() as u8 as f64);
         if result.is_ok() {
-            let properties = self.pre_paint.PropertyNodes();
-            let generation = properties.CompositorUpdateGeneration();
-            let cause = properties.CompositorUpdateCause();
-            if let Some(artifact) = self
-                .document.persistent_data
-                .GetPaintArtifactMut()
-                .filter(|artifact| artifact.property_tree_update_generation != generation)
-            {
-                let artifact = Arc::make_mut(artifact);
-                artifact.property_tree_update_generation = generation;
-                artifact.property_tree_update_cause = cause;
-            }
+            self.SyncCompositorUpdate();
         }
         if let Ok(update) = &result {
             trace.set("updated_chunks", update.updated_chunks as f64);
@@ -1952,20 +1933,21 @@ impl PaintEngine {
         trace.set("updated", result.is_ok() as u8 as f64);
         trace.set("records_reused", result.is_ok() as u8 as f64);
         if result.is_ok() {
-            let properties = self.pre_paint.PropertyNodes();
-            let generation = properties.CompositorUpdateGeneration();
-            let cause = properties.CompositorUpdateCause();
-            if let Some(artifact) = self
-                .document.persistent_data
-                .GetPaintArtifactMut()
-                .filter(|artifact| artifact.property_tree_update_generation != generation)
-            {
-                let artifact = Arc::make_mut(artifact);
-                artifact.property_tree_update_generation = generation;
-                artifact.property_tree_update_cause = cause;
-            }
+            self.SyncCompositorUpdate();
         }
         result
+    }
+
+    /// A successful scroll-only update keeps the existing recording.
+    fn SyncCompositorUpdate(&mut self) {
+        let (generation, cause) = self.pre_paint.CompositorUpdate();
+        if let Some(artifact) = self.document.persistent_data.GetPaintArtifactMut()
+            .filter(|artifact| artifact.property_tree_update_generation != generation)
+        {
+            let artifact = Arc::make_mut(artifact);
+            artifact.property_tree_update_generation = generation;
+            artifact.property_tree_update_cause = cause;
+        }
     }
 
     /// End of the PaintController cycle: complete client validation and
@@ -1984,9 +1966,7 @@ impl PaintEngine {
         self.document.recorded_since_commit = false;
         self.document.pending_updates_executed = false;
         let repainted = std::mem::take(&mut self.document.repainted_since_commit);
-        let properties = self.pre_paint.PropertyNodes();
-        let generation = properties.CompositorUpdateGeneration();
-        let cause = properties.CompositorUpdateCause();
+        let (generation, cause) = self.pre_paint.CompositorUpdate();
         let current = self
             .document.persistent_data
             .GetPaintArtifactMut()
@@ -2168,7 +2148,7 @@ impl PaintEngine {
             PaintMutation::SetTapHighlight(target) => {
                 self.document.link_highlight = target.map(crate::link_highlight_impl::LinkHighlightImpl::new);
                 self.document.link_highlight_changed = true;
-                self.pre_paint.PropertyNodesMut().SetPaintArtifactCompositorNeedsUpdate("link_highlight");
+                self.pre_paint.SetPaintArtifactCompositorNeedsUpdate("link_highlight");
                 LifecycleInvalidation::PAINT
             }
             PaintMutation::SetCaretVisibleIfActive { visible } => {
@@ -2181,9 +2161,7 @@ impl PaintEngine {
             PaintMutation::SetPaintArtifactCompositorNeedsUpdate => {
                 // PaintArtifactCompositor::SetNeedsUpdate only: the caller
                 // schedules its own repaint.
-                self.pre_paint
-                    .PropertyNodesMut()
-                    .SetPaintArtifactCompositorNeedsUpdate("frame_view");
+                self.pre_paint.SetPaintArtifactCompositorNeedsUpdate("frame_view");
                 LifecycleInvalidation::NONE
             }            PaintMutation::ScrollOffsetChanged => {
                 // PaintLayerScrollableArea::UpdateScrollOffset marks the

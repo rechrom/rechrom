@@ -1,0 +1,14 @@
+[package]
+name = "document_engines"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+animation = { path = "../../animation/animation" }
+document = { path = "../document/document" }
+dom = { path = "../../dom/dom" }
+foundation = { path = "../../base/foundation" }
+layout = { path = "../../layout/layout", default-features = false }
+memory_allocator = { path = "../../base/memory_allocator" }
+paint_skia = { path = "../../paint/paint_skia" }
+style = { path = "../../style/style" }

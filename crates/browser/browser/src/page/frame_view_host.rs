@@ -53,7 +53,7 @@ impl FrameViewHost {
         if !local.IsCurrentRuntime(&doc) || local.Page().is_none() {
             return Err(FrameViewError::Detached);
         }
-        if doc.layout.is_none() { return Err(FrameViewError::NoLayout); }
+        if doc.engines.layout.is_none() { return Err(FrameViewError::NoLayout); }
         Ok((tree, local, doc))
     }
 }
@@ -71,12 +71,12 @@ fn InvalidateCompositedScrollbarPaint(frame: &LocalFrame, element: foundation::C
     let requested_main_frame = frames.InvalidateCompositorScrollbarElement(element)
         || local_root.is_some_and(|main| {
         let target = {
-            let _document_lease = super::LeaseLayoutDocument(&main.document);
+            let _document_lease = super::LeaseLayoutDocument(&main.engines.document);
             let target = main.Layout().borrow().Query().CompositorScrollbarOwner(element);
             target
         };
         let invalidated =
-            target.is_some_and(|target| main.document.borrow_mut().InvalidatePaintForNode(target));
+            target.is_some_and(|target| main.engines.document.borrow_mut().InvalidatePaintForNode(target));
         if invalidated {
             page.ScheduleFrame();
         }
@@ -189,7 +189,7 @@ pub(super) fn UpdateStyleAndLayoutTreeForNode(frame: &LocalFrame, doc: &FrameDoc
     // A child frame's lifecycle runs inside its local root's
     // (LocalFrameView::UpdateLifecyclePhases walks every local frame).
     if !frame.IsLocalRoot() {
-        let document = doc.document.borrow();
+        let document = doc.engines.document.borrow();
         assert!(
             document.GetDocument().Lifecycle().GetState()
                 >= dom::document_lifecycle::LifecycleState::PrePaintClean,
@@ -199,7 +199,7 @@ pub(super) fn UpdateStyleAndLayoutTreeForNode(frame: &LocalFrame, doc: &FrameDoc
     }
     let state = frame.Page().expect("live selection document");
     let scope = {
-        let mut owner = doc.document.borrow_mut();
+        let mut owner = doc.engines.document.borrow_mut();
         let document = owner.GetDocumentMut();
         let Some(index) = document
             .FindNodeById(node)
@@ -218,8 +218,8 @@ pub(super) fn UpdateStyleAndLayoutTreeForNode(frame: &LocalFrame, doc: &FrameDoc
     };
     // Document::UpdateStyleAndLayoutTree for the selection's frame.
     state.UpdateStyleAndLayoutTree(frame.state.Identity());
-    dom::attribute_lifecycle::DrainAttributeLifecycle(&doc.document.Handle());
-    doc.document
+    dom::attribute_lifecycle::DrainAttributeLifecycle(&doc.engines.document.Handle());
+    doc.engines.document
         .borrow_mut()
         .GetDocumentMut()
         .EndDisplayLockForcedUpdate(scope);
@@ -298,15 +298,20 @@ impl FrameHost for FrameViewHost {
             foundation::LayoutUnit::from_f64(size.width() as f64),
             foundation::LayoutUnit::from_f64(size.height() as f64),
         );
+        // A hit test or an IME bounds query can materialize a ShapeResult
+        // while reading a clean frame outside the rendering opportunity.
+        // Keep its temporary allocations alive through the whole view lease.
+        let mut heap_scope = foundation::LayoutHeapScope::new();
+        heap_scope.DeferCollection();
         // LayoutObject::GetNode reads the live node on the frame Document's
         // sequence for as long as the view lives.
-        let lease = layout::lifecycle::HeldDocumentLease::TryNew(doc.document.Cell())
+        let lease = layout::lifecycle::HeldDocumentLease::TryNew(doc.engines.document.Cell())
             .ok_or(FrameViewError::Busy)?;
-        let dom_ref = doc.document.Cell().try_borrow().map_err(|_| FrameViewError::Busy)?;
+        let dom_ref = doc.engines.document.Cell().try_borrow().map_err(|_| FrameViewError::Busy)?;
         let layout = doc.Layout().try_borrow().map_err(|_| FrameViewError::Busy)?;
         let paint = page.PaintEngine().try_borrow().map_err(|_| FrameViewError::Busy)?;
         let style = doc.Style().try_borrow().map_err(|_| FrameViewError::Busy)?;
-        let document = doc.document.Handle();
+        let document = doc.engines.document.Handle();
         // When the local root's cursor update re-selects the cursor: Blink
         // runs EventHandler::UpdateCursor only from its cursor update timer,
         // which LayoutObject::StyleWillChange schedules when an object's
@@ -408,10 +413,10 @@ impl FrameHost for FrameViewHost {
     ) -> Result<(), FrameViewError> {
         let (_, _, doc) = self.Owners(frame)?;
         // LayoutObject::GetNode reads the live node for the call.
-        let _lease = layout::lifecycle::HeldDocumentLease::TryNew(doc.document.Cell())
+        let _lease = layout::lifecycle::HeldDocumentLease::TryNew(doc.engines.document.Cell())
             .ok_or(FrameViewError::Busy)?;
         let layout = doc.Layout().try_borrow().map_err(|_| FrameViewError::Busy)?;
-        let document = doc.document.Handle();
+        let document = doc.engines.document.Handle();
         // A read only: no owner door may be entered inside it.
         let _scope = FrameViewScope::Enter();
         read(&document, &*layout);
@@ -437,7 +442,7 @@ impl FrameHost for FrameViewHost {
             // active Document flushes nothing.
             LifecycleTarget::StyleAndLayoutForNode(node) => {
                 let connected = {
-                    let owner = doc.document.borrow();
+                    let owner = doc.engines.document.borrow();
                     let document = owner.GetDocument();
                     document.IsActive()
                         && document
@@ -468,7 +473,7 @@ impl FrameHost for FrameViewHost {
             return foundation::LifecycleInvalidation::NONE;
         };
         let invalidation = {
-            let owner = doc.document.borrow();
+            let owner = doc.engines.document.borrow();
             let invalidation = doc.Layout().borrow_mut().Apply(owner.GetDocument(), mutation);
             invalidation
         };
@@ -493,7 +498,7 @@ impl FrameHost for FrameViewHost {
         };
         // LayoutObject::GetNode reads the live node for the call, when the
         // Document is not borrowed mutably up the stack.
-        let _document_lease = super::LeaseLayoutDocument(&doc.document);
+        let _document_lease = super::LeaseLayoutDocument(&doc.engines.document);
         let mut layout = doc.Layout().borrow_mut();
         write(&mut *layout);
         true
@@ -513,7 +518,7 @@ impl FrameHost for FrameViewHost {
         let invalidation = doc
             .Style()
             .borrow_mut()
-            .Apply(&mut doc.document.borrow_mut(), mutation);
+            .Apply(&mut doc.engines.document.borrow_mut(), mutation);
         if invalidation.needs_lifecycle() {
             local.ScheduleVisualUpdate();
         }
@@ -548,7 +553,7 @@ impl FrameHost for FrameViewHost {
         // A ProgrammaticScrollAnimator tick may outlive its node: the source
         // animator dies with its ScrollableArea, so an offset for a removed
         // node has no area to apply to.
-        if doc
+        if doc.engines
             .document
             .borrow()
             .GetDocument()
@@ -572,9 +577,9 @@ impl FrameHost for FrameViewHost {
         // invalidation below; only the main frame's lifecycle drains the
         // retained-scroll update queue (PageState::ApplyPendingScrollUpdates),
         // so the child's entry ends here.
-        doc.document.DropPendingScrollUpdate(target);
+        doc.engines.document.DropPendingScrollUpdate(target);
         if invalidation != LifecycleInvalidation::NONE {
-            doc.document.borrow_mut().InvalidatePaint();
+            doc.engines.document.borrow_mut().InvalidatePaint();
             local.ScheduleVisualUpdate();
         }
     }
@@ -672,7 +677,7 @@ impl FrameHost for FrameViewHost {
         // Scrollbar visibility lives in the scroll property tree rather than
         // the painted layer snapshot and is admitted the same way.
         if ((composited && update.needs_repaint) || update.hidden_changed)
-            && doc
+            && doc.engines
                 .document
                 .borrow_mut()
                 .InvalidatePaintForNode(update.target_node_id)
@@ -695,7 +700,7 @@ impl FrameHost for FrameViewHost {
         // Document::UpdateStyleAndLayout before EditingStyle reads computed
         // values (editing_style.cc).
         page.UpdateStyleAndLayoutForFrameOrFail(frame);
-        let owner = doc.document.borrow();
+        let owner = doc.engines.document.borrow();
         let document = owner.GetDocument();
         match query {
             EditingStyleQuery::Apply(operation) => {

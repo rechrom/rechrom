@@ -1,0 +1,58 @@
+[package]
+name = "browser_window"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[features]
+default = []
+cdp = ["dep:devtools_backend", "dep:browser_inspection", "browser/inspector"]
+cdp-diagnostics = ["cdp"]
+devtools-panel = ["cdp"]
+memory-panel = []
+devtools-ui = ["devtools-panel", "dep:devtools_client"]
+detailed_input_tracing = []
+webgl_vertical_slice = ["browser/webgl_vertical_slice"]
+
+[dev-dependencies]
+browser_renderer = { path = "../browser_renderer", features = ["testing"] }
+browser = { path = "../../browser/browser", features = ["synchronous_presenter"] }
+
+[dependencies]
+browser_renderer = { path = "../browser_renderer" }
+web_contents = { path = "../web_contents" }
+base_containers = { path = "../../base/containers" }
+platform = { path = "../../platform/platform" }
+gfx = { path = "../../base/gfx" }
+loader = { path = "../../loader/loader" }
+bytemuck = "1.24"
+executor = { path = "../../base/executor" }
+browser_tracing = { path = "../../base/tracing" }
+event_loop = { path = "../../browser/event_loop" }
+devtools_client = { path = "../../../devtools/client", optional = true }
+foundation = { path = "../../base/foundation" }
+browser = { path = "../../browser/browser" }
+navigation_history = { path = "../../base/navigation_history" }
+compositor = { path = "../../compositor/compositor" }
+software_renderer = { path = "../../renderer/software/software_renderer" }
+renderer = { path = "../../renderer/renderer" }
+viz = { path = "../../viz/viz" }
+interaction = { path = "../../interaction/interaction" }
+dom = { path = "../../dom/dom" }
+image_decoders = { path = "../../loader/image_decoders" }
+image_resource = { path = "../../base/image_resource" }
+javascript = { path = "../../script/javascript" }
+layout = { path = "../../layout/layout" }
+url = "2.5"
+serde_json = "1"
+png = "0.18"
+webapi_bindings = { path = "../../script/webapi/webapi_bindings" }
+
+[build-dependencies]
+webidl_codegen = { path = "../../script/webapi/webidl_codegen" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+devtools_backend = { path = "../../../devtools/backend", optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+browser_inspection = { path = "../inspection", optional = true }

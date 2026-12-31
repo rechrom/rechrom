@@ -1,0 +1,13 @@
+[package]
+name = "paint_replay"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+raster_contracts = { path = "../../raster_contracts" }
+paint_canvas = { path = "../paint_canvas" }
+raster_source = { path = "../source/raster_source" }
+display_list = { path = "../display_list" }
+gfx = { path = "../../../../base/gfx" }
+browser_tracing = { path = "../../../../base/tracing" }

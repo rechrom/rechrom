@@ -130,7 +130,7 @@ fn ApplyBackdropFilterWithExactOutputSize(
     filter_matrix.preConcat(local);
     let build_started = std::time::Instant::now();
     let filter =
-        raster::execution::BuildTranslatedFilterOperations(filters, &SkM44::from(&filter_matrix))?;
+        raster::BuildTranslatedFilterOperations(filters, &SkM44::from(&filter_matrix))?;
     update.backdrop_filter_build_ns = update
         .backdrop_filter_build_ns
         .saturating_add(build_started.elapsed().as_nanos().min(u64::MAX as u128) as u64);
@@ -322,7 +322,7 @@ impl IRenderPassFilterEngine for RenderPassFilterEngine {
         let offset = SkMatrix::Translate(-bounds.x() as f32, -bounds.y() as f32);
         let mut filter_matrix = offset.clone();
         filter_matrix.preConcat(local);
-        let filter = raster::execution::BuildTranslatedFilterOperations(
+        let filter = raster::BuildTranslatedFilterOperations(
             filters,
             &SkM44::from(&filter_matrix),
         )?;

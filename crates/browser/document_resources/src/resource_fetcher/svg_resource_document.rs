@@ -3,9 +3,9 @@
 //! UpdateTargetReference, core/svg/svg_resource_document_content.cc:277-301
 //! Fetch, core/loader/resource/svg_document_resource.cc:41-150). The DOM
 //! owner records which document URLs its use elements requested; this
-//! fetcher starts each request, and on completion parses the response into
-//! a resource Document and hands it back to the DOM owner, whose use
-//! elements rebuild their shadow trees at the next style update.
+//! fetcher starts each request and returns the decoded response or a
+//! failure to the document engine. It owns the static resource Document
+//! and rebuilds use shadow trees at the next style update.
 use super::DocumentResourceFetcher;
 use loader::document_loader::{DecodeText, RequireResponse, ResourceLoader};
 use loader::network::{FetchCredentialsMode, FetchMode, RequestDestination, URLRequest};
@@ -39,21 +39,17 @@ impl DocumentResourceFetcher {
             .TakePendingSVGResourceDocumentFetches();
         let mut started = 0;
         for url in urls {
-            match self.StartSVGResourceDocument(&url) {
+            // A blocked request completes as a failure on this same pass.
+            let resource = match self.StartSVGResourceDocument(&url) {
                 Ok(resource) => {
-                    self.pending_svg_resource_documents
-                        .borrow_mut()
-                        .push(PendingSVGResourceDocument { url, resource });
                     started += 1;
+                    resource
                 }
-                // A blocked or invalid request finishes as an error
-                // (SVGResourceDocumentContent::Fetch returns null).
-                Err(_) => self
-                    .document
-                    .borrow_mut()
-                    .GetDocumentMut()
-                    .DidLoadSVGResourceDocument(&url, None),
-            }
+                Err(error) => ResourceLoader::Failed(error),
+            };
+            self.pending_svg_resource_documents
+                .borrow_mut()
+                .push(PendingSVGResourceDocument { url, resource });
         }
         started
     }
@@ -97,30 +93,28 @@ impl DocumentResourceFetcher {
         !self.pending_svg_resource_documents.borrow().is_empty()
     }
 
-    /// SVGDocumentResource::NotifyFinished (svg_document_resource.cc:
-    /// 120-150): an allowed MIME type with data becomes the resource
-    /// Document; anything else is a decode error, and a failed load a load
-    /// error. Returns the number of completions; each invalidates style so
-    /// the observing use elements rebuild their instance trees.
+    /// SVGDocumentResource::UpdateContent (svg_document_resource.cc:
+    /// 125-150). Release the queue borrow before the owner parses a response.
+    /// Each failed request still completes once, with no markup.
     pub fn PollPendingSVGResourceDocuments(
         &self,
-        client: &mut dyn super::DocumentResourceFetcherClient,
-    ) -> usize {
-        if foundation::SVG_DOCUMENTS.is_none() {
-            return 0;
-        }
+    ) -> impl ExactSizeIterator<Item = (String, Option<String>)> {
         let mut finished = Vec::new();
-        self.pending_svg_resource_documents
-            .borrow_mut()
-            .retain_mut(|pending| {
-                if !pending.resource.Poll() {
-                    return true;
-                }
-                finished.push((pending.url.clone(), pending.resource.TakeResult()));
-                false
-            });
-        let completed = finished.len();
-        for (url, result) in finished {
+        if foundation::SVG_DOCUMENTS.is_some() {
+            self.pending_svg_resource_documents
+                .borrow_mut()
+                .retain_mut(|pending| {
+                    if !pending.resource.Poll() {
+                        return true;
+                    }
+                    finished.push((
+                        std::mem::take(&mut pending.url),
+                        pending.resource.TakeResult(),
+                    ));
+                    false
+                });
+        }
+        finished.into_iter().map(|(url, result)| {
             let markup = RequireResponse(result).and_then(|response| {
                 // ResourceLoader::DidReceiveResponse fails a subresource on
                 // an HTTP error status.
@@ -132,15 +126,7 @@ impl DocumentResourceFetcher {
                 }
                 DecodeText(&response)
             });
-            let mut owner = self.document.borrow_mut();
-            let document = owner.GetDocumentMut();
-            let parsed = markup
-                .ok()
-                .and_then(|markup| html_parser::dom_parser::ParseSVGResourceDocument(document, &markup));
-            document.DidLoadSVGResourceDocument(&url, parsed);
-            drop(owner);
-            client.Host().InvalidateLifecycle(foundation::LifecycleInvalidation::STYLE);
-        }
-        completed
+            (url, markup.ok())
+        })
     }
 }

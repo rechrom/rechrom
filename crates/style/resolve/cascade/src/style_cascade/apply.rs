@@ -91,9 +91,10 @@ pub struct StyleCascadeInputs<'a> {
 /// The two values produced by one source `StyleCascade::Apply` operation.
 /// Chromium stores custom-property data inside `ComputedStyle`; this port
 /// keeps that data in the document-owned side table, so it must cross the
-/// adapter boundary beside the computed style style without replaying the cascade.
-pub struct StyleCascadeOutput {
-    pub style: ComputedStyleHandle,
+/// adapter boundary without replaying the cascade. Only a standalone caller
+/// takes a style here. The element resolver already owns the live builder.
+pub struct StyleCascadeOutput<Style = ComputedStyleHandle> {
+    pub style: Style,
     pub custom_properties: Rc<CustomProperties>,
     pub matched_property_sets: usize,
     pub registry_dependent: bool,
@@ -229,7 +230,7 @@ pub fn ApplyMatchResultWithFilter(
     inputs: StyleCascadeInputs<'_>,
     filter: CascadeFilter,
 ) -> Result<StyleCascadeOutput, Vec<CascadeFallback>> {
-    ApplyLentMatchResultWithFilter(&StyleCascadeEngine, inputs, filter).0
+    ApplyWithState(&StyleCascadeEngine, inputs, filter, None, |state| state.TakeStyle()).0
 }
 
 /// ApplyMatchResultWithFilter for a MatchResult lent by its owner
@@ -240,9 +241,27 @@ pub fn ApplyMatchResultWithFilter(
 /// 1785,1824).
 pub fn ApplyLentMatchResultWithFilter(
     engine: &dyn IStyleCascadeEngine,
+    inputs: StyleCascadeInputs<'_>,
+    filter: CascadeFilter,
+    builder: &mut ComputedStyleBuilder,
+) -> (Result<StyleCascadeOutput<()>, Vec<CascadeFallback>>, MatchResult) {
+    let current = std::mem::replace(
+        builder,
+        ComputedStyleBuilder::from_style(unsafe { &*ComputedStyle::GetInitialStyleSingleton() }),
+    );
+    ApplyWithState(engine, inputs, filter, Some(current), |state| {
+        *builder = state.TakeStyleBuilder();
+        Some(())
+    })
+}
+
+fn ApplyWithState<Style>(
+    engine: &dyn IStyleCascadeEngine,
     mut inputs: StyleCascadeInputs<'_>,
     filter: CascadeFilter,
-) -> (Result<StyleCascadeOutput, Vec<CascadeFallback>>, MatchResult) {
+    builder: Option<ComputedStyleBuilder>,
+    finish: impl FnOnce(&StyleResolverState<'_>) -> Option<Style>,
+) -> (Result<StyleCascadeOutput<Style>, Vec<CascadeFallback>>, MatchResult) {
     let matched_property_sets = inputs.match_result.GetMatchedProperties().len();
     let registry_dependent = inputs
         .property_registry
@@ -278,11 +297,10 @@ pub fn ApplyLentMatchResultWithFilter(
     // but cascade inheritance and relative-value resolution use the
     // InitialStyleForElement result as its parent; the caller supplies it as
     // `inputs.parent`.
-    let parent = inputs.parent.clone();
     let element = Rc::new(ElementResolveContext::new(
         inputs.subject_node,
-        parent.clone(),
-        inputs.root_style.clone(),
+        inputs.parent.take(),
+        inputs.root_style.take(),
         inputs.pseudo_id,
     ));
     // cpp: StyleResolverState::StyleResolverState.  A pseudo cascade is
@@ -293,7 +311,7 @@ pub fn ApplyLentMatchResultWithFilter(
     let request = StyleRequest {
         originating_style: inputs.originating_style.clone().or_else(|| {
             (inputs.pseudo_id != PseudoId::kPseudoIdNone)
-                .then(|| parent.clone())
+                .then(|| element.parent_style.clone())
                 .flatten()
         }),
         ..StyleRequest::Pseudo(inputs.pseudo_id, None)
@@ -309,19 +327,20 @@ pub fn ApplyLentMatchResultWithFilter(
         &request,
     );
     if inputs.is_document_element {
-        state.SetDocumentElement(element);
+        state.SetDocumentElement(element.clone());
     }
-    let inherited_from = parent.as_ref().unwrap_or(&inputs.base);
-    state.CreateNewStyle(
-        StyleRef(&inputs.base),
-        StyleRef(inherited_from),
-        None,
-    );
-    // cpp: StyleResolver::ResolveStyle/ResolvePseudoElementStyle assigns the
-    // request's pseudo type after CreateNewStyle. The builder's
-    // initial/non-inherited copy intentionally does not carry this field.
-    if inputs.pseudo_id != PseudoId::kPseudoIdNone {
-        state.StyleBuilderMut().SetStyleType(inputs.pseudo_id);
+    // StyleResolver::ApplyPropertiesFromCascade (style_resolver.cc:3181-3206)
+    // applies the overlapping filter to the same builder. Re-inheriting from
+    // the parent here would discard first-pass values outside that filter.
+    if let Some(builder) = builder {
+        state.SetStyleBuilder(builder);
+    } else {
+        // Standalone resolution has no outer StyleResolver::InitStyle.
+        let parent = element.parent_style.as_ref().unwrap_or(&inputs.base);
+        state.CreateNewStyle(StyleRef(&inputs.base), StyleRef(parent), None);
+        if inputs.pseudo_id != PseudoId::kPseudoIdNone {
+            state.StyleBuilderMut().SetStyleType(inputs.pseudo_id);
+        }
     }
     let mut match_result = inputs.match_result;
     let applied = engine.Apply(&mut StyleCascadeContext {
@@ -331,6 +350,8 @@ pub fn ApplyLentMatchResultWithFilter(
         animations: inputs.animations,
         transitions: inputs.transitions,
     });
+    // Return a lent builder even if the selected engine rejected the pass.
+    let style = finish(&state);
     let mut fallbacks = state.take_fallbacks();
     let CascadeEffects {
         important_set,
@@ -345,7 +366,7 @@ pub fn ApplyLentMatchResultWithFilter(
     };
     let rejected_legacy_overlapping = state.RejectedLegacyOverlapping();
     let length_conversion_flags = state.TakeLengthConversionFlags();
-    let Some(style) = state.TakeStyle() else {
+    let Some(style) = style else {
         return (
             Err(vec![CascadeFallback::UnsupportedFeature(
                 "cascade-produced-null-style",

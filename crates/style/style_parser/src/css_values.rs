@@ -767,6 +767,7 @@ pub struct CSSGradientColorStop {
 }
 #[derive(Clone)]
 pub struct CSSLinearGradientValue {
+    pub prefixed: bool,
     pub angle: Option<ValueRef>,
     pub end_x: Option<CSSValueID>,
     pub end_y: Option<CSSValueID>,
@@ -793,26 +794,31 @@ impl CSSLinearGradientValue {
     }
 }
 impl CSSValueSubclass for CSSLinearGradientValue {
-    // css_gradient_value.cc:1239-1276 (unprefixed branch).
+    // css_gradient_value.cc:1204-1276. Keep the original syntax in CSSOM.
     fn CustomCSSText(&self) -> String {
-        let mut result = std::string::String::from(if self.repeating {
-            "repeating-linear-gradient("
-        } else {
-            "linear-gradient("
-        });
+        let mut result = std::string::String::new();
+        if self.prefixed {
+            result.push_str("-webkit-");
+        }
+        if self.repeating {
+            result.push_str("repeating-");
+        }
+        result.push_str("linear-gradient(");
         let mut wrote_something = false;
         let angle_written = self.angle.as_ref().is_some_and(|angle| match angle.Payload() {
             CSSValuePayload::kMathFunctionClass(_) => true,
-            CSSValuePayload::kNumericLiteralClass(_) => self.Degrees() != Some(180.0),
+            CSSValuePayload::kNumericLiteralClass(_) => self.prefixed || self.Degrees() != Some(180.0),
             _ => false,
         });
         if angle_written {
             result.push_str(&self.angle.as_ref().unwrap().CssText().Utf8());
             wrote_something = true;
         } else if (self.end_x.is_some() || self.end_y.is_some())
-            && !(self.end_x.is_none() && self.end_y == Some(CSSValueID::kBottom))
+            && (self.prefixed || self.end_x.is_some() || self.end_y != Some(CSSValueID::kBottom))
         {
-            result.push_str("to ");
+            if !self.prefixed {
+                result.push_str("to ");
+            }
             let sides = [self.end_x, self.end_y]
                 .into_iter()
                 .flatten()
@@ -821,19 +827,22 @@ impl CSSValueSubclass for CSSLinearGradientValue {
             result.push_str(&sides.join(" "));
             wrote_something = true;
         }
-        AppendGradientColorSpace(
-            &mut result,
-            &mut wrote_something,
-            self.color_interpolation_space,
-            self.hue_interpolation_method,
-            &self.stops,
-        );
+        if !self.prefixed {
+            AppendGradientColorSpace(
+                &mut result,
+                &mut wrote_something,
+                self.color_interpolation_space,
+                self.hue_interpolation_method,
+                &self.stops,
+            );
+        }
         AppendCSSTextForColorStops(&mut result, wrote_something, &self.stops);
         result.push(')');
         String::from(result.as_str())
     }
     fn Equals(&self, other: &Self) -> bool {
-        self.angle == other.angle
+        self.prefixed == other.prefixed
+            && self.angle == other.angle
             && self.end_x == other.end_x
             && self.end_y == other.end_y
             && self.repeating == other.repeating

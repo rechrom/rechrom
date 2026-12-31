@@ -215,7 +215,7 @@ impl super::local_frame::LocalFrame {
         }
         match doc.Interaction() {
             Some(engine) => engine
-                .ApplyPopupMutation(&doc.document.Handle(), mutation)
+                .ApplyPopupMutation(&doc.engines.document.Handle(), mutation)
                 .map_err(PopupMutationError),
             None => Ok(false),
         }
@@ -231,7 +231,7 @@ impl super::local_frame::LocalFrame {
         }
         if let Some(engine) = doc.Interaction() {
             engine
-                .DrainPopupLifecycle(&doc.document.Handle())
+                .DrainPopupLifecycle(&doc.engines.document.Handle())
                 .unwrap_or_else(|error| std::panic::panic_any(error));
         }
     }
@@ -258,7 +258,7 @@ impl super::tasks::PageScheduler<'_> {
             // Document that posted it is the frame's active one.
             let is_owner = |local: &super::local_frame::LocalFrame| {
                 local.CurrentDocument().is_some_and(|doc| {
-                    let owner = doc.document.borrow();
+                    let owner = doc.engines.document.borrow();
                     owner.GetDocument().RootHandle() == task.document
                         && owner.GetDocument().IsActive()
                 })

@@ -10,43 +10,83 @@ Page can run independently of the history controller and `browser_app`.
 
 The desktop Chromium [Browser](https://chromium.googlesource.com/chromium/src/+/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/chrome/browser/ui/browser.h#99)
 represents one browser window. Its [BrowserWindow](https://chromium.googlesource.com/chromium/src/+/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/chrome/browser/ui/browser_window.h#102)
-is a view interface implemented by BrowserView. In Rechrom the closest
-counterpart to that window's controller is [`browser_window::BrowserWindow`](browser_app/src/browser_window.rs).
-`BrowserWindow::spawn` consumes `BrowserWindowParams` and returns a single
-`WindowHandle`. Dropping it posts Stop even if DevTools retains a sender.
+is a view interface implemented by BrowserView. In Rechrom
+[`BrowserWindow::new`](browser_window/src/lib.rs) starts the controller on
+the browser sequence. The returned BrowserWindow owns shutdown. Dropping it
+posts Stop even if DevTools retains a sender.
 The UI event loop supplies a borrowed `PlatformWindow`.
 
 ### Window and tab state
 
-This map shows the running app, including its handles to other sequences.
-[`Application`](browser_app/src/app.rs) manages one bound window today.
+The [desktop entry](../../apps/rechrom_desktop/src/main.rs) assembles
+[`BrowserApp`](browser_app/src/lib.rs) before it selects the window loop.
+
+```rust,ignore
+let session = BrowserSession::new(options, context_options, headless)?;
+let renderer = BrowserRenderer::new(
+    session.main_scheduler(),
+    session.compositor_scheduler()?,
+    session.raster_executor(),
+);
+let browser = BrowserApp::new(session, renderer);
+```
+
+Both native and offscreen hosts call `BrowserApp::open_window` with the
+same session and renderer handles. An external UI loop binds its browser
+with `Application::attach_browser(browser, notify)?`. The convenience entry
+`Application::new` assembles the default pair for hosts that only supply
+options and platform services. [`Application`](browser_app/src/app.rs)
+manages one bound window today.
+
+[`BrowserSession`](browser_app/src/session.rs) validates the requested size
+before opening its [profile](browser_profile/src/lib.rs). The profile owns
+the storage paths and cookie store, and builds network settings using the
+platform's transport and [User-Agent facts](browser_profile/src/agent.rs).
+A session keeps its profile alive across window and document changes.
+
+The application supplies a `WindowTarget` and window options. The
+[native binding](browser_window/src/native.rs) owns the monitor, input
+method, focus, caption regions and resize ordering. It connects input before
+the application announces a ready DevTools endpoint. The
+[offscreen binding](browser_window/src/headless.rs) owns its event receiver
+and virtual display. Both use the same [private controller](browser_window/src/controller/mod.rs).
+The controller's command sender, frame clock and readback mailbox stay in
+the window package. If attachment fails after the controller has started,
+dropping its connection posts Stop and releases the display target.
 
 ```text
 Application
-├─ Profile and Arc<BrowserContext>      network, services, worker pools
-├─ RendererRuntime                      compositor thread and raster pool access
-└─ WindowHandle → BrowserWindow         window policy, input, placement
-   ├─ Tabs → Tab                        selection, address bar, favicon
-   │  └─ WebContents<Handle>            stable across Page replacements
-   │     ├─ NavigationController and session storage namespace
-   │     ├─ primary Page handle         optional before the first commit
-   │     └─ pending Page handle         optional during navigation
-   ├─ BrowserRoot (when enabled)        BrowserView and the HTML toolbar Page
-   ├─ popup and overlay Page handles    as needed
-   └─ frame channel → window_runtime    presentation for this output target
+├─ BrowserApp
+│  ├─ BrowserSession                    application settings
+│  │  ├─ BrowserProfile                 storage and network configuration
+│  │  └─ Arc<BrowserContext>            shared platform and page services
+│  └─ BrowserRenderer
+│     ├─ MainScheduler                  document owner selection
+│     ├─ CompositorScheduler            shared compositor thread
+│     └─ Arc<dyn Executor>              raster pool
+└─ BrowserWindow<Native>                native surface, geometry and IME
+   └─ Controller                        window policy, input, placement
+      ├─ Tabs → Tab                        selection, address bar, favicon
+      │  └─ WebContents<Handle, Metadata>  stable across Page replacements
+      │     ├─ NavigationController and session storage namespace
+      │     ├─ primary Page handle         optional before the first commit
+      │     └─ pending Page handle         optional during navigation
+      ├─ BrowserRoot (when enabled)        BrowserView and the HTML toolbar Page
+      ├─ popup and overlay Page handles    as needed
+      └─ frame channel → window_runtime    presentation for this output target
 ```
 
 [`BrowserContext`](browser/src/browser_context.rs) supplies profile-scoped
-services. A [Tab](browser_app/src/tabs.rs) owns its
-[`WebContents`](browser/src/web_contents.rs), which can also be embedded
+services. A [Tab](browser_window/src/controller/tabs.rs) owns its
+[`WebContents`](web_contents/src/lib.rs), which can also be embedded
 without a tab strip. The toolbar's HTML
-[`<web-contents>`](browser_app/src/chrome/web_contents.rs) binds a Surface
+[`<web-contents>`](browser_window/src/controller/chrome/web_contents.rs) binds a Surface
 into a layout box. Creating another box for a thumbnail does not create a
 second browsing context.
 
 ### Inside one Page
 
-The host holds a [runtime handle](browser_app/src/page_runtime.rs). The
+The host holds a [runtime handle](browser_window/src/controller/page_runtime.rs). The
 document sequence owns [`browser::Page`](browser/src/page.rs), which plays
 the role of a Blink Page. Its [frame tree](browser/src/page/local_frame.rs)
 describes nested browsing contexts in that Page.
@@ -90,24 +130,26 @@ WindowCompositor → slim root frame referencing Surfaces ───────�
 ```
 
 `BeginFrame` is a scheduling signal. A `CompositorFrame` is one submitted
-rendering result. The [presentation module's `Document`](browser_app/src/page_presentation.rs)
+rendering result. The [presentation module's `Document`](browser_window/src/controller/page_presentation.rs)
 is a routing key, typically (tab ID, navigation generation). Many frames
 can use the same key.
 
 Chromium's
 [`RenderThreadImpl`](https://chromium.googlesource.com/chromium/src/+/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/content/renderer/render_thread_impl.cc#802)
 initializes the threaded compositor at renderer scope. Rechrom's
-[`RendererRuntime`](browser_app/src/renderer_runtime.rs) runs one compositor
-thread. Each [Page producer](browser_app/src/page_runtime.rs) has its own
-document thread, impl mailbox, scheduler, input state and delayed tasks.
+[`BrowserRenderer`](browser_renderer/src/lib.rs) runs one compositor
+thread. Each [Page producer](browser_window/src/controller/page_runtime.rs) has its own
+document queue, impl mailbox, input state and delayed tasks.
+The main scheduler can dedicate a thread or share one across tabs. The
+[`renderer`](../renderer/renderer) drawing engine remains a separate product.
 The renderer runs one command per ready producer per round and sleeps until
 a post or the earliest deadline. A slow command can delay the next turn,
 so a producer waiting for input acknowledgement yields to the renderer.
 Stopping a producer retires only its own sequence.
 
-[`window_runtime`](browser_app/src/window_runtime.rs) schedules presentation.
-Its [Display](browser_app/src/display.rs) owns the window's
-[`WindowCompositor`](browser_app/src/window_compositor.rs) and VizEngine.
+[`window_runtime`](browser_window/src/controller/window_runtime.rs) schedules presentation.
+Its [Display](browser_window/src/controller/display.rs) owns the window's
+[`WindowCompositor`](browser_window/src/controller/window_compositor.rs) and VizEngine.
 The window can reuse its root frame when only a child Surface changes.
 
 ## Embedding an independent Page
@@ -125,7 +167,7 @@ fn open(
 ) -> std::io::Result<browser::Page> {
     let allocator = context.memory_allocator.child("Page");
     let rendering = browser::PageRendering::default_in(
-        &allocator, Some(browser::InteractionModule::default()),
+        &allocator, context.options.fonts.render, Some(browser::InteractionModule::default()),
     );
     let config = browser::PageConfig {
         platform: Some(platform),
@@ -150,7 +192,7 @@ it. A mixed host can use its existing context with the same preview config.
 
 ```rust
 let context = browser::BrowserContext::with_script_provider(None);
-let rendering = browser::PageRendering::default_in(&context.memory_allocator, None);
+let rendering = browser::PageRendering::default_in(&context.memory_allocator, context.options.fonts.render, None);
 let mut page = browser::Page::new(browser::PageConfig::new(&context, 800.0, 600.0, rendering))?;
 page.Navigate(url)?;
 ```
@@ -166,26 +208,43 @@ script or form validation to determine their appearance may render differently.
 Pass [`PageRendering`](browser/src/page/page_rendering.rs) in
 `PageConfig` to `Page::new`. Its fields hold live implementations of the
 [pipeline boundaries](../../README.md#rendering-pipeline). The initial main
-frame uses the supplied document, style and layout instances directly. Bind
-style to the same DOM as the document. A mismatch returns `InvalidInput`.
-Each navigation and child frame receives separate document state before the
-previous document detaches. Paint and output survive commits. Release mutable
-borrows of shared engines before calling Page methods.
+frame uses the supplied document, style, layout and animation instances
+directly. Bind style to the same DOM as the document. A mismatch returns
+`InvalidInput`.
+Each [FrameDocument](browser/src/page/frame_document.rs) stores the entire
+group. [Child frame creation](browser/src/page/local_frame.rs) and
+[navigation](browser/src/page/local_frame_client.rs) call the group's
+`for_document` while the previous document is live. The group checks the
+incoming DOM, the new style owner and the identity of the layout instance.
+The selected animation engine creates a fresh timeline for each document.
+A rejected group leaves the installed document attached. On shutdown the
+frame disconnects resources, then the group detaches layout before style.
+Paint and output survive commits. Release mutable borrows of shared engines
+before calling Page methods.
 
 #### Page engine tree
 
-The two assembly values group live instances by lifetime. The seven engine
-rows give the contract and owner files relative to `crates/`. The public
-`StyleEngine` name refers to `DocumentStyleEngine`. The browser owns the
-compositor interface because it includes the local widget and borrowed
-frame target. See the [Loader subtree](../loader/README.md#assembly-tree)
-for the frame, document loader, parser, fetch, decode and transport slots.
+The two assembly values group live instances by lifetime. Each engine row
+gives the contract and owner files relative to `crates/`. The public
+`StyleEngine` name refers to `DocumentStyleEngine`. See the
+[Loader subtree](../loader/README.md#assembly-tree) for frame, document
+loader, parser, fetch, decode and transport slots.
 
 | Constructor tree | Interface file | Owner file | Default owner |
 | --- | --- | --- | --- |
 | `PageRendering` | `—` | `browser/browser/src/page/page_rendering.rs` | `PageRendering` |
-| `├─ DocumentEngines` | `—` | `browser/browser/src/page/document_engines.rs` | `DocumentEngines` |
-| `│  ├─ IDocumentEngine` | `browser/document/src/page_document.rs` | `browser/document/src/lib.rs` | `DocumentEngine` |
+| `├─ DocumentEngines` | `—` | `browser/document_engines/src/lib.rs` | `DocumentEngines` |
+| `│  ├─ IDocumentEngine` | `browser/document/document_contracts/src/lib.rs` | `browser/document/document/src/owner.rs` | `DocumentEngine` |
+| `│  │  ├─ IDocumentMutationEngine` | `browser/document/document_mutations/src/lib.rs` | `browser/document/document_mutations/src/lib.rs` | `DocumentMutationEngine` |
+| `│  │  │  └─ IMarkupParserEngine` | `loader/loading/document/parser/parser_contracts/src/markup.rs` | `loader/loading/document/parser/html_parser/src/markup.rs` | `MarkupParserEngine` |
+| `│  │  │     ├─ IHTMLFragmentParserEngine` | `loader/loading/document/parser/parser_contracts/src/markup.rs` | `loader/loading/document/parser/html/src/fragment.rs` | `HTMLFragmentParserEngine` |
+| `│  │  │     └─ IDOMParserEngine` | `loader/loading/document/parser/parser_contracts/src/markup.rs` | `loader/loading/document/parser/dom_parser/src/lib.rs` | `DOMParserEngine` |
+| `│  │  │        ├─ IHTMLDocumentParserEngine` | `loader/loading/document/parser/parser_contracts/src/markup.rs` | `loader/loading/document/parser/html/src/document.rs` | `HTMLDocumentParserEngine` |
+| `│  │  │        └─ IXMLParserEngine` | `loader/loading/document/parser/parser_contracts/src/lib.rs` | `loader/loading/document/parser/xml_parser/src/lib.rs` | `XMLParserEngine` |
+| `│  │  ├─ IDocumentAnimationEngine` | `browser/document/animation/document_animation/src/lib.rs` | `browser/document/animation/document_animation/src/lib.rs` | `DocumentAnimationEngine` |
+| `│  │  │  └─ ICSSAnimationEventEngine` | `browser/document/animation/animation_events/src/lib.rs` | `browser/document/animation/animation_events/src/lib.rs` | `CSSAnimationEventEngine` |
+| `│  │  └─ IDocumentScrollEngine` | `browser/document/scroll/document_scroll/src/lib.rs` | `browser/document/scroll/document_scroll/src/lib.rs` | `DocumentScrollEngine` |
+| `│  │     └─ IScrollEventEngine` | `browser/document/scroll/scroll_events/src/lib.rs` | `browser/document/scroll/scroll_events/src/lib.rs` | `ScrollEventEngine` |
 | `│  ├─ IStyleEngine` | `style/style/src/engine.rs` | `style/style/src/engine.rs` | `DocumentStyleEngine` |
 | `│  ├─ ILayoutEngine` | `layout/layout/src/engine_lifecycle.rs` | `layout/layout/src/engine.rs` | `LayoutEngine` |
 | `│  └─ IAnimationEngine` | `animation/animation/src/engine.rs` | `animation/animation/src/engine.rs` | `AnimationEngine` |
@@ -196,21 +255,49 @@ for the frame, document loader, parser, fetch, decode and transport slots.
 | `│     └─ IWebAnimationEngine` | `animation/web_animations/src/engine.rs` | `animation/web_animations/src/engine.rs` | `WebAnimationEngine` |
 | `├─ IPageLoaderEngine` | `loader/page_contracts/src/lib.rs` | `loader/page/src/browser.rs` | `BrowserLoader` |
 | `├─ IPaintEngine` | `paint/paint/src/paint_engine/engine_lifecycle.rs` | `paint/paint/src/paint_engine.rs` | `PaintEngine` |
-| `├─ ICompositorEngine` | `browser/browser/src/page/widget/main_compositor.rs` | `browser/browser/src/page/widget/main_compositor.rs` | `MainCompositor` |
+| `├─ ICompositorEngine` | `compositor/main_compositor/src/lib.rs` | `compositor/main_compositor/src/lib.rs` | `MainCompositor` |
 | `└─ IInteractionEngine` | `interaction/interaction/src/engine/lifecycle.rs` | `interaction/interaction/src/engine.rs` | `InteractionEngine` |
 
 `page_engine_modules_follow_the_assembly_tree` checks these files and declarations.
 `page_engine_slots_keep_supplied_instances` checks the constructor arguments
-and field assignments. The [application](browser_app/src/page_runtime.rs)
+and field assignments. The [application](browser_window/src/controller/page_runtime.rs)
 passes the graph to `Page::new`. The [navigation test](browser/src/page/layout_output_tests/engine_lifecycle.rs)
 observes the injected parser, style, layout, paint and compositor across two
 commits. The [interaction tests](browser/src/page/layout_output_tests/interaction_components.rs)
 exercise frame attachment, input, reentrant dispatch and detach.
 
+`browser` depends on [document_engines](document_engines/Cargo.toml), which
+assembles `document`, `style`, `layout` and `animation`. For output, `browser`
+depends on [main_compositor](../compositor/main_compositor/Cargo.toml).
+The [application options](browser_app/src/options.rs) supply the
+[compositor factories](browser_window/src/controller/presentation_runtime.rs). `CompositorFactories.main` receives the live layerizer
+and raster engine on the document sequence. The [Page runtime](browser_window/src/controller/page_runtime.rs)
+passes its result to `PageRendering::with_compositor_in`, which shares
+document and paint assembly with `PageRendering::default_in`. The impl
+runner calls `CompositorFactories.compositor` on its own sequence.
+The widget implements the short-lived `LayerTreeViewDelegate` callbacks in
+[presentation.rs](browser/src/page/widget/presentation.rs).
+The assembly test checks the Cargo edges and flat layout of both packages.
+Neither depends on `browser` or the impl-side `compositor` package.
+
+| File under `document_engines/src/` | Responsibility |
+| --- | --- |
+| [lib.rs](document_engines/src/lib.rs) | Assemble the live group, validate ownership, create replacements and detach. |
+| [style.rs](document_engines/src/style.rs) | Bind the selected style implementation to each new DOM. |
+| [layout.rs](document_engines/src/layout.rs) | Create and detach a resident layout tree for each document. |
+| [registry.rs](document_engines/src/registry.rs) | Select the default layout, SVG and geometry services. |
+
+| File under `../compositor/main_compositor/src/` | Responsibility |
+| --- | --- |
+| [lib.rs](../compositor/main_compositor/src/lib.rs) | Own the main compositor, skip redundant synchronous commits and drive presentation. |
+| [tree.rs](../compositor/main_compositor/src/tree.rs) | Start the main proxy, update the viewport and push artifacts to Layerize. |
+| [frame.rs](../compositor/main_compositor/src/frame.rs) | Describe the borrowed target, viewport and frame submission contract. |
+| [snapshot.rs](../compositor/main_compositor/src/snapshot.rs) | Build and submit one root picture to the target. |
+
 ```rust
 use browser::{BrowserLoader, DecodeServices, DocumentEngines,
               FrameAttachmentEngine, InteractionEngine, InteractionModule,
-              MainCompositor, PageRendering, page_decode_engine, page_resource_fetch_engine};
+              default_page_compositor, PageRendering, page_decode_engine, page_resource_fetch_engine};
 
 let components = browser::StyleComponents::default();
 let rendering = PageRendering::new(
@@ -222,23 +309,258 @@ let rendering = PageRendering::new(
         None,
     )),
     Some(browser::default_page_paint(&allocator, components)),
-    Some(Box::new(MainCompositor::default())),
+    Some(Box::new(default_page_compositor(&allocator, context.options.fonts.render))),
     Some(InteractionModule::new(Box::new(InteractionEngine::default()))),
 );
 ```
+
+#### Document services
+
+Use [DocumentEngine](document/document/src/owner.rs) to keep the frame's DOM
+and replace one service. Pass the same arena to the style engine. An
+empty document with the default services is `DocumentEngine::default()`.
+For an existing DOM, pass its `Rc<RefCell<DOM>>` to `new` in place of the
+former `FromHandle` or `FromDOM` constructors. Import `IDocumentEngine` for
+document operations on a concrete owner. Custom document owners must
+implement `AppendStyleSheetTo` for a document already borrowed by the
+parser. The default `AppendStyleSheet` calls the same method for ordinary
+updates.
+
+```rust
+use browser::{
+    DocumentComponents, DocumentEngine, DocumentEngines, DocumentMutationEngine,
+    IMarkupParserEngine, MarkupParserEngine,
+};
+use std::{cell::RefCell, rc::Rc};
+
+fn navigation_document(parser: Box<dyn IMarkupParserEngine>) -> DocumentEngines {
+    let components = DocumentComponents {
+        mutations: Rc::new(DocumentMutationEngine::new(parser)),
+        ..DocumentComponents::default()
+    };
+    let arena = Rc::new(RefCell::new(dom::DOM::new()));
+    let document = Rc::new(DocumentEngine::new(arena, components));
+    DocumentEngines::new(
+        document, None, None, Box::new(browser::AnimationEngine::WithoutScript()),
+    )
+}
+
+let initial = navigation_document(Box::new(MarkupParserEngine::default()));
+assert!(!initial.document.HasRenderableRoot());
+```
+
+The [document package group](document/) has seven Cargo packages. Each
+package exposes its API from `src/lib.rs`.
+
+| Package | Direct selection or dependency | What the caller receives |
+| --- | --- | --- |
+| [document](document/document/Cargo.toml) | All three services below and the shared contract | The live arena, viewport changes, event ordering, lifecycle scheduling and invalidation |
+| [document_mutations](document/document_mutations/src/lib.rs) | [html_parser](../loader/loading/document/parser/html_parser/src/markup.rs) | DOM and stylesheet effects, including resource requests and parse errors |
+| [document_animation](document/animation/document_animation/src/lib.rs) | [animation_events](document/animation/animation_events/src/lib.rs) | Style samples, live target filtering and ordered event delivery |
+| [animation_events](document/animation/animation_events/Cargo.toml) | `animation_data`, `dom` | A transition or animation event record for the target |
+| [document_scroll](document/scroll/document_scroll/src/lib.rs) | [scroll_events](document/scroll/scroll_events/src/lib.rs), `document_contracts` | One event per target in arrival order and a separate batch of paint updates with their original offsets |
+| [scroll_events](document/scroll/scroll_events/Cargo.toml) | `dom` | Viewport targeting and a per-notification admission decision |
+| [document_contracts](document/document_contracts/src/lib.rs) | Shared DOM, animation and layout types | The frame and Window interface, also used directly by `script_runner` |
+
+The frame owns the fourth constructor argument, `IAnimationEngine`. Its
+clock and effects belong to one document. The frame sends sampled values
+to `IDocumentEngine`, whose `IDocumentAnimationEngine` applies them to the
+current DOM and queues CSS events. This service can be shared across
+commits. Only the [animation values](../animation/animation_data/src/lib.rs)
+cross this boundary.
+
+The three branches accept their own children. Use the same constructors
+for a custom parser, CSS event delegate or scroll event policy.
+
+```rust
+use browser::{
+    DocumentAnimationEngine, DocumentComponents, DocumentMutationEngine, DocumentScrollEngine,
+    ICSSAnimationEventEngine, IMarkupParserEngine, IScrollEventEngine,
+};
+use std::rc::Rc;
+
+fn components(
+    parser: Box<dyn IMarkupParserEngine>,
+    css_events: Box<dyn ICSSAnimationEventEngine>,
+    scroll_events: Rc<dyn IScrollEventEngine>,
+) -> DocumentComponents {
+    DocumentComponents {
+        mutations: Rc::new(DocumentMutationEngine::new(parser)),
+        animation: Rc::new(DocumentAnimationEngine::new(css_events)),
+        scroll: Box::new(DocumentScrollEngine::new(scroll_events)),
+    }
+}
+```
+
+Main-frame commits and child frames adopt the loader's arena through
+`for_document`. The mutation and animation services are shared. A fresh
+scroll engine owns each document's queues. An unchanged main-thread offset
+queues nothing. A compositor acknowledgement still reaches the paint
+update queue. Draining events leaves that batch intact.
+
+After clamping or scroll anchoring, Layout reports the moved scrollers
+through `ILayoutEngine::Scroll().TakeScrollEventTargets()`. The frame
+releases that borrow before calling `IDocumentEngine::DidLayoutScroll`.
+This replaces `ILayoutEngine::EnqueueScrollEvents` and the separate
+`PersistentDocument` scroll queue. The document rejects missing nodes and
+non-elements, retires paint work for the original scrollers and queues
+events for the next Window dispatch.
+
+Both `IDocumentScrollEngine::EventTarget` and `IScrollEventEngine::EventTarget`
+now receive the borrowed `&DOMNode` and the document node ID. A policy can
+return a different target or `None` to suppress a notification. Neither
+choice changes the paint update. Unchanged offsets skip target selection.
+For a resolved target or a direct notification, the document calls
+`IScrollEventEngine::ShouldEnqueue(node_id)` before borrowing its queue.
+This replaces `Enqueue(&mut Vec<u64>, node_id)`. The default admits all
+targets. Only `DocumentScrollEngine` appends events, keeps the first
+occurrence of each target and drains them in arrival order.
+The [layout clamp test](browser/src/page/layout_output_tests/document_assembly.rs)
+checks the event seen by script across two commits.
+
+The markup parser selects the ShadowRoot or Range context. Its children
+return a `dom::Node` in the borrowed arena. `IMarkupParserEngine::Parse`
+also returns a single `dom::Node`. DOM chooses the insertion target from
+the request, including the contents of a template. Before a focus callback
+or a tree change it checks the returned fragment's identity, type and
+detachment. For DOMParser it checks the reserved document ID, type and
+MIME label. The same checks apply when the caller replaces the
+[entire markup parser](document/document/tests/owner_changes.rs).
+Navigation parsing remains independent.
+
+```rust
+use browser::{DOMParserEngine, IHTMLFragmentParserEngine, MarkupParserEngine};
+
+fn replace_fragments(fragment: Box<dyn IHTMLFragmentParserEngine>) -> MarkupParserEngine {
+    MarkupParserEngine::new(fragment, Box::new(DOMParserEngine::default()))
+}
+```
+
+Use `MarkupParserEngine::default()` for both built-ins.
+`DOMParserEngine::default()` replaces the former unit value. The caller
+can also select the two backends independently.
+
+```rust
+use browser::{DOMParserEngine, HTMLDocumentParserEngine, IXMLParserEngine};
+
+fn detached(xml: Option<Box<dyn IXMLParserEngine>>) -> DOMParserEngine {
+    DOMParserEngine::new(Box::new(HTMLDocumentParserEngine), xml)
+}
+```
+
+The HTML engine borrows UTF-16 input for one synchronous parse. XML engines
+receive the target `dom::Node` in `CreateParser`. Only the frame root installs
+a navigation lifecycle. The built-in `XML_PARSER` now holds an optional
+engine instance. The former `XMLParserFactory` and standalone detached parsing
+functions have been removed.
+
+An absent XML engine rejects non-HTML input before allocating a node. The
+Window reports `NotSupportedError`. External SVG `<use>` responses pass
+through the same document mutation service after MIME and status checks.
+The fetcher returns each URL and its optional decoded markup. Implement
+`IDocumentEngine::DidLoadSVGResourceDocument` to publish success or failure
+in the same arena and return the style invalidation for observers.
+SVG image decoding retains its separate image document.
+
+For standalone hosts, `browser::dom_mutation` re-exports the script runner's
+exclusive-borrow helper. `DOM::ApplyMutationWithFragmentParser` now accepts
+a parser returning `Result<dom::Node, DOMMutationError>`. Both borrowed and
+frame-owned arenas use the same validation and tree transaction.
+
+A streaming stylesheet reaches `IDocumentEngine::AppendStyleSheetTo`
+with the parser's existing mutable borrow. The
+[branch tests](browser/src/page/layout_output_tests/document_branches.rs)
+replace the root, mutation service, animation application and scroll service
+one at a time. They check the document chosen at commit, recovery from a
+Window exception, sample and event order, queue replacement and teardown.
+The [child tests](browser/src/page/layout_output_tests/document_assembly.rs)
+vary the parsers and event delegates inside the default services.
+
+| Selection | Parent retains | Child returns or writes |
+| --- | --- | --- |
+| `DocumentEngines::new` | One `Rc<dyn IDocumentEngine>` until replacement | The same arena for Frame and Window, plus effects and lifecycle invalidation |
+| `DocumentEngine::new` | Shared mutation and animation services, one scroll service per document | DOM effects, style and event decisions, and independent event and paint batches |
+| `DocumentMutationEngine::new` | One markup parser across commits | A fragment or detached document handle for DOM to validate before committing |
+| `MarkupParserEngine::new` | One fragment parser and one DOMParser | Nodes belonging to the borrowed arena |
+| `DOMParserEngine::new` | One HTML engine and an optional XML engine | Inert HTML written to the target, or a fresh XML parser bound to that target |
+| `DocumentAnimationEngine::new` | One CSS event builder | An event record for each surviving target |
+| `DocumentScrollEngine::new` | A shared policy and fresh queues after `for_document` | An optional event target and a decision for each candidate, independent of paint updates |
+
+#### Isolated document links
+
+The size probe exports `create`, `ready` and `destroy` for an
+`Rc<dyn IDocumentEngine>`, plus WASI startup and shared memory. It takes
+a live DOM handle and any external services from the caller. The first
+row records the earlier monolithic document measurement. To isolate the
+node and scroll interface changes, the probe also builds `1f6b1d788` and
+the current revision with the same external package versions.
+All 13 current link maps retain 23 document methods, including
+`DidLoadSVGResourceDocument` for external SVG use responses.
+
+Replacing just one leaf removes its default implementation and keeps its
+parent in the link map. Supplying all three services removes all ten
+default child implementations. The base still handles frame adoption,
+viewport changes, scroll markers and lifecycle invalidation.
+
+| Document composition | Raw bytes | Optimized bytes | Brotli bytes |
+| --- | ---: | ---: | ---: |
+| Defaults at `39f8e78c9` | 3,860,791 | 2,778,726 | 754,904 |
+| Defaults at `1f6b1d788` | 3,856,067 | 2,778,960 | 756,706 |
+| All services external at `1f6b1d788` | 544,835 | 306,752 | 70,532 |
+| Current defaults | 3,839,985 | 2,771,395 | 756,199 |
+| External markup parser only | 3,165,183 | 2,239,819 | 619,742 |
+| External fragment parser only | 3,836,078 | 2,767,881 | 755,538 |
+| External DOMParser only | 3,481,039 | 2,489,656 | 686,455 |
+| External detached HTML parser only | 3,838,016 | 2,769,508 | 755,823 |
+| External XML parser only | 3,498,913 | 2,503,740 | 689,745 |
+| XML slot absent | 3,498,892 | 2,503,719 | 689,277 |
+| External CSS event delegate only | 3,839,767 | 2,771,192 | 756,200 |
+| External scroll event policy only | 3,839,796 | 2,770,581 | 756,155 |
+| Built-in mutations and parser only | 3,775,348 | 2,722,713 | 744,072 |
+| Built-in animation only | 622,980 | 399,104 | 98,711 |
+| Built-in scroll only | 544,316 | 306,614 | 70,594 |
+| All services external | 537,040 | 302,235 | 69,817 |
+
+From `1f6b1d788`, the default changes are -16,082 raw bytes, -7,565
+optimized bytes and -507 Brotli bytes. With all services supplied by the
+caller, the corresponding changes are -7,795, -4,517 and -715 bytes.
+Each row links separately. The costs of individual choices can overlap.
+
+Rust 1.98.0 targeted `wasm32-wasip1-threads` with the WASI reactor,
+a 16 MiB stack, 16 codegen units, LTO off, panic abort, tail calls,
+stripped symbols and compressed relocations.
+The probe, document packages, `html_parser` and the extracted `dom_parser`
+used opt-level 1. Shared dependencies used opt-level 0. Binaryen 134 ran
+`wasm-opt -Oz --strip-debug --strip-producers`, followed by Brotli quality
+11 on the optimized output. Sizes exclude the caller and external services.
+
+Nine separate Wasm execution probes ran two document replacements each
+in Node 24.22.3. Eight cover the defaults, five individual parser
+substitutions, an absent XML engine and a scroll policy redirecting viewport
+events to the scroller while declining a direct notification. They check
+arena identity, mutation results, SVG completion, post-layout event
+targeting, coalescing and release.
+
+The ninth passes all three services from the branch tests to the same
+constructor. It checks rejection followed by a literal fragment, opacity
+and event delivery, scroll isolation and release. Its link map retains
+all 23 methods and none of the ten default child implementations.
+The table excludes the execution harnesses. Full browser size and
+performance remain unmeasured.
 
 #### Instance lifetimes
 
 | Field | Instance and lifetime |
 | --- | --- |
 | `loader` | One `Box<dyn PageLoader>` consumed at Page startup. Each frame receives its own `Rc<dyn IFrameLoaderEngine>` and borrows its status through `FrameLoaderQueries`. |
-| `interaction` | An optional `InteractionModule` owns one boxed engine and its Page callbacks. The widget supplies its clock and preferences before input. |
+| `interaction` | An optional `InteractionModule` owns one boxed engine and the widget and frame entry points. Page binds its output sinks to that engine before installing the initial document. |
 | `initial.document` | `Rc<dyn IDocumentEngine>` owns the initial DOM. The result of `for_document` must adopt the exact arena committed by the loader. |
 | `initial.animation` | A `Box<dyn IAnimationEngine>` owns one document's effects and clock. See [animation assembly](../animation/README.md) for the constructor and nested selections. |
 | `initial.style` | `Rc<RefCell<T>>` holds the style engine. The Page supplies its FontCache at attachment if the engine has no font selector. |
 | `initial.layout` | `Rc<RefCell<T>>` holds the layout engine and its resident tree. Each document gets an independent tree. |
 | `paint` | The supplied engine records the local root and its descendants into a PaintArtifact. Its document state resets on navigation. |
 | `compositor` | The widget owns a `Box<dyn ICompositorEngine>`. MainCompositor, SnapshotCompositor and custom outputs implement this interface. |
+| `synchronous` | Optional impl and display engines for layered in-process output. The external runtime supplies its own engines on their respective threads. |
 
 The `browser` crate pairs each engine interface with its built-in implementation.
 The names below refer to the public exports of `browser`.
@@ -253,6 +575,16 @@ The names below refer to the public exports of `browser`.
 | `IDocumentLoaderEngine` | `default_document_loader_engine(fetcher)` returns a boxed instance |
 | `IResourceFetchEngine` | `page_resource_fetch_engine()` for initial Page binding or `default_resource_fetch_engine(context)` for a standalone document |
 | `IDocumentEngine` | `DocumentEngine` |
+| `IDocumentMutationEngine` | `DocumentMutationEngine` |
+| `IMarkupParserEngine` | `MarkupParserEngine` |
+| `IHTMLFragmentParserEngine` | `HTMLFragmentParserEngine` |
+| `IDOMParserEngine` | `DOMParserEngine` |
+| `IHTMLDocumentParserEngine` | `HTMLDocumentParserEngine` |
+| `IXMLParserEngine` | `XMLParserEngine` when XML is available |
+| `IDocumentAnimationEngine` | `DocumentAnimationEngine` |
+| `ICSSAnimationEventEngine` | `CSSAnimationEventEngine` |
+| `IDocumentScrollEngine` | `DocumentScrollEngine` |
+| `IScrollEventEngine` | `ScrollEventEngine` |
 | `IAnimationEngine` | `AnimationEngine` |
 | `IAnimationTimelineEngine` | `AnimationTimelineEngine` |
 | `ICSSAnimationEngine` | `CSSAnimationEngine` |
@@ -275,7 +607,7 @@ The names below refer to the public exports of `browser`.
 | `ILayoutEngine` | `LayoutEngine` |
 | `IPaintEngine` | `PaintEngine` |
 | `IInteractionEngine` | `InteractionEngine` |
-| `ICompositorEngine` | `CompositorEngine` (also exported as `MainCompositor`) |
+| `ICompositorEngine` | `MainCompositor` |
 | `ILayerizeEngine` | `LayerizeEngine` |
 | `IImplCompositorEngine` | `ImplCompositorEngine` |
 | `IRasterEngine` | `RasterEngine` |
@@ -369,12 +701,13 @@ isolated document.
 fn rendering(
     allocator: &browser::MemoryAllocator,
     components: browser::StyleComponents,
+    fonts: browser::raster_engines::FontRenderSettings,
 ) -> browser::PageRendering {
     browser::PageRendering::new(
         browser::DocumentEngines::default_in(allocator, components.clone()),
         Box::new(browser::BrowserLoader::default()),
         Some(browser::default_page_paint(allocator, components)),
-        Some(Box::new(browser::MainCompositor::default())),
+        Some(Box::new(browser::default_page_compositor(allocator, fonts))),
         None,
     )
 }
@@ -634,12 +967,45 @@ or implement `SnapshotFrameBuilder` directly. Layered outputs expose their
 `CompositorHost` through `Layers` for the widget's cc input and external frame
 protocol. Attach and shut down this host with its owning output.
 
-`MainCompositor::new(layerize, raster, presentation)` accepts live instances.
-The widget attaches its queue and task runner to the supplied layerizer
-when the viewport becomes available. ProxyMain drives the same instance
+`MainCompositor::new(layerize, raster)` takes the main-thread engines.
+`PageRendering::with_synchronous_engines` supplies the in-process impl and
+display. A snapshot or an external window rejects this combination.
+Outputs borrow `&dyn LayerTreeViewDelegate` during a call. The browser keeps
+the presenter and video surfaces, publishes canvas records to the current
+document and shuts down the presenter before stopping the main proxy.
+
+For standard rendering, `PageRendering::default_in(allocator, fonts, interaction)`
+uses `default_page_compositor` to create the raster service in the Page's
+allocation domain. Both paths give `CompositorHost::new` a live Raster
+instance. Widget attachment sets the LCD flag and preserves this instance.
+An external impl runner supplies its own instance to `page::CompositorServices`.
+The window supplies a separate one to `compositor::slim::FrameSink::new`.
+
+The widget supplies task runners and visual properties. The main compositor
+starts the proxy, applies viewport changes and requests a synchronous commit
+when the recording or viewport changes. Explicit invalidation forces a new
+commit. The delegate drives the in-process impl and renders into the target.
+ProxyMain drives the same layerizer instance
 through `LayerTreeCommit` and releases borrows before calling the client.
 Tile raster, UI resources, drag images and video share a single raster
-engine for the synchronous presenter.
+engine for the synchronous presenter. [Raster assembly](../graphics/raster/README.md)
+selects tile playback, drag replay, image scaling and UI surfaces. Supply
+those instances to `NewPageRasterEngine` to keep the browser's unique
+command-buffer identity when replacing a service. The `raster_engines`
+module exposes the nested choices. Build `RasterSourceEngine` with an
+`IOpaqueRasterEngine`, then pass it and an `IDisplayListEngine` to
+`PaintReplayEngine::new`. Build `DragReplayEngine` separately with an
+`ILinkDragEngine`, an `IRecordDragEngine` and an `Arc<dyn IImageDragEngine>`.
+A Window can retain the image receiver and a live image resource for
+DataTransfer without keeping the Page or the other receivers alive.
+Pass clones of the same `ReplayFonts` to share the Page's typefaces
+without retaining a tile source or shader cache in the drag receivers.
+
+For a display, `software_renderer::PicturePlaybackEngine::new(fonts, lists)`
+takes a separate `Box<dyn browser::raster_engines::IDisplayListEngine>`.
+The visible display and each copy renderer own their pass state and lists.
+The [Picture test](browser/src/display_engines/picture_tests.rs) verifies
+nested calls, recovery from a rejected draw, pixels and copy isolation.
 
 `LayerizeEngine::new` takes three engines. The example selects the same
 implementations as `LayerizeEngine::default()`. Each widget attachment gets
@@ -664,7 +1030,10 @@ use browser::layerization::{
     PictureRecordingEngine, ScrollbarRasterEngine,
 };
 let fonts = context.options.fonts.render;
-let raster = browser::NewPageRasterEngine(fonts, context.memory_allocator.child("Raster"));
+let raster = browser::NewPageRasterEngine(
+    browser::default_raster_components(fonts),
+    context.memory_allocator.child("Raster"),
+);
 use browser::compositing::{
     assembly::LayerTreeHostEngine, BrowserControlsEngine, CompositorAnimationEngine, CompositorHitTestingEngine,
     CompositorInputEngine, DrawEngine, FrameEngine,
@@ -745,10 +1114,6 @@ let layerize = browser::LayerizeEngine::new(
 let output = browser::MainCompositor::new(
     Rc::new(RefCell::new(layerize)),
     raster,
-    Some(browser::SynchronousEngines {
-        compositor: Box::new(compositor),
-        display: browser::DisplayEngines::new(fonts),
-    }),
 );
 let components = browser::StyleComponents::default();
 let rendering = browser::PageRendering::new(
@@ -757,7 +1122,10 @@ let rendering = browser::PageRendering::new(
     Some(browser::default_page_paint(&context.memory_allocator, components)),
     Some(Box::new(output)),
     None,
-);
+).with_synchronous_engines(browser::SynchronousEngines {
+    compositor: Box::new(compositor),
+    display: browser::DisplayEngines::new(fonts),
+});
 ```
 
 `ImplCompositorEngine::default()` assembles the same set of implementations.
@@ -915,7 +1283,13 @@ The host owns the OutputDevice. The default engines use Viz and Skia.
 Use [Viz assembly](../viz/README.md#select-the-engines) to replace a whole
 Surface or aggregation engine, or only its damage tracker or frame resolver.
 The window owns the scheduler. Set `browser_app::Options::display_scheduler`
-to supply a live instance before the presentation thread starts.
+to supply a live instance before the presentation thread starts. Native and
+headless hosts call `BrowserApp::open_window`. It transfers the scheduler in
+`WindowOptions` to `BrowserWindow::new`, then the controller moves it onto
+the presentation thread. An additional attachment gets its own scheduler.
+The window selects capture regions and tracks which documents owe frames.
+Viz applies the acknowledgement rules and the software renderer converts
+the selected rows to RGBA.
 
 Construct only the instances needed by the binary so the linker can discard
 unused implementations. A struct update that eagerly constructs a full browser
@@ -924,7 +1298,7 @@ can retain all those dependencies.
 A live Page requires a loader. Layout requires style, paint requires layout,
 and a compositor requires paint. Interaction requires an output that supports input,
 and scripted Windows require interaction. Invalid combinations return
-`InvalidInput`. `PageRendering::default_in(&allocator, None)` creates a preview with
+`InvalidInput`. `PageRendering::default_in(&allocator, fonts, None)` creates a preview with
 the standard visual engines.
 
 ```rust
@@ -933,7 +1307,7 @@ assert_eq!(document.borrow().GetDocument().Title(), "Example");
 
 let context = browser::BrowserContext::with_script_provider(None);
 use std::{cell::RefCell, rc::Rc};
-let document = Rc::new(browser::DocumentEngine::new());
+let document = Rc::new(browser::DocumentEngine::default());
 let style = browser::StyleEngine::new(&document.borrow(), Default::default());
 let layout = browser::LayoutEngine::new(&browser::CreateLayoutRegistry());
 let rendering = browser::PageRendering::new(
@@ -993,7 +1367,7 @@ let fonts = browser::FontServices::new(
     None,
 );
 let context = browser::BrowserContext::new(None, browser::ContextOptions::new(fonts.into()));
-let document = Rc::new(browser::DocumentEngine::new());
+let document = Rc::new(browser::DocumentEngine::default());
 let style = browser::StyleEngine::new(
     &document.borrow(),
     browser::StyleComponents {
@@ -1118,7 +1492,7 @@ compositor and layer tree commit path at link time.
 ```rust
 let context = browser::BrowserContext::with_script_provider(None);
 use std::{cell::RefCell, rc::Rc};
-let document = Rc::new(browser::DocumentEngine::new());
+let document = Rc::new(browser::DocumentEngine::default());
 let style = browser::StyleEngine::new(&document.borrow(), Default::default());
 let layout = browser::LayoutEngine::new(&browser::CreateLayoutRegistry());
 let paint = browser::PaintEngine::default();
@@ -1221,7 +1595,7 @@ let paint = paint::PaintEngine::new(
     painters,
 );
 use std::{cell::RefCell, rc::Rc};
-let document = Rc::new(browser::DocumentEngine::new());
+let document = Rc::new(browser::DocumentEngine::default());
 let style = browser::StyleEngine::new(&document.borrow(), Default::default());
 let layout = browser::LayoutEngine::new(&layout);
 let rendering = browser::PageRendering::new(
@@ -1270,18 +1644,24 @@ subtrees within the walk. A retained frame skips the walk and keeps its
 subsequence index. The context borrows the painter families. Custom painters
 should keep document-local state in the recording. PrePaint receives
 `ResetForDocument` to release the previous document's leases and caches.
-The default `PrePaintEngine` accepts three instances from
+Page and standalone Paint use `PrePaintEngine::default_in` for the default
+selection. `PrePaintEngine::new` accepts three instances from
 `paint::registry::pre_paint`. An `IPaintPropertyTreeBuilder` updates the
-current object's property slots through a borrowed `PaintPropertyUpdate`.
+current object's property slots through a borrowed `PaintPropertyUpdate`
+and classifies fixed backgrounds and flex or grid children.
 An `IPaintInvalidator` compares geometry and manages delayed invalidations.
 [PaintInvalidator::new](../paint/prepaint/README.md#select-the-engines)
 accepts the selected object, box and table cell engines. It keeps those
 three instances across documents.
 An `ICullRectUpdater` decides infinite coverage and maps rects between
 property spaces, including for clean visits, direct transforms and drag images.
-Scroll admission checks the same updater's `HasScrolledEnough` decision.
-The walk owns the Layout leases, property store, sidecar writes and visit
-order. It resets all three instances before dropping the old document.
+Scroll admission uses the same updater's `HasScrolledEnough` decision.
+The walk owns the Layout leases, property store and visit order. It lends
+the updater a `FragmentCullRects` to write the two layer rectangles and
+restores the saved pair after special paint. It resets all three instances
+before dropping the old document. Between walks Paint supplies scroll and
+sticky values through [`UpdateScrollTranslations`](../paint/prepaint/README.md#update-properties-between-walks).
+PrePaint validates them and updates the existing nodes in place.
 Isolated SVG image documents have their own assembly.
 
 ### Frame submission
@@ -1290,7 +1670,7 @@ Both in-process paths submit a move-only `CompositorFrame` through
 [`FrameSink`](browser/src/page/widget.rs). The pass type binds the frame to
 its consumer. The layered presenter forwards the cc frame and surface
 generation to Viz and returns resources to cc. The
-[`snapshot sink`](browser/src/page/widget/snapshot.rs) consumes one root
+[`snapshot sink`](../compositor/main_compositor/src/snapshot.rs) consumes one root
 `PictureDrawQuad` carrying the document's `PaintRecord`. It needs no
 transferable resources or surface generation. The snapshot pass and the
 Viz pass use different picture types, so Rust rejects swapping the sinks.
@@ -1333,6 +1713,12 @@ let mut page = browser::Page::new(config)?;
 | `platform` | `platform::host::PageServices` | Window services for locale, input and native factories |
 | `display` | `platform::display::DisplayProperties` | View's screen and content safe area |
 | `preferences` | `browser::PagePreferences` | Host policy for reduced motion, smooth scrolling and scrollbar overrides |
+
+For desktop pinch zoom, the host sets
+`ContextOptions::desktop_maximum_page_scale`. The portable default is 4.0.
+The native macOS provider selects 3.0. A desktop Page with touch zoom enabled
+rejects a non-finite limit or one below 1.0. A mobile viewport starts at 5.0
+and resolves the document's viewport constraints separately.
 
 `browser_app` also provides its worker host, session storage, Page client and
 event-loop wake callback.
@@ -1703,7 +2089,7 @@ samples pointer capabilities and system colors. Audio output and video decoder
 factories belong to the context and reach each Window through its Page.
 Each Page and worker calls `fonts.create_provider` on its own sequence.
 Pass the context's `fonts` to `CreateWorkerCanvasServicesWithFonts` and
-`fonts.render` to `NewCompositorServices` and the window renderer. The
+`fonts.render` to `default_raster_components` and the window renderer. The
 standalone constructors use `platform::ContextOptions::default()`. This
 keeps bundled and document fonts, a fine hover pointer and silent media
 defaults without querying the OS. To opt into native services use
@@ -1725,8 +2111,24 @@ validates the result and retains no native decoder handles.
 
 ## Keeping history across Page replacements
 
-Keep one `WebContents<P>` per browsing context. The host chooses its Page
-handle type `P`. For Back and Forward call `contents.controller.go_to_offset`
+The `web_contents` package owns one browsing context. Pass it the history
+controller and storage namespace that will survive Page replacement.
+
+```rust,ignore
+use web_contents::{NavigationController, PageStatus, SessionStorageNamespace, WebContents};
+
+let contents: WebContents<_> = WebContents::new(
+    Some(page_handle),
+    PageStatus::default(),
+    NavigationController::default(),
+    SessionStorageNamespace::new(),
+);
+```
+
+The host chooses the Page handle `P` and any auxiliary navigation metadata
+`Host` in `WebContents<P, Host>`. The window supplies
+`browser::page::NavigationHostMetadata`. A standalone host may use the
+default `()`. For Back and Forward call `contents.controller.go_to_offset`
 with `-1` or `1`. For Reload call `contents.controller.reload` with the
 visible URL. Execute the returned `HistoryNavigation` on the host sequence.
 
@@ -1740,8 +2142,8 @@ namespace to the replacement. Keep the primary Page visible while the new
 one loads. Use the generation from `begin_navigation` to attach the pending
 handle and commit or discard it. Report main and child commits through
 `commit_history` and `commit_child_history` and send the returned entry to
-the primary Page. See `browser_app/src/browser_window.rs` for the asynchronous
-host and `browser/tests/web_contents.rs` for a standalone host.
+the primary Page. See `browser_window/src/controller/mod.rs` for the asynchronous
+host and `web_contents/tests/navigation.rs` for a standalone host.
 
 ## Driving animation
 
@@ -1864,7 +2266,7 @@ memory cache and font catalog that Layout reads).
   streaming_page_tests, page/layout_output_tests}.rs,
   crates/browser/browser/tests/*.rs x16, document_resources loading_tests.rs), about
   95 names, mostly `page.Apply(PageMutation::DOMMutation(..))`.
-- Cargo dependents: browser, document_resources, crates/browser/browser_app.
+- Cargo dependents include browser, document_resources and browser_window.
 - Name clashes that are not this enum and stay: `cssom::CSSOMMutation`
   (cssom.rs:9), `layout::mutation::ScrollMutation` (layout_engine.rs:205),
   `interaction_scrolling::ScrollMutation` (scrollable_area.rs:57),
@@ -1890,13 +2292,13 @@ selection, focus and layout-task rows.
 | scripting/owners.rs:132 WebApiEffect::DocumentMutation | `PageMutation::DOMMutation` (active doc) or `DocumentEngine::ApplyDOMMutation` (detached doc) | bindings call core DOM directly | `webapi` areas call DOM methods directly (already the detached-document path) | from DOM method |
 | page.rs:2669 `ApplyInteractionOutput` DocumentMutation / StateMutation | `PageMutation::DOMMutation`, `PageMutation::InteractionStateMutation` | EventHandler default actions write DOM; Document::SetFocusedElement / SetHoverElement / SetActiveElement | interaction default actions call DOM methods; state via the setters below | from DOM / setters |
 | pointer_scroll_controls.rs:496 `ApplyDOMMutation` | root: `PageMutation::DOMMutation`; child: `DocumentEngine::ApplyDOMMutation` + `MarkNavigationDirty` | scrollbar/control default action | DOM method directly for both frames | from DOM method |
-| crates/browser/browser_app page_dom.rs:72, page_runtime.rs:2616 | `Page::Apply(PageMutation::DOMMutation(kParseDocument ..))` | n/a (embedder) | `Page::ParseDocument`-style typed public entry (external input) | n/a |
+| crates/browser/browser_window/src/controller page_dom.rs:72, page_runtime.rs:2616 | `Page::Apply(PageMutation::DOMMutation(kParseDocument ..))` | n/a (embedder) | `Page::ParseDocument`-style typed public entry (external input) | n/a |
 | page.rs:5779 `Page::Apply` | public entry: kParseDocument special case, then scripts or state `ApplyMutation`, then `UpdateFrameIfNeeded` | n/a | removed; tests/apps call the typed entries | n/a |
 | page.rs:3901-3977 InteractionStateMutation arm | validates node ids, compares old/new `UserInteractionState`, writes `self.interaction`, `bindings.SetFocusedNode`, `document.InvalidatePaint()`, pushes `StyleStateMut().paint_style_nodes`, sets flags | Document::SetFocusedElement, SetHoverElement, SetActiveElement, `:focus-visible` (Element::SetNeedsStyleRecalc for user-action pseudo classes; LayoutTheme appearance repaint) | `dom` Document setters `SetFocusedElement`/`SetHoveredElement`/`SetActiveElement`/`SetFocusVisible`/`SetMultiSelectFocusedOption` record pseudo-class invalidation and paint nodes themselves; Interaction owns `UserInteractionState` | `style` if selector state changed; `paint` if `InteractionStateNeedsPaint` |
 | interaction_services.rs:872 `ApplyInteractionStateMutation` (called 304, 770) | second copy of the same arm for the interaction frame owner: writes state, bindings, `StyleStateMut().impact.paint`, `styles_resolved`, `dirty` | same | same setters; delete this copy | same |
-| interaction_services.rs:298 InteractionOutput::DocumentMutation | `dom_mutation::ApplyDOMTreeMutation` + `styles_resolved=false`, `dirty=true` | same as DOM | DOM method | from DOM method |
+| Standalone WindowInteraction::Install, InteractionOutput::DocumentMutation | `script_runner::dom_mutation::ApplyDOMTreeMutation` + `styles_resolved=false`, `dirty=true` | same as DOM | DOM method | from DOM method |
 | page.rs:614 `DidPumpParser` | `InvalidateLayoutOutput`, `InvalidateStyle`, drains attribute + popup lifecycle | HTMLDocumentParser appends nodes; each insertion marks its own style | parser's DOM insertions return invalidation; attribute/popup drains are DOM's own post-insertion steps | `style`+resources, `layout` |
-| page.rs:640 `DidApplyStyleSheet`, 2889 `SetStyleSheetReceiver` | `InvalidateStylePreservingGeometry`; receiver appends to the parser-lent Document then sets `layout_revision`, `styles_resolved`, resource dirty, `dirty` | StyleEngine::AddPendingBlockingSheet / SetNeedsActiveStyleUpdate | `DocumentEngine::AppendStyleSheetTo` returns invalidation | `style`+`active_style_sheets`+`image_sources`, `layout` if geometry |
+| page.rs:640 `DidApplyStyleSheet`, 2889 `SetStyleSheetReceiver` | `InvalidateStylePreservingGeometry`; receiver appends to the parser-lent Document then sets `layout_revision`, `styles_resolved`, resource dirty, `dirty` | StyleEngine::AddPendingBlockingSheet / SetNeedsActiveStyleUpdate | `IDocumentEngine::AppendStyleSheetTo` returns invalidation | `style`+`active_style_sheets`+`image_sources`, `layout` if geometry |
 | page.rs:1240 `DragTargetStateChanged`, drag_image.rs:119 | `InvalidateStylePreservingGeometry` | DragController sets drag-over state on Element (`:-webkit-drag`) -> SetNeedsStyleRecalc | DOM setter for drag state | `style` |
 | page.rs:6373 `UpdateCaret` (6570-6585) | `LayoutMutation::SelectionPaint`, `document.InvalidatePaint()`, `editing_paint_dirty`, flags | FrameCaret / LayoutSelection::SetHasPendingSelection -> SetShouldDoFullPaintInvalidation | interaction editing owner marks Layout selection paint itself | `paint` |
 | frame_selection_host.rs:102-160 `RootApplyEffect`, 241 `MarkDirty` | `LayoutMutation::FormControl/Selection` paint invalidations, DOM display-lock notification, then `dirty` | FrameSelection / Editor -> LayoutObject paint invalidation | already owner-marked; return value only | `visual_update` |

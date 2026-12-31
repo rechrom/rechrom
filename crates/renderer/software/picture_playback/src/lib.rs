@@ -6,17 +6,21 @@ use std::io;
 
 pub struct PicturePlaybackEngine {
     fonts: raster::FontRenderSettings,
+    lists: Box<dyn raster::IDisplayListEngine>,
 }
 
 impl PicturePlaybackEngine {
-    pub fn new(fonts: raster::FontRenderSettings) -> Self {
-        Self { fonts }
+    pub fn new(
+        fonts: raster::FontRenderSettings,
+        lists: Box<dyn raster::IDisplayListEngine>,
+    ) -> Self {
+        Self { fonts, lists }
     }
 }
 
 impl Default for PicturePlaybackEngine {
     fn default() -> Self {
-        Self::new(Default::default())
+        Self::new(Default::default(), Box::new(raster::DisplayListEngine))
     }
 }
 
@@ -33,7 +37,8 @@ impl IPicturePlaybackEngine for PicturePlaybackEngine {
                 "animated Picture replay requires the native PaintImage frame resolver",
             ));
         }
-        raster::execution::ReplayDisplayItemListIntoTranslatedTarget(
+        raster::ReplayDisplayItemListIntoTranslatedTarget(
+            self.lists.as_ref(),
             picture.list,
             picture.nearest_neighbor,
             picture.scrolls,

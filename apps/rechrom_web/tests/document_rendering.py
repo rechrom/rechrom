@@ -16,6 +16,9 @@ body { margin:0 }
 #menu { display:none }
 #sample { font:20px ui-sans-serif, system-ui, sans-serif }
 #lines { font:16px Helvetica, sans-serif }
+#poster { position:absolute; left:500px; top:100px }
+#spectrum { position:absolute; left:500px; top:200px; width:120px; height:50px;
+  background:-webkit-linear-gradient(0deg, red 30%, blue 70%) }
 </style>
 <div id=tile></div>
 <div id=menu><img loading=lazy width=32 height=32 src="/badge.png"></div>
@@ -24,18 +27,37 @@ body { margin:0 }
 <p><font size="-1px" id=small>Date</font></center>
 <span id=sample>Wiim 123</span>
 <div id=lines>News<br>Second line<br>Third line</div>
+<video id=poster width=90 height=66 preload=none poster="/poster.png">
+  <track id=captions kind=captions label=English srclang=en>
+</video>
+<div id=spectrum></div>
 <script>
 function report() {
   const byId = id => document.getElementById(id);
   const sample = byId('sample');
   const width = sample.getBoundingClientRect().width;
   sample.style.fontFamily = 'system-ui, sans-serif';
+  const video = byId('poster');
+  const element = byId('captions');
+  const list = video.textTracks;
+  const track = element.track;
+  const tracks = [list.length, list[0] === track, list.getTrackById('captions') === track,
+                  track.kind, track.label, track.language, track.mode, track.cues === null];
+  track.mode = 'hidden';
+  tracks.push(track.mode, track.cues.length, track.cues === track.cues);
+  element.remove();
+  tracks.push(list.length, list[0] === undefined, list.getTrackById('captions') === null);
+  video.appendChild(element);
+  tracks.push(list[0] === track);
   const result = [
     byId('large').parentElement.parentElement.tagName,
     getComputedStyle(byId('large')).fontSize,
     getComputedStyle(byId('small')).fontSize,
     width === sample.getBoundingClientRect().width,
-    byId('lines').getBoundingClientRect().height
+    byId('lines').getBoundingClientRect().height,
+    byId('poster').offsetWidth, byId('poster').offsetHeight,
+    getComputedStyle(byId('poster')).aspectRatio,
+    getComputedStyle(byId('spectrum')).backgroundImage, tracks
   ];
   fetch('/result?' + encodeURIComponent(JSON.stringify(result)));
 }
@@ -70,6 +92,8 @@ def check(browser, host):
                     requests.push(url);
                     if (url === 'https://render.test/')
                         return new Response(window.html, {headers:{'Content-Type':'text/html'}});
+                    if (url.endsWith('/poster.png'))
+                        await new Promise(resolve => window.deliverPoster = resolve);
                     if (url.endsWith('.png'))
                         return new Response(window.png, {headers:{'Content-Type':'image/png'}});
                     return new Response(null, {status:204});
@@ -85,6 +109,13 @@ def check(browser, host):
                 window.png = Uint8Array.from(atob({json.dumps(BLUE)}), c => c.charCodeAt(0));
             """)
             page.goto(host)
+            # Finish the poster after layout and check paint on the resident video.
+            page.wait_for_function("""() => !!window.deliverPoster
+                && document.querySelector('output').hidden
+                && document.querySelector('canvas').getContext('2d')
+                    .getImageData(100, 105, 1, 1).data.slice(0, 3).join() === '10,90,200'""",
+                timeout=60000)
+            page.evaluate("deliverPoster()")
             page.wait_for_function("""() => window.requests?.some(u => u.includes('/result?'))
                 && requests.some(u => u.endsWith('/visible.png'))
                 && document.querySelector('output').hidden""", timeout=60000)
@@ -98,10 +129,14 @@ def check(browser, host):
         assert ORIGIN + "//icons/tile.png" in requests, requests
         assert ORIGIN + "/badge.png" not in requests, requests
         if host:
-            # Transport callbacks can precede presentation. Click only after
-            # the CSS background has reached the guest viewport.
             page.wait_for_function("""() => document.querySelector('canvas').getContext('2d')
-                .getImageData(100, 105, 1, 1).data.slice(0, 3).join() === '10,90,200'""")
+                .getImageData(545, 219, 1, 1).data.slice(0, 3).join() === '10,90,200'""")
+            # Prefixed angles start on the positive x axis.
+            assert page.evaluate("""() => {
+                const ctx = document.querySelector('canvas').getContext('2d');
+                const pixel = x => ctx.getImageData(x, 311, 1, 1).data.slice(0, 3).join();
+                return pixel(515) === '255,0,0' && pixel(605) === '0,0,255';
+            }""")
             assert not page.evaluate("requests.includes('https://render.test/badge.png')")
             page.mouse.click(100, 105)
             page.wait_for_function("requests.includes('https://render.test/badge.png')")

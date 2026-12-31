@@ -60,11 +60,11 @@ impl DrawElementImageGeometryHost for PageCanvas2DHost {
 impl Canvas2DHost for PageCanvas2DHost {
     fn HasDocumentView(&self) -> bool {
         self.Document()
-            .is_some_and(|document| document.document.borrow().GetDocument().IsActive())
+            .is_some_and(|document| document.engines.document.borrow().GetDocument().IsActive())
     }
     fn CanvasDrawElementEnabled(&self) -> bool {
         self.Document().is_some_and(|document| {
-            document
+            document.engines
                 .document
                 .borrow()
                 .GetDocument()
@@ -74,7 +74,7 @@ impl Canvas2DHost for PageCanvas2DHost {
     }
     fn ElementCanvasTransformEnabled(&self) -> bool {
         self.Document().is_some_and(|document| {
-            document
+            document.engines
                 .document
                 .borrow()
                 .GetDocument()
@@ -87,7 +87,7 @@ impl Canvas2DHost for PageCanvas2DHost {
         element: CanvasElementIdentity,
     ) -> Option<PublishedCanvasChildRecord> {
         let document = self.Document()?;
-        let mut record = document
+        let mut record = document.engines
             .document
             .borrow()
             .GetDocument()
@@ -113,7 +113,7 @@ impl Canvas2DHost for PageCanvas2DHost {
     /// (CanvasFontCache::GetFontUsingDefaultStyle).
     fn ResolveFont(&self, font: &str) -> Option<Canvas2DFont> {
         let document = self.document.upgrade()?;
-        let owner = document.document.borrow();
+        let owner = document.engines.document.borrow();
         let tree = owner.GetDocument();
         let style_of = |node: usize| {
             tree.ResolvedStyleFor(node)
@@ -427,7 +427,7 @@ impl DrawElementImageGeometryHost for PageOffscreenCanvas2DHost {
 impl Canvas2DHost for PageOffscreenCanvas2DHost {
     fn HasDocumentView(&self) -> bool {
         self.Document()
-            .is_some_and(|document| document.document.borrow().GetDocument().IsActive())
+            .is_some_and(|document| document.engines.document.borrow().GetDocument().IsActive())
     }
     fn CanvasDrawElementEnabled(&self) -> bool {
         false
@@ -452,7 +452,7 @@ impl Canvas2DHost for PageOffscreenCanvas2DHost {
     }
     fn ResolveFont(&self, font: &str) -> Option<Canvas2DFont> {
         let document = self.document.upgrade()?;
-        let owner = document.document.borrow();
+        let owner = document.engines.document.borrow();
         let tree = owner.GetDocument();
         let root_size = tree
             .DocumentElement()
@@ -473,7 +473,7 @@ impl Canvas2DHost for PageOffscreenCanvas2DHost {
         let Some(document) = self.document.upgrade() else {
             return foundation::TextDirection::kLtr;
         };
-        let owner = document.document.borrow();
+        let owner = document.engines.document.borrow();
         let tree = owner.GetDocument();
         tree.DocumentElement()
             .and_then(|node| tree.ResolvedStyleFor(node))
@@ -489,7 +489,7 @@ impl PageCanvas2DHost {
         read: impl FnOnce(&layout_style::style::computed_style::ComputedStyle) -> R,
     ) -> Option<R> {
         let document = self.document.upgrade()?;
-        let owner = document.document.borrow();
+        let owner = document.engines.document.borrow();
         let tree = owner.GetDocument();
         let node = tree
             .FindNodeById(self.canvas_node)
@@ -516,7 +516,7 @@ impl FrameDocument {
                 .borrow()
                 .Pointer()
                 .HasLayoutObjectForNode(u64::from(id));
-            let replacement = self
+            let replacement = self.engines
                 .document
                 .borrow()
                 .GetDocument()
@@ -535,7 +535,7 @@ impl FrameDocument {
         self: &Rc<Self>,
         canvas_node: u64,
     ) -> Option<Canvas2DContextFactory> {
-        let document = self.document.borrow();
+        let document = self.engines.document.borrow();
         let document = document.GetDocument();
         let node = document.FindNodeById(canvas_node)?;
         if !document.Node(node).IsHTMLElement("canvas") {
@@ -543,7 +543,7 @@ impl FrameDocument {
         }
         let canvas = document.CanvasElementIdentity(node);
         let geometry = dom::persistent_document::DOMCanvasDrawElementGeometry::new(
-            &self.document.Handle(),
+            &self.engines.document.Handle(),
             node,
         );
         Some(Canvas2DContextFactory::new(

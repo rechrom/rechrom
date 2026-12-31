@@ -1,0 +1,15 @@
+[package]
+name = "dom_parser"
+description = "Build detached HTML, XML and SVG documents for DOMParser"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+dom = { path = "../../../../../dom/dom" }
+foundation = { path = "../../../../../base/foundation" }
+html = { path = "../html" }
+parser_contracts = { path = "../parser_contracts" }
+xml_parser = { path = "../xml_parser" }
+
+[dev-dependencies]
+layout = { path = "../../../../../layout/layout" }

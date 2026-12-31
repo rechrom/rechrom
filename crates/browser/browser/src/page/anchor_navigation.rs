@@ -125,12 +125,12 @@ impl FrameNavigationClient {
     }
     fn DocumentEngine(&self) -> Rc<dyn document::engine::IDocumentEngine> {
         self.Document()
-            .map(|document| document.document.clone())
+            .map(|document| document.engines.document.clone())
             .expect("live Frame Document")
     }
     fn Live(&self) -> bool {
         self.Document()
-            .is_some_and(|document| document.document.borrow().GetDocument().IsActive())
+            .is_some_and(|document| document.engines.document.borrow().GetDocument().IsActive())
     }
     /// The frame's Interaction (its EventHandler's activation state).
     fn Engine(&self) -> Option<interaction::Interaction<'static>> {
@@ -155,7 +155,7 @@ impl FrameNavigationClient {
     /// LocalFrame::DomWindow()'s navigation owner while it serves the bound
     /// Document.
     fn WindowNavigation(&self) -> Option<Rc<NavigationWindowEnvironment>> {
-        let document = self.Document()?.document.clone();
+        let document = self.Document()?.engines.document.clone();
         let window = self.Frame()?.DomWindow()?;
         let navigation = window.navigation.clone();
         (navigation.Live() && Rc::ptr_eq(&navigation.Document(), &document))
@@ -237,7 +237,7 @@ impl FrameNavigationClient {
         let Ok(parsed) = url::Url::parse(url) else {
             return false;
         };
-        let source_origin = document
+        let source_origin = document.engines
             .document
             .borrow()
             .GetDocument()
@@ -376,12 +376,12 @@ impl interaction::embedder::frame::doors::LocalFrameClient for FrameNavigationCl
             .map_or(weborigin::content_security_policy::CSPWorld::Main, |invocation| {
                 weborigin::content_security_policy::CSPWorld::Isolated(invocation.WorldIdentity())
             });
-        let source = document.document.borrow();
+        let source = document.engines.document.borrow();
         // PingLoader::SendLinkAuditPing reads the top frame's Document
         // (Frame::Tree().Top()) when the source is not that Document.
         let top = domain
             .Document(domain.root)
-            .filter(|top| !Rc::ptr_eq(top, &document.document));
+            .filter(|top| !Rc::ptr_eq(top, &document.engines.document));
         let top = top.as_ref().map(|top| top.borrow());
         document_resources::ping_loader::SendLinkAuditPing(
             &resources,

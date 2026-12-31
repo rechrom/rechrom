@@ -1,0 +1,11 @@
+[package]
+name = "web_contents"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+dom_storage = { path = "../../script/webapi/dom_storage" }
+navigation_history = { path = "../../base/navigation_history" }
+loader = { path = "../../loader/loader" }
+url = "2.5"

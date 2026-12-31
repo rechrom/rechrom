@@ -256,7 +256,7 @@ impl IntersectionObserverDelegate for DisplayLockActivationDelegate {
             let node_id = entry.target.NodeId();
             let intersecting = entry.geometry.IsIntersecting();
             let had_notifications = {
-                let owner = doc.document.borrow();
+                let owner = doc.engines.document.borrow();
                 let document = owner.GetDocument();
                 document
                     .FindNodeById(node_id)
@@ -299,7 +299,7 @@ impl IntersectionObserverDelegate for DisplayLockActivationDelegate {
 /// (WrapWeakPersistent(context)). Returns whether it dirtied the lifecycle.
 #[allow(non_snake_case)]
 fn NotifyDisplayLockViewportIntersection(doc: &FrameDocument, node_id: u64, intersecting: bool) -> bool {
-    let mut owner = doc.document.borrow_mut();
+    let mut owner = doc.engines.document.borrow_mut();
     let document = owner.GetDocumentMut();
     if !document.IsActive() {
         return false;
@@ -327,8 +327,8 @@ impl FrameTree {
         // The frame's LayoutObjects read their nodes on its document's
         // sequence (LayoutObject::GetNode).
         let frame = self.FrameDocument(frame)?;
-        let _document_lease = super::LeaseLayoutDocument(&frame.document);
-        let result = read(&*frame.layout.as_ref()?.layout().borrow());
+        let _document_lease = super::LeaseLayoutDocument(&frame.engines.document);
+        let result = read(&*frame.engines.layout.as_ref()?.layout().borrow());
         Some(result)
     }
     pub(super) fn EnsureIntersectionTarget(
@@ -521,7 +521,7 @@ impl FrameTree {
     pub(super) fn WillStartLifecycleUpdate(&self) {
         let frames = self.NonThrottledFrameDocuments();
         for (_, doc) in &frames {
-            let mut owner = doc.document.borrow_mut();
+            let mut owner = doc.engines.document.borrow_mut();
             let document = owner.GetDocumentMut();
             if document.IsActive() {
                 document.WillStartDisplayLockLifecycleUpdate();
@@ -549,7 +549,7 @@ impl FrameTree {
             .NonThrottledFrameDocuments()
             .into_iter()
             .filter(|(_, doc)| {
-                let state = doc.document.borrow().GetDocument().Lifecycle().GetState();
+                let state = doc.engines.document.borrow().GetDocument().Lifecycle().GetState();
                 state >= dom::document_lifecycle::LifecycleState::LayoutClean
                     && state < dom::document_lifecycle::LifecycleState::Stopping
             })
@@ -557,7 +557,7 @@ impl FrameTree {
         let mut controllers = Vec::new();
         for (frame, doc) in &frames {
             self.ApplyDisplayLockActivationObservations(*frame, doc)?;
-            let dom = doc.document.borrow();
+            let dom = doc.engines.document.borrow();
             let document = dom.GetDocument();
             if let Some(controller) = document.IntersectionController(document.RootHandle()) {
                 controllers.push(controller);
@@ -599,7 +599,7 @@ impl FrameTree {
         frame: u64,
         doc: &Rc<FrameDocument>,
     ) -> io::Result<()> {
-        let changes = doc
+        let changes = doc.engines
             .document
             .borrow_mut()
             .GetDocumentMut()
@@ -610,7 +610,7 @@ impl FrameTree {
         let observer = self.EnsureDisplayLockActivationObserver(frame, doc)?;
         for (node_id, observe) in changes {
             let target = {
-                let dom = doc.document.borrow();
+                let dom = doc.engines.document.borrow();
                 let document = dom.GetDocument();
                 let Some(index) = document.FindNodeById(node_id) else {
                     continue;
@@ -621,7 +621,7 @@ impl FrameTree {
                     }
                     let owner = document.NodeHandle(index);
                     Some(
-                        self.EnsureIntersectionTarget(frame, &doc.document, document, owner)
+                        self.EnsureIntersectionTarget(frame, &doc.engines.document, document, owner)
                             .map_err(|error| {
                                 io::Error::other(format!(
                                     "display-lock activation observation: {error:?}"
@@ -653,12 +653,12 @@ impl FrameTree {
         frame: u64,
         doc: &Rc<FrameDocument>,
     ) -> io::Result<Rc<IntersectionObserver>> {
-        if let Some(observer) = doc.document.borrow().GetDocument().DisplayLockActivationObserver() {
+        if let Some(observer) = doc.engines.document.borrow().GetDocument().DisplayLockActivationObserver() {
             return Ok(observer);
         }
         let controller = {
-            let dom = doc.document.borrow();
-            self.EnsureIntersectionController(frame, &doc.document, dom.GetDocument())
+            let dom = doc.engines.document.borrow();
+            self.EnsureIntersectionController(frame, &doc.engines.document, dom.GetDocument())
         }
         .map_err(|error| io::Error::other(format!("display-lock intersection controller: {error:?}")))?;
         let environment = controller.Environment();
@@ -681,7 +681,7 @@ impl FrameTree {
             },
         )
         .map_err(|error| io::Error::other(format!("display-lock intersection observer: {error:?}")))?;
-        doc.document
+        doc.engines.document
             .borrow()
             .GetDocument()
             .SetDisplayLockActivationObserver(observer.clone());

@@ -257,9 +257,8 @@ pub struct DOMJavaScriptBindings {
     /// The elements' NamedNodeMaps and Attr nodes (`webapi_dom::
     /// named_node_map`).
     attr_nodes: webapi_dom::named_node_map::AttrNodes,
-    /// Each media element's [SameObject] TextTrackList wrapper (`text_tracks`):
-    /// element id -> wrapper id, a generic EventTarget of the Window's store.
-    text_track_lists: Option<RefCell<HashMap<HostObjectId, HostObjectId>>>,
+    /// HTMLMedia's element tracks and their live list wrappers.
+    text_tracks: Option<RefCell<text_tracks::TrackWrappers>>,
     /// The document's DOMSelection ([SameObject] getSelection).
     selection_object: Rc<dyn std::any::Any>,
     /// The generated MutationObserver's delivery host; the observers owner

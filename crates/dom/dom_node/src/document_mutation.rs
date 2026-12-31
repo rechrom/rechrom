@@ -92,34 +92,13 @@ pub fn AppendStyleSheetTo(
     }
 }
 
-/// The node a scroll event for `target_node_id`'s ScrollableArea fires at
-/// (PaintLayerScrollableArea::EnqueueScrollEventIfNeeded ->
-/// Document::EnqueueScrollEventForNode, core/dom/document.cc): the Document
-/// for the viewport scroller, whose area the LayoutView owns, otherwise the
-/// scroller itself. None for a node that is not in the document. The offset
-/// itself lives only on Layout's PaintLayerScrollableArea
-/// (paint_layer_scrollable_area.h `scroll_offset_`); the Document records
-/// none.
-pub fn ScrollEventTarget(owner: &Rc<RefCell<DOM>>, target_node_id: u64) -> Option<u64> {
-    let owner = owner.borrow();
-    let tree = owner.GetDocument();
-    let target = tree.FindNodeById(target_node_id)?;
-    Some(
-        if tree.Node(target).IsHTMLElement("html") || tree.Node(target).IsHTMLElement("body") {
-            tree.Node(tree.Root()).Id()
-        } else {
-            target_node_id
-        },
-    )
-}
-
 pub fn ApplyDOMMutation(
     owner: &Rc<RefCell<DOM>>,
     mutation: &DOMMutation,
     parse_fragment: impl FnOnce(
         &mut PersistentDocument,
         &DOMMutation,
-    ) -> Result<(usize, usize), DOMMutationError>,
+    ) -> Result<crate::Node, DOMMutationError>,
 ) -> Result<DocumentEffects, DOMMutationError> {
     ApplyDOMMutationInTurn(owner, mutation, parse_fragment, None)
 }
@@ -127,15 +106,15 @@ pub fn ApplyDOMMutation(
 /// `ApplyDOMMutation` for a caller that lends its script turn to the
 /// mutation: a removal's synchronous focus step (blur, focusout) runs
 /// with that turn's listeners (`crate::node_removal_observer::MutationFocusTurn`).
-/// `parse_fragment` is the innerHTML fragment parser the caller lends
-/// (`html_parser::markup_fragment::ParseInnerHTMLFragment` in production).
+/// The caller lends its selected markup parser for fragment and detached
+/// document creation. The DOM transaction commits the result.
 pub fn ApplyDOMMutationInTurn(
     owner: &Rc<RefCell<DOM>>,
     mutation: &DOMMutation,
     parse_fragment: impl FnOnce(
         &mut PersistentDocument,
         &DOMMutation,
-    ) -> Result<(usize, usize), DOMMutationError>,
+    ) -> Result<crate::Node, DOMMutationError>,
     turn: Option<&mut dyn MutationFocusTurn>,
 ) -> Result<DocumentEffects, DOMMutationError> {
     if mutation.mutation_type == DOMMutationType::kParseDocument {

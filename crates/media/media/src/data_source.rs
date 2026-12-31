@@ -50,7 +50,7 @@ struct State {
     requested: Option<u64>,
     /// A load the loader started, whose response has not arrived yet.
     starting: Option<u64>,
-    /// The first load failed before any byte arrived.
+    /// The load failed permanently. Already buffered bytes remain readable.
     failed: bool,
     /// Bytes arrived since the last DidLoadingProgress.
     progress: bool,
@@ -220,6 +220,19 @@ impl MultiBufferDataSource {
             if state.regions.is_empty() {
                 state.failed = true;
             }
+        }
+        self.arrived.notify_all();
+    }
+
+    /// UrlData::Fail for a rejected response, including a malformed range
+    /// after a successful first load (resource_multi_buffer_data_provider.cc:
+    /// 380-383). Cached bytes cannot satisfy a read outside the rejected span.
+    pub fn Fail(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.requested = None;
+            state.starting = None;
+            state.loading_at = None;
+            state.failed = true;
         }
         self.arrived.notify_all();
     }

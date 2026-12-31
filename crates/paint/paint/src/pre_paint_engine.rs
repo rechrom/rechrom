@@ -9,17 +9,18 @@ pub use dom_values::intersection_observation_state::IntersectionObservationState
 pub use layout::result::{FragmentPaintData, PaintFragmentCursor, PaintFragmentLease};
 use memory_allocator::MemoryAllocator;
 pub use paint_artifact::paint_property_tree::{
-    ClipPaintPropertyNode, EffectPaintPropertyNode, PaintPropertyNodeStore, PaintPropertyRole,
+    ClipPaintPropertyNode, CompositorUpdateCause, EffectPaintPropertyNode, PaintPropertyChangeType,
+    PaintPropertyOwner, PaintPropertyRole,
     PropertyTreeState, ScrollPaintPropertyNode, TransformPaintPropertyNode,
 };
-pub use paint_artifact::PaintResult;
+pub use paint_artifact::{CullRect, PaintResult};
 pub use paint_artifact::{PaintCompositorViewport, PaintRect, PaintVisualViewportState};
 pub use paint_walk::paint_layer_painter::LocalFrameRoots;
 pub use foundation::PaintInvalidationReason;
 pub use paint_input_types::{layout_input::Offset, PaintResources};
 pub use prepaint::{
     cull_rect_updater::{
-        CullRectDecisionInputs, CullRectUpdater, ICullRectUpdater, InfiniteCullRectDecision,
+        CullRectDecisionInputs, CullRectUpdater, FragmentCullRects, ICullRectUpdater, InfiniteCullRectDecision,
     },
     paint_invalidator::{
         BackgroundInvalidation, BackgroundInvalidationType, BoxPaintInvalidator, CellAncestorUpdate,
@@ -36,7 +37,7 @@ pub use prepaint::{
     fragment_data::PrePaintFragmentData, layout_shift_tracker::LayoutShiftReport,
     pre_paint_tree_walk::EmbeddedLocalFrameView, CompositedAnimationPropertyBinding,
     DirectCompositedAnimationPropertyUpdate, PaintFragmentSource,
-    PrePaintTreeWalk as PrePaintEngine, PrePaintUpdateStats,
+    PrePaintTreeWalk as PrePaintEngine, PrePaintUpdateStats, ScrollTranslationInputs,
 };
 use std::{collections::HashSet, sync::Arc};
 
@@ -83,11 +84,14 @@ pub trait IPrePaintEngine: LocalFrameRoots {
     fn SetLocalFrameViews(&mut self, views: &mut dyn Iterator<Item = EmbeddedLocalFrameView>);
     fn VisitLocalFrameViews(&self, visit: &mut dyn FnMut(&EmbeddedLocalFrameView));
 
-    // Property updates share the live store with the retained scroll path.
-    fn PropertyNodes(&self) -> &PaintPropertyNodeStore;
-    fn PropertyNodesMut(&mut self) -> &mut PaintPropertyNodeStore;
+    // The walk owns all writes to live property nodes, including between frames.
+    fn CompositorUpdate(&self) -> (u64, CompositorUpdateCause);
+    fn SetPaintArtifactCompositorNeedsUpdate(&mut self, path: &'static str);
+    fn ViewportClip(&self) -> Option<&Arc<ClipPaintPropertyNode>>;
+    fn ScrollTranslationInputs(&self) -> ScrollTranslationInputs;
+    /// False requests ordinary PrePaint. A rejected batch changes no slots.
+    fn UpdateScrollTranslations(&mut self, inputs: ScrollTranslationInputs) -> bool;
     fn NextPropertyId(&self) -> u64;
-    fn PropertyValuesChangedOutsideWalk(&mut self);
     fn ExportCompositorViewport(&self, root: &FragmentPaintData)
         -> Option<PaintCompositorViewport>;
     fn DirectlyUpdateCompositedAnimationProperties(
@@ -198,17 +202,23 @@ impl IPrePaintEngine for PrePaintEngine {
     fn VisitLocalFrameViews(&self, visit: &mut dyn FnMut(&EmbeddedLocalFrameView)) {
         self.LocalFrameViews().for_each(visit);
     }
-    fn PropertyNodes(&self) -> &PaintPropertyNodeStore {
-        PrePaintEngine::PropertyNodes(self)
+    fn CompositorUpdate(&self) -> (u64, CompositorUpdateCause) {
+        PrePaintEngine::CompositorUpdate(self)
     }
-    fn PropertyNodesMut(&mut self) -> &mut PaintPropertyNodeStore {
-        PrePaintEngine::PropertyNodesMut(self)
+    fn SetPaintArtifactCompositorNeedsUpdate(&mut self, path: &'static str) {
+        PrePaintEngine::SetPaintArtifactCompositorNeedsUpdate(self, path)
+    }
+    fn ViewportClip(&self) -> Option<&Arc<ClipPaintPropertyNode>> {
+        PrePaintEngine::ViewportClip(self)
+    }
+    fn ScrollTranslationInputs(&self) -> ScrollTranslationInputs {
+        PrePaintEngine::ScrollTranslationInputs(self)
+    }
+    fn UpdateScrollTranslations(&mut self, inputs: ScrollTranslationInputs) -> bool {
+        PrePaintEngine::UpdateScrollTranslations(self, inputs)
     }
     fn NextPropertyId(&self) -> u64 {
         PrePaintEngine::NextPropertyId(self)
-    }
-    fn PropertyValuesChangedOutsideWalk(&mut self) {
-        PrePaintEngine::PropertyValuesChangedOutsideWalk(self)
     }
     fn ExportCompositorViewport(
         &self,

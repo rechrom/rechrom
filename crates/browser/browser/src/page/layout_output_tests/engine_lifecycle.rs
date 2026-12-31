@@ -71,6 +71,16 @@ fn exported_engine_pairs_satisfy_their_contracts() {
     check!(IFrameAttachmentEngine, FrameAttachmentEngine);
     check!(IFrameLoaderEngine, FrameLoaderEngine);
     check!(IDocumentEngine, DocumentEngine);
+    check!(IDocumentMutationEngine, DocumentMutationEngine);
+    check!(IMarkupParserEngine, MarkupParserEngine);
+    check!(IHTMLFragmentParserEngine, HTMLFragmentParserEngine);
+    check!(IDOMParserEngine, DOMParserEngine);
+    check!(IHTMLDocumentParserEngine, HTMLDocumentParserEngine);
+    check!(IXMLParserEngine, XMLParserEngine);
+    check!(IDocumentAnimationEngine, DocumentAnimationEngine);
+    check!(ICSSAnimationEventEngine, CSSAnimationEventEngine);
+    check!(IDocumentScrollEngine, DocumentScrollEngine);
+    check!(IScrollEventEngine, ScrollEventEngine);
     check!(IAnimationEngine, AnimationEngine);
     check!(IAnimationTimelineEngine, AnimationTimelineEngine);
     check!(ICSSAnimationEngine, CSSAnimationEngine);
@@ -153,9 +163,6 @@ impl ILayoutEngine for Traced<layout::LayoutEngine> {
     }
     fn GetLayoutResult(&self) -> Option<LayoutPaintOutput<'_>> {
         self.0.GetLayoutResult()
-    }
-    fn EnqueueScrollEvents(&self, document: &LayoutDocument) -> Vec<u64> {
-        self.0.EnqueueScrollEvents(document)
     }
     fn TakeDetachedElements(&mut self) -> Vec<u64> {
         self.0.TakeDetachedElements()
@@ -348,7 +355,7 @@ struct TestOutput(Rc<Cell<u32>>);
 impl crate::ICompositorEngine for TestOutput {
     fn Composite(
         &self,
-        _widget: &crate::WebFrameWidget,
+        _client: &dyn crate::LayerTreeViewDelegate,
         artifact: &Arc<PaintArtifact>,
         target: crate::FrameTarget<'_>,
     ) -> std::io::Result<renderer::RenderUpdate> {
@@ -954,7 +961,7 @@ fn check_sheet_invalidation(page: &mut Page, rules: &RuleSetLog, traversal: &Tra
 fn injected_engines_drive_updates_after_navigation() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
-        let document = Rc::new(DocumentEngine::new());
+        let document = Rc::new(DocumentEngine::default());
         let sheets = Rc::new(FixtureSheets::default());
         let sync = Rc::new(FreshRuleSets::default());
         let recalc = Rc::new(FixtureRecalc::default());

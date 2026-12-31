@@ -165,6 +165,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "animation_events"
+version = "0.0.1"
+dependencies = [
+ "animation_data",
+ "dom",
+]
+
+[[package]]
 name = "appearance"
 version = "0.0.1"
 dependencies = [
@@ -377,6 +385,7 @@ dependencies = [
  "compositor_values",
  "cssom",
  "document",
+ "document_engines",
  "document_image",
  "document_resources",
  "dom",
@@ -399,6 +408,7 @@ dependencies = [
  "layout",
  "layout_style",
  "loader",
+ "main_compositor",
  "memory_allocator",
  "navigation_history",
  "paint",
@@ -430,38 +440,18 @@ dependencies = [
 name = "browser_app"
 version = "0.0.1"
 dependencies = [
- "base_containers",
  "browser",
- "browser_inspection",
- "browser_tracing",
- "bytemuck",
- "compositor",
- "devtools_backend",
+ "browser_profile",
+ "browser_renderer",
+ "browser_window",
  "devtools_client",
- "document_image",
- "dom",
- "event_loop",
  "executor",
  "foundation",
  "gfx",
- "image_decoders",
- "image_resource",
- "interaction",
  "javascript",
- "layout",
  "loader",
- "navigation_history",
- "paint",
  "platform",
- "png",
- "renderer",
  "serde_json",
- "software_renderer",
- "url",
- "viz",
- "webapi_bindings",
- "webidl_codegen",
- "weborigin",
 ]
 
 [[package]]
@@ -474,6 +464,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "browser_profile"
+version = "0.0.1"
+dependencies = [
+ "browser",
+ "loader",
+ "platform",
+ "weborigin",
+]
+
+[[package]]
+name = "browser_renderer"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "executor",
+ "platform",
+]
+
+[[package]]
 name = "browser_tracing"
 version = "0.0.1"
 dependencies = [
@@ -481,6 +490,43 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "browser_window"
+version = "0.0.1"
+dependencies = [
+ "base_containers",
+ "browser",
+ "browser_inspection",
+ "browser_renderer",
+ "browser_tracing",
+ "bytemuck",
+ "compositor",
+ "devtools_backend",
+ "devtools_client",
+ "dom",
+ "event_loop",
+ "executor",
+ "foundation",
+ "gfx",
+ "image_decoders",
+ "image_resource",
+ "interaction",
+ "javascript",
+ "layout",
+ "loader",
+ "navigation_history",
+ "platform",
+ "png",
+ "renderer",
+ "serde_json",
+ "software_renderer",
+ "url",
+ "viz",
+ "web_contents",
+ "webapi_bindings",
+ "webidl_codegen",
 ]
 
 [[package]]
@@ -1306,8 +1352,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "display_list"
+version = "0.0.1"
+dependencies = [
+ "raster_contracts",
+]
+
+[[package]]
 name = "display_scheduler"
 version = "0.0.1"
+dependencies = [
+ "viz_common",
+]
 
 [[package]]
 name = "display_values"
@@ -1337,14 +1393,52 @@ dependencies = [
 name = "document"
 version = "0.0.1"
 dependencies = [
- "animation",
+ "animation_data",
  "browser_tracing",
+ "cssom",
+ "document_animation",
+ "document_contracts",
+ "document_mutations",
+ "document_scroll",
+ "dom",
+ "foundation",
+ "layout",
+ "layout_style",
+]
+
+[[package]]
+name = "document_animation"
+version = "0.0.1"
+dependencies = [
+ "animation_data",
+ "animation_events",
+ "dom",
+]
+
+[[package]]
+name = "document_contracts"
+version = "0.0.1"
+dependencies = [
+ "animation_data",
  "cssom",
  "dom",
  "foundation",
- "html_parser",
  "layout",
  "layout_style",
+]
+
+[[package]]
+name = "document_engines"
+version = "0.0.1"
+dependencies = [
+ "animation",
+ "document",
+ "dom",
+ "foundation",
+ "layout",
+ "memory_allocator",
+ "paint_skia",
+ "style",
 ]
 
 [[package]]
@@ -1391,6 +1485,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "document_mutations"
+version = "0.0.1"
+dependencies = [
+ "cssom",
+ "dom",
+ "html_parser",
+]
+
+[[package]]
 name = "document_parser"
 version = "0.0.1"
 dependencies = [
@@ -1424,6 +1527,16 @@ dependencies = [
  "url",
  "viz_common",
  "weborigin",
+]
+
+[[package]]
+name = "document_scroll"
+version = "0.0.1"
+dependencies = [
+ "document_contracts",
+ "dom",
+ "layout",
+ "scroll_events",
 ]
 
 [[package]]
@@ -1502,6 +1615,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "dom_parser"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "foundation",
+ "html",
+ "layout",
+ "parser_contracts",
+ "xml_parser",
+]
+
+[[package]]
 name = "dom_storage"
 version = "0.0.1"
 dependencies = [
@@ -1526,6 +1651,19 @@ name = "dpi"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
+
+[[package]]
+name = "drag_replay"
+version = "0.0.1"
+dependencies = [
+ "gfx",
+ "image_drag",
+ "image_resource",
+ "link_drag",
+ "paint_canvas",
+ "raster_contracts",
+ "record_drag",
+]
 
 [[package]]
 name = "drm"
@@ -2216,11 +2354,10 @@ version = "0.0.1"
 dependencies = [
  "document_parser",
  "dom",
- "foundation",
+ "dom_parser",
  "html",
  "layout",
  "parser_contracts",
- "xml_parser",
 ]
 
 [[package]]
@@ -2880,10 +3017,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "image_drag"
+version = "0.0.1"
+dependencies = [
+ "image_resource",
+ "paint_canvas",
+ "raster_contracts",
+]
+
+[[package]]
 name = "image_resource"
 version = "0.0.1"
 dependencies = [
  "memory_allocator",
+]
+
+[[package]]
+name = "image_scaler"
+version = "0.0.1"
+dependencies = [
+ "gfx",
+ "raster_contracts",
+ "skia",
 ]
 
 [[package]]
@@ -3624,6 +3779,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "link_drag"
+version = "0.0.1"
+dependencies = [
+ "paint_canvas",
+ "raster_contracts",
+ "skia",
+]
+
+[[package]]
 name = "linux-raw-sys"
 version = "0.4.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3719,6 +3883,28 @@ name = "log"
 version = "0.4.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
+
+[[package]]
+name = "main_compositor"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "canvas",
+ "cc_paint",
+ "compositor_tree",
+ "compositor_values",
+ "foundation",
+ "gfx",
+ "image_resource",
+ "layerize",
+ "memory_allocator",
+ "paint",
+ "raster",
+ "renderer",
+ "scroll_animation",
+ "software_renderer",
+ "viz_common",
+]
 
 [[package]]
 name = "matching"
@@ -4327,6 +4513,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
 
 [[package]]
+name = "opaque_raster"
+version = "0.0.1"
+dependencies = [
+ "gfx",
+ "paint_artifact",
+ "raster_contracts",
+]
+
+[[package]]
 name = "opus-decoder"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4453,6 +4648,28 @@ dependencies = [
  "scroll_snap",
  "serde_json",
  "style_values",
+]
+
+[[package]]
+name = "paint_canvas"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "bytemuck",
+ "canvas",
+ "cc_paint",
+ "font_engine",
+ "foundation",
+ "gfx",
+ "image_resource",
+ "paint",
+ "paint_artifact",
+ "paint_input_types",
+ "raster_contracts",
+ "raster_source",
+ "skia",
+ "style_values",
+ "viz_common",
 ]
 
 [[package]]
@@ -4642,6 +4859,18 @@ dependencies = [
  "paint_shape",
  "prepaint_data",
  "style_values",
+]
+
+[[package]]
+name = "paint_replay"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "display_list",
+ "gfx",
+ "paint_canvas",
+ "raster_contracts",
+ "raster_source",
 ]
 
 [[package]]
@@ -5296,22 +5525,45 @@ dependencies = [
 name = "raster"
 version = "0.0.1"
 dependencies = [
- "browser_tracing",
- "bytemuck",
+ "canvas",
+ "cc_paint",
+ "cc_raster",
+ "drag_replay",
+ "font_engine",
+ "gfx",
+ "image_resource",
+ "image_scaler",
+ "memory_allocator",
+ "paint_canvas",
+ "paint_replay",
+ "raster_contracts",
+ "skia",
+ "ui_surface",
+ "viz_common",
+]
+
+[[package]]
+name = "raster_contracts"
+version = "0.0.1"
+dependencies = [
  "canvas",
  "cc_paint",
  "cc_raster",
  "font_engine",
- "foundation",
  "gfx",
  "image_resource",
- "memory_allocator",
- "paint",
  "paint_artifact",
  "paint_input_types",
- "skia",
- "style_values",
  "viz_common",
+]
+
+[[package]]
+name = "raster_source"
+version = "0.0.1"
+dependencies = [
+ "gfx",
+ "opaque_raster",
+ "raster_contracts",
 ]
 
 [[package]]
@@ -5440,6 +5692,14 @@ dependencies = [
  "platform_web",
  "serde_json",
  "webapi",
+]
+
+[[package]]
+name = "record_drag"
+version = "0.0.1"
+dependencies = [
+ "paint_canvas",
+ "raster_contracts",
 ]
 
 [[package]]
@@ -5855,7 +6115,7 @@ dependencies = [
  "browser_tracing",
  "cssom",
  "display_values",
- "document",
+ "document_contracts",
  "document_resources",
  "dom",
  "dom_values",
@@ -5876,6 +6136,13 @@ name = "scroll_animation"
 version = "0.0.1"
 dependencies = [
  "scroll_snap",
+]
+
+[[package]]
+name = "scroll_events"
+version = "0.0.1"
+dependencies = [
+ "dom",
 ]
 
 [[package]]
@@ -6942,6 +7209,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
+name = "ui_surface"
+version = "0.0.1"
+dependencies = [
+ "cc_raster",
+ "gfx",
+ "raster_contracts",
+ "skia",
+]
+
+[[package]]
 name = "unicode-bidi"
 version = "0.3.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7363,6 +7640,16 @@ dependencies = [
 [[package]]
 name = "web_capabilities"
 version = "0.0.1"
+
+[[package]]
+name = "web_contents"
+version = "0.0.1"
+dependencies = [
+ "dom_storage",
+ "loader",
+ "navigation_history",
+ "url",
+]
 
 [[package]]
 name = "web_font"

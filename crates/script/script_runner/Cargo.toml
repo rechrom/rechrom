@@ -29,7 +29,7 @@ webapi = { path = "../webapi/webapi" }
 # The navigation window (LocalDOMWindow / FrameLoader / History services
 # behind Interaction's NavigationApi) over its Document and history values.
 interaction = { path = "../../interaction/interaction" }
-document = { path = "../../browser/document" }
+document_contracts = { path = "../../browser/document/document_contracts" }
 navigation_history = { path = "../../base/navigation_history" }
 weborigin = { path = "../../base/weborigin" }
 dom_values = { path = "../../base/dom_values" }

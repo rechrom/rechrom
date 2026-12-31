@@ -133,15 +133,33 @@ pub fn ApplyMutation(
     parse_fragment: impl FnOnce(
         &mut PersistentDocument,
         &DOMMutation,
-    ) -> Result<(usize, usize), DOMMutationError>,
+    ) -> Result<crate::Node, DOMMutationError>,
     turn: Option<&mut dyn MutationFocusTurn>,
 ) -> Result<(), DOMMutationError> {
-    let mut tree = SharedTree(owner, turn);
+    ApplyToTree(&mut SharedTree(owner, turn), mutation, parse_fragment)
+}
+
+/// A standalone host already has exclusive access to its arena. It uses
+/// the same validation, parser dispatch and replace steps as a Window.
+pub(crate) fn ApplyToTree(
+    tree: &mut impl TreeMutation,
+    mutation: &DOMMutation,
+    parse_fragment: impl FnOnce(
+        &mut PersistentDocument,
+        &DOMMutation,
+    ) -> Result<crate::Node, DOMMutationError>,
+) -> Result<(), DOMMutationError> {
     tree.Read(|d| ValidateDOMMutation(d, mutation, true))?;
     let target = tree.Read(|d| {
         d.FindNodeById(mutation.target_node_id)
             .expect("validated target")
     });
+    // Keep the parser's handle until the DOM transaction resolves it. No
+    // removal, focus callback or insertion runs on an invalid result.
+    let parse = |document: &mut PersistentDocument, request: &DOMMutation| {
+        let parsed = parse_fragment(document, request)?;
+        request.ParsedNodeIndex(document, parsed)
+    };
     match mutation.mutation_type {
         DOMMutationType::kSetPopoverOpen => {
             let lifecycle = tree.Read(|d| d.AttributeLifecycle().clone());
@@ -222,14 +240,17 @@ pub fn ApplyMutation(
         }
         DOMMutationType::kSetTextContent => {
             if let Some(units) = &mutation.utf16_value {
-                SetTextContent(&mut tree, target, units);
+                SetTextContent(tree, target, units);
             } else {
                 let units = mutation.value.encode_utf16().collect::<Vec<_>>();
-                SetTextContent(&mut tree, target, &units);
+                SetTextContent(tree, target, &units);
             }
         }
         DOMMutationType::kSetInnerHTML => {
-            let (target, fragment) = tree.Write(|d| parse_fragment(d, mutation))?;
+            // Element::SetInnerHTMLInternal (element.cc:9654-9690) chooses
+            // the template's content after parsing, never a parser-supplied target.
+            let fragment = tree.Write(|d| parse(d, mutation))?;
+            let target = tree.Read(|d| d.TemplateContents(target).unwrap_or(target));
             // ReplaceChildrenWithFragment → ContainerNode::RemoveChildren
             // (container_node.cc:1105-1125): one focus step, children only.
             tree.RemoveFocusedElementOfSubtree(target, true);
@@ -244,23 +265,23 @@ pub fn ApplyMutation(
             // insertion performs no connected removal lifecycle.
             tree.Write(|d| d.TakeAllChildren(fragment, target));
         }
-        DOMMutationType::kReplaceChild => ReplaceChild(&mut tree, target, mutation)?,
-        DOMMutationType::kInsertNodes => InsertNodes(&mut tree, target, mutation)?,
-        DOMMutationType::kNormalize => Normalize(&mut tree, target)?,
+        DOMMutationType::kReplaceChild => ReplaceChild(tree, target, mutation)?,
+        DOMMutationType::kInsertNodes => InsertNodes(tree, target, mutation)?,
+        DOMMutationType::kNormalize => Normalize(tree, target)?,
         DOMMutationType::kSetOuterHTML => {
             // Element::setOuterHTML (element.cc): parse with the parent as
             // context, then ReplaceChild(fragment, this).
             let Some(parent) = tree.Read(|d| d.Node(target).Parent()) else {
                 return Ok(());
             };
-            let parse = DOMMutation {
+            let request = DOMMutation {
                 mutation_type: DOMMutationType::kSetInnerHTML,
                 target_node_id: tree.Read(|d| d.Node(parent).Id()),
                 value: mutation.value.clone(),
                 utf16_value: mutation.utf16_value.clone(),
                 ..Default::default()
             };
-            let (_, fragment) = tree.Write(|d| parse_fragment(d, &parse))?;
+            let fragment = tree.Write(|d| parse(d, &request))?;
             let nodes = tree.Read(|d| d.Node(fragment).Children().to_vec());
             // The parser fragment is disconnected: moving its children out
             // runs no connected removal lifecycle.
@@ -281,14 +302,14 @@ pub fn ApplyMutation(
             // fragment before this (beforebegin), before the first child
             // (afterbegin), at the end (beforeend) or before the next
             // sibling (afterend).
-            let parse = DOMMutation {
+            let request = DOMMutation {
                 mutation_type: DOMMutationType::kSetInnerHTML,
                 target_node_id: mutation.source_node_id,
                 value: mutation.value.clone(),
                 utf16_value: mutation.utf16_value.clone(),
                 ..Default::default()
             };
-            let (_, fragment) = tree.Write(|d| parse_fragment(d, &parse))?;
+            let fragment = tree.Write(|d| parse(d, &request))?;
             let placement = tree.Read(|d| {
                 let node = d.Node(target);
                 match mutation.insertion {
@@ -326,18 +347,18 @@ pub fn ApplyMutation(
             });
         }
         DOMMutationType::kDeleteRangeContents => {
-            crate::range::DeleteContents(&mut tree, mutation.range.as_ref().unwrap())?;
+            crate::range::DeleteContents(tree, mutation.range.as_ref().unwrap())?;
         }
         // DOMParser::ParseFromStringWithoutTrustedTypes (dom_parser.cc:34-61):
         // the lent parser service creates the Document and builds its tree
         // (Document::SetContent); the new Document is detached, so nothing
         // else happens to the tree.
         DOMMutationType::kParseFromString => {
-            tree.Write(|d| parse_fragment(d, mutation))?;
+            tree.Write(|d| parse(d, mutation))?;
         }
         DOMMutationType::kInsertRangeNode => {
             crate::range::InsertNode(
-                &mut tree,
+                tree,
                 mutation.range.as_ref().unwrap(),
                 mutation.child_node_id,
             )?;

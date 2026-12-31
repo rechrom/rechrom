@@ -187,7 +187,7 @@ fn publication_and_restyle_follow_the_document_engine() {
                 {
                     let mut heap = foundation::LayoutHeapScope::new();
                     heap.DeferCollection();
-                    let owner = frame.document.borrow();
+                    let owner = frame.engines.document.borrow();
                     let mut layout = frame.Layout().borrow_mut();
                     {
                         let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
@@ -218,7 +218,7 @@ fn publication_and_restyle_follow_the_document_engine() {
                 }
             }
             let frame = main_document(&page.state);
-            let owner = frame.document.borrow();
+            let owner = frame.engines.document.borrow();
             let mut layout = frame.Layout().borrow_mut();
             let retained = layout.GetLayoutResult().unwrap().Handle().clone();
             let _heap = foundation::LayoutHeapScope::new();
@@ -249,7 +249,7 @@ fn scroll_dispatches_miss_rebuild_coverage_and_mixed_input_in_order() {
         let scroller = id(&page.state, "s");
         let sticky = id(&page.state, "sticky");
         let frame = main_document(&page.state);
-        let owner = frame.document.borrow();
+        let owner = frame.engines.document.borrow();
         let doc = owner.GetDocument();
         let scroll = |offset: Option<f64>, offset_only, refresh_cull_rect| {
             let mut heap = foundation::LayoutHeapScope::new();
@@ -338,7 +338,7 @@ fn omitting_publication_keeps_layout_clean_geometry_across_documents() {
             page.UpdateLayout(LayoutUpdateKind::Layout).unwrap();
             assert_eq!(geometry(&page.state, target)[0].width, width as f64);
             let frame = main_document(&page.state);
-            let owner = frame.document.borrow();
+            let owner = frame.engines.document.borrow();
             let mut layout = frame.Layout().borrow_mut();
             let publish = Until::PaintInputs(layout::lifecycle::PrePaintInputUpdate::Document);
             assert!(!layout.Update(owner.GetDocument(), publish).updated);

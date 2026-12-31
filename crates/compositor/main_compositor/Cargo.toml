@@ -1,0 +1,23 @@
+[package]
+name = "main_compositor"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+browser_tracing = { path = "../../base/tracing" }
+canvas = { path = "../../graphics/canvas/canvas" }
+cc_paint = { path = "../cc_paint" }
+compositor_tree = { path = "../compositor_tree" }
+compositor_values = { path = "../compositor_values" }
+foundation = { path = "../../base/foundation" }
+gfx = { path = "../../base/gfx" }
+image_resource = { path = "../../base/image_resource" }
+layerize = { path = "../../layerize/layerize" }
+memory_allocator = { path = "../../base/memory_allocator" }
+paint = { path = "../../paint/paint" }
+raster = { path = "../../graphics/raster/raster" }
+renderer = { path = "../../renderer/renderer" }
+software_renderer = { path = "../../renderer/software/software_renderer" }
+scroll_animation = { path = "../scroll_animation" }
+viz_common = { path = "../../viz/viz_common" }

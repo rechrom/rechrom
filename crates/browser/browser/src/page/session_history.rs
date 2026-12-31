@@ -162,7 +162,7 @@ impl FrameTree {
         };
         let loader = frame.Loader().GetDocumentLoader();
         loader.CommitHistoryTraversalWithoutScript(
-            &mut document.document.borrow_mut(),
+            &mut document.engines.document.borrow_mut(),
             &destination,
         );
         frame.session_history.borrow_mut().pending_history_restore = None;
@@ -437,7 +437,7 @@ impl LocalFrame {
             navigation,
             item,
             parent_load_type,
-            document.document.borrow().GetDocument(),
+            document.engines.document.borrow().GetDocument(),
         );
     }
 }

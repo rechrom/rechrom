@@ -282,7 +282,7 @@ fn page_and_output_share_selected_queries_across_documents() {
             let list = id(&page.state, "list");
             let option = id(&page.state, "last");
             let container = {
-                let owner = frame.document.borrow();
+                let owner = frame.engines.document.borrow();
                 let doc = owner.GetDocument();
                 let index = doc.FindNodeById(list).unwrap();
                 doc.Node(doc.SelectListboxElement(index).unwrap_or(index))
@@ -333,10 +333,10 @@ fn page_and_output_share_selected_queries_across_documents() {
 
             let tree = page.state.FrameTree();
             let observer_target = |node| {
-                let owner = frame.document.borrow();
+                let owner = frame.engines.document.borrow();
                 let doc = owner.GetDocument();
                 let handle = doc.NodeHandle(doc.FindNodeById(node).unwrap());
-                tree.EnsureIntersectionTarget(tree.root, &frame.document, doc, handle)
+                tree.EnsureIntersectionTarget(tree.root, &frame.engines.document, doc, handle)
                     .unwrap()
             };
             let scroller = observer_target(node);
@@ -348,7 +348,7 @@ fn page_and_output_share_selected_queries_across_documents() {
                 if flags != 0 {
                     let mut heap = foundation::LayoutHeapScope::new();
                     heap.DeferCollection();
-                    let owner = frame.document.borrow();
+                    let owner = frame.engines.document.borrow();
                     frame.Layout().borrow_mut().Apply(
                         owner.GetDocument(),
                         layout::mutation::LayoutMutation::ScrollOffset {

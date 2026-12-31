@@ -29,7 +29,7 @@ impl super::local_frame::LocalFrame {
         // targets only. Without a lazy-loaded auto-sized <img> target
         // (Document::ObserveForLazyLoadedAutoSizedImg) Blink has no such
         // observer, so no fragment walk runs.
-        if !doc.document.borrow().GetDocument().HasLazyLoadedAutoSizedImages() {
+        if !doc.engines.document.borrow().GetDocument().HasLazyLoadedAutoSizedImages() {
             return Ok(());
         }
         let mut trace = browser_tracing::span("lifecycle", "Page.ReconcileResponsiveAutoSizes");
@@ -62,7 +62,7 @@ impl super::local_frame::LocalFrame {
         loop {
             let widths = {
                 let _trace = browser_tracing::span("lifecycle", "Page.CollectResponsiveAutoSizes");
-                let owner = doc.document.borrow();
+                let owner = doc.engines.document.borrow();
                 let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
                 let layout = doc.Layout().borrow();
                 let Some(output) = layout.GetLayoutResult() else {
@@ -86,7 +86,7 @@ impl super::local_frame::LocalFrame {
             }
             let width_changed = {
                 let _trace = browser_tracing::span("lifecycle", "Page.PublishResponsiveAutoSizes");
-                let mut owner = doc.document.borrow_mut();
+                let mut owner = doc.engines.document.borrow_mut();
                 let document = owner.GetDocumentMut();
                 widths.into_iter().fold(false, |changed, (node, width)| {
                     document.SetResponsiveImageAutoSize(node, width) || changed
@@ -200,7 +200,7 @@ impl super::lifecycle::PageLifecycle<'_> {
             // Only document (SVG) images have per-container variants
             // (SVGImageForContainer); without one the walk finds nothing.
             if images.iter().any(|image| image.IsDocumentImage()) {
-                let _document_lease = LeaseLayoutDocument(&main.document);
+                let _document_lease = LeaseLayoutDocument(&main.engines.document);
                 let layout = main.Layout().borrow();
                 let output = layout
                     .GetLayoutResult()

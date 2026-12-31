@@ -4,18 +4,7 @@ use std::time::{Duration, Instant};
 
 use super::client::DisplaySchedulerDrawResult;
 
-// Source: components/viz/common/frame_sinks/begin_frame_args.cc:50-65
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct BeginFrameId {
-    pub source_id: u64,
-    pub sequence_number: u64,
-}
-
-impl BeginFrameId {
-    pub fn IsSequenceValid(self) -> bool {
-        self.sequence_number != 0
-    }
-}
+pub use viz_common::begin_frame::BeginFrameId;
 
 // Source: components/viz/service/display/display_scheduler.h:1-38
 // Source: components/viz/service/display/display_scheduler.cc:1-50

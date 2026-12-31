@@ -4,8 +4,9 @@
 pub use html::HTMLParserEngine;
 pub use parser_contracts::{
     DocumentParser, IDocumentParserEngine, IHTMLParserEngine, IXMLParserEngine,
-    ParserPreloadScanner, ScriptableDocumentParser, SelectedParser, XMLParserFactory,
+    ParserPreloadScanner, ScriptableDocumentParser, SelectedParser,
 };
+pub use xml_parser as xml_document_parser;
 pub use xml_parser::{XMLParserEngine, XML_PARSER};
 use std::io;
 
@@ -29,8 +30,8 @@ impl DocumentParserEngine {
 
 impl Default for DocumentParserEngine {
     fn default() -> Self {
-        if XML_PARSER.is_some() {
-            Self::new(Box::new(HTMLParserEngine), Box::new(XMLParserEngine))
+        if let Some(xml) = XML_PARSER {
+            Self::new(Box::new(HTMLParserEngine), Box::new(xml))
         } else {
             Self::HTMLOnly(Box::new(HTMLParserEngine))
         }

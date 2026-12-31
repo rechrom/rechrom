@@ -33,7 +33,7 @@ fn svg_presentation_transform_and_fill_reach_document_paint_record() {
         let frame = decoder
             .create(
                 99,
-                Arc::from(svg.as_slice()),
+                svg.as_slice(),
                 "image/svg+xml",
                 &ContainerKey::new(220, 190, 1.0, 1.0),
             )
@@ -82,7 +82,7 @@ fn changed_samples_publish_new_immutable_records_without_zero_time_churn() {
         let mut decoder = browser::CreateSVGImageDecoderWithEnvironment(&registry, &constraints);
         let container = ContainerKey::new(64, 32, 1.0, 1.0);
         let mut created = decoder
-            .create(7, Arc::from(SVG), "image/svg+xml", &container)
+            .create(7, SVG, "image/svg+xml", &container)
             .unwrap();
         let unchanged = created
             .image
@@ -132,7 +132,7 @@ fn container_configuration_versions_the_record_cache_key() {
         let mut decoder = browser::CreateSVGImageDecoderWithEnvironment(&registry, &constraints);
         let initial = ContainerKey::new(64, 32, 1.0, 1.0);
         let mut created = decoder
-            .create(9, Arc::from(RESPONSIVE_SVG), "image/svg+xml", &initial)
+            .create(9, RESPONSIVE_SVG, "image/svg+xml", &initial)
             .unwrap();
         let resized = ContainerKey::new(128, 64, 1.0, 2.0);
         let effects = created
@@ -185,7 +185,7 @@ fn svg_user_agent_rules_survive_repeated_isolated_document_lifecycles() {
         ] {
             let container = ContainerKey::new(220, 190, 1.0, 1.0);
             let mut created = decoder
-                .create(100, Arc::from(svg.as_slice()), "image/svg+xml", &container)
+                .create(100, svg.as_slice(), "image/svg+xml", &container)
                 .unwrap();
             let check = |frame: &image_resource::DocumentImageFrame| {
                 let record = paint::artifact::downcast_document_paint_record::<

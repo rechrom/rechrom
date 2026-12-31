@@ -15,7 +15,14 @@ pub use animation::embedder::{
     CSSTransitionEngine, ICSSTransitionEngine, WebAnimationEngine, IWebAnimationEngine,
     CompositorAnimationPlanningEngine, ICompositorAnimationPlanningEngine,
 };
-pub use document::{engine::IDocumentEngine, DocumentEngine};
+pub use document::{
+    CSSAnimationEventEngine, DOMParserEngine, DocumentAnimationEngine, DocumentComponents,
+    DocumentEngine, DocumentMutationEngine, DocumentScrollEngine, HTMLDocumentParserEngine,
+    HTMLFragmentParserEngine, ICSSAnimationEventEngine, IDOMParserEngine, IDocumentAnimationEngine,
+    IDocumentEngine, IDocumentMutationEngine, IDocumentScrollEngine, IHTMLDocumentParserEngine,
+    IHTMLFragmentParserEngine, IMarkupParserEngine, IScrollEventEngine, IXMLParserEngine,
+    MarkupParserEngine, ScriptableDocumentParser, ScrollEventEngine, XMLParserEngine,
+};
 pub use loader::fetch::{default_resource_fetch_engine, IResourceFetchEngine, ResourceFetchContext};
 pub use loader::{
     default_document_loader_engine, default_loader_engine, document_loader_with_parser,
@@ -125,7 +132,19 @@ pub mod compositing {
         TileTaskEngine, TileTaskMembership, TreePriority,
     };
 }
-pub use raster::{execution::engine::IRasterEngine, RasterEngine};
+pub use raster::{default_raster_components, IRasterEngine, RasterComponents, RasterEngine};
+pub mod raster_engines {
+    pub use raster::{
+        default_drag_replay, ContentDisplayItemList, CpuPaintCanvas, DisplayListEngine,
+        DocumentPaintRecord, DragImageSource, DragRecord, DragReplayEngine, DragSnapshots,
+        DragTarget, DragText, FontRenderSettings, IDisplayListEngine, IDragReplayEngine,
+        IImageDragEngine, IImageScaler, ILinkDragEngine, IOpaqueRasterEngine, IRasterSourceEngine,
+        IRecordDragEngine, ITilePlaybackEngine, IUiSurfaceEngine, ImageDragEngine,
+        ImageScalerEngine, LinkDragEngine, OpaqueRasterEngine, OpaqueRasterRects,
+        PaintReplayEngine, RasterCanvas, RasterPlayback, RasterPlaybackParams, RasterSourceEngine,
+        RecordDragEngine, ReplayFonts, SourcePlayback, TileTarget, UiSurfaceEngine,
+    };
+}
 pub use page::{MainCompositor as CompositorEngine, NewPageRasterEngine};
 pub use viz::{embedder as viz_engines, IVizEngine, VizEngine};
 pub use renderer::{IRendererEngine, RendererEngine};
@@ -150,7 +169,7 @@ pub mod web_modules {
     pub use crate::web_features::DedicatedWorker;
     pub use webapi::modules::{WebApiModules, Canvas2D, CanvasEncoding, ImageBitmap, ImageData, OffscreenCanvas, DOMGeometry, FontLoading, HTMLMedia, IndexedDB, PerformanceTimeline, StreamPipes, SVGDOM, URLPattern, WebAnimations, WebAudio, WebGL, WebGPU, XPath};
 }
-pub mod dom_mutation;
+pub use script_runner::dom_mutation;
 mod form_submission;
 mod image_bitmap_service;
 #[cfg(test)]
@@ -158,18 +177,16 @@ mod incremental_style_tests;
 mod markup_sanitization;
 pub mod mouse_wheel_phase_handler;
 mod display_engines;
+pub use main_compositor::LayerTreeViewDelegate;
 pub use display_engines::{DisplayEngines, DisplayRenderer, SynchronousEngines};
 pub mod page;
 pub use page::{
-    default_page_paint, parse_html, BrowserLoader, DocumentEngines, MainCompositor, CompositorHost,
+    default_page_compositor, default_page_paint, parse_html, BrowserLoader, DocumentEngines, MainCompositor, CompositorHost,
     FrameTarget, WebFrameWidget,
     InteractionModule, Page, PageConfig, PageLayout, PageLoader, ICompositorEngine,
     PagePaint, PagePreferences, PageRendering, PageStyle, ScriptConfig,
     SnapshotCompositor, SnapshotFrame, SnapshotFrameBuilder,
 };
-pub mod navigation_controller;
-pub mod web_contents;
-pub use web_contents::WebContents;
 #[cfg(test)]
 mod page_parser_invalidation_tests;
 #[cfg(test)]
@@ -186,26 +203,7 @@ mod table_layout_tests;
 mod test_thread;
 
 
-// Shared Layout registry; missing source package slots retain source
-// capability errors, and are not replaced with generic boxes.
-pub fn CreateLayoutRegistry() -> LayoutRegistry {
-    use layout::registry::{SvgLayoutEngine, SvgTextAttributesEngine, SvgTextLayoutEngine};
-
-    layout::CreateLayoutRegistry(layout::LayoutOptions {
-        svg: foundation::WEB_MODULES.svg.map(|_| {
-            std::sync::Arc::new(SvgLayoutEngine::new(
-                Box::new(paint_skia::svg_shape_path::CreateSvgShapePath),
-                Box::new(SvgTextAttributesEngine),
-                Box::new(SvgTextLayoutEngine),
-            )) as std::sync::Arc<dyn layout::registry::ISvgLayoutEngine>
-        }),
-        geometry: layout::registry::LayoutGeometry {
-            shape_coverage: Some(std::sync::Arc::new(paint_skia::shape_coverage::ShapeCoverageEngine)),
-            path_measure: Some(std::sync::Arc::new(layout::registry::PathMeasureEngine)),
-        },
-        ..Default::default()
-    })
-}
+pub use document_engines::CreateLayoutRegistry;
 
 #[cfg(test)]
 #[test]

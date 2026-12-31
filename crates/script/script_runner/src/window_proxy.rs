@@ -17,7 +17,7 @@
 //! (ShouldAllowAccessTo 172-214).
 #![allow(non_snake_case)]
 
-use document::engine::IDocumentEngine;
+use document_contracts::IDocumentEngine;
 use javascript::javascript_runtime::{
     HostResult, HostValue, JavaScriptExceptionKind, JavaScriptHostRuntime,
     JavaScriptNativeFunction, JavaScriptRealm,

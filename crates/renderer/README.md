@@ -27,6 +27,7 @@ IRendererEngine<T> = RendererEngine<T>
    ├─ IQuadOrderEngine = QuadOrderEngine
    └─ RendererBackend<Target = T> = SoftwareRenderer
       ├─ IPicturePlaybackEngine = PicturePlaybackEngine
+      │  └─ IDisplayListEngine = DisplayListEngine (Raster)
       ├─ IRenderPassFilterEngine = RenderPassFilterEngine
       └─ IVideoSamplingEngine = VideoSamplingEngine
 ```
@@ -69,7 +70,7 @@ fn display(fonts: raster::FontRenderSettings) -> Box<dyn IRendererEngine<RenderT
     };
     let culler = OcclusionEngine::new(settings.occlusion_culler_settings.clone());
     let backend = SoftwareRenderer::new(
-        Box::new(PicturePlaybackEngine::new(fonts)),
+        Box::new(PicturePlaybackEngine::new(fonts, Box::new(raster::DisplayListEngine))),
         Box::new(RenderPassFilterEngine::default()),
         Box::new(VideoSamplingEngine),
     );
@@ -88,9 +89,10 @@ renderer type parameter changes from the backend to its target. Replace
 `renderer_skia::RendererSkiaBackend` with `software_renderer::SoftwareRenderer`
 and import target and surface types from `software_renderer`. Existing
 `DirectRendererEngine::new` callers insert a planner before the quad walk.
-Move the font settings from `SoftwareRenderer::new` to
-`PicturePlaybackEngine::new` and supply the selected filter engine before
-the video sampler. The visible display uses the raster service's font
+Pass the font settings and a boxed `raster::IDisplayListEngine` to
+`PicturePlaybackEngine::new`. It lends that receiver to the outer list and
+its scrolling children. Supply the selected filter engine before the video
+sampler. The visible display uses the raster service's font
 settings. Each copy uses `SoftwareRenderer::default()`, which supplies
 default fonts and fresh services through the same constructor.
 
@@ -103,7 +105,7 @@ existing passes. It follows Chromium's [backing and scissor calculations](https:
 The backend owns the pixels and identifies passes that can be drawn
 directly by their consumers.
 
-1. The [window](../browser/browser_app/src/display.rs) and
+1. The [window](../browser/browser_window/src/controller/display.rs) and
    [synchronous presenter](../browser/browser/src/page/synchronous_presenter/present.rs)
    submit a target to their resident renderer. The direct renderer validates
    it before the culler can change any quad. The culler borrows the aggregate
@@ -127,11 +129,17 @@ directly by their consumers.
    frame, discards partially written backings and forces a full redraw on
    the next call. The caller supplies a new target and withholds `DidDraw`
    for the failed frame. Dropping the renderer releases its child engines.
-5. [Tab copies](../browser/browser_app/src/display/tab_frames.rs) draw a
+5. [Tab copies](../browser/browser_window/src/controller/display/tab_frames.rs) draw a
    separate `AggregateForCopy` transaction without consuming window damage
    or presentation feedback.
 
 ## Software drawing
+
+For readback, the [window](../browser/browser_window/src/controller/window_surface.rs)
+selects the page, toolbar or entire output. It passes the mapped buffer's
+format and stride to [`readback_rgba`](software/software_renderer/src/target.rs).
+The renderer validates the rows, skips padding and returns packed RGBA bytes.
+Only BGRX forces the alpha channel to 255.
 
 The [backend](software/software_renderer/src/engine.rs) owns the target,
 pass bitmaps and draw services. Its private [draw queue](software/software_renderer/src/drawing.rs)

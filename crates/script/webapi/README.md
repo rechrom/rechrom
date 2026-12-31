@@ -133,6 +133,10 @@ document wake can use the same features. Low-level callers can provide
   `RECHROM_WEB_CANVAS_ENCODING`. Setting one to zero also omits its dependents.
 - `web_modules::HTMLMedia` installs HTMLMediaElement playback, TextTrackList,
   MediaError, TimeRanges, video playback quality and video frame callbacks.
+  Each track element exposes a TextTrack with live metadata and mode.
+  The media element lists its child tracks in tree order and keeps cue list
+  identity across mode changes. WebVTT loading, cue mutation and subtitle
+  rendering remain unimplemented.
   The Window owns the player task source and rebinds it on Document reuse.
   Set `RECHROM_WEB_HTML_MEDIA=0` to omit the module at build time.
   Core HTML retains audio and video element creation, reflected attributes

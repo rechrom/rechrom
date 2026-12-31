@@ -62,7 +62,7 @@ impl interaction::embedder::frame::doors::FrameScheduler for LocalFrameScheduler
         let page = frame_owner.Page().ok_or_else(detached)?;
         let doc = self.Document().ok_or_else(detached)?;
         let key = {
-            let owner = doc.document.borrow();
+            let owner = doc.engines.document.borrow();
             let document = owner.GetDocument();
             document.IsActive().then(|| document.RootHandle())
         }

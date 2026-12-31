@@ -24,6 +24,8 @@ pub fn options() -> platform::ContextOptions {
         http: platform::NetworkTransport::pooled(Arc::new(platform_http::Sockets)),
         fonts: platform::font::Fonts::new(NativeFontProvider),
         input: input_preferences(),
+        // third_party/blink/public/common/web_preferences/web_preferences.h:163-164.
+        desktop_maximum_page_scale: if cfg!(target_os = "macos") { 3.0 } else { 4.0 },
         theme: renderer_theme(),
         compositor: compositor_preferences(),
         user_agent: Default::default(),
@@ -65,7 +67,7 @@ pub fn font_services() -> platform::font::FontServices {
         decoded_allocator: Default::default(),
         engines: font_engine::embedder::FontComponents {
             #[cfg(any(target_vendor = "apple", windows))]
-            raster: Some(Arc::new(raster::SkiaFontBackendFactory::new(render))),
+            raster: Some(Arc::new(raster::FontRasterBackendFactory::new(render))),
             ..Default::default()
         },
         web_fonts: Some(Arc::new(web_font::WebFontEngine)),

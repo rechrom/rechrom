@@ -9,10 +9,7 @@ use dom::{UserInteractionState, DOM};
 use foundation::LifecycleInvalidation;
 use std::{cell::RefCell, rc::Rc};
 
-fn no_fragment(
-    _: &mut PersistentDocument,
-    _: &DOMMutation,
-) -> Result<(usize, usize), DOMMutationError> {
+fn no_fragment(_: &mut PersistentDocument, _: &DOMMutation) -> Result<dom::Node, DOMMutationError> {
     unreachable!("no innerHTML mutation in these tests")
 }
 
@@ -88,13 +85,14 @@ fn set_attribute_applies_in_place_and_invalidates_style_only() {
             .map(|attribute| attribute.value.clone()),
         Some("after".to_string())
     );
-    // Attribute changes keep geometry until the computed-style diff.
+    // Class changes keep geometry until the computed-style diff. CSS images
+    // follow style resolution, so class does not request image discovery.
     assert_eq!(
         effects.invalidation,
         LifecycleInvalidation {
             style: true,
             active_style_sheets: true,
-            image_sources: true,
+            image_sources: false,
             ..LifecycleInvalidation::NONE
         }
     );

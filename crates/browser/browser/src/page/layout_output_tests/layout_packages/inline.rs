@@ -267,7 +267,7 @@ fn combined_digits_keep_their_horizontal_font_after_rebinding() {
 fn read_mapping(page: &Page) {
     let main = main_document(&page.state);
     let text = {
-        let owner = main.document.borrow();
+        let owner = main.engines.document.borrow();
         let doc = owner.GetDocument();
         (0..doc.NodeCount())
             .map(|i| doc.Node(i))
