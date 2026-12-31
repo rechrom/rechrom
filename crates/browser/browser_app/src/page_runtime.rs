@@ -3248,6 +3248,10 @@ impl WebLocalFrameClient for Client {
         self.inspector.load_event_fired();
     }
     fn DidFail(&mut self, message: &str) {
+        // A script interrupted during document loading can unwind here too.
+        if self.reporter.terminate_script.load(Ordering::Acquire) {
+            return;
+        }
         self.reporter.emit(
             self.reporter
                 .event("navigation", "error", message.into(), None),
