@@ -47,7 +47,7 @@ extern "C" {
         italic: bool,
         scalar: u32,
         out: *mut f32,
-    );
+    ) -> f32;
     pub(super) fn mask(
         css: *const u8,
         len: usize,
@@ -244,14 +244,14 @@ struct Strike {
 }
 
 impl Strike {
-    fn metrics(&self, scalar: u32) -> [f32; 5] {
+    fn metrics(&self, scalar: u32) -> ([f32; 5], f32) {
         let css = &self.face.css;
         let s = &self.face.selection;
         let mut out = [0.; 5];
         if !self.face.ensure_registered() {
-            return out;
+            return (out, 0.);
         }
-        unsafe {
+        let leading = unsafe {
             measure(
                 css.as_ptr(),
                 css.len(),
@@ -262,9 +262,9 @@ impl Strike {
                 s.italic,
                 scalar,
                 out.as_mut_ptr(),
-            );
-        }
-        out
+            )
+        };
+        (out, leading)
     }
 }
 
@@ -300,7 +300,7 @@ impl SkScalerContextVirtual for Strike {
                 result.maskFormat = Format::kARGB32_Format;
             }
         }
-        let [advance, l, t, r, b] = self.metrics(self.face.scalar(g.getGlyphID()));
+        let ([advance, l, t, r, b], _) = self.metrics(self.face.scalar(g.getGlyphID()));
         result.neverRequestPath = true;
         result.advance = self.matrix.mapPoint(SkPoint::make(advance, 0.));
         if r > l && b > t {
@@ -382,15 +382,21 @@ impl SkScalerContextVirtual for Strike {
     }
 
     unsafe fn generateFontMetrics(&mut self, out: &mut SkFontMetrics) {
-        let [ascent, descent, x, cap, avg] = if let Some(data) = &self.face.data {
+        // Blink SimpleFontData::PlatformInit (platform/fonts/simple_font_data.cc:
+        // 168-176 at 6c1d401f) rounds ascent, descent and leading independently.
+        // Keep the line gap out of glyph bounds and the alphabetic baseline.
+        let ([ascent, descent, x, cap, avg], leading) = if let Some(data) = &self.face.data {
             let metric = |key| data.font.Metric(key).unwrap_or(0.) as f32 * self.size;
-            [
-                metric(FontMetric::kHorizontalAscender),
-                -metric(FontMetric::kHorizontalDescender),
-                metric(FontMetric::kXHeight),
-                metric(FontMetric::kCapHeight),
-                0.,
-            ]
+            (
+                [
+                    metric(FontMetric::kHorizontalAscender),
+                    -metric(FontMetric::kHorizontalDescender),
+                    metric(FontMetric::kXHeight),
+                    metric(FontMetric::kCapHeight),
+                    0.,
+                ],
+                metric(FontMetric::kHorizontalLineGap),
+            )
         } else {
             self.metrics(0)
         };
@@ -406,7 +412,7 @@ impl SkScalerContextVirtual for Strike {
             fMaxCharWidth: 0.,
             fXMin: 0.,
             fXMax: 0.,
-            fLeading: 0.,
+            fLeading: leading,
             fUnderlineThickness: 0.,
             fUnderlinePosition: 0.,
             fStrikeoutThickness: 0.,

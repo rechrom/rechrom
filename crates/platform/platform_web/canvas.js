@@ -5,6 +5,34 @@ export { createTextInput };
 // Use a stable origin for frame and input timestamps sent to the workers.
 const timeOrigin = performance.timeOrigin;
 
+// TextMetrics has the font box but no line gap. CSS Values §6.1.1 defines
+// 1lh with line-height:normal from the first available font alone. Read the
+// computed length without laying out text or inheriting the host's styles.
+function fontLineHeight(canvas, { font, lang, result }) {
+  let height = 0, host;
+  try {
+    const doc = canvas.ownerDocument;
+    if (!doc?.defaultView || !doc.fonts.check(font, 'Hg')) return;
+    host = doc.createElement('span');
+    host.style.setProperty('display', 'none', 'important');
+    const probe = doc.createElement('span');
+    probe.style.cssText = 'all:initial;display:none;height:1lh';
+    probe.style.font = font;
+    if (!probe.style.height || !probe.style.font) return;
+    probe.lang = lang;
+    host.attachShadow({ mode: 'closed' }).append(probe);
+    canvas.append(host);
+    const value = doc.defaultView.getComputedStyle(probe).height;
+    if (value.endsWith('px')) height = Math.round(parseFloat(value));
+  } catch {
+    // Detached canvases and hosts without CSS font measurements use the box.
+  } finally {
+    host?.remove();
+    Atomics.store(result, 0, height);
+    Atomics.notify(result, 0);
+  }
+}
+
 // The default transport only receives anonymous same-origin GETs. A custom
 // transport gets one prepared HTTP exchange, including duplicate fields.
 const localFetch = {
@@ -461,6 +489,7 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
           if (signal.aborted && !workers.size) finishShutdown(true);
           return;
         case 'audioFile': decodeAudioFile(m.port); return;
+        case 'fontLineHeight': fontLineHeight(canvas, m); return;
         case 'images': case 'video': case 'audio': connectCodec(m.type, m.port); return;
         case 'error': workerFailed(m.phase, m.message, m.stack); return;
       }
@@ -544,7 +573,8 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
       }
     };
     try {
-      worker.postMessage({ type: 'boot', module, inspectionModule, memory, counters, fonts: !!fonts, ...options });
+      worker.postMessage({ type: 'boot', module, inspectionModule, memory, counters,
+        fonts: !!fonts, fontLineHeight: !!fonts && CSS.supports('height', '1lh'), ...options });
     } catch (error) {
       workerFailed('boot', String(error), error.stack);
     }

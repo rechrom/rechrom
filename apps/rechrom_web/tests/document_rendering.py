@@ -15,6 +15,7 @@ body { margin:0 }
 #tile { background:url(http://render.test//icons/tile.png); height:40px }
 #menu { display:none }
 #sample { font:20px ui-sans-serif, system-ui, sans-serif }
+#lines { font:16px Helvetica, sans-serif }
 </style>
 <div id=tile></div>
 <div id=menu><img loading=lazy width=32 height=32 src="/badge.png"></div>
@@ -22,6 +23,7 @@ body { margin:0 }
 <p><center>Release<p><font size="+2" id=large>Version</font>
 <p><font size="-1px" id=small>Date</font></center>
 <span id=sample>Wiim 123</span>
+<div id=lines>News<br>Second line<br>Third line</div>
 <script>
 function report() {
   const byId = id => document.getElementById(id);
@@ -32,7 +34,8 @@ function report() {
     byId('large').parentElement.parentElement.tagName,
     getComputedStyle(byId('large')).fontSize,
     getComputedStyle(byId('small')).fontSize,
-    width === sample.getBoundingClientRect().width
+    width === sample.getBoundingClientRect().width,
+    byId('lines').getBoundingClientRect().height
   ];
   fetch('/result?' + encodeURIComponent(JSON.stringify(result)));
 }
