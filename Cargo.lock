@@ -441,6 +441,7 @@ dependencies = [
 name = "browser_tracing"
 version = "0.0.1"
 dependencies = [
+ "getrandom 0.4.3",
  "libc",
  "serde",
  "serde_json",
@@ -716,7 +717,6 @@ dependencies = [
  "compositor_trees",
  "compositor_values",
  "foundation",
- "getrandom 0.4.3",
  "gfx",
  "image_resource",
  "layerize_commit",

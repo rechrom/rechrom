@@ -106,12 +106,8 @@ impl SchedulerServices for EngineSchedulerHost {
         self.events.Emit(event.category, format!("{event:?}"));
     }
     fn ShouldRecordSubsampledMetric(&self, probability: f64) -> bool {
-        assert!((0.0..=1.0).contains(&probability));
-        // Independent native sampling, not a fabricated fixed metric decision.
-        let mut bytes = [0u8; 8];
-        getrandom::fill(&mut bytes).expect("native metric sampling entropy");
-        let uniform = (u64::from_ne_bytes(bytes) >> 11) as f64 / ((1u64 << 53) as f64);
-        uniform < probability
+        // cc/scheduler/scheduler.cc:871, scheduler_state_machine.cc:1303.
+        browser_tracing::metrics::ShouldRecordSubsampledMetric(probability)
     }
     fn HistogramBoolean(&self, name: &'static str, value: bool) {
         self.events
