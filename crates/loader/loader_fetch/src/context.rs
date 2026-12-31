@@ -265,7 +265,7 @@ impl ResourceFetchContext {
         if !self.active.get() {
             return Err(io::Error::other("resource engine is cancelled"));
         }
-        self.decode.DecodeFont(bytes)
+        web_font::WebFontDecoder::new(self.decode.FontServices().codec).Decode(bytes)
     }
 
     pub(crate) fn DownloadedBitmap(
@@ -482,8 +482,24 @@ impl ResourceFetchContext {
 
     /// FontResource's web-font decode on the shared decode service, woken
     /// through this Document's fetcher.
-    pub fn BeginFontDecode(&self, bytes: Vec<u8>) -> crate::decode::DecodeJob<Vec<u8>> {
-        self.decode.BeginFontDecode(self.decode_wake.clone(), bytes)
+    /// FontResource::BackgroundFontProcessor::DecodeOnBackgroundThread,
+    /// font_resource.cc:197–226. The same WebFontDecoder validates binary
+    /// FontFace and downloaded data, including an injected backend's result.
+    pub fn BeginFontDecode(
+        &self,
+        bytes: Vec<u8>,
+    ) -> io::Result<crate::decode::DecodeJob<Vec<u8>>> {
+        if !self.active.get() {
+            return Err(io::Error::other("resource engine is cancelled"));
+        }
+        let services = self.decode.FontServices();
+        let decoder = web_font::WebFontDecoder::new(services.codec);
+        Ok(crate::decode::DecodeJob::start(
+            services.executor.unwrap_or(&executor::InlineExecutor),
+            self.decode_wake.clone(),
+            "FontDecode",
+            move || decoder.Decode(bytes),
+        ))
     }
 
     pub fn DecodeImage(

@@ -153,10 +153,13 @@ fn fetcher(backend: Rc<RefCell<dyn URLLoader>>) -> DocumentResourceFetcher {
 fn fetcher_with_document(
     backend: Rc<RefCell<dyn URLLoader>>,
 ) -> (DocumentResourceFetcher, Rc<RefCell<DOM>>) {
-    let decode = Rc::new(loader::fetch::decode::DecodeEngine::WithDecoders(
-        Rc::new(RefCell::new(Images)),
-        Rc::new(RefCell::new(DocumentImages)),
-    ));
+    use loader::fetch::decode::{default_decode_engine, DecodeServices, WebFontEngine};
+    let decode = default_decode_engine(DecodeServices {
+        bitmap_decoder: Some(Rc::new(RefCell::new(Images))),
+        document_image_decoder: Some(Rc::new(RefCell::new(DocumentImages))),
+        web_fonts: Some(std::sync::Arc::new(WebFontEngine)),
+        ..Default::default()
+    });
     let resources = loader::fetch::default_resource_fetch_engine(loader::fetch::ResourceFetchContext::new(
         backend,
         decode,

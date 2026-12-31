@@ -3687,7 +3687,7 @@ fn blank_rust_strings(code: &str) -> String {
 /// FrameLoader is its LocalFrame's, every Document's Window its
 /// FrameDocument's, and every frame's WebLocalFrameClient binding its
 /// LocalFrameClientImpl's; `struct Page` and `struct PageState` name none of
-/// them. The concrete LoaderEngine and ResourceFetcher and construction
+/// them. The concrete LoaderEngine, ResourceFetcher, DecodeEngine and construction
 /// of DocumentLoader stay inside `crates/loader`, even in standalone parsing.
 #[test]
 fn browser_page_owns_no_loader_or_script() {
@@ -3746,7 +3746,7 @@ fn browser_page_owns_no_loader_or_script() {
         {
             offenders.push(format!("{}: names the concrete script pipeline", path.display()));
         }
-        for implementation in ["LoaderEngine", "ResourceFetcher"] {
+        for implementation in ["LoaderEngine", "ResourceFetcher", "DecodeEngine"] {
             if names_identifier(&code, implementation) {
                 offenders.push(format!("{}: names {implementation} outside crates/loader", path.display()));
             }

@@ -156,12 +156,15 @@ fn body() {
         root: root.clone(),
         trace: trace.clone(),
     }));
-    let decode = Rc::new(loader::fetch::decode::DecodeEngine::WithDecoders(
-        Rc::new(RefCell::new(SkiaImageDecoder)),
-        Rc::new(RefCell::new(crate::CreateSVGImageDecoder(
+    use loader::fetch::decode::{default_decode_engine, DecodeServices, WebFontEngine};
+    let decode = default_decode_engine(DecodeServices {
+        bitmap_decoder: Some(Rc::new(RefCell::new(SkiaImageDecoder))),
+        document_image_decoder: Some(Rc::new(RefCell::new(crate::CreateSVGImageDecoder(
             &crate::CreateLayoutRegistry(),
-        ))),
-    ));
+        )))),
+        web_fonts: Some(std::sync::Arc::new(WebFontEngine)),
+        ..Default::default()
+    });
     let resource_engine = loader::fetch::default_resource_fetch_engine(loader::fetch::ResourceFetchContext::new(
         loader.clone(),
         decode,

@@ -20,6 +20,14 @@ pub fn default_decode_engine(services: DecodeServices) -> Rc<dyn IDecodeEngine> 
     Rc::new(DecodeEngine::WithServices(services))
 }
 
+/// FontResource::BackgroundFontProcessor (font_resource.cc:81–109,
+/// 197–226). The engine selects the codec and the task runner. The
+/// requesting fetch context submits the work and validates its output.
+pub struct FontDecodeServices<'a> {
+    pub codec: Option<Arc<dyn IWebFontEngine>>,
+    pub executor: Option<&'a dyn executor::Executor>,
+}
+
 /// One instance per Page. Byte jobs may run on the executor. A document
 /// image is installed synchronously under the supplied id before either
 /// image entry point returns (SVGImageChromeClient, svg_image_chrome_client.cc:
@@ -40,12 +48,9 @@ pub trait IDecodeEngine {
         &self,
         resource_id: ImageId,
     ) -> Option<Rc<dyn image_resource::ImageBitmapProvider>>;
-    /// Binary FontFace and FontResource share the same validation policy
-    /// (font_resource.cc:81–109,180–236).
-    fn DecodeFont(&self, bytes: Vec<u8>) -> io::Result<Vec<u8>>;
+    fn FontServices(&self) -> FontDecodeServices<'_>;
     /// Read each job's wake slot on completion. A document may have
     /// detached while other users of the same engine remain active.
-    fn BeginFontDecode(&self, wake: DecodeWakeSlot, bytes: Vec<u8>) -> DecodeJob<Vec<u8>>;
     fn BeginImageDecode(
         &self,
         wake: DecodeWakeSlot,

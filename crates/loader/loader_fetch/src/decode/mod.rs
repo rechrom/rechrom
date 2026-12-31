@@ -7,7 +7,7 @@
 //! explicit timeline mutations, then routes the immutable effects.
 
 mod assembly;
-pub use assembly::{default_decode_engine, DecodeServices, IDecodeEngine};
+pub use assembly::{default_decode_engine, DecodeServices, FontDecodeServices, IDecodeEngine};
 mod job;
 pub use job::{DecodeJob, DecodeWakeSlot, Wake};
 pub use web_font::{IWebFontEngine, WebFontEngine};
@@ -110,7 +110,7 @@ pub struct DecodeEngine {
     background_bitmap: Option<BitmapDecoderFactory>,
     bitmap_decoder: Option<Rc<RefCell<dyn ImageDecoder>>>,
     document_image_decoder: Option<Rc<RefCell<dyn DocumentImageDecoder>>>,
-    web_font_decoder: web_font::WebFontDecoder,
+    web_fonts: Option<Arc<dyn IWebFontEngine>>,
     document_images: RefCell<BTreeMap<ImageId, ActiveDocumentImage>>,
     bitmap_rasterizer: Option<Rc<dyn image_resource::ImageBitmapRasterizer>>,
 }
@@ -153,7 +153,7 @@ impl DecodeEngine {
 
     pub fn WithServices(services: DecodeServices) -> Self {
         let mut engine = Self {
-            web_font_decoder: web_font::WebFontDecoder::new(services.web_fonts),
+            web_fonts: services.web_fonts,
             bitmap_decoder: services.bitmap_decoder,
             document_image_decoder: services.document_image_decoder,
             execution: None,
@@ -370,25 +370,11 @@ impl IDecodeEngine for DecodeEngine {
         }))
     }
 
-    fn DecodeFont(&self, bytes: Vec<u8>) -> io::Result<Vec<u8>> {
-        self.web_font_decoder.Decode(bytes)
-    }
-
-    /// Each Begin* takes the requesting Document's wake slot: the decode
-    /// service is shared by every Document of the Page (ResourceFetcher::
-    /// ForDocument), but a completion is posted to the task runner of the
-    /// ResourceFetcher that started it (ResourceFetcher::GetTaskRunner,
-    /// resource_fetcher.h:184-185), so one Document's teardown
-    /// (ResourceFetcher::ClearContext, resource_fetcher.cc:2343-2372) never
-    /// silences another's completions.
-    fn BeginFontDecode(&self, wake: DecodeWakeSlot, bytes: Vec<u8>) -> DecodeJob<Vec<u8>> {
-        let inline = executor::InlineExecutor;
-        let executor: &dyn executor::Executor = self
-            .execution
-            .as_ref()
-            .map_or(&inline, |executor| executor.as_ref());
-        let decoder = self.web_font_decoder.clone();
-        DecodeJob::start(executor, wake, "FontDecode", move || decoder.Decode(bytes))
+    fn FontServices(&self) -> FontDecodeServices<'_> {
+        FontDecodeServices {
+            codec: self.web_fonts.clone(),
+            executor: self.execution.as_deref(),
+        }
     }
 
     fn BeginImageDecode(
@@ -794,6 +780,17 @@ mod tests {
         }
     }
 
+    fn context(engine: Rc<dyn IDecodeEngine>) -> crate::ResourceFetchContext {
+        crate::ResourceFetchContext::new(
+            Rc::new(RefCell::new(
+                loader_network::DefaultURLLoader::new(Default::default()).unwrap(),
+            )),
+            engine,
+            "https://example.test/".into(),
+            Default::default(),
+        )
+    }
+
     #[test]
     fn font_jobs_and_binary_faces_share_the_injected_decoder_and_validation() {
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -806,10 +803,15 @@ mod tests {
         }
         let decoder = Arc::new(Decoder(AtomicUsize::new(0)));
         let engine = DecodeEngine::assemble(None, None, Some(decoder.clone()));
+        let context = context(Rc::new(engine));
         let invalid = b"bad font".to_vec();
-        assert!(engine.DecodeFont(invalid.clone()).is_err());
-        let mut job = engine.BeginFontDecode(Default::default(), invalid);
-        assert!(job.poll().unwrap().is_err());
+        let error = context.DecodeFont(invalid.clone()).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        let mut job = context.BeginFontDecode(invalid.clone()).unwrap();
+        assert_eq!(job.poll().unwrap().unwrap_err().kind(), error.kind());
+        context.Detach();
+        assert!(context.DecodeFont(invalid.clone()).is_err());
+        assert!(context.BeginFontDecode(invalid).is_err());
         assert_eq!(decoder.0.load(Ordering::Relaxed), 2);
     }
 
@@ -819,14 +821,7 @@ mod tests {
             Rc::new(RefCell::new(Bitmap)),
             Rc::new(RefCell::new(DocumentDecoder)),
         ));
-        let context = crate::ResourceFetchContext::new(
-            Rc::new(RefCell::new(
-                loader_network::DefaultURLLoader::new(Default::default()).unwrap(),
-            )),
-            engine.clone(),
-            "https://example.test/".into(),
-            Default::default(),
-        );
+        let context = context(engine.clone());
         let sibling = context.ForDocument("https://example.test/child".into());
         assert!(context.DecodeFont(b"not a font".to_vec()).is_err());
         context.ObserveImageId(6);
