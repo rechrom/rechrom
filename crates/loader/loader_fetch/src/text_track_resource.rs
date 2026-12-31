@@ -130,10 +130,10 @@ impl ResourceFetcher {
                 Ok(request) => {
                     let id = NextResourceLoadIdentity();
                     let request = Arc::new(request);
-                    if let Some(observer) = self.raw_observer.borrow().clone() {
+                    if let Some(observer) = self.context.raw_observer.borrow().clone() {
                         observer.WillSendRequest(id, &request);
                     }
-                    match self.loader.borrow_mut().LoadStream(&request) {
+                    match self.context.loader.borrow_mut().LoadStream(&request) {
                         Ok(stream) => (
                             id,
                             request,
@@ -162,13 +162,13 @@ impl ResourceFetcher {
             notified: Cell::new(false),
             _blocked: blocked_owner,
         });
-        if let Some(wake) = self.wake_callback.borrow().clone() {
+        if let Some(wake) = self.context.wake_callback.borrow().clone() {
             resource.SetWakeCallback(wake);
         }
         self.text_track_resources
             .borrow_mut()
             .insert(id, resource.clone());
-        self.RequestWake();
+        self.context.RequestWake();
         resource
     }
     pub(crate) fn PollTextTrackResources(&self) -> usize {
@@ -184,13 +184,13 @@ impl ResourceFetcher {
             if finished {
                 self.text_track_resources.borrow_mut().remove(&resource.id);
                 completed += 1;
-                if let Some(observer) = self.raw_observer.borrow().clone() {
+                if let Some(observer) = self.context.raw_observer.borrow().clone() {
                     observer.DidFinishLoading(resource.id, resource.Status());
                 }
             } else if progress {
                 // A bounded stream may already contain its next record. Keep
                 // the existing resource wake/turn owner responsible for it.
-                self.RequestWake();
+                self.context.RequestWake();
             }
         }
         completed

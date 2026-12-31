@@ -10,8 +10,7 @@ use std::{
     io,
     rc::{Rc, Weak},
     sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
+        atomic::Ordering,
     },
 };
 use loader_network::URLRequest;
@@ -163,15 +162,6 @@ impl LoaderMembership {
     }
 }
 impl ResourceFetcher {
-    /// The detached property belongs to this fetch context. Every request must
-    /// retain the same flag, including requests already handed to the network
-    /// keepalive owner before the Document is shut down.
-    pub fn FetchContextDetachedState(&self) -> Arc<AtomicBool> {
-        self.context_detached.clone()
-    }
-    pub fn BindFetcherTaskRunner(&self, runner: Rc<dyn FetcherTaskRunner>) {
-        *self.fetcher_task_runner.borrow_mut() = Some(runner);
-    }
     pub fn BlockingRequestCount(&self) -> usize {
         self.fetcher_loaders.BlockingRequestCount()
     }
@@ -268,13 +258,13 @@ impl ResourceFetcher {
                     load.fetch.metrics.Record(
                         load.fetch.context,
                         loader_network::FetchKeepaliveRequestState::Failed,
-                        self.context_detached.load(Ordering::Acquire),
+                        self.context.context_detached.load(Ordering::Acquire),
                     );
                 }
             }
             // FinishAsError precedes ResourceLoadObserver::DidFailLoading.
             loader.NotifyCancellationClients();
-            let observer = self.raw_observer.borrow().clone();
+            let observer = self.context.raw_observer.borrow().clone();
             if was_raw {
                 if let Some(observer) = observer {
                     observer.DidFinishLoading(identity, ResourceLoadStatus::kCancelled);
@@ -287,19 +277,15 @@ impl ResourceFetcher {
     /// before this point; repeat after detaching because abort callbacks may
     /// have admitted new requests. The network keepalive owner is independent.
     pub fn ClearFetchContext(self: &Rc<Self>) -> io::Result<()> {
-        self.context_detached.store(true, Ordering::Release);
-        self.active.set(false);
-        self.raw_observer.borrow_mut().take();
-        // FrameFetchContext::AddResourceTiming returns early once the
-        // fetcher is detached (frame_fetch_context.cc:506-510).
-        self.resource_timing.SetContext(None);
+        self.context.Detach();
+        self.context.raw_observer.borrow_mut().take();
         self.StopFetching()?;
         if !self.fetcher_loaders.IsEmpty() {
             assert!(
                 !foundation::blink_features::KeepAliveInBrowserMigrationEnabled(),
                 "only renderer-owned keepalive loaders survive detached StopFetching"
             );
-            let runner = self.fetcher_task_runner.borrow().clone().ok_or_else(|| {
+            let runner = self.context.fetcher_task_runner.borrow().clone().ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::Unsupported,
                     "renderer keepalive requires the original fetcher task runner",

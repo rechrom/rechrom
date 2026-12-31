@@ -14,7 +14,7 @@ pub trait FrameLoaderQueries: 'static {
     fn LoadingFailure(&self) -> Option<&str>;
     fn CurrentURL(&self) -> &str;
     fn ImageDownloadResult(&self, id: &crate::ImageDownloadId) -> crate::ImageDownloadResult;
-    fn Resources(&self) -> Rc<ResourceFetcher>;
+    fn Resources(&self) -> Rc<dyn IResourceFetchEngine>;
     fn HasPendingRenderBlockingStyleSheets(&self) -> bool;
 }
 

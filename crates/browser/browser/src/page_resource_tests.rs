@@ -162,10 +162,11 @@ fn body() {
             &crate::CreateLayoutRegistry(),
         ))),
     ));
-    let resource_engine = Rc::new(loader::fetch::ResourceFetcher::WithDecodeEngine(
+    let resource_engine = loader::fetch::default_resource_fetch_engine(loader::fetch::ResourceFetchContext::new(
         loader.clone(),
         decode,
         "https://page.test/entry".into(),
+        Default::default(),
     ));
     let response = loader::fetch::RequireResponse(loader::fetch::AwaitResource(&mut resource_engine.Start(
         URLRequest {
@@ -176,7 +177,7 @@ fn body() {
     )))
     .unwrap();
     let current_url = response.final_url.clone();
-    resource_engine.SetDocumentURL(current_url.clone());
+    resource_engine.Context().SetDocumentURL(current_url.clone());
     let document = Rc::new(RefCell::new(DOM::new()));
     let mut constraints = crate::CreatePageHostEnvironment(160, 96);
     constraints.fonts = vec![FontFace {

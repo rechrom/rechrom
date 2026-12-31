@@ -64,7 +64,7 @@ impl DocumentResourceFetcher {
     fn StartSVGResourceDocument(&self, url: &str) -> io::Result<ResourceLoader> {
         let mut request = URLRequest {
             url: url.to_owned(),
-            referrer: self.engine.DocumentURL(),
+            referrer: self.engine.Context().DocumentURL(),
             destination: RequestDestination::kImage,
             ..Default::default()
         };

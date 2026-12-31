@@ -93,10 +93,10 @@ fn run(
     )));
     let requests = Rc::new(RefCell::new(Vec::new()));
     let loader = Rc::new(RefCell::new(Loader(requests.clone())));
-    let resource_engine = Rc::new(ResourceFetcher::new(
+    let resource_engine = loader::fetch::resource_fetch_engine_with_transport(
         loader.clone(),
         "https://example.test/page".into(),
-    ));
+    );
     let mut scheduler = crate::script_scheduler::ScriptScheduler::WithResourceEngine(
         document.clone(),
         bindings.clone(),

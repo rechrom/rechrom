@@ -9,7 +9,11 @@
 
 pub mod decode;
 pub mod xhr_transport;
+mod assembly;
+mod context;
 mod engine;
+pub use assembly::{default_resource_fetch_engine, resource_fetch_engine_with_transport, IResourceFetchEngine};
+pub use context::ResourceFetchContext;
 mod image_download;
 pub use image_download::{ImageDownloadId, ImageDownloadResult, ImageDownloads};
 pub use xhr_transport::xml_http_request_transport::*;

@@ -1,6 +1,7 @@
 //! Exercise the public loader assembly while retaining the real frame client,
 //! navigation state, parser and resource delivery.
 mod document;
+mod fetch;
 use super::*;
 use loader::{
     FrameLoaderQueries, IFrameLoaderEngine, ILoaderEngine, LoaderDocumentPipeline, LoaderEffect,
@@ -11,6 +12,7 @@ use std::rc::Weak;
 #[derive(Default)]
 pub(super) struct ObservedLoader {
     pub frames: RefCell<Vec<Rc<Calls>>>,
+    pub fetches: Rc<fetch::Fetches>,
 }
 
 #[derive(Default)]
@@ -34,9 +36,13 @@ pub(super) struct Calls {
 }
 
 impl PageLoader for ObservedLoader {
+    fn fetcher(&self, context: ResourceFetchContext) -> Rc<dyn IResourceFetchEngine> {
+        fetch::observe(context, self.fetches.clone())
+    }
+
     fn attach(
         &self,
-        fetcher: Rc<ResourceFetcher>,
+        fetcher: Rc<dyn IResourceFetchEngine>,
         owner: Rc<RefCell<DOM>>,
         client: Rc<dyn loader::LocalFrameClient>,
     ) -> Rc<dyn IFrameLoaderEngine> {

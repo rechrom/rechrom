@@ -969,7 +969,7 @@ impl LocalFrame {
                 .Tree()
                 .and_then(|tree| tree.Resources(id))
                 .ok_or_else(|| io::Error::other("detached srcdoc parent"))?;
-            commit.resources.SetReferrerPolicy(parent.ReferrerPolicy());
+            commit.resources.Context().SetReferrerPolicy(parent.ReferrerPolicy());
         }
         let resources = FrameDocument::CreateFetcher(self, &document, commit.resources.clone());
         let engines = previous.EnginesForDocument(document, page.layout_allocator.clone());

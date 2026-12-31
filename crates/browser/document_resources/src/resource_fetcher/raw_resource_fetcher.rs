@@ -18,13 +18,13 @@ pub(super) struct RawFetchContext {
     notifying: std::cell::Cell<bool>,
 }
 impl RawFetchContext {
-    pub(super) fn new(document: &dom::Document, engine: &loader::fetch::ResourceFetcher) -> Self {
+    pub(super) fn new(document: &dom::Document, engine: &dyn loader::fetch::IResourceFetchEngine) -> Self {
         Self {
             arena: document.RootHandle(),
             policy: document.ContentSecurityPolicy(),
             state: loader::fetch::FetchContext {
-                context_detached: engine.FetchContextDetachedState(),
-                metrics: engine.RawResourceMetricsOwner(),
+                context_detached: engine.Context().FetchContextDetachedState(),
+                metrics: engine.Context().RawResourceMetricsOwner(),
                 ..Default::default()
             },
             effect_notifier: std::cell::RefCell::new(None),
@@ -143,13 +143,13 @@ impl DocumentResourceFetcher {
         completed
     }
     pub fn RawResourceMetrics(&self) -> loader::network::FetchKeepaliveMetricsSnapshot {
-        self.engine.RawResourceMetrics()
+        self.engine.Context().RawResourceMetrics()
     }
     pub fn SetRawResourceObserver(
         &self,
         observer: Option<std::rc::Rc<dyn loader::fetch::RawResourceObserver>>,
     ) {
-        self.engine.SetRawResourceObserver(observer)
+        self.engine.Context().SetRawResourceObserver(observer)
     }
     /// Immutable output effects from both initial and redirected CSP checks.
     /// The original Document/reporting owner consumes them on its next turn.
@@ -287,7 +287,7 @@ impl DocumentResourceFetcher {
     /// ResourceFetcher.cc2926-2928,3172-3201. Native clients are notified
     /// synchronously by the same request's cancellation before this returns.
     pub fn BindFetcherTaskRunner(&self, runner: std::rc::Rc<dyn loader::fetch::FetcherTaskRunner>) {
-        self.engine.BindFetcherTaskRunner(runner);
+        self.engine.Context().BindFetcherTaskRunner(runner);
     }
     pub fn BlockingRequestCount(&self) -> usize {
         self.engine.BlockingRequestCount()
@@ -302,6 +302,6 @@ impl DocumentResourceFetcher {
     /// original loader's StopFetching and old-realm microtask checkpoint.
     pub fn ClearContext(&self) -> std::io::Result<()> {
         self.raw_fetch.effect_notifier.borrow_mut().take();
-        self.engine.ClearFetchContext()
+        self.engine.clone().ClearFetchContext()
     }
 }

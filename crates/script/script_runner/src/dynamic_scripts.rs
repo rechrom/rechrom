@@ -6,7 +6,7 @@ use loader::document_loader::ResolveUrl;
 use dom::{Document, DOM};
 use html_parser::html_parser::ParserScript;
 use javascript::javascript_runtime::{JavaScriptRealm, JavaScriptRuntime};
-use loader::fetch::ResourceFetcher;
+use loader::fetch::IResourceFetchEngine;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},
@@ -44,7 +44,7 @@ pub type StartedScripts = Rc<RefCell<StartedScriptRegistry>>;
 pub struct DynamicScriptTasks {
     document: Rc<RefCell<DOM>>,
     bindings: Rc<RefCell<DOMJavaScriptBindings>>,
-    resource_engine: Rc<ResourceFetcher>,
+    resource_engine: Rc<dyn IResourceFetchEngine>,
     current_url: String,
     base_url: RefCell<String>,
     started: StartedScripts,
@@ -117,7 +117,7 @@ impl DynamicScriptTasks {
         started: StartedScripts,
         supports_modules: bool,
     ) -> Self {
-        let resource_engine = Rc::new(ResourceFetcher::new(loader, current_url.clone()));
+        let resource_engine = loader::fetch::resource_fetch_engine_with_transport(loader, current_url.clone());
         Self::WithResourceEngine(
             document,
             bindings,
@@ -130,11 +130,11 @@ impl DynamicScriptTasks {
     pub fn WithResourceEngine(
         document: Rc<RefCell<DOM>>,
         bindings: Rc<RefCell<DOMJavaScriptBindings>>,
-        resource_engine: Rc<ResourceFetcher>,
+        resource_engine: Rc<dyn IResourceFetchEngine>,
         started: StartedScripts,
         supports_modules: bool,
     ) -> Self {
-        let current_url = resource_engine.DocumentURL();
+        let current_url = resource_engine.Context().DocumentURL();
         let modules = Rc::new(document_resources::ModuleResources::WithResourceEngine(
             resource_engine.clone(),
         ));

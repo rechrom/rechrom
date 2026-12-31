@@ -21,7 +21,7 @@ use image_resource::{
 use layout::values::{FontFace, FrameEnvironment, PaintImage};
 use foundation::LifecycleInvalidation;
 pub use raw_resource_fetcher::RawResourceFetchOptions;
-use loader::fetch::{DecodedImageResource, ResourceFetcher};
+use loader::fetch::{DecodedImageResource, IResourceFetchEngine};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
@@ -240,7 +240,7 @@ pub struct DocumentResourceFetcher {
     /// load (CSSStyleSheet::IsLoading), by owner node: the identity and
     /// revision committed, so the loaded sheet replaces only that one.
     loading_style_sheets: RefCell<RequestMap<u64, LoadingStyleSheet>>,
-    engine: Rc<ResourceFetcher>,
+    engine: Rc<dyn IResourceFetchEngine>,
     allow_stale_resources: std::cell::Cell<bool>,
     document: Rc<RefCell<DOM>>,
     /// The Document's ImageResourceContent catalog (its PaintImages, shared
@@ -299,7 +299,7 @@ impl DocumentResourceFetcher {
     /// task sources are retired; its keepalive transfer remains independent.
     pub fn DetachDocumentFetchContext(&self) -> io::Result<()> {
         self.engine.StopFetching()?;
-        self.engine.ClearFetchContext()
+        self.engine.clone().ClearFetchContext()
     }
     /// A native child Document gets its own FetchContext/URL/referrer and
     /// cancellation owner, sharing only the original transport/decode service
@@ -309,7 +309,7 @@ impl DocumentResourceFetcher {
         document: Rc<RefCell<DOM>>,
         environment: &FrameEnvironment,
         base_url: String,
-    ) -> (Rc<Self>, Rc<ResourceFetcher>) {
+    ) -> (Rc<Self>, Rc<dyn IResourceFetchEngine>) {
         let engine = self.engine.ForDocument(base_url.clone());
         let fetcher = self.ForChildDocumentWithFetcher(engine.clone(), document, environment);
         (fetcher, engine)
@@ -317,14 +317,14 @@ impl DocumentResourceFetcher {
     /// The request context a child navigation uses before its Document
     /// commits. Like the main frame's provisional loader it has no document
     /// URL yet; commit installs the URL (LoaderMutation::CommitURL).
-    pub fn ChildNavigationFetcher(&self) -> Rc<ResourceFetcher> {
+    pub fn ChildNavigationFetcher(&self) -> Rc<dyn IResourceFetchEngine> {
         self.engine.ForDocument(String::new())
     }
     /// The committed child Document's resource clients over the request
     /// context its navigation already used.
     pub fn ForChildDocumentWithFetcher(
         &self,
-        engine: Rc<ResourceFetcher>,
+        engine: Rc<dyn IResourceFetchEngine>,
         document: Rc<RefCell<DOM>>,
         environment: &FrameEnvironment,
     ) -> Rc<Self> {
@@ -354,7 +354,7 @@ impl DocumentResourceFetcher {
         &self,
         context: Option<Rc<dyn loader::fetch::ResourceTimingContext>>,
     ) {
-        self.engine.SetResourceTimingContext(context);
+        self.engine.Context().SetResourceTimingContext(context);
     }
 
     /// Same execution-context policy used by every outgoing request. HTTP and
@@ -362,10 +362,10 @@ impl DocumentResourceFetcher {
     pub fn ReferrerPolicyReadHandle(
         &self,
     ) -> weborigin::referrer_policy::ReferrerPolicyReadHandle {
-        self.engine.ReferrerPolicyReadHandle()
+        self.engine.Context().ReferrerPolicyReadHandle()
     }
     pub fn ReferrerPolicy(&self) -> ReferrerPolicy {
-        self.engine.ReferrerPolicy()
+        self.engine.Context().ReferrerPolicy()
     }
     pub fn MemoryDiagnostics(&self) -> loader::fetch::ResourceMemoryDiagnostics {
         self.engine.MemoryDiagnostics()
@@ -393,17 +393,17 @@ impl DocumentResourceFetcher {
     }
 
     pub fn WithEngine(
-        engine: Rc<ResourceFetcher>,
+        engine: Rc<dyn IResourceFetchEngine>,
         document: Rc<RefCell<DOM>>,
         environment: &FrameEnvironment,
     ) -> Self {
         let base_url = document.borrow().GetDocument().BaseURL();
         let raw_fetch = raw_resource_fetcher::RawFetchContext::new(
             document.borrow().GetDocument(),
-            &engine,
+            engine.as_ref(),
         );
         let style_sheet_allocators = document.borrow().GetDocument().StyleSheetAllocators().clone();
-        let requests = engine.allocator().child("ResourceRequests");
+        let requests = engine.Context().allocator().child("ResourceRequests");
         let fetcher = Self {
             style_sheet_allocators,
             allow_stale_resources: std::cell::Cell::new(false),
@@ -593,7 +593,7 @@ impl DocumentResourceFetcher {
         let Some(modulator) = self.modulator.borrow().as_ref().and_then(|m| m.upgrade()) else {
             return;
         };
-        modulator.StartModuleLoad(url, &self.engine.DocumentURL());
+        modulator.StartModuleLoad(url, &self.engine.Context().DocumentURL());
     }
     pub fn PreloadMediaMatches(&self, query: &str) -> bool {
         if query.trim().is_empty() {
@@ -685,7 +685,7 @@ impl DocumentResourceFetcher {
     }
     // cpp: browser/browser.cc:775-779
     pub fn SetDocumentURL(&self, url: String) {
-        self.engine.SetDocumentURL(url.clone());
+        self.engine.Context().SetDocumentURL(url.clone());
         let mut owner = self.document.borrow_mut();
         owner.GetDocumentMut().SetDocumentURL(url);
         self.ConsumeBaseURLChanges(owner.GetDocumentMut());
@@ -747,7 +747,7 @@ impl DocumentResourceFetcher {
                 }),
             );
         }
-        self.engine.ObserveImageId(image.id);
+        self.engine.Context().ObserveImageId(image.id);
         let invalidation = dom::image_resource::ImageNotifyFinished(
             &mut self.document.borrow_mut(),
             &mut self.images.borrow_mut(),
@@ -1051,7 +1051,7 @@ impl DocumentResourceFetcher {
                 });
             }
         }
-        let current_url = self.engine.DocumentURL();
+        let current_url = self.engine.Context().DocumentURL();
         let base_url = self.base_url.borrow().clone();
         let mut queued = 0;
         for request in requests {
@@ -1103,7 +1103,7 @@ impl DocumentResourceFetcher {
         sheet: &CSSStyleSheet,
         base: &str,
     ) -> io::Result<Vec<PendingStyleSheetImport>> {
-        let referrer = self.engine.DocumentURL();
+        let referrer = self.engine.Context().DocumentURL();
         style::CSSStyleSheetImportRequests(sheet)
             .into_iter()
             .map(|request| {
@@ -1639,7 +1639,7 @@ impl DocumentResourceFetcher {
             return Err(io::Error::other(result.error));
         };
         image.response_mime_type = Some(response.mime_type.clone());
-        let encoded_data = self.engine.RetainEncodedImage(response.body);
+        let encoded_data = self.engine.Context().RetainEncodedImage(response.body);
         image
             .content
             .SetEncodedResource(encoded_data.clone(), response.content_disposition.clone());
@@ -1652,14 +1652,14 @@ impl DocumentResourceFetcher {
         );
         image.is_cors_same_origin = Some(
             image.content.CORSEnabled()
-                || self.engine.IsSameOriginWithDocument(&response.final_url),
+                || self.engine.Context().IsSameOriginWithDocument(&response.final_url),
         );
         image.content_dpr = response.content_dpr;
         ImageResultBoundary(|| {
             let mut container =
                 ContainerKey::new(0, 0, 1.0, self.device_pixel_ratio.get());
             container.view_specification = SVGImageViewSpecification(&image.source).to_owned();
-            self.engine
+            self.engine.Context()
                 .BeginImageDecode(encoded_data, &response.mime_type, &container)
         })
     }
@@ -1741,7 +1741,7 @@ impl DocumentResourceFetcher {
                     encoded_data,
                     ..
                 } => {
-                    let content = self.engine.DeferredBitmapContent(
+                    let content = self.engine.Context().DeferredBitmapContent(
                         &metadata,
                         supported_sizes,
                         &encoded_data,
@@ -1803,7 +1803,7 @@ impl DocumentResourceFetcher {
                         true,
                     );
                     let content =
-                        self.engine
+                        self.engine.Context()
                             .BitmapContent(&mut bitmap, &encoded_data, mime_type)?;
                     let animation_frames = (!bitmap.animation_frames.is_empty()).then(|| {
                         Arc::new(
@@ -1812,7 +1812,7 @@ impl DocumentResourceFetcher {
                                 .into_iter()
                                 .map(|frame| image_resource::PaintImageFrame {
                                     duration: frame.duration,
-                                    pixels: self.engine.RetainImagePixels(frame.rgba8),
+                                    pixels: self.engine.Context().RetainImagePixels(frame.rgba8),
                                 })
                                 .collect(),
                         )
@@ -1851,7 +1851,7 @@ impl DocumentResourceFetcher {
             };
             image
                 .content
-                .SetBitmapProvider(self.engine.ImageBitmapProvider(id));
+                .SetBitmapProvider(self.engine.Context().ImageBitmapProvider(id));
             // Source catches validation while committing the decoded image,
             // as well as decoder failures. Keep the consumed id and continue
             // loading other resources after a rejected image.
@@ -1882,7 +1882,7 @@ impl DocumentResourceFetcher {
             Ok(()) => {}
             Err(e) => {
                 if let Some(resource_id) = created_document_image {
-                    self.engine.ReleaseDocumentImage(resource_id);
+                    self.engine.Context().ReleaseDocumentImage(resource_id);
                 }
                 self.engine.RemoveImageFromMemoryCache(&image.resource);
                 self.CompleteHTMLImageContent(
@@ -1907,7 +1907,7 @@ impl DocumentResourceFetcher {
         let Some(response) = result.response else {
             return Err(io::Error::other(result.error));
         };
-        video.is_cors_same_origin = Some(self.engine.IsSameOriginWithDocument(&response.final_url));
+        video.is_cors_same_origin = Some(self.engine.Context().IsSameOriginWithDocument(&response.final_url));
         let declared = response.mime_type.split(';').next().unwrap_or("").trim();
         let mime_type = if matches!(declared, "video/mp4" | "video/quicktime") {
             declared
@@ -1916,7 +1916,7 @@ impl DocumentResourceFetcher {
         } else {
             "video/mp4"
         };
-        self.engine
+        self.engine.Context()
             .BeginVideoFrameDecode(Arc::from(response.body), mime_type)
     }
     fn ApplyVideoResult(
@@ -1952,7 +1952,7 @@ impl DocumentResourceFetcher {
                     orientation: bitmap.orientation,
                     hot_spot: bitmap.hot_spot,
                     alpha_type: bitmap.alpha_type,
-                    content: PaintImageContent::Bitmap(self.engine.RetainImagePixels(bitmap.rgba8)),
+                    content: PaintImageContent::Bitmap(self.engine.Context().RetainImagePixels(bitmap.rgba8)),
                     ..Default::default()
                 };
                 let invalidation = dom::image_resource::SetCurrentVideoFrame(
@@ -2229,7 +2229,7 @@ impl DocumentResourceFetcher {
         // This separate pass is solely for the platform still-frame decoder.
         // Normal media loads belong to the player. Poster images have already
         // gone through the image loader, independently of playback support.
-        if self.engine.GetDecodeEngine().HasVideoFrameDecoder() {
+        if self.engine.Context().GetDecodeEngine().HasVideoFrameDecoder() {
             self.QueueReferencedVideos()?;
         }
         Ok(selection_changed)
@@ -2351,7 +2351,7 @@ impl DocumentResourceFetcher {
             .any(|image| image.blocks_load)
     }
     pub fn HasAnimatedImages(&self) -> bool {
-        self.engine.HasAnimatedImages()
+        self.engine.Context().HasAnimatedImages()
     }
     /// Publish the concrete environment for one SVG image use. Chromium's
     /// SVGImageForContainer owns this value per paint client. Rechrom's
@@ -2400,7 +2400,7 @@ impl DocumentResourceFetcher {
         else {
             return Ok(false);
         };
-        if !self.engine.HasDocumentImage(resource_id) {
+        if !self.engine.Context().HasDocumentImage(resource_id) {
             return Ok(false);
         }
         // The resource owner, rather than a paint caller's previous current
@@ -2413,7 +2413,7 @@ impl DocumentResourceFetcher {
             container.preferred_color_scheme = preferred_color_scheme;
             container.preferred_color_scheme_is_explicit = true;
         }
-        for effect in self.engine.MutateDocumentImage(
+        for effect in self.engine.Context().MutateDocumentImage(
             resource_id,
             DocumentImageMutation::SetContainer { container },
         )? {
@@ -2447,7 +2447,7 @@ impl DocumentResourceFetcher {
     ) -> io::Result<usize> {
         let mut sampled = 0;
         for effect in self
-            .engine
+            .engine.Context()
             .AdvanceDocumentImages(frame_time, begin_frame_sequence)?
         {
             match effect {

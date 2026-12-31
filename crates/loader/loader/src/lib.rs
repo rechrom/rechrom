@@ -25,7 +25,9 @@ pub mod fetch {
         FrameFetchSecurityForChildFrame, RawResourceFetchOptions,
     };
     pub use loader_fetch::{
-        decode, xhr_transport, AwaitResource, DecodedImageResource, DecodedVideoFrame,
+        decode, default_resource_fetch_engine, resource_fetch_engine_with_transport, xhr_transport,
+        IResourceFetchEngine, ResourceFetchContext,
+        AwaitResource, DecodedImageResource, DecodedVideoFrame,
         FetcherTaskRunner, ImageDownloads, RawResource, RawResourceObserver, RegisterEmbeddedImage,
         RequireResponse, ResourceFetcher, ResourceLoadEventPolicy, ResourceMemoryDiagnostics,
         ResourceTimingContext, ResourceTimingInfo, TextTrackResource, TextTrackResourceClient,
@@ -74,7 +76,7 @@ use crate::document_loader::{
     DocumentLoadBudget, DocumentLoadProgress, DocumentLoaderStatus,
 };
 use dom::DOM;
-use loader_fetch::ResourceFetcher;
+use loader_fetch::IResourceFetchEngine;
 pub use loader_fetch::{ImageDownloadId, ImageDownloadResult};
 use std::{
     cell::{Cell, RefCell},
@@ -159,7 +161,7 @@ pub trait ScriptHost {
         &mut self,
         document: Rc<RefCell<DOM>>,
         services: ParserServices,
-        resources: Rc<ResourceFetcher>,
+        resources: Rc<dyn IResourceFetchEngine>,
         executor: Option<ScriptExecutor>,
         url: &str,
     ) -> io::Result<Box<dyn LoaderDocumentPipeline>>;
@@ -201,7 +203,7 @@ pub struct LoaderCommitRequest {
     /// (DispatchDidCommitLoad / InitializeWindowNavigation). False when an
     /// embedding supplies a document body without a navigation commit.
     pub commit_url: bool,
-    pub resources: Rc<ResourceFetcher>,
+    pub resources: Rc<dyn IResourceFetchEngine>,
     pub owners: LoaderDocumentOwners,
     /// The Document the Loader created for this commit, with its Window
     /// decision. Present when `initialize_document` is set and the host bound
@@ -435,7 +437,7 @@ impl LoaderDocumentLifecycle {
 /// resource context, lifecycle and parser pipeline together.
 pub struct LoaderEngine {
     image_downloads: loader_fetch::ImageDownloads,
-    resources: Rc<ResourceFetcher>,
+    resources: Rc<dyn IResourceFetchEngine>,
     loader: Box<dyn IDocumentLoaderEngine>,
     current_url: String,
     document_started: bool,
@@ -619,14 +621,14 @@ impl LoaderEngine {
     fn ApplyOne(&mut self, mutation: LoaderMutation) -> io::Result<LoaderEffect> {
         match mutation {
             LoaderMutation::RegisterEmbeddedImage => {
-                let id = loader_fetch::RegisterEmbeddedImage(&self.resources)?;
+                let id = loader_fetch::RegisterEmbeddedImage(self.resources.as_ref())?;
                 Ok(LoaderEffect::EmbeddedImageRegistered(id))
             }
             LoaderMutation::DownloadImage { request, preferred_size } => {
                 if !self.document_started || self.stopped || self.failure.is_some() {
                     return Err(io::Error::other("image download requires a live document"));
                 }
-                let id = self.image_downloads.Start(&self.resources, request, preferred_size)?;
+                let id = self.image_downloads.Start(self.resources.as_ref(), request, preferred_size)?;
                 Ok(LoaderEffect::ImageDownloadStarted(id))
             }
             LoaderMutation::Open { request, budget } => {
@@ -666,7 +668,7 @@ impl LoaderEngine {
                     .NavigationState()
                     .SetDocumentNavigationURL(url.clone());
                 self.current_url = url;
-                self.resources.SetDocumentURL(self.current_url.clone());
+                self.resources.Context().SetDocumentURL(self.current_url.clone());
                 Ok(LoaderEffect::URLCommitted(self.current_url.clone()))
             }
             LoaderMutation::DocumentCommitted(committed) => {
@@ -1186,7 +1188,7 @@ impl LoaderEngine {
     pub(crate) fn BeginTaskTurn(&mut self, milliseconds: f64) {
         // The associated URL loader and the decode worker both wake this
         // task runner, including after load. Never deliver from a read query.
-        self.image_downloads.Advance(&self.resources);
+        self.image_downloads.Advance(self.resources.as_ref());
         self.resource_completion_budget = (!(milliseconds > 0.0)).then_some(1);
         if let Some(pipeline) = self.pipeline.as_mut() {
             pipeline.BeginTaskTurn(!(milliseconds > 0.0));
@@ -1290,7 +1292,7 @@ impl FrameLoaderQueries for LoaderEngine {
         self.loader.Status()
     }
 
-    fn Resources(&self) -> Rc<ResourceFetcher> {
+    fn Resources(&self) -> Rc<dyn IResourceFetchEngine> {
         self.resources.clone()
     }
 
@@ -1360,10 +1362,10 @@ mod tests {
 
     #[test]
     fn owns_one_document_open_lifecycle() {
-        let resources = Rc::new(ResourceFetcher::new(
+        let resources = loader_fetch::resource_fetch_engine_with_transport(
             Rc::new(RefCell::new(Loader)),
             String::new(),
-        ));
+        );
         let mut engine = LoaderEngine::new(default_document_loader_engine(resources), None);
         assert_eq!(
             engine
@@ -1381,10 +1383,10 @@ mod tests {
         assert!(engine.AdoptDocument().is_err());
         engine.ApplyOne(LoaderMutation::Stop).unwrap();
 
-        let resources = Rc::new(ResourceFetcher::new(
+        let resources = loader_fetch::resource_fetch_engine_with_transport(
             Rc::new(RefCell::new(Loader)),
             String::new(),
-        ));
+        );
         let mut engine = LoaderEngine::new(default_document_loader_engine(resources), None);
         assert_eq!(engine.AdoptDocument().unwrap(), LoaderEffect::DocumentStarted);
         assert!(engine.HasCommittedDocument());

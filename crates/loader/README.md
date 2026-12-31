@@ -34,6 +34,7 @@ the `<link>`/`<img>`/preload resource clients are `document_resources`
 ```text
 PageRendering.loader: Rc<dyn PageLoader>
   transport() → URLLoader shared by the Page's fetch contexts
+  fetcher(ResourceFetchContext) → Rc<dyn IResourceFetchEngine>
   attach() per LocalFrame → Rc<dyn IFrameLoaderEngine> = FrameLoader
     ├── LocalFrameClient → lends ScriptHost during Update
     ├── provisional navigation, parent load delay, published owner handles
@@ -41,7 +42,9 @@ PageRendering.loader: Rc<dyn PageLoader>
           ├── Box<dyn IDocumentLoaderEngine> = DocumentLoader
           │     ├── response stream, parser, navigation and scroll state
           │     └── lends DocumentParserDriver to the pipeline
-          ├── Rc<ResourceFetcher> → per-document requests over shared services
+          ├── Rc<dyn IResourceFetchEngine> shared with the document loader
+          │     ├── requests, cache and loader membership
+          │     └── ResourceFetchContext → URL, policy, timing and decoding
           ├── LoaderDocumentPipeline → HTML, resource discovery or scripts
           └── Rc<RefCell<DOM>> shared with the installed DocumentEngine
 ```
@@ -72,6 +75,28 @@ commit uses `ReplaceForStaticCommit` with the source navigation and body
 lifecycle handles after Apply. A parser-blocking script can read those
 handles while the engine is exclusively borrowed. Query lends a
 `FrameLoaderQueries` view only while the engine is available.
+
+### Selecting the document fetcher
+
+The [fetch contract](loader_fetch/src/assembly.rs) follows Blink
+`resource_fetcher.cc:806–879,1354–1450,2343–2390,3172–3201`. The Page passes
+its transport, decode service and allocators in a
+[ResourceFetchContext](loader_fetch/src/context.rs). The selected engine
+creates each successor through `ForDocument` for navigations and child frames.
+The same instance starts the document stream, crosses the commit and
+serves stylesheets, scripts, fonts, images, media and raw requests.
+Standalone clients can use `resource_fetch_engine_with_transport`.
+
+The context retains the Page's image ID sequence, immutable platform
+images, decoders and network service. Each Document starts with its own
+policy, timing reporter, detach flag and decode wake slot. The
+[default engine](loader_fetch/src/engine.rs) owns request deduplication
+and the lists of in-flight loads. On shutdown the document calls
+`StopFetching`, then `ClearFetchContext` on a cloned handle. The latter
+marks the context detached before repeating cancellation, so a request
+started during a cancellation callback cannot survive unintentionally.
+A renderer-owned keepalive can retain its original fetcher until completion
+or timeout. A new document's requests live in separate loader sets.
 
 ## Data flow
 
@@ -278,7 +303,8 @@ The size probes below supply each replacement as an opaque input instead.
 | Child initial document | 🟢 | The initial owner records the suppressed finish. The srcdoc call supplies the exact body and starts no network load. |
 | Loading engine → document load and parsing | 🟢 | The [document observer](../browser/browser/src/page/layout_output_tests/loader_assembly/document.rs) rejects a request, then sees new fetch contexts and parser work on retry and later navigation. |
 | ScriptHost and script pipeline | 🟡 | [Script runner](../script/script_runner/src/document_pipeline.rs) still downcasts its pipeline, services and executor. Trace module tasks and executor replacement on a reused Window. |
-| Resource context and transport | 🟡 | The transport is selectable. Commit and script services still name `ResourceFetcher`. Trace the per-document context through [detach](loader/src/static_document_commit.rs), keepalive and late completions. |
+| Resource context and transport | 🟢 | The [fetch observer](../browser/browser/src/page/layout_output_tests/loader_assembly/fetch.rs) rejects a stream and follows two requests through external CSS, computed style and detach. Child frames retain the selected engine and share only the Page services. |
+| Raw requests and text tracks | 🟡 | Check independent creation of resource handles, terminal delivery and keepalive teardown through the public contract. |
 | DOM, history, scroll, lifecycle and resource IDs | ⚪ | These are live owner aliases or identity values. Consumers must see the same state within a document. |
 
 The table covers ordinary frame navigation. Static replacement uses the

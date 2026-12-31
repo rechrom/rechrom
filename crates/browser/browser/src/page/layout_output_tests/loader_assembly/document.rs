@@ -8,7 +8,7 @@ use loader::document_loader::{
     StaticDocumentCommit,
 };
 use loader::{
-    fetch::ResourceFetcher,
+    fetch::IResourceFetchEngine,
     network::{URLRequest, URLResponseHead, URLWakeCallback},
     DocumentParserDriver, IDocumentLoaderEngine,
 };
@@ -72,7 +72,7 @@ impl DocumentParserDriver for ObservedDocument {
 }
 
 impl IDocumentLoaderEngine for ObservedDocument {
-    fn Resources(&self) -> Rc<ResourceFetcher> {
+    fn Resources(&self) -> Rc<dyn IResourceFetchEngine> {
         self.inner.Resources()
     }
     fn NavigationState(&self) -> Rc<DocumentLoaderNavigationState> {
@@ -87,7 +87,7 @@ impl IDocumentLoaderEngine for ObservedDocument {
         self.calls.initialized.set(self.calls.initialized.get() + 1);
         Ok(())
     }
-    fn ReplaceForNavigation(&mut self, resources: Rc<ResourceFetcher>) {
+    fn ReplaceForNavigation(&mut self, resources: Rc<dyn IResourceFetchEngine>) {
         let previous = self.NavigationState();
         let previous_resources = self.Resources();
         self.inner.ReplaceForNavigation(resources.clone());
@@ -100,7 +100,7 @@ impl IDocumentLoaderEngine for ObservedDocument {
     }
     fn ReplaceForStaticCommit(
         &mut self,
-        resources: Rc<ResourceFetcher>,
+        resources: Rc<dyn IResourceFetchEngine>,
         commit: &StaticDocumentCommit,
     ) {
         self.inner.ReplaceForStaticCommit(resources, commit)

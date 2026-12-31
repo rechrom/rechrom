@@ -16,7 +16,7 @@ impl FrameDocument {
     pub(super) fn CreateFetcher(
         frame: &Rc<LocalFrame>,
         document: &Rc<dyn document::engine::IDocumentEngine>,
-        fetcher: Rc<ResourceFetcher>,
+        fetcher: Rc<dyn IResourceFetchEngine>,
     ) -> Rc<DocumentResourceFetcher> {
         let environment = frame
             .Page()
@@ -31,7 +31,7 @@ impl FrameDocument {
                     outlines: None,
                 }))
             });
-        let bitmap_types = fetcher.GetDecodeEngine().BitmapTypes();
+        let bitmap_types = fetcher.Context().GetDecodeEngine().BitmapTypes();
         let resources = Rc::new(DocumentResourceFetcher::WithEngine(
             fetcher,
             document.Handle(),

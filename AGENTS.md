@@ -296,7 +296,7 @@ clients.
 ```text
 loader_network   services/network + net: URLLoader, HTTP, fetch security
                  policy (mixed content, Local Network Access), MIME
-loader_fetch     platform/loader/fetch: ResourceFetcher and its resources,
+loader_fetch     platform/loader/fetch: IResourceFetchEngine and its context,
                  decode jobs (bitmap, video, web font, SVG-image documents), XHR
 loader           core/loader: FrameLoader/DocumentLoader, navigation, commit;
                  IFrameLoaderEngine → ILoaderEngine → IDocumentLoaderEngine
@@ -305,6 +305,14 @@ html_parser      core/html/parser + core/xml: the real parser, building into
                  the live DOM
 image_decoders   platform/image-decoders: codecs only
 ```
+
+`PageLoader::fetcher` takes the initial `ResourceFetchContext` and supplies
+one `Rc<dyn IResourceFetchEngine>`. Every new provisional loader and child
+Document obtains a fresh instance from the selected engine's `ForDocument`.
+Keep the stream, commit, parser, script and resource clients on that same
+instance. The context owns URL and policy, memory accounts and the decode
+wake slot. Page-wide services and image IDs survive document replacement.
+Only the loader family names the default ResourceFetcher.
 
 `PageLoader::attach` supplies one `IFrameLoaderEngine` per LocalFrame.
 `FrameLoader::new` accepts a `Box<dyn ILoaderEngine>` for the life of that

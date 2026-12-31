@@ -16,7 +16,7 @@ use html_parser::{HTMLParserHost, ParserElementEvent};
 use javascript::javascript_runtime::{
     JavaScriptException, JavaScriptModuleResolver, JavaScriptRealm, JavaScriptRuntime,
 };
-use loader::fetch::ResourceFetcher;
+use loader::fetch::IResourceFetchEngine;
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::io;
@@ -133,7 +133,7 @@ struct ParserResources {
     style_sheet_allocators: cssom::StyleSheetAllocators,
     render_blocking_manager:
         Option<Rc<RefCell<dom::render_blocking_resource_manager::RenderBlockingResourceManager>>>,
-    resources: Rc<ResourceFetcher>,
+    resources: Rc<dyn IResourceFetchEngine>,
     current_url: String,
     base_url: String,
     base_seen: bool,
@@ -177,7 +177,7 @@ impl ParserResources {
         let Some((resource, url)) = document_resources::preload::StartParserScriptPreload(
             document,
             element,
-            &self.resources,
+            self.resources.as_ref(),
             &*self.render_blocking_media_matches,
         ) else {
             return;
@@ -240,7 +240,7 @@ impl HTMLParserHost for ParserHost {
                         html_parser::preload_scanner::NormalizeMetaReferrer(attr("content"))
                             .and_then(loader::network::ReferrerPolicy::FromString)
                     {
-                        resources.resources.SetReferrerPolicy(policy);
+                        resources.resources.Context().SetReferrerPolicy(policy);
                     }
                 }
             }
@@ -355,7 +355,7 @@ impl HTMLParserHost for ParserHost {
         let modules = resources.supports_modules;
         resources.preloads.Start(
             candidate,
-            &engine,
+            engine.as_ref(),
             page.as_deref(),
             &current_url,
             &base_url,
@@ -797,7 +797,7 @@ impl ScriptScheduler {
         loader: Rc<RefCell<dyn URLLoader>>,
         current_url: String,
     ) -> Self {
-        let resources = Rc::new(ResourceFetcher::new(loader, current_url));
+        let resources = loader::fetch::resource_fetch_engine_with_transport(loader, current_url);
         Self::WithResourceEngine(document, bindings, resources, None)
     }
 
@@ -808,21 +808,21 @@ impl ScriptScheduler {
         current_url: String,
         _state: Rc<RefCell<dom::UserInteractionState>>,
     ) -> Self {
-        let resources = Rc::new(ResourceFetcher::new(loader, current_url));
+        let resources = loader::fetch::resource_fetch_engine_with_transport(loader, current_url);
         Self::WithResourceEngine(document, bindings, resources, None)
     }
 
     pub fn WithResourceEngine(
         document: Rc<RefCell<DOM>>,
         bindings: Rc<RefCell<DOMJavaScriptBindings>>,
-        resources: Rc<ResourceFetcher>,
+        resources: Rc<dyn IResourceFetchEngine>,
         pending_host_errors: Option<Rc<dyn Fn() -> Vec<JavaScriptException>>>,
     ) -> Self {
         let mut tasks = ParserScriptTasks::new(document.clone(), bindings.clone());
         if let Some(source) = pending_host_errors.clone() {
             tasks.SetPendingHostErrors(source);
         }
-        let current_url = resources.DocumentURL();
+        let current_url = resources.Context().DocumentURL();
         let style_sheet_allocators = document.borrow().GetDocument().StyleSheetAllocators().clone();
         let modules = Rc::new(document_resources::ModuleResources::WithResourceEngine(
             resources.clone(),
@@ -1891,7 +1891,7 @@ impl ScriptScheduler {
             self.DispatchLifecycleEvent(LifecycleEventType::kReadyStateChange, runtime, realm, client);
             if self.remaining_script_tasks.is_some() {
                 self.ConsumeTaskBudget();
-                self.resources.borrow().resources.RequestWake();
+                self.resources.borrow().resources.Context().RequestWake();
                 return Ok(false);
             }
         }
@@ -1911,7 +1911,7 @@ impl ScriptScheduler {
             // script into a blank first paint even though all render-blocking
             // CSS is ready.
             self.ConsumeTaskBudget();
-            self.resources.borrow().resources.RequestWake();
+            self.resources.borrow().resources.Context().RequestWake();
             return Ok(false);
         }
         // HTMLParserScriptRunner::ExecuteScriptsWaitingForParsing
@@ -1933,7 +1933,7 @@ impl ScriptScheduler {
         }
         if !self.deferred_scripts.is_empty() {
             if ran_deferred {
-                self.resources.borrow().resources.RequestWake();
+                self.resources.borrow().resources.Context().RequestWake();
             }
             return Ok(false);
         }
@@ -1946,7 +1946,7 @@ impl ScriptScheduler {
             // worker/network wake can drain at the last script and leave an
             // otherwise complete document permanently loading.
             if ran_deferred {
-                self.resources.borrow().resources.RequestWake();
+                self.resources.borrow().resources.Context().RequestWake();
             }
             return Ok(false);
         }
@@ -1956,7 +1956,7 @@ impl ScriptScheduler {
             // HTMLParserScriptRunner's stable deferred-task mode returns to
             // the event loop; document load is checked on a later Page turn.
             if self.remaining_script_tasks.is_some() {
-                self.resources.borrow().resources.RequestWake();
+                self.resources.borrow().resources.Context().RequestWake();
                 return Ok(false);
             }
         }
@@ -1996,13 +1996,13 @@ impl ScriptScheduler {
             if foundation::RuntimeEnabledFeatures::SeparateDeferModuleScriptTasksEnabled()
                 && !self.deferred_scripts.is_empty()
             {
-                self.resources.borrow().resources.RequestWake();
+                self.resources.borrow().resources.Context().RequestWake();
                 return Ok(false);
             }
         }
         self.FinishParsingAndDispatchDOMContentLoaded(runtime, realm, client);
         if !self.async_scripts.is_empty() {
-            self.resources.borrow().resources.RequestWake();
+            self.resources.borrow().resources.Context().RequestWake();
         }
         Ok(self.async_scripts.is_empty() && !self.HasPendingStyleSheets())
     }
@@ -2177,19 +2177,19 @@ impl ParserResourceDiscovery {
         loader: Rc<RefCell<dyn URLLoader>>,
         page: Rc<document_resources::DocumentResourceFetcher>,
     ) -> Self {
-        let resources = Rc::new(ResourceFetcher::new(loader, String::new()));
+        let resources = loader::fetch::resource_fetch_engine_with_transport(loader, String::new());
         Self::WithResourceEngine(document, resources, page)
     }
 
     pub fn WithResourceEngine(
         document: Rc<RefCell<DOM>>,
-        resources: Rc<ResourceFetcher>,
+        resources: Rc<dyn IResourceFetchEngine>,
         page: Rc<document_resources::DocumentResourceFetcher>,
     ) -> Self {
         let modules = Rc::new(document_resources::ModuleResources::WithResourceEngine(
             resources.clone(),
         ));
-        let current_url = resources.DocumentURL();
+        let current_url = resources.Context().DocumentURL();
         let style_sheet_allocators = document.borrow().GetDocument().StyleSheetAllocators().clone();
         Self {
             document,
@@ -2220,7 +2220,7 @@ impl ParserResourceDiscovery {
     }
     pub fn SetDocumentURL(&self, url: String) {
         let mut resources = self.resources.borrow_mut();
-        resources.resources.SetDocumentURL(url.clone());
+        resources.resources.Context().SetDocumentURL(url.clone());
         resources.current_url = url.clone();
         resources.base_url = url;
     }

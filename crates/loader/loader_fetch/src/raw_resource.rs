@@ -6,7 +6,7 @@ use weborigin::content_security_policy::{
     CSPCheckHeaderType, CSPRedirectStatus, CSPReportingDisposition, CSPRequest,
 };
 use std::sync::Arc;
-use loader_network::{FetchKeepaliveMetrics, FetchKeepaliveRequestState, FetchMode, URLRequest};
+use loader_network::{FetchKeepaliveRequestState, FetchMode, URLRequest};
 
 /// Source Resource object identity/status, not a URL callback or image client.
 pub struct RawResource {
@@ -73,15 +73,6 @@ pub(crate) struct RawLoad {
     pub(crate) fetch: loader_network::NetworkFetchOptions,
 }
 impl ResourceFetcher {
-    pub fn SetRawResourceObserver(&self, observer: Option<std::rc::Rc<dyn RawResourceObserver>>) {
-        *self.raw_observer.borrow_mut() = observer;
-    }
-    pub fn RawResourceMetrics(&self) -> loader_network::FetchKeepaliveMetricsSnapshot {
-        self.raw_metrics.Snapshot()
-    }
-    pub fn RawResourceMetricsOwner(&self) -> Arc<FetchKeepaliveMetrics> {
-        self.raw_metrics.clone()
-    }
     /// FetchParameters owns a checked current-world PolicyContainer view.
     /// Native one-way consumers are no-cors; other modes require their source
     /// Fetch/CORS owner and are rejected here rather than silently downgraded.
@@ -93,7 +84,7 @@ impl ResourceFetcher {
         if let Some(fetch) = request.fetch.as_mut() {
             // Retain only the source wake slot weakly. A detached network task
             // must not retain/call the Document's scheduler callback.
-            fetch.policy_effect_wake = self.wake_callback.borrow().as_ref().map(|wake| {
+            fetch.policy_effect_wake = self.context.wake_callback.borrow().as_ref().map(|wake| {
                 let weak = Arc::downgrade(wake);
                 let detached = fetch.context_detached.clone();
                 Arc::new(move || {
@@ -111,7 +102,7 @@ impl ResourceFetcher {
                 "RawResource requires typed FetchParameters",
             ));
         };
-        let observer = self.raw_observer.borrow().clone();
+        let observer = self.context.raw_observer.borrow().clone();
         if let Some(observer) = observer {
             observer.DidDispatch(&request);
         }
@@ -130,7 +121,7 @@ impl ResourceFetcher {
                 .metrics
                 .Record(fetch.context, FetchKeepaliveRequestState::Total, false);
         }
-        if !self.active.get() {
+        if !self.context.active.get() {
             return Err(RawResource::FailedWithRequest(
                 request,
                 "raw fetch context is detached",
@@ -203,7 +194,7 @@ impl ResourceFetcher {
             .as_mut()
             .expect("admitted FetchParameters")
             .upgrade_if_insecure = request.upgrade_if_insecure;
-        Ok(self.NormalizeRequest(request))
+        Ok(self.context.NormalizeRequest(request))
     }
     pub fn FetchRaw(&self, request: URLRequest) -> RawResource {
         let _request = crate::fetcher_lifecycle::RequestResourceScope::new(
@@ -214,7 +205,7 @@ impl ResourceFetcher {
             Err(resource) => return resource,
         };
         let fetch = request.fetch.as_ref().unwrap().clone();
-        let mut loader = ResourceLoader::PrepareIn(&request, self.response_bodies.clone());
+        let mut loader = ResourceLoader::PrepareIn(&request, self.context.response_bodies.clone());
         let identity = loader.Identity();
         browser_tracing::instant_with_text(
             "resource",
@@ -226,7 +217,7 @@ impl ResourceFetcher {
                 ("keepalive", fetch.keepalive as u8 as f64),
             ],
         );
-        let observer = self.raw_observer.borrow().clone();
+        let observer = self.context.raw_observer.borrow().clone();
         if let Some(observer) = observer {
             observer.WillSendRequest(identity, &request);
         }
@@ -253,8 +244,8 @@ impl ResourceFetcher {
         // GET MemoryCache coalescing and of the caller's returned handle.
         self.fetcher_loaders
             .Add(&loader, crate::fetcher_lifecycle::LoaderSet::NonBlocking);
-        loader.StartPrepared(&mut *self.loader.borrow_mut(), &request);
-        if let Some(wake) = self.wake_callback.borrow().clone() {
+        loader.StartPrepared(&mut *self.context.loader.borrow_mut(), &request);
+        if let Some(wake) = self.context.wake_callback.borrow().clone() {
             loader.SetWakeCallback(wake);
         }
         let handle = ResourceLoader::FromShared(loader.Shared());
@@ -333,7 +324,7 @@ impl ResourceFetcher {
             false
         });
         drop(loads);
-        let observer = self.raw_observer.borrow().clone();
+        let observer = self.context.raw_observer.borrow().clone();
         if let Some(observer) = observer.as_ref() {
             for &(identity, status) in &completed {
                 observer.DidFinishLoading(identity, status);

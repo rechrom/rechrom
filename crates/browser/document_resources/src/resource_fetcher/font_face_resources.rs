@@ -201,12 +201,12 @@ impl DocumentResourceFetcher {
             }
             FontFaceSourceInput::Binary(bytes) => {
                 let result = self
-                    .engine
+                    .engine.Context()
                     .GetDecodeEngine()
                     .GetWebFontDecoder()
                     .Decode(bytes)
                     .and_then(|bytes| font_engine::embedder::AcceptDecodedWebFontIn(
-                        bytes, self.engine.FontAllocator(),
+                        bytes, self.engine.Context().FontAllocator(),
                     ));
                 let mut pending = self.MakePendingFontFace(face.clone(), Vec::new());
                 match result {

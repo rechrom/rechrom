@@ -29,7 +29,7 @@ use dom::load_event_delay_count::LoadEventDelayLease;
 use dom::persistent_document::{PersistentDocument, SecurityOrigin};
 use dom::public_url_manager::PublicURLManager;
 use dom::DOM;
-use loader_fetch::ResourceFetcher;
+use loader_fetch::IResourceFetchEngine;
 use loader_network::{RequestDestination, URLRequest, URLWakeCallback};
 use navigation_history::{FrameLoadType, HistoryItemOwner, HistoryItemSnapshot, SessionHistoryState};
 use std::{
@@ -169,7 +169,7 @@ impl FrameLoader {
     /// navigation derives the navigation's own FetchContext. The script
     /// executor is chosen at each commit by the committed Window.
     pub fn Init(
-        fetcher: Rc<ResourceFetcher>,
+        fetcher: Rc<dyn IResourceFetchEngine>,
         initial: Rc<RefCell<DOM>>,
         client: Rc<dyn LocalFrameClient>,
     ) -> Rc<Self> {

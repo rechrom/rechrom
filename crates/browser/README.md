@@ -188,6 +188,7 @@ The names below refer to the public exports of `browser`.
 | `IFrameLoaderEngine` | `FrameLoaderEngine` |
 | `ILoaderEngine` | `default_loader_engine(fetcher)` returns a boxed instance |
 | `IDocumentLoaderEngine` | `default_document_loader_engine(fetcher)` returns a boxed instance |
+| `IResourceFetchEngine` | `default_resource_fetch_engine(context)` returns a shared instance |
 | `IDocumentEngine` | `DocumentEngine` |
 | `IStyleEngine` | `StyleEngine` |
 | `IStyleInvalidationEngine` | `StyleInvalidationEngine` |
@@ -202,6 +203,13 @@ The names below refer to the public exports of `browser`.
 | `IRasterEngine` | `RasterEngine` |
 | `IVizEngine` | `VizEngine` |
 | `IRendererEngine<T>` | `RendererEngine<B>` for a backend with target `T` |
+
+For document requests, `PageLoader::fetcher` receives the initial
+`ResourceFetchContext` once. Return a selected `Rc<dyn IResourceFetchEngine>`.
+The [fetch example](browser/src/page/layout_output_tests/loader_assembly/fetch.rs)
+keeps its selection through `ForDocument`, observes both the navigation
+stream and an external stylesheet, and checks the old context on detach.
+`PageLoader::transport` still selects a URLLoader independently.
 
 To retain the built-in frame navigation and client routing, implement
 `PageLoader::attach` and return `FrameLoaderEngine::new(engine, owner, client)`.

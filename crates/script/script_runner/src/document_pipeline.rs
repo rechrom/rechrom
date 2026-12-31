@@ -17,7 +17,7 @@ use document_resources::DocumentResourceFetcher;
 use dom::DOM;
 use javascript::javascript_runtime::JavaScriptException;
 use javascript::script_engine::{ScriptExecutor, ScriptExecutorHandle};
-use loader::fetch::ResourceFetcher;
+use loader::fetch::IResourceFetchEngine;
 use std::{cell::RefCell, io, rc::Rc};
 use loader::network::URLWakeCallback;
 use webapi::dom_bindings::DOMJavaScriptBindings;
@@ -286,7 +286,7 @@ impl loader::ScriptHost for LoaderScriptHost<'_> {
         &mut self,
         document: Rc<RefCell<DOM>>,
         services: loader::ParserServices,
-        resources: Rc<ResourceFetcher>,
+        resources: Rc<dyn IResourceFetchEngine>,
         executor: Option<loader::ScriptExecutor>,
         url: &str,
     ) -> io::Result<Box<dyn loader::LoaderDocumentPipeline>> {
@@ -295,7 +295,7 @@ impl loader::ScriptHost for LoaderScriptHost<'_> {
             if executor.is_some() {
                 return Err(io::Error::other("HTML-only parser cannot run a Window"));
             }
-            resources.SetDocumentURL(url.to_owned());
+            resources.Context().SetDocumentURL(url.to_owned());
             return Ok(Box::new(DocumentPipeline::HTML(document)));
         }
         let services = *services.downcast::<ParserServices>()
@@ -306,7 +306,7 @@ impl loader::ScriptHost for LoaderScriptHost<'_> {
             let script_services = services.scripts.ok_or_else(|| {
                 io::Error::other("script-enabled LoaderEngine requires script services")
             })?;
-            resources.SetDocumentURL(url.to_owned());
+            resources.Context().SetDocumentURL(url.to_owned());
             let mut scheduler = script_scheduler::ScriptScheduler::WithResourceEngine(
                 document.clone(),
                 script_services.bindings.clone(),

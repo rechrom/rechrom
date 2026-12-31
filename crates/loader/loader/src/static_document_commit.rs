@@ -84,7 +84,7 @@ impl LoaderEngine {
     pub fn BeginStaticDocumentCommit(
         &mut self,
         commit: &StaticDocumentCommit,
-        resources: Rc<ResourceFetcher>,
+        resources: Rc<dyn IResourceFetchEngine>,
         budget: DocumentLoadBudget,
         unload_timing: Option<navigation_history::UnloadEventTiming>,
     ) -> io::Result<PreparedStaticDocumentCommit> {
@@ -104,7 +104,7 @@ impl LoaderEngine {
         self.loader.ApplyPreviousDocumentUnloadTiming(unload_timing);
         self.resources = resources;
         self.current_url = commit.NavigationState().URL();
-        self.resources.SetDocumentURL(self.current_url.clone());
+        self.resources.Context().SetDocumentURL(self.current_url.clone());
         self.lifecycle = LoaderDocumentLifecycle::default();
         self.lifecycle.SetIsLoading(true);
         self.document_started = false;

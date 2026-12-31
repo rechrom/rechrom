@@ -368,6 +368,12 @@ fn navigation_reaches_child_frames() {
         assert_eq!(child_log.supplied.get(), 1);
         assert_eq!(child_log.opens.get(), 0);
         assert_eq!(child_log.starts.get(), 0);
+        assert_eq!(loader.fetches.streams.borrow().len(), 1);
+        let child_context = frames[1].Loader().Query().Resources().Context().FetchContextDetachedState();
+        let main_context = frame.Query().Resources().Context().FetchContextDetachedState();
+        assert!(std::sync::Arc::ptr_eq(&main_context, &loader.fetches.streams.borrow()[0]));
+        assert!(!std::sync::Arc::ptr_eq(&main_context, &child_context));
+        assert!(!child_context.load(std::sync::atomic::Ordering::Acquire));
         assert_eq!(child_log.replacements.get(), 1);
         assert_eq!(child_log.supplied_bytes.get(), "<title>child</title>".len());
         assert!(child_log.pumps.get() > 0);
@@ -412,9 +418,13 @@ fn navigation_reaches_child_frames() {
         assert!(!Rc::ptr_eq(&committed.lifecycle, &frame.LifecycleState()));
         assert!(!committed.lifecycle.IsLoading());
         assert!(child_log.dropped.get() && child_log.document_dropped.get());
+        assert!(child_context.load(std::sync::atomic::Ordering::Acquire));
+        assert!(main_context.load(std::sync::atomic::Ordering::Acquire));
+        assert!(frame.Query().Resources().Context().IsActive());
         drop(frame);
         drop(page);
         assert!(main.dropped.get() && main.document_dropped.get());
+        assert_eq!(loader.fetches.created.get(), loader.fetches.dropped.get());
     });
 }
 
@@ -533,7 +543,12 @@ fn document_page_navigates_and_resolves_styles_without_rendering() {
         assert!(
             matches!(Page::new(active), Err(e) if e.kind() == io::ErrorKind::InvalidInput)
         );
-        let mut page = Page::new(PageConfig::new(&context, 320., 200., styled_engines())).unwrap();
+        let loader = Rc::new(loader_assembly::ObservedLoader::default());
+        let rendering = PageRendering { loader: loader.clone(), ..styled_engines() };
+        let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
+        loader.fetches.reject.set(true);
+        assert!(page.Navigate("data:text/html,denied").is_err());
+        assert_eq!(page.LoadingFailure().as_deref(), Some("stream rejected"));
         assert!(!page.HasRendering());
         assert!(page.TryGetLayoutEngine().is_none());
         let width = |page: &Page| {
@@ -548,7 +563,7 @@ fn document_page_navigates_and_resolves_styles_without_rendering() {
             style.Width().Pixels() as f64
         };
         for (title, px) in [("first", 42), ("second", 67)] {
-            let url = format!("data:text/html,%3C!doctype%20html%3E%3Ctitle%3E{title}%3C/title%3E%3Cstyle%3Ediv%7Bwidth:{px}px%7D%40media(min-width:500px)%7Bdiv%7Bwidth:99px%7D%7D%3C/style%3E%3Cdiv%20id=target%3Etext%3C/div%3E");
+            let url = format!("data:text/html,%3C!doctype%20html%3E%3Ctitle%3E{title}%3C/title%3E%3Clink%20rel=stylesheet%20href=%22data:text/css,div%257Bwidth:{px}px%257D%22%3E%3Cstyle%3E%40media(min-width:500px)%7Bdiv%7Bwidth:99px%7D%7D%3C/style%3E%3Cdiv%20id=target%3Etext%3C/div%3E");
             page.Navigate(&url).unwrap();
             for _ in 0..100 {
                 page.RunTask().unwrap();
@@ -558,6 +573,18 @@ fn document_page_navigates_and_resolves_styles_without_rendering() {
             }
             assert!(page.HasCommittedDocument() && !page.IsLoading());
             assert_eq!(page.Title(), title);
+            let engine = page.state.MainFrameLoader().Query().Resources();
+            let current = engine.Context().FetchContextDetachedState();
+            let streams = loader.fetches.streams.borrow();
+            assert!(std::sync::Arc::ptr_eq(&current, streams.last().unwrap()));
+            assert!(std::sync::Arc::ptr_eq(&current, loader.fetches.sheets.borrow().last().unwrap()));
+            assert!(engine.Context().IsActive());
+            if title == "second" {
+                assert_eq!(streams.len(), 3);
+                assert!(loader.fetches.detached.borrow().iter()
+                    .any(|old| std::sync::Arc::ptr_eq(old, &streams[1])));
+            }
+            drop(streams);
             assert_eq!(width(&page), px as f64);
             page.ResizeViewport(640., 200., 1.).unwrap();
             page.UpdateStyle().unwrap();

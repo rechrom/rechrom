@@ -5,7 +5,7 @@ use html_parser::{
     document_parser::{DocumentParser, DocumentParserState, XML_PARSER},
     HTMLParserHost,
 };
-use loader_fetch::ResourceFetcher;
+use loader_fetch::IResourceFetchEngine;
 use std::{cell::RefCell, io, rc::Rc, time::Duration};
 // Bound unread decoded input while scripts block the tree builder. The stream
 // can continue delivery and preload discovery without unbounded parser storage.
@@ -83,7 +83,7 @@ pub struct DocumentLoader {
     render_blocking_timing: Rc<dom::render_blocking_resource_manager::RenderBlockingLoadTiming>,
     initial_scroll_state: Rc<InitialScrollState>,
     navigation_state: Rc<crate::document_loader::DocumentLoaderNavigationState>,
-    resources: Rc<ResourceFetcher>,
+    resources: Rc<dyn IResourceFetchEngine>,
     stream: Option<Box<dyn URLStreamOperation>>,
     response: Option<URLResponseHead>,
     requested_url: String,
@@ -157,11 +157,11 @@ impl DocumentLoader {
         Ok(())
     }
     pub fn new(loader: Rc<RefCell<dyn URLLoader>>) -> Self {
-        let resources = Rc::new(ResourceFetcher::new(loader, String::new()));
+        let resources = loader_fetch::resource_fetch_engine_with_transport(loader, String::new());
         Self::WithResourceEngine(resources)
     }
 
-    pub fn WithResourceEngine(resources: Rc<ResourceFetcher>) -> Self {
+    pub fn WithResourceEngine(resources: Rc<dyn IResourceFetchEngine>) -> Self {
         let initial_scroll_state = Rc::new(InitialScrollState::default());
         let navigation_state =
             crate::document_loader::DocumentLoaderNavigationState::new(initial_scroll_state.clone());
@@ -189,7 +189,7 @@ impl DocumentLoader {
             diagnostic: None,
         }
     }
-    pub(super) fn Resources(&self) -> Rc<ResourceFetcher> {
+    pub(super) fn Resources(&self) -> Rc<dyn IResourceFetchEngine> {
         self.resources.clone()
     }
     /// The embedding supplies the same scripting flag as the document parser.
@@ -207,7 +207,7 @@ impl DocumentLoader {
     /// FrameLoader.cc1508-1525; WebNavigationParams.cc98-107. Static data
     /// starts a fresh loader. No URLRequest, transport, or old parser is reused.
     pub fn ForStaticDocumentCommit(
-        resources: Rc<ResourceFetcher>,
+        resources: Rc<dyn IResourceFetchEngine>,
         commit: &crate::document_loader::StaticDocumentCommit,
     ) -> Self {
         let mut loader = Self::WithResourceEngine(resources);
@@ -398,7 +398,7 @@ impl DocumentLoader {
                     };
                 }
                 if let Some(policy) = head.referrer_policy {
-                    self.resources.SetReferrerPolicy(policy);
+                    self.resources.Context().SetReferrerPolicy(policy);
                 }
                 self.response = Some(head.clone());
                 self.status = DocumentLoaderStatus::kResponseReady;

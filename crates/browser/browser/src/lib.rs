@@ -9,6 +9,7 @@ use layout::values::{FrameEnvironment, OverscrollType, Size, ViewportGeometry};
 use layout::values::{ControlThemeMetrics, IntSize, ScrollbarThemeMetrics};
 use layout::LayoutRegistry;
 pub use document::{engine::IDocumentEngine, DocumentEngine};
+pub use loader::fetch::{default_resource_fetch_engine, IResourceFetchEngine, ResourceFetchContext};
 pub use loader::{
     default_document_loader_engine, default_loader_engine, loader_engine_with_document,
     DocumentParserDriver, FrameLoader as FrameLoaderEngine, FrameLoaderQueries, IDocumentLoaderEngine,
@@ -776,7 +777,7 @@ mod tests {
             })
                 .unwrap(),
         ));
-        let resources = loader::fetch::ResourceFetcher::new(loader, String::new());
+        let resources = loader::fetch::resource_fetch_engine_with_transport(loader, String::new());
         let document_response = loader::fetch::RequireResponse(loader::fetch::AwaitResource(
             &mut resources.Start(loader::network::URLRequest {
                 url: "http://www.cjpj.de/webtemplate.htm".into(),
@@ -798,7 +799,7 @@ mod tests {
             .any(|index| document.GetDocument().Node(index).IsHTMLElement("main")));
         let css_url = loader::document_loader::ResolveUrl(&document_response.final_url, css_href).unwrap();
         assert_eq!(css_url, "https://www.cjpj.de/css/simpleweb.css?080526");
-        resources.SetDocumentURL(document_response.final_url.clone());
+        resources.Context().SetDocumentURL(document_response.final_url.clone());
         let css_response = loader::fetch::RequireResponse(loader::fetch::AwaitResource(
             &mut resources.Start(loader::network::URLRequest {
                 url: css_url,

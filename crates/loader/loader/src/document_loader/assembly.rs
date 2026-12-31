@@ -7,7 +7,7 @@ use super::{
 };
 use dom::{document_policy::DocumentPolicyFeatureState, Document};
 use html_parser::{document_parser::DocumentParser, HTMLParserHost};
-use loader_fetch::ResourceFetcher;
+use loader_fetch::IResourceFetchEngine;
 use loader_network::{URLRequest, URLResponseHead, URLWakeCallback};
 use navigation_history::UnloadEventTiming;
 use std::{io, rc::Rc};
@@ -47,7 +47,7 @@ pub trait DocumentParserDriver {
 /// policy, history transfer, commit and completion.
 // Kept: FrameLoader's DocumentLoader, default implementation in loader.
 pub trait IDocumentLoaderEngine: DocumentParserDriver + 'static {
-    fn Resources(&self) -> Rc<ResourceFetcher>;
+    fn Resources(&self) -> Rc<dyn IResourceFetchEngine>;
     fn NavigationState(&self) -> Rc<DocumentLoaderNavigationState>;
     fn InitializeLocalFrameDocument(
         &mut self,
@@ -56,12 +56,12 @@ pub trait IDocumentLoaderEngine: DocumentParserDriver + 'static {
     ) -> io::Result<()>;
     /// After StopLoading, retire the old document state and install a fresh
     /// idle load. Previously published navigation handles remain valid.
-    fn ReplaceForNavigation(&mut self, resources: Rc<ResourceFetcher>);
+    fn ReplaceForNavigation(&mut self, resources: Rc<dyn IResourceFetchEngine>);
     /// Install the commit's navigation identity and static body, with no
     /// network request (frame_loader.cc:1508-1544).
     fn ReplaceForStaticCommit(
         &mut self,
-        resources: Rc<ResourceFetcher>,
+        resources: Rc<dyn IResourceFetchEngine>,
         commit: &StaticDocumentCommit,
     );
     fn ApplyPreviousDocumentUnloadTiming(&self, timing: Option<UnloadEventTiming>);
@@ -77,7 +77,7 @@ pub trait IDocumentLoaderEngine: DocumentParserDriver + 'static {
 }
 
 pub fn default_document_loader_engine(
-    resources: Rc<ResourceFetcher>,
+    resources: Rc<dyn IResourceFetchEngine>,
 ) -> Box<dyn IDocumentLoaderEngine> {
     Box::new(DocumentLoader::WithResourceEngine(resources))
 }
@@ -124,7 +124,7 @@ impl DocumentParserDriver for DocumentLoader {
 }
 
 impl IDocumentLoaderEngine for DocumentLoader {
-    fn Resources(&self) -> Rc<ResourceFetcher> {
+    fn Resources(&self) -> Rc<dyn IResourceFetchEngine> {
         self.Resources()
     }
     fn NavigationState(&self) -> Rc<DocumentLoaderNavigationState> {
@@ -137,12 +137,12 @@ impl IDocumentLoaderEngine for DocumentLoader {
     ) -> io::Result<()> {
         self.InitializeLocalFrameDocument(document, policy)
     }
-    fn ReplaceForNavigation(&mut self, resources: Rc<ResourceFetcher>) {
+    fn ReplaceForNavigation(&mut self, resources: Rc<dyn IResourceFetchEngine>) {
         *self = Self::WithResourceEngine(resources);
     }
     fn ReplaceForStaticCommit(
         &mut self,
-        resources: Rc<ResourceFetcher>,
+        resources: Rc<dyn IResourceFetchEngine>,
         commit: &StaticDocumentCommit,
     ) {
         *self = Self::ForStaticDocumentCommit(resources, commit);

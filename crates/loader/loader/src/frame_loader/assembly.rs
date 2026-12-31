@@ -28,7 +28,7 @@ pub trait ILoaderEngine: 'static {
 
 /// The same instance used by FrameLoader::Init, available to decorators
 /// without exposing the concrete navigation state to the browser.
-pub fn default_loader_engine(fetcher: Rc<ResourceFetcher>) -> Box<dyn ILoaderEngine> {
+pub fn default_loader_engine(fetcher: Rc<dyn IResourceFetchEngine>) -> Box<dyn ILoaderEngine> {
     loader_engine_with_document(default_document_loader_engine(fetcher))
 }
 

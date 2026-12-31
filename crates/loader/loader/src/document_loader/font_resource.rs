@@ -2,7 +2,7 @@
 //! Chromium platform/loader/fetch/resource.{h,cc}, font_resource.{h,cc};
 //! PendingLinkPreload.cc:18-76. CSSFontFace and preload use this SAME resource.
 use crate::document_loader::ResourceLoader;
-use loader_fetch::ResourceFetcher;
+use loader_fetch::IResourceFetchEngine;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -18,7 +18,7 @@ pub trait FontResourceFinishObserver {
 pub struct FontResource {
     identity: u64,
     context: Weak<dom::font_loading::FontLoadingDocument>,
-    engine: Rc<ResourceFetcher>,
+    engine: Rc<dyn IResourceFetchEngine>,
     loader: RefCell<Option<ResourceLoader>>,
     network_finished: Cell<bool>,
     network_error: RefCell<Option<String>>,
@@ -30,7 +30,7 @@ pub struct FontResource {
 }
 impl FontResource {
     pub fn new(
-        engine: Rc<ResourceFetcher>,
+        engine: Rc<dyn IResourceFetchEngine>,
         loader: ResourceLoader,
         context: &Rc<dom::font_loading::FontLoadingDocument>,
     ) -> Rc<Self> {
@@ -131,7 +131,7 @@ impl FontResource {
             if self.decode.borrow().is_none() {
                 if let Some(encoded) = self.encoded.borrow_mut().take() {
                     *self.decode.borrow_mut() =
-                        Some(self.engine.BeginFontDecode(encoded));
+                        Some(self.engine.Context().BeginFontDecode(encoded));
                 }
             }
             let result = self.decode.borrow_mut().as_mut().and_then(|job| job.poll());
@@ -141,7 +141,7 @@ impl FontResource {
                     result
                         .and_then(|bytes| {
                             font_engine::embedder::AcceptDecodedWebFontIn(
-                                bytes, self.engine.FontAllocator(),
+                                bytes, self.engine.Context().FontAllocator(),
                             )
                         })
                         .map_err(|error| error.to_string()),

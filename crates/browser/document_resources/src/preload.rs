@@ -4,7 +4,7 @@
 use loader::document_loader::{ResolveUrl, ResourceLoader};
 use crate::{DocumentResourceFetcher, ResponsiveImageInput, ResponsiveImageSourceInput};
 use html_parser::preload_scanner::{PreloadCandidate, PreloadKind};
-use loader::fetch::ResourceFetcher;
+use loader::fetch::IResourceFetchEngine;
 use loader::network::{ReferrerPolicy, RequestDestination, URLRequest};
 
 #[derive(Default)]
@@ -37,7 +37,7 @@ pub fn AcceptedBase(document_url: &str, spelling: &str) -> Option<String> {
 pub fn StartParserScriptPreload(
     document: &dom::Document,
     node: usize,
-    engine: &ResourceFetcher,
+    engine: &dyn IResourceFetchEngine,
     media_matches: &dyn Fn(&str) -> bool,
 ) -> Option<(ResourceLoader, String)> {
     let link = document.Node(node);
@@ -96,7 +96,7 @@ impl Preloads {
     pub fn Start(
         &mut self,
         candidate: &PreloadCandidate,
-        engine: &ResourceFetcher,
+        engine: &dyn IResourceFetchEngine,
         page: Option<&DocumentResourceFetcher>,
         document_url: &str,
         current_base: &str,
@@ -214,7 +214,7 @@ impl Preloads {
                     .as_deref()
                     .and_then(ReferrerPolicy::FromString)
             })
-            .unwrap_or_else(|| engine.ReferrerPolicy());
+            .unwrap_or_else(|| engine.Context().ReferrerPolicy());
         let destination = match candidate.kind {
             PreloadKind::Image => RequestDestination::kImage,
             PreloadKind::StyleSheet => RequestDestination::kStyleSheet,

@@ -1,7 +1,7 @@
 //! ImageDownloaderImpl::DownloadImage / DidFetchImage (modules/image_downloader/
 //! image_downloader_impl.cc:38-54,181-230). The loader of the requesting frame
 //! owns transport and decode. No request or decoder escapes with the ticket.
-use crate::{decode::ImageDecodeJob, ResourceFetcher, ResourceLoadEventPolicy, ResourceLoader};
+use crate::{decode::ImageDecodeJob, IResourceFetchEngine, ResourceLoadEventPolicy, ResourceLoader};
 use image_resource::{ContainerKey, ImmutableImageBitmap};
 use loader_network::{RequestDestination, URLRequest};
 use std::{
@@ -41,7 +41,7 @@ enum State {
 impl ImageDownloads {
     pub fn Start(
         &mut self,
-        fetcher: &ResourceFetcher,
+        fetcher: &dyn IResourceFetchEngine,
         request: URLRequest,
         size: u32,
     ) -> io::Result<ImageDownloadId> {
@@ -67,7 +67,7 @@ impl ImageDownloads {
         Ok(id)
     }
 
-    pub fn Advance(&mut self, fetcher: &ResourceFetcher) {
+    pub fn Advance(&mut self, fetcher: &dyn IResourceFetchEngine) {
         self.0.retain_mut(|download| {
             if download.client.strong_count() == 0 {
                 return false;
@@ -94,7 +94,8 @@ impl ImageDownloads {
 }
 
 impl Download {
-    fn Advance(&mut self, fetcher: &ResourceFetcher) {
+    fn Advance(&mut self, engine: &dyn IResourceFetchEngine) {
+        let fetcher = engine.Context();
         if let State::Fetch(resource) = &mut self.state {
             if !resource.Poll() {
                 return;

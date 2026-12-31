@@ -7,7 +7,7 @@ use javascript::javascript_runtime::{
     JavaScriptModuleCompilationJob, JavaScriptModuleCompilationPoll, JavaScriptModuleResolver,
     JavaScriptModuleSource, JavaScriptRealm, JavaScriptRuntime, ScriptSourceLocationType,
 };
-use loader::fetch::ResourceFetcher;
+use loader::fetch::IResourceFetchEngine;
 use memory_allocator::{AllocatedString, MemoryAllocator};
 use std::{
     cell::RefCell,
@@ -66,7 +66,7 @@ enum ModuleState {
 
 pub struct ModuleResources {
     sources: MemoryAllocator,
-    resources: Rc<ResourceFetcher>,
+    resources: Rc<dyn IResourceFetchEngine>,
     entries: RefCell<HashMap<ModuleKey, ModuleState>>,
     work: RefCell<VecDeque<ModuleKey>>,
     roots: RefCell<HashMap<u64, ModuleKey>>,
@@ -76,13 +76,13 @@ pub struct ModuleResources {
 }
 impl ModuleResources {
     pub fn new(loader: Rc<RefCell<dyn URLLoader>>) -> Self {
-        let resources = Rc::new(ResourceFetcher::new(loader, String::new()));
+        let resources = loader::fetch::resource_fetch_engine_with_transport(loader, String::new());
         Self::WithResourceEngine(resources)
     }
 
-    pub fn WithResourceEngine(resources: Rc<ResourceFetcher>) -> Self {
+    pub fn WithResourceEngine(resources: Rc<dyn IResourceFetchEngine>) -> Self {
         Self {
-            sources: resources.allocator().child("ModuleSource"),
+            sources: resources.Context().allocator().child("ModuleSource"),
             resources,
             entries: RefCell::new(HashMap::new()),
             work: RefCell::new(VecDeque::new()),
@@ -467,7 +467,7 @@ impl ModuleResources {
         // observes pending work does not repost, so this cannot busy-poll the
         // network or compilation worker.
         if progressed != 0 {
-            self.resources.RequestWake();
+            self.resources.Context().RequestWake();
         }
         progressed
     }

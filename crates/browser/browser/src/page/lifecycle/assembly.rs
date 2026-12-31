@@ -14,9 +14,14 @@ pub trait PageLoader {
     fn transport(self: Rc<Self>) -> Option<Rc<RefCell<dyn loader::network::URLLoader>>> {
         None
     }
+    /// Called once before the initial Document and frame loader attach.
+    /// Later Documents use the selected engine's ForDocument.
+    fn fetcher(&self, context: ResourceFetchContext) -> Rc<dyn IResourceFetchEngine> {
+        loader::fetch::default_resource_fetch_engine(context)
+    }
     fn attach(
         &self,
-        fetcher: Rc<ResourceFetcher>,
+        fetcher: Rc<dyn IResourceFetchEngine>,
         owner: Rc<RefCell<DOM>>,
         client: Rc<dyn loader::LocalFrameClient>,
     ) -> Rc<dyn loader::IFrameLoaderEngine> {

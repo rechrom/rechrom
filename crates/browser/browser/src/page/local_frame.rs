@@ -841,7 +841,7 @@ impl LocalFrame {
     /// through `fetcher` until its first navigation.
     pub(super) fn InitLoader(
         self: &Rc<Self>,
-        fetcher: Rc<ResourceFetcher>,
+        fetcher: Rc<dyn IResourceFetchEngine>,
         document: &Rc<dyn document::engine::IDocumentEngine>,
         web_client: Rc<RefCell<dyn WebLocalFrameClient>>,
         owner_policy: Option<&FrameOwnerPolicy>,
@@ -912,7 +912,7 @@ impl LocalFrame {
     pub(super) fn InitMainFrame(
         self: &Rc<Self>,
         engines: DocumentEngines,
-        fetcher: Rc<ResourceFetcher>,
+        fetcher: Rc<dyn IResourceFetchEngine>,
         web_client: Rc<RefCell<dyn WebLocalFrameClient>>,
     ) -> Result<Rc<FrameDocument>, FrameOwnerLoadError> {
         let document = &engines.document;
@@ -935,7 +935,7 @@ impl LocalFrame {
     fn InstallInitialDocument(
         self: &Rc<Self>,
         engines: DocumentEngines,
-        fetcher: Rc<ResourceFetcher>,
+        fetcher: Rc<dyn IResourceFetchEngine>,
         resources: Rc<DocumentResourceFetcher>,
         web_client: Rc<RefCell<dyn WebLocalFrameClient>>,
         owner_policy: Option<&FrameOwnerPolicy>,

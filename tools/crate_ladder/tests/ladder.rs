@@ -3687,8 +3687,8 @@ fn blank_rust_strings(code: &str) -> String {
 /// FrameLoader is its LocalFrame's, every Document's Window its
 /// FrameDocument's, and every frame's WebLocalFrameClient binding its
 /// LocalFrameClientImpl's; `struct Page` and `struct PageState` name none of
-/// them. Only `crates/loader` names the concrete LoaderEngine and constructs
-/// the default DocumentLoader, including for standalone parsing.
+/// them. The concrete LoaderEngine and ResourceFetcher and construction
+/// of DocumentLoader stay inside `crates/loader`, even in standalone parsing.
 #[test]
 fn browser_page_owns_no_loader_or_script() {
     const FORBIDDEN: &[&str] = &[
@@ -3739,8 +3739,10 @@ fn browser_page_owns_no_loader_or_script() {
         let text = std::fs::read_to_string(&path).expect("read source");
         let code: Vec<&str> = text.lines().map(strip_rust_line_comment).collect();
         let code = blank_rust_strings(&code.join("\n"));
-        if names_identifier(&code, "LoaderEngine") {
-            offenders.push(format!("{}: names LoaderEngine outside crates/loader", path.display()));
+        for implementation in ["LoaderEngine", "ResourceFetcher"] {
+            if names_identifier(&code, implementation) {
+                offenders.push(format!("{}: names {implementation} outside crates/loader", path.display()));
+            }
         }
         if code.contains("DocumentLoader::") {
             offenders.push(format!("{}: constructs a DocumentLoader outside crates/loader", path.display()));

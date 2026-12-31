@@ -157,14 +157,15 @@ fn fetcher_with_document(
         Rc::new(RefCell::new(Images)),
         Rc::new(RefCell::new(DocumentImages)),
     ));
-    let resources = Rc::new(loader::fetch::ResourceFetcher::WithDecodeEngine(
+    let resources = loader::fetch::default_resource_fetch_engine(loader::fetch::ResourceFetchContext::new(
         backend,
         decode,
         "https://page.test/root/entry".into(),
+        Default::default(),
     ));
     // Relative subresources resolve against the committed Document's base.
     let mut document = DOM::new();
-    document.GetDocumentMut().SetDocumentURL(resources.DocumentURL());
+    document.GetDocumentMut().SetDocumentURL(resources.Context().DocumentURL());
     let document = Rc::new(RefCell::new(document));
     (
         DocumentResourceFetcher::WithEngine(

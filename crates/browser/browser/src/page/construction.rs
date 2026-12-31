@@ -180,8 +180,8 @@ impl Page {
             );
         }
         let decode_engine = Rc::new(decode_engine);
-        let resource_engine = Rc::new(
-            ResourceFetcher::WithDecodeEngineIn(
+        let resource_engine = rendering.loader.fetcher(
+            ResourceFetchContext::new(
                 loader.clone(),
                 decode_engine,
                 String::new(),
@@ -281,7 +281,7 @@ impl PageState {
     /// frame's as a child frame's, is created when script first reaches it
     /// (LocalFrame::EnsureDomWindow) or by the first commit.
     pub(super) fn WithEngines(
-        resource_engine: Rc<ResourceFetcher>,
+        resource_engine: Rc<dyn IResourceFetchEngine>,
         compositor_executors: (Arc<dyn executor::Executor>, Arc<dyn executor::Executor>),
         host: crate::PageHostEnvironment,
         client: Rc<RefCell<dyn PageClient>>,
@@ -556,10 +556,10 @@ impl PageState {
         }
         let rendering = PageRendering::new(&host.memory_allocator);
         Self::WithEngines(
-            Rc::new(ResourceFetcher::new(
+            loader::fetch::resource_fetch_engine_with_transport(
                 Rc::new(RefCell::new(NoNetwork)),
                 String::new(),
-            )),
+            ),
             (executor::inline(), executor::inline()),
             host,
             client,

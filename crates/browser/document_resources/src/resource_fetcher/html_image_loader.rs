@@ -750,7 +750,7 @@ impl DocumentResourceFetcher {
             PlatformResourceScale::Scale100,
             PlatformResourceScale::Scale200,
         ] {
-            let asset = self.engine.LoadPlatformImage(PlatformImageVariant {
+            let asset = self.engine.Context().LoadPlatformImage(PlatformImageVariant {
                 resource: PlatformImageResource::BrokenImage,
                 scale,
             })?;
