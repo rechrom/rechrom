@@ -2297,6 +2297,9 @@ fn create_realm(
             start.elapsed().as_secs_f64() * 1000.
         );
     }
+    // End the non-interruptible setup in Context::in_agent before any
+    // script can execute, also restoring the parent agent's handler.
+    context.enable_termination();
     context.defer_cycle_collection();
     let native_microtasks = native_microtasks::NativeMicrotasks::new(&context, &state);
     let data = Rc::new(RealmRuntimeData {
@@ -4996,6 +4999,22 @@ mod tests {
         assert_eq!(thrown.kind, JavaScriptExceptionKind::kTypeError);
         assert_eq!(thrown.message, "TypeError: boom");
         assert!(thrown.stack.contains("nested (https://test/call.js:"));
+    }
+
+    #[test]
+    fn closing_during_realm_initialization_does_not_interrupt_intrinsics() {
+        use std::sync::{atomic::AtomicBool, Arc};
+
+        let mut runtime = QuickJsJavaScriptRuntime::new();
+        runtime.SetTerminationSignal(Arc::new(AtomicBool::new(true)));
+        let parent = runtime.CreateRealm(Rc::new(RefCell::new(EmptyHost)));
+        let child = runtime
+            .CreateChildRealm(&parent, Rc::new(RefCell::new(EmptyHost)))
+            .unwrap();
+        for realm in [&child, &parent] {
+            let result = runtime.Evaluate(realm, "for (let i = 0; i < 100000; ++i) {}", "loop.js");
+            assert!(result.exception.is_some(), "termination must remain pending");
+        }
     }
 
     #[test]

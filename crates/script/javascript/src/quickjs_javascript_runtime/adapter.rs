@@ -1371,9 +1371,6 @@ impl Context {
                 rt,
                 task_tracker: dom_values::task_attribution::TaskAttributionTracker::new(slot),
             });
-            if let Some(signal) = &agent.termination {
-                JS_SetInterruptHandler(rt, Some(interrupt_on_close), Arc::as_ptr(signal).cast_mut().cast());
-            }
             Self::in_agent(agent)
         }
     }
@@ -1389,8 +1386,29 @@ impl Context {
     pub(super) fn same_agent(&self, other: &Context) -> bool {
         Rc::ptr_eq(&self.owner.agent, &other.owner.agent)
     }
+    pub(super) fn enable_termination(&self) {
+        let agent = &self.owner.agent;
+        if let Some(signal) = &agent.termination {
+            unsafe {
+                JS_SetInterruptHandler(
+                    agent.rt,
+                    Some(interrupt_on_close),
+                    Arc::as_ptr(signal).cast_mut().cast(),
+                );
+            }
+        }
+    }
     unsafe fn in_agent(agent: Rc<AgentOwner>) -> Self {
         let rt = agent.rt;
+        // Blink LocalWindowProxy::Initialize (local_window_proxy.cc:242-310)
+        // creates the context and installs user-agent bindings as one unit.
+        // A child shares its parent's interrupt handler. Defer termination
+        // through native realm setup, including calls to pristine intrinsics
+        // (e.g. the Proxy probe). Like V8's PostponeInterruptsScope, this
+        // leaves the external termination request pending for author code.
+        if agent.termination.is_some() {
+            JS_SetInterruptHandler(rt, None, ptr::null_mut());
+        }
         let ctx = JS_NewContext(rt);
         assert!(!ctx.is_null(), "QuickJS context allocation");
         // V8 CompilationCache::LookupRegExp / PutRegExp: repeated RegExp
