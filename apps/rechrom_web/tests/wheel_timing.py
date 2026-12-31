@@ -1,4 +1,4 @@
-"""Run against the Web example built with --scroll-probe."""
+"""Run against the static Web example built with --scroll-probe."""
 import argparse
 import json
 import os
@@ -24,9 +24,13 @@ def check(page):
         canvas.dispatchEvent(second);
         return second.timeStamp - first.timeStamp;
     }""")
-    page.wait_for_timeout(300)
+    # Let the gesture end and the example's scrollbars settle. The host
+    # clock must keep ticking after the engine stops requesting frames.
+    page.wait_for_timeout(1500)
     trace = json.loads(ui.evaluate("stopScrollTrace()"))
     assert not trace["dropped_events"]
+    idle = [e for e in trace["instants"] if e["name"] == "VSync" and not e["fields"]["requested"]]
+    assert len(idle) >= 2, "The Web display clock stopped between frame requests"
     samples = sorted((e for e in trace["instants"] if e["name"] == "WheelSample"),
                      key=lambda e: e["start_ns"])
     arrivals = {e["context"]["input_id"]: e["start_ns"] for e in trace["instants"]

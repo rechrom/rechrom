@@ -51,9 +51,6 @@ const rechrom = {
   wake() {
     if (!Atomics.exchange(counters, 1, 1)) send({ type: 'wake' });
   },
-  request_frame() {
-    if (!Atomics.exchange(counters, 2, 1)) send({ type: 'frame' });
-  },
   deadline(delay) {
     clearTimeout(timer);
     if (delay >= 0) timer = setTimeout(() => {
@@ -354,7 +351,7 @@ self.onmessage = async ({ data: msg }) => {
         break;
       case 'frame':
         Atomics.store(counters, 2, 0);
-        api.frame(msg.timestamp, nowMs() / 1000, msg.interval);
+        api.frame(msg.timestamp, msg.interval);
         break;
       case 'socketEvent':
         input(msg.data);
@@ -383,15 +380,12 @@ self.onmessage = async ({ data: msg }) => {
         break;
       case 'touch':
         if (msg.data) input(msg.data);
-        api.touch(...msg.args, msg.data?.byteLength ?? 0,
-          nowMs() / 1000, msg.request ?? 0);
-        break;
-      case 'mouse': case 'wheel':
-        api[msg.type](...msg.args, nowMs() / 1000);
+        api.touch(...msg.args, msg.data?.byteLength ?? 0, msg.request ?? 0);
         break;
       case 'memory_close':
         api.memory_close?.(...msg.args);
         break;
+      case 'mouse': case 'wheel':
       case 'presented': case 'redraw': case 'focus': case 'resize':
         api[msg.type](...msg.args);
         break;

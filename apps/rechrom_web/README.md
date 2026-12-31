@@ -1155,7 +1155,11 @@ page's serialized origin, the WebSocket URL and the requested subprotocols.
 Each instance shares one WebAssembly memory among its own workers. One worker
 owns the application event loop. A thread created by the engine runs
 `wasi_thread_start` in another worker with that memory. The outer UI thread
-does not block on Rust. The host supplies animation frames on demand.
+does not block on Rust. It schedules the next `requestAnimationFrame` from
+each callback until disposal, keeping at most one clock pulse queued for
+the UI worker. This keeps the display clock current even when the page is
+idle. The engine still issues BeginFrames on demand. A host browser can
+throttle or pause callbacks in background tabs.
 
 The browser reactor wraps WASI `__wasi_clock_time_get` at link time.
 Its `rechrom.now_ms` and `rechrom.realtime_ms` imports return `f64`

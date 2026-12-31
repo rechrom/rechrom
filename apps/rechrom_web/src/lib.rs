@@ -372,8 +372,8 @@ pub extern "C" fn presented(id: u32, shown: bool) {
     dispatch(|b| b.window.presented(id, shown))
 }
 #[no_mangle]
-pub extern "C" fn frame(t: f64, now: f64, interval: f64) {
-    dispatch(|b| b.window.tick(t, now, interval))
+pub extern "C" fn frame(t: f64, interval: f64) {
+    dispatch(|b| b.window.tick(t, interval))
 }
 #[no_mangle]
 pub extern "C" fn redraw() {
@@ -403,10 +403,9 @@ pub extern "C" fn mouse(
     screen_x: f64,
     screen_y: f64,
     time: f64,
-    now: f64,
 ) {
     dispatch(|b| b.send(b.window.mouse(
-        kind, x, y, button, buttons, count, flags, screen_x, screen_y, time, now,
+        kind, x, y, button, buttons, count, flags, screen_x, screen_y, time,
     )))
 }
 #[no_mangle]
@@ -423,7 +422,6 @@ pub extern "C" fn touch(
     delivered_at: f64,
     refresh_rate: f64,
     history_bytes: usize,
-    now: f64,
     text_input_request: u32,
 ) {
     dispatch(|b| {
@@ -453,7 +451,7 @@ pub extern "C" fn touch(
                 }
             });
             b.window.touch(
-                kind, id, sample, history, flags, delivered_at, refresh_rate, now,
+                kind, id, sample, history, flags, delivered_at, refresh_rate,
                 text_input_request,
             )
         });
@@ -472,10 +470,9 @@ pub extern "C" fn wheel(
     flags: u8,
     time: f64,
     momentum: bool,
-    now: f64,
 ) {
     dispatch(|b| {
-        let event = b.window.wheel(x, y, dx, dy, precise, flags, time, momentum, now);
+        let event = b.window.wheel(x, y, dx, dy, precise, flags, time, momentum);
         #[cfg(feature = "scroll_probe")]
         if let WindowEvent::Wheel(sample) = &event {
             scroll_probe::wheel_received(sample.observed_at);

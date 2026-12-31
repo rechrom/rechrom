@@ -143,18 +143,21 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
   let ui, inspectionModule, raf, interval = 1 / 60, previous;
   const intervals = [];
   function frame(t) {
+    // Keep the display clock running independently of BeginFrame demand.
+    // A wheel delivered just before rAF must not wait for a worker round trip.
+    raf = requestAnimationFrame(frame);
     const delta = (t - previous) / 1000;
     previous = t;
-    // Callbacks are requested on demand. A missed callback should not
-    // temporarily report a slower display to the compositor. A short
-    // median still follows a sustained change of display refresh rate.
+    // Ignore isolated misses but follow sustained refresh rate changes.
     if (delta > 0 && delta < 0.04) {
       if (intervals.length === 5) intervals.shift();
       intervals.push(delta);
       const sorted = intervals.slice().sort((a, b) => a - b);
       interval = sorted[(sorted.length - 1) >> 1];
     }
-    ui.postMessage({ type: 'frame', timestamp: (timeOrigin + t) / 1000, interval });
+    // Keep at most one pulse queued while the UI worker is busy.
+    if (!Atomics.exchange(counters, 2, 1))
+      ui.postMessage({ type: 'frame', timestamp: (timeOrigin + t) / 1000, interval });
   }
   const post = (type, args = [], strings = []) => ui.postMessage({ type, args, strings });
   function sendBrowserMessage({ type, payload = '' }) {
@@ -442,7 +445,6 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
         case 'spawn': startWorker({ tid: m.tid, arg: m.arg }); break;
         case 'finished': workers.delete(worker); break;
         case 'wake': post('wake'); break;
-        case 'frame': raf = requestAnimationFrame(frame); break;
         case 'present': {
           if (m.width !== width || m.height !== height) {
             post('presented', [m.id, false]);
@@ -599,5 +601,6 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
       flags(e), (timeOrigin + e.timeStamp) / 1000, e.momentum === true]);
   });
   await ready.promise;
+  raf = requestAnimationFrame(frame);
   return browser;
 }

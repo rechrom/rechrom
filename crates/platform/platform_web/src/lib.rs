@@ -45,7 +45,6 @@ use std::{
 #[link(wasm_import_module = "rechrom")]
 extern "C" {
     fn wake();
-    fn request_frame();
     fn deadline(delay_ms: f64);
     fn title(ptr: *const u8, len: usize);
     fn close_window();
@@ -119,9 +118,10 @@ impl DisplayProvider for Monitor {
 }
 struct FrameSource;
 impl VSyncProvider for FrameSource {
-    fn request_vsync(&self) {
-        unsafe { request_frame() }
-    }
+    // Like CVDisplayLink, rAF supplies the current pulse even while idle.
+    // ExternalBeginFrameSource gates delivery and handles renewed demand
+    // (components/viz/service/frame_sinks/external_begin_frame_source_mac.cc:396-428).
+    fn request_vsync(&self) {}
 }
 
 pub struct CanvasWindow {
@@ -173,10 +173,10 @@ impl CanvasWindow {
     pub fn presented(&self, id: u32, shown: bool) {
         self.output.presented(id, shown);
     }
-    pub fn tick(&self, t: f64, now: f64, interval: f64) {
+    pub fn tick(&self, t: f64, interval: f64) {
         if let Some(cb) = self.callback.borrow().as_ref() {
             cb(VSyncTick {
-                timestamp: self.clock.at(t, now),
+                timestamp: self.clock.at_with_clock(t, clock::now_seconds),
                 interval: Duration::from_secs_f64(interval),
                 display_time: None,
                 animation_tick: true,
@@ -227,7 +227,6 @@ impl CanvasWindow {
         screen_x: f64,
         screen_y: f64,
         time: f64,
-        now: f64,
     ) -> WindowEvent<T> {
         let r#type = match kind {
             1 => MouseEventType::kDown,
@@ -249,7 +248,7 @@ impl CanvasWindow {
             click_count: count,
             position: Offset { x, y },
             screen_position: Some(Offset { x: screen_x, y: screen_y }),
-            timestamp: Some(self.clock.at(time, now)),
+            timestamp: Some(self.clock.at_with_clock(time, clock::now_seconds)),
             modifiers: self.modifiers(flags),
             target_node_id: None,
         }))
@@ -264,7 +263,6 @@ impl CanvasWindow {
         flags: u8,
         time: f64,
         momentum: bool,
-        now: f64,
     ) -> WindowEvent<T> {
         let scale = self.size.get().scale;
         let unit = if precise { scale } else { 1. };
@@ -285,7 +283,7 @@ impl CanvasWindow {
                 momentum_phase: WheelPhase::kChanged.ToWebPhase().0.into(),
             }),
             // Match touch and VSync on the same scene clock across workers.
-            observed_at: self.clock.at(time, now),
+            observed_at: self.clock.at_with_clock(time, clock::now_seconds),
             modifiers: self.modifiers(flags),
         })
     }

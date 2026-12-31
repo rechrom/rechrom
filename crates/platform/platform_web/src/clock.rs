@@ -11,6 +11,11 @@ const REALTIME: u32 = 0;
 const MONOTONIC: u32 = 1;
 const NOTSUP: u16 = 58;
 
+// Use the same host time origin as CLOCK_MONOTONIC when anchoring DOM times.
+pub(super) fn now_seconds() -> f64 {
+    unsafe { now_ms() / 1000.0 }
+}
+
 // wasm-ld --wrap=__wasi_clock_time_get. The caller supplies eight writable
 // bytes for the timestamp. Keep Date.now()'s integer milliseconds exact.
 #[export_name = "__wrap___wasi_clock_time_get"]

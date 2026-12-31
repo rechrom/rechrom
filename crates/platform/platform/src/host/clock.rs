@@ -13,8 +13,16 @@ pub struct SceneClock {
 
 impl SceneClock {
     pub fn at(&self, seconds: f64, media_now: f64) -> Instant {
+        self.at_with_clock(seconds, || media_now)
+    }
+
+    /// Sample an accessible host clock beside Instant, once per scene.
+    /// A timestamp taken before entering the engine includes entry latency.
+    pub fn at_with_clock(&self, seconds: f64, now: impl FnOnce() -> f64) -> Instant {
         let (epoch, origin) = self.anchor.get().unwrap_or_else(|| {
-            let anchor = (media_now, Instant::now());
+            let origin = Instant::now();
+            let media_now = now();
+            let anchor = (media_now, origin);
             if media_now.is_finite() {
                 self.anchor.set(Some(anchor));
             }

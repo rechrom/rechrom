@@ -1,7 +1,7 @@
 //! RenderWidgetHostViewEventHandler::OnTouchEvent and MotionEventAura::OnTouch.
 //! Keep a stable, bounded ID per contact and include the departing point in
 //! its last packet. The browser input pipeline owns gesture recognition.
-use super::CanvasWindow;
+use super::{clock, CanvasWindow};
 use platform::host::window::{input_events::*, WindowEvent};
 
 pub struct TouchSample {
@@ -46,7 +46,6 @@ impl CanvasWindow {
         flags: u8,
         delivered_at: f64,
         refresh_rate: f64,
-        now: f64,
         text_input_request: u32,
     ) -> Option<WindowEvent<T>> {
         let modifiers = self.modifiers(flags);
@@ -100,10 +99,10 @@ impl CanvasWindow {
             r#type: kind,
             points: live.iter().map(|(_, p)| p.clone()).collect(),
             modifiers,
-            timestamp: Some(self.clock.at(sample.time, now)),
+            timestamp: Some(self.clock.at_with_clock(sample.time, clock::now_seconds)),
             sample_time: Some(sample.time),
             delivery: Some(TouchDelivery {
-                time: self.clock.at(delivered_at, now),
+                time: self.clock.at_with_clock(delivered_at, clock::now_seconds),
                 refresh_rate,
             }),
             touch_start_or_first_touch_move: kind == TouchEventType::kStart
@@ -123,7 +122,7 @@ impl CanvasWindow {
                     r#type: kind,
                     points,
                     modifiers,
-                    timestamp: Some(self.clock.at(earlier.time, now)),
+                    timestamp: Some(self.clock.at_with_clock(earlier.time, clock::now_seconds)),
                     sample_time: Some(earlier.time),
                     unique_touch_event_id: contacts.sequence,
                     ..Default::default()
