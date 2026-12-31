@@ -873,9 +873,14 @@ impl PageState {
             self.UpdateStyleAndLayoutForFrame(parent.state.Identity())?;
         }
         let doc = tree.FrameDocument(token).ok_or_else(|| io::Error::other("detached frame Document"))?;
-        let laid_out = self
-            .UpdateFrameStyleAndLayout(&frame, &doc, LayoutUpdateKind::Layout)
-            .ok_or_else(|| io::Error::other("child frame owner has no LayoutObject"))?;
+        // A display:none owner has no embedded geometry (frame_view.cc:
+        // 282-305). A synchronous read still updates the active Document's
+        // style (document.cc:3143-3157), without failing the navigation.
+        let Some(laid_out) = self.UpdateFrameStyleAndLayout(&frame, &doc, LayoutUpdateKind::Layout)
+        else {
+            self.UpdateFrameStyle(&frame, &doc);
+            return Ok(());
+        };
         if laid_out {
             // Paint must commit the new resident geometry.
             self.ScheduleFrame();
