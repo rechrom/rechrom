@@ -122,7 +122,7 @@ impl PageState {
     /// commits, style_engine.cc:251-286).
     pub(crate) fn EnvironmentForDocument(&self, doc: &FrameDocument) -> Arc<FrameEnvironment> {
         let page = self.FrameEnvironment();
-        let Some(style) = &doc.style else { return page };
+        let Some(style) = &doc.engines.style else { return page };
         let style = style.style().borrow();
         let Some(engine) = style.Query().FontEngine() else {
             return page;
@@ -157,10 +157,10 @@ impl FrameDocument {
         // environment it took when it was prepared (LocalFrame::
         // PrepareDocument); a commit's FontCache handoff is the only change
         // that can arrive then, and that Document already reads it.
-        let Ok(owner) = self.document.Cell().try_borrow() else {
+        let Ok(owner) = self.engines.document.Cell().try_borrow() else {
             return foundation::LifecycleInvalidation::NONE;
         };
-        let Some(engine) = &self.layout else { return foundation::LifecycleInvalidation::NONE };
+        let Some(engine) = &self.engines.layout else { return foundation::LifecycleInvalidation::NONE };
         let invalidation = engine.Apply(
             &owner,
             LayoutMutation::SetFrameEnvironment(environment.clone()),
@@ -175,8 +175,8 @@ impl FrameDocument {
     pub(crate) fn SetLayoutSize(&self, size: Size, viewport: Option<ViewportGeometry>) -> bool {
         let size_changed = self.view.layout_size.replace(size) != size;
         let viewport_changed = self.view.layout_viewport.replace(viewport) != viewport;
-        let Some(engine) = &self.layout else { return size_changed || viewport_changed };
-        let owner = self.document.borrow();
+        let Some(engine) = &self.engines.layout else { return size_changed || viewport_changed };
+        let owner = self.engines.document.borrow();
         engine.Apply(
             &owner,
             LayoutMutation::SetLayoutSize {
@@ -228,7 +228,7 @@ impl FrameDocument {
         });
         let changed = self.SetLayoutSize(size, viewport);
         if changed {
-            self.document.borrow_mut().InvalidateLayoutGeometry();
+            self.engines.document.borrow_mut().InvalidateLayoutGeometry();
         }
         foundation::LifecycleInvalidation {
             style: true,
@@ -251,7 +251,7 @@ impl FrameDocument {
     /// The FontCache this Document's CSSFontSelector asks (its own for the
     /// outermost Document, the outermost Document's for a child).
     pub(crate) fn FontEngine(&self) -> Option<font_engine::FontEngineHandle> {
-        self.style.as_ref()?.style().borrow().Query().FontEngine().cloned()
+        self.engines.style.as_ref()?.style().borrow().Query().FontEngine().cloned()
     }
 }
 

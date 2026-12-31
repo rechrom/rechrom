@@ -1,6 +1,8 @@
 //! A single, full-damage PictureDrawQuad. The frame owns its root PaintRecord
 //! until the synchronous sink finishes. No tile leases or surface IDs.
 use super::*;
+use paint::artifact::PaintArtifact;
+
 use ::gfx::geometry::{Rect, RectF};
 use viz_common::{
     compositor_render_pass::{CompositorRenderPass, FrameValueTypes, FrameValues},
@@ -8,6 +10,12 @@ use viz_common::{
     shared_image_format::SinglePlaneFormat,
     SoftwareFrameValues,
 };
+
+pub fn SharedRootPaintRecord(artifact: &Arc<PaintArtifact>) -> cc_paint::PaintRecord {
+    paint::artifact::paint_property_tree::PropertyTreeState::WithRoot(|root| {
+        paint::artifact::PaintRecordForArtifact(artifact, root)
+    })
+}
 
 // Use the same pass geometry, effects and frame metadata as cc. A root
 // recording is already in paint order. It needs no layer display list,
@@ -49,7 +57,7 @@ impl FrameTarget<'_> {
 impl<T: SnapshotFrameBuilder> ICompositorEngine for T {
     fn Composite(
         &self,
-        _widget: &WebFrameWidget,
+        _client: &dyn LayerTreeViewDelegate,
         artifact: &Arc<paint::artifact::PaintArtifact>,
         target: FrameTarget<'_>,
     ) -> io::Result<RenderUpdate> {
@@ -88,7 +96,7 @@ impl SnapshotFrameBuilder for SnapshotCompositor {
         state.quad_layer_rect = output;
         state.visible_quad_layer_rect = output;
         let quad = pass.CreateAndAppendPictureDrawQuad();
-        let record = crate::paint_artifact_raster::SharedRootPaintRecord(artifact);
+        let record = SharedRootPaintRecord(artifact);
         pass.PictureDrawQuadSetNew(
             quad,
             shared,

@@ -85,7 +85,7 @@ impl Page {
             .MainFrame()
             .CurrentDocument()
             .ok_or_else(|| io::Error::other("the main frame has no Document"))?
-            .document
+            .engines.document
             .Handle();
         if !active {
             self.state.widget.CancelVirtualKeyboardRequest();
@@ -165,7 +165,7 @@ impl Page {
         point: interaction::input_events::Offset,
     ) -> Option<interaction::queries::TextInputTarget> {
         let hit = self.HitTestNode(point).ok()??;
-        let document = self.state.MainFrame().CurrentDocument()?.document.Handle();
+        let document = self.state.MainFrame().CurrentDocument()?.engines.document.Handle();
         self.state.RootInteraction()?.Query().TextInputTarget(&document, hit)
     }
 
@@ -182,7 +182,7 @@ impl Page {
         &self,
         id: u64,
     ) -> Option<interaction::queries::TextControlSelectionSnapshot> {
-        let document = self.state.MainFrame().CurrentDocument()?.document.Handle();
+        let document = self.state.MainFrame().CurrentDocument()?.engines.document.Handle();
         self.state.RootInteraction()?
             .Query()
             .TextControlSelectionSnapshot(&document, id)
@@ -197,7 +197,7 @@ impl Page {
         let Some(main) = self.state.MainFrame().CurrentDocument() else {
             return Ok(());
         };
-        let document = main.document.Handle();
+        let document = main.engines.document.Handle();
         let Some(interaction) = main.Interaction() else { return Ok(()) };
         if interaction.SetTextControlSelectionRange(
             &document,
@@ -228,7 +228,7 @@ impl Page {
                 if let Some(controller) = runtime.form_controller.get() {
                     controller.SetFileReader(reader.clone());
                 }
-                if let Some(controller) = runtime.document.borrow().GetDocument().FormController() {
+                if let Some(controller) = runtime.engines.document.borrow().GetDocument().FormController() {
                     controller.SetNativeFileReader(reader.clone());
                 }
             }

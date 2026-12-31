@@ -168,29 +168,34 @@ Pass [`PageRendering`](browser/src/page/page_rendering.rs) in
 [pipeline boundaries](../../README.md#rendering-pipeline). The initial main
 frame uses the supplied document, style and layout instances directly. Bind
 style to the same DOM as the document. A mismatch returns `InvalidInput`.
-Each navigation and child frame receives separate document state before the
-previous document detaches. Paint and output survive commits. Release mutable
-borrows of shared engines before calling Page methods.
+Each [FrameDocument](browser/src/page/frame_document.rs) stores the entire
+group. [Child frame creation](browser/src/page/local_frame.rs) and
+[navigation](browser/src/page/local_frame_client.rs) call the group's
+`for_document` while the previous document is live. The group checks the
+incoming DOM, the new style owner and the identity of the layout instance.
+A rejected group leaves the installed document attached. On shutdown the
+frame disconnects resources, then the group detaches layout before style.
+Paint and output survive commits. Release mutable borrows of shared engines
+before calling Page methods.
 
 #### Page engine tree
 
 The two assembly values group live instances by lifetime. The seven engine
 rows give the contract and owner files relative to `crates/`. The public
-`StyleEngine` name refers to `DocumentStyleEngine`. The browser owns the
-compositor interface because it includes the local widget and borrowed
-frame target. See the [Loader subtree](../loader/README.md#assembly-tree)
-for the frame, document loader, parser, fetch, decode and transport slots.
+`StyleEngine` name refers to `DocumentStyleEngine`. See the
+[Loader subtree](../loader/README.md#assembly-tree) for frame, document
+loader, parser, fetch, decode and transport slots.
 
 | Constructor tree | Interface file | Owner file | Default owner |
 | --- | --- | --- | --- |
 | `PageRendering` | `—` | `browser/browser/src/page/page_rendering.rs` | `PageRendering` |
-| `├─ DocumentEngines` | `—` | `browser/browser/src/page/document_engines.rs` | `DocumentEngines` |
+| `├─ DocumentEngines` | `—` | `browser/document_engines/src/lib.rs` | `DocumentEngines` |
 | `│  ├─ IDocumentEngine` | `browser/document/src/page_document.rs` | `browser/document/src/lib.rs` | `DocumentEngine` |
 | `│  ├─ IStyleEngine` | `style/style/src/engine.rs` | `style/style/src/engine.rs` | `DocumentStyleEngine` |
 | `│  └─ ILayoutEngine` | `layout/layout/src/engine_lifecycle.rs` | `layout/layout/src/engine.rs` | `LayoutEngine` |
 | `├─ IPageLoaderEngine` | `loader/page_contracts/src/lib.rs` | `loader/page/src/browser.rs` | `BrowserLoader` |
 | `├─ IPaintEngine` | `paint/paint/src/paint_engine/engine_lifecycle.rs` | `paint/paint/src/paint_engine.rs` | `PaintEngine` |
-| `├─ ICompositorEngine` | `browser/browser/src/page/widget/main_compositor.rs` | `browser/browser/src/page/widget/main_compositor.rs` | `MainCompositor` |
+| `├─ ICompositorEngine` | `browser/page_output/src/lib.rs` | `browser/page_output/src/lib.rs` | `MainCompositor` |
 | `└─ IInteractionEngine` | `interaction/interaction/src/engine/lifecycle.rs` | `interaction/interaction/src/engine.rs` | `InteractionEngine` |
 
 `page_engine_modules_follow_the_assembly_tree` checks these files and declarations.
@@ -200,6 +205,29 @@ passes the graph to `Page::new`. The [navigation test](browser/src/page/layout_o
 observes the injected parser, style, layout, paint and compositor across two
 commits. The [interaction tests](browser/src/page/layout_output_tests/interaction_components.rs)
 exercise frame attachment, input, reentrant dispatch and detach.
+
+`browser` depends on [document_engines](document_engines/Cargo.toml), which
+selects the three backends through the `document`, `style` and `layout`
+packages. For output, `browser` depends on [page_output](page_output/Cargo.toml).
+The application supplies its layerizer and raster engine. The widget
+implements the short-lived `LayerTreeViewDelegate` callbacks in
+[presentation.rs](browser/src/page/widget/presentation.rs).
+The assembly test checks the Cargo edges and flat layout of both packages.
+Neither depends on `browser` or the impl-side `compositor` package.
+
+| File under `document_engines/src/` | Responsibility |
+| --- | --- |
+| [lib.rs](document_engines/src/lib.rs) | Assemble the live group, validate ownership, create replacements and detach. |
+| [style.rs](document_engines/src/style.rs) | Bind the selected style implementation to each new DOM. |
+| [layout.rs](document_engines/src/layout.rs) | Create and detach a resident layout tree for each document. |
+| [registry.rs](document_engines/src/registry.rs) | Select the default layout, SVG and geometry services. |
+
+| File under `page_output/src/` | Responsibility |
+| --- | --- |
+| [lib.rs](page_output/src/lib.rs) | Select layered or standalone output and coordinate the main compositor. |
+| [tree.rs](page_output/src/tree.rs) | Own the layerizer and ProxyMain, update the viewport and push paint artifacts. |
+| [frame.rs](page_output/src/frame.rs) | Describe the borrowed target, viewport and frame submission contract. |
+| [snapshot.rs](page_output/src/snapshot.rs) | Build and submit one root picture to the target. |
 
 ```rust
 use browser::{BrowserLoader, DecodeServices, DocumentEngines,
@@ -226,12 +254,13 @@ let rendering = PageRendering::new(
 | Field | Instance and lifetime |
 | --- | --- |
 | `loader` | One `Box<dyn PageLoader>` consumed at Page startup. Each frame receives its own `Rc<dyn IFrameLoaderEngine>` and borrows its status through `FrameLoaderQueries`. |
-| `interaction` | An optional `InteractionModule` owns one boxed engine and its Page callbacks. The widget supplies its clock and preferences before input. |
+| `interaction` | An optional `InteractionModule` owns one boxed engine and the widget and frame entry points. Page binds its output sinks to that engine before installing the initial document. |
 | `initial.document` | `Rc<dyn IDocumentEngine>` owns the initial DOM. The result of `for_document` must adopt the exact arena committed by the loader. |
 | `initial.style` | `Rc<RefCell<T>>` holds the style engine. The Page supplies its FontCache at attachment if the engine has no font selector. |
 | `initial.layout` | `Rc<RefCell<T>>` holds the layout engine and its resident tree. Each document gets an independent tree. |
 | `paint` | The supplied engine records the local root and its descendants into a PaintArtifact. Its document state resets on navigation. |
 | `compositor` | The widget owns a `Box<dyn ICompositorEngine>`. MainCompositor, SnapshotCompositor and custom outputs implement this interface. |
+| `synchronous` | Optional impl and display engines for layered in-process output. The external runtime supplies its own engines on their respective threads. |
 
 The `browser` crate pairs each engine interface with its built-in implementation.
 The names below refer to the public exports of `browser`.
@@ -262,7 +291,7 @@ The names below refer to the public exports of `browser`.
 | `ILayoutEngine` | `LayoutEngine` |
 | `IPaintEngine` | `PaintEngine` |
 | `IInteractionEngine` | `InteractionEngine` |
-| `ICompositorEngine` | `CompositorEngine` (also exported as `MainCompositor`) |
+| `ICompositorEngine` | `MainCompositor` |
 | `ILayerizeEngine` | `LayerizeEngine` |
 | `IImplCompositorEngine` | `ImplCompositorEngine` |
 | `IRasterEngine` | `RasterEngine` |
@@ -621,7 +650,12 @@ or implement `SnapshotFrameBuilder` directly. Layered outputs expose their
 `CompositorHost` through `Layers` for the widget's cc input and external frame
 protocol. Attach and shut down this host with its owning output.
 
-`MainCompositor::new(layerize, raster, presentation)` accepts live instances.
+`MainCompositor::new(layerize, raster)` takes the main-thread engines.
+`PageRendering::with_synchronous_engines` supplies the in-process impl and
+display. A snapshot or an external window rejects this combination.
+Outputs borrow `&dyn LayerTreeViewDelegate` during a call. The browser keeps
+the presenter and video surfaces, publishes canvas records to the current
+document and shuts down the presenter before stopping the main proxy.
 The widget attaches its queue and task runner to the supplied layerizer
 when the viewport becomes available. ProxyMain drives the same instance
 through `LayerTreeCommit` and releases borrows before calling the client.
@@ -732,10 +766,6 @@ let layerize = browser::LayerizeEngine::new(
 let output = browser::MainCompositor::new(
     Rc::new(RefCell::new(layerize)),
     raster,
-    Some(browser::SynchronousEngines {
-        compositor: Box::new(compositor),
-        display: browser::DisplayEngines::new(fonts),
-    }),
 );
 let components = browser::StyleComponents::default();
 let rendering = browser::PageRendering::new(
@@ -744,7 +774,10 @@ let rendering = browser::PageRendering::new(
     Some(browser::default_page_paint(&context.memory_allocator, components)),
     Some(Box::new(output)),
     None,
-);
+).with_synchronous_engines(browser::SynchronousEngines {
+    compositor: Box::new(compositor),
+    display: browser::DisplayEngines::new(fonts),
+});
 ```
 
 `ImplCompositorEngine::default()` assembles the same set of implementations.
@@ -1261,7 +1294,7 @@ Both in-process paths submit a move-only `CompositorFrame` through
 [`FrameSink`](browser/src/page/widget.rs). The pass type binds the frame to
 its consumer. The layered presenter forwards the cc frame and surface
 generation to Viz and returns resources to cc. The
-[`snapshot sink`](browser/src/page/widget/snapshot.rs) consumes one root
+[`snapshot sink`](page_output/src/snapshot.rs) consumes one root
 `PictureDrawQuad` carrying the document's `PaintRecord`. It needs no
 transferable resources or surface generation. The snapshot pass and the
 Viz pass use different picture types, so Rust rejects swapping the sinks.
@@ -1304,6 +1337,12 @@ let mut page = browser::Page::new(config)?;
 | `platform` | `platform::host::PageServices` | Window services for locale, input and native factories |
 | `display` | `platform::display::DisplayProperties` | View's screen and content safe area |
 | `preferences` | `browser::PagePreferences` | Host policy for reduced motion, smooth scrolling and scrollbar overrides |
+
+For desktop pinch zoom, the host sets
+`ContextOptions::desktop_maximum_page_scale`. The portable default is 4.0.
+The native macOS provider selects 3.0. A desktop Page with touch zoom enabled
+rejects a non-finite limit or one below 1.0. A mobile viewport starts at 5.0
+and resolves the document's viewport constraints separately.
 
 `browser_app` also provides its worker host, session storage, Page client and
 event-loop wake callback.

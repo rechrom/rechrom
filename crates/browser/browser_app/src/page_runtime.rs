@@ -3650,7 +3650,6 @@ fn document_sequence(
                     params.context.options.fonts.render,
                     page_allocator.child("PageRaster"),
                 ),
-                None,
             ))),
             Some(browser::InteractionModule::default()),
         ),

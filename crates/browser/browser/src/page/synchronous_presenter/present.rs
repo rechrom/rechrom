@@ -1695,11 +1695,16 @@ mod injection_tests {
                 Box::new(crate::BrowserLoader::default()),
                 Some(crate::default_page_paint(&context.memory_allocator, components)),
                 Some(Box::new(crate::MainCompositor::new(
-                    layerize.clone(), raster.clone(), Some(presentation),
+                    layerize.clone(), raster.clone(),
                 ))),
                 None,
-            );
+            ).with_synchronous_engines(presentation);
             let mut page = Page::new(PageConfig::new(&context, 96., 64., rendering)).unwrap();
+            // Selecting an external window must leave the supplied engines available.
+            assert_eq!(
+                page.SetExternalCompositor(true).unwrap_err().kind(),
+                std::io::ErrorKind::InvalidInput,
+            );
             let mut pixels = vec![0; 96 * 64];
             for (color, expected) in [("red", 0xff0000ff), ("blue", 0xffff0000)] {
                 let before = draws.get();

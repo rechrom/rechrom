@@ -1,5 +1,5 @@
 //! Check the Page's ownership tree independently of the browser build.
-use super::root;
+use super::{all_rust_files, normalize, parse_manifest, root};
 use std::fs;
 use syn::{Expr, FnArg, ImplItem, Item, Member, Pat, Stmt, Type, Visibility};
 
@@ -85,7 +85,7 @@ fn page_engine_slots_keep_supplied_instances() {
         ],
     );
     check_slots(
-        &items("browser/browser/src/page/document_engines.rs"),
+        &items("browser/document_engines/src/lib.rs"),
         "DocumentEngines",
         &[
             "Rc<dyn document::engine::IDocumentEngine>",
@@ -104,7 +104,48 @@ fn page_engine_slots_keep_supplied_instances() {
 /// Loader's own table checks the descendants of IPageLoaderEngine.
 #[test]
 fn page_engine_modules_follow_the_assembly_tree() {
-    let readme = fs::read_to_string(root().join("crates/browser/README.md")).unwrap();
+    let crates = normalize(&root()).join("crates");
+    let browser = crates.join("browser/browser");
+    let assembly = parse_manifest(&browser);
+    for (name, dependencies) in [
+        (
+            "document_engines",
+            ["browser/document", "style/style", "layout/layout"],
+        ),
+        (
+            "page_output",
+            ["layerize/layerize", "graphics/raster", "paint/paint"],
+        ),
+    ] {
+        let group = crates.join("browser").join(name);
+        let manifest = parse_manifest(&group);
+        assert_eq!(manifest.name, name);
+        assert!(
+            assembly.deps.contains(&group),
+            "browser must assemble {name}"
+        );
+        for dep in dependencies {
+            assert!(
+                manifest.deps.contains(&crates.join(dep)),
+                "{name} missing {dep}"
+            );
+        }
+        assert!(!manifest.deps.contains(&browser));
+        assert!(!manifest
+            .deps
+            .contains(&crates.join("compositor/compositor")));
+        let src = group.join("src");
+        let mut files = Vec::new();
+        all_rust_files(&src, &mut files);
+        for file in files {
+            assert_eq!(file.parent(), Some(src.as_path()), "{}", file.display());
+            let stem = file.file_stem().unwrap().to_str().unwrap();
+            assert!(stem
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'));
+        }
+    }
+    let readme = fs::read_to_string(crates.join("browser/README.md")).unwrap();
     let mut rows = readme
         .split_once("#### Page engine tree\n")
         .unwrap()

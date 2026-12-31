@@ -10,8 +10,7 @@ use paint::artifact::DocumentImageContainerRecords as _;
 use dom::DOMLayoutMutations as _;
 pub(crate) mod lifecycle;
 mod frame_document;
-mod document_engines;
-pub use document_engines::DocumentEngines;
+pub use document_engines::{DocumentEngines, PageLayout, PageStyle};
 mod frame_api;
 mod chrome_client;
 mod image_downloader;
@@ -43,10 +42,10 @@ pub use widget::{
     SnapshotFrameBuilder, WebFrameWidget,
 };
 use lifecycle::rendering;
-pub use rendering::{PageLayout, PagePaint};
+pub use rendering::PagePaint;
 mod page_rendering;
 pub use page_rendering::{default_page_paint, BrowserLoader, PageLoader, PageRendering};
-pub use lifecycle::assembly::{parse_html, PageStyle};
+pub use lifecycle::assembly::parse_html;
 pub(crate) use local_frame_window::WindowBindings;
 /// A script runtime or agent travels with the Window operations selected by
 /// its caller. A scriptless Page never registers those operations.
@@ -58,7 +57,7 @@ mod host;
 pub use host::{PageHostInput, ViewportInsets};
 use viz_common::ResourceId;
 use compositor_tree::geometry::{
-    PointF as CompositorPointF, Rect as CompositorRect, RectF as CompositorRectF,
+    PointF as CompositorPointF,
     Size as CompositorSize, Vector2dF,
 };
 use compositor_values::begin_frame::BeginFrameId;
@@ -961,7 +960,6 @@ struct PageState {
     base_background_color: Rc<Cell<Color>>,
     should_clear_document_background: Rc<Cell<bool>>,
     dom_allocator: crate::MemoryAllocator,
-    has_style: bool,
     frame_attachment: Box<dyn loader::IFrameAttachmentEngine>,
     layout_allocator: crate::MemoryAllocator,
     paint: Option<Rc<dyn PagePaint>>,
@@ -1283,7 +1281,7 @@ impl PageState {
     /// Lifecycle()): the root LocalFrameView's lifecycle state.
     fn DocumentLifecycle(&self) -> Rc<dom::document_lifecycle::DocumentLifecycle> {
         let main = self.MainFrame().CurrentDocument().expect("the main frame has a current Document");
-        let lifecycle = main.document.borrow().GetDocument().Lifecycle().clone();
+        let lifecycle = main.engines.document.borrow().GetDocument().Lifecycle().clone();
         lifecycle
     }
     /// LayoutImage::Paint owns the observation point while UseCounter remains
@@ -1297,7 +1295,7 @@ impl PageState {
         let Some(current_main) = self.MainFrame().CurrentDocument() else {
             return;
         };
-        let mut owner = current_main.document.borrow_mut();
+        let mut owner = current_main.engines.document.borrow_mut();
         let document = owner.GetDocumentMut();
         for image_id in artifact.PaintedLayoutImageResourceIds() {
             if document.ImageResourceMaybeAnimated(image_id)
@@ -1381,11 +1379,11 @@ impl PageState {
             };
             // The frame's media facts carry LayoutTheme's platform inputs;
             // StyleEngine restyles only on a real change.
-            let Some(style) = &doc.style else { continue };
+            let Some(style) = &doc.engines.style else { continue };
             let facts = doc.MediaFacts(self);
-            let invalidation = style.MediaChanged(&doc.document, &facts);
+            let invalidation = style.MediaChanged(&doc.engines.document, &facts);
             if invalidation.style {
-                doc.document.borrow().GetDocument().Lifecycle().ScheduleVisualUpdate();
+                doc.engines.document.borrow().GetDocument().Lifecycle().ScheduleVisualUpdate();
             }
             if invalidation.needs_lifecycle() {
                 frame.ScheduleVisualUpdate();
@@ -1708,17 +1706,17 @@ impl Page {
         let diagnostics = PageMemoryDiagnostics {
             loading: self.IsLoading(),
             dirty: self.state.widget.NeedsBeginMainFrame(),
-            styles_resolved: main.style.is_some() && self.state.FrameStyleAndImpactClean(&main),
-            pending_scroll_updates: main.document.PendingScrollUpdateCount(),
+            styles_resolved: main.engines.style.is_some() && self.state.FrameStyleAndImpactClean(&main),
+            pending_scroll_updates: main.engines.document.PendingScrollUpdateCount(),
             frame_sequence: self.presentation.CurrentSequence(),
             recording_revision: self
                 .CurrentPaintArtifact()
                 .map(|artifact| artifact.recording_revision),
-            dom: main.document
+            dom: main.engines.document
                 .borrow()
                 .GetDocument()
                 .MemoryDiagnostics(),
-            custom_properties: main.style.as_ref()
+            custom_properties: main.engines.style.as_ref()
                 .map(|style| style.style().borrow().Query().CustomPropertyMemoryDiagnostics())
                 .unwrap_or_default(),
             javascript,
@@ -1798,7 +1796,7 @@ impl Page {
         &mut self,
         write: impl FnOnce(&mut DOM) -> bool,
     ) -> bool {
-        let changed = write(&mut self.MainDocument().document.borrow_mut());
+        let changed = write(&mut self.MainDocument().engines.document.borrow_mut());
         if changed {
             self.state.paint_resources_dirty.set(true);
             self.state.ScheduleVisualUpdate();
@@ -1934,7 +1932,7 @@ impl Page {
                     .Resources()
                     .map(|resources| resources.Images())
                     .unwrap_or_else(|| Arc::from(Vec::new()));
-                let Some(layout) = &doc.layout else { continue };
+                let Some(layout) = &doc.engines.layout else { continue };
                 let invalidated = layout.layout()
                     .borrow_mut()
                     .Resources()
@@ -2099,7 +2097,7 @@ impl Page {
     }
     /// The main frame's current Document (LocalFrame::GetDocument).
     pub fn Document(&self) -> MainFrameRef<'_, std::cell::Ref<'_, DOM>> {
-        MainFrameRef::New(self, |main| main.document.borrow())
+        MainFrameRef::New(self, |main| main.engines.document.borrow())
     }
     /// The main frame's title as Document::DispatchDidReceiveTitle reports it
     /// to the browser: the canonical document title, shortened to
@@ -2118,7 +2116,7 @@ impl Page {
         Rc<webapi::realm_global::WindowPerformanceTiming>,
     ) {
         (
-            self.MainDocument().document.clone(),
+            self.MainDocument().engines.document.clone(),
             self.state
                 .MainFrame()
                 .DomWindow()
@@ -2131,7 +2129,7 @@ impl Page {
     }
     /// Read-only access to resident layout state when rendering is installed.
     pub fn TryGetLayoutEngine(&self) -> Option<MainFrameRef<'_, std::cell::Ref<'_, dyn layout::lifecycle::ILayoutEngine>>> {
-        MainFrameRef::New(self, |main| main.layout.as_ref().map(|engine| engine.layout().borrow())).Transpose()
+        MainFrameRef::New(self, |main| main.engines.layout.as_ref().map(|engine| engine.layout().borrow())).Transpose()
     }
 
     /// For diagnostics with layout installed. Use TryGetLayoutEngine for optional layout.
@@ -2145,8 +2143,8 @@ impl Page {
     pub fn LeaseLayoutDocument(
         &self,
     ) -> Option<MainFrameRef<'_, layout::lifecycle::HeldDocumentLease<'_>>> {
-        self.MainDocument().layout.as_ref()?;
-        MainFrameRef::New(self, |main| LeaseLayoutDocument(&main.document)).Transpose()
+        self.MainDocument().engines.layout.as_ref()?;
+        MainFrameRef::New(self, |main| LeaseLayoutDocument(&main.engines.document)).Transpose()
     }
     /// The presented frame (`PresentedFrame`), built from the lifecycle's
     /// owners when read.
@@ -2203,7 +2201,7 @@ impl Drop for Page {
         self.state.MainFrameLoader().StopAllLoaders();
         if let Some(main) = self.state.MainFrame().CurrentDocument() {
             main.Shutdown();
-            main.document
+            main.engines.document
                 .borrow()
                 .GetDocument()
                 .SetLifecycleActive(false);

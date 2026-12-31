@@ -5,25 +5,9 @@
 //! frame's DocumentLoader state is its FrameLoader's, never the Document's.
 use super::*;
 
-impl FrameDocument {
-    pub(super) fn EnginesForDocument(
-        &self,
-        document: Rc<dyn document::engine::IDocumentEngine>,
-        allocator: crate::MemoryAllocator,
-    ) -> DocumentEngines {
-        let style = self.style.as_ref().map(|s| s.for_document(&document.borrow()));
-        let layout = self.layout.as_ref().map(|l| l.for_document(allocator));
-        DocumentEngines::new(document, style, layout)
-    }
-}
-
 pub(crate) struct FrameDocument {
-    /// The frame's Document (and its DOM arena).
-    pub(crate) document: Rc<dyn document::engine::IDocumentEngine>,
-    /// Document::GetStyleEngine.
-    pub(super) style: Option<Rc<dyn PageStyle>>,
-    /// LocalFrameView's LayoutView and the resident LayoutObject tree.
-    pub(super) layout: Option<Rc<dyn PageLayout>>,
+    /// One installed group. A commit replaces all three engines together.
+    pub(crate) engines: DocumentEngines,
     /// FrameSelection / FrameCaret state Layout paints.
     pub(crate) editing: Rc<layout::values::LayoutEditingState>,
     /// Document hover, active and focus state.
@@ -118,13 +102,11 @@ pub(crate) use script_runner::local_dom_window::LocalDOMWindow;
 
 impl FrameDocument {
     pub(super) fn new(
-        document: Rc<dyn document::engine::IDocumentEngine>,
-        style: Option<Rc<dyn PageStyle>>,
-        layout: Option<Rc<dyn PageLayout>>,
+        engines: DocumentEngines,
         view: Rc<super::local_frame::LocalFrameView>,
     ) -> Self {
         let connected_resources =
-            Rc::new(document_resources::ConnectedResourceDiscovery::new(document.Handle()));
+            Rc::new(document_resources::ConnectedResourceDiscovery::new(engines.document.Handle()));
         Self {
             connected_resources,
             resource_references_dirty: Cell::new(super::ResourceReferenceDirty::ALL),
@@ -135,9 +117,7 @@ impl FrameDocument {
             compositor_driven_animations: Default::default(),
             pending_property_animation_replacements: Default::default(),
             pending_property_animation_removals: Default::default(),
-            document,
-            style,
-            layout,
+            engines,
             editing: Rc::new(Default::default()),
             interaction_state: Default::default(),
             view,
@@ -163,7 +143,7 @@ impl FrameDocument {
     }
     /// For render phases and interaction, which require an installed renderer.
     pub(super) fn Layout(&self) -> &RefCell<dyn layout::lifecycle::ILayoutEngine> {
-        self.layout.as_ref().expect("geometry requires a rendering lifecycle").layout()
+        self.engines.layout.as_ref().expect("geometry requires a rendering lifecycle").layout()
     }
 
     /// The frame's Interaction for this Document, once attached.
@@ -202,30 +182,9 @@ impl FrameDocument {
         // .DocumentDetached(*this). The local root's registry drops this
         // Document's node targets; the Window's stay with the Window.
         if let Some(registry) = self.Frame().and_then(|frame| frame.GetEventHandlerRegistry()) {
-            registry.DocumentDetached(self.document.borrow().GetDocument().RootHandle());
+            registry.DocumentDetached(self.engines.document.borrow().GetDocument().RootHandle());
         }
-        if self.style.as_ref().is_some_and(|s| s.style().borrow().Query().IsDetached()) {
-            return;
-        }
-        // Each destroyed LayoutObject stops the Page's AutoscrollController
-        // if it holds it (LayoutObject::WillBeDestroyed, layout_object.cc:
-        // 4086-4091), through the controller installed on the engine.
-        {
-            let mut heap = foundation::LayoutHeapScope::new();
-            heap.DeferCollection();
-            if let Some(engine) = &self.layout {
-                engine.Detach(&self.document.borrow());
-            }
-            // StyleEngine::DidDetach (core/css/style_engine.cc:1058-1081).
-            // The Document is retired; no lifecycle follows.
-            if let Some(style) = &self.style {
-                style.Detach(&self.document);
-            }
-        }
-        // Retiring a whole Document is the explicit cppgc scheduling point:
-        // enqueue a low-priority owner turn after the non-nestable detach
-        // scope exits.
-        foundation::RequestLayoutHeapCollection();
+        self.engines.detach();
     }
     /// The document-wide resource reference walks the Document's next
     /// resource pass runs (FrameDocument::LoadResources).
@@ -262,7 +221,7 @@ impl FrameDocument {
         // paint_layer_scrollable_area.cc:478-482: the moved area's offset
         // reaches the main cc ScrollTree within the same SetScrollOffset.
         self.UpdateCompositorScrollOffsets();
-        self.document
+        self.engines.document
             .SetScrollOffset(m.target_node_id, before, m.offset, m.scroll_type)
     }
     /// ScrollingCoordinator::UpdateCompositorScrollOffset

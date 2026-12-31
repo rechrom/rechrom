@@ -76,7 +76,7 @@ impl LocalFrame {
     pub(super) fn InvalidateStyle(&self) {
         if let Some(doc) = self.CurrentDocument() {
             {
-                let owner = doc.document.borrow();
+                let owner = doc.engines.document.borrow();
                 let lifecycle = owner.GetDocument().Lifecycle();
                 lifecycle.ScheduleLayout();
                 lifecycle.ScheduleVisualUpdate();
@@ -90,7 +90,7 @@ impl LocalFrame {
     /// frame's Document repaints at its next lifecycle.
     pub(super) fn InvalidatePaint(&self) {
         if let Some(doc) = self.CurrentDocument() {
-            doc.document.borrow_mut().InvalidatePaint();
+            doc.engines.document.borrow_mut().InvalidatePaint();
         }
     }
     /// A text-measurement input changed (FontCache::Invalidate, device
@@ -98,7 +98,7 @@ impl LocalFrame {
     /// longer current, while its DOM-to-LayoutObject attachment stays.
     pub(super) fn InvalidateLayoutGeometry(&self) {
         if let Some(doc) = self.CurrentDocument() {
-            doc.document.borrow_mut().InvalidateLayoutGeometry();
+            doc.engines.document.borrow_mut().InvalidateLayoutGeometry();
         }
     }
 }
@@ -114,7 +114,7 @@ impl LocalFrame {
             return;
         };
         for mutation in output.document {
-            let effects = doc.document.ApplyAnimationMutation(mutation);
+            let effects = doc.engines.document.ApplyAnimationMutation(mutation);
             self.ApplyInvalidation(effects.invalidation);
         }
         // LocalFrameView::SetNeedsUpdateDeferredPaintProperties /
@@ -141,7 +141,7 @@ impl LocalFrame {
         // CSS transition / animation events (Document::
         // EnqueueAnimationFrameEvent).
         if animation::CSS_ANIMATIONS_ENABLED && !output.events.is_empty() {
-            let invalidation = doc.document.EnqueueCSSAnimationEvents(output.events);
+            let invalidation = doc.engines.document.EnqueueCSSAnimationEvents(output.events);
             self.ApplyInvalidation(invalidation);
         }
     }
@@ -245,7 +245,7 @@ impl LocalFrame {
             O::StateMutation(mutation) => {
                 let invalidation = {
                     let layout = doc.Layout().borrow();
-                    doc.document.borrow_mut().SetUserInteractionState(
+                    doc.engines.document.borrow_mut().SetUserInteractionState(
                         &mut doc.interaction_state.borrow_mut(),
                         mutation.state,
                         &|id| layout.Query().HasEffectiveAppearance(id),
@@ -264,7 +264,7 @@ impl LocalFrame {
             O::Effect(E::SetTapHighlight(target)) => page.SetTapHighlight(target),
             O::Effect(E::FadeTapHighlight) => page.FadeTapHighlight(),
             O::Effect(E::MouseClickActivation { target_node_id }) => {
-                let document = doc.document.borrow().GetDocument().RootHandle().Identity();
+                let document = doc.engines.document.borrow().GetDocument().RootHandle().Identity();
                 page.view_client
                     .borrow_mut()
                     .DidDispatchClick(document, target_node_id);
@@ -334,7 +334,7 @@ impl LocalFrame {
             }) => {
                 // FormSubmission::Create, form_submission.cc:272-275. Only
                 // non-empty actions resolve against the saved base URL.
-                let document_url = doc
+                let document_url = doc.engines
                     .document
                     .borrow()
                     .GetDocument()
@@ -385,7 +385,7 @@ impl LocalFrame {
     ) -> Option<R> {
         let page = self.Page()?;
         let doc = self.CurrentDocument()?;
-        let document = doc.document.Handle();
+        let document = doc.engines.document.Handle();
         let engine = page.InteractionEngine()?;
         match self.DomWindow() {
             Some(window) => window

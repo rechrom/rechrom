@@ -145,7 +145,7 @@ impl Page {
             }))
             .find_map(|(token, doc)| {
                 let doc = doc?;
-                let identity = doc.document.borrow().GetDocument().RootHandle().Identity();
+                let identity = doc.engines.document.borrow().GetDocument().RootHandle().Identity();
                 (identity == request.document_identity).then_some((token, doc))
             });
         let Some((token, doc)) = target else {

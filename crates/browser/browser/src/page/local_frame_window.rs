@@ -53,7 +53,7 @@ impl WindowBindings {
             agent.InitializeWindow(
                 Rc::downgrade(frame) as Weak<dyn DOMWindowFrame>,
                 frame.Loader().clone(),
-                &doc.document,
+                &doc.engines.document,
                 frame.WindowDOMHost(agent, doc),
                 previous,
                 disposition,
@@ -64,7 +64,7 @@ impl WindowBindings {
             agent.EnsureWindowInHost(
                 Rc::downgrade(frame) as Weak<dyn DOMWindowFrame>,
                 frame.Loader().clone(),
-                &doc.document,
+                &doc.engines.document,
                 frame.WindowDOMHost(agent, doc),
                 frame.WindowInit(doc),
                 host,
@@ -345,7 +345,7 @@ impl DOMWindowFrame for LocalFrame {
         let mut trace = browser_tracing::span("dom", "Page.ApplyDOMMutation");
         trace.set("mutation_type", mutation.mutation_type as u8 as f64);
         trace.set("node_id", mutation.target_node_id as f64);
-        let result = doc.document.ApplyDOMMutationInTurn(mutation, turn);
+        let result = doc.engines.document.ApplyDOMMutationInTurn(mutation, turn);
         doc.connected_resources.ProcessRenderBlockingMutations();
         // Canonical CharacterData/Element removal supplements run even when
         // a throwing compound mutation already changed part of the DOM.
@@ -355,10 +355,10 @@ impl DOMWindowFrame for LocalFrame {
             // Only the embedding client installs a DOM inspector probe.
             let client = self.WebClient();
             if let Ok(probe) = client.try_borrow() {
-                probe.DidChangeDOM(doc.document.borrow().GetDocument(), mutation);
+                probe.DidChangeDOM(doc.engines.document.borrow().GetDocument(), mutation);
             };
         }
-        dom::attribute_lifecycle::DrainAttributeLifecycle(&doc.document.Handle());
+        dom::attribute_lifecycle::DrainAttributeLifecycle(&doc.engines.document.Handle());
         self.ApplyInvalidation(effect.invalidation);
         self.DrainPopupLifecycleWithoutScript();
         let resources = doc.Resources();
@@ -377,7 +377,7 @@ impl DOMWindowFrame for LocalFrame {
                 | ResourceRequest::ImageReferrerPolicyChanged { node_id, .. } => *node_id,
                 _ => continue,
             };
-            let Some(index) = ({ doc.document.borrow().GetDocument().FindNodeById(node_id) })
+            let Some(index) = ({ doc.engines.document.borrow().GetDocument().FindNodeById(node_id) })
             else {
                 continue;
             };
@@ -407,7 +407,7 @@ impl DOMWindowFrame for LocalFrame {
         else {
             return Ok(());
         };
-        let node = doc
+        let node = doc.engines
             .document
             .borrow()
             .GetDocument()
@@ -484,7 +484,7 @@ impl DOMWindowFrame for LocalFrame {
             return false;
         };
         // The update borrows the Document mutably: no Document borrow is held.
-        let lifecycle = document.document.borrow().GetDocument().Lifecycle().clone();
+        let lifecycle = document.engines.document.borrow().GetDocument().Lifecycle().clone();
         lifecycle.UpdateStyleAndLayoutForNode(target);
         let result = document
             .Layout()
@@ -603,7 +603,7 @@ impl script_runner::window_proxy::WindowProxyTarget for LocalFrame {
         };
         let source = tree.FramesInTreeOrder().into_iter().find_map(|frame| {
             let document = frame.CurrentDocument()?;
-            Rc::ptr_eq(&document.document, observer).then_some((frame, document))
+            Rc::ptr_eq(&document.engines.document, observer).then_some((frame, document))
         });
         let Some((frame, document)) = source else {
             return false;

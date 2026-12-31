@@ -34,6 +34,8 @@ browser_tracing = { path = "../../base/tracing" }
 url = "2"
 document_resources = { path = "../document_resources" }
 document = { path = "../document" }
+document_engines = { path = "../document_engines" }
+page_output = { path = "../page_output" }
 loader = { path = "../../loader/loader" }
 memory_allocator = { path = "../../base/memory_allocator" }
 script_runner = { path = "../../script/script_runner" }

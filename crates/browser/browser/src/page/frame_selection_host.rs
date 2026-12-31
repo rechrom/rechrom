@@ -34,7 +34,7 @@ impl interaction::embedder::editing::EditingMarkupHost for PageMarkupHost {
             .Query()
             .Output()
             .ok_or(SerializationError::MissingLayout)?;
-        let owner = doc.document.borrow();
+        let owner = doc.engines.document.borrow();
         let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
         write(
             owner.GetDocument(),

@@ -148,7 +148,7 @@ fn reduced_interaction_reuses_components_across_document_turns() {
             page.RunTask().unwrap();
             assert!(calls.attached.get() > previous);
             let frame = page.state.RootInteraction().unwrap();
-            let document = page.MainDocument().document.Handle();
+            let document = page.MainDocument().engines.document.Handle();
             assert!(page.MainDocument().form_controller.get().is_none());
             {
                 let mut owner = document.borrow_mut();
@@ -283,7 +283,7 @@ fn native_scroll_owners_work_without_focus_selection_or_editor() {
         assert!(frame.Query().AbsoluteSelectionBounds().is_none());
         let mut visited = false;
         frame.Query().WithLayoutSelection(
-            page.MainDocument().document.borrow().GetDocument(),
+            page.MainDocument().engines.document.borrow().GetDocument(),
             &mut |range| {
                 assert!(range.is_none());
                 visited = true;
@@ -294,7 +294,7 @@ fn native_scroll_owners_work_without_focus_selection_or_editor() {
         assert!(frame.Query().DOMSelectionText().is_empty());
         assert!(!frame
             .Query()
-            .HasTextInputState(&page.MainDocument().document.Handle()));
+            .HasTextInputState(&page.MainDocument().engines.document.Handle()));
         drop(frame);
         wheel.phase = interaction::input_events::WheelPhase::kEnded;
         wheel.delta.y = 0.;
@@ -463,7 +463,7 @@ fn focus_works_without_widget_input_selection_editor_or_default_actions() {
             assert!(frame.Query().DOMSelectionText().is_empty());
             assert!(!frame
                 .Query()
-                .HasTextInputState(&page.MainDocument().document.Handle()));
+                .HasTextInputState(&page.MainDocument().engines.document.Handle()));
             page.Dispatch(&InputEvent::Focus(FocusEvent {
                 r#type: FocusEventType::kBlur,
                 ..Default::default()

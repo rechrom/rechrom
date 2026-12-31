@@ -365,7 +365,7 @@ fn editing_uses_the_document_inline_engine_after_another_page_ran_layout() {
         let other = b.mappings.load(Ordering::Relaxed);
         let main = main_document(&first.state);
         let text = {
-            let owner = main.document.borrow();
+            let owner = main.engines.document.borrow();
             let doc = owner.GetDocument();
             (0..doc.NodeCount())
                 .map(|i| doc.Node(i))

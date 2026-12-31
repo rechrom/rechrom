@@ -319,6 +319,7 @@ dependencies = [
  "compositor_values",
  "cssom",
  "document",
+ "document_engines",
  "document_image",
  "document_resources",
  "dom",
@@ -343,6 +344,7 @@ dependencies = [
  "loader",
  "memory_allocator",
  "navigation_history",
+ "page_output",
  "paint",
  "paint_skia",
  "platform",
@@ -1206,6 +1208,19 @@ dependencies = [
  "html_parser",
  "layout",
  "layout_style",
+]
+
+[[package]]
+name = "document_engines"
+version = "0.0.1"
+dependencies = [
+ "document",
+ "dom",
+ "foundation",
+ "layout",
+ "memory_allocator",
+ "paint_skia",
+ "style",
 ]
 
 [[package]]
@@ -4213,6 +4228,28 @@ dependencies = [
  "resources",
  "url_loader",
  "xhr_contracts",
+]
+
+[[package]]
+name = "page_output"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "canvas",
+ "cc_paint",
+ "compositor_tree",
+ "compositor_values",
+ "foundation",
+ "gfx",
+ "image_resource",
+ "layerize",
+ "memory_allocator",
+ "paint",
+ "raster",
+ "renderer",
+ "renderer_skia",
+ "scroll_animation",
+ "viz_common",
 ]
 
 [[package]]

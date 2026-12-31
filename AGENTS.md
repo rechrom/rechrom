@@ -78,7 +78,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | `graphics/` | `raster`, `canvas/*`, `gpu/*` |
 | `media/` | `webaudio` (Blink modules/webaudio + platform/audio), `media` (Chromium media/ playback + Blink platform/media WebMediaPlayerImpl) |
 | `platform/` | `platform` (host contracts), `platform_system` (system defaults), `platform_desktop` (shared window backend), `platform_linux`, `platform_macos`, `platform_windows`, `platform_ios`, `platform_android` (native providers), `platform_web` (web canvas host) |
-| `browser/` | the assembly: `browser`, `browser_app`, `browser_inspection`, `url_formatter`, `document`, `document_resources`, `document_image`, `event_loop` |
+| `browser/` | the assembly: `browser`, `browser_app`, `browser_inspection`, `url_formatter`, `document`, `document_engines`, `page_output`, `document_resources`, `document_image`, `event_loop` |
 
 Engine owners write probes at the source through `browser_tracing`. The
 browser URLLoader shares a request ID with its optional resource observer.
@@ -345,9 +345,24 @@ image_decoders    platform/image-decoders: codecs only
 
 `PageRendering::new` accepts the initial `DocumentEngines`, a boxed
 `PageLoader`, optional paint, compositor and `InteractionModule` instances.
-Keep assembly in `browser/src/page/page_rendering.rs` and the initial document,
-style and layout group in `page/document_engines.rs`. The application and
-`PageRendering::default_in` use the same constructor.
+Keep Page assembly in `browser/src/page/page_rendering.rs`. The application
+and `PageRendering::default_in` use the same constructor. Each
+`FrameDocument` stores one [DocumentEngines](crates/browser/document_engines/src/lib.rs).
+The `document_engines` package assembles `document`, `style` and `layout`.
+Child frames and commits call the current group's `for_document` before
+installing a replacement. Check the supplied DOM, style owner and independent
+layout tree before retiring the previous group. Disconnect resource clients
+first, then let the group detach layout before style. Keep font attachment,
+frame services and rendering updates with Page. Select the desktop pinch
+limit through `ContextOptions::desktop_maximum_page_scale` in the host.
+
+[page_output](crates/browser/page_output/src/lib.rs) owns `ICompositorEngine`,
+the main layer tree and snapshot submission. `MainCompositor::new` takes the
+layerizer and raster engine. Use `PageRendering::with_synchronous_engines`
+for an injected in-process impl and display. External windows supply these
+on their own threads. Keep the widget, presenter and child surfaces in
+`browser`. Output borrows `LayerTreeViewDelegate` for the duration of the
+operation. Stop the synchronous presenter before shutting down the main tree.
 
 `browser::PageLoader` exposes `loader::IPageLoaderEngine`. Its contract
 lives in `page_contracts`. `BrowserLoader::new` accepts the frame
@@ -579,9 +594,9 @@ Assembly through `style::embedder` selects the required
 `IStyleSheetEngine`, `IStyleInvalidationEngine`, `IStyleRecalcEngine`,
 `IStyleResolverEngine`, `IStyleRuleMatchingEngine` and the font components.
 Each new document shares these implementations and starts with fresh
-pending changes and caches. `MainCompositor::into_rendering_with_style`
-binds the selected StyleComponents directly to the initial document and
-passes the same algorithms to PagePaint for isolated SVG image documents.
+pending changes and caches. Pass the same StyleComponents to
+`DocumentEngines::default_in` for the initial document and
+`default_page_paint` for isolated SVG image documents.
 Use one `StyleEngine::new(owner, components)` for defaults, selected
 services and successor documents. Only `StyleComponents::default()`
 chooses the normal algorithms. Set the named `fonts` field to replace

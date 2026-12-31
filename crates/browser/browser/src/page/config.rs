@@ -156,6 +156,15 @@ impl Page {
             session_storage,
             wake,
         } = config;
+        let desktop_limit = context.options.desktop_maximum_page_scale;
+        if preferences.touch_zoom && !preferences.viewport_enabled
+            && (!desktop_limit.is_finite() || desktop_limit < 1.0)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid maximum desktop page scale",
+            ));
+        }
         if !scale.is_finite()
             || scale <= 0.0
             || [size.width, size.height]
@@ -205,10 +214,8 @@ impl Page {
             let mut settings = zoom.Settings();
             settings.maximum_scale = if preferences.viewport_enabled {
                 5.0
-            } else if cfg!(target_os = "macos") {
-                3.0
             } else {
-                4.0
+                desktop_limit
             };
             settings.double_tap_to_zoom_enabled = preferences.viewport_enabled;
             zoom.SetScaleAndSettings(1.0, settings);

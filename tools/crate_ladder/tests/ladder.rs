@@ -514,6 +514,8 @@ const ASSEMBLY: &[&str] = &[
     "platform_web",
     "platform_windows",
     "document",
+    "document_engines",
+    "page_output",
     // Document-side ResourceClients (LinkStyle, ImageLoader, FontFace,
     // ModuleScriptLoader): they parse CSS, admit fonts and images into the
     // Layout resource catalog and compile modules, over the Loader's
@@ -762,6 +764,8 @@ fn runtime_consumers_use_injected_platform_services() {
     let mut consumers = Vec::new();
     for dir in [
         "crates/interaction", "crates/browser/browser/src", "crates/browser/browser_app/src",
+        "crates/browser/document_engines/src",
+        "crates/browser/page_output/src",
         "crates/style", "crates/layout", "crates/paint", "crates/layerize",
         "crates/compositor", "crates/viz", "crates/text/font_engine", "crates/base/executor",
         "crates/script/webapi/webapi_fetch", "crates/script/webapi/webapi_webgpu",
@@ -1057,6 +1061,8 @@ fn page_document_side_names_no_compositor() {
     let browser = root().join("crates/browser/browser/src");
     let mut found = vec![browser.join("page.rs")];
     rust_files(&browser.join("page"), &mut found);
+    rust_files(&root().join("crates/browser/document_engines/src"), &mut found);
+    rust_files(&root().join("crates/browser/page_output/src"), &mut found);
     let mut violations = Vec::new();
     for path in found {
         let relative = path.strip_prefix(root()).unwrap().to_string_lossy().replace('\\', "/");

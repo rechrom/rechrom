@@ -305,7 +305,7 @@ struct TestOutput(Rc<Cell<u32>>);
 impl crate::ICompositorEngine for TestOutput {
     fn Composite(
         &self,
-        _widget: &crate::WebFrameWidget,
+        _client: &dyn crate::LayerTreeViewDelegate,
         artifact: &Arc<PaintArtifact>,
         target: crate::FrameTarget<'_>,
     ) -> std::io::Result<renderer::RenderUpdate> {

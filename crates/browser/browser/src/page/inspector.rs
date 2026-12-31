@@ -52,7 +52,7 @@ impl Page {
     fn InspectorElement(&self, node: dom::Node) -> Result<usize, String> {
         let doc = self.MainDocument();
         let index = {
-            let owner = doc.document.borrow();
+            let owner = doc.engines.document.borrow();
             let tree = owner.GetDocument();
             node.Index(tree).filter(|_| node.IsElementNode(tree))
         };
@@ -103,13 +103,13 @@ impl Page {
     pub fn InspectorQuads(&self, node: dom::Node) -> Result<[Vec<[f32; 8]>; 4], String> {
         self.InspectorElement(node)?;
         let doc = self.MainDocument();
-        let zoom = doc
+        let zoom = doc.engines
             .document
             .borrow()
             .GetDocument()
             .StandardizedBrowserZoomEnabled();
-        let _lease = super::LeaseLayoutDocument(&doc.document);
-        let layout = doc.layout.as_ref().ok_or("No layout")?.layout().borrow();
+        let _lease = super::LeaseLayoutDocument(&doc.engines.document);
+        let layout = doc.engines.layout.as_ref().ok_or("No layout")?.layout().borrow();
         let output = layout.Query().Output().ok_or("No layout")?;
         let item = output.Node(node.Id()).ok_or("No layout box for node")?;
         Ok(item.BoxModelQuads(zoom).map(|quads| {
@@ -138,7 +138,7 @@ impl Page {
         let window = self.MainWindow().ok_or("Detached window")?;
         let service = window.web_api.DOMBindings().borrow().SelectorQueryOwner();
         let doc = self.MainDocument();
-        let owner = doc.document.borrow();
+        let owner = doc.engines.document.borrow();
         let tree = owner.GetDocument();
         let index = node.Index(tree).ok_or("Stale node")?;
         let matches = service
@@ -149,7 +149,7 @@ impl Page {
     }
     pub fn InspectorOuterHTML(&self, node: dom::Node) -> Result<String, String> {
         let doc = self.MainDocument();
-        let owner = doc.document.borrow();
+        let owner = doc.engines.document.borrow();
         let tree = owner.GetDocument();
         Ok(webapi::dom_bindings::OuterHTML(
             tree,
@@ -163,7 +163,7 @@ impl Page {
         self.RequireStyle().map_err(|e| e.to_string())?;
         let index = self.InspectorElement(node)?;
         let doc = self.MainDocument();
-        let owner = doc.document.Handle();
+        let owner = doc.engines.document.Handle();
         let mut metric = frame_dom_host::ReadMetric(doc);
         // Use the active CSS registry and the same used-value path as
         // getComputedStyle. Reduced builds omit unregistered longhands.
@@ -188,7 +188,7 @@ impl Page {
 
     pub fn InspectorSheetText(&self, id: u64) -> Result<String, String> {
         let doc = self.MainDocument();
-        let owner = doc.document.borrow();
+        let owner = doc.engines.document.borrow();
         let sheet = owner
             .GetDocument()
             .StyleSheets(None)
@@ -207,7 +207,7 @@ impl Page {
         let doc = self.MainDocument();
         let frame = doc.Frame().ok_or("Detached frame")?;
         let (position, index) = {
-            let mut owner = doc.document.borrow_mut();
+            let mut owner = doc.engines.document.borrow_mut();
             let tree = owner.GetDocumentMut();
             let root = tree.Root();
             let (pos, sheet) = tree
@@ -224,7 +224,7 @@ impl Page {
             }
             (pos, i)
         };
-        let lifecycle = doc.document.borrow().GetDocument().Lifecycle().clone();
+        let lifecycle = doc.engines.document.borrow().GetDocument().Lifecycle().clone();
         lifecycle.ScheduleVisualUpdate();
         frame.ApplyInvalidation(foundation::LifecycleInvalidation {
             style: true,
@@ -235,7 +235,7 @@ impl Page {
         self.Lifecycle()
             .UpdateFrameAndStartVisibleDeferredImages()
             .map_err(|e| e.to_string())?;
-        let owner = doc.document.borrow();
+        let owner = doc.engines.document.borrow();
         let sheet = owner
             .GetDocument()
             .StyleSheets(None)
@@ -249,10 +249,10 @@ impl Page {
     pub fn InspectorMatchedStyles(&self, node: dom::Node) -> Result<MatchedStyles, String> {
         let index = self.InspectorElement(node)?;
         let doc = self.MainDocument();
-        let owner = doc.document.borrow();
+        let owner = doc.engines.document.borrow();
         let tree = owner.GetDocument();
         let inline = style::queries::InspectorInlineDeclarations(tree, index);
-        let rules = doc
+        let rules = doc.engines
             .style
             .as_ref()
             .ok_or("Page has no style engine")?

@@ -155,6 +155,8 @@ members = [
     "vendor/xml",
     "crates/dom/css_parser",
     "crates/browser/document",
+    "crates/browser/document_engines",
+    "crates/browser/page_output",
     "crates/script/script_runner",
     "crates/browser/document_resources",
     "crates/base/image_resource",

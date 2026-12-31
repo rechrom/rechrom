@@ -24,6 +24,8 @@ pub fn options() -> platform::ContextOptions {
         http: platform::NetworkTransport::pooled(Arc::new(platform_http::Sockets)),
         fonts: platform::font::Fonts::new(NativeFontProvider),
         input: input_preferences(),
+        // third_party/blink/public/common/web_preferences/web_preferences.h:163-164.
+        desktop_maximum_page_scale: if cfg!(target_os = "macos") { 3.0 } else { 4.0 },
         theme: renderer_theme(),
         compositor: compositor_preferences(),
         user_agent: Default::default(),

@@ -7,58 +7,21 @@ pub fn parse_html(html: &str) -> DocumentEngine {
     DocumentEngine::FromDOM(html_parser::html_parser::ParseHTML(html))
 }
 
-/// An owned, borrow-checked style backend. Implement IStyleEngine on the
-/// instance, then pass Rc::new(RefCell::new(instance)) in PageRendering.
-#[allow(private_bounds)]
-pub trait PageStyle: FrameStyle {
-    fn for_document(&self, owner: &DOM) -> Rc<dyn PageStyle>;
-}
-
-impl<T: style::queries::IStyleEngine> PageStyle for RefCell<T> {
-    fn for_document(&self, owner: &DOM) -> Rc<dyn PageStyle> {
-        Rc::new(RefCell::new(self.borrow().for_document(owner)))
-    }
-}
-
-pub(in crate::page) trait FrameStyle {
-    fn Attach(
+impl PageState {
+    pub(in crate::page) fn AttachStyle(
         &self,
-        page: &PageState,
-        document: &Rc<dyn document::engine::IDocumentEngine>,
-        view: &LocalFrameView,
-        main: bool,
-    );
-    fn style(&self) -> &RefCell<dyn style::queries::IStyleEngine>;
-    fn Update(&self, page: &PageState, frame: &LocalFrame, doc: &FrameDocument);
-    fn LoadResources(
-        &self,
-        doc: &Rc<FrameDocument>,
-        allowance: usize,
-        rendering_opportunity: bool,
-        drain: bool,
-    ) -> io::Result<usize>;
-    fn MediaChanged(
-        &self,
-        document: &Rc<dyn document::engine::IDocumentEngine>,
-        facts: &style::media_queries::FrameMediaFacts,
-    ) -> foundation::LifecycleInvalidation;
-    fn Detach(&self, document: &Rc<dyn document::engine::IDocumentEngine>);
-}
-
-impl<T: style::queries::IStyleEngine> FrameStyle for RefCell<T> {
-    fn Attach(
-        &self,
-        page: &PageState,
-        document: &Rc<dyn document::engine::IDocumentEngine>,
+        engines: &DocumentEngines,
         view: &LocalFrameView,
         main: bool,
     ) {
-        let mut style = self.borrow_mut();
+        let Some(engine) = &engines.style else { return };
+        let document = &engines.document;
+        let mut style = engine.style().borrow_mut();
         if style.Query().FontEngine().is_none() {
             let fonts = if main {
-                Some(CreateFontEngine(page))
+                Some(CreateFontEngine(self))
             } else {
-                page.FrameEnvironment().font_engine.clone()
+                self.FrameEnvironment().font_engine.clone()
             };
             if let Some(fonts) = fonts {
                 let _ = style.Apply(
@@ -70,10 +33,10 @@ impl<T: style::queries::IStyleEngine> FrameStyle for RefCell<T> {
         if !main {
             let facts = crate::page::lifecycle::FrameMediaFactsFor(
                 view,
-                &page.FrameEnvironment(),
-                page.settings.preferred_color_scheme.get(),
-                page.settings.forced_colors.get(),
-                page.settings.pointer_device.get(),
+                &self.FrameEnvironment(),
+                self.settings.preferred_color_scheme.get(),
+                self.settings.forced_colors.get(),
+                self.settings.pointer_device.get(),
             );
             let _ = style.Apply(
                 &mut document.borrow_mut(),
@@ -81,43 +44,12 @@ impl<T: style::queries::IStyleEngine> FrameStyle for RefCell<T> {
             );
         }
     }
-    fn style(&self) -> &RefCell<dyn style::queries::IStyleEngine> {
-        self
-    }
-    fn Update(&self, page: &PageState, frame: &LocalFrame, doc: &FrameDocument) {
-        page.ResolveFrameStyle(frame, doc);
-    }
-    fn LoadResources(
-        &self,
-        doc: &Rc<FrameDocument>,
-        allowance: usize,
-        rendering_opportunity: bool,
-        drain: bool,
-    ) -> io::Result<usize> {
-        doc.LoadStyleResources(allowance, rendering_opportunity, drain)
-    }
-    fn MediaChanged(
-        &self,
-        document: &Rc<dyn document::engine::IDocumentEngine>,
-        facts: &style::media_queries::FrameMediaFacts,
-    ) -> foundation::LifecycleInvalidation {
-        self.borrow_mut().Apply(
-            &mut document.borrow_mut(),
-            style::mutation::StyleMutation::FrameMediaChanged(facts),
-        )
-    }
-    fn Detach(&self, document: &Rc<dyn document::engine::IDocumentEngine>) {
-        let _ = self.borrow_mut().Apply(
-            &mut document.borrow_mut(),
-            style::mutation::StyleMutation::Detach,
-        );
-    }
 }
 
 impl FrameDocument {
     /// Only for paths whose registration requires style (layout and Windows).
     pub(in crate::page) fn Style(&self) -> &RefCell<dyn style::queries::IStyleEngine> {
-        self.style
+        self.engines.style
             .as_ref()
             .expect("this lifecycle requires style")
             .style()
@@ -143,14 +75,14 @@ impl Page {
         Ok(())
     }
     pub fn HasStyle(&self) -> bool {
-        self.state.has_style
+        self.MainDocument().engines.style.is_some()
     }
 }
 
 impl PageState {
     pub(crate) fn UpdateFrameStyle(&self, frame: &LocalFrame, doc: &FrameDocument) {
-        if let Some(style) = &doc.style {
-            style.Update(self, frame, doc);
+        if doc.engines.style.is_some() {
+            self.ResolveFrameStyle(frame, doc);
         }
     }
 }

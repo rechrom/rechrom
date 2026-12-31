@@ -81,7 +81,7 @@ struct DraggedNode {
 impl DraggedNode {
     fn Set(&self, dragged: bool) {
         {
-            let mut owner = self.doc.document.borrow_mut();
+            let mut owner = self.doc.engines.document.borrow_mut();
             let tree = owner.GetDocumentMut();
             let Some(root) = tree.FindNodeById(self.node) else {
                 return;
@@ -123,7 +123,7 @@ impl DraggedNode {
         }
         // The dragged style change recalculates the frame's style in its
         // next lifecycle.
-        self.doc.document.borrow().GetDocument().Lifecycle().ScheduleVisualUpdate();
+        self.doc.engines.document.borrow().GetDocument().Lifecycle().ScheduleVisualUpdate();
         self.frame.ScheduleVisualUpdate();
     }
 }
@@ -226,7 +226,7 @@ impl local_frame::LocalFrame {
         let b = geometry.bounding_box;
         // LocalFrameView::PaintOutsideOfLifecycle still paints on the
         // document's sequence (LayoutObject::GetNode).
-        let document_lease = super::LeaseLayoutDocument(&doc.document);
+        let document_lease = super::LeaseLayoutDocument(&doc.engines.document);
         let recording = page.PaintEngine().borrow_mut().RecordNodeDragImage(
             geometry.layer_client_id,
             paint::artifact::PaintRect {
@@ -235,7 +235,7 @@ impl local_frame::LocalFrame {
                 width: f64::from(b.width()),
                 height: f64::from(b.height()),
             },
-            { let dom = doc.document.borrow(); doc.editing.PaintState(dom.GetDocument()) },
+            { let dom = doc.engines.document.borrow(); doc.editing.PaintState(dom.GetDocument()) },
             &PagePaintLifecycle(page.DocumentLifecycle()),
         );
         drop(document_lease);
@@ -257,7 +257,7 @@ impl local_frame::LocalFrame {
         let page = self.Page().ok_or_else(|| io::Error::other("drag image of a detached frame"))?;
         let frame = self;
         let selection = {
-            let owner = doc.document.borrow();
+            let owner = doc.engines.document.borrow();
             doc.Interaction()
                 .and_then(|frame| frame.Query().CurrentSelection(owner.GetDocument()))
         };
@@ -310,7 +310,7 @@ impl local_frame::LocalFrame {
                 rect.size(),
             )
         });
-        let document_lease = super::LeaseLayoutDocument(&doc.document);
+        let document_lease = super::LeaseLayoutDocument(&doc.engines.document);
         let recording = page.PaintEngine().borrow_mut().RecordSelectionDragImage(
             paint::artifact::PaintRect {
                 x: f64::from(rect.x()),
@@ -318,7 +318,7 @@ impl local_frame::LocalFrame {
                 width: f64::from(rect.width()),
                 height: f64::from(rect.height()),
             },
-            { let dom = doc.document.borrow(); doc.editing.PaintState(dom.GetDocument()) },
+            { let dom = doc.engines.document.borrow(); doc.editing.PaintState(dom.GetDocument()) },
             &PagePaintLifecycle(page.DocumentLifecycle()),
         );
         drop(document_lease);
@@ -347,7 +347,7 @@ impl local_frame::LocalFrame {
             return Ok(None);
         };
         let Some(content) = facts.resource_id.and_then(|id| {
-            doc.document
+            doc.engines.document
                 .borrow()
                 .GetDocument()
                 .ImageResourceContentById(id)

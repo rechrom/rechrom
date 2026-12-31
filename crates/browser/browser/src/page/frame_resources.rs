@@ -8,16 +8,17 @@ use super::local_frame::LocalFrame;
 use super::*;
 
 impl FrameDocument {
-    /// FrameFetchContext for the Document `document` a commit created in
+    /// FrameFetchContext for the Document a commit created in
     /// `frame`, over the navigation's request context `fetcher`: the
     /// Document's security sources and the Page's responsive-image and
     /// preload media selection (MediaValues of the frame's view with the
     /// Page's media preferences, `LocalFrame::MediaValues`).
     pub(super) fn CreateFetcher(
         frame: &Rc<LocalFrame>,
-        document: &Rc<dyn document::engine::IDocumentEngine>,
+        engines: &DocumentEngines,
         fetcher: Rc<dyn IResourceFetchEngine>,
     ) -> Rc<DocumentResourceFetcher> {
+        let document = &engines.document;
         let environment = frame
             .Page()
             .map(|page| page.FrameEnvironment())
@@ -41,7 +42,7 @@ impl FrameDocument {
             &resources,
             document.Handle(),
         );
-        if !frame.Page().is_some_and(|page| page.has_style) {
+        if engines.style.is_none() {
             return resources;
         }
         let media_frame = Rc::downgrade(frame);
@@ -94,7 +95,7 @@ impl FrameDocument {
         resources.SetResourceTimingContext(Some(Rc::new(FrameResourceTimingContext {
             document: Rc::downgrade(self),
         })));
-        let Some(style) = &self.style else {
+        let Some(style) = &self.engines.style else {
             *self.resources.borrow_mut() = Some(resources);
             return;
         };
@@ -110,8 +111,8 @@ impl FrameDocument {
                 frame.ApplyInvalidation(effects.invalidation);
             }
         }));
-        if let Some(layout) = &self.layout {
-            layout.ConnectImages(self, &resources);
+        if self.engines.layout.is_some() {
+            self.ConnectLayoutImages(&resources);
         }
         style.style()
             .borrow()
@@ -199,16 +200,9 @@ impl FrameDocument {
         rendering_opportunity: bool,
         drain_render_blocking_styles: bool,
     ) -> io::Result<usize> {
-        let Some(style) = &self.style else { return Ok(0) };
-        style.LoadResources(self, allowance, rendering_opportunity, drain_render_blocking_styles)
-    }
-
-    pub(super) fn LoadStyleResources(
-        self: &Rc<Self>,
-        allowance: usize,
-        rendering_opportunity: bool,
-        drain_render_blocking_styles: bool,
-    ) -> io::Result<usize> {
+        if self.engines.style.is_none() {
+            return Ok(0);
+        }
         let mut trace = browser_tracing::span("lifecycle", "Page.ResolveStylesAndLoadResources");
         trace.set(
             "drain_render_blocking_styles",
@@ -244,7 +238,7 @@ impl FrameDocument {
         // the last pass, or a resolved style naming new image sources.
         trace.set("dirty_flags_from_invalidations", discovery.0 as f64);
         if discover_now {
-            let revision = self
+            let revision = self.engines
                 .document
                 .borrow()
                 .GetDocument()
@@ -266,7 +260,7 @@ impl FrameDocument {
                 return Err(error);
             }
         }
-        if self.layout.is_some() && discovery.Contains(super::ResourceReferenceDirty::IMAGES) {
+        if self.engines.layout.is_some() && discovery.Contains(super::ResourceReferenceDirty::IMAGES) {
             let _discovery = browser_tracing::span("lifecycle", "Page.DiscoverImages");
             if let Err(error) = resources.QueueReferencedImages() {
                 self.MarkResourceReferencesDirty(super::ResourceReferenceDirty(
@@ -278,7 +272,7 @@ impl FrameDocument {
         // SVGUseElement::UpdateTargetReference requests a structurally
         // external use element's resource document from the style update
         // that built its instance plan (Document::UpdateUseShadowTreesIfNeeded).
-        if self.layout.is_some() { resources.QueueSVGResourceDocuments(); }
+        if self.engines.layout.is_some() { resources.QueueSVGResourceDocuments(); }
         // Web font admission (FontFaceSetDocument / CSSFontSelector demand)
         // runs in PollPendingFontsWithBudget below on every pass. Raw
         // keepalive fetches share the completion turn without entering

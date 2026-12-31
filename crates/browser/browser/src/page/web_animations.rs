@@ -86,7 +86,7 @@ impl webapi::AnimationHost for FrameAnimationHost {
             return;
         };
         page.UpdateFrameStyle(&frame, &doc);
-        let mut document = doc.document.borrow_mut();
+        let mut document = doc.engines.document.borrow_mut();
         let element = {
             let owner = document.GetDocument();
             owner

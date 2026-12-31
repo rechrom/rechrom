@@ -284,7 +284,7 @@ impl interaction::embedder::frame::doors::ChromeClient for ChromeClientImpl {
         };
         static NEXT_REQUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let request_id = NEXT_REQUEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let document_identity = doc
+        let document_identity = doc.engines
             .document
             .borrow()
             .GetDocument()
@@ -535,7 +535,7 @@ impl super::input::WidgetInputHandler<'_, '_> {
             .FrameOrMain(popup.frame)
             .and_then(|local| local.CurrentDocument())
             .is_some_and(|doc| {
-                doc.document.borrow().GetDocument().RootHandle().Identity() == popup.document
+                doc.engines.document.borrow().GetDocument().RootHandle().Identity() == popup.document
             });
         if !current {
             return Ok(());

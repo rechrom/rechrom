@@ -150,7 +150,7 @@ impl super::lifecycle::PageLifecycle<'_> {
         let window = Rc::downgrade(&window);
         let largest_reported_size = timing.largest_reported_size.clone();
         // Keep the navigation's original clock and identity through presentation.
-        let navigation = main.document.borrow().GetDocument().DocumentLoaderLoadTiming()
+        let navigation = main.engines.document.borrow().GetDocument().DocumentLoaderLoadTiming()
             .and_then(|timing| timing.navigation_start.get());
         let frame = self.state.FrameTree().root;
         self.state.event_timing_widget.RegisterPresentationCallback(Box::new(
@@ -293,7 +293,7 @@ impl super::lifecycle::PageLifecycle<'_> {
                 height: bottom - top,
             })
         };
-        let owner = main.document.borrow();
+        let owner = main.engines.document.borrow();
         let document = owner.GetDocument();
         let attribute = |index: usize, name: &str| {
             document
@@ -527,7 +527,7 @@ impl FrameDocument {
             return;
         }
         let sources = {
-            let owner = main.document.borrow();
+            let owner = main.engines.document.borrow();
             let document = owner.GetDocument();
             sources
                 .into_iter()

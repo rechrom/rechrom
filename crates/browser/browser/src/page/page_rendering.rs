@@ -13,6 +13,8 @@ pub struct PageRendering {
     pub paint: Option<Rc<dyn PagePaint>>,
     pub compositor: Option<Box<dyn ICompositorEngine>>,
     pub interaction: Option<InteractionModule>,
+    /// The in-process display, when an embedder supplies its own engines.
+    pub synchronous: Option<crate::SynchronousEngines>,
 }
 
 /// Assemble the ordinary paint pipeline independently of the output engine.
@@ -51,7 +53,14 @@ impl PageRendering {
             paint,
             compositor,
             interaction,
+            synchronous: None,
         }
+    }
+
+    /// Supply the impl and display for a synchronous layered output.
+    pub fn with_synchronous_engines(mut self, engines: crate::SynchronousEngines) -> Self {
+        self.synchronous = Some(engines);
+        self
     }
 
     /// Standard rendering. Pass None for a preview without widget input.
@@ -71,26 +80,7 @@ impl PageRendering {
 
     pub(in crate::page) fn validate_page(&self, scripted: bool) -> io::Result<()> {
         let interaction = self.interaction.is_some();
-        if let Some(style) = &self.initial.style {
-            let owner = self.initial.document.borrow();
-            if !style
-                .style()
-                .borrow()
-                .Query()
-                .BelongsTo(owner.GetDocument())
-            {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "StyleEngine must belong to the initial Document",
-                ));
-            }
-        }
-        if self.initial.layout.is_some() && self.initial.style.is_none() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "layout requires style",
-            ));
-        }
+        self.initial.validate()?;
         if self.paint.is_some() && self.initial.layout.is_none() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -101,6 +91,14 @@ impl PageRendering {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "a compositor requires paint",
+            ));
+        }
+        if self.synchronous.is_some()
+            && self.compositor.as_ref().and_then(|output| output.Layers()).is_none()
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "synchronous engines require a layered output",
             ));
         }
         if interaction

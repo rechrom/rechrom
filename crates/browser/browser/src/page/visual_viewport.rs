@@ -206,9 +206,9 @@ impl VisualViewport {
     pub(super) fn ViewportFacts(&self, main_frame: &local_frame::LocalFrame) -> Option<ViewportFacts> {
         let page = main_frame.Page()?;
         let main = main_frame.CurrentDocument()?;
-        let layout = main.layout.as_ref()?.layout().borrow();
+        let layout = main.engines.layout.as_ref()?.layout().borrow();
         let native = {
-            let _document_lease = super::LeaseLayoutDocument(&main.document);
+            let _document_lease = super::LeaseLayoutDocument(&main.engines.document);
             layout.Query().PageScaleGeometry()?
         };
         // LocalFrameView::Size of the main frame.

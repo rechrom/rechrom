@@ -111,7 +111,7 @@ impl Page {
     /// `input` in `frame`'s current Document; None when it is not one.
     fn FileInputAttributes(&self, frame: u64, input: u64) -> Option<(bool, bool)> {
         let doc = self.state.FrameTree().FrameOrMain(frame)?.CurrentDocument()?;
-        let owner = doc.document.borrow();
+        let owner = doc.engines.document.borrow();
         let document = owner.GetDocument();
         let index = document.FindNodeById(input)?;
         if document.InputType(index) != Some(dom::persistent_document::DOMInputType::kFile) {
@@ -142,7 +142,7 @@ impl Page {
             .and_then(|local| local.CurrentDocument())
             .is_some_and(|doc| {
                 document_identity.is_none_or(|identity| {
-                    doc.document.borrow().GetDocument().RootHandle().Identity() == identity
+                    doc.engines.document.borrow().GetDocument().RootHandle().Identity() == identity
                 })
             });
         if !current {

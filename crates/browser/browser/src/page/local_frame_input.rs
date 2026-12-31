@@ -21,7 +21,7 @@ impl LocalFrame {
         let Some(main) = root.CurrentDocument() else {
             return;
         };
-        let origin = main
+        let origin = main.engines
             .document
             .borrow()
             .GetDocument()

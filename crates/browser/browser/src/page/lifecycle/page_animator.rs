@@ -215,7 +215,7 @@ impl PageAnimator<'_> {
                 // A Document without a current Window has no listeners;
                 // its queue empties.
                 None => {
-                    doc.document
+                    doc.engines.document
                         .borrow()
                         .GetDocument()
                         .TakePendingAnimationFrameEvents();
