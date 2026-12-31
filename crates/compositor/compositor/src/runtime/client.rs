@@ -90,10 +90,7 @@ impl ClientWorkletServices {
         Self { capabilities }
     }
     fn CheckMutator(&self, mutator: &MutatorHost) {
-        assert_eq!(
-            mutator.0.identity(),
-            self.capabilities.animations.identity()
-        );
+        assert!(mutator.SameInstance(&self.capabilities.animations));
     }
 }
 impl ClientWorkletCapabilities for ClientWorkletServices {

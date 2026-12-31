@@ -52,7 +52,7 @@ impl EngineCore {
         scheduler_queries: Arc<super::engine_queries::CallScopedSchedulerQueries>,
         frame_sink: Arc<Mutex<FrameSinkEndpoint>>,
         engines: ImplEngines,
-    ) -> Result<Self, CompositorError> {
+    ) -> Self {
         let mut host = services.CreateClientHost(init);
         let observer = frame_sink.lock().expect("native frame sink").observer.clone();
         host.BaseMutable().SetRenderFrameObserver(
@@ -61,7 +61,7 @@ impl EngineCore {
         );
         // Frame-sink initialization is performed by the canonical Scheduler
         // creation action, after the actual scheduler query scope exists.
-        Ok(Self {
+        Self {
             proxy_impl: super::proxy_impl::ProxyImpl::new(Default::default()),
             host: Some(host),
             engines,
@@ -71,7 +71,7 @@ impl EngineCore {
             frame_sink,
             last_committed_source_frame_number: None,
             failure: None,
-        })
+        }
     }
 
     /// ProxyImpl::SetVisibleOnImpl (proxy_impl.cc:325-329): the host half;

@@ -24,6 +24,24 @@ pub use compositor_tile::{
     TileMemoryLimitPolicy,
 };
 
+/// Types used when supplying a custom impl-side cc::MutatorHost.
+pub mod animation {
+    pub use compositor_values::layer_tree_mutator::LayerTreeMutator;
+    pub use layerize_commit::{
+        animation_host::{AnimationHostOwner, CompositorAnimationInit},
+        geometry::{PointF, Vector2dF},
+        input_types::ElementId,
+        mutator_host::{
+            AnimationCommit, AnimationMutationTarget, CompositorAnimationEngine, ElementListType,
+            HostAnimationTickResult, ICompositorAnimationEngine, LayerTreeHostId, MutatorEvents,
+            TrackedAnimationSequenceInfo,
+        },
+        target_property::Type as TargetProperty,
+    };
+    pub use super::{TimeDelta, TimeTicks};
+}
+pub use animation::{CompositorAnimationEngine, CompositorAnimationInit, ICompositorAnimationEngine};
+
 pub use compositor_scheduler::{
     scheduler_engine::{ISchedulerEngine, SchedulerContext, SchedulerEngine},
     scheduler_state_machine::{Action as SchedulerAction, BeginImplFrameDeadlineMode, BeginImplFrameState},

@@ -878,11 +878,11 @@ impl LayerTreeHostImpl {
         context
             .services
             .MutatorSetDelegate(&mut result.mutator_host_, Some(owner));
-        result.mutator_events_ = Some(
-            context
-                .services
-                .MutatorCreateEvents(&mut result.mutator_host_),
-        );
+        if result.mutator_host_.IsBound() {
+            result.mutator_events_ = Some(
+                context.services.MutatorCreateEvents(&mut result.mutator_host_),
+            );
+        }
         // Source: cc/trees/layer_tree_host_impl.cc:684-691.
         debug_assert!(context.services.IsImplThread(result.task_runner_provider_));
         DidVisibilityChange(context.services, owner.0, result.visible_);
@@ -2147,6 +2147,9 @@ impl LayerTreeHostImpl {
         is_active_tree: bool,
         context: &mut HostImplContext<'_>,
     ) -> bool {
+        if !self.mutator_host_.IsBound() {
+            return false;
+        }
         let tick_result = self.WithLiveAnimation(context, |animation, owner, events, target| {
             animation.MutatorTickAnimations(owner, monotonic_time, is_active_tree, events, target)
         });
@@ -2213,6 +2216,9 @@ impl LayerTreeHostImpl {
         start_ready_animations: bool,
         context: &mut HostImplContext<'_>,
     ) {
+        if !self.mutator_host_.IsBound() {
+            return;
+        }
         let has_active_animations =
             self.WithLiveAnimation(context, |animation, owner, events, target| {
                 animation.MutatorUpdateAnimationState(owner, start_ready_animations, events, target)
@@ -2229,6 +2235,9 @@ impl LayerTreeHostImpl {
     }
     // Source: cc/trees/layer_tree_host_impl.cc:5373-5387.
     pub fn ActivateAnimations(&mut self, context: &mut HostImplContext<'_>) {
+        if !self.mutator_host_.IsBound() {
+            return;
+        }
         let activated = self.WithLiveAnimation(context, |animation, owner, events, target| {
             animation.MutatorActivateAnimations(owner, events, target)
         });

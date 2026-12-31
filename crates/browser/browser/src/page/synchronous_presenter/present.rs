@@ -967,6 +967,7 @@ mod injection_tests {
                         scheduling.clone(),
                         sync.clone(),
                         None,
+                        None,
                         Rc::new(Tiles(tile_engine, tiles.clone())),
                         Rc::new(Prepare(draw, preparations.clone())),
                         Rc::new(Generate(generated.clone())),

@@ -283,6 +283,9 @@
             velocity: f32,
         ) {
             let host = &mut *self.host;
+            if !host.core.mutator_host_.IsBound() {
+                return;
+            }
             let animation_start_offset = host
                 .core
                 .current_begin_frame_tracker_

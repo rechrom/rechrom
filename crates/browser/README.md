@@ -245,7 +245,8 @@ use std::{cell::RefCell, rc::Rc};
 let fonts = context.options.fonts.render;
 let raster = browser::NewPageRasterEngine(fonts, context.memory_allocator.child("Raster"));
 use browser::compositing::{
-    CompositorInputEngine, DrawEngine, FrameEngine, RenderPassEngine, SchedulerEngine, TileAssignmentEngine,
+    CompositorAnimationEngine, CompositorInputEngine, DrawEngine, FrameEngine,
+    RenderPassEngine, SchedulerEngine, TileAssignmentEngine,
     TileEngine, TilePriorityEngine, TileTaskEngine, TreeSyncEngine,
 };
 let tiles = TileEngine::new(
@@ -258,6 +259,7 @@ let compositor = browser::ImplCompositorEngine::new(
     Rc::new(SchedulerEngine),
     Rc::new(TreeSyncEngine),
     Some(Box::new(CompositorInputEngine::default())),
+    Some(Box::new(CompositorAnimationEngine::default())),
     Rc::new(tiles),
     Rc::new(draw),
     Rc::new(FrameEngine),
@@ -274,7 +276,7 @@ let rendering = output.into_rendering(&context.memory_allocator);
 ```
 
 `ImplCompositorEngine::default()` assembles the same set of implementations.
-To customize scheduling, tree synchronization, input, tiles or drawing, pass instances
+To customize scheduling, tree synchronization, input, animation, tiles or drawing, pass instances
 that implement the following contracts from `browser::compositing`.
 
 | Instance | Called by | Responsibilities |
@@ -282,6 +284,7 @@ that implement the following contracts from `browser::compositing`.
 | `ISchedulerEngine` | Impl scheduler | Choose a ready action, BeginFrame subscription and deadline mode. |
 | `ITreeSyncEngine` | Impl compositor | Apply a commit to the selected tree and activate the sync tree on a separate scheduler action. |
 | `ICompositorInputEngine` | Impl input dispatch | Attach to a host, test touch listeners, dispatch events and release per-host state. |
+| `ICompositorAnimationEngine` | Impl mutator host | Receive animation commits, promote timelines, tick properties and drive impl scroll animations. |
 | `ITileEngine` | Impl host | Create a manager per attachment, prepare tiles, refill work and check readiness. |
 | `ITileManager` | Impl host and tile engine | Own the resident store, bind frame resources, schedule work, handle commands and drain tasks. |
 | `ITilePriorityEngine` | Host and tile manager | Build raster and eviction queues over the selected trees. |
@@ -297,6 +300,13 @@ interaction is selected separately. To customize event routing, wrap the
 default input engine and forward `Attach`, `NoTouchHandlerAt`, `Dispatch` and
 `Detach`. Use `CompositorInputResult::Unhandled(event)` to decline an event
 before passing it to the default engine.
+
+For a static preview, pass `None` as the fourth argument to omit impl-side
+animation timelines and events. This is independent of the input engine.
+With input enabled, wheel deltas apply immediately and animated scrollbar
+autoscroll is unavailable. Main-thread and image animations are separate.
+Custom animation engines can import the call types from
+`browser::compositing::animation`.
 
 Each `ISchedulerEngine` method borrows the live scheduler state through
 `SchedulerContext`. Return `SchedulerAction::NONE` to yield. The scheduler

@@ -3,7 +3,7 @@
 //! every resident compositor owner remains internal to the Engine assembly.
 use super::{
     activation::ActivationServices,
-    animation_host::AnimationHostOwner,
+    input::MutatorHost,
     animation_services::{AnimationServices, ScrollbarRegistrationServices},
     begin_frame::BeginFrameServices,
     client::{ClientServices, ClientWorkletServices},
@@ -84,7 +84,7 @@ pub(crate) struct FactoryCapabilities {
     pub events: Arc<EventSink>,
     pub lifecycle: Arc<HostLifecycle>,
     pub frame_sink: Arc<Mutex<FrameSinkEndpoint>>,
-    pub animations: AnimationHostOwner,
+    pub animations: MutatorHost,
     pub latency_monitors: LatencyMonitorRegistry,
     pub runners: Arc<TaskRunnerServices>,
     pub commands: EngineTaskQueue,
@@ -118,6 +118,7 @@ pub(crate) fn CreateImpl(
     scheduler_engine: std::rc::Rc<dyn crate::frame::ISchedulerEngine>,
     tile_engine: std::rc::Rc<dyn crate::frame::ITileEngine>,
     input: Option<&mut (dyn crate::input::ICompositorInputEngine + 'static)>,
+    animations: &mut MutatorHost,
     engines: crate::engine::ImplEngines,
 ) -> Result<super::engine_assembly::EngineAssembly, CompositorError> {
     if init.config.thread {
@@ -128,10 +129,15 @@ pub(crate) fn CreateImpl(
     let ProxyImplInit {
         config,
         owner,
-        impl_animations,
+        animation_init,
         paint_values,
     } = *init;
-    let options = FactoryOptions::cpu_default(&config);
+    animations.Attach(animation_init);
+    let impl_animations = animations.clone();
+    let mut options = FactoryOptions::cpu_default(&config);
+    if !impl_animations.IsBound() {
+        options.settings.enable_smooth_scroll = false;
+    }
     let commands = EngineTaskQueue::default();
     let lifecycle_effects = HostLifecycleEffects::default();
     let lifecycle = Arc::new(HostLifecycle::new(lifecycle_effects.clone()));
@@ -331,7 +337,7 @@ pub(crate) fn CreateImpl(
         delegate: HostImplDelegateId(owner),
         task_runner_provider: HostImplTaskRunnerProviderId(owner),
         rendering_stats: HostImplRenderingStatsId(owner),
-        mutator_host: Box::new(impl_animations.CreateMutatorHost()),
+        mutator_host: Box::new(impl_animations),
         dark_mode_filter: None,
         id: owner as i32,
         image_worker_task_runner,
@@ -344,7 +350,7 @@ pub(crate) fn CreateImpl(
         queries,
         sink,
         engines,
-    )?;
+    );
     core.proxy_impl = super::proxy_impl::ProxyImpl::new(to_main);
     if let Some(input) = input {
         input.Attach(crate::input::CompositorInputInit {
@@ -363,7 +369,7 @@ pub(crate) fn CreateImpl(
         scheduler_effects,
         capabilities.resource_effects.clone(),
         capabilities.latency_monitors.clone(),
-    )?;
+    );
     Ok(assembly)
 }
 

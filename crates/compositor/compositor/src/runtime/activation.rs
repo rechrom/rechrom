@@ -66,10 +66,10 @@ impl HostImplFServices for ActivationServices {
         }
     }
     fn PromoteScrollTimelinesPendingToActive(&mut self, mutator: &mut super::input::MutatorHost) {
-        assert_eq!(mutator.identity(), self.capabilities.animations.identity());
+        assert!(mutator.SameInstance(&self.capabilities.animations));
         self.capabilities
             .animations
-            .PromoteScrollTimelinesPendingToActive(mutator);
+            .PromoteScrollTimelinesPendingToActive();
     }
     fn InvalidPreviousSurfaceScreenshot(&self) {
         self.capabilities.events.Emit(

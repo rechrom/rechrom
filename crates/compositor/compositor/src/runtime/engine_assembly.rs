@@ -55,7 +55,7 @@ impl EngineAssembly {
         scheduler_effects: SchedulerEffects,
         resource_effects: ResourceEffects,
         latency_monitors: super::latency_info_swap_promise_monitor::LatencyMonitorRegistry,
-    ) -> Result<Self, CompositorError> {
+    ) -> Self {
         // Host and Scheduler share the exact same reporting allocation. Event
         // metrics submission is the canonical move-only SubmitInfo, not an ID.
         let reporting = core
@@ -99,7 +99,7 @@ impl EngineAssembly {
                 Arc::new(move || delivery.Push(EngineTask::RenewTreePriority)),
                 compositor_scheduler::TimeDelta::Milliseconds(250),
             );
-        Ok(Self {
+        Self {
             core,
             scheduler,
             commands,
@@ -112,7 +112,7 @@ impl EngineAssembly {
             latency_monitors,
             smoothness_priority_expiration_notifier,
             shut_down: false,
-        })
+        }
     }
     pub(crate) fn HasLateDeadline(&self, id: compositor_scheduler::begin_frame::BeginFrameId) -> bool {
         self.scheduler.HasLateDeadline(id)

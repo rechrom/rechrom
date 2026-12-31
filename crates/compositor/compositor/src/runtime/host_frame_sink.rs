@@ -171,7 +171,7 @@ pub(crate) struct HostFrameSinkServices {
     commands: EngineTaskQueue,
     config: HostFrameSinkConfig,
     timing: Arc<super::scheduler_services::TimingHistory>,
-    animations: super::animation_host::AnimationHostOwner,
+    animations: MutatorHost,
 }
 
 impl HostFrameSinkServices {
@@ -185,7 +185,7 @@ impl HostFrameSinkServices {
         commands: EngineTaskQueue,
         config: HostFrameSinkConfig,
         timing: Arc<super::scheduler_services::TimingHistory>,
-        animations: super::animation_host::AnimationHostOwner,
+        animations: MutatorHost,
     ) -> Self {
         Self {
             operations: FrameSinkOperationsHandle::new(endpoint.clone()),
@@ -499,10 +499,10 @@ impl HostImplGServices for HostFrameSinkServices {
         &mut self,
         host: &mut MutatorHost,
         time: compositor_scheduler::TimeTicks,
-        trees: &compositor_trees::cc::trees::layer_tree_impl::services::PropertyTreesFor,
+        _trees: &compositor_trees::cc::trees::layer_tree_impl::services::PropertyTreesFor,
     ) {
         self.CheckAnimationOwner(host);
-        self.animations.TickMutator(time, trees, true)
+        self.animations.TickMutator(time, true)
     }
     fn MutatorElementHasImplOnlyScrollAnimation(
         &self,
@@ -547,9 +547,8 @@ impl HostImplGServices for HostFrameSinkServices {
 
 impl HostFrameSinkServices {
     fn CheckAnimationOwner(&self, host: &MutatorHost) {
-        assert_eq!(
-            host.0.identity(),
-            self.animations.identity(),
+        assert!(
+            host.SameInstance(&self.animations),
             "G services and MutatorHost must name the same animation allocation"
         );
     }

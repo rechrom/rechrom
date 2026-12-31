@@ -95,6 +95,9 @@
             &mut self,
             context: &mut HostImplContext<'_>,
         ) -> Option<Box<crate::runtime::host_owners::MutatorEvents>> {
+            if !self.mutator_host_.IsBound() {
+                return None;
+            }
             let mut events = Some(
                 context
                     .services
@@ -404,6 +407,9 @@
             velocity: f32,
             context: &mut HostImplContext<'_>,
         ) {
+            if !self.mutator_host_.IsBound() {
+                return;
+            }
             let animation_start_offset = self.CurrentBeginFrameArgs().interval;
             let tree = self.active_tree_.as_ref().unwrap();
             assert_eq!(tree.id, scroll_node.tree);

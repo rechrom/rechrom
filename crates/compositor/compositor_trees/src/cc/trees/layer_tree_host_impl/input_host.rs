@@ -442,13 +442,15 @@
             assert_eq!(tree.id, scroll_node.tree);
             let kEpsilon = 0.1_f32;
             let scroll_animated = delta.x().abs() > kEpsilon || delta.y().abs() > kEpsilon;
-            if !scroll_animated {
+            // Snapping can still request an animation when smooth wheel
+            // scrolling is disabled. Apply the delta directly in static mode.
+            if !scroll_animated || !self.core.mutator_host_.IsBound() {
                 self.WithActiveMutation(|tree, host| {
                     tree.ScrollNodeByWithHost(scroll_node.index, delta, host)
                 });
                 self.context
                     .services
-                    .TraceHostImplGEvent("cc", "no scroll animation due to small delta");
+                    .TraceHostImplGEvent("cc", "scroll delta applied immediately");
                 return false;
             }
             let tree = self.active_tree_.as_ref().unwrap();

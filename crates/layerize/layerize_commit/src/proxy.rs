@@ -127,8 +127,8 @@ use compositor_values::begin_frame::BeginFrameArgs;
 use scroll_animation::TimeTicks;
 
 /// The values ProxyMain::InitializeOnImplThread passes to the ProxyImpl
-/// constructor (proxy_main.cc:80-89): the LayerTreeHost id, the impl
-/// AnimationHost instance (LayerTreeHost::CreateLayerTreeHostImpl ->
+/// constructor (proxy_main.cc:80-89): the LayerTreeHost id, immutable
+/// settings for the optional impl AnimationHost (LayerTreeHost::CreateLayerTreeHostImpl ->
 /// mutator_host_->CreateImplInstance(), cc/trees/layer_tree_host.cc:697;
 /// animation_host.cc:74-79) and the shared cc/paint value capability the impl
 /// tiles and images replay committed records with. Moved from
@@ -138,14 +138,14 @@ pub struct ProxyImplInit {
     /// them on the impl thread can race a resize or a background change.
     pub config: compositor_values::compositor_config::CompositorConfig,
     pub owner: u64,
-    pub impl_animations: crate::animation_host::AnimationHostOwner,
+    pub animation_init: crate::animation_host::CompositorAnimationInit,
     pub paint_values:
         Arc<dyn crate::paint::CpuPaintValueServices>,
 }
 
 impl ProxyImplInit {
     /// The values ProxyMain::Start posts with Initialize: the main host's
-    /// `id`, the impl AnimationHost created from its main instance and the
+    /// `id`, the animation settings from its main instance and the
     /// main half's shared paint value capability.
     pub fn new(
         config: compositor_values::compositor_config::CompositorConfig,
@@ -158,7 +158,7 @@ impl ProxyImplInit {
         Self {
             config,
             owner: id,
-            impl_animations: main_animation_host.CreateImplInstance(),
+            animation_init: main_animation_host.ImplAnimationInit(),
             paint_values,
         }
     }

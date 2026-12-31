@@ -82,7 +82,7 @@ impl HostImplBServices for FrameBuildServices {
             .AddApproximatedVisibleContentArea(stats, area)
     }
     fn TickWorkletAnimations(&mut self, host: &mut super::input::MutatorHost) {
-        assert_eq!(host.0.identity(), self.capabilities.animations.identity());
+        assert!(host.SameInstance(&self.capabilities.animations));
         self.capabilities.animations.TickWorkletAnimations()
     }
     fn TracePrepareToDraw(&self, frame: i32) {

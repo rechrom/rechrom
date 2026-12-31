@@ -6,7 +6,7 @@
 //! LayerizeEngine) and the impl instance (owned by LayerTreeHostImpl); it is a
 //! shared cc owner here because it reads cc::PropertyTrees
 //! (AnimationHost::PushPropertiesTo) and implements cc::MutatorHost. Moved
-//! from compositor/src/runtime/animation_host.rs, which re-exports it. The
+//! from compositor/src/runtime/animation_host.rs. The
 //! translated cc/animation graph it drives lives in compositor_animation.
 //!
 //! The resident state is the translated Animation/Timeline/ScrollOffsetAnimations
@@ -21,7 +21,7 @@ use super::{
     mutator_host::{
         AnimationMutationTarget, ElementListType, HostAnimationTickResult, LayerTreeHostId,
         LayerTreeMutatorHost, MainMutatorHostIdentity, MutatorEvents,
-        MutatorHost, ScrollAnimationReentry as ScrollAnimationReentryContract,
+        ScrollAnimationReentry as ScrollAnimationReentryContract,
         TrackedAnimationSequenceInfo,
     },
     commit_state::MainPropertyTrees,
@@ -122,6 +122,17 @@ pub struct AnimationHostOwner {
     trace: Arc<KeyframeTraceScope>,
 }
 
+/// Only immutable curve settings cross ProxyMain::InitializeOnImplThread.
+/// The main graph remains accessible solely through the commit lease.
+pub struct CompositorAnimationInit(Arc<ScrollCurveConfig>);
+
+impl CompositorAnimationInit {
+    // Source: cc/animation/animation_host.cc:74-79.
+    pub fn CreateImplInstance(self) -> AnimationHostOwner {
+        AnimationHostOwner::new(ThreadInstance::kImpl, self.0)
+    }
+}
+
 impl AnimationHostOwner {
     // Source: cc/animation/animation_host.cc:55-57.
     pub fn CreateMainInstance(short_scroll_animations: bool) -> Self {
@@ -133,9 +144,9 @@ impl AnimationHostOwner {
         Self::new(ThreadInstance::kMain, Arc::new(config))
     }
     // Source: cc/animation/animation_host.cc:74-79.
-    pub fn CreateImplInstance(&self) -> Self {
+    pub fn ImplAnimationInit(&self) -> CompositorAnimationInit {
         debug_assert_eq!(self.thread_instance, ThreadInstance::kMain);
-        Self::new(ThreadInstance::kImpl, self.config.clone())
+        CompositorAnimationInit(self.config.clone())
     }
     // Source: cc/animation/animation_host.cc:66-67.
     fn new(thread_instance: ThreadInstance, config: Arc<ScrollCurveConfig>) -> Self {
@@ -507,14 +518,6 @@ impl AnimationHostOwner {
         self.identity
     }
 
-    pub fn CreateMutatorHost(&self) -> MutatorHost {
-        MutatorHost(self.clone())
-    }
-
-    pub fn CreateEvents(&self) -> MutatorEvents {
-        MutatorEvents(AnimationEvents::new())
-    }
-
     pub fn SetDelegate(&self, delegate: Option<LayerTreeHostId>) {
         self.lock().delegate = delegate;
     }
@@ -758,12 +761,7 @@ impl AnimationHostOwner {
     }
 
     // Source: cc/animation/animation_host.cc:784-789.
-    pub fn PromoteScrollTimelinesPendingToActive(&self, mutator: &mut MutatorHost) {
-        assert_eq!(
-            mutator.identity(),
-            self.identity,
-            "resident impl mutator owner"
-        );
+    pub fn PromoteScrollTimelinesPendingToActive(&self) {
         let timelines: Vec<_> = self.lock().timelines.values().cloned().collect();
         let mut trace = browser_tracing::span(
             "compositor.animation",
@@ -785,9 +783,9 @@ impl AnimationHostOwner {
     // `self` is the main instance read through ThreadUnsafeCommitState::
     // mutator_host inside the protected commit sequence
     // (layer_tree_impl.cc:814-817, S1b-5).
-    pub fn PushMutatorPropertiesTo(
+    pub(crate) fn PushMutatorPropertiesTo(
         &self,
-        target: &mut MutatorHost,
+        target_owner: &AnimationHostOwner,
         property_trees: &MainPropertyTrees,
     ) {
         debug_assert_eq!(
@@ -795,7 +793,6 @@ impl AnimationHostOwner {
             ThreadInstance::kMain,
             "PushPropertiesTo reads the main AnimationHost"
         );
-        let target_owner = target.0.clone();
         assert_ne!(
             self.identity, target_owner.identity,
             "main and impl animation owners are distinct"
@@ -854,13 +851,13 @@ impl AnimationHostOwner {
         );
         let created_timelines = Self::PushTimelinesToImplThread(
             &source_timelines,
-            &target_owner,
+            target_owner,
             property_trees,
         );
         let (removed_timelines, impl_only_timelines_kept) =
-            Self::RemoveTimelinesFromImplThread(&source_timelines, &target_owner, property_trees);
+            Self::RemoveTimelinesFromImplThread(&source_timelines, target_owner, property_trees);
         let timelines_pushed =
-            Self::PushPropertiesToImplThread(source_timelines, &target_owner, property_trees);
+            Self::PushPropertiesToImplThread(source_timelines, target_owner, property_trees);
         // Source: cc/animation/animation_host.cc:427-430.
         target_owner.lock().needs_push_properties = true;
         trace.set("source_timelines", timelines_pushed as f64);
@@ -1113,12 +1110,10 @@ impl AnimationHostOwner {
         }
     }
 
-    // `_trees` is the impl LayerTreeImpl's property trees (AnimationHost::
-    // TickMutator, cc/animation/animation_host.cc:604-639), unread by this translation.
-    pub fn TickMutator<Trees: ?Sized>(
+    // Source: cc/animation/animation_host.cc:604-639. This path only queries the worklet.
+    pub fn TickMutator(
         &self,
         _time: TimeTicks,
-        _trees: &Trees,
         _is_active: bool,
     ) {
         let mut state = self.lock();
@@ -1903,13 +1898,13 @@ impl ScrollOffsetAnimationsContext for AnimationCall<'_> {
     fn TraceScrollAnimation(&self, _event: &'static str, _number: Option<f64>) {}
 }
 
-impl LayerTreeMutatorHost for MutatorHost {
+impl LayerTreeMutatorHost for AnimationHostOwner {
     fn HasAnyAnimationTargetingProperty(
         &self,
         element: ElementId,
         property: TargetProperty,
     ) -> bool {
-        self.0
+        self
             .ElementAnimations(element)
             .iter()
             .any(|animation| {
@@ -1928,7 +1923,7 @@ impl LayerTreeMutatorHost for MutatorHost {
         list: ElementListType,
         property: TargetProperty,
     ) -> bool {
-        self.0
+        self
             .ElementAnimations(element)
             .iter()
             .any(|animation| {
@@ -1942,7 +1937,7 @@ impl LayerTreeMutatorHost for MutatorHost {
     fn MaximumScale(&self, element: ElementId, list: ElementListType) -> f32 {
         let mut found = false;
         let mut maximum = 0.0_f32;
-        for animation in self.0.ElementAnimations(element) {
+        for animation in self.ElementAnimations(element) {
             let scale = animation
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1961,9 +1956,9 @@ impl LayerTreeMutatorHost for MutatorHost {
         }
     }
 }
-impl PropertyTreeMutatorHost for MutatorHost {
+impl PropertyTreeMutatorHost for AnimationHostOwner {
     fn ScrollOffsetAnimationWasInterrupted(&self, element: ElementId) -> bool {
-        self.0
+        self
             .ElementAnimations(element)
             .iter()
             .any(|animation| {
@@ -1977,35 +1972,32 @@ impl PropertyTreeMutatorHost for MutatorHost {
 }
 // The cc::MutatorHost queries of the impl instance (cc/animation/animation_host.cc:195-239,
 // 986-990,1037-1039).
-impl MutatorHost {
-    pub fn SetLayerTreeMutator(&mut self, mutator: Option<Box<LayerTreeMutator>>) {
+impl AnimationHostOwner {
+    pub fn SetLayerTreeMutator(&self, mutator: Option<Box<LayerTreeMutator>>) {
         // Source: cc/animation/animation_host.cc:986-990. Only the impl
         // instance receives a mutator (ProxyImpl::InitializeMutatorOnImpl ->
         // LayerTreeHostImpl::SetLayerTreeMutator); the main instance never
         // owns one, so the sendable owner stays on the impl thread.
         assert_eq!(
-            self.0.thread_instance,
+            self.thread_instance,
             ThreadInstance::kImpl,
             "LayerTreeMutator belongs to the impl AnimationHost"
         );
-        self.0.lock().layer_tree_mutator = mutator;
-    }
-    pub fn identity(&self) -> MainMutatorHostIdentity {
-        self.0.identity
+        self.lock().layer_tree_mutator = mutator;
     }
     pub fn NextFrameHasPendingRAF(&self) -> bool {
-        self.0.lock().next_frame_has_pending_raf
+        self.lock().next_frame_has_pending_raf
     }
     pub fn HasCanvasInvalidation(&self) -> bool {
-        self.0.lock().has_canvas_invalidation
+        self.lock().has_canvas_invalidation
     }
     pub fn HasJSAnimation(&self) -> bool {
-        self.0.lock().has_js_animation
+        self.lock().has_js_animation
     }
     pub fn MainThreadAnimationsCount(&self) -> usize {
-        self.0.lock().main_thread_animations_count
+        self.lock().main_thread_animations_count
     }
     pub fn HasSmilAnimation(&self) -> bool {
-        self.0.lock().has_smil_animation
+        self.lock().has_smil_animation
     }
 }

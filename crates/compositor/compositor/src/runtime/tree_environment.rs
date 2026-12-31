@@ -158,7 +158,7 @@ impl HostImplTreeHostServices for TreeEnvironmentServices {
     ) {
         // layer_tree_impl.cc:814-817: the main AnimationHost is reached only
         // through the leased ThreadUnsafeCommitState (S1b-5).
-        state.mutator_host.PushMutatorPropertiesTo(target, trees)
+        target.PushFromMain(&state.mutator_host, trees)
     }
     fn CreateRenderSurface(
         &mut self,

@@ -3,9 +3,10 @@
 This crate is the source-aligned, platform-independent compositor core. Its
 outer boundary is `CompositorEngine` (AGENTS.md 1.3 Compositor).
 
-- `new(scheduler, tree_sync, input, tiles, draw, frame)` selects the impl components.
+- `new(scheduler, tree_sync, input, animations, tiles, draw, frame)` selects the impl components.
   The default engine supplies `SchedulerEngine`, `TreeSyncEngine`,
-  `Some(Box::new(CompositorInputEngine::default()))`, `TileEngine::default()`,
+  `Some(Box::new(CompositorInputEngine::default()))`,
+  `Some(Box::new(CompositorAnimationEngine::default()))`, `TileEngine::default()`,
   `DrawEngine::new(Box::new(RenderPassEngine))` and `FrameEngine`.
 - `Initialize(services, init, to_main)` constructs ProxyImpl from the posted
   `ProxyImplInit`. `Shutdown()` releases the active host and scheduler.
@@ -38,6 +39,19 @@ elastic overscroll helper. The impl still processes commits and frames.
 Wheel events return an unclaimed disposition. Scroll and pinch gestures
 return their original dispatch ID with `handled: false`. Touch queries
 conservatively return false when no handler can perform the hit test.
+
+The fourth argument selects `ICompositorAnimationEngine` independently of
+input. The same instance receives `Attach` with immutable scroll curve settings
+and `Detach` after the host releases its services. The default engine creates
+a fresh impl AnimationHost on each attachment. `AnimationCommit` lends the
+main graph and property trees for one protected push. Activation, ticking,
+worklet updates, property queries and impl-only scroll animation share that
+one impl graph. The scheduler still owns frame requests and event delivery.
+
+Passing `None` skips the impl AnimationHost, its timelines and event buffers.
+Wheel scrolling applies deltas directly. Animated scrollbar autoscroll is
+unavailable. The main thread, image animation controller, browser controls
+and input elasticity keep their own lifecycles.
 
 The `frame` topic exposes `ISchedulerEngine`. Each decision borrows a
 read-only `SchedulerContext`. The engine chooses the next action, whether

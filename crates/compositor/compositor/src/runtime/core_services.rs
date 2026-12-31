@@ -167,9 +167,8 @@ impl CoreServices {
         }
     }
     fn CheckMutator(&self, mutator: &super::input::MutatorHost) {
-        assert_eq!(
-            mutator.0.identity(),
-            self.owners.animation().identity(),
+        assert!(
+            mutator.SameInstance(self.owners.animation()),
             "same native animation owner"
         );
     }

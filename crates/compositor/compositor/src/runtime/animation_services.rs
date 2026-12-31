@@ -1,7 +1,6 @@
 //! Native H and scrollbar capabilities. Animation methods borrow the same
 //! AnimationHost allocation as G; metrics and effects forward native owners.
 use super::{
-    animation_host::AnimationHostOwner,
     host_owners::MutatorEvents,
     input::MutatorHost,
     resource_events::{ResourceEffect, ResourceEffects},
@@ -15,14 +14,14 @@ use layerize_commit::property_types::PropertyTrace;
 use compositor_scheduler::TimeTicks;
 use std::{collections::BTreeSet, sync::Arc};
 pub(crate) struct AnimationServices {
-    animations: AnimationHostOwner,
+    animations: MutatorHost,
     effects: ResourceEffects,
     trace_categories: BTreeSet<String>,
     events: Arc<EventSink>,
 }
 impl AnimationServices {
     pub(crate) fn new(
-        animations: AnimationHostOwner,
+        animations: MutatorHost,
         effects: ResourceEffects,
         trace_categories: BTreeSet<String>,
         events: Arc<EventSink>,
@@ -35,9 +34,8 @@ impl AnimationServices {
         }
     }
     fn Check(&self, host: &MutatorHost) {
-        assert_eq!(
-            host.0.identity(),
-            self.animations.identity(),
+        assert!(
+            host.SameInstance(&self.animations),
             "H and MutatorHost must share one native animation allocation"
         )
     }
@@ -193,7 +191,7 @@ impl HostImplHServices for AnimationServices {
 /// only a weak typed token and the transport lease; delivery finds the current
 /// canonical Host using its live Engine call stack.
 pub(crate) struct ScrollbarRegistrationServices {
-    pub(crate) animations: AnimationHostOwner,
+    pub(crate) animations: MutatorHost,
     pub(crate) executor: Arc<dyn crate::engine::CompositorExecutor>,
     pub(crate) commands: super::execution::EngineTaskQueue,
     pub(crate) events: Arc<EventSink>,
@@ -218,7 +216,7 @@ impl compositor_trees::cc::trees::layer_tree_host_impl::host_picture::HostPictur
         host: &mut MutatorHost,
         id: compositor_input::input_types::ElementId,
     ) {
-        assert_eq!(host.0.identity(), self.animations.identity());
+        assert!(host.SameInstance(&self.animations));
         self.animations.AbortScrollAnimation(id, false)
     }
 }

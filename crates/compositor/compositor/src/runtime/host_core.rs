@@ -9,7 +9,7 @@
 //! contains no Page, Host, tree, layer, tile or frame state.
 
 use super::{
-    animation_host::AnimationHostOwner,
+    input::MutatorHost,
     execution::{EngineSequencedTaskRunner, EngineTask, EngineTaskQueue},
     host_metrics::{FrameSequenceTrackers, ReportingController},
     host_owners::{
@@ -41,7 +41,7 @@ use std::sync::{
 
 pub(crate) struct HostCoreOwners {
     metrics: MetricsServices,
-    animation: AnimationHostOwner,
+    animation: MutatorHost,
     task_runners: TaskRunnerServices,
     commands: EngineTaskQueue,
     next_tree_identity: AtomicU64,
@@ -50,7 +50,7 @@ pub(crate) struct HostCoreOwners {
 impl HostCoreOwners {
     pub(crate) fn new(
         metrics: MetricsServices,
-        animation: AnimationHostOwner,
+        animation: MutatorHost,
         task_runners: TaskRunnerServices,
         commands: EngineTaskQueue,
     ) -> Self {
@@ -126,7 +126,7 @@ impl HostCoreOwners {
         )
     }
 
-    pub(crate) fn animation(&self) -> &AnimationHostOwner {
+    pub(crate) fn animation(&self) -> &MutatorHost {
         &self.animation
     }
 

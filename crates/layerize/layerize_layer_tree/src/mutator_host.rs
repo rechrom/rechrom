@@ -142,11 +142,10 @@ pub trait LayerTreeMutatorHost {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MainMutatorHostIdentity(pub u64);
 
-/// The std::unique_ptr<MutatorHost> LayerTreeHostImpl owns
-/// (cc/trees/layer_tree_host_impl.h:1208 mutator_host_): the impl AnimationHost
-/// instance (AnimationHost::CreateImplInstance, animation_host.cc:74-79). Its
-/// cc::MutatorHost methods are implemented in `super::animation_host`.
-pub struct MutatorHost(pub super::animation_host::AnimationHostOwner);
+mod animation_engine;
+pub use animation_engine::{
+    AnimationCommit, CompositorAnimationEngine, ICompositorAnimationEngine, MutatorHost,
+};
 
 /// cc::MutatorEvents (cc/trees/mutator_host.h:193-197): the AnimationHost's
 /// AnimationEvents (cc/animation/animation_events.h:79-100), moved whole. The host

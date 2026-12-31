@@ -693,14 +693,19 @@ full and fast-path updates, pending layers, property-tree conversion).
 **Compositor**: cc's impl side, two loops driven by `compositor_scheduler`
 (BeginFrame state machine; commit, activation and draw action selection),
 with `ProxyImpl` receiving the commit.
-`CompositorEngine::new(scheduler, tree_sync, input, tiles, draw, frame)` receives
+`CompositorEngine::new(scheduler, tree_sync, input, animations, tiles, draw, frame)` receives
 `Rc<dyn ISchedulerEngine>`, `Rc<dyn ITreeSyncEngine>`,
-`Option<Box<dyn ICompositorInputEngine>>`, `Rc<dyn ITileEngine>`,
+`Option<Box<dyn ICompositorInputEngine>>`, `Option<Box<dyn ICompositorAnimationEngine>>`,
+`Rc<dyn ITileEngine>`,
 `Rc<dyn IDrawEngine>` and `Rc<dyn IFrameEngine>` on the impl sequence.
 The input engine attaches before scheduler startup and detaches after host
 shutdown. The default instance owns the input proxy and its pending events.
 With `None` the host skips input handler creation and continues to process
 committed property trees, scroll offsets, animations and frames.
+The animation engine attaches independently. ProxyImplInit carries immutable
+curve settings. Only the selected animation engine creates an impl AnimationHost.
+The main animation owner is accessible during the protected commit through
+`AnimationCommit`. Passing `None` skips the impl animation graph and events.
 The scheduler engine borrows
 `SchedulerContext` to choose actions, BeginFrame subscription and deadline mode.
 The cc scheduler owns timers, state transitions and action execution.
