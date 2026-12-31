@@ -170,6 +170,8 @@ pub(crate) fn LayoutPersistentScrollDocumentWithMode(
     scrollers: &[u64],
     scroll_only: bool,
 ) -> ScrollLayoutResult {
+    use paint::registry::pre_paint::{CullRectUpdater, ICullRectUpdater};
+    let updater = CullRectUpdater;
     let admission = {
         let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
         engine.GetLayoutResult().map(|result| {
@@ -179,7 +181,7 @@ pub(crate) fn LayoutPersistentScrollDocumentWithMode(
                 else {
                     return false;
                 };
-                paint::testing::CullRectUpdater::HasScrolledEnough(
+                updater.HasScrolledEnough(
                     &scroller,
                     scroller.DocumentResources().map(|resources| &**resources),
                     offset,

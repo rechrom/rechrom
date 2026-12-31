@@ -4772,7 +4772,7 @@
               657
             ]
           ],
-          "rust": "crates/paint/prepaint/culling/src/engine.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/layoutng/layout_fragment/src/pre_paint_revision.rs; crates/layoutng/layout_fragment/src/scroll_paint_property_refresh.rs; crates/browser/browser/src/persistent_layout.rs",
+          "rust": "crates/paint/prepaint/culling/src/engine.rs; crates/paint/prepaint/prepaint_data/src/cull.rs; crates/paint/prepaint/prepaint/src/special.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/layoutng/layout_fragment/src/pre_paint_revision.rs; crates/layoutng/layout_fragment/src/scroll_paint_property_refresh.rs; crates/browser/browser/src/persistent_layout.rs",
           "note": "DPR expansion, retained self/contents culls, previous-PaintResult repaint scheduling on cull change, active-transform and previously-fully-painted non-composited-transform infinite-cull decisions, scroll hysteresis, root/descendant traversal, absolute/fixed contexts, display-lock stopping, fragment mapping, and transform/clip/scroll change admission are carried by the single Layout -> PrePaint retained chain"
         },
         {
@@ -4942,7 +4942,7 @@
               88
             ]
           ],
-          "rust": "crates/paint/prepaint/culling/src/engine.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/layoutng/layout_fragment/src/pre_paint_revision.rs",
+          "rust": "crates/paint/prepaint/culling/src/engine.rs; crates/paint/prepaint/prepaint_data/src/cull.rs; crates/paint/prepaint/prepaint/src/special.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/layoutng/layout_fragment/src/pre_paint_revision.rs",
           "note": "PrePaintTreeWalk owns root/recursive traversal and current/absolute/fixed inherited contexts, CullRectUpdater owns self/contents projection and hysteresis, and native fragment revisions carry property-change/forced-descendant work"
         },
         {

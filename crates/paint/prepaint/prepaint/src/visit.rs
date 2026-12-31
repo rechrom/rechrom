@@ -6,9 +6,6 @@ use layout::values::NodeKind;
 use layout_style::style::computed_style::ComputedStyle;
 use paint_artifact::PaintRect;
 use paint_input_types::layout_input::Offset;
-use paint_properties::engine::{
-    ChildrenAreFlexOrGridItems, EstablishesFixedBackgroundContainingBlock,
-};
 use paint_properties::{
     CanvasContentsContext, ChildContext, ChildGeometryOrigin, ChildTransformContext,
     HasSupportedDirectCompositingReasons, IPaintPropertyTreeBuilder, InheritedContext,
@@ -227,7 +224,7 @@ impl<'a> FragmentPaintPropertyTreeBuilder<'a> {
         // property update, and stored in its node.
         let style: Option<&ComputedStyle> = SourceStyle(fragment);
         node.fixed_background_acts_as_scroll = inherited_fixed_background_acts_as_scroll
-            || EstablishesFixedBackgroundContainingBlock(fragment, is_root);
+            || self.builder.EstablishesFixedBackgroundContainingBlock(fragment, is_root);
         // UpdateForObjectLocation and the transform steps, accumulating the
         // LOCAL context_.current.paint_offset (paint_property_tree_builder.cc
         // 4143-4168).
@@ -293,7 +290,7 @@ impl<'a> FragmentPaintPropertyTreeBuilder<'a> {
             node.cull_rect = None;
             node.self_cull_rect = None;
         } else {
-            let expansion_ratio = crate::cull_rect_updater::ExpansionRatio(
+            let expansion_ratio = self.updater.ExpansionRatio(
                 document_resources.map(|resources| &**resources),
             );
             let (self_cull_rect, self_expanded) = self.updater.MapCullRect(
@@ -380,7 +377,7 @@ impl<'a> FragmentPaintPropertyTreeBuilder<'a> {
                     node.directly_composited_container_paint_offset_subpixel_delta
                 },
                 subtree_should_use_infinite_cull_rect: infinite_cull.subtree_should_use_infinite,
-                flex_or_grid_items: ChildrenAreFlexOrGridItems(fragment),
+                flex_or_grid_items: self.builder.ChildrenAreFlexOrGridItems(fragment),
             },
             own_change,
             own_keys,

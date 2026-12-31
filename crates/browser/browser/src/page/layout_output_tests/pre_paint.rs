@@ -11,6 +11,45 @@ pub(super) struct Calls {
     pub propagation: RefCell<Vec<bool>>,
     pub ancestor_clients: Cell<usize>,
     pub scroll_checks: Cell<usize>,
+    fixed_background: Cell<usize>,
+    flex_items: Cell<usize>,
+    changed: Cell<bool>,
+    writes: Cell<usize>,
+    ratios: RefCell<Vec<f64>>,
+    finished: Cell<usize>,
+}
+
+pub(super) fn assert_dispatched(calls: &[Rc<Calls>; 6]) {
+    calls[0].assert_classified_beyond(0);
+    assert!(
+        calls[2].changed.take(),
+        "property change notification skipped"
+    );
+    calls[2].assert_culling(PROBE_EXPANSION_RATIO);
+    assert_eq!(calls[2].finished.take(), 1, "cull update must finish once");
+}
+
+impl Calls {
+    pub(super) fn assert_classified_beyond(&self, rebuilt: usize) {
+        assert!(
+            self.fixed_background.take() > rebuilt,
+            "fixed background decision skipped"
+        );
+        assert!(
+            self.flex_items.take() > rebuilt,
+            "flex/grid child decision skipped"
+        );
+    }
+
+    pub(super) fn assert_culling(&self, expected_ratio: f64) {
+        let ratios = self.ratios.take();
+        assert!(!ratios.is_empty(), "cull mapping skipped");
+        assert!(
+            ratios.iter().all(|&ratio| ratio == expected_ratio),
+            "unexpected cull expansion {ratios:?}"
+        );
+        assert!(self.writes.take() > 0, "cull rect writes skipped");
+    }
 }
 
 struct Probe<T>(Rc<Calls>, T);
@@ -43,6 +82,23 @@ impl IPaintPropertyTreeBuilder for Probe<PaintPropertyTreeBuilder> {
     fn ResetForDocument(&mut self) {
         self.reset();
         self.1.ResetForDocument();
+    }
+
+    fn EstablishesFixedBackgroundContainingBlock(
+        &self,
+        fragment: &FragmentPaintData,
+        is_root: bool,
+    ) -> bool {
+        self.0
+            .fixed_background
+            .set(self.0.fixed_background.get() + 1);
+        self.1
+            .EstablishesFixedBackgroundContainingBlock(fragment, is_root)
+    }
+
+    fn ChildrenAreFlexOrGridItems(&self, fragment: &FragmentPaintData) -> bool {
+        self.0.flex_items.set(self.0.flex_items.get() + 1);
+        self.1.ChildrenAreFlexOrGridItems(fragment)
     }
 
     fn ObjectTypeMightNeedPaintProperties(&self, fragment: &FragmentPaintData) -> bool {
@@ -99,7 +155,41 @@ impl IPaintInvalidator for Probe<PaintInvalidator> {
     }
 }
 
+const PROBE_EXPANSION_RATIO: f64 = 1.25;
+
 impl ICullRectUpdater for Probe<CullRectUpdater> {
+    fn ExpansionRatio(&self, _: Option<&PaintResources>) -> f64 {
+        PROBE_EXPANSION_RATIO
+    }
+
+    fn PaintPropertiesChanged(
+        &self,
+        cursor: PaintFragmentCursor<'_>,
+        fragment: &FragmentPaintData,
+        change: PaintPropertyChangeType,
+        inputs: CullRectDecisionInputs,
+        previous: PaintResult,
+    ) {
+        self.0.changed.set(true);
+        self.1
+            .PaintPropertiesChanged(cursor, fragment, change, inputs, previous);
+    }
+
+    fn SetFragmentCullRects(
+        &self,
+        target: FragmentCullRects<'_>,
+        rect: Option<PaintRect>,
+        contents: Option<PaintRect>,
+    ) {
+        self.0.writes.set(self.0.writes.get() + 1);
+        self.1.SetFragmentCullRects(target, rect, contents);
+    }
+
+    fn FinishUpdate(&self, root: PaintFragmentCursor<'_>) {
+        self.0.finished.set(self.0.finished.get() + 1);
+        self.1.FinishUpdate(root);
+    }
+
     fn ResetForDocument(&mut self) {
         self.reset();
         self.1.ResetForDocument();
@@ -137,6 +227,7 @@ impl ICullRectUpdater for Probe<CullRectUpdater> {
         to: &PropertyTreeState,
         expansion_ratio: f64,
     ) -> (Option<PaintRect>, bool) {
+        self.0.ratios.borrow_mut().push(expansion_ratio);
         self.update();
         self.1
             .MapCullRect(input, old, root, from, to, expansion_ratio)

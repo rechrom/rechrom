@@ -9,17 +9,17 @@ pub use dom_values::intersection_observation_state::IntersectionObservationState
 pub use layout::result::{FragmentPaintData, PaintFragmentCursor, PaintFragmentLease};
 use memory_allocator::MemoryAllocator;
 pub use paint_artifact::paint_property_tree::{
-    ClipPaintPropertyNode, EffectPaintPropertyNode, PaintPropertyNodeStore, PaintPropertyRole,
+    ClipPaintPropertyNode, EffectPaintPropertyNode, PaintPropertyChangeType, PaintPropertyNodeStore, PaintPropertyRole,
     PropertyTreeState, ScrollPaintPropertyNode, TransformPaintPropertyNode,
 };
-pub use paint_artifact::PaintResult;
+pub use paint_artifact::{CullRect, PaintResult};
 pub use paint_artifact::{PaintCompositorViewport, PaintRect, PaintVisualViewportState};
 pub use paint_walk::paint_layer_painter::LocalFrameRoots;
 pub use foundation::PaintInvalidationReason;
 pub use paint_input_types::{layout_input::Offset, PaintResources};
 pub use prepaint::{
     cull_rect_updater::{
-        CullRectDecisionInputs, CullRectUpdater, ICullRectUpdater, InfiniteCullRectDecision,
+        CullRectDecisionInputs, CullRectUpdater, FragmentCullRects, ICullRectUpdater, InfiniteCullRectDecision,
     },
     paint_invalidator::{
         BackgroundInvalidation, BackgroundInvalidationType, BoxPaintInvalidator, CellAncestorUpdate,

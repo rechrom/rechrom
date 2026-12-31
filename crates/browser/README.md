@@ -1298,18 +1298,22 @@ subtrees within the walk. A retained frame skips the walk and keeps its
 subsequence index. The context borrows the painter families. Custom painters
 should keep document-local state in the recording. PrePaint receives
 `ResetForDocument` to release the previous document's leases and caches.
-The default `PrePaintEngine` accepts three instances from
+Page and standalone Paint use `PrePaintEngine::default_in` for the default
+selection. `PrePaintEngine::new` accepts three instances from
 `paint::registry::pre_paint`. An `IPaintPropertyTreeBuilder` updates the
-current object's property slots through a borrowed `PaintPropertyUpdate`.
+current object's property slots through a borrowed `PaintPropertyUpdate`
+and classifies fixed backgrounds and flex or grid children.
 An `IPaintInvalidator` compares geometry and manages delayed invalidations.
 [PaintInvalidator::new](../paint/prepaint/README.md#select-the-engines)
 accepts the selected object, box and table cell engines. It keeps those
 three instances across documents.
 An `ICullRectUpdater` decides infinite coverage and maps rects between
 property spaces, including for clean visits, direct transforms and drag images.
-Scroll admission checks the same updater's `HasScrolledEnough` decision.
-The walk owns the Layout leases, property store, sidecar writes and visit
-order. It resets all three instances before dropping the old document.
+Scroll admission uses the same updater's `HasScrolledEnough` decision.
+The walk owns the Layout leases, property store and visit order. It lends
+the updater a `FragmentCullRects` to write the two layer rectangles and
+restores the saved pair after special paint. It resets all three instances
+before dropping the old document.
 Isolated SVG image documents have their own assembly.
 
 ### Frame submission
