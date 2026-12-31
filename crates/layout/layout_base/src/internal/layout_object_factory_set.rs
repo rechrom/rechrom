@@ -349,7 +349,7 @@ pub trait IFieldsetLayoutEngine:
     fn FieldsetScrollHeight(&self, fieldset: &LayoutBlockFlow) -> foundation::LayoutUnit;
 }
 
-// Kept: LayoutInline and LayoutText subclasses, impl in layout_algo_inline.
+// Kept: LayoutInline and LayoutText subclasses, impl in inline_layout.
 pub trait IInlineLayoutObjectEngine: ILayoutObjectFactory {
     fn InsertInlineTextChild(
         &self,
@@ -517,9 +517,11 @@ pub struct LayoutObjectFactorySet {
 
 impl LayoutObjectFactorySet {
     pub(crate) fn Inline(&self) -> &dyn IInlineLayoutObjectEngine {
-        self.inline
-            .as_deref()
-            .expect("inline layout module is not installed")
+        self.inline.as_deref().unwrap_or_else(|| {
+            std::panic::panic_any(foundation::UnsupportedLayout::new(
+                "inline layout module is not installed",
+            ))
+        })
     }
     pub(crate) fn List(&self) -> &dyn IListLayoutEngine {
         self.list.as_deref().unwrap_or_else(|| {

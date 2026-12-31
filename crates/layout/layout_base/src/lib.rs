@@ -340,13 +340,13 @@ pub mod layout_fragment_sticky_offsets;
 // OffsetMapping (core/layout/inline/offset_mapping.h) are LayoutObject and
 // DOM-position classes that base, editing and inline all name. They sit under
 // `inline/` with the other LayoutText/LayoutInline classes; base declares them
-// so `layout_algo_inline` only depends on base, never the reverse.
+// so `inline_formatting` only depends on base, never the reverse.
 #[cfg(feature = "translation_in_progress")]
 pub mod layout_text_fragment;
 // LayoutBR, LayoutCounter, LayoutRubyAsBlock and LayoutWordBreak (Chromium
 // core/layout/layout_br.cc, layout_counter.cc, layout_ruby_as_block.cc,
 // layout_word_break.cc) are object-model classes: base since R5 part 2.
-// `layout_algo_inline::registration` still constructs them.
+// `inline_layout::objects` still constructs them.
 #[cfg(feature = "translation_in_progress")]
 pub mod layout_br;
 #[cfg(feature = "translation_in_progress")]

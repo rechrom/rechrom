@@ -34,6 +34,10 @@ impl LayoutRegistry {
         }
 
         assert!(
+            paired(self.algorithms.inline.as_deref(), self.objects.inline.as_deref()),
+            "inline formatting and object construction must share the same engine"
+        );
+        assert!(
             paired(self.algorithms.multicol.as_deref(), self.objects.multicol.as_deref()),
             "multicol layout and spanner invalidation must share the same engine"
         );

@@ -57,13 +57,13 @@ use std::cell::Cell;
 
 // These source-owned modules are translated later in this same Bazel package.
 use crate::initial_letter_utils::CalculateInitialLetterBoxInlineSize;
-use crate::inline_child_layout_context::InlineChildLayoutContext;
-use crate::inline_item_result_ruby_column::InlineItemResultRubyColumn;
-use crate::inline_items_builder::{
+use crate::context::InlineChildLayoutContext;
+use crate::ruby_column::InlineItemResultRubyColumn;
+use crate::items_builder::{
     InlineItemsBuilder, InlineItemsBuilderForOffsetMapping, InlineItemsBuilderTemplate,
     InlineItemsMappingMode,
 };
-use crate::inline_layout_algorithm::InlineLayoutAlgorithm;
+use crate::algorithm::InlineLayoutAlgorithm;
 use crate::layout_counter::LayoutCounter;
 use crate::leading_floats::LeadingFloats;
 use crate::line_breaker::{LineBreaker, LineBreakerMode, MaxSizeCache};
@@ -262,7 +262,7 @@ impl<'a> ReusingTextShaper<'a> {
         let direction = start_item.Direction();
         let segments = unsafe { &*self.data }.segments.Get();
         if !segments.is_null() {
-            return crate::inline_item_segment::InlineItemSegmentsShapeText(
+            return crate::item_segment::InlineItemSegmentsShapeText(
                 unsafe { &*segments },
                 &self.shaper,
                 font,
@@ -1186,7 +1186,7 @@ pub fn InlineNodeSegmentText(
     InlineNodeSegmentFontOrientation(this, data);
     let data = unsafe { &mut *data };
     if !data.segments.Get().is_null() {
-        crate::inline_item_segment::InlineItemSegmentsComputeItemIndex(unsafe { &mut *data.segments.Get() }, &data.items);
+        crate::item_segment::InlineItemSegmentsComputeItemIndex(unsafe { &mut *data.segments.Get() }, &data.items);
     }
 }
 
@@ -1243,7 +1243,7 @@ pub fn InlineNodeSegmentScriptRuns(
                 render_orientation: RenderOrientation::kOrientationKeep,
                 font_fallback_priority: FontFallbackPriority::kText,
             };
-            crate::inline_item::InlineItemSetSegmentData(&range, &mut data.items);
+            crate::item::InlineItemSetSegmentData(&range, &mut data.items);
         }
         data.segments.Clear();
         return;
@@ -1257,7 +1257,7 @@ pub fn InlineNodeSegmentScriptRuns(
     let consumed = segmenter.Consume(&mut range);
     debug_assert!(consumed);
     if range.end == text_content.length() {
-        crate::inline_item::InlineItemSetSegmentData(&range, &mut data.items);
+        crate::item::InlineItemSetSegmentData(&range, &mut data.items);
         data.segments.Clear();
         return;
     }
@@ -1265,7 +1265,7 @@ pub fn InlineNodeSegmentScriptRuns(
     if data.segments.Get().is_null() {
         data.segments = Member::from_ptr(MakeGarbageCollected(InlineItemSegments::default()));
     }
-    crate::inline_item_segment::InlineItemSegmentsComputeSegments(
+    crate::item_segment::InlineItemSegmentsComputeSegments(
         unsafe { &mut *data.segments.Get() },
         &mut segmenter,
         &mut range,
@@ -1321,7 +1321,7 @@ pub fn InlineNodeSegmentFontOrientation(
                 ));
                 debug_assert_eq!(text_content.length(), segments_ref.EndOffset());
             }
-            segment_index = crate::inline_item_segment::InlineItemSegmentsAppendMixedFontOrientation(
+            segment_index = crate::item_segment::InlineItemSegmentsAppendMixedFontOrientation(
                 unsafe { &mut *segments },
                 text_content,
                 item.StartOffset(),
@@ -1422,7 +1422,7 @@ pub fn InlineNodeSegmentBidiRuns(this: &InlineNode, data: *mut InlineNodeData) {
         let mut level = 0u8;
         let end = bidi.GetLogicalRun(start, &mut level);
         if out_of_flow_items.is_empty() {
-            item_index = crate::inline_item::InlineItemSetBidiLevelForItems(items, item_index, end, level, 0);
+            item_index = crate::item::InlineItemSetBidiLevelForItems(items, item_index, end, level, 0);
         } else {
             let mut num_out_of_flow_in_this_run = 0u32;
             while end > out_of_flow_items[out_of_flow_item_index].text_offset {
@@ -1433,7 +1433,7 @@ pub fn InlineNodeSegmentBidiRuns(this: &InlineNode, data: *mut InlineNodeData) {
                 out_of_flow_item_index += 1;
                 num_out_of_flow_in_this_run += 1;
             }
-            item_index = crate::inline_item::InlineItemSetBidiLevelForItems(
+            item_index = crate::item::InlineItemSetBidiLevelForItems(
                 items,
                 item_index,
                 end - out_of_flow_item_index as u32,
@@ -1849,7 +1849,7 @@ pub fn InlineNodeShapeTextForFirstLineIfNeeded(
             && needs_reshape
             && !offset_map.IsEmpty()
         {
-            crate::inline_item_segment::InlineItemSegmentsAdjustOffsets(unsafe { &mut *cloned_segments }, &offset_map);
+            crate::item_segment::InlineItemSegmentsAdjustOffsets(unsafe { &mut *cloned_segments }, &offset_map);
         }
     }
 

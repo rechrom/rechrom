@@ -2905,6 +2905,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "inline_formatting"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "font_engine",
+ "foundation",
+ "gfx",
+ "icu",
+ "layout_base",
+ "layout_geometry",
+ "layout_style",
+ "style_values",
+ "text_break",
+]
+
+[[package]]
+name = "inline_layout"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "foundation",
+ "inline_formatting",
+ "layout_base",
+ "layout_style",
+ "style_values",
+]
+
+[[package]]
 name = "inout"
 version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3420,9 +3448,9 @@ dependencies = [
  "gfx",
  "grid_layout",
  "image_resource",
+ "inline_layout",
  "intersection_geometry",
  "intersection_observer",
- "layout_algo_inline",
  "layout_algo_svg",
  "layout_base",
  "layout_geometry",
@@ -3436,22 +3464,6 @@ dependencies = [
  "replaced_layout",
  "scroll_snap",
  "table_layout",
-]
-
-[[package]]
-name = "layout_algo_inline"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
- "font_engine",
- "foundation",
- "gfx",
- "icu",
- "layout_base",
- "layout_geometry",
- "layout_style",
- "style_values",
- "text_break",
 ]
 
 [[package]]

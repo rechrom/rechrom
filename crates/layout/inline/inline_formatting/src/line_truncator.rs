@@ -21,7 +21,7 @@ use layout_base::internal::text_offset_range::TextOffsetRange;
 use layout_geometry::geometry::logical_rect::LogicalRect;
 use layout_style::style::computed_style::ComputedStyle;
 
-use crate::inline_box_state::InlineLayoutStateStack;
+use crate::box_state::InlineLayoutStateStack;
 use crate::line_info::LineInfo;
 
 // cpp: layoutng_inline/line_truncator.cc:23-27

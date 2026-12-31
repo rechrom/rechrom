@@ -45,8 +45,8 @@ use layout_geometry::geometry::logical_offset::LogicalOffset;
 use layout_style::css::white_space::ShouldWrapLineGreedy;
 use layout_style::style::computed_style::ComputedStyle;
 
-use crate::inline_box_state::{InlineBoxState, InlineLayoutStateStack};
-use crate::inline_child_layout_context::InlineChildLayoutContext;
+use crate::box_state::{InlineBoxState, InlineLayoutStateStack};
+use crate::context::InlineChildLayoutContext;
 use crate::justification_utils::{ApplyJustification, JustificationTarget};
 use crate::leading_floats::LeadingFloats;
 use crate::line_box_fragment_builder::LineBoxFragmentBuilder;
@@ -906,7 +906,7 @@ impl InlineLayoutAlgorithm {
         if RuntimeEnabledFeatures::CssTextFitEnabled() && self.apply_text_fit_ {
             let mut scale = line_info.TextFitScale();
             if scale < 1.0 {
-                if let Some(min_size) = crate::inline_node::InlineNodeMinimumFontPhysicalSize(&self.base_.node_) {
+                if let Some(min_size) = crate::node::InlineNodeMinimumFontPhysicalSize(&self.base_.node_) {
                     let original_size = unsafe { &*line_style.GetFont() }
                         .GetFontDescription()
                         .ComputedSize();

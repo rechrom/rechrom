@@ -20,8 +20,8 @@ use layout_base::internal::inline_item_result::{InlineItemResult, InlineItemResu
 use layout_base::internal::used_font::UsedFont;
 use layout_style::style::computed_style::ComputedStyle;
 
-use crate::inline_box_state::{InlineBoxState, LogicalRubyColumn};
-use crate::inline_item_result_ruby_column::InlineItemResultRubyColumn;
+use crate::box_state::{InlineBoxState, LogicalRubyColumn};
+use crate::ruby_column::InlineItemResultRubyColumn;
 use crate::justification_utils::{ApplyJustification, ComputeRubyBaseInset, JustificationTarget};
 use crate::line_info::LineInfo;
 use foundation::Member;

@@ -12,7 +12,7 @@ use foundation::{HeapVector, LayoutUnit, MakeGarbageCollectedDefault, Member};
 use layout_base::internal::inline_item::InlineItems;
 use layout_base::internal::inline_node::InlineNode;
 
-use crate::inline_box_state::InlineLayoutStateStack;
+use crate::box_state::InlineLayoutStateStack;
 use crate::line_info::LineInfo;
 use crate::score_line_break_context::{kMaxLinesForBalance, kMaxLinesForOptimal};
 use crate::score_line_break_context::{ScoreLineBreakContext, ScoreLineBreakContextOf};

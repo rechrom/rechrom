@@ -14,6 +14,8 @@ const INTERNAL: &[&str] = &[
     "float_placement",
     "shape_outside",
     "out_of_flow",
+    "inline_layout",
+    "inline_formatting",
     "block_layout",
     "block_flow",
     "multicol_layout",
@@ -76,13 +78,14 @@ fn only_the_facade_depends_on_layout_internals() {
         let text = std::fs::read_to_string(&manifest).unwrap();
         // Test binaries link `layout_base` with its translation feature as a
         // dev-dependency; like tools/crate_ladder, only production edges count.
-        let mut dev_section = false;
+        // The browser also has a feature named `inline_layout`.
+        let mut skip_section = false;
         for (number, line) in text.lines().enumerate() {
             if line.trim_start().starts_with('[') {
-                dev_section = line.contains("dev-dependencies");
+                skip_section = line.contains("dev-dependencies") || line.trim() == "[features]";
                 continue;
             }
-            if dev_section {
+            if skip_section {
                 continue;
             }
             if let Some(internal) = names_internal_crate(line) {

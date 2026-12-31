@@ -132,6 +132,13 @@ pub trait IBlockLayoutEngine:
     ) -> *const LayoutResult;
 }
 
+// Kept: one host choice creates inline objects, formats their contents
+// and supplies lazy offset mappings for the same resident tree.
+pub trait IInlineLayoutEngine:
+    IInlineFormattingEngine + super::layout_object_factory_set::IInlineLayoutObjectEngine
+{
+}
+
 // Kept: InlineNode preparation and lazy editing data belong to the inline algorithm.
 pub trait IInlineFormattingEngine:
     for<'a> ILayoutAlgorithmEngine<InlineLayoutParams<'a>, InlineMeasureParams<'a>>

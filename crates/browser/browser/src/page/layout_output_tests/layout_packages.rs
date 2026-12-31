@@ -6,6 +6,8 @@ mod floats;
 #[cfg(feature = "inline_layout")]
 mod forms;
 #[cfg(feature = "inline_layout")]
+mod inline;
+#[cfg(feature = "inline_layout")]
 mod list;
 #[cfg(feature = "inline_layout")]
 mod multicol;
@@ -201,105 +203,6 @@ impl IGridLayoutEngine for PackageProbe<GridLayoutEngine, GridLayoutEngine> {
     }
 }
 #[cfg(feature = "inline_layout")]
-type InlineProbe = PackageProbe<
-    layout::registry::InlineAlgorithm,
-    dyn layout::registry::IInlineLayoutObjectEngine,
->;
-#[cfg(feature = "inline_layout")]
-impl layout::registry::IInlineLayoutObjectEngine for InlineProbe {
-    fn InsertInlineTextChild(
-        &self,
-        parent: &mut LayoutObject,
-        child: &mut LayoutObject,
-        before: *mut LayoutObject,
-    ) -> bool {
-        self.factory.InsertInlineTextChild(parent, child, before)
-    }
-    fn UpdateInlineStyle(
-        &self,
-        block: &mut layout::registry::LayoutBlockFlow,
-        old_style: *const layout::registry::ComputedStyle,
-        new_style: &layout::registry::ComputedStyle,
-    ) {
-        self.factory.UpdateInlineStyle(block, old_style, new_style)
-    }
-    fn UpdateAnonymousTextCombineStyle(
-        &self,
-        child: &mut LayoutObject,
-        builder: &mut layout::registry::ComputedStyleBuilder,
-    ) {
-        self.factory.UpdateAnonymousTextCombineStyle(child, builder)
-    }
-    fn AdjustCombinedTextStyle(&self, builder: &mut layout::registry::ComputedStyleBuilder) {
-        self.factory.AdjustCombinedTextStyle(builder)
-    }
-    fn IsTextFragmentSelected(&self, text: &layout::registry::LayoutText) -> bool {
-        self.factory.IsTextFragmentSelected(text)
-    }
-    fn TextFragmentSelectionFacts(
-        &self,
-        text: &layout::registry::LayoutText,
-    ) -> layout::registry::TextFragmentSelectionFacts {
-        self.factory.TextFragmentSelectionFacts(text)
-    }
-    fn AdjustTextCombineBoundingBox(
-        &self,
-        object: &LayoutObject,
-        rect: &foundation::PhysicalRect,
-    ) -> foundation::PhysicalRect {
-        self.factory.AdjustTextCombineBoundingBox(object, rect)
-    }
-    fn RecalcTextCombineContentsInkOverflow(
-        &self,
-        object: &LayoutObject,
-        cursor: &layout::registry::InlineCursor,
-    ) -> foundation::PhysicalRect {
-        self.factory
-            .RecalcTextCombineContentsInkOverflow(object, cursor)
-    }
-}
-
-#[cfg(feature = "inline_layout")]
-impl layout::registry::IInlineFormattingEngine for InlineProbe {
-    fn PrepareLayoutIfNeeded(&self, node: &layout::registry::InlineNode) {
-        self.algorithm.PrepareLayoutIfNeeded(node)
-    }
-    fn ReuseLines(
-        &self,
-        node: &layout::registry::InlineNode,
-        previous: &layout::registry::PhysicalBoxFragment,
-        builder: &mut layout::registry::BoxFragmentBuilder,
-        lines_until_clamp: Option<i32>,
-    ) -> Option<layout::registry::AddPreviousItemsResult> {
-        self.algorithm
-            .ReuseLines(node, previous, builder, lines_until_clamp)
-    }
-    fn LayoutParagraph(
-        &self,
-        container: &mut dyn layout::registry::IInlineContainer,
-        node: &layout::registry::InlineNode,
-        scale: Option<&layout::registry::ParagraphScale>,
-    ) -> *const LayoutResult {
-        self.algorithm.LayoutParagraph(container, node, scale)
-    }
-    fn MeasureParagraphScale(
-        &self,
-        node: &layout::registry::InlineNode,
-        fragment: &layout::registry::PhysicalFragment,
-        width: layout::registry::LayoutUnit,
-    ) -> layout::registry::ParagraphScale {
-        self.algorithm.MeasureParagraphScale(node, fragment, width)
-    }
-    fn GetOffsetMapping(
-        &self,
-        block: *mut layout::registry::LayoutBlockFlow,
-    ) -> *const layout::registry::OffsetMapping {
-        self.reads.fetch_add(1, Ordering::Relaxed);
-        self.algorithm.GetOffsetMapping(block)
-    }
-}
-
-#[cfg(feature = "inline_layout")]
 #[test]
 fn replaced_measurement_and_image_updates_use_the_same_engine() {
     use std::sync::atomic::Ordering::Relaxed;
@@ -419,39 +322,6 @@ fn injected_grid_and_flex_engines_follow_the_page_across_documents() {
 
 #[cfg(feature = "inline_layout")]
 #[test]
-fn inline_uses_the_same_package_contract_for_measurement_and_layout() {
-    crate::test_thread::run(|| {
-        let context = crate::BrowserContext::with_script_provider(None);
-        let mut registry = crate::CreateLayoutRegistry();
-        let probe = Arc::new(PackageProbe::new(
-            registry.algorithms.inline.take().unwrap(),
-            registry.objects.inline.take().unwrap(),
-        ));
-        registry.algorithms.inline = Some(probe.clone());
-        registry.objects.inline = Some(probe.clone());
-        let mut rendering = styled_engines();
-        rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
-        drop(registry);
-        let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
-        page.ParseDocumentSource(
-            r#"<!doctype html><div id="parent" style="width:max-content"><span><span
-                style="display:inline-block;width:41px;height:12px"></span></span></div>"#,
-        )
-        .unwrap();
-        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
-        assert!(probe.creates.load(Ordering::Relaxed) > 0);
-        assert!(probe.measures.load(Ordering::Relaxed) > 0);
-        assert!(probe.layouts.load(Ordering::Relaxed) > 0);
-        assert_eq!(
-            geometry(&page.state, id(&page.state, "parent"))[0].width,
-            41.
-        );
-        assert_eq!(Arc::strong_count(&probe), 3);
-    });
-}
-
-#[cfg(feature = "inline_layout")]
-#[test]
 fn out_of_flow_engine_receives_positioned_candidates() {
     use layout::registry::{BoxFragmentBuilder, IOutOfFlowLayoutEngine, OutOfFlowLayoutEngine};
     use std::sync::atomic::Ordering::Relaxed;
@@ -534,54 +404,6 @@ fn out_of_flow_engine_receives_positioned_candidates() {
         }
         drop(page);
         assert_eq!(Arc::strong_count(&probe), 1);
-    });
-}
-
-#[cfg(feature = "inline_layout")]
-#[test]
-fn editing_uses_the_document_inline_engine_after_another_page_ran_layout() {
-    crate::test_thread::run(|| {
-        let context = crate::BrowserContext::with_script_provider(None);
-        let create = || {
-            let mut registry = crate::CreateLayoutRegistry();
-            let probe = Arc::new(PackageProbe::new(
-                registry.algorithms.inline.take().unwrap(),
-                registry.objects.inline.take().unwrap(),
-            ));
-            registry.algorithms.inline = Some(probe.clone());
-            registry.objects.inline = Some(probe.clone());
-            let mut rendering = styled_engines();
-            rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
-            let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
-            page.ParseDocumentSource("<!doctype html><p>hello</p>")
-                .unwrap();
-            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
-            (page, probe)
-        };
-        let (first, a) = create();
-        let (_second, b) = create();
-        let before = a.reads.load(Ordering::Relaxed);
-        let other = b.reads.load(Ordering::Relaxed);
-        let main = main_document(&first.state);
-        let text = {
-            let owner = main.document.borrow();
-            let doc = owner.GetDocument();
-            (0..doc.NodeCount())
-                .map(|i| doc.Node(i))
-                .find(|node| node.Data() == "hello")
-                .unwrap()
-                .Id()
-        };
-        // As in Page::Dispatch, a lazy editing query may allocate a mapping.
-        let mut heap = foundation::LayoutHeapScope::new();
-        heap.DeferCollection();
-        let _lease = first.LeaseLayoutDocument().unwrap();
-        let layout = first.TryGetLayoutEngine().unwrap();
-        let query = layout.Query();
-        let node = query.Output().unwrap().Node(text).unwrap();
-        assert!(node.EditingFindMapping().is_some());
-        assert!(a.reads.load(Ordering::Relaxed) > before);
-        assert_eq!(b.reads.load(Ordering::Relaxed), other);
     });
 }
 

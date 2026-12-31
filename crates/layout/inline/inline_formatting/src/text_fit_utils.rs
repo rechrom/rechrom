@@ -91,7 +91,7 @@ fn shape_for_fit(
             ));
     }
     let result = if !segments.is_null() {
-        crate::inline_item_segment::InlineItemSegmentsShapeText(
+        crate::item_segment::InlineItemSegmentsShapeText(
             unsafe { &*segments },
             shaper,
             font,
@@ -138,7 +138,7 @@ fn shape_for_fit(
 // cpp: layoutng_inline/text_fit_utils.cc:109-115
 fn minimum_size(is_grow: bool, node: &InlineNode) -> Option<f32> {
     if !is_grow {
-        return crate::inline_node::InlineNodeMinimumFontPhysicalSize(&node);
+        return crate::node::InlineNodeMinimumFontPhysicalSize(&node);
     }
     None
 }

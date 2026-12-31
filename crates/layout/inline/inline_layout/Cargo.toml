@@ -1,0 +1,15 @@
+[package]
+name = "inline_layout"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+browser_tracing = { path = "../../../base/tracing" }
+foundation = { path = "../../../base/foundation" }
+style_values = { path = "../../../base/style_values" }
+inline_formatting = { path = "../inline_formatting" }
+layout_base = { path = "../../layout_base", features = ["translation_in_progress"] }
+layout_style = { path = "../../layout_style" }
+
+[features]
+expensive_dchecks = ["inline_formatting/expensive_dchecks"]

@@ -258,7 +258,10 @@ fn rebind_fonts_from_constraint_space(root: &mut LayoutObject, only_dirty: bool)
     object = root_ptr;
     while !object.is_null() {
         let current = unsafe { &mut *object };
-        if current.Attachment().is_none() {
+        // A text-combine wrapper owns the horizontal font resolved above
+        // (core/css/resolver/style_adjuster.cc:433-473). Its attached ancestor
+        // still uses the vertical font for the surrounding line.
+        if current.Attachment().is_none() && !current.IsLayoutTextCombine() {
             // The attached object this anonymous object was created for.
             let mut owner_object = current.Parent();
             while let Some(owner) = unsafe { owner_object.as_ref() } {

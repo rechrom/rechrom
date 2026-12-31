@@ -32,10 +32,9 @@ fieldset_layout = { path = "../forms/fieldset_layout" }
 replaced_layout = { path = "../replaced_layout" }
 layout_algo_svg = { path = "../svg/layout_algo_svg" }
 list_markers = { path = "../list_markers" }
-# Inline formatting (registration behind `inline_layout`). Base has no
-# link-time references into it (R5 part 2): it calls inline only through the
-# registry slots `registration::Register` fills.
-layout_algo_inline = { path = "../layout_algo_inline", optional = true }
+# Bundle the default inline engine only when requested. The host can
+# provide its own implementation with or without this dependency.
+inline_layout = { path = "../inline/inline_layout", optional = true }
 out_of_flow = { path = "../out_of_flow", optional = true }
 
 [features]
@@ -43,7 +42,7 @@ default = ["inline_layout"]
 # Bundle Inline and the default positioning service. The host may
 # supply its own positioning service regardless of this feature.
 inline_layout = [
-    "dep:layout_algo_inline",
+    "dep:inline_layout",
     "dep:out_of_flow",
 ]
 

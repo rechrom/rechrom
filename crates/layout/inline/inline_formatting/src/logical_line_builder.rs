@@ -17,7 +17,7 @@ use crate::physical_box_fragment::PhysicalBoxFragment;
 use layout_base::internal::constraint_space::ConstraintSpace;
 use layout_base::internal::disable_layout_side_effects_scope::DisableLayoutSideEffectsScope;
 use layout_base::internal::inline_item::{InlineItem, InlineItemType};
-use crate::inline_item_result::FindTextScale;
+use crate::item_result::FindTextScale;
 use layout_base::internal::inline_item_result::{InlineItemResult, InlineItemResults};
 use layout_base::internal::inline_item_text_index::InlineItemTextIndex;
 use layout_base::internal::inline_node::InlineNode;
@@ -30,9 +30,9 @@ use layout_base::internal::text_item_type::TextItemType;
 use layout_geometry::geometry::logical_offset::LogicalOffset;
 use layout_geometry::geometry::logical_rect::LogicalRect;
 
-use crate::inline_box_state::{InlineBoxState, InlineLayoutStateStack, LogicalRubyColumn};
-use crate::inline_child_layout_context::InlineChildLayoutContext;
-use crate::inline_layout_algorithm::InlineLayoutAlgorithm;
+use crate::box_state::{InlineBoxState, InlineLayoutStateStack, LogicalRubyColumn};
+use crate::context::InlineChildLayoutContext;
+use crate::algorithm::InlineLayoutAlgorithm;
 use crate::justification_utils::ApplyLeftAndRightExpansion;
 use crate::line_breaker::LineBreaker;
 use crate::line_info::LineInfo;
@@ -557,7 +557,7 @@ impl LogicalLineBuilder {
     ) -> *mut InlineBoxState {
         let ruby_column_ptr = item_result.ruby_column
             .Get()
-            .cast::<crate::inline_item_result_ruby_column::InlineItemResultRubyColumn>();
+            .cast::<crate::ruby_column::InlineItemResultRubyColumn>();
         let ruby_column = unsafe { &mut *ruby_column_ptr };
         let mut on_start_edge = false;
         let mut on_end_edge = false;
@@ -662,7 +662,7 @@ impl LogicalLineBuilder {
     ) {
         let ruby_column = unsafe { &*item_result.ruby_column
             .Get()
-            .cast::<crate::inline_item_result_ruby_column::InlineItemResultRubyColumn>() };
+            .cast::<crate::ruby_column::InlineItemResultRubyColumn>() };
         let insets = ApplyRubyAlign(
             line_available_size.unwrap_or(
                 item_result.inline_size

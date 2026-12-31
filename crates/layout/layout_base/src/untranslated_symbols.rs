@@ -1,6 +1,6 @@
 //! Link-time definitions for LayoutNG functions that the reduced LayoutNG
 //! source snapshot declares (`extern` blocks in layout_base, layout_style,
-//! layout_algo_inline, ...) but never defines, because their Chromium bodies
+//! inline_formatting, ...) but never defines, because their Chromium bodies
 //! have not been translated.
 //!
 //! Only unreachable code references them: macOS ld64 and lld dead-strip those

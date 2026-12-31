@@ -10,7 +10,7 @@ use crate::logical_line_item::LogicalLineItem;
 use layout_base::internal::inline_item::InlineItemType;
 use layout_base::internal::inline_item_result::{InlineItemResult, InlineItemResults};
 
-use crate::inline_item_result_ruby_column::InlineItemResultRubyColumn;
+use crate::ruby_column::InlineItemResultRubyColumn;
 use crate::line_info::LineInfo;
 
 // cpp: layoutng_inline/justification_utils.cc:18-19

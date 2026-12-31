@@ -19,7 +19,7 @@ use layout_style::css::white_space::WhiteSpaceCollapse;
 use layout_style::style::computed_style::ComputedStyle;
 use layout_style::style::computed_style_initial_values::ComputedStyleInitialValues;
 
-use crate::inline_item_result_ruby_column::InlineItemResultRubyColumn;
+use crate::ruby_column::InlineItemResultRubyColumn;
 
 // cpp: layoutng_inline/line_info.cc:16-18
 fn is_hanging_space(character: u16) -> bool {
@@ -962,7 +962,7 @@ impl std::fmt::Display for LineInfo {
             write!(
                 output,
                 "{}\n",
-                crate::inline_item_result::InlineItemResultToString(
+                crate::item_result::InlineItemResultToString(
                     result,
                     text_content,
                     &String::from("\t"),

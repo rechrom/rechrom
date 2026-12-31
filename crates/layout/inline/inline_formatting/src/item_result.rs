@@ -7,7 +7,7 @@ use layout_base::internal::inline_item_result::{InlineItemResult, InlineItemResu
 use layout_base::internal::text_fit_scale::TextFitBlockScale;
 use layout_base::internal::text_offset_range::TextOffsetRange;
 
-use crate::inline_item_result_ruby_column::InlineItemResultRubyColumn;
+use crate::ruby_column::InlineItemResultRubyColumn;
 
 // cpp: layoutng_inline/inline_item_result.cc:15-26
 pub fn InlineItemResultNew(

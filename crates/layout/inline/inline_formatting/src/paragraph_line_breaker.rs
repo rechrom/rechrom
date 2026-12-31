@@ -9,7 +9,7 @@ use layout_base::internal::exclusions::exclusion_space::ExclusionSpace;
 use layout_base::internal::exclusions::line_layout_opportunity::LineLayoutOpportunity;
 use layout_base::internal::inline_node::InlineNode;
 
-use crate::inline_layout_algorithm::InlineLayoutAlgorithm;
+use crate::algorithm::InlineLayoutAlgorithm;
 use crate::leading_floats::LeadingFloats;
 use crate::line_breaker::{LineBreaker, LineBreakerMode};
 use crate::line_info::LineInfo;

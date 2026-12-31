@@ -98,7 +98,7 @@ fn AppendItem(
     end: u32,
     layout_object: *mut LayoutObject,
 ) -> *mut InlineItem {
-    let item = MakeGarbageCollected(crate::inline_item::InlineItemNew(type_, start, end, layout_object));
+    let item = MakeGarbageCollected(crate::item::InlineItemNew(type_, start, end, layout_object));
     unsafe { &mut *items }.push_back(Member::from_ptr(item));
     item
 }

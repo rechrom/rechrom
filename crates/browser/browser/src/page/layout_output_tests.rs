@@ -1242,9 +1242,9 @@ fn snapshot_keeps_selected_layout_and_painters_across_documents() {
             paint: Some(Arc::new(layout::registry::LayoutPaintEngine::default())),
             ..Default::default()
         };
-        use layout::registry::{BlockLayoutEngine, TableLayoutEngine};
+        use layout::registry::{BlockLayoutEngine, InlineLayoutEngine, TableLayoutEngine};
         layout::registry::RegisterBlock(&mut layout, Arc::new(BlockLayoutEngine::default()));
-        layout::registry::RegisterInline(&mut layout);
+        layout::registry::RegisterInline(&mut layout, Arc::new(InlineLayoutEngine::default()));
         layout::registry::RegisterTable(&mut layout, Arc::new(TableLayoutEngine::default()));
         let mut painters = paint::registry::PainterRegistry::default();
         paint::registry::RegisterBox(&mut painters);

@@ -10,7 +10,7 @@ use layout_base::internal::inline_node::InlineNode;
 use layout_base::internal::text_fit_scale::TextFitBlockScale;
 use layout_style::style::computed_style_constants::EVerticalAlign;
 
-use crate::inline_box_state::InlineBoxState;
+use crate::box_state::InlineBoxState;
 
 // cpp: layoutng_inline/line_widths.h:21-44
 #[derive(Default)]

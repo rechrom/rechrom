@@ -72,7 +72,7 @@ pub mod registry {
             BlockAlgorithm, BlockLayoutParams, BlockMeasureParams,
             ILayoutAlgorithmEngine, IMulticolLayoutEngine,
             IInlineContainer, InlineChildLayoutContext, ParagraphScale,
-            IBlockLayoutEngine, IInlineFormattingEngine, ITableLayoutEngine, IReplacedLayoutEngine,
+            IBlockLayoutEngine, IInlineLayoutEngine, IInlineFormattingEngine, ITableLayoutEngine, IReplacedLayoutEngine,
             IGridLanesLayoutEngine, IMathMLLayoutEngine, IFragmentationEngine,
             InlineAlgorithm, InlineLayoutParams, InlineMeasureParams, LayoutAlgorithmSet,
         },
@@ -155,7 +155,17 @@ pub mod registry {
     pub use list_markers::{ListLayoutEngine, Register as RegisterList};
 
     #[cfg(feature = "inline_layout")]
-    pub use layout_algo_inline::registration::Register as RegisterInline;
+    pub use inline_layout::{InlineFormattingEngine, InlineLayoutEngine};
+
+    /// Store two views of the same inline engine, including in a host
+    /// built without the default implementation.
+    pub fn RegisterInline(
+        registry: &mut LayoutRegistry,
+        engine: std::sync::Arc<dyn IInlineLayoutEngine>,
+    ) {
+        registry.objects.inline = Some(engine.clone());
+        registry.algorithms.inline = Some(engine);
+    }
 
     #[cfg(feature = "inline_layout")]
     pub use out_of_flow::OutOfFlowLayoutEngine;
@@ -549,6 +559,8 @@ pub mod testing {
 pub struct LayoutOptions {
     /// Required for the root, ordinary blocks and simplified layout attempts.
     pub block: std::sync::Arc<dyn registry::IBlockLayoutEngine>,
+    /// One instance creates inline objects, formats lines and serves editing queries.
+    pub inline: Option<std::sync::Arc<dyn registry::IInlineLayoutEngine>>,
     /// Each query service is optional. Omission leaves the resident tree
     /// available for geometry and does not install a fallback implementation.
     pub pointer: Option<std::sync::Arc<dyn registry::ILayoutPointerEngine>>,
@@ -587,6 +599,10 @@ impl Default for LayoutOptions {
     fn default() -> Self {
         Self {
             block: std::sync::Arc::new(registry::BlockLayoutEngine::default()),
+            #[cfg(feature = "inline_layout")]
+            inline: Some(std::sync::Arc::new(registry::InlineLayoutEngine::default())),
+            #[cfg(not(feature = "inline_layout"))]
+            inline: None,
             pointer: Some(std::sync::Arc::new(registry::LayoutPointerEngine)),
             selection: Some(std::sync::Arc::new(registry::LayoutSelectionEngine)),
             scroll: Some(std::sync::Arc::new(registry::LayoutScrollEngine)),
@@ -630,7 +646,7 @@ impl Default for LayoutOptions {
 /// 9. the optional `IListLayoutEngine` instance
 /// 10. the embedding's optional `ISvgLayoutEngine` instance
 /// 11. the embedding's geometry services
-/// 12. only with feature `inline_layout`: `layout_algo_inline::registration::Register`
+/// 12. the optional `IInlineLayoutEngine` instance
 /// 13. the optional `IOutOfFlowLayoutEngine` instance
 ///
 /// Layout owns its environment, constraint and tree preparation, and result
@@ -674,8 +690,9 @@ pub fn CreateLayoutRegistry(options: LayoutOptions) -> LayoutRegistry {
     }
     registry.objects.svg = options.svg;
     registry.geometry = options.geometry;
-    #[cfg(feature = "inline_layout")]
-    registry::RegisterInline(&mut registry);
+    if let Some(inline) = options.inline {
+        registry::RegisterInline(&mut registry, inline);
+    }
     if let Some(engine) = options.out_of_flow {
         registry::RegisterOutOfFlow(&mut registry, engine);
     }
