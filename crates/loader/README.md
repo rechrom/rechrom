@@ -34,6 +34,7 @@ the `<link>`/`<img>`/preload resource clients are `document_resources`
 ```text
 PageRendering.loader: Rc<dyn PageLoader>
   transport() → URLLoader shared by the Page's fetch contexts
+  decoder(DecodeServices) → Rc<dyn IDecodeEngine> shared by the Page
   fetcher(ResourceFetchContext) → Rc<dyn IResourceFetchEngine>
   attach() per LocalFrame → Rc<dyn IFrameLoaderEngine> = FrameLoader
     ├── LocalFrameClient → supplies parser services at commit
@@ -77,6 +78,37 @@ lifecycle handles after Apply. A parser-blocking script can read those
 handles while the engine is exclusively borrowed. Query lends a
 `FrameLoaderQueries` view only while the engine is available.
 
+The navigation owns one timing record and one initial scroll state.
+During `InstallNewDocument` an embedding with a previous unload interval
+calls `commit.owners.navigation.ApplyPreviousDocumentUnloadTiming` before
+publishing the new Window (Blink `frame_loader.cc:1531–1544`). The browser
+currently supplies no unload interval. Both fields stay unset in that case.
+
+### Committing the result of a JavaScript URL
+
+[LocalFrame](../browser/browser/src/page/javascript_url.rs) evaluates a
+queued URL in the source Window and checks CSP. After the microtask
+checkpoint it discards non-string results and results from retired
+Documents. A navigation or form submission that began during execution
+takes priority (Blink `script_controller.cc:270–301`).
+
+`IFrameLoaderEngine::CommitJavaScriptURL` sends the source node, UTF-16
+result and Window credentialless state through `LoaderMutation`. The
+[loading engine](loader/src/static_document_commit.rs) verifies that
+source, prepares the new arena with its inherited origin, policies,
+token and fallback base URL, then replaces the document loader and
+fetch context. The selected document loader consumes the static UTF-8
+response without a transport operation. The old tree's authored base
+element belongs to that tree alone (`document_loader.cc:739–844,3192`).
+
+The frame handles the usual `CommitNavigation` effect. Its
+`LoaderCommitReason` distinguishes a navigation, a supplied body and a
+JavaScript URL. The client installs the new Window and initializes its
+history with `ReplaceCurrentItem`. The browser's normal navigation
+notification is skipped (`document_loader.cc:3401–3417`). The reply must
+name the very same DOM and current Window. The pipeline synchronously
+parses the body in this task and can wait for an external blocking script.
+
 ### Selecting the navigation parser
 
 Pass the selected `Rc<dyn IDocumentParserEngine>` and resource engine to
@@ -87,7 +119,10 @@ use `DocumentLoader::WithParserEngine`. The default uses
 
 The response owner selects the document type before feeding any input
 (Blink `document.cc:3653–3685`). SVG requires the selected XML capability.
-An unavailable XML parser fails the response before a parser is installed.
+`DocumentParserEngine::new` accepts an optional `Rc<dyn IXMLParserEngine>`.
+The selected instance survives document replacement and can reject a
+creation. An unavailable XML parser fails before installation. The
+built-in XML factory also serves detached documents in their own arena.
 HTML receives its synchronization policy when the parser is created. Static
 replacement forces synchronous parsing (`document_loader.cc:3519–3523`).
 The resulting `ScriptableDocumentParser` owns encoding, buffered input and
@@ -128,6 +163,28 @@ For text tracks, `TextTrackResource::Start` applies the track policy and
 opens the stream. The engine keeps the resource and drives `Poll` until
 terminal. The track client binds before it finishes a blocked request
 (Blink `raw_resource.cc:80–87` and `resource_fetcher.cc:1144–1156`).
+
+### Selecting the Page decoder
+
+`PageLoader::decoder` takes [DecodeServices](loader_fetch/src/decode/assembly.rs)
+once. The embedding supplies a bitmap decoder, document image decoder,
+font codec, video frame callback, rasterizer and executor according to its
+capabilities. `default_decode_engine` constructs the default implementation.
+An embedding can also pass an existing `Rc<dyn IDecodeEngine>` directly to
+`ResourceFetchContext::new`.
+
+The context allocates ids and lends a completion wake slot to each job.
+SVG images stay on their owning document thread. The context checks
+membership before mutation or release and restricts timeline advancement
+to its own images (`image_resource_content.cc:414–420`,
+`svg_image_chrome_client.cc:132–146`). Bitmap jobs can retain an encoded
+source for raster time (`deferred_image_decoder.cc:119–167,338–355`).
+
+`IDecodeEngine::FontServices` selects the codec and task runner. The fetch
+context submits the job and sends both downloaded data and binary
+`FontFace` inputs through `WebFontDecoder` for size checks, decoding and
+sanitization (`font_resource.cc:81–109,197–226`). A detached context
+rejects both inputs before invoking the codec.
 
 ## Data flow
 
@@ -297,7 +354,7 @@ document complete before it emits `LoadFinished`, and it reads
 All three pipelines borrow `&mut dyn DocumentParserDriver`. The script
 runner feeds a bounded chunk, releases the DOM borrow for client effects,
 then uses `RunParserTask` to resume the same parser. The default delegates
-to `DocumentLoader::WithParser`, preserving the checks for pause, EOF and
+to `DocumentLoader::RunParserTask`, preserving the checks for pause, EOF and
 diagnostic read-ahead. A script host has no document replacement operation
 through this view.
 
@@ -350,12 +407,10 @@ The size probes below supply each replacement as an opaque input instead.
 | ScriptHost and script pipeline | 🟢 | [Script runner](../script/script_runner/src/document_pipeline.rs) builds and runs its pipeline without downcasting. The reused iframe and compilation wake tests cover the live path. `document_commit_rejects_a_foreign_or_retired_script_window` exercises both invalid identities before wake or parser setup. |
 | Resource context and transport | 🟢 | The [fetch observer](../browser/browser/src/page/layout_output_tests/loader_assembly/fetch.rs) rejects a stream and follows two requests through external CSS, computed style and detach. Child frames retain the selected engine and share only the Page services. |
 | Raw requests and text tracks | 🟢 | [Resource client tests](../browser/document_resources/src/loading_tests.rs) cover shared handle identity, streamed and blocked tracks, cancellation and a reentrant 64 KiB ping with a native keepalive test transport. |
+| JavaScript URL replacement | 🟢 | [Frame regressions](../browser/browser/tests/iframe_lifecycle.rs) cover token and CSP inheritance, script writes, Unicode, WindowProxy identity, history, non-strings and a competing navigation. |
+| XML instance | 🟢 | [Document tests](loader/src/document_loader/loading_tests.rs) reject SVG without XML and retry a rejected creation on the same selected instance with a new document. |
+| Page decoder and document images | 🟢 | The [Page observer](../browser/browser/src/page/layout_output_tests/loader_assembly.rs) selects a codec once and sees its error in the child. [Decoder tests](loader_fetch/src/decode/mod.rs) exercise cross-document isolation, video frames, rejected font data and detach. |
 | DOM, history, scroll, lifecycle and resource IDs | ⚪ | These are live owner aliases or identity values. Consumers must see the same state within a document. |
-
-The table covers ordinary frame navigation. Static replacement uses the
-same selected document engine, but the browser's
-[`javascript:` string result](../browser/browser/src/page/javascript_url.rs)
-still lacks an end-to-end static commit. The package layout is unchanged.
 
 ### Isolated frame links
 
@@ -444,3 +499,39 @@ bytes. The external map retains all 33 frame methods and drops the default
 `DocumentParserEngine` and `HTMLDocumentParser`. The supplied parser's
 own bytes are excluded. This probe does not measure a browser that also
 uses HTML fragments or detached SVG documents.
+
+### Isolated static commit links
+
+Both probes use the same DOM library, frame client input and frame
+constructor. The second retains the new frame method and the static
+navigation clone. The embedding's JavaScript runtime stays outside both.
+
+| Frame | Raw | Optimized | Brotli |
+|---|---:|---:|---:|
+| Before, `5d16307f` | 2,413,758 | 2,023,689 | 641,945 |
+| With JavaScript URL commits, `96095296` | 2,435,538 | 2,042,192 | 646,867 |
+
+The added method brings the frame table to 34 methods. The module adds
+21,780 raw bytes, 18,503 optimized bytes and 4,922 compressed bytes.
+
+### Isolated decoder links
+
+The same frame constructor receives transport, DOM, client, policy and
+a decoder. The default probes receive a configured concrete decoder.
+External probes receive a trait object and exclude the supplied code.
+None of these frames requests a font.
+
+| Decoder | Raw | Optimized | Brotli |
+|---|---:|---:|---:|
+| Before injection, `96095296` | 2,436,775 | 2,043,223 | 647,420 |
+| First default, `f6648d2f` | 2,616,893 | 2,190,177 | 690,141 |
+| First external, `f6648d2f` | 2,410,777 | 2,021,136 | 641,302 |
+| Default with validation in the context, `adad1973` | 2,449,957 | 2,051,269 | 650,984 |
+| External with validation in the context, `adad1973` | 2,410,777 | 2,021,136 | 641,096 |
+
+The first default method table retained the font sanitizer. Moving
+admission and validation to the fetch context removes that dependency
+when no font path is reachable and saves 39,157 compressed bytes. The
+revised default costs 3,564 compressed bytes over the original baseline.
+Both external maps contain all 34 frame methods and omit the concrete
+`DecodeEngine`. The probes precede the stateful XML parser change.

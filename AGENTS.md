@@ -313,7 +313,12 @@ Document obtains a fresh instance from the selected engine's `ForDocument`.
 Keep the stream, commit, parser, script and resource clients on that same
 instance. The context owns URL and policy, memory accounts and the decode
 wake slot. Page-wide services and image IDs survive document replacement.
-Only the loader family names the default ResourceFetcher.
+Only the loader family names the default ResourceFetcher and DecodeEngine.
+`PageLoader::decoder` selects one `Rc<dyn IDecodeEngine>` per Page. Supply
+codec instances, raster service and the optional executor in
+`DecodeServices`. Use the context's typed operations. It guards ownership
+of live document images, lends the per-document wake slot and validates
+both binary and downloaded fonts through the same WebFontDecoder.
 
 `PageLoader::attach` supplies one `IFrameLoaderEngine` per LocalFrame.
 `FrameLoader::new` accepts a `Box<dyn ILoaderEngine>` for the life of that
@@ -329,7 +334,8 @@ The loading engine orders detach, replacement, policy and history transfer.
 Carry the same engine across navigation and static commits. Each document
 gets one fresh parser. The document loader selects MIME and synchronization
 policy, limits input and delivers preload candidates. The parser owns its
-decoder and pause state. Require the selected XML capability for SVG.
+decoder and pause state. Require the selected `IXMLParserEngine` for SVG.
+Only a detached XML document uses the standalone factory directly.
 Keep concrete DocumentLoader creation out of the browser. The committed
 document supplies `LoaderParserServices`. The services create exactly one
 `LoaderDocumentPipeline`, including its synchronous `ScriptHost`. The
@@ -352,8 +358,12 @@ It also brackets rendering opportunities and runs a bounded script task turn.
 Only the installed pipeline runs module steps. The main Window supplies
 `ModuleTaskClient` for flushing and microtask checkpoints. Child turns use
 the same pipeline call directly. The browser never opens a concrete pipeline.
-Static-document commit preparation stays on the default loading engine and
-uses the selected document engine for the replacement body. Loader packages
+After a JavaScript URL executes, the Window checks the source Document and
+intervening navigations. A primitive string goes to the frame's
+`CommitJavaScriptURL`. The loading engine creates a fresh DOM with the
+original token and inherited policies, then commits through the ordinary
+effect and reply. The client publishes replacement history locally and
+keeps the browser navigation callback for ordinary commits. Loader packages
 never mutate Layout, Paint, tiles, Renderer or native windows.
 
 **DOM** (`dom_node`, `dom`, `cssom`): `dom_node` is the node tree below
