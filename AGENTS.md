@@ -704,6 +704,10 @@ with `ProxyImpl` receiving the commit.
 `Rc<dyn IDrawEngine>` and `Rc<dyn IFrameEngine>` on the impl sequence.
 The input engine attaches before scheduler startup and detaches after host
 shutdown. The default instance owns the input proxy and its pending events.
+`CompositorInputEngine::new` takes an `Rc<dyn ICompositorHitTestingEngine>`.
+The active host borrows that engine for point, touch, wheel, scroll-layer
+and frame attribution queries. Only current-tree identities cross back to
+cc input. Interaction owns DOM and caret hit testing independently.
 With `None` the host skips input handler creation and continues to process
 committed property trees, scroll offsets, animations and frames.
 The animation engine attaches independently. ProxyImplInit carries immutable

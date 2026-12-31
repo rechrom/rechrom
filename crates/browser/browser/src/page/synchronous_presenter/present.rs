@@ -649,6 +649,7 @@ mod injection_tests {
     // by the caller, with the same raster service for tiles and UI images.
     struct ObservedImpl {
         native: crate::ImplCompositorEngine,
+        with_input: bool,
         raster: Arc<dyn crate::IRasterEngine>,
         starts: Rc<Cell<u32>>,
         frames: Rc<Cell<u32>>,
@@ -672,6 +673,9 @@ mod injection_tests {
             assert_eq!(identity, Arc::as_ptr(&services.ui_raster).cast::<()>());
             self.starts.set(self.starts.get() + 1);
             self.native.Initialize(services, init, to_main)?;
+            if self.with_input {
+                return Ok(());
+            }
             // A layered compositor can present multiple commits without an
             // input handler. Even an unexpected gesture must finish its callback.
             use crate::compositing::{CompositorInput, CompositorInputEffect, ScrollInputType, ScrollPhase};
@@ -704,7 +708,11 @@ mod injection_tests {
         }
         fn BeginFrame(&mut self, args: BeginFrameArgs) -> Result<CompositorOutput, CompositorError> {
             self.frames.set(self.frames.get() + 1);
-            self.native.BeginFrame(args)
+            let output = self.native.BeginFrame(args)?;
+            if self.with_input {
+                assert!(self.native.NoTouchHandlerAt(16., 16.));
+            }
+            Ok(output)
         }
         fn HasLateDeadline(&self, id: BeginFrameId) -> bool {
             self.native.HasLateDeadline(id)
@@ -722,8 +730,14 @@ mod injection_tests {
 
     #[test]
     fn synchronous_display_uses_supplied_renderer_across_commits() {
+        crate::test_thread::run(exercise_display);
+    }
+
+    fn exercise_display() {
         use crate::compositing::{
             ActivationContext, CommitContext, CompositorFrame, DrawContext, DrawEngine, DrawResult,
+            hit_testing, CompositorHitTestContext, CompositorHitTestingEngine, CompositorInputEngine,
+            ICompositorHitTestingEngine, ICompositorInputEngine, LayerHitTest,
             drawing, DamageTrackingContext, DamageTrackingEngine, DrawPropertiesContext,
             DrawPropertiesEngine, IDamageTrackingEngine, IDrawPropertiesEngine,
             IOcclusionEngine, IRenderSurfaceEngine, InitialRenderSurfaces, OcclusionContext,
@@ -1215,6 +1229,36 @@ mod injection_tests {
             pruned_frames: Cell<u32>,
         }
 
+        struct HitTests(Rc<Cell<u32>>);
+        impl ICompositorHitTestingEngine for HitTests {
+            fn FindLayer(
+                &self,
+                input: CompositorHitTestContext<'_>,
+                query: LayerHitTest,
+            ) -> Option<hit_testing::InputLayerId> {
+                if matches!(query, LayerHitTest::Touch(_)) {
+                    self.0.set(self.0.get() + 1);
+                }
+                CompositorHitTestingEngine.FindLayer(input, query)
+            }
+
+            fn FindScrollLayers(
+                &self,
+                input: CompositorHitTestContext<'_>,
+                point: hit_testing::PointF,
+            ) -> Vec<hit_testing::InputLayerId> {
+                CompositorHitTestingEngine.FindScrollLayers(input, point)
+            }
+
+            fn FindFrameElementIdAtPoint(
+                &self,
+                input: CompositorHitTestContext<'_>,
+                point: hit_testing::PointF,
+            ) -> hit_testing::ElementId {
+                CompositorHitTestingEngine.FindFrameElementIdAtPoint(input, point)
+            }
+        }
+
         struct Properties(DrawPropertiesEngine, Rc<DrawCalls>);
         impl IDrawPropertiesEngine for Properties {
             fn CalculateDrawProperties(&self, input: DrawPropertiesContext<'_, '_>) -> Vec<i32> {
@@ -1368,7 +1412,7 @@ mod injection_tests {
                 self.0.Render(input, target)
             }
         }
-        crate::test_thread::run(|| {
+        for with_input in [false, true] {
             let context = crate::BrowserContext::with_script_provider(None);
             let mut display = crate::DisplayEngines::new(context.options.fonts.render);
             let draws = Rc::new(Cell::new(0));
@@ -1425,12 +1469,18 @@ mod injection_tests {
                 )),
                 Box::new(Passes(render_passes, passes.clone())),
             );
+            let hits = Rc::new(Cell::new(0));
+            let input = with_input.then(|| {
+                Box::new(CompositorInputEngine::new(Rc::new(HitTests(hits.clone()))))
+                    as Box<dyn ICompositorInputEngine>
+            });
             let presentation = crate::SynchronousEngines {
                 compositor: Box::new(ObservedImpl {
+                    with_input,
                     native: crate::ImplCompositorEngine::new(
                         scheduling.clone(),
                         sync.clone(),
-                        None,
+                        input,
                         None,
                         None,
                         None,
@@ -1459,6 +1509,7 @@ mod injection_tests {
             for (color, expected) in [("red", 0xff0000ff), ("blue", 0xffff0000)] {
                 let before = draws.get();
                 let before_frames = frames.get();
+                let before_hits = hits.get();
                 let before_generation = generated.get();
                 let before_passes = passes.get();
                 let before_pruning = calls.pruned_frames.get();
@@ -1483,6 +1534,7 @@ mod injection_tests {
                 assert!(draws.get() > before);
                 assert_eq!(starts.get(), 1);
                 assert!(frames.get() > before_frames);
+                assert_eq!(hits.get() > before_hits, with_input);
                 assert!(scheduling.actions.get() > before_actions);
                 assert!(scheduling.subscriptions.get() > before_subscriptions);
                 assert!(scheduling.deadlines.get() > before_deadlines);
@@ -1567,6 +1619,6 @@ mod injection_tests {
             assert_eq!(tiles.removed.get(), tiles.inserted.get());
             assert!(tiles.pool_services.borrow().as_ref().unwrap().upgrade().is_none());
             assert!(tiles.cache.borrow().as_ref().unwrap().upgrade().is_none());
-        });
+        }
     }
 }

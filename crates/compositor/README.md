@@ -36,6 +36,16 @@ The handler borrows the live trees through `CompositorDelegateForInput`.
 Picture registration borrows `IScrollbarRegistration` alongside the read-only
 input view, so it cannot drive a gesture or retain the controller.
 
+`CompositorInputEngine::new` accepts a sequence-local
+`Rc<dyn ICompositorHitTestingEngine>`. Attachment binds it alongside the
+input handler. Each query refreshes draw properties before borrowing
+the active tree. Layer queries use device coordinates and return current
+tree IDs. Scroll candidates are ordered front to back within their 3D
+sorting context. Frame attribution rejects ambiguous ancestry and masks.
+The input handler decides when the main thread must resolve a scroll.
+The geometry checks used by selection remain available without cc input.
+DOM and caret queries remain in Interaction.
+
 The engine retains wheel acknowledgements, hit-test continuations
 and gesture state until completion or detach. `Dispatch` borrows the live
 impl sequence and collects ordered effects for the original event and

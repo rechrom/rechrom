@@ -3,6 +3,10 @@
 //! message (`compositor_values::input_to_impl::InputToImpl`), with the cc
 //! input values they carry.
 
+pub use compositor_trees::cc::trees::layer_tree_impl::hit_testing;
+pub use hit_testing::{
+    CompositorHitTestContext, CompositorHitTestingEngine, ICompositorHitTestingEngine, LayerHitTest,
+};
 pub use crate::engine::{CompositorInput, CompositorScrollGesture, ScrollPhase};
 pub use crate::runtime::engine_assembly::input::{
     CompositorInputContext, CompositorInputEngine, CompositorInputInit, CompositorInputResult,

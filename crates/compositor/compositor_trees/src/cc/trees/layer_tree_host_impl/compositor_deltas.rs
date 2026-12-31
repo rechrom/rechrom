@@ -496,9 +496,14 @@
             self.WithActiveTree(context, |tree, c| tree.page_scale_factor_for_scroll(c))
         }
         // Source: cc/trees/layer_tree_host_impl.cc:4982-4986.
-        pub fn BindToInputHandler(&mut self, mut delegate: Box<BoundInputHandler>) {
+        pub fn BindToInputHandler(
+            &mut self,
+            mut delegate: Box<BoundInputHandler>,
+            hit_testing: Rc<dyn ICompositorHitTestingEngine>,
+        ) {
             assert!(self.input_delegate_.is_none(), "one canonical input owner per Host");
             delegate.SetPrefersReducedMotion(self.prefers_reduced_motion_);
+            self.input_hit_testing_ = Some(hit_testing);
             self.input_delegate_ = Some(delegate);
         }
         // Source: cc/trees/layer_tree_host_impl.cc:4996-4999.

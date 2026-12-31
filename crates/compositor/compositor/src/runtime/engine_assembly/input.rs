@@ -8,7 +8,9 @@ use super::{
 use crate::engine::{CompositorInput, CompositorInputEffect};
 use crate::runtime::input_client::QueuedInputHandlerClient;
 use compositor_trees::cc::trees::layer_tree_host_impl::LayerTreeHostImpl;
+use std::rc::Rc;
 use std::sync::Arc;
+use crate::input::{CompositorHitTestingEngine, ICompositorHitTestingEngine};
 
 /// Available once, before the scheduler starts driving this host.
 pub struct CompositorInputInit<'a> {
@@ -117,9 +119,21 @@ impl EngineAssembly {
     }
 }
 
-#[derive(Default)]
 pub struct CompositorInputEngine {
+    hit_testing: Rc<dyn ICompositorHitTestingEngine>,
     proxy: Option<InputHandlerProxy>,
+}
+
+impl CompositorInputEngine {
+    pub fn new(hit_testing: Rc<dyn ICompositorHitTestingEngine>) -> Self {
+        Self { hit_testing, proxy: None }
+    }
+}
+
+impl Default for CompositorInputEngine {
+    fn default() -> Self {
+        Self::new(Rc::new(CompositorHitTestingEngine))
+    }
 }
 
 // InputHandlerProxy owns the exact scroll begin while a source DOM ack or
@@ -160,7 +174,7 @@ impl ICompositorInputEngine for CompositorInputEngine {
         let (handler, _) = init.host.WithInputRuntime(&mut context, |host| {
             compositor_input::input_handler::InputHandler::CreateUnbound(host)
         });
-        init.host.BindToInputHandler(handler);
+        init.host.BindToInputHandler(handler, self.hit_testing.clone());
         init.host.WithInputHandler(&mut context, |input, runtime| {
             let input = input.expect("source bound InputHandler");
             input.BindToProxy(runtime, proxy.input_client.clone());

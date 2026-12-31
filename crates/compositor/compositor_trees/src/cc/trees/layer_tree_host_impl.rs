@@ -534,6 +534,7 @@ pub struct LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.h:1094.
     pub settings_: LayerTreeSettings,
     // Source: cc/trees/layer_tree_host_impl.h:1092.
+    input_hit_testing_: Option<Rc<dyn ICompositorHitTestingEngine>>,
     pub input_delegate_: Option<Box<BoundInputHandler>>,
     // Source: cc/trees/layer_tree_host_impl.h:952.
     current_begin_frame_tracker_: BeginFrameTracker,
@@ -598,6 +599,7 @@ impl LayerTreeHostImpl {
                 file_name: "cc/trees/layer_tree_host_impl.cc".into(),
                 line_number: 599,
             }),
+            input_hit_testing_: None,
             input_delegate_: None,
             settings_: settings.clone(),
             is_synchronous_single_threaded_: is_synchronous_single_threaded,
@@ -1117,6 +1119,7 @@ impl LayerTreeHostImpl {
             input.WillShutdown();
         }
         self.input_delegate_ = None;
+        self.input_hit_testing_ = None;
         self.SetRenderFrameObserver(None, context);
     }
     // Source: cc/trees/layer_tree_host_impl.cc:6159-6192.
@@ -4142,6 +4145,7 @@ pub use compositor_deltas::HostImplLiveFrameSinkClient;
 // Rust borrow split: these are references to the unique owner fields, never a
 // state snapshot. The eight separately borrowed children are held by Parts.
 pub struct HostImplRuntimeCore<'a> {
+    input_hit_testing_: Option<&'a dyn ICompositorHitTestingEngine>,
     pub weak_factory_: &'a mut Arc<()>,
     pub unbounded_local_surface_id_: &'a mut compositor_values::surface_id::LocalSurfaceId,
     pub unbounded_frame_sink_id_:
@@ -4401,6 +4405,7 @@ impl LayerTreeHostImpl {
             resource_provider_,
             is_synchronous_single_threaded_,
             settings_,
+            input_hit_testing_,
             input_delegate_,
             current_begin_frame_tracker_,
             task_runner_provider_,
@@ -4410,6 +4415,7 @@ impl LayerTreeHostImpl {
         } = self;
         HostImplRuntimeParts {
             core: HostImplRuntimeCore {
+                input_hit_testing_: input_hit_testing_.as_deref(),
                 weak_factory_,
                 unbounded_local_surface_id_,
                 unbounded_frame_sink_id_,
@@ -5611,6 +5617,7 @@ impl LayerTreeHostImpl {
 impl HostImplRuntimeCore<'_> {
     pub fn reborrow(&mut self) -> HostImplRuntimeCore<'_> {
         HostImplRuntimeCore {
+            input_hit_testing_: self.input_hit_testing_,
             weak_factory_: &mut *self.weak_factory_,
             unbounded_local_surface_id_: &mut *self.unbounded_local_surface_id_,
             unbounded_frame_sink_id_: &mut *self.unbounded_frame_sink_id_,
@@ -8200,6 +8207,7 @@ impl HostImplTreeSlot<'_> {
     }
 }
 
+use super::layer_tree_impl::hit_testing::ICompositorHitTestingEngine;
 mod input_host;
 
 mod compositor_delegate_for_input;

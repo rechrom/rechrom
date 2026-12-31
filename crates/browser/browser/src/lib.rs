@@ -39,6 +39,8 @@ pub use compositor::{output::IImplCompositorEngine, CompositorEngine as ImplComp
 /// Input, animation, scheduling, tree synchronization, tile and drawing components for ImplCompositorEngine.
 pub mod compositing {
     pub use compositor::input::{
+        hit_testing, CompositorHitTestContext, CompositorHitTestingEngine,
+        ICompositorHitTestingEngine, LayerHitTest,
         CompositorInput, CompositorInputContext, CompositorInputEngine, CompositorInputInit,
         CompositorInputResult, CompositorScrollGesture, ICompositorInputEngine, ScrollInputType,
         ScrollPhase,

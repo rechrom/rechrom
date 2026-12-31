@@ -245,7 +245,8 @@ use std::{cell::RefCell, rc::Rc};
 let fonts = context.options.fonts.render;
 let raster = browser::NewPageRasterEngine(fonts, context.memory_allocator.child("Raster"));
 use browser::compositing::{
-    BrowserControlsEngine, CompositorAnimationEngine, CompositorInputEngine, DrawEngine, FrameEngine,
+    BrowserControlsEngine, CompositorAnimationEngine, CompositorHitTestingEngine,
+    CompositorInputEngine, DrawEngine, FrameEngine,
     ImageAnimationEngine, ImageDecodeCacheEngine, PageScaleAnimationEngine, RenderPassEngine,
     RasterBufferProviderEngine, ResourcePoolEngine, SchedulerEngine, ScrollbarAnimationEngine,
     SharedImageEngine, TileAssignmentEngine, ViewportEngine,
@@ -295,7 +296,7 @@ let draw = DrawEngine::new(
 let compositor = browser::ImplCompositorEngine::new(
     Rc::new(SchedulerEngine),
     Rc::new(TreeSyncEngine),
-    Some(Box::new(CompositorInputEngine::default())),
+    Some(Box::new(CompositorInputEngine::new(Rc::new(CompositorHitTestingEngine)))),
     Some(Box::new(CompositorAnimationEngine::default())),
     Some(Box::new(ImageAnimationEngine::default())),
     Some(Box::new(ScrollbarAnimationEngine)),
@@ -330,6 +331,7 @@ that implement the following contracts from `browser::compositing`.
 | `ISchedulerEngine` | Impl scheduler | Choose a ready action, BeginFrame subscription and deadline mode. |
 | `ITreeSyncEngine` | Impl compositor | Apply a commit to the selected tree and activate the sync tree on a separate scheduler action. |
 | `ICompositorInputEngine` | Impl input dispatch | Attach to a host, test touch listeners, dispatch events and release per-host state. |
+| `ICompositorHitTestingEngine` | `CompositorInputEngine` | Find active layers, touch and wheel regions, ordered scroll candidates and frame attribution in device space. |
 | `ICompositorAnimationEngine` | Impl mutator host | Receive animation commits, promote timelines, tick properties and drive impl scroll animations. |
 | `IImageAnimationEngine` | Impl host and picture layers | Register animated images, advance pending frames and publish frame indices on activation. |
 | `IScrollbarAnimationEngine` | Impl host | Create per-element overlay controllers and advance them on frame ticks. |

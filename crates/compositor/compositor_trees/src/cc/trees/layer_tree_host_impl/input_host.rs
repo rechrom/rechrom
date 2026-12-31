@@ -163,6 +163,10 @@
     use compositor_input::input_handler_types::ScrollTrackingType;
     use compositor_input::input_handler_types::ScrollingThread;
     use compositor_input::input_types::InputLayerId;
+    use crate::cc::trees::layer_tree_impl::{
+        hit_testing::{CompositorHitTestContext, LayerHitTest},
+        services::draw_host::LayerTreeDrawHost,
+    };
     use compositor_input::input_types::InputScrollNodeId;
     use crate::cc::trees::layer_tree_impl::services::LayerTreeId;
     use crate::cc::input::{
@@ -333,92 +337,70 @@
             self.ApplyStretchAmountsToActiveForInput(helper)
         }
 
-        // Source: cc/input/input_handler.cc:2501-2502; cc/trees/layer_tree_impl.cc:3040-3063.
+        // Source: cc/trees/layer_tree_impl.cc:2746-3065. Refresh the active
+        // tree once, then lend the same geometry for the entire query.
+        fn WithHitTest<T: Default>(
+            &mut self,
+            view: &InputHandlerView<'_>,
+            query: impl FnOnce(&dyn ICompositorHitTestingEngine, CompositorHitTestContext<'_>) -> T,
+        ) -> T {
+            let Some(engine) = self.core.input_hit_testing_ else {
+                return T::default();
+            };
+            self.WithActiveMutation(|tree, host| {
+                if tree.LayerListIsEmpty() {
+                    return T::default();
+                }
+                let mut draw_host = HostImplDrawFacade { host, view };
+                let update_tiles = !draw_host.IsCCSlimmingEnabled();
+                if !tree.UpdateDrawPropertiesWithHost(update_tiles, true, None, &mut draw_host) {
+                    return T::default();
+                }
+                query(engine, CompositorHitTestContext {
+                    tree,
+                    use_opaqueness: draw_host.settings().enable_hit_test_opaqueness(),
+                })
+            })
+        }
+
         pub fn ActiveTree_FindFrameElementIdAtPoint(
             &mut self,
             view: &InputHandlerView<'_>,
             point: PointF,
         ) -> ElementId {
-            self.WithActiveMutation(|tree, host| {
-                let mut draw_host = HostImplDrawFacade { host, view };
-                tree.FindFrameElementIdAtPointWithHost(&point, &mut draw_host)
-            })
+            self.WithHitTest(view, |engine, input| engine.FindFrameElementIdAtPoint(input, point))
         }
-        // Source: cc/trees/layer_tree_impl.cc:2783-2818. Only the native nonowning
-        // layer identity leaves this synchronous resident-tree borrow.
+
         pub fn ActiveTree_FindLayerThatIsHitByPointInWheelEventHandlerRegion(
             &mut self,
             view: &InputHandlerView<'_>,
             point: PointF,
         ) -> Option<InputLayerId> {
-            self.WithActiveMutation(|tree, host| {
-                let mut draw_host = HostImplDrawFacade { host, view };
-                let id = tree.id;
-                tree.FindLayerThatIsHitByPointInWheelEventHandlerRegionWithHost(
-                    &point,
-                    &mut draw_host,
-                )
-                .map(|layer| InputLayerId {
-                    tree: id,
-                    id: crate::runtime::layer::CompositorLayer::id(layer),
-                })
-            })
+            self.WithHitTest(view, |engine, input| engine.FindLayer(input, LayerHitTest::Wheel(point)))
         }
+
         pub fn ActiveTree_FindLayerThatIsHitByPointInTouchHandlerRegion(
             &mut self,
             view: &InputHandlerView<'_>,
             rect: RectF,
         ) -> Option<InputLayerId> {
-            self.WithActiveMutation(|tree, host| {
-                let mut draw_host = HostImplDrawFacade { host, view };
-                let id = tree.id;
-                tree.FindLayerThatIsHitByPointInTouchHandlerRegionWithHost(&rect, &mut draw_host)
-                    .map(|layer| InputLayerId {
-                        tree: id,
-                        id: crate::runtime::layer::CompositorLayer::id(
-                            layer,
-                        ),
-                    })
-            })
+            self.WithHitTest(view, |engine, input| engine.FindLayer(input, LayerHitTest::Touch(rect)))
         }
-        // Source: cc/trees/layer_tree_impl.cc:2747-2781.
+
         pub fn ActiveTree_FindLayerThatIsHitByPoint(
             &mut self,
             view: &InputHandlerView<'_>,
             point: PointF,
         ) -> Option<InputLayerId> {
-            self.WithActiveMutation(|tree, host| {
-                let mut draw_host = HostImplDrawFacade { host, view };
-                let id = tree.id;
-                tree.FindLayerThatIsHitByPointWithHost(&point, &mut draw_host)
-                    .map(|layer| InputLayerId {
-                        tree: id,
-                        id: crate::runtime::layer::CompositorLayer::id(
-                            layer,
-                        ),
-                    })
-            })
+            self.WithHitTest(view, |engine, input| engine.FindLayer(input, LayerHitTest::Point(point)))
         }
-        // Source: cc/trees/layer_tree_impl.cc:2820-2899. This Vec is the source's
-        // ordered hit-test output, containing only stable nonowning layer IDs.
+
         pub fn ActiveTree_FindLayersUpToFirstScrollableOrOpaqueToHitTest(
             &mut self,
             view: &InputHandlerView<'_>,
             point: PointF,
         ) -> Vec<InputLayerId> {
-            self.WithActiveMutation(|tree, host| {
-                let mut draw_host = HostImplDrawFacade { host, view };
-                let id = tree.id;
-                tree.FindLayersUpToFirstScrollableOrOpaqueToHitTestWithHost(&point, &mut draw_host)
-                    .into_iter()
-                    .map(|layer| InputLayerId {
-                        tree: id,
-                        id: crate::runtime::layer::CompositorLayer::id(
-                            layer,
-                        ),
-                    })
-                    .collect()
-            })
+            self.WithHitTest(view, |engine, input| engine.FindScrollLayers(input, point))
         }
 
         // Source: cc/trees/layer_tree_host_impl.cc:4791-4823.
