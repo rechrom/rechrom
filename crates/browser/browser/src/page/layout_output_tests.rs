@@ -347,6 +347,8 @@ fn navigation_reaches_child_frames() {
         assert_eq!(page.LoadingFailure().as_deref(), Some("rejected open"));
         assert!(!page.IsLoading());
         assert_eq!(main.failures.get(), 1);
+        assert_eq!(main.starts.get(), 1);
+        assert_eq!(main.pumps.get(), 0);
         page.Navigate(
             "data:text/html,%3Ciframe%20srcdoc=%22%3Ctitle%3Echild%3C/title%3E%22%3E%3C/iframe%3E",
         )
@@ -365,6 +367,13 @@ fn navigation_reaches_child_frames() {
         assert_eq!(child_log.initialized.get(), 1);
         assert_eq!(child_log.supplied.get(), 1);
         assert_eq!(child_log.opens.get(), 0);
+        assert_eq!(child_log.starts.get(), 0);
+        assert_eq!(child_log.replacements.get(), 1);
+        assert_eq!(child_log.supplied_bytes.get(), "<title>child</title>".len());
+        assert!(child_log.pumps.get() > 0);
+        let pumps = main.pumps.get();
+        let replacements = main.replacements.get();
+        assert!(pumps > 0);
         assert_eq!(main.opens.get(), 2);
         assert!(main.advances.get() > 0 && main.resource_replies.get() > 0);
         assert!(page.LoadingFailure().is_none());
@@ -396,13 +405,16 @@ fn navigation_reaches_child_frames() {
         assert_eq!(page.Title(), "again");
         assert!(!page.IsLoading());
         assert_eq!(main.opens.get(), 4);
+        assert_eq!(main.starts.get(), main.opens.get());
+        assert_eq!(main.replacements.get(), replacements + 2);
+        assert!(main.pumps.get() > pumps);
         assert_eq!(main.stops.get(), 1);
         assert!(!Rc::ptr_eq(&committed.lifecycle, &frame.LifecycleState()));
         assert!(!committed.lifecycle.IsLoading());
-        assert!(child_log.dropped.get());
+        assert!(child_log.dropped.get() && child_log.document_dropped.get());
         drop(frame);
         drop(page);
-        assert!(main.dropped.get());
+        assert!(main.dropped.get() && main.document_dropped.get());
     });
 }
 

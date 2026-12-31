@@ -10,8 +10,9 @@ use layout::values::{ControlThemeMetrics, IntSize, ScrollbarThemeMetrics};
 use layout::LayoutRegistry;
 pub use document::{engine::IDocumentEngine, DocumentEngine};
 pub use loader::{
-    default_loader_engine, FrameLoader as FrameLoaderEngine, FrameLoaderQueries, IFrameLoaderEngine,
-    ILoaderEngine,
+    default_document_loader_engine, default_loader_engine, loader_engine_with_document,
+    DocumentParserDriver, FrameLoader as FrameLoaderEngine, FrameLoaderQueries, IDocumentLoaderEngine,
+    IFrameLoaderEngine, ILoaderEngine,
 };
 pub use interaction::{embedder::{IInteractionEngine, PageInteractionQueries}, InteractionEngine};
 pub use interaction::embedder::components::{

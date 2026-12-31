@@ -1,7 +1,7 @@
 //! Per-frame loading state. The frame routes replies and manages reentrant
 //! client calls. Its selected engine retains one navigation at a time.
 use super::*;
-use crate::LoaderEngine;
+use crate::{default_document_loader_engine, IDocumentLoaderEngine, LoaderEngine};
 
 /// The document-loading side of FrameLoader. While Update runs script, the
 /// frame can still read the last published owners without borrowing this
@@ -29,7 +29,13 @@ pub trait ILoaderEngine: 'static {
 /// The same instance used by FrameLoader::Init, available to decorators
 /// without exposing the concrete navigation state to the browser.
 pub fn default_loader_engine(fetcher: Rc<ResourceFetcher>) -> Box<dyn ILoaderEngine> {
-    Box::new(LoaderEngine::new(fetcher, None))
+    loader_engine_with_document(default_document_loader_engine(fetcher))
+}
+
+/// Retain the ordinary commit, resource and completion protocol with a
+/// caller-selected document engine. Its first fetch context is authoritative.
+pub fn loader_engine_with_document(document: Box<dyn IDocumentLoaderEngine>) -> Box<dyn ILoaderEngine> {
+    Box::new(LoaderEngine::new(document, None))
 }
 
 impl ILoaderEngine for LoaderEngine {

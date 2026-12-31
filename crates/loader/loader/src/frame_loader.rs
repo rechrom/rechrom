@@ -155,7 +155,7 @@ pub struct FrameLoader {
 }
 
 mod assembly;
-pub use assembly::{default_loader_engine, ILoaderEngine};
+pub use assembly::{default_loader_engine, loader_engine_with_document, ILoaderEngine};
 
 /// The borrowed read view of a FrameLoader's DocumentLoader. Not available
 /// while the frame's own parser runs a script; the cached owners

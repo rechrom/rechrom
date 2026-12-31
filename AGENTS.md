@@ -299,8 +299,8 @@ loader_network   services/network + net: URLLoader, HTTP, fetch security
 loader_fetch     platform/loader/fetch: ResourceFetcher and its resources,
                  decode jobs (bitmap, video, web font, SVG-image documents), XHR
 loader           core/loader: FrameLoader/DocumentLoader, navigation, commit;
-                 IFrameLoaderEngine over a per-frame ILoaderEngine;
-                 DocumentLoader feeds the navigation parser
+                 IFrameLoaderEngine → ILoaderEngine → IDocumentLoaderEngine
+                 DocumentParserDriver lends the navigation parser to script
 html_parser      core/html/parser + core/xml: the real parser, building into
                  the live DOM
 image_decoders   platform/image-decoders: codecs only
@@ -312,9 +312,13 @@ frame. `FrameLoader::Init` selects `default_loader_engine(fetcher)` through
 the same constructor. The frame owns provisional navigation, client effect
 routing, parent load delay and deferred stops. The selected engine handles
 the child's initial empty document before publication, then replaces its
-document-specific state on navigation. Keep concrete DocumentLoader creation
-out of the browser. The frame client lends `ScriptHost` for synchronous
-parser-blocking scripts. The document's parser pipeline,
+document-specific state on navigation. `loader_engine_with_document`
+accepts the selected `Box<dyn IDocumentLoaderEngine>` with its initial
+fetch context. The default is `default_document_loader_engine(fetcher)`.
+The loading engine orders detach, replacement, policy and history transfer.
+Keep concrete DocumentLoader creation out of the browser. The frame client
+lends `ScriptHost` for synchronous parser-blocking scripts. The host borrows
+only `DocumentParserDriver` from the selected document loader. The parser pipeline,
 parser services and script executor cross as small trait objects, which the
 script side (`script_runner`, core/script) downcasts to its own types. The
 `<link>`/`<img>`/preload resource clients are the assembly crate
@@ -328,8 +332,9 @@ for every outside input (each variant cites its Blink call),
 `Update(&mut dyn ScriptHost, LoaderUpdate)` for the lifecycle steps that
 may run script, and `Query()`, the borrowed `FrameLoaderQueries` read view.
 It also brackets rendering opportunities and runs a bounded script task turn.
-Static-document commit preparation stays on the default implementation. Loader packages never
-mutate Layout, Paint, tiles, Renderer or native windows.
+Static-document commit preparation stays on the default loading engine and
+uses the selected document engine for the replacement body. Loader packages
+never mutate Layout, Paint, tiles, Renderer or native windows.
 
 **DOM** (`dom_node`, `dom`, `cssom`): `dom_node` is the node tree below
 Layout and Style (the Document arena, `dom::Node` / `dom::Element`, DOM

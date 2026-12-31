@@ -3687,8 +3687,8 @@ fn blank_rust_strings(code: &str) -> String {
 /// FrameLoader is its LocalFrame's, every Document's Window its
 /// FrameDocument's, and every frame's WebLocalFrameClient binding its
 /// LocalFrameClientImpl's; `struct Page` and `struct PageState` name none of
-/// them, and `LoaderEngine` (the FrameLoader's DocumentLoader engine) is
-/// named only inside `crates/loader`.
+/// them. Only `crates/loader` names the concrete LoaderEngine and constructs
+/// the default DocumentLoader, including for standalone parsing.
 #[test]
 fn browser_page_owns_no_loader_or_script() {
     const FORBIDDEN: &[&str] = &[
@@ -3703,10 +3703,6 @@ fn browser_page_owns_no_loader_or_script() {
     ];
     let mut offenders = Vec::new();
     for (relative, code) in browser_page_sources() {
-        // Initial empty documents also belong to the selected frame engine.
-        if blank_rust_strings(&code).contains("DocumentLoader::") {
-            offenders.push(format!("{relative}: constructs a DocumentLoader outside the frame engine"));
-        }
         let lines: Vec<&str> = code.lines().collect();
         for (index, line) in lines.iter().enumerate() {
             let trimmed = line.trim_start();
@@ -3742,8 +3738,12 @@ fn browser_page_owns_no_loader_or_script() {
         }
         let text = std::fs::read_to_string(&path).expect("read source");
         let code: Vec<&str> = text.lines().map(strip_rust_line_comment).collect();
-        if names_identifier(&blank_rust_strings(&code.join("\n")), "LoaderEngine") {
+        let code = blank_rust_strings(&code.join("\n"));
+        if names_identifier(&code, "LoaderEngine") {
             offenders.push(format!("{}: names LoaderEngine outside crates/loader", path.display()));
+        }
+        if code.contains("DocumentLoader::") {
+            offenders.push(format!("{}: constructs a DocumentLoader outside crates/loader", path.display()));
         }
     }
     assert!(offenders.is_empty(), "the Page owns a loader, script or frame client: {offenders:?}");

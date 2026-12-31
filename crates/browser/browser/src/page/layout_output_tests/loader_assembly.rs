@@ -1,5 +1,6 @@
 //! Exercise the public loader assembly while retaining the real frame client,
 //! navigation state, parser and resource delivery.
+mod document;
 use super::*;
 use loader::{
     FrameLoaderQueries, IFrameLoaderEngine, ILoaderEngine, LoaderDocumentPipeline, LoaderEffect,
@@ -15,6 +16,11 @@ pub(super) struct ObservedLoader {
 #[derive(Default)]
 pub(super) struct Calls {
     pub initialized: Cell<usize>,
+    pub starts: Cell<usize>,
+    pub replacements: Cell<usize>,
+    pub pumps: Cell<usize>,
+    pub supplied_bytes: Cell<usize>,
+    pub document_dropped: Cell<bool>,
     pub reject_open: Cell<bool>,
     pub stop_during_update: Cell<bool>,
     pub opens: Cell<usize>,
@@ -35,8 +41,12 @@ impl PageLoader for ObservedLoader {
         client: Rc<dyn loader::LocalFrameClient>,
     ) -> Rc<dyn IFrameLoaderEngine> {
         let calls = Rc::new(Calls::default());
+        let document = document::ObservedDocument {
+            inner: crate::default_document_loader_engine(fetcher),
+            calls: calls.clone(),
+        };
         let engine = ObservedEngine {
-            inner: crate::default_loader_engine(fetcher),
+            inner: crate::loader_engine_with_document(Box::new(document)),
             calls: calls.clone(),
         };
         let frame = crate::FrameLoaderEngine::new(Box::new(engine), owner, client);
@@ -70,14 +80,11 @@ impl ILoaderEngine for ObservedEngine {
                     &before.navigation,
                     &self.Query().DocumentOwners().navigation
                 ));
-                calls.initialized.set(calls.initialized.get() + 1);
+                assert_eq!(calls.initialized.get(), 1);
                 return Ok(effects);
             }
             LoaderMutation::Open { .. } => {
                 calls.opens.set(calls.opens.get() + 1);
-                if calls.reject_open.replace(false) {
-                    return Err(io::Error::other("rejected open"));
-                }
             }
             LoaderMutation::Fail { .. } => calls.failures.set(calls.failures.get() + 1),
             LoaderMutation::Stop => calls.stops.set(calls.stops.get() + 1),

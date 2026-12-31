@@ -61,7 +61,7 @@ pub use navigation_document::{
     FrameCredentialless, NavigationDocument,
 };
 pub use frame_loader::{
-    default_loader_engine, DecodeJavaScriptURL, FrameLoader, FrameLoaderQuery, FrameLoaderQueries,
+    default_loader_engine, loader_engine_with_document, DecodeJavaScriptURL, FrameLoader, FrameLoaderQuery, FrameLoaderQueries,
     IFrameLoaderEngine, ILoaderEngine, LocalFrameClient, ProvisionalFrameOwner, ProvisionalNavigation,
 };
 pub use static_document_commit::{
@@ -69,8 +69,9 @@ pub use static_document_commit::{
     StaticDocumentInstallation, StaticDocumentReplacementNotification,
 };
 
+pub use document_loader::{default_document_loader_engine, DocumentParserDriver, IDocumentLoaderEngine};
 use crate::document_loader::{
-    DocumentLoadBudget, DocumentLoadProgress, DocumentLoader, DocumentLoaderStatus,
+    DocumentLoadBudget, DocumentLoadProgress, DocumentLoaderStatus,
 };
 use dom::DOM;
 use loader_fetch::ResourceFetcher;
@@ -133,7 +134,7 @@ pub trait LoaderDocumentPipeline {
     /// True when this pipeline runs the document's script schedule.
     fn RunsScripts(&self) -> bool;
     /// DocumentLoader::CommitData → HTMLDocumentParser creation.
-    fn BeginDocument(&mut self, loader: &mut DocumentLoader) -> io::Result<()>;
+    fn BeginDocument(&mut self, loader: &mut dyn DocumentParserDriver) -> io::Result<()>;
     fn BeginTaskTurn(&mut self, nonblocking: bool);
     fn HasTaskBudget(&self) -> bool;
     fn ConsumeTaskBudget(&mut self);
@@ -166,7 +167,7 @@ pub trait ScriptHost {
     fn PumpDocument(
         &mut self,
         pipeline: &mut dyn LoaderDocumentPipeline,
-        loader: &mut DocumentLoader,
+        loader: &mut dyn DocumentParserDriver,
         budget: DocumentLoadBudget,
     ) -> io::Result<DocumentLoadProgress>;
     /// After the parser finished: deferred scripts, DOMContentLoaded and the
@@ -176,7 +177,7 @@ pub trait ScriptHost {
     fn ParseSuppliedDocument(
         &mut self,
         pipeline: &mut dyn LoaderDocumentPipeline,
-        loader: &mut DocumentLoader,
+        loader: &mut dyn DocumentParserDriver,
         source: &str,
         chunk_size: usize,
         token_budget: usize,
@@ -435,7 +436,7 @@ impl LoaderDocumentLifecycle {
 pub struct LoaderEngine {
     image_downloads: loader_fetch::ImageDownloads,
     resources: Rc<ResourceFetcher>,
-    loader: DocumentLoader,
+    loader: Box<dyn IDocumentLoaderEngine>,
     current_url: String,
     document_started: bool,
     document_initialized: bool,
@@ -487,15 +488,16 @@ impl LoaderEngine {
         self.loader.NavigationState()
     }
     pub(crate) fn InitialScrollState(&self) -> Rc<crate::document_loader::InitialScrollState> {
-        self.loader.InitialScrollState()
+        self.loader.NavigationState().InitialScrollState()
     }
     pub fn new(
-        resources: Rc<ResourceFetcher>,
+        loader: Box<dyn IDocumentLoaderEngine>,
         script_executor: Option<ScriptExecutor>,
     ) -> Self {
+        let resources = loader.Resources();
         Self {
             image_downloads: Default::default(),
-            loader: DocumentLoader::WithResourceEngine(resources.clone()),
+            loader,
             resources,
             current_url: String::new(),
             document_started: false,
@@ -762,7 +764,7 @@ impl LoaderEngine {
         let previous = self.loader.NavigationState().CurrentHistoryItem();
         self.DetachDocumentLoader();
         self.resources = self.resources.ForDocument(String::new());
-        self.loader = DocumentLoader::WithResourceEngine(self.resources.clone());
+        self.loader.ReplaceForNavigation(self.resources.clone());
         if let Some(scripting) = self.diagnostic_read_ahead {
             self.loader.EnableDiagnosticReadAhead(scripting);
         }
@@ -855,7 +857,7 @@ impl LoaderEngine {
             self.InstallCommittedParserState(host)?;
             let pipeline = self.pipeline.as_mut().expect("document pipeline installed");
             pipeline.BeginTaskTurn(true);
-            pipeline.BeginDocument(&mut self.loader)?;
+            pipeline.BeginDocument(&mut *self.loader)?;
             if !matches!(
                 self.loader.Status(),
                 DocumentLoaderStatus::kParsing | DocumentLoaderStatus::kFinished
@@ -875,7 +877,7 @@ impl LoaderEngine {
         }
         while self.loader.Status() == DocumentLoaderStatus::kParsing {
             let pipeline = self.pipeline.as_mut().expect("document pipeline installed");
-            host.PumpDocument(&mut **pipeline, &mut self.loader, self.budget)?;
+            host.PumpDocument(&mut **pipeline, &mut *self.loader, self.budget)?;
             if !self.loader.ForcesSynchronousParsing()
                 || self.loader.IsWaitingForParserBlockingScript()
             {
@@ -1130,7 +1132,7 @@ impl LoaderEngine {
         // inside the loop: an about:srcdoc frame then spins forever.
         let pipeline = self.pipeline.as_mut().expect("document pipeline installed");
         pipeline.BeginTaskTurn(false);
-        host.ParseSuppliedDocument(&mut **pipeline, &mut self.loader, source, chunk_size, token_budget)?;
+        host.ParseSuppliedDocument(&mut **pipeline, &mut *self.loader, source, chunk_size, token_budget)?;
         self.document_started = true;
         Ok(LoaderEffect::DocumentStarted)
     }
@@ -1356,40 +1358,13 @@ mod tests {
         }
     }
 
-    /// A script-disabled pipeline: this test never commits a document.
-    struct NoPipeline;
-    impl LoaderDocumentPipeline for NoPipeline {
-        fn AsAnyMut(&mut self) -> &mut dyn std::any::Any {
-            self
-        }
-        fn RunsScripts(&self) -> bool {
-            false
-        }
-        fn BeginDocument(&mut self, _: &mut DocumentLoader) -> io::Result<()> {
-            Ok(())
-        }
-        fn BeginTaskTurn(&mut self, _: bool) {}
-        fn HasTaskBudget(&self) -> bool {
-            true
-        }
-        fn ConsumeTaskBudget(&mut self) {}
-        fn HasPendingDynamicScripts(&self) -> bool {
-            false
-        }
-        fn StopModuleLoading(&self) {}
-        fn HasPendingRenderBlockingStyleSheets(&self) -> bool {
-            false
-        }
-        fn DidBeginRendering(&self) {}
-    }
-
     #[test]
     fn owns_one_document_open_lifecycle() {
         let resources = Rc::new(ResourceFetcher::new(
             Rc::new(RefCell::new(Loader)),
             String::new(),
         ));
-        let mut engine = LoaderEngine::new(resources, None);
+        let mut engine = LoaderEngine::new(default_document_loader_engine(resources), None);
         assert_eq!(
             engine
                 .ApplyOne(LoaderMutation::Open {
@@ -1410,7 +1385,7 @@ mod tests {
             Rc::new(RefCell::new(Loader)),
             String::new(),
         ));
-        let mut engine = LoaderEngine::new(resources, None);
+        let mut engine = LoaderEngine::new(default_document_loader_engine(resources), None);
         assert_eq!(engine.AdoptDocument().unwrap(), LoaderEffect::DocumentStarted);
         assert!(engine.HasCommittedDocument());
         assert!(engine

@@ -15,7 +15,7 @@ DocumentLoader → parser → DOM.
 
 | Package | Chromium | Holds |
 |---|---|---|
-| `loader` (facade) | core/loader | FrameLoader/DocumentLoader, navigation, commit, `IFrameLoaderEngine` and its selected `ILoaderEngine`, topics `loader::fetch` and `loader::network` |
+| `loader` (facade) | core/loader | FrameLoader/DocumentLoader, navigation, commit, `IFrameLoaderEngine` → `ILoaderEngine` → `IDocumentLoaderEngine`, topics `loader::fetch` and `loader::network` |
 | `html_parser` | core/html/parser, core/xml | HTMLDocumentParser, tokenizer, tree builder, preload scanner, fragment and SVG-document parsing |
 | `loader_fetch` | platform/loader/fetch | ResourceFetcher, resources, decode jobs (bitmap, video, web font, SVG-image documents), XHR transport |
 | `loader_network` | services/network, net | URLLoader (http, file, data, memory), HTTP transport, fetch security policy (mixed content, Local Network Access), MIME and content disposition |
@@ -38,7 +38,9 @@ PageRendering.loader: Rc<dyn PageLoader>
     ├── LocalFrameClient → lends ScriptHost during Update
     ├── provisional navigation, parent load delay, published owner handles
     └── Box<dyn ILoaderEngine> = LoaderEngine
-          ├── DocumentLoader → response stream, parser, navigation and scroll state
+          ├── Box<dyn IDocumentLoaderEngine> = DocumentLoader
+          │     ├── response stream, parser, navigation and scroll state
+          │     └── lends DocumentParserDriver to the pipeline
           ├── Rc<ResourceFetcher> → per-document requests over shared services
           ├── LoaderDocumentPipeline → HTML, resource discovery or scripts
           └── Rc<RefCell<DOM>> shared with the installed DocumentEngine
@@ -55,9 +57,18 @@ or script. Its own navigation state records the suppressed finish event
 (Blink `frame_loader.cc:251–306`). The main frame starts with the
 browser's initial about:blank DOM.
 
-The selected engine survives navigation. `PrepareForDocumentNavigation`
-retires the old parser and requests a new fetch context, retaining the
-previous history item. The frame refreshes its navigation, scroll and
+For a custom [document engine](loader/src/document_loader/assembly.rs),
+pass the instance to `loader_engine_with_document`. The default uses
+`default_document_loader_engine(fetcher)`. The first fetch context comes
+from the selected document engine, so the parent and the stream see the
+same requests. Both engines survive navigation.
+
+`PrepareForDocumentNavigation` saves the current history item, retires
+the old parser and script pipeline, and supplies a fresh fetch context to
+`ReplaceForNavigation`. The default replaces all per-document state. The
+parent binds policy, history and wake callbacks to the new load. A static
+commit uses `ReplaceForStaticCommit` with the source navigation and body
+(Blink `frame_loader.cc:1508–1544`). The frame refreshes its navigation, scroll and
 lifecycle handles after Apply. A parser-blocking script can read those
 handles while the engine is exclusively borrowed. Query lends a
 `FrameLoaderQueries` view only while the engine is available.
@@ -72,7 +83,7 @@ handles while the engine is exclusively borrowed. Query lends a
    Update(ScriptHost, LoaderUpdate) ───►│                  │     LoadFinished, LoadFailed
      Advance, ParseSuppliedDocument     │                  │
    Query() ◄────────────────────────────│                  │
-     LoaderQuery                        └───┬─────┬────┬───┘
+     FrameLoaderQueries                 └───┬─────┬────┬───┘
                                             │     │    │
           ┌─────────────────────────────────┘     │    └──────────────────┐
           │ ① create at commit                    │ ② feed bytes          │ ③ run parser-blocking
@@ -181,7 +192,7 @@ Everything it used to name from other engines moved behind `ScriptHost`:
 | Former dependency | Use in `loader` | Chromium | Where it is now |
 |---|---|---|---|
 | `script_runner` | owned `ScriptScheduler` / `ParserResourceDiscovery` directly, re-exported its modules | `HTMLDocumentParser` → `HTMLParserScriptRunner`, `Document::GetScriptRunner` | `script_runner::DocumentPipeline`, created by `ScriptHost::CreateDocumentPipeline`; Page names `script_runner` itself |
-| `javascript` | `ScriptExecutorHandle` (`WithRuntimeAndRealm` around each parser step, `SetModuleCompilationWake`), `JavaScriptException` | `ScriptController`, `ClassicScript::RunScript` | `LoaderDocumentPipeline::ScriptExecutor`; the runtime calls live in `script_runner::LoaderScriptHost` |
+| `javascript` | `ScriptExecutorHandle` (`WithRuntimeAndRealm` around each parser step, `SetModuleCompilationWake`), `JavaScriptException` | `ScriptController`, `ClassicScript::RunScript` | `LoaderScriptExecutor`; the runtime calls live in `script_runner::LoaderScriptHost` |
 | `webapi` | `DOMJavaScriptBindings` in `LoaderScriptServices` | `LocalDOMWindow` bindings | `script_runner::LoaderScriptServices` inside `ParserServices` |
 | `document_resources` | `DocumentResourceFetcher` in `LoaderDocumentServices` | `LinkStyle`, `ImageLoader`, `FontFace` | `script_runner::ParserServices::resources` |
 | `document` | `DocumentEngine` for the bound and the created Document | `DocumentLoader::InstallNewDocument` creates a `Document` | the shared `Rc<RefCell<DOM>>` owner (`NavigationDocument::document`, `LoaderMutation::BindDocument`, `CreateChildFrameDocument`) |
@@ -214,13 +225,27 @@ runs the load event through `ScriptHost::DispatchLoadEvent` and marks the
 document complete before it emits `LoadFinished`, and it reads
 `LoadEventDelayCount` from the committed document directly.
 
+All three pipelines borrow `&mut dyn DocumentParserDriver`. The script
+runner feeds a bounded chunk, releases the DOM borrow for client effects,
+then uses `RunParserTask` to resume the same parser. The default delegates
+to `DocumentLoader::WithParser`, preserving the checks for pause, EOF and
+diagnostic read-ahead. A script host has no document replacement operation
+through this view.
+
+The [standalone script scheduler](../script/script_runner/src/script_scheduler.rs)
+has no frame. Its `ParseDocument` chooses `default_document_loader_engine`
+and immediately enters `ParseDocumentWithLoader`. The frame pipeline calls
+the latter directly with its own parser driver.
+
 [The Page navigation test](../browser/browser/src/page/layout_output_tests.rs)
-uses an [observed engine](../browser/browser/src/page/layout_output_tests/loader_assembly.rs)
-to reject an open, retry, initialize a child, parse srcdoc, stop during
-Update and navigate again. It checks the installed document, owner identity
-and release of both instances. The default engine still uses a concrete
-`DocumentLoader` in `ScriptHost` and a concrete `ResourceFetcher` in the
-commit protocol. Replacing either independently needs a deeper boundary.
+uses an [observed loading engine](../browser/browser/src/page/layout_output_tests/loader_assembly.rs)
+and an [observed document engine](../browser/browser/src/page/layout_output_tests/loader_assembly/document.rs).
+The latter rejects the first request. The test checks the failure on Page,
+then retries, initializes a child, parses srcdoc, requests a stop during
+Update and navigates again. It checks parser progress, owner identity,
+fresh fetch contexts and release of both layers on each frame.
+[Streaming Page tests](../browser/browser/src/streaming_page_tests.rs)
+exercise blocking scripts and `document.write` in parser order.
 
 ### Dependencies kept on purpose
 

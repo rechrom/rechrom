@@ -6,6 +6,8 @@
 //! crate `document_resources`; Page owns script execution, render readiness,
 //! layout and frame scheduling.
 
+mod assembly;
+pub use assembly::{default_document_loader_engine, DocumentParserDriver, IDocumentLoaderEngine};
 mod diagnostic_read_ahead;
 mod document_loader;
 mod document_policy;

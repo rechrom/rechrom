@@ -12,7 +12,7 @@
 //! client for that one call (a parser-blocking script still runs mid-parse,
 //! inside `PumpDocument`).
 use crate::{dynamic_scripts, script_scheduler};
-use loader::document_loader::{DocumentLoadBudget, DocumentLoadProgress, DocumentLoader};
+use loader::document_loader::{DocumentLoadBudget, DocumentLoadProgress, DocumentParserDriver};
 use document_resources::DocumentResourceFetcher;
 use dom::DOM;
 use javascript::javascript_runtime::JavaScriptException;
@@ -157,7 +157,7 @@ impl loader::LoaderDocumentPipeline for DocumentPipeline {
         matches!(self, Self::Script { .. })
     }
 
-    fn BeginDocument(&mut self, loader: &mut DocumentLoader) -> io::Result<()> {
+    fn BeginDocument(&mut self, loader: &mut dyn DocumentParserDriver) -> io::Result<()> {
         match self {
             Self::Script {
                 scheduler,
@@ -256,14 +256,14 @@ impl LoaderScriptHost<'_> {
     }
 }
 
-fn BeginHTML(document: &RefCell<DOM>, loader: &mut DocumentLoader) -> io::Result<()> {
+fn BeginHTML(document: &RefCell<DOM>, loader: &mut dyn DocumentParserDriver) -> io::Result<()> {
     loader.EnablePreloadScanning(false);
     loader.BeginParsing(document.borrow_mut().GetDocumentMut(), &mut HTMLParserServices)
 }
 
 fn PumpHTML(
     document: &RefCell<DOM>,
-    loader: &mut DocumentLoader,
+    loader: &mut dyn DocumentParserDriver,
     budget: DocumentLoadBudget,
     client: &mut dyn script_scheduler::ScriptLoadClient,
 ) -> io::Result<DocumentLoadProgress> {
@@ -273,8 +273,9 @@ fn PumpHTML(
         client.DidPumpParser();
     }
     if progress.parser.status == html_parser::html_parser::HTMLParserStatus::kWaitingForScript {
-        loader.WithParser(document.borrow_mut().GetDocumentMut(), &mut host, |parser| {
+        loader.RunParserTask(document.borrow_mut().GetDocumentMut(), &mut host, &mut |parser| {
             parser.ResumeAfterScript();
+            Ok(())
         })?;
     }
     Ok(progress)
@@ -342,7 +343,7 @@ impl loader::ScriptHost for LoaderScriptHost<'_> {
     fn PumpDocument(
         &mut self,
         pipeline: &mut dyn loader::LoaderDocumentPipeline,
-        loader: &mut DocumentLoader,
+        loader: &mut dyn DocumentParserDriver,
         budget: DocumentLoadBudget,
     ) -> io::Result<DocumentLoadProgress> {
         let pipeline = DocumentPipeline::Of(pipeline);
@@ -384,7 +385,7 @@ impl loader::ScriptHost for LoaderScriptHost<'_> {
     fn ParseSuppliedDocument(
         &mut self,
         pipeline: &mut dyn loader::LoaderDocumentPipeline,
-        loader: &mut DocumentLoader,
+        loader: &mut dyn DocumentParserDriver,
         source: &str,
         chunk_size: usize,
         token_budget: usize,

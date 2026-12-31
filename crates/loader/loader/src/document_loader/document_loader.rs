@@ -189,6 +189,9 @@ impl DocumentLoader {
             diagnostic: None,
         }
     }
+    pub(super) fn Resources(&self) -> Rc<ResourceFetcher> {
+        self.resources.clone()
+    }
     /// The embedding supplies the same scripting flag as the document parser.
     /// HTML owns speculative tokenization; the parser host owns resource admission.
     pub fn EnablePreloadScanning(&mut self, scripting: bool) {

@@ -4,7 +4,7 @@
 
 use crate::classic_pending_script::{ClassicPendingScript, ClassicSource};
 use crate::{dynamic_scripts::DynamicScriptTasks, script_execution::ParserScriptTasks};
-use loader::document_loader::{DecodeText, DocumentLoader, ResolveUrl};
+use loader::document_loader::{DecodeText, DocumentParserDriver, ResolveUrl};
 use document_resources::ResolveCSSStyleSheetURLs;
 use loader::document_loader::{RequireResponse, ResourceLoader};
 use dom::persistent_document::DOMNodeType;
@@ -1685,7 +1685,7 @@ impl ScriptScheduler {
     }
     pub fn BeginDocumentLoader(
         &mut self,
-        loader: &mut DocumentLoader,
+        loader: &mut dyn DocumentParserDriver,
         runtime: &dyn JavaScriptRuntime,
     ) -> io::Result<()> {
         if self.document_started {
@@ -1703,7 +1703,7 @@ impl ScriptScheduler {
     /// script waits and unwinds. Script adapters may temporarily expose it to JS.
     pub fn PumpDocumentLoader(
         &mut self,
-        loader: &mut DocumentLoader,
+        loader: &mut dyn DocumentParserDriver,
         budget: loader::document_loader::DocumentLoadBudget,
         runtime: &mut dyn JavaScriptRuntime,
         realm: &JavaScriptRealm,
@@ -1728,7 +1728,7 @@ impl ScriptScheduler {
                 Ok::<_, io::Error>(())
             })?;
         }
-        loader.WithParser(arena.owner.GetDocumentMut(), &mut host, |parser| {
+        loader.RunParserTask(arena.owner.GetDocumentMut(), &mut host, &mut |parser| {
             // Reserve executable parser scripts before async JS can mutate the
             // waiting element. Unsupported script types remain unstarted.
             if let Some(script)=progress.parser.script {
@@ -1783,7 +1783,7 @@ impl ScriptScheduler {
                 parser.ResumeAfterScript();
             }
             Ok::<_, io::Error>(())
-        })??;
+        })?;
         drop(arena);
         PollParserStyleSheets(&self.resources, &self.document, None, client)?;
         Ok(progress)
@@ -2043,10 +2043,11 @@ impl ScriptScheduler {
         realm: &JavaScriptRealm,
         client: &mut dyn ScriptLoadClient,
     ) -> io::Result<()> {
+        // Standalone parsing has no frame to supply a resident document.
         let mut loader =
-            DocumentLoader::WithResourceEngine(self.resources.borrow().resources.clone());
+            loader::default_document_loader_engine(self.resources.borrow().resources.clone());
         self.ParseDocumentWithLoader(
-            &mut loader,
+            &mut *loader,
             source,
             input_chunk_size,
             parser_token_budget,
@@ -2057,7 +2058,7 @@ impl ScriptScheduler {
     }
     pub fn ParseDocumentWithLoader(
         &mut self,
-        document_loader: &mut DocumentLoader,
+        document_loader: &mut dyn DocumentParserDriver,
         source: &str,
         input_chunk_size: usize,
         parser_token_budget: usize,
@@ -2131,11 +2132,11 @@ pub(super) fn SuppliedBudget(
 
 /// Keep the same UTF-8 chunk boundaries and EOF protocol for both scriptless hosts.
 pub(super) fn PumpSuppliedHTML(
-    document_loader: &mut DocumentLoader,
+    document_loader: &mut dyn DocumentParserDriver,
     source: &str,
     budget: loader::document_loader::DocumentLoadBudget,
     pump: &mut dyn FnMut(
-        &mut DocumentLoader,
+        &mut dyn DocumentParserDriver,
         loader::document_loader::DocumentLoadBudget,
     ) -> io::Result<loader::document_loader::DocumentLoadProgress>,
 ) -> io::Result<()> {
@@ -2226,14 +2227,14 @@ impl ParserResourceDiscovery {
     pub fn SetRenderBlockingMediaEvaluator(&self, evaluator: Rc<dyn Fn(&str) -> bool>) {
         self.resources.borrow_mut().render_blocking_media_matches = evaluator;
     }
-    pub fn BeginDocumentLoader(&mut self, loader: &mut DocumentLoader) -> io::Result<()> {
+    pub fn BeginDocumentLoader(&mut self, loader: &mut dyn DocumentParserDriver) -> io::Result<()> {
         let mut host = ParserHost(self.resources.clone());
         loader.EnablePreloadScanning(false);
         loader.BeginParsing(self.document.borrow_mut().GetDocumentMut(), &mut host)
     }
     pub fn PumpDocumentLoader(
         &mut self,
-        loader: &mut DocumentLoader,
+        loader: &mut dyn DocumentParserDriver,
         budget: loader::document_loader::DocumentLoadBudget,
         client: &mut dyn ScriptLoadClient,
     ) -> io::Result<loader::document_loader::DocumentLoadProgress> {
@@ -2252,9 +2253,10 @@ impl ParserResourceDiscovery {
         }
         if progress.parser.status == HTMLParserStatus::kWaitingForScript {
             let mut owner = document.borrow_mut();
-            loader.WithParser(owner.GetDocumentMut(), &mut host, |parser| {
+            loader.RunParserTask(owner.GetDocumentMut(), &mut host, &mut |parser| {
                 self.HandleParserScript(parser, progress.parser.script, client);
                 parser.ResumeAfterScript();
+                Ok(())
             })?;
         }
         PollParserStyleSheets(&self.resources, &self.document, None, client)?;
@@ -2336,7 +2338,7 @@ impl ParserResourceDiscovery {
     }
     pub fn ParseDocument(
         &mut self,
-        document_loader: &mut DocumentLoader,
+        document_loader: &mut dyn DocumentParserDriver,
         source: &str,
         chunk_size: usize,
         token_budget: usize,

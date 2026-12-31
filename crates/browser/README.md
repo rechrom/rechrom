@@ -187,6 +187,7 @@ The names below refer to the public exports of `browser`.
 | --- | --- |
 | `IFrameLoaderEngine` | `FrameLoaderEngine` |
 | `ILoaderEngine` | `default_loader_engine(fetcher)` returns a boxed instance |
+| `IDocumentLoaderEngine` | `default_document_loader_engine(fetcher)` returns a boxed instance |
 | `IDocumentEngine` | `DocumentEngine` |
 | `IStyleEngine` | `StyleEngine` |
 | `IStyleInvalidationEngine` | `StyleInvalidationEngine` |
@@ -210,6 +211,14 @@ initial empty document, subsequent navigations, rendering scopes, script
 turns and cancellation. A full `IFrameLoaderEngine` replacement implements
 `InitializeLocalFrameDocument` before the child is published. See the
 [Page example](browser/src/page/layout_output_tests/loader_assembly.rs).
+
+To keep the default commit loop and change just the document load, pass
+a `Box<dyn IDocumentLoaderEngine>` to `loader_engine_with_document`. Pass
+the resulting `Box<dyn ILoaderEngine>` to `FrameLoaderEngine::new`. The
+[document example](browser/src/page/layout_output_tests/loader_assembly/document.rs)
+observes the initial empty document, request failure, fetch-context changes,
+supplied input and parser progress from inside this boundary. The script
+host borrows the document engine as `&mut dyn DocumentParserDriver`.
 
 To supply a different engine, implement `browser::IStyleEngine`,
 `browser::ILayoutEngine` or `browser::IPaintEngine` and pass the instance

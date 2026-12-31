@@ -99,7 +99,7 @@ impl LoaderEngine {
                 "old DocumentLoader must be detached before static commit",
             ));
         }
-        self.loader = DocumentLoader::ForStaticDocumentCommit(resources.clone(), commit);
+        self.loader.ReplaceForStaticCommit(resources.clone(), commit);
         commit.SetHistoryItemStateForCommit();
         self.loader.ApplyPreviousDocumentUnloadTiming(unload_timing);
         self.resources = resources;
@@ -215,7 +215,7 @@ impl LoaderEngine {
         self.pipeline
             .as_mut()
             .expect("new document pipeline")
-            .BeginDocument(&mut self.loader)?;
+            .BeginDocument(&mut *self.loader)?;
         self.document_started = true;
         let mut effects = vec![LoaderEffect::DocumentStarted];
         effects.extend(self.Advance(host)?);
