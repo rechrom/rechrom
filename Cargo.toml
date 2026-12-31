@@ -102,6 +102,8 @@ members = [
     "crates/dom/css_parser",
     "crates/loader/loader_network",
     "crates/loader/loader_fetch",
+    "crates/loader/decode/loader_decode_base",
+    "crates/loader/decode/loader_decode",
     "crates/browser/document",
     "crates/script/script_runner",
     "crates/loader/loader",

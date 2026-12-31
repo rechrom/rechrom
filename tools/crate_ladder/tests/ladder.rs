@@ -286,13 +286,8 @@ const ENGINES: &[Engine] = &[
             // (html_parser_script_runner.cc runs a parser-blocking script
             // mid-parse); `script_runner` implements it.
             "loader",
-            // platform/loader/fetch: ResourceFetcher, resources, XHR transport.
-            "loader_fetch",
-            // services/network + net: URLLoader, HTTP, fetch security policy,
-            // MIME and content disposition.
-            "loader_network",
         ],
-        internals: &[],
+        internals: &["loader_fetch", "loader_network", "loader_decode_base", "loader_decode"],
         // The HTML parser builds into the DOM owner (boundary 1).
         uses: &["dom"],
     },
@@ -3140,48 +3135,58 @@ fn font_engine_three_doors() {
     assert!(violations.is_empty(), "font_engine doors (AGENTS.md 1.4 font_engine):\n{}", violations.join("\n"));
 }
 
-/// Loader (AGENTS.md 1.3): `crates/loader` holds exactly the Loader's five
-/// packages, one Chromium unit each: `loader` (core/loader, the facade and
-/// LoaderEngine), `html_parser` (core/html/parser + core/xml), `loader_fetch`
-/// (platform/loader/fetch), `loader_network` (services/network + net) and
-/// `image_decoders` (platform/image-decoders). Outside code names the facade
-/// (its `fetch` and `network` topics), the parser it feeds and the codec root;
-/// `loader_fetch` and `loader_network` stay inside the engine.
+/// Check every package in the assembly tree, including nested branches.
+/// Only the family assembly may select both Fetch and the default decoder.
 #[test]
 fn loader_three_doors() {
     let loader_root = normalize(&root().join("crates/loader"));
-    let mut on_disk: Vec<String> = std::fs::read_dir(&loader_root)
-        .expect("read crates/loader")
-        .flatten()
-        .filter(|entry| entry.path().join("Cargo.toml").exists())
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+    let packages = [
+        ("loader", "loader"),
+        ("html_parser", "html_parser"),
+        ("image_decoders", "image_decoders"),
+        ("loader_fetch", "loader_fetch"),
+        ("loader_network", "loader_network"),
+        ("decode/loader_decode_base", "loader_decode_base"),
+        ("decode/loader_decode", "loader_decode"),
+    ];
+    let expected: BTreeMap<_, _> = packages.into_iter()
+        .map(|(path, name)| (loader_root.join(path), name.to_owned()))
         .collect();
-    on_disk.sort();
-    assert_eq!(
-        on_disk,
-        ["html_parser", "image_decoders", "loader", "loader_fetch", "loader_network"],
-        "crates/loader holds the five Loader packages; a new one needs its Chromium unit here"
-    );
-
-    const INTERNAL: &[&str] = &["loader_fetch", "loader_network"];
     let mut manifests = Vec::new();
     for top in ["crates", "apps", "devtools", "tools"] {
         manifests_under(&root().join(top), &mut manifests);
     }
+    let mut found = BTreeMap::new();
     let mut violations = Vec::new();
     for manifest in manifests {
         let dir = normalize(manifest.parent().unwrap());
-        if dir.starts_with(&loader_root) {
-            continue;
-        }
         let (from, deps) = manifest_path_deps(&manifest);
-        for dep in deps.iter().filter(|dep| dep.parent() == Some(loader_root.as_path())) {
-            let to = dep.file_name().unwrap().to_string_lossy().into_owned();
-            if INTERNAL.contains(&to.as_str()) {
-                violations.push(format!("{from} -> {to}: name it through loader::fetch or loader::network"));
+        let inside = dir.starts_with(&loader_root);
+        if inside {
+            found.insert(dir, from.clone());
+        }
+        for dep in deps.iter().filter(|dir| dir.starts_with(&loader_root)) {
+            let Some(to) = expected.get(dep) else { continue };
+            let allowed = if inside {
+                match from.as_str() {
+                    "loader" => true,
+                    "loader_fetch" => matches!(to.as_str(), "loader_decode_base" | "image_decoders" | "loader_network"),
+                    "loader_decode" => matches!(to.as_str(), "loader_decode_base" | "image_decoders"),
+                    "loader_decode_base" => to == "image_decoders",
+                    _ => false,
+                }
+            } else {
+                matches!(to.as_str(), "loader" | "html_parser" | "image_decoders")
+            };
+            if !allowed {
+                violations.push(format!("{from} -> {to}"));
             }
         }
     }
+    assert_eq!(found, expected, "update the Loader assembly tree and dependency rules");
+    let members: BTreeSet<_> = workspace_members().into_iter()
+        .filter(|dir| dir.starts_with(&loader_root)).collect();
+    assert_eq!(members, expected.into_keys().collect(), "unregistered Loader package");
     assert!(violations.is_empty(), "Loader doors (AGENTS.md 1.3 Loader):\n{}", violations.join("\n"));
 }
 

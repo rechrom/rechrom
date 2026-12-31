@@ -223,7 +223,7 @@ fn document_failures_and_cancelled_loads_do_not_enter_parsing() {
             }),
             0,
         );
-        loader_fetch::resource_fetch_engine_with_transport(backend, String::new())
+        crate::fetch::resource_fetch_engine_with_transport(backend, String::new())
     };
     let svg = |xml| {
         DocumentLoader::WithParserEngine(resources(), Rc::new(DocumentParserEngine::new(xml)))
@@ -304,7 +304,7 @@ fn resident_document_parser_keeps_identity_script_pause_and_input_between_turns(
 
     let (backend, _) = backend(Ok(URLResponse::default()), 0);
     let resources =
-        loader_fetch::resource_fetch_engine_with_transport(backend.clone(), String::new());
+        crate::fetch::resource_fetch_engine_with_transport(backend.clone(), String::new());
     let parser = Rc::new(Parser::default());
     let mut loader = DocumentLoader::WithParserEngine(resources.clone(), parser.clone());
     let mut owner = DOM::new();

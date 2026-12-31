@@ -3157,11 +3157,38 @@ dependencies = [
  "getrandom 0.4.3",
  "html_parser",
  "image_decoders",
+ "image_resource",
+ "loader_decode",
+ "loader_decode_base",
  "loader_fetch",
  "loader_network",
  "navigation_history",
  "url",
  "weborigin",
+]
+
+[[package]]
+name = "loader_decode"
+version = "0.0.1"
+dependencies = [
+ "executor",
+ "image_decoders",
+ "image_resource",
+ "loader_decode_base",
+ "memory_allocator",
+ "web_font",
+]
+
+[[package]]
+name = "loader_decode_base"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "executor",
+ "image_decoders",
+ "image_resource",
+ "memory_allocator",
+ "web_font",
 ]
 
 [[package]]
@@ -3173,6 +3200,7 @@ dependencies = [
  "foundation",
  "image_decoders",
  "image_resource",
+ "loader_decode_base",
  "loader_network",
  "memory_allocator",
  "web_font",

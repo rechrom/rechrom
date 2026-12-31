@@ -19,21 +19,7 @@ pub mod frame_loader;
 
 /// platform/loader/fetch as the embedding and its resource clients name it:
 /// ResourceFetcher, its resources, decode jobs and the XHR transport.
-pub mod fetch {
-    pub use crate::fetch_context::{
-        DocumentRequestOrigin, FetchContext, FetchClientSettings, FrameFetchSecurity,
-        FrameFetchSecurityForChildFrame, RawResourceFetchOptions,
-    };
-    pub use loader_fetch::{
-        decode, default_resource_fetch_engine, resource_fetch_engine_with_transport, xhr_transport,
-        IResourceFetchEngine, ResourceFetchContext,
-        AwaitResource, DecodedImageResource, DecodedVideoFrame,
-        FetcherTaskRunner, ImageDownloads, RawResource, RawResourceObserver, RegisterEmbeddedImage,
-        RequireResponse, ResourceCancellationClient, ResourceFetcher, ResourceLoadEventPolicy,
-        ResourceLoader, ResourceLoadStatus, ResourceMemoryDiagnostics,
-        ResourceTimingContext, ResourceTimingInfo, TextTrackResource, TextTrackResourceClient,
-    };
-}
+pub mod fetch;
 
 /// services/network and net as the embedding names them: URL requests and
 /// loaders, fetch security policy, content disposition and the cookie store
@@ -1364,7 +1350,7 @@ mod tests {
         let installed = Rc::new(Window(true.into()));
         let other = Rc::new(Window(true.into()));
         let commit = |window: &Rc<Window>| {
-            let resources = loader_fetch::resource_fetch_engine_with_transport(
+            let resources = crate::fetch::resource_fetch_engine_with_transport(
                 Rc::new(RefCell::new(Loader)),
                 String::new(),
             );
@@ -1391,7 +1377,7 @@ mod tests {
 
     #[test]
     fn owns_one_document_open_lifecycle() {
-        let resources = loader_fetch::resource_fetch_engine_with_transport(
+        let resources = crate::fetch::resource_fetch_engine_with_transport(
             Rc::new(RefCell::new(Loader)),
             String::new(),
         );
@@ -1412,7 +1398,7 @@ mod tests {
         assert!(engine.AdoptDocument().is_err());
         engine.ApplyOne(LoaderMutation::Stop).unwrap();
 
-        let resources = loader_fetch::resource_fetch_engine_with_transport(
+        let resources = crate::fetch::resource_fetch_engine_with_transport(
             Rc::new(RefCell::new(Loader)),
             String::new(),
         );

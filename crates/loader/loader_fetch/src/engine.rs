@@ -1,6 +1,6 @@
 use crate::{IResourceFetchEngine, ResourceFetchContext, ResourceLoader};
 use memory_allocator::MemoryAllocator;
-use crate::decode::{DecodeEngine, IDecodeEngine};
+use loader_decode_base::IDecodeEngine;
 use image_resource::ImageId;
 use std::{
     cell::{Cell, RefCell},
@@ -77,10 +77,6 @@ pub fn RegisterEmbeddedImage(fetcher: &dyn IResourceFetchEngine) -> io::Result<I
 }
 
 impl ResourceFetcher {
-    pub fn new(loader: Rc<RefCell<dyn URLLoader>>, document_url: String) -> Self {
-        Self::WithDecodeEngine(loader, Rc::new(DecodeEngine::new()), document_url)
-    }
-
     pub fn WithDecodeEngine(
         loader: Rc<RefCell<dyn URLLoader>>,
         decode: Rc<dyn IDecodeEngine>,
@@ -445,8 +441,8 @@ mod tests {
     use super::*;
     use image_resource::ContainerKey;
     use crate::DecodedImageResource;
-    use image_decoders::image_decoder::{DecodedImage, ImageDecodeInput, ImageDecoder};
-    use image_resource::{CreatedDocumentImage, DocumentImageDecoder};
+    mod decoder;
+    use decoder::BitmapDecoder;
     use loader_network::{URLLoadOperation, URLResponse};
 
     struct Pending;
@@ -484,47 +480,11 @@ mod tests {
         }
     }
 
-    struct BitmapDecoder;
-    impl ImageDecoder for BitmapDecoder {
-        fn Decode(&mut self, _: &ImageDecodeInput<'_>) -> io::Result<DecodedImage> {
-            Ok(DecodedImage {
-                filename_extension: None,
-                alpha_type: Default::default(),
-                animation: Default::default(),
-                width: 1,
-                height: 1,
-                orientation: Default::default(),
-                hot_spot: None,
-                animation_frames: Vec::new(),
-                rgba8: vec![1, 2, 3, 4],
-            })
-        }
-    }
-
-    struct DocumentDecoder;
-    impl DocumentImageDecoder for DocumentDecoder {
-        fn can_decode(&self, _: &[u8], _: &str) -> bool {
-            false
-        }
-
-        fn create(
-            &mut self,
-            _: ImageId,
-            _: &[u8],
-            _: &str,
-            _: &ContainerKey,
-        ) -> io::Result<CreatedDocumentImage> {
-            unreachable!("can_decode is false")
-        }
-    }
-
     #[test]
     fn document_engine_supplies_referrer_and_owns_image_identity() {
         let requests = Rc::new(RefCell::new(Vec::new()));
-        let decode = Rc::new(DecodeEngine::WithDecoders(
-            Rc::new(RefCell::new(BitmapDecoder)),
-            Rc::new(RefCell::new(DocumentDecoder)),
-        ));
+        let decode = Rc::new(BitmapDecoder::default());
+        let selected = Rc::downgrade(&decode);
         let engine = Rc::new(ResourceFetcher::WithDecodeEngineIn(
             Rc::new(RefCell::new(Loader(requests.clone()))),
             decode,
@@ -569,18 +529,29 @@ mod tests {
             DecodedImageResource::Bitmap { resource_id: 9, .. }
         ));
 
+        let sibling = engine.ForDocument("https://example.test/next".into());
         engine.Cancel();
         assert!(!engine.Context().IsActive());
         assert!(engine.Context()
             .DecodeImage(b"c".to_vec().into(), "image/png", &container)
             .is_err());
+        drop(engine);
+        let mut job = sibling.Context()
+            .BeginImageDecode(b"d".to_vec().into(), "image/png", &container)
+            .unwrap();
+        assert!(matches!(job.poll().unwrap().unwrap(),
+            DecodedImageResource::Bitmap { resource_id: 10, .. }));
+        assert_eq!(&*selected.upgrade().unwrap().0.borrow(), &[1, 9, 10]);
+        drop(sibling);
+        assert!(selected.upgrade().is_none());
     }
 
     #[test]
     fn identical_get_subresources_share_one_transport_operation() {
         let requests = Rc::new(RefCell::new(Vec::new()));
-        let engine = ResourceFetcher::new(
+        let engine = ResourceFetcher::WithDecodeEngine(
             Rc::new(RefCell::new(ReadyLoader(requests.clone()))),
+            Rc::new(BitmapDecoder::default()),
             "https://example.test/page".into(),
         );
         let request = URLRequest {
@@ -605,8 +576,9 @@ mod tests {
     #[test]
     fn policy_normalization_is_shared_by_requests_cache_queries_and_streams() {
         let requests = Rc::new(RefCell::new(Vec::new()));
-        let engine = ResourceFetcher::new(
+        let engine = ResourceFetcher::WithDecodeEngine(
             Rc::new(RefCell::new(ReadyLoader(requests.clone()))),
+            Rc::new(BitmapDecoder::default()),
             "https://user:secret@example.test/private?q=1#fragment".into(),
         );
         let request = URLRequest {

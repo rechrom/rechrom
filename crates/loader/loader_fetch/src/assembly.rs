@@ -61,16 +61,3 @@ pub fn default_resource_fetch_engine(
 ) -> Rc<dyn IResourceFetchEngine> {
     Rc::new(ResourceFetcher::WithContext(context))
 }
-
-/// Standalone parsing has no Page to supply decoders or a fetch context.
-pub fn resource_fetch_engine_with_transport(
-    loader: Rc<std::cell::RefCell<dyn loader_network::URLLoader>>,
-    document_url: String,
-) -> Rc<dyn IResourceFetchEngine> {
-    default_resource_fetch_engine(ResourceFetchContext::new(
-        loader,
-        Rc::new(crate::decode::DecodeEngine::new()),
-        document_url,
-        Default::default(),
-    ))
-}

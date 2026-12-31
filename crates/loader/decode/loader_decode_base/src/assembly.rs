@@ -1,7 +1,14 @@
 //! Page-wide decoding services. The owning ResourceFetchContext lends
 //! a wake slot and allocates image ids. Only it can retire a Document's
 //! images (image_resource_content.cc:414–420, resource_fetcher.cc:2343–2372).
-use super::*;
+use crate::{
+    BitmapDecoderFactory, DecodeEffect, DecodeWakeSlot, DecodedImageResource, ImageDecodeJob,
+    VideoDecodeJob,
+};
+use image_decoders::image_decoder::ImageDecoder;
+use image_resource::{ContainerKey, DocumentImageDecoder, DocumentImageMutation, ImageId};
+use std::{cell::RefCell, io, rc::Rc, sync::Arc, time::Instant};
+use web_font::IWebFontEngine;
 
 /// Capabilities supplied once by the embedding. A local decoder may
 /// support synchronous images without a background decoder factory.
@@ -14,10 +21,6 @@ pub struct DecodeServices {
     pub video_frame_decoder: Option<Arc<image_resource::VideoFrameDecoder>>,
     pub bitmap_rasterizer: Option<Rc<dyn image_resource::ImageBitmapRasterizer>>,
     pub executor: Option<Arc<dyn executor::Executor>>,
-}
-
-pub fn default_decode_engine(services: DecodeServices) -> Rc<dyn IDecodeEngine> {
-    Rc::new(DecodeEngine::WithServices(services))
 }
 
 /// FontResource::BackgroundFontProcessor (font_resource.cc:81–109,

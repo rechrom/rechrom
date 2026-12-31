@@ -10,20 +10,21 @@ for the ownership and replacement checks used here.
 
 ## Packages
 
-One Chromium unit per package; a page load reads network → fetch →
-DocumentLoader → parser → DOM.
+A page load follows network → fetch → DocumentLoader → parser → DOM.
 
 | Package | Chromium | Holds |
 |---|---|---|
 | `loader` (facade) | core/loader | FrameLoader/DocumentLoader, navigation, commit, `IFrameLoaderEngine` → `ILoaderEngine` → `IDocumentLoaderEngine`, topics `loader::fetch` and `loader::network` |
 | `html_parser` | core/html/parser, core/xml | HTMLDocumentParser, tokenizer, tree builder, preload scanner, fragment and SVG-document parsing |
-| `loader_fetch` | platform/loader/fetch | ResourceFetcher, resources, decode jobs (bitmap, video, web font, SVG-image documents), XHR transport |
+| `loader_fetch` | platform/loader/fetch | ResourceFetcher, resources, document admission and XHR transport |
+| [`decode/loader_decode_base`](decode/loader_decode_base/src/lib.rs) | platform/loader/fetch, FontResource | IDecodeEngine, decode jobs, cancellation and completion wake |
+| [`decode/loader_decode`](decode/loader_decode/src/lib.rs) | platform/graphics, SVGImage, video, fonts | DecodeEngine, codec selection and resident document images |
 | `loader_network` | services/network, net | URLLoader (http, file, data, memory), HTTP transport, fetch security policy (mixed content, Local Network Access), MIME and content disposition |
 | `image_decoders` | platform/image-decoders | codecs only |
 
 Outside `crates/loader`, code names `loader`, `html_parser` (fragment and
-SVG-document parsing) and `image_decoders`, never `loader_fetch` or
-`loader_network` (`tools/crate_ladder`, `loader_three_doors`). The script
+SVG-document parsing) and `image_decoders`. The `loader_three_doors` check
+in `tools/crate_ladder` covers nested packages and internal edges. The script
 side of the parser is `script_runner` (core/script, in `crates/script/`);
 the `<link>`/`<img>`/preload resource clients are `document_resources`
 (in `crates/browser/`). The value roots `image_resource` and
@@ -186,12 +187,19 @@ terminal. The track client binds before it finishes a blocked request
 
 ### Selecting the Page decoder
 
-`PageLoader::decoder` takes [DecodeServices](loader_fetch/src/decode/assembly.rs)
+`PageLoader::decoder` takes [DecodeServices](decode/loader_decode_base/src/assembly.rs)
 once. The embedding supplies a bitmap decoder, document image decoder,
 font codec, video frame callback, rasterizer and executor according to its
 capabilities. `default_decode_engine` constructs the default implementation.
 An embedding can also pass an existing `Rc<dyn IDecodeEngine>` directly to
 `ResourceFetchContext::new`.
+
+[Standalone assembly](loader/src/fetch.rs) pairs the transport with the
+standard font decoder and builds the same context. Both Fetch and the
+default decoder use [DecodeJob](decode/loader_decode_base/src/job.rs) for
+submission, cancellation, failure and completion. Fetch can compile and
+run its own tests without linking `loader_decode`. Check with
+`cargo tree --locked -p loader_fetch -e normal,dev`.
 
 The context allocates ids and lends a completion wake slot to each job.
 SVG images stay on their owning document thread. The context checks
@@ -455,7 +463,8 @@ The size probes below supply each replacement as an opaque input instead.
 | Raw requests and text tracks | 🟢 | [Resource client tests](../browser/document_resources/src/loading_tests.rs) cover shared handle identity, streamed and blocked tracks, cancellation and a reentrant 64 KiB ping with a native keepalive test transport. |
 | JavaScript URL replacement | 🟢 | [Frame regressions](../browser/browser/tests/iframe_lifecycle.rs) cover token and CSP inheritance, script writes, Unicode, WindowProxy identity, history, non-strings and a competing navigation. |
 | XML instance | 🟢 | [Document tests](loader/src/document_loader/loading_tests.rs) reject SVG without XML and retry a rejected creation on the same selected instance with a new document. |
-| Page decoder and document images | 🟢 | The [Page observer](../browser/browser/src/page/layout_output_tests/loader_assembly.rs) selects a codec once and sees its error in the child. [Decoder tests](loader_fetch/src/decode/mod.rs) exercise cross-document isolation, video frames, rejected font data and detach. |
+| Page decoder and document images | 🟢 | The [Page observer](../browser/browser/src/page/layout_output_tests/loader_assembly.rs) selects a codec once and sees its error in the child. [Assembly tests](loader/src/fetch/tests.rs) cover cross-document isolation, rejected fonts and detach. The [video test](decode/loader_decode/src/lib.rs) checks the supplied provider. |
+| Fetch → independent decoder | 🟢 | [Fetch tests](loader_fetch/src/engine.rs) use a [separate decoder](loader_fetch/src/engine/tests/decoder.rs) for ids 1, 9 and 10 through cancellation and document replacement. Its last reference dies with the second fetcher. `loader_three_doors` rejects a direct dependency on the default decoder in either production or tests. |
 | DOM, history, scroll, lifecycle and resource IDs | ⚪ | These are live owner aliases or identity values. Consumers must see the same state within a document. |
 
 ### Isolated frame links

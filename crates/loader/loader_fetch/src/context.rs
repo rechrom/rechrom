@@ -2,7 +2,7 @@
 //! inherits the Page's transport, decoders and image namespace. Admission,
 //! in-flight resources and cache reuse belong to the chosen fetch engine.
 //! Blink resource_fetcher.cc:806-879, 2343-2390 and resource_fetcher.h:184-185.
-use crate::decode::{DecodeEffect, DecodedImageResource, IDecodeEngine};
+use loader_decode_base::{DecodeEffect, DecodedImageResource, IDecodeEngine};
 use crate::{FetcherTaskRunner, RawResourceObserver};
 use image_resource::{ContainerKey, DocumentImageMutation, ImageId};
 use loader_network::{
@@ -36,7 +36,7 @@ pub struct ResourceFetchContext {
     /// with every Document of the Page, but each Blink ResourceFetcher posts
     /// its completions to its own freezable task runner
     /// (resource_fetcher.h:184-185), so Cancel clears only this slot.
-    decode_wake: crate::decode::DecodeWakeSlot,
+    decode_wake: loader_decode_base::DecodeWakeSlot,
     next_image_id: Rc<Cell<ImageId>>,
     platform_images: Rc<
         RefCell<
@@ -362,7 +362,7 @@ impl ResourceFetchContext {
     // encoded data and metadata. A local decoder supplies each raster size.
     fn GeneratedBitmap(
         &self,
-        factory: crate::decode::BitmapDecoderFactory,
+        factory: loader_decode_base::BitmapDecoderFactory,
         metadata: &image_decoders::image_decoder::StaticImageMetadata,
         sizes: Vec<image_resource::IntrinsicSize>,
         encoded: &image_resource::EncodedImageData,
@@ -418,7 +418,7 @@ impl ResourceFetchContext {
         bytes: image_resource::EncodedImageData,
         mime_type: &str,
         container: &ContainerKey,
-    ) -> io::Result<crate::decode::ImageDecodeJob> {
+    ) -> io::Result<loader_decode_base::ImageDecodeJob> {
         if !self.active.get() {
             return Err(io::Error::other("resource engine is cancelled"));
         }
@@ -468,7 +468,7 @@ impl ResourceFetchContext {
         &self,
         bytes: Arc<[u8]>,
         mime_type: &str,
-    ) -> io::Result<crate::decode::VideoDecodeJob> {
+    ) -> io::Result<loader_decode_base::VideoDecodeJob> {
         if !self.active.get() {
             return Err(io::Error::other("resource engine is cancelled"));
         }
@@ -488,13 +488,13 @@ impl ResourceFetchContext {
     pub fn BeginFontDecode(
         &self,
         bytes: Vec<u8>,
-    ) -> io::Result<crate::decode::DecodeJob<Vec<u8>>> {
+    ) -> io::Result<loader_decode_base::DecodeJob<Vec<u8>>> {
         if !self.active.get() {
             return Err(io::Error::other("resource engine is cancelled"));
         }
         let services = self.decode.FontServices();
         let decoder = web_font::WebFontDecoder::new(services.codec);
-        Ok(crate::decode::DecodeJob::start(
+        Ok(loader_decode_base::DecodeJob::start(
             services.executor.unwrap_or(&executor::InlineExecutor),
             self.decode_wake.clone(),
             "FontDecode",

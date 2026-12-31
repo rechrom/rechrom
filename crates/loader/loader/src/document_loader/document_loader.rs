@@ -153,7 +153,7 @@ impl DocumentLoader {
         Ok(())
     }
     pub fn new(loader: Rc<RefCell<dyn URLLoader>>) -> Self {
-        let resources = loader_fetch::resource_fetch_engine_with_transport(loader, String::new());
+        let resources = crate::fetch::resource_fetch_engine_with_transport(loader, String::new());
         Self::WithResourceEngine(resources)
     }
 

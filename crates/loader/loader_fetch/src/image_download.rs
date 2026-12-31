@@ -1,7 +1,8 @@
 //! ImageDownloaderImpl::DownloadImage / DidFetchImage (modules/image_downloader/
 //! image_downloader_impl.cc:38-54,181-230). The loader of the requesting frame
 //! owns transport and decode. No request or decoder escapes with the ticket.
-use crate::{decode::ImageDecodeJob, IResourceFetchEngine, ResourceLoadEventPolicy, ResourceLoader};
+use loader_decode_base::ImageDecodeJob;
+use crate::{ IResourceFetchEngine, ResourceLoadEventPolicy, ResourceLoader};
 use image_resource::{ContainerKey, ImmutableImageBitmap};
 use loader_network::{RequestDestination, URLRequest};
 use std::{

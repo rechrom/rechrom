@@ -8,6 +8,8 @@ edition = "2021"
 # Script execution and the parser's script/style host are injected through
 # `ScriptHost`; the assembly-side implementation is `script_loading`.
 [dependencies]
+loader_decode_base = { path = "../decode/loader_decode_base" }
+loader_decode = { path = "../decode/loader_decode" }
 weborigin = { path = "../../base/weborigin" }
 navigation_history = { path = "../../base/navigation_history" }
 browser_tracing = { path = "../../base/tracing" }
@@ -24,3 +26,6 @@ font_engine = { path = "../../text/font_engine" }
 
 [features]
 test_support = []
+
+[dev-dependencies]
+image_resource = { path = "../../base/image_resource" }

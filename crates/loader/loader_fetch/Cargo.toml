@@ -4,6 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+loader_decode_base = { path = "../decode/loader_decode_base" }
 memory_allocator = { path = "../../base/memory_allocator" }
 weborigin = { path = "../../base/weborigin" }
 image_decoders = { path = "../image_decoders" }

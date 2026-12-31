@@ -40,7 +40,7 @@ instead of preserving obsolete wording.
 
 ```text
 URL / input
-  -> Loader      loader (facade) over loader_network, loader_fetch, html_parser, image_decoders
+  -> Loader      loader (facade) over network, fetch, decode, parsing and image codecs
   -> DOM         dom_node, dom, cssom
   -> Style       style_*
   -> Layout      layout (facade) over layout_base, layout_*
@@ -66,7 +66,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | Folder | Packages |
 |---|---|
 | `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values`, `display_values` and `dom_values`, `browser_tracing`, `memory_allocator`, `executor`, `skia`, `icu`, `image_resource`, `navigation_history`, `record_log` (the checksummed append log under the profile's IndexedDB and cookie files), `liburlpattern` (third_party/liburlpattern, under URLPattern) |
-| `loader/` | `loader`, `html_parser`, `loader_fetch`, `loader_network`, `image_decoders` |
+| `loader/` | `loader`, `html_parser`, `loader_fetch`, `loader_network`, `loader_decode_base`, `loader_decode`, `image_decoders` |
 | `dom/` | `dom`, `dom_node`, `cssom`, `css_parser` |
 | `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |
 | `viz/` | `viz`, `viz_common` |
@@ -288,7 +288,7 @@ a trace category named after it, so profiles identify the stage before
 lower-level investigation. A facade may aggregate those values but must not
 collapse them into one opaque timer.
 
-**Loader** (`crates/loader/`, five packages, one Chromium unit each). A page
+**Loader** (`crates/loader/`, seven packages). A page
 load reads as one line: network → fetch → DocumentLoader → parser → DOM, with
 `<script>` going to `script_runner` and `<link>`/`<img>` to the resource
 clients.
@@ -297,7 +297,10 @@ clients.
 loader_network   services/network + net: URLLoader, HTTP, fetch security
                  policy (mixed content, Local Network Access), MIME
 loader_fetch     platform/loader/fetch: IResourceFetchEngine and its context,
-                 decode jobs (bitmap, video, web font, SVG-image documents), XHR
+                 document-scoped admission, cancellation and XHR
+decode/
+  loader_decode_base  IDecodeEngine, job submission, polling and completion wake
+  loader_decode       default bitmap, video, font and document image services
 loader           core/loader: FrameLoader/DocumentLoader, navigation, commit;
                  IFrameLoaderEngine → ILoaderEngine → IDocumentLoaderEngine
                  IDocumentParserEngine selects a resident ScriptableDocumentParser
@@ -314,6 +317,9 @@ Keep the stream, commit, parser, script and resource clients on that same
 instance. The context owns URL and policy, memory accounts and the decode
 wake slot. Page-wide services and image IDs survive document replacement.
 Only the loader family names the default ResourceFetcher and DecodeEngine.
+Keep `loader_fetch` and `loader_decode` independent. They share
+`loader_decode_base`. The standalone transport constructor lives in
+`loader::fetch`, where both defaults are available.
 `PageLoader::decoder` selects one `Rc<dyn IDecodeEngine>` per Page. Supply
 codec instances, raster service and the optional executor in
 `DecodeServices`. Use the context's typed operations. It guards ownership
@@ -353,8 +359,8 @@ downcast the parser services, pipeline or executor. The
 `<link>`/`<img>`/preload resource clients are the assembly crate
 `document_resources`. Outside `crates/loader` code names `loader` (its
 `fetch` and `network` topics), `html_parser` for fragment and SVG-document
-parsing, and the `image_decoders` codec root, never `loader_fetch` or
-`loader_network`; `tools/crate_ladder` (`loader_three_doors`) enforces it.
+parsing, and the `image_decoders` codec root. `tools/crate_ladder`
+(`loader_three_doors`) checks every package under `crates/loader`.
 The value roots `image_resource` and `navigation_history` live in `base/`.
 `ILoaderEngine` has three doors: `Apply(LoaderMutation) -> Vec<LoaderEffect>`
 for every outside input (each variant cites its Blink call),
