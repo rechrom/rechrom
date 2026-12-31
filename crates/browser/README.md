@@ -281,8 +281,8 @@ package exposes its API from `src/lib.rs`.
 | [document_mutations](document/document_mutations/src/lib.rs) | [html_parser](../loader/loading/document/parser/html_parser/src/markup.rs) | DOM and stylesheet effects, including resource requests and parse errors |
 | [document_animation](document/animation/document_animation/src/lib.rs) | [animation_events](document/animation/animation_events/src/lib.rs) | Style samples, live target filtering and ordered event delivery |
 | [animation_events](document/animation/animation_events/Cargo.toml) | `animation_data`, `dom` | A transition or animation event record for the target |
-| [document_scroll](document/scroll/document_scroll/src/lib.rs) | [scroll_events](document/scroll/scroll_events/src/lib.rs), `document_contracts` | Independently drained event targets and coalesced paint updates with their original offsets |
-| [scroll_events](document/scroll/scroll_events/Cargo.toml) | `dom` | Viewport targeting and one event per target per frame |
+| [document_scroll](document/scroll/document_scroll/src/lib.rs) | [scroll_events](document/scroll/scroll_events/src/lib.rs), `document_contracts` | One event per target in arrival order and a separate batch of paint updates with their original offsets |
+| [scroll_events](document/scroll/scroll_events/Cargo.toml) | `dom` | Viewport targeting and a per-notification admission decision |
 | [document_contracts](document/document_contracts/src/lib.rs) | Shared DOM, animation and layout types | The frame and Window interface, also used directly by `script_runner` |
 
 The frame owns the fourth constructor argument, `IAnimationEngine`. Its
@@ -333,15 +333,23 @@ Both `IDocumentScrollEngine::EventTarget` and `IScrollEventEngine::EventTarget`
 now receive the borrowed `&DOMNode` and the document node ID. A policy can
 return a different target or `None` to suppress a notification. Neither
 choice changes the paint update. Unchanged offsets skip target selection.
+For a resolved target or a direct notification, the document calls
+`IScrollEventEngine::ShouldEnqueue(node_id)` before borrowing its queue.
+This replaces `Enqueue(&mut Vec<u64>, node_id)`. The default admits all
+targets. Only `DocumentScrollEngine` appends events, keeps the first
+occurrence of each target and drains them in arrival order.
 The [layout clamp test](browser/src/page/layout_output_tests/document_assembly.rs)
 checks the event seen by script across two commits.
 
-The markup parser owns target validation, ShadowRoot and Range context
-selection and template insertion. The HTML parser borrows the context
-by node handle. The markup engine verifies the arena and node type of
-each result before replacing children. DOMParser builds a detached
-document with its own MIME type. Replacing either parser leaves navigation
-parsing unchanged.
+The markup parser selects the ShadowRoot or Range context. Its children
+return a `dom::Node` in the borrowed arena. `IMarkupParserEngine::Parse`
+also returns a single `dom::Node`. DOM chooses the insertion target from
+the request, including the contents of a template. Before a focus callback
+or a tree change it checks the returned fragment's identity, type and
+detachment. For DOMParser it checks the reserved document ID, type and
+MIME label. The same checks apply when the caller replaces the
+[entire markup parser](document/document/tests/owner_changes.rs).
+Navigation parsing remains independent.
 
 ```rust
 use browser::{DOMParserEngine, IHTMLFragmentParserEngine, MarkupParserEngine};
@@ -379,7 +387,7 @@ SVG image decoding retains its separate image document.
 
 For standalone hosts, `browser::dom_mutation` re-exports the script runner's
 exclusive-borrow helper. `DOM::ApplyMutationWithFragmentParser` now accepts
-a parser returning the target and fragment indices. Both borrowed and
+a parser returning `Result<dom::Node, DOMMutationError>`. Both borrowed and
 frame-owned arenas use the same validation and tree transaction.
 
 A streaming stylesheet reaches `IDocumentEngine::AppendStyleSheetTo`
@@ -395,19 +403,20 @@ vary the parsers and event delegates inside the default services.
 | --- | --- | --- |
 | `DocumentEngines::new` | One `Rc<dyn IDocumentEngine>` until replacement | The same arena for Frame and Window, plus effects and lifecycle invalidation |
 | `DocumentEngine::new` | Shared mutation and animation services, one scroll service per document | DOM effects, style and event decisions, and independent event and paint batches |
-| `DocumentMutationEngine::new` | One markup parser across commits | Checked indices or a DOM exception before replacement |
+| `DocumentMutationEngine::new` | One markup parser across commits | A fragment or detached document handle for DOM to validate before committing |
 | `MarkupParserEngine::new` | One fragment parser and one DOMParser | Nodes belonging to the borrowed arena |
 | `DOMParserEngine::new` | One HTML engine and an optional XML engine | Inert HTML written to the target, or a fresh XML parser bound to that target |
 | `DocumentAnimationEngine::new` | One CSS event builder | An event record for each surviving target |
-| `DocumentScrollEngine::new` | A shared policy and fresh queues after `for_document` | An optional event target and a coalesced queue, independent of paint updates |
+| `DocumentScrollEngine::new` | A shared policy and fresh queues after `for_document` | An optional event target and a decision for each candidate, independent of paint updates |
 
 #### Isolated document links
 
 The size probe exports `create`, `ready` and `destroy` for an
 `Rc<dyn IDocumentEngine>`, plus WASI startup and shared memory. It takes
-a live DOM handle and any external services from the caller. The baseline
-uses the monolithic document at `39f8e78c9`, including the separate
-animation packages. Both builds resolve the same external package versions.
+a live DOM handle and any external services from the caller. The first
+row records the earlier monolithic document measurement. To isolate the
+node and scroll interface changes, the probe also builds `1f6b1d788` and
+the current revision with the same external package versions.
 All 13 current link maps retain 23 document methods, including
 `DidLoadSVGResourceDocument` for external SVG use responses.
 
@@ -419,23 +428,26 @@ viewport changes, scroll markers and lifecycle invalidation.
 | Document composition | Raw bytes | Optimized bytes | Brotli bytes |
 | --- | ---: | ---: | ---: |
 | Defaults at `39f8e78c9` | 3,860,791 | 2,778,726 | 754,904 |
-| Current defaults | 3,852,636 | 2,776,083 | 756,299 |
-| External markup parser only | 3,176,816 | 2,244,402 | 619,512 |
-| External fragment parser only | 3,848,789 | 2,772,633 | 756,123 |
-| External DOMParser only | 3,493,980 | 2,494,507 | 686,744 |
-| External detached HTML parser only | 3,850,724 | 2,774,260 | 755,941 |
-| External XML parser only | 3,514,888 | 2,511,162 | 689,798 |
-| XML slot absent | 3,514,867 | 2,511,141 | 689,793 |
-| External CSS event delegate only | 3,852,482 | 2,775,944 | 756,131 |
-| External scroll event policy only | 3,852,451 | 2,775,286 | 756,769 |
-| Built-in mutations and parser only | 3,787,543 | 2,726,469 | 744,850 |
-| Built-in animation only | 632,392 | 405,757 | 99,546 |
-| Built-in scroll only | 550,981 | 310,087 | 71,154 |
-| All services external | 543,733 | 305,757 | 70,499 |
+| Defaults at `1f6b1d788` | 3,856,067 | 2,778,960 | 756,706 |
+| All services external at `1f6b1d788` | 544,835 | 306,752 | 70,532 |
+| Current defaults | 3,839,985 | 2,771,395 | 756,199 |
+| External markup parser only | 3,165,183 | 2,239,819 | 619,742 |
+| External fragment parser only | 3,836,078 | 2,767,881 | 755,538 |
+| External DOMParser only | 3,481,039 | 2,489,656 | 686,455 |
+| External detached HTML parser only | 3,838,016 | 2,769,508 | 755,823 |
+| External XML parser only | 3,498,913 | 2,503,740 | 689,745 |
+| XML slot absent | 3,498,892 | 2,503,719 | 689,277 |
+| External CSS event delegate only | 3,839,767 | 2,771,192 | 756,200 |
+| External scroll event policy only | 3,839,796 | 2,770,581 | 756,155 |
+| Built-in mutations and parser only | 3,775,348 | 2,722,713 | 744,072 |
+| Built-in animation only | 622,980 | 399,104 | 98,711 |
+| Built-in scroll only | 544,316 | 306,614 | 70,594 |
+| All services external | 537,040 | 302,235 | 69,817 |
 
-With all defaults the change from `39f8e78c9` measured -8,155 raw bytes,
--2,643 optimized bytes and +1,395 Brotli bytes. Each row links separately.
-The costs of individual choices can overlap.
+From `1f6b1d788`, the default changes are -16,082 raw bytes, -7,565
+optimized bytes and -507 Brotli bytes. With all services supplied by the
+caller, the corresponding changes are -7,795, -4,517 and -715 bytes.
+Each row links separately. The costs of individual choices can overlap.
 
 Rust 1.98.0 targeted `wasm32-wasip1-threads` with the WASI reactor,
 a 16 MiB stack, 16 codegen units, LTO off, panic abort, tail calls,
@@ -448,8 +460,9 @@ used opt-level 1. Shared dependencies used opt-level 0. Binaryen 134 ran
 Nine separate Wasm execution probes ran two document replacements each
 in Node 24.22.3. Eight cover the defaults, five individual parser
 substitutions, an absent XML engine and a scroll policy redirecting viewport
-events to the scroller. They check arena identity, mutation results, SVG
-completion, post-layout event targeting, coalescing and release.
+events to the scroller while declining a direct notification. They check
+arena identity, mutation results, SVG completion, post-layout event
+targeting, coalescing and release.
 
 The ninth passes all three services from the branch tests to the same
 constructor. It checks rejection followed by a literal fragment, opacity

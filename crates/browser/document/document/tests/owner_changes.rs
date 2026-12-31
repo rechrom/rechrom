@@ -133,3 +133,86 @@ fn animation_property_flags_invalidate_style_only_when_changed() {
         LifecycleInvalidation::NONE
     );
 }
+
+// Replace the entire markup engine. Validating just its built-in children
+// cannot protect the DOM transaction when this parser is selected.
+#[test]
+fn markup_replacement_rejects_foreign_fragments_and_missing_documents() {
+    use document::{DocumentComponents, DocumentMutationEngine, IMarkupParserEngine};
+    use dom::{
+        dom_mutation::{DOMMutation, DOMMutationError, DOMMutationType},
+        error::DOMExceptionKind,
+        Document, Node, DOM,
+    };
+    use std::{cell::RefCell, rc::Rc};
+
+    struct WrongResult(Node);
+    impl IMarkupParserEngine for WrongResult {
+        fn Parse(
+            &self,
+            doc: &mut Document,
+            request: &DOMMutation,
+        ) -> Result<Node, DOMMutationError> {
+            if request.mutation_type == DOMMutationType::kParseFromString {
+                return Ok(doc.RootHandle());
+            }
+            Ok(self.0)
+        }
+    }
+
+    let mut local = DOM::new();
+    let mut other = DOM::new();
+    let doc = local.GetDocumentMut();
+    let fragment = doc.CreateDocumentFragment();
+    let unrelated = doc.AppendText(fragment, "unrelated");
+    let foreign = other.GetDocumentMut().CreateDocumentFragment();
+    let supplied = other.GetDocument().NodeHandle(foreign);
+    assert_eq!(doc.Node(fragment).Id(), supplied.Id());
+    let parent = doc.CreateElementDefault(DOMNamespace::kHTML, "div".into());
+    let target = doc.CreateElementDefault(DOMNamespace::kHTML, "p".into());
+    doc.AppendChild(doc.Root(), parent);
+    doc.AppendChild(parent, target);
+    let old = doc.AppendText(target, "old");
+    let target_id = doc.Node(target).Id();
+    let engine = DocumentEngine::new(
+        Rc::new(RefCell::new(local)),
+        DocumentComponents {
+            mutations: Rc::new(DocumentMutationEngine::new(Box::new(WrongResult(supplied)))),
+            ..Default::default()
+        },
+    );
+
+    for mutation_type in [
+        DOMMutationType::kSetInnerHTML,
+        DOMMutationType::kSetOuterHTML,
+        DOMMutationType::kInsertAdjacentHTML,
+    ] {
+        let request = DOMMutation {
+            mutation_type,
+            target_node_id: target_id,
+            source_node_id: target_id,
+            value: "new".into(),
+            ..Default::default()
+        };
+        let error = engine.ApplyDOMMutation(&request).unwrap_err();
+        assert_eq!(error.kind, DOMExceptionKind::LogicError);
+        let owner = engine.borrow();
+        let doc = owner.GetDocument();
+        assert_eq!(doc.Node(parent).Children(), [target]);
+        assert_eq!(doc.Node(target).Children(), [old]);
+        assert_eq!(doc.Node(fragment).Children(), [unrelated]);
+    }
+
+    let request = DOMMutation::ParseFromString(
+        engine.borrow().GetDocument(),
+        "text/html",
+        "<p>new</p>".into(),
+        None,
+    );
+    let error = engine.ApplyDOMMutation(&request).unwrap_err();
+    assert_eq!(error.kind, DOMExceptionKind::LogicError);
+    assert_eq!(
+        engine.borrow().GetDocument().NextNodeId(),
+        request.child_node_id
+    );
+}

@@ -157,10 +157,9 @@ impl IDocumentMutationEngine for TextOnly {
                         message: "text-only document",
                     });
                 }
-                let target = tree.FindNodeById(request.target_node_id).unwrap();
                 let fragment = tree.CreateDocumentFragment();
                 tree.AppendText(fragment, &request.value);
-                Ok((target, fragment))
+                Ok(tree.NodeHandle(fragment))
             },
             turn,
         )

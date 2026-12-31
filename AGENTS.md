@@ -357,7 +357,11 @@ frame or commit shares its mutation and animation services and asks the
 selected scroll engine for empty queues. `DocumentMutationEngine::new(parser)`
 lends its markup parser to DOM mutations. The fragment parser and DOMParser
 are selected through `MarkupParserEngine::new(fragment, detached)` independently
-of navigation. `DOMParserEngine::new(html, xml)` fills a detached document
+of navigation. The markup parser returns one `dom::Node`. The DOM transaction
+checks the handle in its own arena and chooses the insertion target, including
+template contents. Check a detached document against its reserved ID, document
+class and MIME type even when the whole markup parser is replaced.
+`DOMParserEngine::new(html, xml)` fills a detached document
 through the supplied inert HTML parser or optional XML engine. Check XML
 availability before allocation. For XML only the root target installs the frame
 parser. Static external SVG use resources follow the document's selected
@@ -369,7 +373,9 @@ facade.
 asking `animation_events` to create each record. The frame owns the animation
 timeline and effects. Document packages depend on `animation_data` for the
 samples and events it delivers. The scroll engine shares its selected
-`scroll_events` policy across documents. Keep both queues
+`scroll_events` policy across documents. Ask `ShouldEnqueue(node_id)` before
+borrowing the event queue. Only the scroll engine deduplicates and appends
+targets in arrival order. Keep both queues
 in `DocumentScrollEngine` and preserve the original scroller for paint
 even when the event targets the Document. Layout reports clamping and
 anchoring through `Scroll().TakeScrollEventTargets()`. Release the Layout

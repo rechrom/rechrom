@@ -39,23 +39,13 @@ impl IMarkupParserEngine for MarkupParserEngine {
         &self,
         document: &mut Document,
         mutation: &DOMMutation,
-    ) -> Result<(usize, usize), DOMMutationError> {
+    ) -> Result<dom::Node, DOMMutationError> {
         if mutation.mutation_type == DOMMutationType::kParseFromString {
             let created = self.detached.ParseFromString(document, mutation)?;
-            let index = created
-                .Index(document)
-                .filter(|&index| {
-                    created.Id() == mutation.child_node_id
-                        && document.Node(index).Type() == DOMNodeType::kDocument
-                        && index != document.Root()
-                })
-                .ok_or(DOMException {
-                    kind: DOMExceptionKind::LogicError,
-                    message: "invalid DOMParser document",
-                })?;
-            return Ok((index, index));
+            mutation.ParsedNodeIndex(document, created)?;
+            return Ok(created);
         }
-        let Some(mut target) = document.FindNodeById(mutation.target_node_id) else {
+        let Some(target) = document.FindNodeById(mutation.target_node_id) else {
             return Err(DOMException {
                 kind: DOMExceptionKind::InvalidArgument,
                 message: "invalid innerHTML target",
@@ -85,21 +75,10 @@ impl IMarkupParserEngine for MarkupParserEngine {
         let context = document.NodeHandle(context);
         // Only a detached fragment from this arena may supply children.
         // Validate before normalizing a Range or replacing the target.
-        let fragment = self
+        let parsed = self
             .fragment
-            .ParseFragment(document, context, &mutation.value)?
-            .Index(document)
-            .filter(|&index| {
-                index != target
-                    && document.Node(index).Type() == DOMNodeType::kDocumentFragment
-                    && document.Node(index).Parent().is_none()
-                    && document.ShadowHost(index).is_none()
-                    && document.TemplateContents(target) != Some(index)
-            })
-            .ok_or(DOMException {
-                kind: DOMExceptionKind::LogicError,
-                message: "invalid parser fragment",
-            })?;
+            .ParseFragment(document, context, &mutation.value)?;
+        let fragment = mutation.ParsedNodeIndex(document, parsed)?;
         if contextual.is_some() {
             // fragment_parser.cc:314-328: pop <html> and <body> and remove
             // <head> (RemoveElementPreservingChildren), continuing with the
@@ -124,9 +103,6 @@ impl IMarkupParserEngine for MarkupParserEngine {
                 }
             }
         }
-        if let Some(contents) = document.TemplateContents(target) {
-            target = contents;
-        }
-        Ok((target, fragment))
+        Ok(parsed)
     }
 }

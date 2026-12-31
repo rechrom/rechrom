@@ -5,15 +5,16 @@ use dom::{
     Document,
 };
 
-/// Return the insertion target and fragment. For DOMParser both indices
-/// name the newly parsed document. An error must leave old children intact.
+/// Return the detached fragment or the DOMParser document with the reserved
+/// ID and requested MIME type. DOM owns the destination and checks the handle
+/// before replacing children. An error must leave old children intact.
 // Kept: the embedding selects the parser independently of navigation parsing.
 pub trait IMarkupParserEngine {
     fn Parse(
         &self,
         document: &mut Document,
         mutation: &DOMMutation,
-    ) -> Result<(usize, usize), DOMMutationError>;
+    ) -> Result<dom::Node, DOMMutationError>;
 }
 
 /// ParseHTMLFragmentInternal (fragment_parser.cc:49-81). The caller has

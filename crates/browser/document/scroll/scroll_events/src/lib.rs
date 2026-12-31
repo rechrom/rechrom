@@ -1,4 +1,4 @@
-//! Resolve a scroller to its event target and admit one event per frame.
+//! Resolve a scroller to its event target and decide which notifications to admit.
 //! The caller owns the queue and decides when to drain it.
 #![allow(non_snake_case)]
 use dom::persistent_document::DOMNode;
@@ -8,7 +8,12 @@ pub trait IScrollEventEngine {
     /// The document has already resolved the scroller. None suppresses
     /// only the event. The scroller still receives its paint update.
     fn EventTarget(&self, scroller: &DOMNode, document_id: u64) -> Option<u64>;
-    fn Enqueue(&self, targets: &mut Vec<u64>, node_id: u64);
+
+    /// Applies to direct notifications as well as resolved scrollers. Accept
+    /// every target by default. The document owns per-frame deduplication.
+    fn ShouldEnqueue(&self, _node_id: u64) -> bool {
+        true
+    }
 }
 
 #[derive(Default)]
@@ -24,13 +29,5 @@ impl IScrollEventEngine for ScrollEventEngine {
                 scroller.Id()
             },
         )
-    }
-
-    /// Document::EnqueueScrollEventForNode (document.cc:6609-6618)
-    /// enqueues at most one event per target per frame, in arrival order.
-    fn Enqueue(&self, targets: &mut Vec<u64>, node_id: u64) {
-        if !targets.contains(&node_id) {
-            targets.push(node_id);
-        }
     }
 }

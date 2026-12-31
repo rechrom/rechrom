@@ -60,11 +60,7 @@ impl IDOMParserEngine for DOMParserEngine {
         }
         // DocumentInit::ComputeDocumentType. Resolve availability before
         // consuming the ID reserved by the Window or resource client.
-        let kind = match mime_type {
-            "text/html" => DOMDocumentType::kHTML,
-            "image/svg+xml" => DOMDocumentType::kSVG,
-            _ => DOMDocumentType::kXML,
-        };
+        let kind = mutation.ParsedDocumentType();
         let xml = if kind == DOMDocumentType::kHTML {
             None
         } else {

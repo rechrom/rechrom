@@ -212,12 +212,15 @@ impl PersistentDocument {
     /// frame Document has a loader), else SuggestedMIMEType, else
     /// application/xml.
     pub fn ContentType(&self, document: usize) -> String {
+        self.ContentTypeStr(document).to_owned()
+    }
+    pub(crate) fn ContentTypeStr(&self, document: usize) -> &str {
         let metadata = self.document_metadata.get(&self.Node(document).Id());
         if let Some(mime_type) = metadata
             .and_then(|data| data.mime_type.as_deref())
             .filter(|mime_type| !mime_type.is_empty())
         {
-            return mime_type.to_owned();
+            return mime_type;
         }
         // Loader(): the frame Document's DocumentLoader. A loader that has
         // no committed response MIME type yet falls through to the
@@ -225,13 +228,13 @@ impl PersistentDocument {
         if let Some(data) = metadata.filter(|data| {
             document == self.Root() && data.loader_attached && !data.loader_mime_type.is_empty()
         }) {
-            return data.loader_mime_type.clone();
+            return &data.loader_mime_type;
         }
         let suggested = self.SuggestedMIMEType(document);
         if suggested.is_empty() {
-            "application/xml".to_owned()
+            "application/xml"
         } else {
-            suggested.to_owned()
+            suggested
         }
     }
     /// Document::SuggestedMIMEType (document.cc:2026-2042): an XMLDocument's

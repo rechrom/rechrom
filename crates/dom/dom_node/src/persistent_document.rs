@@ -13145,7 +13145,7 @@ impl DOM {
         parser: impl FnOnce(
             &mut PersistentDocument,
             &crate::dom_mutation::DOMMutation,
-        ) -> Result<(usize, usize), crate::dom_mutation::DOMMutationError>,
+        ) -> Result<crate::Node, crate::dom_mutation::DOMMutationError>,
     ) -> Result<(), crate::dom_mutation::DOMMutationError> {
         crate::tree_mutation::ApplyToTree(&mut self.document, mutation, parser)
     }

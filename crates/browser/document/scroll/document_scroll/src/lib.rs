@@ -86,7 +86,16 @@ impl IDocumentScrollEngine for DocumentScrollEngine {
     }
 
     fn EnqueueEvent(&self, node_id: u64) {
-        self.events.Enqueue(&mut self.targets.borrow_mut(), node_id);
+        // Document::EnqueueScrollEventForNode (document.cc:6609-6618) calls
+        // ScriptedAnimationController::EnqueuePerFrameEvent. Consult the policy
+        // before borrowing the queue, then keep the first event per target.
+        if !self.events.ShouldEnqueue(node_id) {
+            return;
+        }
+        let mut targets = self.targets.borrow_mut();
+        if !targets.contains(&node_id) {
+            targets.push(node_id);
+        }
     }
 
     fn HasEvents(&self) -> bool {

@@ -235,6 +235,6 @@ pub use crate::{IMarkupParserEngine, MarkupParserEngine};
 pub fn ParseInnerHTMLFragment(
     document: &mut PersistentDocument,
     mutation: &DOMMutation,
-) -> Result<(usize, usize), DOMMutationError> {
+) -> Result<dom::Node, DOMMutationError> {
     MarkupParserEngine::default().Parse(document, mutation)
 }

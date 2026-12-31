@@ -44,7 +44,9 @@ of the default, and injection means a selected instance reaches execution.
 The markup subtree belongs to the [resident document](../browser/README.md#document-services).
 The document mutation service supplies it independently of the frame
 loader. The HTML fragment parser borrows the chosen context. DOMParser
-creates a detached document in the same arena. The [Page tests](../browser/browser/src/page/layout_output_tests/document_assembly.rs)
+creates a detached document in the same arena. `IMarkupParserEngine::Parse`
+returns one `dom::Node`. DOM validates its identity before insertion or
+publishing a detached document. The [Page tests](../browser/browser/src/page/layout_output_tests/document_assembly.rs)
 exercise both instances across navigation. The detached parser accepts
 an inert HTML implementation and an optional XML engine. Both use a
 typed target in the calling arena. Navigation passes the frame root to

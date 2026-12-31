@@ -98,7 +98,7 @@ pub fn ApplyDOMMutation(
     parse_fragment: impl FnOnce(
         &mut PersistentDocument,
         &DOMMutation,
-    ) -> Result<(usize, usize), DOMMutationError>,
+    ) -> Result<crate::Node, DOMMutationError>,
 ) -> Result<DocumentEffects, DOMMutationError> {
     ApplyDOMMutationInTurn(owner, mutation, parse_fragment, None)
 }
@@ -114,7 +114,7 @@ pub fn ApplyDOMMutationInTurn(
     parse_fragment: impl FnOnce(
         &mut PersistentDocument,
         &DOMMutation,
-    ) -> Result<(usize, usize), DOMMutationError>,
+    ) -> Result<crate::Node, DOMMutationError>,
     turn: Option<&mut dyn MutationFocusTurn>,
 ) -> Result<DocumentEffects, DOMMutationError> {
     if mutation.mutation_type == DOMMutationType::kParseDocument {

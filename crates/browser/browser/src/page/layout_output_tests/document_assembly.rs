@@ -25,7 +25,8 @@ struct Calls {
     redirect: Cell<Option<u64>>,
     suppress: Cell<bool>,
     resolved: RefCell<Vec<u64>>,
-    enqueued: RefCell<Vec<u64>>,
+    candidates: RefCell<Vec<u64>>,
+    decline: Cell<Option<u64>>,
 }
 
 struct Parser(MarkupParserEngine, Rc<Calls>);
@@ -35,7 +36,7 @@ impl IMarkupParserEngine for Parser {
         &self,
         document: &mut Document,
         mutation: &DOMMutation,
-    ) -> Result<(usize, usize), DOMMutationError> {
+    ) -> Result<dom::Node, DOMMutationError> {
         self.1.parses.borrow_mut().push(document.RootHandle());
         self.0.Parse(document, mutation)
     }
@@ -175,9 +176,9 @@ impl IScrollEventEngine for Calls {
             .map(|target| self.redirect.get().unwrap_or(target))
     }
 
-    fn Enqueue(&self, targets: &mut Vec<u64>, node_id: u64) {
-        self.enqueued.borrow_mut().push(node_id);
-        ScrollEventEngine.Enqueue(targets, node_id);
+    fn ShouldEnqueue(&self, node_id: u64) -> bool {
+        self.candidates.borrow_mut().push(node_id);
+        self.decline.get() != Some(node_id)
     }
 }
 
@@ -448,9 +449,9 @@ fn child_frame_inherits_the_parser_and_owns_its_scroll_queue() {
         assert_eq!(calls.parses.borrow().last(), Some(&root));
         assert_eq!(calls.contexts.borrow().last().unwrap().Id(), target);
         assert!(calls.detached.borrow().is_empty());
-        let before = calls.enqueued.borrow().len();
+        let before = calls.candidates.borrow().len();
         child.document.EnqueueScrollEventForScroller(target);
-        assert_eq!(calls.enqueued.borrow().len(), before + 1);
+        assert_eq!(calls.candidates.borrow().len(), before + 1);
         assert!(!page.MainDocument().document.HasPendingScrollEvents());
         let owner = child.document.borrow();
         let tree = owner.GetDocument();
@@ -485,7 +486,7 @@ fn frame_scroll_and_animation_use_separate_document_state() {
                 let tree = owner.GetDocument();
                 tree.Node(tree.Root()).Id()
             };
-            calls.enqueued.borrow_mut().clear();
+            calls.candidates.borrow_mut().clear();
             calls.resolved.borrow_mut().clear();
             calls.redirect.set(Some(root));
             for _ in 0..2 {
@@ -497,14 +498,25 @@ fn frame_scroll_and_animation_use_separate_document_state() {
                 });
             }
             assert_eq!(&*calls.resolved.borrow(), &[node_id]);
-            assert_eq!(&*calls.enqueued.borrow(), &[root]);
+            assert_eq!(&*calls.candidates.borrow(), &[root]);
             owner.document.EnqueueScrollEventForScroller(node_id);
             assert_eq!(owner.document.TakePendingScrollEvents(), [root]);
             calls.redirect.set(None);
             owner.document.DidCompositorScroll(node_id, offset, offset);
             assert!(!owner.document.HasPendingScrollEvents());
-            assert_eq!(&*calls.enqueued.borrow(), &[root, root]);
+            assert_eq!(&*calls.candidates.borrow(), &[root, root]);
             assert_eq!(&*calls.resolved.borrow(), &[node_id, node_id]);
+            // Declining one direct notification must preserve earlier events.
+            // A later duplicate cannot move the first target to the end.
+            owner.document.EnqueueScrollEventForNode(root);
+            calls.decline.set(Some(node_id));
+            owner.document.EnqueueScrollEventForNode(node_id);
+            assert_eq!(owner.document.TakePendingScrollEvents(), [root]);
+            calls.decline.set(None);
+            for id in [node_id, root, node_id] {
+                owner.document.EnqueueScrollEventForNode(id);
+            }
+            assert_eq!(owner.document.TakePendingScrollEvents(), [node_id, root]);
             let batch = owner.document.TakePendingScrollUpdates();
             assert!(batch.compositor_owned);
             assert_eq!(batch.updates.len(), 1);
@@ -585,7 +597,7 @@ fn layout_clamps_use_the_selected_scroll_policy_and_dispatch_in_the_window() {
             // The event policy can suppress a notification without losing the
             // dirty scroller. Layout will publish its final offset below.
             calls.resolved.borrow_mut().clear();
-            calls.enqueued.borrow_mut().clear();
+            calls.candidates.borrow_mut().clear();
             calls.suppress.set(true);
             page.state.MainFrame().SetScrollOffset(ScrollMutation {
                 target_node_id: node_id,
@@ -612,7 +624,7 @@ fn layout_clamps_use_the_selected_scroll_policy_and_dispatch_in_the_window() {
             "#,
             );
             assert_eq!(&*calls.resolved.borrow(), &[node_id, node_id]);
-            assert_eq!(&*calls.enqueued.borrow(), &[root]);
+            assert_eq!(&*calls.candidates.borrow(), &[root]);
             assert!(!doc.document.HasPendingScrollUpdates());
             let window = page.state.MainFrame().DomWindow().unwrap();
             assert!(window.DispatchScrollEvents());

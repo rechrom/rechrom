@@ -70,7 +70,13 @@ fn detached_document_must_match_the_reserved_id_in_the_same_arena() {
     let wrong = document.CreateXMLDocument(DOMDocumentType::kHTML);
     let handle = other.NodeHandle(foreign);
     assert_eq!(document.Node(created).Id(), handle.Id());
-    for invalid in [handle, document.NodeHandle(wrong)] {
+    // Even the reserved ID must not publish a different MIME type.
+    document.SetMimeType(created, "text/xml".into());
+    for invalid in [
+        handle,
+        document.NodeHandle(wrong),
+        document.NodeHandle(created),
+    ] {
         let parser = MarkupParserEngine::new(
             Box::new(HTMLFragmentParserEngine),
             Box::new(Supplied(invalid)),

@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use crate::error::{DOMException, DOMExceptionKind};
 use crate::persistent_document::{
-    DOMAttribute, DOMNamespace, DOMNodeType, DOMShadowRootMode, DOMSlotAssignmentMode,
-    PersistentDocument,
+    DOMAttribute, DOMDocumentType, DOMNamespace, DOMNodeType, DOMShadowRootMode,
+    DOMSlotAssignmentMode, PersistentDocument,
 };
 
 /// Existing DOM exception categories exposed through the mutation facade.
@@ -288,6 +288,56 @@ impl DOMMutation {
             utf16_value,
             ..Default::default()
         }
+    }
+
+    /// DocumentInit::ComputeDocumentType for DOMParser's supported MIME types.
+    pub fn ParsedDocumentType(&self) -> DOMDocumentType {
+        match self.name.as_str() {
+            "text/html" => DOMDocumentType::kHTML,
+            "image/svg+xml" => DOMDocumentType::kSVG,
+            _ => DOMDocumentType::kXML,
+        }
+    }
+
+    /// Resolve a parser's handle only in the caller's live arena. The markup
+    /// engine checks its children before Range normalization. DOM repeats the
+    /// check at commit because the embedding may replace that entire engine.
+    pub fn ParsedNodeIndex(
+        &self,
+        document: &PersistentDocument,
+        parsed: crate::Node,
+    ) -> Result<usize, DOMMutationError> {
+        let index = parsed.Index(document);
+        if self.mutation_type == DOMMutationType::kParseFromString {
+            // DOMParser::ParseFromStringWithoutTrustedTypes (dom_parser.cc:34-61).
+            return index
+                .filter(|&i| {
+                    parsed.Id() == self.child_node_id
+                        && i != document.Root()
+                        && document.Node(i).Type() == DOMNodeType::kDocument
+                        && document.DocumentType(i) == self.ParsedDocumentType()
+                        && document.ContentTypeStr(i) == self.name
+                })
+                .ok_or(DOMException {
+                    kind: DOMExceptionKind::LogicError,
+                    message: "invalid DOMParser document",
+                });
+        }
+        index
+            .filter(|&i| {
+                document.Node(i).Type() == DOMNodeType::kDocumentFragment
+                    && document.Node(i).Parent().is_none()
+                    && document.ShadowHost(i).is_none()
+                    && document
+                        .FindNodeById(self.target_node_id)
+                        .is_some_and(|target| {
+                            target != i && document.TemplateContents(target) != Some(i)
+                        })
+            })
+            .ok_or(DOMException {
+                kind: DOMExceptionKind::LogicError,
+                message: "invalid parser fragment",
+            })
     }
 }
 
