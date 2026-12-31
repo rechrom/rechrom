@@ -224,6 +224,112 @@ fn external_run_loop_keeps_the_document_and_surface_across_suspension() {
     exercise_window(Options::default(), 0, 1);
 }
 
+#[test]
+fn external_impl_reuses_and_releases_the_supplied_tile_receiver() {
+    use browser::raster_engines::{ITilePlaybackEngine, RasterPlayback, TileTarget};
+    use std::sync::{
+        atomic::{AtomicU8, Ordering},
+        OnceLock,
+    };
+
+    // The factory is a function pointer. Only the impl-side instance should
+    // see both paints, even though the window and Page also request engines.
+    static RELEASED: OnceLock<mpsc::Sender<()>> = OnceLock::new();
+    struct Tiles {
+        inner: Arc<dyn ITilePlaybackEngine>,
+        paints: AtomicU8,
+    }
+    impl ITilePlaybackEngine for Tiles {
+        fn Raster(
+            &self,
+            request: RasterPlayback<'_, '_>,
+            target: TileTarget<'_>,
+        ) -> io::Result<()> {
+            let size = target.size();
+            let format = target.format();
+            let color_space = target.color_space().clone();
+            let pixels = target.into_pixels();
+            self.inner.Raster(
+                request,
+                TileTarget::new(size, format, &color_space, pixels)?,
+            )?;
+
+            // Distinguish these pixels from default playback in the final
+            // window buffer. All four colors are invariant under R/B swizzle.
+            let mut paints = 0;
+            for pixel in pixels.chunks_exact_mut(4) {
+                if pixel == [255, 0, 255, 255] {
+                    pixel.copy_from_slice(&[192, 32, 192, 255]);
+                    paints |= 1;
+                } else if pixel == [0, 255, 0, 255] {
+                    pixel.copy_from_slice(&[24, 128, 24, 255]);
+                    paints |= 2;
+                }
+            }
+            self.paints.fetch_or(paints, Ordering::Relaxed);
+            Ok(())
+        }
+    }
+    impl Drop for Tiles {
+        fn drop(&mut self) {
+            if *self.paints.get_mut() == 3 {
+                let _ = RELEASED.get().unwrap().send(());
+            }
+        }
+    }
+    let (send, released) = mpsc::channel();
+    RELEASED.set(send).unwrap();
+    let mut options = Options {
+        address: concat!(
+            "data:text/html,<!doctype html><style>body{margin:0}",
+            "div{width:240px;height:120px;background:magenta;box-shadow:2px 1px 1px black}",
+            "@media(device-width:700px){div{background:lime}}</style><div></div>"
+        )
+        .into(),
+        ..Options::default()
+    };
+    options.compositor.raster = |fonts, allocator| {
+        let mut components = browser::default_raster_components(fonts);
+        components.playback = Arc::new(Tiles {
+            inner: components.playback,
+            paints: AtomicU8::new(0),
+        });
+        browser::NewPageRasterEngine(components, allocator)
+    };
+    let (send, pixels) = mpsc::channel();
+    let EmbeddedWindow {
+        mut app,
+        events,
+        width,
+        metrics,
+        ..
+    } = attach_window(
+        options,
+        platform_system::options(),
+        1,
+        400,
+        Target {
+            format: PixelFormat::Rgba8888,
+            on_frame: Arc::new(move |buffer| {
+                let _ = send.send(Samples::read(buffer, 48).content);
+            }),
+        },
+    );
+    wait_for_frame(&mut app, &events, &pixels, "injected tile", |p| {
+        *p == [192, 32, 192]
+    });
+    app.handle_event(&Window, WindowEvent::Suspended);
+    width.set(700);
+    app.handle_event(&Window, WindowEvent::Resumed(metrics));
+    wait_for_frame(&mut app, &events, &pixels, "repainted tile", |p| {
+        *p == [24, 128, 24]
+    });
+    assert!(released.try_recv().is_err());
+    app.handle_event(&Window, WindowEvent::Exiting);
+    app.finish().unwrap();
+    released.recv_timeout(Duration::from_secs(12)).unwrap();
+}
+
 fn viewport_window(
     options: Options,
 ) -> (
