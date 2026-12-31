@@ -1915,13 +1915,32 @@ fn to_js_value(
             // directly as the wrapper target instead of creating a second
             // object and a cycle for every Node (DOMDataStore inline storage).
             let mut cells = Vec::new();
-            let target = if managed {
+            let cell = if managed {
                 state.borrow_mut().host_graph.Cell(ctx, o.id, &mut cells)?
             } else {
                 ctx.new_object()
             };
             let host = host_namespaces::ObjectHost(state, o.id);
             let ordinary = host.borrow().UsesOrdinaryProperties(o.id);
+            let html_dda = !ordinary && host.borrow().IsHTMLDDA(o.id);
+            let target = if html_dda {
+                // HTMLAllCollection::item (html_all_collection.cc:44-61)
+                // is also the legacy caller. Trace the original host cell
+                // from the callable, and the public wrapper from that cell.
+                let callable = ctx.new_host_function(
+                    HostFunction {
+                        state: state.clone(),
+                        action: Action::Method(HostMethodRef { receiver: o.id, name: "item".into() }),
+                    },
+                    vec![Value::Object(cell.clone())],
+                    "",
+                    0,
+                );
+                ctx.prepare_html_dda(&callable, &cell)?;
+                callable
+            } else {
+                cell.clone()
+            };
             let object = if ordinary {
                 // Ordinary host wrappers resolve installed/author descriptors
                 // directly in the engine, as Blink's V8 instance templates do.
@@ -1938,7 +1957,11 @@ fn to_js_value(
                     let callback = function(ctx, state, action, name, length);
                     ctx.define_value(&handler, name, callback, PropFlags::C_W_E);
                 }
-                ctx.new_proxy(target.clone(), handler)?
+                let wrapper = ctx.new_proxy(target.clone(), handler)?;
+                if html_dda {
+                    ctx.mark_html_dda(&wrapper);
+                }
+                wrapper
             };
             {
                 let mut state = state.borrow_mut();
@@ -1968,7 +1991,7 @@ fn to_js_value(
             }
             host_namespaces::RegisterWrapper(state, &object, o.id);
             if managed {
-                let attached = host_graph::AttachWrapper(ctx, &object, &target);
+                let attached = host_graph::AttachWrapper(ctx, &object, &cell);
                 if let Err(error) = attached {
                     let mut state = state.borrow_mut();
                     if let Some(old) = state.wrappers.remove(&o.id) {

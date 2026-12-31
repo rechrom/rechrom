@@ -49,6 +49,41 @@ impl DOMJavaScriptBindings {
             arguments,
         )
     }
+    // HTMLAllCollection::item, AnonymousIndexedGetter and NamedGetter
+    // (html_all_collection.cc:44-79). Only multiple matches need a cached
+    // live collection. Do not retain arbitrary property misses.
+    pub(super) fn DocumentAllItem(&self, root: HostObjectId, key: &str, indexed: bool) -> HostResult {
+        let none = || Self::value(HostValue::Null(JavaScriptNull));
+        if key.is_empty() {
+            return none();
+        }
+        if indexed {
+            if let Ok(index) = key.parse::<u32>() {
+                if index != u32::MAX && index.to_string() == key {
+                    let all = self.collection(root, "all", "");
+                    let collections = self.collections.borrow();
+                    let Some(collection) = collections.get(&all.id) else { return none() };
+                    let nodes = self.collection_nodes(collection);
+                    return nodes.get(index as usize).map_or_else(none, |&id| {
+                        Self::value(HostValue::Object(HostObjectRef { id }))
+                    });
+                }
+            }
+        }
+        let matches = NodeCollection {
+            root,
+            kind: "documentAllNamedItems".into(),
+            query: key.into(),
+            snapshot: Vec::new(),
+            membership_cache: RefCell::new(None),
+        };
+        match &*self.collection_nodes(&matches) {
+            [] => none(),
+            &[id] => Self::value(HostValue::Object(HostObjectRef { id })),
+            _ => Self::value(HostValue::Object(self.collection(root, &matches.kind, key))),
+        }
+    }
+
     // cpp: webapi/dom_bindings.cc:990-1006
     pub(super) fn collection(&self, root: HostObjectId, kind: &str, query: &str) -> HostObjectRef {
         if kind != "snapshot" {

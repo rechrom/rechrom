@@ -757,6 +757,9 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
     ) -> HostResult {
         self.invoke(call, Some(runtime))
     }
+    fn IsHTMLDDA(&self, id: u64) -> bool {
+        self.dom.borrow().IsHTMLDDA(id)
+    }
     fn UsesOrdinaryProperties(&self, id: u64) -> bool {
         // Window still supplies Document's location/URL/cookie/domain access
         // through property interception. Its other DOM wrappers use the

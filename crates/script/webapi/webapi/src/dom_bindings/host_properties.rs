@@ -65,7 +65,8 @@ impl DOMJavaScriptBindings {
                     |callback| Self::value(HostValue::JavaScriptFunction(callback)),
                 );
         }
-        if let Some(collection) = self.collections.borrow().get(&receiver) {
+        let collections = self.collections.borrow();
+        if let Some(collection) = collections.get(&receiver) {
             // HTMLOptionsCollection's own operations live on its generated
             // prototype.
             if collection.kind == "options" && matches!(member, "add" | "remove" | "selectedIndex") {
@@ -88,6 +89,18 @@ impl DOMJavaScriptBindings {
                     receiver,
                     name: member.into(),
                 }));
+            }
+            // HTMLAllCollection has a named property getter in addition
+            // to the indexed getter. A miss falls through to the prototype.
+            if collection.kind == "all" && member != "length" {
+                let root = collection.root;
+                drop(collections);
+                let result = self.DocumentAllItem(root, member, true);
+                return if matches!(result.value, HostValue::Null(_)) {
+                    Self::unhandled()
+                } else {
+                    result
+                };
             }
             let nodes = self.collection_nodes(collection);
             let interface = CollectionDispatchInterface(&collection.kind);
@@ -121,6 +134,7 @@ impl DOMJavaScriptBindings {
             }
             return Self::unhandled();
         }
+        drop(collections);
         // cpp: webapi/dom_bindings.cc:301-322
         if receiver == 0 {
             // cpp: webapi/dom_bindings.cc:302-309
@@ -480,6 +494,7 @@ pub(super) fn is_method(node_type: DOMNodeType, member: &str) -> bool {
 /// elements' HTMLFormControlsCollection, or an HTMLCollection.
 pub(super) fn CollectionInterfaceName(kind: &str) -> &'static str {
     match kind {
+        "all" => "HTMLAllCollection",
         "options" => "HTMLOptionsCollection",
         "formControls" => "HTMLFormControlsCollection",
         "snapshot" | "childNodes" | "labels" | "getElementsByName" => "NodeList",

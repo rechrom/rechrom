@@ -345,7 +345,12 @@ impl Emitter<'_> {
             }
             _ => None,
         });
-        if iterable.is_none() && indexed_getter.is_some_and(|n| self.MemberBound(name, n).is_some()) {
+        // HTMLAllCollection's indexed getter is anonymous and handled by
+        // the property interceptor. Its public item() also accepts names.
+        if iterable.is_none() && indexed_getter.is_some_and(|n| {
+            self.MemberBound(name, n).is_some()
+                || (n == "AnonymousIndexedGetter" && self.MemberBound(name, "item").is_some())
+        }) {
             let _ = writeln!(
                 out,
                 "Object.defineProperty(P, Symbol.iterator, {{value: Array.prototype.values, writable: true, configurable: true}});"

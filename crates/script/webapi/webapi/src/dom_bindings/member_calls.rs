@@ -268,7 +268,21 @@ impl DOMJavaScriptBindings {
                     |callback| Self::value(HostValue::JavaScriptFunction(callback)),
                 );
         }
-        if let Some(collection) = self.collections.borrow().get(&receiver) {
+        let collections = self.collections.borrow();
+        if let Some(collection) = collections.get(&receiver) {
+            if collection.kind == "all" && matches!(member, "item" | "namedItem") {
+                let root = collection.root;
+                drop(collections);
+                let key = match arguments.first() {
+                    Some(HostValue::String(name)) => name.clone(),
+                    Some(HostValue::String16(name)) => String::from_utf16_lossy(name),
+                    Some(HostValue::Number(index)) => index.to_string(),
+                    Some(HostValue::Boolean(value)) => value.to_string(),
+                    Some(HostValue::Null(_)) => "null".to_owned(),
+                    _ => return Self::value(HostValue::Null(JavaScriptNull)),
+                };
+                return self.DocumentAllItem(root, &key, member == "item");
+            }
             // NodeList / HTMLCollection item and namedItem: the generated
             // members over the collection's members (`collection_binding`).
             let nodes = self.collection_nodes(collection);
@@ -277,6 +291,7 @@ impl DOMJavaScriptBindings {
                 .DispatchCollection(interface, &nodes, IDLOperation::Call, member, arguments)
                 .unwrap_or_else(|| Self::type_error("unknown collection method"));
         }
+        drop(collections);
         // cpp: webapi/dom_bindings.cc:737-759
         if receiver == 0 {
             return match member {

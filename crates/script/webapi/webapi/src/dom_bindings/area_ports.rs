@@ -176,6 +176,7 @@ impl webapi_dom::bindings::NodeBindingHost for DOMJavaScriptBindings {
         let kind = match collection {
             LiveCollectionKind::ChildNodes => "childNodes",
             LiveCollectionKind::Children => "children",
+            LiveCollectionKind::All => "all",
             LiveCollectionKind::Images => "images",
             LiveCollectionKind::Embeds => "embeds",
             LiveCollectionKind::Links => "links",

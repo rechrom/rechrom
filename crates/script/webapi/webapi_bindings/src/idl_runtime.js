@@ -124,7 +124,9 @@ const attributeString = String, attributeTypeError = TypeError;
 // every attempted invocation, and changing a prototype never grants a brand.
 const interfaceBrands = new Map();
 function hasInterface(receiver, name) {
-  if ((typeof receiver !== 'object' || receiver === null) && typeof receiver !== 'function') return false;
+  // [[IsHTMLDDA]] changes typeof, but the native receiver is still an object.
+  if (receiver === null || (typeof receiver !== 'object' && typeof receiver !== 'function'
+      && !(typeof receiver === 'undefined' && receiver !== undefined))) return false;
   let branded = interfaceBrands.get(name);
   if (branded?.has(receiver)) return true;
   if (!hostHasInterface(receiver, name)) return false;

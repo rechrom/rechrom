@@ -1010,6 +1010,10 @@ pub trait JavaScriptHostBindings {
     ) -> HostResult {
         self.Invoke(call)
     }
+    /// The legacy callable collection with ECMAScript [[IsHTMLDDA]] semantics.
+    fn IsHTMLDDA(&self, _id: HostObjectId) -> bool {
+        false
+    }
     /// True when installed JavaScript descriptors implement all property
     /// semantics. Such host wrappers are ordinary objects; indexed/named or
     /// otherwise intercepted objects keep the engine's host traps.

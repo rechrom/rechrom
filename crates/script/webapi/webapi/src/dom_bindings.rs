@@ -605,6 +605,10 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
         self.InvokeHost(call)
     }
 
+    fn IsHTMLDDA(&self, id: HostObjectId) -> bool {
+        self.collections.borrow().get(&id).is_some_and(|collection| collection.kind == "all")
+    }
+
     fn UsesOrdinaryProperties(&self, id: HostObjectId) -> bool {
         self.UsesOrdinaryHostProperties(id)
     }

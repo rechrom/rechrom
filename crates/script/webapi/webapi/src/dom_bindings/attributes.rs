@@ -453,7 +453,7 @@ impl DOMJavaScriptBindings {
         // members): a live collection of the facade's table.
         if matches!(
             interface,
-            "NodeList" | "HTMLCollection" | "HTMLOptionsCollection" | "HTMLFormControlsCollection"
+            "NodeList" | "HTMLCollection" | "HTMLAllCollection" | "HTMLOptionsCollection" | "HTMLFormControlsCollection"
         ) {
             return self.collections.borrow().get(&receiver).is_some_and(|collection| {
                 let name = CollectionInterfaceName(&collection.kind);
@@ -672,6 +672,18 @@ impl DOMJavaScriptBindings {
     ) -> HostResult {
         if operation == "__domHasInterface" {
             let implements = match arguments {
+                // V8PerIsolateData::HasInstance (v8_per_isolate_data.cc:236-254)
+                // tests the native receiver, even when the method comes from
+                // another same-origin Window. The generated History member
+                // enters the receiver's namespace for the actual operation
+                // (history.cc:242-307). Never resolve its id in this Window.
+                [value @ HostValue::Retained(..), HostValue::String(interface), ..]
+                    if interface == "History" =>
+                {
+                    webapi_bindings::native_reference::RetainedNativeOwner::<
+                        interaction::navigation::History,
+                    >(value).is_some()
+                }
                 // A node of another Document (a same-origin frame's): one
                 // heap in Blink, so V8Node::HasInstance accepts it and the
                 // member runs its cross-document algorithm

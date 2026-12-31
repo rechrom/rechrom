@@ -113,6 +113,7 @@ pub fn CollectionMembers<'a>(
         collection.kind.as_str(),
         "childNodes"
             | "children"
+            | "all"
             | "getElementsByTagName"
             | "getElementsByTagNameNS"
             | "getElementsByClassName"
@@ -148,7 +149,17 @@ pub fn CollectionMembers<'a>(
             let element = node.Type() == DOMNodeType::kElement;
             let matched = match collection.kind.as_str() {
                 "childNodes" => true,
-                "children" => element,
+                "children" | "all" => element,
+                // DocumentAllNameCollection::ElementMatches
+                // (document_all_name_collection.cc:18-43).
+                "documentAllNamedItems" => {
+                    element && (node.FindAttribute("id").is_some_and(|id| id.value == collection.query)
+                        || (node.Namespace() == DOMNamespace::kHTML
+                            && matches!(node.Name(), "a" | "button" | "embed" | "form" | "frame"
+                                | "frameset" | "iframe" | "img" | "input" | "map" | "meta"
+                                | "object" | "select" | "textarea")
+                            && node.FindAttribute("name").is_some_and(|name| name.value == collection.query)))
+                }
                 "getElementsByTagName" => {
                     element
                         && (collection.query == "*"

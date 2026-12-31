@@ -2066,6 +2066,25 @@ impl Context {
             n > 0
         }
     }
+    // An HTMLAllCollection has [[Call]] but no own Function name/length.
+    // Start with the cell's ordinary prototype for interface installation.
+    pub fn prepare_html_dda(&mut self, target: &JsObject, cell: &JsObject) -> JsResult<()> {
+        unsafe {
+            let ctx = self.owner.ctx;
+            let prototype = JS_GetPrototype(ctx, cell.0.raw);
+            let result = JS_SetPrototype(ctx, target.0.raw, prototype);
+            JS_FreeValue(ctx, prototype);
+            if result < 0 || JS_DeleteProperty(ctx, target.0.raw, quickjs::quickjs_atom::JS_ATOM_name, 0) < 0
+                || JS_DeleteProperty(ctx, target.0.raw, quickjs::quickjs_atom::JS_ATOM_length, 0) < 0
+            {
+                return Err(self.take_exception());
+            }
+        }
+        Ok(())
+    }
+    pub fn mark_html_dda(&self, object: &JsObject) {
+        unsafe { JS_SetIsHTMLDDA(self.owner.ctx, object.0.raw) }
+    }
     pub fn new_proxy(&mut self, target: JsObject, handler: JsObject) -> JsResult<JsObject> {
         self.validate_value(&Value::Object(target.clone()))?;
         self.validate_value(&Value::Object(handler.clone()))?;

@@ -169,6 +169,7 @@ pub enum LiveCollectionKind {
     Forms,
     Scripts,
     Anchors,
+    All,
 }
 
 /// A node member whose work runs with the document borrow released and
@@ -2054,6 +2055,10 @@ impl DocumentImpl for NodeBinding<'_> {
     // The Document's [SameObject] HTMLCollection attributes (document.cc
     // Document::images / embeds / links / forms / scripts / anchors;
     // plugins is [ImplementedAs=embeds]).
+    // Document::all (document.cc:7923-7925).
+    fn all(&self) -> IDLResult<HostObjectRef> {
+        self.LiveCollection(LiveCollectionKind::All)
+    }
     fn images(&self) -> IDLResult<HostObjectRef> {
         self.LiveCollection(LiveCollectionKind::Images)
     }

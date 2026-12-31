@@ -210,7 +210,7 @@ fn main() {
                 // document borrow released (open(url, name, features) is
                 // LocalDOMWindow::open, answered natively).
                 "children", "images", "embeds", "plugins", "links", "forms", "scripts",
-                "anchors", "activeElement", "currentScript", "implementation", "getSelection",
+                "anchors", "all", "activeElement", "currentScript", "implementation", "getSelection",
                 "createRange", "createTreeWalker", "createNodeIterator", "write", "writeln",
                 "createEvent", "open", "close",
                 // DocumentFullscreen's attributes over the Document's
@@ -257,6 +257,13 @@ fn main() {
             interface: "HTMLCollection",
             native: &["length", "item", "namedItem"],
             host: &[],
+        },
+        Binding {
+            // The legacy caller and named getter share the live collection
+            // table (html_all_collection.cc:44-79).
+            interface: "HTMLAllCollection",
+            native: &[],
+            host: &["length", "item", "namedItem"],
         },
         Binding {
             interface: "MathMLElement",
