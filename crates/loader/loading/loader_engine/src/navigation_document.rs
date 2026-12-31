@@ -6,45 +6,15 @@
 //! The Document crosses as its shared `Rc<RefCell<DOM>>` owner (boundary 1);
 //! the host wraps that same owner in its document engine.
 use loader_document_base::{
-    StaticDocumentWindowChoice, StaticDocumentWindowDisposition, StaticDocumentWindowReuseFacts,
+    StaticDocumentWindowChoice, StaticDocumentWindowReuseFacts,
 };
-use dom::frame_owner_loading::FrameOwnerPolicy;
+use loader_engine_base::{ChildFrameOwner, NavigationDocument};
 use dom::persistent_document::PersistentDocument;
 use dom::DOM;
 use std::{
     cell::RefCell,
-    rc::{Rc, Weak},
+    rc::Rc,
 };
-
-/// The Document a navigation commits, with its Window decision.
-pub struct NavigationDocument {
-    pub document: Rc<RefCell<DOM>>,
-    pub window_choice: StaticDocumentWindowChoice,
-    /// The committed Window's credentialless state (the owner's
-    /// `credentialless` attribute at commit; always false for the outermost
-    /// frame). DocumentLoader::ShouldReuseDOMWindow compares it
-    /// (`window_anonymous_matching`).
-    pub credentialless: bool,
-}
-
-impl NavigationDocument {
-    pub fn ReusesInitialWindow(&self) -> bool {
-        self.window_choice.Disposition() == StaticDocumentWindowDisposition::ReuseInitialWindow
-    }
-}
-
-/// A child frame's owner facts its FrameLoader reads at commit
-/// (frame_loader.cc: `frame_->Owner()`'s policy and `frame_->Tree().Parent()`'s
-/// Document, which the child's security context inherits from).
-#[derive(Clone)]
-pub struct ChildFrameOwner {
-    /// The frame owner element in the parent Document.
-    pub owner: dom::Node,
-    /// The owner's sandbox, container and required document policy.
-    pub policy: FrameOwnerPolicy,
-    /// The parent frame's current Document.
-    pub parent: Weak<RefCell<DOM>>,
-}
 
 /// HTMLIFrameElement's `credentialless` attribute (html_iframe_element.cc
 /// ParseAttribute → credentialless_), read from the parent Document when the

@@ -3160,8 +3160,10 @@ dependencies = [
  "loader_document",
  "loader_document_base",
  "loader_engine",
+ "loader_engine_base",
  "loader_fetch",
  "loader_fetch_base",
+ "loader_frame_base",
  "loader_network",
  "navigation_history",
  "weborigin",
@@ -3228,6 +3230,17 @@ dependencies = [
  "browser_tracing",
  "dom",
  "loader_document_base",
+ "loader_engine_base",
+ "loader_fetch_base",
+ "loader_network_base",
+]
+
+[[package]]
+name = "loader_engine_base"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "loader_document_base",
  "loader_fetch_base",
  "loader_network_base",
 ]
@@ -3261,6 +3274,17 @@ dependencies = [
  "memory_allocator",
  "web_font",
  "weborigin",
+]
+
+[[package]]
+name = "loader_frame_base"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "loader_document_base",
+ "loader_engine_base",
+ "loader_network_base",
+ "navigation_history",
 ]
 
 [[package]]

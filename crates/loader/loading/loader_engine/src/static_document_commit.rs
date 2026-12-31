@@ -3,33 +3,7 @@
 //! 3044–3045,3144–3192,3401–3417,3519–3523). The static response has its
 //! own loader and arena. The ordinary commit and parser drive the rest.
 use super::*;
-use loader_document_base::{
-    DocumentLoaderNavigationState, InitialScrollState, StaticDocumentCommit,
-    StaticDocumentWindowReuseFacts,
-};
-
-/// Publish these aliases as one owner snapshot. Retained aliases to the old
-/// DocumentLoader continue to name the original navigation/lifetime.
-#[derive(Clone)]
-pub struct LoaderDocumentOwners {
-    pub navigation: Rc<DocumentLoaderNavigationState>,
-    pub initial_scroll: Rc<InitialScrollState>,
-    pub lifecycle: Rc<LoaderDocumentLifecycleState>,
-}
-/// The reason determines how the frame publishes navigation state.
-/// A JavaScript URL clones the old navigation and retains its document token.
-#[derive(Clone)]
-pub enum LoaderCommitReason {
-    Navigation,
-    Supplied,
-    JavaScriptURL(Rc<StaticDocumentCommit>),
-}
-
-impl LoaderCommitReason {
-    pub fn IsReplacement(&self) -> bool {
-        matches!(self, Self::JavaScriptURL(_))
-    }
-}
+use loader_document_base::{StaticDocumentCommit, StaticDocumentWindowReuseFacts};
 
 impl LoaderEngine {
     /// Retire the active load before replacing its navigation aliases.

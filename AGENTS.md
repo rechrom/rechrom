@@ -66,7 +66,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | Folder | Packages |
 |---|---|
 | `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values`, `display_values` and `dom_values`, `browser_tracing`, `memory_allocator`, `executor`, `skia`, `icu`, `image_resource`, `navigation_history`, `record_log` (the checksummed append log under the profile's IndexedDB and cookie files), `liburlpattern` (third_party/liburlpattern, under URLPattern) |
-| `loader/` | `loader`, `loader_engine`, `loader_document_base`, `loader_document`, `loader_parser_base`, `html_parser`, `loader_html_parser`, `loader_xml_parser`, `loader_fetch_base`, `loader_fetch`, `loader_network_base`, `loader_network`, `loader_decode_base`, `loader_decode`, `image_decoders` |
+| `loader/` | `loader`, `loader_frame_base`, `loader_engine_base`, `loader_engine`, `loader_document_base`, `loader_document`, `loader_parser_base`, `html_parser`, `loader_html_parser`, `loader_xml_parser`, `loader_fetch_base`, `loader_fetch`, `loader_network_base`, `loader_network`, `loader_decode_base`, `loader_decode`, `image_decoders` |
 | `dom/` | `dom`, `dom_node`, `cssom`, `css_parser` |
 | `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |
 | `viz/` | `viz`, `viz_common` |
@@ -288,7 +288,7 @@ a trace category named after it, so profiles identify the stage before
 lower-level investigation. A facade may aggregate those values but must not
 collapse them into one opaque timer.
 
-**Loader** (`crates/loader/`, fifteen packages). A page load follows
+**Loader** (`crates/loader/`, seventeen packages). A page load follows
 network → fetch → DocumentLoader → parser → DOM, with
 `<script>` going to `script_runner` and `<link>`/`<img>` to the resource
 clients.
@@ -305,9 +305,11 @@ fetch/
 decode/
   loader_decode_base  IDecodeEngine, job submission, polling and completion wake
   loader_decode       default bitmap, video, font and document image services
+loader_frame_base IFrameLoaderEngine, LocalFrameClient and provisional ownership
 loader           FrameLoader and default assembly for a LocalFrame
 loading/
-  loader_engine         ILoaderEngine, commit, script turns and completion
+  loader_engine_base    ILoaderEngine, FrameLoaderQueries and host commands
+  loader_engine         LoaderEngine, commit, script turns and completion
   document/
     loader_document_base  IDocumentLoaderEngine, DocumentParserDriver, navigation,
                           history, timing, scroll and static commit policy
@@ -343,6 +345,8 @@ of live document images, lends the per-document wake slot and validates
 both binary and downloaded fonts through the same WebFontDecoder.
 
 `PageLoader::attach` supplies one `IFrameLoaderEngine` per LocalFrame.
+Keep frame contracts in `loader_frame_base`, loading contracts in
+`loader_engine_base` and both free of concrete loading engines.
 `FrameLoader::new` accepts a `Box<dyn ILoaderEngine>` for the life of that
 frame. `FrameLoader::Init` selects `default_loader_engine(fetcher)` through
 the same constructor. The frame owns provisional navigation, client effect

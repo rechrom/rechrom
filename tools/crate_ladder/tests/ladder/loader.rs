@@ -5,6 +5,8 @@ use syn::{FnArg, ImplItem, Item, Type, Visibility};
 
 pub(super) const PACKAGES: &[(&str, &str)] = &[
     ("loader", "loader"),
+    ("loader_frame_base", "loader_frame_base"),
+    ("loading/loader_engine_base", "loader_engine_base"),
     (
         "loading/document/loader_document_base",
         "loader_document_base",
@@ -146,6 +148,11 @@ fn loader_assembly_matches_modules() {
             "{interface} contract"
         );
 
+        assert_ne!(
+            contract.split("::").next(),
+            implementation.split("::").next(),
+            "{interface} needs a separate contract package"
+        );
         check_binding(interface, implementation, entry);
     }
     assert!(

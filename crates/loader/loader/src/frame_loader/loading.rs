@@ -2,66 +2,6 @@
 //! lends the main Window task client for a turn and retains no loader borrow.
 use super::*;
 
-pub type FrameLoaderQuery<'a> = Ref<'a, dyn FrameLoaderQueries>;
-
-pub trait IFrameLoaderEngine: 'static {
-    fn InitializeLocalFrameDocument(
-        &self,
-        policy: Rc<dom::document_policy::DocumentPolicyFeatureState>,
-    ) -> io::Result<()>;
-    fn Client(&self) -> Rc<dyn LocalFrameClient>;
-    fn SetWakeCallback(&self, callback: URLWakeCallback);
-    fn EnableDiagnosticReadAhead(&self, scripting: bool);
-    fn StartNavigation(&self, navigation: ProvisionalNavigation);
-    fn CommitNavigation(&self, request: URLRequest, budget: DocumentLoadBudget) -> io::Result<()>;
-    fn CommitJavaScriptURL(
-        &self,
-        source: dom::Node,
-        result: Rc<[u16]>,
-        credentialless: bool,
-    ) -> io::Result<()>;
-    fn ParseSuppliedDocument(
-        &self,
-        source: &str,
-        chunk_size: usize,
-        token_budget: usize,
-    ) -> io::Result<()>;
-    fn AdoptDocument(&self) -> io::Result<()>;
-    fn RunTaskTurn(&self, milliseconds: f64) -> io::Result<()>;
-    fn RegisterEmbeddedImage(&self) -> io::Result<u64>;
-    fn DownloadImage(
-        &self,
-        request: URLRequest,
-        preferred_size: u32,
-    ) -> io::Result<crate::ImageDownloadId>;
-    fn BeginTaskTurn(&self, milliseconds: f64);
-    fn EndTaskTurn(&self);
-    fn Advance(&self) -> io::Result<()>;
-    fn RunScriptTaskTurn(
-        &self,
-        milliseconds: f64,
-        client: Option<&dyn ModuleTaskClient>,
-    ) -> io::Result<bool>;
-    fn StopAllLoaders(&self);
-    fn DidBeginRendering(&self);
-    fn BeginRenderingOpportunity(&self) -> LoaderResourceCompletionScope;
-    fn EndRenderingOpportunity(&self, scope: LoaderResourceCompletionScope);
-    fn GetDocumentLoader(&self) -> Rc<DocumentLoaderNavigationState>;
-    fn InitialScrollState(&self) -> Rc<InitialScrollState>;
-    fn LifecycleState(&self) -> Rc<LoaderDocumentLifecycleState>;
-    fn DocumentOwners(&self) -> LoaderDocumentOwners;
-    fn IsLoading(&self) -> bool;
-    fn SetIsLoading(&self, loading: bool);
-    fn HasProvisionalNavigation(&self) -> bool;
-    fn LoadType(&self) -> FrameLoadType;
-    fn Query(&self) -> FrameLoaderQuery<'_>;
-    fn HasResourceCompletionAllowance(&self) -> bool;
-    fn SetParentLoadEventDelay(&self, delay: Option<LoadEventDelayLease>);
-    fn HasParentLoadEventDelay(&self) -> bool;
-    fn TakeParentLoadEventDelay(&self) -> Option<LoadEventDelayLease>;
-    fn CommitSameDocumentHistoryTraversal(&self, dom: &mut DOM, item: &HistoryItemSnapshot);
-}
-
 impl IFrameLoaderEngine for FrameLoader {
     fn InitializeLocalFrameDocument(
         &self,

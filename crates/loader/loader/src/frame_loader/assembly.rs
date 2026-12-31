@@ -3,7 +3,8 @@ use crate::default_document_loader_engine;
 use loader_fetch_base::IResourceFetchEngine;
 use std::rc::Rc;
 
-pub use loader_engine::{loader_engine_with_document, FrameLoaderQueries, ILoaderEngine};
+pub use loader_engine::loader_engine_with_document;
+pub use loader_engine_base::{FrameLoaderQueries, ILoaderEngine};
 
 /// The same instance used by FrameLoader::Init, available to decorators
 /// without exposing the concrete navigation state to the browser.

@@ -8,6 +8,8 @@ edition = "2021"
 # Script execution and the parser's script/style host are injected through
 # `ScriptHost`; the assembly-side implementation is `script_loading`.
 [dependencies]
+loader_frame_base = { path = "../loader_frame_base" }
+loader_engine_base = { path = "../loading/loader_engine_base" }
 loader_document_base = { path = "../loading/document/loader_document_base" }
 loader_document = { path = "../loading/document/loader_document" }
 loader_engine = { path = "../loading/loader_engine" }

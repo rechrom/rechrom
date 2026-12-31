@@ -53,11 +53,14 @@ pub use document_loader::{
 };
 pub use loader_document_base::{HistoryReferrerPolicy, LoaderReferrerPolicy};
 pub use loader_engine::{
-    ChildFrameOwner, ChildNavigationDocumentInputs, CreateChildFrameDocument, CreateNavigationDocument,
-    FrameCredentialless, ImageDownloadId, ImageDownloadResult, LoaderCommitReason, LoaderCommitRequest,
+    ChildNavigationDocumentInputs, CreateChildFrameDocument, CreateNavigationDocument,
+    FrameCredentialless, LoaderEngine,
+};
+pub use loader_engine_base::{
+    ChildFrameOwner, ImageDownloadId, ImageDownloadResult, LoaderCommitReason, LoaderCommitRequest,
     LoaderCommittedDocument, LoaderDocumentLifecycle, LoaderDocumentLifecycleState, LoaderDocumentOwners,
     LoaderDocumentPipeline, LoaderDocumentServices, LoaderDocumentWindowInstallation, LoaderEffect,
-    LoaderEngine, LoaderMutation, LoaderParserServices, LoaderResourceCompletionScope,
+    LoaderMutation, LoaderParserServices, LoaderResourceCompletionScope,
     LoaderResourceReport, LoaderScriptExecutor, LoaderStatus, LoaderUpdate, ModuleTaskClient,
     NavigationDocument, ParserServices, ScriptExecutor, ScriptHost,
 };

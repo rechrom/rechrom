@@ -19,9 +19,7 @@ use crate::document_loader::{
 use crate::ChildFrameOwner;
 use crate::{
     LoaderCommitReason, LoaderCommitRequest, LoaderCommittedDocument, LoaderDocumentLifecycleState,
-    LoaderDocumentOwners, LoaderDocumentServices,
-    LoaderDocumentWindowInstallation, LoaderEffect, LoaderMutation,
-    LoaderResourceCompletionScope, LoaderResourceReport, LoaderUpdate,
+    LoaderDocumentOwners, LoaderEffect, LoaderMutation, LoaderResourceCompletionScope, LoaderUpdate,
     ModuleTaskClient,
 };
 use dom::document_base_url::DocumentURLValue;
@@ -31,101 +29,18 @@ use dom::persistent_document::{PersistentDocument, SecurityOrigin};
 use dom::public_url_manager::PublicURLManager;
 use dom::DOM;
 use loader_fetch_base::IResourceFetchEngine;
-use loader_network::{RequestDestination, URLRequest, URLWakeCallback};
-use navigation_history::{FrameLoadType, HistoryItemOwner, HistoryItemSnapshot, SessionHistoryState};
+use loader_network::{URLRequest, URLWakeCallback};
+use navigation_history::{FrameLoadType, HistoryItemSnapshot};
 use std::{
     cell::{Cell, Ref, RefCell},
     io,
-    rc::{Rc, Weak},
+    rc::Rc,
 };
 
-/// core/frame/local_frame_client.h: the frame's up-interface, owned by its
-/// FrameLoader. The embedding implements it once (LocalFrameClientImpl,
-/// core/exported/local_frame_client_impl.h); the main frame's instance wraps
-/// the host's client, a child's wraps the child's binding. It also carries
-/// the frame-owned steps of DocumentLoader::CommitNavigation
-/// (document_loader.cc InitializeWindow / InstallNewDocument), which Blink
-/// runs on the LocalFrame the client stands for.
-// Kept: core/frame/local_frame_client.h, Blink's virtual LocalFrameClient
-// (implemented by the embedding's LocalFrameClientImpl).
-pub trait LocalFrameClient {
-    /// document_loader.cc CommitNavigation → InitializeWindow /
-    /// InstallNewDocument: retire the previous Document, install the
-    /// Document this commit created (`commit.document`) and its new or reused
-    /// Window. When unload ran, record its interval on
-    /// `commit.owners.navigation` with `ApplyPreviousDocumentUnloadTiming`
-    /// before publishing the new Window. Return that Window's executor.
-    fn InstallNewDocument(
-        &self,
-        commit: &LoaderCommitRequest,
-    ) -> io::Result<Option<LoaderDocumentWindowInstallation>>;
-    /// DocumentLoader::CommitNavigation's URL step
-    /// (LocalFrameClient::DispatchDidCommitLoad) and InitializeWindow's
-    /// navigation state: the committed HistoryItem and the Window's
-    /// Navigation API.
-    fn DidCommitNavigation(&self, commit: &LoaderCommitRequest);
-    /// The committed Document's parser services (DocumentLoader::
-    /// StartLoadingResponse hands the body to this Document's parser).
-    fn PrepareDocumentServices(&self, url: &str) -> LoaderDocumentServices;
-    /// Deliver resource completions within `allowance`.
-    fn UpdateDocumentResources(
-        &self,
-        allowance: usize,
-        drain_render_blocking: bool,
-    ) -> io::Result<LoaderResourceReport>;
-    /// LocalFrameClient::DispatchDidFinishLoad. A child's implementation
-    /// takes the parent's load-event delay (`FrameLoader::
-    /// TakeParentLoadEventDelay`) for the owner element's load event
-    /// (HTMLFrameOwnerElement::DispatchLoad releases it after dispatch).
-    fn DispatchDidFinishLoad(&self);
-    /// LocalFrameClient::DispatchDidFailLoad.
-    fn DispatchDidFailLoad(&self, message: &str);
-    /// LocalFrameClient::DidUpdateCurrentHistoryItem (FrameLoader::
-    /// SaveScrollState before a navigation replaces the current item).
-    fn DidUpdateCurrentHistoryItem(&self);
-    /// A same-document commit (History.pushState, a fragment, the Navigation
-    /// API, a scriptless history traversal):
-    /// LocalFrameClient::DidFinishSameDocumentNavigation.
-    fn DidCommitSameDocumentNavigation(&self, item: &Rc<HistoryItemOwner>, load: FrameLoadType);
-    /// LocalFrameClient::NavigateBackForward (History.go).
-    fn NavigateBackForward(&self, delta: i32);
-    /// LocalFrameClient::BackForwardLength / the browser's history offset
-    /// (History.length, Navigation API entries).
-    fn SessionHistoryState(&self) -> SessionHistoryState;
-}
-
-/// A child frame's owner for its provisional navigation: the owner's request
-/// and policy (FrameOwnerNavigation) and the parent frame's current Document
-/// the child's Document is created from (a `dom::Node` does not reach its
-/// Document).
-pub struct ProvisionalFrameOwner {
-    pub navigation: FrameOwnerNavigation,
-    pub parent: Weak<RefCell<DOM>>,
-}
-
-/// FrameLoader's provisional request (frame_loader.cc StartNavigation's
-/// `client_navigation_`): recorded by `StartNavigation` and started at the
-/// frame's next task turn, as the browser's commit enters the renderer as a
-/// new task.
-pub struct ProvisionalNavigation {
-    pub request: URLRequest,
-    pub load_type: FrameLoadType,
-    /// A child frame's owner policy and parent Document; `None` for the
-    /// outermost frame.
-    pub owner: Option<ProvisionalFrameOwner>,
-}
-
-impl ProvisionalNavigation {
-    /// FrameLoader::StartNavigation for a frame-owner navigation: the owner's
-    /// resource request as a document request, with the owner's load type.
-    pub fn ForFrameOwner(navigation: FrameOwnerNavigation, parent: Weak<RefCell<DOM>>) -> Self {
-        Self {
-            request: ChildFrameDocumentRequest(&navigation),
-            load_type: navigation.load_type,
-            owner: Some(ProvisionalFrameOwner { navigation, parent }),
-        }
-    }
-}
+pub use loader_frame_base::{
+    ChildFrameDocumentRequest, FrameLoaderQuery, IFrameLoaderEngine, LocalFrameClient,
+    ProvisionalFrameOwner, ProvisionalNavigation,
+};
 
 /// core/loader/frame_loader.h: one LocalFrame's loader.
 pub struct FrameLoader {
@@ -156,11 +71,7 @@ pub struct FrameLoader {
 mod assembly;
 pub use assembly::{default_loader_engine, loader_engine_with_document, FrameLoaderQueries, ILoaderEngine};
 
-/// The borrowed read view of a FrameLoader's DocumentLoader. Not available
-/// while the frame's own parser runs a script; the cached owners
-/// (`GetDocumentLoader`, `LifecycleState`, `InitialScrollState`) are.
 mod loading;
-pub use loading::{FrameLoaderQuery, IFrameLoaderEngine};
 
 impl FrameLoader {
     /// FrameLoader::Init (frame_loader.cc): the frame's loader over its
@@ -786,23 +697,6 @@ impl FrameLoader {
         if self.stop_requested.replace(false) {
             self.StopEngine();
         }
-    }
-}
-
-/// FrameLoader::StartNavigation's request for a frame-owner child navigation:
-/// the owner's resource request as a document request.
-pub fn ChildFrameDocumentRequest(navigation: &FrameOwnerNavigation) -> URLRequest {
-    URLRequest {
-        url: navigation.request.url.AsStr().to_owned(),
-        method: navigation.request.method.clone(),
-        referrer: navigation.request.referrer.clone(),
-        referrer_policy: Some(crate::LoaderReferrerPolicy(navigation.request.referrer_policy)),
-        headers: navigation.request.headers.clone(),
-        body: navigation.request.body.clone(),
-        encoded_body: navigation.request.encoded_body.clone(),
-        navigation: navigation.request.navigation.clone(),
-        destination: RequestDestination::kDocument,
-        ..Default::default()
     }
 }
 

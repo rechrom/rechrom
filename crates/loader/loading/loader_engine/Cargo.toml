@@ -4,6 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+loader_engine_base = { path = "../loader_engine_base" }
 browser_tracing = { path = "../../../base/tracing" }
 dom = { path = "../../../dom/dom" }
 loader_document_base = { path = "../document/loader_document_base" }

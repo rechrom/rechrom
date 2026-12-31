@@ -18,7 +18,7 @@ of the default, and injection means a selected instance reaches execution.
 | Selected instance | Module | Package | Injection |
 |---|:---:|:---:|:---:|
 | `PageLoader` | ✅ | 🟡 | ✅ |
-| `├─ IFrameLoaderEngine` | ✅ | 🟡 | ✅ |
+| `├─ IFrameLoaderEngine` | ✅ | ✅ | ✅ |
 | `│  └─ ILoaderEngine` | ✅ | ✅ | ✅ |
 | `│     ├─ IDocumentLoaderEngine` | ✅ | ✅ | ✅ |
 | `│     │  └─ IDocumentParserEngine` | ✅ | ✅ | ✅ |
@@ -32,8 +32,9 @@ of the default, and injection means a selected instance reaches execution.
 | `   ├─ DocumentImageDecoder` | ✅ | ✅ | ✅ |
 | `   └─ IWebFontEngine` | ✅ | ✅ | ✅ |
 
-The Page owns assembly in `browser`. The frame contract still lives with
-FrameLoader in `loader`. Fetch and document packages depend on the URL
+The Page owns assembly in `browser`. The frame and loading contracts have
+independent packages. The default FrameLoader lives in `loader` and receives
+the selected loading engine. Fetch and document packages depend on the URL
 contracts. The facade supplies the default dispatcher to the embedding.
 The parser assembly owns both child instances. Its caller can install
 either child independently.
@@ -56,8 +57,8 @@ checks](#assembly-checks) cover which installed instances receive calls.
 
 | Interface | Trait module | Implementation module | Constructor or unit struct |
 |---|---|---|---|
-| `IFrameLoaderEngine` | `loader::frame_loader::loading` | `loader::frame_loader::loading` | `loader::frame_loader::FrameLoader::new` |
-| `ILoaderEngine` | `loader_engine::assembly` | `loader_engine::assembly` | `loader_engine::LoaderEngine::new` |
+| `IFrameLoaderEngine` | `loader_frame_base` | `loader::frame_loader::loading` | `loader::frame_loader::FrameLoader::new` |
+| `ILoaderEngine` | `loader_engine_base::assembly` | `loader_engine::assembly` | `loader_engine::LoaderEngine::new` |
 | `IDocumentLoaderEngine` | `loader_document_base::assembly` | `loader_document::assembly` | `loader_document::document_loader::DocumentLoader::WithParserEngine` |
 | `IDocumentParserEngine` | `loader_parser_base` | `html_parser::document_parser` | `html_parser::document_parser::DocumentParserEngine::new` |
 | `IHTMLParserEngine` | `loader_parser_base` | `loader_html_parser` | `loader_html_parser::HTMLParserEngine` |
@@ -73,7 +74,9 @@ A page load follows network → fetch → DocumentLoader → parser → DOM.
 | Package | Chromium | Holds |
 |---|---|---|
 | `loader` (facade) | core/loader | FrameLoader, default assembly, client calls, topics `loader::fetch`, `loader::network` and `loader::document_loader` |
-| [`loading/loader_engine`](loading/loader_engine/src/lib.rs) | core/loader | ILoaderEngine orders navigation, commit, script turns, resource updates and completion |
+| [`loader_frame_base`](loader_frame_base/src/lib.rs) | FrameLoader and LocalFrameClient | IFrameLoaderEngine, frame queries, client callbacks and provisional owners |
+| [`loading/loader_engine_base`](loading/loader_engine_base/src/assembly.rs) | core/loader | ILoaderEngine, FrameLoaderQueries, host commands and navigation inputs |
+| [`loading/loader_engine`](loading/loader_engine/src/lib.rs) | core/loader | LoaderEngine orders navigation, commit, script turns, resource updates and completion |
 | [`loading/document/loader_document_base`](loading/document/loader_document_base/src/lib.rs) | DocumentLoader and HistoryItem | IDocumentLoaderEngine, DocumentParserDriver, retained navigation, history, load timing, initial scroll and static commit policy |
 | [`loading/document/loader_document`](loading/document/loader_document/src/document_loader.rs) | DocumentLoader and StaticDataNavigationBodyLoader | Main response, document policy, body stream, parser selection and feeding |
 | [`loading/document/parser/loader_parser_base`](loading/document/parser/loader_parser_base/src/lib.rs) | ScriptableDocumentParser | Parser selection, host notifications, script execution scope and scanner results |
@@ -121,7 +124,7 @@ PageRendering.loader: Rc<dyn PageLoader>
 ```
 
 [FrameLoader::new](loader/src/frame_loader.rs) takes a fresh
-[loading engine](loading/loader_engine/src/assembly.rs), the initial DOM and
+[loading engine](loading/loader_engine_base/src/assembly.rs), the initial DOM and
 the frame client. `FrameLoader::Init` uses this constructor with
 `default_loader_engine(fetcher)`. The frame binds the initial DOM once.
 Before publishing a child frame's loader, the browser sends its required
@@ -668,6 +671,22 @@ All 34 frame methods remain. The supplied link omits `DefaultURLLoader`,
 is still emitted from the network library. The size of the supplied
 implementation is excluded. The supplied probe grows by 51 compressed
 bytes over the preceding default fetch link.
+
+### Frame and loading contract links
+
+Both links retain all 34 frame methods. The first uses the same setup as
+the supplied URL transport above. The second passes an opaque
+`Box<dyn ILoaderEngine>` to `FrameLoader::new`. It excludes the supplied
+implementation. Its map omits the default LoaderEngine, DocumentLoader,
+HTML and XML parser states, ResourceFetcher and DecodeEngine. Shared
+generic functions from the loading library can still occur in that map.
+
+| Loading engine | Raw | Optimized | Brotli |
+|---|---:|---:|---:|
+| Default | 2,453,103 | 2,053,454 | 651,353 |
+| External | 558,968 | 453,345 | 136,728 |
+
+Splitting the contracts adds 146 compressed bytes to the default probe.
 
 ### Isolated script task and pipeline links
 
