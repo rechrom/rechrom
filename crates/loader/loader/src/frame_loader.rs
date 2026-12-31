@@ -52,7 +52,9 @@ pub trait LocalFrameClient {
     /// document_loader.cc CommitNavigation → InitializeWindow /
     /// InstallNewDocument: retire the previous Document, install the
     /// Document this commit created (`commit.document`) and its new or reused
-    /// Window. Returns the script executor the committed Window selected.
+    /// Window. When unload ran, record its interval on
+    /// `commit.owners.navigation` with `ApplyPreviousDocumentUnloadTiming`
+    /// before publishing the new Window. Return that Window's executor.
     fn InstallNewDocument(
         &self,
         commit: &LoaderCommitRequest,

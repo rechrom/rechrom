@@ -370,18 +370,38 @@ fn resident_document_parser_keeps_identity_script_pause_and_input_between_turns(
             .encode_utf16()
             .collect::<Vec<_>>(),
     );
+    let previous = loader.NavigationState();
     loader.StopLoading();
     loader.ReplaceForStaticCommit(
         resources.ForDocument(commit.NavigationState().URL()),
         &commit,
     );
     commit.SetHistoryItemStateForCommit();
+    let navigation = loader.NavigationState();
+    assert!(Rc::ptr_eq(&navigation, &commit.NavigationState()));
+    assert!(!Rc::ptr_eq(&previous.InitialScrollState(), &loader.InitialScrollState()));
+    assert!(Rc::ptr_eq(&navigation.InitialScrollState(), &loader.InitialScrollState()));
+    let timing = navigation.LoadTiming();
+    assert!(timing.commit_navigation_end.get().is_none());
+    let event_start = timing.Now();
+    let event_end = timing.Now();
+    navigation.ApplyPreviousDocumentUnloadTiming(navigation_history::UnloadEventTiming {
+        can_request_from_previous_document: true,
+        event_start,
+        event_end,
+    });
+    assert!(previous.LoadTiming().unload_event.get().is_none());
     let mut next = DOM::new();
     commit.PrepareDocumentSecurity(next.GetDocumentMut());
     commit.InstallDocumentSecurity(next.GetDocumentMut());
     loader
         .BeginParsing(next.GetDocumentMut(), &mut host)
         .unwrap();
+    let bound = next.GetDocument().DocumentLoaderLoadTiming().unwrap();
+    assert!(Rc::ptr_eq(&timing, &bound));
+    let unload = bound.unload_event.get().unwrap();
+    assert_eq!((unload.event_start, unload.event_end), (event_start, event_end));
+    assert!(bound.commit_navigation_end.get().unwrap() >= event_end);
     let result = loader.Pump(next.GetDocumentMut(), &mut host, 1).unwrap();
     assert_eq!(result.parser.status, HTMLParserStatus::kFinished);
     assert_ne!(root, next.GetDocument().RootHandle());

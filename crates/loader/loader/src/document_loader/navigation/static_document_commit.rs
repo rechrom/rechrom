@@ -3,8 +3,7 @@
 //! parameters before unload can run script. The original history item is kept
 //! separately: it is NOT the new loader's history item (cc:750-752).
 use super::*;
-use dom::persistent_document::{SecurityOrigin};
-use std::any::Any;
+use dom::persistent_document::SecurityOrigin;
 
 pub struct StaticDocumentCommit {
     source_document: dom::Node,
@@ -249,11 +248,6 @@ impl StaticDocumentCommit {
     }
     pub fn LoadType(&self) -> FrameLoadType {
         FrameLoadType::ReplaceCurrentItem
-    }
-}
-impl navigation_history::StaticDocumentCommitPayload for StaticDocumentCommit {
-    fn AsAny(&self) -> &dyn Any {
-        self
     }
 }
 

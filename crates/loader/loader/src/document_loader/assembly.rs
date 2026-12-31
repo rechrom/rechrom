@@ -9,7 +9,6 @@ use dom::{document_policy::DocumentPolicyFeatureState, Document};
 use html_parser::{document_parser::{DocumentParser, IDocumentParserEngine}, HTMLParserHost};
 use loader_fetch::IResourceFetchEngine;
 use loader_network::{URLRequest, URLResponseHead, URLWakeCallback};
-use navigation_history::UnloadEventTiming;
 use std::{io, rc::Rc};
 
 /// The parser side lent to ScriptHost. Script can feed supplied input and
@@ -64,7 +63,6 @@ pub trait IDocumentLoaderEngine: DocumentParserDriver + 'static {
         resources: Rc<dyn IResourceFetchEngine>,
         commit: &StaticDocumentCommit,
     );
-    fn ApplyPreviousDocumentUnloadTiming(&self, timing: Option<UnloadEventTiming>);
     fn BindRequiredDocumentPolicy(&mut self, policy: Rc<DocumentPolicyFeatureState>);
     fn EnableDiagnosticReadAhead(&mut self, scripting: bool);
     fn SetWakeCallback(&mut self, callback: URLWakeCallback);
@@ -154,10 +152,7 @@ impl IDocumentLoaderEngine for DocumentLoader {
         resources: Rc<dyn IResourceFetchEngine>,
         commit: &StaticDocumentCommit,
     ) {
-        *self = Self::WithParserEngine(resources, self.parser_engine.clone()).WithStaticResponse(commit);
-    }
-    fn ApplyPreviousDocumentUnloadTiming(&self, timing: Option<UnloadEventTiming>) {
-        self.ApplyPreviousDocumentUnloadTiming(timing)
+        *self = Self::WithStaticResponse(resources, self.parser_engine.clone(), commit);
     }
     fn BindRequiredDocumentPolicy(&mut self, policy: Rc<DocumentPolicyFeatureState>) {
         self.BindRequiredDocumentPolicy(policy)

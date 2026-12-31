@@ -80,8 +80,6 @@ pub struct DocumentLoader {
     document_policy: crate::document_loader::document_policy::DocumentPolicyLoader,
     is_javascript_url_commit: bool,
     is_initial_frame_document: bool,
-    render_blocking_timing: Rc<dom::render_blocking_resource_manager::RenderBlockingLoadTiming>,
-    initial_scroll_state: Rc<InitialScrollState>,
     navigation_state: Rc<crate::document_loader::DocumentLoaderNavigationState>,
     resources: Rc<dyn IResourceFetchEngine>,
     stream: Option<Box<dyn URLStreamOperation>>,
@@ -170,17 +168,24 @@ impl DocumentLoader {
         resources: Rc<dyn IResourceFetchEngine>,
         parser_engine: Rc<dyn IDocumentParserEngine>,
     ) -> Self {
-        let initial_scroll_state = Rc::new(InitialScrollState::default());
-        let navigation_state =
-            crate::document_loader::DocumentLoaderNavigationState::new(initial_scroll_state.clone());
-        let render_blocking_timing = navigation_state.LoadTiming();
+        let navigation = crate::document_loader::DocumentLoaderNavigationState::new(
+            Rc::new(InitialScrollState::default()),
+        );
+        Self::WithNavigation(resources, parser_engine, navigation)
+    }
+
+    /// Static responses already own a navigation. Adopt it directly so
+    /// loading, history and the DOM all observe one timing and scroll state.
+    fn WithNavigation(
+        resources: Rc<dyn IResourceFetchEngine>,
+        parser_engine: Rc<dyn IDocumentParserEngine>,
+        navigation_state: Rc<crate::document_loader::DocumentLoaderNavigationState>,
+    ) -> Self {
         Self {
             document_policy: Default::default(),
             is_javascript_url_commit: false,
             is_initial_frame_document: false,
             navigation_state,
-            render_blocking_timing,
-            initial_scroll_state,
             resources,
             stream: None,
             response: None,
@@ -219,17 +224,15 @@ impl DocumentLoader {
         resources: Rc<dyn IResourceFetchEngine>,
         commit: &crate::document_loader::StaticDocumentCommit,
     ) -> Self {
-        Self::WithResourceEngine(resources).WithStaticResponse(commit)
+        Self::WithStaticResponse(resources, Rc::new(DocumentParserEngine::default()), commit)
     }
 
     pub(super) fn WithStaticResponse(
-        self,
+        resources: Rc<dyn IResourceFetchEngine>,
+        parser_engine: Rc<dyn IDocumentParserEngine>,
         commit: &crate::document_loader::StaticDocumentCommit,
     ) -> Self {
-        let mut loader = self;
-        loader.navigation_state = commit.NavigationState();
-        loader.render_blocking_timing = loader.navigation_state.LoadTiming();
-        loader.initial_scroll_state = loader.navigation_state.InitialScrollState();
+        let mut loader = Self::WithNavigation(resources, parser_engine, commit.NavigationState());
         loader.requested_url = loader.navigation_state.URL();
         loader.response = Some(URLResponseHead {
             final_url: loader.requested_url.clone(),
@@ -245,21 +248,8 @@ impl DocumentLoader {
         loader.status = DocumentLoaderStatus::kResponseReady;
         loader.is_javascript_url_commit = true;
         loader.navigation_state.SetProvisional();
-        loader.render_blocking_timing.MarkNavigationStart();
+        loader.navigation_state.LoadTiming().MarkNavigationStart();
         loader
-    }
-    /// FrameLoader.cc1531-1544. Only a real captured unload interval transfers
-    /// to the new loader; no synthetic zero timestamps are substituted.
-    pub fn ApplyPreviousDocumentUnloadTiming(
-        &self,
-        timing: Option<navigation_history::UnloadEventTiming>,
-    ) {
-        if let Some(timing) = timing {
-            self.render_blocking_timing.unload_event.set(Some(timing));
-            self.render_blocking_timing
-                .commit_navigation_end
-                .set(Some(self.render_blocking_timing.Now()));
-        }
     }
     pub fn NavigationState(&self) -> Rc<crate::document_loader::DocumentLoaderNavigationState> {
         self.navigation_state.clone()
@@ -271,7 +261,7 @@ impl DocumentLoader {
         self.document_policy.BindRequiredPolicy(required);
     }
     pub fn InitialScrollState(&self) -> Rc<InitialScrollState> {
-        self.initial_scroll_state.clone()
+        self.navigation_state.InitialScrollState()
     }
     pub fn ForcesSynchronousParsing(&self) -> bool {
         self.is_javascript_url_commit
@@ -336,9 +326,10 @@ impl DocumentLoader {
                 "back/forward and restore require the destination history item",
             ));
         }
-        self.render_blocking_timing.MarkNavigationStart();
+        let timing = self.navigation_state.LoadTiming();
+        timing.MarkNavigationStart();
         use browser_tracing::timeline as tl;
-        let at = self.render_blocking_timing.navigation_start.get();
+        let at = timing.navigation_start.get();
         tl::instant_at("blink.user_timing", "navigationStart", at, &|| {
             let frame = tl::frame();
             let main = frame.id == frame.root;
@@ -358,7 +349,7 @@ impl DocumentLoader {
         // StartStream synchronously enters URLLoader. Share the navigation
         // identity with that one request, never a later subresource.
         let result = browser_tracing::timeline::with_navigation(
-            self.render_blocking_timing.navigation_start.get(),
+            self.navigation_state.LoadTiming().navigation_start.get(),
             || self.resources.StartStream(request.clone()),
         );
         let mut stream = match result {
@@ -549,10 +540,11 @@ impl DocumentLoader {
                         .is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
                 }),
         );
-        if self.render_blocking_timing.navigation_start.get().is_none() {
-            self.render_blocking_timing.MarkNavigationStart();
+        let timing = self.navigation_state.LoadTiming();
+        if timing.navigation_start.get().is_none() {
+            timing.MarkNavigationStart();
         }
-        document.BindRenderBlockingLoadTiming(self.render_blocking_timing.clone());
+        document.BindRenderBlockingLoadTiming(timing);
         let parser = if let Some(engine) = xml_parser {
             engine.CreateParser(document)
         } else {

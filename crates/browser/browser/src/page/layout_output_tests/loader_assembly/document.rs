@@ -19,7 +19,6 @@ use loader::{
     network::{URLRequest, URLResponseHead, URLWakeCallback},
     DocumentParserDriver, IDocumentLoaderEngine,
 };
-use navigation_history::UnloadEventTiming;
 use std::{io, rc::Rc};
 
 pub(super) struct ObservedParser(pub Rc<Calls>, pub DocumentParserEngine);
@@ -132,9 +131,6 @@ impl IDocumentLoaderEngine for ObservedDocument {
         commit: &StaticDocumentCommit,
     ) {
         self.inner.ReplaceForStaticCommit(resources, commit)
-    }
-    fn ApplyPreviousDocumentUnloadTiming(&self, timing: Option<UnloadEventTiming>) {
-        self.inner.ApplyPreviousDocumentUnloadTiming(timing)
     }
     fn BindRequiredDocumentPolicy(&mut self, policy: Rc<DocumentPolicyFeatureState>) {
         self.inner.BindRequiredDocumentPolicy(policy)

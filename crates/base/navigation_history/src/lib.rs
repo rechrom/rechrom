@@ -35,13 +35,6 @@ impl SerializedScriptValue for StoredSerializedScriptValue {
         self.0.clone()
     }
 }
-/// Opaque static navigation result. FrameLoader retains this payload without
-/// depending back on the document loader, DOM, or a script runtime.
-/// The assembly root routes it to the concrete document-loader transaction.
-pub trait StaticDocumentCommitPayload: Any {
-    fn AsAny(&self) -> &dyn Any;
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FrameLoadType {
     Standard,

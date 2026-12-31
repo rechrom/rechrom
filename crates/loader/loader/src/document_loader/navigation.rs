@@ -160,7 +160,7 @@ pub struct DocumentLoaderNavigationState {
     has_text_fragment_token: Cell<bool>,
     text_fragment_token_had_trusted_initiator: Cell<bool>,
     initial_scroll_state: Rc<InitialScrollState>,
-    load_timing: RefCell<Option<Rc<crate::document_loader::DocumentLoadTiming>>>,
+    load_timing: Rc<crate::document_loader::DocumentLoadTiming>,
     renderer_content_settings: Cell<RendererContentSettings>,
 }
 impl DocumentLoaderNavigationState {
@@ -192,19 +192,24 @@ impl DocumentLoaderNavigationState {
             has_text_fragment_token: Cell::new(false),
             text_fragment_token_had_trusted_initiator: Cell::new(false),
             initial_scroll_state,
-            load_timing: RefCell::new(Some(crate::document_loader::DocumentLoadTiming::new(Rc::new(
+            load_timing: crate::document_loader::DocumentLoadTiming::new(Rc::new(
                 std::time::Instant::now,
-            )))),
+            )),
             renderer_content_settings: Cell::new(RendererContentSettings::default()),
         })
     }
     pub fn LoadTiming(&self) -> Rc<crate::document_loader::DocumentLoadTiming> {
-        self.load_timing
-            .borrow()
-            .as_ref()
-            .expect("loader constructed its canonical load timing")
-            .clone()
+        self.load_timing.clone()
     }
+
+    /// OldDocumentInfoForCommit (frame_loader.cc:1531–1544). The client
+    /// retiring the previous Document supplies an observed interval. Its
+    /// absence leaves both timestamps unset.
+    pub fn ApplyPreviousDocumentUnloadTiming(&self, timing: navigation_history::UnloadEventTiming) {
+        self.load_timing.unload_event.set(Some(timing));
+        self.load_timing.commit_navigation_end.set(Some(self.load_timing.Now()));
+    }
+
     pub fn SetCommitted(&self) {
         self.state.set(DocumentLoaderState::Committed);
     }
