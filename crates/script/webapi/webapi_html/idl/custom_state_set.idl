@@ -7,9 +7,8 @@
 // webidl_codegen adaptation: the generator has no setlike declarations, so
 // `setlike<DOMString>` is spelled out as the members Web IDL 3.7.12 gives a
 // setlike (size, has, delete, clear) plus a value iterable for keys /
-// values / entries / forEach / @@iterator (a value iterable's entries and
-// keys yield indices where a setlike's yield the values). The original
-// line:
+// values / entries / forEach / @@iterator. ValueSyncIterationSource uses
+// the state as both key and value (iterable.h:132-181). The original line:
 //   setlike<DOMString>;
 
 // https://wicg.github.io/custom-state-pseudo-class/#customstateset

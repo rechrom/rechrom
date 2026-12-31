@@ -1637,8 +1637,7 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
     Object.prototype. Limits: output's
     value-mode flag is not kept (defaultValue reads the text content);
     getComputedStyle returns one declaration per element (Blink's
-    [NewObject] creates one per call); CustomStateSet entries / keys yield
-    indices (a value iterable, not a setlike); HTMLUnknownElement,
+    [NewObject] creates one per call). HTMLUnknownElement,
     HTMLFrameSetElement, HTMLFrameElement, HTMLMarqueeElement and
     HTMLDirectoryElement are not generated (their tags keep HTMLElement);
     click(), innerText / outerText, dataset (needs a named-property
@@ -2287,8 +2286,8 @@ merge).
   `idlIterable` / `idlArrayIterable`, the `<Name>Impl::iterationItem`
   source behind `__idlIterate`; Web IDL 3.7.9, Blink bind_gen
   `make_iterable`): pair iterators (Headers, FormData, URLSearchParams)
-  and value iterators without an indexed getter (CustomStateSet, whose
-  setlike is spelled as an iterable) get
+  and value iterators without an indexed getter (CustomStateSet and
+  FontFaceSet, whose keys are the values themselves) get
   entries / keys / values / forEach / @@iterator and a "<Name> Iterator"
   prototype; a value iterator over an indexed getter (NodeList,
   DOMTokenList) and an interface with only an indexed getter

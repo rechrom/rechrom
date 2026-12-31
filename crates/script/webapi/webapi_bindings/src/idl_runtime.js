@@ -351,7 +351,9 @@ function idlIterable(prototype, name, pair) {
     const item = iterate(state.target, state.index);
     if (item == null) { state.target = null; return {value: undefined, done: true}; }
     state.index++;
-    if (!pair) return {value: state.kind === 'key' ? state.index - 1 : state.kind === 'entry' ? [state.index - 1, item] : item, done: false};
+    // Blink bindings/core/v8/iterable.h:132-154, ValueSyncIterationSource.
+    // The value is also its key. Indexed getters use idlArrayIterable below.
+    if (!pair) return {value: state.kind === 'entry' ? [item, item] : item, done: false};
     return {value: state.kind === 'key' ? item[0] : state.kind === 'value' ? item[1] : [item[0], item[1]], done: false};
   };
   Object.defineProperty(iteratorPrototype, 'next', {value: next, writable: true, enumerable: true, configurable: true});
@@ -373,7 +375,8 @@ function idlIterable(prototype, name, pair) {
       const item = iterate(this, index);
       if (item == null) return;
       if (pair) Reflect.apply(callback, thisArg, [item[1], item[0], this]);
-      else Reflect.apply(callback, thisArg, [item, index, this]);
+      // ValueSyncIterationSource::ForEach (iterable.h:158-181).
+      else Reflect.apply(callback, thisArg, [item, item, this]);
     }
   }}.forEach;
   Object.defineProperty(forEach, 'length', {value: 1, configurable: true});

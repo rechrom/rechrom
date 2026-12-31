@@ -66,6 +66,17 @@ function report(event) {
   const created = document.implementation.createHTMLDocument('detached');
   let domainError;
   try { created.domain = location.hostname; } catch (e) { domainError = e.name; }
+  // A setlike uses the face itself as the key, including in forEach.
+  const face = new FontFace('IteratorTest', 'local(IteratorTest)');
+  const fonts = document.fonts;
+  fonts.add(face);
+  const keys = Array.from(fonts.keys());
+  const entries = Array.from(fonts.entries());
+  const fontIteration = [keys.includes(face), entries.some(([k, v]) => k === face && v === face)];
+  fonts.forEach((v, k, owner) => {
+    if (v === face) fontIteration.push(k === face, owner === fonts);
+  });
+  fonts.delete(face);
   const result = [
     byId('large').parentElement.parentElement.tagName,
     getComputedStyle(byId('large')).fontSize,
@@ -79,7 +90,7 @@ function report(event) {
     new Date(2026, 2, 5).toLocaleString('default', {month: 'long'}),
     Intl.getCanonicalLocales(['ABCDE-us', 'iw-IL']), invalidTag,
     accessors, document.URL, parsed.documentURI, created.URL, domainError,
-    event.type, event.target.isConnected, event.target.naturalWidth
+    event.type, event.target.isConnected, event.target.naturalWidth, fontIteration
   ];
   fetch('/result?' + encodeURIComponent(JSON.stringify(result)));
 }
