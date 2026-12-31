@@ -211,3 +211,19 @@ session, heartbeats and exchanges to the same instance if running replicas.
 Restarting an instance discards its leases.
 
 Run the local regression suite with `node --test examples/browser-in-browser/relay.test.mjs`.
+
+## KDocs sign-in check
+
+Build the standard Web example, then run
+`node examples/browser-in-browser/kdocs-check.mjs`. Open the printed loopback
+URL in a browser supporting WebAssembly threads. The document list redirects
+to the WPS account page. The launcher uses the same relay and redacted
+diagnostics as the other manual checks. It does not enter credentials,
+accept agreements or request SMS codes. Use a test account and enter any
+codes only in the WPS page. Leave the terminal open while using the demo.
+
+The origin list is for the sign-in flow. Document hosts, verification
+resources and regional CDNs may require further explicit HTTPS origins via
+`--allow-origin`. Never enable arbitrary destinations or allow local desktop
+bridge ports. The service can require verification or refuse a request.
+The relay does not support WebSockets, so collaborative editing is unverified.
