@@ -31,16 +31,19 @@ of the default, and injection means a selected instance reaches execution.
 | `│  ├─ ImageDecoder` | ✅ | ✅ | ✅ |
 | `│  ├─ DocumentImageDecoder` | ✅ | ✅ | ✅ |
 | `│  └─ IWebFontEngine` | ✅ | ✅ | ✅ |
-| `└─ URLLoader` | ✅ | ✅ | ✅ |
+| `├─ URLLoader` | ✅ | ✅ | ✅ |
+| `└─ XMLHttpRequestTransport` | ✅ | ✅ | ✅ |
 | `WebSocketTransport` | ✅ | ✅ | ✅ |
 
-The two roots have different owners. The Page selects its loader. The
-network context selects a [message service](#selecting-the-websocket-service)
-alongside HTTP. A WebSocket does not go through the Page’s URL loader.
+The Page selects its URL loader. Script clients share a separate
+`XMLHttpRequestTransport`. Its HTTP adapter binds the network context’s
+[message service](#selecting-the-websocket-service) alongside HTTP.
+A WebSocket does not go through the Page’s URL loader.
 
 The [Page](../browser/browser/src/page/page_rendering.rs) accepts one boxed
 `IPageLoaderEngine`, exported by the browser as `PageLoader`.
-[BrowserLoader](page/src/browser.rs) owns its four selections.
+[BrowserLoader](page/src/browser.rs) retains the four constructor arguments.
+Use `with_xhr` to supply the Window transport independently of the URL loader.
 `Default` passes the ordinary engines to the same constructor and leaves
 transport selection to the browser context. Pass `Some(transport)` to
 replace the transport. The frame branch materializes when a LocalFrame has
@@ -82,13 +85,16 @@ lead to the manifest and the code that uses the selected dependency.
 
 | Package | What its caller gets | Selected direct dependencies | Where they are used |
 |---|---|---|---|
-| [`page`](page/Cargo.toml) | A page ready to attach frames and fetch resources | `frame`, `fetcher`, `decoder` | [BrowserLoader](page/src/browser.rs) and [page defaults](page/src/lib.rs) |
+| [`page`](page/Cargo.toml) | A page ready to attach frames and fetch resources | `frame`, `fetcher`, `decoder`, `xhr_contracts` | [BrowserLoader](page/src/browser.rs) and [page defaults](page/src/lib.rs) |
 | [`frame`](frame/Cargo.toml) | One loader per attached frame | `load_loop`, `document_loader`, `document_parser` | [FrameAttachmentEngine::attach](frame/src/attachment.rs) |
 | [`load_loop`](loading/load_loop/Cargo.toml) | Ordered document commits, script turns and resource updates | `document_state` provides `IDocumentLoaderEngine` | [LoaderEngine::new](loading/load_loop/src/lib.rs) |
 | [`document_loader`](loading/document/document_loader/Cargo.toml) | A document built from a response stream | `parser_contracts` provides `IDocumentParserEngine` | [document_loader_with_parser](loading/document/document_loader/src/assembly.rs) |
 | [`document_parser`](loading/document/parser/document_parser/Cargo.toml) | A parser selected by MIME type | `html`, `xml_parser` | [DocumentParserEngine::new](loading/document/parser/document_parser/src/lib.rs) |
 | [`html`](loading/document/parser/html/Cargo.toml) | A DOM built incrementally from HTML | `tokenizer` | [HTMLDocumentParserState](loading/document/parser/html/src/document.rs) |
-| [`transport`](network/transport/Cargo.toml) | One network context with independently selected HTTP and WebSocket services | `websocket`, plus `native_websocket` on native targets | [Service selection](network/transport/src/websocket.rs) |
+| [`transport`](network/transport/Cargo.toml) | Scheme dispatch and the network exports used by the Loader facade | `http_client`, `data_url`, `xhr` | [DefaultURLLoader](network/transport/src/dispatcher.rs) and [exports](network/transport/src/lib.rs) |
+| [`xhr`](network/xhr/Cargo.toml) | HTTP events and filtered responses for script callers | `xhr_contracts`, `http_client`, `data_url`, `cors` | [HTTP adapter](network/xhr/src/http.rs) and [local response](network/xhr/src/data.rs) |
+| [`http_client`](network/http_client/Cargo.toml) | Buffered and streaming requests on the selected backend | `cors`, `cookies`, `websocket`, plus `native_websocket` on native targets | [HTTP policy](network/http_client/src/policy.rs) and [socket binding](network/http_client/src/websocket.rs) |
+| [`cors`](network/cors/Cargo.toml) | Access checks and preflight reuse scoped to a network context | `url_loader` | [PreflightCache::Prepare](network/cors/src/preflight.rs) |
 | [`native_websocket`](network/native_websocket/Cargo.toml) | A message service using the embedding’s pool provider and cookie store | `websocket`, `cookies`, `network_transport` | [NativeWebSockets::new](network/native_websocket/src/lib.rs) |
 
 The frame selects the document loader. The loop calls it through its
@@ -121,6 +127,7 @@ checks](#assembly-checks) cover which installed instances receive calls.
 | `LoaderDocumentPipeline` | `loader_contracts` | `script_runner::document_pipeline` | `script_runner::document_pipeline::ParserServices::CreateDocumentPipeline` |
 | `IResourceFetchEngine` | `resources::assembly` | `fetcher::engine` | `fetcher::engine::ResourceFetcher::WithDecodeEngine` |
 | `URLLoader` | `url_loader::loader` | `transport::dispatcher` | `transport::dispatcher::DefaultURLLoader::new` |
+| `XMLHttpRequestTransport` | `xhr_contracts` | `xhr::http` | `xhr::http::HTTPXMLHttpRequestTransport::new` |
 | `WebSocketTransport` | `websocket` | `native_websocket::connection` | `native_websocket::NativeWebSockets::new` |
 | `IDecodeEngine` | `decode_jobs::assembly` | `decoder` | `decoder::DecodeEngine::new` |
 | `ImageDecoder` | `image_codec` | `image_decoders::skia_image_decoder` | `image_decoders::skia_image_decoder::SkiaImageDecoder` |
@@ -161,7 +168,12 @@ to [`page`](page/src/lib.rs) and [`page_contracts`](page_contracts/src/lib.rs).
 | [`decode/decode_jobs`](decode/decode_jobs/src/lib.rs) | platform/loader/fetch, FontResource | IDecodeEngine, decode jobs, cancellation and completion wake |
 | [`decode/decoder`](decode/decoder/src/lib.rs) | platform/graphics, SVGImage, video, fonts | DecodeEngine, codec selection and resident document images |
 | [`network/url_loader`](network/url_loader/src/loader.rs) | services/network/public | URLLoader, request and response values, operation and stream contracts, fetch policy |
-| [`network/transport`](network/transport/src/dispatcher.rs) | services/network, net | DefaultURLLoader for HTTP, file, data and memory, HTTP transport, XHR and WebSocket selection |
+| [`network/transport`](network/transport/src/dispatcher.rs) | services/network, net | DefaultURLLoader for HTTP, file, data and memory |
+| [`network/data_url`](network/data_url/src/lib.rs) | net/base/data_url | Bounded data URL decoding for static, URL loader and script clients |
+| [`network/http_client`](network/http_client/src/lib.rs) | URLLoader, URLRequest | HTTP policy and operations over the selected pool or host, WebSocket service selection |
+| [`network/cors`](network/cors/src/lib.rs) | services/network/cors | Header rules, response access checks and preflight permissions |
+| [`network/xhr_contracts`](network/xhr_contracts/src/lib.rs) | ThreadableLoaderClient | Script transport, stream and response contracts shared by Windows |
+| [`network/xhr`](network/xhr/src/lib.rs) | FetchManager and XMLHttpRequest | HTTP and data URL adapters, observations and script-visible response filtering |
 | [`network/websocket`](network/websocket/src/lib.rs) | WebSocketChannel | Open and drive one connection through the selected WebSocketTransport |
 | [`network/native_websocket`](network/native_websocket/src/lib.rs) | services/network/WebSocket | Handshake, message framing and close on the network executor |
 | [`network/cookies`](network/cookies/src/lib.rs) | net/cookies | Cookie validation, storage and access |
@@ -185,6 +197,7 @@ The value roots `image_resource` and
 ```text
 PageRendering.loader: Box<dyn IPageLoaderEngine> = BrowserLoader
   transport() and bitmap_types() → choices for the browser network context
+  take_xhr() → optional service moved into the scripted Page before start
   start(PageLoadServices) consumes the loader before the first frame
   ├─ BindServices → Rc<dyn IDecodeEngine> shared by the Page
   ├─ BindContext → Rc<dyn IResourceFetchEngine> for the initial document
@@ -335,16 +348,63 @@ buffered adapter for a host implementing only `Load`. A supplied streaming
 loader can override `LoadStream`. The native keepalive operation is optional
 and reports `Unsupported` when absent.
 
-`transport` supplies the default dispatcher and HTTP, file, data and
-memory implementations. The XHR adapter uses that same network runtime and
-remains available from `loader::fetch::xhr_transport`. No Fetch package
-depends on the default URL loader.
+`transport` selects a scheme. The HTTP path calls `http_client`. The data
+path calls `data_url`, which the XHR adapter also uses. Both the resource
+fetcher and the script contracts can be built without the HTTP runtime.
+
+### Selecting the Window transport
+
+```text
+📁 network/
+├── 📦 transport/        URL dispatch and the network exports
+├── 📦 url_loader/       shared URL operations and HTTP request values
+├── 📦 data_url/         local decoding shared by URL loads and XHR
+├── 📦 xhr_contracts/    XMLHttpRequestTransport and Window sharing
+├── 📦 xhr/              script response delivery
+│   ├── src/lib.rs       exports
+│   ├── src/http.rs      HTTP adapter and response filtering
+│   └── src/data.rs      immediate data URL responses
+├── 📦 http_client/      request policy, native and supplied exchanges
+└── 📦 cors/             shared access policy
+    ├── src/lib.rs       header and access checks
+    └── src/preflight.rs the context's permission cache
+```
+
+An embedder can install an already constructed script service. For example,
+the following uses a supplied HTTP wire and the default URL dispatcher.
+
+```rust
+use loader::BrowserLoader;
+use loader::fetch::xhr_transport::HTTPXMLHttpRequestTransport;
+use loader::network::{DefaultURLLoaderOptions, NetworkTransport};
+
+let options = DefaultURLLoaderOptions {
+    backend: NetworkTransport::http(wire),
+    ..Default::default()
+};
+let loading = BrowserLoader::default().with_xhr(Box::new(
+    HTTPXMLHttpRequestTransport::new(&options, None)?,
+));
+```
+
+[BrowserContext](../browser/browser/src/browser_context.rs) moves that box
+into the script environment once. Each new Window shares the selected service
+through [LocalDOMWindow](../script/script_runner/src/local_dom_window.rs).
+A supplied service owns its own policy, cookies and reporting. With no
+override the context creates its observed HTTP adapter. Scriptless Pages
+create no Window adapter. [Workers](../browser/browser_app/src/worker_threads.rs)
+construct their transport on their own thread from the profile options.
+
+The script contract uses the [same HTTP request value](network/url_loader/src/http.rs)
+as the selected backend. `xhr_contracts` depends on neither `xhr` nor
+`http_client`. The public `loader::fetch::xhr_transport` and
+`loader::network::NetworkTransport` paths still reach the same implementations.
 
 ### Selecting the WebSocket service
 
 ```text
 📁 network/
-├── 📦 transport/           binds the service for XHR and standalone callers
+├── 📦 http_client/         binds the service for XHR and standalone callers
 │   └── src/websocket.rs    private selection, public start and exports
 ├── 📦 websocket/           shared message API and channel
 │   └── src/lib.rs          WebSocketTransport, WebSocketConnection, WebSocketChannel
@@ -353,11 +413,11 @@ depends on the default URL loader.
     └── src/connection.rs   private handshake, frames, wake and shutdown
 ```
 
-[NetworkTransport::pooled](network/transport/src/http_transport/http_request.rs)
+[NetworkTransport::pooled](network/http_client/src/request.rs)
 selects one pool provider for HTTP and native WebSockets.
-[with_websocket](network/transport/src/http_transport/transport.rs) replaces
+[with_websocket](network/http_client/src/client.rs) replaces
 only the message service. HTTP-only hosts report `Unsupported`.
-[CreateObservedHTTPTransport](network/transport/src/xhr_transport/http_xml_http_request.rs)
+[CreateObservedHTTPTransport](network/xhr/src/http.rs)
 binds the selected service once per script transport. Only the native
 constructor receives the network executor, user agent, language, timeout
 and the live cookie store. The Wasm host supplies its own service.
@@ -510,9 +570,12 @@ clients. A subsequent request skips the cancelled cache entry.
 `webapi_fetch` owns the JavaScript objects, promises and XHR events.
 At send time `loader::fetch::FetchClientSettings` captures the initiator
 and its policy independently of the referrer. The script transport in
-[`loader::fetch::xhr_transport`](network/transport/src/xhr_transport/mod.rs) passes that request through and filters the
-response visible to script. `transport` assigns Origin, applies
-credentials, runs CORS preflight and checks access at each HTTP hop.
+[`loader::fetch::xhr_transport`](network/xhr/src/lib.rs) passes that request through and filters the
+response visible to script. [HTTP policy](network/http_client/src/policy.rs)
+assigns Origin, applies credentials and sends any required OPTIONS request
+through the same exchange. [CORS](network/cors/src/preflight.rs) checks the
+preflight cache for this hop. A miss retains the method, header names and
+cache key until the reply is checked. Only an approved result is stored.
 
 A network context shares preflight permissions across its transports.
 Entries are partitioned by the committed storage key and target URL.
@@ -686,7 +749,9 @@ The size probes below supply each replacement as an opaque input instead.
 | PageLoader → per-frame instance | 🟢 | `navigation_reaches_child_frames` compares each returned frame with the installed `Rc`, retries on the original main frame and observes both drops. |
 | Commit → document pipeline | 🟢 | The [host wrapper](../browser/browser/src/page/layout_output_tests/loader_assembly/pipeline.rs) checks fetcher identity at commit. `navigation_reaches_child_frames` rejects one start before selection. `committed_pipeline_drives_scripts_after_navigation` checks script turns, the title set by each script and release on replacement and teardown. |
 | Document loader → parser selection | 🟢 | The [selector](../browser/browser/src/page/layout_output_tests/loader_assembly/document.rs) rejects one MIME choice before the HTML leaf runs. The next navigation fails at the leaf, then a retry parses the new DOM. |
-| Network context → WebSocket service | 🟢 | [Host override](network/transport/src/http_transport/host/tests.rs) checks refusal, independent channels and HTTP redirect delivery. [Native loopback](network/transport/tests/url_loader.rs) checks a later cookie write, handshake headers, wake and failure delivery. |
+| BrowserLoader → Window transport | 🟢 | [Page test](../browser/browser/src/page/layout_output_tests.rs) `page_keeps_the_selected_xhr_across_windows` drives real XMLHttpRequest calls from two documents. The same service returns distinct responses and is released with the Page. |
+| Script responses → HTTP and data URL clients | 🟢 | [Host tests](network/transport/tests/host.rs) cover cancellation, failed starts, stream delivery, redirect history, malformed escapes and bodyless HEAD responses. |
+| Network context → WebSocket service | 🟢 | [Host override](network/transport/tests/host.rs) checks refusal, independent channels and HTTP redirect delivery. [Native loopback](network/transport/tests/url_loader.rs) checks a later cookie write, handshake headers, wake and failure delivery. |
 | FrameLoader → loading engine | 🟢 | The [outer observer](../browser/browser/src/page/layout_output_tests/loader_assembly.rs) stops a borrowed engine and sees the next navigation. |
 | Child initial document | 🟢 | The initial owner records the suppressed finish. The srcdoc observer receives the exact body, sees resource replies and records no transport or host-supplied parsing call. |
 | Module request cancellation | 🟢 | `graph_failure_is_terminal_and_cancellation_releases_pending_operations` checks final release. `identical_get_subresources_share_one_transport_operation` checks the remaining clients. |

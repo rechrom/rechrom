@@ -29,6 +29,11 @@ pub(super) const PACKAGES: &[(&str, &str)] = &[
     ("decode/image_codec", "image_codec"),
     ("image_decoders", "image_decoders"),
     ("network/url_loader", "url_loader"),
+    ("network/data_url", "data_url"),
+    ("network/cors", "cors"),
+    ("network/http_client", "http_client"),
+    ("network/xhr_contracts", "xhr_contracts"),
+    ("network/xhr", "xhr"),
     ("network/transport", "transport"),
     ("network/websocket", "websocket"),
     ("network/native_websocket", "native_websocket"),
@@ -54,16 +59,12 @@ fn loader_packages_match_rust_layout() {
                 "expected lowercase snake_case in {}",
                 file.display()
             );
-            // Navigation commits and AVIF tests share private state with
-            // their parent modules. Transport still groups protocol modules.
             // Single-word stems and file counts remain design preferences.
-            if !matches!(package, "document_state" | "image_decoders" | "transport") {
-                assert_eq!(
-                    file.parent(),
-                    Some(src.as_path()),
-                    "nested module in {package}"
-                );
-            }
+            assert_eq!(
+                file.parent(),
+                Some(src.as_path()),
+                "nested module in {package}"
+            );
         }
     }
 }
@@ -83,7 +84,8 @@ const TREE: &[&str] = &[
     "│  ├─ ImageDecoder",
     "│  ├─ DocumentImageDecoder",
     "│  └─ IWebFontEngine",
-    "└─ URLLoader",
+    "├─ URLLoader",
+    "└─ XMLHttpRequestTransport",
     "WebSocketTransport",
 ];
 
@@ -131,7 +133,7 @@ fn items(module: &str) -> Vec<Item> {
 fn is_loader_contract(name: &str) -> bool {
     matches!(
         name,
-        "URLLoader" | "ImageDecoder" | "LoaderDocumentPipeline" | "WebSocketTransport"
+        "URLLoader" | "ImageDecoder" | "LoaderDocumentPipeline" | "WebSocketTransport" | "XMLHttpRequestTransport"
     ) || (name.starts_with('I') && name.ends_with("Engine"))
 }
 
@@ -221,6 +223,10 @@ fn loader_assembly_matches_modules() {
 // Parameters are checked in the order accepted by the parent.
 fn check_binding(interface: &str, implementation: &str, entry: &str) {
     let (owner, args): (&str, &[&str]) = match interface {
+        "XMLHttpRequestTransport" => (
+            "HTTPXMLHttpRequestTransport",
+            &["&HTTPTransportOptions", "Option<TransferObserver>"],
+        ),
         "WebSocketTransport" => (
             "NativeWebSockets",
             &["Arc<dyn HTTPPoolProvider>", "Handle", "HandshakeOptions"],

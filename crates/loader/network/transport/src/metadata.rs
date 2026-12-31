@@ -1,4 +1,4 @@
-//! Metadata and URL byte decoding shared by scheme implementations.
+//! Response metadata shared by scheme implementations.
 #![allow(non_snake_case)]
 use crate::{RequestDestination, URLRequest};
 use std::io;
@@ -17,16 +17,6 @@ pub(crate) fn Trim(input: &str) -> String {
     input
         .trim_matches(|character: char| character.is_ascii_whitespace())
         .to_owned()
-}
-
-// cpp: resource_loader/default_resource_loader.cc:40-45
-fn HexDigit(value: u8) -> i32 {
-    match value {
-        b'0'..=b'9' => i32::from(value - b'0'),
-        b'a'..=b'f' => i32::from(value - b'a') + 10,
-        b'A'..=b'F' => i32::from(value - b'A') + 10,
-        _ => -1,
-    }
 }
 
 // cpp: resource_loader/default_resource_loader.cc:75-88
@@ -65,24 +55,4 @@ pub(crate) fn ParseContentType(content_type: &str, mime_type: &mut String, encod
         }
         *encoding = LowerASCII(&value);
     }
-}
-
-// cpp: resource_loader/default_resource_loader.cc:119-135
-pub(crate) fn PercentDecodeData(input: &[u8]) -> Vec<u8> {
-    let mut output = Vec::with_capacity(input.len());
-    let mut index = 0;
-    while index < input.len() {
-        if input[index] == b'%' && index + 2 < input.len() {
-            let high = HexDigit(input[index + 1]);
-            let low = HexDigit(input[index + 2]);
-            if high >= 0 && low >= 0 {
-                output.push(((high << 4) | low) as u8);
-                index += 3;
-                continue;
-            }
-        }
-        output.push(input[index]);
-        index += 1;
-    }
-    output
 }

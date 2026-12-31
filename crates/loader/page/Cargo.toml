@@ -5,6 +5,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+xhr_contracts = { path = "../network/xhr_contracts" }
 page_contracts = { path = "../page_contracts" }
 frame = { path = "../frame" }
 resources = { path = "../fetch/resources" }

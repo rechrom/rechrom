@@ -25,7 +25,7 @@ impl PendingHTTPBody {
     fn new(
         request: &URLRequest,
         transport: &HTTPRequestTransport,
-        accept: &crate::network_utils::AcceptHeaders,
+        accept: &crate::accept::AcceptHeaders,
     ) -> Self {
         let state = Arc::new(Mutex::new(BodyReadState {
             result: None,
@@ -58,8 +58,8 @@ impl PendingHTTPBody {
                 // every trustworthy request (network::SetFetchMetadataHeaders).
                 headers: {
                     let mut headers = request.headers.clone();
-                    crate::sec_header_helpers::SetFetchMetadataHeaders(request, &mut headers);
-                    crate::network_utils::SetAcceptHeader(request, &mut headers, accept);
+                    http_client::SetFetchMetadataHeaders(request, &mut headers);
+                    crate::accept::SetAcceptHeader(request, &mut headers, accept);
                     headers
                 },
                 priority: PriorityFor(request.destination, request.defer, request.script_type),
@@ -114,7 +114,7 @@ impl HTTPURLLoad {
     pub(crate) fn new(
         request: &URLRequest,
         transport: &mut HTTPRequestTransport,
-        accept: &crate::network_utils::AcceptHeaders,
+        accept: &crate::accept::AcceptHeaders,
     ) -> io::Result<Self> {
         let mut load = Self {
             request: None,
@@ -282,7 +282,7 @@ impl HTTPURLStream {
     pub(crate) fn new(
         request: &URLRequest,
         transport: &mut HTTPRequestTransport,
-        accept: &crate::network_utils::AcceptHeaders,
+        accept: &crate::accept::AcceptHeaders,
     ) -> io::Result<Self> {
         let mut stream = Self {
             body_progress: (None, None),

@@ -5,6 +5,8 @@
 
 pub mod fetch_policy;
 mod request;
+mod http;
+pub use http::{HTTPRequestData, HTTPRequestPriority};
 mod local_network_access;
 mod stream;
 mod loader;

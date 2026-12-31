@@ -1,0 +1,11 @@
+[package]
+name = "cors"
+description = "Check cross-origin request permissions and reuse approved preflights"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+url_loader = { path = "../url_loader" }
+foundation = { path = "../../../base/foundation" }
+weborigin = { path = "../../../base/weborigin" }
+http = "1"

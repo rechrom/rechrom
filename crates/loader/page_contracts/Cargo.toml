@@ -5,6 +5,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+xhr_contracts = { path = "../network/xhr_contracts" }
 memory_allocator = { path = "../../base/memory_allocator" }
 frame_contracts = { path = "../frame_contracts" }
 resources = { path = "../fetch/resources" }

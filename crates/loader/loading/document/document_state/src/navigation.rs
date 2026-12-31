@@ -898,8 +898,10 @@ impl SameDocumentCommit {
     }
 }
 
-mod static_document_commit;
-pub use static_document_commit::{
+// A static commit snapshots the private state of the current navigation.
+#[path = "commit.rs"]
+mod commit;
+pub use commit::{
     StaticDocumentCommit, StaticDocumentWindowChoice, StaticDocumentWindowDisposition,
     StaticDocumentWindowReuseFacts,
 };

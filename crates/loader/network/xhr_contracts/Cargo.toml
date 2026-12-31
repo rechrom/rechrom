@@ -1,0 +1,10 @@
+[package]
+name = "xhr_contracts"
+description = "Define script request, stream and shared window transport contracts"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+cookies = { path = "../cookies" }
+url_loader = { path = "../url_loader" }
+websocket = { path = "../websocket" }

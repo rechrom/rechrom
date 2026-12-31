@@ -303,7 +303,8 @@ const ENGINES: &[Engine] = &[
             "cookies", "filename",
             "page_contracts", "page", "frame_contracts", "frame", "loader_contracts", "load_loop",
             "document_loader", "document_state",
-            "resources", "fetcher", "url_loader", "transport", "websocket",
+            "resources", "fetcher", "url_loader", "data_url", "cors", "http_client",
+            "xhr_contracts", "xhr", "transport", "websocket",
             "native_websocket", "decode_jobs", "decoder",
         ],
         uses: &["dom"],
@@ -825,15 +826,26 @@ fn runtime_consumers_use_injected_platform_services() {
 fn network_providers_depend_on_kernel_contracts() {
     let graph = graph();
     assert!(graph["network_transport"].is_empty());
-    for name in ["transport", "native_websocket", "platform_http", "platform_web"] {
+    for name in ["http_client", "native_websocket", "platform_http", "platform_web"] {
         assert!(graph[name].contains("network_transport"), "{name} bypasses the transport contract");
     }
     assert!(graph["platform_system"].contains("platform_http"));
-    assert!(graph["transport"].contains("websocket"));
-    assert!(graph["transport"].contains("native_websocket"));
+    for (parent, children) in [
+        ("page", &["xhr_contracts"][..]),
+        ("page_contracts", &["xhr_contracts"][..]),
+        ("transport", &["http_client", "xhr", "data_url"][..]),
+        ("xhr", &["xhr_contracts", "http_client", "cors", "data_url"][..]),
+        ("http_client", &["cors", "websocket", "native_websocket"][..]),
+    ] {
+        for &child in children {
+            assert!(graph[parent].contains(child), "{parent} must use {child}");
+        }
+    }
+    for name in ["transport", "http_client", "xhr", "xhr_contracts", "cors", "data_url"] {
+        assert!(!graph[name].contains("platform_http"), "{name} selects the platform");
+    }
     assert!(graph["native_websocket"].contains("websocket"));
     assert!(!graph["native_websocket"].contains("platform_http"));
-    assert!(!graph["transport"].contains("platform_http"));
     assert!(!graph["platform_web"].contains("platform_http"));
     assert_eq!(graph["platform_http"].len(), 1);
 }
@@ -3315,12 +3327,12 @@ fn loader_three_doors() {
                     "xml_parser" => to == "parser_contracts",
                     "page" => matches!(to.as_str(),
                         "page_contracts" | "frame" | "fetcher" | "resources" |
-                        "decoder" | "decode_jobs" | "url_loader"),
+                        "decoder" | "decode_jobs" | "url_loader" | "xhr_contracts"),
                     "frame" => matches!(to.as_str(),
                         "frame_contracts" | "load_loop" | "loader_contracts" | "document_loader" |
                         "document_state" | "document_parser" | "resources" | "url_loader"),
                     "page_contracts" => matches!(to.as_str(),
-                        "frame_contracts" | "resources" | "decode_jobs" | "url_loader"),
+                        "frame_contracts" | "resources" | "decode_jobs" | "url_loader" | "xhr_contracts"),
                     "frame_contracts" => matches!(to.as_str(),
                         "loader_contracts" | "document_state" | "resources" | "url_loader"),
                     "load_loop" => matches!(to.as_str(),
@@ -3335,7 +3347,14 @@ fn loader_three_doors() {
                         "resources" | "decode_jobs" | "image_codec" | "url_loader"),
                     "resources" => matches!(to.as_str(), "decode_jobs" | "image_codec" | "url_loader"),
                     "transport" => matches!(to.as_str(),
-                        "url_loader" | "cookies" | "filename" | "websocket" | "native_websocket"),
+                        "url_loader" | "cookies" | "filename" | "data_url" | "http_client" | "xhr" | "cors"),
+                    "http_client" => matches!(to.as_str(),
+                        "url_loader" | "cookies" | "cors" | "websocket" | "native_websocket"),
+                    "xhr" => matches!(to.as_str(),
+                        "xhr_contracts" | "http_client" | "url_loader" | "websocket" |
+                        "cookies" | "cors" | "data_url"),
+                    "xhr_contracts" => matches!(to.as_str(), "url_loader" | "cookies" | "websocket"),
+                    "cors" | "data_url" => to == "url_loader",
                     "websocket" => to == "url_loader",
                     "native_websocket" => matches!(to.as_str(), "websocket" | "cookies"),
                     "decoder" => matches!(to.as_str(), "decode_jobs" | "image_codec"),

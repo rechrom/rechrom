@@ -4,6 +4,7 @@ use decode_jobs::DecodeServices;
 use resources::IResourceFetchEngine;
 use frame_contracts::IFrameAttachmentEngine;
 use url_loader::URLLoader;
+use xhr_contracts::XMLHttpRequestTransport;
 use memory_allocator::MemoryAllocator;
 use std::{cell::RefCell, io, rc::Rc};
 
@@ -26,6 +27,12 @@ pub struct PageLoading {
 pub trait IPageLoaderEngine {
     /// None asks the browser context for its configured network transport.
     fn transport(&self) -> Option<Rc<RefCell<dyn URLLoader>>> {
+        None
+    }
+
+    /// Move the selected Window service into the scripting environment once
+    /// at Page creation. None selects the context's observed HTTP adapter.
+    fn take_xhr(&mut self) -> Option<Box<dyn XMLHttpRequestTransport>> {
         None
     }
 

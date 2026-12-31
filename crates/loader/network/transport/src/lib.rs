@@ -4,28 +4,26 @@
 // Chromium identifiers keep their source spelling.
 #![allow(non_snake_case)]
 
-pub use cookies;
-pub mod cors;
-pub use url_loader::fetch_policy;
-pub use filename as net_filename;
-pub mod http_transport;
-/// services/network/websocket.cc over net/websockets: the WebSocket client.
-pub mod websocket;
-pub mod xhr_transport;
-
-mod data;
+mod accept;
 mod dispatcher;
 mod file;
+mod file_stream;
 mod http;
 mod memory;
 mod metadata;
 mod ready;
-mod network_utils;
-mod sec_header_helpers;
 
-pub use data::{BuildDataURLResponse, DataURLResponse, DecodeStaticDataURL};
+pub use cookies;
+pub use cors;
+pub use data_url::{BuildDataURLResponse, DataURLResponse, DecodeStaticDataURL};
+pub use filename as net_filename;
+pub use http_client as http_transport;
+pub use http_client::websocket;
+pub use url_loader::fetch_policy;
+pub use xhr as xhr_transport;
+
 pub use dispatcher::{DefaultURLLoader, DefaultURLLoaderOptions};
-pub use crate::http_transport::{IsSameOrigin, ReferrerPolicy};
+pub use http_client::{IsSameOrigin, ReferrerPolicy};
 pub use url_loader::{
     RequestDefer, RequestDestination, ResourceLoadPriority, ScriptType, URLLoadOperation,
     URLLoader, URLRequest, URLResponse,
@@ -33,12 +31,10 @@ pub use url_loader::{
 
 pub use url_loader::{URLLoadEvent, URLResponseHead, URLStreamOperation, URLWakeCallback};
 
-mod file_stream;
-
-pub use crate::http_transport::{
+pub use http_client::{
     FetchCredentialsMode, FetchKeepaliveMetrics, FetchKeepaliveMetricsSnapshot,
     FetchKeepaliveRequestState, FetchMode, FetchOrigin, FetchRedirectMode, NetworkFetchOptions,
 };
 
-pub use crate::http_transport::{IPAddressSpace, RedirectInfo};
-pub use crate::http_transport::http_transport_options::{PRODUCT_MAJOR_VERSION, PRODUCT_VERSION};
+pub use http_client::{IPAddressSpace, RedirectInfo};
+pub use http_client::{PRODUCT_MAJOR_VERSION, PRODUCT_VERSION};
