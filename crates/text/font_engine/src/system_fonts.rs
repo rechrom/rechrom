@@ -135,11 +135,39 @@ impl FontQueryCollector {
         text: &[u16],
         fallback: bool,
     ) {
-        self.0
-            .lock()
-            .expect("font query outbox poisoned")
-            .web_fonts
-            .WillUse(description, text, fallback);
+        let mut state = self.0.lock().expect("font query outbox poisoned");
+        let FontQueryState {
+            web_fonts,
+            matches,
+            unavailable_faces,
+            ..
+        } = &mut *state;
+        if web_fonts.faces.is_empty() {
+            return;
+        }
+        // FontFallbackList::GetFontData (platform/fonts/font_fallback_list.cc:
+        // 148-178) asks FontCache before advancing to the next CSS family.
+        // Only a completed miss can skip the family. An outstanding query
+        // might still yield a system face for this weight, style and locale.
+        let locale = std::cell::OnceCell::new();
+        web_fonts.WillUse(description, text, fallback, |name, weight, italic| {
+            matches.iter().any(|(query, ids)| {
+                let SystemFontQuery::MatchFamily {
+                    family,
+                    weight: requested,
+                    italic: slant,
+                    locale: language,
+                } = query
+                else {
+                    return false;
+                };
+                *requested == weight
+                    && *slant == italic
+                    && crate::resolver::EqualFamilyName(family, name)
+                    && language == locale.get_or_init(|| description.LocaleOrDefault().Ascii())
+                    && ids.iter().all(|id| unavailable_faces.contains(id))
+            })
+        });
     }
     /// Pure resource effects, drained by the document resource owner after
     /// Layout. No fetch or document callback occurs inside font computation.
@@ -207,7 +235,7 @@ impl FontQueryCollector {
             SystemFontQuery::MatchFamily { .. }
                 | SystemFontQuery::MatchGeneric { .. }
                 | SystemFontQuery::Fallback { .. }
-        ) || (faces.is_empty() && !matches!(query, SystemFontQuery::Fallback { .. }))
+        ) || (faces.is_empty() && matches!(query, SystemFontQuery::MatchGeneric { .. }))
         {
             return;
         }
@@ -225,7 +253,9 @@ impl FontQueryCollector {
                 query.clone(),
                 faces.iter().map(|face| face.id.clone()).collect(),
             ));
-            if !faces.is_empty() {
+            // A named-family miss may expose a later @font-face to the
+            // next binding pass even when no platform face was added.
+            if !faces.is_empty() || (changes_binding && !state.web_fonts.faces.is_empty()) {
                 state.revision = state.revision.wrapping_add(1);
                 if changes_binding {
                     state.binding_revision = state.binding_revision.wrapping_add(1);
