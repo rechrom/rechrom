@@ -195,10 +195,8 @@ fn injected_flex_package_is_shared_across_document_replacement() {
         registry.objects.flex = Some(probe.clone());
         let layout = layout::LayoutEngine::new(&registry);
         drop(registry);
-        let rendering = PageRendering {
-            layout: Some(Rc::new(RefCell::new(layout))),
-            ..styled_engines()
-        };
+        let mut rendering = styled_engines();
+        rendering.initial.layout = Some(Rc::new(RefCell::new(layout)));
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
         for width in [40, 75] {
             let created = probe.creates.load(Ordering::Relaxed);
@@ -234,10 +232,8 @@ fn inline_uses_the_same_package_contract_for_measurement_and_layout() {
         ));
         registry.algorithms.inline = Some(probe.clone());
         registry.objects.inline = Some(probe.clone());
-        let rendering = PageRendering {
-            layout: Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry)))),
-            ..styled_engines()
-        };
+        let mut rendering = styled_engines();
+        rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
         drop(registry);
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
         page.ParseDocumentSource(
@@ -325,10 +321,8 @@ fn specialized_layout_engines_receive_their_own_inputs() {
         });
         algorithms.float = Some(probe.clone());
         algorithms.out_of_flow = Some(probe.clone());
-        let rendering = PageRendering {
-            layout: Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry)))),
-            ..styled_engines()
-        };
+        let mut rendering = styled_engines();
+        rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
         page.ParseDocumentSource(
             r#"<!doctype html><div style="position:relative;width:160px">
@@ -357,10 +351,8 @@ fn editing_uses_the_document_inline_engine_after_another_page_ran_layout() {
             ));
             registry.algorithms.inline = Some(probe.clone());
             registry.objects.inline = Some(probe.clone());
-            let rendering = PageRendering {
-                layout: Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry)))),
-                ..styled_engines()
-            };
+            let mut rendering = styled_engines();
+            rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
             let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
             page.ParseDocumentSource("<!doctype html><p>hello</p>")
                 .unwrap();
@@ -441,10 +433,8 @@ fn resident_queries_and_published_geometry_use_the_same_optional_engines() {
         registry.pointer = None;
         registry.intersection = None;
         registry.selection = Some(Arc::new(SelectionProbe));
-        let rendering = PageRendering {
-            layout: Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry)))),
-            ..styled_engines()
-        };
+        let mut rendering = styled_engines();
+        rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
         page.ParseDocumentSource("<!doctype html><div style='height:500px'></div>").unwrap();
         page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();

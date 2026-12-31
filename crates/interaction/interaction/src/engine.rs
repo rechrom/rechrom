@@ -48,7 +48,7 @@ pub struct InteractionEngine {
     /// another frame's Document (Page::MainFrame and its FrameTree).
     frames: Rc<AttachedFrames>,
     output: interaction_output::OutputUnit,
-    event_handling: crate::event_handling_unit::EventHandlingUnit,
+    event_handling: std::cell::OnceCell<crate::event_handling_unit::EventHandlingUnit>,
     event_dispatch: crate::event_dispatch_unit::EventDispatchUnit,
     /// The Page's one InteractionOutput sink; every frame attached through
     /// [`InteractionEngine::Attach`] emits through it with its frame id.
@@ -67,7 +67,16 @@ impl Default for InteractionEngine {
 impl InteractionEngine {
     /// Install a single graph before any document or listener scope exists.
     pub fn new(components: InteractionComponents) -> Self {
-        Self::assemble(components, Default::default())
+        Self {
+            components: Rc::new(components),
+            markup_host: Default::default(),
+            frames: Default::default(),
+            output: Default::default(),
+            event_handling: Default::default(),
+            event_dispatch: Default::default(),
+            page_output: Default::default(),
+            attachments: Default::default(),
+        }
     }
 
     /// Installs the Page's one output sink. Frames attached before keep
@@ -76,40 +85,10 @@ impl InteractionEngine {
         *self.page_output.borrow_mut() = Some(output);
     }
 
-    /// The engine of a widget's first Document: its EventHandlingUnit
-    /// constructs the widget's MainThreadEventQueue over `input_clock`.
-    pub fn ForWidget(
-        input_clock: std::sync::Arc<dyn crate::host_event_clock::HostInputClock>,
-        preferences: crate::embedder::InputPreferences,
-    ) -> Self {
-        Self::new_for_widget(InteractionComponents::default(), input_clock, preferences)
-    }
-
-    pub fn new_for_widget(
-        components: InteractionComponents,
-        input_clock: std::sync::Arc<dyn crate::host_event_clock::HostInputClock>,
-        preferences: crate::embedder::InputPreferences,
-    ) -> Self {
-        Self::assemble(
-            components,
-            crate::event_handling_unit::EventHandlingUnit::new(input_clock, preferences),
-        )
-    }
-
-    fn assemble(
-        components: InteractionComponents,
-        event_handling: crate::event_handling_unit::EventHandlingUnit,
-    ) -> Self {
-        Self {
-            components: Rc::new(components),
-            markup_host: Default::default(),
-            frames: Default::default(),
-            output: Default::default(),
-            event_handling,
-            event_dispatch: Default::default(),
-            page_output: Default::default(),
-            attachments: Default::default(),
-        }
+    // A Page binds its clock before the first input. A standalone engine
+    // can also own a queue, which must survive later installation in a Page.
+    fn event_handling(&self) -> &crate::event_handling_unit::EventHandlingUnit {
+        self.event_handling.get_or_init(Default::default)
     }
 
     pub fn Query(&self) -> crate::queries::PageQuery<'_> {
@@ -119,7 +98,12 @@ impl InteractionEngine {
     pub fn Bind(&self, binding: crate::mutation::PageBinding) {
         use crate::mutation::PageBinding::*;
         match binding {
-            Cursor(sink) => self.event_handling.Page().hit_testing.SetCursorSink(sink),
+            Widget { clock, preferences } => {
+                self.event_handling.get_or_init(|| {
+                    crate::event_handling_unit::EventHandlingUnit::new(clock, preferences)
+                });
+            }
+            Cursor(sink) => self.event_handling().Page().hit_testing.SetCursorSink(sink),
             Chrome(sink) => self.output.SetChromeEffectSink(sink),
             Validation(sink) => {
                 if let Some(actions) = &self.components.default_actions {
@@ -157,16 +141,16 @@ impl InteractionEngine {
                 }
             }
             NotifyHistoryUserActivation(frame, now) => {
-                self.event_handling
+                self.event_handling()
                     .Page()
                     .NotifyHistoryUserActivation(frame, now);
             }
             ConsumeHistoryUserActivation(frame) => {
-                self.event_handling
+                self.event_handling()
                     .Page()
                     .ConsumeHistoryUserActivation(frame);
             }
-            StopAutoscroll => self.event_handling.Page().StopAutoscroll(),
+            StopAutoscroll => self.event_handling().Page().StopAutoscroll(),
             SetProgrammaticScrollOffset {
                 frame,
                 node,
@@ -194,7 +178,7 @@ impl InteractionEngine {
     /// The scheduler borrows the widget stream separately from a document
     /// turn so a dispatch can synchronously re-enter Page.
     pub fn WidgetInput(&self) -> crate::input_events::WidgetInput<'_> {
-        self.event_handling.MainThreadEventQueue().WidgetInput()
+        self.event_handling().MainThreadEventQueue().WidgetInput()
     }
 
     pub fn UpdateCursor(
@@ -215,7 +199,7 @@ impl InteractionEngine {
     /// last one was a mouseleave. The embedder asks it instead of keeping
     /// its own copy of the native cursor position.
     pub fn LastKnownMousePosition(&self, frame: InteractionFrameId) -> Option<gfx::PointF> {
-        let handling = self.event_handling.Page().Frame(frame)?;
+        let handling = self.event_handling().Page().Frame(frame)?;
         let mouse = &handling.source_input.mouse;
         (!mouse.IsMousePositionUnknown()).then(|| mouse.LastKnownMousePositionInViewport())
     }
@@ -225,12 +209,12 @@ impl InteractionEngine {
     fn AttachFrame(&self, frame: InteractionFrameId, interaction: Interaction<'static>) {
         // LocalFrame::DidAttachDocument. A replacement Document inherits
         // the owning widget's settings, including in child frames.
-        let preferences = self.event_handling.Page().preferences;
+        let preferences = self.event_handling().Page().preferences;
         interaction
             .FormControlState()
             .input_preferences
             .set(preferences);
-        self.event_handling
+        self.event_handling()
             .AttachFrame(frame, interaction.FrameEventHandling());
         self.event_dispatch
             .AttachFrame(frame, interaction.FrameEventDispatch());
@@ -328,7 +312,7 @@ impl InteractionEngine {
         self.attachments.borrow_mut().retain(|(id, _)| id != frame);
         Rc::make_mut(&mut self.frames.borrow_mut()).retain(|(id, _)| id != frame);
         self.components.Detach(*frame);
-        self.event_handling.DetachFrame(*frame);
+        self.event_handling().DetachFrame(*frame);
         self.event_dispatch.DetachFrame(*frame);
     }
 
@@ -564,7 +548,7 @@ impl InteractionEngine {
         &self,
     ) -> Option<std::rc::Rc<crate::event_handling_unit::mouse_autoscroll::PageMouseAutoscroll>>
     {
-        let page = self.event_handling.Page().clone();
+        let page = self.event_handling().Page().clone();
         if let Some(existing) = page.autoscroll_services.borrow().clone() {
             return Some(existing);
         }
@@ -597,7 +581,7 @@ impl InteractionEngine {
     /// per BeginFrame.
     pub fn AutoscrollAnimationFrame(&self) -> Option<InteractionFrameId> {
         let owner = self
-            .event_handling
+            .event_handling()
             .Page()
             .autoscroll_services
             .borrow()
@@ -616,7 +600,7 @@ impl InteractionEngine {
     /// `RecomputeMouseHoverState` (LocalFrameView::RunPostLifecycleSteps →
     /// EventHandler::RecomputeMouseHoverStateIfNeeded).
     pub fn HoverStateDirty(&self, frame: InteractionFrameId) -> bool {
-        self.event_handling
+        self.event_handling()
             .Page()
             .Frame(frame)
             .is_some_and(|handling| handling.source_input.mouse.HoverStateDirty())
@@ -631,7 +615,7 @@ impl InteractionEngine {
     /// view (IsMousePositionUnknown) marks nothing. Returns whether it
     /// marked.
     pub fn MayUpdateHoverWhenContentUnderMouseChanged(&self, frame: InteractionFrameId) -> bool {
-        let Some(handling) = self.event_handling.Page().Frame(frame) else {
+        let Some(handling) = self.event_handling().Page().Frame(frame) else {
             return false;
         };
         let mouse = &handling.source_input.mouse;
@@ -658,7 +642,7 @@ impl InteractionEngine {
     /// (mouse_event_manager.cc:659-661): the last mouse event left the view
     /// or none arrived yet.
     pub fn IsMousePositionUnknown(&self, frame: InteractionFrameId) -> bool {
-        self.event_handling
+        self.event_handling()
             .Page()
             .Frame(frame)
             .map_or(true, |handling| {
@@ -716,7 +700,7 @@ impl crate::queries::PageQuery<'_> {
     }
 
     pub fn CurrentCursor(&self) -> crate::cursor::Cursor {
-        self.0.event_handling.Page().hit_testing.CurrentCursor()
+        self.0.event_handling().Page().hit_testing.CurrentCursor()
     }
 
     /// A non-owning lifetime probe for the Page teardown regression test.
@@ -726,7 +710,7 @@ impl crate::queries::PageQuery<'_> {
         &self,
         frame: InteractionFrameId,
     ) -> Option<impl Fn() -> (bool, bool) + 'static> {
-        let inputs = std::rc::Rc::downgrade(self.0.event_handling.Page());
+        let inputs = std::rc::Rc::downgrade(self.0.event_handling().Page());
         let scroll = self
             .0
             .components

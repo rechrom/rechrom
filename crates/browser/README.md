@@ -124,11 +124,12 @@ fn open(
     url: &str,
 ) -> std::io::Result<browser::Page> {
     let allocator = context.memory_allocator.child("Page");
-    let rendering = browser::PageRendering::new(&allocator);
+    let rendering = browser::PageRendering::default_in(
+        &allocator, Some(browser::InteractionModule::default()),
+    );
     let config = browser::PageConfig {
         platform: Some(platform),
         allocator: Some(allocator),
-        interaction: Some(browser::InteractionModule::FULL),
         scripts: browser::ScriptConfig::Enabled,
         ..browser::PageConfig::new(context, 800.0, 600.0, rendering)
     };
@@ -149,7 +150,7 @@ it. A mixed host can use its existing context with the same preview config.
 
 ```rust
 let context = browser::BrowserContext::with_script_provider(None);
-let rendering = browser::PageRendering::new(&context.memory_allocator);
+let rendering = browser::PageRendering::default_in(&context.memory_allocator, None);
 let mut page = browser::Page::new(browser::PageConfig::new(&context, 800.0, 600.0, rendering))?;
 page.Navigate(url)?;
 ```
@@ -162,7 +163,7 @@ script or form validation to determine their appearance may render differently.
 
 ### Assembling the engines
 
-Pass [`PageRendering`](browser/src/page/lifecycle/assembly.rs) in
+Pass [`PageRendering`](browser/src/page/engines.rs) in
 `PageConfig` to `Page::new`. Its fields hold live implementations of the
 [pipeline boundaries](../../README.md#rendering-pipeline). The initial main
 frame uses the supplied document, style and layout instances directly. Bind
@@ -171,12 +172,63 @@ Each navigation and child frame receives separate document state before the
 previous document detaches. Paint and output survive commits. Release mutable
 borrows of shared engines before calling Page methods.
 
+#### Page engine tree
+
+The two assembly values group live instances by lifetime. The seven engine
+rows give the contract and owner files relative to `crates/`. The public
+`StyleEngine` name refers to `DocumentStyleEngine`. The browser owns the
+compositor interface because it includes the local widget and borrowed
+frame target. See the [Loader subtree](../loader/README.md#assembly-tree)
+for the frame, document loader, parser, fetch, decode and transport slots.
+
+| Constructor tree | Interface file | Owner file | Default owner |
+| --- | --- | --- | --- |
+| `PageRendering` | `—` | `browser/browser/src/page/engines.rs` | `PageRendering` |
+| `├─ DocumentEngines` | `—` | `browser/browser/src/page/frame_document.rs` | `DocumentEngines` |
+| `│  ├─ IDocumentEngine` | `browser/document/src/page_document.rs` | `browser/document/src/lib.rs` | `DocumentEngine` |
+| `│  ├─ IStyleEngine` | `style/style/src/document_style_engine/engine_lifecycle.rs` | `style/style/src/document_style_engine.rs` | `DocumentStyleEngine` |
+| `│  └─ ILayoutEngine` | `layout/layout/src/engine_lifecycle.rs` | `layout/layout/src/engine.rs` | `LayoutEngine` |
+| `├─ IPageLoaderEngine` | `loader/loader_page_base/src/lib.rs` | `loader/loader/src/page_loader.rs` | `BrowserLoader` |
+| `├─ IPaintEngine` | `paint/paint/src/paint_engine/engine_lifecycle.rs` | `paint/paint/src/paint_engine.rs` | `PaintEngine` |
+| `├─ ICompositorEngine` | `browser/browser/src/page/widget/output.rs` | `browser/browser/src/page/widget/output.rs` | `MainCompositor` |
+| `└─ IInteractionEngine` | `interaction/interaction/src/engine/lifecycle.rs` | `interaction/interaction/src/engine.rs` | `InteractionEngine` |
+
+`page_engine_modules_follow_the_assembly_tree` checks these files and declarations.
+`page_engine_slots_keep_supplied_instances` checks the constructor arguments
+and field assignments. The [application](browser_app/src/page_runtime.rs)
+passes the graph to `Page::new`. The [navigation test](browser/src/page/layout_output_tests/engine_lifecycle.rs)
+observes the injected parser, style, layout, paint and compositor across two
+commits. The [interaction tests](browser/src/page/layout_output_tests/interaction_components.rs)
+exercise frame attachment, input, reentrant dispatch and detach.
+
+```rust
+use browser::{BrowserLoader, DecodeServices, DocumentEngines,
+              FrameAttachmentEngine, InteractionEngine, InteractionModule,
+              MainCompositor, PageRendering, page_decode_engine, page_resource_fetch_engine};
+
+let rendering = PageRendering::new(
+    DocumentEngines::default_in(&allocator),
+    Box::new(BrowserLoader::new(
+        Box::new(FrameAttachmentEngine::default()),
+        page_resource_fetch_engine(),
+        page_decode_engine(DecodeServices::default()),
+        None,
+    )),
+    Some(browser::default_page_paint(&allocator)),
+    Some(Box::new(MainCompositor::default())),
+    Some(InteractionModule::new(Box::new(InteractionEngine::default()))),
+);
+```
+
+#### Instance lifetimes
+
 | Field | Instance and lifetime |
 | --- | --- |
-| `loader` | `PageLoader::attach` returns one `Rc<dyn IFrameLoaderEngine>` per local frame. The frame borrows its status through `FrameLoaderQueries`. Supply `Rc::new(BrowserLoader::new(Some(transport)))` to replace only the URL transport. |
-| `document` | `Rc<dyn IDocumentEngine>` owns the initial DOM. The result of `for_document` must adopt the exact arena committed by the loader. |
-| `style` | `Rc<RefCell<T>>` holds the style engine. The Page supplies its FontCache at attachment if the engine has no font selector. |
-| `layout` | `Rc<RefCell<T>>` holds the layout engine and its resident tree. Each document gets an independent tree. |
+| `loader` | One `Box<dyn PageLoader>` consumed at Page startup. Each frame receives its own `Rc<dyn IFrameLoaderEngine>` and borrows its status through `FrameLoaderQueries`. |
+| `interaction` | An optional `InteractionModule` owns one boxed engine and its Page callbacks. The widget supplies its clock and preferences before input. |
+| `initial.document` | `Rc<dyn IDocumentEngine>` owns the initial DOM. The result of `for_document` must adopt the exact arena committed by the loader. |
+| `initial.style` | `Rc<RefCell<T>>` holds the style engine. The Page supplies its FontCache at attachment if the engine has no font selector. |
+| `initial.layout` | `Rc<RefCell<T>>` holds the layout engine and its resident tree. Each document gets an independent tree. |
 | `paint` | The supplied engine records the local root and its descendants into a PaintArtifact. Its document state resets on navigation. |
 | `compositor` | The widget owns a `Box<dyn ICompositorEngine>`. MainCompositor, SnapshotCompositor and custom outputs implement this interface. |
 
@@ -186,10 +238,12 @@ The names below refer to the public exports of `browser`.
 | Interface | Default implementation |
 | --- | --- |
 | `PageLoader` (Loader’s `IPageLoaderEngine`) | `BrowserLoader::default()` |
+| `IFrameAttachmentEngine` | `FrameAttachmentEngine` |
 | `IFrameLoaderEngine` | `FrameLoaderEngine` |
+| `IDecodeEngine` | `page_decode_engine(services)` returns a boxed instance |
 | `ILoaderEngine` | `default_loader_engine(fetcher)` returns a boxed instance |
 | `IDocumentLoaderEngine` | `default_document_loader_engine(fetcher)` returns a boxed instance |
-| `IResourceFetchEngine` | `default_resource_fetch_engine(context)` returns a shared instance |
+| `IResourceFetchEngine` | `page_resource_fetch_engine()` for initial Page binding or `default_resource_fetch_engine(context)` for a standalone document |
 | `IDocumentEngine` | `DocumentEngine` |
 | `IStyleEngine` | `StyleEngine` |
 | `IStyleInvalidationEngine` | `StyleInvalidationEngine` |
@@ -205,18 +259,16 @@ The names below refer to the public exports of `browser`.
 | `IVizEngine` | `VizEngine` |
 | `IRendererEngine<T>` | `RendererEngine<B>` for a backend with target `T` |
 
-For document requests, `PageLoader::fetcher` receives the initial
-`ResourceFetchContext` once. Return a selected `Rc<dyn IResourceFetchEngine>`.
-The [fetch example](browser/src/page/layout_output_tests/loader_assembly/fetch.rs)
+For document requests, `BrowserLoader::new` takes the frame attachment,
+initial fetcher, decoder and optional transport. The browser resolves open
+platform services and calls `PageLoader::start` once. The selected fetcher
+receives the first context via `BindContext`. A previously bound fetcher
+returns `InvalidInput`. The [fetch example](browser/src/page/layout_output_tests/loader_assembly/fetch.rs)
 keeps its selection through `ForDocument`, observes both the navigation
 stream and an external stylesheet, and checks the old context on detach.
-`PageLoader::transport` selects a URLLoader independently.
-`PageLoader` is the browser export of `loader::IPageLoaderEngine`.
-Custom implementations supply `decoder`, `fetcher` and `attach`. Delegate
-unchanged choices to `BrowserLoader::default()` or the Loader constructors.
 
 To retain the built-in frame navigation and client routing, implement
-`PageLoader::attach` and return `FrameLoaderEngine::new(engine, owner, client)`.
+`IFrameAttachmentEngine::attach` and return `FrameLoaderEngine::new(engine, owner, client)`.
 Choose one `Box<dyn ILoaderEngine>` per attachment. A decorator can wrap
 `default_loader_engine(fetcher)`. The selected instance receives the child's
 initial empty document, subsequent navigations, rendering scopes, script
@@ -423,7 +475,13 @@ let output = browser::MainCompositor::new(
         display: browser::DisplayEngines::new(fonts),
     }),
 );
-let rendering = output.into_rendering(&context.memory_allocator);
+let rendering = browser::PageRendering::new(
+    browser::DocumentEngines::default_in(&context.memory_allocator),
+    Box::new(browser::BrowserLoader::default()),
+    Some(browser::default_page_paint(&context.memory_allocator)),
+    Some(Box::new(output)),
+    None,
+);
 ```
 
 `ImplCompositorEngine::default()` assembles the same set of implementations.
@@ -582,7 +640,8 @@ can retain all those dependencies.
 A live Page requires a loader. Layout requires style, paint requires layout,
 and a compositor requires paint. Interaction requires an output that supports input,
 and scripted Windows require interaction. Invalid combinations return
-`InvalidInput`. `PageRendering::new(&allocator)` creates the full engine set.
+`InvalidInput`. `PageRendering::default_in(&allocator, None)` creates a preview with
+the standard visual engines.
 
 ```rust
 let document = browser::parse_html("<title>Example</title>");
@@ -593,14 +652,17 @@ use std::{cell::RefCell, rc::Rc};
 let document = Rc::new(browser::DocumentEngine::new());
 let style = browser::StyleEngine::new(&document.borrow());
 let layout = browser::LayoutEngine::new(&browser::CreateLayoutRegistry());
-let rendering = browser::PageRendering {
-    document,
-    loader: Rc::new(browser::BrowserLoader::default()),
-    style: Some(Rc::new(RefCell::new(style))),
-    layout: Some(Rc::new(RefCell::new(layout))),
-    paint: None,
-    compositor: None,
-};
+let rendering = browser::PageRendering::new(
+    browser::DocumentEngines::new(
+        document,
+        Some(Rc::new(RefCell::new(style))),
+        Some(Rc::new(RefCell::new(layout))),
+    ),
+    Box::new(browser::BrowserLoader::default()),
+    None,
+    None,
+    None,
+);
 let config = browser::PageConfig::new(&context, 800.0, 600.0, rendering);
 let mut page = browser::Page::new(config)?;
 page.Navigate("data:text/html,<title>Next</title><div>Hello</div>")?;
@@ -654,14 +716,17 @@ let style = browser::StyleEngine::assemble(
         measurement: None,
     },
 );
-let rendering = browser::PageRendering {
-    document,
-    loader: Rc::new(browser::BrowserLoader::default()),
-    style: Some(Rc::new(RefCell::new(style))),
-    layout: None,
-    paint: None,
-    compositor: None,
-};
+let rendering = browser::PageRendering::new(
+    browser::DocumentEngines::new(
+        document,
+        Some(Rc::new(RefCell::new(style))),
+        None,
+    ),
+    Box::new(browser::BrowserLoader::default()),
+    None,
+    None,
+    None,
+);
 let config = browser::PageConfig::new(&context, 800.0, 600.0, rendering);
 let mut page = browser::Page::new(config)?;
 page.Navigate("data:text/html,<title>Example</title><style>body{width:42px}</style>")?;
@@ -768,14 +833,17 @@ let document = Rc::new(browser::DocumentEngine::new());
 let style = browser::StyleEngine::new(&document.borrow());
 let layout = browser::LayoutEngine::new(&browser::CreateLayoutRegistry());
 let paint = browser::PaintEngine::default();
-let rendering = browser::PageRendering {
-    document,
-    loader: Rc::new(browser::BrowserLoader::default()),
-    style: Some(Rc::new(RefCell::new(style))),
-    layout: Some(Rc::new(RefCell::new(layout))),
-    paint: Some(Rc::new(RefCell::new(paint))),
-    compositor: Some(Box::new(browser::SnapshotCompositor)),
-};
+let rendering = browser::PageRendering::new(
+    browser::DocumentEngines::new(
+        document,
+        Some(Rc::new(RefCell::new(style))),
+        Some(Rc::new(RefCell::new(layout))),
+    ),
+    Box::new(browser::BrowserLoader::default()),
+    Some(Rc::new(RefCell::new(paint))),
+    Some(Box::new(browser::SnapshotCompositor)),
+    None,
+);
 let config = browser::PageConfig::new(&context, 800.0, 600.0, rendering);
 let mut page = browser::Page::new(config)?;
 page.Navigate(url)?;
@@ -794,7 +862,7 @@ Use composited output for incremental presentation.
 
 ### Restricting layout and paint for known documents
 
-`PageRendering::new` uses the full layout and paint registries.
+`PageRendering::default_in` uses the full layout and paint registries.
 An embedder with a fixed input vocabulary can select smaller tables when
 assembling the Page. For example, this snapshot configuration can paint
 a plain background on an empty body.
@@ -825,14 +893,17 @@ use std::{cell::RefCell, rc::Rc};
 let document = Rc::new(browser::DocumentEngine::new());
 let style = browser::StyleEngine::new(&document.borrow());
 let layout = browser::LayoutEngine::new(&layout);
-let rendering = browser::PageRendering {
-    document,
-    loader: Rc::new(browser::BrowserLoader::default()),
-    style: Some(Rc::new(RefCell::new(style))),
-    layout: Some(Rc::new(RefCell::new(layout))),
-    paint: Some(Rc::new(RefCell::new(paint))),
-    compositor: Some(Box::new(browser::SnapshotCompositor)),
-};
+let rendering = browser::PageRendering::new(
+    browser::DocumentEngines::new(
+        document,
+        Some(Rc::new(RefCell::new(style))),
+        Some(Rc::new(RefCell::new(layout))),
+    ),
+    Box::new(browser::BrowserLoader::default()),
+    Some(Rc::new(RefCell::new(paint))),
+    Some(Box::new(browser::SnapshotCompositor)),
+    None,
+);
 let page = browser::Page::new(browser::PageConfig::new(&context, 96.0, 64.0, rendering))?;
 ```
 
@@ -888,13 +959,13 @@ generation to Viz and returns resources to cc. The
 transferable resources or surface generation. The snapshot pass and the
 Viz pass use different picture types, so Rust rejects swapping the sinks.
 
-`PageConfig::new` leaves interaction and script disabled. Set
-`config.interaction = Some(browser::InteractionModule::FULL)` to enable
+`PageConfig::new` keeps the supplied rendering and starts with script disabled. Set
+`config.rendering.interaction = Some(browser::InteractionModule::default())` to enable
 native interaction. To supply a live engine, use
 `Some(browser::InteractionModule::new(Box::new(engine)))`. The engine
 implements `IInteractionEngine` and lends `PageInteractionQueries` across
 frames and navigation. To supply individual engines, pass
-`config.interaction = Some(components.into())` using the
+`config.rendering.interaction = Some(components.into())` using the
 [interaction components](../interaction/README.md#assembling-the-interaction-engine).
 This keeps the widget's input clock and platform preferences. Set `config.scripts = browser::ScriptConfig::Enabled`
 to run scripts. Scripted Windows require the attached frame's interaction
@@ -925,7 +996,6 @@ let mut page = browser::Page::new(config)?;
 | `context` | `browser::BrowserContext` | Shared profile, network, executors and platform providers |
 | `platform` | `platform::host::PageServices` | Window services for locale, input and native factories |
 | `display` | `platform::display::DisplayProperties` | View's screen and content safe area |
-| `interaction` | `Option<browser::InteractionModule>` | Per-Page registration, shared by all its frames |
 | `preferences` | `browser::PagePreferences` | Host policy for reduced motion, smooth scrolling and scrollbar overrides |
 
 `browser_app` also provides its worker host, session storage, Page client and

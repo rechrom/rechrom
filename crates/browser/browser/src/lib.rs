@@ -12,9 +12,10 @@ pub use document::{engine::IDocumentEngine, DocumentEngine};
 pub use loader::fetch::{default_resource_fetch_engine, IResourceFetchEngine, ResourceFetchContext};
 pub use loader::{
     default_document_loader_engine, default_loader_engine, document_loader_with_parser,
-    loader_engine_with_document,
+    loader_engine_with_document, page_decode_engine, page_resource_fetch_engine,
     DocumentParserDriver, FrameLoader as FrameLoaderEngine, FrameLoaderQueries, IDocumentLoaderEngine,
-    IFrameLoaderEngine, ILoaderEngine,
+    FrameAttachmentEngine, IFrameAttachmentEngine, IFrameLoaderEngine, ILoaderEngine,
+    PageLoadServices, PageLoading,
 };
 pub use interaction::{embedder::{IInteractionEngine, PageInteractionQueries}, InteractionEngine};
 pub use interaction::embedder::components::{
@@ -27,7 +28,7 @@ pub use interaction::embedder::components::{
     IDefaultActionEngine, DefaultActionEngine, PopupInput,
 };
 pub use platform::{font::FontServices, ContextOptions};
-pub use loader::fetch::decode::{IWebFontEngine, WebFontEngine};
+pub use loader::fetch::decode::{DecodeServices, IDecodeEngine, IWebFontEngine, WebFontEngine};
 pub use font_engine::embedder::{
     FontComponents, FontMatchingEngine, FontMetricsEngine, FontRun, FontShapingEngine,
     IFontMatchingEngine, IFontMetricsEngine, IFontRasterEngine, IFontShapingEngine,
@@ -141,7 +142,8 @@ mod display_engines;
 pub use display_engines::{DisplayEngines, DisplayRenderer, SynchronousEngines};
 pub mod page;
 pub use page::{
-    parse_html, BrowserLoader, MainCompositor, CompositorHost, FrameTarget, WebFrameWidget,
+    default_page_paint, parse_html, BrowserLoader, DocumentEngines, MainCompositor, CompositorHost,
+    FrameTarget, WebFrameWidget,
     InteractionModule, Page, PageConfig, PageLayout, PageLoader, ICompositorEngine,
     PagePaint, PagePreferences, PageRendering, PageStyle, ScriptConfig,
     SnapshotCompositor, SnapshotFrame, SnapshotFrameBuilder,

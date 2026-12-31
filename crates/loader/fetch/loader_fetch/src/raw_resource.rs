@@ -14,12 +14,12 @@ impl ResourceFetcher {
         let _request = crate::fetcher_lifecycle::RequestResourceScope::new(
             self.is_in_request_resource.clone(),
         );
-        let request = match self.context.PrepareRawRequest(request) {
+        let request = match self.context().PrepareRawRequest(request) {
             Ok(request) => request,
             Err(resource) => return resource,
         };
         let fetch = request.fetch.as_ref().unwrap().clone();
-        let mut loader = self.context.PrepareRawLoad(&request);
+        let mut loader = self.context().PrepareRawLoad(&request);
         let identity = loader.Identity();
         browser_tracing::instant_with_text(
             "resource",
@@ -31,7 +31,7 @@ impl ResourceFetcher {
                 ("keepalive", fetch.keepalive as u8 as f64),
             ],
         );
-        let observer = self.context.RawResourceObserver();
+        let observer = self.context().RawResourceObserver();
         if let Some(observer) = observer {
             observer.WillSendRequest(identity, &request);
         }
@@ -59,7 +59,7 @@ impl ResourceFetcher {
         // Raw side effects retain one original operation, independently of
         // GET MemoryCache coalescing and of the caller's returned handle.
         self.fetcher_loaders
-            .StartRaw(&self.context, &mut loader, &request);
+            .StartRaw(self.context(), &mut loader, &request);
         let handle = RawResource::FromLoader(&loader);
         self.raw_loads.borrow_mut().insert(
             identity,
@@ -136,7 +136,7 @@ impl ResourceFetcher {
             false
         });
         drop(loads);
-        let observer = self.context.RawResourceObserver();
+        let observer = self.context().RawResourceObserver();
         if let Some(observer) = observer.as_ref() {
             for &(identity, status) in &completed {
                 observer.DidFinishLoading(identity, status);

@@ -1,28 +1,39 @@
-//! The embedding selects one loader for the Page. The selected services
-//! outlive document replacement. Frame attachment also runs for children.
-use dom::DOM;
-use loader_decode_base::{DecodeServices, IDecodeEngine};
-use loader_fetch_base::{IResourceFetchEngine, ResourceFetchContext};
-use loader_frame_base::{IFrameLoaderEngine, LocalFrameClient};
+//! Page loading owns the shared services. Each LocalFrame attaches after
+//! it has an initial DOM and a live client, including newly created children.
+use loader_decode_base::DecodeServices;
+use loader_fetch_base::IResourceFetchEngine;
+use loader_frame_base::IFrameAttachmentEngine;
 use loader_network_base::URLLoader;
-use std::{cell::RefCell, rc::Rc};
+use memory_allocator::MemoryAllocator;
+use std::{cell::RefCell, io, rc::Rc};
 
-/// The Page selects transport, builds a shared decoder, initializes the
-/// first fetch context, then attaches the main frame. Child frames reuse
-/// the services through the selected fetcher's ForDocument.
+/// Supplied after the browser has resolved its network and platform services.
+pub struct PageLoadServices {
+    pub transport: Rc<RefCell<dyn URLLoader>>,
+    pub decode: DecodeServices,
+    pub resources: MemoryAllocator,
+    pub fonts: MemoryAllocator,
+}
+
+/// The first document receives the bound fetcher. The Page retains the
+/// frame engine for subsequent attachments. Neither is shared across Pages.
+pub struct PageLoading {
+    pub fetcher: Rc<dyn IResourceFetchEngine>,
+    pub frames: Box<dyn IFrameAttachmentEngine>,
+}
+
 // Kept: embedding service for Page loading, default impl in loader.
 pub trait IPageLoaderEngine {
     /// None asks the browser context for its configured network transport.
-    fn transport(self: Rc<Self>) -> Option<Rc<RefCell<dyn URLLoader>>> {
+    fn transport(&self) -> Option<Rc<RefCell<dyn URLLoader>>> {
         None
     }
 
-    fn decoder(&self, services: DecodeServices) -> Rc<dyn IDecodeEngine>;
-    fn fetcher(&self, context: ResourceFetchContext) -> Rc<dyn IResourceFetchEngine>;
-    fn attach(
-        &self,
-        fetcher: Rc<dyn IResourceFetchEngine>,
-        owner: Rc<RefCell<DOM>>,
-        client: Rc<dyn LocalFrameClient>,
-    ) -> Rc<dyn IFrameLoaderEngine>;
+    /// None requests a host bitmap decoder. Some(&[]) deliberately
+    /// advertises no formats, even when the host supports bitmap decoding.
+    fn bitmap_types(&self) -> Option<&'static [&'static str]> {
+        None
+    }
+
+    fn start(self: Box<Self>, services: PageLoadServices) -> io::Result<PageLoading>;
 }

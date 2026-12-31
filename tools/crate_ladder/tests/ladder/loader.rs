@@ -39,19 +39,20 @@ pub(super) const PACKAGES: &[(&str, &str)] = &[
 
 const TREE: &[&str] = &[
     "IPageLoaderEngine",
-    "├─ IFrameLoaderEngine",
-    "│  └─ ILoaderEngine",
-    "│     ├─ IDocumentLoaderEngine",
-    "│     │  └─ IDocumentParserEngine",
-    "│     │     ├─ IHTMLParserEngine",
-    "│     │     └─ IXMLParserEngine",
-    "│     └─ LoaderDocumentPipeline",
+    "├─ IFrameAttachmentEngine",
+    "│  └─ IFrameLoaderEngine",
+    "│     └─ ILoaderEngine",
+    "│        ├─ IDocumentLoaderEngine",
+    "│        │  └─ IDocumentParserEngine",
+    "│        │     ├─ IHTMLParserEngine",
+    "│        │     └─ IXMLParserEngine",
+    "│        └─ LoaderDocumentPipeline",
     "├─ IResourceFetchEngine",
-    "├─ URLLoader",
-    "└─ IDecodeEngine",
-    "   ├─ ImageDecoder",
-    "   ├─ DocumentImageDecoder",
-    "   └─ IWebFontEngine",
+    "├─ IDecodeEngine",
+    "│  ├─ ImageDecoder",
+    "│  ├─ DocumentImageDecoder",
+    "│  └─ IWebFontEngine",
+    "└─ URLLoader",
 ];
 
 fn rows<'a>(readme: &'a str, heading: &str) -> impl Iterator<Item = &'a str> {
@@ -188,7 +189,16 @@ fn loader_assembly_matches_modules() {
 // Parameters are checked in the order accepted by the parent.
 fn check_binding(interface: &str, implementation: &str, entry: &str) {
     let (owner, args): (&str, &[&str]) = match interface {
-        "IPageLoaderEngine" => ("BrowserLoader", &["Option<Rc<RefCell<dyn URLLoader>>>"]),
+        "IPageLoaderEngine" => (
+            "BrowserLoader",
+            &[
+                "Box<dyn IFrameAttachmentEngine>",
+                "Box<dyn IResourceFetchEngine>",
+                "Box<dyn IDecodeEngine>",
+                "Option<Rc<RefCell<dyn URLLoader>>>",
+            ],
+        ),
+        "IFrameAttachmentEngine" => ("FrameAttachmentEngine", &["Rc<dyn IDocumentParserEngine>"]),
         "IFrameLoaderEngine" => (
             "FrameLoader",
             &[
@@ -275,6 +285,11 @@ fn check_binding(interface: &str, implementation: &str, entry: &str) {
         .rsplit_once(&format!("::{owner}"))
         .expect("constructor owner");
     let source = items(module);
+    if matches!(interface, "IPageLoaderEngine" | "IFrameAttachmentEngine") {
+        assert_eq!(method, "::new");
+        super::page::check_slots(&source, owner, args);
+        return;
+    }
     assert!(
         source.iter().any(|item| matches!(item, Item::Struct(s)
             if s.ident == owner && matches!(s.vis, Visibility::Public(_))

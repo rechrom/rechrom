@@ -4,7 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
-dom = { path = "../../dom/dom" }
+memory_allocator = { path = "../../base/memory_allocator" }
 loader_frame_base = { path = "../loader_frame_base" }
 loader_fetch_base = { path = "../fetch/loader_fetch_base" }
 loader_decode_base = { path = "../decode/loader_decode_base" }

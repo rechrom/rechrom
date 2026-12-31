@@ -21,7 +21,7 @@ use web_font::IWebFontEngine;
 pub use web_font::WebFontEngine;
 
 pub fn default_decode_engine(services: DecodeServices) -> Rc<dyn IDecodeEngine> {
-    Rc::new(DecodeEngine::WithServices(services))
+    Rc::new(DecodeEngine::new(services))
 }
 
 pub enum DecodeMutation {
@@ -59,42 +59,17 @@ pub struct DecodeEngine {
 }
 
 impl Default for DecodeEngine {
+    /// Standalone loaders use the standard web font decoder.
     fn default() -> Self {
-        Self::new()
+        Self::new(DecodeServices {
+            web_fonts: Some(Arc::new(WebFontEngine)),
+            ..Default::default()
+        })
     }
 }
 
 impl DecodeEngine {
-    /// Standalone loaders use the standard web font decoder.
-    pub fn new() -> Self {
-        Self::assemble(None, None, Some(Arc::new(WebFontEngine)))
-    }
-
-    pub fn WithDecoders(
-        bitmap_decoder: Rc<RefCell<dyn ImageDecoder>>,
-        document_image_decoder: Rc<RefCell<dyn DocumentImageDecoder>>,
-    ) -> Self {
-        Self::assemble(
-            Some(bitmap_decoder),
-            Some(document_image_decoder),
-            Some(Arc::new(WebFontEngine)),
-        )
-    }
-
-    pub fn assemble(
-        bitmap_decoder: Option<Rc<RefCell<dyn ImageDecoder>>>,
-        document_image_decoder: Option<Rc<RefCell<dyn DocumentImageDecoder>>>,
-        web_fonts: Option<Arc<dyn IWebFontEngine>>,
-    ) -> Self {
-        Self::WithServices(DecodeServices {
-            bitmap_decoder,
-            document_image_decoder,
-            web_fonts,
-            ..Default::default()
-        })
-    }
-
-    pub fn WithServices(services: DecodeServices) -> Self {
+    pub fn new(services: DecodeServices) -> Self {
         let mut engine = Self {
             web_fonts: services.web_fonts,
             bitmap_decoder: services.bitmap_decoder,
@@ -228,10 +203,32 @@ impl DecodeEngine {
 }
 
 impl IDecodeEngine for DecodeEngine {
-    fn BitmapTypes(&self) -> &'static [&'static str] {
+    fn BindServices(&mut self, services: DecodeServices) {
+        // A caller-selected codec wins. Host services fill only open slots.
+        let bind_bitmap = self.bitmap_decoder.is_none() && services.bitmap_decoder.is_some();
+        self.bitmap_decoder = self.bitmap_decoder.take().or(services.bitmap_decoder);
+        self.document_image_decoder = self.document_image_decoder.take()
+            .or(services.document_image_decoder);
+        self.web_fonts = self.web_fonts.take().or(services.web_fonts);
+        self.video_frame_decoder = self.video_frame_decoder.take()
+            .or(services.video_frame_decoder);
+        self.bitmap_rasterizer = self.bitmap_rasterizer.take().or(services.bitmap_rasterizer);
+        if self.execution.is_none() {
+            if let Some(executor) = services.executor {
+                self.SetExecutor(executor);
+            }
+        } else if bind_bitmap {
+            self.background_bitmap = self
+                .bitmap_decoder
+                .as_ref()
+                .and_then(|d| d.borrow().BackgroundFactory());
+        }
+    }
+
+    fn BitmapTypes(&self) -> Option<&'static [&'static str]> {
         self.bitmap_decoder
             .as_ref()
-            .map_or(&[], |d| d.borrow().SupportedTypes())
+            .map(|d| d.borrow().SupportedTypes())
     }
 
     /// Whether the embedding can extract a still frame without a running
@@ -598,7 +595,7 @@ mod tests {
             VideoColorMatrix, VideoColorPrimaries, VideoColorRange, VideoColorSpace,
             VideoFramePixels, VideoFrameResource, VideoPixelFormat, VideoTransferFunction,
         };
-        let mut engine = DecodeEngine::new();
+        let mut engine = DecodeEngine::default();
         engine.SetVideoFrameDecoder(Some(Arc::new(|bytes, _| {
             Ok(VideoFramePixels {
                 rgba8: bytes.to_vec(),
@@ -634,7 +631,7 @@ mod tests {
             io::ErrorKind::InvalidData
         );
         assert_eq!(
-            decode(&DecodeEngine::new(), &[1]).err().unwrap().kind(),
+            decode(&DecodeEngine::default(), &[1]).err().unwrap().kind(),
             io::ErrorKind::Unsupported
         );
     }

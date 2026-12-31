@@ -306,8 +306,8 @@ decode/
   image_decoder_base  ImageDecoder, bitmap data and video frame validation
   loader_decode_base  IDecodeEngine, job submission, polling and completion wake
   loader_decode       default bitmap, video, font and document image services
-loader_page_base  IPageLoaderEngine, per-Page service selection and frame attachment
-loader_frame_base IFrameLoaderEngine, LocalFrameClient and provisional ownership
+loader_page_base  IPageLoaderEngine, PageLoadServices and PageLoading
+loader_frame_base IFrameAttachmentEngine, IFrameLoaderEngine and LocalFrameClient
 loader            BrowserLoader, FrameLoader and default assembly
 loading/
   loader_engine_base    ILoaderEngine, FrameLoaderQueries and host commands
@@ -324,12 +324,19 @@ loading/
 image_decoders   platform/image-decoders: codecs only
 ```
 
+`PageRendering::new` accepts the initial `DocumentEngines`, a boxed
+`PageLoader`, optional paint, compositor and `InteractionModule` instances.
+Keep assembly in `browser/src/page/engines.rs` and the initial document,
+style and layout group in `page/frame_document.rs`. The application and
+`PageRendering::default_in` use the same constructor.
+
 `browser::PageLoader` exposes `loader::IPageLoaderEngine`. Its contract
-lives in `loader_page_base`. Keep all default engine choices in the Loader
-facade. `BrowserLoader::new(Some(transport))` retains a supplied URLLoader.
-With `None` the browser context supplies its configured transport.
-`PageLoader::fetcher` takes the initial `ResourceFetchContext` and supplies
-one `Rc<dyn IResourceFetchEngine>`. Every new provisional loader and child
+lives in `loader_page_base`. `BrowserLoader::new` accepts the frame
+attachment engine, initial fetcher, decoder and optional transport.
+Keep the defaults in the Loader facade. The context resolves a missing
+transport with the selected bitmap formats. `PageLoader::start` consumes
+the selection and binds services before publishing the first fetcher.
+Reject reuse of a fetcher that already has a document. Each later
 Document obtains a fresh instance from the selected engine's `ForDocument`.
 Keep the stream, commit, parser, script and resource clients on that same
 instance. The context owns URL and policy, memory accounts and the decode
@@ -344,7 +351,8 @@ must not count as a client of a shared transfer. Keep the two fetch
 packages independent of `loader_decode`. They use `loader_decode_base`.
 The standalone transport constructor lives in `loader::fetch`, where both
 defaults are available.
-`PageLoader::decoder` selects one `Rc<dyn IDecodeEngine>` per Page. Supply
+`BrowserLoader` shares its selected decoder with each fetch context.
+`IDecodeEngine::BindServices` fills open slots. Supply
 codec instances, raster service and the optional executor in
 `DecodeServices`. Use the context's typed operations. It guards ownership
 of live document images, lends the per-document wake slot and validates
@@ -354,7 +362,7 @@ The Fetch and decode contracts may depend on `image_decoder_base` and
 dependency trees. `image_decoders` and `web_font` expose the existing public
 names to embedders.
 
-`PageLoader::attach` supplies one `IFrameLoaderEngine` per LocalFrame.
+`IFrameAttachmentEngine::attach` supplies one `IFrameLoaderEngine` per LocalFrame.
 Keep frame contracts in `loader_frame_base`, loading contracts in
 `loader_engine_base` and both free of concrete loading engines.
 `FrameLoader::new` accepts a `Box<dyn ILoaderEngine>` for the life of that
@@ -1110,9 +1118,10 @@ swap/present are host responsibilities.
   (`frame`) and one module per unit (`event_handling_unit`,
   `event_dispatch_unit`, `editing_unit`, `focus_unit`, `hit_testing_unit`,
   `scrolling_unit`, `default_actions_unit`), with no adapter layer;
-  Page keeps lifecycle and compositor-route decisions. It accepts an
-  `IInteractionEngine` or assembles the default `InteractionEngine` from
-  `interaction::embedder::components::InteractionComponents`. The caller
+  Page keeps lifecycle and compositor-route decisions. `InteractionModule`
+  owns an `IInteractionEngine` before Page creation. Converting
+  `interaction::embedder::components::InteractionComponents` constructs it
+  immediately. Bind the widget clock and preferences before input. The caller
   supplies live engines for DOM event dispatch and optionally for input
   handling, hit testing, scrolling, focus, selection, editing and default
   actions. All frames and nested listener turns share these instances.

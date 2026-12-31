@@ -11,7 +11,7 @@ use std::rc::Weak;
 
 #[derive(Default)]
 pub(super) struct ObservedLoader {
-    pub decoders: Cell<usize>,
+    pub bitmap: RefCell<Weak<RefCell<ObservedBitmap>>>,
     pub bitmap_queries: Rc<Cell<usize>>,
     pub frames: RefCell<Vec<Rc<Calls>>>,
     pub fetches: Rc<fetch::Fetches>,
@@ -39,7 +39,7 @@ pub(super) struct Calls {
     frame: RefCell<Weak<crate::FrameLoaderEngine>>,
 }
 
-struct ObservedBitmap(Rc<Cell<usize>>);
+pub(super) struct ObservedBitmap(Rc<Cell<usize>>);
 
 impl ImageDecoder for ObservedBitmap {
     fn SupportedTypes(&self) -> &'static [&'static str] {
@@ -54,22 +54,41 @@ impl ImageDecoder for ObservedBitmap {
     }
 }
 
-impl PageLoader for ObservedLoader {
-    fn decoder(
-        &self,
-        mut services: loader::fetch::decode::DecodeServices,
-    ) -> Rc<dyn loader::fetch::decode::IDecodeEngine> {
-        self.decoders.set(self.decoders.get() + 1);
-        services.bitmap_decoder = Some(Rc::new(RefCell::new(ObservedBitmap(
-            self.bitmap_queries.clone(),
-        ))));
-        loader::fetch::decode::default_decode_engine(services)
+impl ObservedLoader {
+    /// Exercise the real Page base with three independently selected children.
+    pub(super) fn install(self: &Rc<Self>) -> Box<dyn PageLoader> {
+        use crate::DecodeServices;
+        let bitmap = Rc::new(RefCell::new(ObservedBitmap(self.bitmap_queries.clone())));
+        *self.bitmap.borrow_mut() = Rc::downgrade(&bitmap);
+        Box::new(BrowserLoader::new(
+            Box::new(ObservedFrames(self.clone())),
+            fetch::observe(self.fetches.clone()),
+            crate::page_decode_engine(DecodeServices {
+                bitmap_decoder: Some(bitmap),
+                ..Default::default()
+            }),
+            None,
+        ))
     }
+}
 
-    fn fetcher(&self, context: ResourceFetchContext) -> Rc<dyn IResourceFetchEngine> {
-        fetch::observe(context, self.fetches.clone())
-    }
+/// Observe the leaf underneath the production Page, frame and document engines.
+pub(super) fn with_parser(calls: Rc<Calls>) -> Box<dyn PageLoader> {
+    use html_parser::document_parser::{DocumentParserEngine, XMLParserEngine};
+    Box::new(BrowserLoader::new(
+        Box::new(loader::FrameAttachmentEngine::new(Rc::new(DocumentParserEngine::new(
+            Box::new(document::ObservedParser(calls)),
+            Box::new(XMLParserEngine),
+        )))),
+        crate::page_resource_fetch_engine(),
+        crate::page_decode_engine(Default::default()),
+        None,
+    ))
+}
 
+struct ObservedFrames(Rc<ObservedLoader>);
+
+impl loader::IFrameAttachmentEngine for ObservedFrames {
     fn attach(
         &self,
         fetcher: Rc<dyn IResourceFetchEngine>,
@@ -93,7 +112,7 @@ impl PageLoader for ObservedLoader {
         };
         let frame = crate::FrameLoaderEngine::new(Box::new(engine), owner, client);
         *calls.frame.borrow_mut() = Rc::downgrade(&frame);
-        self.frames.borrow_mut().push(calls);
+        self.0.frames.borrow_mut().push(calls);
         frame
     }
 }

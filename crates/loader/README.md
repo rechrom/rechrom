@@ -18,39 +18,52 @@ of the default, and injection means a selected instance reaches execution.
 | Selected instance | Module | Package | Injection |
 |---|:---:|:---:|:---:|
 | `IPageLoaderEngine` | ✅ | ✅ | ✅ |
-| `├─ IFrameLoaderEngine` | ✅ | ✅ | ✅ |
-| `│  └─ ILoaderEngine` | ✅ | ✅ | ✅ |
-| `│     ├─ IDocumentLoaderEngine` | ✅ | ✅ | ✅ |
-| `│     │  └─ IDocumentParserEngine` | ✅ | ✅ | ✅ |
-| `│     │     ├─ IHTMLParserEngine` | ✅ | ✅ | ✅ |
-| `│     │     └─ IXMLParserEngine` | ✅ | ✅ | ✅ |
-| `│     └─ LoaderDocumentPipeline` | ✅ | ✅ | ✅ |
+| `├─ IFrameAttachmentEngine` | ✅ | ✅ | ✅ |
+| `│  └─ IFrameLoaderEngine` | ✅ | ✅ | ✅ |
+| `│     └─ ILoaderEngine` | ✅ | ✅ | ✅ |
+| `│        ├─ IDocumentLoaderEngine` | ✅ | ✅ | ✅ |
+| `│        │  └─ IDocumentParserEngine` | ✅ | ✅ | ✅ |
+| `│        │     ├─ IHTMLParserEngine` | ✅ | ✅ | ✅ |
+| `│        │     └─ IXMLParserEngine` | ✅ | ✅ | ✅ |
+| `│        └─ LoaderDocumentPipeline` | ✅ | ✅ | ✅ |
 | `├─ IResourceFetchEngine` | ✅ | ✅ | ✅ |
-| `├─ URLLoader` | ✅ | ✅ | ✅ |
-| `└─ IDecodeEngine` | ✅ | ✅ | ✅ |
-| `   ├─ ImageDecoder` | ✅ | ✅ | ✅ |
-| `   ├─ DocumentImageDecoder` | ✅ | ✅ | ✅ |
-| `   └─ IWebFontEngine` | ✅ | ✅ | ✅ |
+| `├─ IDecodeEngine` | ✅ | ✅ | ✅ |
+| `│  ├─ ImageDecoder` | ✅ | ✅ | ✅ |
+| `│  ├─ DocumentImageDecoder` | ✅ | ✅ | ✅ |
+| `│  └─ IWebFontEngine` | ✅ | ✅ | ✅ |
+| `└─ URLLoader` | ✅ | ✅ | ✅ |
 
-The Page in `browser` installs one `IPageLoaderEngine`, exported there as
-`PageLoader`. [BrowserLoader](loader/src/page_loader.rs) selects the default
-engines. Pass `BrowserLoader::new(Some(transport))` for a custom URLLoader.
-`BrowserLoader::default()` leaves transport selection to the browser context.
-The Page, frame and loading contracts have independent packages.
-The default FrameLoader in `loader` receives the selected loading engine.
-Fetch and document packages depend on the URL contracts. The facade supplies the default dispatcher to the embedding.
-The parser assembly owns both child instances. Its caller can install
-either child independently.
+The [Page](../browser/browser/src/page/engines.rs) accepts one boxed
+`IPageLoaderEngine`, exported by the browser as `PageLoader`.
+[BrowserLoader](loader/src/page_loader.rs) owns its four selections.
+`Default` passes the ordinary engines to the same constructor and leaves
+transport selection to the browser context. Pass `Some(transport)` to
+replace the transport. The frame branch materializes when a LocalFrame has
+its DOM and client. Its parser selection survives across frames. Each
+commit creates its own parser state.
 
 ```rust
 use html_parser::document_parser::{DocumentParserEngine, HTMLParserEngine, XMLParserEngine};
+use loader::{BrowserLoader, FrameAttachmentEngine};
+use loader::fetch::{ResourceFetcher, decode::{DecodeEngine, DecodeServices}};
 use std::rc::Rc;
 
-let parser = DocumentParserEngine::new(
-    Box::new(HTMLParserEngine),
-    Box::new(XMLParserEngine),
+let loading = BrowserLoader::new(
+    Box::new(FrameAttachmentEngine::new(Rc::new(DocumentParserEngine::new(
+        Box::new(HTMLParserEngine),
+        Box::new(XMLParserEngine),
+    )))),
+    Box::new(ResourceFetcher::default()),
+    Box::new(DecodeEngine::new(DecodeServices::default())),
+    None,
 );
-let document = loader::document_loader_with_parser(fetcher, Rc::new(parser));
+```
+
+To supply a different loading loop, implement `IFrameAttachmentEngine`
+and return a new frame from each attachment.
+
+```rust
+let document = loader::document_loader_with_parser(fetcher, parser.clone());
 let loading = Box::new(loader::LoaderEngine::new(document, None));
 let frame = loader::FrameLoader::new(loading, initial_dom, client);
 ```
@@ -65,6 +78,7 @@ checks](#assembly-checks) cover which installed instances receive calls.
 | Interface | Trait module | Implementation module | Constructor or unit struct |
 |---|---|---|---|
 | `IPageLoaderEngine` | `loader_page_base` | `loader::page_loader` | `loader::page_loader::BrowserLoader::new` |
+| `IFrameAttachmentEngine` | `loader_frame_base` | `loader::frame_loader::assembly` | `loader::frame_loader::assembly::FrameAttachmentEngine::new` |
 | `IFrameLoaderEngine` | `loader_frame_base` | `loader::frame_loader::loading` | `loader::frame_loader::FrameLoader::new` |
 | `ILoaderEngine` | `loader_engine_base::assembly` | `loader_engine::assembly` | `loader_engine::LoaderEngine::new` |
 | `IDocumentLoaderEngine` | `loader_document_base::assembly` | `loader_document::assembly` | `loader_document::document_loader::DocumentLoader::WithParserEngine` |
@@ -74,7 +88,7 @@ checks](#assembly-checks) cover which installed instances receive calls.
 | `LoaderDocumentPipeline` | `loader_engine_base` | `script_runner::document_pipeline` | `script_runner::document_pipeline::ParserServices::CreateDocumentPipeline` |
 | `IResourceFetchEngine` | `loader_fetch_base::assembly` | `loader_fetch::engine` | `loader_fetch::engine::ResourceFetcher::WithDecodeEngine` |
 | `URLLoader` | `loader_network_base::url_loader` | `loader_network::default_url_loader` | `loader_network::default_url_loader::DefaultURLLoader::new` |
-| `IDecodeEngine` | `loader_decode_base::assembly` | `loader_decode` | `loader_decode::DecodeEngine::WithServices` |
+| `IDecodeEngine` | `loader_decode_base::assembly` | `loader_decode` | `loader_decode::DecodeEngine::new` |
 | `ImageDecoder` | `image_decoder_base` | `image_decoders::skia_image_decoder` | `image_decoders::skia_image_decoder::SkiaImageDecoder` |
 | `DocumentImageDecoder` | `image_resource` | `document_image::svg_image` | `document_image::svg_image::SVGImageDecoder::new` |
 | `IWebFontEngine` | `web_font_base` | `web_font` | `web_font::WebFontEngine` |
@@ -86,8 +100,8 @@ A page load follows network → fetch → DocumentLoader → parser → DOM.
 | Package | Chromium | Holds |
 |---|---|---|
 | `loader` (facade) | core/loader | BrowserLoader, FrameLoader, default assembly, client calls, topics `loader::fetch`, `loader::network` and `loader::document_loader` |
-| [`loader_page_base`](loader_page_base/src/lib.rs) | Page and LocalFrame | IPageLoaderEngine, shared services and per-frame attachment |
-| [`loader_frame_base`](loader_frame_base/src/lib.rs) | FrameLoader and LocalFrameClient | IFrameLoaderEngine, frame queries, client callbacks and provisional owners |
+| [`loader_page_base`](loader_page_base/src/lib.rs) | Page and LocalFrame | IPageLoaderEngine, PageLoadServices and PageLoading |
+| [`loader_frame_base`](loader_frame_base/src/lib.rs) | FrameLoader and LocalFrameClient | IFrameAttachmentEngine, IFrameLoaderEngine, frame queries, client callbacks and provisional owners |
 | [`loading/loader_engine_base`](loading/loader_engine_base/src/assembly.rs) | core/loader | ILoaderEngine, FrameLoaderQueries, host commands and navigation inputs |
 | [`loading/loader_engine`](loading/loader_engine/src/lib.rs) | core/loader | LoaderEngine orders navigation, commit, script turns, resource updates and completion |
 | [`loading/document/loader_document_base`](loading/document/loader_document_base/src/lib.rs) | DocumentLoader and HistoryItem | IDocumentLoaderEngine, DocumentParserDriver, retained navigation, history, load timing, initial scroll and static commit policy |
@@ -119,25 +133,27 @@ The value roots `image_resource` and
 ## Ownership
 
 ```text
-PageRendering.loader: Rc<dyn IPageLoaderEngine> = BrowserLoader
-  transport() → URLLoader shared by the Page's fetch contexts
-  decoder(DecodeServices) → Rc<dyn IDecodeEngine> shared by the Page
-  fetcher(ResourceFetchContext) → Rc<dyn IResourceFetchEngine>
-  attach() per LocalFrame → Rc<dyn IFrameLoaderEngine> = FrameLoader
-    ├── LocalFrameClient → supplies parser services at commit
-    ├── provisional navigation, parent load delay, published owner handles
-    └── Box<dyn ILoaderEngine> = LoaderEngine
-          ├── Box<dyn IDocumentLoaderEngine> = DocumentLoader
-          │     ├── response stream, navigation and scroll state
-          │     ├── Rc<dyn IDocumentParserEngine> → one ScriptableDocumentParser
-          │     │     ├── Box<dyn IHTMLParserEngine>
-          │     │     └── optional Box<dyn IXMLParserEngine>
-          │     └── lends DocumentParserDriver to the pipeline
-          ├── Rc<dyn IResourceFetchEngine> shared with the document loader
-          │     ├── requests, cache and loader membership
-          │     └── ResourceFetchContext → URL, policy, timing and decoding
-          ├── LoaderDocumentPipeline + ScriptHost → HTML, resources or scripts
-          └── Rc<RefCell<DOM>> shared with the installed DocumentEngine
+PageRendering.loader: Box<dyn IPageLoaderEngine> = BrowserLoader
+  transport() and bitmap_types() → choices for the browser network context
+  start(PageLoadServices) consumes the loader before the first frame
+  ├─ BindServices → Rc<dyn IDecodeEngine> shared by the Page
+  ├─ BindContext → Rc<dyn IResourceFetchEngine> for the initial document
+  └─ Box<dyn IFrameAttachmentEngine> retained by PageState
+     attach() per LocalFrame → Rc<dyn IFrameLoaderEngine> = FrameLoader
+        ├── LocalFrameClient → supplies parser services at commit
+        ├── provisional navigation, parent load delay, published owner handles
+        └── Box<dyn ILoaderEngine> = LoaderEngine
+              ├── Box<dyn IDocumentLoaderEngine> = DocumentLoader
+              │     ├── response stream, navigation and scroll state
+              │     ├── Rc<dyn IDocumentParserEngine> → one ScriptableDocumentParser
+              │     │     ├── Box<dyn IHTMLParserEngine>
+              │     │     └── optional Box<dyn IXMLParserEngine>
+              │     └── lends DocumentParserDriver to the pipeline
+              ├── Rc<dyn IResourceFetchEngine> shared with the document loader
+              │     ├── requests, cache and loader membership
+              │     └── ResourceFetchContext → URL, policy, timing and decoding
+              ├── LoaderDocumentPipeline + ScriptHost → HTML, resources or scripts
+              └── Rc<RefCell<DOM>> shared with the installed DocumentEngine
 ```
 
 [FrameLoader::new](loader/src/frame_loader.rs) takes a fresh
@@ -277,9 +293,14 @@ depends on the default URL loader.
 ### Selecting the document fetcher
 
 The [fetch contract](fetch/loader_fetch_base/src/assembly.rs) follows Blink
-`resource_fetcher.cc:806–879,1354–1450,2343–2390,3172–3201`. The Page passes
-its transport, decode service and allocators in a
-[ResourceFetchContext](fetch/loader_fetch_base/src/context.rs). The selected engine
+`resource_fetcher.cc:806–879,1354–1450,2343–2390,3172–3201`.
+Use `page_resource_fetch_engine()` and `page_decode_engine(services)` to
+obtain the default boxed instances independently. `BrowserLoader::start`
+binds the initial fetcher to the transport, decoder and allocators in a
+[ResourceFetchContext](fetch/loader_fetch_base/src/context.rs). A fetcher
+that already owns a document returns `InvalidInput` before frame attachment.
+The standalone `WithDecodeEngine` constructor takes a transport and decoder
+up front. The selected engine
 creates each successor through `ForDocument` for navigations and child frames.
 The same instance starts the document stream, crosses the commit and
 serves stylesheets, scripts, fonts, images, media and raw requests.
@@ -318,8 +339,10 @@ terminal. The track client binds before it finishes a blocked request
 
 ### Selecting the Page decoder
 
-`PageLoader::decoder` takes [DecodeServices](decode/loader_decode_base/src/assembly.rs)
-once. The embedding supplies a bitmap decoder, document image decoder,
+`BrowserLoader::start` binds [DecodeServices](decode/loader_decode_base/src/assembly.rs)
+once. Codecs passed to `DecodeEngine::new` have priority. The default network
+transport uses the selected bitmap formats. The embedding supplies
+a bitmap decoder, document image decoder,
 font codec, video frame callback, rasterizer and executor according to its
 capabilities. `default_decode_engine` constructs the default implementation.
 An embedding can also pass an existing `Rc<dyn IDecodeEngine>` directly to
@@ -581,6 +604,8 @@ The size probes below supply each replacement as an opaque input instead.
 
 | Owner and responsibility | State | Evidence or next check |
 |---|---|---|
+| BrowserLoader → frame attachment | 🟢 | `injected_engines_drive_updates_after_navigation` follows a supplied HTML parser through the ordinary attachment engine to each replacement DOM, followed by style, layout, paint and compositing. |
+| BrowserLoader → fetch and decode | 🟢 | `page_rejects_an_already_bound_fetcher_before_any_request` checks failure and release. `navigation_reaches_child_frames` observes the selected bitmap codec before binding and on successor documents. |
 | PageLoader → per-frame instance | 🟢 | `navigation_reaches_child_frames` observes separate main and child instances and both drops. |
 | FrameLoader → loading engine | 🟢 | The [outer observer](../browser/browser/src/page/layout_output_tests/loader_assembly.rs) stops a borrowed engine and sees the next navigation. |
 | Child initial document | 🟢 | The initial owner records the suppressed finish. The srcdoc observer receives the exact body, sees resource replies and records no transport or host-supplied parsing call. |
@@ -705,7 +730,27 @@ generic functions from the loading library can still occur in that map.
 
 Splitting the contracts adds 146 compressed bytes to the default probe.
 
-### Page assembly links
+### Page loader links with instance injection
+
+The same isolated link settings apply. These probes query bitmap types and
+the transport, call `start`, handle errors, and attach, advance, stop and
+release a frame. They keep the attachment engine and frame alive together.
+An external implementation and its dependencies are excluded from each link.
+The complete browser and the Page rendering graph remain unmeasured.
+
+| Page loader | Raw | Optimized | Brotli |
+|---|---:|---:|---:|
+| Default BrowserLoader | 2,458,510 | 2,058,374 | 652,793 |
+| BrowserLoader with external frame, fetch and decode engines | 207,468 | 163,059 | 45,011 |
+| External IPageLoaderEngine | 204,967 | 161,097 | 44,165 |
+
+The default link retains 34 frame methods. The middle link keeps BrowserLoader
+and ResourceFetchContext, with no frame methods or concrete loading loop,
+document loader, HTML or XML parser state, fetcher or decoder in its map.
+The external Page loader link also drops BrowserLoader and ResourceFetchContext.
+The following historical probes used the earlier Page startup protocol.
+
+### Earlier Page assembly links before instance injection
 
 This probe starts above the frame with decode services, an allocator,
 a fallback URLLoader, the initial DOM and a client. It requests the

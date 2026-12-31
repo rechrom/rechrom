@@ -12,9 +12,26 @@ use loader_engine_base::{
     FrameLoaderQueries, ImageDownloadId, LoaderDocumentLifecycleState, LoaderDocumentOwners,
     LoaderResourceCompletionScope, ModuleTaskClient,
 };
+use loader_fetch_base::IResourceFetchEngine;
 use loader_network_base::{URLRequest, URLWakeCallback};
 use navigation_history::{FrameLoadType, HistoryItemSnapshot};
-use std::{cell::Ref, io, rc::Rc};
+use std::{
+    cell::{Ref, RefCell},
+    io,
+    rc::Rc,
+};
+
+/// A Page can attach many frames. Every frame owns an exclusive loading
+/// loop and binds exactly the DOM and client supplied by its LocalFrame.
+// Kept: LocalFrame::Init attachment service, default impl in loader.
+pub trait IFrameAttachmentEngine {
+    fn attach(
+        &self,
+        fetcher: Rc<dyn IResourceFetchEngine>,
+        owner: Rc<RefCell<DOM>>,
+        client: Rc<dyn LocalFrameClient>,
+    ) -> Rc<dyn IFrameLoaderEngine>;
+}
 
 /// Query is available outside a loader turn. While a parser script
 /// executes the frame can still read the last published document owners.

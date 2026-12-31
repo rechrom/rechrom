@@ -259,7 +259,7 @@ impl ResourceFetchContext {
 // The decoder is shared; each Document owns its published images and wake slot.
 impl ResourceFetchContext {
     pub fn BitmapTypes(&self) -> &'static [&'static str] {
-        self.decode.BitmapTypes()
+        self.decode.BitmapTypes().unwrap_or_default()
     }
 
     pub fn HasVideoFrameDecoder(&self) -> bool {

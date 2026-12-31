@@ -10,7 +10,7 @@ use paint::artifact::DocumentImageContainerRecords as _;
 use dom::DOMLayoutMutations as _;
 pub(crate) mod lifecycle;
 mod frame_document;
-use frame_document::DocumentEngines;
+pub use frame_document::DocumentEngines;
 mod frame_api;
 mod chrome_client;
 mod image_downloader;
@@ -42,7 +42,9 @@ pub use widget::{
 };
 use lifecycle::rendering;
 pub use rendering::{PageLayout, PagePaint};
-pub use lifecycle::assembly::{parse_html, BrowserLoader, PageLoader, PageRendering, PageStyle};
+mod engines;
+pub use engines::{default_page_paint, BrowserLoader, PageLoader, PageRendering};
+pub use lifecycle::assembly::{parse_html, PageStyle};
 pub(crate) use local_frame_window::WindowBindings;
 /// A script runtime or agent travels with the Window operations selected by
 /// its caller. A scriptless Page never registers those operations.
@@ -96,7 +98,7 @@ pub use paint::artifact::{CaretGeometry, PaintArtifact, PaintRect as CaretRect};
 use crate::IRasterEngine;
 use renderer::RenderUpdate;
 pub use renderer_skia::PixelFormat;
-use loader::fetch::{IResourceFetchEngine, ResourceFetchContext};
+use loader::fetch::IResourceFetchEngine;
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -958,7 +960,7 @@ struct PageState {
     should_clear_document_background: Rc<Cell<bool>>,
     dom_allocator: crate::MemoryAllocator,
     has_style: bool,
-    loader: Rc<dyn PageLoader>,
+    frame_attachment: Box<dyn loader::IFrameAttachmentEngine>,
     layout_allocator: crate::MemoryAllocator,
     paint: Option<Rc<dyn PagePaint>>,
     event_timing_widget: Rc<event_timing::PageEventTimingWidget, crate::MemoryAllocator>,
@@ -974,7 +976,7 @@ struct PageState {
     /// DragController, AutoscrollController and ChromeClient do; the main
     /// frame's current Document is `FrameTree().main_frame`'s
     /// (`LocalFrame::CurrentDocument`).
-    interaction: Option<Box<construction::InstalledInteraction>>,
+    interaction: Option<Box<InteractionModule>>,
     /// The root LocalFrameView's PaintController and PaintArtifactCompositor
     /// inputs; a main-frame commit starts a new one.
     link_highlight: std::cell::Cell<Option<lifecycle::link_highlight::LinkHighlight>>,

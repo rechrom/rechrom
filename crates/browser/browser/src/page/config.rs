@@ -92,8 +92,6 @@ pub struct PageConfig<'a> {
     pub platform: Option<&'a PageServices>,
     pub display: Option<platform::display::DisplayProperties>,
     pub preferences: PagePreferences,
-    /// Scripted Windows require the Document's interaction services.
-    pub interaction: Option<InteractionModule>,
     pub scripts: ScriptConfig,
     pub client: Option<Rc<RefCell<dyn PageClient>>>,
     pub session_storage: Option<Arc<SessionStorageNamespace>>,
@@ -101,7 +99,7 @@ pub struct PageConfig<'a> {
 }
 
 impl<'a> PageConfig<'a> {
-    /// Supply the live engines. Interaction, scripting and platform services
+    /// Supply the live engines, including interaction. Scripting and platform services
     /// are independent inputs and default to absent.
     #[inline(always)]
     pub fn new(
@@ -119,7 +117,6 @@ impl<'a> PageConfig<'a> {
             platform: None,
             display: None,
             preferences: PagePreferences::default(),
-            interaction: None,
             scripts: ScriptConfig::Disabled,
             client: None,
             session_storage: None,
@@ -154,7 +151,6 @@ impl Page {
             platform,
             display,
             preferences,
-            interaction,
             scripts,
             client,
             session_storage,
@@ -172,7 +168,7 @@ impl Page {
             ));
         }
 
-        rendering.validate_page(interaction.is_some(), bindings.is_some())?;
+        rendering.validate_page(bindings.is_some())?;
         let allocator = allocator.unwrap_or_else(|| context.memory_allocator.child("Page"));
         let mut host = context.page_environment_in(size, allocator);
         // WebFrameWidgetImpl::SetZoomInternal projects the CSS viewport into
@@ -193,8 +189,8 @@ impl Page {
         let console = client.as_ref().and_then(|client| client.borrow().ConsoleSink());
         let scripting = scripts.create(context, &host.memory_allocator, platform, wake.as_ref(), console)
             .zip(bindings);
-        let interactive = interaction.is_some();
-        let mut page = context.assemble_page(host, client, scripting, interaction, rendering)?;
+        let interactive = rendering.interaction.is_some();
+        let mut page = context.assemble_page(host, client, scripting, rendering)?;
         page.state.settings.main_frame_clips_content.set(preferences.main_frame_clips_content);
         // Blink web_preferences.h:163-164,320-331 and web_view_impl.cc:
         // 1783-1784,1874-1875,3166-3180. Only mobile layout resolves a

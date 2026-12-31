@@ -3133,6 +3133,8 @@ fn font_engine_three_doors() {
 
 #[path = "ladder/loader.rs"]
 mod loader;
+#[path = "ladder/page.rs"]
+mod page;
 
 /// Check every package in the assembly tree, including nested branches.
 /// Only the family assembly may select both Fetch and the default decoder.
@@ -3172,7 +3174,7 @@ fn loader_three_doors() {
                     "loader_page_base" => matches!(to.as_str(),
                         "loader_frame_base" | "loader_fetch_base" | "loader_decode_base" | "loader_network_base"),
                     "loader_frame_base" => matches!(to.as_str(),
-                        "loader_engine_base" | "loader_document_base" | "loader_network_base"),
+                        "loader_engine_base" | "loader_document_base" | "loader_fetch_base" | "loader_network_base"),
                     "loader_engine" => matches!(to.as_str(),
                         "loader_engine_base" | "loader_document_base" | "loader_fetch_base" | "loader_network_base"),
                     "loader_engine_base" => matches!(to.as_str(),

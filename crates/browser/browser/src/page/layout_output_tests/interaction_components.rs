@@ -132,13 +132,12 @@ fn reduced_interaction_reuses_components_across_document_turns() {
             editing: None,
             default_actions: None,
         };
-        let mut config = PageConfig::new(
+        let config = PageConfig::new(
             &context,
             320.,
             200.,
-            PageRendering::new(&context.memory_allocator),
+            PageRendering::default_in(&context.memory_allocator, Some(components.into())),
         );
-        config.interaction = Some(components.into());
         let mut page = Page::new(config).unwrap();
         for color in ["red", "blue"] {
             let previous = calls.attached.get();
@@ -222,13 +221,7 @@ fn reduced_interaction_reuses_components_across_document_turns() {
 fn native_scroll_owners_work_without_focus_selection_or_editor() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
-        let mut config = PageConfig::new(
-            &context,
-            320.,
-            200.,
-            PageRendering::new(&context.memory_allocator),
-        );
-        config.interaction = Some(
+        let interaction = Some(
             InteractionComponents {
                 events: Box::new(crate::EventDispatchEngine),
                 handling: Some(Box::new(crate::WheelEventHandlingEngine)),
@@ -240,6 +233,12 @@ fn native_scroll_owners_work_without_focus_selection_or_editor() {
                 default_actions: None,
             }
             .into(),
+        );
+        let config = PageConfig::new(
+            &context,
+            320.,
+            200.,
+            PageRendering::default_in(&context.memory_allocator, interaction),
         );
         let mut page = Page::new(config).unwrap();
         page.ParseDocumentSource("<!doctype html><div style='height:2000px'>scroll</div>")
@@ -319,13 +318,7 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
             InputEvent, KeyEvent, KeyEventType, MouseButton, MouseEvent, MouseEventType, Offset,
         };
         let context = crate::BrowserContext::with_script_provider(None);
-        let mut config = PageConfig::new(
-            &context,
-            320.,
-            200.,
-            PageRendering::new(&context.memory_allocator),
-        );
-        config.interaction = Some(
+        let interaction = Some(
             InteractionComponents {
                 events: Box::new(crate::EventDispatchEngine),
                 handling: Some(Box::new(crate::EventHandlingEngine)),
@@ -337,6 +330,12 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
                 default_actions: None,
             }
             .into(),
+        );
+        let config = PageConfig::new(
+            &context,
+            320.,
+            200.,
+            PageRendering::default_in(&context.memory_allocator, interaction),
         );
         let mut page = Page::new(config).unwrap();
         page.SetSystemCursorSize(0., 0.).unwrap();
@@ -414,13 +413,7 @@ fn focus_works_without_widget_input_selection_editor_or_default_actions() {
     crate::test_thread::run(|| {
         use interaction::input_events::{FocusEvent, FocusEventType, InputEvent};
         let context = crate::BrowserContext::with_script_provider(None);
-        let mut config = PageConfig::new(
-            &context,
-            320.,
-            200.,
-            PageRendering::new(&context.memory_allocator),
-        );
-        config.interaction = Some(
+        let interaction = Some(
             InteractionComponents {
                 events: Box::new(crate::EventDispatchEngine),
                 handling: None,
@@ -432,6 +425,12 @@ fn focus_works_without_widget_input_selection_editor_or_default_actions() {
                 default_actions: None,
             }
             .into(),
+        );
+        let config = PageConfig::new(
+            &context,
+            320.,
+            200.,
+            PageRendering::default_in(&context.memory_allocator, interaction),
         );
         let mut page = Page::new(config).unwrap();
         let mut pixels = vec![0u32; 320 * 200];
@@ -485,19 +484,19 @@ fn mouse_and_tab_navigation_share_focus_without_selection_or_editor() {
             MouseEventType, Offset,
         };
         let context = crate::BrowserContext::with_script_provider(None);
-        let mut config = PageConfig::new(
-            &context,
-            320.,
-            200.,
-            PageRendering::new(&context.memory_allocator),
-        );
-        config.interaction = Some(
+        let interaction = Some(
             InteractionComponents {
                 selection: None,
                 editing: None,
                 ..InteractionComponents::default()
             }
             .into(),
+        );
+        let config = PageConfig::new(
+            &context,
+            320.,
+            200.,
+            PageRendering::default_in(&context.memory_allocator, interaction),
         );
         let mut page = Page::new(config).unwrap();
         page.SetSystemCursorSize(0., 0.).unwrap();

@@ -48,9 +48,13 @@ impl From<&URLRequest> for ResourceRequestKey {
 }
 
 /// The default per-document request engine. No DOM or client borrows survive
-/// an admission, completion or cancellation callback.
+/// an admission, completion or cancellation callback. Pass Default to
+/// BrowserLoader for initial binding. Standalone callers use WithContext
+/// before performing any requests.
+#[derive(Default)]
 pub struct ResourceFetcher {
-    pub(crate) context: ResourceFetchContext,
+    // The Page's URL transport, allocator and decoder arrive together.
+    context: Option<ResourceFetchContext>,
     pub(crate) fetcher_loaders: Rc<FetcherLoaderSets>,
     pub(crate) is_in_request_resource: Rc<Cell<bool>>,
     pub(crate) raw_loads: RefCell<HashMap<u64, crate::raw_resource::RawLoad>>,
@@ -79,19 +83,17 @@ impl ResourceFetcher {
     }
 
     pub fn WithContext(context: ResourceFetchContext) -> Self {
-        Self {
-            context,
-            fetcher_loaders: Default::default(),
-            is_in_request_resource: Default::default(),
-            raw_loads: RefCell::new(HashMap::new()),
-            text_track_resources: RefCell::new(HashMap::new()),
-            raw_inflight_bytes: Cell::new(0),
-            loads: RefCell::new(HashMap::new()),
-        }
+        let mut engine = Self::default();
+        engine.context = Some(context);
+        engine
+    }
+
+    pub(crate) fn context(&self) -> &ResourceFetchContext {
+        self.context.as_ref().expect("bind the initial fetch context before use")
     }
 
     fn DetachRawResources(&self) {
-        self.context.SetRawResourceObserver(None);
+        self.context().SetRawResourceObserver(None);
         for load in self.raw_loads.borrow_mut().values_mut() {
             if load.fetch.keepalive {
                 let was_loading = load.loader.Status() == crate::ResourceLoadStatus::kLoading;
@@ -131,6 +133,17 @@ impl ResourceFetcher {
 }
 
 impl IResourceFetchEngine for ResourceFetcher {
+    fn BindContext(&mut self, context: ResourceFetchContext) -> io::Result<()> {
+        if self.context.is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a fetcher belongs to one document",
+            ));
+        }
+        self.context = Some(context);
+        Ok(())
+    }
+
     fn MemoryDiagnostics(&self) -> ResourceMemoryDiagnostics {
         let loads = self.loads.borrow();
         let mut usage = ResourceMemoryDiagnostics {
@@ -148,11 +161,11 @@ impl IResourceFetchEngine for ResourceFetcher {
         usage
     }
     fn Context(&self) -> &ResourceFetchContext {
-        &self.context
+        self.context()
     }
 
     fn ForDocument(&self, url: String) -> Rc<dyn IResourceFetchEngine> {
-        Rc::new(Self::WithContext(self.context.ForDocument(url)))
+        Rc::new(Self::WithContext(self.context().ForDocument(url)))
     }
 
     fn StartWithLoadEventPolicy(
@@ -183,10 +196,10 @@ impl IResourceFetchEngine for ResourceFetcher {
             );
         }
 
-        if !self.context.IsActive() {
+        if !self.context().IsActive() {
             return ResourceLoader::Failed("resource engine is cancelled");
         }
-        let request = self.context.NormalizeRequest(request);
+        let request = self.context().NormalizeRequest(request);
         // Chromium's ResourceFetcher/MemoryCache coalesces identical in-flight
         // subresource loads. Keep that ownership here at the document resource
         // boundary: callers still receive independent handles, while one
@@ -232,16 +245,16 @@ impl IResourceFetchEngine for ResourceFetcher {
                         ("status", resource.Status() as u8 as f64),
                     ],
                 );
-                if let Some(callback) = self.context.WakeCallback() {
+                if let Some(callback) = self.context().WakeCallback() {
                     resource.SetWakeCallback(callback);
                 }
                 return resource;
             }
-            let resource = self.fetcher_loaders.Start(&self.context, &request, policy);
+            let resource = self.fetcher_loaders.Start(self.context(), &request, policy);
             self.loads.borrow_mut().insert(key, resource.Handle());
             return resource;
         }
-        self.fetcher_loaders.Start(&self.context, &request, policy)
+        self.fetcher_loaders.Start(self.context(), &request, policy)
     }
 
     /// MemoryCache::ResourceForURL(...)->IsLoaded() equivalent for a request
@@ -266,14 +279,14 @@ impl IResourceFetchEngine for ResourceFetcher {
         request: URLRequest,
         policy: crate::ResourceLoadEventPolicy,
     ) -> ResourceLoader {
-        let normalized = self.context.NormalizeRequest(request.clone());
+        let normalized = self.context().NormalizeRequest(request.clone());
         self.loads
             .borrow_mut()
             .remove(&ResourceRequestKey::from(&normalized));
         self.StartWithLoadEventPolicy(request, policy)
     }
     fn HasLoaded(&self, request: URLRequest) -> bool {
-        let request = self.context.NormalizeRequest(request);
+        let request = self.context().NormalizeRequest(request);
         let key = ResourceRequestKey::from(&request);
         self.loads.borrow().get(&key).is_some_and(|shared| {
             shared.Status()
@@ -289,19 +302,19 @@ impl IResourceFetchEngine for ResourceFetcher {
             ));
         }
 
-        if !self.context.IsActive() {
+        if !self.context().IsActive() {
             return Err(io::Error::other("resource engine is cancelled"));
         }
-        let request = self.context.NormalizeRequest(request);
-        let mut stream = self.context.Transport().borrow_mut().LoadStream(&request)?;
-        if let Some(callback) = self.context.WakeCallback() {
+        let request = self.context().NormalizeRequest(request);
+        let mut stream = self.context().Transport().borrow_mut().LoadStream(&request)?;
+        if let Some(callback) = self.context().WakeCallback() {
             stream.SetWakeCallback(callback);
         }
         Ok(stream)
     }
 
     fn SetWakeCallback(&self, callback: URLWakeCallback) {
-        self.context.SetWakeCallback(callback.clone());
+        self.context().SetWakeCallback(callback.clone());
         let loads = self.loads.borrow().values().cloned().collect::<Vec<_>>();
         for shared in loads {
             shared.ForFetcher().SetWakeCallback(callback.clone());
@@ -315,7 +328,7 @@ impl IResourceFetchEngine for ResourceFetcher {
     }
 
     fn Cancel(&self) {
-        self.context.Detach();
+        self.context().Detach();
         for shared in self.loads.borrow().values() {
             shared.Cancel();
         }
@@ -335,7 +348,7 @@ impl IResourceFetchEngine for ResourceFetcher {
         self.CancelTextTrackResources();
         // Only this Document's SVGImages end with its fetch context; the
         // shared decode service keeps serving the Page's other Documents.
-        self.context.ReleaseOwnedDocumentImages();
+        self.context().ReleaseOwnedDocumentImages();
     }
 
     fn FetchRaw(&self, request: URLRequest) -> crate::RawResource {
@@ -377,7 +390,9 @@ impl IResourceFetchEngine for ResourceFetcher {
 
 impl Drop for ResourceFetcher {
     fn drop(&mut self) {
-        self.DetachRawResources();
+        if self.context.is_some() {
+            self.DetachRawResources();
+        }
     }
 }
 

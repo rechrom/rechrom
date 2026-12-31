@@ -123,21 +123,25 @@ fn preview_paints_without_installing_input_on_document_replacement() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
         assert!(context.script.is_none());
-        let mut config = PageConfig::new(&context, 320., 200., PageRendering::new(&context.memory_allocator));
+        let rendering = PageRendering::default_in(&context.memory_allocator, None);
+        let mut config = PageConfig::new(&context, 320., 200., rendering);
         config.scripts = ScriptConfig::Enabled;
         assert!(matches!(Page::new(config), Err(e) if e.kind() == io::ErrorKind::InvalidInput));
 
-        let mut preview = Page::new(PageConfig::new(&context, 320., 200., PageRendering::new(&context.memory_allocator))).unwrap();
+        let rendering = PageRendering::default_in(&context.memory_allocator, None);
+        let mut preview = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
         assert!(preview.state.InteractionEngine().is_none());
         assert!(preview.MainDocument().window_bindings.get().is_none());
         assert!(preview.MainFrame().GetEventHandlerRegistry().is_none());
         assert!(preview.TouchInput().is_none());
         assert!(preview.state.RootInteraction().is_none());
-        let mut ordinary = PageConfig::new(&context, 320., 200., PageRendering::new(&context.memory_allocator));
         let engine = Box::new(interaction::InteractionEngine::default());
         let identity = std::ptr::from_ref(engine.as_ref()).cast::<()>();
-        ordinary.interaction = Some(InteractionModule::new(engine));
-        let mut reference = Page::new(ordinary).unwrap();
+        let rendering = PageRendering::default_in(
+            &context.memory_allocator,
+            Some(InteractionModule::new(engine)),
+        );
+        let mut reference = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
         assert_eq!(identity, std::ptr::from_ref(reference.state.InteractionEngine().unwrap()).cast::<()>());
         assert!(reference.TouchInput().is_some());
 
@@ -179,23 +183,25 @@ fn preview_paints_without_installing_input_on_document_replacement() {
 }
 
 fn navigation_engines() -> PageRendering {
-    PageRendering {
-        document: Rc::new(DocumentEngine::new()),
-        loader: Rc::new(BrowserLoader::default()),
-        style: None, layout: None, paint: None, compositor: None,
-    }
+    PageRendering::new(
+        DocumentEngines::new(Rc::new(DocumentEngine::new()), None, None),
+        Box::new(BrowserLoader::default()),
+        None, None, None,
+    )
 }
 
 fn styled_engines() -> PageRendering {
     let mut rendering = navigation_engines();
-    let style = style::StyleEngine::new(&rendering.document.borrow());
-    rendering.style = Some(Rc::new(RefCell::new(style)));
+    let style = style::StyleEngine::new(&rendering.initial.document.borrow());
+    rendering.initial.style = Some(Rc::new(RefCell::new(style)));
     rendering
 }
 
 fn layout_engines() -> PageRendering {
     let layout = layout::LayoutEngine::new(&crate::CreateLayoutRegistry());
-    PageRendering { layout: Some(Rc::new(RefCell::new(layout))), ..styled_engines() }
+    let mut rendering = styled_engines();
+    rendering.initial.layout = Some(Rc::new(RefCell::new(layout)));
+    rendering
 }
 
 #[test]
@@ -205,19 +211,45 @@ fn page_rendering_keeps_standalone_parsing_independent_and_checks_dependencies()
         assert_eq!(doc.borrow().GetDocument().Title(), "standalone");
 
         let context = crate::BrowserContext::with_script_provider(None);
-        for rendering in [
-            PageRendering { layout: None, ..PageRendering::new(&context.memory_allocator) },
-            PageRendering { paint: None, ..PageRendering::new(&context.memory_allocator) },
-            PageRendering {
-                style: None,
-                ..PageRendering::new(&context.memory_allocator)
-            },
-        ] {
+        let mut without_style = PageRendering::default_in(&context.memory_allocator, None);
+        without_style.initial.style = None;
+        let mut without_layout = PageRendering::default_in(&context.memory_allocator, None);
+        without_layout.initial.layout = None;
+        let mut without_paint = PageRendering::default_in(&context.memory_allocator, None);
+        without_paint.paint = None;
+        for rendering in [without_style, without_layout, without_paint] {
             let config = PageConfig::new(&context, 320., 200., rendering);
             assert!(
                 matches!(Page::new(config), Err(e) if e.kind() == io::ErrorKind::InvalidInput)
             );
         }
+    });
+}
+
+#[test]
+fn page_rejects_an_already_bound_fetcher_before_any_request() {
+    crate::test_thread::run(|| {
+        use loader::fetch::{decode::default_decode_engine, ResourceFetchContext};
+        let context = crate::BrowserContext::with_script_provider(None);
+        let transport = context.default_page_loader(&[], None).unwrap();
+        let mut fetcher = crate::page_resource_fetch_engine();
+        fetcher.BindContext(ResourceFetchContext::new(
+            transport.clone(),
+            default_decode_engine(Default::default()),
+            "https://previous.invalid/".into(),
+            Default::default(),
+        )).unwrap();
+        let loader = Box::new(BrowserLoader::new(
+            Box::new(loader::FrameAttachmentEngine::default()),
+            fetcher,
+            crate::page_decode_engine(Default::default()),
+            Some(transport.clone()),
+        ));
+        let rendering = PageRendering { loader, ..navigation_engines() };
+        let page = Page::new(PageConfig::new(&context, 320., 200., rendering));
+        assert!(matches!(page, Err(e) if e.kind() == io::ErrorKind::InvalidInput
+            && e.to_string().contains("one document")));
+        assert_eq!(Rc::strong_count(&transport), 1);
     });
 }
 
@@ -245,8 +277,13 @@ fn navigation_shares_the_loader_dom_without_visual_services() {
             0,
         )));
         let supplied: Rc<RefCell<dyn URLLoader>> = transport.clone();
-        let loader = Rc::new(BrowserLoader::new(Some(supplied.clone())));
-        assert!(Rc::ptr_eq(&loader.clone().transport().unwrap(), &supplied));
+        let loader = Box::new(BrowserLoader::new(
+            Box::new(loader::FrameAttachmentEngine::default()),
+            crate::page_resource_fetch_engine(),
+            crate::page_decode_engine(Default::default()),
+            Some(supplied.clone()),
+        ));
+        assert!(Rc::ptr_eq(&loader.transport().unwrap(), &supplied));
         drop(supplied);
         let rendering = PageRendering {
             loader,
@@ -299,14 +336,11 @@ fn initial_engines_are_the_supplied_instances_and_commits_replace_them() {
         let document = Rc::new(DocumentEngine::new());
         let style = Rc::new(RefCell::new(style::StyleEngine::new(&document.borrow())));
         let layout = Rc::new(RefCell::new(layout::LayoutEngine::new(&crate::CreateLayoutRegistry())));
-        let rendering = PageRendering {
-            document: document.clone(),
-            loader: Rc::new(BrowserLoader::default()),
-            style: Some(style.clone()),
-            layout: Some(layout.clone()),
-            paint: None,
-            compositor: None,
-        };
+        let rendering = PageRendering::new(
+            DocumentEngines::new(document.clone(), Some(style.clone()), Some(layout.clone())),
+            Box::new(BrowserLoader::default()),
+            None, None, None,
+        );
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
         let first = page.MainDocument();
         assert!(std::ptr::addr_eq(first.document.as_ref(), document.as_ref()));
@@ -332,7 +366,7 @@ fn rejected_style_owner_is_not_silently_replaced() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
         let mut rendering = styled_engines();
-        rendering.document = Rc::new(DocumentEngine::new());
+        rendering.initial.document = Rc::new(DocumentEngine::new());
         let result = Page::new(PageConfig::new(&context, 320., 200., rendering));
         assert!(matches!(result, Err(e) if e.kind() == io::ErrorKind::InvalidInput));
     });
@@ -343,8 +377,11 @@ fn navigation_reaches_child_frames() {
     crate::test_thread::run(|| {
         let loader = Rc::new(loader_assembly::ObservedLoader::default());
         let context = crate::BrowserContext::with_script_provider(None);
-        let rendering = PageRendering { loader: loader.clone(), ..navigation_engines() };
+        let rendering = PageRendering { loader: loader.install(), ..navigation_engines() };
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
+        // The browser asks for advertised formats before the initial fetch
+        // context is bound. The installed bitmap handles both queries.
+        assert!(loader.bitmap_queries.get() >= 2);
         assert_eq!(loader.frames.borrow().len(), 1);
         let main = loader.frames.borrow()[0].clone();
         let frame = page.state.MainFrameLoader().clone();
@@ -373,7 +410,7 @@ fn navigation_reaches_child_frames() {
         assert_eq!(loader.frames.borrow().len(), 2);
         // Main and child FrameFetchContexts select image types from the
         // same Page decoder. A child request reaches its injected codec.
-        assert_eq!(loader.decoders.get(), 1);
+        assert_eq!(loader.bitmap.borrow().strong_count(), 1);
         assert!(loader.bitmap_queries.get() > loader.fetches.created.get());
         let child_log = loader.frames.borrow()[1].clone();
         let child_engine = frames[1].Loader().Query().Resources();
@@ -462,6 +499,8 @@ fn navigation_reaches_child_frames() {
         drop(frame);
         drop(page);
         assert!(main.dropped.get() && main.document_dropped.get());
+        assert!(loader.bitmap.borrow().upgrade().is_none());
+        assert_eq!(Rc::strong_count(&loader), 1);
         assert_eq!(loader.fetches.created.get(), loader.fetches.dropped.get());
     });
 }
@@ -577,12 +616,12 @@ fn document_page_navigates_and_resolves_styles_without_rendering() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
         let mut active = PageConfig::new(&context, 320., 200., styled_engines());
-        active.interaction = Some(InteractionModule::FULL);
+        active.rendering.interaction = Some(InteractionModule::default());
         assert!(
             matches!(Page::new(active), Err(e) if e.kind() == io::ErrorKind::InvalidInput)
         );
         let loader = Rc::new(loader_assembly::ObservedLoader::default());
-        let rendering = PageRendering { loader: loader.clone(), ..styled_engines() };
+        let rendering = PageRendering { loader: loader.install(), ..styled_engines() };
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
         loader.fetches.reject.set(true);
         assert!(page.Navigate("data:text/html,denied").is_err());
@@ -740,10 +779,10 @@ fn document_page_styles_child_frames_without_begin_frames() {
         let invalidation = Rc::new(AllElements::default());
         let mut rendering = navigation_engines();
         let style = crate::StyleEngine::with_components(
-            &rendering.document.borrow(),
+            &rendering.initial.document.borrow(),
             crate::StyleComponents::new(Default::default(), invalidation.clone()),
         );
-        rendering.style = Some(Rc::new(RefCell::new(style)));
+        rendering.initial.style = Some(Rc::new(RefCell::new(style)));
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
         page.Navigate("data:text/html,%3C!doctype%20html%3E%3Ciframe%20srcdoc=%22%3Ctitle%3Echild%3C/title%3E%3Cbody%20style='width:48px'%3E%22%3E%3C/iframe%3E").unwrap();
         for _ in 0..100 {
@@ -945,12 +984,10 @@ fn snapshot_keeps_selected_layout_and_painters_across_documents() {
             Box::new(CountingLayerPainter(roots.clone())),
             painters,
         );
-        let rendering = PageRendering {
-            layout: Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&layout)))),
-            paint: Some(Rc::new(RefCell::new(paint))),
-            compositor: Some(Box::new(CustomSnapshot(frames.clone()))),
-            ..styled_engines()
-        };
+        let mut rendering = styled_engines();
+        rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&layout))));
+        rendering.paint = Some(Rc::new(RefCell::new(paint)));
+        rendering.compositor = Some(Box::new(CustomSnapshot(frames.clone())));
         let mut page = Page::new(PageConfig::new(&context, 96., 64., rendering)).unwrap();
         for (color, expected) in [("red", 0xff0000ff), ("blue", 0xffff0000)] {
             let before_roots = roots.get();
@@ -989,8 +1026,11 @@ fn scriptless_page_dispatches_registered_input_on_frame_or_task() {
 
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::default();
-        let mut config = PageConfig::new(&context, 320., 200., PageRendering::new(&context.memory_allocator));
-        config.interaction = Some(InteractionModule::FULL);
+        let rendering = PageRendering::default_in(
+            &context.memory_allocator,
+            Some(InteractionModule::default()),
+        );
+        let config = PageConfig::new(&context, 320., 200., rendering);
         let mut page = Page::new(config).unwrap();
         page.SetSystemCursorSize(0., 0.).unwrap();
         crate::test_thread::InstallInteractionTextSettings(&mut page);

@@ -3639,13 +3639,21 @@ fn document_sequence(
     };
     let event_loop_owner = page_allocator.child("EventLoop");
     let config = browser::PageConfig {
-        rendering: browser::MainCompositor::new(
-            (params.compositor.layerize)(),
-            (params.compositor.raster)(params.context.options.fonts.render, page_allocator.child("PageRaster")),
-            None,
-        ).into_rendering(&page_allocator),
+        rendering: browser::PageRendering::new(
+            browser::DocumentEngines::default_in(&page_allocator),
+            Box::new(browser::BrowserLoader::default()),
+            Some(browser::default_page_paint(&page_allocator)),
+            Some(Box::new(browser::MainCompositor::new(
+                (params.compositor.layerize)(),
+                (params.compositor.raster)(
+                    params.context.options.fonts.render,
+                    page_allocator.child("PageRaster"),
+                ),
+                None,
+            ))),
+            Some(browser::InteractionModule::default()),
+        ),
         allocator: Some(page_allocator),
-        interaction: Some(browser::InteractionModule::FULL),
         context: &params.context,
         platform: Some(&params.page_services),
         size: layout_size(viewport, insets),

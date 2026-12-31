@@ -153,7 +153,7 @@ impl IEventHandlingEngine for WheelEventHandlingEngine {
         _failures: &mut Vec<ResidentCursorImageFailure>,
     ) -> CursorUpdate {
         page.EnsureScrollOwners();
-        page.event_handling.Page().FlushScrollbarActivities(root);
+        page.event_handling().Page().FlushScrollbarActivities(root);
         CursorUpdate::Coalesced
     }
 }
@@ -278,7 +278,7 @@ impl IEventHandlingEngine for EventHandlingEngine {
         failures: &mut Vec<ResidentCursorImageFailure>,
     ) -> CursorUpdate {
         page.EnsureScrollOwners();
-        page.event_handling
+        page.event_handling()
             .Page()
             .UpdateCursor(root, force, failures)
     }

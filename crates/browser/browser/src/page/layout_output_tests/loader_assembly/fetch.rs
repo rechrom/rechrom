@@ -2,7 +2,7 @@
 use loader::{
     document_loader::ResourceLoader,
     fetch::{
-        default_resource_fetch_engine, IResourceFetchEngine, RawResource, ResourceFetchContext,
+        IResourceFetchEngine, RawResource, ResourceFetchContext,
         ResourceLoadEventPolicy, ResourceMemoryDiagnostics, TextTrackResource,
         TextTrackResourceClient,
     },
@@ -25,11 +25,8 @@ pub(crate) struct Fetches {
     pub dropped: Cell<usize>,
 }
 
-pub(super) fn observe(
-    context: ResourceFetchContext,
-    calls: Rc<Fetches>,
-) -> Rc<dyn IResourceFetchEngine> {
-    ObservedFetch::new(default_resource_fetch_engine(context), calls)
+pub(super) fn observe(calls: Rc<Fetches>) -> Box<dyn IResourceFetchEngine> {
+    Box::new(ObservedFetch::new(Rc::from(crate::page_resource_fetch_engine()), calls))
 }
 
 struct ObservedFetch {
@@ -38,9 +35,9 @@ struct ObservedFetch {
 }
 
 impl ObservedFetch {
-    fn new(inner: Rc<dyn IResourceFetchEngine>, calls: Rc<Fetches>) -> Rc<Self> {
+    fn new(inner: Rc<dyn IResourceFetchEngine>, calls: Rc<Fetches>) -> Self {
         calls.created.set(calls.created.get() + 1);
-        Rc::new(Self { inner, calls })
+        Self { inner, calls }
     }
 }
 impl Drop for ObservedFetch {
@@ -49,6 +46,11 @@ impl Drop for ObservedFetch {
     }
 }
 impl IResourceFetchEngine for ObservedFetch {
+    fn BindContext(&mut self, context: ResourceFetchContext) -> io::Result<()> {
+        assert_eq!(context.BitmapTypes(), &["image/x-loader-observer"]);
+        Rc::get_mut(&mut self.inner).unwrap().BindContext(context)
+    }
+
     fn Context(&self) -> &ResourceFetchContext {
         self.inner.Context()
     }
@@ -60,7 +62,7 @@ impl IResourceFetchEngine for ObservedFetch {
         ));
         assert_eq!(next.Context().BitmapTypes(), &["image/x-loader-observer"]);
         assert!(next.Context().IsActive());
-        Self::new(next, self.calls.clone())
+        Rc::new(Self::new(next, self.calls.clone()))
     }
     fn StartStream(&self, request: URLRequest) -> io::Result<Box<dyn URLStreamOperation>> {
         self.calls

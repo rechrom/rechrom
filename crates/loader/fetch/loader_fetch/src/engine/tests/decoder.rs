@@ -11,8 +11,12 @@ use std::{cell::RefCell, io, rc::Rc, sync::Arc, time::Instant};
 pub(super) struct BitmapDecoder(pub(super) RefCell<Vec<ImageId>>);
 
 impl IDecodeEngine for BitmapDecoder {
-    fn BitmapTypes(&self) -> &'static [&'static str] {
-        &["image/png"]
+    fn BindServices(&mut self, _: loader_decode_base::DecodeServices) {
+        panic!("standalone decoder is already configured")
+    }
+
+    fn BitmapTypes(&self) -> Option<&'static [&'static str]> {
+        Some(&["image/png"])
     }
     fn BitmapFactory(&self) -> Option<BitmapDecoderFactory> {
         None

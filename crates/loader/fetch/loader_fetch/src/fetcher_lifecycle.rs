@@ -104,7 +104,7 @@ impl ResourceFetcher {
                         load.fetch.metrics.Record(
                             load.fetch.context,
                             loader_network_base::FetchKeepaliveRequestState::Failed,
-                            self.context
+                            self.context()
                                 .FetchContextDetachedState()
                                 .load(Ordering::Acquire),
                         );
@@ -113,7 +113,7 @@ impl ResourceFetcher {
             })?;
             // FinishAsError precedes ResourceLoadObserver::DidFailLoading.
             let identity = loader.Identity();
-            let observer = self.context.RawResourceObserver();
+            let observer = self.context().RawResourceObserver();
             if was_raw {
                 if let Some(observer) = observer {
                     observer.DidFinishLoading(identity, ResourceLoadStatus::kCancelled);
@@ -126,15 +126,15 @@ impl ResourceFetcher {
     /// before this point; repeat after detaching because abort callbacks may
     /// have admitted new requests. The network keepalive owner is independent.
     pub fn ClearFetchContext(self: &Rc<Self>) -> io::Result<()> {
-        self.context.Detach();
-        self.context.SetRawResourceObserver(None);
+        self.context().Detach();
+        self.context().SetRawResourceObserver(None);
         self.StopFetching()?;
         if !self.fetcher_loaders.IsEmpty() {
             assert!(
                 !foundation::blink_features::KeepAliveInBrowserMigrationEnabled(),
                 "only renderer-owned keepalive loaders survive detached StopFetching"
             );
-            let runner = self.context.FetcherTaskRunner().ok_or_else(|| {
+            let runner = self.context().FetcherTaskRunner().ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::Unsupported,
                     "renderer keepalive requires the original fetcher task runner",

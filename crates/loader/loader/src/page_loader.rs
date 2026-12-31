@@ -1,47 +1,89 @@
-//! Default Page assembly. Only the embedding has the browser context and
-//! its per-Page resource observer, so it resolves an absent transport.
-use crate::fetch::decode::{default_decode_engine, DecodeServices, IDecodeEngine};
-use crate::fetch::{default_resource_fetch_engine, IResourceFetchEngine, ResourceFetchContext};
+//! Page assembly. The host resolves a missing transport using its network
+//! settings and resource observer. No request can run until binding finishes.
+use crate::fetch::decode::{DecodeEngine, DecodeServices, IDecodeEngine};
+use crate::fetch::{IResourceFetchEngine, ResourceFetchContext, ResourceFetcher};
 use crate::network::URLLoader;
-use crate::{FrameLoader, IFrameLoaderEngine, IPageLoaderEngine, LocalFrameClient};
-use dom::DOM;
-use std::{cell::RefCell, rc::Rc};
+use crate::{
+    FrameAttachmentEngine, IFrameAttachmentEngine, IPageLoaderEngine, PageLoadServices, PageLoading,
+};
+use std::{cell::RefCell, io, rc::Rc};
+
+/// Return the initial request engine with its own cache and cancellation
+/// membership. BrowserLoader binds its document context at startup.
+pub fn page_resource_fetch_engine() -> Box<dyn IResourceFetchEngine> {
+    Box::new(ResourceFetcher::default())
+}
+
+/// Install selected codecs now and leave the open slots to the Page host.
+pub fn page_decode_engine(services: DecodeServices) -> Box<dyn IDecodeEngine> {
+    Box::new(DecodeEngine::new(services))
+}
 
 pub struct BrowserLoader {
+    frames: Box<dyn IFrameAttachmentEngine>,
+    fetcher: Box<dyn IResourceFetchEngine>,
+    decoder: Box<dyn IDecodeEngine>,
     transport: Option<Rc<RefCell<dyn URLLoader>>>,
 }
 
 impl BrowserLoader {
-    pub fn new(transport: Option<Rc<RefCell<dyn URLLoader>>>) -> Self {
-        Self { transport }
+    pub fn new(
+        frames: Box<dyn IFrameAttachmentEngine>,
+        fetcher: Box<dyn IResourceFetchEngine>,
+        decoder: Box<dyn IDecodeEngine>,
+        transport: Option<Rc<RefCell<dyn URLLoader>>>,
+    ) -> Self {
+        Self {
+            frames,
+            fetcher,
+            decoder,
+            transport,
+        }
     }
 }
 
 impl Default for BrowserLoader {
     fn default() -> Self {
-        Self::new(None)
+        Self::new(
+            Box::new(FrameAttachmentEngine::default()),
+            page_resource_fetch_engine(),
+            page_decode_engine(DecodeServices::default()),
+            None,
+        )
     }
 }
 
 impl IPageLoaderEngine for BrowserLoader {
-    fn transport(self: Rc<Self>) -> Option<Rc<RefCell<dyn URLLoader>>> {
+    fn transport(&self) -> Option<Rc<RefCell<dyn URLLoader>>> {
         self.transport.clone()
     }
 
-    fn decoder(&self, services: DecodeServices) -> Rc<dyn IDecodeEngine> {
-        default_decode_engine(services)
+    fn bitmap_types(&self) -> Option<&'static [&'static str]> {
+        self.decoder.BitmapTypes()
     }
 
-    fn fetcher(&self, context: ResourceFetchContext) -> Rc<dyn IResourceFetchEngine> {
-        default_resource_fetch_engine(context)
-    }
-
-    fn attach(
-        &self,
-        fetcher: Rc<dyn IResourceFetchEngine>,
-        owner: Rc<RefCell<DOM>>,
-        client: Rc<dyn LocalFrameClient>,
-    ) -> Rc<dyn IFrameLoaderEngine> {
-        FrameLoader::Init(fetcher, owner, client)
+    fn start(self: Box<Self>, services: PageLoadServices) -> io::Result<PageLoading> {
+        let Self {
+            frames,
+            mut fetcher,
+            mut decoder,
+            transport,
+        } = *self;
+        decoder.BindServices(services.decode);
+        // Blink ResourceFetcher::Create, resource_fetcher.cc:806–879.
+        // Transfer the selected decoder once. ForDocument preserves it and
+        // the transport while giving each document independent request state.
+        let context = ResourceFetchContext::new(
+            transport.unwrap_or(services.transport),
+            Rc::from(decoder),
+            String::new(),
+            services.resources,
+        )
+        .WithFontAllocator(services.fonts);
+        fetcher.BindContext(context)?;
+        Ok(PageLoading {
+            frames,
+            fetcher: Rc::from(fetcher),
+        })
     }
 }

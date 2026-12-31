@@ -33,7 +33,7 @@ pub fn resource_fetch_engine_with_transport(
 ) -> Rc<dyn IResourceFetchEngine> {
     default_resource_fetch_engine(ResourceFetchContext::new(
         loader,
-        Rc::new(decode::DecodeEngine::new()),
+        Rc::new(decode::DecodeEngine::default()),
         document_url,
         Default::default(),
     ))

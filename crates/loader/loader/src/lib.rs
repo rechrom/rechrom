@@ -15,8 +15,8 @@
 pub mod document_loader;
 mod fetch_context;
 mod page_loader;
-pub use loader_page_base::IPageLoaderEngine;
-pub use page_loader::BrowserLoader;
+pub use loader_page_base::{IPageLoaderEngine, PageLoadServices, PageLoading};
+pub use page_loader::{page_decode_engine, page_resource_fetch_engine, BrowserLoader};
 /// One FrameLoader per LocalFrame, talking up through its `LocalFrameClient`.
 pub mod frame_loader;
 
@@ -47,8 +47,9 @@ pub use frame_navigation::{
     RestoreChildFrameNavigation, RestoreHistoryRequest,
 };
 pub use frame_loader::{
-    default_loader_engine, loader_engine_with_document, DecodeJavaScriptURL, FrameLoader, FrameLoaderQuery, FrameLoaderQueries,
-    IFrameLoaderEngine, ILoaderEngine, LocalFrameClient, ProvisionalFrameOwner, ProvisionalNavigation,
+    default_loader_engine, loader_engine_with_document, DecodeJavaScriptURL, FrameAttachmentEngine,
+    FrameLoader, FrameLoaderQueries, FrameLoaderQuery, IFrameAttachmentEngine, IFrameLoaderEngine,
+    ILoaderEngine, LocalFrameClient, ProvisionalFrameOwner, ProvisionalNavigation,
 };
 pub use document_loader::{
     default_document_loader_engine, document_loader_with_parser, DocumentParserDriver,

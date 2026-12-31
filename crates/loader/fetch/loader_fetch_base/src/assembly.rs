@@ -16,6 +16,9 @@ use std::{
 // Kept: Blink ResourceFetcher. DocumentLoader and its resource clients
 // share the same requests, cancellation membership and timing context.
 pub trait IResourceFetchEngine: 'static {
+    /// The Page binds its initial document before publishing the fetcher.
+    /// Subsequent documents use ForDocument on the current instance.
+    fn BindContext(&mut self, context: ResourceFetchContext) -> io::Result<()>;
     fn Context(&self) -> &ResourceFetchContext;
     /// Preserve shared services and image IDs. Never carry the old document's
     /// URL policy, request handles or cancellation state into the new one.

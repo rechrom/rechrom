@@ -112,7 +112,10 @@ fn font_jobs_and_binary_faces_share_the_injected_decoder_and_validation() {
         }
     }
     let decoder = Arc::new(Decoder(AtomicUsize::new(0)));
-    let engine = DecodeEngine::assemble(None, None, Some(decoder.clone()));
+    let engine = DecodeEngine::new(DecodeServices {
+        web_fonts: Some(decoder.clone()),
+        ..Default::default()
+    });
     let context = context(Rc::new(engine));
     let invalid = b"bad font".to_vec();
     let error = context.DecodeFont(invalid.clone()).unwrap_err();
@@ -127,10 +130,11 @@ fn font_jobs_and_binary_faces_share_the_injected_decoder_and_validation() {
 
 #[test]
 fn routes_separate_decoders_and_retains_document_timeline() {
-    let engine = Rc::new(DecodeEngine::WithDecoders(
-        Rc::new(RefCell::new(Bitmap)),
-        Rc::new(RefCell::new(DocumentDecoder)),
-    ));
+    let engine = Rc::new(DecodeEngine::new(DecodeServices {
+        bitmap_decoder: Some(Rc::new(RefCell::new(Bitmap))),
+        document_image_decoder: Some(Rc::new(RefCell::new(DocumentDecoder))),
+        ..Default::default()
+    }));
     let context = context(engine.clone());
     let sibling = context.ForDocument("https://example.test/child".into());
     assert!(context.DecodeFont(b"not a font".to_vec()).is_err());

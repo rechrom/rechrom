@@ -36,7 +36,12 @@ pub struct FontDecodeServices<'a> {
 /// image entry point returns (SVGImageChromeClient, svg_image_chrome_client.cc:
 /// 102–146). Keep timeline requests scoped to the calling fetcher's ids.
 pub trait IDecodeEngine {
-    fn BitmapTypes(&self) -> &'static [&'static str];
+    /// Called while the Page has exclusive ownership, before sharing this
+    /// instance with its first fetch context. Standalone decoders can use
+    /// their constructor services directly.
+    fn BindServices(&mut self, services: DecodeServices);
+    /// Before binding, None leaves this slot open for the host.
+    fn BitmapTypes(&self) -> Option<&'static [&'static str]>;
     fn HasVideoFrameDecoder(&self) -> bool;
     /// Raster-time decoder for retained encoded data (deferred_image_decoder.cc:
     /// 119–167,338–355). A deferred bitmap requires a factory.

@@ -29,10 +29,13 @@ fn native_entry_is_typed_once_per_document_and_independent_of_the_vm() {
             ..Default::default()
         };
         let allocator = context.memory_allocator.child("Page");
-        let mut config = browser::PageConfig::new(&context, 320., 240., browser::PageRendering::new(&allocator));
+        let rendering = browser::PageRendering::default_in(
+            &allocator,
+            Some(browser::InteractionModule::default()),
+        );
+        let mut config = browser::PageConfig::new(&context, 320., 240., rendering);
         config.allocator = Some(allocator);
         config.scripts = browser::ScriptConfig::Enabled;
-        config.interaction = Some(browser::InteractionModule::FULL);
         let mut page = Page::new(config).unwrap();
         for value in ["first", "second"] {
             open(&mut page, value);
@@ -63,10 +66,13 @@ fn js_and_rust_listeners_share_one_event_and_registration_order() {
     test_thread::run(|| {
         let context = BrowserContext::default();
         let allocator = context.memory_allocator.child("Page");
-        let mut config = browser::PageConfig::new(&context, 320., 240., browser::PageRendering::new(&allocator));
+        let rendering = browser::PageRendering::default_in(
+            &allocator,
+            Some(browser::InteractionModule::default()),
+        );
+        let mut config = browser::PageConfig::new(&context, 320., 240., rendering);
         config.allocator = Some(allocator);
         config.scripts = browser::ScriptConfig::Enabled;
-        config.interaction = Some(browser::InteractionModule::FULL);
         let mut page = Page::new(config).unwrap();
         open(&mut page, "initial");
         assert!(page.Evaluate(

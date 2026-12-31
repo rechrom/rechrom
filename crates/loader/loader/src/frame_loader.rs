@@ -38,8 +38,8 @@ use std::{
 };
 
 pub use loader_frame_base::{
-    ChildFrameDocumentRequest, FrameLoaderQuery, IFrameLoaderEngine, LocalFrameClient,
-    ProvisionalFrameOwner, ProvisionalNavigation,
+    ChildFrameDocumentRequest, FrameLoaderQuery, IFrameAttachmentEngine, IFrameLoaderEngine,
+    LocalFrameClient, ProvisionalFrameOwner, ProvisionalNavigation,
 };
 
 /// core/loader/frame_loader.h: one LocalFrame's loader.
@@ -69,7 +69,10 @@ pub struct FrameLoader {
 }
 
 mod assembly;
-pub use assembly::{default_loader_engine, loader_engine_with_document, FrameLoaderQueries, ILoaderEngine};
+pub use assembly::{
+    default_loader_engine, loader_engine_with_document, FrameAttachmentEngine, FrameLoaderQueries,
+    ILoaderEngine,
+};
 
 mod loading;
 

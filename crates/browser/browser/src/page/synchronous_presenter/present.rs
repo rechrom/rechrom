@@ -1689,9 +1689,15 @@ mod injection_tests {
                 }),
                 display,
             };
-            let rendering =
-                crate::MainCompositor::new(layerize.clone(), raster.clone(), Some(presentation))
-                    .into_rendering(&context.memory_allocator);
+            let rendering = crate::PageRendering::new(
+                crate::DocumentEngines::default_in(&context.memory_allocator),
+                Box::new(crate::BrowserLoader::default()),
+                Some(crate::default_page_paint(&context.memory_allocator)),
+                Some(Box::new(crate::MainCompositor::new(
+                    layerize.clone(), raster.clone(), Some(presentation),
+                ))),
+                None,
+            );
             let mut page = Page::new(PageConfig::new(&context, 96., 64., rendering)).unwrap();
             let mut pixels = vec![0; 96 * 64];
             for (color, expected) in [("red", 0xff0000ff), ("blue", 0xffff0000)] {

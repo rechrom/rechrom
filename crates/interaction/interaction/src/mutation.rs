@@ -285,6 +285,11 @@ pub enum InteractionBinding {
 /// Services shared by all LocalFrames in a Page. Install these before
 /// attaching the initial document. A frame's own services use InteractionBinding.
 pub enum PageBinding {
+    /// Bind before the first widget input or frame attachment.
+    Widget {
+        clock: std::sync::Arc<dyn crate::host_event_clock::HostInputClock>,
+        preferences: crate::embedder::InputPreferences,
+    },
     Cursor(crate::hit_testing_unit::CursorSink),
     Chrome(interaction_output::ChromeEffectSink),
     Validation(crate::embedder::focus::ValidationMessageSink),

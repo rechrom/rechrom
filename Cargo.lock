@@ -3292,6 +3292,7 @@ dependencies = [
  "dom",
  "loader_document_base",
  "loader_engine_base",
+ "loader_fetch_base",
  "loader_network_base",
  "navigation_history",
 ]
@@ -3355,11 +3356,11 @@ dependencies = [
 name = "loader_page_base"
 version = "0.0.1"
 dependencies = [
- "dom",
  "loader_decode_base",
  "loader_fetch_base",
  "loader_frame_base",
  "loader_network_base",
+ "memory_allocator",
 ]
 
 [[package]]

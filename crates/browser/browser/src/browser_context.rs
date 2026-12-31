@@ -144,8 +144,11 @@ impl BrowserContext {
         scripting: Option<PageScripting>,
     ) -> io::Result<Page> {
         let scripting = scripting.map(|runtime| (runtime, &WindowBindings::SCRIPTED));
-        let rendering = crate::PageRendering::new(&host.memory_allocator);
-        self.assemble_page(host, client, scripting, Some(crate::InteractionModule::FULL), rendering)
+        let rendering = crate::PageRendering::default_in(
+            &host.memory_allocator,
+            Some(crate::InteractionModule::default()),
+        );
+        self.assemble_page(host, client, scripting, rendering)
     }
 
     pub(crate) fn assemble_page(
@@ -153,22 +156,29 @@ impl BrowserContext {
         host: crate::PageHostEnvironment,
         client: Option<Rc<RefCell<dyn PageClient>>>,
         scripting: Option<Scripted<PageScripting>>,
-        interaction: Option<crate::InteractionModule>,
         rendering: crate::PageRendering,
     ) -> io::Result<Page> {
         let fonts = &host.environment.font_components;
-        if rendering.layout.is_some() && (fonts.typefaces.is_none() || fonts.shaping.is_none()) {
+        if rendering.initial.layout.is_some() && (fonts.typefaces.is_none() || fonts.shaping.is_none()) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "layout requires both typeface and shaping engines",
             ));
         }
-        let images = rendering.layout.as_ref().and_then(|_| host.web_api.images.as_ref()).and_then(|p| p.create_decoder());
+        // The transport and the document must advertise the same codec.
+        // Only ask the platform for a decoder if this slot is still open.
+        let selected_types = rendering.loader.bitmap_types();
+        let images = match (selected_types, &rendering.initial.layout) {
+            (None, Some(_)) => host.web_api.images.as_ref().and_then(|p| p.create_decoder()),
+            _ => None,
+        };
         let observer = client.as_ref().and_then(|client| client.borrow().ResourceObserver());
-        let loader = match rendering.loader.clone().transport() {
+        let loader = match rendering.loader.transport() {
             Some(loader) => loader,
             None => self.default_page_loader(
-                images.as_ref().map_or(&[], |d| d.borrow().SupportedTypes()),
+                selected_types.unwrap_or_else(|| {
+                    images.as_ref().map_or(&[], |d| d.borrow().SupportedTypes())
+                }),
                 observer.clone(),
             )?,
         };
@@ -188,7 +198,7 @@ impl BrowserContext {
         } else {
             None
         };
-        Ok(Page::Assemble(
+        Page::Assemble(
             loader,
             images,
             document_images,
@@ -196,9 +206,8 @@ impl BrowserContext {
             environment,
             client,
             threads,
-            interaction,
             rendering,
-        ))
+        )
     }
 
     pub(crate) fn default_page_loader(
@@ -222,10 +231,13 @@ mod tests {
             let context = BrowserContext::default();
             let open = |title: &str| {
                 let allocator = context.memory_allocator.child("Page");
-                let mut config = crate::PageConfig::new(&context, 320.5, 240.0, crate::PageRendering::new(&allocator));
+                let rendering = crate::PageRendering::default_in(
+                    &allocator,
+                    Some(crate::InteractionModule::default()),
+                );
+                let mut config = crate::PageConfig::new(&context, 320.5, 240.0, rendering);
                 config.allocator = Some(allocator);
                 config.scripts = crate::ScriptConfig::Enabled;
-                config.interaction = Some(crate::InteractionModule::FULL);
                 let mut page = Page::new(config).unwrap();
                 page.Navigate(&format!("data:text/html,%3Ctitle%3E{title}%3C/title%3E")).unwrap();
                 let limit = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -291,10 +303,13 @@ mod tests {
                 }
             }));
             let allocator = context.memory_allocator.child("Page");
-            let mut config = crate::PageConfig::new(&context, 320., 240., crate::PageRendering::new(&allocator));
+            let rendering = crate::PageRendering::default_in(
+                &allocator,
+                Some(crate::InteractionModule::default()),
+            );
+            let mut config = crate::PageConfig::new(&context, 320., 240., rendering);
             config.allocator = Some(allocator);
             config.scripts = crate::ScriptConfig::Enabled;
-            config.interaction = Some(crate::InteractionModule::FULL);
             let mut page = Page::new(config).unwrap();
             page.Navigate("data:text/html,%3Cvideo%20src='data:video/webm;base64,AA=='%3E%3C/video%3E").unwrap();
             let limit = std::time::Instant::now() + Duration::from_secs(5);

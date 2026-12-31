@@ -850,7 +850,7 @@ impl LocalFrame {
             self, web_client,
         ));
         let page = self.Page().expect("a frame initializes its loader while attached");
-        let loader = page.loader.attach(
+        let loader = page.frame_attachment.attach(
             fetcher,
             document.Handle(),
             client.clone() as Rc<dyn loader::LocalFrameClient>,

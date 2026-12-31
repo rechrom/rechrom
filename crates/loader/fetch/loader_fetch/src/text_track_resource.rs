@@ -12,11 +12,11 @@ impl ResourceFetcher {
         let _request = crate::fetcher_lifecycle::RequestResourceScope::new(
             self.is_in_request_resource.clone(),
         );
-        let resource = TextTrackResource::Start(&self.context, request, client);
+        let resource = TextTrackResource::Start(self.context(), request, client);
         self.text_track_resources
             .borrow_mut()
             .insert(resource.Identity(), resource.clone());
-        self.context.RequestWake();
+        self.context().RequestWake();
         resource
     }
     pub(crate) fn PollTextTrackResources(&self) -> usize {
@@ -34,13 +34,13 @@ impl ResourceFetcher {
                     .borrow_mut()
                     .remove(&resource.Identity());
                 completed += 1;
-                if let Some(observer) = self.context.RawResourceObserver() {
+                if let Some(observer) = self.context().RawResourceObserver() {
                     observer.DidFinishLoading(resource.Identity(), resource.Status());
                 }
             } else if progress {
                 // A bounded stream may already contain its next record. Keep
                 // the existing resource wake/turn owner responsible for it.
-                self.context.RequestWake();
+                self.context().RequestWake();
             }
         }
         completed

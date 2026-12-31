@@ -1,7 +1,7 @@
 # `interaction`: InteractionEngine
 
 `interaction` is the Page-facing interaction engine. Each interactive
-Page owns one `IInteractionEngine`. Leave `PageConfig::interaction` empty for a preview.
+Page owns one `IInteractionEngine`. Leave `PageRendering::interaction` empty for a preview.
 The Document still installs its frame lifecycle host and compositor work
 runs independently of input dispatch. The Page supplies shared services through
 `Bind(PageBinding)`, sends page-wide changes through `ApplyPage` and reads
@@ -11,11 +11,13 @@ coalescing. Page selects the rendering opportunity and compositor route.
 
 ## Assembling the interaction engine
 
-`InteractionModule::FULL` creates the browser's default `InteractionEngine`.
+`InteractionModule::default()` creates the browser's default `InteractionEngine`.
 For a different implementation, pass `InteractionModule::new(Box::new(engine))`.
 To keep the same engine and supply its parts, pass the instances in an
-`InteractionComponents` value. Page binds the widget clock and input
-preferences when it consumes that value. Outside a Page, construct the
+`InteractionComponents` value. Conversion constructs the engine immediately.
+Page binds its widget clock and input preferences through `PageBinding::Widget`
+before the first frame. An engine that has already handled standalone input
+keeps its original queue. Outside a Page, construct the
 engine directly with `InteractionEngine::new(components)` and call
 `SetOutput` before attachment.
 
@@ -30,7 +32,7 @@ let components = browser::InteractionComponents {
     editing: None,
     default_actions: None,
 };
-config.interaction = Some(components.into());
+config.rendering.interaction = Some(components.into());
 ```
 
 The example handles wheel input and dispatches DOM events. The full

@@ -7,10 +7,34 @@ use super::*;
 
 /// Move the supplied engines into the first Document. Replacement Documents
 /// inherit the implementation choices without sharing live document state.
-pub(super) struct DocumentEngines {
+pub struct DocumentEngines {
     pub document: Rc<dyn document::engine::IDocumentEngine>,
     pub style: Option<Rc<dyn PageStyle>>,
     pub layout: Option<Rc<dyn PageLayout>>,
+}
+
+impl DocumentEngines {
+    pub fn new(
+        document: Rc<dyn document::engine::IDocumentEngine>,
+        style: Option<Rc<dyn PageStyle>>,
+        layout: Option<Rc<dyn PageLayout>>,
+    ) -> Self {
+        Self { document, style, layout }
+    }
+
+    pub fn default_in(allocator: &crate::MemoryAllocator) -> Self {
+        let document = Rc::new(DocumentEngine::FromDOM(
+            DOM::new_in(allocator.child("DOM")).WithoutEditingMutationQueue(),
+        ));
+        let style = style::StyleEngine::new(&document.borrow());
+        let layout =
+            layout::LayoutEngine::new_in(&crate::CreateLayoutRegistry(), allocator.child("Layout"));
+        Self::new(
+            document,
+            Some(Rc::new(RefCell::new(style))),
+            Some(Rc::new(RefCell::new(layout))),
+        )
+    }
 }
 
 impl FrameDocument {
@@ -21,7 +45,7 @@ impl FrameDocument {
     ) -> DocumentEngines {
         let style = self.style.as_ref().map(|s| s.for_document(&document.borrow()));
         let layout = self.layout.as_ref().map(|l| l.for_document(allocator));
-        DocumentEngines { document, style, layout }
+        DocumentEngines::new(document, style, layout)
     }
 }
 

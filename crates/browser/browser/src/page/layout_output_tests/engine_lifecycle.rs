@@ -31,6 +31,7 @@ fn exported_engine_pairs_satisfy_their_contracts() {
         }};
     }
     check!(PageLoader, BrowserLoader);
+    check!(IFrameAttachmentEngine, FrameAttachmentEngine);
     check!(IFrameLoaderEngine, FrameLoaderEngine);
     check!(IDocumentEngine, DocumentEngine);
     check!(IStyleEngine, StyleEngine);
@@ -575,14 +576,18 @@ fn injected_engines_drive_updates_after_navigation() {
         let recording = Rc::new(Calls::default());
         let paint = Rc::new(RefCell::new(Traced(paint, recording.clone())));
         let draws = Rc::new(Cell::new(0));
-        let rendering = PageRendering {
-            document,
-            loader: Rc::new(BrowserLoader::default()),
-            style: Some(Rc::new(RefCell::new(Traced(style, css.clone())))),
-            layout: Some(Rc::new(RefCell::new(Traced(layout, geometry.clone())))),
-            paint: Some(paint.clone()),
-            compositor: Some(Box::new(TestOutput(draws.clone()))),
-        };
+        let parser = Rc::new(loader_assembly::Calls::default());
+        let rendering = PageRendering::new(
+            DocumentEngines::new(
+                document,
+                Some(Rc::new(RefCell::new(Traced(style, css.clone())))),
+                Some(Rc::new(RefCell::new(Traced(layout, geometry.clone())))),
+            ),
+            loader_assembly::with_parser(parser.clone()),
+            Some(paint.clone()),
+            Some(Box::new(TestOutput(draws.clone()))),
+            None,
+        );
         let mut page = Page::new(PageConfig::new(&context, 96., 64., rendering)).unwrap();
         for (color, expected) in [("red", 0xff0000ff), ("blue", 0xffff0000)] {
             let frames_before = draws.get();
@@ -600,6 +605,10 @@ fn injected_engines_drive_updates_after_navigation() {
                  <section id=host><div class=item id=target></div><span></span></section><div id=unrelated></div>"
             ))
             .unwrap();
+            assert_eq!(
+                parser.parsers.borrow().last(),
+                Some(&page.Document().GetDocument().RootHandle())
+            );
             assert!(invalidation.detached.borrow().contains(&previous));
             assert_eq!(*invalidation.detached.borrow(), *traversal.detached.borrow());
             assert_eq!(*invalidation.detached.borrow(), *rules.detached.borrow());
@@ -699,13 +708,13 @@ fn style_font_components_survive_document_replacement() {
             let calls = Rc::new(Calls::default());
             let style = if enabled {
                 crate::StyleEngine::with_components(
-                    &rendering.document.borrow(),
+                    &rendering.initial.document.borrow(),
                     crate::StyleComponents::new(fonts, invalidation.clone()),
                 )
             } else {
-                crate::StyleEngine::assemble(&rendering.document.borrow(), fonts)
+                crate::StyleEngine::assemble(&rendering.initial.document.borrow(), fonts)
             };
-            rendering.style = Some(Rc::new(RefCell::new(Traced(style, calls.clone()))));
+            rendering.initial.style = Some(Rc::new(RefCell::new(Traced(style, calls.clone()))));
             let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
             for kind in ["date", "time"] {
                 widths.0.set(0);
