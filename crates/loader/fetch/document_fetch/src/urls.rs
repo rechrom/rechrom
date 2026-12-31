@@ -5,30 +5,39 @@ fn normalize_hierarchical_url(url: String) -> String {
     let Some(scheme) = url.find("://") else {
         return url;
     };
-    let Some(path_start) = url[scheme + 3..].find('/').map(|index| scheme + 3 + index) else {
+    let authority_end = scheme + 3;
+    let Some(separator) = url[authority_end..].find(['/', '?', '#']) else {
         return url;
     };
+    let path_start = authority_end + separator;
+    if !url[path_start..].starts_with('/') {
+        return url;
+    }
     let suffix_start = url[path_start..]
         .find(['?', '#'])
         .map(|index| path_start + index)
         .unwrap_or(url.len());
     let path = &url[path_start..suffix_start];
+    // URL Standard, path state: every slash terminates a segment, even
+    // an empty one. Only dot segments are removed during resolution.
+    if !path.contains("/.") {
+        return url;
+    }
     let mut segments = Vec::new();
     for segment in path[1..].split('/') {
         match segment {
             ".." => {
                 segments.pop();
             }
-            "" | "." => {}
+            "." => {}
             _ => segments.push(segment),
         }
     }
-    let mut normalized = String::from(&url[..path_start]);
-    normalized.push('/');
-    normalized.push_str(&segments.join("/"));
-    if path.len() > 1 && path.ends_with('/') && !normalized.ends_with('/') {
-        normalized.push('/');
+    if path.ends_with("/.") || path.ends_with("/..") {
+        segments.push("");
     }
+    let mut normalized = String::from(&url[..=path_start]);
+    normalized.push_str(&segments.join("/"));
     normalized.push_str(&url[suffix_start..]);
     normalized
 }
@@ -216,6 +225,14 @@ mod tests {
         assert_eq!(
             ResolveUrl(base, "//cdn.example.test/css/../site.css").unwrap(),
             "https://cdn.example.test/site.css"
+        );
+        assert_eq!(
+            ResolveUrl(base, "../icons//dark/..?next=/../logo#view").unwrap(),
+            "https://example.test/icons//?next=/../logo#view"
+        );
+        assert_eq!(
+            ResolveUrl(base, "https://cdn.example.test?key=/a/../b").unwrap(),
+            "https://cdn.example.test?key=/a/../b"
         );
         assert_eq!(
             ResolveUrl(base, "/styles/site.css?v=2").unwrap(),

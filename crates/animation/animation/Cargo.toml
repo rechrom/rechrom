@@ -1,0 +1,18 @@
+[package]
+name = "animation"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+animation_data = { path = "../animation_data" }
+browser_tracing = { path = "../../base/tracing" }
+css_animations = { path = "../css/css_animations" }
+document_timeline = { path = "../document_timeline" }
+style_values = { path = "../../base/style_values" }
+web_animations = { path = "../web_animations" }
+
+[dev-dependencies]
+compositor_animation = { path = "../../compositor/compositor_animation" }
+cssom = { path = "../../dom/cssom" }
+foundation = { path = "../../base/foundation" }
+scroll_animation = { path = "../../compositor/scroll_animation" }

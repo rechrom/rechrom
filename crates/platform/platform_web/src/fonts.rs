@@ -149,9 +149,7 @@ impl SystemFontProvider for Provider {
                 let name = match generic.as_str() {
                     "-webkit-standard" => "serif",
                     "serif" | "sans-serif" | "monospace" | "cursive" | "fantasy" | "system-ui"
-                    | "ui-serif" | "ui-sans-serif" | "ui-monospace" | "ui-rounded" | "math" => {
-                        generic
-                    }
+                    | "math" => generic,
                     _ => return Answer::Unavailable,
                 };
                 (name, *weight, *italic, locale.as_str(), true)

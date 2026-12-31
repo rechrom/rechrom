@@ -1,0 +1,12 @@
+[package]
+name = "box_invalidation"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+browser_tracing = { path = "../../../../base/tracing" }
+foundation = { path = "../../../../base/foundation" }
+layout_style_paint = { path = "../../../../layout/layout_style_paint" }
+layout = { path = "../../../../layout/layout" }
+paint_input_types = { path = "../../../../layout/paint_input_types" }
+invalidation_data = { path = "../invalidation_data" }

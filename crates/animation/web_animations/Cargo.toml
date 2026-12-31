@@ -1,0 +1,10 @@
+[package]
+name = "web_animations"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+animation_data = { path = "../animation_data" }
+cssom = { path = "../../dom/cssom" }
+foundation = { path = "../../base/foundation" }
+scroll_animation = { path = "../../compositor/scroll_animation" }

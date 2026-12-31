@@ -219,6 +219,14 @@ const ENGINES: &[Engine] = &[
         facades: &["paint"],
         internals: &[
             "prepaint",
+            "prepaint_data",
+            "paint_properties",
+            "culling",
+            "invalidation",
+            "invalidation_data",
+            "object_invalidation",
+            "box_invalidation",
+            "cell_invalidation",
             "paint_walk",
             "paint_painter_base",
             "paint_painter_box",
@@ -278,11 +286,14 @@ const ENGINES: &[Engine] = &[
     Engine {
         name: "Renderer",
         pipeline: true,
-        // renderer_skia is the injected backend; it names `renderer`
-        // one-way (AGENTS.md 1.3).
-        facades: &["renderer", "renderer_skia"],
-        internals: &[],
-        // Picture playback goes through the raster replay service.
+        // Only the software branch uses raster. The display assembles it
+        // with the renderer through render_contracts (AGENTS.md 1.3).
+        facades: &["renderer", "software_renderer"],
+        internals: &[
+            "render_contracts", "occlusion", "direct_renderer", "render_pass_planning",
+            "quad_order", "software_contracts", "picture_playback", "pass_filters", "video_sampling",
+        ],
+        // Raster replays pictures and maps host video leases.
         uses: &["viz", "raster"],
     },
     // Side engines (AGENTS.md 1.4) with the facades their contract names.
@@ -482,7 +493,10 @@ const ENGINES: &[Engine] = &[
         name: "animation",
         pipeline: false,
         facades: &["animation"],
-        internals: &[],
+        internals: &[
+            "animation_data", "document_timeline", "web_animations", "css_animations",
+            "playback", "transitions", "compositor_planning",
+        ],
         uses: &["cssom"],
     },
     // Canvas: core/html/canvas, modules/canvas/canvas2d and the canvas
@@ -911,7 +925,7 @@ fn desktop_window_dependencies_stay_at_the_platform_boundary() {
             }
         }
     }
-    for engine in ["layout", "paint", "renderer_skia"] {
+    for engine in ["layout", "paint", "software_renderer"] {
         assert!(!graph["platform"].contains(engine), "platform directly depends on {engine}");
     }
     for provider in providers {
@@ -997,8 +1011,17 @@ const CC_PACKAGES_NAMED_BELOW_CC: &[(&str, &[&str])] = &[
     ("frame_resolution", &[]),
     ("aggregator", &["cc_base"]),
     ("display_scheduler", &[]),
-    ("renderer", &["cc_base"]),
-    ("renderer_skia", &["cc_base"]),
+    ("renderer", &[]),
+    ("render_contracts", &["cc_base"]),
+    ("occlusion", &["cc_base"]),
+    ("direct_renderer", &[]),
+    ("render_pass_planning", &["cc_base"]),
+    ("software_contracts", &[]),
+    ("picture_playback", &[]),
+    ("pass_filters", &[]),
+    ("quad_order", &["cc_base"]),
+    ("software_renderer", &["cc_base"]),
+    ("video_sampling", &[]),
     // The cc/raster interfaces it implements and the cc/paint records it
     // replays.
     ("raster", &["cc_raster", "cc_paint"]),
@@ -1042,6 +1065,158 @@ fn viz_renderer_and_raster_name_no_other_cc_package() {
         }
     }
     assert!(violations.is_empty(), "cc packages named below cc:\n{}", violations.join("\n"));
+}
+
+/// The display selects the backend. Internal packages cannot pick a
+/// grandchild or reach the Skia implementation via the family facade.
+#[test]
+fn renderer_packages_follow_assembly() {
+    let family = normalize(&root().join("crates/renderer"));
+    let packages: &[(&str, &[&str])] = &[
+        (
+            "renderer",
+            &["direct_renderer", "occlusion", "render_contracts"],
+        ),
+        ("occlusion", &["render_contracts"]),
+        (
+            "direct/direct_renderer",
+            &["quad_order", "render_contracts", "render_pass_planning"],
+        ),
+        ("direct/quad_order", &["render_contracts"]),
+        ("direct/render_pass_planning", &["render_contracts"]),
+        (
+            "software/software_renderer",
+            &["pass_filters", "picture_playback", "render_contracts", "software_contracts", "video_sampling"],
+        ),
+        ("software/software_contracts", &["render_contracts"]),
+        ("software/picture_playback", &["software_contracts"]),
+        ("software/pass_filters", &["render_contracts", "software_contracts"]),
+        ("software/video_sampling", &[]),
+        ("render_contracts", &[]),
+    ];
+    let expected: BTreeMap<_, _> = packages
+        .iter()
+        .map(|&(path, deps)| {
+            let dir = family.join(path);
+            let name = parse_manifest(&dir).name;
+            assert_eq!(dir.file_name().unwrap(), name.as_str());
+            let src = dir.join("src");
+            assert!(src.join("lib.rs").is_file());
+            let mut files = Vec::new();
+            all_rust_files(&src, &mut files);
+            for file in files {
+                assert_eq!(
+                    file.parent(),
+                    Some(src.as_path()),
+                    "nested module in {name}"
+                );
+                let stem = file.file_stem().unwrap().to_str().unwrap();
+                assert!(stem
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'));
+            }
+            (name, (dir, deps))
+        })
+        .collect();
+    let paths: BTreeSet<_> = expected.values().map(|(dir, _)| dir.clone()).collect();
+    let mut manifests = Vec::new();
+    manifests_under(&family, &mut manifests);
+    let found: BTreeSet<_> = manifests
+        .iter()
+        .map(|p| p.parent().unwrap().to_owned())
+        .collect();
+    assert_eq!(found, paths);
+    let members: BTreeSet<_> = workspace_members()
+        .into_iter()
+        .filter(|dir| dir.starts_with(&family))
+        .collect();
+    assert_eq!(members, paths);
+    let names: BTreeSet<_> = expected.keys().map(String::as_str).collect();
+    assert_eq!(
+        engine_packages("Renderer")
+            .into_iter()
+            .collect::<BTreeSet<_>>(),
+        names
+    );
+    for (name, deps) in graph() {
+        let local: BTreeSet<_> = deps
+            .iter()
+            .map(String::as_str)
+            .filter(|dep| names.contains(dep))
+            .collect();
+        if let Some((_, children)) = expected.get(&name) {
+            assert_eq!(
+                local,
+                children.iter().copied().collect(),
+                "dependencies of {name}"
+            );
+            let uses_skia = matches!(
+                name.as_str(), "software_renderer" | "software_contracts" | "pass_filters"
+            );
+            let uses_raster = matches!(
+                name.as_str(), "software_renderer" | "picture_playback" | "pass_filters" | "video_sampling"
+            );
+            assert_eq!(deps.contains("skia"), uses_skia, "{name} Skia boundary");
+            assert_eq!(deps.contains("raster"), uses_raster, "{name} Raster boundary");
+            if name == "video_sampling" {
+                assert_eq!(deps, BTreeSet::from(["gfx".into(), "raster".into(), "viz_common".into()]));
+            }
+        } else if name == "platform" {
+            assert_eq!(local, BTreeSet::from(["render_contracts"]));
+        } else {
+            for dep in local {
+                assert!(
+                    matches!(dep, "renderer" | "software_renderer"),
+                    "{name} reaches into {dep}"
+                );
+            }
+        }
+    }
+}
+
+/// The walk selects its three engines. Only the invalidator knows its
+/// object, box and cell implementations. The shared data packages are leaves.
+#[test]
+fn prepaint_packages_follow_assembly() {
+    let graph = graph();
+    let packages = engine_packages("Paint");
+    for (owner, children) in [
+        ("prepaint", &["culling", "invalidation", "paint_properties", "prepaint_data"][..]),
+        ("paint_properties", &["prepaint_data"]),
+        ("culling", &["prepaint_data"]),
+        ("prepaint_data", &[]),
+        ("invalidation", &["box_invalidation", "cell_invalidation", "invalidation_data", "object_invalidation"]),
+        ("object_invalidation", &["invalidation_data"]),
+        ("box_invalidation", &["invalidation_data"]),
+        ("cell_invalidation", &[]),
+        ("invalidation_data", &[]),
+    ] {
+        let actual: Vec<_> = graph[owner].iter().map(String::as_str)
+            .filter(|dep| packages.contains(dep)).collect();
+        assert_eq!(actual, children, "direct Paint dependencies of {owner}");
+    }
+}
+
+/// The document chooses the timeline, CSS and Web Animations. Only the CSS
+/// owner selects transitions and cc planning. No child reaches the facade.
+#[test]
+fn animation_packages_follow_assembly() {
+    let graph = graph();
+    let packages = engine_packages("animation");
+    for (owner, children) in [
+        ("animation", &["animation_data", "css_animations", "document_timeline", "web_animations"][..]),
+        ("document_timeline", &["animation_data"]),
+        ("web_animations", &["animation_data"]),
+        ("css_animations", &["animation_data", "compositor_planning", "playback", "transitions", "web_animations"]),
+        ("compositor_planning", &["animation_data"]),
+        ("transitions", &["animation_data", "playback", "web_animations"]),
+        ("playback", &["animation_data", "web_animations"]),
+        ("animation_data", &[]),
+    ] {
+        let actual: Vec<_> = graph[owner].iter().map(String::as_str)
+            .filter(|dep| packages.contains(dep)).collect();
+        assert_eq!(actual, children, "direct animation dependencies of {owner}");
+    }
 }
 
 /// Only direct parents select Viz services. The two branches share live

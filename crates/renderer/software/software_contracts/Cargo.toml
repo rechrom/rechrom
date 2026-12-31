@@ -1,0 +1,13 @@
+[package]
+name = "software_contracts"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+bytemuck = "1.24"
+gfx = { path = "../../../base/gfx" }
+image_resource = { path = "../../../base/image_resource" }
+paint_artifact = { path = "../../../paint/paint_artifact" }
+render_contracts = { path = "../../render_contracts" }
+skia = { path = "../../../base/skia" }
+viz_common = { path = "../../../viz/viz_common" }

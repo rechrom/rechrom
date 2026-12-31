@@ -1,0 +1,8 @@
+[package]
+name = "invalidation_data"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+layout = { path = "../../../../layout/layout" }
+paint_input_types = { path = "../../../../layout/paint_input_types" }

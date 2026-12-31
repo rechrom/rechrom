@@ -1,6 +1,6 @@
 //! Window-local ownership of saved tab frames and independent card images.
 use super::{Display, Document, Scene, SurfaceUpdate, Thumbnail};
-use renderer_skia::{PixelFormat, PixelStorage, RenderTarget};
+use software_renderer::{PixelFormat, PixelStorage, RenderTarget};
 use std::{
     collections::{BTreeSet, VecDeque},
     io,

@@ -3,7 +3,7 @@ use super::*;
 use cc_paint::CpuPaintOp;
 use compositor_values::input_types::ElementId;
 use raster::{ContentDisplayItemList, CpuPaintCanvas, IDisplayListEngine, RasterPlaybackParams};
-use renderer_skia::{PixelFormat, PixelStorage, RenderTarget};
+use software_renderer::{PixelFormat, PixelStorage, RenderTarget};
 use std::{
     io,
     sync::{
@@ -100,10 +100,14 @@ fn picture_lists_survive_rejection_and_nested_replay() {
     let rect = DeviceRect::FromXYWH(0, 0, 4, 4);
     let calls = Arc::new(AtomicUsize::new(0));
     let mut display = DisplayEngines::new(Default::default());
-    display.renderer = Box::new(renderer::Renderer::new(RendererSkiaBackend::new(
-        Default::default(),
-        Box::new(Lists(calls.clone())),
-    )));
+    display.renderer = display_renderer(SoftwareRenderer::new(
+        Box::new(PicturePlaybackEngine::new(
+            Default::default(),
+            Box::new(Lists(calls.clone())),
+        )),
+        Box::new(RenderPassFilterEngine::default()),
+        Box::new(VideoSamplingEngine),
+    ));
     let surface = SurfaceId(1);
     display
         .viz

@@ -25,7 +25,7 @@
   "sources": [
     {
       "entity": "BackgroundImageGeometry",
-      "package": "prepaint/paint_record",
+      "package": "paint_properties/paint_record",
       "path": "third_party/blink/renderer/core/paint/background_image_geometry.cc",
       "mappings": [
         {
@@ -476,7 +476,7 @@
               842
             ]
           ],
-          "rust": "crates/paint/prepaint/src/background_geometry.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/table_painters.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs",
+          "rust": "crates/paint/prepaint/paint_properties/src/background.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/table_painters.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/prepaint/paint_properties/src/geometry.rs",
           "note": "space/round/repeat/no-repeat geometry, edge-relative position, source phase, explicit/auto/contain/cover sizing, intrinsic orientation/zoom, fixed attachment, ordinary geometry-box selection and SVG mask positioning are translated; destination geometry now retains distinct snapped/unsnapped bounds and contracts individual border-box edges only when the effective opaque border style obscures the image; mask-clip:no-clip consumes the source LocalBoundingBoxIncludingSelfPaintingDescendants projection without installing a layer clip; contain/cover uses the pixel-snapped positioning extent, round preserves the pre-mutation available extent, and aspect-ratio results use Chromium minimum-pixel clamping"
         },
         {
@@ -535,7 +535,7 @@
     },
     {
       "entity": "BackgroundImageGeometry",
-      "package": "prepaint/paint_record",
+      "package": "paint_properties/paint_record",
       "path": "third_party/blink/renderer/core/paint/background_image_geometry.h",
       "mappings": [
         {
@@ -606,8 +606,8 @@
               149
             ]
           ],
-          "rust": "crates/paint/prepaint/src/background_geometry.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs",
-          "note": "the geometry algorithm remains in prepaint and is consumed through typed values by paint_record; destination/tile size, phase, repeat spacing, box/SVG positioning and fixed-background inputs map without moving painter ownership across packages"
+          "rust": "crates/paint/prepaint/paint_properties/src/background.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/prepaint/paint_properties/src/geometry.rs",
+          "note": "the geometry algorithm lives in paint_properties and is consumed through typed values by paint_record; destination/tile size, phase, repeat spacing, box/SVG positioning and fixed-background inputs map without moving painter ownership across packages"
         },
         {
           "status": "unsupported",
@@ -673,7 +673,7 @@
     },
     {
       "entity": "BlockPaintInvalidator",
-      "package": "prepaint",
+      "package": "box_invalidation",
       "path": "third_party/blink/renderer/core/paint/block_paint_invalidator.cc",
       "mappings": [
         {
@@ -684,7 +684,7 @@
               20
             ]
           ],
-          "rust": "crates/paint/prepaint/src/block_paint_invalidator.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs",
+          "rust": "crates/paint/prepaint/invalidation/box_invalidation/src/engine.rs; crates/paint/prepaint/prepaint/src/walk.rs",
           "note": "LayoutBlock dispatch to BoxPaintInvalidator; retained FrameSelection and DragCaret clients provide their own invalidation state"
         },
         {
@@ -699,7 +699,7 @@
               26
             ]
           ],
-          "rust": "crates/paint/prepaint/src/block_paint_invalidator.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs",
+          "rust": "crates/paint/prepaint/invalidation/box_invalidation/src/engine.rs; crates/paint/prepaint/prepaint/src/walk.rs",
           "note": "module dependencies, implementation boundary and closure around the translated box invalidator dispatch"
         },
         {
@@ -717,7 +717,7 @@
     },
     {
       "entity": "BlockPaintInvalidator",
-      "package": "prepaint",
+      "package": "box_invalidation",
       "path": "third_party/blink/renderer/core/paint/block_paint_invalidator.h",
       "mappings": [
         {
@@ -728,7 +728,7 @@
               25
             ]
           ],
-          "rust": "crates/paint/prepaint/src/block_paint_invalidator.rs",
+          "rust": "crates/paint/prepaint/invalidation/box_invalidation/src/engine.rs",
           "note": "LayoutBlock invalidator entity and box-invalidation entry point; selection and drag-caret inputs remain"
         },
         {
@@ -743,7 +743,7 @@
               30
             ]
           ],
-          "rust": "crates/paint/prepaint/src/block_paint_invalidator.rs; crates/paint/prepaint/src/lib.rs",
+          "rust": "crates/paint/prepaint/invalidation/box_invalidation/src/engine.rs; crates/paint/prepaint/prepaint/src/lib.rs",
           "note": "Rust module/import and entity boundary corresponding to C++ include guards, declarations and namespace closure"
         }
       ]
@@ -1096,7 +1096,7 @@
               421
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/fragment_geometry_export.rs; crates/layoutng/layout_fragment/src/fragment_relationship_export.rs; crates/layoutng/layout_fragment/src/global_paint_export.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/table_painters.rs",
+          "rust": "crates/layoutng/layout_fragment/src/fragment_geometry_export.rs; crates/layoutng/layout_fragment/src/fragment_relationship_export.rs; crates/layoutng/layout_fragment/src/global_paint_export.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/table_painters.rs",
           "note": "stitched table/fragment offsets, root canvas inputs, table-container backgrounds, @page page-container positioning-box selection, border/padding/visual-overflow boxes, ordinary inner-border geometry, per-edge obscuring-border outsets, border-derived-adjustment admission, fixed-attachment transform admission, viewport mapping, image style/client selection and background offsets flow through the existing typed package boundaries"
         },
         {
@@ -1270,7 +1270,7 @@
               150
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/fragment_geometry_export.rs; crates/layoutng/layout_fragment/src/fragment_relationship_export.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/table_painters.rs",
+          "rust": "crates/layoutng/layout_fragment/src/fragment_geometry_export.rs; crates/layoutng/layout_fragment/src/fragment_relationship_export.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/table_painters.rs",
           "note": "the C++ context object is projected as immutable fragment, stitched-decoration, table, viewport and fixed-background facts; paint_record consumes those values without retaining Layout objects"
         },
         {
@@ -2026,7 +2026,7 @@
               3048
             ]
           ],
-          "rust": "crates/dom/dom/src/persistent_document.rs; crates/dom/dom/src/layout_mapping/persistent_tree_builder.rs; crates/layoutng/layout_algo_fragmentation/src/fragmentation_utils.rs; crates/layoutng/layout_fragment/src/fragment_tree.rs; crates/layoutng/layout_fragment/src/fragment_geometry_export.rs; crates/layoutng/layout_fragment/src/fragment_paint_population.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/layoutng/layout_fragment/src/text_fragment_queries.rs; crates/layoutng/layoutng/src/caret/geometry.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/paint_walk/src/paint_layer_painter.rs; crates/paint/paint_walk/src/phase.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/caret_display_item_client.rs; crates/paint/paint_record/src/box_decoration_data.rs; crates/paint/paint_record/src/box_border_painter.rs; crates/paint/paint_record/src/fieldset_painter.rs; crates/paint/paint_record/src/table_painters.rs; crates/paint/paint_record/src/scrollable_area_painter.rs; crates/paint/paint_record/src/paint_context.rs; crates/interaction/interaction_hit_testing/src/core/paint/box_fragment_painter.rs; crates/browser/browser/tests/svg_paint_layer_ownership.rs; crates/browser/browser/tests/layout_image_opacity.rs",
+          "rust": "crates/dom/dom/src/persistent_document.rs; crates/dom/dom/src/layout_mapping/persistent_tree_builder.rs; crates/layoutng/layout_algo_fragmentation/src/fragmentation_utils.rs; crates/layoutng/layout_fragment/src/fragment_tree.rs; crates/layoutng/layout_fragment/src/fragment_geometry_export.rs; crates/layoutng/layout_fragment/src/fragment_paint_population.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/layoutng/layout_fragment/src/text_fragment_queries.rs; crates/layoutng/layoutng/src/caret/geometry.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/paint_walk/src/paint_layer_painter.rs; crates/paint/paint_walk/src/phase.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/caret_display_item_client.rs; crates/paint/paint_record/src/box_decoration_data.rs; crates/paint/paint_record/src/box_border_painter.rs; crates/paint/paint_record/src/fieldset_painter.rs; crates/paint/paint_record/src/table_painters.rs; crates/paint/paint_record/src/scrollable_area_painter.rs; crates/paint/paint_record/src/paint_context.rs; crates/interaction/interaction_hit_testing/src/core/paint/box_fragment_painter.rs; crates/browser/browser/tests/svg_paint_layer_ownership.rs; crates/browser/browser/tests/layout_image_opacity.rs",
           "note": "verified ranges cover native IsHiddenForPaint including the self-painting atomic-inline cursor correction, CSS visibility with the hidden table-part background exception, fragment display identity, FloatPaintInfo phase conversion, hidden/atomic/SVG phase entry, traversable entry, native first-fragment/CanPaintMultipleFragments paint and hit-test admission, filtered-ink-overflow CullRect admission with the paginated-root exception and resident-subtree early return, contents-space PaintInfo propagation and native FragmentItem ink-overflow admission for text, atomic inline, inline box, block-in-inline and culled-inline descendants, point-event hit testing with the native overflow clip, pixel-snapped scrolled-content offset, ordinary-box inner/outer contoured borders, ordinary/text-combine native text-item bounds, native line ink/bounds admission, containing-box contoured-border line admission and SVG-line self exclusion, foreground/float/block-background hit phase ordering, atomic all-phase entry, reverse block/inline child traversal and floating-descendant discovery through the resident tree, SVG-text bounding-box admission, scrollbar priority and DOM/view targeting, overlay-control descendant exclusion, source-order forced-colors paragraph backplate construction and recording from exported line-break/style facts, block/inline/line item traversal through the resident PaintTree including block-direction-only line CullRect admission, first-line line-box identity and decoration, block-child traversal including the non-floating self-layer text-clip path, native ScrollsOverflow transport, border-versus-scrolling-contents background/gap splitting, the native pixel-snapped scrolling-background visual rect kept distinct from its enlarged paint rect, non-overlay overflow controls before scrolling background, descendant-before-self outline ordering, unscaled text-combine caret placement, caret-shape style transport and block-before-text versus bar/underscore-after-text ordering, cursor-caret ownership/geometry/overflow-clip recording, fragmentainer display-item identity, floating item/subtree traversal, overflow-scope entry, overflow controls, phase routing, fieldset mask dispatch through its legend-contracted reference rect, mask recording, border/contents background geometry, cache recording, fixed backgrounds, decoration dispatch, native LayoutBox self-visual-overflow versus box-item ink-overflow selection, clipping bleed avoidance, ordinary background recording, the Layout-computed background-is-known-obscured decision retained through fragment revision/refresh and enforced before recording, delayed-invalidation, media-slider and indeterminate-progress decoration cache suppression during paint-under-invalidation checking, ordinary-box region-capture and tracked-element metadata from typed Element input, ordinary background hit-test metadata with native touch-action, wheel-handler and opaqueness facts using the same border-versus-scrolling display-item client split, atomic phase sequencing including the backplate phase and single-pass selection/text-clip handling, text-clip routing, scroll hit-test metadata admission, table-part self-hit exclusion, LayoutView-to-documentElement targeting, and scrolled-content/fill-layer geometry through the established package interfaces"
         },
         {
@@ -2509,7 +2509,7 @@
     },
     {
       "entity": "BoxPaintInvalidator",
-      "package": "prepaint",
+      "package": "box_invalidation",
       "path": "third_party/blink/renderer/core/paint/box_paint_invalidator.cc",
       "mappings": [
         {
@@ -2572,7 +2572,7 @@
               21
             ]
           ],
-          "rust": "crates/paint/prepaint/src/box_paint_invalidator.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs",
+          "rust": "crates/paint/prepaint/invalidation/box_invalidation/src/engine.rs; crates/paint/prepaint/prepaint/src/walk.rs",
           "note": "object-reason gating and retained box geometry upgrades for content box, replaced content, visual overflow, fractions, borders, effects, radius, border image and frameset"
         },
         {
@@ -2623,7 +2623,7 @@
               420
             ]
           ],
-          "rust": "crates/paint/prepaint/src/box_paint_invalidator.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/layoutng/layout_fragment/src/scrollbar_identity.rs; crates/paint/paint_record/src/box_fragment_painter.rs",
+          "rust": "crates/paint/prepaint/invalidation/box_invalidation/src/engine.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/layoutng/layout_fragment/src/scrollbar_identity.rs; crates/paint/paint_record/src/box_fragment_painter.rs",
           "note": "effective background, FillLayer size dependence, scrollable-overflow and complete LayoutView/root-element classification, fixed-background propagation, independent scrolling-background client invalidation, border-space invalidation and lifecycle entry point; gap decorations, hit-test-only repaint, scroll-control invalidation and explicit previous-geometry save remain"
         },
         {
@@ -2658,7 +2658,7 @@
               534
             ]
           ],
-          "rust": "crates/paint/prepaint/src/box_paint_invalidator.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/paint_record/src/paint_context.rs; crates/layoutng/layout_fragment/src/specialized_paint_export.rs",
+          "rust": "crates/paint/prepaint/invalidation/box_invalidation/src/engine.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/paint_record/src/paint_context.rs; crates/layoutng/layout_fragment/src/specialized_paint_export.rs",
           "note": "retained box geometry, resolved gap-rule geometry comparison and hit-test metadata lifecycle tail"
         },
         {
@@ -2699,7 +2699,7 @@
     },
     {
       "entity": "BoxPaintInvalidator",
-      "package": "prepaint",
+      "package": "box_invalidation",
       "path": "third_party/blink/renderer/core/paint/box_paint_invalidator.h",
       "mappings": [
         {
@@ -2726,7 +2726,7 @@
               63
             ]
           ],
-          "rust": "crates/paint/prepaint/src/box_paint_invalidator.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs",
+          "rust": "crates/paint/prepaint/invalidation/box_invalidation/src/engine.rs; crates/paint/prepaint/prepaint/src/walk.rs",
           "note": "box invalidator entity, background predicates/classification, reason computation, retained box and gap-rule geometry lifecycle entry points"
         }
       ]
@@ -3484,7 +3484,7 @@
               1823
             ]
           ],
-          "rust": "crates/dom/dom/src/layout_mapping/persistent_tree_builder.rs; crates/layoutng/layoutng/src/internal/layout_input.rs; crates/layoutng/layout_invalidation/src/element_data_equivalence.rs; crates/layoutng/layoutng/src/internal/layout_node_metadata.rs; crates/layoutng/layoutng/src/internal/layout_object.rs; crates/layoutng/layout_fragment/src/boundary_types.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/layoutng/layout_fragment/src/fragment_tree.rs; crates/paint/paint_record/src/display_item_cache_skipper.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/table_painters.rs; crates/paint/paint_record/src/paint_auto_dark_mode.rs; crates/paint/paint_record/src/box_border_painter.rs; crates/paint/prepaint/src/background_geometry.rs; crates/paint/paint_record/src/svg_mask_painter.rs; crates/paint/paint_model/src/contoured_border_geometry.rs; crates/graphics/raster/replay/paint_canvas/src/replay.rs",
+          "rust": "crates/dom/dom/src/layout_mapping/persistent_tree_builder.rs; crates/layoutng/layoutng/src/internal/layout_input.rs; crates/layoutng/layout_invalidation/src/element_data_equivalence.rs; crates/layoutng/layoutng/src/internal/layout_node_metadata.rs; crates/layoutng/layoutng/src/internal/layout_object.rs; crates/layoutng/layout_fragment/src/boundary_types.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/layoutng/layout_fragment/src/fragment_tree.rs; crates/paint/paint_record/src/display_item_cache_skipper.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/table_painters.rs; crates/paint/paint_record/src/paint_auto_dark_mode.rs; crates/paint/paint_record/src/box_border_painter.rs; crates/paint/prepaint/paint_properties/src/background.rs; crates/paint/paint_record/src/svg_mask_painter.rs; crates/paint/paint_model/src/contoured_border_geometry.rs; crates/graphics/raster/replay/paint_canvas/src/replay.rs",
           "note": "ordinary FillLayer ordering/occlusion, rounded border geometry, side-aware outer and inset shadows, background tile geometry, bleed avoidance, local/fixed attachment, color/image recording, text and border-area clipping, SVG/CSS mask recording, border-image and ordinary border painting are carried by the typed Layout -> PrePaint -> paint_record -> raster chain; PaintOps replace GraphicsContext implementation calls without changing package ownership. ForceDark background and box-shadow colors use Chromium's brightness classifiers and Bradford-adapted sRGB/LAB lightness inversion, including its #121212 gray adjustment. Print-economy background rewriting retains printing, computed print-color-adjust and the host should-print-backgrounds setting, removes every authored image, and paints opaque white only for an authored color or bottom-layer image. Forced-colors mode suppresses inline background images when forced-color-adjust remains auto so they cannot cover the backplate. Background image admission retains StyleImage::CanRender and rejects tainted cross-origin bitmap pixels for privacy-preserving PaintInfo while keeping the bottom color paintable. Single-tile, repeated and fast-bottom-layer image draws share the source ImageClassifierHelper destination/source classification and carry its raster dark-mode decision to the backend. Paint-under-invalidation checking disables decoration cache reuse for delayed full invalidation, media sliders and actual indeterminate progress elements, preserving the source cache-skip scope and uncacheable replacement record."
         },
         {
@@ -3970,7 +3970,7 @@
               212
             ]
           ],
-          "rust": "crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/box_border_painter.rs; crates/paint/prepaint/src/background_geometry.rs; crates/paint/paint_record/src/svg_mask_painter.rs",
+          "rust": "crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/box_border_painter.rs; crates/paint/prepaint/paint_properties/src/background.rs; crates/paint/paint_record/src/svg_mask_painter.rs",
           "note": "Box painting remains a paint_record responsibility: typed fragment/style inputs drive FillLayer, mask, shadow, border, text-clip and background-geometry recording without recreating the C++ inheritance graph across package boundaries"
         },
         {
@@ -4144,7 +4144,7 @@
               577
             ]
           ],
-          "rust": "crates/dom/dom/src/layout_mapping/svg_clip_path_graph.rs; crates/layoutng/layout_fragment/src/clip_path_paint_export.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs; crates/paint/paint_model/src/paint_clip_path.rs",
+          "rust": "crates/dom/dom/src/layout_mapping/svg_clip_path_graph.rs; crates/layoutng/layout_fragment/src/clip_path_paint_export.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/prepaint/paint_properties/src/clip.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/paint_model/src/paint_clip_path.rs; crates/paint/prepaint/prepaint/src/clip_path.rs",
           "note": "TreeScope SVG resource resolution, CSS/SVG paint-offset choice, zoomed reference boxes, static basic-shape and single SVG-shape paths, user/object-space transforms, bounds and property clips are represented on the single Layout-to-PrePaint path"
         },
         {
@@ -4242,7 +4242,7 @@
               95
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/clip_path_paint_export.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs; crates/paint/paint_model/src/paint_clip_path.rs",
+          "rust": "crates/layoutng/layout_fragment/src/clip_path_paint_export.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/prepaint/paint_properties/src/clip.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/paint_model/src/paint_clip_path.rs; crates/paint/prepaint/prepaint/src/clip_path.rs",
           "note": "static path reference boxes, path bounds, authored path construction and the internal path-based clip contract cross Layout into PrePaint and the shared paint model"
         },
         {
@@ -4296,7 +4296,7 @@
               90
             ]
           ],
-          "rust": "crates/paint/paint_model/src/paint_property_tree.rs; crates/paint/paint_model/src/geometry.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs; crates/paint/paint_walk/src/paint_layer_painter.rs",
+          "rust": "crates/paint/paint_model/src/paint_property_tree.rs; crates/paint/paint_model/src/geometry.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/paint_walk/src/paint_layer_painter.rs",
           "note": "infinite/reset state, finite conversion, intersections, radius propagation, movement and rectangle hit containment are carried by optional clips and immutable clip property nodes"
         },
         {
@@ -4332,7 +4332,7 @@
               96
             ]
           ],
-          "rust": "crates/paint/paint_model/src/paint_property_tree.rs; crates/paint/paint_model/src/geometry.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs; crates/paint/paint_walk/src/paint_layer_painter.rs",
+          "rust": "crates/paint/paint_model/src/paint_property_tree.rs; crates/paint/paint_model/src/geometry.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/paint_walk/src/paint_layer_painter.rs",
           "note": "None/property-node identity represents infinity; PaintRect plus clip-node radii represents rect/radius state; intersection, movement and empty/hit containment use shared geometry"
         },
         {
@@ -4357,7 +4357,7 @@
     },
     {
       "entity": "CompositingReasonFinder",
-      "package": "prepaint",
+      "package": "paint_properties",
       "path": "third_party/blink/renderer/core/paint/compositing/compositing_reason_finder.cc",
       "mappings": [
         {
@@ -4404,7 +4404,7 @@
               424
             ]
           ],
-          "rust": "crates/paint/prepaint/src/compositing_reason_finder.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs; crates/layoutng/layoutng_foundation/src/graphics_types/graphics/compositing_reasons.rs",
+          "rust": "crates/paint/prepaint/paint_properties/src/reasons.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/layoutng/layoutng_foundation/src/graphics_types/graphics/compositing_reasons.rs",
           "note": "will-change property classification, supported transform-animation object admission, active animation reasons including important-opacity exclusion, 3D transform/translate/rotate/scale reasons, printing suppression, SVG/property-node reason selection, backdrop filters and supported LCD-text preference are translated; builder nodes intersect the complete supported reason set with Chromium property-role combos; native LayoutObject additional compositing reasons cross the fragment boundary unchanged"
         },
         {
@@ -4475,7 +4475,7 @@
     },
     {
       "entity": "CompositingReasonFinder",
-      "package": "prepaint",
+      "package": "paint_properties",
       "path": "third_party/blink/renderer/core/paint/compositing/compositing_reason_finder.h",
       "mappings": [
         {
@@ -4490,8 +4490,8 @@
               34
             ]
           ],
-          "rust": "crates/paint/prepaint/src/compositing_reason_finder.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/layoutng/layout_fragment/src/paint_input.rs",
-          "note": "direct paint-property reasons, animation reasons and potential 3D transform reasons are exposed by the prepaint entity over exact immutable ComputedStyle facts"
+          "rust": "crates/paint/prepaint/paint_properties/src/reasons.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/layoutng/layout_fragment/src/paint_input.rs",
+          "note": "direct paint-property reasons, animation reasons and potential 3D transform reasons are exposed by paint_properties over exact immutable ComputedStyle facts"
         },
         {
           "status": "unsupported",
@@ -4525,7 +4525,7 @@
     },
     {
       "entity": "ContouredBorderGeometry",
-      "package": "paint_model/prepaint/paint_record",
+      "package": "paint_model/paint_properties/paint_record",
       "path": "third_party/blink/renderer/core/paint/contoured_border_geometry.cc",
       "mappings": [
         {
@@ -4564,7 +4564,7 @@
               205
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/paint/paint_model/src/contoured_border_geometry.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs",
+          "rust": "crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/paint/paint_model/src/contoured_border_geometry.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/prepaint/paint_properties/src/geometry.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/prepaint/paint_properties/src/border.rs",
           "note": "radius length/percentage resolution, included edges, Chromium corner-curvature export, constrained ordinary round corners, unsnapped outer geometry and border-width inner insets map through the retained fragment style"
         },
         {
@@ -4627,7 +4627,7 @@
     },
     {
       "entity": "ContouredBorderGeometry",
-      "package": "paint_model/prepaint/paint_record",
+      "package": "paint_model/paint_properties/paint_record",
       "path": "third_party/blink/renderer/core/paint/contoured_border_geometry.h",
       "mappings": [
         {
@@ -4642,7 +4642,7 @@
               34
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/paint/paint_model/src/contoured_border_geometry.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs",
+          "rust": "crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/paint/paint_model/src/contoured_border_geometry.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/prepaint/paint_properties/src/geometry.rs; crates/paint/prepaint/paint_properties/src/border.rs",
           "note": "unsnapped outer and inner round-corner geometry retains resolved radii, included sides and border-width insets across Layout and paint_model"
         },
         {
@@ -4677,7 +4677,7 @@
     },
     {
       "entity": "CullRectUpdater",
-      "package": "prepaint",
+      "package": "culling/prepaint",
       "path": "third_party/blink/renderer/core/paint/cull_rect_updater.cc",
       "mappings": [
         {
@@ -4772,7 +4772,7 @@
               657
             ]
           ],
-          "rust": "crates/paint/prepaint/src/cull_rect_updater.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs; crates/layoutng/layout_fragment/src/pre_paint_revision.rs; crates/layoutng/layout_fragment/src/scroll_paint_property_refresh.rs; crates/browser/browser/src/persistent_layout.rs",
+          "rust": "crates/paint/prepaint/culling/src/engine.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/layoutng/layout_fragment/src/pre_paint_revision.rs; crates/layoutng/layout_fragment/src/scroll_paint_property_refresh.rs; crates/browser/browser/src/persistent_layout.rs",
           "note": "DPR expansion, retained self/contents culls, previous-PaintResult repaint scheduling on cull change, active-transform and previously-fully-painted non-composited-transform infinite-cull decisions, scroll hysteresis, root/descendant traversal, absolute/fixed contexts, display-lock stopping, fragment mapping, and transform/clip/scroll change admission are carried by the single Layout -> PrePaint retained chain"
         },
         {
@@ -4895,7 +4895,7 @@
     },
     {
       "entity": "CullRectUpdater",
-      "package": "prepaint",
+      "package": "culling/prepaint",
       "path": "third_party/blink/renderer/core/paint/cull_rect_updater.h",
       "mappings": [
         {
@@ -4942,8 +4942,8 @@
               88
             ]
           ],
-          "rust": "crates/paint/prepaint/src/cull_rect_updater.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs; crates/layoutng/layout_fragment/src/pre_paint_revision.rs",
-          "note": "the source entity remains in prepaint: PrePaintTreeWalk owns root/recursive traversal and current/absolute/fixed inherited contexts, CullRectUpdater owns self/contents projection and hysteresis, and native fragment revisions carry property-change/forced-descendant work"
+          "rust": "crates/paint/prepaint/culling/src/engine.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/layoutng/layout_fragment/src/pre_paint_revision.rs",
+          "note": "PrePaintTreeWalk owns root/recursive traversal and current/absolute/fixed inherited contexts, CullRectUpdater owns self/contents projection and hysteresis, and native fragment revisions carry property-change/forced-descendant work"
         },
         {
           "status": "unsupported",
@@ -5140,7 +5140,7 @@
               166
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/specialized_paint_export.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/paint_record/src/fieldset_painter.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/nine_piece_image_painter.rs",
+          "rust": "crates/layoutng/layout_fragment/src/specialized_paint_export.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/paint_record/src/fieldset_painter.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/nine_piece_image_painter.rs",
           "note": "legend static-position geometry crosses the typed fragment boundary; FieldsetPainter owns contracted decoration geometry, the complete background/border ordering, and a dedicated mask dispatch whose CSS mask and mask-border sources share the legend-contracted reference box"
         },
         {
@@ -5307,7 +5307,7 @@
     },
     {
       "entity": "GeometryBoxUtils",
-      "package": "prepaint",
+      "package": "paint_properties",
       "path": "third_party/blink/renderer/core/paint/geometry_box_utils.cc",
       "mappings": [
         {
@@ -5318,7 +5318,7 @@
               41
             ]
           ],
-          "rust": "crates/paint/prepaint/src/pre_paint_tree_walk.rs",
+          "rust": "crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/prepaint/paint_properties/src/geometry.rs",
           "note": "SVG is split to the SVG reference-box path; padding/content/fill/margin/half-border and border/stroke/view CSS box outsets map one-to-one from final fragment edges"
         },
         {
@@ -5339,7 +5339,7 @@
     },
     {
       "entity": "GeometryBoxUtils",
-      "package": "prepaint",
+      "package": "paint_properties",
       "path": "third_party/blink/renderer/core/paint/geometry_box_utils.h",
       "mappings": [
         {
@@ -5350,7 +5350,7 @@
               21
             ]
           ],
-          "rust": "crates/paint/prepaint/src/pre_paint_tree_walk.rs",
+          "rust": "crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/prepaint/paint_properties/src/geometry.rs",
           "note": "ReferenceBoxBorderBoxOutsets is represented by ClipPathReferenceRect after final fragment border/padding/margin geometry is available"
         },
         {
@@ -5570,7 +5570,7 @@
               278
             ]
           ],
-          "rust": "crates/browser/browser/src/page.rs; crates/browser/browser/src/persistent_layout.rs; crates/dom/dom/src/persistent_document.rs; crates/dom/dom/src/layout_mapping/persistent_tree_builder.rs; crates/http_transport/src/referrer_policy.rs; crates/url_loader/src/lib.rs; crates/resource/src/engine.rs; crates/document_loader/src/resource_fetcher.rs; crates/base/image_resource/src/lib.rs; crates/layoutng/layoutng/src/internal/layout_input.rs; crates/layoutng/layout_invalidation/src/element_data_equivalence.rs; crates/layoutng/layout_invalidation/src/managed_input_admission.rs; crates/layoutng/layout_fragment/src/fragment_tree.rs; crates/layoutng/layout_fragment/src/fragment_geometry_export.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/layoutng/layout_fragment/src/retained_paint_refresh.rs; crates/layoutng/layout_fragment/src/pre_paint_revision.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/paint_auto_dark_mode.rs; crates/paint/paint_record/src/display_item.rs; crates/paint/paint/src/paint_engine.rs; crates/graphics/raster/replay/paint_canvas/src/commands.rs; crates/graphics/raster/replay/paint_canvas/src/convert.rs; crates/graphics/raster/replay/paint_canvas/src/replay.rs; crates/compositor/compositor/src/runtime/paint/record.rs; crates/compositor/compositor/src/runtime/paint/image_values.rs; crates/compositor/compositor/src/runtime/paint/discardable.rs",
+          "rust": "crates/browser/browser/src/page.rs; crates/browser/browser/src/persistent_layout.rs; crates/dom/dom/src/persistent_document.rs; crates/dom/dom/src/layout_mapping/persistent_tree_builder.rs; crates/http_transport/src/referrer_policy.rs; crates/url_loader/src/lib.rs; crates/resource/src/engine.rs; crates/document_loader/src/resource_fetcher.rs; crates/base/image_resource/src/lib.rs; crates/layoutng/layoutng/src/internal/layout_input.rs; crates/layoutng/layout_invalidation/src/element_data_equivalence.rs; crates/layoutng/layout_invalidation/src/managed_input_admission.rs; crates/layoutng/layout_fragment/src/fragment_tree.rs; crates/layoutng/layout_fragment/src/fragment_geometry_export.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/layoutng/layout_fragment/src/retained_paint_refresh.rs; crates/layoutng/layout_fragment/src/pre_paint_revision.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/paint_auto_dark_mode.rs; crates/paint/paint_record/src/display_item.rs; crates/paint/paint/src/paint_engine.rs; crates/graphics/raster/replay/paint_canvas/src/commands.rs; crates/graphics/raster/replay/paint_canvas/src/convert.rs; crates/graphics/raster/replay/paint_canvas/src/replay.rs; crates/compositor/compositor/src/runtime/paint/record.rs; crates/compositor/compositor/src/runtime/paint/image_values.rs; crates/compositor/compositor/src/runtime/paint/discardable.rs",
           "note": "ImagePainter's entry point delegates the common LayoutReplaced paint pass and contributes its replaced foreground and HTML image-map focus ring at the preserved paint_record boundary. Browser/Style performs Chromium's required EnsureComputedStyle for the focused display:none area; DOM resolves its map and the first associated image in document order, including name/id/usemap mutation ownership. Typed LayoutImage input carries the area shape, parsed coordinates, outline facts, color and zoom through retained layout_fragment and PrePaint without Paint querying DOM. paint_record builds default, rect, circle and even-odd polygon paths, clips to the pixel-snapped image content box, records kImageAreaFocusRing, and raster applies the platform corner path effect. Layout exports the resolved ReplacedContentRect, clipping policy and native LayoutImage identity; paint_record consumes that native rectangle, pixel-snaps it, maps a clipped destination back into oriented source coordinates and records the image with the resolved interpolation quality. ImagePainter's HasImage decision is a validated paint-time resource query: a missing, failed, evicted or malformed frame takes Chromium's half-pixel-inset one-pixel light-gray placeholder branch with border-role automatic darkening without confusing other replaced elements for images, while the preserved kSelectionDragImage phase returns before manufacturing that placeholder. URL loading compares the document origin with the response's redirect-final origin and retains ImageResourceContent::IsCorsSameOrigin provenance on the immutable PaintImage; privacy-preserving PaintInfo suppresses tainted cross-origin pixels. The supported image request model is no-CORS; successful crossorigin/Access-Control-Allow-Origin requests remain outside the current loader contract. Missing native geometry is rejected instead of triggering a Paint-side object-fit reconstruction. Document-backed SVG images consume FragmentData's local cull rect and use it only when fully contained by the enclosing visual rect; bitmap images retain the full rect. The retained layout_fragment payload owns LayoutImage's last painted rect and HTML image's last painted PaintImage id; prepaint carries both across replacement fragments with the same native client. The decoding attribute is typed at DOM projection, an unspecified content transition is forced to synchronous decode exactly at the final image paint, and the use-site mode reaches cc discardable-image analysis instead of being collapsed to a fixed value. The immutable paint-pass resource snapshot lets HasImage and GetImage share the same validated frame; absent or invalid image dimensions never panic. Chromium corrects an oriented source rect back to storage space before DrawImage; Rechrom preserves the same coordinates by orienting immutable pixels at the raster boundary before source-rect sampling. The DevTools PaintImage event is emitted at the final DrawImage boundary. Diagnostic under-invalidation paint rejects cached drawings globally and marks a freshly recorded possibly-animated image uncacheable for the guard lifetime. Forced-dark image classification reaches the raster decode bit for icon/separator content. Paint timing and CSS image-node animation branches remain unclaimed."
         },
         {
@@ -5747,7 +5747,7 @@
               619
             ]
           ],
-          "rust": "crates/dom/dom/src/persistent_document.rs; crates/dom/dom/src/layout_mapping/persistent_tree_builder.rs; crates/layoutng/layoutng/src/internal/layout_input.rs; crates/layoutng/layout_algo_inline/src/layout_inline_core.rs; crates/layoutng/layout_fragment/src/fragment_paint_population.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/layoutng/layout_fragment/src/fragment_relationship_export.rs; crates/layoutng/layout_fragment/src/nine_piece_image_export.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/paint_walk/src/paint_layer_painter.rs; crates/paint/paint_record/src/paint_context.rs; crates/paint/paint_record/src/inline_box_fragment_painter.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/nine_piece_image_painter.rs; crates/browser/browser/tests/svg_paint_layer_ownership.rs",
+          "rust": "crates/dom/dom/src/persistent_document.rs; crates/dom/dom/src/layout_mapping/persistent_tree_builder.rs; crates/layoutng/layoutng/src/internal/layout_input.rs; crates/layoutng/layout_algo_inline/src/layout_inline_core.rs; crates/layoutng/layout_fragment/src/fragment_paint_population.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/layoutng/layout_fragment/src/fragment_relationship_export.rs; crates/layoutng/layout_fragment/src/nine_piece_image_export.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/paint_walk/src/paint_layer_painter.rs; crates/paint/paint_record/src/paint_context.rs; crates/paint/paint_record/src/inline_box_fragment_painter.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/nine_piece_image_painter.rs; crates/browser/browser/tests/svg_paint_layer_ownership.rs",
           "note": "inline fragments paint CSS decoration in foreground rather than block-background phase and publish tracked-element bounds before the decoration/cache early exits, including decoration-free inlines forced into concrete fragments by Layout. The typed Layout-to-Paint input also exports the distinct first-line style and exact line/text-metric content rectangle for LineBoxFragmentPainter; cache identity, stitched LTR/RTL image-strip geometry, border-image clipping, outer/background/inset/border order, mask recording and self-painting inline fragment traversal map through the established package interfaces"
         },
         {
@@ -5845,7 +5845,7 @@
               264
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/fragment_tree.rs; crates/layoutng/layout_fragment/src/fragment_relationship_export.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/paint_walk/src/paint_layer_painter.rs; crates/paint/paint_record/src/inline_box_fragment_painter.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/nine_piece_image_painter.rs",
+          "rust": "crates/layoutng/layout_fragment/src/fragment_tree.rs; crates/layoutng/layout_fragment/src/fragment_relationship_export.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/paint_walk/src/paint_layer_painter.rs; crates/paint/paint_record/src/inline_box_fragment_painter.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/nine_piece_image_painter.rs",
           "note": "the retained inline item/client identity, stitched multi-fragment geometry, foreground painter entry, background/shadow/border delegation and mask/sides responsibilities retain their source entity while crossing the typed Layout-to-Paint boundary; LineBoxFragmentPainter consumes first-line style identity and its metric-derived content rectangle while explicitly excluding borders"
         },
         {
@@ -5890,7 +5890,7 @@
     },
     {
       "entity": "ObjectPaintInvalidator",
-      "package": "prepaint",
+      "package": "object_invalidation",
       "path": "third_party/blink/renderer/core/paint/object_paint_invalidator.cc",
       "mappings": [
         {
@@ -5925,7 +5925,7 @@
               123
             ]
           ],
-          "rust": "crates/paint/prepaint/src/object_paint_invalidator.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/layoutng/layout_commit/src/client_commit.rs",
+          "rust": "crates/paint/prepaint/invalidation/object_invalidation/src/engine.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/layoutng/layout_commit/src/client_commit.rs",
           "note": "client invalidation plus previous visibility, subtree, paint-offset, pending-full, forced-colors, background-clip:text, incremental-box, selection and ordinary client branches in source order"
         },
         {
@@ -5962,7 +5962,7 @@
     },
     {
       "entity": "ObjectPaintInvalidator",
-      "package": "prepaint",
+      "package": "object_invalidation",
       "path": "third_party/blink/renderer/core/paint/object_paint_invalidator.h",
       "mappings": [
         {
@@ -5997,7 +5997,7 @@
               68
             ]
           ],
-          "rust": "crates/paint/prepaint/src/object_paint_invalidator.rs",
+          "rust": "crates/paint/prepaint/invalidation/object_invalidation/src/engine.rs",
           "note": "entity, client invalidation API, context-owned compute/apply entry points and retained object reference"
         },
         {
@@ -6236,7 +6236,7 @@
     },
     {
       "entity": "PaintInvalidator",
-      "package": "prepaint",
+      "package": "invalidation/invalidation_data",
       "path": "third_party/blink/renderer/core/paint/paint_invalidator.cc",
       "mappings": [
         {
@@ -6255,7 +6255,7 @@
               268
             ]
           ],
-          "rust": "crates/paint/prepaint/src/paint_invalidator.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs",
+          "rust": "crates/paint/prepaint/invalidation/invalidation/src/engine.rs; crates/paint/prepaint/invalidation/invalidation_data/src/context.rs; crates/paint/prepaint/prepaint/src/walk.rs",
           "note": "no-invalidation subtree, invalidation walk admission, full/checking propagation, and object invalidator dispatch"
         },
         {
@@ -6274,7 +6274,7 @@
               294
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/paint/prepaint/src/paint_invalidator.rs; crates/layoutng/layout_commit/src/client_commit.rs",
+          "rust": "crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/paint/prepaint/invalidation/invalidation/src/engine.rs; crates/paint/prepaint/invalidation/invalidation_data/src/context.rs; crates/layoutng/layout_commit/src/client_commit.rs",
           "note": "prepare-before-snapshot, post-invalidation client reason test, and next-frame delayed invalidation scheduling"
         },
         {
@@ -6285,7 +6285,7 @@
               53
             ]
           ],
-          "rust": "crates/paint/prepaint/src/pre_paint_tree_walk.rs",
+          "rust": "crates/paint/prepaint/prepaint/src/walk.rs",
           "note": "painting-layer selection is represented by self-painting tree boundaries; float and descendant-outline phase needs aggregate only within that layer"
         },
         {
@@ -6343,7 +6343,7 @@
               296
             ]
           ],
-          "rust": "crates/paint/prepaint/src/paint_invalidator.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs",
+          "rust": "crates/paint/prepaint/invalidation/invalidation/src/engine.rs; crates/paint/prepaint/invalidation/invalidation_data/src/context.rs; crates/paint/prepaint/prepaint/src/walk.rs",
           "note": "module dependencies, invalidator entry point, current fragment selection, old offset fallback, result and delayed post-pass structure"
         },
         {
@@ -6388,7 +6388,7 @@
               262
             ]
           ],
-          "rust": "crates/paint/prepaint/src/paint_invalidator.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs",
+          "rust": "crates/paint/prepaint/invalidation/invalidation/src/engine.rs; crates/paint/prepaint/invalidation/invalidation_data/src/context.rs; crates/paint/prepaint/prepaint/src/walk.rs",
           "note": "composited subpixel movement uses the current paint offset as invalidation baseline and is invoked before object invalidation"
         },
         {
@@ -6399,7 +6399,7 @@
               75
             ]
           ],
-          "rust": "crates/paint/prepaint/src/paint_invalidator.rs",
+          "rust": "crates/paint/prepaint/invalidation/invalidation/src/engine.rs; crates/paint/prepaint/invalidation/invalidation_data/src/context.rs",
           "note": "UpdateFromTreeBuilderContext function boundary"
         },
         {
@@ -6420,7 +6420,7 @@
     },
     {
       "entity": "PaintInvalidator",
-      "package": "prepaint",
+      "package": "invalidation/invalidation_data",
       "path": "third_party/blink/renderer/core/paint/paint_invalidator.h",
       "mappings": [
         {
@@ -6439,7 +6439,7 @@
               58
             ]
           ],
-          "rust": "crates/paint/prepaint/src/paint_invalidator.rs",
+          "rust": "crates/paint/prepaint/invalidation/invalidation/src/engine.rs; crates/paint/prepaint/invalidation/invalidation_data/src/context.rs",
           "note": "subtree flag values and NeedsSubtreeWalk predicate"
         },
         {
@@ -6454,7 +6454,7 @@
               109
             ]
           ],
-          "rust": "crates/paint/prepaint/src/paint_invalidator.rs; crates/layoutng/layout_commit/src/lib.rs",
+          "rust": "crates/paint/prepaint/invalidation/invalidation/src/engine.rs; crates/paint/prepaint/invalidation/invalidation_data/src/context.rs; crates/layoutng/layout_commit/src/lib.rs",
           "note": "stateful PaintInvalidator pending-delayed target set and post-walk processing boundary"
         },
         {
@@ -6496,7 +6496,7 @@
               114
             ]
           ],
-          "rust": "crates/paint/prepaint/src/paint_invalidator.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs",
+          "rust": "crates/paint/prepaint/invalidation/invalidation/src/engine.rs; crates/paint/prepaint/invalidation/invalidation_data/src/context.rs; crates/paint/prepaint/prepaint/src/walk.rs",
           "note": "module structure, context construction and fields are split between the subtree flag value and the package-owned resident tree/node traversal state"
         },
         {
@@ -6517,7 +6517,7 @@
               103
             ]
           ],
-          "rust": "crates/paint/prepaint/src/paint_invalidator.rs",
+          "rust": "crates/paint/prepaint/invalidation/invalidation/src/engine.rs; crates/paint/prepaint/invalidation/invalidation_data/src/context.rs",
           "note": "typed UpdateFromTreeBuilderContext entry point"
         }
       ]
@@ -6681,7 +6681,7 @@
               79
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/paint_input.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/paint/paint_model/src/property_filter_operations.rs; crates/paint/paint_model/src/cc/paint/filter_operation.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs; crates/graphics/raster/replay/paint_canvas/src/replay.rs; crates/graphics/raster/replay/paint_canvas/src/svg_filter_graph.rs",
+          "rust": "crates/layoutng/layout_fragment/src/paint_input.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/paint/paint_model/src/property_filter_operations.rs; crates/paint/paint_model/src/cc/paint/filter_operation.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/graphics/raster/replay/paint_canvas/src/replay.rs; crates/graphics/raster/replay/paint_canvas/src/svg_filter_graph.rs",
           "note": "the builder inputs and three behavior surfaces are split across the preserved package boundaries: Layout exports already-resolved style/resource values, PrePaint owns reference geometry and canonical Effect publication, Paint owns the immutable filter value, and Raster executes it. Shorthand scale, currentColor, color scheme, SVG fill/stroke paint, and the explicit inherited input_tainted seed are retained before the immutable canonical value is published"
         },
         {
@@ -6993,7 +6993,7 @@
               2892
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/paint_layer.rs; crates/layoutng/layout_fragment/src/inline_cursor.rs; crates/layoutng/layout_fragment/src/layout_object_scroll_container_queries.rs; crates/layoutng/layout_fragment/src/paint_layer_transform.rs; crates/layoutng/layoutng/src/internal/layout_box_model_object.rs; crates/layoutng/layout_invalidation/src/layout_box_model_layer_invalidation.rs; crates/layoutng/layout_fragment/src/layout_box_model_scrollable_area.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/layoutng/layout_fragment/src/pre_paint_revision.rs; crates/paint/paint_model/src/paint_result.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs; crates/paint/prepaint/src/cull_rect_updater.rs; crates/paint/paint_walk/src/paint_layer_paint_order_iterator.rs; crates/paint/paint_walk/src/paint_layer_painter.rs; crates/paint/paint_record/src/paint_under_invalidation_checker.rs",
+          "rust": "crates/layoutng/layout_fragment/src/paint_layer.rs; crates/layoutng/layout_fragment/src/inline_cursor.rs; crates/layoutng/layout_fragment/src/layout_object_scroll_container_queries.rs; crates/layoutng/layout_fragment/src/paint_layer_transform.rs; crates/layoutng/layoutng/src/internal/layout_box_model_object.rs; crates/layoutng/layout_invalidation/src/layout_box_model_layer_invalidation.rs; crates/layoutng/layout_fragment/src/layout_box_model_scrollable_area.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/layoutng/layout_fragment/src/pre_paint_revision.rs; crates/paint/paint_model/src/paint_result.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/prepaint/culling/src/engine.rs; crates/paint/paint_walk/src/paint_layer_paint_order_iterator.rs; crates/paint/paint_walk/src/paint_layer_painter.rs; crates/paint/paint_record/src/paint_under_invalidation_checker.rs",
           "note": "construction, DisplayItemClient debug/owner/filter queries, exact filter-moves-pixels/reference-filter computation from authoritative style, retained transform rebuild/style-change core/current transform, exact containing-layer, painting-container, containing-scroll-container and enclosing-self-painting-layer traversal derived from the authoritative LayoutObject tree, block-fragment box admission and enclosing-node lookup, visibility/ancestor descendant-dependent/compositing-input dirtiness, PaintLayer-owned descendant aggregate caches and their prepaint update walk, stacked-child 3D-descendant status, self-painting visual-overflow-recalc admission and consumption through LayoutObject virtual dispatch, self-painting transitions, native backdrop-filter reference boxes from LayoutInline line fragments or LayoutBox border geometry, LocalBoundingBox() from the true LayoutBoxModelObject visual-overflow virtual plus LayoutView viewport union, display-lock-aware self-painting-descendant bounds expansion across non-self-painting layer bridges with native transforms, filter geometry, coordinate mapping and overflow-clip admission, exact inline/stitched-box/SVG-foreign-object filter viewport selection, immutable PrePaint export of the pixel-moving filter reference box and viewport with retained-revision change detection, effective-zoom removal before compositor filter construction, canonical compositor-filter construction and retained reuse keyed by reference geometry, and Chromium's ordered backdrop-filter plus ordinary-filter combination excluding the foreground-only appended box reflection; the native SupportsSubsequenceCaching admission policy now feeds PaintLayerPainter's real scoped subsequence recording/reuse path, while cached visible-content/view-transition query, position-visibility bit updates with layer-client invalidation, exact ancestor-position-visibility traversal to the nearest stacking context, top-layer forwarding, layout admission, PaintLayer-owned scroll-area admission/post-layout update, derived stacking lists, retained cull-dirty propagation and trace ownership are translated without adding another mutable PaintLayer link tree"
         },
         {
@@ -7111,7 +7111,7 @@
         {
           "status": "translated",
           "lines": [[144,150],[258,258],[480,480],[489,490],[492,492],[504,505],[507,511],[514,515],[558,559],[576,576],[700,700],[926,926],[928,937],[940,944],[946,951],[953,954],[965,972],[974,974],[980,981],[985,993],[996,1003],[1005,1007],[1009,1011],[1013,1013],[1015,1019],[1021,1021],[1023,1023],[1025,1028],[1030,1037],[1039,1041],[1043,1044],[1047,1048],[1050,1050],[1052,1055],[1093,1094],[1312,1313],[1316,1317],[1319,1321],[1323,1324],[1332,1340],[1362,1362],[1365,1370],[1372,1377],[1383,1384],[1388,1397],[1400,1405],[1521,1531],[1536,1540],[1545,1548],[1550,1551],[1555,1563],[1566,1574],[1577,1577],[1580,1581],[1584,1586],[1588,1591],[1603,1606],[1609,1610],[1615,1616],[1619,1625],[1629,1637],[1649,1652],[1660,1661],[1663,1689],[1691,1700],[1702,1708],[1711,1719],[1721,1721],[1723,1724],[1731,1743],[1745,1746],[1748,1760],[1762,1763],[1765,1765],[1767,1768],[1771,1780],[1782,1788],[1790,1791],[1793,1802],[1804,1809],[1812,1813],[1822,1830],[1835,1840],[1842,1848],[1850,1863],[1865,1865],[1868,1871],[1873,1873],[1877,1877],[1885,1888],[1909,1923],[1925,1927],[1942,1943],[1945,1956],[1959,1961],[1984,1989],[2014,2034],[2036,2039],[2041,2042],[2086,2086],[2095,2101],[2152,2161],[2163,2172],[2174,2177],[2179,2193],[2329,2329],[2338,2344],[2346,2348],[2357,2363],[2365,2368],[2379,2384],[2395,2402],[2423,2424],[2427,2430],[2432,2433],[2458,2461],[2486,2492],[2495,2497],[2499,2503],[2505,2507],[2509,2510],[2512,2512],[2517,2519],[2527,2531],[2536,2539],[2545,2549],[2551,2555],[2558,2564],[2566,2570],[2596,2604],[2606,2607],[2609,2611],[2614,2616],[2640,2641],[2667,2667],[2678,2678],[2695,2695],[2817,2822],[2824,2825],[2832,2832]],
-          "rust": "crates/layoutng/layout_fragment/src/paint_layer.rs; crates/layoutng/layout_fragment/src/paint_layer_transform.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/layoutng/layout_invalidation/src/layout_box_model_lifecycle.rs; crates/interaction/interaction_hit_testing/src/core/paint/paint_layer_hit_test.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs; crates/paint/paint_walk/src/paint_layer_paint_order_iterator.rs; crates/paint/paint_walk/src/paint_layer_painter.rs",
+          "rust": "crates/layoutng/layout_fragment/src/paint_layer.rs; crates/layoutng/layout_fragment/src/paint_layer_transform.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/layoutng/layout_invalidation/src/layout_box_model_lifecycle.rs; crates/interaction/interaction_hit_testing/src/core/paint/paint_layer_hit_test.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/paint_walk/src/paint_layer_paint_order_iterator.rs; crates/paint/paint_walk/src/paint_layer_painter.rs",
           "note": "Completes source accounting for native fragment collection and ordinary point-event hit testing, inverse paint-layer order, overflow-control priority, 2D transform mapping, fragment phase dispatch, ancestor rounded clipping, immutable style/filter/effect rebuilding, view-transition visibility, derived z-order invalidation, and retained paint-result handling."
         },
         {
@@ -7403,7 +7403,7 @@
               817
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/paint_layer.rs; crates/layoutng/layout_fragment/src/inline_cursor.rs; crates/layoutng/layout_fragment/src/paint_layer_transform.rs; crates/layoutng/layoutng/src/internal/layout_box_model_object.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/layoutng/layout_invalidation/src/layout_box_model_layer_invalidation.rs; crates/layoutng/layout_fragment/src/layout_box_model_scrollable_area.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/prepaint/src/cull_rect_updater.rs; crates/paint/paint_walk/src/paint_layer_paint_order_iterator.rs",
+          "rust": "crates/layoutng/layout_fragment/src/paint_layer.rs; crates/layoutng/layout_fragment/src/inline_cursor.rs; crates/layoutng/layout_fragment/src/paint_layer_transform.rs; crates/layoutng/layoutng/src/internal/layout_box_model_object.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/layoutng/layout_invalidation/src/layout_box_model_layer_invalidation.rs; crates/layoutng/layout_fragment/src/layout_box_model_scrollable_area.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/prepaint/culling/src/engine.rs; crates/paint/paint_walk/src/paint_layer_paint_order_iterator.rs",
           "note": "persistent layer/client identity plus DebugName()/OwnerNodeId()/PaintsWithFilters(), exact transparent/3D/filter-inducing/filter-movement/reference-filter queries, native BackdropFilterReferenceBox() selection between LayoutInline line fragments and LayoutBox border geometry, LocalBoundingBox() with the source visual-overflow and viewport contract, retained GetLayoutBox()/Parent()/PreviousSibling()/NextSibling()/FirstChild()/LastChild()/Root()/IsRootLayer()/ContainingLayer()/PaintingContainer()/AncestorStackingContext()/ContainingScrollContainerLayer()/EnclosingSelfPaintingLayer() queries derived from the authoritative LayoutObject tree, source-owned LogicalStaticPosition storage and access, UpdateScrollingAfterLayout(), descendant-dependent, 3D-descendant and visual-overflow-recalc state, Transform()/CurrentTransform() storage and access, self-painting, position-visibility flags, visible-content/self-painting-descendant aggregates, SVG-hidden-container ancestry, z-list visibility, top-layer forwarding, stacking/scroll satellites, derived overlay-control reorder state, cull dirtiness and tracing are retained across established package boundaries; the former LayoutBox static-position substitute was removed, and immutable PrePaint nodes replace mutable traversal exposure"
         },
         {
@@ -7449,7 +7449,7 @@
         {
           "status": "translated",
           "lines": [[77,78],[83,84],[86,91],[216,216],[229,229],[259,262],[319,321],[330,335],[349,349],[352,352],[363,364],[366,366],[449,449],[455,457],[494,500],[503,507],[533,533],[535,535],[539,539],[549,549],[556,556],[670,670],[689,691],[698,702],[704,704],[734,734],[753,754],[772,772],[775,775],[779,779],[785,785],[858,859],[861,867],[869,869],[871,874]],
-          "rust": "crates/layoutng/layout_fragment/src/paint_layer.rs; crates/layoutng/layout_fragment/src/paint_layer_transform.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs; crates/paint/paint_walk/src/paint_layer_paint_order_iterator.rs",
+          "rust": "crates/layoutng/layout_fragment/src/paint_layer.rs; crates/layoutng/layout_fragment/src/paint_layer_transform.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/paint_walk/src/paint_layer_paint_order_iterator.rs",
           "note": "Paint-order groups, transform update, compositor-filter rebuilding, reference geometry, paint-phase aggregates, derived z-order visibility, bounds expansion, filter facts, overlay-control state and position-visibility ancestor semantics are represented across existing typed package boundaries."
         },
         {
@@ -7489,7 +7489,7 @@
               244
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/paint/paint_model/src/geometry_mapper.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs; crates/paint/paint_walk/src/paint_layer_painter.rs",
+          "rust": "crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/paint/paint_model/src/geometry_mapper.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/paint_walk/src/paint_layer_painter.rs; crates/paint/prepaint/prepaint/src/layer_clip.rs",
           "note": "overflow predicates, property-space layer offsets, background/foreground clip separation, root clip choice, overlay-scrollbar modes, visual overflow mapping and embedded-content rounded overflow are represented by retained property states and PaintWalk scopes"
         },
         {
@@ -7547,7 +7547,7 @@
               196
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs; crates/paint/paint_walk/src/paint_layer_painter.rs",
+          "rust": "crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/paint_walk/src/paint_layer_painter.rs; crates/paint/prepaint/prepaint/src/layer_clip.rs",
           "note": "root/fragment clip context, border-box versus contents properties, layer offsets, background/foreground clips and overflow decisions are retained across the Layout-to-PrePaint boundary rather than recomputed by PaintWalk"
         },
         {
@@ -7839,7 +7839,7 @@
               811
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/paint/paint_model/src/paint_result.rs; crates/paint/paint_walk/src/paint_layer_painter.rs; crates/paint/paint_walk/src/paint_layer_paint_order_iterator.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/scoped_effectively_invisible.rs; crates/paint/paint_record/src/paint_context.rs; crates/paint/paint_record/src/subsequence_recorder.rs; crates/paint/paint_record/src/paint_under_invalidation_checker.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs",
+          "rust": "crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/paint/paint_model/src/paint_result.rs; crates/paint/paint_walk/src/paint_layer_painter.rs; crates/paint/paint_walk/src/paint_layer_paint_order_iterator.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/scoped_effectively_invisible.rs; crates/paint/paint_record/src/paint_context.rs; crates/paint/paint_record/src/subsequence_recorder.rs; crates/paint/paint_record/src/paint_under_invalidation_checker.rs; crates/paint/prepaint/prepaint/src/walk.rs",
           "note": "native FirstFragmentVisualRect and transformed ContentsVisualRect export, exact self/contents cull admission, PaintResult child/overlay propagation, retained previous result across cached subsequences, canvas-child effect chunk forcing, opacity invisibility, source subsequence admission through property boundaries/nontrivial descendants/hit-test transparency/sparse merged bounds, native visible-content/self-painting-descendant/SVG-hidden/display-lock/own-and-ancestor-position-visibility admission, layer/background/negative/foreground/outline/normal-positive ordering, source overlay-control suppression and target-keyed reinsertion, stable chunk scopes, per-fragment property scopes, mask property state and foreground phase admission are translated across layout_fragment, prepaint, paint_walk and paint_record"
         },
         {
@@ -8040,7 +8040,7 @@
               21
             ]
           ],
-          "rust": "crates/paint/paint_model/src/paint_result.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/paint_record/src/paint_under_invalidation_checker.rs; crates/paint/paint_walk/src/paint_layer_painter.rs",
+          "rust": "crates/paint/paint_model/src/paint_result.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/paint_record/src/paint_under_invalidation_checker.rs; crates/paint/paint_walk/src/paint_layer_painter.rs",
           "note": "the two source completeness states, conservative default, child-result propagation and retained cached-subsequence result are represented directly without a boolean substitute"
         },
         {
@@ -9016,7 +9016,7 @@
     },
     {
       "entity": "PaintPropertyTreeBuilder",
-      "package": "prepaint",
+      "package": "paint_properties/prepaint",
       "path": "third_party/blink/renderer/core/paint/paint_property_tree_builder.cc",
       "mappings": [
         {
@@ -9067,7 +9067,7 @@
               4701
             ]
           ],
-          "rust": "crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs",
+          "rust": "crates/paint/prepaint/paint_properties/src/tree.rs; crates/paint/prepaint/paint_properties/src/geometry.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs",
       "note": "manually verified sticky/SVG/effect IDs, mask/filter IDs, native PaintLayer filter-reference update hook, overflow clip, scroll metadata, scrollbar effects and global fixed-background reason"
         },
         {
@@ -9142,7 +9142,7 @@
               880
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/fragment_tree.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs; crates/paint/prepaint/src/paint_invalidator.rs",
+          "rust": "crates/layoutng/layout_fragment/src/fragment_tree.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/paint/prepaint/paint_properties/src/tree.rs; crates/paint/prepaint/paint_properties/src/geometry.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/invalidation/invalidation/src/engine.rs; crates/paint/prepaint/invalidation/invalidation_data/src/context.rs",
           "note": "native box/inline/containment facts, supported NeedsPaintOffsetTranslation branches, axis-aware subpixel propagation, persistent PaintOffsetTranslation slot and invalidator delta handoff"
         },
         {
@@ -9223,7 +9223,7 @@
               1714
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/paint_input.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/paint/paint_model/src/paint_property_tree.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs; crates/paint/prepaint/src/compositing_reason_finder.rs",
+          "rust": "crates/layoutng/layout_fragment/src/paint_input.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/paint/paint_model/src/paint_property_tree.rs; crates/paint/prepaint/paint_properties/src/tree.rs; crates/paint/prepaint/paint_properties/src/geometry.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/paint_properties/src/reasons.rs",
           "note": "independent Translate, Rotate, Scale, Offset and legacy Transform payloads, property slots, source order, transform origins, per-role compositor element IDs and direct-reason intersections now map one-to-one; motion path exports only the Offset matrix rather than a fabricated combined Transform"
         },
         {
@@ -9262,7 +9262,7 @@
               1694
             ]
           ],
-          "rust": "crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs",
+          "rust": "crates/paint/prepaint/paint_properties/src/tree.rs; crates/paint/prepaint/paint_properties/src/geometry.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs",
           "note": "missing-fragment synthetic geometry, compositor animation axis-alignment mutation, exact running-on-compositor animation state, direct cc transform mutation, layout-shift accumulation and deferred update queues remain unsupported; none uses a substitute path"
         },
         {
@@ -9341,7 +9341,7 @@
               2730
             ]
           ],
-          "rust": "crates/paint/prepaint/src/compositing_reason_finder.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs",
+          "rust": "crates/paint/prepaint/paint_properties/src/reasons.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/prepaint/paint_properties/src/tree.rs; crates/paint/prepaint/paint_properties/src/geometry.rs",
           "note": "verified primary Effect and Filter existence from direct reasons, identity-node retention, mask/output-clip ordering, inherited tainted/drawable-canvas state, currentColor origin-taint rejection inside Canvas draw-element subtrees, old/new own-filter taint comparison with isolation-piercing descendant rebuild, authored payloads, native stitched PaintLayer filter-reference geometry and output bounds, per-property compositor IDs, source intersections, additional transform trigger and pixel-moving filter clip-expander wiring"
         },
         {
@@ -9416,7 +9416,7 @@
               2727
             ]
           ],
-          "rust": "crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs",
+          "rust": "crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs",
           "note": "PaintLayer descendant-blend/SVG isolation, view-transition backdrop hoisting, mask image loading state, direct cc mutation, exact compositor-running animation state and SVG resource-client filter caching are not exported; no substitute branch is used"
         },
         {
@@ -9491,7 +9491,7 @@
               3341
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/boundary_types.rs; crates/layoutng/layout_fragment/src/fragment_tree.rs; crates/layoutng/layout_fragment/src/fragment_geometry_export.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/paint/paint_model/src/paint_property_tree.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs; crates/paint/paint_record/src/paint_context.rs; crates/paint/paint_record/src/scrollable_area_painter.rs",
+          "rust": "crates/layoutng/layout_fragment/src/boundary_types.rs; crates/layoutng/layout_fragment/src/fragment_tree.rs; crates/layoutng/layout_fragment/src/fragment_geometry_export.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/paint/paint_model/src/paint_property_tree.rs; crates/paint/prepaint/paint_properties/src/tree.rs; crates/paint/prepaint/paint_properties/src/geometry.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/paint_record/src/paint_context.rs; crates/paint/paint_record/src/scrollable_area_painter.rs",
           "note": "verified CSS clip, replaced/ordinary/SVG overflow-clip predicates, native clip-axis and replaced-type inputs, separate persistent InnerBorderRadiusClip and OverflowClip slots, overflow-control-only clip, background clip, overflow-clip-margin rounded geometry, embedded-content sizing and descendant context ordering"
         },
         {
@@ -9542,7 +9542,7 @@
               3333
             ]
           ],
-          "rust": "crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs",
+          "rust": "crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs",
           "note": "CSS border-shape paths, missing-actual-fragment fallback, stitched-fragment clip offsets, non-round contoured clip paths, video pre-snapping and overscroll clip-parent metadata remain unsupported; no inferred substitute branch is used"
         },
         {
@@ -9557,7 +9557,7 @@
               3418
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs; crates/paint/paint_model/src/paint_property_tree.rs",
+          "rust": "crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/prepaint/paint_properties/src/tree.rs; crates/paint/prepaint/paint_properties/src/geometry.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/paint_model/src/paint_property_tree.rs",
           "note": "verified perspective origin/depth, child-space ordering, non-flattening descendant context and SVG-root ReplacedContentTransform slot"
         },
         {
@@ -9572,7 +9572,7 @@
               3400
             ]
           ],
-          "rust": "crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs",
+          "rust": "crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs",
           "note": "frozen-frame LayoutEmbeddedContent transform is not exported; no identity or SVG transform is substituted"
         },
         {
@@ -9655,7 +9655,7 @@
               4627
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/boundary_types.rs; crates/layoutng/layout_fragment/src/fragment_geometry_export.rs; crates/paint/paint_model/src/paint_property_tree.rs; crates/paint/prepaint/src/compositing_reason_finder.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs",
+          "rust": "crates/layoutng/layout_fragment/src/boundary_types.rs; crates/layoutng/layout_fragment/src/fragment_geometry_export.rs; crates/paint/paint_model/src/paint_property_tree.rs; crates/paint/prepaint/paint_properties/src/reasons.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs",
           "note": "verified Scroll/ScrollTranslation orchestration and clearing, exact ScrollPosition matrix plus ScrollOrigin child paint offset, main-thread scroll metadata, overlay scrollbar effect creation/clearing, tainted/drawable-canvas state inheritance, Canvas opacity-animation suppression and retained property state"
         },
         {
@@ -9726,7 +9726,7 @@
               3927
             ]
           ],
-          "rust": "crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs",
+          "rust": "crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/prepaint/paint_properties/src/tree.rs; crates/paint/prepaint/paint_properties/src/geometry.rs",
           "note": "overscroll-area ContentTranslation/parent tracking, scrollbar-gutter origin payload, native snap data, retained scrolling cull rect, view-transition scrollbar parenting, scroll-corner effect, pending anchor adjustment, direct cc scroll mutation, non-root out-of-flow contexts, CssClipFixedPosition and true Transform/Effect/Clip alias isolation nodes remain unsupported; no identity geometry nodes are substituted for aliases"
         },
         {
@@ -9749,7 +9749,7 @@
               530
             ]
           ],
-          "rust": "crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs; crates/layoutng/layout_fragment/src/fragment_geometry_export.rs; crates/layoutng/layout_fragment/src/paint_layer_scrollable_area.rs; crates/paint/paint_model/src/paint_property_tree.rs",
+          "rust": "crates/paint/prepaint/paint_properties/src/tree.rs; crates/paint/prepaint/paint_properties/src/geometry.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/layoutng/layout_fragment/src/fragment_geometry_export.rs; crates/layoutng/layout_fragment/src/paint_layer_scrollable_area.rs; crates/paint/paint_model/src/paint_property_tree.rs",
           "note": "root sentinel context, sticky-ancestor compositor identity, frame-root inherited contexts and the exact Scroll/ScrollTranslation existence predicate are retained; the Layout boundary now exports non-propagating and non-zero scroll owners instead of inferring them from visible overflow"
         },
         {
@@ -9836,7 +9836,7 @@
               4313
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/sticky_paint_export.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs; crates/paint/paint_model/src/paint_property_tree.rs",
+          "rust": "crates/layoutng/layout_fragment/src/sticky_paint_export.rs; crates/paint/prepaint/paint_properties/src/tree.rs; crates/paint/prepaint/paint_properties/src/geometry.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/paint_model/src/paint_property_tree.rs",
           "note": "sticky ancestor lookup, rounded PaintOffset-plus-sticky matrix, retained local remainder, compositor constraint geometry/IDs, kCanvasChild drawable-subtree propagation, transform source order and self-property update ordering now follow UpdateForObjectLocation and UpdateStickyTranslation"
         },
         {
@@ -9923,7 +9923,7 @@
               1308
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs; crates/paint/prepaint/src/compositing_reason_finder.rs",
+          "rust": "crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/paint/prepaint/paint_properties/src/tree.rs; crates/paint/prepaint/paint_properties/src/geometry.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/paint_properties/src/reasons.rs",
           "note": "ordinary SVG-child transform need, native LocalToSVGParentTransform payload, direct-reason intersection, SVG property identity and descendant flatten/rendering-context reset are retained in the SVG-local transform role"
         },
         {
@@ -9982,7 +9982,7 @@
               469
             ]
           ],
-          "rust": "crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs; crates/paint/paint_model/src/paint_property_tree.rs",
+          "rust": "crates/paint/prepaint/paint_properties/src/tree.rs; crates/paint/prepaint/paint_properties/src/geometry.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/paint_model/src/paint_property_tree.rs",
           "note": "builder inputs, native actual-fragment traversal, paint-offset reset, per-kind property change retention and stable compositor element IDs are represented by the retained builder and PropertyNodeUpdater store"
         },
         {
@@ -10097,7 +10097,7 @@
               1955
             ]
           ],
-          "rust": "crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs",
+          "rust": "crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs",
           "note": "verified static clip-path eligibility, style effect fallback, primary-effect orchestration, ordinary no-PaintLayer output-clip use and the default current-clip result; these are retained in BuildNode without a second compatibility path"
         },
         {
@@ -10172,7 +10172,7 @@
               2591
             ]
           ],
-          "rust": "crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs",
+          "rust": "crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/prepaint/paint_properties/src/tree.rs; crates/paint/prepaint/paint_properties/src/geometry.rs",
           "note": "verified style/effect-mask compositor identity, post-effect and MaskClip context propagation, and the false fallback of the filter-existence predicate"
         },
         {
@@ -10231,7 +10231,7 @@
               2889
             ]
           ],
-          "rust": "crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs",
+          "rust": "crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/prepaint/paint_properties/src/tree.rs; crates/paint/prepaint/paint_properties/src/geometry.rs",
           "note": "verified static clip-path bounds/path creation, SVG-child zero paint-offset rule, property-node construction, absent-node clearing by rebuild, and descendant clip-context propagation; SVG foreignObject remains on the CSS box path"
         },
         {
@@ -10458,7 +10458,7 @@
               4433
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/paint/paint_model/src/paint_property_tree.rs; crates/paint/paint_model/src/property_filter_operations.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs",
+          "rust": "crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/paint/paint_model/src/paint_property_tree.rs; crates/paint/paint_model/src/property_filter_operations.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/prepaint/paint_properties/src/tree.rs; crates/paint/prepaint/paint_properties/src/geometry.rs",
           "note": "verified common box-model backdrop-filter population, including the printing exclusion, authored operation payload, output bounds, mask compositor identity and origin-taint rejection inside Canvas draw-element subtrees"
         },
         {
@@ -10563,7 +10563,7 @@
               4312
             ]
           ],
-          "rust": "crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs; crates/paint/paint_model/src/paint_property_tree.rs; crates/paint/paint_reuse/src/pre_paint_state_compare.rs",
+          "rust": "crates/paint/prepaint/paint_properties/src/tree.rs; crates/paint/prepaint/paint_properties/src/geometry.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/paint_model/src/paint_property_tree.rs; crates/paint/paint_reuse/src/pre_paint_state_compare.rs",
           "note": "verified replaced-content paint-offset eligibility, paint-offset direct reasons/parent, LocalBorderBox state persistence and node-added/removed comparison, SVG-root descendant paint-offset reset, scroll repaint reasons, scrollbar output-clip parenting, ordinary position/fragment offsets, size-dependent property revision, reflection recomputation, paint-offset descendant invalidation and anonymous-node 3D flattening"
         },
         {
@@ -10782,7 +10782,7 @@
               4950
             ]
           ],
-          "rust": "crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs; crates/paint/prepaint/src/paint_invalidator.rs; crates/paint/prepaint/src/box_paint_invalidator.rs; crates/paint/paint_model/src/paint_property_tree.rs; crates/paint/paint_reuse/src/pre_paint_state_compare.rs; crates/paint/paint_record/src/scoped_svg_paint_state.rs",
+          "rust": "crates/paint/prepaint/paint_properties/src/tree.rs; crates/paint/prepaint/paint_properties/src/geometry.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/invalidation/invalidation/src/engine.rs; crates/paint/prepaint/invalidation/invalidation_data/src/context.rs; crates/paint/prepaint/invalidation/box_invalidation/src/engine.rs; crates/paint/paint_model/src/paint_property_tree.rs; crates/paint/paint_reuse/src/pre_paint_state_compare.rs; crates/paint/paint_record/src/scoped_svg_paint_state.rs",
           "note": "verified child backface/property update order, ordinary OOF child context, supported property-existence predicates, persistent slot ensure/clear and change classification, hidden SVG resource separation, fragment/layer ownership, direct reasons, fixed-background scroll propagation, retained old-scroll state, builder orchestration, subtree property-state invalidation, document background invalidation and cull-rect refresh"
         },
         {
@@ -10911,7 +10911,7 @@
     },
     {
       "entity": "PaintPropertyTreeBuilder",
-      "package": "prepaint",
+      "package": "paint_properties/prepaint",
       "path": "third_party/blink/renderer/core/paint/paint_property_tree_builder.h",
       "mappings": [
         {
@@ -10978,7 +10978,7 @@
               474
             ]
           ],
-          "rust": "crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs; crates/paint/paint_model/src/paint_property_tree.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/layoutng/layout_fragment/src/fragment_relationship_export.rs; crates/layoutng/layout_fragment/src/pre_paint_revision.rs",
+          "rust": "crates/paint/prepaint/paint_properties/src/tree.rs; crates/paint/prepaint/paint_properties/src/geometry.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/paint_model/src/paint_property_tree.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/layoutng/layout_fragment/src/fragment_relationship_export.rs; crates/layoutng/layout_fragment/src/pre_paint_revision.rs",
           "note": "containing-block transform/paint-offset/clip/scroll state, fixed and absolute contexts, subpixel delta, fragmentation occurrence inputs, effect/flatten/backface/3D context, tainted and drawable-Canvas subtree state, subtree-force state, FragmentData occurrence data, property change aggregation and the main self/children builder lifecycle are represented in the retained native-fragment PrePaint builder"
         },
         {
@@ -11152,7 +11152,7 @@
               1583
             ]
           ],
-          "rust": "crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs; crates/paint/prepaint/src/paint_invalidator.rs; crates/layoutng/layout_fragment/src/fragment_cursor_children.rs; crates/layoutng/layout_fragment/src/fragment_paint_population.rs; crates/layoutng/layout_fragment/src/fragment_relationship_export.rs; crates/layoutng/layout_fragment/src/pre_paint_revision.rs; crates/paint/paint/src/paint_engine.rs; crates/layoutng/layout_commit/src/client_commit.rs",
+          "rust": "crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/prepaint/invalidation/invalidation/src/engine.rs; crates/paint/prepaint/invalidation/invalidation_data/src/context.rs; crates/layoutng/layout_fragment/src/fragment_cursor_children.rs; crates/layoutng/layout_fragment/src/fragment_paint_population.rs; crates/layoutng/layout_fragment/src/fragment_relationship_export.rs; crates/layoutng/layout_fragment/src/pre_paint_revision.rs; crates/paint/paint/src/paint_engine.rs; crates/layoutng/layout_commit/src/client_commit.rs",
           "note": "root and descendant admission, delayed invalidation commit, tree-builder dirty predicates, stable FragmentData occurrence identity, OOF containing contexts, physical/inline child traversal, missed OOF recovery, multicol fragmentainers, display-lock stopping, retained subtree reuse and paint-flag revision commit are translated over the resident native fragment graph"
         },
         {
@@ -11338,7 +11338,7 @@
               283
             ]
           ],
-          "rust": "crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs; crates/paint/prepaint/src/paint_invalidator.rs; crates/layoutng/layout_fragment/src/fragment_cursor_children.rs; crates/layoutng/layout_fragment/src/fragment_relationship_export.rs; crates/layoutng/layout_fragment/src/pre_paint_revision.rs",
+          "rust": "crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/prepaint/invalidation/invalidation/src/engine.rs; crates/paint/prepaint/invalidation/invalidation_data/src/context.rs; crates/layoutng/layout_fragment/src/fragment_cursor_children.rs; crates/layoutng/layout_fragment/src/fragment_relationship_export.rs; crates/layoutng/layout_fragment/src/pre_paint_revision.rs",
           "note": "the native PhysicalFragment/FragmentItem cursor is the PrePaint traversal source; retained inherited contexts, dirty-revision admission, paint invalidation, stable fragment instances, logical OOF occurrences, and fragmentation-container contexts implement the source walker responsibilities without a copied paint tree input"
         },
         {
@@ -11546,7 +11546,7 @@
               209
             ]
           ],
-          "rust": "crates/paint/paint_record/src/scoped_svg_paint_state.rs; crates/paint/paint_record/src/paint_context.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/svg_container_painter.rs; crates/paint/paint_walk/src/paint_layer_painter.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs",
+          "rust": "crates/paint/paint_record/src/scoped_svg_paint_state.rs; crates/paint/paint_record/src/paint_context.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/svg_container_painter.rs; crates/paint/paint_walk/src/paint_layer_painter.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs",
           "note": "SVG transform/property scope, foreground effect admission, stable reference-filter paint behavior and empty chunk creation, root/foreignObject PaintLayer ownership, property-state selection, and post-content SVG mask recording follow the source lifecycle without synthesizing a CSS PaintLayer"
         },
         {
@@ -11640,7 +11640,7 @@
               118
             ]
           ],
-          "rust": "crates/paint/paint_record/src/scoped_svg_paint_state.rs; crates/paint/paint_record/src/paint_context.rs; crates/paint/paint_walk/src/paint_layer_painter.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs",
+          "rust": "crates/paint/paint_record/src/scoped_svg_paint_state.rs; crates/paint/paint_record/src/paint_context.rs; crates/paint/paint_walk/src/paint_layer_painter.rs; crates/paint/prepaint/prepaint/src/walk.rs",
           "note": "the SVG child effect lifetime, retained PaintInfo/client inputs, property scope, and post-content mask flag are owned by the paint_record scope while paint_walk retains the traversal lifetime"
         },
         {
@@ -11758,7 +11758,7 @@
               446
             ]
           ],
-          "rust": "crates/paint/paint_record/src/scrollable_area_painter.rs; crates/paint/paint_record/src/paint_auto_dark_mode.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/paint_context.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/layoutng/layout_fragment/src/boundary_types.rs; crates/layoutng/layout_fragment/src/paint_layer_scrollable_area.rs; crates/layoutng/layout_fragment/src/scrollbar_paint_export.rs",
+          "rust": "crates/paint/paint_record/src/scrollable_area_painter.rs; crates/paint/paint_record/src/paint_auto_dark_mode.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/paint_context.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/layoutng/layout_fragment/src/boundary_types.rs; crates/layoutng/layout_fragment/src/paint_layer_scrollable_area.rs; crates/layoutng/layout_fragment/src/scrollbar_paint_export.rs",
           "note": "ordinary platform resizer painting uses the native pointer geometry, DIP scale, left/right placement, cull/cache/client identity, exact paired dark/light path commands and background-role AutoDarkMode color filtering; expanded resizer touch hit-test recording, last-in-stack resizer ordering, overlay-print suppression, rounded per-control cull geometry, self-painting/foreground/reparented overflow-control phase selection, exact native ShouldOverflowControlsPaintAsOverlay export, overflow-controls clip/effect scopes, axis scrollbar display-item recording, element identity, platform AllowsHitTest gating, host-box hit-test opaqueness and mixed-to-opaque normalization, scroll translation and the native scroll corner are translated across the Layout to PrePaint to Paint boundary"
         },
         {
@@ -11904,7 +11904,7 @@
               39
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/prepaint/src/background_geometry.rs",
+          "rust": "crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/prepaint/paint_properties/src/background.rs",
           "note": "SVG effect reference boxes preserve fill/stroke/view-box identity through the native boundary; ordinary SVG visual overflow and effective style/zoom feed shared image geometry, while SVGForeignObject deliberately follows the CSS PaintLayer path and exports LocalBoundingBoxIncludingSelfPaintingDescendants for its no-clip mask region"
         },
         {
@@ -11944,7 +11944,7 @@
               29
             ]
           ],
-          "rust": "crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/prepaint/src/background_geometry.rs",
+          "rust": "crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/prepaint/paint_properties/src/background.rs",
           "note": "the immutable fragment and resolved mask-layer functions provide the SVG style, reference-box and visual-overflow context consumed by background geometry"
         },
         {
@@ -12000,7 +12000,7 @@
               152
             ]
           ],
-          "rust": "crates/paint/paint_record/src/svg_container_painter.rs; crates/paint/paint_record/src/svg_model_object_painter.rs; crates/paint/paint_record/src/scoped_svg_paint_state.rs; crates/paint/paint_walk/src/paint_layer_painter.rs; crates/paint/paint_record/src/paint_context.rs; crates/paint/prepaint/src/cull_rect_updater.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs",
+          "rust": "crates/paint/paint_record/src/svg_container_painter.rs; crates/paint/paint_record/src/svg_model_object_painter.rs; crates/paint/paint_record/src/scoped_svg_paint_state.rs; crates/paint/paint_walk/src/paint_layer_painter.rs; crates/paint/paint_record/src/paint_context.rs; crates/paint/prepaint/culling/src/engine.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs",
           "note": "native hidden/descendant-transform cull admission, empty-viewBox rejection, stable reference-filter behavior, finite/infinite culling and per-child property-space cull mapping, SVG transform/viewport/effect scopes, empty reference-filter chunk creation, retained child/layer traversal, and content-dependent outline order are translated through the existing package boundaries"
         },
         {
@@ -12130,7 +12130,7 @@
               340
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/paint/prepaint/src/background_geometry.rs; crates/paint/prepaint/src/paint_shader_resolver.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/paint_model/src/boundary.rs; crates/paint/paint_record/src/paint_auto_dark_mode.rs; crates/paint/paint_record/src/svg_mask_painter.rs; crates/paint/paint_record/src/scoped_svg_paint_state.rs; crates/graphics/raster/replay/paint_canvas/src/commands.rs; crates/graphics/raster/replay/paint_canvas/src/replay.rs; crates/compositor/compositor/src/runtime/paint/record.rs",
+          "rust": "crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/paint/prepaint/paint_properties/src/background.rs; crates/paint/prepaint/paint_properties/src/shader.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/prepaint/paint_properties/src/mask.rs; crates/paint/paint_model/src/boundary.rs; crates/paint/paint_record/src/paint_auto_dark_mode.rs; crates/paint/paint_record/src/svg_mask_painter.rs; crates/paint/paint_record/src/scoped_svg_paint_state.rs; crates/graphics/raster/replay/paint_canvas/src/commands.rs; crates/graphics/raster/replay/paint_canvas/src/replay.rs; crates/compositor/compositor/src/runtime/paint/record.rs",
           "note": "native style preserves every SVG mask origin/clip keyword and typed resource; PrePaint resolves SVG reference/painting boxes, oriented intrinsic/generated-image tile geometry, content transforms, resource regions and MaskClip bounds; SVGMaskPainter records the cacheable kSVGMask item after content and carries forced-dark plus dynamic-range image settings; raster replays reverse-order composition, optional clipping, image orientation, luminance conversion, bitmap dark-mode filtering, generated-gradient stop filtering and SVG records. Exact unavailable SVG container/path stroke-box geometry is rejected instead of approximated."
         },
         {
@@ -12188,7 +12188,7 @@
               43
             ]
           ],
-          "rust": "crates/paint/paint_record/src/svg_mask_painter.rs; crates/paint/paint_record/src/scoped_svg_paint_state.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/prepaint/src/paint_shader_resolver.rs; crates/graphics/raster/replay/paint_canvas/src/replay.rs",
+          "rust": "crates/paint/paint_record/src/svg_mask_painter.rs; crates/paint/paint_record/src/scoped_svg_paint_state.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/prepaint/paint_properties/src/mask.rs; crates/paint/prepaint/paint_properties/src/shader.rs; crates/graphics/raster/replay/paint_canvas/src/replay.rs",
           "note": "the dedicated SVGMaskPainter owns SVG mask recording; immutable PrePaint mask resources implement layer validation, resource bounds and SVG resource painting, and raster implements layer composition"
         },
         {
@@ -12453,7 +12453,7 @@
     },
     {
       "entity": "TableCellPaintInvalidator",
-      "package": "prepaint",
+      "package": "cell_invalidation",
       "path": "third_party/blink/renderer/core/paint/table_cell_paint_invalidator.cc",
       "mappings": [
         {
@@ -12480,7 +12480,7 @@
               69
             ]
           ],
-          "rust": "crates/paint/prepaint/src/table_cell_paint_invalidator.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs",
+          "rust": "crates/paint/prepaint/invalidation/cell_invalidation/src/engine.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/prepaint/invalidation/invalidation/src/engine.rs",
           "note": "cell geometry comparison and row/section/table client invalidation in source order while unwinding immutable physical fragment ownership; explicit PaintLayer SetNeedsRepaint side effect is represented by artifact rerecording"
         },
         {
@@ -12511,14 +12511,14 @@
               71
             ]
           ],
-          "rust": "crates/paint/prepaint/src/table_cell_paint_invalidator.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs",
+          "rust": "crates/paint/prepaint/invalidation/cell_invalidation/src/engine.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/prepaint/invalidation/invalidation/src/engine.rs",
           "note": "module dependencies, helper boundaries, painting-layer repaint equivalence through mandatory artifact recording, and namespace closure"
         }
       ]
     },
     {
       "entity": "TableCellPaintInvalidator",
-      "package": "prepaint",
+      "package": "cell_invalidation",
       "path": "third_party/blink/renderer/core/paint/table_cell_paint_invalidator.h",
       "mappings": [
         {
@@ -12529,7 +12529,7 @@
               28
             ]
           ],
-          "rust": "crates/paint/prepaint/src/table_cell_paint_invalidator.rs",
+          "rust": "crates/paint/prepaint/invalidation/cell_invalidation/src/engine.rs; crates/paint/prepaint/invalidation/invalidation/src/engine.rs",
           "note": "table-cell invalidator entity, context and entry point"
         },
         {
@@ -12544,7 +12544,7 @@
               33
             ]
           ],
-          "rust": "crates/paint/prepaint/src/table_cell_paint_invalidator.rs; crates/paint/prepaint/src/lib.rs",
+          "rust": "crates/paint/prepaint/invalidation/cell_invalidation/src/engine.rs; crates/paint/prepaint/prepaint/src/lib.rs; crates/paint/prepaint/invalidation/invalidation/src/engine.rs",
           "note": "Rust module/import and entity boundary corresponding to C++ include guards, declarations and namespace closure"
         }
       ]
@@ -13936,7 +13936,7 @@
               444
             ]
           ],
-          "rust": "crates/paint/paint_model/src/paint_property_tree.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/compositor/compositor/src/runtime/paint/conversion_nodes.rs; crates/compositor/compositor/src/runtime/paint/artifact_nodes.rs; crates/compositor/compositor/src/runtime/paint/property_state.rs; crates/compositor/compositor/src/runtime/paint/pending_nodes.rs",
+          "rust": "crates/paint/paint_model/src/paint_property_tree.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/compositor/compositor/src/runtime/paint/conversion_nodes.rs; crates/compositor/compositor/src/runtime/paint/artifact_nodes.rs; crates/compositor/compositor/src/runtime/paint/property_state.rs; crates/compositor/compositor/src/runtime/paint/pending_nodes.rs",
           "note": "Filter/BackdropFilter information and Effect State are published fields; source update/accessor/predicate behavior lives on EffectPaintPropertyNode, including animation/will-change reasons, backdrop/content decisions, validated transition/capture IDs, taint/drawable flags and nested Canvas-child paint/content state, while compositor files only project package-boundary values"
         },
         {
@@ -18375,7 +18375,7 @@
             [2275, 2280],
             [2351, 2365]
           ],
-          "rust": "crates/layoutng/layoutng_style/src/css/css_gradient_value.rs; crates/layoutng/layoutng_style/src/css/css_image_generator_value.rs; crates/layoutng/layoutng_style/src/style/style_generated_image.rs; crates/style/resolve/style_builder/src/style_builder.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/paint/prepaint/src/paint_shader_resolver.rs",
+          "rust": "crates/layoutng/layoutng_style/src/css/css_gradient_value.rs; crates/layoutng/layoutng_style/src/css/css_image_generator_value.rs; crates/layoutng/layoutng_style/src/style/style_generated_image.rs; crates/style/resolve/style_builder/src/style_builder.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/paint/prepaint/paint_properties/src/shader.rs",
           "note": "the admitted computed linear/radial/conic values retain normalized geometry, repeat mode, interpolation space, hue method, symbolic colors and stops; equality, current-color detection, post-resolution absence of container units, opacity and tracing preserve the source decisions across the existing Style -> LayoutFragment boundary"
         },
         {
@@ -20815,7 +20815,7 @@
               421
             ]
           ],
-          "rust": "crates/layoutng/layout_invalidation/src/input_invalidation.rs; crates/layoutng/layout_invalidation/src/element_data_equivalence.rs; crates/layoutng/layout_invalidation/src/element_metadata_input.rs; crates/layoutng/layout_invalidation/src/managed_input_admission.rs; crates/layoutng/layout_invalidation/src/managed_object_update.rs; crates/layoutng/layoutng/src/layout_engine.rs; crates/layoutng/layoutng/src/layoutng_trace_bindings.rs; crates/layoutng/layoutng/src/internal/layout_input.rs; crates/layoutng/layoutng/src/internal/layout_object_builder.rs; crates/layoutng/layout_algo_replaced/src/layout_replaced_interface.rs; crates/layoutng/layout_fragment/src/layout_box_resource_priority.rs; crates/layoutng/layout_fragment/src/fragment_tree.rs; crates/layoutng/layout_fragment/src/layout_box_background.rs; crates/layoutng/layout_fragment/src/paint_input_update.rs; crates/dom/dom/src/persistent_document.rs; crates/dom/dom/src/image_resource.rs; crates/dom/dom/src/layout_mapping/persistent_tree_builder.rs; crates/dom/dom/src/layout_mapping/layout_object_tree_builder.rs; crates/style/style/src/document_style_engine.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/browser/browser/src/page.rs; crates/browser/browser/tests/layout_image_natural_size_invalidation.rs; crates/browser/browser/tests/layout_image_opacity.rs",
+          "rust": "crates/layoutng/layout_invalidation/src/input_invalidation.rs; crates/layoutng/layout_invalidation/src/element_data_equivalence.rs; crates/layoutng/layout_invalidation/src/element_metadata_input.rs; crates/layoutng/layout_invalidation/src/managed_input_admission.rs; crates/layoutng/layout_invalidation/src/managed_object_update.rs; crates/layoutng/layoutng/src/layout_engine.rs; crates/layoutng/layoutng/src/layoutng_trace_bindings.rs; crates/layoutng/layoutng/src/internal/layout_input.rs; crates/layoutng/layoutng/src/internal/layout_object_builder.rs; crates/layoutng/layout_algo_replaced/src/layout_replaced_interface.rs; crates/layoutng/layout_fragment/src/layout_box_resource_priority.rs; crates/layoutng/layout_fragment/src/fragment_tree.rs; crates/layoutng/layout_fragment/src/layout_box_background.rs; crates/layoutng/layout_fragment/src/paint_input_update.rs; crates/dom/dom/src/persistent_document.rs; crates/dom/dom/src/image_resource.rs; crates/dom/dom/src/layout_mapping/persistent_tree_builder.rs; crates/dom/dom/src/layout_mapping/layout_object_tree_builder.rs; crates/style/style/src/document_style_engine.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/browser/browser/src/page.rs; crates/browser/browser/tests/layout_image_natural_size_invalidation.rs; crates/browser/browser/tests/layout_image_opacity.rs",
           "note": "The anonymous generated-image constructor is represented at LayoutObjectBuilder's existing anonymous replaced-object boundary, the Rust default drop matches the source default destructor, and LayoutInputReplaced's Traceable implementation follows the inherited LayoutReplaced/LayoutBox chain; the source image_resource_ GC edge remains unclaimed because decoded resources enter through immutable DOM/layout projection instead of a managed member. LayoutImage style changes chain through LayoutReplaced first and compare image-orientation against the old or initial value; a change requests paint-property and natural-size invalidation through the image-specific assembled vtable. When DevTools tracing is active, the same post-style unsized test emits LayoutImageUnsized with native node identity while the trace context supplies frame identity. IsUnsizedImage now uses the exact fixed-or-percent width/height plus explicit aspect-ratio admission test. A document-image environment mutation preserves intrinsic geometry but updates the replaced-content paint property and invalidates the LayoutImage display-item client with kImage. LayoutImage's source-shaped cache now stores computed resource priority, speculative decode size and speculative decode quality, with cached accessors returning the last computed values; visibility priority is derived from the mapped content box and viewport intersection. Decoded natural-dimension changes follow LayoutImage's source branch: intrinsic widths always become dirty; fixed-size non-flex images keep geometry and receive kImage, while flex items and non-fixed images receive kSizeChanged layout plus full paint invalidation. The fixed-size decision uses the incoming ComputedStyle when style and resource dimensions change together. Image loaded/opaque/MaybeAnimated facts are paint metadata, not geometry. The defer-capable managed image notification applies kImage invalidation and sets LayoutObject's delayed-full-paint flag only for possibly animated LayoutImages; the existing PaintInvalidator/commit path carries and re-arms that native bit. Layout exports ChildPaintBlockedByDisplayLock as an object fact even when no PaintLayer exists, and paint_record returns before entering replaced-image painting when that native gate is set. LayoutImage::Paint delegates to ImagePainter at the retained paint_record boundary. AreaElementFocusChanged resolves the associated first image, rejects rect/circle/poly shapes that cannot produce a path, and maps the focus change to that LayoutImage's paint-only typed-input refresh; the architecture's targeted retained refresh is the equivalent of Chromium's defer-capable client invalidation. Loaded and known-opaque image facts flow from decoded resources and generated/list images through the existing DOM, style and Layout input packages; LayoutImage then applies Chromium's content-box, background-clip, border, padding, object-position, object-fit and object-view-box gates before emitting the eligible PaintImage trace and performing the final opacity query. The retained image paint payload stores last_paint_rect, carries it across replacement fragments with the same native client, and rejects Drawing cache reuse when ImagePainter changes that rect"
         },
         {
@@ -21105,7 +21105,7 @@
               217
             ]
           ],
-          "rust": "crates/dom/dom/src/layout_mapping/persistent_tree_builder.rs; crates/layoutng/layout_algo_replaced/src/layout_replaced.rs; crates/layoutng/layout_algo_replaced/src/layout_replaced_interface.rs; crates/layoutng/layoutng_assembly/src/block_virtual_dispatch.rs; crates/layoutng/layout_invalidation/src/managed_input_admission.rs; crates/layoutng/layout_invalidation/src/managed_object_update.rs; crates/layoutng/layout_fragment/src/layout_box_resource_priority.rs; crates/layoutng/layout_fragment/src/paint_input_update.rs; crates/layoutng/layout_fragment/src/fragment_geometry_export.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/layoutng/layout_fragment/src/fragment_tree.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/browser/browser/src/page.rs; crates/browser/browser/src/persistent_layout.rs; crates/browser/browser/tests/layout_image_natural_size_invalidation.rs; crates/browser/browser/tests/image_map_focus_ring.rs; crates/browser/browser/tests/layout_image_opacity.rs",
+          "rust": "crates/dom/dom/src/layout_mapping/persistent_tree_builder.rs; crates/layoutng/layout_algo_replaced/src/layout_replaced.rs; crates/layoutng/layout_algo_replaced/src/layout_replaced_interface.rs; crates/layoutng/layoutng_assembly/src/block_virtual_dispatch.rs; crates/layoutng/layout_invalidation/src/managed_input_admission.rs; crates/layoutng/layout_invalidation/src/managed_object_update.rs; crates/layoutng/layout_fragment/src/layout_box_resource_priority.rs; crates/layoutng/layout_fragment/src/paint_input_update.rs; crates/layoutng/layout_fragment/src/fragment_geometry_export.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/layoutng/layout_fragment/src/fragment_tree.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/browser/browser/src/page.rs; crates/browser/browser/src/persistent_layout.rs; crates/browser/browser/tests/layout_image_natural_size_invalidation.rs; crates/browser/browser/tests/image_map_focus_ring.rs; crates/browser/browser/tests/layout_image_opacity.rs",
           "note": "the assembled LayoutObject vtable restores LayoutImage's IsLayoutImage and IsImage overrides and its exact LayoutImage diagnostic name for HTML images, image-submit controls and anonymous ImageContentData objects while leaving canvas and other LayoutReplaced subclasses false; it also restores LayoutImage's selection-leaf and always-clip-background overrides instead of falling through LayoutObject/LayoutBox false defaults. Fragment export and the LayoutInputReplaced DowncastFrom gate consume that native identity instead of reconstructing it from DOM fields. The architecture-preserving LayoutInputReplaced specialization now owns LayoutImage's natural_dimensions_, generated-content flag, image-device-pixel-ratio member, mutable resource-priority cache, speculative-size cache and speculative-quality cache. Construction leaves natural dimensions empty until style installation; the installed replaced-package state callback initializes new objects and refreshes retained objects after metadata/style updates. Zoom changes refresh the member through LayoutImage's style lifecycle. GetNaturalDimensions is therefore a pure member read and cannot reconstruct or overwrite derived object state. Image candidate density remains represented as the inverse image device-pixel ratio at the DOM-to-layout boundary. LayoutImage's natural-size invalidation, ImageChanged paint/layout admission, Paint/PaintReplaced dispatch, area-focus invalidation and foreground-opacity methods remain in their existing DOM, browser, layout, invalidation, fragment and paint subpackages. The MutableForPainting wrapper is folded into the retained layout_fragment image payload and paint_record update helper; last_paint_rect remains image-client state while prepaint preserves the value only across the same native DisplayItemClient identity"
         },
         {
@@ -21368,7 +21368,7 @@
               88
             ]
           ],
-          "rust": "crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/paint_walk/src/paint_layer_painter.rs; crates/interaction/interaction_hit_testing/src/resident.rs",
+          "rust": "crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/paint_walk/src/paint_layer_painter.rs; crates/interaction/interaction_hit_testing/src/resident.rs",
           "note": "each physical fragment occurrence is already one resident PaintTreeNode carrying its physical index, FragmentPaintData identity, layer/paint offset, background self CullRect and foreground contents CullRect; paint and hit testing consume that same typed occurrence instead of allocating a second per-operation PaintLayerFragments vector"
         },
         {
@@ -21474,7 +21474,7 @@
               77
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/paint_layer.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/paint/prepaint/src/nine_piece_geometry.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs",
+          "rust": "crates/layoutng/layout_fragment/src/paint_layer.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/paint/prepaint/paint_properties/src/nine_piece.rs; crates/paint/prepaint/prepaint/src/walk.rs",
           "note": "PaintLayer filter bounds derive box-reflect direction and pixel-snapped offset from the native stitched box and StyleReflection; the optional NinePieceImage mask is lowered into immutable alpha-mask tiles with the exact stitched reference rect, image outsets, source tiling and empty-record behavior before the reflection effect is assembled"
         },
         {
@@ -21506,7 +21506,7 @@
               17
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/paint_layer.rs; crates/paint/prepaint/src/nine_piece_geometry.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs",
+          "rust": "crates/layoutng/layout_fragment/src/paint_layer.rs; crates/paint/prepaint/paint_properties/src/nine_piece.rs; crates/paint/prepaint/prepaint/src/walk.rs",
           "note": "the single BoxReflectionForPaintLayer entry is retained across the Layout fragment export and PrePaint reflection-effect assembly boundary"
         },
         {
@@ -21706,7 +21706,7 @@
               53
             ]
           ],
-          "rust": "crates/layoutng/layoutng_style/src/style/box_reflection.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/layoutng/layout_fragment/src/paint_layer.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs",
+          "rust": "crates/layoutng/layoutng_style/src/style/box_reflection.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/layoutng/layout_fragment/src/paint_layer.rs; crates/paint/prepaint/prepaint/src/walk.rs",
           "note": "the immutable operation retains direction, resolved offset, mask record layers and mask bounds inputs; vertical and horizontal reflection matrices map and union PaintLayer filter bounds without approximating reflection outsets"
         },
         {
@@ -21806,7 +21806,7 @@
               32
             ]
           ],
-          "rust": "crates/paint/paint_model/src/property_filter_operations.rs; crates/paint/paint_model/src/cc/paint/filter_operation.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/graphics/raster/replay/paint_canvas/src/replay.rs",
+          "rust": "crates/paint/paint_model/src/property_filter_operations.rs; crates/paint/paint_model/src/cc/paint/filter_operation.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/graphics/raster/replay/paint_canvas/src/replay.rs",
           "note": "the filter-effect owner retains the resolved BoxReflection, maps bounds with its reflection matrix, and builds the executable mask/flip/composite graph from the preceding input"
         },
         {
@@ -24712,7 +24712,7 @@
               301
             ]
           ],
-          "rust": "crates/dom/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/graphics/raster/replay/paint_canvas/src/svg_filter_graph.rs; crates/graphics/raster/replay/paint_canvas/src/replay.rs",
+          "rust": "crates/dom/dom/src/layout_mapping/svg_filter_graph.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/graphics/raster/replay/paint_canvas/src/svg_filter_graph.rs; crates/graphics/raster/replay/paint_canvas/src/replay.rs",
           "note": "external and local-subtree effect identities, resolved bitmap frames, stable-feature EXIF orientation (including oriented dimensions/pixels), fixed-sRGB output, all preserveAspectRatio mappings, primitive/filter-region cropping, exact ImagePaintFilter kHigh sampling (Mitchell for strict two-axis enlargement, linear plus linear mipmaps otherwise) and transparent-black missing/failure behavior are retained; resolved local subtrees remain typed and explicitly unsupported at their missing PaintRecord boundary rather than being substituted with an external bitmap"
         },
         {
@@ -26055,7 +26055,7 @@
     },
     {
       "entity": "NinePieceImagePainter",
-      "package": "layout_fragment/prepaint/paint_record",
+      "package": "layout_fragment/paint_properties/paint_record",
       "path": "third_party/blink/renderer/core/paint/nine_piece_image_painter.cc",
       "mappings": [
         {
@@ -26064,7 +26064,7 @@
             [23, 176],
             [180, 244]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/prepaint/src/nine_piece_image_grid.rs; crates/paint/paint_record/src/nine_piece_image_painter.rs; crates/graphics/raster/replay/paint_canvas/src/commands.rs; crates/graphics/raster/replay/paint_canvas/src/replay.rs; crates/compositor/compositor/src/runtime/paint/record.rs",
+          "rust": "crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/prepaint/paint_properties/src/grid.rs; crates/paint/paint_record/src/nine_piece_image_painter.rs; crates/graphics/raster/replay/paint_canvas/src/commands.rs; crates/graphics/raster/replay/paint_canvas/src/replay.rs; crates/compositor/compositor/src/runtime/paint/record.rs",
           "note": "the Rust boundary preserves StyleImage loaded/renderable state, forced image orientation, native and CSS image sizes, resolution scale, slice/width/outset/rule data, generated shaders and dynamic-range limit; painting pixel-snaps the destination grid, retains side filtering, computes identical stretch/repeat/round/space tile parameters, and records oriented image draws or generated-image pieces while preserving Chromium's pending-image fallback semantics"
         },
         {
@@ -26103,7 +26103,7 @@
     },
     {
       "entity": "NinePieceImageGrid",
-      "package": "layout_fragment/prepaint/paint_record",
+      "package": "layout_fragment/paint_properties/paint_record",
       "path": "third_party/blink/renderer/core/paint/nine_piece_image_grid.cc",
       "mappings": [
         {
@@ -26112,7 +26112,7 @@
             [15, 75],
             [79, 383]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/paint_input.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/paint/prepaint/src/nine_piece_image_grid.rs; crates/paint/prepaint/src/nine_piece_geometry.rs; crates/paint/paint_record/src/nine_piece_image_painter.rs",
+          "rust": "crates/layoutng/layout_fragment/src/paint_input.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/paint/prepaint/paint_properties/src/grid.rs; crates/paint/prepaint/paint_properties/src/nine_piece.rs; crates/paint/paint_record/src/nine_piece_image_painter.rs",
           "note": "Layout retains number, auto, length-percentage and calculated border-image widths until the pixel-snapped paint area is known; NinePieceImageGrid then resolves and LayoutUnit-quantizes slices and widths, applies side inclusion and CSS overconstraint scaling, snaps abutting edges with starting-edge precedence, and computes the same corner, edge and middle source/destination/tile data"
         },
         {
@@ -26128,7 +26128,7 @@
     },
     {
       "entity": "NinePieceImageGrid",
-      "package": "layout_fragment/prepaint/paint_record",
+      "package": "layout_fragment/paint_properties/paint_record",
       "path": "third_party/blink/renderer/core/paint/nine_piece_image_grid.h",
       "mappings": [
         {
@@ -26136,7 +26136,7 @@
           "lines": [
             [22, 117]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/prepaint/src/nine_piece_image_grid.rs",
+          "rust": "crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/prepaint/paint_properties/src/grid.rs",
           "note": "the nine-piece enumeration, draw-info contract, edge scale semantics, side-aware constructor state and per-piece dispatch are represented by the typed Rust grid"
         },
         {
@@ -26224,7 +26224,7 @@
             [44, 58],
             [61, 98]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/layoutng/layout_fragment/src/fragment_tree.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs",
+          "rust": "crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/layoutng/layout_fragment/src/fragment_tree.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/prepaint/paint_properties/src/mask.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs",
           "note": "Layout exports Chromium's object-wide maximum CSS mask region for boxes, fragmented inline line bounds and SVGForeignObject, including no-clip self-painting descendants and mask-box-image outsets; PrePaint applies the fragment paint offset, uses that exact region for MaskClip, leaves no-clip layers unclipped, and retains the existing SVG resource/visual-bounds path for ordinary SVG children"
         },
         {
@@ -26256,7 +26256,7 @@
           "lines": [
             [19, 29]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/fragment_tree.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs",
+          "rust": "crates/layoutng/layout_fragment/src/fragment_tree.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/prepaint/paint_properties/src/mask.rs",
           "note": "the static mask-bounds query maps to the retained FragmentPaintRect boundary and PaintTreeNode::ResolvedMaskClipRect"
         },
         {
@@ -26353,7 +26353,7 @@
             [16, 19],
             [21, 34]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/boundary_types.rs; crates/layoutng/layout_fragment/src/fragment_geometry_export.rs; crates/layoutng/layout_fragment/src/fragment_paint_population.rs; crates/layoutng/layout_fragment/src/fragment_tree.rs; crates/layoutng/layout_fragment/src/pre_paint_revision.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/paint_record/src/box_fragment_painter.rs",
+          "rust": "crates/layoutng/layout_fragment/src/boundary_types.rs; crates/layoutng/layout_fragment/src/fragment_geometry_export.rs; crates/layoutng/layout_fragment/src/fragment_paint_population.rs; crates/layoutng/layout_fragment/src/fragment_tree.rs; crates/layoutng/layout_fragment/src/pre_paint_revision.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/paint_record/src/box_fragment_painter.rs",
           "note": "Layout calls PhysicalBoxFragment::AddSelfOutlineRects with the exact style selected for painting, retains the source vector plus LayoutOutlineInfo width/offset, and PrePaint applies the resident paint offset and joins inline occurrences. Paint returns on authoritative empty geometry and records the exact single- or multi-rect outline; source-less fixtures alone retain the border-box fallback."
         },
         {
@@ -26386,7 +26386,7 @@
             [20, 30],
             [34, 42]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/boundary_types.rs; crates/layoutng/layout_fragment/src/fragment_geometry_export.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/paint_record/src/box_fragment_painter.rs",
+          "rust": "crates/layoutng/layout_fragment/src/boundary_types.rs; crates/layoutng/layout_fragment/src/fragment_geometry_export.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/paint_record/src/box_fragment_painter.rs",
           "note": "The borrowed fragment/display-client painter contract is split across the immutable fragment boundary, retained PrePaint node and BoxFragmentPainter. The exact style-to-use outline geometry and source OutlineInfo metrics are retained before the source fragment lifetime boundary."
         },
         {
@@ -26469,7 +26469,7 @@
             [21, 168],
             [169, 170]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/layoutng/layout_fragment/src/text_paint_export.rs; crates/layoutng/layout_fragment/src/boundary_types.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/paint_auto_dark_mode.rs; crates/paint/paint_record/src/text_decoration_painter.rs; crates/paint/paint_walk/src/paint_layer_painter.rs",
+          "rust": "crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/layoutng/layout_fragment/src/text_paint_export.rs; crates/layoutng/layout_fragment/src/boundary_types.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/paint_auto_dark_mode.rs; crates/paint/paint_record/src/text_decoration_painter.rs; crates/paint/paint_walk/src/paint_layer_painter.rs",
           "note": "Layout retains the parent decoration style, compressed wrapper metrics and shaped U+3042-based emphasis mark; PrePaint owns the wrapper scale/skew transform; paint_walk now restores that transform after child text and self-outline before BoxFragmentPainter records underline/overline, emphasis and line-through in source order. Combined-text decoration clipping remains deliberately empty, vertical writing uses the line-relative transform, and emphasis colors use Chromium's foreground PaintAutoDarkMode LAB inversion."
         },
         {
@@ -26515,7 +26515,7 @@
           "lines": [
             [22, 115]
           ],
-          "rust": "crates/layoutng/layoutng_foundation/base/src/layout_features/runtime_enabled_features.rs; crates/layoutng/layout_fragment/src/boundary_types.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/layoutng/layout_algo_svg/src/svg_viewport.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/paint_record/src/paint_auto_dark_mode.rs; crates/paint/paint_record/src/svg_root_painter.rs; crates/paint/paint_record/src/svg_shape_painter.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/text_decoration_painter.rs; crates/paint/paint_walk/src/paint_layer_painter.rs",
+          "rust": "crates/layoutng/layoutng_foundation/base/src/layout_features/runtime_enabled_features.rs; crates/layoutng/layout_fragment/src/boundary_types.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/layoutng/layout_algo_svg/src/svg_viewport.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/paint_record/src/paint_auto_dark_mode.rs; crates/paint/paint_record/src/svg_root_painter.rs; crates/paint/paint_record/src/svg_shape_painter.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/text_decoration_painter.rs; crates/paint/paint_walk/src/paint_layer_painter.rs",
           "note": "Layout retains SVG viewport/content-transform, document-root identity and the test-only inline pixel-snapping adjustment feature; PrePaint builds the pixel-snapped border-box transform with document-root scaling, the inline root's uniform/non-uniform fit decision, and the local-to-border-box transform. SVGRootPainter gates the shared retained child walk on the pixel-snapped viewport, empty viewport/viewBox and descendant-painting state, while paint_walk preserves ordinary SVG child order and PaintLayer handling for foreignObject. The stable SVG-size auto-dark scope is derived into every descendant PaintStyle snapshot: roots larger than the unzoomed 64px threshold pause solid/SVG-shader filtering, while a nested icon-sized SVG root can re-enable it; independently classified bitmap/generated images deliberately ignore the container pause."
         },
         {
@@ -26538,7 +26538,7 @@
           "lines": [
             [21, 41]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/boundary_types.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/paint_record/src/svg_root_painter.rs",
+          "rust": "crates/layoutng/layout_fragment/src/boundary_types.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/paint_record/src/svg_root_painter.rs",
           "note": "the SVG-root painter contract is split along existing package ownership: retained viewport input, pixel-snapped transform construction and the root-specific replaced-content subtree gate"
         },
         {
@@ -26772,7 +26772,7 @@
     },
     {
       "entity": "FragmentData",
-      "package": "layout_fragment/prepaint/paint_model",
+      "package": "layout_fragment/prepaint_data/prepaint/paint_model",
       "path": "third_party/blink/renderer/core/paint/fragment_data.cc",
       "mappings": [
         {
@@ -26781,7 +26781,7 @@
             [16, 143],
             [164, 206]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/fragment_data.rs; crates/layoutng/layout_fragment/src/layout_sticky_constraints.rs; crates/layoutng/layoutng/src/internal/layout_box_model_object.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/paint_model/src/paint_property_tree.rs",
+          "rust": "crates/layoutng/layout_fragment/src/fragment_data.rs; crates/layoutng/layout_fragment/src/layout_sticky_constraints.rs; crates/layoutng/layoutng/src/internal/layout_box_model_object.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/paint_model/src/paint_property_tree.rs; crates/paint/prepaint/prepaint_data/src/fragment.rs",
           "note": "FragmentData owns paint offsets, unique ids, the first-fragment PaintLayer and sticky-axis constraints, including layer-replacement cleanup and GC tracing. Rechrom's resident PaintTreeNode and retained PaintPropertyNodeStore carry the source ObjectPaintProperties and pre/content property states. FragmentDataList retains the inline head plus managed additional entries with the same append, shrink, access and size invariants."
         },
         {
@@ -26797,7 +26797,7 @@
     },
     {
       "entity": "FragmentData",
-      "package": "layout_fragment/prepaint/paint_model",
+      "package": "layout_fragment/prepaint_data/prepaint/paint_model",
       "path": "third_party/blink/renderer/core/paint/fragment_data.h",
       "mappings": [
         {
@@ -26805,7 +26805,7 @@
           "lines": [
             [28, 272]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/fragment_data.rs; crates/layoutng/layout_fragment/src/layout_sticky_constraints.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/paint_model/src/paint_property_tree.rs; crates/paint/paint_model/src/cull_rect.rs",
+          "rust": "crates/layoutng/layout_fragment/src/fragment_data.rs; crates/layoutng/layout_fragment/src/layout_sticky_constraints.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/paint_model/src/paint_property_tree.rs; crates/paint/paint_model/src/cull_rect.rs; crates/paint/prepaint/prepaint_data/src/fragment.rs",
           "note": "The fragment/list ownership contract, rare-data allocation and tracing, paint offset, stable id, PaintLayer, sticky constraints and list operations are represented directly. Object paint-property slots, local/content property states and cull rectangles live on Rechrom's resident per-fragment PaintTreeNode and retained property store, preserving the source lifetime and paint-walk behavior across the package boundary."
         },
         {
@@ -27112,7 +27112,7 @@
             [63, 72],
             [83, 84]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/fragment_tree.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/layoutng/layout_fragment/src/pre_paint_revision.rs; crates/layoutng/layout_fragment/src/retained_paint_refresh.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs",
+          "rust": "crates/layoutng/layout_fragment/src/fragment_tree.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/layoutng/layout_fragment/src/pre_paint_revision.rs; crates/layoutng/layout_fragment/src/retained_paint_refresh.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs",
           "note": "Fragment paint data retains the filter reference box and optional filter viewport in their stitched local coordinate space. Layout snapshots the same PaintLayer-derived values, retained revisions compare them, refresh preserves them, and PrePaint consumes them when building filter effect nodes; None remains meaningful for the viewport."
         },
         {
@@ -27250,7 +27250,7 @@
             [163, 172],
             [173, 192]
           ],
-          "rust": "crates/style/style/src/svg_paint_server.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/prepaint/src/paint_shader_resolver.rs; crates/paint/paint_record/src/svg_shape_painter.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/text_decoration_painter.rs; crates/graphics/raster/replay/paint_canvas/src/replay.rs",
+          "rust": "crates/style/style/src/svg_paint_server.rs; crates/layoutng/layout_fragment/src/paint_style_export.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/prepaint/paint_properties/src/shader.rs; crates/paint/paint_record/src/svg_shape_painter.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/text_decoration_painter.rs; crates/graphics/raster/replay/paint_canvas/src/replay.rs",
           "note": "Document-owned SVG resource resolution, fill/stroke admission, context-fill/context-stroke substitution, fallback colors, opacity, gradient/pattern shader application and reference-box selection are frozen into immutable style/fragment inputs. Resource shaders retain whether their source element belongs to an HTML canvas fallback subtree; privacy-preserving shape, glyph and text-decoration paints reject outside resources, use the authored solid fallback, and recursively sanitize nested pattern/mask graphs before Raster. Resource shaders carry no separate solid-color modulation and quantize their common fill/stroke opacity through an eight-bit alpha channel, while solid fallbacks retain float opacity. Solid fill/stroke and context paint colors use the consuming style's visited state, replace only RGB from the visited paint, retain unvisited alpha for history privacy, and then apply the consuming fill/stroke opacity. Marker context paint servers now pre-multiply the inverse accumulated marker and descendant transform, matching ResolveContextTransform instead of transforming the context shader twice. SVG gradient uses retain the client AutoDarkMode state and combine it with the referenced gradient resource's ForceDark state before Raster applies Chromium's background-role LAB filter to every stop; patterns deliberately ignore that flag like LayoutSVGResourcePattern. Local SVG-mask primitives retain color-interpolation: linearRGB through the immutable graph, and Raster installs Chromium's per-draw sRGB-to-linear color filter for both solid colors and resource shaders."
         },
         {
@@ -27284,7 +27284,7 @@
             [51, 55],
             [58, 59]
           ],
-          "rust": "crates/style/style/src/svg_paint_server.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/prepaint/src/paint_shader_resolver.rs; crates/paint/paint_record/src/svg_shape_painter.rs",
+          "rust": "crates/style/style/src/svg_paint_server.rs; crates/layoutng/layout_fragment/src/paint_input.rs; crates/paint/prepaint/paint_properties/src/shader.rs; crates/paint/paint_record/src/svg_shape_painter.rs",
           "note": "The fill/stroke mode, visibility tests, prepared color or shader result, context-paint resolution and context-transform adjustment are represented by the immutable shape/marker paint style and SVGShapePainter's server-resolution helper rather than a separate mutable flags wrapper."
         },
         {
@@ -27364,7 +27364,7 @@
             [497, 599],
             [603, 640]
           ],
-          "rust": "crates/layoutng/layout_algo_replaced/src/layout_replaced.rs; crates/layoutng/layout_fragment/src/fragment_tree.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/layoutng/layout_fragment/src/retained_paint_refresh.rs; crates/layoutng/layout_fragment/src/pre_paint_revision.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/paint_walk/src/phase.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/paint_auto_dark_mode.rs; crates/paint/paint_record/src/box_decoration_data.rs; crates/paint/paint_record/src/box_border_painter.rs; crates/paint/paint_record/src/scrollable_area_painter.rs; crates/paint/paint_record/src/selection_bounds_recorder.rs; crates/paint/paint_record/src/html_canvas_painter.rs; crates/paint/paint_record/src/video_painter.rs",
+          "rust": "crates/layoutng/layout_algo_replaced/src/layout_replaced.rs; crates/layoutng/layout_fragment/src/fragment_tree.rs; crates/layoutng/layout_fragment/src/fragment_property_export.rs; crates/layoutng/layout_fragment/src/retained_paint_refresh.rs; crates/layoutng/layout_fragment/src/pre_paint_revision.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/paint_walk/src/phase.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/paint_auto_dark_mode.rs; crates/paint/paint_record/src/box_decoration_data.rs; crates/paint/paint_record/src/box_border_painter.rs; crates/paint/paint_record/src/scrollable_area_painter.rs; crates/paint/paint_record/src/selection_bounds_recorder.rs; crates/paint/paint_record/src/html_canvas_painter.rs; crates/paint/paint_record/src/video_painter.rs",
           "note": "Replaced elements use the resident fragment/property tree for paint offsets, content transforms and overflow clips, then dispatch immutable image, canvas and video content through their specialized recorders. Background, mask, outline, decoration, shadow, theme, border, resizer and scroll-hit-test work is shared with BoxFragmentPainter. Selection-drag admission now consumes the exact exported LayoutReplaced selection state, and the exact LocalSelectionVisualRect (including multi-fragment inline geometry) participates in culling, cached background-role automatically darkened selection-tint recording and selection-handle metadata. Retained paint refresh and pre-paint input comparison include both values."
         },
         {
@@ -27953,7 +27953,7 @@
         {
           "status": "translated",
           "lines": [[72, 73], [80, 93], [97, 100], [150, 183]],
-          "rust": "crates/paint/paint/src/link_highlight_impl.rs; crates/browser/browser/src/page/lifecycle/link_highlight.rs; crates/animation/src/compositor_animations.rs",
+          "rust": "crates/paint/paint/src/link_highlight_impl.rs; crates/browser/browser/src/page/lifecycle/link_highlight.rs; crates/animation/css/compositor_planning/src/engine.rs",
           "note": "The page owns the target lifetime and schedules the minimum visible interval plus the 100 ms ease fade. Paint binds the primary opacity effect and the compositor runs the float curve."
         },
         {
@@ -28076,7 +28076,7 @@
             [1027, 1057],
             [1058, 1069]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/outline_geometry.rs; crates/layoutng/layout_fragment/src/fragment_geometry_export.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/paint_auto_dark_mode.rs; crates/graphics/raster/replay/paint_canvas/src/replay.rs",
+          "rust": "crates/layoutng/layout_fragment/src/outline_geometry.rs; crates/layoutng/layout_fragment/src/fragment_geometry_export.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/paint_record/src/box_fragment_painter.rs; crates/paint/paint_record/src/paint_auto_dark_mode.rs; crates/graphics/raster/replay/paint_canvas/src/replay.rs",
           "note": "The supported rectangular subset preserves Chromium's zoom-adjusted focus-ring width/offset used for ink overflow, per-axis negative outline-offset clamp, union of expanded outline rectangles, exact exported OutlineInfo width/offset, inline-continuation aggregation, one outline recording scope, ordinary single/multi-rectangle solid and double rings and background-role automatic darkening. Single rectangles also preserve resolved border radii and the rounded dashed/dotted side clips; generic image-map focus paths preserve the auto-style guard, source color, zoomed width, corner effect and automatic darkening. Layout's OutlineOutsetExtent is a direct translation for normal and auto outlines. This mapping does not claim the unsupported style/focus/border-shape branches listed below."
         },
         {
@@ -28278,7 +28278,7 @@
     },
     {
       "entity": "ObjectPaintProperties",
-      "package": "paint_model/prepaint",
+      "package": "paint_model/prepaint_data/paint_properties",
       "path": "third_party/blink/renderer/core/paint/object_paint_properties.h",
       "mappings": [
         {
@@ -28306,7 +28306,7 @@
             [502, 551],
             [576, 592]
           ],
-          "rust": "crates/paint/paint_model/src/paint_property_tree.rs; crates/paint/prepaint/src/pre_paint_tree_walk.rs; crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs",
+          "rust": "crates/paint/paint_model/src/paint_property_tree.rs; crates/paint/prepaint/prepaint/src/walk.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/prepaint/prepaint_data/src/slots.rs",
           "note": "PaintPropertyNodeStore is the retained ObjectPaintProperties owner: fragment owner plus role names one transform/scroll/effect/clip slot, update preserves entity identity and reports the maximum Chromium change category, and finish removes unseen slots as node-add/remove. The supported transform, CSS transform, perspective, replaced-content, scroll, ordinary effect/filter/mask, scrollbar effect and clip roles mirror the source hierarchy; CSS transform roles are built outside-to-inside. Store/type iteration, direct transform-and-origin/opacity updates, getters and ordinary create-or-update semantics are resident, with immutable snapshots replacing in-place mutation while cached artifact references are rebound to current nodes."
         },
         {

@@ -188,7 +188,7 @@ and [PlaybackToMemory](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b
 
 [SoftwareRenderer::DrawPictureQuad](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/components/viz/service/display/software_renderer.cc#L393-L430)
 owns the pass geometry, opacity and clip. The display supplies a separate
-`IDisplayListEngine` to its backend constructor. The backend lends that
+`IDisplayListEngine` to `PicturePlaybackEngine::new`. Picture playback lends that
 instance to `ReplayDisplayItemListIntoTranslatedTarget` for both the outer
 list and scrolling children. The [display test](../../browser/browser/src/display_engines/picture_tests.rs)
 renders an aggregate without creating a Page. Standalone `RasterizePaintOps*`,

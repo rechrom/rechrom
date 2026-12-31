@@ -249,6 +249,7 @@ impl<'d> StyleResolver<'d, '_> {
                 attribute_name,
                 "width" | "height" | "border" | "vspace" | "hspace" | "align" | "valign"
             ),
+            "video" => matches!(attribute_name, "width" | "height"),
             "iframe" => matches!(attribute_name, "width" | "height" | "align" | "frameborder"),
             _ => false,
         }
@@ -525,27 +526,10 @@ impl<'d> StyleResolver<'d, '_> {
                     return;
                 }
                 "size" => {
-                    let size = value
-                        .trim()
-                        .parse::<i32>()
-                        .ok()
-                        .map(|value| value.clamp(1, 7));
-                    let keyword = match size {
-                        Some(1) => Some("x-small"),
-                        Some(2) => Some("small"),
-                        Some(3) => Some("medium"),
-                        Some(4) => Some("large"),
-                        Some(5) => Some("x-large"),
-                        Some(6) => Some("xx-large"),
-                        Some(7) => Some("xxx-large"),
-                        _ => None,
-                    };
-                    if let Some(keyword) = keyword {
-                        self.AddPresentationAttributeProperty(
-                            properties,
-                            CSSPropertyID::kFontSize,
-                            keyword,
-                        );
+                    if let Some(keyword) =
+                        dom::persistent_document::CssValueFromFontSizeNumber(value.as_bytes())
+                    {
+                        self.SetLonghandProperty(properties, CSSPropertyID::kFontSize, keyword);
                     }
                     return;
                 }
@@ -613,8 +597,9 @@ impl<'d> StyleResolver<'d, '_> {
             }
         }
 
-        if element_name == "img" {
-            // cpp: core/html/html_image_element.cc
+        if matches!(element_name, "img" | "video") {
+            // cpp: core/html/media/html_video_element.cc:318-340 and
+            // core/html/html_image_element.cc
             // HTMLImageElement::CollectStyleForPresentationAttribute: each of
             // width/height also maps both attributes to `aspect-ratio: auto
             // w / h` (HTMLElement::ApplyAspectRatioToStyle) when the other one
@@ -646,6 +631,12 @@ impl<'d> StyleResolver<'d, '_> {
                     }
                     return;
                 }
+                _ => {}
+            }
+        }
+
+        if element_name == "img" {
+            match attribute_name {
                 "vspace" => {
                     length(self, CSSPropertyID::kMarginTop, true, true);
                     length(self, CSSPropertyID::kMarginBottom, true, true);

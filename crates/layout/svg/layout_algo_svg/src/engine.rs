@@ -524,22 +524,12 @@ fn SvgPaintGeometry(
     Option<gfx::RectF>,
 ) {
     match object.RuntimeClass() {
-        // LayoutSVGShape::LocalSVGTransform (the element's CalculateTransform
-        // over its style transform, layout_svg_shape.cc UpdateSVGLayout). As
-        // PaintPropertyTreeBuilder's NeedsTransformForSVGChild, an identity
-        // transform needs no SVG local Transform node.
-        LayoutObjectClass::SvgShape => {
-            let transform = SvgLocalToParentTransform(object);
-            (
-                (!transform.IsIdentity()).then(|| crate::svg_viewport::Matrix(transform)),
-                None,
-                Some(crate::svg_resources::DecoratedBoundingBox(object)),
-            )
-        }
-        // LayoutSVGImage::LocalSVGTransform and
-        // VisualRectInLocalSVGCoordinates (its object bounding box,
-        // layout_svg_image.h).
-        LayoutObjectClass::SvgImage => {
+        // LayoutSVGText owns the transform for its whole subtree, just as
+        // shapes and images own theirs. Only the inline text runs are excluded
+        // by NeedsTransformForSVGChild. Keep the visual rect in local space.
+        // core/layout/svg/layout_svg_text.cc:267-280,329-337 and
+        // core/paint/paint_property_tree_builder.cc:1215-1228,1263-1286.
+        LayoutObjectClass::SvgShape | LayoutObjectClass::SvgImage | LayoutObjectClass::SvgText => {
             let transform = SvgLocalToParentTransform(object);
             (
                 (!transform.IsIdentity()).then(|| crate::svg_viewport::Matrix(transform)),

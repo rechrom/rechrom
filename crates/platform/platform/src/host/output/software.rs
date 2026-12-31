@@ -3,7 +3,7 @@ use super::{
     FrameLease, FrameRequest, Lease, OutputDevice, OutputFrame, OutputSize, Presentation, Rect,
     SwapAck,
 };
-pub use renderer::{HostPixelStorage, PixelFormat};
+pub use render_contracts::{HostPixelStorage, PixelFormat};
 use memory_allocator::MemoryAllocator;
 use std::io;
 

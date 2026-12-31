@@ -30,13 +30,65 @@ was 112,174 bytes. The full default probe shrank by only 6,664 bytes.
 
 ## The assembly contract
 
-**Use one ownership tree for interfaces, constructors, packages and modules.**
-Draw it before moving files. At every branch, the parent holds a direct
-child through `IXxxEngine`. The default `XxxEngine` is the base for the next
-level. Give it one `new(...)` that takes its direct children as already
-constructed instances through their interfaces. Build bottom up. At runtime,
-the parent decides which child to call, in what order, with which borrowed
-state, and how to handle failure and teardown.
+**Prefer one `new(...)` per base wherever children can vary independently.**
+Draw the ownership tree before moving files. At each branch, ask what a
+caller should be able to replace and how long that choice should live.
+Use the following defaults as far down the tree as those choices go.
+
+1. **Build from the leaves up.** The embedding may choose all the concrete
+   implementations in one place. A base normally receives its direct
+   children as live instances and stores them for their intended lifetime.
+   Pass the assembled base to its parent through its interface. Aim to
+   replace a grandchild without changing the grandparent's workflow or API.
+2. **Call the selected instances through their interfaces.** The local base
+   owns the order, borrowed inputs, skip decisions, failure recovery and
+   teardown. Fast paths and retries use the same selected instances. Keep
+   default selection in assembly. Prefer routing `Default` through `new(...)`.
+   A stateless leaf can be a unit value. Shared data and private helpers
+   need no engine constructor.
+3. **Trace the direction of each call.** A parent calls a child through a
+   trait object or a generic trait bound. The nearest common parent routes
+   work between siblings. For feedback, return a value or use a narrow
+   output interface that the caller supplies. Keep each engine's internal
+   state private and follow the [data-flow rules](../../../AGENTS.md#16-data-flow-rules)
+   in both directions.
+
+**Adapt the pattern to the actual lifetime.** For example, a display keeps
+its window renderer across frames. To isolate thumbnail storage, the
+[embedding](../../../crates/browser/browser/src/display_engines.rs) supplies
+`create_copy_renderer` once. The [thumbnail path](../../../crates/browser/browser_app/src/display/tab_frames.rs)
+calls it for each copy. The embedding still chooses the implementation.
+
+When departing from the default, briefly explain why the design fits,
+who controls the choice and how to verify it. If an intended replacement
+is still blocked, record that gap in the status table.
+
+### Trace three levels of renderer assembly
+
+The [browser display](../../../crates/browser/browser/src/display_engines.rs)
+chooses the defaults. Read the table from the bottom up for construction
+and from the top down for execution.
+
+| Base and constructor | Direct children | Decisions the base keeps |
+| --- | --- | --- |
+| [`RendererEngine::new`](../../../crates/renderer/renderer/src/engine.rs) | `IOcclusionEngine`, `IDirectRendererEngine<T>` | Validate the target before culling, then draw the same aggregate |
+| [`DirectRendererEngine::new`](../../../crates/renderer/direct/direct_renderer/src/engine.rs) | `B: RendererBackend`, `IRenderPassPlanningEngine`, `IQuadOrderEngine` | Decide which passes need backings, when to skip and when to abort |
+| [`SoftwareRenderer::new`](../../../crates/renderer/software/software_renderer/src/engine.rs) | `IPicturePlaybackEngine`, `IRenderPassFilterEngine`, `IVideoSamplingEngine` | Bind the target, flush the draw queue and invalidate retained pixels on failure |
+
+During a draw, the direct renderer lends the quad walk a
+[`QuadSink`](../../../crates/renderer/render_contracts/src/engines.rs).
+The walk emits indices and optional fragments. The direct renderer's
+closure applies the scissor and calls the selected backend. The walk
+needs no reference to the backend or the direct renderer.
+
+**Verify each level from the real caller.** Follow a constructor argument
+to its stored field, then to a production call and an observable result.
+The [display tests](../../../crates/browser/browser/src/display_engines/tests.rs)
+replace the planner for a 4 × 2 pass and observe its 8 × 4 backing during
+both retention and filtering. A filter failure triggers cache cleanup.
+The retry uses the same Picture list and the next submission exercises a
+backdrop filter. This checks that the supplied instances control execution
+across levels and updates.
 
 ### Worked example — inject the widget's children
 
@@ -146,9 +198,10 @@ move alone proves only the new location.
    state, normal and incremental calls, error handling and teardown together.
    Check for bypasses in callbacks, retries, caches and default constructors.
    Keep the default composition working throughout.
-4. **Prove the replacement.** Inject an observable implementation through
-   the public constructor. Drive it from the real parent. Check results,
-   ordering, identity and release. Update the affected rows with evidence.
+4. **Prove the replacement you claim.** Where both a branch and a nested
+   child are replaceable, exercise them independently through the public
+   API. Check results, ordering, identity and release from the real caller.
+   Update the affected rows with [execution evidence](#trace-three-levels-of-renderer-assembly).
 5. **Measure and hand off.** Compare equivalent builds and list the unresolved
    edges. Refresh the full table before a handoff or when asked for the big
    picture. Pick the next cut from the remaining red and yellow rows.
@@ -427,8 +480,8 @@ implementation `XxxEngine`. Keep a child's dependencies in its own
 constructor. A caller that accepts `IDrawEngine` never needs a separate
 quad parameter just because one implementation uses quads.
 
-Use `new(...)` for the chosen **instances**. Let `Default` assemble the
-normal set through the same path. Keep a required child replaceable. Use
+Prefer `new(...)` for the chosen **instances** and let `Default` assemble
+the normal set through the same path. Keep a required child replaceable. Use
 `Option` only where absence has defined behavior. For example, a compositor
 without input still draws and returns an unhandled gesture disposition.
 Replacing a required viewport and omitting input are different operations.
@@ -578,10 +631,11 @@ directories and Rust filenames for the branch being changed. Mark completed
 moves, pending moves and any deliberate exceptions. A working injection
 path alone gives no evidence that a package or file moved.
 
-Show the package dependencies behind each changed branch. Distinguish
-the package that selects a concrete child from the engine that receives
-and calls it. Include the capability each package gives its caller.
-Label grouping directories, engine packages, shared packages and private
+Show the package dependencies behind each changed branch. Identify who
+selects the implementation, how the parent receives it, how long it lives
+and which interface the parent calls. Show any feedback path and what the
+child can send through it. Include the capability each package gives its
+caller. Label grouping directories, engine packages, shared packages and private
 modules as in the [Style example](#worked-example-with-style).
 
 Use one row per responsibility, indented by ownership. Track runtime
@@ -786,11 +840,14 @@ For the next engine, repeat the following comparison.
 ```text
 Work on <engine> at <revision>. Trace <operation> in Rechrom and Chromium.
 Draw the nested I…Engine tree. Map each slot to its default implementation,
-parent new(...) call, directory, crate, modules and resident state.
+assembly site, directory, crate, modules and resident state.
 Send the full traffic-light table before editing. Pick a concrete coupling.
-Inject live instances via one new(...) per parent. Keep the real workflow,
-default behavior, object identity, failure handling and teardown in place.
-Prove substitution from the real caller, including a second update.
+Prefer bottom-up injection via one new(...) per base with replaceable children.
+Explain exceptions in terms of ownership, lifetime and caller choice.
+Trace calls through stored interfaces and identify narrow feedback paths.
+Keep sibling coordination, failure handling and teardown with the local base.
+Preserve default behavior and object identity. Verify the replacements
+you claim from the real caller, including a second update where applicable.
 Report changed rows after each cut. Send the full table periodically,
 before changing branches, on request and at handoff. Give evidence and gaps.
 Compare the base, smallest working composition and all defaults in bytes.

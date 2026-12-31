@@ -1,0 +1,28 @@
+[package]
+name = "software_renderer"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+video_sampling = { path = "../video_sampling" }
+browser_tracing = { path = "../../../base/tracing" }
+render_contracts = { path = "../../render_contracts" }
+bytemuck = "1.24"
+viz_common = { path = "../../../viz/viz_common" }
+# ui/gfx values.
+gfx = { path = "../../../base/gfx" }
+# cc/base MathUtil: software_renderer.cc includes cc/base/math_util.h
+# (components/viz/service/BUILD.gn depends on //cc/base).
+cc_base = { path = "../../../compositor/cc_base" }
+foundation = { path = "../../../base/foundation" }
+skia = { path = "../../../base/skia" }
+pass_filters = { path = "../pass_filters" }
+picture_playback = { path = "../picture_playback" }
+software_contracts = { path = "../software_contracts" }
+viz = { path = "../../../viz/viz" }
+raster = { path = "../../../graphics/raster/raster" }
+
+[features]
+default = []
+compose_work_profile = []
+metal_surface = ["skia/browser_gpu_metal"]

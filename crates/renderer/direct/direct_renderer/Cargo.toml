@@ -1,0 +1,13 @@
+[package]
+name = "direct_renderer"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+gfx = { path = "../../../base/gfx" }
+render_pass_planning = { path = "../render_pass_planning" }
+viz = { path = "../../../viz/viz" }
+viz_common = { path = "../../../viz/viz_common" }
+browser_tracing = { path = "../../../base/tracing" }
+quad_order = { path = "../quad_order" }
+render_contracts = { path = "../../render_contracts" }

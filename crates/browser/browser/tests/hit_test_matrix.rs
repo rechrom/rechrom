@@ -77,7 +77,7 @@ fn fixture(body: &str) -> Page {
     }
     assert!(!page.IsLoading());
     let mut pixels = vec![0; 320 * 200];
-    page.PaintInto(320, 200, 1.0, &mut pixels, renderer_skia::PixelFormat::Rgba8888, 320)
+    page.PaintInto(320, 200, 1.0, &mut pixels, software_renderer::PixelFormat::Rgba8888, 320)
         .unwrap();
     page
 }

@@ -20,7 +20,7 @@ javascript = { path = "../../script/javascript" }
 paint_input_types = { path = "../../layout/paint_input_types" }
 memory_allocator = { path = "../../base/memory_allocator" }
 foundation = { path = "../../base/foundation" }
-renderer = { path = "../../renderer/renderer" }
+render_contracts = { path = "../../renderer/render_contracts" }
 raster = { path = "../../graphics/raster/raster" }
 style_values = { path = "../../base/style_values" }
 media = { path = "../../media/media" }

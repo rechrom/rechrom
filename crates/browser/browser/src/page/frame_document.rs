@@ -13,7 +13,8 @@ impl FrameDocument {
     ) -> DocumentEngines {
         let style = self.style.as_ref().map(|s| s.for_document(&document.borrow()));
         let layout = self.layout.as_ref().map(|l| l.for_document(allocator));
-        DocumentEngines::new(document, style, layout)
+        let animation = self.animation_engine.borrow().for_document();
+        DocumentEngines::new(document, style, layout, animation)
     }
 }
 
@@ -66,11 +67,6 @@ pub(crate) struct FrameDocument {
         RefCell<std::collections::VecDeque<interaction::output::PreparedFormSubmission>>,
     /// FileChooser directory requests of this Document's file inputs.
     pub(super) directory_drop_requests: RefCell<HashMap<u64, u64>>,
-    /// LazyLoadImageObserver's retained HTML image candidates.
-    /// DocumentResourceFetcher announces loader monitoring transitions;
-    /// lifecycle visibility checks must not rediscover them with a
-    /// document-wide geometry walk.
-    pub(super) lazy_image_nodes: RefCell<std::collections::HashSet<u64>>,
     /// HTMLVideoElement's original decoded planes. Layout and software
     /// Paint consume the separate PaintImage fallback; Browser retains this
     /// producer value for VideoFrameSubmitter/compositor publication.
@@ -87,7 +83,7 @@ pub(crate) struct FrameDocument {
     #[cfg(test)]
     pub(super) full_layout_lifecycles: Cell<usize>,
     /// DocumentAnimations / DocumentTimeline.
-    pub(super) animation_engine: RefCell<animation::AnimationEngine>,
+    pub(super) animation_engine: RefCell<Box<dyn animation::IAnimationEngine>>,
     /// The Document's animations running on the compositor
     /// (CompositorAnimations), keyed by animation and target property.
     pub(super) compositor_driven_animations: RefCell<
@@ -121,6 +117,7 @@ impl FrameDocument {
         document: Rc<dyn document::engine::IDocumentEngine>,
         style: Option<Rc<dyn PageStyle>>,
         layout: Option<Rc<dyn PageLayout>>,
+        animation: Box<dyn animation::IAnimationEngine>,
         view: Rc<super::local_frame::LocalFrameView>,
     ) -> Self {
         let connected_resources =
@@ -131,7 +128,7 @@ impl FrameDocument {
             discovered_style_image_revision: Cell::new(0),
             #[cfg(test)]
             full_layout_lifecycles: Cell::new(0),
-            animation_engine: RefCell::new(animation::AnimationEngine::WithoutScript()),
+            animation_engine: RefCell::new(animation),
             compositor_driven_animations: Default::default(),
             pending_property_animation_replacements: Default::default(),
             pending_property_animation_removals: Default::default(),
@@ -154,7 +151,6 @@ impl FrameDocument {
             bindings: RefCell::new(Weak::new()),
             pending_form_submissions: Default::default(),
             directory_drop_requests: Default::default(),
-            lazy_image_nodes: Default::default(),
             video_frame_resources: Default::default(),
             window_bindings: Default::default(),
             window: Default::default(),

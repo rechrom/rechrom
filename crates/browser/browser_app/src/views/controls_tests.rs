@@ -169,7 +169,7 @@ fn paint_toolbar(page: &mut Page, scale: usize) -> Vec<u32> {
         height as u32,
         scale as f64,
         &mut pixels,
-        renderer_skia::PixelFormat::Rgba8888,
+        software_renderer::PixelFormat::Rgba8888,
         width,
     )
     .unwrap();

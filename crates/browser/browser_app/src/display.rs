@@ -947,10 +947,10 @@ impl Display {
         };
         let (update, target) = self.renderer.Render(
             &mut aggregate,
-            renderer_skia::RenderTarget {
+            software_renderer::RenderTarget {
                 width: viewport.width,
                 height: viewport.height,
-                pixels: renderer_skia::PixelStorage::host(output),
+                pixels: software_renderer::PixelStorage::host(output),
                 format,
                 row_stride,
                 framebuffer_damage,

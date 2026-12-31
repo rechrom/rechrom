@@ -960,7 +960,7 @@ impl LocalFrame {
         credentialless: bool,
     ) -> Result<Rc<FrameDocument>, FrameOwnerLoadError> {
         let page = self.Page().ok_or(FrameOwnerLoadError::MissingClient)?;
-        let DocumentEngines { document, style, layout } = engines;
+        let DocumentEngines { document, style, layout, animation } = engines;
         let view = self.View();
         // Blink: the outermost Document creates the CSSFontSelector for
         // this Page. Child StyleEngines share it (style_engine.cc:251-286).
@@ -989,7 +989,7 @@ impl LocalFrame {
         }
         let runtime = Rc::new(FrameDocument {
             window_credentialless: !main && credentialless,
-            ..FrameDocument::new(document, style, layout, view)
+            ..FrameDocument::new(document, style, layout, animation, view)
         });
         // A navigation replaces this frame's document timeline, while the
         // local root's compositor survives.

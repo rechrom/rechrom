@@ -199,8 +199,17 @@ fi
 # Match the native renderer's optimization level without increasing the
 # default code size of the rest of the Web engine.
 cargo rustc --config profile.release.package.skia.opt-level=3 \
-  --config profile.release.package.renderer_skia.opt-level=3 \
+  --config profile.release.package.video_sampling.opt-level=3 \
+  --config profile.release.package.software_contracts.opt-level=3 \
+  --config profile.release.package.picture_playback.opt-level=3 \
+  --config profile.release.package.pass_filters.opt-level=3 \
+  --config profile.release.package.software_renderer.opt-level=3 \
   --config profile.release.package.renderer.opt-level=3 \
+  --config profile.release.package.render_contracts.opt-level=3 \
+  --config profile.release.package.direct_renderer.opt-level=3 \
+  --config profile.release.package.render_pass_planning.opt-level=3 \
+  --config profile.release.package.quad_order.opt-level=3 \
+  --config profile.release.package.occlusion.opt-level=3 \
   --locked --release --target "$target" --target-dir "$target_dir" -p rechrom_web "${features[@]}" -- \
   "${link[@]}"
 wasm="$target_dir/$target/release/rechrom_web.wasm"

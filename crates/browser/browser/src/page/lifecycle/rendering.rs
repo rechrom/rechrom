@@ -21,8 +21,12 @@ pub trait PagePaint: FramePaint {
     fn document_images(
         &self,
         host: &crate::PageHostEnvironment,
+        animation: &dyn crate::IAnimationEngine,
     ) -> Option<Rc<RefCell<dyn DocumentImageDecoder>>> {
-        crate::document_image_decoder(foundation::SVG_DOCUMENTS, host)
+        foundation::SVG_DOCUMENTS?;
+        Some(crate::document_image_decoder_with_engines(
+            host, crate::StyleComponents::default(), animation.for_document(),
+        ))
     }
 }
 
@@ -53,9 +57,12 @@ impl<T: paint::queries::IPaintEngine> PagePaint for PaintWithDocumentImages<T> {
     fn document_images(
         &self,
         host: &crate::PageHostEnvironment,
+        animation: &dyn crate::IAnimationEngine,
     ) -> Option<Rc<RefCell<dyn DocumentImageDecoder>>> {
         foundation::SVG_DOCUMENTS?;
-        Some(crate::document_image_decoder_with_style(host, self.style.clone()))
+        Some(crate::document_image_decoder_with_engines(
+            host, self.style.clone(), animation.for_document(),
+        ))
     }
 }
 

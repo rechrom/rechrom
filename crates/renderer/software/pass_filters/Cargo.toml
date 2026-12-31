@@ -1,0 +1,16 @@
+[package]
+name = "pass_filters"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+browser_tracing = { path = "../../../base/tracing" }
+bytemuck = "1.24"
+foundation = { path = "../../../base/foundation" }
+gfx = { path = "../../../base/gfx" }
+paint_artifact = { path = "../../../paint/paint_artifact" }
+raster = { path = "../../../graphics/raster/raster" }
+render_contracts = { path = "../../render_contracts" }
+skia = { path = "../../../base/skia" }
+software_contracts = { path = "../software_contracts" }
+viz_common = { path = "../../../viz/viz_common" }

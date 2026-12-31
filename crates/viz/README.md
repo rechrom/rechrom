@@ -78,7 +78,8 @@ creation stay outside Viz.
    while walking embedded surfaces. Prewalk and pass copying use one
    resolution per Surface. A rejected frame contributes no passes and
    may be retried in the next aggregation.
-3. The renderer borrows one [VizOutput](aggregation/aggregator/src/output.rs).
+3. The [display renderer](../renderer/README.md#name-and-upstream-scope)
+   borrows one [VizOutput](aggregation/aggregator/src/output.rs).
    It owns the aggregated passes, resource leases, destinations and draw
    receipt. `PresentationFrames` and `DidDraw` match both the surface and
    submission. An old receipt cannot clear newer damage. Drop the output

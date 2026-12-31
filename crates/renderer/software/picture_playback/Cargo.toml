@@ -1,0 +1,8 @@
+[package]
+name = "picture_playback"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+raster = { path = "../../../graphics/raster/raster" }
+software_contracts = { path = "../software_contracts" }

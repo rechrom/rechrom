@@ -34,7 +34,7 @@ navigation_history = { path = "../../base/navigation_history" }
 # blink::UserAgentMetadata (user_agent_metadata), the embedder's client hints.
 weborigin = { path = "../../base/weborigin" }
 compositor = { path = "../../compositor/compositor" }
-renderer_skia = { path = "../../renderer/renderer_skia" }
+software_renderer = { path = "../../renderer/software/software_renderer" }
 renderer = { path = "../../renderer/renderer" }
 viz = { path = "../../viz/viz" }
 interaction = { path = "../../interaction/interaction" }

@@ -276,12 +276,12 @@ fn window_thumbnails_use_the_supplied_raster_and_release_it() {
             .renderer
             .Render(
                 &mut frame,
-                renderer_skia::RenderTarget {
+                software_renderer::RenderTarget {
                     width: 2,
                     height: 2,
                     row_stride: 2,
-                    format: renderer_skia::PixelFormat::Bgra8888,
-                    pixels: renderer_skia::PixelStorage::owned(vec![0; 4]),
+                    format: software_renderer::PixelFormat::Bgra8888,
+                    pixels: software_renderer::PixelStorage::owned(vec![0; 4]),
                     framebuffer_damage: bounds,
                 },
             )

@@ -145,13 +145,23 @@ checksum = "fc7eb209b1518d6bb87b283c20095f5228ecda460da70b44f0802523dea6da04"
 name = "animation"
 version = "0.0.1"
 dependencies = [
+ "animation_data",
  "browser_tracing",
  "compositor_animation",
- "compositor_tree",
+ "css_animations",
  "cssom",
+ "document_timeline",
  "foundation",
  "scroll_animation",
  "style_values",
+ "web_animations",
+]
+
+[[package]]
+name = "animation_data"
+version = "0.0.1"
+dependencies = [
+ "cssom",
 ]
 
 [[package]]
@@ -297,6 +307,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "box_invalidation"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "foundation",
+ "invalidation_data",
+ "layout",
+ "layout_style_paint",
+ "paint_input_types",
+]
+
+[[package]]
 name = "brotli"
 version = "8.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -362,12 +384,12 @@ dependencies = [
  "platform_system",
  "raster",
  "renderer",
- "renderer_skia",
  "resize_observer",
  "script_runner",
  "scroll_animation",
  "serde",
  "serde_json",
+ "software_renderer",
  "style",
  "style_values",
  "url",
@@ -409,8 +431,8 @@ dependencies = [
  "platform",
  "png",
  "renderer",
- "renderer_skia",
  "serde_json",
+ "software_renderer",
  "url",
  "viz",
  "webapi_bindings",
@@ -431,6 +453,7 @@ dependencies = [
 name = "browser_tracing"
 version = "0.0.1"
 dependencies = [
+ "getrandom 0.4.3",
  "libc",
  "serde",
  "serde_json",
@@ -627,6 +650,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cell_invalidation"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "layout",
+ "paint_input_types",
+]
+
+[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -706,7 +738,6 @@ dependencies = [
  "compositor_trees",
  "compositor_values",
  "foundation",
- "getrandom 0.4.3",
  "gfx",
  "image_resource",
  "layerize_commit",
@@ -774,6 +805,18 @@ dependencies = [
  "layerize_commit",
  "paint_artifact",
  "viz_common",
+]
+
+[[package]]
+name = "compositor_planning"
+version = "0.0.1"
+dependencies = [
+ "animation_data",
+ "browser_tracing",
+ "compositor_animation",
+ "compositor_tree",
+ "foundation",
+ "scroll_animation",
 ]
 
 [[package]]
@@ -1023,6 +1066,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "css_animations"
+version = "0.0.1"
+dependencies = [
+ "animation_data",
+ "browser_tracing",
+ "compositor_planning",
+ "cssom",
+ "playback",
+ "transitions",
+ "web_animations",
+]
+
+[[package]]
 name = "css_parser"
 version = "0.0.1"
 dependencies = [
@@ -1056,6 +1112,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0369ee1ad671834580515889b80f2ea915f23b8be8d0daa4bbaf2ac5c7590835"
 dependencies = [
  "cipher",
+]
+
+[[package]]
+name = "culling"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "layout",
+ "paint_artifact",
+ "paint_input_types",
+ "prepaint_data",
 ]
 
 [[package]]
@@ -1164,6 +1231,19 @@ dependencies = [
  "const-oid",
  "crypto-common",
  "subtle",
+]
+
+[[package]]
+name = "direct_renderer"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "gfx",
+ "quad_order",
+ "render_contracts",
+ "render_pass_planning",
+ "viz",
+ "viz_common",
 ]
 
 [[package]]
@@ -1334,6 +1414,14 @@ dependencies = [
  "url",
  "url_loader",
  "weborigin",
+]
+
+[[package]]
+name = "document_timeline"
+version = "0.0.1"
+dependencies = [
+ "animation_data",
+ "browser_tracing",
 ]
 
 [[package]]
@@ -2984,6 +3072,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "invalidation"
+version = "0.0.1"
+dependencies = [
+ "box_invalidation",
+ "cell_invalidation",
+ "foundation",
+ "invalidation_data",
+ "layout",
+ "object_invalidation",
+ "paint_input_types",
+]
+
+[[package]]
+name = "invalidation_data"
+version = "0.0.1"
+dependencies = [
+ "layout",
+ "paint_input_types",
+]
+
+[[package]]
 name = "invalidator"
 version = "0.0.1"
 dependencies = [
@@ -4218,6 +4327,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "object_invalidation"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "invalidation_data",
+ "layout",
+ "layout_style_paint",
+ "paint_input_types",
+ "style_values",
+]
+
+[[package]]
+name = "occlusion"
+version = "0.0.1"
+dependencies = [
+ "cc_base",
+ "gfx",
+ "render_contracts",
+ "viz",
+ "viz_common",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4547,6 +4679,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "paint_properties"
+version = "0.0.1"
+dependencies = [
+ "font_engine",
+ "foundation",
+ "gfx",
+ "image_resource",
+ "layout",
+ "layout_geometry",
+ "layout_style",
+ "layout_style_paint",
+ "memory_allocator",
+ "paint_artifact",
+ "paint_input_types",
+ "paint_shape",
+ "prepaint_data",
+ "style_values",
+]
+
+[[package]]
 name = "paint_replay"
 version = "0.0.1"
 dependencies = [
@@ -4630,6 +4782,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "pass_filters"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "bytemuck",
+ "foundation",
+ "gfx",
+ "paint_artifact",
+ "raster",
+ "render_contracts",
+ "skia",
+ "software_contracts",
+ "viz_common",
+]
+
+[[package]]
 name = "paste"
 version = "1.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4649,6 +4817,14 @@ name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
+
+[[package]]
+name = "picture_playback"
+version = "0.0.1"
+dependencies = [
+ "raster",
+ "software_contracts",
+]
 
 [[package]]
 name = "pin-project"
@@ -4739,7 +4915,7 @@ dependencies = [
  "memory_allocator",
  "paint_input_types",
  "raster",
- "renderer",
+ "render_contracts",
  "serde",
  "style_values",
  "webapi_bindings",
@@ -4901,6 +5077,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "playback"
+version = "0.0.1"
+dependencies = [
+ "animation_data",
+ "web_animations",
+]
+
+[[package]]
 name = "png"
 version = "0.18.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4990,11 +5174,12 @@ name = "prepaint"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
+ "culling",
  "dom_values",
- "font_engine",
  "foundation",
  "gfx",
  "image_resource",
+ "invalidation",
  "layout",
  "layout_geometry",
  "layout_style",
@@ -5002,8 +5187,21 @@ dependencies = [
  "memory_allocator",
  "paint_artifact",
  "paint_input_types",
+ "paint_properties",
  "paint_shape",
+ "prepaint_data",
  "style_values",
+]
+
+[[package]]
+name = "prepaint_data"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "gfx",
+ "layout",
+ "paint_artifact",
+ "paint_input_types",
 ]
 
 [[package]]
@@ -5038,6 +5236,16 @@ name = "pxfm"
 version = "0.1.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
+
+[[package]]
+name = "quad_order"
+version = "0.0.1"
+dependencies = [
+ "cc_base",
+ "gfx",
+ "render_contracts",
+ "viz",
+]
 
 [[package]]
 name = "quick-error"
@@ -5421,32 +5629,35 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
-name = "renderer"
+name = "render_contracts"
 version = "0.0.1"
 dependencies = [
- "browser_tracing",
  "cc_base",
- "foundation",
  "gfx",
  "viz",
  "viz_common",
 ]
 
 [[package]]
-name = "renderer_skia"
+name = "render_pass_planning"
+version = "0.0.1"
+dependencies = [
+ "cc_base",
+ "gfx",
+ "render_contracts",
+ "viz",
+ "viz_common",
+]
+
+[[package]]
+name = "renderer"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
- "bytemuck",
- "cc_base",
- "foundation",
- "gfx",
- "paint_artifact",
- "raster",
- "renderer",
- "skia",
+ "direct_renderer",
+ "occlusion",
+ "render_contracts",
  "viz",
- "viz_common",
 ]
 
 [[package]]
@@ -6017,6 +6228,39 @@ dependencies = [
  "web-sys",
  "windows-sys 0.61.2",
  "x11rb",
+]
+
+[[package]]
+name = "software_contracts"
+version = "0.0.1"
+dependencies = [
+ "bytemuck",
+ "gfx",
+ "image_resource",
+ "paint_artifact",
+ "render_contracts",
+ "skia",
+ "viz_common",
+]
+
+[[package]]
+name = "software_renderer"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "bytemuck",
+ "cc_base",
+ "foundation",
+ "gfx",
+ "pass_filters",
+ "picture_playback",
+ "raster",
+ "render_contracts",
+ "skia",
+ "software_contracts",
+ "video_sampling",
+ "viz",
+ "viz_common",
 ]
 
 [[package]]
@@ -6654,6 +6898,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "transitions"
+version = "0.0.1"
+dependencies = [
+ "animation_data",
+ "browser_tracing",
+ "cssom",
+ "foundation",
+ "playback",
+ "web_animations",
+]
+
+[[package]]
 name = "transport"
 version = "0.0.1"
 dependencies = [
@@ -6827,6 +7083,15 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "video_sampling"
+version = "0.0.1"
+dependencies = [
+ "gfx",
+ "raster",
+ "viz_common",
+]
 
 [[package]]
 name = "viz"
@@ -7128,6 +7393,16 @@ checksum = "5a6580f308b1fad9207618087a65c04e7a10bc77e02c8e84e9b00dd4b12fa0bb"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "web_animations"
+version = "0.0.1"
+dependencies = [
+ "animation_data",
+ "cssom",
+ "foundation",
+ "scroll_animation",
 ]
 
 [[package]]
