@@ -1,0 +1,15 @@
+[package]
+name = "html_parser"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+dom = { path = "../../../../../dom/dom" }
+foundation = { path = "../../../../../base/foundation" }
+loader_html_parser = { path = "../loader_html_parser" }
+loader_parser_base = { path = "../loader_parser_base" }
+loader_xml_parser = { path = "../loader_xml_parser" }
+
+# Standalone DOM tests use the layout object destructor.
+[dev-dependencies]
+layout = { path = "../../../../../layout/layout" }

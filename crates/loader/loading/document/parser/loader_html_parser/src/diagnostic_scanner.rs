@@ -11,7 +11,7 @@ use crate::parser::html_parser_options::HTMLParserOptions;
 use crate::parser::html_token::{Attribute, HTMLToken, TokenType};
 use crate::parser::html_tokenizer::HTMLTokenizer;
 use crate::parser::segmented_string::SegmentedString;
-use crate::text_decoder::TextDecoder;
+use loader_parser_base::text_decoder::TextDecoder;
 use foundation::BlinkString;
 use std::{io, pin::Pin};
 
@@ -58,7 +58,7 @@ impl DiagnosticScanner for DiagnosticHTMLScanner {
 impl DiagnosticHTMLScanner {
     pub fn new(encoding: &str, scripting: bool) -> io::Result<Self> {
         Ok(Self {
-            decoder: TextDecoder::new_html(encoding)?,
+            decoder: crate::html_text_decoder(encoding)?,
             tokenizer: HTMLTokenizer::new(HTMLParserOptions {
                 scripting_flag: scripting,
                 ..HTMLParserOptions::default()

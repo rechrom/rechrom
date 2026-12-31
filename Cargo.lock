@@ -881,6 +881,7 @@ name = "crate_ladder"
 version = "0.0.1"
 dependencies = [
  "gfx",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -1735,14 +1736,12 @@ dependencies = [
 name = "html_parser"
 version = "0.0.1"
 dependencies = [
- "browser_tracing",
  "dom",
- "dom_values",
  "foundation",
  "layout",
+ "loader_html_parser",
  "loader_parser_base",
- "memory_allocator",
- "xml",
+ "loader_xml_parser",
 ]
 
 [[package]]
@@ -3249,6 +3248,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "loader_html_parser"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "dom",
+ "dom_values",
+ "foundation",
+ "layout",
+ "loader_parser_base",
+ "memory_allocator",
+]
+
+[[package]]
 name = "loader_network"
 version = "0.0.1"
 dependencies = [
@@ -3282,6 +3294,18 @@ name = "loader_parser_base"
 version = "0.0.1"
 dependencies = [
  "dom",
+ "foundation",
+]
+
+[[package]]
+name = "loader_xml_parser"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "dom_values",
+ "foundation",
+ "loader_parser_base",
+ "xml",
 ]
 
 [[package]]

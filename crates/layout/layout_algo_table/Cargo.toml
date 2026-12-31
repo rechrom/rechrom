@@ -16,7 +16,7 @@ layout_style = { path = "../layout_style" }
 
 [dev-dependencies]
 dom = { path = "../../dom/dom" }
-html_parser = { path = "../../loader/html_parser" }
+html_parser = { path = "../../loader/loading/document/parser/html_parser" }
 cssom = { path = "../../dom/cssom" }
 style = { path = "../../style/style" }
 layout_algo_replaced = { path = "../layout_algo_replaced" }

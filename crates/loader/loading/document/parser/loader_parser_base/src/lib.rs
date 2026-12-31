@@ -6,6 +6,7 @@
 pub mod html_parser_host;
 mod scanner;
 mod script;
+pub mod text_decoder;
 pub use html_parser_host::{HTMLParserHost, ParserElementEvent, ParserElementPhase};
 pub use scanner::{
     DiagnosticCandidate, DiagnosticScanResult, DiagnosticScanner, ParserPreloadScanner,
@@ -73,26 +74,41 @@ pub trait IXMLParserEngine {
     fn CreateParser(&self, document: &Document) -> io::Result<Box<dyn ScriptableDocumentParser>>;
 }
 
-/// The built-in parser also serves standalone XML documents. A frame uses
-/// the entire arena, so its target is always the document root.
-impl IXMLParserEngine for XMLParserFactory {
-    fn CreateParser(&self, document: &Document) -> io::Result<Box<dyn ScriptableDocumentParser>> {
-        Ok(self(document, None))
-    }
-}
-
-/// Document::CreateParser (document.cc:3653–3685). One selected engine
-/// survives frame navigation. Every call creates a fresh document parser.
-/// XML is a build capability, also used by DOMParser and detached SVG.
-// Kept: Blink Document::CreateParser, implemented by DocumentParserEngine.
-pub trait IDocumentParserEngine {
-    fn XMLParser(&self) -> Option<&dyn IXMLParserEngine>;
-    fn CreateHTMLParser(
+/// HTMLDocumentParser::CreateForDocument (html_document_parser.cc:357–393).
+/// Each document gets its own parser over its original DOM.
+pub trait IHTMLParserEngine {
+    fn CreateParser(
         &self,
         document: &mut Document,
         host: &mut dyn HTMLParserHost,
         policy: ParserSynchronizationPolicy,
     ) -> io::Result<Box<dyn ScriptableDocumentParser>>;
+}
+
+/// Document::CreateParser (document.cc:3653–3685). Borrow the selected
+/// capability before document initialization, create the parser after
+/// commit policy and timing are installed.
+pub trait IDocumentParserEngine {
+    fn SelectParser(&self, mime_type: &str) -> io::Result<SelectedParser<'_>>;
+}
+
+pub enum SelectedParser<'a> {
+    HTML(&'a dyn IHTMLParserEngine),
+    SVG(&'a dyn IXMLParserEngine),
+}
+
+impl SelectedParser<'_> {
+    pub fn CreateParser(
+        &self,
+        document: &mut Document,
+        host: &mut dyn HTMLParserHost,
+        policy: ParserSynchronizationPolicy,
+    ) -> io::Result<Box<dyn ScriptableDocumentParser>> {
+        match self {
+            Self::HTML(html) => html.CreateParser(document, host, policy),
+            Self::SVG(xml) => xml.CreateParser(document),
+        }
+    }
 }
 
 pub trait ScriptableDocumentParser {

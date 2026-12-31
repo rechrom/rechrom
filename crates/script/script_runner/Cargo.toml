@@ -20,7 +20,7 @@ browser_tracing = { path = "../../base/tracing" }
 cssom = { path = "../../dom/cssom" }
 document_resources = { path = "../../browser/document_resources" }
 dom = { path = "../../dom/dom" }
-html_parser = { path = "../../loader/html_parser" }
+html_parser = { path = "../../loader/loading/document/parser/html_parser" }
 javascript = { path = "../javascript" }
 loader = { path = "../../loader/loader" }
 style = { path = "../../style/style" }

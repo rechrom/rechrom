@@ -278,7 +278,7 @@ const ENGINES: &[Engine] = &[
         // Fragment and SVG parsing are public even for standalone callers.
         facades: &["loader", "html_parser"],
         internals: &[
-            "loader_parser_base",
+            "loader_parser_base", "loader_html_parser", "loader_xml_parser",
             "loader_engine", "loader_document", "loader_document_base",
             "loader_fetch", "loader_network", "loader_decode_base", "loader_decode",
         ],
@@ -3128,25 +3128,15 @@ fn font_engine_three_doors() {
     assert!(violations.is_empty(), "font_engine doors (AGENTS.md 1.4 font_engine):\n{}", violations.join("\n"));
 }
 
+#[path = "ladder/loader.rs"]
+mod loader;
+
 /// Check every package in the assembly tree, including nested branches.
 /// Only the family assembly may select both Fetch and the default decoder.
 #[test]
 fn loader_three_doors() {
     let loader_root = normalize(&root().join("crates/loader"));
-    let packages = [
-        ("loader", "loader"),
-        ("loading/loader_document_base", "loader_document_base"),
-        ("loading/loader_document", "loader_document"),
-        ("loading/loader_engine", "loader_engine"),
-        ("html_parser", "html_parser"),
-        ("parsing/loader_parser_base", "loader_parser_base"),
-        ("image_decoders", "image_decoders"),
-        ("loader_fetch", "loader_fetch"),
-        ("loader_network", "loader_network"),
-        ("decode/loader_decode_base", "loader_decode_base"),
-        ("decode/loader_decode", "loader_decode"),
-    ];
-    let expected: BTreeMap<_, _> = packages.into_iter()
+    let expected: BTreeMap<_, _> = loader::PACKAGES.iter().copied()
         .map(|(path, name)| (loader_root.join(path), name.to_owned()))
         .collect();
     let mut manifests = Vec::new();
@@ -3166,8 +3156,10 @@ fn loader_three_doors() {
             let Some(to) = expected.get(dep) else { continue };
             let allowed = if inside {
                 match from.as_str() {
-                    "loader" => true,
-                    "html_parser" => to == "loader_parser_base",
+                    "loader" => !matches!(to.as_str(), "loader_html_parser" | "loader_xml_parser"),
+                    "html_parser" => matches!(to.as_str(),
+                        "loader_parser_base" | "loader_html_parser" | "loader_xml_parser"),
+                    "loader_html_parser" | "loader_xml_parser" => to == "loader_parser_base",
                     "loader_engine" => matches!(to.as_str(),
                         "loader_document_base" | "loader_fetch" | "loader_network"),
                     "loader_document" => matches!(to.as_str(),

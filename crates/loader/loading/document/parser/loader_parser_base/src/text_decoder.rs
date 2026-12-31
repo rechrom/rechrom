@@ -1,36 +1,32 @@
 //! Blink TextResourceDecoder. A BOM overrides the HTTP charset, which
 //! overrides an HTML meta declaration.
-use crate::parser::html_meta_charset_parser::HTMLMetaCharsetParser;
 use dom::document_metadata::DocumentTextEncoding;
 use foundation::text_codec::{Decoder, TextEncoding};
 use std::{io, ops::ControlFlow};
 
-pub(crate) struct TextDecoder {
+type MetaScan = Box<dyn FnMut(&[u8]) -> ControlFlow<Option<TextEncoding>>>;
+
+pub struct TextDecoder {
     encoding: TextEncoding,
     codec: Option<Decoder>,
     prefix: Vec<u8>,
-    meta: Option<Box<HTMLMetaCharsetParser>>,
+    meta: Option<MetaScan>,
 }
 
 impl TextDecoder {
-    pub(crate) fn new(label: &str) -> io::Result<Self> {
+    pub fn new(label: &str) -> io::Result<Self> {
         Self::with_encoding(TextEncoding::resource(label), None)
     }
 
     // html/parser/text_resource_decoder_builder.cc:161-167. Only a valid
     // explicit charset suppresses HTML meta detection.
-    pub(crate) fn new_html(label: &str) -> io::Result<Self> {
+    pub fn new_html(label: &str, scan: impl FnOnce() -> MetaScan) -> io::Result<Self> {
         let encoding = TextEncoding::resource_label(label);
-        let meta = encoding
-            .is_none()
-            .then(|| Box::new(HTMLMetaCharsetParser::new()));
+        let meta = encoding.is_none().then(scan);
         Self::with_encoding(encoding.unwrap_or(TextEncoding::UTF8), meta)
     }
 
-    fn with_encoding(
-        encoding: TextEncoding,
-        meta: Option<Box<HTMLMetaCharsetParser>>,
-    ) -> io::Result<Self> {
+    fn with_encoding(encoding: TextEncoding, meta: Option<MetaScan>) -> io::Result<Self> {
         Ok(Self {
             encoding,
             meta,
@@ -39,7 +35,7 @@ impl TextDecoder {
         })
     }
 
-    pub(crate) fn Encoding(&self) -> DocumentTextEncoding {
+    pub fn Encoding(&self) -> DocumentTextEncoding {
         if self.encoding == TextEncoding::UTF8 {
             DocumentTextEncoding::UTF8
         } else if self.encoding == TextEncoding::WINDOWS1252 {
@@ -49,7 +45,7 @@ impl TextDecoder {
         }
     }
 
-    pub(crate) fn append(&mut self, bytes: &[u8], eof: bool) -> io::Result<String> {
+    pub fn append(&mut self, bytes: &[u8], eof: bool) -> io::Result<String> {
         let mut combined;
         let mut input = bytes;
         if self.codec.is_none() {
@@ -72,7 +68,7 @@ impl TextDecoder {
         // Scan each chunk before decoding it, without blocking streaming
         // parsing while a declaration is still incomplete.
         if let Some(meta) = &mut self.meta {
-            if let ControlFlow::Break(found) = meta.CheckForMetaCharset(input) {
+            if let ControlFlow::Break(found) = meta(input) {
                 self.meta = None;
                 if let Some(encoding) = found {
                     self.encoding = if encoding.name() == "x-user-defined" {

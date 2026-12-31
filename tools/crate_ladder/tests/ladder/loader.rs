@@ -1,0 +1,242 @@
+//! Match the documented assembly to Cargo packages and Rust source items.
+use super::{all_rust_files, root, BTreeMap};
+use std::fs;
+use syn::{FnArg, ImplItem, Item, Type, Visibility};
+
+pub(super) const PACKAGES: &[(&str, &str)] = &[
+    ("loader", "loader"),
+    (
+        "loading/document/loader_document_base",
+        "loader_document_base",
+    ),
+    ("loading/document/loader_document", "loader_document"),
+    ("loading/loader_engine", "loader_engine"),
+    ("loading/document/parser/html_parser", "html_parser"),
+    (
+        "loading/document/parser/loader_parser_base",
+        "loader_parser_base",
+    ),
+    (
+        "loading/document/parser/loader_html_parser",
+        "loader_html_parser",
+    ),
+    (
+        "loading/document/parser/loader_xml_parser",
+        "loader_xml_parser",
+    ),
+    ("image_decoders", "image_decoders"),
+    ("loader_fetch", "loader_fetch"),
+    ("loader_network", "loader_network"),
+    ("decode/loader_decode_base", "loader_decode_base"),
+    ("decode/loader_decode", "loader_decode"),
+];
+
+const TREE: &[&str] = &[
+    "PageLoader",
+    "├─ IFrameLoaderEngine",
+    "│  └─ ILoaderEngine",
+    "│     ├─ IDocumentLoaderEngine",
+    "│     │  └─ IDocumentParserEngine",
+    "│     │     ├─ IHTMLParserEngine",
+    "│     │     └─ IXMLParserEngine",
+    "│     └─ LoaderDocumentPipeline",
+    "├─ IResourceFetchEngine",
+    "├─ URLLoader",
+    "└─ IDecodeEngine",
+    "   ├─ ImageDecoder",
+    "   ├─ DocumentImageDecoder",
+    "   └─ IWebFontEngine",
+];
+
+fn rows<'a>(readme: &'a str, heading: &str) -> impl Iterator<Item = &'a str> {
+    readme
+        .split_once(heading)
+        .unwrap()
+        .1
+        .lines()
+        .take_while(|line| !line.starts_with("## "))
+        .filter(|line| line.starts_with("| `"))
+}
+
+fn module_file(module: &str) -> std::path::PathBuf {
+    let (name, path) = module.split_once("::").unwrap_or((module, "lib"));
+    let (dir, _) = PACKAGES
+        .iter()
+        .find(|(_, package)| *package == name)
+        .unwrap_or_else(|| panic!("unregistered Loader package {name}"));
+    root()
+        .join("crates/loader")
+        .join(dir)
+        .join("src")
+        .join(path.replace("::", "/"))
+        .with_extension("rs")
+}
+
+fn items(module: &str) -> Vec<Item> {
+    let path = module_file(module);
+    let source = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    syn::parse_file(&source).unwrap().items
+}
+
+// The README supplies module paths. Check each against the actual declarations,
+// including new engine traits which have not yet been added to the map.
+#[test]
+fn loader_assembly_matches_modules() {
+    let dir = root().join("crates/loader");
+    let readme = fs::read_to_string(dir.join("README.md")).unwrap();
+    let tree: Vec<_> = rows(&readme, "## Assembly tree\n")
+        .map(|row| row.split('`').nth(1).unwrap())
+        .collect();
+    assert_eq!(tree, TREE, "Loader constructor tree changed");
+
+    let mut contracts = BTreeMap::new();
+    for &(package, _) in PACKAGES {
+        let mut files = Vec::new();
+        all_rust_files(&dir.join(package).join("src"), &mut files);
+        for file in files {
+            let source = fs::read_to_string(&file).unwrap();
+            if !source.contains("trait") || !source.contains("Engine") {
+                continue;
+            }
+            for item in syn::parse_file(&source).unwrap().items {
+                let Item::Trait(t) = item else { continue };
+                let name = t.ident.to_string();
+                if matches!(t.vis, Visibility::Public(_))
+                    && name.starts_with('I')
+                    && name.ends_with("Engine")
+                {
+                    assert!(
+                        contracts.insert(name.clone(), file.clone()).is_none(),
+                        "duplicate {name}"
+                    );
+                }
+            }
+        }
+    }
+    // IWebFontEngine is supplied by the font family.
+    for name in tree
+        .iter()
+        .filter_map(|line| line.split_whitespace().last())
+    {
+        if name.starts_with('I') && name.ends_with("Engine") && name != "IWebFontEngine" {
+            assert!(
+                contracts.contains_key(name),
+                "missing Loader contract {name}"
+            );
+        }
+    }
+    for row in rows(&readme, "## Engine modules\n") {
+        let fields: Vec<_> = row.split('`').skip(1).step_by(2).collect();
+        let &[interface, contract, implementation, entry] = fields.as_slice() else {
+            panic!("bad engine row {row}")
+        };
+        assert!(
+            tree.iter()
+                .any(|line| line.split_whitespace().last() == Some(interface)),
+            "{interface} missing from tree"
+        );
+        assert_eq!(
+            contracts.remove(interface),
+            Some(module_file(contract)),
+            "{interface} contract"
+        );
+
+        check_binding(interface, implementation, entry);
+    }
+    assert!(
+        contracts.is_empty(),
+        "undocumented Loader engines {contracts:?}"
+    );
+}
+
+// Parameters are checked in the order accepted by the parent.
+fn check_binding(interface: &str, implementation: &str, entry: &str) {
+    let (owner, args): (&str, &[&str]) = match interface {
+        "IFrameLoaderEngine" => (
+            "FrameLoader",
+            &[
+                "Box<dyn ILoaderEngine>",
+                "Rc<RefCell<DOM>>",
+                "Rc<dyn LocalFrameClient>",
+            ],
+        ),
+        "ILoaderEngine" => (
+            "LoaderEngine",
+            &["Box<dyn IDocumentLoaderEngine>", "Option<ScriptExecutor>"],
+        ),
+        "IDocumentLoaderEngine" => (
+            "DocumentLoader",
+            &[
+                "Rc<dyn IResourceFetchEngine>",
+                "Rc<dyn IDocumentParserEngine>",
+            ],
+        ),
+        "IDocumentParserEngine" => (
+            "DocumentParserEngine",
+            &["Box<dyn IHTMLParserEngine>", "Box<dyn IXMLParserEngine>"],
+        ),
+        "IHTMLParserEngine" => ("HTMLParserEngine", &[]),
+        "IXMLParserEngine" => ("XMLParserEngine", &[]),
+        "IResourceFetchEngine" => (
+            "ResourceFetcher",
+            &[
+                "Rc<RefCell<dyn URLLoader>>",
+                "Rc<dyn IDecodeEngine>",
+                "String",
+            ],
+        ),
+        "IDecodeEngine" => ("DecodeEngine", &["DecodeServices"]),
+        _ => panic!("register the constructor for {interface}"),
+    };
+    let ty: Type = syn::parse_str(owner).unwrap();
+    let implemented = items(implementation).iter().any(|item| {
+        let Item::Impl(i) = item else { return false };
+        *i.self_ty == ty
+            && i.trait_
+                .as_ref()
+                .is_some_and(|(_, path, _)| path.is_ident(interface))
+    });
+    assert!(
+        implemented,
+        "{implementation} must implement {interface} for {owner}"
+    );
+
+    let (module, method) = entry
+        .rsplit_once(&format!("::{owner}"))
+        .expect("constructor owner");
+    let source = items(module);
+    assert!(
+        source.iter().any(|item| matches!(item, Item::Struct(s)
+            if s.ident == owner && matches!(s.vis, Visibility::Public(_))
+                && (!args.is_empty() || matches!(s.fields, syn::Fields::Unit)))),
+        "{entry} structure"
+    );
+    if args.is_empty() {
+        assert!(method.is_empty(), "{entry} must be a unit struct");
+        return;
+    }
+    let method = method.strip_prefix("::").expect("constructor method");
+    let params: Vec<Type> = args
+        .iter()
+        .map(|arg| syn::parse_str(arg).unwrap())
+        .collect();
+    assert!(
+        source.iter().any(|item| {
+            let Item::Impl(i) = item else { return false };
+            i.trait_.is_none()
+                && *i.self_ty == ty
+                && i.items.iter().any(|member| {
+                    let ImplItem::Fn(f) = member else {
+                        return false;
+                    };
+                    matches!(f.vis, Visibility::Public(_))
+                        && f.sig.ident == method
+                        && f.sig.inputs.len() == params.len()
+                        && f.sig.inputs.iter().zip(&params).all(
+                            |(arg, param)| matches!(arg, FnArg::Typed(p) if p.ty.as_ref() == param),
+                        )
+                })
+        }),
+        "{entry} must take {args:?}"
+    );
+}

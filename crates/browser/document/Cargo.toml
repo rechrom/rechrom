@@ -9,6 +9,6 @@ browser_tracing = { path = "../../base/tracing" }
 cssom = { path = "../../dom/cssom" }
 dom = { path = "../../dom/dom" }
 foundation = { path = "../../base/foundation" }
-html_parser = { path = "../../loader/html_parser" }
+html_parser = { path = "../../loader/loading/document/parser/html_parser" }
 layout = { path = "../../layout/layout" }
 layout_style = { path = "../../layout/layout_style" }

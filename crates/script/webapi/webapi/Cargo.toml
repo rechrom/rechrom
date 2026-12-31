@@ -65,7 +65,7 @@ media = { path = "../../../media/media" }
 cssom ={ path = "../../../dom/cssom" }
 
 [dev-dependencies]
-html_parser = { path = "../../../loader/html_parser" }
+html_parser = { path = "../../../loader/loading/document/parser/html_parser" }
 # Unit tests build Layout input values and ComputedStyle owners directly;
 # tests/svg_path_skia_reference.rs compares the DOM path parser with Skia.
 layout = { path = "../../../layout/layout" }

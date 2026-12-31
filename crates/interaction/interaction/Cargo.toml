@@ -39,7 +39,7 @@ image_resource = { path = "../../base/image_resource" }
 font_engine = { path = "../../text/font_engine" }
 text_break = { path = "../../text/text_break" }
 
-html_parser = { path = "../../loader/html_parser" }
+html_parser = { path = "../../loader/loading/document/parser/html_parser" }
 
 navigation_history = { path = "../../base/navigation_history" }
 fileapi = { path = "../../script/webapi/fileapi" }

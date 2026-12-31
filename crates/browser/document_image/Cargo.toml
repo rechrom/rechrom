@@ -9,7 +9,7 @@ foundation = { path = "../../base/foundation" }
 style = { path = "../../style/style" }
 cssom = { path = "../../dom/cssom" }
 dom = { path = "../../dom/dom" }
-html_parser = { path = "../../loader/html_parser" }
+html_parser = { path = "../../loader/loading/document/parser/html_parser" }
 image_resource = { path = "../../base/image_resource" }
 # The isolated page's image decoding of its nested static-data images
 # (ImageResource -> ImageDecoder::Create, platform/image-decoders).

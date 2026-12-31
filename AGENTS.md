@@ -66,7 +66,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | Folder | Packages |
 |---|---|
 | `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values`, `display_values` and `dom_values`, `browser_tracing`, `memory_allocator`, `executor`, `skia`, `icu`, `image_resource`, `navigation_history`, `record_log` (the checksummed append log under the profile's IndexedDB and cookie files), `liburlpattern` (third_party/liburlpattern, under URLPattern) |
-| `loader/` | `loader`, `loader_engine`, `loader_document_base`, `loader_document`, `loader_parser_base`, `html_parser`, `loader_fetch`, `loader_network`, `loader_decode_base`, `loader_decode`, `image_decoders` |
+| `loader/` | `loader`, `loader_engine`, `loader_document_base`, `loader_document`, `loader_parser_base`, `html_parser`, `loader_html_parser`, `loader_xml_parser`, `loader_fetch`, `loader_network`, `loader_decode_base`, `loader_decode`, `image_decoders` |
 | `dom/` | `dom`, `dom_node`, `cssom`, `css_parser` |
 | `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |
 | `viz/` | `viz`, `viz_common` |
@@ -288,7 +288,7 @@ a trace category named after it, so profiles identify the stage before
 lower-level investigation. A facade may aggregate those values but must not
 collapse them into one opaque timer.
 
-**Loader** (`crates/loader/`, eleven packages). A page load follows
+**Loader** (`crates/loader/`, thirteen packages). A page load follows
 network → fetch → DocumentLoader → parser → DOM, with
 `<script>` going to `script_runner` and `<link>`/`<img>` to the resource
 clients.
@@ -304,14 +304,15 @@ decode/
 loader           FrameLoader and default assembly for a LocalFrame
 loading/
   loader_engine         ILoaderEngine, commit, script turns and completion
-  loader_document_base  IDocumentLoaderEngine, DocumentParserDriver, navigation,
-                        history, timing, scroll and static commit policy
-  loader_document       response stream, policy, IDocumentParserEngine and
-                        one resident ScriptableDocumentParser per document
-parsing/
-  loader_parser_base    parser selection, script borrows and scanner protocols
-html_parser      core/html/parser + core/xml: the real parser, building into
-                 the live DOM
+  document/
+    loader_document_base  IDocumentLoaderEngine, DocumentParserDriver, navigation,
+                          history, timing, scroll and static commit policy
+    loader_document       response stream, document policy and parser lifetime
+    parser/
+      loader_parser_base  parser contracts, script borrows and scanner protocols
+      html_parser         DocumentParserEngine, DOM and fragment entry points
+      loader_html_parser  HTMLParserEngine, tokenizer, tree builder and scanners
+      loader_xml_parser   XMLParserEngine, XML reader and SVG documents
 image_decoders   platform/image-decoders: codecs only
 ```
 
@@ -351,9 +352,15 @@ Only the facade chooses the default parser. Both document packages use
 Keep the tokenizer, XML reader and diagnostic scanner out of their dependency
 trees. Ask the installed parser for its scanning capabilities.
 Carry the same engine across navigation and static commits. Each document
-gets one fresh parser. The document loader selects MIME and synchronization
-policy, limits input and delivers preload candidates. The parser owns its
-decoder and pause state. Require the selected `IXMLParserEngine` for SVG.
+gets one fresh parser. The document loader supplies MIME and synchronization
+policy, limits input and delivers preload candidates. `DocumentParserEngine`
+selects between the installed HTML and XML engines by MIME. Assemble both
+instances with `new`, or use `HTMLOnly` when XML is disabled. The HTML and
+XML packages can depend on the parser contracts independently of each other.
+Keep the [Loader assembly tree](crates/loader/README.md#assembly-tree)
+aligned with the modules checked by `loader_assembly_matches_modules`.
+The parser owns its decoder and pause state. Require the selected
+`IXMLParserEngine` for SVG.
 Only a detached XML document uses the standalone factory directly.
 For child `about:` navigations, `OpenAbout` hands the original request and
 local body to `IDocumentLoaderEngine::StartLoadingAbout`. The engine owns

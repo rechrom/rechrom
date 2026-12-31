@@ -4,10 +4,10 @@
 //! xml_document_parser_rs.cc:168-188,253-295,389-710,751-803.
 //! The reader owns incremental input; the stack contains original DOM indices.
 #![allow(non_snake_case)]
-use crate::{
-    document_parser::{ParserPreloadScanner, ScriptableDocumentParser},
-    html_parser::{HTMLParserResult, HTMLParserStatus, HTMLSourcePosition, ParserScript},
-    HTMLParserHost, ParserElementPhase,
+use loader_parser_base::{
+    text_decoder::TextDecoder, HTMLParserHost, HTMLParserResult, HTMLParserStatus, HTMLSourcePosition,
+    IXMLParserEngine, ParserElementEvent, ParserElementPhase, ParserPreloadScanner, ParserScript,
+    ScriptableDocumentParser, XMLParserFactory,
 };
 use dom::{
     persistent_document::{DOMAttribute, DOMDocumentType, DOMNamespace, DOM},
@@ -34,7 +34,7 @@ struct XMLDocumentParserState {
     reader: EventReader<Cursor<Vec<u8>>>,
     namespaces: Vec<Namespace>,
     stack: Vec<usize>,
-    decoder: Option<crate::text_decoder::TextDecoder>,
+    decoder: Option<TextDecoder>,
     text: String,
     leaf_text_node: Option<usize>,
     script_start_position: Option<HTMLSourcePosition>,
@@ -52,7 +52,21 @@ struct XMLDocumentParserState {
     document_node: usize,
     detached_document: bool,
 }
-pub(crate) fn CreateParser(
+/// Detached DOMParser and SVG image documents keep their own target node.
+pub const XML_PARSER: Option<XMLParserFactory> = match foundation::WEB_MODULES.xml {
+    Some(_) => Some(CreateParser),
+    None => None,
+};
+
+pub struct XMLParserEngine;
+
+impl IXMLParserEngine for XMLParserEngine {
+    fn CreateParser(&self, document: &Document) -> io::Result<Box<dyn ScriptableDocumentParser>> {
+        Ok(CreateParser(document, None))
+    }
+}
+
+fn CreateParser(
     document: &Document,
     target: Option<usize>,
 ) -> Box<dyn ScriptableDocumentParser> {
@@ -120,7 +134,7 @@ impl ScriptableDocumentParser for XMLDocumentParserState {
         if self.decoder.is_some() {
             return Err(io::Error::other("XML decoder already initialized"));
         }
-        self.decoder = Some(crate::text_decoder::TextDecoder::new(label)?);
+        self.decoder = Some(TextDecoder::new(label)?);
         Ok(())
     }
     fn CommitDecodedEncodingData(&self, document: &mut Document) {
@@ -560,7 +574,7 @@ impl XMLDocumentParserState {
 /// SVGImage's source XMLDocument constructor/parser, over the same original
 /// arena. No HTML wrapper or HTML tokenizer participates.
 pub fn ParseSVGDocumentBytes(bytes: &[u8]) -> io::Result<DOM> {
-    let create = crate::document_parser::XML_PARSER.ok_or(io::ErrorKind::Unsupported)?;
+    let create = XML_PARSER.ok_or(io::ErrorKind::Unsupported)?;
     let mut owner = DOM::new();
     let document = owner.GetDocumentMut();
     document.SetDocumentType(document.Root(), DOMDocumentType::kSVG);
@@ -570,7 +584,7 @@ pub fn ParseSVGDocumentBytes(bytes: &[u8]) -> io::Result<DOM> {
     parser.FinishBytes()?;
     struct Inert;
     impl HTMLParserHost for Inert {
-        fn HandleParserElement(&mut self, _: crate::ParserElementEvent<'_>) {}
+        fn HandleParserElement(&mut self, _: ParserElementEvent<'_>) {}
     }
     let mut host = Inert;
     while !parser.IsFinished() {

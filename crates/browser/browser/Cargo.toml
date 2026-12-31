@@ -40,7 +40,7 @@ script_runner = { path = "../../script/script_runner" }
 interaction = { path = "../../interaction/interaction" }
 cssom = { path = "../../dom/cssom" }
 dom = { path = "../../dom/dom" }
-html_parser = { path = "../../loader/html_parser" }
+html_parser = { path = "../../loader/loading/document/parser/html_parser" }
 javascript = { path = "../../script/javascript" }
 webapi_css = { path = "../../script/webapi/webapi_css", optional = true }
 webapi = { path = "../../script/webapi/webapi" }

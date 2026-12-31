@@ -2254,7 +2254,7 @@ impl<'a> DocumentTreeBuilder<'a> {
 }
 
 // cpp: html/html_parser.cc:1121-1124
-pub(crate) struct InertHTMLParserHost;
+pub struct InertHTMLParserHost;
 
 impl HTMLParserHost for InertHTMLParserHost {
     // The C++ inert host intentionally ignores parser-element events.
@@ -2267,7 +2267,7 @@ impl HTMLParserHost for InertHTMLParserHost {
 /// EOF, and Pump reports input/script waits without blocking the event loop.
 /// Rendering readiness and script/resource scheduling belong to the caller.
 pub struct HTMLDocumentParserState {
-    decoder_: Option<crate::text_decoder::TextDecoder>,
+    decoder_: Option<loader_parser_base::text_decoder::TextDecoder>,
     storage_: Option<HTMLDocumentParserContinuation>,
 }
 // cpp: html_document_parser.cc:97-99. The token budget for the first
@@ -2372,7 +2372,7 @@ impl HTMLDocumentParserState {
                 "parser text encoding already initialized",
             ));
         }
-        self.decoder_ = Some(crate::text_decoder::TextDecoder::new_html(label)?);
+        self.decoder_ = Some(crate::html_text_decoder(label)?);
         Ok(())
     }
     /// DecodedDataDocumentParser::AppendDecodedData carries this actual

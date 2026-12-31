@@ -20,5 +20,5 @@ image_resource = { path = "../../base/image_resource" }
 layout_style = { path = "../../layout/layout_style" }
 
 [dev-dependencies]
-html_parser = { path = "../../loader/html_parser" }
+html_parser = { path = "../../loader/loading/document/parser/html_parser" }
 style = { path = "../../style/style" }

@@ -6,7 +6,7 @@ use loader_document_base::{
 };
 use loader_parser_base::{
     DocumentParser, HTMLParserHost, HTMLParserResult, HTMLParserStatus, IDocumentParserEngine,
-    ParserElementEvent, ParserSynchronizationPolicy, ScriptableDocumentParser,
+    ParserElementEvent, ParserSynchronizationPolicy, ScriptableDocumentParser, SelectedParser,
 };
 use loader_fetch::IResourceFetchEngine;
 use std::{io, rc::Rc, time::Duration};
@@ -465,28 +465,19 @@ impl DocumentLoader {
             self.navigation_state.Referrer(),
             self.navigation_state.MimeType(),
         );
-        // DocumentInit::ComputeDocumentType cc:169-173 and Document::CreateParser
-        // cc:3653-3685: the response owner selects SVG/XML before parsing bytes.
-        let svg = self.response.as_ref().is_some_and(|head| {
-            head.mime_type
-                .split(';')
-                .next()
-                .unwrap_or("")
-                .trim()
-                .eq_ignore_ascii_case("image/svg+xml")
-        });
-        let xml_parser = if svg {
-            let Some(engine) = self.parser_engine.XMLParser() else {
-                return self.Fail(io::Error::new(io::ErrorKind::Unsupported, "XML parsing unavailable"));
-            };
+        // Select before installing a document class or parser lifecycle.
+        let mime = self.response.as_ref().map_or("", |head| head.mime_type.as_str());
+        let selected = match self.parser_engine.SelectParser(mime) {
+            Ok(selected) => selected,
+            Err(error) => return self.Fail(error),
+        };
+        let svg = matches!(selected, SelectedParser::SVG(_));
+        if svg {
             document.SetDocumentType(
                 document.Root(),
                 dom::persistent_document::DOMDocumentType::kSVG,
             );
-            Some(engine)
-        } else {
-            None
-        };
+        }
         // DocumentLoader.cc:3335-3349, kPaintHolding is enabled by default
         // (blink/common/features.cc:1706). kInitialWebUISurfaceSync is disabled
         // and this ordinary navigation has no WebUI FrameClient admission.
@@ -504,18 +495,13 @@ impl DocumentLoader {
             timing.MarkNavigationStart();
         }
         document.BindRenderBlockingLoadTiming(timing);
-        let parser = if let Some(engine) = xml_parser {
-            engine.CreateParser(document)
+        // DocumentLoader::StartLoadingResponse, document_loader.cc:3519–3523.
+        let policy = if self.ForcesSynchronousParsing() {
+            ParserSynchronizationPolicy::ForceSynchronousParsing
         } else {
-            // DocumentLoader::StartLoadingResponse, document_loader.cc:3519–3523.
-            let policy = if self.ForcesSynchronousParsing() {
-                ParserSynchronizationPolicy::ForceSynchronousParsing
-            } else {
-                ParserSynchronizationPolicy::AllowDeferredParsing
-            };
-            self.parser_engine.CreateHTMLParser(document, host, policy)
+            ParserSynchronizationPolicy::AllowDeferredParsing
         };
-        let mut parser = match parser {
+        let mut parser = match selected.CreateParser(document, host, policy) {
             Ok(parser) => parser,
             Err(error) => return self.Fail(error),
         };

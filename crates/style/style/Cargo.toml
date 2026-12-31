@@ -35,7 +35,7 @@ layout_style_paint = { path = "../../layout/layout_style_paint" }
 url = "2"
 
 [dev-dependencies]
-html_parser = { path = "../../loader/html_parser" }
+html_parser = { path = "../../loader/loading/document/parser/html_parser" }
 image_resource = { path = "../../base/image_resource" }
 # Layout internals for tests only, through the facade's hidden `testing` module.
 layout = { path = "../../layout/layout" }

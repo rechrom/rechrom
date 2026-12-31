@@ -80,7 +80,10 @@ impl PageLoader for ObservedLoader {
         let document = document::ObservedDocument {
             inner: crate::document_loader_with_parser(
                 fetcher,
-                Rc::new(document::ObservedParser(calls.clone(), Default::default())),
+                Rc::new(html_parser::document_parser::DocumentParserEngine::new(
+                    Box::new(document::ObservedParser(calls.clone())),
+                    Box::new(html_parser::document_parser::XMLParserEngine),
+                )),
             ),
             calls: calls.clone(),
         };

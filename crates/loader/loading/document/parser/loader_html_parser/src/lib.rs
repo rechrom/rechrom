@@ -1,42 +1,29 @@
-//! The original ScriptableDocumentParser boundary shared by HTML and XML.
-//! Document::CreateParser, document.cc:3653-3685. Each document owns one parser
-//! and borrows the same original arena only during pump or synchronous script.
-#![allow(non_snake_case)]
-use crate::{
-    diagnostic_scanner::{DiagnosticHTMLScanner, DiagnosticScanner},
-    html_parser::{HTMLDocumentParserState, HTMLParserResult, ParserSynchronizationPolicy},
-    preload_scanner::PreloadScanResult,
-    HTMLParserHost,
-};
-use dom::Document;
+//! HTML tokenizer, tree builder and scanners. The document assembly
+//! supplies a host and the synchronization policy for each new parser.
+#![feature(allocator_api)]
+#![allow(non_snake_case, non_upper_case_globals, non_camel_case_types)]
+
+pub mod diagnostic_scanner;
+pub mod html_parser;
+mod html_tag_names;
+pub mod parser;
+pub mod preload_scanner;
 pub use loader_parser_base::{
-    DocumentParser, IDocumentParserEngine, IXMLParserEngine, ParserPreloadScanner,
-    ScriptableDocumentParser, XMLParserFactory,
+    html_parser_host, HTMLParserHost, ParserElementEvent, ParserElementPhase,
 };
-use std::{io, rc::Rc, time::Duration};
 
-pub struct DocumentParserEngine {
-    xml: Option<Rc<dyn IXMLParserEngine>>,
-}
+use dom::Document;
+use html_parser::HTMLDocumentParserState;
+use loader_parser_base::{
+    DiagnosticScanner, HTMLParserResult, IHTMLParserEngine, ParserPreloadScanner,
+    ParserSynchronizationPolicy, PreloadScanResult, ScriptableDocumentParser,
+};
+use std::{io, time::Duration};
 
-impl DocumentParserEngine {
-    pub fn new(xml: Option<Rc<dyn IXMLParserEngine>>) -> Self {
-        Self { xml }
-    }
-}
+pub struct HTMLParserEngine;
 
-impl Default for DocumentParserEngine {
-    fn default() -> Self {
-        Self::new(XML_PARSER.map(|factory| Rc::new(factory) as Rc<dyn IXMLParserEngine>))
-    }
-}
-
-impl IDocumentParserEngine for DocumentParserEngine {
-    fn XMLParser(&self) -> Option<&dyn IXMLParserEngine> {
-        self.xml.as_deref()
-    }
-
-    fn CreateHTMLParser(
+impl IHTMLParserEngine for HTMLParserEngine {
+    fn CreateParser(
         &self,
         document: &mut Document,
         host: &mut dyn HTMLParserHost,
@@ -48,10 +35,12 @@ impl IDocumentParserEngine for DocumentParserEngine {
     }
 }
 
-pub const XML_PARSER: Option<XMLParserFactory> = match foundation::WEB_MODULES.xml {
-    Some(_) => Some(crate::xml_document_parser::CreateParser),
-    None => None,
-};
+fn html_text_decoder(label: &str) -> io::Result<loader_parser_base::text_decoder::TextDecoder> {
+    loader_parser_base::text_decoder::TextDecoder::new_html(label, || {
+        let mut meta = parser::html_meta_charset_parser::HTMLMetaCharsetParser::new();
+        Box::new(move |input| meta.CheckForMetaCharset(input))
+    })
+}
 
 impl ParserPreloadScanner for HTMLDocumentParserState {
     fn CreateDiagnosticScanner(
@@ -59,9 +48,9 @@ impl ParserPreloadScanner for HTMLDocumentParserState {
         encoding: &str,
         scripting: bool,
     ) -> io::Result<Option<Box<dyn DiagnosticScanner>>> {
-        Ok(Some(Box::new(DiagnosticHTMLScanner::new(
-            encoding, scripting,
-        )?)))
+        Ok(Some(Box::new(
+            diagnostic_scanner::DiagnosticHTMLScanner::new(encoding, scripting)?,
+        )))
     }
     fn EnablePreloadScanning(&mut self, scripting: bool) {
         self.EnablePreloadScanning(scripting)

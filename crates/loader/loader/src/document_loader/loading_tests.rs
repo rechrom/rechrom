@@ -194,11 +194,11 @@ fn document_failures_and_cancelled_loads_do_not_enter_parsing() {
     // An engine without XML must fail SVG admission before touching the
     // parser lifecycle. A present XML parser must reject document.write.
     use html_parser::document_parser::{
-        DocumentParserEngine, IXMLParserEngine, ScriptableDocumentParser, XMLParserFactory, XML_PARSER,
+        DocumentParserEngine, HTMLParserEngine, IXMLParserEngine, ScriptableDocumentParser,
+        XMLParserEngine, XML_PARSER,
     };
     struct XML {
-        calls: RefCell<Vec<dom::Node>>,
-        create: XMLParserFactory,
+        calls: Rc<RefCell<Vec<dom::Node>>>,
     }
     impl IXMLParserEngine for XML {
         fn CreateParser(&self, document: &Document) -> io::Result<Box<dyn ScriptableDocumentParser>> {
@@ -207,7 +207,8 @@ fn document_failures_and_cancelled_loads_do_not_enter_parsing() {
             if calls.len() == 1 {
                 return Err(io::Error::other("rejected XML parser"));
             }
-            self.create.CreateParser(document)
+            drop(calls);
+            XMLParserEngine.CreateParser(document)
         }
     }
     let url = "https://test/page.svg";
@@ -225,9 +226,7 @@ fn document_failures_and_cancelled_loads_do_not_enter_parsing() {
         );
         crate::fetch::resource_fetch_engine_with_transport(backend, String::new())
     };
-    let svg = |xml| {
-        DocumentLoader::WithParserEngine(resources(), Rc::new(DocumentParserEngine::new(xml)))
-    };
+    let svg = |parser| DocumentLoader::WithParserEngine(resources(), Rc::new(parser));
     let start = |loader: &mut DocumentLoader| {
         loader
             .StartLoading(&URLRequest {
@@ -238,7 +237,7 @@ fn document_failures_and_cancelled_loads_do_not_enter_parsing() {
         assert!(loader.PollResponse().unwrap().is_some());
     };
     let mut owner = DOM::new();
-    let mut unavailable = svg(None);
+    let mut unavailable = svg(DocumentParserEngine::HTMLOnly(Box::new(HTMLParserEngine)));
     start(&mut unavailable);
     let error = unavailable
         .BeginParsing(owner.GetDocumentMut(), &mut Host)
@@ -246,9 +245,12 @@ fn document_failures_and_cancelled_loads_do_not_enter_parsing() {
     assert_eq!(error.kind(), io::ErrorKind::Unsupported);
     assert_eq!(unavailable.Status(), DocumentLoaderStatus::kFailed);
     assert!(owner.GetDocument().GetDocumentParser().is_none());
-    if let Some(create) = XML_PARSER {
-        let xml = Rc::new(XML { calls: Default::default(), create });
-        let mut loader = svg(Some(xml.clone()));
+    if XML_PARSER.is_some() {
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let mut loader = svg(DocumentParserEngine::new(
+            Box::new(HTMLParserEngine),
+            Box::new(XML { calls: calls.clone() }),
+        ));
         let mut rejected = DOM::new();
         start(&mut loader);
         let error = loader.BeginParsing(rejected.GetDocumentMut(), &mut Host).unwrap_err();
@@ -263,7 +265,7 @@ fn document_failures_and_cancelled_loads_do_not_enter_parsing() {
         loader
             .BeginParsing(owner.GetDocumentMut(), &mut Host)
             .unwrap();
-        assert_eq!(*xml.calls.borrow(), [
+        assert_eq!(*calls.borrow(), [
             rejected.GetDocument().RootHandle(), owner.GetDocument().RootHandle(),
         ]);
         assert_eq!(
@@ -280,33 +282,30 @@ fn document_failures_and_cancelled_loads_do_not_enter_parsing() {
 fn resident_document_parser_keeps_identity_script_pause_and_input_between_turns() {
     use html_parser::{
         document_parser::{
-            DocumentParserEngine, IDocumentParserEngine, ScriptableDocumentParser, IXMLParserEngine,
+            DocumentParserEngine, HTMLParserEngine, IHTMLParserEngine, ScriptableDocumentParser,
         },
         html_parser::ParserSynchronizationPolicy,
     };
 
-    #[derive(Default)]
-    struct Parser(RefCell<Vec<ParserSynchronizationPolicy>>);
-    impl IDocumentParserEngine for Parser {
-        fn XMLParser(&self) -> Option<&dyn IXMLParserEngine> {
-            None
-        }
-        fn CreateHTMLParser(
+    struct Parser(Rc<RefCell<Vec<ParserSynchronizationPolicy>>>);
+    impl IHTMLParserEngine for Parser {
+        fn CreateParser(
             &self,
             document: &mut Document,
             host: &mut dyn HTMLParserHost,
             policy: ParserSynchronizationPolicy,
         ) -> io::Result<Box<dyn ScriptableDocumentParser>> {
             self.0.borrow_mut().push(policy);
-            DocumentParserEngine::default().CreateHTMLParser(document, host, policy)
+            HTMLParserEngine.CreateParser(document, host, policy)
         }
     }
 
     let (backend, _) = backend(Ok(URLResponse::default()), 0);
     let resources =
         crate::fetch::resource_fetch_engine_with_transport(backend.clone(), String::new());
-    let parser = Rc::new(Parser::default());
-    let mut loader = DocumentLoader::WithParserEngine(resources.clone(), parser.clone());
+    let policies = Rc::new(RefCell::new(Vec::new()));
+    let parser = DocumentParserEngine::HTMLOnly(Box::new(Parser(policies.clone())));
+    let mut loader = DocumentLoader::WithParserEngine(resources.clone(), Rc::new(parser));
     let mut owner = DOM::new();
     let mut host = Host;
     let root = owner.GetDocument().RootHandle();
@@ -442,7 +441,7 @@ fn resident_document_parser_keeps_identity_script_pause_and_input_between_turns(
     assert!(!has_id(next.GetDocument(), "written"));
     assert!(has_id(owner.GetDocument(), "written"));
     assert_eq!(
-        *parser.0.borrow(),
+        *policies.borrow(),
         [
             ParserSynchronizationPolicy::AllowDeferredParsing,
             ParserSynchronizationPolicy::ForceSynchronousParsing,

@@ -13,7 +13,7 @@ loader = { path = "../../loader/loader" }
 dom = { path = "../../dom/dom" }
 font_engine = { path = "../../text/font_engine" }
 foundation = { path = "../../base/foundation" }
-html_parser = { path = "../../loader/html_parser" }
+html_parser = { path = "../../loader/loading/document/parser/html_parser" }
 image_resource = { path = "../../base/image_resource" }
 javascript = { path = "../../script/javascript" }
 layout = { path = "../../layout/layout" }

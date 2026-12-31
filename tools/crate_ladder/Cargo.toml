@@ -4,7 +4,10 @@ version = "0.0.1"
 edition = "2021"
 publish = false
 
-# Workspace crate-ladder guard (AGENTS.md 1.7). It reads manifests and
-# sources only, so it has no dependencies.
+# Workspace crate-ladder guard (AGENTS.md 1.7).
 [dependencies]
 gfx = { path = "../../crates/base/gfx" }
+
+[dev-dependencies]
+# Read the signatures and owners of engine constructors without building the browser.
+syn = { version = "2", features = ["full", "extra-traits"] }

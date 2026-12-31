@@ -4,8 +4,7 @@ use super::Calls;
 use dom::{document_policy::DocumentPolicyFeatureState, Document};
 use html_parser::{
     document_parser::{
-        DocumentParser, DocumentParserEngine, IDocumentParserEngine, ScriptableDocumentParser,
-        IXMLParserEngine,
+        DocumentParser, HTMLParserEngine, IHTMLParserEngine, ScriptableDocumentParser,
     },
     html_parser::ParserSynchronizationPolicy,
     HTMLParserHost,
@@ -21,14 +20,10 @@ use loader::{
 };
 use std::{io, rc::Rc};
 
-pub(super) struct ObservedParser(pub Rc<Calls>, pub DocumentParserEngine);
+pub(super) struct ObservedParser(pub Rc<Calls>);
 
-impl IDocumentParserEngine for ObservedParser {
-    fn XMLParser(&self) -> Option<&dyn IXMLParserEngine> {
-        self.1.XMLParser()
-    }
-
-    fn CreateHTMLParser(
+impl IHTMLParserEngine for ObservedParser {
+    fn CreateParser(
         &self,
         document: &mut Document,
         host: &mut dyn HTMLParserHost,
@@ -38,7 +33,7 @@ impl IDocumentParserEngine for ObservedParser {
         if self.0.reject_parser.replace(false) {
             return Err(io::Error::other("rejected parser"));
         }
-        self.1.CreateHTMLParser(document, host, policy)
+        HTMLParserEngine.CreateParser(document, host, policy)
     }
 }
 

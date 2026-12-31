@@ -22,8 +22,8 @@ of the default, and injection means a selected instance reaches execution.
 | `│  └─ ILoaderEngine` | ✅ | ✅ | ✅ |
 | `│     ├─ IDocumentLoaderEngine` | ✅ | ✅ | ✅ |
 | `│     │  └─ IDocumentParserEngine` | ✅ | ✅ | ✅ |
-| `│     │     ├─ HTMLDocumentParserState` | ✅ | 🟡 | 🟡 |
-| `│     │     └─ IXMLParserEngine` | ✅ | ❌ | ✅ |
+| `│     │     ├─ IHTMLParserEngine` | ✅ | ✅ | ✅ |
+| `│     │     └─ IXMLParserEngine` | ✅ | ✅ | ✅ |
 | `│     └─ LoaderDocumentPipeline` | ✅ | ✅ | ✅ |
 | `├─ IResourceFetchEngine` | ✅ | ❌ | ✅ |
 | `├─ URLLoader` | ✅ | ❌ | ✅ |
@@ -34,9 +34,35 @@ of the default, and injection means a selected instance reaches execution.
 
 The Page owns assembly in `browser`. The frame contract still lives with
 FrameLoader in `loader`. Fetch and URL contracts still share packages
-with their defaults. The first parser boundary to cut is the directly
-constructed HTML state. XML selection is already injectable but the XML
-reader is compiled with the HTML tokenizer.
+with their defaults. The parser assembly owns both child instances. Its
+caller can install either child independently.
+
+```rust
+use html_parser::document_parser::{DocumentParserEngine, HTMLParserEngine, XMLParserEngine};
+
+let parser = DocumentParserEngine::new(
+    Box::new(HTMLParserEngine),
+    Box::new(XMLParserEngine),
+);
+```
+
+## Engine modules
+
+The paths start at crate roots. `loader_three_doors` checks the directories
+and dependency edges. `loader_assembly_matches_modules` checks the tree,
+traits, implementations and constructors against Rust source. The [execution
+checks](#assembly-checks) cover which installed instances receive calls.
+
+| Interface | Trait module | Implementation module | Constructor or unit struct |
+|---|---|---|---|
+| `IFrameLoaderEngine` | `loader::frame_loader::loading` | `loader::frame_loader::loading` | `loader::frame_loader::FrameLoader::new` |
+| `ILoaderEngine` | `loader_engine::assembly` | `loader_engine::assembly` | `loader_engine::LoaderEngine::new` |
+| `IDocumentLoaderEngine` | `loader_document_base::assembly` | `loader_document::assembly` | `loader_document::document_loader::DocumentLoader::WithParserEngine` |
+| `IDocumentParserEngine` | `loader_parser_base` | `html_parser::document_parser` | `html_parser::document_parser::DocumentParserEngine::new` |
+| `IHTMLParserEngine` | `loader_parser_base` | `loader_html_parser` | `loader_html_parser::HTMLParserEngine` |
+| `IXMLParserEngine` | `loader_parser_base` | `loader_xml_parser` | `loader_xml_parser::XMLParserEngine` |
+| `IResourceFetchEngine` | `loader_fetch::assembly` | `loader_fetch::engine` | `loader_fetch::engine::ResourceFetcher::WithDecodeEngine` |
+| `IDecodeEngine` | `loader_decode_base::assembly` | `loader_decode` | `loader_decode::DecodeEngine::WithServices` |
 
 ## Packages
 
@@ -46,10 +72,12 @@ A page load follows network → fetch → DocumentLoader → parser → DOM.
 |---|---|---|
 | `loader` (facade) | core/loader | FrameLoader, default assembly, client calls, topics `loader::fetch`, `loader::network` and `loader::document_loader` |
 | [`loading/loader_engine`](loading/loader_engine/src/lib.rs) | core/loader | ILoaderEngine orders navigation, commit, script turns, resource updates and completion |
-| [`loading/loader_document_base`](loading/loader_document_base/src/lib.rs) | DocumentLoader and HistoryItem | IDocumentLoaderEngine, DocumentParserDriver, retained navigation, history, load timing, initial scroll and static commit policy |
-| [`loading/loader_document`](loading/loader_document/src/document_loader.rs) | DocumentLoader and StaticDataNavigationBodyLoader | Main response, document policy, body stream, parser selection and feeding |
-| [`parsing/loader_parser_base`](parsing/loader_parser_base/src/lib.rs) | ScriptableDocumentParser | Parser selection, host notifications, script execution scope and scanner results |
-| `html_parser` | core/html/parser, core/xml | HTMLDocumentParser, tokenizer, tree builder, preload scanner, fragment and SVG-document parsing |
+| [`loading/document/loader_document_base`](loading/document/loader_document_base/src/lib.rs) | DocumentLoader and HistoryItem | IDocumentLoaderEngine, DocumentParserDriver, retained navigation, history, load timing, initial scroll and static commit policy |
+| [`loading/document/loader_document`](loading/document/loader_document/src/document_loader.rs) | DocumentLoader and StaticDataNavigationBodyLoader | Main response, document policy, body stream, parser selection and feeding |
+| [`loading/document/parser/loader_parser_base`](loading/document/parser/loader_parser_base/src/lib.rs) | ScriptableDocumentParser | Parser selection, host notifications, script execution scope and scanner results |
+| [`loading/document/parser/html_parser`](loading/document/parser/html_parser/src/document_parser.rs) | Document::CreateParser | HTML/XML selection, fragment and standalone DOM entry points |
+| [`loading/document/parser/loader_html_parser`](loading/document/parser/loader_html_parser/src/lib.rs) | core/html/parser | HTMLDocumentParser, tokenizer, tree builder and scanners |
+| [`loading/document/parser/loader_xml_parser`](loading/document/parser/loader_xml_parser/src/lib.rs) | core/xml | XMLDocumentParser and SVG documents |
 | `loader_fetch` | platform/loader/fetch | ResourceFetcher, resources, document admission and XHR transport |
 | [`decode/loader_decode_base`](decode/loader_decode_base/src/lib.rs) | platform/loader/fetch, FontResource | IDecodeEngine, decode jobs, cancellation and completion wake |
 | [`decode/loader_decode`](decode/loader_decode/src/lib.rs) | platform/graphics, SVGImage, video, fonts | DecodeEngine, codec selection and resident document images |
@@ -77,7 +105,9 @@ PageRendering.loader: Rc<dyn PageLoader>
     └── Box<dyn ILoaderEngine> = LoaderEngine
           ├── Box<dyn IDocumentLoaderEngine> = DocumentLoader
           │     ├── response stream, navigation and scroll state
-          │     ├── IDocumentParserEngine → one ScriptableDocumentParser
+          │     ├── Rc<dyn IDocumentParserEngine> → one ScriptableDocumentParser
+          │     │     ├── Box<dyn IHTMLParserEngine>
+          │     │     └── optional Box<dyn IXMLParserEngine>
           │     └── lends DocumentParserDriver to the pipeline
           ├── Rc<dyn IResourceFetchEngine> shared with the document loader
           │     ├── requests, cache and loader membership
@@ -97,7 +127,7 @@ or script. Its own navigation state records the suppressed finish event
 (Blink `frame_loader.cc:251–306`). The main frame starts with the
 browser's initial about:blank DOM.
 
-For a custom [document engine](loading/loader_document_base/src/assembly.rs),
+For a custom [document engine](loading/document/loader_document_base/src/assembly.rs),
 pass the instance to `loader_engine_with_document`. The default uses
 `default_document_loader_engine(fetcher)`. The first fetch context comes
 from the selected document engine, so the parent and the stream see the
@@ -106,7 +136,7 @@ same requests. Both engines survive navigation.
 [Frame assembly](loader/src/frame_loader/assembly.rs) pairs the workflow
 with the [default document loader](loader/src/document_loader/mod.rs).
 An embedder can supply a document engine through the same
-`loader_engine_with_document` constructor. The [navigation owner](loading/loader_document_base/src/navigation.rs)
+`loader_engine_with_document` constructor. The [navigation owner](loading/document/loader_document_base/src/navigation.rs)
 runs history transitions and supplies the live timing and scroll records
 to both packages. Neither sibling can import the other. Run
 `cargo tree --locked -p loader_engine -e normal,dev` to check that the
@@ -182,18 +212,19 @@ Pass the selected `Rc<dyn IDocumentParserEngine>` and resource engine to
 `document_loader_with_parser`. Both ordinary and static replacement carry
 the same parser engine into a fresh document loader. Standalone users can
 use `DocumentLoader::WithParserEngine`. The default uses
-[`DocumentParserEngine`](html_parser/src/document_parser.rs).
+[`DocumentParserEngine`](loading/document/parser/html_parser/src/document_parser.rs).
 
-[Script turns](parsing/loader_parser_base/src/script.rs) borrow a resident
+[Script turns](loading/document/parser/loader_parser_base/src/script.rs) borrow a resident
 parser and its original document directly. The parser validates the arena
 and commits its encoding before the task. Its execution scope is released
 on return or unwind. Only pumping needs the HTML host. A deferred task may
 borrow the same document after EOF. Diagnostic read-ahead asks the
 installed parser for a scanner and keeps the stream queue in DocumentLoader.
 
-The response owner selects the document type before feeding any input
+The parser assembly selects the document type before feeding any input
 (Blink `document.cc:3653–3685`). SVG requires the selected XML capability.
-`DocumentParserEngine::new` accepts an optional `Rc<dyn IXMLParserEngine>`.
+The default uses `DocumentParserEngine::new` when XML is enabled and
+`DocumentParserEngine::HTMLOnly` otherwise. Both take owned instances.
 The selected instance survives document replacement and can reject a
 creation. An unavailable XML parser fails before installation. The
 built-in XML factory also serves detached documents in their own arena.
@@ -365,7 +396,7 @@ and reuses that slot on replacement.
 
 Why the pieces sit where they do:
 
-- **Parser code stays in `html_parser`.** Chromium keeps it in
+- **The `html_parser` facade exposes the HTML parser.** Chromium keeps it in
   `core/html/parser`, and fragment parsing (`innerHTML`, `DOMParser`) uses it
   without a Loader. The navigation's parser *instance* is created and fed by
   `DocumentLoader` (`document_loader.cc` `CommitNavigation` →
@@ -516,6 +547,7 @@ The size probes below supply each replacement as an opaque input instead.
 | Resource context and transport | 🟢 | The [fetch observer](../browser/browser/src/page/layout_output_tests/loader_assembly/fetch.rs) rejects a stream and follows two requests through external CSS, computed style and detach. Child frames retain the selected engine and share only the Page services. |
 | Raw requests and text tracks | 🟢 | [Resource client tests](../browser/document_resources/src/loading_tests.rs) cover shared handle identity, streamed and blocked tracks, cancellation and a reentrant 64 KiB ping with a native keepalive test transport. |
 | JavaScript URL replacement | 🟢 | [Frame regressions](../browser/browser/tests/iframe_lifecycle.rs) cover token and CSP inheritance, script writes, Unicode, WindowProxy identity, history, non-strings and a competing navigation. |
+| HTML and XML packages | 🟢 | [Parser assembly](loading/document/parser/html_parser/src/document_parser.rs) selects the provided children by MIME. [Link maps](#isolated-html-and-xml-links) isolate the two implementations. |
 | XML instance | 🟢 | [Document tests](loader/src/document_loader/loading_tests.rs) reject SVG without XML and retry a rejected creation on the same selected instance with a new document. |
 | Page decoder and document images | 🟢 | The [Page observer](../browser/browser/src/page/layout_output_tests/loader_assembly.rs) selects a codec once and sees its error in the child. [Assembly tests](loader/src/fetch/tests.rs) cover cross-document isolation, rejected fonts and detach. The [video test](decode/loader_decode/src/lib.rs) checks the supplied provider. |
 | Fetch → independent decoder | 🟢 | [Fetch tests](loader_fetch/src/engine.rs) use a [separate decoder](loader_fetch/src/engine/tests/decoder.rs) for ids 1, 9 and 10 through cancellation and document replacement. Its last reference dies with the second fetcher. `loader_three_doors` rejects a direct dependency on the default decoder in either production or tests. |
@@ -608,6 +640,24 @@ bytes. The external map retains all 33 frame methods and drops the default
 `DocumentParserEngine` and `HTMLDocumentParser`. The supplied parser's
 own bytes are excluded. This probe does not measure a browser that also
 uses HTML fragments or detached SVG documents.
+
+### Isolated HTML and XML links
+
+These frame probes keep the same default loading loop, document loader,
+resource fetcher and decoder. All three expose the same 34 frame methods.
+The default selects both engines. `HTMLOnly` removes the XML reader and
+`XMLDocumentParserState` from the link map. Supplying an opaque
+`IDocumentParserEngine` also removes `HTMLDocumentParserState` and
+`DiagnosticHTMLScanner`.
+
+| Parser configuration | Raw | Optimized | Brotli |
+|---|---:|---:|---:|
+| HTML and XML | 2,451,002 | 2,053,358 | 651,435 |
+| HTML only | 2,271,451 | 1,895,316 | 607,292 |
+| External parser | 1,334,805 | 1,124,077 | 383,988 |
+
+The external row excludes the supplied implementation. The measurements
+cover isolated frame links. Other browser paths may retain both parsers.
 
 ### Isolated static commit links
 
