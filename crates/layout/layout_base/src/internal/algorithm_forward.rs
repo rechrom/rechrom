@@ -9,7 +9,6 @@ pub enum GridLanesSubgriddedItemsRequest {}
 pub enum GridItems {}
 
 pub use crate::offset_mapping::OffsetMapping;
-pub enum TextDiffRange {}
 
 // cpp: layoutng/internal/inline_item_result.h:31
 // Forward declaration of the inline-owned column in `line_layout::ruby_column`.

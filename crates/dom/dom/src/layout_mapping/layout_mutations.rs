@@ -122,6 +122,32 @@ impl DOMLayoutMutations for DOM {
             }));
             self.GetDocumentMut().DidDetachLayoutTrees();
         }
+        // CharacterData::DidModifyData -> Text::UpdateTextLayoutObject.
+        // Hand retained text to Layout before attachment invalidates its
+        // previous inline items. The dirty parent still goes through the
+        // ordinary whitespace and reattachment decisions below.
+        let document = self.GetDocument();
+        let state = document.StyleState();
+        if !state.layout_inputs_require_tree && !state.layout_tree_roots.is_empty() {
+            let mut edits = state.editing_input_nodes.iter().filter_map(|&id| {
+                let index = document.FindNodeById(id)?;
+                let node = document.Node(index);
+                if node.Type() != crate::persistent_document::DOMNodeType::kText
+                    || !state.layout_tree_roots.contains(&document.Node(node.Parent()?).Id())
+                    || !document.IsConnectedToDocument(index)
+                {
+                    return None;
+                }
+                Some(node)
+            }).peekable();
+            if edits.peek().is_some() {
+                receive(document, LayoutMutation::TreeUpdate(&mut |update| {
+                    for node in edits.by_ref() {
+                        update.UpdateTextLayoutObject(node.Id(), node.Data());
+                    }
+                }));
+            }
+        }
         // LayoutObjects read editing facts (Node::IsEditable,
         // CanStartSelection) on their live node; nothing is copied to Layout.
         self.GetDocumentMut()

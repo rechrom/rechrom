@@ -2,7 +2,7 @@
 use super::*;
 use layout::registry::{
     IInlineFormattingEngine, IInlineLayoutEngine, ILineLayoutEngine, InlineFormattingEngine,
-    InlineLayoutEngine, InlineLayoutParams, InlineMeasureParams, LineLayoutEngine,
+    InlineLayoutEngine, InlineLayoutParams, InlineMeasureParams, LineLayoutEngine, TextDiffRange,
 };
 use std::sync::atomic::Ordering::Relaxed;
 
@@ -18,6 +18,8 @@ struct Calls {
     scaled_paragraphs: AtomicUsize,
     combined: AtomicUsize,
     reads: AtomicUsize,
+    decline_edits: std::sync::atomic::AtomicBool,
+    edits: std::sync::Mutex<Vec<(TextDiffRange, bool)>>,
 }
 
 struct InlineProbe<T> {
@@ -160,6 +162,17 @@ impl<T: ILineLayoutEngine> ILineLayoutEngine for InlineProbe<T> {
 }
 
 impl<T: IInlineFormattingEngine> IInlineFormattingEngine for InlineProbe<T> {
+    fn TryUpdateText(
+        &self,
+        text: &mut layout::registry::LayoutText,
+        replacement: &foundation::String,
+        diff: &TextDiffRange,
+    ) -> bool {
+        let accepted = !self.calls.decline_edits.load(Relaxed)
+            && self.inner.TryUpdateText(text, replacement, diff);
+        self.calls.edits.lock().unwrap().push((*diff, accepted));
+        accepted
+    }
     fn PrepareLayoutIfNeeded(&self, node: &layout::registry::InlineNode) {
         if node.IsTextCombine() {
             assert_eq!(
@@ -361,17 +374,97 @@ fn line_engine_receives_the_scale_it_measured_for_mixed_text() {
     });
 }
 
-fn read_mapping(page: &Page) {
+pub(super) fn text_id(page: &Page, value: &str) -> u64 {
     let main = main_document(&page.state);
-    let text = {
-        let owner = main.engines.document.borrow();
-        let doc = owner.GetDocument();
-        (0..doc.NodeCount())
-            .map(|i| doc.Node(i))
-            .find(|node| node.Data() == "hello")
-            .unwrap()
-            .Id()
-    };
+    let owner = main.engines.document.borrow();
+    let doc = owner.GetDocument();
+    (0..doc.NodeCount())
+        .map(|i| doc.Node(i))
+        .find(|node| node.Data() == value)
+        .unwrap()
+        .Id()
+}
+
+pub(super) fn edit(page: &mut Page, node: u64, offset: usize, count: usize, value: &str) {
+    page.ApplyDOMMutation(DOMMutation {
+        mutation_type: DOMMutationType::kReplaceCharacterData,
+        target_node_id: node,
+        offset,
+        count,
+        value: value.into(),
+        ..Default::default()
+    })
+    .unwrap();
+    page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+}
+
+#[test]
+fn retained_edits_reach_the_selected_formatter_before_reattachment() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        for (level, decline) in [
+            (Level::Inline, false),
+            (Level::Formatting, false),
+            (Level::Formatting, true),
+        ] {
+            let calls = Arc::new(Calls::default());
+            calls.decline_edits.store(decline, Relaxed);
+            let mut page = inline_page(&context, &calls, level, 0);
+            let text = "abcdefghijklmnopqrstuvwxyz0123456789";
+            page.ParseDocumentSource(&format!(
+                "<!doctype html><div id='box' style='font:20px/20px sans-serif;width:max-content'>{text}</div>"
+            )).unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            let node = text_id(&page, text);
+            let width = |page: &Page| geometry(&page.state, id(&page.state, "box"))[0].width;
+            let initial = width(&page);
+            edit(&mut page, node, 12, 1, "WW");
+            assert!(width(&page) > initial);
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            assert_eq!(
+                *calls.edits.lock().unwrap(),
+                [(TextDiffRange::Replace(12, 1, 2), !decline)]
+            );
+            edit(&mut page, node, 0, 255, "hello");
+            assert!(width(&page) < initial);
+            read_mapping(&page);
+            assert_eq!(
+                *calls.edits.lock().unwrap(),
+                [
+                    (TextDiffRange::Replace(12, 1, 2), !decline),
+                    (TextDiffRange::Replace(0, 37, 5), false),
+                ]
+            );
+            drop(page);
+            assert_eq!(Arc::strong_count(&calls), 1);
+        }
+    });
+}
+
+#[test]
+fn expanding_uppercase_matches_fresh_layout_after_an_edit() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let calls = Arc::new(Calls::default());
+        let mut page = inline_page(&context, &calls, Level::Formatting, 0);
+        page.ParseDocumentSource(
+            "<!doctype html><style>div{width:max-content;text-transform:uppercase}</style>            <div id='fresh'>Straße</div><div id='edited'>Straxe</div><div id='expanded'>STRASSE</div>"
+        ).unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        let node = text_id(&page, "Straxe");
+        edit(&mut page, node, 4, 1, "ß");
+        let width = |name| geometry(&page.state, id(&page.state, name))[0].width;
+        assert_eq!(width("fresh"), width("expanded"));
+        assert_eq!(width("edited"), width("expanded"));
+        assert_eq!(
+            *calls.edits.lock().unwrap(),
+            [(TextDiffRange::Replace(4, 1, 1), false)]
+        );
+    });
+}
+
+fn read_mapping(page: &Page) {
+    let text = text_id(page, "hello");
     // As in Page::Dispatch, a lazy editing query may allocate a mapping.
     let mut heap = foundation::LayoutHeapScope::new();
     heap.DeferCollection();

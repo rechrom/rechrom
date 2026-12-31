@@ -5,7 +5,8 @@ use std::cell::Cell;
 use std::ffi::c_char;
 use std::ops::{Deref, DerefMut};
 
-use super::super::algorithm_forward::{OffsetMapping, TextDiffRange};
+use super::super::algorithm_forward::OffsetMapping;
+use super::super::text_diff_range::TextDiffRange;
 use font_engine::description::Font;
 use foundation::{LayoutUnit, PhysicalOffset, PhysicalRect, String, Vector, Visitor};
 use style_values::{ETextTransform};
@@ -232,7 +233,6 @@ unsafe extern "Rust" {
         option: ClippingOption,
     );
     fn LayoutTextVisualOverflowRect(this: &LayoutText) -> PhysicalRect;
-    fn LayoutTextSetTextWithOffset(this: &mut LayoutText, text: String, diff: &TextDiffRange);
     fn LayoutTextFirstAbstractInlineTextBox(this: &mut LayoutText) -> *mut AbstractInlineTextBox;
     fn LayoutTextDebugRect(this: &LayoutText) -> PhysicalRect;
     fn LayoutTextInvalidatePaint(this: &LayoutText, context: &PaintInvalidatorContext);
@@ -728,9 +728,36 @@ impl LayoutText {
 }
 
 impl LayoutText {
-    // cpp: layoutng/internal/layout_text.h:189-202
+    // Chromium core/layout/layout_text.cc:812-838.
     pub fn SetTextWithOffset(&mut self, text: String, diff: &TextDiffRange) {
-        unsafe { LayoutTextSetTextWithOffset(self, text, diff) }
+        self.CheckIsNotDestroyed();
+        if self.text_ == text {
+            return;
+        }
+
+        // This update can precede the layout pass. Keep the owning view's
+        // formatter alive without borrowing the tree across the callback.
+        let formatter = self.LayoutAlgorithms().and_then(|set| set.inline.clone());
+        if formatter.is_some_and(|engine| engine.TryUpdateText(self, &text, diff)) {
+            debug_assert!(!self.NeedsCollectInlines());
+            // Retain normal layout and paint invalidation, but stop the
+            // collection flag here. The formatter already rebuilt the items.
+            self.SetNeedsCollectInlinesFlag(true);
+            self.TextDidChange();
+            self.valid_ng_items_ = true;
+            self.ClearNeedsCollectInlines();
+            return;
+        }
+
+        if !self.HasInlineFragments() && !self.Parent().is_null()
+            && self.IsInLayoutNGInlineFormattingContext()
+        {
+            if let Some(block) = unsafe { self.FragmentItemsContainer().as_ref() } {
+                crate::fragment_items::FragmentItems::DirtyLinesFromChangedChild(self, block);
+            }
+        }
+        self.ForceSetText(text);
+        self.valid_ng_items_ = false;
     }
     pub fn LocalCaretRect(
         &self,

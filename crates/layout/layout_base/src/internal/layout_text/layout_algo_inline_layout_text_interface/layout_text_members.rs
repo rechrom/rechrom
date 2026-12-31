@@ -15,6 +15,7 @@ use crate::internal::layout_invalidation_reason;
 use crate::internal::layout_object::{LayoutObject, StyleChangeContext};
 use crate::internal::layout_text::LayoutText;
 use crate::internal::layout_text_combine::LayoutTextCombine;
+use crate::internal::layout_view::LayoutView;
 use crate::internal::variable_length_transform_result::VariableLengthTransformResult;
 use layout_geometry::geometry::logical_offset::LogicalOffset;
 use layout_style::style::computed_style::ComputedStyle;
@@ -411,6 +412,24 @@ pub fn LayoutTextSecureText(
     (String::from_utf16(&secured), offset_map)
 }
 
+// Chromium core/layout/layout_object.h:1729. StyleDidChange can run before
+// the text has a parent. Its document already owns the LayoutView at that
+// point, including the map used for length-changing text transforms.
+fn transform_view(text: &LayoutText) -> *mut LayoutView {
+    let view = text.View();
+    if !view.is_null() {
+        return view;
+    }
+    let node = text.GetNode().expect("text transform requires a document");
+    let document = node.GetDocument();
+    let root = crate::internal::layout_object::LayoutObjectFromNode(
+        document.LiveNodeAt(document.Root()),
+    );
+    let view = DynamicTo::<LayoutView>(root);
+    assert!(!view.is_null(), "text transform requires a LayoutView");
+    view
+}
+
 // cpp: layoutng_inline/layout_text.cc:272-283
 pub fn LayoutTextSetVariableLengthTransformResult(
     this: &mut LayoutText,
@@ -427,7 +446,7 @@ pub fn LayoutTextSetVariableLengthTransformResult(
         original_length: u32::try_from(original_length).expect("text length exceeds wtf_size_t"),
         offset_map: offset_map.clone(),
     };
-    unsafe { &mut *this.View() }.RegisterVariableLengthTransformResult(this, &result);
+    unsafe { &mut *transform_view(this) }.RegisterVariableLengthTransformResult(this, &result);
 }
 
 // cpp: layoutng_inline/layout_text.cc:285-289
@@ -435,14 +454,14 @@ pub fn LayoutTextGetVariableLengthTransformResult(
     this: &LayoutText,
 ) -> VariableLengthTransformResult {
     this.CheckIsNotDestroyed();
-    unsafe { &*this.View() }.GetVariableLengthTransformResult(this)
+    unsafe { &*transform_view(this) }.GetVariableLengthTransformResult(this)
 }
 
 // cpp: layoutng_inline/layout_text.cc:291-296
 pub fn LayoutTextClearHasVariableLengthTransform(this: &mut LayoutText) {
     this.CheckIsNotDestroyed();
     if this.has_variable_length_transform_ {
-        unsafe { &mut *this.View() }.UnregisterVariableLengthTransformResult(this);
+        unsafe { &mut *transform_view(this) }.UnregisterVariableLengthTransformResult(this);
     }
     this.has_variable_length_transform_ = false;
 }

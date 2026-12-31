@@ -774,6 +774,18 @@ impl LayoutTreeUpdate<'_> {
         retained
     }
 
+    /// Text::UpdateTextLayoutObject runs while the previous inline data
+    /// and frame facts are still live, before a subtree attachment starts.
+    pub fn UpdateTextLayoutObject(&mut self, node_id: u64, value: &str) {
+        let applied = self.engine.tree_.as_mut()
+            .is_some_and(|tree| tree.UpdateTextLayoutObject(node_id, value));
+        if applied {
+            self.BeginOperation(false);
+            retain_invalidated_layout_result(self.engine);
+            self.changed = true;
+        }
+    }
+
     /// Document::AttachLayoutTree (core/dom/document.cc:3306) and
     /// StyleEngine::RebuildLayoutTree from the document root: attach the
     /// complete DOM through LayoutTreeBuilderForElement / ForText

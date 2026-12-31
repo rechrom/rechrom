@@ -14,6 +14,24 @@ pub struct TextDiffRange {
 }
 
 impl TextDiffRange {
+    /// Layout receives the final text after a batch of DOM changes. Locate
+    /// the single enclosing edit in UTF-16, keeping prefix and suffix disjoint.
+    /// The inline editor uses the same comparison after whitespace processing.
+    // Chromium core/layout/inline/inline_node.cc, InlineNodeDataEditor::MatchedLengths.
+    pub fn Between(old: &String, new: &String) -> Self {
+        let a = old.Span16().unwrap_or_default();
+        let b = new.Span16().unwrap_or_default();
+        let prefix = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+        let suffix = a[prefix..]
+            .iter()
+            .rev()
+            .zip(b[prefix..].iter().rev())
+            .take_while(|(x, y)| x == y)
+            .count();
+        let common = (prefix + suffix) as u32;
+        Self::Replace(prefix as u32, old.length() - common, new.length() - common)
+    }
+
     // cpp: layoutng_inline/text_diff_range.h:22-24
     pub fn Delete(offset: WtfSizeT, old_size: WtfSizeT) -> Self {
         Self {

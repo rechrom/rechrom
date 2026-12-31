@@ -167,6 +167,17 @@ pub trait ILineLayoutEngine:
 
 // Kept: the formatter owns preparation and lazy editing data for its lines.
 pub trait IInlineFormattingEngine: ILineLayoutEngine {
+    /// Return true after updating the text and its prepared inline items.
+    /// Declining leaves both intact for LayoutText to invalidate normally.
+    fn TryUpdateText(
+        &self,
+        _text: &mut super::layout_text::LayoutText,
+        _replacement: &foundation::String,
+        _diff: &super::text_diff_range::TextDiffRange,
+    ) -> bool {
+        false
+    }
+
     fn PrepareLayoutIfNeeded(&self, node: &InlineNode);
     fn GetOffsetMapping(&self, block: *mut LayoutBlockFlow) -> *const OffsetMapping;
 }

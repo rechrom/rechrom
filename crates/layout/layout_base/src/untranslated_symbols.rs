@@ -127,7 +127,6 @@ untranslated!(
     LayoutTextInvalidatePaint,
     LayoutTextLocalBoundingBoxRectForAccessibility,
     LayoutTextLocalQuadsInFlippedBlocksDirection,
-    LayoutTextSetTextWithOffset,
     LayoutTextVisualOverflowRect,
     LayoutViewClearHitTestCacheProvider,
     LayoutViewCreateAnonymousPageLayoutObjectProvider,

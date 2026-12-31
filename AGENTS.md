@@ -888,7 +888,9 @@ internal.
   `IInlineLayoutEngine` for object construction and formatting. Both
   registry views must share the same instance. The default
   `InlineLayoutEngine::new(formatting)` holds one `Box<InlineAlgorithm>`
-  for preparation, Measure, Layout and offset mapping. Under `formatting/`,
+  for preparation, Measure, Layout and offset mapping. Before attachment,
+  retained text edits use this same formatter's `TryUpdateText`. A declined
+  edit leaves the old items in place for normal invalidation. Under `formatting/`,
   `InlineFormattingEngine::new(lines)` owns one `Box<dyn ILineLayoutEngine>`
   for intrinsic sizing, line layout, reuse and the matching paragraph context.
   Block lends the paragraph callback through `IInlineContainer`. Preparation

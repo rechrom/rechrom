@@ -87,6 +87,16 @@ impl ILineLayoutEngine for InlineFormattingEngine {
 }
 
 impl IInlineFormattingEngine for InlineFormattingEngine {
+    fn TryUpdateText(
+        &self,
+        text: &mut layout_base::internal::layout_text::LayoutText,
+        replacement: &foundation::String,
+        diff: &layout_base::internal::text_diff_range::TextDiffRange,
+    ) -> bool {
+        let _trace = browser_tracing::span("layout", "inline_formatting.TryUpdateText");
+        crate::editing::InlineNodeSetTextWithOffset(text, replacement, diff)
+    }
+
     fn PrepareLayoutIfNeeded(&self, node: &InlineNode) {
         crate::node::InlineNodePrepareLayoutIfNeeded(node);
     }

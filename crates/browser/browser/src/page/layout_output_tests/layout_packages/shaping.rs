@@ -11,6 +11,7 @@ struct AdvanceProbe {
     step: i32,
     calls: AtomicUsize,
     mixed: Mutex<Vec<std::ops::Range<u32>>>,
+    latin: Mutex<Vec<std::ops::Range<u32>>>,
 }
 
 impl IFontShapingEngine for AdvanceProbe {
@@ -23,6 +24,7 @@ impl IFontShapingEngine for AdvanceProbe {
             .starts_with(&[b'a' as u16, b'b' as u16, b'c' as u16])
         {
             self.calls.fetch_add(1, Relaxed);
+            self.latin.lock().unwrap().push(run.range.clone());
             for glyph in &mut result.glyphs {
                 glyph.x_advance = self.step << 16;
             }
@@ -39,6 +41,7 @@ fn font_shaping_drives_inline_measurement_and_line_breaks() {
                 step,
                 calls: AtomicUsize::new(0),
                 mixed: Mutex::default(),
+                latin: Mutex::default(),
             });
             let fonts = FontServices::new(
                 FontComponents {
@@ -79,6 +82,31 @@ fn font_shaping_drives_inline_measurement_and_line_breaks() {
                 assert!(count > 0);
                 page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
                 assert_eq!(probe.calls.load(Relaxed), count);
+            }
+            // Losing the prepared items before the edit used to send the
+            // entire paragraph back through the shaper on every change.
+            let text = "abcdefghijklmnopqrstuvwxyz0123456789";
+            page.ParseDocumentSource(&format!(
+                "<!doctype html><div id='box' style='font:20px/20px sans-serif;width:max-content'>{text}</div>"
+            )).unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            let node = inline::text_id(&page, text);
+            for (offset, count, value, length) in
+                [(12, 1, "WW", 37), (9, 0, "M", 38), (10, 2, "", 36)]
+            {
+                probe.latin.lock().unwrap().clear();
+                inline::edit(&mut page, node, offset, count, value);
+                let rect = &geometry(&page.state, id(&page.state, "box"))[0];
+                assert_eq!(rect.width, f64::from(step * length));
+                let ranges = probe.latin.lock().unwrap();
+                assert!(
+                    ranges.iter().any(|r| r.contains(&(offset as u32))),
+                    "{ranges:?}"
+                );
+                assert!(
+                    ranges.iter().all(|r| r.len() < length as usize),
+                    "{ranges:?}"
+                );
             }
         }
     });

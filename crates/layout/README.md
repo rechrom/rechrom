@@ -1190,6 +1190,14 @@ for the default line engine. A custom formatter now implements
 `ILineLayoutEngine` for paragraph callbacks, reuse and scale, and
 `IInlineFormattingEngine` for preparation and editing.
 
+A retained character edit reaches the same formatter through
+`IInlineFormattingEngine::TryUpdateText` before DOM attachment can
+invalidate the prepared paragraph. The callback borrows the text and
+a `TextDiffRange` in UTF-16 units. Return `true` only after updating both
+the text and the paragraph items. The default returns `false` and leaves
+them intact for normal invalidation. The parent still checks whether the
+subtree needs reattachment. See [editing and reuse](../../docs/logs/architecture/layout-inline-edit.md).
+
 The `line_layout` child uses the same line breaker for intrinsic widths
 and for building a line from the available space and continuation token.
 It owns the paragraph context for the duration of the

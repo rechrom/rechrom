@@ -3,6 +3,43 @@
 use super::*;
 use foundation::Member;
 
+impl LayoutObjectTree {
+    // Chromium core/dom/text.cc:466-529. Only update an ordinary, retained
+    // text node here. Attachment still decides whitespace, first-letter,
+    // generated content and changes to the structure of the subtree.
+    pub(crate) fn UpdateTextLayoutObject(&mut self, id: u64, value: &str) -> bool {
+        let storage = unsafe { &mut *self.storage_ };
+        let [key] = storage.InputKeys(id) else { return false };
+        let record = &storage.managed[key];
+        if record.input.kind != NodeKind::kText
+            || record.input.style_generated
+            || record.input.text == value
+            || value.trim().is_empty()
+        {
+            return false;
+        }
+        let object = unsafe { &*record.object };
+        if object.WasDestroyedForTreeUpdate() || !object.HasPreparedLayoutInput() {
+            return false;
+        }
+        let Some(text) = (unsafe { DynamicTo::<LayoutText>(record.object).as_mut() }) else {
+            return false;
+        };
+        if text.IsTextFragment() || text.IsSVGInlineText() || !text.HasValidInlineItems() {
+            return false;
+        }
+        let key = key.clone();
+        let old = BlinkString::FromUtf8(record.input.text.as_bytes());
+        let replacement = BlinkString::FromUtf8(value.as_bytes());
+        let diff = crate::internal::text_diff_range::TextDiffRange::Between(&old, &replacement);
+        text.SetTextWithOffset(replacement, &diff);
+        // A following attachment must see this value as already applied.
+        let input = &mut storage.managed.get_mut(&key).unwrap().input;
+        value.clone_into(&mut input.text);
+        true
+    }
+}
+
 /// The document resource client edges an attachment hands its LayoutObject
 /// beside the ComputedStyle (SVGResources, LayoutImageResource; Blink keeps
 /// them outside ComputedStyle).

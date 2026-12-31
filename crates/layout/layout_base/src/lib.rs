@@ -277,6 +277,7 @@ pub mod internal {
         mod layout_algo_inline_text_fit_scale;
         pub use layout_algo_inline_text_fit_scale::*;
     }
+    pub mod text_diff_range;
     pub mod text_item_type {
         mod layout_algo_inline_text_item_type;
         pub use layout_algo_inline_text_item_type::*;

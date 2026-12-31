@@ -108,6 +108,15 @@ impl ILineLayoutEngine for InlineLayoutEngine {
 }
 
 impl IInlineFormattingEngine for InlineLayoutEngine {
+    fn TryUpdateText(
+        &self,
+        text: &mut layout_base::internal::layout_text::LayoutText,
+        replacement: &foundation::String,
+        diff: &layout_base::internal::text_diff_range::TextDiffRange,
+    ) -> bool {
+        self.formatting.TryUpdateText(text, replacement, diff)
+    }
+
     fn PrepareLayoutIfNeeded(&self, node: &InlineNode) {
         self.formatting.PrepareLayoutIfNeeded(node);
     }
