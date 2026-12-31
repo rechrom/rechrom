@@ -237,7 +237,11 @@ impl IResourceFetchEngine for ResourceFetcher {
             let reused = self.loads.borrow().get(&key).cloned().or_else(|| {
                 preload_key.and_then(|preload_key| self.loads.borrow().get(&preload_key).cloned())
             });
-            if let Some(shared) = reused {
+            // A cancelled operation is terminal for its existing clients.
+            // A new request for this URL must start a fresh transfer.
+            if let Some(shared) = reused.filter(|shared| {
+                ResourceLoader::ForFetcher(shared.clone()).Status() != crate::ResourceLoadStatus::kCancelled
+            }) {
                 let mut resource = ResourceLoader::FromShared(shared);
                 resource.SetScheduling(&request);
                 if policy.BlocksLoad(&request) {
@@ -331,7 +335,7 @@ impl IResourceFetchEngine for ResourceFetcher {
         let request = self.context.NormalizeRequest(request);
         let key = ResourceRequestKey::from(&request);
         self.loads.borrow().get(&key).is_some_and(|shared| {
-            ResourceLoader::FromShared(shared.clone()).Status()
+            ResourceLoader::ForFetcher(shared.clone()).Status()
                 == crate::resource_loader::ResourceLoadStatus::kComplete
         })
     }
@@ -359,7 +363,7 @@ impl IResourceFetchEngine for ResourceFetcher {
         self.context.SetWakeCallback(callback.clone());
         let loads = self.loads.borrow().values().cloned().collect::<Vec<_>>();
         for shared in loads {
-            ResourceLoader::FromShared(shared).SetWakeCallback(callback.clone());
+            ResourceLoader::ForFetcher(shared).SetWakeCallback(callback.clone());
         }
         for load in self.raw_loads.borrow_mut().values_mut() {
             load.loader.SetWakeCallback(callback.clone());

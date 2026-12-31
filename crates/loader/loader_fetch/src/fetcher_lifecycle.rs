@@ -121,7 +121,7 @@ impl FetcherLoaderSets {
         }
     }
     fn Contains(&self, shared: &Rc<RefCell<SharedResourceLoad>>) -> bool {
-        let id = ResourceLoader::FromShared(shared.clone()).Identity();
+        let id = ResourceLoader::ForFetcher(shared.clone()).Identity();
         self.non_blocking
             .borrow()
             .get(&id)
@@ -182,7 +182,7 @@ impl ResourceFetcher {
             let mut selected = Vec::new();
             for shared in snapshot {
                 if include_keepalive
-                    || !ResourceLoader::FromShared(shared.clone())
+                    || !ResourceLoader::ForFetcher(shared.clone())
                         .ShouldBeKeptAliveWhenDetached()?
                 {
                     selected.push(shared);
@@ -226,7 +226,7 @@ impl ResourceFetcher {
             if !self.fetcher_loaders.Contains(&shared) {
                 continue;
             }
-            let mut loader = ResourceLoader::FromShared(shared);
+            let mut loader = ResourceLoader::ForFetcher(shared);
             let mut was_raw = false;
             loader.StopForFetcher(|identity| {
                 let raw_load = self.raw_loads.borrow_mut().remove(&identity);
@@ -286,7 +286,7 @@ impl ResourceFetcher {
                 *self.fetcher_loaders.detached_completion.borrow_mut() = Some(completion);
                 for set in [LoaderSet::NonBlocking, LoaderSet::Blocking] {
                     for shared in self.fetcher_loaders.Snapshot(set) {
-                        ResourceLoader::FromShared(shared).SetWakeCallback(wake.clone());
+                        ResourceLoader::ForFetcher(shared).SetWakeCallback(wake.clone());
                     }
                 }
             }

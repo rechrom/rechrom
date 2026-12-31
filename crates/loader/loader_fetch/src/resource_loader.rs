@@ -31,6 +31,9 @@ pub struct ResourceLoadResult {
 
 pub(crate) struct SharedResourceLoad {
     identity: u64,
+    // One strong lease per live client. Fetcher sets, cache entries and
+    // temporary control handles own the load without becoming clients.
+    clients: Weak<()>,
     media_info: Option<Rc<crate::media_resource_info::MediaResourceInfo>>,
     request: Option<std::sync::Arc<URLRequest>>,
     operation: Option<Box<dyn URLLoadOperation>>,
@@ -57,6 +60,7 @@ pub(crate) fn NextResourceLoadIdentity() -> u64 {
 
 pub struct ResourceLoader {
     shared: Rc<RefCell<SharedResourceLoad>>,
+    client: Option<Rc<()>>,
     cancelled: bool,
     took_result: bool,
 }
@@ -81,6 +85,7 @@ impl ResourceLoader {
         ));
         Self::FromShared(Rc::new(RefCell::new(SharedResourceLoad {
             identity: NextResourceLoadIdentity(),
+            clients: Weak::new(),
             media_info: Some(media_info),
             request: Some(request),
             operation: None,
@@ -159,6 +164,7 @@ impl ResourceLoader {
     pub fn Failed(error: impl ToString) -> Self {
         Self::FromShared(Rc::new(RefCell::new(SharedResourceLoad {
             identity: NextResourceLoadIdentity(),
+            clients: Weak::new(),
             media_info: None,
             request: None,
             operation: None,
@@ -176,8 +182,21 @@ impl ResourceLoader {
     }
 
     pub(crate) fn FromShared(shared: Rc<RefCell<SharedResourceLoad>>) -> Self {
+        let client = {
+            let mut load = shared.borrow_mut();
+            load.clients.upgrade().unwrap_or_else(|| {
+                let client = Rc::new(());
+                load.clients = Rc::downgrade(&client);
+                client
+            })
+        };
+        Self { client: Some(client), ..Self::ForFetcher(shared) }
+    }
+
+    pub(crate) fn ForFetcher(shared: Rc<RefCell<SharedResourceLoad>>) -> Self {
         Self {
             shared,
+            client: None,
             cancelled: false,
             took_result: false,
         }
@@ -533,18 +552,18 @@ impl ResourceLoader {
     pub fn Cancel(&mut self) {
         // Resource::AllClientsAndObserversRemoved (resource.cc:788-807)
         // and ResourceLoader::CancelTimerFired (resource_loader.cc:478-493).
-        // A standalone operation has no fetcher to retire it. Shared loads
-        // stay with the fetcher and other clients when this handle leaves.
+        // Explicit withdrawal is synchronous here. Do not count a cache
+        // reference or a loader-set snapshot as a remaining consumer.
         if !matches!(
             self.Status(),
             ResourceLoadStatus::kLoading | ResourceLoadStatus::kNotStarted
         ) {
             return;
         }
-        if Rc::strong_count(&self.shared) == 1 {
+        let Some(client) = self.client.take() else { return };
+        self.cancelled = true;
+        if Rc::strong_count(&client) == 1 {
             Self::CancelShared(&self.shared);
-        } else {
-            self.cancelled = true;
         }
     }
 }

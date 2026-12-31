@@ -532,14 +532,23 @@ impl ModuleResources {
     /// entries remain document-scoped, including after HTML loading finishes.
     pub fn StopLoading(&self) {
         self.work.borrow_mut().clear();
+        let mut pending = Vec::new();
         for (key, state) in self.entries.borrow_mut().iter_mut() {
             if !matches!(state, ModuleState::Prepared(_) | ModuleState::Failed(_)) {
                 let url = match key {
                     ModuleKey::URL(url) => url.as_str(),
                     _ => "",
                 };
-                *state = ModuleState::Failed(Self::ResourceError(url, "module loading cancelled"));
+                let failure = ModuleState::Failed(Self::ResourceError(url, "module loading cancelled"));
+                if let ModuleState::Fetching(loader) = std::mem::replace(state, failure) {
+                    pending.push(loader);
+                }
             }
+        }
+        // Releasing a transfer may reenter the module map. Make all failures
+        // visible and release the map borrow before withdrawing the clients.
+        for mut loader in pending {
+            loader.Cancel();
         }
     }
 
