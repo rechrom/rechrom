@@ -377,21 +377,6 @@ impl<'a> NodeBinding<'a> {
         self.mutation = Some(mutation);
     }
 
-    fn Sibling(&self, reverse: bool, elements: bool) -> Option<HostObjectRef> {
-        let parent = self.Node().Parent()?;
-        let siblings = self.document.Node(parent).Children();
-        let position = siblings.iter().position(|&sibling| sibling == self.index)?;
-        let matches = |sibling: &usize| {
-            !elements || self.document.Node(*sibling).Type() == DOMNodeType::kElement
-        };
-        let sibling = if reverse {
-            siblings[..position].iter().rev().copied().find(matches)
-        } else {
-            siblings[position + 1..].iter().copied().find(matches)
-        };
-        self.Reference(sibling)
-    }
-
     fn ElementChildren(&self) -> impl Iterator<Item = usize> + '_ {
         self.Node()
             .Children()
@@ -839,12 +824,14 @@ impl NodeImpl for NodeBinding<'_> {
         Ok(self.Reference(self.Node().Children().last().copied()))
     }
 
+    // core/dom/node.h:231-234 and element.h:2808-2816. The persistent
+    // tree already stores null at both ends of the sibling chain.
     fn previousSibling(&self) -> IDLResult<Option<HostObjectRef>> {
-        Ok(self.Sibling(true, false))
+        Ok(self.Reference(self.Node().PreviousSibling()))
     }
 
     fn nextSibling(&self) -> IDLResult<Option<HostObjectRef>> {
-        Ok(self.Sibling(false, false))
+        Ok(self.Reference(self.Node().NextSibling()))
     }
 
     fn getRootNode(&mut self, options: GetRootNodeOptions) -> IDLResult<HostObjectRef> {
@@ -947,13 +934,25 @@ impl NodeImpl for NodeBinding<'_> {
         if common == this_path.len() {
             return Ok(CONTAINED_BY | FOLLOWING);
         }
-        let siblings = self.document.Node(this_path[common - 1]).Children();
-        let position = |node| siblings.iter().position(|&child| child == node);
-        Ok(if position(other_path[common]) < position(this_path[common]) {
-            PRECEDING
-        } else {
-            FOLLOWING
-        })
+        // core/dom/node.cc:2577-2594. At the first differing children,
+        // test for the last sibling, then walk back from the second
+        // child. Only ordinary DOM children are in these two paths.
+        let first = this_path[common];
+        let second = other_path[common];
+        if self.document.Node(second).NextSibling().is_none() {
+            return Ok(FOLLOWING);
+        }
+        if self.document.Node(first).NextSibling().is_none() {
+            return Ok(PRECEDING);
+        }
+        let mut child = self.document.Node(second).PreviousSibling();
+        while let Some(current) = child {
+            if current == first {
+                return Ok(FOLLOWING);
+            }
+            child = self.document.Node(current).PreviousSibling();
+        }
+        Ok(PRECEDING)
     }
 
     fn contains(&mut self, other: Option<HostObjectRef>) -> IDLResult<bool> {
@@ -1781,11 +1780,11 @@ impl ElementImpl for NodeBinding<'_> {
     }
 
     fn previousElementSibling(&self) -> IDLResult<Option<HostObjectRef>> {
-        Ok(self.Sibling(true, true))
+        Ok(self.Reference(self.document.PreviousElementSibling(self.index)))
     }
 
     fn nextElementSibling(&self) -> IDLResult<Option<HostObjectRef>> {
-        Ok(self.Sibling(false, true))
+        Ok(self.Reference(self.document.NextElementSibling(self.index)))
     }
 
     // Wave B2: element.cc Element::attachShadow /
@@ -1866,11 +1865,11 @@ impl CharacterDataImpl for NodeBinding<'_> {
     }
 
     fn previousElementSibling(&self) -> IDLResult<Option<HostObjectRef>> {
-        Ok(self.Sibling(true, true))
+        Ok(self.Reference(self.document.PreviousElementSibling(self.index)))
     }
 
     fn nextElementSibling(&self) -> IDLResult<Option<HostObjectRef>> {
-        Ok(self.Sibling(false, true))
+        Ok(self.Reference(self.document.NextElementSibling(self.index)))
     }
 }
 

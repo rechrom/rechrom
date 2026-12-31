@@ -40,6 +40,18 @@ impl PersistentDocument {
             .copied()
             .find(|&n| self.Node(n).Type() == DOMNodeType::kElement)
     }
+    // core/dom/element_traversal.h:695-705,718-727. Follow the tree's
+    // sibling links, skipping non-elements in the direction of traversal.
+    pub fn PreviousElementSibling(&self, node: usize) -> Option<usize> {
+        let mut node = self.Node(node).PreviousSibling();
+        while let Some(current) = node {
+            if self.Node(current).Type() == DOMNodeType::kElement {
+                return Some(current);
+            }
+            node = self.Node(current).PreviousSibling();
+        }
+        None
+    }
     pub fn NextElementSibling(&self, node: usize) -> Option<usize> {
         let mut node = self.Node(node).NextSibling();
         while let Some(current) = node {
