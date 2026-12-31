@@ -13,5 +13,5 @@ memory_allocator = { path = "../../../base/memory_allocator" }
 weborigin = { path = "../../../base/weborigin" }
 
 [dev-dependencies]
-image_decoders = { path = "../../image_decoders" }
+image_decoder_base = { path = "../../decode/image_decoder_base" }
 image_resource = { path = "../../../base/image_resource" }

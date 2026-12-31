@@ -36,20 +36,23 @@ The Page in `browser` installs one `IPageLoaderEngine`, exported there as
 `PageLoader`. [BrowserLoader](loader/src/page_loader.rs) selects the default
 engines. Pass `BrowserLoader::new(Some(transport))` for a custom URLLoader.
 `BrowserLoader::default()` leaves transport selection to the browser context.
-The Page, frame and loading contracts have independent packages. The
-default FrameLoader lives in `loader` and receives
-the selected loading engine. Fetch and document packages depend on the URL
-contracts. The facade supplies the default dispatcher to the embedding.
+The Page, frame and loading contracts have independent packages.
+The default FrameLoader in `loader` receives the selected loading engine.
+Fetch and document packages depend on the URL contracts. The facade supplies the default dispatcher to the embedding.
 The parser assembly owns both child instances. Its caller can install
 either child independently.
 
 ```rust
 use html_parser::document_parser::{DocumentParserEngine, HTMLParserEngine, XMLParserEngine};
+use std::rc::Rc;
 
 let parser = DocumentParserEngine::new(
     Box::new(HTMLParserEngine),
     Box::new(XMLParserEngine),
 );
+let document = loader::document_loader_with_parser(fetcher, Rc::new(parser));
+let loading = Box::new(loader::LoaderEngine::new(document, None));
+let frame = loader::FrameLoader::new(loading, initial_dom, client);
 ```
 
 ## Engine modules
@@ -68,9 +71,13 @@ checks](#assembly-checks) cover which installed instances receive calls.
 | `IDocumentParserEngine` | `loader_parser_base` | `html_parser::document_parser` | `html_parser::document_parser::DocumentParserEngine::new` |
 | `IHTMLParserEngine` | `loader_parser_base` | `loader_html_parser` | `loader_html_parser::HTMLParserEngine` |
 | `IXMLParserEngine` | `loader_parser_base` | `loader_xml_parser` | `loader_xml_parser::XMLParserEngine` |
+| `LoaderDocumentPipeline` | `loader_engine_base` | `script_runner::document_pipeline` | `script_runner::document_pipeline::ParserServices::CreateDocumentPipeline` |
 | `IResourceFetchEngine` | `loader_fetch_base::assembly` | `loader_fetch::engine` | `loader_fetch::engine::ResourceFetcher::WithDecodeEngine` |
 | `URLLoader` | `loader_network_base::url_loader` | `loader_network::default_url_loader` | `loader_network::default_url_loader::DefaultURLLoader::new` |
 | `IDecodeEngine` | `loader_decode_base::assembly` | `loader_decode` | `loader_decode::DecodeEngine::WithServices` |
+| `ImageDecoder` | `image_decoder_base` | `image_decoders::skia_image_decoder` | `image_decoders::skia_image_decoder::SkiaImageDecoder` |
+| `DocumentImageDecoder` | `image_resource` | `document_image::svg_image` | `document_image::svg_image::SVGImageDecoder::new` |
+| `IWebFontEngine` | `web_font_base` | `web_font` | `web_font::WebFontEngine` |
 
 ## Packages
 
@@ -95,14 +102,18 @@ A page load follows network → fetch → DocumentLoader → parser → DOM.
 | [`decode/loader_decode`](decode/loader_decode/src/lib.rs) | platform/graphics, SVGImage, video, fonts | DecodeEngine, codec selection and resident document images |
 | [`network/loader_network_base`](network/loader_network_base/src/url_loader.rs) | services/network/public | URLLoader, request and response values, operation and stream contracts, fetch policy |
 | [`network/loader_network`](network/loader_network/src/default_url_loader.rs) | services/network, net | DefaultURLLoader for HTTP, file, data and memory, HTTP transport, XHR, cookies and WebSocket |
-| `image_decoders` | platform/image-decoders | codecs only |
+| [`decode/image_decoder_base`](decode/image_decoder_base/src/lib.rs) | platform/image-decoders | ImageDecoder, metadata, pixel buffers and video frame validation |
+| `image_decoders` | platform/image-decoders | Image providers and bitmap codecs |
 
 Outside `crates/loader`, code names `loader`, `html_parser` (fragment and
 SVG-document parsing) and `image_decoders`. The `loader_three_doors` check
 in `tools/crate_ladder` covers nested packages and internal edges. The script
 side of the parser is `script_runner` (core/script, in `crates/script/`);
 the `<link>`/`<img>`/preload resource clients are `document_resources`
-(in `crates/browser/`). The value roots `image_resource` and
+(in `crates/browser/`). The [font contract](../text/web_font_base/src/lib.rs) validates output
+from every codec. Only the standalone decoder constructors select the
+[default WOFF implementation](../text/web_font/src/lib.rs) inside Loader.
+The value roots `image_resource` and
 `navigation_history` live in `crates/base/`.
 
 ## Ownership
@@ -330,8 +341,8 @@ source for raster time (`deferred_image_decoder.cc:119–167,338–355`).
 
 `IDecodeEngine::FontServices` selects the codec and task runner. The fetch
 context submits the job and sends both downloaded data and binary
-`FontFace` inputs through `WebFontDecoder` for size checks, decoding and
-sanitization (`font_resource.cc:81–109,197–226`). A detached context
+`FontFace` inputs through `web_font_base::DecodeWithEngine` for size checks,
+decoding and sanitization (`font_resource.cc:81–109,197–226`). A detached context
 rejects both inputs before invoking the codec.
 
 ## Data flow
@@ -711,6 +722,21 @@ receives the entire Page implementation, including frame attachment.
 Its map retains ResourceFetchContext and omits BrowserLoader, FrameLoader,
 the loading loop, document and parser implementations, ResourceFetcher
 and DecodeEngine. These sizes exclude the external implementation.
+
+### Image and web font contracts
+
+The Page probe above was repeated with the same inputs after separating
+the bitmap interface from the bitmap codecs and the font checks from
+WOFF decompression. The supplied services remain external in both cases.
+
+| Page loader | Raw | Optimized | Brotli |
+|---|---:|---:|---:|
+| BrowserLoader | 2,454,522 | 2,054,256 | 651,084 |
+| External | 64,275 | 57,461 | 21,424 |
+
+The default shrank by 656 compressed bytes. The external link is unchanged
+in size. The package check covers the dependencies of the protocols,
+including tests. The standalone DecodeEngine can still choose WebFontEngine.
 
 ### Isolated script task and pipeline links
 

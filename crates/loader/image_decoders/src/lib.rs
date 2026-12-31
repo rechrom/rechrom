@@ -11,7 +11,7 @@ pub mod jpeg_image_decoder;
 pub use image_decoder::ImageProvider;
 pub use skia_image_decoder::DefaultImageProvider;
 pub mod skia_image_decoder;
-pub mod video_frame_decoder;
+pub use image_decoder_base::video_frame_decoder;
 
 // Private codec implementation; DecodeEngine still injects ImageDecoder.
 #[cfg(feature = "avif-backend")]

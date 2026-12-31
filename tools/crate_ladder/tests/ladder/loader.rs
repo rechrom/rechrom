@@ -28,6 +28,7 @@ pub(super) const PACKAGES: &[(&str, &str)] = &[
         "loader_xml_parser",
     ),
     ("image_decoders", "image_decoders"),
+    ("decode/image_decoder_base", "image_decoder_base"),
     ("fetch/loader_fetch_base", "loader_fetch_base"),
     ("fetch/loader_fetch", "loader_fetch"),
     ("network/loader_network_base", "loader_network_base"),
@@ -65,12 +66,23 @@ fn rows<'a>(readme: &'a str, heading: &str) -> impl Iterator<Item = &'a str> {
 
 fn module_file(module: &str) -> std::path::PathBuf {
     let (name, path) = module.split_once("::").unwrap_or((module, "lib"));
-    let (dir, _) = PACKAGES
-        .iter()
-        .find(|(_, package)| *package == name)
-        .unwrap_or_else(|| panic!("unregistered Loader package {name}"));
+    // Only the selected embedding and platform services may live outside Loader.
+    let dir = match name {
+        "document_image" => "browser/document_image".into(),
+        "image_resource" => "base/image_resource".into(),
+        "script_runner" => "script/script_runner".into(),
+        "web_font" => "text/web_font".into(),
+        "web_font_base" => "text/web_font_base".into(),
+        _ => {
+            let (dir, _) = PACKAGES
+                .iter()
+                .find(|(_, package)| *package == name)
+                .unwrap_or_else(|| panic!("unregistered Loader package {name}"));
+            std::path::Path::new("loader").join(dir)
+        }
+    };
     root()
-        .join("crates/loader")
+        .join("crates")
         .join(dir)
         .join("src")
         .join(path.replace("::", "/"))
@@ -84,7 +96,10 @@ fn items(module: &str) -> Vec<Item> {
 }
 
 fn is_loader_contract(name: &str) -> bool {
-    name == "URLLoader" || (name.starts_with('I') && name.ends_with("Engine"))
+    matches!(
+        name,
+        "URLLoader" | "ImageDecoder" | "LoaderDocumentPipeline"
+    ) || (name.starts_with('I') && name.ends_with("Engine"))
 }
 
 // The README supplies module paths. Check each against the actual declarations,
@@ -104,9 +119,7 @@ fn loader_assembly_matches_modules() {
         all_rust_files(&dir.join(package).join("src"), &mut files);
         for file in files {
             let source = fs::read_to_string(&file).unwrap();
-            if !source.contains("trait")
-                || !(source.contains("Engine") || source.contains("URLLoader"))
-            {
+            if !source.contains("trait") {
                 continue;
             }
             for item in syn::parse_file(&source).unwrap().items {
@@ -121,17 +134,27 @@ fn loader_assembly_matches_modules() {
             }
         }
     }
-    // IWebFontEngine is supplied by the font family.
+    for (name, module) in [
+        ("IWebFontEngine", "web_font_base"),
+        ("DocumentImageDecoder", "image_resource"),
+    ] {
+        assert!(
+            items(module)
+                .iter()
+                .any(|item| matches!(item, Item::Trait(t)
+            if t.ident == name && matches!(t.vis, Visibility::Public(_)))),
+            "{name} contract"
+        );
+        assert!(contracts.insert(name.into(), module_file(module)).is_none());
+    }
     for name in tree
         .iter()
         .filter_map(|line| line.split_whitespace().last())
     {
-        if is_loader_contract(name) && name != "IWebFontEngine" {
-            assert!(
-                contracts.contains_key(name),
-                "missing Loader contract {name}"
-            );
-        }
+        assert!(
+            contracts.contains_key(name),
+            "missing Loader contract {name}"
+        );
     }
     for row in rows(&readme, "## Engine modules\n") {
         let fields: Vec<_> = row.split('`').skip(1).step_by(2).collect();
@@ -200,6 +223,18 @@ fn check_binding(interface: &str, implementation: &str, entry: &str) {
             ],
         ),
         "URLLoader" => ("DefaultURLLoader", &["DefaultURLLoaderOptions"]),
+        "ImageDecoder" => ("SkiaImageDecoder", &[]),
+        "IWebFontEngine" => ("WebFontEngine", &[]),
+        "DocumentImageDecoder" => (
+            "SVGImageDecoder",
+            &[
+                "&LayoutRegistry",
+                "&layout::values::FrameEnvironment",
+                "StaticDataFetcher",
+                "Option<Arc<dyn image_decoders::ImageProvider>>",
+            ],
+        ),
+        "LoaderDocumentPipeline" => ("DocumentPipeline", &[]),
         "IDecodeEngine" => ("DecodeEngine", &["DecodeServices"]),
         _ => panic!("register the constructor for {interface}"),
     };
@@ -207,15 +242,35 @@ fn check_binding(interface: &str, implementation: &str, entry: &str) {
     let implemented = items(implementation).iter().any(|item| {
         let Item::Impl(i) = item else { return false };
         *i.self_ty == ty
-            && i.trait_
-                .as_ref()
-                .is_some_and(|(_, path, _)| path.is_ident(interface))
+            && i.trait_.as_ref().is_some_and(|(_, path, _)| {
+                path.segments
+                    .last()
+                    .is_some_and(|seg| seg.ident == interface)
+            })
     });
     assert!(
         implemented,
         "{implementation} must implement {interface} for {owner}"
     );
 
+    // The parser host creates the private pipeline enum once per document.
+    if interface == "LoaderDocumentPipeline" {
+        assert_eq!(
+            entry,
+            format!("{implementation}::ParserServices::CreateDocumentPipeline")
+        );
+        let result: syn::ReturnType =
+            syn::parse_str("-> io::Result<Box<dyn loader::LoaderDocumentPipeline>>").unwrap();
+        let source = items(implementation);
+        for service in ["ParserServices", "HTMLParserServices"] {
+            let ty: Type = syn::parse_str(service).unwrap();
+            assert!(source.iter().any(|item| matches!(item, Item::Impl(i)
+                if *i.self_ty == ty && i.items.iter().any(|member| matches!(member,
+                    ImplItem::Fn(f) if f.sig.ident == "CreateDocumentPipeline" && f.sig.output == result))
+            )), "{service} must create the selected pipeline");
+        }
+        return;
+    }
     let (module, method) = entry
         .rsplit_once(&format!("::{owner}"))
         .expect("constructor owner");

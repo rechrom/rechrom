@@ -1,5 +1,5 @@
 //! An independently installed bitmap-only decoder for the fetch tests.
-use image_decoders::image_decoder::DecodedImage;
+use image_decoder_base::DecodedImage;
 use image_resource::{ContainerKey, DocumentImageMutation, EncodedImageData, ImageId};
 use loader_decode_base::{
     BitmapDecoderFactory, DecodeEffect, DecodeWakeSlot, DecodedImageResource, FontDecodeServices,

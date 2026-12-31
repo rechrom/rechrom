@@ -66,14 +66,14 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | Folder | Packages |
 |---|---|
 | `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values`, `display_values` and `dom_values`, `browser_tracing`, `memory_allocator`, `executor`, `skia`, `icu`, `image_resource`, `navigation_history`, `record_log` (the checksummed append log under the profile's IndexedDB and cookie files), `liburlpattern` (third_party/liburlpattern, under URLPattern) |
-| `loader/` | `loader`, `loader_page_base`, `loader_frame_base`, `loader_engine_base`, `loader_engine`, `loader_document_base`, `loader_document`, `loader_parser_base`, `html_parser`, `loader_html_parser`, `loader_xml_parser`, `loader_fetch_base`, `loader_fetch`, `loader_network_base`, `loader_network`, `loader_decode_base`, `loader_decode`, `image_decoders` |
+| `loader/` | `loader`, `loader_page_base`, `loader_frame_base`, `loader_engine_base`, `loader_engine`, `loader_document_base`, `loader_document`, `loader_parser_base`, `html_parser`, `loader_html_parser`, `loader_xml_parser`, `loader_fetch_base`, `loader_fetch`, `loader_network_base`, `loader_network`, `loader_decode_base`, `loader_decode`, `image_decoder_base`, `image_decoders` |
 | `dom/` | `dom`, `dom_node`, `cssom`, `css_parser` |
 | `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |
 | `viz/` | `viz`, `viz_common` |
 | `renderer/` | `renderer`, `renderer_skia` |
 | `interaction/` | Interaction packages |
 | `animation/` | core/animation |
-| `text/` | `font_engine`, `text_break`, `web_font` |
+| `text/` | `font_engine`, `text_break`, `web_font_base`, `web_font` |
 | `script/` | `javascript`, `script_runner`, `quickjs`, `quickjs_tools`, `wasm_engine`, `webapi/*` |
 | `graphics/` | `raster`, `canvas/*`, `gpu/*` |
 | `media/` | `webaudio` (Blink modules/webaudio + platform/audio), `media` (Chromium media/ playback + Blink platform/media WebMediaPlayerImpl) |
@@ -288,7 +288,7 @@ a trace category named after it, so profiles identify the stage before
 lower-level investigation. A facade may aggregate those values but must not
 collapse them into one opaque timer.
 
-**Loader** (`crates/loader/`, eighteen packages). A page load follows
+**Loader** (`crates/loader/`, nineteen packages). A page load follows
 network → fetch → DocumentLoader → parser → DOM, with
 `<script>` going to `script_runner` and `<link>`/`<img>` to the resource
 clients.
@@ -303,6 +303,7 @@ fetch/
                       handles, loader membership and timing
   loader_fetch        ResourceFetcher, cache, raw quota and cancellation
 decode/
+  image_decoder_base  ImageDecoder, bitmap data and video frame validation
   loader_decode_base  IDecodeEngine, job submission, polling and completion wake
   loader_decode       default bitmap, video, font and document image services
 loader_page_base  IPageLoaderEngine, per-Page service selection and frame attachment
@@ -347,7 +348,11 @@ defaults are available.
 codec instances, raster service and the optional executor in
 `DecodeServices`. Use the context's typed operations. It guards ownership
 of live document images, lends the per-document wake slot and validates
-both binary and downloaded fonts through the same WebFontDecoder.
+both binary and downloaded fonts through the same `web_font_base` checks.
+The Fetch and decode contracts may depend on `image_decoder_base` and
+`web_font_base`. Keep bitmap codecs and the WOFF implementation out of their
+dependency trees. `image_decoders` and `web_font` expose the existing public
+names to embedders.
 
 `PageLoader::attach` supplies one `IFrameLoaderEngine` per LocalFrame.
 Keep frame contracts in `loader_frame_base`, loading contracts in
@@ -1252,7 +1257,7 @@ swap/present are host responsibilities.
   Each document and worker owns its caches. Keep system discovery
   on `SystemFontProvider` and container decoding on the Loader side.
   Binary FontFace and downloaded fonts use the same `IWebFontEngine`
-  instance and always pass through WebFontDecoder's admission checks.
+  instance and the admission checks in `web_font_base::DecodeWithEngine`.
   Select built-ins at assembly. Explicitly absent shapers and web font
   decoders remain absent. Keep concrete defaults out of the dispatch path,
   unbound layout state and explicit context constructors so the linker can

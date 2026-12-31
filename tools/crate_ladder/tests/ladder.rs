@@ -69,8 +69,10 @@ const ROOTS: &[(&str, Root)] = &[
     // depends on it, so it is a platform root (a Platform root may not
     // name a Value root).
     ("text_break", Root::Platform),
+    ("image_decoder_base", Root::Platform),
     ("image_decoders", Root::Platform),
     ("image_resource", Root::Platform),
+    ("web_font_base", Root::Platform),
     ("web_font", Root::Platform),
     // Canvas values Paint, cc and Viz name (crates/graphics/canvas/README.md): the
     // frame resource / pixel snapshot and the child-record read lease.
@@ -3137,6 +3139,7 @@ mod loader;
 #[test]
 fn loader_three_doors() {
     let loader_root = normalize(&root().join("crates/loader"));
+    let web_font = normalize(&root().join("crates/text/web_font"));
     let expected: BTreeMap<_, _> = loader::PACKAGES.iter().copied()
         .map(|(path, name)| (loader_root.join(path), name.to_owned()))
         .collect();
@@ -3153,11 +3156,16 @@ fn loader_three_doors() {
         if inside {
             found.insert(dir, from.clone());
         }
+        // Only DecodeEngine's standalone constructors select the WOFF codec.
+        if (inside || from == "web_font_base") && from != "loader_decode"
+            && deps.contains(&web_font) {
+            violations.push(format!("{from} -> web_font"));
+        }
         for dep in deps.iter().filter(|dir| dir.starts_with(&loader_root)) {
             let Some(to) = expected.get(dep) else { continue };
             let allowed = if inside {
                 match from.as_str() {
-                    "loader" => !matches!(to.as_str(), "loader_html_parser" | "loader_xml_parser"),
+                    "loader" => !matches!(to.as_str(), "loader_html_parser" | "loader_xml_parser" | "image_decoders"),
                     "html_parser" => matches!(to.as_str(),
                         "loader_parser_base" | "loader_html_parser" | "loader_xml_parser"),
                     "loader_html_parser" | "loader_xml_parser" => to == "loader_parser_base",
@@ -3174,11 +3182,11 @@ fn loader_three_doors() {
                     "loader_document_base" => matches!(to.as_str(),
                         "loader_parser_base" | "loader_fetch_base" | "loader_network_base"),
                     "loader_fetch" => matches!(to.as_str(),
-                        "loader_fetch_base" | "loader_decode_base" | "image_decoders" | "loader_network_base"),
-                    "loader_fetch_base" => matches!(to.as_str(), "loader_decode_base" | "image_decoders" | "loader_network_base"),
+                        "loader_fetch_base" | "loader_decode_base" | "image_decoder_base" | "loader_network_base"),
+                    "loader_fetch_base" => matches!(to.as_str(), "loader_decode_base" | "image_decoder_base" | "loader_network_base"),
                     "loader_network" => to == "loader_network_base",
-                    "loader_decode" => matches!(to.as_str(), "loader_decode_base" | "image_decoders"),
-                    "loader_decode_base" => to == "image_decoders",
+                    "loader_decode" => matches!(to.as_str(), "loader_decode_base" | "image_decoder_base"),
+                    "loader_decode_base" | "image_decoders" => to == "image_decoder_base",
                     _ => false,
                 }
             } else {

@@ -2316,6 +2316,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "image_decoder_base"
+version = "0.0.1"
+dependencies = [
+ "image_resource",
+]
+
+[[package]]
 name = "image_decoders"
 version = "0.0.1"
 dependencies = [
@@ -2323,6 +2330,7 @@ dependencies = [
  "crabby-avif",
  "gfx",
  "image",
+ "image_decoder_base",
  "image_resource",
  "rav1d",
  "zune-jpeg",
@@ -3153,7 +3161,7 @@ dependencies = [
  "dom",
  "font_engine",
  "html_parser",
- "image_decoders",
+ "image_decoder_base",
  "image_resource",
  "loader_decode",
  "loader_decode_base",
@@ -3175,7 +3183,7 @@ name = "loader_decode"
 version = "0.0.1"
 dependencies = [
  "executor",
- "image_decoders",
+ "image_decoder_base",
  "image_resource",
  "loader_decode_base",
  "memory_allocator",
@@ -3188,10 +3196,10 @@ version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "executor",
- "image_decoders",
+ "image_decoder_base",
  "image_resource",
  "memory_allocator",
- "web_font",
+ "web_font_base",
 ]
 
 [[package]]
@@ -3252,7 +3260,7 @@ version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "foundation",
- "image_decoders",
+ "image_decoder_base",
  "image_resource",
  "loader_decode_base",
  "loader_fetch_base",
@@ -3268,12 +3276,12 @@ dependencies = [
  "browser_tracing",
  "executor",
  "foundation",
- "image_decoders",
+ "image_decoder_base",
  "image_resource",
  "loader_decode_base",
  "loader_network_base",
  "memory_allocator",
- "web_font",
+ "web_font_base",
  "weborigin",
 ]
 
@@ -6530,8 +6538,15 @@ version = "0.0.1"
 name = "web_font"
 version = "0.0.1"
 dependencies = [
- "ttf-parser",
+ "web_font_base",
  "wuff",
+]
+
+[[package]]
+name = "web_font_base"
+version = "0.0.1"
+dependencies = [
+ "ttf-parser",
 ]
 
 [[package]]

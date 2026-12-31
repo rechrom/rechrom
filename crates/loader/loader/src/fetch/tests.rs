@@ -1,6 +1,6 @@
 //! Cross-package checks for the default decoder installed in a fetch context.
 use super::{decode::*, ResourceFetchContext};
-use image_decoders::image_decoder::{DecodedImage, ImageDecodeInput, ImageDecoder};
+use image_decoder_base::{DecodedImage, ImageDecodeInput, ImageDecoder};
 use image_resource::{
     ContainerKey, CreatedDocumentImage, DocumentImage, DocumentImageDecoder, DocumentImageEffect,
     DocumentImageFrame, DocumentImageMutation, ImageId, IntrinsicSize, MutationCause,

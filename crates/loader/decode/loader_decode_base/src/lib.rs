@@ -8,9 +8,9 @@ mod job;
 
 pub use assembly::{DecodeServices, FontDecodeServices, IDecodeEngine};
 pub use job::{DecodeJob, DecodeWakeSlot, Wake};
-pub use web_font::IWebFontEngine;
+pub use web_font_base::IWebFontEngine;
 
-use image_decoders::image_decoder::{DecodedImage, ImageDecoder, StaticImageMetadata};
+use image_decoder_base::{DecodedImage, ImageDecoder, StaticImageMetadata};
 use image_resource::{DocumentImageFrame, ImageId, IntrinsicSize};
 use std::{io, sync::Arc};
 

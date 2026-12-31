@@ -30,5 +30,5 @@ font_engine = { path = "../../text/font_engine" }
 test_support = []
 
 [dev-dependencies]
-image_decoders = { path = "../image_decoders" }
+image_decoder_base = { path = "../decode/image_decoder_base" }
 image_resource = { path = "../../base/image_resource" }

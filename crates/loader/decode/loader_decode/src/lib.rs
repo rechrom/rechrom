@@ -6,7 +6,7 @@
 //! windows or threads. ResourceFetcher supplies stable resource identities and
 //! explicit timeline mutations, then routes the immutable effects.
 
-use image_decoders::image_decoder::{ImageDecodeInput, ImageDecoder};
+use image_decoder_base::{ImageDecodeInput, ImageDecoder};
 use image_resource::{
     ContainerKey, DocumentImage, DocumentImageDecoder, DocumentImageEffect, DocumentImageMutation,
     ImageId,
@@ -405,7 +405,7 @@ impl IDecodeEngine for DecodeEngine {
         let mime_type = mime_type.to_owned();
         let decoder = self.video_frame_decoder.clone();
         DecodeJob::start(executor, wake, "VideoFrameDecode", move || {
-            let frame = image_decoders::video_frame_decoder::DecodeVideoFirstFrame(
+            let frame = image_decoder_base::video_frame_decoder::DecodeVideoFirstFrame(
                 &bytes,
                 &mime_type,
                 decoder.as_deref(),

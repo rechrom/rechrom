@@ -4,6 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+image_decoder_base = { path = "../decode/image_decoder_base" }
 gfx = { path = "../../base/gfx" }
 image_resource = { path = "../../base/image_resource" }
 zune-jpeg = { version = "0.5.15", features = ["source_compat"] }

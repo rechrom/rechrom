@@ -9,7 +9,7 @@
 
 use std::io;
 
-use crate::image_decoder::DecodedImage;
+use crate::DecodedImage;
 use image_resource::{VideoFrameDecoder, VideoFramePixels, VideoFrameResource};
 
 const MAX_ENCODED_BYTES: usize = 256 * 1024 * 1024;

@@ -5,10 +5,10 @@ use crate::{
     BitmapDecoderFactory, DecodeEffect, DecodeWakeSlot, DecodedImageResource, ImageDecodeJob,
     VideoDecodeJob,
 };
-use image_decoders::image_decoder::ImageDecoder;
+use image_decoder_base::ImageDecoder;
 use image_resource::{ContainerKey, DocumentImageDecoder, DocumentImageMutation, ImageId};
 use std::{cell::RefCell, io, rc::Rc, sync::Arc, time::Instant};
-use web_font::IWebFontEngine;
+use web_font_base::IWebFontEngine;
 
 /// Capabilities supplied once by the embedding. A local decoder may
 /// support synchronous images without a background decoder factory.

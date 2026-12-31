@@ -271,7 +271,7 @@ impl ResourceFetchContext {
         if !self.active.get() {
             return Err(io::Error::other("resource engine is cancelled"));
         }
-        web_font::WebFontDecoder::new(self.decode.FontServices().codec).Decode(bytes)
+        web_font_base::DecodeWithEngine(self.decode.FontServices().codec.as_deref(), bytes)
     }
 
     pub(crate) fn DownloadedBitmap(
@@ -318,7 +318,7 @@ impl ResourceFetchContext {
     /// never the document-thread decoder or a strong reference to its pixels.
     pub fn BitmapContent(
         &self,
-        image: &mut image_decoders::image_decoder::DecodedImage,
+        image: &mut image_decoder_base::DecodedImage,
         encoded: &image_resource::EncodedImageData,
         mime_type: &str,
     ) -> io::Result<image_resource::PaintImageContent> {
@@ -340,7 +340,7 @@ impl ResourceFetchContext {
         let Some(factory) = self.decode.BitmapFactory() else {
             return Ok(PaintImageContent::Bitmap(pixels));
         };
-        let metadata = image_decoders::image_decoder::StaticImageMetadata {
+        let metadata = image_decoder_base::StaticImageMetadata {
             filename_extension: image.filename_extension,
             size: image_resource::IntrinsicSize { width, height },
             orientation: image.orientation,
@@ -352,7 +352,7 @@ impl ResourceFetchContext {
 
     pub fn DeferredBitmapContent(
         &self,
-        metadata: &image_decoders::image_decoder::StaticImageMetadata,
+        metadata: &image_decoder_base::StaticImageMetadata,
         sizes: Vec<image_resource::IntrinsicSize>,
         encoded: &image_resource::EncodedImageData,
         mime_type: &str,
@@ -369,12 +369,12 @@ impl ResourceFetchContext {
     fn GeneratedBitmap(
         &self,
         factory: loader_decode_base::BitmapDecoderFactory,
-        metadata: &image_decoders::image_decoder::StaticImageMetadata,
+        metadata: &image_decoder_base::StaticImageMetadata,
         sizes: Vec<image_resource::IntrinsicSize>,
         encoded: &image_resource::EncodedImageData,
         mime_type: &str,
     ) -> image_resource::PaintImageContent {
-        use image_decoders::image_decoder::ImageDecodeInput;
+        use image_decoder_base::ImageDecodeInput;
         use image_resource::{
             PaintImageAnimationInfo, PaintImageAnimationMetadata, PaintImageContent,
             PaintImageGenerator, PixelBuffer,
@@ -489,7 +489,7 @@ impl ResourceFetchContext {
     /// FontResource's web-font decode on the shared decode service, woken
     /// through this Document's fetcher.
     /// FontResource::BackgroundFontProcessor::DecodeOnBackgroundThread,
-    /// font_resource.cc:197–226. The same WebFontDecoder validates binary
+    /// font_resource.cc:197–226. The same admission step validates binary
     /// FontFace and downloaded data, including an injected backend's result.
     pub fn BeginFontDecode(
         &self,
@@ -499,12 +499,12 @@ impl ResourceFetchContext {
             return Err(io::Error::other("resource engine is cancelled"));
         }
         let services = self.decode.FontServices();
-        let decoder = web_font::WebFontDecoder::new(services.codec);
+        let codec = services.codec;
         Ok(loader_decode_base::DecodeJob::start(
             services.executor.unwrap_or(&executor::InlineExecutor),
             self.decode_wake.clone(),
             "FontDecode",
-            move || decoder.Decode(bytes),
+            move || web_font_base::DecodeWithEngine(codec.as_deref(), bytes),
         ))
     }
 
