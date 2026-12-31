@@ -159,6 +159,20 @@ children. A path can be `family/branch/subbranch/leaf_package`. A grouping
 directory needs no manifest of its own. Shared data and protocols belong
 at the lowest common dependency of their consumers.
 
+### Prefer short names and flat Rust packages
+
+Use lowercase `snake_case` for directory names, Cargo package names,
+Rust module names and `.rs` file stems. Separate words with underscores.
+Match the package directory to its Cargo name. Choose concise names that
+describe what the code owns. For example, put `FrameAttachmentEngine`
+in `frame_attachment_engine.rs`. Keep Rust types in `UpperCamelCase`.
+
+Prefer one crate root (`src/lib.rs` for a library or `src/main.rs` for a
+binary) and a few sibling `.rs` files directly in `src/`. Keep the engine
+hierarchy visible in the package directories. If a package grows, look
+for independently owned children to extract. Keep tightly coupled code
+together and use judgment about the file count.
+
 ### Follow one constructor at a time
 
 For a parent with two children, draw two sibling branches. If a child
