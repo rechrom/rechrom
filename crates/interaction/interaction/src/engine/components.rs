@@ -13,26 +13,108 @@ mod focus;
 mod hit_testing;
 mod scrolling;
 
-pub use crate::editing_unit::frame_editing_positions::SelectionHit;
+pub use interaction_event_handling::{
+    EventHandlingEngine, GestureInputEngine, IGestureInputEngine, IGestureInputTarget,
+    autoscroll, AutoscrollEngine, IAutoscrollEngine,
+    DragAndDropToolType, DragHandlingResult, DragSourceEngine, DragSourceInput,
+    IDragSourceEngine, IDragSourceFrame,
+    DragTargetEngine, DragTargetInput, DragTargetPhase, IDragTargetEngine, IDragTargetFrame,
+    HoverEngine, HoverInput, IHoverEngine, IHoverTimerFrame, IHoverView,
+    FocusedPluginKeyboardState, IKeyboardInputClient, IKeyboardInputEngine, IKeyboardInputFrame,
+    KeyboardInputEngine, WidgetKeyboardState,
+    IMouseInputClient, IMouseInputEngine, MouseContextMenuSettings, MouseInputEngine, MousePacket,
+    IPointerInputClient, IPointerInputEngine, PointerInputEngine, PointerPacket,
+    IWheelInputEngine, WheelInput, WheelInputEngine,
+    Cursor, CursorEngine, CursorInput, CursorSelection, CursorType, ICursorEngine,
+};
+pub use interaction_editing::SelectionHit;
 pub use crate::event_handling_unit::keyboard_event_manager::KeyboardEditContext;
+pub use interaction_default::{
+    popup::{ICloseWatcherEngine, ICloseWatcherEvents, CloseWatcherEngine, CloseWatcherInput,
+        DialogEngine, IDialogEngine, IDialogHost, DialogInput, DialogEvent,
+        DetailsOpenChange, DetailsToggleEngine, IDetailsToggleEngine,
+        IPopoverInvokerEngine, PopoverInvokerEngine, PopoverTarget,
+        PopoverEngine, IPopoverEngine, IPopoverHost, PopoverInput, PopoverEvent,
+        InterestEngine, IInterestEngine, IInterestHost, InterestInput, InterestAction, InterestChange,
+        MenuTriangleEngine, IMenuTriangleEngine, IMenuTriangleHost, MenuTriangleInput, MenuTriangleEvent,
+        IPopupEngine, IPopupFrame, IPopupServices, PopupContext, PopupEngine, PopupInput, PopoverTriggerAction},
+    select::{
+        ControlKeyEvent, ISelectControlEngine, ISelectControlFrame, SelectControlEngine,
+        SelectControlEvent, SelectControlInput, SelectControlState,
+        IMenuListSelectionEngine, IMenuListSelectionOwner, MenuListActiveOptionState,
+        MenuListSelectionEngine, MenuListSelectionInput,
+        IOptionSelectionEngine, IOptionSelectionOwner, OptionEvent, OptionScroll,
+        OptionSelectionEngine, OptionSelectionInput,
+        IListBoxAutoscroll, IListBoxSelectionEngine, IListBoxSelectionOwner, ListBoxKey, ListBoxSelectionEngine,
+        ListBoxSelectionInput, ListBoxSelectionState, SelectMouseEvent, SkipDirection,
+        ISelectPickerHost, ISelectPopupEngine, ISelectPopupHost, ISelectPopupOwner, SelectPopupEngine,
+        SelectPopupEvent, SelectPopupInput,
+    },
+    activation::{
+        ActivationEngine, ActivationInput, ActivationInputType, ActivationTarget,
+        ClickHandlingState, IActivationEngine, IActivationFrame,
+        CheckableActivationEngine, CheckableInput, CheckableKind, ICheckableActivationEngine, ICheckableFrame,
+        ActivationKey, IKeyboardActivationEngine, IKeyboardActivationFrame, IRadioNavigationEngine,
+        IRadioNavigationFrame, KeyboardActivationEngine, KeyboardActivationEvent, KeyboardActivationInput,
+        KeyboardActivationResult, KeyboardActivationTarget, RadioArrow, RadioNavigationEngine, RadioNavigationInput,
+        ILabelActivationEngine, ILabelActivationFrame, LabelActivationEngine, LabelActivationInput,
+        LabelActivationState,
+        ISummaryActivationEngine, ISummaryActivationFrame, SummaryAction, SummaryActivationEngine,
+        SummaryActivationEvent, SummaryActivationInput, SummaryTarget,
+    },
+    FormData, FormDataEngine, FormDataError, FormDataInput, IFormDataEngine, IFormDataFrame,
+    FormHistoryEngine, FormStateTaskRunner, IFormHistoryController, IFormHistoryEngine, IFormHistoryFrame,
+    AnchorEngine, AnchorInput, IAnchorActions, IAnchorEngine,
+    picker, ColorPickerEngine, FilePickerEngine, IColorPickerEngine, IColorPickerInput, IFilePickerEngine,
+    IFilePickerInput, IFileSelection, IPickerActivation, IPickerEngine, PickerEngine, PickerReply, PickerTarget,
+    ISpinButtonEngine, ISpinButtonFrame, ISpinButtonOwner, SpinButtonEngine, SpinButtonEvent,
+    SpinButtonInput, SpinButtonMouse, SpinButtonState, SpinButtonTimer,
+    ITemporalInputEngine, ITemporalInputFrame, ITemporalInputSession, TemporalFocus, TemporalInput,
+    TemporalInputEngine, TemporalInputLocaleData, TemporalKey, TemporalNumberParser, TemporalTextSettings,
+    FormResetEngine, FormResetInput, FormResetState, IFormResetEngine, IFormResetFrame,
+    DefaultActionEngine, FormSubmissionEngine, FormValidationEngine,
+    IFormSubmissionEngine, IFormValidationEngine, IValidationMessageEngine, ValidationMessageEngine,
+    form_submission::{
+        FormSubmissionInput, FormSubmissionState, FormSubmissionTrigger,
+        IFormSubmissionFrame, ImplicitControl, RequestSubmitError,
+    },
+    form_validation::{FormValidationInput, IFormValidationFrame, ValidationRequired, ValidationTarget},
+};
 pub use actions::{
-    DefaultActionEngine, IDefaultActionEngine, NodeActionContext, PendingFormEntryList, PopupInput,
+    IDefaultActionEngine, NodeActionContext, PendingFormEntryList,
 };
 pub use dispatch::{
-    EventDispatchEngine, EventHandlingEngine, HandlerRegistration, IEventDispatchEngine,
+    HandlerRegistration, IEventDispatchEngine,
     IEventHandlingEngine, WheelEventHandlingEngine,
 };
-pub(crate) use editing::unavailable_command;
 pub use crate::core::input::event_handler_managers::IPointerSelection;
 pub use crate::core::input::input_focus::IInputFocus;
 pub use editing::{
-    PointerSelectionContext,
-    EditingEngine, IEditingEngine, IPreparedEditorCommand, ISelectionEngine, ISelectionFocus,
-    LayoutSelectionVisitor, SelectionEngine, SelectionFocusContext, SelectionGeometry,
+    ControlSelectionContext, ControlSelectionSource, PointerSelectionContext, EditingEngine,
+    IEditingEngine, ISelectionEngine, ISelectionFocus, LayoutSelectionVisitor, SelectionEngine,
+    IInputMethodEngine, ImeInputResult, InputMethodContext, InputMethodEngine, InputMethodEvent,
+    ITextInputEngine, TextInputContext, TextInputEngine, TextInputError,
+    IFormatCommandEngine, FormatCommandContext, FormatCommandEngine,
+    IMoveCommandEngine, MoveCommandContext, MoveCommandEngine,
+    ISelectionCommandEngine,
+    DeleteCommandContext, DeleteCommandEngine, IDeleteCommandEngine, SelectionCommandContext, SelectionCommandEngine,
+    IFragmentCommandEngine, FragmentCommandContext, FragmentCommandEngine,
+    IListCommandEngine, ListCommandContext, ListCommandEngine,
+    IStyleCommandEngine, StyleCommandContext, StyleCommandEngine,
+    ClipboardCommand, ClipboardCommandContext, ClipboardCommandEngine, IClipboardCommandEngine,
+    EditingCommandType, EditingTriState, EditorCommandContext, EditorCommandEngine,
+    EditorCommandError, EditorCommandSource, IEditorCommandEngine,
+    SelectionChange, SelectionChangeContext, SelectionFocusContext, SelectionGeometry,
 };
 pub use focus::{FocusContext, FocusEngine, IFocusEngine};
+pub use interaction_hit_testing::{
+    FragmentEntry, FragmentHitTest, FragmentHitTestEngine, HitTestEngines, HitTestTraversal,
+    HitTestTraversalEngine, IFragmentHitTestEngine, IHitTestTraversalEngine,
+    ITouchAdjustmentEngine, TouchAdjustmentEngine, TouchAdjustmentQuery,
+};
 pub use hit_testing::{HitTestingEngine, IHitTestingEngine};
 pub use interaction_default::public::mojom::input::focus_type::FocusType;
+pub use interaction_event_dispatch::dispatch::{EventDispatch, EventDispatchEngine, EventDispatchMode};
 pub use interaction_event_dispatch::core::dom::events::{
     event_dispatch_result::DispatchEventResult, event_dispatcher::EventDispatchHandlingStateRef,
 };
@@ -91,18 +173,22 @@ impl Default for InteractionComponents {
     fn default() -> Self {
         Self {
             events: Box::new(EventDispatchEngine),
-            handling: Some(Box::new(EventHandlingEngine)),
-            hit_testing: Some(Box::new(HitTestingEngine)),
+            handling: Some(Box::new(EventHandlingEngine::default())),
+            hit_testing: Some(Box::new(HitTestingEngine::default())),
             scrolling: Some(Box::new(ScrollingEngine::default())),
             focus: Some(Box::new(FocusEngine::default())),
             selection: Some(Box::new(SelectionEngine)),
-            editing: Some(Box::new(EditingEngine)),
+            editing: Some(Box::new(EditingEngine::default())),
             default_actions: Some(Box::new(DefaultActionEngine::default())),
         }
     }
 }
 
 impl InteractionComponents {
+    pub(crate) fn Validation(&self) -> Option<&dyn IValidationMessageEngine> {
+        self.default_actions.as_deref()?.Validation()
+    }
+
     pub(crate) fn Detach(&self, id: InteractionFrameId) {
         if let Some(engine) = &self.handling {
             engine.Detach(id);

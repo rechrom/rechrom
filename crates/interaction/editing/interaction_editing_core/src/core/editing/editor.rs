@@ -1,0 +1,557 @@
+// Copyright (C) 2005, 2006, 2007, 2008, 2009 Apple Inc. All rights reserved.
+// This library is free software under the GNU Library General Public License,
+// version 2 or (at your option) any later version; see Chromium COPYING.LIB.
+// Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
+// Source: third_party/blink/renderer/core/editing/editor.cc:114-134,203-214,256-319,486-559
+// Corresponding declarations: editor.h:83-86,105-109,128-138,166,198-210.
+
+use interaction_event_dispatch::core::dom::events::event::EventRef;
+use interaction_event_dispatch::core::events::input_event::InputType;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+
+pub use super::commands::edit_command::PasswordEchoBehavior;
+
+// Editor's selection and command owners are the frame's concrete
+// TextSelection / TextCommands (editor_text_event.rs); Blink's Editor reaches
+// FrameSelection and the command classes directly (editor.cc:114-559).
+type EditorFragment = super::serializers::selection_markup::RetainedFragment;
+type EditorDataTransfer =
+    Rc<interaction_event_dispatch::core::clipboard::data_transfer::DataTransfer>;
+type EditorTypingStyle = super::editing_owners::NativeEditingStyle;
+type EditorSelectionValue = super::editing_owners::ImeTypingSelection;
+use super::ime::local_input_method_controller::editor_text_event::{TextCommands, TextSelection};
+use super::ime::local_input_method_controller::TypingHistory;
+
+// Source: editor.cc:293-301.
+pub struct ReplaceSelectionCommandOptions {
+    pub prevent_nesting: bool,
+    pub sanitize_fragment: bool,
+    pub select_replacement: bool,
+    pub smart_replace: bool,
+    pub match_style: bool,
+}
+
+// Source editor_paragraph_separator.h; editor.h:233-238,263-264.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditorParagraphSeparator {
+    kIsDiv,
+    kIsP,
+}
+pub fn DefaultParagraphElementTag(separator: EditorParagraphSeparator) -> &'static str {
+    match separator {
+        EditorParagraphSeparator::kIsDiv => "div",
+        EditorParagraphSeparator::kIsP => "p",
+    }
+}
+pub struct Editor<'scope> {
+    pub(crate) selection: TextSelection<'scope>,
+    pub(crate) commands: TextCommands<'scope>,
+    state: Rc<EditorState<EditorSelectionValue, EditorTypingStyle>>,
+}
+
+/// Persistent Editor ownership. A source operation may borrow its document and
+/// resident geometry through a call-scoped command context while retaining this
+/// exact history, typing style, mark and last-command owner across operations.
+pub struct EditorState<S: Clone, T> {
+    prevent_reveal_selection: Cell<u32>,
+    running_exec_command: Rc<Cell<bool>>,
+    should_start_new_kill_ring_sequence: Cell<bool>,
+    kill_ring: RefCell<Option<Rc<dyn super::kill_ring::KillRingPlatform>>>,
+    typing_style: style::editing_style::Storage<RefCell<Option<Rc<RefCell<T>>>>>,
+    // editor.h:114-115,260; SetShouldStyleWithCss mutates this same slot.
+    should_style_with_css: style::editing_style::Storage<Cell<bool>>,
+    undo_stack: super::commands::undo_stack::UndoStack<S>,
+    last_edit_command:
+        RefCell<Option<Rc<super::commands::composite_edit_command::CompositeEditCommand<S>>>>,
+    default_paragraph_separator: Cell<EditorParagraphSeparator>,
+    // Source editor.h:262,266: the original visible-selection mark snapshot.
+    mark: RefCell<Option<S>>,
+    mark_is_directional: Cell<bool>,
+}
+impl<S: Clone, T> Default for EditorState<S, T> {
+    fn default() -> Self {
+        Self {
+            prevent_reveal_selection: Cell::new(0),
+            running_exec_command: Rc::new(Cell::new(false)),
+            should_start_new_kill_ring_sequence: Cell::new(false),
+            kill_ring: RefCell::new(None),
+            typing_style: Default::default(),
+            should_style_with_css: Default::default(),
+            undo_stack: Default::default(),
+            last_edit_command: RefCell::new(None),
+            default_paragraph_separator: Cell::new(EditorParagraphSeparator::kIsDiv),
+            mark: RefCell::new(None),
+            mark_is_directional: Cell::new(false),
+        }
+    }
+}
+impl<S: Clone, T> EditorState<S, T> {
+    pub fn TryExecCommandScope(&self) -> Option<EditorExecCommandScope> {
+        if self.running_exec_command.get() {
+            return None;
+        }
+        let previous = self.running_exec_command.replace(true);
+        Some(EditorExecCommandScope {
+            state: self.running_exec_command.clone(),
+            previous,
+        })
+    }
+    pub fn SetMarkSelection(&self, selection: Option<S>, directional: bool) {
+        *self.mark.borrow_mut() = selection;
+        self.mark_is_directional.set(directional);
+    }
+    pub fn Mark(&self) -> Option<S> {
+        self.mark.borrow().clone()
+    }
+    pub fn MarkIsDirectional(&self) -> bool {
+        self.mark_is_directional.get()
+    }
+    /// Editor's native notification leaves, source editor.cc:420-428.
+    pub fn RespondToChangedContents(
+        &self,
+        context: &super::local_frame_selection::PageFrameSelection,
+        anchor: Option<&layout::values::DOMSelection>,
+    ) {
+        context.HandleAXEditableTextContentChanged(anchor);
+        // No SpellChecker is installed in this embedding.
+        context.FrameClientDidChangeContents();
+    }
+    pub fn PreventRevealSelection(&self) -> bool {
+        self.prevent_reveal_selection.get() != 0
+    }
+    pub fn IncreasePreventRevealSelection(&self) {
+        self.prevent_reveal_selection
+            .set(self.prevent_reveal_selection.get() + 1);
+    }
+    pub fn DecreasePreventRevealSelection(&self) {
+        self.prevent_reveal_selection.set(
+            self.prevent_reveal_selection
+                .get()
+                .checked_sub(1)
+                .expect("balanced reveal selection scope"),
+        );
+    }
+
+    /// Installed by the embedding, retained across Editor::Clear just like
+    /// editor.h's KillRing owner. The host service itself owns global state.
+    pub fn SetKillRing(&self, ring: Rc<dyn super::kill_ring::KillRingPlatform>) {
+        *self.kill_ring.borrow_mut() = Some(ring);
+    }
+    pub fn GetKillRing(
+        &self,
+    ) -> Result<
+        Rc<dyn super::kill_ring::KillRingPlatform>,
+        super::kill_ring::RequiredKillRingPlatform,
+    > {
+        self.kill_ring
+            .borrow()
+            .clone()
+            .ok_or(super::kill_ring::RequiredKillRingPlatform::HostNotInstalled)
+    }
+    /// Editor::AddToKillRing cc:705-713. PlainText is supplied by the canonical
+    /// TextIterator over the original ephemeral range, after the source gate.
+    pub(crate) fn AddToKillRing(
+        &self,
+        range: &super::editing_owners::ImeTypingSelection,
+        context: &super::ime::local_input_method_controller::TypingHost<'_, '_>,
+    ) -> Result<(), super::kill_ring::RequiredKillRingPlatform> {
+        let ring = self.GetKillRing()?;
+        if self.should_start_new_kill_ring_sequence.get() {
+            ring.StartNewSequence()?;
+        }
+        debug_assert!(!context.NeedsLayoutTreeUpdate());
+        let text = context.PlainText(range);
+        ring.Append(&text)?;
+        self.should_start_new_kill_ring_sequence.set(false);
+        Ok(())
+    }
+    pub fn SetStartNewKillRingSequence(&self, flag: bool) {
+        self.should_start_new_kill_ring_sequence.set(flag);
+    }
+    pub fn DefaultParagraphSeparator(&self) -> EditorParagraphSeparator {
+        self.default_paragraph_separator.get()
+    }
+    pub fn SetDefaultParagraphSeparator(&self, value: EditorParagraphSeparator) {
+        self.default_paragraph_separator.set(value)
+    }
+    pub fn TypingStyle(&self) -> Option<Rc<RefCell<T>>> {
+        self.typing_style.first()?.borrow().clone()
+    }
+    pub fn SetTypingStyle(&self, value: Option<Rc<RefCell<T>>>) {
+        if let Some(slot) = self.typing_style.first() {
+            *slot.borrow_mut() = value;
+        }
+    }
+    pub fn ClearTypingStyle(&self) {
+        self.SetTypingStyle(None);
+    }
+    pub fn ShouldStyleWithCss(&self) -> bool {
+        self.should_style_with_css.first().is_some_and(Cell::get)
+    }
+    pub fn SetShouldStyleWithCss(&self, value: bool) {
+        if let Some(slot) = self.should_style_with_css.first() {
+            slot.set(value);
+        }
+    }
+    pub fn LastEditCommand(
+        &self,
+    ) -> Option<Rc<super::commands::composite_edit_command::CompositeEditCommand<S>>> {
+        self.last_edit_command.borrow().clone()
+    }
+    pub fn SetLastEditCommand(
+        &self,
+        command: Option<Rc<super::commands::composite_edit_command::CompositeEditCommand<S>>>,
+    ) {
+        *self.last_edit_command.borrow_mut() = command;
+    }
+    pub fn GetUndoStack(&self) -> &super::commands::undo_stack::UndoStack<S> {
+        &self.undo_stack
+    }
+    pub fn Clear(&self) {
+        self.SetShouldStyleWithCss(false);
+        self.default_paragraph_separator
+            .set(EditorParagraphSeparator::kIsDiv);
+        self.last_edit_command.borrow_mut().take();
+        self.undo_stack.Clear();
+    }
+    /// composite_edit_command.cc:2501-2535, shared by full Editor and the
+    /// call-scoped native editing ports over this exact retained state.
+    pub fn RegisterAppliedEditCommand<
+        H: super::commands::undo_stack::UndoStackRegistrationContext<S>,
+    >(
+        &self,
+        context: &H,
+        command: &Rc<super::commands::composite_edit_command::CompositeEditCommand<S>>,
+        input_type: InputType,
+        update_dom: bool,
+    ) {
+        let last = self.LastEditCommand();
+        if last.as_ref().is_some_and(|last| Rc::ptr_eq(last, command)) {
+            debug_assert!(command.IsTypingCommand());
+            return;
+        }
+        if let Some(last) = last.filter(|last| {
+            last.IsDragAndDropCommand()
+                && matches!(
+                    input_type,
+                    InputType::kDeleteByDrag | InputType::kInsertFromDrop
+                )
+        }) {
+            if last.GetUndoStep().is_none() {
+                self.undo_stack
+                    .RegisterUndoStep(context, last.EnsureUndoStep());
+            }
+            let target = last.EnsureUndoStep();
+            let step = command.EnsureUndoStep();
+            target.SetEndingSelection(step.EndingSelection());
+            if update_dom {
+                target.SetEndingDomSelection(step.EndingDomSelection());
+            }
+            target.SetSelectionIsDirectional(step.SelectionIsDirectional());
+            self.undo_stack.DidSetEndingSelection(context, &target);
+            last.AppendCommandToUndoStep(command.clone());
+        } else {
+            self.SetLastEditCommand(Some(command.clone()));
+            self.undo_stack
+                .RegisterUndoStep(context, command.EnsureUndoStep());
+        }
+    }
+}
+impl<'scope> std::ops::Deref for Editor<'scope> {
+    type Target = EditorState<EditorSelectionValue, EditorTypingStyle>;
+    fn deref(&self) -> &Self::Target {
+        &self.state
+    }
+}
+
+/// Source document_exec_command.cc:126-135, AutoReset<bool>. The editing
+/// transaction owner retains the flag here; no Browser/DOM mirror is needed.
+pub struct EditorExecCommandScope {
+    state: Rc<Cell<bool>>,
+    previous: bool,
+}
+impl Drop for EditorExecCommandScope {
+    fn drop(&mut self) {
+        self.state.set(self.previous);
+    }
+}
+
+impl<'scope> Editor<'scope> {
+    pub fn CanPaste(&self) -> bool {
+        self.CanEdit()
+    }
+    pub fn CanDelete(&self) -> bool {
+        let visible = self
+            .selection
+            .CreateVisibleSelection(&self.selection.Current());
+        self.selection.IsRangeForEditing(&visible)
+            && self.selection.HasRootEditableElementForSelection(&visible)
+    }
+    // Source editor.cc:479-484. Reset the original command state together.
+    pub fn Clear(&self) {
+        self.state.Clear();
+    }
+    pub fn ShouldStyleWithCss(&self) -> bool {
+        self.state.ShouldStyleWithCss()
+    }
+    pub fn SetShouldStyleWithCss(&self, value: bool) {
+        self.state.SetShouldStyleWithCss(value);
+    }
+    pub(crate) fn WithState(
+        selection: TextSelection<'scope>,
+        commands: TextCommands<'scope>,
+        state: Rc<EditorState<EditorSelectionValue, EditorTypingStyle>>,
+    ) -> Self {
+        Self {
+            selection,
+            commands,
+            state,
+        }
+    }
+    // Source editor.cc:963-966; editor.h:284-290.
+    pub fn SetMark(&self, directional: bool) {
+        self.state.SetMarkSelection(
+            Some(
+                self.selection
+                    .CreateVisibleSelection(&self.selection.Current()),
+            ),
+            directional,
+        );
+    }
+    pub fn Mark(&self) -> Option<EditorSelectionValue> {
+        self.state.Mark()
+    }
+    pub fn MarkIsDirectional(&self) -> bool {
+        self.state.MarkIsDirectional()
+    }
+    pub fn DefaultParagraphSeparator(&self) -> EditorParagraphSeparator {
+        self.state.DefaultParagraphSeparator()
+    }
+    pub fn SetDefaultParagraphSeparator(&self, separator: EditorParagraphSeparator) {
+        self.state.SetDefaultParagraphSeparator(separator);
+    }
+    pub fn RespondToChangedContents(
+        &self,
+        context: &super::local_frame_selection::PageFrameSelection,
+        anchor: Option<&layout::values::DOMSelection>,
+    ) {
+        self.state.RespondToChangedContents(context, anchor);
+    }
+    // Source editor.h:280-284; composite_edit_command.cc:2501-2535.
+    pub fn LastEditCommand(
+        &self,
+    ) -> Option<
+        Rc<super::commands::composite_edit_command::CompositeEditCommand<EditorSelectionValue>>,
+    > {
+        self.state.LastEditCommand()
+    }
+    pub fn SetLastEditCommand(
+        &self,
+        command: Option<
+            Rc<super::commands::composite_edit_command::CompositeEditCommand<EditorSelectionValue>>,
+        >,
+    ) {
+        self.state.SetLastEditCommand(command);
+    }
+    // Source editor.cc:977-981. Removal clears only the command rooted at
+    // that exact element; UndoStack pruning is a separate preceding operation.
+    pub fn ElementRemoved(
+        &self,
+        context: &TypingHistory<'_, '_>,
+        element: &u64,
+    ) {
+        if self.LastEditCommand().is_some_and(|command| {
+            context
+                .RootEditableElement(&command.EndingSelection())
+                .as_ref()
+                == Some(element)
+        }) {
+            self.SetLastEditCommand(None);
+        }
+    }
+    // Source editor.cc:643-657. No independent history/capability cache.
+    pub fn GetUndoStack(&self) -> &super::commands::undo_stack::UndoStack<EditorSelectionValue> {
+        &self.undo_stack
+    }
+    pub fn CanUndo(&self) -> bool {
+        self.undo_stack.CanUndo()
+    }
+    pub fn CanRedo(&self) -> bool {
+        self.undo_stack.CanRedo()
+    }
+    pub fn Undo(&self, host: &TypingHistory<'_, '_>) {
+        self.undo_stack.Undo(host);
+    }
+    pub fn Redo(&self, host: &TypingHistory<'_, '_>) {
+        self.undo_stack.Redo(host);
+    }
+    // Source editor.h:292-302. This is the single Editor typing-style owner.
+    // Its guards are used only during pure source style queries, never script.
+    pub fn TypingStyle(&self) -> Option<Rc<RefCell<EditorTypingStyle>>> {
+        self.state.TypingStyle()
+    }
+    pub fn SetTypingStyle(&self, style: Option<Rc<RefCell<EditorTypingStyle>>>) {
+        self.state.SetTypingStyle(style);
+    }
+    pub fn ClearTypingStyle(&self) {
+        self.state.ClearTypingStyle();
+    }
+    pub fn IsRunningExecCommand(&self) -> bool {
+        self.running_exec_command.get()
+    }
+    pub fn TryExecCommandScope(&self) -> Option<EditorExecCommandScope> {
+        self.state.TryExecCommandScope()
+    }
+    pub fn RunExecCommand(&self, command: impl FnOnce() -> bool) -> bool {
+        let Some(_scope) = self.TryExecCommandScope() else {
+            return false;
+        };
+        command()
+    }
+    // Source: editor.cc:114-134.
+    pub fn SelectionForCommand(&self, event: Option<&EventRef>) -> EditorSelectionValue {
+        let selection = self.selection.Current();
+        let Some(event) = event else {
+            return selection;
+        };
+        if !self.selection.EventTargetIsTextControl(event) {
+            return selection;
+        }
+        if !self.selection.IsNone(&selection)
+            && self
+                .selection
+                .CurrentSelectionBelongsToEventTarget(event, &selection)
+        {
+            return selection;
+        }
+        let saved = self.selection.EventTargetSavedSelection(event);
+        if self.selection.IsNone(&saved) {
+            selection
+        } else {
+            saved
+        }
+    }
+    // Source: editor.cc:203-214.
+    pub fn CanEdit(&self) -> bool {
+        self.selection.CanEdit()
+    }
+    pub fn CanEditRichly(&self) -> bool {
+        self.selection.IsRichlyEditable(&self.selection.Current())
+    }
+    // Source: editor.cc:279-308.
+    pub fn ReplaceSelectionWithFragment(
+        &self,
+        fragment: Option<&EditorFragment>,
+        select: bool,
+        smart: bool,
+        match_style: bool,
+        input_type: InputType,
+        echo: PasswordEchoBehavior,
+        transfer: Option<&EditorDataTransfer>,
+    ) {
+        let selection = self.selection.Current();
+        let Some(fragment) = fragment else {
+            return;
+        };
+        if self.selection.IsNone(&selection) || !self.selection.IsContentEditable(&selection) {
+            return;
+        }
+        self.commands.ReplaceSelection(
+            fragment,
+            ReplaceSelectionCommandOptions {
+                prevent_nesting: true,
+                sanitize_fragment: true,
+                select_replacement: select,
+                smart_replace: smart,
+                match_style,
+            },
+            echo,
+            input_type,
+            transfer,
+        );
+        self.selection.RevealSelectionAfterEditingOperation();
+    }
+    // Source: editor.cc:310-319.
+    pub fn ReplaceSelectionWithText(
+        &self,
+        text: &[u16],
+        select: bool,
+        smart: bool,
+        input_type: InputType,
+        echo: PasswordEchoBehavior,
+    ) {
+        let fragment = self.commands.CreateFragmentFromText(text);
+        self.ReplaceSelectionWithFragment(
+            fragment.as_ref(),
+            select,
+            smart,
+            true,
+            input_type,
+            echo,
+            None,
+        );
+    }
+    // Source: editor.cc:486-489.
+    pub fn InsertText(&self, text: &[u16], triggering_keyboard: Option<&EventRef>) -> bool {
+        self.commands
+            .HandleTextInputEvent(text, triggering_keyboard)
+    }
+    // Source: editor.cc:491-527.
+    pub fn InsertTextWithoutSendingTextEvent(
+        &self,
+        text: &[u16],
+        select_inserted: bool,
+        triggering_event: Option<&EventRef>,
+        composition: bool,
+        input_type: InputType,
+        echo: PasswordEchoBehavior,
+        transfer: Option<&EditorDataTransfer>,
+    ) -> bool {
+        let selection = self
+            .selection
+            .CreateVisibleSelection(&self.SelectionForCommand(triggering_event));
+        if !self.selection.IsContentEditable(&selection) {
+            return false;
+        }
+        if !self.commands.InsertText(
+            text,
+            &selection,
+            select_inserted,
+            echo,
+            composition,
+            input_type,
+            transfer,
+        ) {
+            return false;
+        }
+        self.selection.RevealFocusedOrMainFrameSelection(&selection);
+        true
+    }
+    // Source: editor.cc:529-559.
+    pub fn InsertLineBreak(&self) -> bool {
+        if !self.CanEdit() {
+            return false;
+        }
+        if !self.commands.InsertLineBreak() {
+            return false;
+        }
+        self.selection.RevealSelectionAfterEditingOperation();
+        true
+    }
+    pub fn InsertParagraphSeparator(&self) -> bool {
+        if !self.CanEdit() {
+            return false;
+        }
+        if !self.CanEditRichly() {
+            return self.InsertLineBreak();
+        }
+        if !self.commands.InsertParagraphSeparator() {
+            return false;
+        }
+        self.selection.RevealSelectionAfterEditingOperation();
+        true
+    }
+}

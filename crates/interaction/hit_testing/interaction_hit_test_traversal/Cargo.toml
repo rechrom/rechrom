@@ -1,0 +1,13 @@
+[package]
+name = "interaction_hit_test_traversal"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+interaction_hit_testing_core = { path = "../interaction_hit_testing_core" }
+dom = { path = "../../../dom/dom" }
+foundation = { path = "../../../base/foundation" }
+gfx = { path = "../../../base/gfx" }
+paint = { path = "../../../paint/paint" }
+paint_artifact = { path = "../../../paint/paint_artifact" }

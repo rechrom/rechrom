@@ -1,0 +1,9 @@
+[package]
+name = "details_toggle"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+dom_values = { path = "../../../../base/dom_values" }
+popup_context = { path = "../popup_context" }

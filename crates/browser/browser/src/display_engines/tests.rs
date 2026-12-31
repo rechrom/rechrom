@@ -402,7 +402,7 @@ fn merged_and_bypassed_video_share_one_sampler_and_lease() {
 #[test]
 fn failed_pass_discards_filtered_pixels_and_replays_the_same_picture() {
     use gfx::geometry::{RectF, Vector2dF};
-    use layerize::host::{assembly::MainLayerServices, CreateMainHostParams};
+    use layerize::host::CreateMainHostParams;
     use paint::artifact::cc::paint::filter_operation::FilterOperation;
     use renderer::{IRenderPassPlanningEngine, PassDamage, RenderPassRequirements};
     use software_renderer::{
@@ -500,13 +500,15 @@ fn failed_pass_discards_filtered_pixels_and_replays_the_same_picture() {
     }
 
     let params = CreateMainHostParams(&Default::default()).unwrap();
-    let services = MainLayerServices::Create(
-        params.paint_features,
-        params.paint_diagnostics,
-        Default::default(),
-    )
-    .unwrap();
-    let mut list = services.CreateDisplayItemList();
+    use layerize::host::assembly::{IMainPaintEngine, MainPaintEngine, MainPaintInit};
+    let services = MainPaintEngine::default()
+        .CreatePaintServices(MainPaintInit {
+            features: params.paint_features,
+            diagnostics: params.paint_diagnostics,
+            allocator: Default::default(),
+        })
+        .unwrap();
+    let mut list = services.CcServices().CreateDisplayItemList();
     list.Finalize();
     let list = Arc::new(list);
     let events = Events::default();

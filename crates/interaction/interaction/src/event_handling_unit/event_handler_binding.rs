@@ -96,59 +96,62 @@ impl PageEventHandlerSource {
 }
 
 use crate::frame_aligned_input_queue::BorrowedInputPacket;
-use crate::input_event::{ConvertedWebInputEvent, InputEvent};
-use crate::native_interaction::{
-    Interaction as NativeInteraction, InteractionAssembly, InteractionError,
-};
+use crate::input_event::InputEvent;
+use crate::native_interaction::InteractionError;
 use crate::{
     event_dispatch_unit::event::EventListenerDispatcher,
-    frame::InteractionFragmentSource,
     interaction_contract::InteractionResult,
     event_dispatch_unit::dispatcher::{DispatchEventResult, EventDispatcher},
 };
 use crate::event_handling_unit::event_handler_frame::{
-    PageEventHandlerFrame, PageEventHandlerFrameOwners,
+    PageEventHandlerFrame, PageEventHandlerFrameOwners, PageEventHandlerHitTest,
     RequiredEventHandlerPort,
 };
-use crate::core::frame::web_frame_widget_impl::{
-    FocusedPluginKeyboardState, WidgetKeyboardContext, WidgetKeyboardState,
-};
+use interaction_event_handling::{FocusedPluginKeyboardState, IKeyboardInputClient, IKeyboardInputFrame};
 use crate::core::input::event_handler::{
     EventHandler, EventHandlerFrame, EventHandlerMembers,
     EventHandlerTimerTask, EventHandlerTurn,
 };
 use interaction_event_dispatch::public::platform::web_input_event_result::WebInputEventResult;
-use interaction_input::public::common::input::{
-    web_input_event::Type, web_keyboard_event::WebKeyboardEvent,
-};
+use interaction_input::public::common::input::web_keyboard_event::WebKeyboardEvent;
 use std::{cell::Cell, collections::HashMap, rc::Weak};
 
-/// WebFrameWidgetImpl::HandleKeyboardEvent's widget half for one input
-/// (web_frame_widget_impl.cc), over the local root's keyboard state.
-pub(crate) struct WidgetKeyboardBinding<'scope> {
-    registry: Weak<BindingRegistry<'scope>>,
-    preferences: crate::embedder::InputPreferences,
-    domain: PageEventHandlerFrameDomain,
-    /// Page::GetChromeClient() (the focused plugin's keyboard support).
-    chrome: Rc<dyn ChromeClient>,
-    widget: Rc<WidgetInputView>,
-    state: Rc<WidgetKeyboardState>,
+/// WebFrameWidgetImpl operates on the local root for a single widget
+/// call. A child frame reached by that call only binds its EventHandler.
+pub(crate) struct BoundWidget<'call, 'scope> {
+    pub(crate) turn: &'call BindingRegistry<'scope>,
+    pub(crate) handler: &'call EventHandler,
+    pub(crate) domain: PageEventHandlerFrameDomain,
+    pub(crate) widget_source: &'call PageEventHandlerSource,
+    pub(crate) widget: WidgetInputView,
 }
-impl WidgetKeyboardBinding<'_> {
-    pub(crate) fn HandleKeyboardEvent(
-        &self,
-        event: &WebKeyboardEvent,
-    ) -> Result<WebInputEventResult, InteractionError> {
-        if event.GetType() == Type::kChar {
-            self.state.HandleCharEvent(self, event)
-        } else {
-            self.state.HandleKeyEvent(self, &self.preferences, event)
+
+impl<'scope> BoundWidget<'_, 'scope> {
+    fn FocusedCoreFrame(&self) -> Option<Rc<BoundFrame<'scope>>> {
+        let identity = self.domain.FocusedCoreFrameIdentity()?;
+        // A child still loading has no LayoutView and takes no key.
+        if !self.turn.HasInputView(&identity) {
+            return None;
         }
+        self.turn.Resolve(self.turn.Bind(&identity))
     }
 }
-impl<'scope> WidgetKeyboardContext for WidgetKeyboardBinding<'scope> {
-    type Frame = Rc<BoundFrame<'scope>>;
-    type Error = InteractionError;
+
+struct KeyboardFrame<'call, 'scope> {
+    handler: &'call EventHandler,
+    turn: &'call BindingRegistry<'scope>,
+}
+
+impl IKeyboardInputFrame for KeyboardFrame<'_, '_> {
+    fn KeyEvent(&self, event: &WebKeyboardEvent) -> WebInputEventResult {
+        self.handler.KeyEvent(self.turn, event)
+    }
+    fn HandleAccessKey(&self, event: &WebKeyboardEvent) -> bool {
+        self.handler.HandleAccessKey(self.turn, event)
+    }
+}
+
+impl IKeyboardInputClient for BoundWidget<'_, '_> {
     /// WebFrameWidgetImpl::HandleKeyEvent / HandleCharEvent
     /// (web_frame_widget_impl.cc:1075-1086,1431-1435) hand a key to the
     /// PagePopup the WebView holds (View()->GetPagePopup()) instead of the
@@ -156,55 +159,41 @@ impl<'scope> WidgetKeyboardContext for WidgetKeyboardBinding<'scope> {
     /// which routes keys to it while it is shown; a key that still reaches
     /// this widget while the Page holds an open popup (ChromeClient::
     /// HasOpenedPopup) belongs to the popup, not to the page's Document.
-    fn HandlePopupKeyEvent(
+    fn HandlePopupKeyEvent(&self, _event: &WebKeyboardEvent) -> Option<WebInputEventResult> {
+        self.turn
+            .root
+            .chrome
+            .HasOpenedPopup()
+            .then_some(WebInputEventResult::kHandledSuppressed)
+    }
+    fn WithFocusedFrame(
         &self,
-        _event: &WebKeyboardEvent,
-    ) -> Result<Option<WebInputEventResult>, Self::Error> {
-        if self.chrome.HasOpenedPopup() {
-            return Ok(Some(WebInputEventResult::kHandledSuppressed));
-        }
-        Ok(None)
-    }
-    fn PagePopupCopyPasteEnabled(&self) -> bool {
-        self.preferences.page_popup_copy_paste
-    }
-    fn FocusedCoreFrame(&self) -> Result<Option<Self::Frame>, Self::Error> {
-        let Some(identity) = self.domain.FocusedCoreFrameIdentity() else {
-            return Ok(None);
-        };
-        let registry = self.registry.upgrade().ok_or(InteractionError::DetachedFrame)?;
-        // A focused child frame still loading (no LayoutView yet) takes no
-        // key: HandleKeyEvent returns kNotHandled without a frame
-        // (web_frame_widget_impl.cc), as for a frame with no View.
-        if !registry.HasInputView(&identity) {
-            return Ok(None);
-        }
-        registry.Bind(&identity).map(Some)
+        run: &dyn Fn(&dyn IKeyboardInputFrame) -> WebInputEventResult,
+    ) -> Option<WebInputEventResult> {
+        let frame = self.FocusedCoreFrame()?;
+        Some(run(&KeyboardFrame {
+            handler: &frame.handler,
+            turn: self.turn,
+        }))
     }
     fn HasLocalRoot(&self) -> bool {
         self.widget.HasLocalRoot()
     }
-    fn KeyEvent(&self, frame: &Self::Frame, event: &WebKeyboardEvent) -> WebInputEventResult {
-        let turn = self.registry.upgrade().expect("live input turn");
-        frame.handler.KeyEvent(&*turn, event)
+    fn FocusedPluginKeyboardState(&self) -> Option<FocusedPluginKeyboardState> {
+        self.turn.Resolve(
+            self.domain
+                .FocusedPluginKeyboardState(self.turn.root.chrome.as_ref()),
+        )
     }
-    fn HandleAccessKey(&self, frame: &Self::Frame, event: &WebKeyboardEvent) -> bool {
-        let turn = self.registry.upgrade().expect("live input turn");
-        frame.handler.HandleAccessKey(&*turn, event)
-    }
-    fn FocusedPluginKeyboardState(&self) -> Result<FocusedPluginKeyboardState, Self::Error> {
-        self.domain.FocusedPluginKeyboardState(self.chrome.as_ref())
-    }
-    fn SendKeyboardContextMenu(&self) -> Result<(), Self::Error> {
-        let Some(frame) = self.FocusedCoreFrame()? else {
-            return Ok(());
+    fn SendKeyboardContextMenu(&self) {
+        // KeyEvent can move focus. Resolve the current target again.
+        let Some(frame) = self.FocusedCoreFrame() else {
+            return;
         };
-        let turn = self.registry.upgrade().ok_or(InteractionError::DetachedFrame)?;
-        let dispatcher = turn.Dispatcher(&frame.frame.Identity());
+        let dispatcher = self.turn.Dispatcher(&frame.frame.Identity());
         if let Some(selection) = dispatcher.PointerSelection() {
-            selection.ShowKeyboardContextMenu(&*turn, &frame.handler);
+            selection.ShowKeyboardContextMenu(self.turn, &frame.handler);
         }
-        Ok(())
     }
 }
 
@@ -214,24 +203,11 @@ impl From<RequiredEventHandlerPort> for InteractionError {
     }
 }
 
-/// Drains the frame's EventHandler members' failures of this input.
-pub(crate) struct Completion {
-    operations: Rc<crate::event_handling_unit::event_handler_operations::PageEventHandlerOperations>,
-}
-impl Completion {
-    pub(crate) fn Finish(&self) -> Result<(), InteractionError> {
-        crate::event_handling_unit::event_handler_operations::EventHandlerManagersFinish(
-            &self.operations,
-        )
-    }
-}
-
 pub struct BoundFrame<'scope> {
     /// The frame's LocalFrame (constructed once per frame Document).
     frame: Rc<PageEventHandlerFrame>,
     handler: Rc<EventHandler>,
-    input: NativeInteraction<'scope>,
-    completion: Rc<Completion>,
+    operations: Rc<crate::event_handling_unit::event_handler_operations::PageEventHandlerOperations>,
     /// The frame's dispatcher bound to this input.
     dispatcher: EventDispatcher<'scope, 'scope>,
     _state: crate::frame::EmitStateMutationAtExit,
@@ -251,10 +227,7 @@ pub(crate) struct BindingRegistry<'scope> {
     listeners: Option<EventListenerDispatcher<'scope>>,
     input: Option<&'scope InputEvent>,
     packet: Option<BorrowedInputPacket<'scope>>,
-    fragments: Option<InteractionFragmentSource<'scope>>,
     result: Rc<Cell<DispatchEventResult>>,
-    /// The input's converted keyboard event, when the input is a key.
-    key: Option<WebKeyboardEvent>,
     bindings: RefCell<HashMap<usize, Rc<BoundFrame<'scope>>>>,
     error: RefCell<Option<InteractionError>>,
     self_: Weak<Self>,
@@ -273,16 +246,7 @@ impl<'scope> EventHandlerTurn<'scope> for BindingRegistry<'scope> {
         if !self.HasInputView(frame) {
             return None;
         }
-        match self.Bind(frame) {
-            Ok(binding) => Some(binding.frame.clone()),
-            Err(error) => {
-                let mut slot = self.error.borrow_mut();
-                if slot.is_none() {
-                    *slot = Some(error);
-                }
-                None
-            }
-        }
+        Some(self.Resolve(self.Bind(frame))?.frame.clone())
     }
     fn Dispatcher(
         &self,
@@ -292,11 +256,22 @@ impl<'scope> EventHandlerTurn<'scope> for BindingRegistry<'scope> {
         Rc::new(manager_dispatch::BoundFrameDispatch {
             dispatcher: bound.dispatcher.clone(),
             registry: self.self_.upgrade().expect("live input registry"),
-            operations: bound.completion.operations.clone(),
+            operations: bound.operations.clone(),
         })
     }
 }
 impl<'scope> BindingRegistry<'scope> {
+    /// Frame lookups can fail inside a manager or a widget callback.
+    /// Finish reports the first error after draining all bound frames.
+    fn Resolve<T>(&self, result: Result<T, InteractionError>) -> Option<T> {
+        match result {
+            Ok(value) => Some(value),
+            Err(error) => {
+                self.error.borrow_mut().get_or_insert(error);
+                None
+            }
+        }
+    }
     fn Bound(&self, identity: &Rc<()>) -> Rc<BoundFrame<'scope>> {
         self.Bind(identity)
             .unwrap_or_else(|error| std::panic::panic_any(error))
@@ -307,7 +282,6 @@ impl<'scope> BindingRegistry<'scope> {
             return Ok(binding);
         }
         let source = self.Source(identity).ok_or(InteractionError::DetachedFrame)?;
-        let domain = source.Domain()?;
         let stage = source
             .interaction
             .WithOptionalScopedListeners(self.listeners.clone());
@@ -350,14 +324,6 @@ impl<'scope> BindingRegistry<'scope> {
         // EventHandler's managers, constructed once with the frame's
         // EventHandlingUnit entry; each call takes this turn.
         let managers = stage.units.event_handling.Managers(identity);
-        let local_root_identity = domain.LocalFrameRootIdentity();
-        let local_root_source = if Rc::ptr_eq(identity, &local_root_identity) {
-            source.clone()
-        } else {
-            domain
-                .SourceOf(&local_root_identity)
-                .ok_or(InteractionError::DetachedFrame)?
-        };
         // Source: event_handler.cc:269-302, in member order.
         // The frame's own EventHandler, constructed once over these owners;
         // its managers are the frame's own. It reaches the frame's
@@ -376,11 +342,12 @@ impl<'scope> BindingRegistry<'scope> {
             chrome: source.chrome.clone(),
             document: source.document.clone(),
             targets: dispatcher.KeyboardTargets(),
-            host: frame_host.clone(),
-            controls: pointer_binding.controls.clone(),
+            hit: PageEventHandlerHitTest {
+                geometry: stage.units.EventHandlerGeometry(frame_host),
+                controls: pointer_binding.controls.clone(),
+            },
             handler: handler.clone(),
             event_handler_registry: source.event_handler_registry.clone(),
-            autoscroll: stage.units.event_handling.AutoscrollController(),
             mouse: owners.mouse.clone(),
             page: stage.units.event_handling.Page(),
             output: stage.units.output.borrow().clone(),
@@ -389,36 +356,11 @@ impl<'scope> BindingRegistry<'scope> {
         // this input's turn (node.cc:3406-3437).
         let event_handler_turn: Weak<dyn EventHandlerTurn<'scope> + 'scope> = self.self_.clone();
         dispatcher.SetEventHandlerTurn(event_handler_turn);
-        let completion = Rc::new(Completion {
-            operations: stage.units.event_handling.Operations(identity),
-        });
-        let widget = Rc::new(WidgetInputView::new(frame_host));
-        let input = NativeInteraction::new(InteractionAssembly {
-            handler: handler.clone(),
-            turn: self.self_.clone(),
-            widget_source: local_root_source.clone(),
-            domain: domain.clone(),
-            widget: widget.clone(),
-            keyboard: Rc::new(WidgetKeyboardBinding {
-                preferences: source.interaction.units.event_handling.Page().preferences,
-                registry: self.self_.clone(),
-                domain: domain.clone(),
-                chrome: source.chrome.clone(),
-                widget,
-                state: local_root_source
-                    .interaction
-                    .units
-                    .event_handling
-                    .widget_keyboard
-                    .clone(),
-            }),
-        });
         let bound = Rc::new(BoundFrame {
             frame,
             handler,
-            input,
-            completion,
-            dispatcher: dispatcher.clone(),
+            operations: stage.units.event_handling.Operations(identity),
+            dispatcher,
             _state: stage.ExitGuard(),
             _handling: handling,
         });
@@ -428,7 +370,7 @@ impl<'scope> BindingRegistry<'scope> {
     fn Finish(&self) -> Result<(), InteractionError> {
         let mut first = self.error.borrow_mut().take();
         for binding in self.bindings.borrow().values() {
-            if let Err(error) = binding.completion.Finish() {
+            if let Err(error) = crate::event_handling_unit::event_handler_operations::EventHandlerManagersFinish(&binding.operations) {
                 if first.is_none() {
                     first = Some(error);
                 }
@@ -456,10 +398,11 @@ impl<'scope> BindingRegistry<'scope> {
             .map_or(0, |packet| packet.Event().Event().GetModifiers())
     }
     pub(crate) fn CurrentKey(&self) -> Option<(&crate::input_event::KeyEvent, &WebKeyboardEvent)> {
-        match (self.input, self.key.as_ref()) {
-            (Some(InputEvent::Key(host)), Some(web)) => Some((host, web)),
-            _ => None,
-        }
+        let InputEvent::Key(host) = self.input? else {
+            return None;
+        };
+        let key = self.packet?.Event().AsAny().downcast_ref::<WebKeyboardEvent>()?;
+        Some((host, key))
     }
     /// FocusController::IsActive's Page focus (page.cc), read from the
     /// frame's view.
@@ -468,11 +411,8 @@ impl<'scope> BindingRegistry<'scope> {
             .Domain()
             .is_ok_and(|domain| domain.PageActive())
     }
-    /// The widget's cursor visibility: software widgets expose no OS cursor
-    /// hiding mode; the autoscroll controller's override is the canonical
-    /// cursor gate.
-    pub(crate) fn CursorVisible(&self, _identity: &Rc<()>) -> Option<bool> {
-        Some(true)
+    pub(crate) fn CursorVisible(&self, identity: &Rc<()>) -> Option<bool> {
+        Some(self.Source(identity)?.interaction.units.event_handling.Page().IsCursorVisible())
     }
 }
 impl BindingRegistry<'_> {
@@ -525,37 +465,58 @@ impl BindingRegistry<'_> {
 }
 
 pub(crate) fn DispatchPageInput<'scope>(
+    engine: &interaction_event_handling::EventHandlingEngine,
     source: Rc<PageEventHandlerSource>,
     listeners: Option<EventListenerDispatcher<'scope>>,
     input: &'scope InputEvent,
-    fragments: InteractionFragmentSource<'scope>,
     packet: BorrowedInputPacket<'scope>,
     script_invocation: Option<
         &'scope dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation,
     >,
 ) -> Result<InteractionResult, InteractionError> {
-    WithInputBinding(source, listeners, input, fragments, Some(packet), script_invocation, &|binding| {
-        binding.input.DispatchPacket(input, packet).map(Some)
+    WithInputBinding(source, listeners, input, Some(packet), script_invocation, &|turn, binding| {
+        let source = &turn.root;
+        let domain = source.Domain()?;
+        let root = domain.LocalFrameRootIdentity();
+        let local_root;
+        let widget_source = if Rc::ptr_eq(&source.Identity(), &root) {
+            source.as_ref()
+        } else {
+            local_root = domain.SourceOf(&root).ok_or(InteractionError::DetachedFrame)?;
+            local_root.as_ref()
+        };
+        let host = source.interaction.FrameHost().ok_or(InteractionError::DetachedFrame)?;
+        BoundWidget {
+            turn,
+            handler: &binding.handler,
+            domain,
+            widget_source,
+            widget: WidgetInputView::new(host),
+        }
+        .DispatchPacket(engine, input, packet)
+        .map(Some)
     })
 }
 
 /// IME commits run in the focused frame's listener turn. They have no
 /// WebInputEvent and never construct or dispatch a widget packet.
-pub(crate) fn DispatchEditorInput<'scope>(
+pub(crate) fn WithEditorInputBinding<'scope>(
     source: Rc<PageEventHandlerSource>,
     listeners: Option<EventListenerDispatcher<'scope>>,
     input: &'scope InputEvent,
-    fragments: InteractionFragmentSource<'scope>,
     script_invocation: Option<
         &'scope dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation,
     >,
+    dispatch: &dyn Fn(&EventDispatcher<'scope, 'scope>) -> DispatchEventResult,
 ) -> Result<InteractionResult, InteractionError> {
-    WithInputBinding(source, listeners, input, fragments, None, script_invocation, &|binding| {
-        match input {
-            InputEvent::Composition(event) => binding.dispatcher.DispatchHostComposition(event),
-            InputEvent::TextInput(event) => binding.dispatcher.DispatchHostTextInput(event),
-            _ => return Err(InteractionError::InvalidPacket("expected composition or text input")),
-        };
+    WithInputBinding(source, listeners, input, None, script_invocation, &|turn, binding| {
+        let outcome = dispatch(&binding.dispatcher);
+        // The controller can refuse a replacement before sending a DOM event.
+        // Keep any target and cancellation already recorded by listeners.
+        let mut result = turn.result.get();
+        result.target_node_id = result.target_node_id.or(outcome.target_node_id);
+        result.default_prevented |= outcome.default_prevented;
+        turn.result.set(result);
         Ok(None)
     })
 }
@@ -566,22 +527,12 @@ fn WithInputBinding<'scope>(
     source: Rc<PageEventHandlerSource>,
     listeners: Option<EventListenerDispatcher<'scope>>,
     input: &'scope InputEvent,
-    fragments: InteractionFragmentSource<'scope>,
     packet: Option<BorrowedInputPacket<'scope>>,
     script_invocation: Option<
         &'scope dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation,
     >,
-    dispatch: &dyn Fn(&BoundFrame<'scope>) -> Result<Option<WebInputEventResult>, InteractionError>,
+    dispatch: &dyn Fn(&BindingRegistry<'scope>, &BoundFrame<'scope>) -> Result<Option<WebInputEventResult>, InteractionError>,
 ) -> Result<InteractionResult, InteractionError> {
-    let key = match (input, packet) {
-        (InputEvent::Key(_), Some(packet)) => {
-            match crate::native_interaction::ConvertedPacket(input, packet)? {
-                ConvertedWebInputEvent::Keyboard(web) => Some(web),
-                _ => None,
-            }
-        }
-        _ => None,
-    };
     let identity = source.Identity();
     let registry = Rc::new_cyclic(|self_| BindingRegistry {
         script_invocation,
@@ -589,16 +540,14 @@ fn WithInputBinding<'scope>(
         listeners,
         input: Some(input),
         packet,
-        fragments: Some(fragments),
         result: Rc::new(Cell::new(Default::default())),
-        key,
         bindings: Default::default(),
         error: Default::default(),
         self_: self_.clone(),
     });
     let _cleanup = RegistryCleanup(registry.clone());
     let binding = registry.Bind(&identity)?;
-    let input_result = dispatch(&binding);
+    let input_result = dispatch(&registry, &binding);
     registry.Finish()?;
     let result = registry.result.get();
     Ok(InteractionResult {
@@ -614,12 +563,13 @@ fn WithInputBinding<'scope>(
 /// manager owns the hover-dirty bit (MarkHoverStateDirty, set by the input
 /// managers, ScrollableArea::OnScrollFinished or the embedder's
 /// `InteractionEngine::MayUpdateHoverWhenContentUnderMouseChanged`), the
-/// current pressed-button state and the WebMouseEvent; the embedding only
-/// supplies the current resident fragment lease used by hit testing.
+/// current positions and button state. The hover child builds the event.
+/// Hit testing borrows
+/// the target frame's geometry only for the duration of the query.
 pub(crate) fn RecomputePageMouseHoverState<'scope>(
     source: Rc<PageEventHandlerSource>,
+    hover: &dyn interaction_event_handling::IHoverEngine,
     listeners: Option<EventListenerDispatcher<'scope>>,
-    fragments: InteractionFragmentSource<'scope>,
     script_invocation: Option<
         &'scope dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation,
     >,
@@ -631,16 +581,14 @@ pub(crate) fn RecomputePageMouseHoverState<'scope>(
         listeners,
         input: None,
         packet: None,
-        fragments: Some(fragments),
         result: Rc::new(Cell::new(Default::default())),
-        key: None,
         bindings: Default::default(),
         error: Default::default(),
         self_: self_.clone(),
     });
     let _cleanup = RegistryCleanup(registry.clone());
     let binding = registry.Bind(&identity)?;
-    binding.handler.RecomputeMouseHoverStateIfNeeded(&*registry);
+    binding.handler.RecomputeMouseHoverStateIfNeeded(&*registry, hover);
     registry.Finish()
 }
 
@@ -648,6 +596,7 @@ pub(crate) fn RunPageEventHandlerTimer<'scope>(
     source: Rc<PageEventHandlerSource>,
     listeners: Option<EventListenerDispatcher<'scope>>,
     task: &EventHandlerTimerTask,
+    hover: &dyn interaction_event_handling::IHoverEngine,
 ) -> Result<(), InteractionError> {
     let source = if Rc::ptr_eq(&task.frame_identity, &source.Identity()) {
         source
@@ -675,16 +624,14 @@ pub(crate) fn RunPageEventHandlerTimer<'scope>(
         listeners,
         input: None,
         packet: None,
-        fragments: None,
         result: Rc::new(Cell::new(Default::default())),
-        key: None,
         bindings: Default::default(),
         error: Default::default(),
         self_: self_.clone(),
     });
     let _cleanup = RegistryCleanup(registry.clone());
     let binding = registry.Bind(&task.frame_identity)?;
-    binding.handler.RunTimerTask(&*registry, task);
+    binding.handler.RunTimerTask(&*registry, task, hover);
     registry.Finish()
 }
 
@@ -706,9 +653,7 @@ fn RunWidgetTurn<'scope, T>(
         listeners,
         input: None,
         packet: None,
-        fragments: None,
         result: Rc::new(Cell::new(Default::default())),
-        key: None,
         bindings: Default::default(),
         error: Default::default(),
         self_: self_.clone(),
@@ -730,12 +675,12 @@ pub(crate) fn RunPageDragTarget<'scope>(
     >,
     event: &interaction_input::public::common::input::web_mouse_event::WebMouseEvent,
     action: &interaction_default::core::page::drag_controller::DragTargetAction,
-) -> Result<Option<interaction_default::core::page::drag_controller::DragTargetOperation>, InteractionError>
-{
+    engine: &dyn interaction_event_handling::IDragTargetEngine,
+) -> Result<interaction_default::core::page::drag_controller::DragTargetOperation, InteractionError> {
     RunWidgetTurn(source, listeners, script_invocation, |turn, local_root| {
-        turn.Dispatcher(local_root).PointerSelection()
-            .map(|selection| selection.DragTarget(turn, local_root, action, event))
-            .transpose()
+        interaction_event_handling::core::frame::web_frame_widget_impl::DragTarget(
+            turn, local_root, action, event, engine,
+        )
     })?
     .map_err(|leaf| InteractionError::SourceInput(format!("DragController {leaf}")))
 }
@@ -752,9 +697,9 @@ pub(crate) fn RunPageDragSourceEndedAt<'scope>(
     operation: interaction_event_dispatch::core::clipboard::data_transfer::DragOperation,
 ) -> Result<(), InteractionError> {
     RunWidgetTurn(source, listeners, script_invocation, |turn, local_root| {
-        if let Some(selection) = turn.Dispatcher(local_root).PointerSelection() {
-            selection.DragSourceEndedAt(turn, local_root, event, operation);
-        }
+        interaction_event_handling::core::frame::web_frame_widget_impl::DragSourceEndedAt(
+            turn, local_root, event, operation,
+        );
     })
 }
 
@@ -778,9 +723,7 @@ pub(crate) fn RunPageAutoscrollAnimation<'scope>(
         listeners,
         input: None,
         packet: None,
-        fragments: None,
         result: Rc::new(Cell::new(Default::default())),
-        key: None,
         bindings: Default::default(),
         error: Default::default(),
         self_: self_.clone(),

@@ -157,9 +157,6 @@ impl Page {
         if self.state.LinkHighlightDeadline().is_some_and(|end| end <= std::time::Instant::now()) {
             self.state.SetTapHighlight(None);
         }
-        if self.MainDocument().engines.layout.is_some() {
-            self.state.RunTextOverflowLayoutInvalidationTasks();
-        }
         {
             // IntersectionObserverController::DeliverNotifications posted on
             // kInternalIntersectionObserver: the root Window's callbacks run
@@ -256,7 +253,7 @@ impl Page {
             .into_iter().chain(self.state.LinkHighlightDeadline()).min()
     }
 
-    fn Scheduler(&self) -> PageScheduler<'_> {
+    pub(super) fn Scheduler(&self) -> PageScheduler<'_> {
         PageScheduler {
             frames: self.state.FrameTree(),
             input: self.MainThreadEventQueue(),
@@ -346,17 +343,6 @@ impl PageScheduler<'_> {
 
     fn NextTaskDeadline(&self, now: std::time::Instant) -> Option<std::time::Instant> {
         let frames = self.frames.FramesInTreeOrder();
-        // A frame's posted text-overflow invalidation task is ready now
-        // (PageState::RunTextOverflowLayoutInvalidationTasks).
-        if frames.iter().any(|frame| {
-            frame.CurrentDocument().is_some_and(|doc| {
-                !doc.pending_text_overflow_layout_invalidations
-                    .borrow()
-                    .is_empty()
-            })
-        }) {
-            return Some(now);
-        }
         let script_deadline = frames
             .iter()
             .filter_map(|frame| frame.DomWindow()?.NextTaskDeadline(now))

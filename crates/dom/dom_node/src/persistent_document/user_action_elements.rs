@@ -559,27 +559,32 @@ impl PersistentDocument {
             }
             false
         };
-        if !inside(&*self, self.user_action_elements.hover_element)
-            && !inside(&*self, self.user_action_elements.active_element)
-        {
-            return;
+        let hovered = inside(self, self.user_action_elements.hover_element);
+        let active = inside(self, self.user_action_elements.active_element);
+        if hovered || active {
+            self.DetachUserActionTargets(hovered, active, self.FlatTreeParentElement(root));
         }
-        let outside = self.SkipDisplayNoneUserActionAncestors(self.FlatTreeParentElement(root));
-        if inside(&*self, self.user_action_elements.hover_element) {
+    }
+    // Document::HoveredElementDetached / ActiveChainNodeDetached
+    // (document.cc:5857-5881). Only the actual targets advance the chain.
+    // Pseudo disposal and display changes can detach them without a DOM removal.
+    fn DetachUserActionTargets(&mut self, hovered: bool, active: bool, skip_from: Option<usize>) {
+        let outside = self.SkipDisplayNoneUserActionAncestors(skip_from);
+        if hovered {
             self.user_action_elements.hover_element = outside;
         }
-        if inside(&*self, self.user_action_elements.active_element) {
+        if active {
             self.user_action_elements.active_element = outside;
+        }
+        if let Some(observer) = self.NodeRemovalObserver() {
+            observer.UserActionTargetsDetached(self, hovered);
         }
     }
     fn UserActionElementDetachedFrom(&mut self, element: usize, skip_from: Option<usize>) {
-        if self.user_action_elements.hover_element == Some(element) {
-            self.user_action_elements.hover_element =
-                self.SkipDisplayNoneUserActionAncestors(skip_from);
-        }
-        if self.user_action_elements.active_element == Some(element) {
-            self.user_action_elements.active_element =
-                self.SkipDisplayNoneUserActionAncestors(skip_from);
+        let hovered = self.user_action_elements.hover_element == Some(element);
+        let active = self.user_action_elements.active_element == Some(element);
+        if hovered || active {
+            self.DetachUserActionTargets(hovered, active, skip_from);
         }
         // Source DidDetach clears active/chain/hover/focus-within, retaining
         // dragged and focused: :-webkit-drag may itself remove the LayoutObject.

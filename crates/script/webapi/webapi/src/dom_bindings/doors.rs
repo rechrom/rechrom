@@ -13,19 +13,9 @@ pub use webapi_html::doors::{CloseWatcherHost, FormDataConstructor};
 // The DOM area's editing doors (Blink core/editing: execCommand and the
 // FrameSelection behind DOMSelection; `webapi_dom::doors`), built from the
 // Window's bound Interaction.
-pub use webapi_dom::doors::{
-    DOMSelectionHost, DocumentEditorCommandExecutor, DocumentEditorCommandHandler,
-    DocumentEditorCommandValueCheck,
-};
+pub use webapi_dom::doors::DOMSelectionHost;
 
-/// Text-control selection remains owned by Interaction's retained
-/// SelectionState. WebAPI only performs Web IDL conversion and projects the
-/// primitive offsets/direction.
-#[derive(Clone)]
-pub struct TextControlSelectionHost {
-    pub read: Rc<dyn Fn(HostObjectId) -> Option<interaction::editor::TextControlSelectionSnapshot>>,
-    pub write: Rc<dyn Fn(HostObjectId, usize, usize, bool) -> bool>,
-}
+pub use webapi_html::text_control_selection::TextControlSelectionHost;
 
 pub type DOMEventTargetResolver = Rc<
     dyn Fn(HostObjectId) -> Option<interaction::events::EventTargetRef>,

@@ -156,17 +156,17 @@ impl Page {
             session_storage,
             wake,
         } = config;
-        let desktop_limit = context.options.desktop_maximum_page_scale;
-        if preferences.touch_zoom && !preferences.viewport_enabled
-            && (!desktop_limit.is_finite() || desktop_limit < 1.0)
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "invalid maximum desktop page scale",
-            ));
-        }
+        let maximum_page_scale = if !preferences.touch_zoom {
+            1.0
+        } else if preferences.viewport_enabled {
+            5.0
+        } else {
+            context.options.desktop_maximum_page_scale
+        };
         if !scale.is_finite()
             || scale <= 0.0
+            || !maximum_page_scale.is_finite()
+            || maximum_page_scale < 1.0
             || [size.width, size.height]
                 .iter()
                 .any(|v| !v.is_finite() || *v < 0.0)
@@ -212,11 +212,7 @@ impl Page {
         if preferences.touch_zoom {
             let mut zoom = page.state.visual_viewport.zoom.borrow_mut();
             let mut settings = zoom.Settings();
-            settings.maximum_scale = if preferences.viewport_enabled {
-                5.0
-            } else {
-                desktop_limit
-            };
+            settings.maximum_scale = maximum_page_scale;
             settings.double_tap_to_zoom_enabled = preferences.viewport_enabled;
             zoom.SetScaleAndSettings(1.0, settings);
             page.state.widget.UpdatePageScale(&zoom);

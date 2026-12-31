@@ -11,11 +11,10 @@ use std::{cell::Cell, rc::Rc, sync::Arc};
 
 
 pub use crate::event_handling_unit::event_handler_services::EventHandlerTimerTask;
-pub use crate::frame::InteractionFragmentSource;
 pub use crate::interaction_contract::InteractionDocument;
 pub use crate::scrolling_unit::pointer_scroll_controls::ScrollbarTimerTask;
 pub use interaction_default::core::page::drag_controller::{DragTargetAction, DragTargetOperation};
-pub use interaction_default::default_actions_unit::popup_lifecycle::PopupTask;
+pub use interaction_default::popup::PopupTask;
 pub use interaction_event_dispatch::core::clipboard::data_transfer::DragOperation;
 /// How the embedder's select popup closed (`InteractionMutation::PopupMenuDidClose`).
 pub use interaction_hit_testing::frame::PopupMenuClose;
@@ -165,6 +164,11 @@ pub enum InteractionMutation<'m> {
     RefreshSelectTextStyleAndContent(u64),
     /// HTMLSelectElement::FinishParsingChildren (html_select_element.cc:1547).
     SelectFinishedParsingChildren(u64),
+    /// InternalPopupMenu::UpdateFromElement after the owner has completed layout.
+    UpdateSelectPopup {
+        previous: &'m interaction_hit_testing::frame::PopupMenuRequest,
+        result: &'m Cell<Option<interaction_hit_testing::frame::PopupMenuRequest>>,
+    },
     /// The PagePopup of the menu-list `select` that ChromeClient::
     /// OpenPopupMenu opened closed in the embedder: PagePopupController::
     /// setValueAndClosePopup → InternalPopupMenu::SetValueAndClosePopup
@@ -203,7 +207,9 @@ pub enum InteractionMutation<'m> {
 /// listener.
 pub struct TurnScope<'t> {
     pub document: &'t InteractionDocument,
-    pub fragments: Option<InteractionFragmentSource<'t>>,
+    /// The presented frame admits input and defers form submission until
+    /// the turn returns. Each hit test borrows its own frame's live view.
+    pub fragments: Option<layout::result::PaintFragmentCursor<'t>>,
     pub script: Option<&'t dyn ScriptInvocation>,
 }
 
@@ -292,7 +298,7 @@ pub enum PageBinding {
     },
     Cursor(crate::hit_testing_unit::CursorSink),
     Chrome(interaction_output::ChromeEffectSink),
-    Validation(crate::embedder::focus::ValidationMessageSink),
+    Validation(crate::embedder::validation::ValidationMessageSink),
     MarkupHost(Rc<dyn crate::embedder::editing::EditingMarkupHost>),
 }
 

@@ -1,0 +1,13 @@
+[package]
+name = "navigation_request"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+dom = { path = "../../../dom/dom" }
+interaction_event_dispatch = { path = "../../interaction_event_dispatch" }
+interaction_input = { path = "../../interaction_input" }
+interaction_output = { path = "../../interaction_output" }
+navigation_history = { path = "../../../base/navigation_history" }
+weborigin = { path = "../../../base/weborigin" }

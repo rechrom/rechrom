@@ -52,7 +52,7 @@ pub(super) enum DOMNodeClass {
     HTMLTableRowElement(Box<super::table_row_cells::HTMLTableRowElement>),
     HTMLTableCellElement,
     HTMLDialogElement,
-    HTMLButtonElement,
+    HTMLButtonElement(super::DOMButtonType),
     HTMLFieldSetElement,
     HTMLFormElement,
     HTMLInputElement,
@@ -174,7 +174,7 @@ impl DOMNodeClass {
                 },
                 "map" => Self::HTMLMapElement(Box::default()),
                 "dialog" => Self::HTMLDialogElement,
-                "button" => Self::HTMLButtonElement,
+                "button" => Self::HTMLButtonElement(super::DOMButtonType::kSubmit),
                 "fieldset" => Self::HTMLFieldSetElement,
                 "form" => Self::HTMLFormElement,
                 "input" => Self::HTMLInputElement,
@@ -299,7 +299,7 @@ impl DOMNodeClass {
             | Self::MediaRemotingInterstitial(_)
             | Self::PictureInPictureInterstitial(_)
             | Self::HTMLCanvasElement
-            | Self::HTMLButtonElement
+            | Self::HTMLButtonElement(_)
             | Self::HTMLDialogElement
             | Self::HTMLFieldSetElement
             | Self::HTMLFormElement => true,
@@ -375,7 +375,7 @@ impl PersistentDocument {
     pub fn CanStartSelectionOverride(&self, node: usize) -> CanStartSelectionOverride {
         use CanStartSelectionOverride as O;
         match self.arena[node].class {
-            DOMNodeClass::HTMLButtonElement | DOMNodeClass::HTMLSelectElement(_) => O::Never,
+            DOMNodeClass::HTMLButtonElement(_) | DOMNodeClass::HTMLSelectElement(_) => O::Never,
             DOMNodeClass::HTMLInputElement => {
                 if self
                     .InputType(node)

@@ -1,0 +1,32 @@
+[package]
+name = "interaction_event_handling"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+interaction_autoscroll = { path = "../interaction_autoscroll" }
+interaction_cursor = { path = "../interaction_cursor" }
+interaction_drag = { path = "../interaction_drag" }
+interaction_drag_source = { path = "../interaction_drag_source" }
+interaction_gesture_input = { path = "../interaction_gesture_input" }
+interaction_hover = { path = "../interaction_hover" }
+interaction_keyboard_input = { path = "../interaction_keyboard_input" }
+interaction_mouse_input = { path = "../interaction_mouse_input" }
+interaction_pointer_input = { path = "../interaction_pointer_input" }
+interaction_wheel_input = { path = "../interaction_wheel_input" }
+style_values = { path = "../../../base/style_values" }
+gfx = { path = "../../../base/gfx" }
+foundation = { path = "../../../base/foundation" }
+dom = { path = "../../../dom/dom" }
+# EventHandler's drag image, scroll-corner and fragment queries go through the
+# Layout facade's borrowed views.
+layout = { path = "../../../layout/layout" }
+interaction_input = { path = "../../interaction_input" }
+interaction_hit_testing = { path = "../../hit_testing/interaction_hit_testing" }
+interaction_event_dispatch = { path = "../../interaction_event_dispatch" }
+interaction_editing = { path = "../../editing/interaction_editing" }
+interaction_default = { path = "../../default_actions/interaction_default" }
+interaction_scrolling = { path = "../../interaction_scrolling" }
+# MouseFrameGeometry::EnumerateDroppedDirectory names the dropped File.
+fileapi = { path = "../../../script/webapi/fileapi" }

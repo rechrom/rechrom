@@ -1,0 +1,18 @@
+[package]
+name = "select_control"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+style_values = { path = "../../../../base/style_values" }
+interaction_hit_testing = { path = "../../../hit_testing/interaction_hit_testing" }
+dom = { path = "../../../../dom/dom" }
+interaction_output = { path = "../../../interaction_output" }
+foundation = { path = "../../../../base/foundation" }
+layout_style = { path = "../../../../layout/layout_style" }
+interaction_type_ahead = { path = "../../interaction_type_ahead" }
+select_popup = { path = "../select_popup" }
+menu_list_selection = { path = "../menu_list_selection" }
+list_box_selection = { path = "../list_box_selection" }
+option_selection = { path = "../option_selection" }

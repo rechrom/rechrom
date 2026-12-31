@@ -1068,7 +1068,7 @@ impl PersistentDocument {
             | DOMNodeClass::MediaControlInput { .. }
             | DOMNodeClass::HTMLSelectElement(_)
             | DOMNodeClass::HTMLTextAreaElement
-            | DOMNodeClass::HTMLButtonElement
+            | DOMNodeClass::HTMLButtonElement(_)
             | DOMNodeClass::HTMLFieldSetElement
             | DOMNodeClass::HTMLProgressElement
             | DOMNodeClass::HTMLMeterElement

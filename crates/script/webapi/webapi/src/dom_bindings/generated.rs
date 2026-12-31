@@ -525,57 +525,28 @@ impl DOMJavaScriptBindings {
                 }
                 result
             }
-            // TextControlElement::setRangeText (text_control_element.cc:
-            // 413-479): the value write through the DOM owner, then the
-            // selection through the frame's Interaction.
-            GeneratedOperation::Html(HTMLOperation::TextSelection(
-                webapi_html::text_control_selection::SelectionRequest::SetRangeText {
-                    replacement,
-                    range,
-                    mode,
-                },
-            )) => {
-                let value: Vec<u16> = {
-                    let owner = self.document.borrow();
-                    let document = owner.GetDocument();
-                    document
-                        .FindNodeById(receiver)
-                        .map(|index| document.ControlValueUTF16(index).to_vec())
-                        .unwrap_or_default()
-                };
-                let replacement: Vec<u16> = match replacement.Units() {
-                    Some(units) => units.to_vec(),
-                    None => replacement.ToText().encode_utf16().collect(),
-                };
-                let host = self.TextControlSelectionHost();
-                let emit = self.emit_mutation.clone();
-                webapi_html::text_control_selection::RunSetRangeText(
-                    &replacement,
-                    range,
-                    mode,
-                    receiver,
-                    &value,
-                    &|id| host.as_ref().and_then(|host| (host.read)(id)),
-                    &|id, start, end, backward| {
-                        host.as_ref()
-                            .is_some_and(|host| (host.write)(id, start, end, backward))
-                    },
-                    &mut |mutation| (emit.borrow_mut())(mutation),
-                )
-            }
-            // TextControlElement selection through the frame's Interaction
-            // (its retained SelectionState).
             GeneratedOperation::Html(HTMLOperation::TextSelection(request)) => {
-                let host = self.TextControlSelectionHost();
-                webapi_html::text_control_selection::Run(
-                    request,
-                    receiver,
-                    &|id| host.as_ref().and_then(|host| (host.read)(id)),
-                    &|id, start, end, backward| {
-                        host.as_ref()
-                            .is_some_and(|host| (host.write)(id, start, end, backward))
-                    },
-                )
+                use webapi_html::text_control_selection::{self, SelectionRequest};
+                let frame = self.native_store.FrameForDocument(&self.document);
+                let host = TextControlSelectionHost {
+                    frame: frame.as_ref(),
+                    document: &self.document,
+                };
+                match request {
+                    SelectionRequest::SetRangeText {
+                        replacement,
+                        range,
+                        mode,
+                    } => text_control_selection::RunSetRangeText(
+                        &replacement,
+                        range,
+                        mode,
+                        receiver,
+                        &host,
+                        &mut |mutation| (self.emit_mutation.borrow_mut())(mutation),
+                    ),
+                    request => text_control_selection::Run(request, receiver, &host),
+                }
             }
             GeneratedOperation::Html(HTMLOperation::FormValidation { member, arguments }) => {
                 let emit = self.emit_mutation.clone();

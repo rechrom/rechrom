@@ -1,0 +1,16 @@
+[package]
+name = "interaction_cursor"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+foundation = { path = "../../../base/foundation" }
+gfx = { path = "../../../base/gfx" }
+image_resource = { path = "../../../base/image_resource" }
+interaction_hit_testing = { path = "../../hit_testing/interaction_hit_testing" }
+interaction_output = { path = "../../interaction_output" }
+interaction_scrolling = { path = "../../interaction_scrolling" }
+layout = { path = "../../../layout/layout" }
+layout_style = { path = "../../../layout/layout_style" }
+style_values = { path = "../../../base/style_values" }

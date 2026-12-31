@@ -11,6 +11,14 @@ impl FormDataObject {
             data: RefCell::new(data),
         })
     }
+    /// Freeze the event result for submission or the FormData constructor.
+    /// Listeners may retain the event's object and keep mutating it later.
+    pub fn IntoData(self: Rc<Self>) -> fileapi::form_data::FormData {
+        match Rc::try_unwrap(self) {
+            Ok(owner) => owner.data.into_inner(),
+            Err(shared) => shared.Read(Clone::clone),
+        }
+    }
     pub fn Read<R>(&self, read: impl FnOnce(&fileapi::form_data::FormData) -> R) -> R {
         read(&self.data.borrow())
     }

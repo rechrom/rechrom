@@ -3,9 +3,83 @@
 //! Source: core/html/forms/html_form_element.cc:1302-1379,1400-1428;
 //! html_select_element.cc:709-776,2339-2364;
 //! html_option_element.cc:386-412.
-use super::PersistentDocument;
+use super::{DOMAttribute, DOMNode, PersistentDocument};
 use foundation::IdMap;
 use std::rc::Rc;
+
+/// HTMLButtonElement::type_ lives on the allocated button, including in
+/// documents without an interaction engine. Values follow FormControlType.
+/// Source: html_button_element.h:67-75, html_button_element.cc:86-98,116-204.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum DOMButtonType {
+    kButton = 0,
+    kSubmit = 1,
+    kReset = 2,
+}
+
+impl DOMButtonType {
+    pub(super) fn FromAttributes(attributes: &[DOMAttribute]) -> Self {
+        let mut has_command = false;
+        for attribute in attributes {
+            if !attribute.namespace_uri.is_empty() {
+                continue;
+            }
+            match attribute.local_name.as_str() {
+                "type" => {
+                    let value = &attribute.value;
+                    if value.eq_ignore_ascii_case("submit") {
+                        return Self::kSubmit;
+                    }
+                    if value.eq_ignore_ascii_case("reset") {
+                        return Self::kReset;
+                    }
+                    if value.eq_ignore_ascii_case("button") {
+                        return Self::kButton;
+                    }
+                }
+                "command" | "commandfor" => has_command = true,
+                _ => {}
+            }
+        }
+        if has_command {
+            Self::kButton
+        } else {
+            Self::kSubmit
+        }
+    }
+
+    pub fn AsStr(self) -> &'static str {
+        match self {
+            Self::kButton => "button",
+            Self::kSubmit => "submit",
+            Self::kReset => "reset",
+        }
+    }
+}
+
+impl DOMNode {
+    pub fn ButtonType(&self) -> Option<DOMButtonType> {
+        match self.class {
+            super::DOMNodeClass::HTMLButtonElement(kind) => Some(kind),
+            _ => None,
+        }
+    }
+
+    // HTMLButtonElement::ParseAttribute. Removing a command attribute
+    // leaves type_ unchanged. A type mutation always reparses it.
+    pub(super) fn ParseButtonAttribute(&mut self, name: &str, present: bool) -> bool {
+        let super::DOMNodeClass::HTMLButtonElement(kind) = &mut self.class else {
+            return false;
+        };
+        if name != "type" && !(present && matches!(name, "command" | "commandfor")) {
+            return false;
+        }
+        let previous = *kind;
+        *kind = DOMButtonType::FromAttributes(&self.attributes);
+        *kind != previous
+    }
+}
 
 /// Native listed/control class selected by the DOM allocation owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -223,7 +297,7 @@ impl PersistentDocument {
             C::HTMLInputElement | C::MediaControlInput { .. } => DOMFormControlClass::Input,
             C::HTMLTextAreaElement => DOMFormControlClass::TextArea,
             C::HTMLSelectElement(_) => DOMFormControlClass::Select,
-            C::HTMLButtonElement => DOMFormControlClass::Button,
+            C::HTMLButtonElement(_) => DOMFormControlClass::Button,
             C::HTMLFieldSetElement => DOMFormControlClass::Fieldset,
             C::HTMLOutputElement(_) => DOMFormControlClass::Output,
             C::HTMLObjectElement(_) => DOMFormControlClass::Object,

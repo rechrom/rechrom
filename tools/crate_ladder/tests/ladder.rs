@@ -261,10 +261,10 @@ const ENGINES: &[Engine] = &[
         name: "Layerize",
         pipeline: true,
         facades: &["layerize"],
-        // Lowest first (LAYERIZE_ORDER): the main cc layer tree with
+        // Lowest first (LAYERIZE_INTERNALS): the main cc layer tree with
         // LayerTreeHost and CommitState, the boundary-6 commit vocabulary over
-        // it, then Blink platform/graphics/compositing.
-        internals: &["layerize_layer_tree", "layerize_commit", "layerize_compositing"],
+        // it, the main host, paint services and Blink compositing.
+        internals: LAYERIZE_INTERNALS,
         // PaintArtifactCompositor publishes canvas child records
         // (platform/graphics/compositing/paint_artifact_compositor.cc).
         uses: &["paint", "canvas"],
@@ -354,13 +354,76 @@ const ENGINES: &[Engine] = &[
         facades: &["interaction"],
         internals: &[
             "interaction_input",
+            "interaction_hit_testing_core",
+            "interaction_fragment_hit_testing",
+            "interaction_hit_test_traversal",
+            "interaction_touch_adjustment",
             "interaction_hit_testing",
             "interaction_event_dispatch",
+            "interaction_editing_core",
+            "interaction_selection",
+            "clipboard_commands",
+            "delete_commands",
+            "format_commands",
+            "fragment_commands",
+            "list_commands",
+            "move_commands",
+            "selection_commands",
+            "style_commands",
+            "editor_commands",
+            "input_method",
+            "text_input",
             "interaction_editing",
+            "interaction_focus_controller",
             "interaction_focus",
+            "form_data",
+            "form_history",
+            "input_values",
+            "navigation_request",
+            "anchor",
+            "picker",
+            "file_picker",
+            "color_picker",
+            "spin_button",
+            "temporal_input",
+            "form_reset",
+            "activation",
+            "keyboard_activation",
+            "radio_navigation",
+            "checkable_activation",
+            "label_activation",
+            "summary_activation",
+            "interaction_form_submission",
+            "interaction_form_validation",
+            "close_watcher",
+            "details_toggle",
+            "dialog",
+            "interest",
+            "menu_triangle",
+            "popover",
+            "popover_invoker",
+            "popup_context",
+            "popup",
+            "select_control",
+            "select_popup",
+            "menu_list_selection",
+            "list_box_selection",
+            "option_selection",
+            "interaction_type_ahead",
+            "interaction_validation_message",
             "interaction_default",
             "interaction_scrolling",
             "interaction_output",
+            "interaction_autoscroll",
+            "interaction_cursor",
+            "interaction_drag",
+            "interaction_drag_source",
+            "interaction_gesture_input",
+            "interaction_hover",
+            "interaction_keyboard_input",
+            "interaction_mouse_input",
+            "interaction_pointer_input",
+            "interaction_wheel_input",
             "interaction_event_handling",
         ],
         // Hit testing walks the live fragments and PaintLayers (Layout), and
@@ -2300,11 +2363,23 @@ const LAYERIZE_COMPOSITOR_TOPICS: &[&str] = &["commit"];
 /// The Layerize packages, lowest first: the cc main layers with LayerTreeHost,
 /// CommitState and AnimationHost (cc/layers and cc/trees/layer_tree_host sit
 /// below cc/trees/proxy_main), the boundary-6 commit vocabulary over them,
-/// Blink's compositing and raster invalidation (PaintArtifactCompositor),
-/// then the `layerize` facade (last). A package names only packages before
-/// it, so none names the facade.
-const LAYERIZE_ORDER: &[&str] =
-    &["layerize_layer_tree", "layerize_commit", "layerize_compositing", "layerize"];
+/// the main host and paint engines, Blink compositing over paint services,
+/// with the `layerize` facade ranked last by layerize_rank. Each package
+/// depends only on earlier packages.
+const LAYERIZE_INTERNALS: &[&str] = &[
+    "layerize_layer_tree", "layerize_commit",
+    "layerize_layer_update", "layerize_commit_preparation", "layerize_host",
+    "layerize_picture_recording", "layerize_scrollbar_raster", "layerize_paint",
+    "layerize_compositing",
+];
+
+fn layerize_rank(name: &str) -> Option<usize> {
+    if name == "layerize" {
+        Some(LAYERIZE_INTERNALS.len())
+    } else {
+        LAYERIZE_INTERNALS.iter().position(|other| *other == name)
+    }
+}
 
 /// The commit vocabulary package the impl side may depend on directly
 /// (cc/trees/proxy_main.h, proxy_impl.h; it re-exports the layer tree and
@@ -2358,7 +2433,7 @@ fn layerize_compositor_item_allowed(segment: &str, _in_test: bool) -> bool {
 ///     `*Adapter`, `*Collaborators`, `Production*` or `Persistent*` names
 ///     and no `adapter` module, beyond the cc shared-root names; no
 ///     `dead_code` allowance outside `LAYERIZE_DEAD_CODE_ALLOWANCES`;
-/// (c) the Layerize packages follow `LAYERIZE_ORDER` one way (facade ->
+/// (c) the Layerize packages follow `LAYERIZE_INTERNALS` one way (facade ->
 ///     pac -> commit -> cc layer tree) and none names the facade.
 #[test]
 fn layerize_three_doors() {
@@ -2379,8 +2454,8 @@ fn layerize_three_doors() {
     // (c) Every Layerize package is listed and names only earlier ones.
     let layerize_engine = ENGINES.iter().find(|engine| engine.name == "Layerize").expect("Layerize engine");
     for name in family.values() {
-        if !LAYERIZE_ORDER.contains(&name.as_str()) {
-            violations.push(format!("{name}: not in LAYERIZE_ORDER; add it in its layer"));
+        if layerize_rank(name).is_none() {
+            violations.push(format!("{name}: not in LAYERIZE_INTERNALS; add it in its layer"));
         }
         if !layerize_engine.facades.contains(&name.as_str()) && !layerize_engine.internals.contains(&name.as_str()) {
             violations.push(format!("{name}: not a Layerize package in ENGINES"));
@@ -2388,9 +2463,9 @@ fn layerize_three_doors() {
     }
     for manifest in &family_manifests {
         let (name, deps) = manifest_path_deps(manifest);
-        let rank = LAYERIZE_ORDER.iter().position(|other| *other == name);
+        let rank = layerize_rank(&name);
         for to in deps.iter().filter_map(|dep| family.get(dep)) {
-            let to_rank = LAYERIZE_ORDER.iter().position(|other| *other == to.as_str());
+            let to_rank = layerize_rank(to);
             match (rank, to_rank) {
                 (Some(rank), Some(to_rank)) if to_rank < rank => {}
                 _ => violations.push(format!("{name} -> {to}: Layerize packages name only packages below them")),
@@ -2845,22 +2920,55 @@ const INTERACTION_WEBAPI_TOPICS: &[&str] = &[
 /// The facade package.
 const INTERACTION_FACADE: &str = "interaction";
 
+/// Only the branch root may select a concrete hit-test algorithm.
+const INTERACTION_HIT_TEST_ALGORITHMS: &[&str] = &[
+    "interaction_hit_test_traversal",
+    "interaction_fragment_hit_testing",
+    "interaction_touch_adjustment",
+];
+
 /// The Interaction packages in layers, lowest first. A package names only
 /// packages in lower layers, so peers in one layer never name each other and
 /// none names the facade (last). Derived from the manifests: the host input
-/// values and the chrome / frame client outputs are leaves; hit testing reads
-/// only input; event dispatch (core/dom/events) only input; FocusController
+/// values and the chrome / frame client outputs are leaves. Hit Testing
+/// assembles frame queries over its core. Event dispatch also reads the
+/// input and output values. FocusController
 /// and the main-thread scroll update sit over dispatch and hit testing;
 /// editing (FrameSelection, Editor) calls focus; the default actions
 /// (activation, forms, popups) call editing; the EventHandler managers
 /// (core/input) drive every unit; the facade owns the frame.
 const INTERACTION_LAYERS: &[&[&str]] = &[
     &["interaction_input", "interaction_output"],
+    &["interaction_hit_testing_core"],
+    INTERACTION_HIT_TEST_ALGORITHMS,
     &["interaction_hit_testing"],
     &["interaction_event_dispatch"],
-    &["interaction_focus", "interaction_scrolling"],
+    &["interaction_focus_controller", "interaction_scrolling"],
+    &["interaction_focus"],
+    &["interaction_editing_core"],
+    &["interaction_selection", "clipboard_commands", "delete_commands", "format_commands", "fragment_commands", "list_commands", "move_commands", "selection_commands", "style_commands", "input_method", "text_input"],
+    &["editor_commands"],
     &["interaction_editing"],
+    &["interaction_type_ahead", "input_values", "navigation_request", "close_watcher"],
+    &["popup_context", "radio_navigation"],
+    &["keyboard_activation", "checkable_activation", "label_activation", "summary_activation", "select_popup", "menu_list_selection", "list_box_selection", "option_selection", "color_picker", "file_picker", "details_toggle", "dialog", "interest", "menu_triangle", "popover", "popover_invoker"],
+    &[
+        "anchor", "picker", "form_data", "form_history", "form_reset", "spin_button", "temporal_input", "activation", "interaction_form_submission", "interaction_form_validation",
+        "popup", "select_control", "interaction_validation_message",
+    ],
     &["interaction_default"],
+    &[
+        "interaction_autoscroll",
+        "interaction_cursor",
+        "interaction_drag",
+        "interaction_drag_source",
+        "interaction_gesture_input",
+        "interaction_hover",
+        "interaction_keyboard_input",
+        "interaction_mouse_input",
+        "interaction_pointer_input",
+        "interaction_wheel_input",
+    ],
     &["interaction_event_handling"],
     &["interaction"],
 ];
@@ -2943,6 +3051,37 @@ fn interaction_three_doors() {
         let (name, deps) = manifest_path_deps(manifest);
         let layer = layer_of(&name);
         for to in deps.iter().filter_map(|dep| family.get(dep)) {
+            let branch = match to.as_str() {
+                "interaction_hit_testing_core" if INTERACTION_HIT_TEST_ALGORITHMS.contains(&name.as_str()) => None,
+                "interaction_hit_testing_core" => Some("interaction_hit_testing"),
+                leaf if INTERACTION_HIT_TEST_ALGORITHMS.contains(&leaf) => Some("interaction_hit_testing"),
+                "interaction_autoscroll" | "interaction_cursor" | "interaction_drag" | "interaction_drag_source"
+                | "interaction_gesture_input" | "interaction_hover"
+                | "interaction_keyboard_input"
+                | "interaction_mouse_input" | "interaction_pointer_input"
+                | "interaction_wheel_input" => Some("interaction_event_handling"),
+                "input_values" if name == "temporal_input" => None,
+                "navigation_request" if name == "anchor" => None,
+                "select_popup" | "menu_list_selection" | "list_box_selection" | "option_selection" => Some("select_control"),
+                "radio_navigation" => Some("keyboard_activation"),
+                "keyboard_activation" | "checkable_activation" | "label_activation" | "summary_activation" => Some("activation"),
+                "color_picker" | "file_picker" => Some("picker"),
+                "picker" | "anchor" | "navigation_request" | "input_values" | "spin_button" | "temporal_input" | "form_data" | "form_history" | "form_reset" | "activation" | "interaction_form_submission" | "interaction_form_validation"
+                | "popup" | "select_control" | "interaction_validation_message" => Some("interaction_default"),
+                "close_watcher" if matches!(name.as_str(), "popup_context" | "dialog" | "popover") => None,
+                "popup_context" if matches!(name.as_str(), "details_toggle" | "dialog" | "interest" | "menu_triangle" | "popover" | "popover_invoker") => None,
+                "close_watcher" | "details_toggle" | "dialog" | "interest" | "menu_triangle" | "popover" | "popover_invoker" | "popup_context" => Some("popup"),
+                "interaction_type_ahead" if name == "select_control" => None,
+                "interaction_type_ahead" => Some("temporal_input"),
+                "interaction_focus_controller" => Some("interaction_focus"),
+                "clipboard_commands" | "delete_commands" | "format_commands" | "fragment_commands" | "list_commands" | "move_commands" | "selection_commands" | "style_commands" => Some("editor_commands"),
+                "interaction_editing_core" if matches!(name.as_str(), "interaction_selection" | "clipboard_commands" | "delete_commands" | "format_commands" | "fragment_commands" | "list_commands" | "move_commands" | "selection_commands" | "style_commands" | "editor_commands" | "input_method" | "text_input") => None,
+                "interaction_editing_core" | "interaction_selection" | "editor_commands" | "input_method" | "text_input" => Some("interaction_editing"),
+                _ => None,
+            };
+            if let Some(root) = branch.filter(|root| *root != name) {
+                violations.push(format!("{name} -> {to}: use the {root} assembly"));
+            }
             match (layer, layer_of(to.as_str())) {
                 (Some(layer), Some(to_layer)) if to_layer < layer => {}
                 _ => violations.push(format!(

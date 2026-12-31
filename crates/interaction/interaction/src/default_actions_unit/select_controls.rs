@@ -78,6 +78,31 @@ impl SelectControlHost for FrameSelectControls {
             Duration::ZERO,
         );
     }
+    // OptionList::HandlePageUpDown (option_list.cc:183-239) uses the
+    // element's synchronous scroll, not ListBoxSelectType's posted task.
+    fn ScrollOptionForPageKey(&self, option: u64, alignment: interaction_default::select::OptionScroll) {
+        use interaction_default::select::OptionScroll;
+        use layout::values::{ScrollIntoViewOptions, ScrollLogicalPosition};
+        use layout_style::style::scroll_enums::mojom::blink::ScrollBehavior;
+        let _ = self.frame.UpdateLifecycle(LifecycleTarget::StyleAndLayout);
+        let result = self.frame.MutateLayout(|layout| {
+            let mut source = layout.ScrollMut().NativeScrollSource(option)?;
+            let block = match alignment {
+                OptionScroll::IfNeeded => return Some(source.ScrollIntoViewIfNeeded(false)),
+                OptionScroll::Start => ScrollLogicalPosition::Start,
+                OptionScroll::End => ScrollLogicalPosition::End,
+            };
+            Some(source.ScrollIntoViewWithOptions(ScrollIntoViewOptions {
+                block,
+                inline_position: ScrollLogicalPosition::Nearest,
+                behavior: ScrollBehavior::kAuto,
+            }))
+        });
+        if let Some(result) = result.flatten() {
+            self.frame.DidScroll(result);
+        }
+    }
+
     /// ListBoxSelectType::ScrollToOption (select_type.cc): after
     /// Document::UpdateStyleAndLayout, the list box (or the select itself)
     /// scrolls the option into view; the frame's scroll owner routes the
@@ -153,6 +178,9 @@ impl SelectControlHost for FrameSelectControls {
             .chrome
             .MultipleOptionsSelectedText(count)
     }
+}
+
+impl interaction_default::select::ISelectPopupHost for FrameSelectControls {
     /// Document::UpdateStyleAndLayoutForNode(select, kPagePopup)
     /// (MenuListSelectType::ShowPopup, select_type.cc:828-829).
     fn UpdateStyleAndLayoutForPopup(&self) {
@@ -188,7 +216,7 @@ impl SelectControlHost for FrameSelectControls {
 }
 
 /// SelectType's per-Document lifecycle owner (HTMLSelectElement's
-/// text-style and parsing callbacks), re-entering the frame's Interaction.
+/// list, text-style and parsing callbacks), re-entering the frame's Interaction.
 pub(crate) struct FrameSelectControlLifecycle {
     units: Weak<FrameUnits>,
     document: WeakDocument,
@@ -207,6 +235,24 @@ impl FrameSelectControlLifecycle {
 }
 
 impl dom::attribute_lifecycle::SelectControlLifecycle for FrameSelectControlLifecycle {
+    fn ListItemsChanged(&self, select: u64, removed_option: Option<u64>) {
+        let Some(units) = self.units.upgrade() else {
+            return;
+        };
+        let Some(engine) = units
+            .components
+            .default_actions
+            .as_deref()
+            .and_then(|actions| actions.SelectControl())
+        else {
+            return;
+        };
+        engine.ListItemsChanged(
+            &units.default_actions.default_action_state.select_controls,
+            select,
+            removed_option,
+        );
+    }
     /// HTMLSelectElement::UpdateTextStyleAndContent.
     fn TextStyleAndContentChanged(&self, select: u64) {
         if let Some((frame, document)) = self.FrameAndDocument() {
@@ -235,7 +281,7 @@ impl<'a> crate::frame::Interaction<'a> {
             Rc::downgrade(&self.units),
             Rc::downgrade(document),
         );
-        self.units.default_actions.default_action_state.SetSelectControlHost(
+        self.units.default_actions.default_action_state.select_controls.SetSelectControlHost(
             document,
             host,
             lifecycle,

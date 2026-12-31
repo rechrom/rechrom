@@ -87,8 +87,8 @@ impl Default for LayerizeEngine {
     fn default() -> Self {
         Self::new(
             Rc::new(MainPaintEngine::default()),
-            Box::new(MainLayerTreeHostEngine),
-            Box::new(PaintArtifactCompositorEngine),
+            Box::new(MainLayerTreeHostEngine::default()),
+            Box::new(PaintArtifactCompositorEngine::default()),
         )
     }
 }

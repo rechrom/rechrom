@@ -162,45 +162,7 @@ pub enum PointerCaptureOperation {
     Has,
 }
 
-/// Document.execCommand's query members (queryCommandSupported, ...)
-/// through the Page's Interaction editor (core/editing/commands/editor_command.cc).
-pub type DocumentEditorCommandHandler = std::rc::Rc<
-    dyn Fn(
-        interaction::editor::DocumentEditorCommandOperation,
-        &str,
-        &str,
-        &mut dyn javascript::javascript_runtime::JavaScriptHostRuntime,
-    ) -> Result<
-        interaction::editor::DocumentEditorCommandResult,
-        interaction::editor::EditorCommandError,
-    >,
->;
-/// WebAPI checks the optional union while Browser holds Interaction's opaque
-/// prepared command transaction. The editing engine never reads script values.
-pub type DocumentEditorCommandValueCheck<'a> = dyn FnMut(
-        bool,
-        &mut dyn javascript::javascript_runtime::JavaScriptHostRuntime,
-    ) -> Result<String, javascript::javascript_runtime::HostResult>
-    + 'a;
-/// Document.execCommand through the Page's Interaction editor.
-pub type DocumentEditorCommandExecutor = std::rc::Rc<
-    dyn Fn(
-        &str,
-        &mut DocumentEditorCommandValueCheck<'_>,
-        &mut dyn javascript::javascript_runtime::JavaScriptHostRuntime,
-    ) -> javascript::javascript_runtime::HostResult,
->;
-
-/// DOMSelection is owned by Interaction's retained FrameSelection.  WebAPI
-/// only projects boundary values and routes mutations; it never stores a
-/// second selection or derives one from JavaScript wrapper state.
-#[derive(Clone)]
-pub struct DOMSelectionHost {
-    /// FrameSelection::GetSelectionInDomTree.
-    pub read: std::rc::Rc<dyn Fn() -> Option<interaction::editor::DOMSelectionSnapshot>>,
-    /// DomSelection::PrimaryRangeOrNull's endpoints: the cached Selection API
-    /// range, or the visible selection (CreateRangeFromSelectionEditor).
-    pub range: std::rc::Rc<dyn Fn() -> Option<interaction::editor::DOMSelectionSnapshot>>,
-    pub write: std::rc::Rc<dyn Fn(Option<dom::DOMStaticRange>) -> bool>,
-    pub text: std::rc::Rc<dyn Fn() -> Vec<u16>>,
-}
+/// Resolve the Window's frame only after identifying a Selection receiver.
+/// The callback is borrowed for this dispatch. The returned Interaction
+/// retains the frame while a write can synchronously change focus.
+pub type DOMSelectionHost<'a> = dyn Fn() -> Option<interaction::Interaction<'static>> + 'a;

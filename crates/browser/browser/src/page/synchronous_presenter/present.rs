@@ -1470,17 +1470,65 @@ mod injection_tests {
         }
 
         use crate::layerization::{
-            IPaintArtifactCompositor, IPaintArtifactCompositorEngine, LayerContext, LayerRef,
+            ILayerizationEngine, IPaintArtifactCompositor, IPaintArtifactCompositorEngine,
+            LayerContext, LayerRef, LayerizationContext, LayerizationEngine, LayerizationResult,
             MainLayerTreeHostEngine, MainPaintEngine, PaintArtifact, PaintArtifactCompositorEngine,
             PaintArtifactCompositorInit, PaintArtifactMutation, PaintArtifactUpdate,
+            PropertyTreeEngine,
         };
 
         #[derive(Default)]
         struct PaintCalls {
+            layerizations: Cell<u32>,
+            property_updates: Cell<u32>,
+            layer_selections: Cell<u32>,
+            rect_collections: Cell<u32>,
             root_requests: Cell<u32>,
             updates: Cell<u32>,
             offsets: Cell<u32>,
             destroyed: Cell<bool>,
+        }
+
+        use crate::layerization as main;
+        impl main::ILayerUpdateEngine for PaintCalls {
+            fn UpdatePropertyTrees(
+                &self,
+                trees: &mut main::MainPropertyTrees,
+                viewport: &main::ViewportPropertyIds,
+                features: &dyn main::PropertyTreeFeatures,
+            ) {
+                self.property_updates.set(self.property_updates.get() + 1);
+                main::LayerUpdateEngine.UpdatePropertyTrees(trees, viewport, features);
+            }
+
+            fn FindLayersThatNeedUpdates(
+                &self,
+                root: main::LayerBorrow,
+                host: main::MainLayerHostId,
+                context: &LayerContext<'_>,
+            ) -> Vec<i32> {
+                assert_eq!(self.property_updates.get(), self.layer_selections.get() + 1);
+                self.layer_selections.set(self.layer_selections.get() + 1);
+                main::LayerUpdateEngine.FindLayersThatNeedUpdates(root, host, context)
+            }
+        }
+        impl main::ICommitPreparationEngine for PaintCalls {
+            fn CollectLayerUpdateRects(
+                &self,
+                root: main::LayerBorrow,
+                context: &mut LayerContext<'_>,
+            ) -> Vec<(i32, main::LayerUpdateRect)> {
+                self.rect_collections.set(self.rect_collections.get() + 1);
+                main::CommitPreparationEngine.CollectLayerUpdateRects(root, context)
+            }
+        }
+
+        struct ObserveLayers(Rc<PaintCalls>, LayerizationEngine);
+        impl ILayerizationEngine for ObserveLayers {
+            fn Layerize(&self, context: LayerizationContext<'_>) -> LayerizationResult {
+                self.0.layerizations.set(self.0.layerizations.get() + 1);
+                self.1.Layerize(context)
+            }
         }
 
         struct ObservePaint(Rc<PaintCalls>);
@@ -1489,7 +1537,12 @@ mod injection_tests {
                 &mut self,
                 init: PaintArtifactCompositorInit<'_>,
             ) -> Box<dyn IPaintArtifactCompositor> {
-                let inner = PaintArtifactCompositorEngine.CreateCompositor(init);
+                let layerization = ObserveLayers(self.0.clone(), LayerizationEngine::default());
+                let inner = PaintArtifactCompositorEngine::new(
+                    Rc::new(layerization),
+                    Rc::new(PropertyTreeEngine::default()),
+                )
+                .CreateCompositor(init);
                 assert!(inner.RootLayer().unwrap().host_id().is_none());
                 Box::new(ObservedPaint {
                     inner,
@@ -1606,7 +1659,10 @@ mod injection_tests {
             let layerize: Rc<RefCell<dyn crate::ILayerizeEngine>> =
                 Rc::new(RefCell::new(crate::LayerizeEngine::new(
                     Rc::new(MainPaintEngine::default()),
-                    Box::new(MainLayerTreeHostEngine),
+                    Box::new(MainLayerTreeHostEngine::new(
+                        paint_calls.clone(),
+                        paint_calls.clone(),
+                    )),
                     Box::new(ObservePaint(paint_calls.clone())),
                 )));
             let playback = Arc::new(AtomicUsize::new(0));
@@ -1744,6 +1800,8 @@ mod injection_tests {
                 let before_hits = hits.get();
                 let before_generation = generated.get();
                 let before_paint = paint_calls.updates.get();
+                let before_selection = paint_calls.layer_selections.get();
+                let before_rects = paint_calls.rect_collections.get();
                 let before_passes = passes.get();
                 let before_pruning = calls.pruned_frames.get();
                 let before_properties = calls.properties.get();
@@ -1825,6 +1883,8 @@ mod injection_tests {
                 assert!(frame_draws.get() <= passes.get());
                 assert!(layerize.borrow().Query().HasResidentPaintArtifact());
                 assert!(paint_calls.updates.get() > before_paint);
+                assert!(paint_calls.layer_selections.get() > before_selection);
+                assert!(paint_calls.rect_collections.get() > before_rects);
                 assert!(Arc::ptr_eq(
                     &raster,
                     page.state.widget.RasterEngine().unwrap()
@@ -1875,6 +1935,7 @@ mod injection_tests {
                 },
             );
             assert_eq!(paint_calls.offsets.get(), offsets + 1);
+            assert!(paint_calls.layerizations.get() > 0);
 
             // The same widget supplies both drag receivers after navigation and repaint.
             use interaction::embedder::frame::{DragImageRequest, DragImageResult};

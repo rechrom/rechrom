@@ -38,7 +38,7 @@ impl interaction::events::EventClock for MonotonicEventClock {
 /// bindings, interaction state and FormController, and the dirty flags a
 /// standalone owner reads.
 pub struct WindowInteraction {
-    form_controller: Option<Rc<interaction::embedder::forms::PageFormController>>,
+    form_controller: Option<Rc<dyn interaction::embedder::forms::IFormHistoryController>>,
     engine: Interaction<'static>,
     listeners: Rc<WindowListenerRouting>,
     document: Rc<RefCell<DOM>>,
@@ -117,7 +117,7 @@ impl WindowInteraction {
     /// The Document's FormController (form_controller.cc), for the frame's
     /// services it takes (the platform file reader of restored file
     /// inputs, FormController::RestoreControlStateFor).
-    pub fn FormController(&self) -> Option<&Rc<interaction::embedder::forms::PageFormController>> {
+    pub fn FormController(&self) -> Option<&Rc<dyn interaction::embedder::forms::IFormHistoryController>> {
         self.form_controller.as_ref()
     }
     // cpp: browser/browser.cc:629-631,671-676,702-734
@@ -207,7 +207,7 @@ impl WindowInteraction {
         bindings: &Rc<RefCell<DOMJavaScriptBindings>>,
         state: Rc<RefCell<UserInteractionState>>,
         engine: Interaction<'static>,
-        controller: Option<Rc<interaction::embedder::forms::PageFormController>>,
+        controller: Option<Rc<dyn interaction::embedder::forms::IFormHistoryController>>,
     ) -> Self {
         Self::BindWindow(
             document, bindings, state, engine, controller,
@@ -220,7 +220,7 @@ impl WindowInteraction {
         bindings: &Rc<RefCell<DOMJavaScriptBindings>>,
         state: Rc<RefCell<UserInteractionState>>,
         engine: Interaction<'static>,
-        form_controller: Option<Rc<interaction::embedder::forms::PageFormController>>,
+        form_controller: Option<Rc<dyn interaction::embedder::forms::IFormHistoryController>>,
         dirty: Rc<Cell<bool>>,
         styles_resolved: Rc<Cell<bool>>,
     ) -> Self {

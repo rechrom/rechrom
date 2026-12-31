@@ -1,0 +1,11 @@
+[package]
+name = "layerize_scrollbar_raster"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+layerize_commit = { path = "../../shared/layerize_commit" }
+compositor_values = { path = "../../../compositor/compositor_values" }
+paint_artifact = { path = "../../../paint/paint_artifact" }
+skia = { path = "../../../base/skia" }

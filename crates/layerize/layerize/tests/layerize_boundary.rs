@@ -3,7 +3,8 @@
 //! `layerize` is the main-thread half and never depends on `compositor`.
 //! The impl half may name only `layerize_commit` (the
 //! commit vocabulary package), never the `layerize` facade,
-//! `layerize_compositing` or `layerize_layer_tree` (whose layer types it
+//! `layerize_host`, `layerize_paint`, `layerize_compositing` or
+//! `layerize_layer_tree` (whose layer types it
 //! names through the `layerize_commit` re-exports), and
 //! must not name Blink paint property nodes, which stay on the main thread.
 //! Cargo cannot express either rule, so this scans manifests and sources.
@@ -85,6 +86,11 @@ fn compositor_names_only_the_commit_vocabulary() {
     files(&root().join("crates/compositor"), &mut found);
     assert!(!found.is_empty(), "no compositor sources found");
     let mut violations = Vec::new();
+    let internals: Vec<_> = CLASSIFICATION
+        .iter()
+        .filter(|(name, kind)| matches!(kind, Main | MainFacade) && *name != "layerize_commit")
+        .map(|(name, _)| format!("{name}::"))
+        .collect();
     for path in found {
         let relative = relative(&path);
         // The main compositor calls the public layerize facade. Internal
@@ -93,18 +99,18 @@ fn compositor_names_only_the_commit_vocabulary() {
         let text = std::fs::read_to_string(&path).unwrap();
         for (number, line) in text.lines().enumerate() {
             let line = code(line);
-            for (index, _) in line
-                .match_indices("layerize::")
-                .filter(|_| !main)
-                .chain(line.match_indices("layerize_compositing::"))
-                .chain(line.match_indices("layerize_layer_tree::"))
-            {
-                let preceded = line[..index]
-                    .chars()
-                    .next_back()
-                    .is_some_and(|c| c.is_alphanumeric() || c == '_');
-                if !preceded {
-                    violations.push(format!("{relative}:{}: {}", number + 1, line.trim()));
+            for prefix in &internals {
+                if main && prefix == "layerize::" {
+                    continue;
+                }
+                for (index, _) in line.match_indices(prefix.as_str()) {
+                    let preceded = line[..index]
+                        .chars()
+                        .next_back()
+                        .is_some_and(|c| c.is_alphanumeric() || c == '_');
+                    if !preceded {
+                        violations.push(format!("{relative}:{}: {}", number + 1, line.trim()));
+                    }
                 }
             }
             if !PROPERTY_NODE_ALLOWED.contains(&relative.as_str()) {
@@ -184,6 +190,12 @@ const CLASSIFICATION: &[(&str, Class)] = &[
     // The commit vocabulary over it (the only package the impl side names),
     // and Blink platform/graphics/compositing.
     ("layerize_commit", Main),
+    ("layerize_layer_update", Main),
+    ("layerize_commit_preparation", Main),
+    ("layerize_host", Main),
+    ("layerize_picture_recording", Main),
+    ("layerize_scrollbar_raster", Main),
+    ("layerize_paint", Main),
     ("layerize_compositing", Main),
     ("layerize", MainFacade),
 ];
@@ -350,6 +362,21 @@ fn main_side_depends_only_on_shared_roots() {
             continue;
         };
         for dependency in &manifest.dependencies {
+            // Only a direct parent may assemble a concrete leaf. A valid
+            // topological order alone would allow the facade to bypass it.
+            let parent = match dependency.as_str() {
+                "layerize_layer_update" | "layerize_commit_preparation" => Some("layerize_host"),
+                "layerize_picture_recording" | "layerize_scrollbar_raster" => Some("layerize_paint"),
+                "layerize_layer_tree" => Some("layerize_commit"),
+                _ => None,
+            };
+            if let Some(parent) = parent {
+                if manifest.package != parent {
+                    violations.push(format!(
+                        "{}: reach {dependency} through {parent}", manifest.path
+                    ));
+                }
+            }
             let Some(other) = class(dependency) else { continue };
             let allowed = match owner {
                 MainCompositor => matches!(other, Shared | MainFacade),

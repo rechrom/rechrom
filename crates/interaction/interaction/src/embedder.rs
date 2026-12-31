@@ -75,15 +75,15 @@ pub mod editing {
         SelectFrameElementInParentIfFullySelected, SelectionAlignment, SelectionFocusEffects,
     };
     pub use interaction_editing::core::editing::frame_selection_positions::ContainsPoint;
+    pub use interaction_editing::core::editing::frame_selection_view::FrameSelectionView;
     /// The editing owner of a Document no attached frame Interaction serves.
     pub use crate::editing_unit::DetachedEditingPositions;
     pub use interaction_editing::core::editing::kill_ring::{KillRingPlatform, RequiredKillRingPlatform};
     pub use interaction_editing::core::editing::layout_selection_invalidation::SelectionPaintInvalidationNodes;
     pub use interaction_editing::core::editing::local_frame_selection::{
-        CompositionTextQuery, CompositionTextResult,
-        CurrentDOMSelectionForFocus, DragCaretForSelection, FrameSelectionEffect,
-        EditingMarkupHost, FrameSelectionHost, FrameSelectionSettings, FrameSelectionValue,
-        SelectionTextOverflowOwner,
+        CompositionTextQuery, CompositionTextResult, CurrentDOMSelectionForFocus,
+        DragCaretForSelection, ISelectionFrameClient, EditingMarkupHost, FrameSelectionHost,
+        FrameSelectionSettings, FrameSelectionValue, SelectionTextOverflowOwner,
     };
     pub use interaction_editing::core::editing::serializers::markup_formatter::ResolveUrls;
     pub use interaction_editing::core::editing::serializers::markup_sanitization::{
@@ -110,10 +110,10 @@ pub mod event_handler {
         NativeContextMenuFrameCoordinates, NativeContextMenuWidgetGeometry,
     };
     pub use crate::native_interaction::WithCurrentInputEvent;
-    pub use interaction_default::core::page::autoscroll_controller::{
+    pub use interaction_event_handling::autoscroll::{
         AutoscrollFrame, AutoscrollLayout, AutoscrollStopServices, PanningCursor,
     };
-    pub use interaction_event_handling::core::frame::web_frame_widget_impl::FocusedPluginKeyboardState;
+    pub use interaction_event_handling::FocusedPluginKeyboardState;
     pub use interaction_event_handling::core::input::event_handler::HitTestResult;
     pub use interaction_event_handling::core::input::gesture_manager::GestureScrollableArea;
     pub use interaction_event_handling::core::input::keyboard_event_manager::{
@@ -171,6 +171,8 @@ pub mod frame {
         };
     }
 }
+/// Page validation overlay, control queries and accessibility notifications.
+pub use interaction_default::validation;
 
 pub mod focus {
     pub use crate::focus_unit::FocusDocumentEventTarget;
@@ -178,18 +180,12 @@ pub mod focus {
     pub use interaction_focus::core::page::focus_controller::{
         FocusController, FocusDispatchScope, FocusDocumentRef, FocusFrameRef, FocusPage,
     };
-    /// ValidationMessageClientImpl's overlay values (Page::
-    /// GetValidationMessageClient, owned by the FocusUnit).
-    pub use interaction_default::core::page::validation_message_client::{
-        ValidationMessageClient, ValidationMessageOutput, ValidationMessageRect,
-        ValidationMessageSink, ValidationMessageUpdate, ValidationMessageVisibility,
-    };
 }
 
 /// FormController, select-control and temporal-input services
     /// (core/html/forms).
 pub mod forms {
-    pub use crate::default_actions_unit::form_controller::{FormStateTaskRunner, PageFormController};
+    pub use interaction_default::{FormStateTaskRunner, IFormHistoryController};
     pub use interaction_default::core::html::forms::html_form_element::SubmitMethod;
     pub use interaction_default::default_actions_unit::select_control::{
         SelectControlHost,
@@ -201,26 +197,30 @@ pub mod forms {
     /// embedding prepares (core/layout hit_test_*, core/page/touch_adjustment).
 pub mod hit_test {
     pub use crate::hit_testing_unit::cursor::{
-        CursorScreenInfo, PreparedResidentCursorQuery, QueryPreparedResidentBlockBounds,
-        QueryPreparedResidentScrollContainer, ResidentCursorError, ResidentCursorHostMetrics,
-        ResidentCursorImageFailure, ResidentDOMNodes,
+        CursorScreenInfo, ResidentCursorError, ResidentCursorHostMetrics, ResidentCursorImageFailure,
     };
+    pub use interaction_hit_testing::{ITouchAdjustmentClient, TraversalHitResult};
+    pub use interaction_hit_testing::prepared::{PreparedHitTest, WithPreparedHitTest};
+    pub use interaction_hit_testing::resident::dom_nodes::ResidentDOMNodes;
     pub use crate::hit_testing_unit::pointer_hit_test::{
         FramePointerFrame, FramePointerGeometry, InteractionTextSettings, PointerGeometryError,
-        PointerGeometrySelectionView, PointerHit, PointerHitResult,
+        PointerHit, PointerHitResult,
     };
     pub use interaction_hit_testing::core::layout::hit_test_location::HitTestLocation;
+    pub use interaction_hit_testing::core::layout::hit_test_phase::HitTestPhase;
+    pub use interaction_hit_testing::core::paint::fragment_flags::{FragmentFlags, ItemFlags, ItemKind};
+    pub use interaction_hit_testing::resident::{ResidentFragment, ResidentFragmentItem, ResidentLayer};
     pub use interaction_hit_testing::core::layout::hit_test_request::RequestType;
     pub use interaction_hit_testing::core::layout::hit_test_result::{
         CaretPositionQuery, HitTestNode, HitTestPositionAnchor, HitTestPositionData,
-        HitTestResultRequest, HitTestTextAffinity,
+        HitTestResultRequest, HitTestTextAffinity, NodeSet,
     };
     pub use interaction_hit_testing::core::layout::layout_embedded_content_hit_test::{
         ChildFrameHitTestResult, LocalChildFrameFacts, LocalChildFrameHitTest,
     };
     pub use interaction_hit_testing::core::layout::layout_view::LayoutViewHitTestState;
     pub use interaction_hit_testing::core::layout::native_hit_test::NativeHitTestRequiredPort;
-    pub use interaction_hit_testing::core::page::touch_adjustment;
+    pub use interaction_hit_testing::touch_adjustment;
     pub use interaction_hit_testing::core::page::touch_adjustment::TouchAdjustmentCandidateType;
     pub use interaction_hit_testing::resident::child_frame_query::{
         LocalChildFrameIdentity, PreparedLocalChildFrameQueries,
@@ -229,7 +229,7 @@ pub mod hit_test {
         PreparedLayoutViewLifecycle, PreparedResidentLayoutView,
     };
     pub use interaction_hit_testing::resident::query_services::{
-        ResidentQueryServices, ResidentQueryViewport,
+        ResidentQueryError, ResidentQueryServices, ResidentQueryViewport,
     };
 }
 
@@ -272,7 +272,7 @@ pub mod navigation {
 /// Popover / dialog / CloseWatcher lifecycle services
     /// (core/html popover and dialog, closewatcher).
 pub mod popup {
-    pub use interaction_default::default_actions_unit::popup_lifecycle::PointerDomError;
+    pub use interaction_default::popup::PointerDomError;
     /// The `<select>` menu-list popup ChromeClient::OpenPopupMenu opens as an
     /// embedder Page (core/html/forms/internal_popup_menu.cc values).
     pub use interaction_hit_testing::frame::{

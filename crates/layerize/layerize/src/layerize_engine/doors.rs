@@ -180,7 +180,7 @@ impl LayerizeEngine {
         &mut self,
         input: LayerizeUpdateInput<'_>,
     ) -> Result<LayerizeUpdateResult, LayerizeError> {
-        let prepared = self.paint.PrepareInput(input.artifact.clone())?;
+        let prepared = super::PaintInput::new(input.artifact.clone())?;
         let prepare_trace =
             browser_tracing::span("layerize", "Layerize.UpdatePaintArtifact.Prepare");
 

@@ -6,6 +6,11 @@ The shared application in `crates/browser/browser_app` depends on the
 `platform_system::options()` for the current target without creating a
 desktop event loop.
 
+`ContextOptions::desktop_maximum_page_scale` sets the desktop pinch limit.
+Portable contexts use 4×. System contexts on macOS use 3×. Pages with a
+mobile viewport start with a 5× maximum, subject to viewport constraints.
+Disabling pinch keeps the initial page scale fixed at 1×.
+
 | Lifetime | Input from the host | Browser owner |
 | --- | --- | --- |
 | Browser context | `ContextOptions` supplies HTTP transport, fonts, media, pointer devices, colors, user agent facts, available parallelism, deadline timers and thread initialization | `BrowserContext` shares these services, network options and executors across pages |

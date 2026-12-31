@@ -269,7 +269,19 @@ impl WindowWrapperStore {
     pub(super) fn BindScheduler(&self, scheduler: AbortTaskScheduler) { self.fetch.abort.BindScheduler(scheduler) }
     pub(super) fn BindFrameInteraction(&self, frame: FrameInteraction) { *self.frame_interaction.borrow_mut() = Some(frame) }
     /// The frame's Interaction, while the Window has one.
-    pub(super) fn FrameInteraction(&self) -> Option<FrameInteraction> { self.frame_interaction.borrow().clone() }
+    pub(super) fn FrameInteraction(&self) -> Option<FrameInteraction> {
+        self.frame_interaction.borrow().clone()
+    }
+    /// Resolve the calling Document after argument conversion. Release
+    /// the Window's borrow before the operation can reenter script.
+    pub(super) fn FrameForDocument(
+        &self,
+        document: &Rc<RefCell<DOM>>,
+    ) -> Option<interaction::Interaction<'static>> {
+        let binding = self.frame_interaction.borrow();
+        let frame = binding.as_ref()?;
+        Rc::ptr_eq(&frame.document, document).then(|| frame.engine.clone())
+    }
     /// One binding call on the frame's Interaction with `runtime` lent as
     /// the turn's script (the Window's ScriptState; `synthetic` is the
     /// script-dispatched Event in flight): the frame's listeners run in it,
@@ -288,50 +300,6 @@ impl WindowWrapperStore {
         let result = run(&scoped, &frame.document);
         scoped.CompleteFormSubmissions(&frame.document);
         Some(result)
-    }
-    /// Document.execCommand (editor_command.cc) on the frame's Editor: the
-    /// command is prepared in this call's ScriptState, the value checked by
-    /// Trusted Types in the same runtime, then executed.
-    pub(super) fn ExecuteEditorCommand(
-        &self,
-        name: &str,
-        check_value: &mut webapi_dom::doors::DocumentEditorCommandValueCheck<'_>,
-        runtime: &mut dyn JavaScriptHostRuntime,
-    ) -> HostResult {
-        use javascript::javascript_runtime::JavaScriptExceptionKind;
-        let Some(frame) = self.FrameInteraction() else {
-            return HostResult::Failure(JavaScriptExceptionKind::kTypeError, "Editing command service required");
-        };
-        let invocation = ScriptStateInvocation::new(self, runtime, None);
-        let scoped = frame.engine.WithScriptInvocation(&invocation);
-        let result = (|| {
-            let prepared = match scoped.PrepareDocumentEditorCommand(&frame.document, name) {
-                Ok(Some(prepared)) => prepared,
-                Ok(None) => {
-                    return HostResult { value: HostValue::Boolean(false), ..Default::default() };
-                }
-                Err(error) => {
-                    return HostResult::Failure(
-                        JavaScriptExceptionKind::kTypeError,
-                        &format!("Editing command service required: {error:?}"),
-                    );
-                }
-            };
-            let html = prepared.IsValueInterpretedAsHtml();
-            let value = match invocation.WithRuntime(|runtime| check_value(html, runtime)) {
-                Ok(value) => value,
-                Err(error) => return error,
-            };
-            match prepared.Execute(&value) {
-                Ok(value) => HostResult { value: HostValue::Boolean(value), ..Default::default() },
-                Err(error) => HostResult::Failure(
-                    JavaScriptExceptionKind::kTypeError,
-                    &format!("Editing command service required: {error:?}"),
-                ),
-            }
-        })();
-        scoped.CompleteFormSubmissions(&frame.document);
-        result
     }
     /// The CloseWatcher stack of the frame's Document (Interaction's
     /// popup lifecycle), its invocation run in the calling ScriptState.

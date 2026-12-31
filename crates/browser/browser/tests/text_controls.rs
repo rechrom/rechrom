@@ -254,6 +254,92 @@ fn mouse_refocus_reactivates_the_text_control_selection_owner() {
 }
 
 #[test]
+fn keyboard_characters_and_commands_share_the_cancelable_text_default() {
+    test_thread::run(|| {
+        use interaction::input_events::*;
+        let _heap = foundation::LayoutHeapScope::new();
+        let mut page = editing_fixture();
+        page.Apply(browser::page::PageHostInput::Active(true)).unwrap();
+        let area = edit_id(&page, "area");
+        edit_focus(&mut page, area);
+        let result = page.Evaluate(r#"
+            const area = document.getElementById('area');
+            area.addEventListener('beforeinput', e => {
+                if (e.data === 'x') e.preventDefault();
+            });
+            let blockFirstBreak = true;
+            area.addEventListener('textInput', e => {
+                if (blockFirstBreak && e.data === '\n') {
+                    blockFirstBreak = false;
+                    e.preventDefault();
+                }
+            });
+        "#, "test:keyboard-text-default").unwrap();
+        assert!(result.Succeeded(), "{:?}", result.exception);
+        for (key, text, expected) in [
+            ("x", "x", ""),
+            ("a", "a", "a"),
+            ("Enter", "\r", "a"),
+            ("Enter", "\r", "a\n"),
+        ] {
+            page.Dispatch(&InputEvent::Key(KeyEvent {
+                r#type: KeyEventType::kChar,
+                is_standalone_char: true,
+                key: key.into(),
+                code: DomCodeForKey(key),
+                key_code: LegacyKeyCode(key),
+                text: text.into(),
+                unmodified_text: text.into(),
+                ..Default::default()
+            }))
+            .unwrap();
+            assert_eq!(edit_value(&page, area), expected, "after {key}");
+        }
+    });
+}
+
+#[test]
+fn exec_command_checks_the_value_inside_the_editing_scope() {
+    test_thread::run(|| {
+        let _heap = foundation::LayoutHeapScope::new();
+        let mut page = editing_fixture();
+        page.Document().GetDocument().AddResponseContentSecurityPolicies(
+            "https://page.test/page.html",
+            &["require-trusted-types-for 'script'; trusted-types default".to_owned()],
+            &[],
+        );
+        let result = page.Evaluate(r#"
+            function check(condition, message) { if (!condition) throw Error(message); }
+            const input = document.getElementById('edit');
+            input.value = 'hello';
+            input.focus();
+            input.setSelectionRange(0, 5);
+            let checks = 0, nested, supported, thrown;
+            const marker = {};
+            trustedTypes.createPolicy('default', {
+                createHTML(value, type, sink) {
+                    if (value !== 'first') return '<b>' + value + '</b>';
+                    check(type === 'TrustedHTML' && sink === 'Document execCommand', 'sink');
+                    ++checks;
+                    supported = document.queryCommandSupported('InSeRtHTML');
+                    nested = document.execCommand('insertHTML', false, 'nested');
+                    throw marker;
+                }
+            });
+            try { document.execCommand('insertHTML', false, 'first'); }
+            catch (error) { thrown = error; }
+            check(checks === 1 && thrown === marker, 'preserve the policy exception');
+            check(supported, 'query allowed during the check');
+            check(nested === false, 'block recursive execution');
+            check(input.value === 'hello', 'no edit after a failed check');
+            check(document.execCommand('InSeRtHTML', false, 'after'), 'release the guard');
+            check(input.value === 'after', 'apply checked HTML on the original range');
+        "#, "test:editor-reentry").unwrap();
+        assert!(result.Succeeded(), "{:?}", result.exception);
+    });
+}
+
+#[test]
 fn document_editor_insert_link_and_format_commands_use_native_undo() {
     test_thread::run(|| {
         let _heap = foundation::LayoutHeapScope::new();

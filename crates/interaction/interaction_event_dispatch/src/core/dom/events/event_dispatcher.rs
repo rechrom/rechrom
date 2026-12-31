@@ -42,7 +42,7 @@ use crate::core::events::simulated_event_util::RequiredSimulatedEventInput;
 
 // Source: event_dispatcher.h:38-48
 // Derived activation state keeps its concrete owner until post-processing.
-// Rust destruction replaces the source virtual GC tracing/destructor.
+// Kept: Blink EventDispatchHandlingState, implemented by InputClick in interaction_default.
 pub trait EventDispatchHandlingState: Any {}
 pub type EventDispatchHandlingStateRef = Rc<dyn EventDispatchHandlingState>;
 

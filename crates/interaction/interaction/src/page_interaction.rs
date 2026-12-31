@@ -1,7 +1,7 @@
 //! The frame's synchronous input and service bindings. Listener scopes
 //! share the same frame units, including during nested dispatch.
 use crate::event_handling_unit::event_handler_binding::PageEventHandlerSource;
-use crate::frame::{Interaction, InteractionFragmentSource};
+use crate::frame::Interaction;
 use crate::frame_aligned_input_queue::{BorrowedInputPacket, OwnedInputPacket};
 use crate::input_event::InputEvent;
 use crate::interaction_contract::{InteractionDocument, InteractionResult};
@@ -117,7 +117,8 @@ impl<'listener> Interaction<'listener> {
     /// `InteractionEngine::DidBindDocument`. A Page frame never calls this;
     /// its engine fans the bind out.
     pub fn BindDocumentInputLifecycle(&self, document: &InteractionDocument) {
-        self.FrameEditing().DidBindDocument();
+        self.units.editing.DidBindEditorDocument();
+        self.units.editing.DidBindSelectionDocument();
         self.ClearEventHandler();
         self.ClearRetainedWheelTarget();
         self.DidBindDocumentFocus();
@@ -192,17 +193,17 @@ impl<'listener> Interaction<'listener> {
                         |focus| focus.Targeted(self, document, event),
                     ));
                 }
-                let fragments = fragments.ok_or_else(|| {
+                fragments.ok_or_else(|| {
                     InteractionError::SourceInput("input needs the frame's fragments".into())
                 })?;
                 match input {
                     InputEvent::Composition(_) | InputEvent::TextInput(_) => match &engines.editing
                     {
-                        Some(editor) => editor.Input(self, document, input, fragments),
+                        Some(editor) => editor.Input(self, document, input),
                         None => Ok(InteractionResult::default()),
                     },
                     _ => match &engines.handling {
-                        Some(handler) => handler.Input(self, document, input, fragments, packet),
+                        Some(handler) => handler.Input(self, document, input, packet),
                         None => Ok(InteractionResult::default()),
                     },
                 }
@@ -211,10 +212,10 @@ impl<'listener> Interaction<'listener> {
                 let Some(handling) = &engines.handling else {
                     return Ok(InteractionResult::default());
                 };
-                let fragments = fragments.ok_or_else(|| {
+                fragments.ok_or_else(|| {
                     InteractionError::SourceInput("hover needs the frame's fragments".into())
                 })?;
-                handling.Hover(self, document, fragments).map(done)
+                handling.Hover(self, document).map(done)
             }
             InteractionMutation::EventHandlerTimer(task) => {
                 if let Some(handler) = &engines.handling {
@@ -343,6 +344,14 @@ impl<'listener> Interaction<'listener> {
                 }
                 Ok(InteractionResult::default())
             }
+            InteractionMutation::UpdateSelectPopup { previous, result } => {
+                if let Some(select) = engines.default_actions.as_ref().and_then(|a| a.SelectControl()) {
+                    let dispatcher = self.Dispatcher(document, None);
+                    let context = dispatcher.Context();
+                    result.set(select.UpdatePopup(&context.SelectInput(previous.select), previous));
+                }
+                Ok(InteractionResult::default())
+            }
             InteractionMutation::PopupMenuDidClose { select, close } => {
                 if let Some(engine) = &engines.default_actions {
                     engine.CloseMenu(self, document, select, close);
@@ -369,17 +378,10 @@ impl<'listener> Interaction<'listener> {
                             TurnScope::Document(document),
                         );
                     }
-                    // Element's popover / dialog task runner (the Document's
-                    // kMiscPlatformAPI tasks, element.cc:12910-12977).
-                    if let Some(task) =
-                        interaction_default::default_actions_unit::popup_lifecycle::TakePopupTask(
-                            document, handle,
-                        )
-                    {
-                        return self.DispatchMutation(
-                            InteractionMutation::PopupTask(task),
-                            TurnScope::Document(document),
-                        );
+                    // Default actions share a document scheduler for popup
+                    // events and UA spin timers. The owner consumes the handle.
+                    if let Some(actions) = &engines.default_actions {
+                        actions.RunScheduledAction(self, document, handle)?;
                     }
                     return Ok(InteractionResult::default());
                 };
@@ -457,28 +459,12 @@ impl<'listener> Interaction<'listener> {
         true
     }
 
-    pub(crate) fn TryDispatch<'frame>(
+    pub(crate) fn DispatchWidgetInput(
         &self,
+        engine: &interaction_event_handling::EventHandlingEngine,
         input: &InputEvent,
         document: &InteractionDocument,
-        fragments: impl Into<InteractionFragmentSource<'frame>>,
-    ) -> Result<InteractionResult, InteractionError> {
-        let fragments = fragments.into();
-        let source = self.units.event_handling.Source().ok_or_else(|| {
-            InteractionError::SourceInput("EventHandler frame embedding is not bound".into())
-        })?;
-        // The widget's input scale: the local root's layout zoom
-        // (WebFrameWidgetImpl / LocalFrameView::InputEventsScaleFactor's zoom).
-        let scale = source.Domain()?.InputWidgetScale();
-        let packet = OwnedInputPacket::FromInput(input, source.InputTimestamp(input)?, scale)?;
-        self.TryDispatchPacket(input, document, fragments, packet.Borrow())
-    }
-    pub(crate) fn TryDispatchPacket<'frame>(
-        &self,
-        input: &InputEvent,
-        document: &InteractionDocument,
-        fragments: impl Into<InteractionFragmentSource<'frame>>,
-        packet: BorrowedInputPacket<'_>,
+        packet: Option<BorrowedInputPacket<'_>>,
     ) -> Result<InteractionResult, InteractionError> {
         let source = self.units.event_handling.Source().ok_or_else(|| {
             InteractionError::SourceInput("EventHandler frame embedding is not bound".into())
@@ -486,6 +472,15 @@ impl<'listener> Interaction<'listener> {
         if !Rc::ptr_eq(document, &source.document) {
             return Err(InteractionError::DetachedFrame);
         }
+        let immediate;
+        let packet = match packet {
+            Some(packet) => packet,
+            None => {
+                let scale = source.Domain()?.InputWidgetScale();
+                immediate = OwnedInputPacket::FromInput(input, source.InputTimestamp(input)?, scale)?;
+                immediate.Borrow()
+            }
+        };
         let _handling = self
             .units
             .event_handling
@@ -494,18 +489,18 @@ impl<'listener> Interaction<'listener> {
             .EnterHandlingInputEvent();
         let listeners = self.listeners.borrow().clone();
         crate::event_handling_unit::event_handler_binding::DispatchPageInput(
+            engine,
             source,
             listeners,
             input,
-            fragments.into(),
             packet,
             self.ScriptInvocation(),
         )
     }
-    pub(crate) fn RecomputeMouseHoverState<'frame>(
+    pub(crate) fn RecomputeMouseHoverState(
         &self,
         document: &InteractionDocument,
-        fragments: impl Into<InteractionFragmentSource<'frame>>,
+        hover: &dyn interaction_event_handling::IHoverEngine,
     ) -> Result<(), InteractionError> {
         let source = self.units.event_handling.Source().ok_or_else(|| {
             InteractionError::SourceInput("EventHandler frame embedding is not bound".into())
@@ -515,8 +510,8 @@ impl<'listener> Interaction<'listener> {
         }
         crate::event_handling_unit::event_handler_binding::RecomputePageMouseHoverState(
             source,
+            hover,
             self.listeners.borrow().clone(),
-            fragments.into(),
             self.ScriptInvocation(),
         )
     }
@@ -528,15 +523,7 @@ impl<'listener> Interaction<'listener> {
         document: &InteractionDocument,
         now: interaction_input::base::time::time::TimeTicks,
     ) -> Result<(), String> {
-        use interaction_default::core::page::autoscroll_controller::AutoscrollType;
-        if !matches!(
-            self.units
-                .event_handling
-                .AutoscrollController()
-                .autoscroll_type
-                .get(),
-            AutoscrollType::Selection | AutoscrollType::DragAndDrop
-        ) {
+        if !self.units.event_handling.AutoscrollServices().is_some_and(|owner| owner.NeedsAnimation()) {
             return Ok(());
         }
         let source = self
@@ -553,13 +540,14 @@ impl<'listener> Interaction<'listener> {
     pub(crate) fn RunEventHandlerTimer(
         &self,
         task: &crate::core::input::event_handler::EventHandlerTimerTask,
+        hover: &dyn interaction_event_handling::IHoverEngine,
     ) -> Result<(), InteractionError> {
         let source = self.units.event_handling.Source().ok_or_else(|| {
             InteractionError::SourceInput("EventHandler frame embedding is not bound".into())
         })?;
         let listeners = self.listeners.borrow().clone();
         crate::event_handling_unit::event_handler_binding::RunPageEventHandlerTimer(
-            source, listeners, task,
+            source, listeners, task, hover,
         )
     }
     fn WidgetSource(
@@ -582,10 +570,8 @@ impl<'listener> Interaction<'listener> {
         document: &InteractionDocument,
         event: &interaction_input::public::common::input::web_mouse_event::WebMouseEvent,
         action: &interaction_default::core::page::drag_controller::DragTargetAction,
-    ) -> Result<
-        Option<interaction_default::core::page::drag_controller::DragTargetOperation>,
-        InteractionError,
-    > {
+        engine: &dyn interaction_event_handling::IDragTargetEngine,
+    ) -> Result<interaction_default::core::page::drag_controller::DragTargetOperation, InteractionError> {
         let source = self.WidgetSource(document)?;
         let geometry = self.units.PointerGeometry();
         if let Some(geometry) = geometry {
@@ -599,6 +585,7 @@ impl<'listener> Interaction<'listener> {
             self.ScriptInvocation(),
             event,
             action,
+            engine,
         )
     }
     /// WebFrameWidgetImpl::DragSourceEndedAt (web_frame_widget_impl.cc:

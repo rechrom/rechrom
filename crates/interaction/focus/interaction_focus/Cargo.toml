@@ -1,0 +1,13 @@
+[package]
+name = "interaction_focus"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+# Page-level FocusEngine and per-Document assembly. Selection, editing and
+# control state are supplied by the caller at attachment.
+[dependencies]
+dom = { path = "../../../dom/dom" }
+interaction_event_dispatch = { path = "../../interaction_event_dispatch" }
+interaction_focus_controller = { path = "../interaction_focus_controller" }
+interaction_hit_testing = { path = "../../hit_testing/interaction_hit_testing" }

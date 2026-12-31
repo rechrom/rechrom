@@ -14,7 +14,6 @@ use crate::engine::components::{DispatchContext, PopupInput};
 
 pub(crate) mod caps_lock;
 pub use caps_lock::UpdatePasswordCapsLockIndicator;
-mod editing_keyboard;
 
 use interaction_event_dispatch::core::{
     dom::events::{
@@ -129,8 +128,19 @@ impl KeyboardEditContext<'_, '_> {
         self.edit_commands.take()
     }
 
-    pub(crate) fn HasNativeSelection(&self) -> bool {
-        self.dispatcher.frame_selection.is_some()
+    pub(crate) fn WithEditCommands(
+        &self,
+        execute: impl FnOnce(
+            &dyn interaction_editing::core::editing::editing_event_dispatch::EditingEventDispatch,
+            Vec<crate::input_events::web::EditCommand>,
+        ) -> Result<(), &'static str>,
+    ) {
+        if self.error.borrow().is_some() || self.dispatcher.frame_selection.is_none() {
+            return;
+        }
+        if let Err(error) = execute(self.dispatcher.Editing(), self.TakeEditCommands()) {
+            self.error.borrow_mut().get_or_insert(error);
+        }
     }
 }
 

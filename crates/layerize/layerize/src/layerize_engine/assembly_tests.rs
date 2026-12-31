@@ -64,8 +64,8 @@ fn supplied_paint_values_reach_recording_and_commit_after_retry() {
     });
     let mut engine = LayerizeEngine::new(
         paint.clone(),
-        Box::new(MainLayerTreeHostEngine),
-        Box::new(PaintArtifactCompositorEngine),
+        Box::new(MainLayerTreeHostEngine::default()),
+        Box::new(PaintArtifactCompositorEngine::default()),
     );
     let attach = |engine: &mut LayerizeEngine| {
         engine.Initialize(
@@ -128,7 +128,7 @@ impl IMainLayerTreeHostEngine for ColoredHost {
             alpha: 1.,
             ..Default::default()
         });
-        MainLayerTreeHostEngine.CreateLayerTreeHost(init)
+        MainLayerTreeHostEngine::default().CreateLayerTreeHost(init)
     }
 }
 
@@ -138,7 +138,7 @@ fn selected_host_survives_rejection_and_reattaches_after_a_commit() {
     let mut engine = LayerizeEngine::new(
         Rc::new(MainPaintEngine::default()),
         Box::new(ColoredHost(starts.clone())),
-        Box::new(PaintArtifactCompositorEngine),
+        Box::new(PaintArtifactCompositorEngine::default()),
     );
     let attach = |engine: &mut LayerizeEngine, config: &CompositorConfig| {
         engine.Initialize(
@@ -202,8 +202,8 @@ fn unfinished_image_decode_fails_once_on_shutdown_or_drop() {
     for explicit_shutdown in [false, true] {
         let (mut active, mut threaded) = crate::runtime::main_host_params::CreateThreaded(
             Rc::new(MainPaintEngine::default()),
-            &mut MainLayerTreeHostEngine,
-            &mut PaintArtifactCompositorEngine,
+            &mut MainLayerTreeHostEngine::default(),
+            &mut PaintArtifactCompositorEngine::default(),
             &CompositorConfig::default(),
             Default::default(),
             Arc::new(NoMainTasks),

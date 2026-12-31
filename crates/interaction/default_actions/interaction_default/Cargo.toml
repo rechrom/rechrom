@@ -1,0 +1,52 @@
+[package]
+name = "interaction_default"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+anchor = { path = "../anchor" }
+form_data = { path = "../form_data" }
+form_history = { path = "../form_history" }
+form_reset = { path = "../form_reset" }
+input_values = { path = "../input_values" }
+navigation_request = { path = "../navigation_request" }
+spin_button = { path = "../spin_button" }
+temporal_input = { path = "../temporal_input" }
+activation = { path = "../activation/activation" }
+interaction_form_submission = { path = "../interaction_form_submission" }
+interaction_form_validation = { path = "../interaction_form_validation" }
+picker = { path = "../picker/picker" }
+popup = { path = "../popup/popup" }
+select_control = { path = "../select/select_control" }
+interaction_validation_message = { path = "../interaction_validation_message" }
+browser_tracing = { path = "../../../base/tracing" }
+dom_values = { path = "../../../base/dom_values" }
+style_values = { path = "../../../base/style_values" }
+weborigin = { path = "../../../base/weborigin" }
+gfx = { path = "../../../base/gfx" }
+intersection_observer = { path = "../../../script/webapi/intersection_observer" }
+resize_observer = { path = "../../../script/webapi/resize_observer" }
+url = "2"
+navigation_history = { path = "../../../base/navigation_history" }
+interaction_event_dispatch = { path = "../../interaction_event_dispatch" }
+interaction_focus = { path = "../../focus/interaction_focus" }
+interaction_input = { path = "../../interaction_input" }
+interaction_editing = { path = "../../editing/interaction_editing" }
+# DragController reads the drag origin's HitTestResult (drag_controller.cc).
+interaction_hit_testing = { path = "../../hit_testing/interaction_hit_testing" }
+# DefaultActionsUnit (src/default_actions_unit.rs): the Node default actions
+# read and write the live DOM arena, and their ChromeClient / AXObjectCache
+# outputs leave through the frame's OutputUnit handle.
+dom = { path = "../../../dom/dom" }
+interaction_output = { path = "../../interaction_output" }
+fileapi = { path = "../../../script/webapi/fileapi" }
+
+foundation = { path = "../../../base/foundation" }
+font_engine = { path = "../../../text/font_engine" }
+layout_style = { path = "../../../layout/layout_style" }
+layout_geometry = { path = "../../../layout/layout_geometry" }
+image_resource = { path = "../../../base/image_resource" }
+
+[dev-dependencies]
+icu = { path = "../../../base/icu" }

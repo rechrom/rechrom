@@ -2,6 +2,7 @@
 //! validation the HTML bindings call (crate `interaction_default`,
 //! `default_actions_unit` and `core::html::forms`).
 
+pub use interaction_default::default_actions_unit::input_types::{CheckSubmitter, RequestSubmitError};
 pub use interaction_default::core::html::forms::base_text_input_type::{
     ScriptRegexp, ScriptRegexpFactory,
 };

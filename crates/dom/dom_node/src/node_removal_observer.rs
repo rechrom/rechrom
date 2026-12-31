@@ -13,6 +13,11 @@ use crate::persistent_document::PersistentDocument;
 pub trait DocumentNodeRemovalObserver {
     fn NodeWillBeRemoved(&self, document: &PersistentDocument, node: usize);
 
+    /// Document::HoveredElementDetached / ActiveChainNodeDetached
+    /// (document.cc:5857-5881). The document has adjusted its targets.
+    /// The observer may post a task but must not re-enter the document.
+    fn UserActionTargetsDetached(&self, _document: &PersistentDocument, _hovered: bool) {}
+
     /// Element::RemovedFrom calls EventHandler::ElementRemoved after the node
     /// has left the connected tree. This is distinct from the pre-unlink
     /// NodeWillBeRemoved callback above.

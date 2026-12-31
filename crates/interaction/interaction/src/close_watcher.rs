@@ -1,4 +1,4 @@
 //! WebAPI topic: Blink core/html/closewatcher CloseWatcher (crate
-//! `interaction_default`).
+//! `popup`).
 
-pub use interaction_default::core::html::closewatcher::close_watcher::NativeCloseWatcher;
+pub use interaction_default::popup::NativeCloseWatcher;
