@@ -1,10 +1,10 @@
 #![allow(non_snake_case)]
 
-//! Main-document navigation and loading orchestration.
+//! Per-frame navigation and loading orchestration.
 //!
-//! `LoaderEngine` owns one navigation's loader, URL, script scheduling state and
-//! completion policy. Input is `LoaderMutation`, output is `LoaderEffect`; the
-//! only injected service is `ScriptHost`. See crates/loader/README.md.
+//! FrameLoader binds an `ILoaderEngine` for the life of each frame. The
+//! default `LoaderEngine` owns the current document loader, URL, script
+//! scheduling state and completion policy. See crates/loader/README.md.
 //!
 //! The Loader names no script, binding or style package. The document's
 //! parser pipeline (HTMLParserScriptRunner / ScriptRunner and the parser's
@@ -14,8 +14,7 @@
 
 pub mod document_loader;
 mod fetch_context;
-/// FrameLoader: one per LocalFrame, owning the frame's DocumentLoader
-/// (`LoaderEngine`) and talking up through its `LocalFrameClient`.
+/// One FrameLoader per LocalFrame, talking up through its `LocalFrameClient`.
 pub mod frame_loader;
 
 /// platform/loader/fetch as the embedding and its resource clients name it:
@@ -27,9 +26,9 @@ pub mod fetch {
     };
     pub use loader_fetch::{
         decode, xhr_transport, AwaitResource, DecodedImageResource, DecodedVideoFrame,
-        FetcherTaskRunner, RawResource, RawResourceObserver, RequireResponse, ResourceFetcher,
-        ResourceLoadEventPolicy, ResourceMemoryDiagnostics, ResourceTimingContext,
-        ResourceTimingInfo, TextTrackResource, TextTrackResourceClient,
+        FetcherTaskRunner, ImageDownloads, RawResource, RawResourceObserver, RegisterEmbeddedImage,
+        RequireResponse, ResourceFetcher, ResourceLoadEventPolicy, ResourceMemoryDiagnostics,
+        ResourceTimingContext, ResourceTimingInfo, TextTrackResource, TextTrackResourceClient,
     };
 }
 
@@ -58,10 +57,12 @@ pub use frame_navigation::{
     RestoreChildFrameNavigation, RestoreHistoryRequest,
 };
 pub use navigation_document::{
-    ChildFrameOwner, CreateChildFrameDocument, FrameCredentialless, NavigationDocument,
+    ChildFrameOwner, ChildNavigationDocumentInputs, CreateChildFrameDocument, CreateNavigationDocument,
+    FrameCredentialless, NavigationDocument,
 };
 pub use frame_loader::{
-    DecodeJavaScriptURL, FrameLoader, FrameLoaderQuery, FrameLoaderQueries, IFrameLoaderEngine, LocalFrameClient, ProvisionalFrameOwner, ProvisionalNavigation,
+    default_loader_engine, DecodeJavaScriptURL, FrameLoader, FrameLoaderQuery, FrameLoaderQueries,
+    IFrameLoaderEngine, ILoaderEngine, LocalFrameClient, ProvisionalFrameOwner, ProvisionalNavigation,
 };
 pub use static_document_commit::{
     LoaderDocumentOwners, PreparedStaticDocumentCommit, StaticDocumentCommitResult,
@@ -270,6 +271,9 @@ pub enum LoaderMutation {
     /// The frame's current Document owner. The Loader creates the next
     /// Document from it at commit (blob registry, Window reuse).
     BindDocument(Rc<RefCell<DOM>>),
+    /// FrameLoader::Init (frame_loader.cc:251-306), before a child is
+    /// installed. No script, network request or load notification.
+    InitializeLocalFrameDocument(Rc<dom::document_policy::DocumentPolicyFeatureState>),
     /// A child frame's owner facts (FrameLoader's `frame_->Owner()` and
     /// parent Document): the Loader creates the child's next Document from
     /// the parent and the owner policy at commit
@@ -397,9 +401,6 @@ pub enum LoaderStatus {
     Failed(String),
 }
 
-/// One main-document navigation. Subsystems may share the contained resource
-/// engine within this document, but a different document gets a new LoaderEngine
-/// and ResourceFetcher.
 /// The original open/load lifecycle state. Synchronous document consumers
 /// retain an alias to this owner; they never infer completion from network IO.
 #[derive(Default)]
@@ -411,6 +412,26 @@ impl LoaderDocumentLifecycleState {
         self.loading.get()
     }
 }
+
+/// The engine keeps the sole writer. Old frame and Window aliases can
+/// observe completion but cannot change the state of a new navigation.
+#[derive(Default)]
+pub struct LoaderDocumentLifecycle(Rc<LoaderDocumentLifecycleState>);
+
+impl LoaderDocumentLifecycle {
+    pub fn State(&self) -> Rc<LoaderDocumentLifecycleState> {
+        self.0.clone()
+    }
+    pub fn SetIsLoading(&mut self, loading: bool) {
+        self.0.loading.set(loading);
+    }
+    pub fn IsLoading(&self) -> bool {
+        self.0.IsLoading()
+    }
+}
+
+/// One frame's selected engine. A navigation replaces the document loader,
+/// resource context, lifecycle and parser pipeline together.
 pub struct LoaderEngine {
     image_downloads: loader_fetch::ImageDownloads,
     resources: Rc<ResourceFetcher>,
@@ -418,7 +439,7 @@ pub struct LoaderEngine {
     current_url: String,
     document_started: bool,
     document_initialized: bool,
-    lifecycle: Rc<LoaderDocumentLifecycleState>,
+    lifecycle: LoaderDocumentLifecycle,
     stopped: bool,
     failure: Option<String>,
     budget: DocumentLoadBudget,
@@ -448,67 +469,19 @@ pub struct LoaderEngine {
 /// may resolve styles, but it must not admit unrelated network completions.
 pub struct LoaderResourceCompletionScope(Option<usize>);
 
-/// The borrowed read view of one LoaderEngine (`LoaderEngine::Query`).
-pub struct LoaderQuery<'a>(&'a LoaderEngine);
+impl LoaderResourceCompletionScope {
+    pub fn suspend(allowance: &mut Option<usize>) -> Self {
+        Self(allowance.replace(0))
+    }
 
-impl<'a> LoaderQuery<'a> {
-    pub fn IsLoading(&self) -> bool {
-        self.0.IsLoading()
-    }
-    pub fn Status(&self) -> LoaderStatus {
-        self.0.Status()
-    }
-    pub fn BodyProgress(&self) -> f64 {
-        self.0.loader.BodyProgress()
-    }
-    pub fn LoaderStatus(&self) -> DocumentLoaderStatus {
-        self.0.LoaderStatus()
-    }
-    pub fn HasCommittedDocument(&self) -> bool {
-        self.0.HasCommittedDocument()
-    }
-    pub fn LoadingFailure(&self) -> Option<&'a str> {
-        self.0.LoadingFailure()
-    }
-    pub fn CurrentURL(&self) -> &'a str {
-        self.0.CurrentURL()
-    }
-    pub fn ImageDownloadResult(&self, id: &ImageDownloadId) -> ImageDownloadResult {
-        self.0.image_downloads.Result(id)
-    }
-    pub fn Resources(&self) -> Rc<ResourceFetcher> {
-        self.0.Resources()
-    }
-    pub fn LifecycleState(&self) -> Rc<LoaderDocumentLifecycleState> {
-        self.0.LifecycleState()
-    }
-    pub fn NavigationState(&self) -> Rc<crate::document_loader::DocumentLoaderNavigationState> {
-        self.0.NavigationState()
-    }
-    pub fn InitialScrollState(&self) -> Rc<crate::document_loader::InitialScrollState> {
-        self.0.InitialScrollState()
-    }
-    pub fn DocumentOwners(&self) -> LoaderDocumentOwners {
-        self.0.DocumentOwners()
-    }
-    pub fn HasPendingRenderBlockingStyleSheets(&self) -> bool {
-        self.0.HasPendingRenderBlockingStyleSheets()
-    }
-    /// Whether this host task turn may still deliver a resource completion:
-    /// a resource response completes in its own network task, so a turn
-    /// that already delivered its one completion, or a rendering
-    /// opportunity (`BeginRenderingOpportunity`), admits none. Outside a
-    /// task turn the synchronous callers keep an unbounded allowance.
-    pub fn HasResourceCompletionAllowance(&self) -> bool {
-        self.0
-            .resource_completion_budget
-            .is_none_or(|remaining| remaining != 0)
+    pub fn restore(self, allowance: &mut Option<usize>) {
+        *allowance = self.0;
     }
 }
 
 impl LoaderEngine {
     pub(crate) fn LifecycleState(&self) -> Rc<LoaderDocumentLifecycleState> {
-        self.lifecycle.clone()
+        self.lifecycle.State()
     }
     pub(crate) fn NavigationState(&self) -> Rc<crate::document_loader::DocumentLoaderNavigationState> {
         self.loader.NavigationState()
@@ -527,7 +500,7 @@ impl LoaderEngine {
             current_url: String::new(),
             document_started: false,
             document_initialized: false,
-            lifecycle: Rc::new(LoaderDocumentLifecycleState::default()),
+            lifecycle: LoaderDocumentLifecycle::default(),
             stopped: false,
             failure: None,
             budget: DocumentLoadBudget::default(),
@@ -604,6 +577,14 @@ impl LoaderEngine {
                 self.DidBeginRendering();
                 Ok(Vec::new())
             }
+            LoaderMutation::InitializeLocalFrameDocument(policy) => {
+                let initial = self.current_document.as_ref()
+                    .ok_or_else(|| io::Error::other("missing initial frame document"))?;
+                self.loader.InitializeLocalFrameDocument(
+                    initial.borrow_mut().GetDocumentMut(), policy,
+                )?;
+                Ok(Vec::new())
+            }
             LoaderMutation::BindFrameOwner(owner) => {
                 self.frame_owner = Some(owner);
                 Ok(Vec::new())
@@ -631,11 +612,6 @@ impl LoaderEngine {
             LoaderUpdate::FinishSuppliedLoad => Ok(vec![self.FinishSuppliedLoad(host)]),
             LoaderUpdate::StartStaticDocumentResponse => self.StartStaticDocumentResponse(host),
         }
-    }
-
-    /// The borrowed read view of the load lifecycle.
-    pub fn Query(&self) -> LoaderQuery<'_> {
-        LoaderQuery(self)
     }
 
     fn ApplyOne(&mut self, mutation: LoaderMutation) -> io::Result<LoaderEffect> {
@@ -675,7 +651,7 @@ impl LoaderEngine {
                 }
                 self.budget = budget;
                 self.loader.StartLoading(&request)?;
-                self.lifecycle.loading.set(true);
+                self.lifecycle.SetIsLoading(true);
                 self.stopped = false;
                 self.failure = None;
                 Ok(LoaderEffect::LoadingStarted)
@@ -732,12 +708,12 @@ impl LoaderEngine {
                 Ok(LoaderEffect::AwaitingCompletion)
             }
             LoaderMutation::UpdateReadiness(readiness) => {
-                if self.lifecycle.loading.get()
+                if self.lifecycle.IsLoading()
                     && self.document_started
                     && self.loader.Status() == DocumentLoaderStatus::kFinished
                     && readiness.IsComplete()
                 {
-                    self.lifecycle.loading.set(false);
+                    self.lifecycle.SetIsLoading(false);
                     self.stopped = false;
                     Ok(LoaderEffect::LoadFinished)
                 } else {
@@ -747,7 +723,7 @@ impl LoaderEngine {
             LoaderMutation::Stop => {
                 self.image_downloads = Default::default();
                 self.loader.StopLoading();
-                self.lifecycle.loading.set(false);
+                self.lifecycle.SetIsLoading(false);
                 self.stopped = true;
                 Ok(LoaderEffect::Stopped)
             }
@@ -756,7 +732,7 @@ impl LoaderEngine {
                 if self.loader.Status() != DocumentLoaderStatus::kIdle {
                     self.loader.StopLoading();
                 }
-                self.lifecycle.loading.set(false);
+                self.lifecycle.SetIsLoading(false);
                 self.stopped = false;
                 self.failure = Some(message.clone());
                 self.loader.NavigationState().SetSentDidFinishLoad();
@@ -796,7 +772,7 @@ impl LoaderEngine {
         self.loader
             .NavigationState()
             .SetPreviousDocumentHistoryItem(previous);
-        self.lifecycle = Rc::new(LoaderDocumentLifecycleState::default());
+        self.lifecycle = LoaderDocumentLifecycle::default();
         self.document_started = false;
         self.document_initialized = false;
         self.phase = AdvancePhase::Running;
@@ -829,7 +805,7 @@ impl LoaderEngine {
         &mut self,
         host: &mut dyn ScriptHost,
     ) -> io::Result<Vec<LoaderEffect>> {
-        if !self.lifecycle.loading.get() {
+        if !self.lifecycle.IsLoading() {
             return Ok(Vec::new());
         }
         let _trace = browser_tracing::span("loader", "LoaderEngine.Advance");
@@ -1220,17 +1196,11 @@ impl LoaderEngine {
     }
 
     pub fn BeginRenderingOpportunity(&mut self) -> LoaderResourceCompletionScope {
-        LoaderResourceCompletionScope(self.resource_completion_budget.replace(0))
+        LoaderResourceCompletionScope::suspend(&mut self.resource_completion_budget)
     }
 
     pub fn EndRenderingOpportunity(&mut self, scope: LoaderResourceCompletionScope) {
-        self.resource_completion_budget = scope.0;
-    }
-
-    pub(crate) fn HasPendingRenderBlockingStyleSheets(&self) -> bool {
-        self.pipeline
-            .as_ref()
-            .is_some_and(|pipeline| pipeline.HasPendingRenderBlockingStyleSheets())
+        scope.restore(&mut self.resource_completion_budget);
     }
 
     /// Records the first committed render for this document. Parser-discovered
@@ -1283,39 +1253,69 @@ impl LoaderEngine {
         self.document_started = true;
         Ok(LoaderEffect::DocumentStarted)
     }
+}
 
-    pub(crate) fn LoaderStatus(&self) -> DocumentLoaderStatus {
+impl FrameLoaderQueries for LoaderEngine {
+    fn DocumentOwners(&self) -> LoaderDocumentOwners {
+        LoaderDocumentOwners {
+            navigation: self.NavigationState(),
+            initial_scroll: self.InitialScrollState(),
+            lifecycle: self.LifecycleState(),
+        }
+    }
+
+    fn BodyProgress(&self) -> f64 {
+        self.loader.BodyProgress()
+    }
+
+    fn ImageDownloadResult(&self, id: &ImageDownloadId) -> ImageDownloadResult {
+        self.image_downloads.Result(id)
+    }
+
+    /// Rendering suspends admission. Outside a task turn, synchronous
+    /// callers have an unbounded allowance.
+    fn HasResourceCompletionAllowance(&self) -> bool {
+        self.resource_completion_budget.is_none_or(|remaining| remaining != 0)
+    }
+
+    fn HasPendingRenderBlockingStyleSheets(&self) -> bool {
+        self.pipeline
+            .as_ref()
+            .is_some_and(|pipeline| pipeline.HasPendingRenderBlockingStyleSheets())
+    }
+
+    fn LoaderStatus(&self) -> DocumentLoaderStatus {
         self.loader.Status()
     }
 
-    pub(crate) fn Resources(&self) -> Rc<ResourceFetcher> {
+    fn Resources(&self) -> Rc<ResourceFetcher> {
         self.resources.clone()
     }
 
-    pub(crate) fn CurrentURL(&self) -> &str {
+    fn CurrentURL(&self) -> &str {
         &self.current_url
     }
 
-    pub(crate) fn IsLoading(&self) -> bool {
-        self.lifecycle.loading.get()
+    fn IsLoading(&self) -> bool {
+        self.lifecycle.IsLoading()
     }
 
-    pub(crate) fn HasCommittedDocument(&self) -> bool {
+    fn HasCommittedDocument(&self) -> bool {
         self.document_started
     }
 
-    pub(crate) fn LoadingFailure(&self) -> Option<&str> {
+    fn LoadingFailure(&self) -> Option<&str> {
         self.failure.as_deref()
     }
 
-    pub(crate) fn Status(&self) -> LoaderStatus {
+    fn Status(&self) -> LoaderStatus {
         if let Some(message) = &self.failure {
             return LoaderStatus::Failed(message.clone());
         }
         if self.stopped {
             return LoaderStatus::Stopped;
         }
-        if self.lifecycle.loading.get() {
+        if self.lifecycle.IsLoading() {
             return match self.loader.Status() {
                 DocumentLoaderStatus::kLoading | DocumentLoaderStatus::kResponseReady => {
                     LoaderStatus::Loading

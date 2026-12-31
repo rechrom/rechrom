@@ -102,36 +102,35 @@ impl DocumentLoader {
     /// FrameLoader::Init cc:251-306: the initial empty Document uses the same
     /// DocumentLoader/parser path with static empty bytes, never a transport
     /// request or a fabricated response from another Frame.
-    pub fn ForInitialLocalFrame(resources: Rc<ResourceFetcher>) -> Self {
-        let mut loader = Self::WithResourceEngine(resources);
-        loader.is_initial_frame_document = true;
-        loader
-            .navigation_state
+    pub(crate) fn InitializeLocalFrameDocument(
+        &mut self,
+        document: &mut Document,
+        policy: Rc<dom::document_policy::DocumentPolicyFeatureState>,
+    ) -> io::Result<()> {
+        if self.status != DocumentLoaderStatus::kIdle {
+            return Err(io::Error::other("initial document requires an idle loader"));
+        }
+        self.BindRequiredDocumentPolicy(policy);
+        self.is_initial_frame_document = true;
+        self.navigation_state
             .SetLoadType(navigation_history::FrameLoadType::Standard);
-        loader
-            .navigation_state
+        self.navigation_state
             .SetNavigationType(navigation_history::WebNavigationType::Other);
-        loader.response = Some(URLResponseHead {
+        self.response = Some(URLResponseHead {
             final_url: String::new(),
             mime_type: "text/html".into(),
             text_encoding: "UTF-8".into(),
             ..Default::default()
         });
-        loader.stream = Some(Box::new(
+        self.stream = Some(Box::new(
             crate::document_loader::navigation::StaticDataNavigationBodyLoader::new(std::sync::Arc::from([])),
         ));
-        loader.status = DocumentLoaderStatus::kResponseReady;
-        loader
-    }
-    /// Source initialization is ScriptForbidden and has no document observers
-    /// yet. All parsing, tree construction and parser teardown still use their
-    /// original owners; this method does not synthesize html/head/body nodes.
-    pub fn InitializeLocalFrameDocument(&mut self, document: &mut Document) -> io::Result<()> {
+        self.status = DocumentLoaderStatus::kResponseReady;
+        // ScriptForbiddenScope: no document observers or script execution.
         struct InitialEmptyDocumentHost;
         impl HTMLParserHost for InitialEmptyDocumentHost {
             fn HandleParserElement(&mut self, _: html_parser::ParserElementEvent<'_>) {}
         }
-        assert!(self.is_initial_frame_document);
         let mut host = InitialEmptyDocumentHost;
         self.BeginParsing(document, &mut host)?;
         while self.status != DocumentLoaderStatus::kFinished {

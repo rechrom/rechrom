@@ -3703,6 +3703,10 @@ fn browser_page_owns_no_loader_or_script() {
     ];
     let mut offenders = Vec::new();
     for (relative, code) in browser_page_sources() {
+        // Initial empty documents also belong to the selected frame engine.
+        if blank_rust_strings(&code).contains("DocumentLoader::") {
+            offenders.push(format!("{relative}: constructs a DocumentLoader outside the frame engine"));
+        }
         let lines: Vec<&str> = code.lines().collect();
         for (index, line) in lines.iter().enumerate() {
             let trimmed = line.trim_start();

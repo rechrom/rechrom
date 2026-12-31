@@ -5,8 +5,8 @@ fully loaded document. It owns navigation commit, parser feeding, resource
 identity and fetching, fetch policy and script loading. It never touches
 Layout, Paint, tiles, Renderer or native windows.
 
-This README describes the target design of the Loader refactor. See
-[Status](#status) for the parts that are not done yet.
+See [engine refactoring](../../docs/logs/architecture/engine-refactoring.md)
+for the ownership and replacement checks used here.
 
 ## Packages
 
@@ -15,7 +15,7 @@ DocumentLoader → parser → DOM.
 
 | Package | Chromium | Holds |
 |---|---|---|
-| `loader` (facade) | core/loader | FrameLoader/DocumentLoader, navigation, commit, `LoaderEngine` (the one entry the Page calls for the load lifecycle), topics `loader::fetch` and `loader::network` |
+| `loader` (facade) | core/loader | FrameLoader/DocumentLoader, navigation, commit, `IFrameLoaderEngine` and its selected `ILoaderEngine`, topics `loader::fetch` and `loader::network` |
 | `html_parser` | core/html/parser, core/xml | HTMLDocumentParser, tokenizer, tree builder, preload scanner, fragment and SVG-document parsing |
 | `loader_fetch` | platform/loader/fetch | ResourceFetcher, resources, decode jobs (bitmap, video, web font, SVG-image documents), XHR transport |
 | `loader_network` | services/network, net | URLLoader (http, file, data, memory), HTTP transport, fetch security policy (mixed content, Local Network Access), MIME and content disposition |
@@ -32,18 +32,35 @@ the `<link>`/`<img>`/preload resource clients are `document_resources`
 ## Ownership
 
 ```text
- Page  (assembly root: owns engines, routes values, no algorithms)
-  ├── LoaderEngine ×1 per frame        (main frame: Page · subframes: LocalFrame)
-  │     ├── DocumentLoader             navigation, commit, holds the parser instance
-  │     │     └── HTMLDocumentParser   code lives in html_parser (also used by innerHTML)
-  │     ├── ResourceFetcher            identity, cache, policy, priorities
-  │     │     └── ResourceLoader ×N    one per request
-  │     └── doc handle ─ ─ ─ ─ ┐       shared Rc, kept until the load finishes
-  ├── DocumentEngine ◄─ ─ ─ ─ ─┘       current document (its DOM owner created by Loader at commit)
-  │     └── Rc<RefCell<DOM>> → PersistentDocument
-  └── ScriptHost  ─ ─ ─ injected into LoaderEngine ─ ─ ─►  (parser pipeline, run script)
-        script_runner::LoaderScriptHost over the Page/Frame ScriptLoadingHost
+PageRendering.loader: Rc<dyn PageLoader>
+  transport() → URLLoader shared by the Page's fetch contexts
+  attach() per LocalFrame → Rc<dyn IFrameLoaderEngine> = FrameLoader
+    ├── LocalFrameClient → lends ScriptHost during Update
+    ├── provisional navigation, parent load delay, published owner handles
+    └── Box<dyn ILoaderEngine> = LoaderEngine
+          ├── DocumentLoader → response stream, parser, navigation and scroll state
+          ├── Rc<ResourceFetcher> → per-document requests over shared services
+          ├── LoaderDocumentPipeline → HTML, resource discovery or scripts
+          └── Rc<RefCell<DOM>> shared with the installed DocumentEngine
 ```
+
+[FrameLoader::new](loader/src/frame_loader.rs) takes a fresh
+[loading engine](loader/src/frame_loader/assembly.rs), the initial DOM and
+the frame client. `FrameLoader::Init` uses this constructor with
+`default_loader_engine(fetcher)`. The frame binds the initial DOM once.
+Before publishing a child frame's loader, the browser sends its required
+document policy through `InitializeLocalFrameDocument`. The selected
+instance parses the initial empty document synchronously with no network
+or script. Its own navigation state records the suppressed finish event
+(Blink `frame_loader.cc:251–306`). The main frame starts with the
+browser's initial about:blank DOM.
+
+The selected engine survives navigation. `PrepareForDocumentNavigation`
+retires the old parser and requests a new fetch context, retaining the
+previous history item. The frame refreshes its navigation, scroll and
+lifecycle handles after Apply. A parser-blocking script can read those
+handles while the engine is exclusively borrowed. Query lends a
+`FrameLoaderQueries` view only while the engine is available.
 
 ## Data flow
 
@@ -119,15 +136,15 @@ and reuses that slot on replacement.
 
 Why the pieces sit where they do:
 
-- **Parser code stays in `document/html`.** Chromium keeps it in
+- **Parser code stays in `html_parser`.** Chromium keeps it in
   `core/html/parser`, and fragment parsing (`innerHTML`, `DOMParser`) uses it
   without a Loader. The navigation's parser *instance* is created and fed by
   `DocumentLoader` (`document_loader.cc` `CommitNavigation` →
   `CommitData` → `parser_->AppendBytes`).
 - **The Loader creates the committed Document at commit.** This follows
   Chromium's `DocumentLoader::CommitNavigation` → `InstallNewDocument`. The
-  Document crosses as its shared `Rc<RefCell<DOM>>` owner (boundary 1); Page
-  wraps that same owner in its `DocumentEngine` (`DocumentEngine::FromHandle`)
+  Document crosses as its shared `Rc<RefCell<DOM>>` owner (boundary 1); the frame
+  passes that same owner to `IDocumentEngine::for_document`
   when it handles `LoaderEffect::CommitNavigation`.
 - **Scripts run through an injected `ScriptHost`.** A parser-blocking
   `<script>` must run synchronously in the middle of parsing
@@ -138,39 +155,10 @@ Why the pieces sit where they do:
   name. The Loader owns that pipeline as an opaque `LoaderDocumentPipeline`
   and decides when it begins, pumps, polls, spends task budget and completes.
 
-## Packages
+## Document resource clients
 
-```text
- crates/loader/
-   loader/            LoaderEngine · LoaderMutation · LoaderEffect      (Loader tier)
-     │                ScriptHost · LoaderDocumentPipeline
-     ├─► document_loader/   DocumentLoader · navigation state  core/loader/document_loader.cc
-     │                      FontResource                       core/loader/resource/font_resource.cc
-     ├─► resource/          ResourceFetcher · ResourceLoader   platform/loader/fetch/resource_fetcher.cc
-     │     ├─► fetch_policy/   CSP · CORS · mixed content      core/frame/csp/, platform/loader/cors/
-     │     ├─► url_loader/ ─► http_transport/                  services/network/
-     │     ├─► xhr_transport/ · net_filename/
-     │     └─► decode/                                         platform/image-decoders/ dispatch
-     └─► dom (parser target, boundary 1)
-
-   script_runner/    (assembly tier) implements loader::ScriptHost
-     │                document_pipeline: DocumentPipeline · LoaderScriptHost · ScriptLoadingHost
-     │                script_scheduler · dynamic_scripts   core/script/script_runner.cc,
-     │                                                     html/parser/html_parser_script_runner.cc
-     │                preload · HTMLParserHost impl        html/parser/html_preload_scanner.cc
-     └─► loader · document_loader · resource · url_loader · html · dom · cssom · style
-         javascript · webapi · document/document_resources
-
- stays outside crates/loader:         document/html · document · document/document_resources
-                                      image_decoder · document_image
-                                      image_resource (shared values) · web_font
-```
-
-`loader::document_loader` (DocumentLoader, a module of the `loader` facade)
-names only Loader packages, `dom` (the parser target, boundary 1) and value
-or platform roots (`navigation_history`, `fileapi`, `font_engine`). The
-document-side resource clients that used to live in it are the assembly
-crate `crates/browser/document_resources`:
+The assembly crate `crates/browser/document_resources` owns the document-side
+resource clients listed below.
 
 | Client | Chromium | Why it is not in the Loader |
 |---|---|---|
@@ -180,7 +168,7 @@ crate `crates/browser/document_resources`:
 | `ModuleResources` | `ModuleScriptLoader` / `ModuleMap` (core/loader/modulescript) | compiles module records with `javascript` |
 | `ResolveCSSStyleSheetURLs` | stylesheet base URL rebasing | rewrites `cssom::CSSStyleSheet` declarations |
 
-They drive the Loader's request side (`resource::ResourceFetcher`,
+They drive the Loader's request side (`loader::fetch::ResourceFetcher`,
 `document_loader::ResourceLoader`, `document_loader::font_resource`) and
 hand finished resources to Page through `DocumentResourceFetcherClient`; no
 Loader package names them. `script_runner` holds them for the committed
@@ -198,30 +186,16 @@ Everything it used to name from other engines moved behind `ScriptHost`:
 | `document_resources` | `DocumentResourceFetcher` in `LoaderDocumentServices` | `LinkStyle`, `ImageLoader`, `FontFace` | `script_runner::ParserServices::resources` |
 | `document` | `DocumentEngine` for the bound and the created Document | `DocumentLoader::InstallNewDocument` creates a `Document` | the shared `Rc<RefCell<DOM>>` owner (`NavigationDocument::document`, `LoaderMutation::BindDocument`, `CreateChildFrameDocument`) |
 
-## Status
+## How a turn runs
 
-| Step | State |
-|---|---|
-| Loader packages collected under `crates/loader/` | done |
-| Crate `open` renamed to `loader`; `Open*` types renamed to `Loader*` | done |
-| Callback adapter replaced by effects plus one injected `ScriptHost` | done |
-| `ResourceEngine` renamed to Chromium's `ResourceFetcher`; the document-side half is `DocumentResourceFetcher` | done |
-| Loader creates the `DocumentEngine` itself at commit (main frame; `navigation_document.rs`) | done |
-| `script_runner` package split out of `loader` | done |
-| `loader` facade no longer depends on `interaction`, `style`, `html_parser` or `cssom` | done |
-| Subframe Documents are created by the Loader at commit (`CreateChildFrameDocument`) | done |
-| `document_loader` drops `layout`, `style`, `style_parser`, `javascript`, `cssom`, `page_mutation`; resource clients move to `document/document_resources`; `document_loader` joins the Loader tier | done |
-| `loader` leaves the assembly tier: script execution and the parser pipeline move behind `ScriptHost`, the Document crosses as its DOM owner; `loader` joins the Loader tier | done |
-| `script_runner` stays in the assembly tier as the `ScriptHost` implementation (it compiles and runs scripts and parses style sheets) | done |
+The Page drives the main frame in steps. It begins a task turn, advances
+a loading document, runs eligible script work and ends the turn even on
+error. The child frame's `RunTaskTurn` also starts its provisional navigation.
+Both paths finish a stop deferred by a reentrant script in `EndTaskTurn`.
+After load, late resources can still progress on the frame's own tasks.
 
-### How a turn runs today
-
-`LoaderEngine::Advance(&mut dyn ScriptHost)` returns effects.
-Page and Frame hosts implement `script_runner::ScriptLoadingHost` (script
-client, dynamic-script hooks, load event) and pass it as
-`LoaderScriptHost(&mut host)`. The engine suspends at the two points where
-the host owns the work, and resumes on the next `Advance` after the host
-replies in the same task:
+`FrameLoader::RouteEffects` releases the engine borrow before calling the
+client. Both replies resume the same engine in the same task.
 
 | Loader asks with | Host does | Host replies with |
 |---|---|---|
@@ -240,30 +214,13 @@ runs the load event through `ScriptHost::DispatchLoadEvent` and marks the
 document complete before it emits `LoadFinished`, and it reads
 `LoadEventDelayCount` from the committed document directly.
 
-The browser routes these effects in one place, `RouteLoaderEffects`
-(`crates/browser/browser/src/page/opening.rs`), for both hosts: `PageLoaderHost`
-(main frame) and `FrameLoaderHost` (subframes).
-
-For the main frame, Page binds its current Document's DOM owner with
-`LoaderMutation::BindDocument` before each navigation. At commit the Loader
-creates the next Document from it (origin, URL, inherited blob registry,
-Window reuse decision) and hands it to Page in
-`LoaderCommitRequest::document`; Page then wraps it in its `DocumentEngine`,
-swaps its state and installs the selected Window.
-
-Subframes follow the same order. A child `FrameDocumentLoader` starts with
-only a request context (`DocumentResourceFetcher::ChildNavigationFetcher`,
-no document URL yet, like the main frame's provisional loader). When the
-Loader emits `CommitNavigation`, `FrameLoaderHost` creates the child
-Document with `loader::CreateChildFrameDocument` for the committed URL, then
-its resource clients over that request context, the frame runtime, and the
-script executor its scripting state selects. The executor reaches the Loader
-through `LoaderCommittedDocument::installation`.
-
-Every Page rendering opportunity (`BeginMainFrame`) is also one for each
-committed child loader, and a child's finished resources schedule a Page
-render. The script schedule holds `DOMContentLoaded` and `load` until the
-document's first rendering opportunity.
+[The Page navigation test](../browser/browser/src/page/layout_output_tests.rs)
+uses an [observed engine](../browser/browser/src/page/layout_output_tests/loader_assembly.rs)
+to reject an open, retry, initialize a child, parse srcdoc, stop during
+Update and navigate again. It checks the installed document, owner identity
+and release of both instances. The default engine still uses a concrete
+`DocumentLoader` in `ScriptHost` and a concrete `ResourceFetcher` in the
+commit protocol. Replacing either independently needs a deeper boundary.
 
 ### Dependencies kept on purpose
 

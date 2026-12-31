@@ -65,13 +65,6 @@ pub struct StaticDocumentReplacementNotification {
     pub load_type: navigation_history::FrameLoadType,
 }
 impl LoaderEngine {
-    pub(crate) fn DocumentOwners(&self) -> LoaderDocumentOwners {
-        LoaderDocumentOwners {
-            navigation: self.NavigationState(),
-            initial_scroll: self.InitialScrollState(),
-            lifecycle: self.LifecycleState(),
-        }
-    }
     /// Called at DetachDocumentLoader, before Document::Shutdown. The caller
     /// separately delivers XHR abort/microtask dispatch, which may remove the
     /// frame; BeginStaticDocumentCommit is never called after such removal.
@@ -82,7 +75,7 @@ impl LoaderEngine {
             pipeline.StopModuleLoading();
         }
         self.loader.StopLoading();
-        self.lifecycle.loading.set(false);
+        self.lifecycle.SetIsLoading(false);
         self.pipeline.take();
     }
     /// FrameLoader.cc1508-1544: SetDocumentLoader, SetCommitReason(JSURL),
@@ -112,9 +105,8 @@ impl LoaderEngine {
         self.resources = resources;
         self.current_url = commit.NavigationState().URL();
         self.resources.SetDocumentURL(self.current_url.clone());
-        self.lifecycle = Rc::new(LoaderDocumentLifecycleState {
-            loading: Cell::new(true),
-        });
+        self.lifecycle = LoaderDocumentLifecycle::default();
+        self.lifecycle.SetIsLoading(true);
         self.document_started = false;
         self.document_initialized = false;
         self.stopped = false;

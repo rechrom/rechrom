@@ -1,0 +1,139 @@
+//! Exercise the public loader assembly while retaining the real frame client,
+//! navigation state, parser and resource delivery.
+use super::*;
+use loader::{
+    FrameLoaderQueries, IFrameLoaderEngine, ILoaderEngine, LoaderDocumentPipeline, LoaderEffect,
+    LoaderMutation, LoaderResourceCompletionScope, LoaderUpdate, ScriptHost,
+};
+use std::rc::Weak;
+
+#[derive(Default)]
+pub(super) struct ObservedLoader {
+    pub frames: RefCell<Vec<Rc<Calls>>>,
+}
+
+#[derive(Default)]
+pub(super) struct Calls {
+    pub initialized: Cell<usize>,
+    pub reject_open: Cell<bool>,
+    pub stop_during_update: Cell<bool>,
+    pub opens: Cell<usize>,
+    pub failures: Cell<usize>,
+    pub stops: Cell<usize>,
+    pub advances: Cell<usize>,
+    pub supplied: Cell<usize>,
+    pub resource_replies: Cell<usize>,
+    pub dropped: Cell<bool>,
+    frame: RefCell<Weak<crate::FrameLoaderEngine>>,
+}
+
+impl PageLoader for ObservedLoader {
+    fn attach(
+        &self,
+        fetcher: Rc<ResourceFetcher>,
+        owner: Rc<RefCell<DOM>>,
+        client: Rc<dyn loader::LocalFrameClient>,
+    ) -> Rc<dyn IFrameLoaderEngine> {
+        let calls = Rc::new(Calls::default());
+        let engine = ObservedEngine {
+            inner: crate::default_loader_engine(fetcher),
+            calls: calls.clone(),
+        };
+        let frame = crate::FrameLoaderEngine::new(Box::new(engine), owner, client);
+        *calls.frame.borrow_mut() = Rc::downgrade(&frame);
+        self.frames.borrow_mut().push(calls);
+        frame
+    }
+}
+
+struct ObservedEngine {
+    inner: Box<dyn ILoaderEngine>,
+    calls: Rc<Calls>,
+}
+
+impl Drop for ObservedEngine {
+    fn drop(&mut self) {
+        self.calls.dropped.set(true);
+    }
+}
+
+impl ILoaderEngine for ObservedEngine {
+    fn Apply(&mut self, mutation: LoaderMutation) -> io::Result<Vec<LoaderEffect>> {
+        let calls = &self.calls;
+        match &mutation {
+            LoaderMutation::InitializeLocalFrameDocument(_) => {
+                let before = self.Query().DocumentOwners();
+                let effects = self.inner.Apply(mutation)?;
+                assert!(effects.is_empty());
+                assert!(before.navigation.SentDidFinishLoad());
+                assert!(Rc::ptr_eq(
+                    &before.navigation,
+                    &self.Query().DocumentOwners().navigation
+                ));
+                calls.initialized.set(calls.initialized.get() + 1);
+                return Ok(effects);
+            }
+            LoaderMutation::Open { .. } => {
+                calls.opens.set(calls.opens.get() + 1);
+                if calls.reject_open.replace(false) {
+                    return Err(io::Error::other("rejected open"));
+                }
+            }
+            LoaderMutation::Fail { .. } => calls.failures.set(calls.failures.get() + 1),
+            LoaderMutation::Stop => calls.stops.set(calls.stops.get() + 1),
+            LoaderMutation::DocumentResourcesUpdated(_) => {
+                calls.resource_replies.set(calls.resource_replies.get() + 1);
+            }
+            _ => {}
+        }
+        self.inner.Apply(mutation)
+    }
+
+    fn Update(
+        &mut self,
+        host: &mut dyn ScriptHost,
+        update: LoaderUpdate<'_>,
+    ) -> io::Result<Vec<LoaderEffect>> {
+        let calls = &self.calls;
+        match &update {
+            LoaderUpdate::Advance => {
+                calls.advances.set(calls.advances.get() + 1);
+                if calls.stop_during_update.replace(false) {
+                    let frame = calls.frame.borrow().upgrade().unwrap();
+                    assert!(Rc::ptr_eq(
+                        &frame.GetDocumentLoader(),
+                        &self.Query().DocumentOwners().navigation
+                    ));
+                    frame.StopAllLoaders();
+                    assert_eq!(calls.stops.get(), 0);
+                    return Ok(Vec::new());
+                }
+            }
+            LoaderUpdate::ParseSuppliedDocument { .. } => {
+                calls.supplied.set(calls.supplied.get() + 1)
+            }
+            _ => {}
+        }
+        self.inner.Update(host, update)
+    }
+
+    fn Query(&self) -> &dyn FrameLoaderQueries {
+        self.inner.Query()
+    }
+
+    fn BeginRenderingOpportunity(&mut self) -> LoaderResourceCompletionScope {
+        self.inner.BeginRenderingOpportunity()
+    }
+
+    fn EndRenderingOpportunity(&mut self, scope: LoaderResourceCompletionScope) {
+        self.inner.EndRenderingOpportunity(scope);
+    }
+
+    fn RunScriptTaskTurn(
+        &mut self,
+        milliseconds: f64,
+        pump: &mut dyn FnMut(&mut dyn LoaderDocumentPipeline, usize) -> io::Result<usize>,
+    ) -> io::Result<bool> {
+        self.inner.RunScriptTaskTurn(milliseconds, pump)
+    }
+}

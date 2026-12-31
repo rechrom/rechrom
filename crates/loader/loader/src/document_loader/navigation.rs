@@ -164,7 +164,7 @@ pub struct DocumentLoaderNavigationState {
     renderer_content_settings: Cell<RendererContentSettings>,
 }
 impl DocumentLoaderNavigationState {
-    pub(crate) fn new(initial_scroll_state: Rc<InitialScrollState>) -> Rc<Self> {
+    pub fn new(initial_scroll_state: Rc<InitialScrollState>) -> Rc<Self> {
         Rc::new(Self {
             state: Cell::new(DocumentLoaderState::NotStarted),
             initiator_state_token: Cell::new(dom::navigation_tokens::CreateNavigationToken()),

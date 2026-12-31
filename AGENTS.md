@@ -240,7 +240,7 @@ document thread and pushes its artifact inside `ProxyMain::BeginMainFrame`; no
 
 | # | Boundary | Interface | How data crosses |
 |---|---|---|---|
-| 1 | Loader → DOM | `loader_network` request/response bytes feed `loader`'s `HTMLDocumentParser` (`html_parser`); edits are `dom::DOMMutation`; navigation lifecycle is `loader::LoaderMutation` → `LoaderEffect`, with `loader::ScriptHost` as the only injected service (parser-blocking script runs mid-parse). | The parser builds into the Page's shared `Rc<RefCell<DOM>>` owner. |
+| 1 | Loader → DOM | `loader_network` request/response bytes feed `loader`'s `HTMLDocumentParser` (`html_parser`); edits are `dom::DOMMutation`; navigation lifecycle is `loader::LoaderMutation` → `LoaderEffect`, with `loader::ScriptHost` borrowed for parser-blocking script. | The parser builds into the Page's shared `Rc<RefCell<DOM>>` owner. |
 | 2 | DOM → Style | Doors on `style::StyleEngine`: `Apply(&mut DOM, StyleMutation) -> LifecycleInvalidation` for every outside input (media values, font metrics, theme, interaction and page-focus state, ...; Blink `StyleEngine::MediaQueryAffectingValueChanged` and friends), each sent once by the writer of its fact (the frame's media facts as a typed value, never a copied constraint snapshot), and `Update(&mut DOM) -> Result<StyleUpdateResult, DocumentStyleError>` for the lifecycle (Blink `Document::UpdateStyleAndLayoutTree`); `UpdateForElement` resolves one script-queried element (`Element::EnsureComputedStyle`); `StyleForScrollbarPart` / `StyleForScrollCorner` resolve one uncached custom scrollbar part for the requests Layout lists (`LayoutQuery::PendingCustomScrollbarStyleRequests`, answered with `LayoutMutation::CustomScrollbarStyles`; Blink CustomScrollbar::GetScrollbarPseudoElementStyle); `Query()` is the borrowed read view. | Style reads the live DOM, its sheets and the media values `Apply` stored, and stores each `ComputedStyle` owner on its element. |
 | 3 | Style → Layout | Doors on `layout::LayoutEngine`: `Apply(LayoutMutation<'_>) -> LifecycleInvalidation` for every outside input (each variant cites its Blink call; the frame environment arrives as typed mutations from each fact's writer, `SetLayoutSize` from LocalFrameView::SetLayoutSizeInternal and `SetFrameEnvironment` for device scale, zoom, theme and settings; Layout keeps them in its own `FrameLayoutState`, which no other engine names, never as a whole-space snapshot diffed on each layout; `ConstraintSpace` is the LayoutNG algorithm input only, named nowhere outside `crates/layout`, which `tools/crate_ladder` (`constraint_space_is_layout_internal`) enforces), `Update(Until) -> LayoutUpdateResult` for the layout lifecycle (Blink `LocalFrameView::UpdateLayout`; `Until` names the provisional, layout-clean, pre-paint, paint-input and retained-scroll targets), `GetLayoutResult()`, which lends the resident root fragment as a borrowed `LayoutPaintOutput<'_>` (boundary 4), and `Query()`, the borrowed `layout::queries::LayoutQuery` read view; `LayoutEngine::new` takes the registry `CreateLayoutRegistry` builds; the `LayoutMutation::TreeUpdate(&mut dyn FnMut(&mut LayoutTreeUpdate))` variant lends Layout's tree builder for one synchronous attach transaction. Side commands (form controls, selection, scroll, pointer, event registry) are `LayoutMutation` family variants; engine queries are borrowed `layout::queries` views; the facade topics are `layout::{registry, mutation, lifecycle, result, queries, values, object}`. | DOM's `LayoutTreeBuilder` attaches layout objects in place, sharing the same `ComputedStyle` owner. |
 | 4 | Layout → Paint | Two doors on `PaintEngine`: `Apply(PaintMutation) -> LifecycleInvalidation` for every outside input (resources, viewport, cc layers, deferred property updates, scroll offsets) and `Update(PaintUpdateInput { layout, dom, frames, editing, lifecycle, document }, Until) -> PaintUpdateResult` for the lifecycle (Blink `LocalFrameView::UpdateLifecyclePhases(target)`); Paint chooses how PrePaint starts from its own state. `Update` leases `dom` (and each child frame's `dom`) as Layout's `DocumentLease` for the call, so LayoutObjects read their nodes (Blink `LayoutObject::GetNode`); synchronous readers over `Query()` / `GetLayoutResult()` hold a `layout::lifecycle::DocumentLease` / `HeldDocumentLease` over the Document they borrow. `layout` is the borrowed root fragment `LayoutEngine::GetLayoutResult()` lends (`LayoutPaintOutput<'_>`, Blink `LayoutView::GetPhysicalFragment(0)`), walked with `PaintFragmentCursor`; nothing is taken out of Layout and returned. Paint writes FragmentData through that shared borrow (sequence-confined sidecar cells) and validates the painted clients in its own commit. | Paint walks the resident fragments and their attached Paint sidecars in place. |
@@ -299,15 +299,22 @@ loader_network   services/network + net: URLLoader, HTTP, fetch security
 loader_fetch     platform/loader/fetch: ResourceFetcher and its resources,
                  decode jobs (bitmap, video, web font, SVG-image documents), XHR
 loader           core/loader: FrameLoader/DocumentLoader, navigation, commit;
-                 LoaderEngine, the one entry the Page calls for the load
-                 lifecycle, and the only feeder of the parser
+                 IFrameLoaderEngine over a per-frame ILoaderEngine;
+                 DocumentLoader feeds the navigation parser
 html_parser      core/html/parser + core/xml: the real parser, building into
                  the live DOM
 image_decoders   platform/image-decoders: codecs only
 ```
 
-`LoaderEngine` is concrete. Its one injected service is `ScriptHost` (a
-parser-blocking `<script>` runs mid-parse); the document's parser pipeline,
+`PageLoader::attach` supplies one `IFrameLoaderEngine` per LocalFrame.
+`FrameLoader::new` accepts a `Box<dyn ILoaderEngine>` for the life of that
+frame. `FrameLoader::Init` selects `default_loader_engine(fetcher)` through
+the same constructor. The frame owns provisional navigation, client effect
+routing, parent load delay and deferred stops. The selected engine handles
+the child's initial empty document before publication, then replaces its
+document-specific state on navigation. Keep concrete DocumentLoader creation
+out of the browser. The frame client lends `ScriptHost` for synchronous
+parser-blocking scripts. The document's parser pipeline,
 parser services and script executor cross as small trait objects, which the
 script side (`script_runner`, core/script) downcasts to its own types. The
 `<link>`/`<img>`/preload resource clients are the assembly crate
@@ -316,12 +323,12 @@ script side (`script_runner`, core/script) downcasts to its own types. The
 parsing, and the `image_decoders` codec root, never `loader_fetch` or
 `loader_network`; `tools/crate_ladder` (`loader_three_doors`) enforces it.
 The value roots `image_resource` and `navigation_history` live in `base/`.
-`LoaderEngine` has three doors: `Apply(LoaderMutation) -> Vec<LoaderEffect>`
+`ILoaderEngine` has three doors: `Apply(LoaderMutation) -> Vec<LoaderEffect>`
 for every outside input (each variant cites its Blink call),
 `Update(&mut dyn ScriptHost, LoaderUpdate)` for the lifecycle steps that
-may run script, and `Query()`, the borrowed `LoaderQuery` read view; besides
-construction it keeps only the rendering-opportunity scope pair, the
-script task turn and the static-document commit pair. Loader packages never
+may run script, and `Query()`, the borrowed `FrameLoaderQueries` read view.
+It also brackets rendering opportunities and runs a bounded script task turn.
+Static-document commit preparation stays on the default implementation. Loader packages never
 mutate Layout, Paint, tiles, Renderer or native windows.
 
 **DOM** (`dom_node`, `dom`, `cssom`): `dom_node` is the node tree below

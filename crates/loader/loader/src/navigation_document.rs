@@ -59,7 +59,7 @@ pub fn FrameCredentialless(parent: &PersistentDocument, owner: dom::Node) -> boo
 /// Document, the owner facts, and the credentialless state of the Window
 /// being replaced (`None` before the frame's first commit: its initial empty
 /// Document was created for the owner's state at that time).
-pub(crate) struct ChildNavigationDocumentInputs<'a> {
+pub struct ChildNavigationDocumentInputs<'a> {
     pub parent: &'a DOM,
     pub owner: &'a ChildFrameOwner,
     pub previous_credentialless: Option<bool>,
@@ -73,7 +73,7 @@ pub(crate) struct ChildNavigationDocumentInputs<'a> {
 /// Document's execution context. A child frame (`child`) gets a Document
 /// initialized from its parent and owner policy, with the Window decision
 /// over its own facts.
-pub(crate) fn CreateNavigationDocument(
+pub fn CreateNavigationDocument(
     previous: &DOM,
     child: Option<ChildNavigationDocumentInputs<'_>>,
     url: &str,

@@ -844,7 +844,8 @@ impl LocalFrame {
         fetcher: Rc<ResourceFetcher>,
         document: &Rc<dyn document::engine::IDocumentEngine>,
         web_client: Rc<RefCell<dyn WebLocalFrameClient>>,
-    ) {
+        owner_policy: Option<&FrameOwnerPolicy>,
+    ) -> Result<(), FrameOwnerLoadError> {
         let client = Rc::new(super::local_frame_client::LocalFrameClientImpl::new(
             self, web_client,
         ));
@@ -854,15 +855,20 @@ impl LocalFrame {
             document.Handle(),
             client.clone() as Rc<dyn loader::LocalFrameClient>,
         );
+        if let Some(policy) = owner_policy {
+            loader.InitializeLocalFrameDocument(policy.required_document.clone())
+                .map_err(|_| FrameOwnerLoadError::InitialLocalFrameDocument)?;
+        }
         if let Some(wake) = self.Tree().and_then(|tree| tree.loading_wake.borrow().clone()) {
             loader.SetWakeCallback(wake);
         }
         assert!(self.client.set(client).is_ok(), "one LocalFrameClient per frame");
         assert!(self.loader.set(loader).is_ok(), "FrameLoader::Init runs once");
+        Ok(())
     }
     /// Frame::Init for a child frame: its initial empty Document, created
     /// from the parent and the owner's policy and committed by the initial
-    /// DocumentLoader (FrameLoader::Init), then its FrameLoader over it.
+    /// DocumentLoader of the selected FrameLoader (FrameLoader::Init).
     fn Init(
         self: &Rc<Self>,
         parent: &FrameDocument,
@@ -893,18 +899,10 @@ impl LocalFrame {
             document.borrow().GetDocument().BaseURL().AsStr().into(),
         );
         drop(page);
-        // FrameLoader::Init's initial DocumentLoader commits the empty
-        // Document synchronously (DocumentLoader::CommitNavigation for the
-        // initial empty document).
-        let mut initial = loader::document_loader::DocumentLoader::ForInitialLocalFrame(fetcher.clone());
-        initial.BindRequiredDocumentPolicy(policy.required_document.clone());
-        initial
-            .InitializeLocalFrameDocument(document.borrow_mut().GetDocumentMut())
-            .map_err(|_| FrameOwnerLoadError::InitialLocalFrameDocument)?;
         let web_client: Rc<RefCell<dyn WebLocalFrameClient>> = Rc::new(RefCell::new(
             super::local_frame_client::SubframeWebClient::new(self),
         ));
-        self.InstallInitialDocument(engines, fetcher, resources, web_client)?;
+        self.InstallInitialDocument(engines, fetcher, resources, web_client, Some(policy))?;
         Ok(())
     }
     /// Frame::Init for the main frame (Page::Page creates it): its initial
@@ -927,7 +925,7 @@ impl LocalFrame {
             document.InitializeSecurityContextForNavigation(origin, false);
         }
         let resources = FrameDocument::CreateFetcher(self, document, fetcher.clone());
-        self.InstallInitialDocument(engines, fetcher, resources, web_client)
+        self.InstallInitialDocument(engines, fetcher, resources, web_client, None)
     }
     /// FrameLoader::Init's install of the frame's initial empty Document, one
     /// path for the main frame and every child frame: the frame's FrameLoader
@@ -940,8 +938,9 @@ impl LocalFrame {
         fetcher: Rc<ResourceFetcher>,
         resources: Rc<DocumentResourceFetcher>,
         web_client: Rc<RefCell<dyn WebLocalFrameClient>>,
+        owner_policy: Option<&FrameOwnerPolicy>,
     ) -> Result<Rc<FrameDocument>, FrameOwnerLoadError> {
-        self.InitLoader(fetcher, &engines.document, web_client);
+        self.InitLoader(fetcher, &engines.document, web_client, owner_policy)?;
         let runtime = self.PrepareDocument(engines, resources, false)?;
         self.InstallPreparedDocument(runtime.clone(), true);
         self.DidAttachDocument(&runtime);

@@ -1,5 +1,6 @@
 use super::*;
 mod engine_lifecycle;
+mod loader_assembly;
 mod layout_geometry;
 mod layout_packages;
 mod pre_paint;
@@ -331,19 +332,21 @@ fn rejected_style_owner_is_not_silently_replaced() {
 #[test]
 fn navigation_reaches_child_frames() {
     crate::test_thread::run(|| {
-        struct CountingLoader(Cell<usize>);
-        impl PageLoader for CountingLoader {
-            fn attach(&self, fetcher: Rc<ResourceFetcher>, owner: Rc<RefCell<DOM>>,
-                client: Rc<dyn loader::LocalFrameClient>) -> Rc<dyn loader::IFrameLoaderEngine> {
-                self.0.set(self.0.get() + 1);
-                loader::FrameLoader::Init(fetcher, owner, client)
-            }
-        }
-        let loader = Rc::new(CountingLoader(Cell::new(0)));
+        let loader = Rc::new(loader_assembly::ObservedLoader::default());
         let context = crate::BrowserContext::with_script_provider(None);
         let rendering = PageRendering { loader: loader.clone(), ..navigation_engines() };
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
-        assert_eq!(loader.0.get(), 1);
+        assert_eq!(loader.frames.borrow().len(), 1);
+        let main = loader.frames.borrow()[0].clone();
+        let frame = page.state.MainFrameLoader().clone();
+        let initial = frame.DocumentOwners();
+        // A rejected open has to reach the frame's failure handler. Retrying
+        // on the same instance must replace its owners and clear the failure.
+        main.reject_open.set(true);
+        assert!(page.Navigate("data:text/html,rejected").is_err());
+        assert_eq!(page.LoadingFailure().as_deref(), Some("rejected open"));
+        assert!(!page.IsLoading());
+        assert_eq!(main.failures.get(), 1);
         page.Navigate(
             "data:text/html,%3Ciframe%20srcdoc=%22%3Ctitle%3Echild%3C/title%3E%22%3E%3C/iframe%3E",
         )
@@ -356,10 +359,50 @@ fn navigation_reaches_child_frames() {
         }
         let frames = page.state.FrameTree().FramesInTreeOrder();
         assert_eq!(frames.len(), 2);
-        assert_eq!(loader.0.get(), 2);
+        assert_eq!(loader.frames.borrow().len(), 2);
+        let child_log = loader.frames.borrow()[1].clone();
+        assert_eq!(main.initialized.get(), 0);
+        assert_eq!(child_log.initialized.get(), 1);
+        assert_eq!(child_log.supplied.get(), 1);
+        assert_eq!(child_log.opens.get(), 0);
+        assert_eq!(main.opens.get(), 2);
+        assert!(main.advances.get() > 0 && main.resource_replies.get() > 0);
+        assert!(page.LoadingFailure().is_none());
+        assert!(!page.IsLoading());
+        let committed = frame.DocumentOwners();
+        assert!(!Rc::ptr_eq(&initial.navigation, &committed.navigation));
+        assert!(Rc::ptr_eq(&committed.navigation, &frame.Query().DocumentOwners().navigation));
+        assert!(!Rc::ptr_eq(&committed.navigation, &frames[1].Loader().GetDocumentLoader()));
         let child = frames[1].CurrentDocument().unwrap();
         assert!(child.style.is_none() && child.layout.is_none());
         assert_eq!(child.document.borrow().GetDocument().Title(), "child");
+        drop(child);
+        drop(frames);
+
+        // The main frame uses the split task-turn path. Request a stop
+        // during Update, while the selected instance is already borrowed.
+        main.stop_during_update.set(true);
+        page.Navigate("data:text/html,stop").unwrap();
+        page.RunTask().unwrap();
+        assert_eq!(main.stops.get(), 1);
+        assert_eq!(page.LoaderStatus(), loader::LoaderStatus::Stopped);
+        page.Navigate("data:text/html,%3Ctitle%3Eagain%3C/title%3E").unwrap();
+        for _ in 0..100 {
+            page.RunTask().unwrap();
+            if !page.IsLoading() {
+                break;
+            }
+        }
+        assert_eq!(page.Title(), "again");
+        assert!(!page.IsLoading());
+        assert_eq!(main.opens.get(), 4);
+        assert_eq!(main.stops.get(), 1);
+        assert!(!Rc::ptr_eq(&committed.lifecycle, &frame.LifecycleState()));
+        assert!(!committed.lifecycle.IsLoading());
+        assert!(child_log.dropped.get());
+        drop(frame);
+        drop(page);
+        assert!(main.dropped.get());
     });
 }
 

@@ -9,7 +9,10 @@ use layout::values::{FrameEnvironment, OverscrollType, Size, ViewportGeometry};
 use layout::values::{ControlThemeMetrics, IntSize, ScrollbarThemeMetrics};
 use layout::LayoutRegistry;
 pub use document::{engine::IDocumentEngine, DocumentEngine};
-pub use loader::{FrameLoader as FrameLoaderEngine, FrameLoaderQueries, IFrameLoaderEngine};
+pub use loader::{
+    default_loader_engine, FrameLoader as FrameLoaderEngine, FrameLoaderQueries, IFrameLoaderEngine,
+    ILoaderEngine,
+};
 pub use interaction::{embedder::{IInteractionEngine, PageInteractionQueries}, InteractionEngine};
 pub use interaction::embedder::components::{
     InteractionComponents, IEventDispatchEngine, EventDispatchEngine,

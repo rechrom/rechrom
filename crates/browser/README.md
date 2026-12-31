@@ -186,6 +186,7 @@ The names below refer to the public exports of `browser`.
 | Interface | Default implementation |
 | --- | --- |
 | `IFrameLoaderEngine` | `FrameLoaderEngine` |
+| `ILoaderEngine` | `default_loader_engine(fetcher)` returns a boxed instance |
 | `IDocumentEngine` | `DocumentEngine` |
 | `IStyleEngine` | `StyleEngine` |
 | `IStyleInvalidationEngine` | `StyleInvalidationEngine` |
@@ -200,6 +201,15 @@ The names below refer to the public exports of `browser`.
 | `IRasterEngine` | `RasterEngine` |
 | `IVizEngine` | `VizEngine` |
 | `IRendererEngine<T>` | `RendererEngine<B>` for a backend with target `T` |
+
+To retain the built-in frame navigation and client routing, implement
+`PageLoader::attach` and return `FrameLoaderEngine::new(engine, owner, client)`.
+Choose one `Box<dyn ILoaderEngine>` per attachment. A decorator can wrap
+`default_loader_engine(fetcher)`. The selected instance receives the child's
+initial empty document, subsequent navigations, rendering scopes, script
+turns and cancellation. A full `IFrameLoaderEngine` replacement implements
+`InitializeLocalFrameDocument` before the child is published. See the
+[Page example](browser/src/page/layout_output_tests/loader_assembly.rs).
 
 To supply a different engine, implement `browser::IStyleEngine`,
 `browser::ILayoutEngine` or `browser::IPaintEngine` and pass the instance

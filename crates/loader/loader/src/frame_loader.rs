@@ -1,10 +1,10 @@
 //! FrameLoader (core/loader/frame_loader.cc): one per LocalFrame, the main
 //! frame's and every child frame's alike. It owns the frame's one
-//! `LoaderEngine` (its DocumentLoader for the frame's life, replaced
+//! `ILoaderEngine` (its DocumentLoader for the frame's life, replaced
 //! DocumentLoader by DocumentLoader as navigations commit), the provisional
 //! navigation, the parent Document's load-event delay and the frame's
 //! loading state, and talks up only through the frame's `LocalFrameClient`
-//! (core/frame/local_frame_client.h). `LoaderEngine` decides when a commit, a
+//! (core/frame/local_frame_client.h). `ILoaderEngine` decides when a commit, a
 //! resource delivery or a load notification happens; the client does the
 //! frame-owned work it names. Every step goes through the engine's doors
 //! (`Apply` / `Update` / `Query`).
@@ -13,10 +13,6 @@
 //! parent Document, session history publication, the host binding) is data:
 //! a child's `ProvisionalNavigation` carries its owner, and each frame's
 //! client wraps its own embedder binding.
-//!
-//! The `FrameLoaderClient` trait and the free functions at the end of this
-//! file are the previous per-call drive the embedding still uses; they go
-//! once every frame holds a `FrameLoader`.
 use crate::document_loader::{
     DocumentLoadBudget, DocumentLoaderNavigationState, DocumentLoaderStatus, InitialScrollState,
 };
@@ -24,7 +20,7 @@ use crate::navigation_document::ChildFrameOwner;
 use crate::{
     LoaderCommitRequest, LoaderCommittedDocument, LoaderDocumentLifecycleState,
     LoaderDocumentOwners, LoaderDocumentPipeline, LoaderDocumentServices,
-    LoaderDocumentWindowInstallation, LoaderEffect, LoaderEngine, LoaderMutation,
+    LoaderDocumentWindowInstallation, LoaderEffect, LoaderMutation,
     LoaderResourceCompletionScope, LoaderResourceReport, LoaderStatus, LoaderUpdate, ScriptHost,
 };
 use dom::document_base_url::DocumentURLValue;
@@ -53,7 +49,7 @@ use std::{
 // (implemented by the embedding's LocalFrameClientImpl).
 pub trait LocalFrameClient {
     /// Lend the frame's `ScriptHost` (its LocalDOMWindow) for one
-    /// `LoaderEngine::Update` call: a parser-blocking script runs mid-parse
+    /// `ILoaderEngine::Update` call: a parser-blocking script runs mid-parse
     /// in it.
     fn WithScriptHost(&self, run: &mut dyn FnMut(&mut dyn ScriptHost));
     /// document_loader.cc CommitNavigation → InitializeWindow /
@@ -135,7 +131,7 @@ impl ProvisionalNavigation {
 /// core/loader/frame_loader.h: one LocalFrame's loader.
 pub struct FrameLoader {
     /// The frame's DocumentLoader and its commit/resource/load state.
-    engine: RefCell<LoaderEngine>,
+    engine: RefCell<Box<dyn ILoaderEngine>>,
     client: Rc<dyn LocalFrameClient>,
     /// The engine's current DocumentLoader owners, readable while the engine
     /// runs a parser-blocking script (its `RefCell` is then borrowed).
@@ -158,6 +154,9 @@ pub struct FrameLoader {
     committed_document: RefCell<Option<Rc<RefCell<DOM>>>>,
 }
 
+mod assembly;
+pub use assembly::{default_loader_engine, ILoaderEngine};
+
 /// The borrowed read view of a FrameLoader's DocumentLoader. Not available
 /// while the frame's own parser runs a script; the cached owners
 /// (`GetDocumentLoader`, `LifecycleState`, `InitialScrollState`) are.
@@ -174,11 +173,20 @@ impl FrameLoader {
         initial: Rc<RefCell<DOM>>,
         client: Rc<dyn LocalFrameClient>,
     ) -> Rc<Self> {
-        let mut engine = LoaderEngine::new(fetcher, None);
+        Self::new(default_loader_engine(fetcher), initial, client)
+    }
+
+    /// Attach an exclusive loading engine to this frame. The initial DOM is
+    /// bound once, before any navigation or frame client callback.
+    pub fn new(
+        mut engine: Box<dyn ILoaderEngine>,
+        initial: Rc<RefCell<DOM>>,
+        client: Rc<dyn LocalFrameClient>,
+    ) -> Rc<Self> {
         engine
             .Apply(LoaderMutation::BindDocument(initial))
             .expect("binding the initial document cannot fail");
-        let owners = engine.DocumentOwners();
+        let owners = engine.Query().DocumentOwners();
         Rc::new(Self {
             engine: RefCell::new(engine),
             client,
@@ -190,6 +198,16 @@ impl FrameLoader {
             is_loading: Cell::new(false),
             committed_document: RefCell::new(None),
         })
+    }
+
+    /// FrameLoader::Init (frame_loader.cc:251-306). A child has its owner
+    /// policy before the frame publishes its initial empty document.
+    pub fn InitializeLocalFrameDocument(
+        &self,
+        policy: Rc<dom::document_policy::DocumentPolicyFeatureState>,
+    ) -> io::Result<()> {
+        self.Apply(LoaderMutation::InitializeLocalFrameDocument(policy))?;
+        Ok(())
     }
 
     pub fn Client(&self) -> Rc<dyn LocalFrameClient> {
@@ -279,7 +297,7 @@ impl FrameLoader {
     pub fn RunTaskTurn(
         &self,
         milliseconds: f64,
-        pump: impl FnOnce(&mut dyn LoaderDocumentPipeline, usize) -> io::Result<usize>,
+        pump: &mut dyn FnMut(&mut dyn LoaderDocumentPipeline, usize) -> io::Result<usize>,
     ) -> io::Result<()> {
         let _trace = browser_tracing::span("loader", "FrameLoader.RunTaskTurn");
         self.ApplyDeferredStop();
@@ -289,13 +307,9 @@ impl FrameLoader {
         }
         self.BeginTaskTurn(milliseconds);
         let result = self.Advance().and_then(|()| {
-            if self.stop_requested.get() {
-                return Ok(());
-            }
             self.RunScriptTaskTurn(milliseconds, pump).map(|_| ())
         });
         self.EndTaskTurn();
-        self.ApplyDeferredStop();
         result
     }
 
@@ -330,6 +344,9 @@ impl FrameLoader {
     pub fn EndTaskTurn(&self) {
         self.Apply(LoaderMutation::EndTaskTurn)
             .expect("loader input cannot fail");
+        // Both Page's split main-frame turn and a child's RunTaskTurn end
+        // here, including on error. A parser callback may have requested stop.
+        self.ApplyDeferredStop();
     }
 
     /// One navigation step: advance the DocumentLoader (body bytes, parser,
@@ -351,11 +368,12 @@ impl FrameLoader {
     pub fn RunScriptTaskTurn(
         &self,
         milliseconds: f64,
-        pump: impl FnOnce(&mut dyn LoaderDocumentPipeline, usize) -> io::Result<usize>,
+        pump: &mut dyn FnMut(&mut dyn LoaderDocumentPipeline, usize) -> io::Result<usize>,
     ) -> io::Result<bool> {
-        self.engine
-            .borrow_mut()
-            .RunScriptTaskTurn(milliseconds, pump)
+        if self.stop_requested.get() {
+            return Ok(false);
+        }
+        self.engine.borrow_mut().RunScriptTaskTurn(milliseconds, pump)
     }
 
     /// FrameLoader::StopAllLoaders (frame_loader.cc): drop the provisional
@@ -451,11 +469,11 @@ impl FrameLoader {
 
     /// The borrowed read view of the DocumentLoader (status, failure, URL).
     pub fn Query(&self) -> FrameLoaderQuery<'_> {
-        Ref::map(self.engine.borrow(), |engine| engine as &dyn FrameLoaderQueries)
+        Ref::map(self.engine.borrow(), |engine| engine.Query())
     }
 
     /// Whether this host task turn may still deliver a resource completion
-    /// (`LoaderQuery::HasResourceCompletionAllowance`). A lifecycle the
+    /// (`FrameLoaderQueries::HasResourceCompletionAllowance`). A lifecycle the
     /// loader itself is driving (script run from its own turn) keeps the
     /// turn's allowance.
     pub fn HasResourceCompletionAllowance(&self) -> bool {
@@ -535,11 +553,11 @@ impl FrameLoader {
     fn Apply(&self, mutation: LoaderMutation) -> io::Result<Vec<LoaderEffect>> {
         let mut engine = self.engine.borrow_mut();
         let effects = engine.Apply(mutation);
-        *self.owners.borrow_mut() = engine.DocumentOwners();
+        *self.owners.borrow_mut() = engine.Query().DocumentOwners();
         effects
     }
 
-    /// `LoaderEngine::Update` with the client's `ScriptHost` lent for the
+    /// `ILoaderEngine::Update` with the client's `ScriptHost` lent for the
     /// call. The engine stays borrowed only inside it.
     fn Update(&self, update: LoaderUpdate<'_>) -> io::Result<Vec<LoaderEffect>> {
         let mut update = Some(update);
@@ -738,7 +756,7 @@ impl FrameLoader {
                 engine
                     .Apply(LoaderMutation::Stop)
                     .expect("stopping a navigation cannot fail");
-                *self.owners.borrow_mut() = engine.DocumentOwners();
+                *self.owners.borrow_mut() = engine.Query().DocumentOwners();
             }
             Err(_) => self.stop_requested.set(true),
         }
@@ -749,207 +767,6 @@ impl FrameLoader {
             self.StopEngine();
         }
     }
-}
-
-/// The frame side of a `LoaderEngine` effect (Blink LocalFrameClient plus the
-/// frame-owned steps of DocumentLoader::CommitNavigation), driven by the free
-/// functions below. Superseded by `LocalFrameClient`, owned by each frame's
-/// `FrameLoader`; it goes once the embedding holds a `FrameLoader` per frame.
-pub trait FrameLoaderClient {
-    /// Lend the frame's `ScriptHost` for one `LoaderEngine::Update` call (a
-    /// parser-blocking script runs mid-parse in it).
-    fn WithScriptHost(&mut self, run: &mut dyn FnMut(&mut dyn ScriptHost));
-    /// document_loader.cc CommitNavigation → InitializeWindow /
-    /// InstallNewDocument: install the Document this commit creates (if it
-    /// creates one) and its Window; returns the script executor the
-    /// committed Window selected.
-    fn InstallNewDocument(
-        &mut self,
-        request: &LoaderCommitRequest,
-    ) -> io::Result<Option<LoaderDocumentWindowInstallation>>;
-    /// DocumentLoader::CommitNavigation's URL publication
-    /// (DispatchDidCommitLoad for the frame).
-    fn CommitURL(&mut self, url: &str);
-    /// DocumentLoader::InitializeWindow's navigation state: the committed
-    /// HistoryItem and the Window's Navigation API.
-    fn InitializeWindowNavigation(&mut self, loader: Rc<DocumentLoaderNavigationState>);
-    /// The committed Document's parser services (DocumentLoader::
-    /// StartLoadingResponse hands the body to this Document's parser).
-    fn PrepareDocumentServices(&mut self, document_url: &str) -> LoaderDocumentServices;
-    /// Deliver resource completions within `allowance`.
-    fn UpdateDocumentResources(
-        &mut self,
-        allowance: usize,
-        drain_render_blocking_styles: bool,
-    ) -> io::Result<LoaderResourceReport>;
-    /// LocalFrameClient::DispatchDidFinishLoad.
-    fn DidFinishLoad(&mut self);
-    /// LocalFrameClient::DispatchDidFailLoad.
-    fn DidFailLoad(&mut self, message: &str);
-}
-
-/// `LoaderEngine::Update` with the client's `ScriptHost` lent for the call.
-pub fn UpdateWithClient<C: FrameLoaderClient + ?Sized>(
-    engine: &mut LoaderEngine,
-    client: &mut C,
-    update: LoaderUpdate<'_>,
-) -> io::Result<Vec<LoaderEffect>> {
-    let mut update = Some(update);
-    let mut result = None;
-    client.WithScriptHost(&mut |host| {
-        result = Some(engine.Update(host, update.take().expect("one Update per lent ScriptHost")));
-    });
-    result.expect("the frame client lends its ScriptHost")
-}
-
-/// document_loader.cc CommitNavigation, in its order for every frame:
-/// InstallNewDocument, then (for a navigation commit) URL publication and
-/// InitializeWindow's navigation state, then the parser services.
-fn CommitNavigation<C: FrameLoaderClient + ?Sized>(
-    client: &mut C,
-    request: LoaderCommitRequest,
-) -> io::Result<LoaderCommittedDocument> {
-    let installation = client.InstallNewDocument(&request)?;
-    if request.commit_url {
-        client.CommitURL(&request.url);
-        client.InitializeWindowNavigation(request.owners.navigation.clone());
-    }
-    let services = client.PrepareDocumentServices(&request.url);
-    Ok(LoaderCommittedDocument {
-        installation,
-        services,
-    })
-}
-
-/// Route one batch of `LoaderEngine` effects. A commit or resource request is
-/// answered in the same task and the engine resumes, preserving Chromium's
-/// single-task order; everything else is a notification.
-pub fn RouteLoaderEffects<C: FrameLoaderClient + ?Sized>(
-    engine: &mut LoaderEngine,
-    client: &mut C,
-    mut effects: Vec<LoaderEffect>,
-) -> io::Result<()> {
-    loop {
-        let mut resume = false;
-        for effect in effects {
-            match effect {
-                LoaderEffect::CommitNavigation(request) => {
-                    let committed = CommitNavigation(client, request)?;
-                    engine.Apply(LoaderMutation::DocumentCommitted(committed))?;
-                    resume = true;
-                }
-                LoaderEffect::UpdateDocumentResources {
-                    allowance,
-                    drain_render_blocking_styles,
-                } => {
-                    let report =
-                        client.UpdateDocumentResources(allowance, drain_render_blocking_styles)?;
-                    engine.Apply(LoaderMutation::DocumentResourcesUpdated(report))?;
-                    resume = true;
-                }
-                LoaderEffect::LoadFinished => client.DidFinishLoad(),
-                _ => {}
-            }
-        }
-        if !resume {
-            return Ok(());
-        }
-        effects = UpdateWithClient(engine, client, LoaderUpdate::Advance)?;
-    }
-}
-
-/// One loader step of a frame's task turn: advance the engine (body bytes,
-/// parser, resources, load completion), route its effects, and report a
-/// failure through the frame's client (DocumentLoader::LoadFailed →
-/// LocalFrameClient::DispatchDidFailLoad).
-pub fn AdvanceLoader<C: FrameLoaderClient + ?Sized>(
-    engine: &mut LoaderEngine,
-    client: &mut C,
-) -> io::Result<()> {
-    let result = match UpdateWithClient(engine, client, LoaderUpdate::Advance) {
-        Ok(effects) => RouteLoaderEffects(engine, client, effects),
-        Err(error) => Err(error),
-    };
-    if let Err(error) = &result {
-        if let Some(message) = RecordLoadFailure(engine, error) {
-            client.DidFailLoad(&message);
-        }
-    }
-    result
-}
-
-/// Record a navigation failure on the engine; returns the message the
-/// frame's client reports when the engine turns it into a load failure.
-pub fn RecordLoadFailure(engine: &mut LoaderEngine, error: &io::Error) -> Option<String> {
-    match engine
-        .Apply(LoaderMutation::Fail {
-            kind: error.kind(),
-            message: error.to_string(),
-        })
-        .expect("recording a navigation failure cannot fail")
-        .pop()
-    {
-        Some(LoaderEffect::LoadFailed(message)) => Some(message),
-        _ => None,
-    }
-}
-
-/// One host task turn of a frame's loader: the turn's admission budget, the
-/// navigation step, the loader-owned module script work (`pump` runs the
-/// document pipeline's module steps in its realm) and the end of the turn.
-pub fn RunLoaderTaskTurn<C: FrameLoaderClient + ?Sized>(
-    engine: &mut LoaderEngine,
-    client: &mut C,
-    milliseconds: f64,
-    pump: impl FnOnce(&mut dyn LoaderDocumentPipeline, usize) -> io::Result<usize>,
-) -> io::Result<()> {
-    engine
-        .Apply(LoaderMutation::BeginTaskTurn { milliseconds })
-        .expect("loader input cannot fail");
-    AdvanceLoader(engine, client)?;
-    engine.RunScriptTaskTurn(milliseconds, pump)?;
-    engine
-        .Apply(LoaderMutation::EndTaskTurn)
-        .expect("loader input cannot fail");
-    Ok(())
-}
-
-/// FrameLoader::DetachDocumentLoader before the frame's next navigation
-/// reuses its loader (keeping the previous history item), then the frame's
-/// current Document bound as the one the commit replaces.
-pub fn PrepareForNavigation(
-    engine: &mut LoaderEngine,
-    current: Rc<std::cell::RefCell<dom::DOM>>,
-) -> io::Result<()> {
-    engine
-        .Apply(LoaderMutation::PrepareForDocumentNavigation)
-        .expect("loader input cannot fail");
-    engine.Apply(LoaderMutation::BindDocument(current)).map(|_| ())
-}
-
-/// An embedding-supplied body for the frame's bound Document
-/// (DocumentLoader::CommitData over a body the frame already has): request
-/// the commit for the current URL, then parse `source` to completion in one
-/// blocking turn.
-pub fn ParseSuppliedDocument<C: FrameLoaderClient + ?Sized>(
-    engine: &mut LoaderEngine,
-    client: &mut C,
-    source: &str,
-    chunk_size: usize,
-    token_budget: usize,
-) -> io::Result<()> {
-    let effects = engine.Apply(LoaderMutation::PrepareSuppliedDocument)?;
-    RouteLoaderEffects(engine, client, effects)?;
-    UpdateWithClient(
-        engine,
-        client,
-        LoaderUpdate::ParseSuppliedDocument {
-            source,
-            chunk_size,
-            token_budget,
-        },
-    )
-    .map(|_| ())
 }
 
 /// FrameLoader::StartNavigation's request for a frame-owner child navigation:
@@ -1012,42 +829,4 @@ pub fn AboutDocumentSource(
         .Node(node)
         .FindAttribute("srcdoc")
         .map_or_else(String::new, |attribute| attribute.value.clone()))
-}
-
-/// Start a child frame's navigation (FrameLoader::StartNavigation →
-/// DocumentLoader::StartLoading). An about: URL commits synchronously with a
-/// supplied body (`about_source` reads it: the owner's srcdoc or empty) and
-/// finishes its load in this task; any other URL starts the network load,
-/// which later task turns advance.
-pub fn StartChildFrameNavigation<C: FrameLoaderClient + ?Sized>(
-    engine: &mut LoaderEngine,
-    client: &mut C,
-    navigation: &FrameOwnerNavigation,
-    about_source: impl FnOnce(&str) -> io::Result<String>,
-) -> io::Result<()> {
-    let request = ChildFrameDocumentRequest(navigation);
-    let url = request.url.clone();
-    if !url.starts_with("about:") {
-        engine.Apply(LoaderMutation::Open {
-            request,
-            budget: DocumentLoadBudget::default(),
-        })?;
-        return Ok(());
-    }
-    let source = about_source(&url)?;
-    engine.Apply(LoaderMutation::AdmitSuppliedDocumentRequest(request))?;
-    let committed = engine.Apply(LoaderMutation::CommitURL(url))?;
-    RouteLoaderEffects(engine, client, committed)?;
-    UpdateWithClient(
-        engine,
-        client,
-        LoaderUpdate::ParseSuppliedDocument {
-            source: &source,
-            chunk_size: 4096,
-            token_budget: 4096,
-        },
-    )?;
-    UpdateWithClient(engine, client, LoaderUpdate::FinishSuppliedStyleSheets)?;
-    let finished = UpdateWithClient(engine, client, LoaderUpdate::FinishSuppliedLoad)?;
-    RouteLoaderEffects(engine, client, finished)
 }

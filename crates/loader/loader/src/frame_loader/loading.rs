@@ -3,7 +3,9 @@
 use super::*;
 
 /// Shared status view for the duration of one loader read.
-pub trait FrameLoaderQueries {
+pub trait FrameLoaderQueries: 'static {
+    fn DocumentOwners(&self) -> LoaderDocumentOwners;
+    fn HasResourceCompletionAllowance(&self) -> bool;
     fn IsLoading(&self) -> bool;
     fn Status(&self) -> LoaderStatus;
     fn BodyProgress(&self) -> f64;
@@ -16,41 +18,13 @@ pub trait FrameLoaderQueries {
     fn HasPendingRenderBlockingStyleSheets(&self) -> bool;
 }
 
-impl FrameLoaderQueries for LoaderEngine {
-    fn IsLoading(&self) -> bool {
-        self.Query().IsLoading()
-    }
-    fn Status(&self) -> LoaderStatus {
-        self.Query().Status()
-    }
-    fn BodyProgress(&self) -> f64 {
-        self.Query().BodyProgress()
-    }
-    fn LoaderStatus(&self) -> DocumentLoaderStatus {
-        self.Query().LoaderStatus()
-    }
-    fn HasCommittedDocument(&self) -> bool {
-        self.Query().HasCommittedDocument()
-    }
-    fn LoadingFailure(&self) -> Option<&str> {
-        self.Query().LoadingFailure()
-    }
-    fn CurrentURL(&self) -> &str {
-        self.Query().CurrentURL()
-    }
-    fn ImageDownloadResult(&self, id: &crate::ImageDownloadId) -> crate::ImageDownloadResult {
-        self.Query().ImageDownloadResult(id)
-    }
-    fn Resources(&self) -> Rc<ResourceFetcher> {
-        self.Query().Resources()
-    }
-    fn HasPendingRenderBlockingStyleSheets(&self) -> bool {
-        self.Query().HasPendingRenderBlockingStyleSheets()
-    }
-}
-pub type FrameLoaderQuery<'a> = Ref<'a, dyn FrameLoaderQueries + 'a>;
+pub type FrameLoaderQuery<'a> = Ref<'a, dyn FrameLoaderQueries>;
 
 pub trait IFrameLoaderEngine: 'static {
+    fn InitializeLocalFrameDocument(
+        &self,
+        policy: Rc<dom::document_policy::DocumentPolicyFeatureState>,
+    ) -> io::Result<()>;
     fn Client(&self) -> Rc<dyn LocalFrameClient>;
     fn SetWakeCallback(&self, callback: URLWakeCallback);
     fn EnableDiagnosticReadAhead(&self, scripting: bool);
@@ -103,6 +77,13 @@ pub trait IFrameLoaderEngine: 'static {
 }
 
 impl IFrameLoaderEngine for FrameLoader {
+    fn InitializeLocalFrameDocument(
+        &self,
+        policy: Rc<dom::document_policy::DocumentPolicyFeatureState>,
+    ) -> io::Result<()> {
+        FrameLoader::InitializeLocalFrameDocument(self, policy)
+    }
+
     #[inline]
     fn Client(&self) -> Rc<dyn LocalFrameClient> {
         FrameLoader::Client(self)
