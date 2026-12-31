@@ -3,6 +3,9 @@ name = "style_match"
 version = "0.0.1"
 edition = "2021"
 
+[features]
+inspector = []
+
 [dependencies]
 style_values = { path = "../../base/style_values" }
 style_variables = { path = "../style_variables" }
