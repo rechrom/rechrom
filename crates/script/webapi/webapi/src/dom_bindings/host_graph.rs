@@ -552,6 +552,19 @@ impl HostObjectTraceSource for DOMHostGraph {
         if let Some(abort) = self.window_store.get() {
             abort.WeakKeysReleased(ids);
         }
+        // The runtime filters stale generations and live wrappers before
+        // calling Released, outside GC. Detached nodes reachable through
+        // e.g. MutationRecord::removedNodes still have a traced cell.
+        if let Ok(mut owner) = self.document.try_borrow_mut() {
+            let document = owner.GetDocumentMut();
+            if let Some(stream) = self.streams.borrow().get(&document.RootHandle()) {
+                for &id in ids {
+                    if document.ReleaseTextContentChild(stream, id) {
+                        self.pending.borrow_mut().push(C::Retire { id });
+                    }
+                }
+            }
+        }
         // DOM storage stays with DOM. Binding records and listener metadata
         // can retire after their owner cell dies, outside collector callbacks.
         // The Window is never collected while its realm lives: its listeners

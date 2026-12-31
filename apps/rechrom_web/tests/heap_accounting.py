@@ -63,6 +63,19 @@ def check(browser, url):
                     '<a href="#target" style="position:fixed;inset:0;display:block">Link</a>' +
                     '<p id="target">Heap accounting</p><script>' +
                     '(async () => { const el = document.getElementById("target");' +
+                    'const box = document.createElement("div"); box.hidden = true; document.body.appendChild(box);' +
+                    'box.textContent = "held"; const held = box.firstChild; box.textContent = "held";' +
+                    'if (box.firstChild !== held) throw new Error("identical unobserved text");' +
+                    'box.textContent = "record";' +
+                    'const watcher = new MutationObserver(() => {}); watcher.observe(box, {childList:true});' +
+                    'box.textContent = "record"; const records = watcher.takeRecords(); watcher.disconnect();' +
+                    'const active = box.firstChild; box.textContent = "record";' +
+                    'if (records.length !== 1 || records[0].addedNodes[0] !== active || box.firstChild === active)' +
+                    '  throw new Error("child-list replacement");' +
+                    'const walker = document.createTreeWalker(box); walker.nextNode();' +
+                    'box.textContent = "static"; const snapshot = new StaticRange({' +
+                    '  startContainer:box.firstChild, startOffset:0, endContainer:box.firstChild, endOffset:1});' +
+                    'box.textContent = "iterator"; const iterator = document.createNodeIterator(box.firstChild);' +
                     'const record = await new Promise(resolve => {' +
                     '  const observer = new MutationObserver(records => resolve(records[0]));' +
                     '  observer.observe(el, {attributes: true}); el.setAttribute("data-ready", "yes");' +
@@ -76,6 +89,26 @@ def check(browser, url):
                     'document.title = "Edited fixture";' +
                     'const text = el.firstChild;' +
                     'for (let i = 0; i < 256; ++i) text.replaceData(0, text.length, "a".repeat(4092) + String(1000+i));' +
+                    // Transient registrations hold removed descendants until
+                    // delivery even when the observer receives no records.
+                    'watcher.observe(box, {subtree:true, attributes:true});' +
+                    'for (let i = 0; i < 32; ++i) box.textContent = "t".repeat(4092) + String(1000+i);' +
+                    'await Promise.resolve(); watcher.disconnect();' +
+                    'for (let i = 32; i < 248; ++i) box.textContent = "b".repeat(4092) + String(1000+i);' +
+                    // Force a LayoutObject for the last replacements. The
+                    // old Text can outlive its wrapper until layout detaches.
+                    'box.hidden = false; box.style.cssText = "width:80px;white-space:nowrap;overflow:hidden";' +
+                    'for (let i = 248; i < 256; ++i) {' +
+                    '  box.textContent = "b".repeat(4092) + String(1000+i); void box.offsetWidth;' +
+                    '}' +
+                    'const removed = records[0].removedNodes[0];' +
+                    'if (held.parentNode || held.data !== "held" || removed === active || removed.data !== "record" ||' +
+                    '    walker.currentNode.data !== "record" || snapshot.startContainer.data !== "static" ||' +
+                    '    iterator.root.data !== "iterator" || box.childNodes.length !== 1)' +
+                    '  throw new Error("retained Text lost");' +
+                    'box.appendChild(held); box.appendChild(removed);' +
+                    'if (box.lastChild !== removed || !box.textContent.endsWith("1255heldrecord"))' +
+                    '  throw new Error("reinserted text");' +
                     'let remaining = 4096; channel.port1.onmessage = () => {' +
                     '  if (--remaining > 0) channel.port2.postMessage(1);' +
                     '}; channel.port2.postMessage(1);' +
@@ -116,7 +149,8 @@ def check(browser, url):
             const owned = (node, name) => node.name === name ? node.bytes ?? node.totalBytes :
                 (node.children ?? []).reduce((total, child) => total + owned(child, name), 0);
             const owners = browser.children.filter(c => c.name === 'Page').map(p => ({
-                id: p.id, title: p.title, text: owned(p, 'CharacterData'), body: owned(p, 'ResponseBody'),
+                id: p.id, title: p.title, dom: owned(p, 'DOM'), text: owned(p, 'CharacterData'),
+                body: owned(p, 'ResponseBody'),
                 source: owned(p, 'SourceMetadata'), rules: owned(p, 'ParsedRules'),
                 strings: owned(p, 'BlinkString'), projection: owned(p, 'CSSOM'),
                 fragments: owned(p, 'FragmentPaint'), bindings: owned(p, 'HostFunctions'),
@@ -179,9 +213,11 @@ def check(browser, url):
             p.id === id && p.title === 'Edited fixture')""", arg=content["id"])
         edited = page.evaluate("sample()")
         current, = [p for p in edited["owners"] if p["id"] == content["id"]]
-        # One 4096-unit replacement needs 8 KiB of UTF-16 and its rendering
-        # text. Keeping all 256 revisions would retain more than 2 MiB.
+        # Both the in-place edit and the replacement retain the current
+        # 4096-unit text. Also bound DOM growth to catch empty arena slots
+        # accumulating even if the old strings themselves were released.
         assert 0 < current["text"] - content["text"] < 64 * 1024, (content, current)
+        assert current["dom"] - content["dom"] < 128 * 1024, (content, current)
         # Close during a bounded message chain. Each delivery schedules only
         # one more task, keeping the port busy without growing its queue.
         page.locator("canvas").focus()

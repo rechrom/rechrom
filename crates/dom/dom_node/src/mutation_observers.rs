@@ -60,6 +60,9 @@ pub(crate) struct MutationObservers {
         foundation::IdMap<usize, HashMap<(usize, MutationObserverId), std::rc::Rc<MutationObserverOptions>>>,
     transient_nodes: HashMap<(usize, MutationObserverId), HashSet<usize>>,
     targets: HashMap<MutationObserverId, HashSet<usize>>,
+    // Document::HasMutationObservers (document.h:1295-1298) stays true
+    // after disconnect, independently of the active registration counts.
+    has_observers: bool,
     types: [usize; 3],
     record_sink: Option<std::rc::Weak<dyn MutationRecordSink>>,
 }
@@ -70,6 +73,7 @@ impl Default for MutationObservers {
             transient: foundation::IdMap::new(),
             transient_nodes: HashMap::new(),
             targets: HashMap::new(),
+            has_observers: false,
             types: [0; 3],
             record_sink: None,
         }
@@ -187,6 +191,7 @@ impl PersistentDocument {
         }
         self.ClearTransientMutationRegistration(node, id);
         let registry = &mut self.mutation_observers;
+        registry.has_observers = true;
         registry.Count(&options, true);
         if let Some(old) = registry
             .nodes
@@ -219,6 +224,15 @@ impl PersistentDocument {
                 registry.Count(&old, false);
             }
         }
+    }
+
+    pub(crate) fn HasMutationObservers(&self) -> bool {
+        self.mutation_observers.has_observers
+    }
+
+    pub(crate) fn HasMutationRegistration(&self, node: usize) -> bool {
+        self.mutation_observers.nodes.contains_key(&node)
+            || self.mutation_observers.transient.contains_key(&node)
     }
 
     pub fn HasMutationObserversOfType(&self, kind: MutationType) -> bool {
@@ -258,6 +272,14 @@ impl PersistentDocument {
             .record_sink
             .as_ref()
             .and_then(|sink| sink.upgrade());
+        // MutationObserverRegistration::Trace (mutation_observer_registration.cc:
+        // 142-147) retains detached subtree roots even for attributes-only
+        // observers, which receive no childList record for this removal.
+        if !registrations.is_empty() && !self.mutation_observers.transient.contains_key(&child) {
+            if let Some(sink) = &sink {
+                sink.SetTransientNodeRoot(self.Node(child).Id(), true);
+            }
+        }
         for ((origin, id), options) in registrations {
             self.mutation_observers
                 .transient
@@ -287,6 +309,13 @@ impl PersistentDocument {
                 registrations.remove(&(origin, id));
                 if registrations.is_empty() {
                     self.mutation_observers.transient.remove(&node);
+                    // ClearTransientRegistrations (cc:84-98) releases the last
+                    // registration independently of any delivered record.
+                    if let Some(sink) = self.mutation_observers.record_sink.as_ref()
+                        .and_then(std::rc::Weak::upgrade)
+                    {
+                        sink.SetTransientNodeRoot(self.Node(node).Id(), false);
+                    }
                 }
             }
         }
@@ -393,6 +422,7 @@ pub struct CapturedMutationRecord {
     pub data: CapturedMutationData,
 }
 pub trait MutationRecordSink {
+    fn SetTransientNodeRoot(&self, node: u64, rooted: bool);
     fn Activate(&self, observer: MutationObserverId);
     /// Must only retain immutable records and enqueue delivery. No synchronous
     /// callback or DOM query is allowed while the source mutation holds DOM.

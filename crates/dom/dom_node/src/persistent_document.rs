@@ -780,6 +780,7 @@ pub struct DOMNode {
     // being built by a parser; Element::BeginParsingChildren clears it and
     // Element::FinishParsingChildren sets it again.
     is_finished_parsing_children: bool,
+    text_content_child: bool,
     // Node::layout_object_ (node.h): written only by the LayoutTreeBuilder.
     layout_object: crate::element_rare_data::LayoutObjectSlot,
     // Element::GetElementRareData (element.h): allocated on first write, with
@@ -1634,6 +1635,12 @@ pub struct PersistentDocument {
     focusgroup_features: dom_values::focusgroup_flags::FocusgroupFeatures,
     unload_started: std::cell::Cell<bool>,
     arena: Vec<DOMNode, memory_allocator::MemoryAllocator>,
+    // Only a collected textContent child can leave a vacant slot. Node ids
+    // are never recycled. Keep the original direct lookup until allocation
+    // order diverges from arena order, then index only the displaced ids.
+    free_text_slots: Vec<usize, MemoryAllocator>,
+    released_layout_text: Vec<usize, MemoryAllocator>,
+    displaced_nodes: HashMap<u64, usize, TrustedIdentityBuildHasher, MemoryAllocator>,
     // cpp: TreeScope::elements_by_id_. Connected document and shadow tree
     // scopes own the live ID membership. Duplicate IDs remain an unordered
     // set here; the uncommon ordered query walks only to order those matches,
@@ -1998,6 +2005,9 @@ impl PersistentDocument {
             attribute_allocator: allocator.child("Attributes"),
             style_allocator: allocator.child("ResolvedStyle"),
             arena: Vec::new_in(allocator.clone()),
+            free_text_slots: Vec::new_in(allocator.clone()),
+            released_layout_text: Vec::new_in(allocator.clone()),
+            displaced_nodes: HashMap::with_hasher_in(Default::default(), allocator.clone()),
             tree_scope_elements_by_id: Default::default(),
             named_item_counts: HashMap::new(),
             slots_by_name: Default::default(),
@@ -3460,7 +3470,7 @@ impl PersistentDocument {
         attributes: Vec<DOMAttribute>,
     ) -> usize {
         let units = self.ShareCharacterData(&data.encode_utf16().collect::<Vec<_>>());
-        self.AllocateWithData(node_type, namespace, name, data, attributes, units)
+        self.AllocateWithData(node_type, namespace, name, data, attributes, units, false)
     }
 
     fn ShareCharacterData(&self, units: &[u16]) -> CharacterData {
@@ -3475,6 +3485,7 @@ impl PersistentDocument {
         data: String,
         attributes: Vec<DOMAttribute>,
         units: CharacterData,
+        text_content_child: bool,
     ) -> usize {
         self.BumpCollectionMembershipRevision();
         if foundation::WEB_MODULES.svg.is_some() && node_type == DOMNodeType::kElement
@@ -3482,7 +3493,12 @@ impl PersistentDocument {
         {
             self.has_svg_use_elements = true;
         }
-        let index = self.arena.len();
+        let index = if text_content_child {
+            debug_assert_eq!(node_type, DOMNodeType::kText);
+            self.free_text_slots.pop().unwrap_or(self.arena.len())
+        } else {
+            self.arena.len()
+        };
         let id = self.next_id;
         self.next_id += 1;
         let owner_document_handle = (node_type != DOMNodeType::kDocument).then(|| crate::Node {
@@ -3520,7 +3536,7 @@ impl PersistentDocument {
             DOMAttributeUTF16::new(attr, None, None, &self.attribute_allocator)
         }));
         self.character_data_utf16.insert(id, units);
-        self.arena.push(DOMNode {
+        let node = DOMNode {
             id,
             node_type,
             class,
@@ -3581,9 +3597,19 @@ impl PersistentDocument {
             selector_identifier_revision: self.collection_membership_revision,
             selector_subtree_revision: self.collection_membership_revision,
             is_finished_parsing_children: true,
+            text_content_child,
             layout_object: Default::default(),
             element_rare_data: std::cell::OnceCell::new(),
-        });
+        };
+        if index == self.arena.len() {
+            self.arena.push(node);
+        } else {
+            debug_assert_eq!(self.arena[index].id, 0);
+            self.arena[index] = node;
+        }
+        if id != index as u64 + 1 {
+            self.displaced_nodes.insert(id, index);
+        }
         if node_type == DOMNodeType::kDocument {
             self.document_metadata.entry(id).or_default();
         }
@@ -3969,6 +3995,9 @@ impl PersistentDocument {
             .unwrap_or_else(|| self.ShareCharacterData(&[]))
     }
     pub fn CreateTextUTF16(&mut self, units: &[u16]) -> usize {
+        self.AllocateTextUTF16(units, false)
+    }
+    pub(crate) fn AllocateTextUTF16(&mut self, units: &[u16], text_content_child: bool) -> usize {
         self.AllocateWithData(
             DOMNodeType::kText,
             DOMNamespace::kNone,
@@ -3976,6 +4005,7 @@ impl PersistentDocument {
             String::from_utf16_lossy(units),
             Vec::new(),
             self.ShareCharacterData(units),
+            text_content_child,
         )
     }
     pub fn CreateText(&mut self, data: String) -> usize {
@@ -4001,6 +4031,7 @@ impl PersistentDocument {
             String::from_utf16_lossy(units),
             Vec::new(),
             self.ShareCharacterData(units),
+            false,
         )
     }
     pub fn CreateCDATASectionUTF16(&mut self, units: &[u16]) -> usize {
@@ -4172,7 +4203,7 @@ impl PersistentDocument {
             value_state,
         } = original;
         let units = original_units.unwrap_or_else(|| self.ShareCharacterData(&data.encode_utf16().collect::<Vec<_>>()));
-        let clone = self.AllocateWithData(kind, namespace, name, data, attributes, units);
+        let clone = self.AllocateWithData(kind, namespace, name, data, attributes, units, false);
         self.VTTElementCloned(vtt, clone);
         self.arena[clone].tag_qname = tag;
         self.arena[clone].attribute_utf16 = self.attribute_allocator.adopt_vec(attribute_utf16);
@@ -9033,28 +9064,73 @@ impl PersistentDocument {
         text.into()
     }
 
-    pub fn SetTextContentUTF16(&mut self, node: usize, data: &[u16]) {
-        if matches!(
-            self.arena[node].node_type,
-            DOMNodeType::kText | DOMNodeType::kComment | DOMNodeType::kProcessingInstruction
-        ) {
-            self.ReplaceDataUTF16(node, 0, self.CharacterDataUTF16(node).len(), data)
-                .expect("character data owner");
-            return;
+    // Text::Create (text.cc:56-61), Node::Trace (node.cc:3882-3890).
+    // Unlinking alone does not imply death. Only release synthesized Text
+    // after the document's tracing owner reports the last reference gone.
+    pub fn ReleaseTextContentChild(
+        &mut self,
+        stream: &crate::node_references::NodeReferenceQueue,
+        id: u64,
+    ) -> bool {
+        // Other live tracing owners and native editing queues can still
+        // retain this node independently of the reporting graph.
+        let mut observers = self.node_reference_observers.iter().filter(|q| q.strong_count() > 0);
+        if self.editing_mutations.is_some()
+            || !observers.next().is_some_and(|q| std::ptr::eq(q.as_ptr(), stream))
+            || observers.next().is_some()
+        {
+            return false;
         }
-        assert!(matches!(
-            self.arena[node].node_type,
-            DOMNodeType::kElement | DOMNodeType::kDocumentFragment
-        ));
-        let children = self.arena[node].children.clone();
-        for child in children {
-            self.Remove(child);
+        let Some(index) = self.FindNodeById(id) else {
+            return false;
+        };
+        if !self.arena[index].text_content_child || !self.CanReleaseText(index) {
+            return false;
         }
-        if !data.is_empty() {
-            let child = self.CreateTextUTF16(data);
-            self.AppendChild(node, child);
+        self.arena[index].text_content_child = false;
+        if self.arena[index].layout_object.Get().is_null() {
+            self.ReclaimText(index);
+        } else {
+            // ContainerNode::RemoveBetween (container_node.cc:1039-1065)
+            // detaches layout before unlinking. Our layout owner consumes
+            // the recorded detachment on the next layout-tree update.
+            self.released_layout_text.push(index);
+        }
+        true
+    }
+
+    fn CanReleaseText(&self, index: usize) -> bool {
+        self.arena[index].parent.is_none()
+            && self.ManuallyAssignedSlot(index).is_none()
+            && !self.HasMutationRegistration(index)
+            && !self.IsRangeBoundaryContainer(index)
+    }
+
+    pub fn DidDetachLayoutTrees(&mut self) {
+        while let Some(index) = self.released_layout_text.pop() {
+            if self.arena[index].layout_object.Get().is_null() && self.CanReleaseText(index) {
+                self.ReclaimText(index);
+            }
         }
     }
+
+    fn ReclaimText(&mut self, index: usize) {
+        let id = self.arena[index].id;
+        // RemoveResolvedStyle queued editing facts for this id. No
+        // LayoutObject can read them after its Text is collected.
+        self.style_state.editing_input_nodes.remove(&id);
+        self.arena[index].id = 0;
+        self.arena[index].data =
+            AllocatedString::new_in(String::new(), &self.character_data_allocator);
+        self.character_data_utf16.remove(&id);
+        self.displaced_nodes.remove(&id);
+        self.free_text_slots.push(index);
+    }
+
+    pub fn SetTextContentUTF16(&mut self, node: usize, data: &[u16]) {
+        crate::tree_mutation::SetTextContent(self, node, data);
+    }
+
     pub fn DescendantTextUTF16(&self, node: usize) -> Rc<[u16]> {
         fn append(document: &PersistentDocument, node: usize, result: &mut Vec<u16>) {
             for &child in &document.arena[node].children {
@@ -9070,28 +9146,7 @@ impl PersistentDocument {
         result.into()
     }
     pub fn SetTextContent(&mut self, node: usize, data: String) {
-        if matches!(
-            self.arena[node].node_type,
-            DOMNodeType::kText | DOMNodeType::kComment | DOMNodeType::kProcessingInstruction
-        ) {
-            let units = data.encode_utf16().collect::<Vec<_>>();
-            self.ReplaceDataUTF16(node, 0, self.CharacterDataUTF16(node).len(), &units)
-                .expect("character data owner");
-            return;
-        }
-        if !matches!(
-            self.arena[node].node_type,
-            DOMNodeType::kElement | DOMNodeType::kDocumentFragment
-        ) {
-            invalid_argument("text content requires a character or container node");
-        }
-        let children = self.arena[node].children.clone();
-        for child in children {
-            self.Remove(child);
-        }
-        if !data.is_empty() {
-            self.AppendText(node, &data);
-        }
+        self.SetTextContentUTF16(node, &data.encode_utf16().collect::<Vec<_>>());
     }
 
     // cpp: dom/document.cc:267-278
@@ -11053,11 +11108,16 @@ impl PersistentDocument {
 
     // cpp: dom/document.cc:335-349
     pub fn FindNodeById(&self, id: u64) -> Option<usize> {
-        if id == 0 || id > self.arena.len() as u64 {
+        if id == 0 || id >= self.next_id {
             return None;
         }
-        let index = id as usize - 1;
-        (self.arena[index].id == id).then_some(index)
+        if id <= self.arena.len() as u64 {
+            let index = id as usize - 1;
+            if self.arena[index].id == id {
+                return Some(index);
+            }
+        }
+        self.displaced_nodes.get(&id).copied()
     }
 
     // cpp: html_map_element.cc:61-76; html_area_element.cc:193-198.
@@ -12982,10 +13042,11 @@ impl PersistentDocument {
         let connected = (0..self.arena.len())
             .filter(|&i| self.IsConnectedToDocument(i))
             .count();
+        let arena_nodes = self.arena.len() - self.free_text_slots.len();
         DOMMemoryDiagnostics {
-            arena_nodes: self.arena.len(),
+            arena_nodes,
             connected_nodes: connected,
-            detached_nodes: self.arena.len() - connected,
+            detached_nodes: arena_nodes - connected,
             arena_slot_capacity_bytes: self.arena.capacity() * std::mem::size_of::<DOMNode>(),
         }
     }
@@ -12995,6 +13056,9 @@ impl PersistentDocument {
         use crate::node_references::{NodeReferenceChange as C, NodeReferenceQueue};
         let queue = Rc::new(NodeReferenceQueue::default());
         for (index, node) in self.arena.iter().enumerate() {
+            if node.id == 0 {
+                continue;
+            }
             queue.push(C::Object {
                 id: node.id,
                 document_root: index == self.root,
@@ -13040,6 +13104,7 @@ impl PersistentDocument {
             }
         }
     }
+    /// Upper bound for arena indices. Vacant slots have no node id.
     pub fn NodeCount(&self) -> usize {
         self.arena.len()
     }

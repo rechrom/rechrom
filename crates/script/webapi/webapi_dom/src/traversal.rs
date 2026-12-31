@@ -169,11 +169,13 @@ pub fn CreateTreeWalker(
     filter: Option<JavaScriptFunction>,
 ) -> IDLResult<HostObjectRef> {
     RootIndex(document, root)?;
-    let walker = TreeWalkerOwner {
+    let walker = Rc::new(TreeWalkerOwner {
         base: NodeIteratorBase::new(root.id, what_to_show, filter),
         current: Cell::new(root.id),
-    };
-    Ok(store.Wrap("TreeWalker", Rc::new(walker)))
+    });
+    let wrapper = store.Wrap("TreeWalker", walker.clone());
+    store.TraceNodes(wrapper.id, &walker.TracedNodes());
+    Ok(wrapper)
 }
 
 /// One generated TreeWalker member on wrapper `receiver`.
@@ -475,7 +477,12 @@ pub fn CreateNodeIterator(
         base: NodeIteratorBase::new(root.id, what_to_show, filter),
         iterator: document.CreateNodeIterator(index),
     };
-    Ok(store.Wrap("NodeIterator", Rc::new(iterator)))
+    let wrapper = store.Wrap("NodeIterator", Rc::new(iterator));
+    // The reference and candidate stay in the root subtree:
+    // NodeIterator::NodeWillBeRemoved adjusts both before unlinking
+    // (node_iterator.cc:129-132,202-207).
+    store.TraceNodes(wrapper.id, &[root.id]);
+    Ok(wrapper)
 }
 
 /// One generated NodeIterator member on wrapper `receiver`.
@@ -603,7 +610,14 @@ pub fn DispatchTraversal(
                 walker,
                 filter,
             };
-            DispatchTreeWalker(&mut binding, operation, member, arguments)
+            // TreeWalker::Trace (tree_walker.cc:251-255) retains current_
+            // even after it leaves root_. Update the edge when it moves.
+            let previous = binding.walker.current.get();
+            let result = DispatchTreeWalker(&mut binding, operation, member, arguments);
+            if binding.walker.current.get() != previous {
+                store.TraceNodes(receiver, &binding.walker.TracedNodes());
+            }
+            result
         }
         "NodeIterator" => {
             let iterator = match NativeOf::<NodeIteratorOwner>(store, receiver) {

@@ -34,7 +34,7 @@ use crate::persistent_document::{DOMNodeType, PersistentDocument};
 pub struct Node {
     // The owner: the Document arena that allocated the node.
     pub(crate) arena_id: u64,
-    // The node's id in that arena (index + 1; 0 is never a node).
+    // The monotonic id in that arena. Zero never names a node.
     pub(crate) node_id: u64,
 }
 

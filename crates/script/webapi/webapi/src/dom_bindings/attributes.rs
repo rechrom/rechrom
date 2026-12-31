@@ -352,8 +352,8 @@ impl DOMJavaScriptBindings {
         // implements: V8Node::HasInstance / V8HTMLElement::HasInstance read
         // the wrapper's own WrapperTypeInfo chain (wrapper_type_info.h
         // WrapperTypeInfo::IsSubclass), never every other kind of object.
-        // A node's wrapper id is its arena id (`FindNodeById` accepts only
-        // 1..=arena length); every other wrapper id of these bindings comes
+        // A node's wrapper id is its monotonic id in the Document arena.
+        // Every other wrapper id of these bindings comes
         // from a disjoint range (the global is 0, WebGL wrappers count from
         // 1 << 60, collections, records, CSSOM and Window-store wrappers
         // from 1 << 62, bound Events from 1 << 63), so no receiver-keyed

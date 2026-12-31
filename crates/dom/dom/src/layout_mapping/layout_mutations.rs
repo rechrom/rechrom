@@ -120,6 +120,7 @@ impl DOMLayoutMutations for DOM {
                     }
                 }
             }));
+            self.GetDocumentMut().DidDetachLayoutTrees();
         }
         // LayoutObjects read editing facts (Node::IsEditable,
         // CanStartSelection) on their live node; nothing is copied to Layout.

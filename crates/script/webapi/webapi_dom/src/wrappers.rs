@@ -17,6 +17,8 @@ pub trait DOMWrapperStore {
     /// A new wrapper of generated interface `interface` whose native owner
     /// is `object` ([NewObject] results and constructors).
     fn Wrap(&self, interface: &'static str, object: Rc<dyn Any>) -> HostObjectRef;
+    /// Publish the DOM nodes kept alive by this wrapper's Member fields.
+    fn TraceNodes(&self, owner: u64, nodes: &[u64]);
     /// The native owner of wrapper `id`, if it has one.
     fn Native(&self, id: u64) -> Option<Rc<dyn Any>>;
 }

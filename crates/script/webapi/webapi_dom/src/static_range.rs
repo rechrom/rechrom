@@ -31,7 +31,11 @@ impl StaticRangeOwner {
 /// StaticRange::Create(const EphemeralRange&) (static_range.cc:20-27): the
 /// StaticRange of a native range (InputEvent.getTargetRanges).
 pub fn CreateStaticRange(store: &dyn DOMWrapperStore, range: DOMStaticRange) -> HostObjectRef {
-    store.Wrap("StaticRange", Rc::new(StaticRangeOwner { range }))
+    // StaticRange::Trace (static_range.cc:81-85) retains both containers.
+    let range = Rc::new(StaticRangeOwner { range });
+    let wrapper = store.Wrap("StaticRange", range.clone());
+    store.TraceNodes(wrapper.id, &range.TracedNodes());
+    wrapper
 }
 
 /// One generated StaticRange / NodeRange / AbstractRange member on wrapper

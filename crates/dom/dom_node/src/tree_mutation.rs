@@ -221,23 +221,12 @@ pub fn ApplyMutation(
             }
         }
         DOMMutationType::kSetTextContent => {
-            // ContainerNode::RemoveChildren (container_node.cc:1105-1125):
-            // one focus step for the container, children only.
-            tree.RemoveFocusedElementOfSubtree(target, true);
-            let children = tree.Read(|d| {
-                if matches!(
-                    d.Node(target).Type(),
-                    DOMNodeType::kElement | DOMNodeType::kDocumentFragment
-                ) {
-                    d.Node(target).Children().to_vec()
-                } else {
-                    Vec::new()
-                }
-            });
-            for child in children {
-                tree.DetachChild(child);
+            if let Some(units) = &mutation.utf16_value {
+                SetTextContent(&mut tree, target, units);
+            } else {
+                let units = mutation.value.encode_utf16().collect::<Vec<_>>();
+                SetTextContent(&mut tree, target, &units);
             }
-            tree.Write(|d| d.ApplyTextContentMutation(target, mutation));
         }
         DOMMutationType::kSetInnerHTML => {
             let (target, fragment) = tree.Write(|d| parse_fragment(d, mutation))?;
@@ -726,12 +715,123 @@ fn MovedByFocusListener() -> DOMMutationError {
                   moved in a 'blur' event handler?",
     }
 }
-impl PersistentDocument {
-    fn ApplyTextContentMutation(&mut self, target: usize, mutation: &DOMMutation) {
-        if let Some(units) = &mutation.utf16_value {
-            self.SetTextContentUTF16(target, units);
-        } else {
-            self.SetTextContent(target, mutation.value.clone());
+
+/// Node::setTextContent (node.cc:2427-2459). Both native and shared
+/// mutations must decide whether to replace before detaching any child.
+pub(crate) fn SetTextContent(tree: &mut impl TreeMutation, target: usize, units: &[u16]) {
+    match tree.Read(|d| d.Node(target).Type()) {
+        DOMNodeType::kText | DOMNodeType::kComment | DOMNodeType::kProcessingInstruction => {
+            tree.Write(|d| {
+                let len = d.CharacterDataUTF16Slice(target).len();
+                d.ReplaceDataUTF16(target, 0, len, units)
+                    .expect("character data owner");
+            });
+            return;
         }
+        DOMNodeType::kElement | DOMNodeType::kDocumentFragment => {}
+        _ => panic!("text content requires a character or container node"),
+    }
+    if !units.is_empty() && tree.Read(|d| {
+        let &[child] = d.Node(target).Children() else {
+            return false;
+        };
+        !d.HasMutationObservers()
+            && d.Node(child).Type() == DOMNodeType::kText
+            && d.CharacterDataUTF16Slice(child) == units
+    }) {
+        return;
+    }
+
+    // ContainerNode::RemoveChildren (container_node.cc:1105-1125).
+    // The focus step can re-enter script and change the children.
+    tree.RemoveFocusedElementOfSubtree(target, true);
+    let removed = tree.Read(|d| d.Node(target).Children().to_vec());
+    if removed.is_empty() && units.is_empty() {
+        return;
+    }
+    // One ChildListMutationScope covers both removal and insertion.
+    let scope = tree.Read(|d| {
+        d.HasMutationObserversOfType(crate::mutation_observers::MutationType::ChildList)
+            .then(|| d.SuppressCapturedChildListMutations(target))
+    });
+    for &child in &removed {
+        tree.DetachChild(child);
+    }
+    tree.Write(|d| {
+        let added = (!units.is_empty()).then(|| d.AllocateTextUTF16(units, true));
+        if let Some(child) = added {
+            d.AppendChild(target, child);
+        }
+        if let Some(scope) = scope {
+            drop(scope);
+            d.CaptureChildListMutation(target, added.as_slice(), &removed, None, None);
+        }
+    });
+}
+
+#[cfg(test)]
+mod text_content_tests {
+    use super::*;
+    use crate::persistent_document::DOMNamespace;
+
+    #[test]
+    fn collected_text_reuses_storage_but_never_identity() {
+        let mut owner = DOM::new().WithoutEditingMutationQueue();
+        let d = owner.GetDocumentMut();
+        let stream = d.SubscribeNodeReferences();
+        let parent = d.CreateElementDefault(DOMNamespace::kHTML, "div".into());
+        d.AppendChild(d.Root(), parent);
+        d.SetTextContent(parent, "old".into());
+        let slot = d.Node(parent).Children()[0];
+        let old = d.NodeHandle(slot);
+        stream.TakeChanges();
+        assert!(!d.ReleaseTextContentChild(&stream, old.Id()));
+        d.SetTextContent(parent, "new".into());
+        stream.TakeChanges();
+        assert_eq!(d.Node(slot).Data(), "old");
+        let other = d.SubscribeNodeReferences();
+        assert!(!d.ReleaseTextContentChild(&stream, old.Id()));
+        drop(other);
+        assert!(d.ReleaseTextContentChild(&stream, old.Id()));
+        assert_eq!(old.Index(d), None);
+        assert!(!d.StyleState().editing_input_nodes.contains(&old.Id()));
+
+        let capacity = d.NodeCount();
+        d.SetTextContent(parent, "third".into());
+        assert_eq!(d.NodeCount(), capacity);
+        assert_eq!(d.Node(parent).Children(), &[slot]);
+        let current = d.NodeHandle(slot);
+        assert_ne!(old, current);
+        assert_eq!(current.Index(d), Some(slot));
+        assert_eq!(old.Index(d), None);
+        assert!(!d.ReleaseTextContentChild(&stream, old.Id()));
+
+        // A subsequent ordinary allocation is displaced too. It must not
+        // alias either the original or the recycled Text.
+        let next = d.NextNodeId();
+        let element = d.CreateElementDefault(DOMNamespace::kHTML, "span".into());
+        assert_eq!(d.FindNodeById(next), Some(element));
+        assert_eq!(d.FindNodeById(current.Id()), Some(slot));
+        assert_eq!(d.FindNodeById(old.Id()), None);
+    }
+
+    #[test]
+    fn text_content_compares_code_units_and_removes_empty_text() {
+        let mut owner = DOM::new();
+        let d = owner.GetDocumentMut();
+        let parent = d.CreateElementDefault(DOMNamespace::kHTML, "div".into());
+        d.SetTextContentUTF16(parent, &[0xd800]);
+        let first = d.Node(parent).Children()[0];
+        d.SetTextContentUTF16(parent, &[0xd800]);
+        assert_eq!(d.Node(parent).Children(), &[first]);
+        d.SetTextContentUTF16(parent, &[0xd801]);
+        let second = d.Node(parent).Children()[0];
+        assert_ne!(first, second);
+        assert_eq!(d.CharacterDataUTF16Slice(first), &[0xd800]);
+        assert_eq!(d.CharacterDataUTF16Slice(second), &[0xd801]);
+        d.SetTextContentUTF16(second, &[]);
+        assert_eq!(d.Node(parent).Children(), &[second]);
+        d.SetTextContent(parent, String::new());
+        assert!(d.Node(parent).Children().is_empty());
     }
 }

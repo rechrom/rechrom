@@ -19,7 +19,10 @@ function bytes(value, index = unit) {
 function mb(value) { return bytes(value, 0) + ' MB'; }
 function signed(value) { return value === 0 ? '—' : (value > 0 ? '+' : '−') + bytes(Math.abs(value)); }
 function text(element, value) {
-  if (element.textContent !== value) element.textContent = value;
+  if (element.textContent === value) return;
+  const node = element.firstChild;
+  if (node && node.nodeType === 3 && !node.nextSibling) node.data = value;
+  else element.textContent = value;
 }
 function add(parent, tag, cls) {
   const el = document.createElement(tag);

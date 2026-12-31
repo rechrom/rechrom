@@ -145,6 +145,13 @@ impl<S: DOMObjectStore> DOMWrapperStore for S {
             id: NativeObjectStore::EnsureObject(self, native),
         }
     }
+    fn TraceNodes(&self, owner: u64, nodes: &[u64]) {
+        use javascript::javascript_runtime::HostObjectTraceChange;
+        self.Publish(vec![HostObjectTraceChange::ReferenceList {
+            owner,
+            targets: nodes.into(),
+        }]);
+    }
     fn Native(&self, id: u64) -> Option<Rc<dyn Any>> {
         NativeOfStore::<NativeDOMObject>(self, id).map(|native| native.object.clone())
     }

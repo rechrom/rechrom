@@ -509,6 +509,16 @@ impl PersistentDocument {
         InsertNode(self, range, node_id)
     }
 
+    // Range::Trace (range.cc:1906-1911). A live Range can acquire a
+    // boundary in an already detached Text.
+    // RangeNodeWillBeRemoved only moves boundaries present at unlink time.
+    pub(crate) fn IsRangeBoundaryContainer(&self, node: usize) -> bool {
+        self.ranges.iter().filter_map(|range| range.upgrade()).any(|range| {
+            let range = range.borrow();
+            range.start.container == node || range.end.container == node
+        })
+    }
+
     // Range::NodeWillBeRemoved, before the canonical parent links change.
     pub(crate) fn RangeNodeWillBeRemoved(&self, child: usize) {
         if self.ranges.is_empty() {

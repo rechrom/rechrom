@@ -73,6 +73,7 @@ pub trait NativeMutationObserverFactory {
 }
 
 const MUTATION_RECORD_ROOT: u64 = 6;
+const TRANSIENT_REGISTRATION_ROOT: u64 = 15;
 struct MutationRoots {
     // A delivered record can itself live in the graph's Window wrapper
     // store. Keep its nodes rooted while that graph exists, without making
@@ -609,6 +610,11 @@ impl DOMNativeMutationObservers {
     }
 }
 impl MutationRecordSink for DOMNativeMutationObservers {
+    fn SetTransientNodeRoot(&self, node: u64, rooted: bool) {
+        if let Some(graph) = self.roots.graph.as_ref().and_then(Weak::upgrade) {
+            graph.SetRoot(node, TRANSIENT_REGISTRATION_ROOT, rooted);
+        }
+    }
     fn Activate(&self, id: MutationObserverId) {
         self.Queue(id);
     }
