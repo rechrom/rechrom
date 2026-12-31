@@ -2556,14 +2556,12 @@ impl LayoutObject {
     }
 
     pub fn ListLayout(&self) -> &dyn super::layout_object_factory_set::IListLayoutEngine {
-        unsafe { self.FactorySet().as_ref() }.and_then(|set| set.list.as_deref()).unwrap_or_else(|| {
-            std::panic::panic_any(foundation::UnsupportedLayout::new("list layout module is not installed"))
-        })
+        self.ObjectEngines().List()
     }
 
     pub fn UpdateListMarkerText(&mut self) {
         let factories = unsafe { self.FactorySet().as_ref() }.expect("list item factory");
-        factories.list.as_deref().expect("list layout module").UpdateMarkerText(self);
+        factories.List().UpdateMarkerText(self);
     }
 
     /// The owning tree keeps this immutable set alive through object destruction.

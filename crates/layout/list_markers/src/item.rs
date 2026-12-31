@@ -7,9 +7,9 @@ use layout_base::internal::layout_object::{LayoutObjectClass, StyleChangeContext
 use layout_style::style::computed_style::ComputedStyle;
 use layout_style::style::style_difference::StyleDifference;
 
-use crate::layout_inline_list_item::LayoutInlineListItem;
-use crate::list_item_ordinal::ListItemOrdinal;
-use crate::list_marker::ListMarker;
+use crate::inline_item::LayoutInlineListItem;
+use crate::ordinal::ListItemOrdinal;
+use crate::marker::ListMarker;
 
 // cpp: layoutng_list/layout_list_item.h:15-18,60-61
 #[repr(C)]
@@ -24,6 +24,9 @@ impl LayoutListItem {
         let mut flow = LayoutBlockFlow::new(element);
         flow.SetRuntimeClass(LayoutObjectClass::ListItem);
         flow.SetInline(false);
+        // core/layout/list/layout_list_item.cc:14-18.
+        flow.SetConsumesSubtreeChangeNotification();
+        flow.RegisterSubtreeChangeListenerOnDescendants(true);
         Self {
             flow,
             ordinal: ListItemOrdinal::new(),
@@ -31,29 +34,19 @@ impl LayoutListItem {
     }
 
     // cpp: layoutng_list/layout_list_item.h:20-23
-    pub fn Ordinal(&mut self) -> &mut ListItemOrdinal {
-        &mut self.ordinal
+    pub fn Ordinal(&self) -> &ListItemOrdinal {
+        &self.ordinal
     }
 
     // cpp: layoutng_list/layout_list_item.h:27-31
     // To<Element>(GetNode())->PseudoElementLayoutObject(kPseudoIdMarker).
     pub fn Marker(&self) -> *mut LayoutObject {
-        crate::list_marker::MarkerLayoutObject(self.GetNode())
+        crate::marker::MarkerLayoutObject(self.GetNode())
     }
 
     // cpp: layoutng_list/layout_list_item.cc:17-20
     pub fn WillBeDestroyed(&mut self) {
         self.flow.WillBeDestroyed();
-    }
-
-    // cpp: layoutng_list/layout_list_item.cc:22-25
-    pub fn InsertedIntoTree(&mut self) {
-        self.flow.InsertedIntoTree();
-    }
-
-    // cpp: layoutng_list/layout_list_item.cc:27-30
-    pub fn WillBeRemovedFromTree(&mut self) {
-        self.flow.WillBeRemovedFromTree();
     }
 
     // cpp: layoutng_list/layout_list_item.cc:32-40
@@ -78,7 +71,14 @@ impl LayoutListItem {
     }
 
     // cpp: layoutng_list/layout_list_item.cc:48-49
-    pub fn SubtreeDidChange(&mut self) {}
+    // core/layout/list/layout_list_item.cc:85-90.
+    pub fn SubtreeDidChange(&mut self) {
+        let marker = self.Marker();
+        let list_marker = ListMarker::GetMut(marker);
+        if !list_marker.is_null() {
+            unsafe { &mut *list_marker }.UpdateMarkerContentIfNeeded(unsafe { &mut *marker });
+        }
+    }
 
     // cpp: layoutng_list/layout_list_item.h:36-36
     // cpp: layoutng_list/layout_list_item.cc:51-53

@@ -79,7 +79,7 @@ pub mod registry {
         algorithm_forward::{GridItems, GridLanesSizingSubtreeRequest, GridLanesSubgriddedItemsRequest},
         block_node::BlockNode, constraint_space::ConstraintSpace,
         inline_node::InlineNode, layout_block_flow::LayoutBlockFlow,
-        layout_input_node::LayoutInputNode, table_node::TableNode,
+        layout_input::LiveNode, layout_input_node::LayoutInputNode, table_node::TableNode,
         layout_box_model_object::LayoutBoxModelObject, layout_input::{SvgShapeData, SvgImagePaintData},
         layout_object_builder::{LayoutObjectTree, PaintInputUpdate, PaintResourceFacts},
         svg_character_data::SvgCharacterData,
@@ -149,7 +149,7 @@ pub mod registry {
     pub use form_controls::{FormLayoutEngine, Register as RegisterForms};
     pub use fieldset_layout::{FieldsetLayoutEngine, Register as RegisterFieldset};
     pub use replaced_layout::{Register as RegisterReplaced, ReplacedLayoutEngine};
-    pub use layout_algo_list::registration::Register as RegisterList;
+    pub use list_markers::{ListLayoutEngine, Register as RegisterList};
 
     #[cfg(feature = "inline_layout")]
     pub use layout_algo_inline::registration::Register as RegisterInline;
@@ -548,6 +548,8 @@ pub struct LayoutOptions {
     pub flex: Option<std::sync::Arc<dyn registry::IFlexLayoutEngine>>,
     /// One instance creates grid boxes, measures them and lays them out.
     pub grid: Option<std::sync::Arc<dyn registry::IGridLayoutEngine>>,
+    /// List items, their markers and the ordinals read by editing.
+    pub list: Option<std::sync::Arc<dyn registry::IListLayoutEngine>>,
     /// Text controls, their inner editors and intrinsic control sizes.
     pub forms: Option<std::sync::Arc<dyn registry::IFormLayoutEngine>>,
     /// Fieldset boxes, legend placement, measurement and layout.
@@ -572,6 +574,7 @@ impl Default for LayoutOptions {
             paint: Some(std::sync::Arc::new(registry::LayoutPaintEngine::default())),
             flex: Some(std::sync::Arc::new(registry::FlexLayoutEngine)),
             grid: Some(std::sync::Arc::new(registry::GridLayoutEngine)),
+            list: Some(std::sync::Arc::new(registry::ListLayoutEngine)),
             forms: Some(std::sync::Arc::new(registry::FormLayoutEngine)),
             fieldset: Some(std::sync::Arc::new(registry::FieldsetLayoutEngine)),
             replaced: Some(std::sync::Arc::new(registry::ReplacedLayoutEngine)),
@@ -598,7 +601,7 @@ impl Default for LayoutOptions {
 /// 6. `layout_algo_float::registration::Register`
 /// 7. the optional `IFormLayoutEngine` and `IFieldsetLayoutEngine` instances
 /// 8. the optional `IReplacedLayoutEngine` instance
-/// 9. `layout_algo_list::registration::Register`
+/// 9. the optional `IListLayoutEngine` instance
 /// 10. the embedding's optional `ISvgLayoutEngine` instance
 /// 11. the embedding's geometry services
 /// 12. only with feature `inline_layout`: `layout_algo_inline`'s
@@ -637,7 +640,9 @@ pub fn CreateLayoutRegistry(options: LayoutOptions) -> LayoutRegistry {
     if let Some(replaced) = options.replaced {
         registry::RegisterReplaced(&mut registry, replaced);
     }
-    registry::RegisterList(&mut registry);
+    if let Some(list) = options.list {
+        registry::RegisterList(&mut registry, list);
+    }
     registry.objects.svg = options.svg;
     registry.geometry = options.geometry;
     #[cfg(feature = "inline_layout")]

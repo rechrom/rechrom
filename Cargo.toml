@@ -43,7 +43,7 @@ members = [
     "crates/layout/svg/layout_algo_svg_text_attributes",
     "crates/base/icu",
     "crates/layout/layout_algo_inline",
-    "crates/layout/layout_algo_list",
+    "crates/layout/list_markers",
     "crates/layout/layout_algo_out_of_flow",
     "crates/dom/cssom",
     "crates/style/style_model",

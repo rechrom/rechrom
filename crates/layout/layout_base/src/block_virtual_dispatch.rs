@@ -1695,6 +1695,12 @@ pub extern "Rust" fn DispatchLayoutObjectInsertedIntoTree(object: *mut LayoutObj
             .FieldsetInsertedIntoTree(unsafe { &mut *object.cast::<LayoutBlockFlow>() });
     } else {
         unsafe { &mut *object }.InsertedIntoTreeBase();
+        // core/layout/list/layout_list_item.cc:28-32 and
+        // core/layout/list/layout_inline_list_item.cc:33-41.
+        if matches!(class(object), LayoutObjectClass::ListItem | LayoutObjectClass::InlineListItem) {
+            let item = unsafe { &*object };
+            item.ListLayout().ItemInsertedOrRemoved(item);
+        }
     }
 }
 
@@ -1714,6 +1720,12 @@ pub extern "Rust" fn DispatchLayoutObjectWillBeRemovedFromTree(object: *mut Layo
             .SvgTextWillBeRemovedFromTree(unsafe { &mut *object.cast::<LayoutBlockFlow>() });
     } else {
         unsafe { &mut *object }.WillBeRemovedFromTreeBase();
+        // core/layout/list/layout_list_item.cc:34-38 and
+        // core/layout/list/layout_inline_list_item.cc:33-41.
+        if matches!(class(object), LayoutObjectClass::ListItem | LayoutObjectClass::InlineListItem) {
+            let item = unsafe { &*object };
+            item.ListLayout().ItemInsertedOrRemoved(item);
+        }
     }
 }
 

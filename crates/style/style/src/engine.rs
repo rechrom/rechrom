@@ -49,7 +49,6 @@ use dom::{
 };
 use foundation::LifecycleInvalidation;
 use foundation::{AtomicString, DisplayAdjustmentContext, Persistent, TrustedIdentityHashMap};
-use layout_style::css::white_space::EWhiteSpace;
 use layout_style::style::{
     computed_style::{ComputedStyle, ComputedStyleBuilder, ComputedStyleDifference},
     computed_style_constants::{PseudoId, PseudoIdFlags},

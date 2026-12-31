@@ -10,6 +10,7 @@ const INTERNAL: &[&str] = &[
     "layout_algo_",
     "fieldset_layout",
     "form_controls",
+    "list_markers",
     "flex_layout",
     "grid_layout",
     "replaced_layout",

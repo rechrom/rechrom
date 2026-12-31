@@ -278,6 +278,7 @@ impl PersistentDocument {
                 layout_style::style::computed_style::ComputedStyleBuilder::from_style(style);
             builder.SetDisplay(style_values::EDisplay::kInline);
             builder.SetStyleType(PseudoId::kPseudoIdMarker);
+            builder.AdjustStyleForMarker(style);
             let owner = Persistent::from_ptr(builder.TakeStyle().cast_mut());
             self.EnsureGeneratedPseudoElement(parent, PseudoId::kPseudoIdMarker, owner);
         } else {

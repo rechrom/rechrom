@@ -3158,7 +3158,6 @@ dependencies = [
  "layout_algo_block",
  "layout_algo_float",
  "layout_algo_inline",
- "layout_algo_list",
  "layout_algo_multicol",
  "layout_algo_out_of_flow",
  "layout_algo_svg",
@@ -3166,6 +3165,7 @@ dependencies = [
  "layout_geometry",
  "layout_style",
  "layout_style_paint",
+ "list_markers",
  "memory_allocator",
  "paint_input_types",
  "replaced_layout",
@@ -3215,18 +3215,6 @@ dependencies = [
  "layout_style",
  "style_values",
  "text_break",
-]
-
-[[package]]
-name = "layout_algo_list"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
- "font_engine",
- "foundation",
- "layout_base",
- "layout_style",
- "style_values",
 ]
 
 [[package]]
@@ -3427,6 +3415,19 @@ name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
+
+[[package]]
+name = "list_markers"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "font_engine",
+ "foundation",
+ "layout_base",
+ "layout_geometry",
+ "layout_style",
+ "style_values",
+]
 
 [[package]]
 name = "litemap"

@@ -10,8 +10,8 @@ use layout_base::internal::layout_object::{
 use layout_style::style::computed_style::ComputedStyle;
 use layout_style::style::style_difference::StyleDifference;
 
-use crate::list_item_ordinal::ListItemOrdinal;
-use crate::list_marker::ListMarker;
+use crate::ordinal::ListItemOrdinal;
+use crate::marker::ListMarker;
 
 // cpp: layoutng_list/layout_inline_list_item.h:13-44
 #[repr(C)]
@@ -41,8 +41,8 @@ impl LayoutInlineListItem {
     }
 
     // cpp: layoutng_list/layout_inline_list_item.h:18-21
-    pub fn Ordinal(&mut self) -> &mut ListItemOrdinal {
-        &mut self.ordinal_
+    pub fn Ordinal(&self) -> &ListItemOrdinal {
+        &self.ordinal_
     }
 
     // cpp: layoutng_list/layout_inline_list_item.h:29-29
@@ -59,24 +59,10 @@ impl LayoutInlineListItem {
         "LayoutInlineListItem"
     }
 
-    // cpp: layoutng_list/layout_inline_list_item.h:35-35
-    // cpp: layoutng_list/layout_inline_list_item.cc:33-36
-    pub fn InsertedIntoTree(&mut self) {
-        self.inline_.InsertedIntoTree();
-        ListItemOrdinal::ItemInsertedOrRemoved(self as *const Self as *const LayoutObject);
-    }
-
-    // cpp: layoutng_list/layout_inline_list_item.h:36-36
-    // cpp: layoutng_list/layout_inline_list_item.cc:38-41
-    pub fn WillBeRemovedFromTree(&mut self) {
-        self.inline_.WillBeRemovedFromTree();
-        ListItemOrdinal::ItemInsertedOrRemoved(self as *const Self as *const LayoutObject);
-    }
-
     // cpp: layoutng_list/layout_inline_list_item.h:25-25
     // cpp: layoutng_list/layout_inline_list_item.cc:43-46
     pub fn Marker(&self) -> *mut LayoutObject {
-        crate::list_marker::MarkerLayoutObject(self.GetNode())
+        crate::marker::MarkerLayoutObject(self.GetNode())
     }
 
     // cpp: layoutng_list/layout_inline_list_item.h:26-26

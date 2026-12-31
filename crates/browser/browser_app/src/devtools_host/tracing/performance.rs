@@ -24,7 +24,7 @@ fn performance_owner<'a>(name: &'a str, category: &'a str) -> &'a str {
     if matches!(
         prefix,
         "layout_invalidation" | "layout_reuse" | "layout_fragment" | "layout_commit"
-            | "fieldset_layout" | "form_controls" | "flex_layout" | "grid_layout" | "replaced_layout" | "table_layout" | "table_row" | "table_section"
+            | "fieldset_layout" | "form_controls" | "list_markers" | "flex_layout" | "grid_layout" | "replaced_layout" | "table_layout" | "table_row" | "table_section"
     ) || prefix.strip_prefix("layout_algo_").is_some_and(|suffix| {
         !suffix.is_empty()
             && suffix
@@ -358,6 +358,10 @@ mod tests {
         assert_eq!(
             performance_owner("form_controls.IntrinsicInlineSize", "layout"),
             "form_controls"
+        );
+        assert_eq!(
+            performance_owner("list_markers.PositionOutsideMarker", "layout"),
+            "list_markers"
         );
         for name in ["fieldset_layout", "flex_layout", "grid_layout", "replaced_layout", "table_layout", "table_row", "table_section"] {
             assert_eq!(performance_owner(&format!("{name}.Layout"), "layout"), name);

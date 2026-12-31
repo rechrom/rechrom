@@ -1,6 +1,8 @@
 //! A host can supply one stateful package for construction, sizing and layout.
 #[cfg(feature = "inline_layout")]
 mod forms;
+#[cfg(feature = "inline_layout")]
+mod list;
 use super::*;
 use layout::object::LayoutReplaced;
 use layout::registry::{

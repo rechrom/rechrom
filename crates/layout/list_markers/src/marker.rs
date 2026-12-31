@@ -1,8 +1,14 @@
 #![allow(non_snake_case)]
 
-use foundation::{keywords, AtomicString, LayoutUnit};
+use foundation::{
+    keywords, AtomicString, LayoutUnit, PhysicalRect, PhysicalSize, TextDirection,
+    ToLineWritingMode, WritingDirectionMode,
+};
 use layout_base::internal::layout_input::LiveNode;
 use layout_base::internal::layout_object::{LayoutObject, LayoutObjectFromNode};
+use layout_geometry::geometry::{
+    logical_rect::LogicalRect, writing_mode_converter::WritingModeConverter,
+};
 use layout_style::style::computed_style::ComputedStyle;
 use layout_style::style::computed_style_constants::PseudoId;
 
@@ -15,9 +21,9 @@ pub(crate) fn MarkerLayoutObject(list_item: Option<LiveNode<'_>>) -> *mut Layout
         .map_or(std::ptr::null_mut(), LayoutObjectFromNode)
 }
 
-use crate::layout_inside_list_marker::LayoutInsideListMarker;
-use crate::layout_list_item::LayoutListItem;
-use crate::layout_outside_list_marker::LayoutOutsideListMarker;
+use crate::inside::LayoutInsideListMarker;
+use crate::item::LayoutListItem;
+use crate::outside::LayoutOutsideListMarker;
 
 // cpp: layoutng_list/list_marker.h:70-72
 pub enum ListStyleCategory {
@@ -167,6 +173,38 @@ impl ListMarker {
         self.GetContentChild(marker)
     }
 
+    // core/layout/list/list_marker.cc:159-215. Preserve this port's
+    // existing built-in counter representations at the point where the
+    // tree builder needs the generated text, including its suffix.
+    pub fn MarkerText(node: LiveNode<'_>, style: &ComputedStyle) -> String {
+        let Some(kind) = (unsafe { style.ListStyleType().Get().as_ref() }) else {
+            return String::new();
+        };
+        if kind.IsString() {
+            return kind.GetStringValue().Utf8();
+        }
+        let name = kind.GetCounterStyleName().Utf8();
+        match name.as_str() {
+            "none" => return String::new(),
+            "circle" => return "○ ".into(),
+            "square" => return "■ ".into(),
+            "disc" => return "• ".into(),
+            _ => {}
+        }
+        let value = crate::ordinal::ValueDuringAttachment(node);
+        if value > 0 && matches!(name.as_str(), "lower-alpha" | "lower-latin") {
+            let mut text = String::new();
+            let mut current = value;
+            while current > 0 {
+                current -= 1;
+                text.insert(0, (b'a' + (current % 26) as u8) as char);
+                current /= 26;
+            }
+            return format!("{text}. ");
+        }
+        format!("{value}. ")
+    }
+
     // cpp: core/layout/list/list_marker.cc:147-157
     // The marker's text child content is written by the DOM's
     // LayoutTreeBuilder (MarkerText's string); this resolves the text type
@@ -182,7 +220,10 @@ impl ListMarker {
 
     /// The MarkerTextType ListMarker::MarkerText returns for these styles
     /// (core/layout/list/list_marker.cc:159-215).
-    fn MarkerTextTypeFor(marker_style: &ComputedStyle, list_item_style: &ComputedStyle) -> MarkerTextType {
+    fn MarkerTextTypeFor(
+        marker_style: &ComputedStyle,
+        list_item_style: &ComputedStyle,
+    ) -> MarkerTextType {
         if !marker_style.ContentBehavesAsNormal() || list_item_style.GeneratesMarkerImage() {
             return MarkerTextType::kNotText;
         }
@@ -197,7 +238,11 @@ impl ListMarker {
     /// Classify the marker's text when its object is created over an
     /// already-built text child (UpdateMarkerContentIfNeeded followed by
     /// UpdateMarkerText, list_marker.cc:147-157,267-335).
-    pub fn ResolveMarkerTextType(&mut self, marker_style: &ComputedStyle, list_item_style: &ComputedStyle) {
+    pub fn ResolveMarkerTextType(
+        &mut self,
+        marker_style: &ComputedStyle,
+        list_item_style: &ComputedStyle,
+    ) {
         self.marker_text_type_ = Self::MarkerTextTypeFor(marker_style, list_item_style);
     }
 
@@ -251,6 +296,49 @@ impl ListMarker {
         )
     }
 
+    // core/layout/list/list_marker.cc:429-460. The primary font and line
+    // writing mode determine the shape independently of any fallback runs.
+    pub fn RelativeSymbolMarkerRect(
+        style: &ComputedStyle,
+        list_style: &AtomicString,
+        width: LayoutUnit,
+    ) -> PhysicalRect {
+        let Some(font) = (unsafe { style.GetFont().as_ref() }) else {
+            return PhysicalRect::default();
+        };
+        let Some(data) = (unsafe { font.PrimaryFont().as_ref() }) else {
+            return PhysicalRect::default();
+        };
+        let ascent = data.GetFontMetrics().Ascent();
+        let rect = if *list_style == *keywords::kDisclosureOpen
+            || *list_style == *keywords::kDisclosureClosed
+        {
+            let size = Self::WidthOfSymbol(style, list_style);
+            LogicalRect::from_units(
+                LayoutUnit::default(),
+                LayoutUnit::from_signed(ascent) - size,
+                size,
+                size,
+            )
+        } else {
+            let size = LayoutUnit::from_signed((ascent * 2 / 3 + 1) / 2);
+            LogicalRect::from_units(
+                LayoutUnit::from_signed(1),
+                LayoutUnit::from_signed(3 * (ascent - ascent * 2 / 3) / 2),
+                size,
+                size,
+            )
+        };
+        WritingModeConverter::new(
+            WritingDirectionMode::new(
+                ToLineWritingMode(style.GetWritingMode()),
+                TextDirection::kLtr,
+            ),
+            PhysicalSize::new(width, rect.size.inline_size),
+        )
+        .ToPhysicalRect(rect)
+    }
+
     // cpp: layoutng_list/list_marker.h:58-62
     // cpp: layoutng_list/list_marker_core.cc:78-113
     pub fn InlineMarginsForOutside(
@@ -268,15 +356,13 @@ impl ListMarker {
             margin_end = LayoutUnit::from_signed(K_MARKER_PADDING);
         } else {
             let type_ptr = list_item_style.ListStyleType().Get();
-            if !type_ptr.is_null() {
-                let list_type = unsafe { &*type_ptr };
+            if let Some(list_type) = unsafe { type_ptr.as_ref() }.filter(|t| t.IsCounterStyle()) {
                 let name = list_type.GetCounterStyleName();
-                if list_type.IsCounterStyle()
-                    && (*name == *keywords::kDisc
-                        || *name == *keywords::kCircle
-                        || *name == *keywords::kSquare
-                        || *name == *keywords::kDisclosureOpen
-                        || *name == *keywords::kDisclosureClosed)
+                if *name == *keywords::kDisc
+                    || *name == *keywords::kCircle
+                    || *name == *keywords::kSquare
+                    || *name == *keywords::kDisclosureOpen
+                    || *name == *keywords::kDisclosureClosed
                 {
                     let font = marker_style.GetFont();
                     assert!(!font.is_null());
@@ -298,15 +384,11 @@ impl ListMarker {
                 } else {
                     margin_start = -marker_inline_size;
                 }
+            } else {
+                margin_start = -marker_inline_size;
             }
         }
         debug_assert_eq!(-margin_start - margin_end, marker_inline_size);
         (margin_start, margin_end)
     }
-}
-
-// Other list_marker.h declarations have no definitions in this source tree.
-// They remain blocked in the package translation status.
-pub fn WidthOfSymbol(style: &ComputedStyle, list_style: &AtomicString) -> LayoutUnit {
-    ListMarker::WidthOfSymbol(style, list_style)
 }

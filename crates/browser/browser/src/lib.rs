@@ -217,7 +217,7 @@ fn installed_layout_packages_keep_their_performance_owner() {
         (algorithms.fieldset.as_deref().map(|e| e.PerformanceOwner()), "fieldset_layout"),
         (algorithms.multicol.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_multicol"),
         (algorithms.float.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_float"),
-        (objects.list.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_list"),
+        (objects.list.as_deref().map(|e| e.PerformanceOwner()), "list_markers"),
         (objects.forms.as_deref().map(|e| e.PerformanceOwner()), "form_controls"),
     ];
     if foundation::WEB_MODULES.svg.is_some() {

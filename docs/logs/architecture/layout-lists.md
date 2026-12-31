@@ -1,0 +1,216 @@
+# List items, marker geometry and ordinals in LayoutEngine
+
+The host selects one list object service through [LayoutOptions.list](../../../crates/layout/README.md#list-items-and-markers).
+The earlier revision is `134cdd57e`. It always built the default implementation
+inside `layout_algo_list::registration::Register`. An embedder can now pass
+an `Arc<dyn IListLayoutEngine>`, accept the default, or supply `None` when
+the document will have no list items. Manual assembly uses
+`layout::registry::RegisterList(&mut registry, service)`.
+
+## Assembly and ownership
+
+| Role | Previous location | Current location under `crates/layout/` |
+|---|---|---|
+| Choose the default | Fixed call in the facade | [layout/src/lib.rs](../../../crates/layout/layout/src/lib.rs) selects `ListLayoutEngine` in the options default |
+| Retain the supplied instance | The factory created its own service | [list_markers/src/engine.rs](../../../crates/layout/list_markers/src/engine.rs) installs that instance in `registry.objects.list` |
+| Create block and inline items | `layout_algo_list/src/layout_{inline_,}list_item.rs` | Private `list_markers/src/item.rs` and `inline_item.rs` |
+| Own the two marker objects | `layout_inside_list_marker.rs`, `layout_outside_list_marker.rs` | Private `inside.rs`, `outside.rs` |
+| Generate text and measure symbols | DOM and the old list package | Private [marker.rs](../../../crates/layout/list_markers/src/marker.rs) and [ordinal.rs](../../../crates/layout/list_markers/src/ordinal.rs) |
+| Set logical margins during style resolution | Default and author marker styles had separate paths | Shared [layout_style/src/style/list_marker.rs](../../../crates/layout/layout_style/src/style/list_marker.rs) |
+| Invalidate ordinals | Missed by base insertion and removal | [layout_base/src/block_virtual_dispatch.rs](../../../crates/layout/layout_base/src/block_virtual_dispatch.rs) calls the service while the item still belongs to the tree |
+| Expose a symbol to Paint | The painter inferred a rectangle from a glyph run | [fragment_tree.rs](../../../crates/layout/layout_base/src/layout_fragment_package/fragment_tree.rs) borrows the resident item and returns the service's rectangle |
+
+The default dependency edge is `layout → list_markers → layout_base`.
+The host passes the assembled registry to `LayoutEngine::new`. The base
+retains one list service for its objects. The optional service has no
+algorithm slot. Block and Inline still own Measure and Layout. They ask
+for symbol width, marker text and outside placement through the object's
+factory set. The same object service answers editing queries. Access to
+a missing service reports `UnsupportedLayout` on demand.
+
+## Updating a host
+
+* A complete `LayoutOptions` literal needs the new `list` field.
+  A literal using `..Default::default()` already selects the standard service.
+* Custom implementations supply `MarkerText`, `RelativeSymbolMarkerRect`
+  and `ItemInsertedOrRemoved` in addition to the previous operations.
+  The facade exports `LiveNode` through `layout::registry` for the borrowed
+  node argument. Only the duration of the call is covered by that borrow.
+* `ComputedStyle::MarkerShouldBeInside()` now reads its own display and
+  list style position. The element and marker style arguments were unused
+  by the referenced Chromium implementation.
+* Tracing uses the `list_markers.` prefix. DevTools attributes each
+  event to the package, including the query that Paint makes during
+  symbol drawing.
+
+## Chromium call paths
+
+References below use `third_party/blink/renderer/core/` at
+`6c1d401fcca5e1b0030563a90c2f2bba168e0c15`.
+
+1. `layout/layout_object.cc:390–414,466–474` selects the list item's
+   object class. `style/computed_style.cc:2794–2804` checks whether
+   the marker belongs inside. Both DOM's default marker and Style's
+   cascaded pseudo-element now call the same adjustment from
+   `css/resolver/style_adjuster.cc:489–525`. The two logical margins
+   follow the marker's writing direction.
+2. `layout/list/list_marker.cc:147–215,267–335` describes text generation
+   and the single text child. DOM attaches the text returned by the
+   supplied service. An extra anonymous suffix box used to repeat the
+   marker margins when the style correction was applied. With an injected
+   13 px disc and a 16 px font the doubled margins gave 43 px. The single
+   child produces the expected −1 + 13 + 16 = 28 px. Author content and
+   marker images still use their own attachment paths.
+3. `layout/block_node.cc:825,946`, `layout/inline/inline_node.cc:1621`
+   and `layout/list/unpositioned_list_marker.cc:33` call into list code
+   during block and inline work. The width, margins and symbol rectangle
+   follow `layout/list/list_marker.cc:345–460`. The rectangle uses the
+   primary font ascent and the line writing mode. Paint translates it
+   to the fragment origin and snaps its edges once, following
+   `paint/text_fragment_painter.cc:288–330`.
+4. `layout/list/layout_list_item.cc:14–38,79–104` and
+   `layout/list/layout_inline_list_item.cc:33–41` notify insertion and
+   removal after the base action. Each item keeps its own ordinal. The
+   invalidation walk skips nested lists and follows ordinal order,
+   including reversed lists. The next editing query reads the live item
+   under a document lease. See `html/list_item_ordinal.cc:117–145,207–321,440–477`
+   and `editing/commands/break_blockquote_command.cc:51–62`.
+5. During attachment later siblings can still lack layout objects.
+   `ValueDuringAttachment` preserves the direct HTML list-item scan for
+   generating numeric text. It does not write the lazy editing cache.
+   The two paths still need comparison for hidden siblings and changes
+   to `li[value]`, `ol[start]` and `reversed` on an existing document.
+
+## Replacement through Page
+
+The [Page regression](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/list.rs)
+drops the registry before parsing. The supplied service returns a 13 px
+symbol and adds 40 to the editing value. The test checks geometry, creation,
+text generation, updates, symbol measurement and outside placement.
+An unchanged frame makes no new calls to those operations. With a middle
+item toggled between hidden and visible the editing values change from
+49 to 50 and back for a list starting at 8, then from 42 to 43 and back
+on a replacement document with reversed numbering. An ordinary span has
+no ordinal. The service stays alive across both documents and releases
+the engine's reference on Page destruction.
+
+A separate native host checked default selection, explicit omission,
+injection and manual registration. Registering the service by itself
+left control, Block and Inline slots empty. A host with list support
+disabled still retained the default algorithms. The release checks use
+the allocation identity and reference count of the supplied instance.
+
+## Chromium comparison
+
+The reference browser was Debian Chromium 156.0.8078.79. The comparison
+used a 320 × 200 CSS pixel viewport at device scale 1 and scroll origin
+(0, 0). A loopback server served the same HTML to Chromium and Rechrom.
+The two documents at each font setting use 46 px and 78 px children.
+The wider document also sets the second item's `::marker` color.
+The four states are initial attachment, increasing the width of the first
+child by 24 px, moving its marker inside and moving the second marker
+outside. Each frame records the two items, two children and a sibling
+rectangle plus a full PNG via CDP. Both documents run with system
+sans-serif and again with the repository's Roboto Regular embedded in CSS.
+
+All 80 current rectangles match Chromium. The earlier inside child
+started at x = 43 instead of 58. Each comparison with two inside markers
+exposed the same 15 px error twice. Both revisions used identical reference
+images for all 16 states.
+
+| Font in CSS | States | Earlier differing pixels per frame | Current differing pixels per frame |
+|---|---:|---|---|
+| sans-serif | 8 | 414 with one inside marker, 768 with two | 54 with one, 48 with two |
+| Embedded Roboto | 8 | 360 with one inside marker, 720 with two | 0 for all eight |
+
+Across the 16 images the difference fell from 7,620 pixels to 420.
+The remaining pixels are confined to the discs in the sans-serif cases.
+In the initial system-font frame the first nonwhite pixels of the outside
+and inside discs start at (19, 17) and (36, 41) in both Rechrom binaries.
+Chromium starts at (20, 18) and (36, 42). With the same embedded font
+the raster output agrees. The underlying font selection and ascent for
+generic sans-serif still need independent verification. This comparison
+does not cover vertical text, disclosure triangles or inline list-item
+display.
+
+The Layout trace recorded 32 `list_markers.CreateObject` calls,
+16 `MarkerText`, 24 `UpdateMarkerText`, 20 `MeasureSymbol`,
+14 `PositionOutsideMarker` and 20 `RelativeSymbolMarkerRect`.
+The rectangle calls come from Paint through the resident fragment.
+
+## Focused checks
+
+`cargo check --locked -p browser --lib` and
+`cargo build --locked --profile iteration -p rechrom_app` passed.
+The following checks passed 69 tests in total. The counts include the
+list package's documentation example. They exclude the temporary
+dependency experiments and probe programs.
+
+| Target | Passed | Coverage |
+|---|---:|---|
+| `browser --lib` | 51 | `layout_output_tests::` and installed performance owners |
+| `list_markers` | 1 | Manual registration and release example |
+| `layout` | 3 | External dependency boundary, package module trees and link-time pairing |
+| `layout_base` | 3 | Package contracts with `translation_in_progress` |
+| `crate_ladder` | 5 | Layout doors, folder structure, dependencies, tiers and constraint space |
+| `browser --test text_controls` | 1 | Backspace in a contenteditable list item |
+| `style --lib` | 4 | Image load, list style and position, author marker and nested generated marker |
+| `browser_app --features cdp-diagnostics --lib` | 1 | Attribution of Layout package events and self time |
+
+In a temporary copy of Layout the ladder accepted the ordinary tree.
+Adding a direct dependency between `list_markers` and `layout_algo_inline`
+failed in both directions. Both packages depend on shared contracts in
+`layout_base`. The test selections and build commands can be reproduced
+with a stable Rust toolchain at 1.98.0 and `RUSTC_BOOTSTRAP=1`.
+
+```sh
+cargo test --locked -p browser --lib -- layout_output_tests:: installed_layout_packages_keep_their_performance_owner --test-threads=1
+cargo test --locked -p list_markers --no-fail-fast
+cargo test --locked -p layout --test dependency_boundary --test source_layout -- layout_module_trees_stay_inside_their_package layout_packages_do_not_pair_symbols_at_link_time only_the_facade_depends_on_layout_internals
+cargo test --locked -p layout_base --features translation_in_progress --test package_contracts
+cargo test --locked -p crate_ladder --test ladder -- layout_three_doors folders_are_groups_or_leaf_crates every_crate_has_a_tier_and_the_table_is_a_ladder dependencies_follow_the_ladder constraint_space_is_layout_internal
+cargo test --locked -p browser --test text_controls -- backspace_in_contenteditable_list_item_reads_list_marker_offsets --test-threads=1
+cargo test --locked -p style --lib -- list_marker_image_projects_selected_intrinsic_size_and_rebuilds_after_load list_style_none_and_position_cross_the_layout_boundary production_marker_pseudo_owns_cascade_cache_and_content nested_generated_marker_owns_originating_pseudo_cascade_and_invalidation --test-threads=1
+cargo test --locked -p browser_app --features cdp-diagnostics --lib -- layout_package_prefix_owns_stage_and_self_time_statistics
+```
+
+## Wasm footprint
+
+Each row measures one linked module, in bytes. Both revisions use
+Rust 1.98.0, `wasm32-wasip1-threads`, tail calls, opt-level 1, 16 codegen
+units, LTO off and panic abort. Binaryen 125 ran `wasm-opt --all-features
+-Oz --strip-debug --strip-producers`. The last column is Brotli quality
+11 applied to that optimized module.
+
+| Host | Stripped | Optimized | Brotli |
+|---|---:|---:|---:|
+| Earlier base | 1,330,258 | 1,042,998 | 338,348 |
+| Current base | 1,331,954 | 1,043,990 | 338,872 |
+| Earlier minimal | 2,787,994 | 2,317,554 | 684,855 |
+| Current minimal | 2,789,189 | 2,318,753 | 685,652 |
+| Earlier full | 5,451,293 | 4,507,011 | 1,332,094 |
+| Current full | 5,456,662 | 4,512,132 | 1,333,709 |
+| Current full without lists | 5,439,429 | 4,498,501 | 1,330,972 |
+
+The base takes a caller-supplied registry and is measured for size only.
+The minimal host selects Block, Inline and PrePaint. Full hosts include
+SVG text and path services, geometry, grid, flex, table, replaced content,
+controls, fieldsets, publication and queries. Node 24 created and destroyed
+each of the five self-contained variants twice. All seven link maps retain
+14 distinct `ILayoutEngine` entries. Only the full hosts with lists retain
+the concrete list item, inside marker and ordinal implementations. The
+omitted build keeps a single registration entry from the list package.
+
+The full configuration grew by 5,369 stripped bytes, 5,121 optimized
+bytes and 1,615 compressed bytes relative to the earlier full build.
+Omitting lists from the new full configuration saves 17,233 stripped
+bytes, 13,631 optimized bytes and 2,737 compressed bytes. These figures
+include transitive dependencies and measure the linked Layout probe.
+They do not establish browser download size or release performance.
+
+## Next boundary
+
+The float registration in [layout_algo_float/src/registration.rs](../../../crates/layout/layout_algo_float/src/registration.rs)
+still creates its own implementation. Trace float width, placement and
+shape updates together before deciding where the object service belongs.
+Keep Block and Inline responsible for their formatting passes.

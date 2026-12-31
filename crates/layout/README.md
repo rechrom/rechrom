@@ -333,6 +333,8 @@ old `layoutng_*` source-package names at the repository boundary.
 - [Form controls](forms/form_controls/src/lib.rs) create and size controls.
   [Fieldset](forms/fieldset_layout/src/lib.rs) measures and lays out the
   legend and anonymous content box. Each can be chosen independently.
+- [List markers](list_markers/src/lib.rs) supplies item and marker objects,
+  symbol geometry and editing ordinals to the host's Block and Inline engines.
 - [Replaced](replaced_layout/src/lib.rs) supplies the algorithm, box creation
   and resource handling for images and media.
 - [Table](table/table_layout/src/lib.rs) supplies the table algorithm and its
@@ -446,10 +448,8 @@ old `layoutng_*` source-package names at the repository boundary.
   `unpositioned_list_marker_interface.rs`. Marker layout, fragment insertion, and
   float-intrusion computation retain separate block sampling frames; marker
   content creation and symbol measurement remain attributable to
-  `layout_algo_list`. Generic summary/list-marker role predicates are
-  physically owned by
-  `layout_algo_list/src/layout_object_list_marker_queries.rs`; their
-  fixed-cost provider dispatch remains inlineable beneath list work.
+  `list_markers`. The list service returns the symbol rectangle through
+  the resident text fragment so Paint can draw it in fragment coordinates.
   Line-clamp state, ancestor-chain resolution, and final clamped block-size
   calculation are physically owned by
   `layout_base/src/internal/line_clamp_data/layout_algo_block_line_clamp_data.rs`; their small value queries
@@ -550,9 +550,8 @@ old `layoutng_*` source-package names at the repository boundary.
   and sizing use the `form_controls.CreateObject`, `IntrinsicInlineSize`
   and `IntrinsicBlockSize` spans. Fieldsets use `fieldset_layout.Measure`
   and `fieldset_layout.Layout`.
-  Generated list-marker child lookup is owned by
-  `layout_base/src/internal/layout_node_metadata/layout_algo_list_marker_lookup.rs`, keeping its sibling scan
-  visible as list-algorithm work. Root-level counter and list-item population
+  `list_markers/src/marker.rs` looks up the generated marker through
+  the item's live pseudo-element. Root-level counter and list-item population
   counts live in `layout_view_list_index.rs`; their O(1) mutations stay
   inlineable while no longer appearing as generic LayoutView policy.
   Block/multicol column-spanner admission, including ancestor scanning and
@@ -1183,6 +1182,31 @@ blocks can run with `forms: None`. An input inside that fieldset needs the
 control service too. A page with controls and no fieldsets can select
 `fieldset: None`. See the [assembly checks](../../docs/logs/architecture/layout-forms.md).
 
+### List items and markers
+
+Hosts can replace the entire list object service or omit it on pages
+without list items. Both Block and Inline keep their Measure and Layout
+entries.
+
+```rust
+use layout::{CreateLayoutRegistry, LayoutEngine, LayoutOptions};
+use layout::registry::ListLayoutEngine;
+use std::sync::Arc;
+
+let registry = CreateLayoutRegistry(LayoutOptions {
+    list: Some(Arc::new(ListLayoutEngine)),
+    ..Default::default()
+});
+let engine = LayoutEngine::new(&registry);
+```
+
+`RegisterList` installs one `IListLayoutEngine` in `registry.objects.list`.
+It creates both kinds of list item and marker, formats default marker text
+and computes symbol width, outside offset and the painted symbol rectangle.
+Each item owns its ordinal. Insertion and removal invalidate dependent
+values before the next editing query. Default and cascaded marker styles
+use the same logical margins. See the [assembly and rendering checks](../../docs/logs/architecture/layout-lists.md).
+
 ### Replaced elements
 
 A host supplies a single `IReplacedLayoutEngine` for image and media boxes.
@@ -1295,7 +1319,7 @@ The float package provides `CurrentShapeImage`. The base uses these slots.
 |---|---|---|---|
 | `objects.svg` | `ISvgLayoutEngine` | `layout_algo_svg` | `ISvgLayoutTree`, `ISvgResources`, geometry, text and resource queries. The engine owns the three instances below. |
 | `objects.multicol` | `IColumnSpannerEngine` | `layout_algo_multicol` | Spanner invalidation on box style changes |
-| `LayoutObjectFactorySet::list` | `IListLayoutEngine::ListItemValue` | `layout_algo_list::registration::Register` | the object’s factory set, including editing after layout |
+| `LayoutObjectFactorySet::list` | `IListLayoutEngine::ListItemValue` | `layout::registry::RegisterList` | the object’s factory set, including editing after layout |
 | `BreakTokenAlgorithmData::total_row_gap_count_` | `TotalRowGapCountOverride = fn(*const BreakTokenAlgorithmData) -> u32` | the flex/grid data constructors (`NewWithTotalRowGapCount`) | the data value itself (a per-object vptr) |
 
 `LayoutEngine::new` checks package performance ownership. Registering

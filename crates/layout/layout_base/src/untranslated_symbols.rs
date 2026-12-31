@@ -53,7 +53,6 @@ untranslated!(
     ComputedStyleGetBorderEdgeInfo,
     ComputedStyleIsInterleavingRoot,
     ComputedStyleIsRenderedInTopLayer,
-    ComputedStyleMarkerShouldBeInside,
     ComputedStyleShouldApplyAnyContainment,
     ComputedStyleVisitedDependentColor,
     ContentDataConcatenateAltText,

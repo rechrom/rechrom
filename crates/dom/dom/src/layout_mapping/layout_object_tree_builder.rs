@@ -8,17 +8,9 @@ use layout::object::LayoutObject;
 // The attribute parsing and SVG shape geometry shared with Style's resource
 // readers live with the node tree in `dom_node`.
 pub(super) use dom_node::layout_mapping::svg_shape_data::{
-    attribute, attribute_number, c_string_bytes, cpp_max, parse_c_double_prefix,
+    attribute, attribute_number, cpp_max, parse_c_double_prefix,
 };
 pub use dom_node::layout_mapping::SVGShapeDataForResourceNode;
-
-unsafe extern "C" {
-    pub(super) fn strtol(
-        begin: *const std::ffi::c_char,
-        end: *mut *mut std::ffi::c_char,
-        base: std::ffi::c_int,
-    ) -> std::ffi::c_long;
-}
 
 // cpp: dom_to_layout/layout_object_tree_builder.cc:26-30
 pub(super) fn lower_ascii(value: &str) -> String {
@@ -90,19 +82,6 @@ pub(super) fn svg_text_path_layout_needed(
         };
         current = ancestor;
     }
-}
-
-
-// cpp: dom_to_layout/layout_object_tree_builder.cc:63-75
-pub(super) fn attribute_integer(element: &DOMNode, name: &str) -> Option<i32> {
-    let value = attribute(element, name)?;
-    let bytes = c_string_bytes(value);
-    let begin = bytes.as_ptr().cast::<std::ffi::c_char>();
-    let mut end = std::ptr::null_mut();
-    let number = unsafe { strtol(begin, &mut end, 10) };
-    let consumed = unsafe { end.offset_from(begin) } as usize;
-    (consumed != 0 && bytes[consumed] == 0 && i32::try_from(number).is_ok())
-        .then_some(number as i32)
 }
 
 

@@ -1,10 +1,10 @@
 use std::cell::Cell;
 
 use layout_base::internal::layout_input::LiveNode;
-use layout_base::internal::layout_object::{LayoutObjectClass, LayoutObjectFromNode};
+use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass, LayoutObjectFromNode};
 
-use crate::layout_inline_list_item::LayoutInlineListItem;
-use crate::layout_list_item::LayoutListItem;
+use crate::inline_item::LayoutInlineListItem;
+use crate::item::LayoutListItem;
 
 // cpp: core/html/list_item_ordinal.h:112-119
 #[derive(Default)]
@@ -42,15 +42,52 @@ impl ListItemOrdinal {
         value
     }
 
-    // cpp: layoutng_list/list_item_ordinal.h:62-63
-    // The body (layoutng_list/list_item_ordinal.cc) is not translated yet. It
-    // belongs to this package, so the untranslated abort lives here instead of
-    // a link-time stub in base (it was `untranslated_symbols.rs`).
-    pub fn ItemInsertedOrRemoved(
-        _item: *const layout_base::internal::layout_object::LayoutObject,
-    ) {
-        eprintln!("untranslated LayoutNG symbol called: ListItemOrdinalItemInsertedOrRemoved");
-        std::process::abort()
+    // core/html/list_item_ordinal.cc:281-292,305-321,440-477.
+    pub fn ItemInsertedOrRemoved(item: &LayoutObject) {
+        // A document can be released without a live DOM lease. No other
+        // ordinal in that document will be queried during destruction.
+        let Some(node) = item.GetNode() else { return };
+        let Some(list) = EnclosingList(node) else {
+            return;
+        };
+        // Blink skips the scan while the list is being attached. Ordinals in
+        // this tree are resolved lazily by post-layout queries. A new owner
+        // cannot have any cached values to invalidate.
+        if !unsafe { LayoutObjectFromNode(list).as_ref() }
+            .is_some_and(|owner| owner.EverHadLayout())
+        {
+            return;
+        }
+
+        let reversed = list.IsReversed();
+        let mut current = node;
+        loop {
+            let next = if reversed {
+                PreviousListItem(Some(list), current)
+            } else {
+                NextListItem(list, current)
+            };
+            let Some((sibling, ordinal)) = next else {
+                break;
+            };
+            // An already dirty ordinal marks the start of a dirty suffix.
+            if unsafe { &*ordinal }.needs_update.replace(true) {
+                break;
+            }
+            let object = LayoutObjectFromNode(sibling);
+            // The ordinal was obtained from this live sibling. No callback
+            // can change its object between the lookup and this notification.
+            match unsafe { &*object }.RuntimeClass() {
+                LayoutObjectClass::ListItem => {
+                    unsafe { &mut *object.cast::<LayoutListItem>() }.OrdinalValueChanged();
+                }
+                LayoutObjectClass::InlineListItem => {
+                    unsafe { &mut *object.cast::<LayoutInlineListItem>() }.OrdinalValueChanged();
+                }
+                _ => unreachable!("ordinal without a list item"),
+            }
+            current = sibling;
+        }
     }
 }
 
@@ -121,25 +158,44 @@ fn Next<'a>(
 
 // ListItemOrdinal::Get: the ordinal of a LayoutListItem or
 // LayoutInlineListItem attached to `node`.
-fn Ordinal(node: LiveNode<'_>) -> *mut ListItemOrdinal {
+fn Ordinal(node: LiveNode<'_>) -> *const ListItemOrdinal {
     let object = LayoutObjectFromNode(node);
     if object.is_null() {
-        return std::ptr::null_mut();
+        return std::ptr::null();
     }
     match unsafe { &*object }.RuntimeClass() {
-        LayoutObjectClass::ListItem => unsafe { &mut *object.cast::<LayoutListItem>() }.Ordinal(),
+        LayoutObjectClass::ListItem => unsafe { &*object.cast::<LayoutListItem>() }.Ordinal(),
         LayoutObjectClass::InlineListItem => {
-            unsafe { &mut *object.cast::<LayoutInlineListItem>() }.Ordinal()
+            unsafe { &*object.cast::<LayoutInlineListItem>() }.Ordinal()
         }
-        _ => std::ptr::null_mut(),
+        _ => std::ptr::null(),
     }
+}
+
+// core/html/list_item_ordinal.cc:117-145. A nested list owns a separate counter.
+fn NextListItem<'a>(
+    list: LiveNode<'a>,
+    item: LiveNode<'a>,
+) -> Option<(LiveNode<'a>, *const ListItemOrdinal)> {
+    let mut current = Next(item, list, false);
+    while let Some(node) = current {
+        let nested = IsListOwner(node);
+        if !nested {
+            let ordinal = Ordinal(node);
+            if !ordinal.is_null() {
+                return Some((node, ordinal));
+            }
+        }
+        current = Next(node, list, nested);
+    }
+    None
 }
 
 // list_item_ordinal.cc PreviousListItem.
 fn PreviousListItem<'a>(
     list: Option<LiveNode<'a>>,
     item: LiveNode<'a>,
-) -> Option<(LiveNode<'a>, *mut ListItemOrdinal)> {
+) -> Option<(LiveNode<'a>, *const ListItemOrdinal)> {
     let mut current = Previous(item, list);
     while let Some(node) = current {
         if Some(node) == list {
@@ -180,6 +236,40 @@ fn ListItemCount(list: LiveNode<'_>) -> i32 {
         current = Next(node, list, false);
     }
     count.min(i64::from(i32::MAX)) as i32
+}
+
+// dom_to_layout/layout_object_tree_builder.cc:806-851. The generated
+// text child is needed during attachment, before the list is complete.
+// Do not populate the resident ordinal cache from a partial sibling tree.
+pub(super) fn ValueDuringAttachment(item: LiveNode<'_>) -> i32 {
+    let Some(list) = item.parentNode().filter(|node| node.IsHTMLElement("ol")) else {
+        return 1;
+    };
+    let document = list.GetDocument();
+    let children = document.Node(list.Index()).Children();
+    let items = children
+        .iter()
+        .map(|&index| document.LiveNodeAt(index))
+        .filter(|node| node.IsHTMLElement("li"));
+    let reversed = list.IsReversed();
+    let mut value = list.OrderedListStart().unwrap_or_else(|| {
+        if reversed {
+            items.clone().count().min(i32::MAX as usize) as i32
+        } else {
+            1
+        }
+    });
+    let step = if reversed { -1 } else { 1 };
+    for node in items {
+        if let Some(explicit) = node.ExplicitListItemValue() {
+            value = explicit;
+        }
+        if node == item {
+            break;
+        }
+        value = value.saturating_add(step);
+    }
+    value
 }
 
 // list_item_ordinal.cc CalculateValue, reading HTMLLIElement's explicit

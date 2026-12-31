@@ -747,7 +747,7 @@ applied by the base crate `layout_base` (attach, style binding) → invalidation
 (LayoutObject dirty bits and their container-chain walks) → cache reuse
 (LayoutBox::CachedLayoutResult) → algorithms
 (`layout_algo_block`, `_inline`, `flex_layout`, `grid_layout`, `_multicol`,
-`_float`, `_out_of_flow`, `replaced_layout`, `_svg`, `fieldset_layout`, `_list`,
+`_float`, `_out_of_flow`, `replaced_layout`, `_svg`, `fieldset_layout`,
 `table_layout`, `table_row`, `table_section`) →
 the resident fragment tree (base modules of `layout_base`;
 published to Paint and Interaction through `layout::result`) →
@@ -794,7 +794,11 @@ internal.
   `fieldset_layout` supplies `LayoutOptions.fieldset`. One instance
   creates fieldsets, maintains the anonymous content box and handles
   Measure and Layout. A fieldset with ordinary children can run without
-  the text control service. Under `crates/layout/table/`,
+  the text control service.
+  `list_markers` supplies the optional `LayoutOptions.list` object service
+  for block and inline list items, marker text and geometry, and the
+  ordinals read by editing. Block and Inline own Measure and Layout.
+  Under `crates/layout/table/`,
   `table_layout` supplies `TableLayoutEngine::new(row, section)`. The host
   passes this engine in `LayoutOptions.table`. Its object and algorithm slots
   share one instance. BlockNode borrows each child from that instance on

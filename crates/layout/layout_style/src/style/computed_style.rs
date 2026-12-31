@@ -239,9 +239,11 @@ impl ComputedStyle {
         }
     }
 
-    // cpp: layoutng_style/style/computed_style.h:787-789
-    pub fn MarkerShouldBeInside(&self, parent: &Element, marker_style: &DisplayStyle<'_>) -> bool {
-        unsafe { ComputedStyleMarkerShouldBeInside(self, parent, marker_style) }
+    // core/style/computed_style.cc:2794-2804. Both the pseudo style and
+    // layout object use the same decision. An inline list item is always inside.
+    pub fn MarkerShouldBeInside(&self) -> bool {
+        self.Display() == EDisplay::kInlineListItem
+            || self.ListStylePosition() == style_values::EListStylePosition::kInside
     }
 
     // cpp: layoutng_style/style/computed_style.h:2548
@@ -5076,12 +5078,6 @@ unsafe extern "Rust" {
         style: &ComputedStyle,
         properties: &foundation::Vector<CSSPropertyID>,
         other: &ComputedStyle,
-    ) -> bool;
-    // cpp: layoutng_style/style/computed_style.h:787-789
-    fn ComputedStyleMarkerShouldBeInside(
-        style: &ComputedStyle,
-        parent: &Element,
-        marker_style: &DisplayStyle<'_>,
     ) -> bool;
     // cpp: layoutng_style/style/computed_style.h:2548
     fn ComputedStyleIsRenderedInTopLayer(style: &ComputedStyle, element: &Element) -> bool;

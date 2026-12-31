@@ -210,7 +210,7 @@ const ENGINES: &[Engine] = &[
             "layout_algo_svg_text_attributes",
             "form_controls",
             "fieldset_layout",
-            "layout_algo_list",
+            "list_markers",
         ],
         // Style hands Layout the shared ComputedStyle owner through the
         // `layout_style` root; Layout names no Style package.
@@ -2780,7 +2780,7 @@ const LAYOUT_QUERIES: &[&str] = &["intersection_geometry"];
 
 /// Object construction, editor updates and intrinsic sizing use object
 /// contracts. The parent formatting contexts own Measure and Layout.
-const LAYOUT_OBJECT_SERVICES: &[&str] = &["form_controls"];
+const LAYOUT_OBJECT_SERVICES: &[&str] = &["form_controls", "list_markers"];
 
 /// The value roots under `crates/layout` any engine may name.
 const LAYOUT_SHARED_ROOTS: &[&str] = &["layout_geometry", "layout_style", "layout_style_paint", "paint_input_types"];

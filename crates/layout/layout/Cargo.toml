@@ -31,7 +31,7 @@ form_controls = { path = "../forms/form_controls" }
 fieldset_layout = { path = "../forms/fieldset_layout" }
 replaced_layout = { path = "../replaced_layout" }
 layout_algo_svg = { path = "../svg/layout_algo_svg" }
-layout_algo_list = { path = "../layout_algo_list" }
+list_markers = { path = "../list_markers" }
 # Inline formatting (registration behind `inline_layout`). Base has no
 # link-time references into it (R5 part 2): it calls inline only through the
 # registry slots `registration::Register` fills.

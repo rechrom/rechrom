@@ -97,7 +97,13 @@ impl<F: Fn() -> *mut LayoutBlock + Send + Sync> IAnonymousLayoutBlockFactory for
 // Kept: LayoutListItem and ListMarker virtuals share their construction and ordinal owner.
 pub trait IListLayoutEngine: ILayoutObjectFactory {
     fn PerformanceOwner(&self) -> &'static str;
+    /// Called after the base insertion or removal notification, while the
+    /// item still belongs to the tree that supplied its factory.
+    fn ItemInsertedOrRemoved(&self, item: &LayoutObject);
     fn SubtreeDidChange(&self, object: &mut LayoutObject);
+    /// Generate default marker text during attachment, before the marker
+    /// or later siblings necessarily have layout objects.
+    fn MarkerText(&self, node: LiveNode<'_>, style: &ComputedStyle) -> String;
     fn UpdateMarkerText(&self, object: &mut LayoutObject);
     fn MarkerOccupiesWholeLine(&self, marker: &LayoutObject) -> bool;
     fn SymbolMarkerText(&self, item: &LayoutObject) -> *const LayoutObject;
@@ -106,6 +112,12 @@ pub trait IListLayoutEngine: ILayoutObjectFactory {
         style: &ComputedStyle,
         list_style: &foundation::AtomicString,
     ) -> foundation::LayoutUnit;
+    fn RelativeSymbolMarkerRect(
+        &self,
+        style: &ComputedStyle,
+        list_style: &foundation::AtomicString,
+        width: foundation::LayoutUnit,
+    ) -> foundation::PhysicalRect;
     fn OutsideMarkerInlineOffset(
         &self,
         object: &LayoutObject,
@@ -505,9 +517,11 @@ impl LayoutObjectFactorySet {
             .expect("inline layout module is not installed")
     }
     pub(crate) fn List(&self) -> &dyn IListLayoutEngine {
-        self.list
-            .as_deref()
-            .expect("list layout module is not installed")
+        self.list.as_deref().unwrap_or_else(|| {
+            std::panic::panic_any(foundation::UnsupportedLayout::new(
+                "list layout module is not installed",
+            ))
+        })
     }
     pub(crate) fn GridLanes(&self) -> &dyn IAnonymousLayoutObjectFactory {
         self.grid_lanes

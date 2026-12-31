@@ -8,7 +8,7 @@ use layout_base::internal::layout_inline::LayoutInline;
 use layout_base::internal::layout_object::LayoutObject;
 use layout_base::internal::layout_object::LayoutObjectClass;
 
-use crate::list_marker::ListMarker;
+use crate::marker::ListMarker;
 
 // cpp: layoutng_list/layout_inside_list_marker.h:15-49
 #[repr(C)]
