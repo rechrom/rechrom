@@ -66,7 +66,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | Folder | Packages |
 |---|---|
 | `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values`, `display_values` and `dom_values`, `browser_tracing`, `memory_allocator`, `executor`, `skia`, `icu`, `image_resource`, `navigation_history`, `record_log` (the checksummed append log under the profile's IndexedDB and cookie files), `liburlpattern` (third_party/liburlpattern, under URLPattern) |
-| `loader/` | `loader`, `page_contracts`, `page`, `frame_contracts`, `frame`, `loader_contracts`, `load_loop`, `document_state`, `document_loader`, `parser_contracts`, `document_parser`, `html_parser`, `html`, `tokenizer`, `xml_parser`, `resources`, `fetcher`, `url_loader`, `transport`, `websocket`, `native_websocket`, `cookies`, `filename`, `decode_jobs`, `decoder`, `image_codec`, `image_decoders` |
+| `loader/` | `loader`, `page_contracts`, `page`, `frame_contracts`, `frame`, `loader_contracts`, `load_loop`, `document_state`, `document_loader`, `parser_contracts`, `document_parser`, `html_parser`, `html`, `tokenizer`, `xml_parser`, `resources`, `fetcher`, `url_loader`, `data_url`, `cors`, `http_client`, `xhr_contracts`, `xhr`, `transport`, `websocket`, `native_websocket`, `cookies`, `filename`, `decode_jobs`, `decoder`, `image_codec`, `image_decoders` |
 | `dom/` | `dom`, `dom_node`, `cssom`, `css_parser` |
 | `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |
 | `viz/` | `viz`, `viz_common` |
@@ -288,7 +288,7 @@ a trace category named after it, so profiles identify the stage before
 lower-level investigation. A facade may aggregate those values but must not
 collapse them into one opaque timer.
 
-**Loader** (`crates/loader/`, twenty-seven packages). A page load follows
+**Loader** (`crates/loader/`, thirty-two packages). A page load follows
 network → fetch → DocumentLoader → parser → DOM, with
 `<script>` going to `script_runner` and `<link>`/`<img>` to the resource
 clients.
@@ -322,7 +322,12 @@ decode/
   decoder         default bitmap, video, font and document image services
 network/
   url_loader        URLLoader, requests, responses, streams and fetch security policy
-  transport         default dispatcher, HTTP, WebSocket selection, XHR, MIME
+  data_url          bounded data URL parsing and decoding
+  cors              cross-origin rules, preflight checks and per-context cache
+  http_client       HTTP policy, host and pooled exchanges, WebSocket selection
+  xhr_contracts     script requests, responses and shared window transport
+  xhr               HTTP and data URL adapters, script response filtering
+  transport         default URL dispatcher, scheme loads and MIME selection
   websocket         WebSocket messages, service and channel lifetime
   native_websocket  handshake, framing and close on the network executor
   cookies           cookie validation, storage and access
@@ -338,7 +343,10 @@ style and layout group in `page/document_engines.rs`. The application and
 
 `browser::PageLoader` exposes `loader::IPageLoaderEngine`. Its contract
 lives in `page_contracts`. `BrowserLoader::new` accepts the frame
-attachment engine, initial fetcher, decoder and optional transport.
+attachment engine, initial fetcher, decoder and optional URL transport.
+`with_xhr` supplies the Window service through `xhr_contracts`.
+`BrowserContext` takes it once for a scripted Page, or binds its observed
+HTTP adapter if the slot is empty. Workers select a thread-local service.
 Keep Page defaults in `page`. The context resolves a missing
 transport with the selected bitmap formats. `PageLoader::start` consumes
 the selection and binds services before publishing the first fetcher.

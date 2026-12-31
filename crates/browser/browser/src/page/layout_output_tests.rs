@@ -423,6 +423,89 @@ fn rejected_style_owner_is_not_silently_replaced() {
 }
 
 #[test]
+fn page_keeps_the_selected_xhr_across_windows() {
+    use loader::fetch::xhr_transport::{
+        XMLHttpRequestData, XMLHttpRequestOperation, XMLHttpRequestTransport, XMLHttpResponseData,
+    };
+
+    struct Selected(Rc<RefCell<Vec<String>>>);
+    struct Reply(Option<XMLHttpResponseData>);
+
+    impl XMLHttpRequestOperation for Reply {
+        fn Poll(&mut self) -> io::Result<Option<XMLHttpResponseData>> {
+            Ok(self.0.take())
+        }
+    }
+
+    impl XMLHttpRequestTransport for Selected {
+        fn Start(
+            &mut self,
+            request: &XMLHttpRequestData,
+        ) -> io::Result<Box<dyn XMLHttpRequestOperation>> {
+            let mut calls = self.0.borrow_mut();
+            calls.push(request.url.clone());
+            let response = XMLHttpResponseData {
+                status: 200,
+                final_url: request.url.clone(),
+                mime_type: "text/plain".into(),
+                body: format!("reply-{}", calls.len()).into_bytes(),
+                ..Default::default()
+            };
+            Ok(Box::new(Reply(Some(response))))
+        }
+    }
+
+    crate::test_thread::run(|| {
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let loader = BrowserLoader::default().with_xhr(Box::new(Selected(calls.clone())));
+        let context = crate::BrowserContext::default();
+        let allocator = context.memory_allocator.child("Page");
+        let rendering = PageRendering {
+            loader: Box::new(loader),
+            ..PageRendering::default_in(&allocator, Some(crate::InteractionModule::default()))
+        };
+        let mut config = PageConfig::new(&context, 320., 200., rendering);
+        config.allocator = Some(allocator);
+        config.scripts = crate::ScriptConfig::Enabled;
+        let mut page = Page::new(config).unwrap();
+        for turn in 1..=2 {
+            page.Navigate(&format!(
+                "data:text/html,%3Ctitle%3Epage-{turn}%3C/title%3E"
+            ))
+            .unwrap();
+            for _ in 0..100 {
+                page.RunTask().unwrap();
+                if !page.IsLoading() {
+                    break;
+                }
+            }
+            assert_eq!(page.Title(), format!("page-{turn}"));
+            let script = format!(
+                "const req = new XMLHttpRequest();
+                 req.open('GET', 'https://example.test/{turn}');
+                 req.onload = () => {{ document.title = req.responseText }};
+                 req.send()"
+            );
+            assert!(page.Evaluate(&script, "xhr").unwrap().Succeeded());
+            let expected = format!("reply-{turn}");
+            for _ in 0..100 {
+                page.RunTask().unwrap();
+                if page.Title() == expected {
+                    break;
+                }
+            }
+            assert_eq!(page.Title(), expected);
+        }
+        assert_eq!(
+            &*calls.borrow(),
+            &["https://example.test/1", "https://example.test/2"]
+        );
+        drop(page);
+        assert_eq!(Rc::strong_count(&calls), 1);
+    });
+}
+
+#[test]
 fn committed_pipeline_drives_scripts_after_navigation() {
     crate::test_thread::run(|| {
         let loader = Rc::new(loader_assembly::ObservedLoader::default());

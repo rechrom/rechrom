@@ -1,6 +1,6 @@
 //! Cancellable background file: URL byte loading.
 #![allow(non_snake_case)]
-use crate::metadata::{invalid, MimeTypeFor, PercentDecodeData};
+use crate::metadata::{invalid, MimeTypeFor};
 use crate::{URLLoadOperation, URLRequest, URLResponse};
 use std::io::{self, Read};
 use std::path::PathBuf;
@@ -32,7 +32,7 @@ pub(crate) fn FilePathFromURL(url: &str) -> io::Result<PathBuf> {
         return Err(invalid("file URL authority is unsupported"));
     }
     part = part.split(['?', '#']).next().unwrap_or(part);
-    let decoded = PercentDecodeData(part.as_bytes());
+    let decoded = percent_encoding::percent_decode(part.as_bytes()).collect::<Vec<_>>();
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStringExt;

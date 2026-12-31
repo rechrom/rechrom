@@ -1,0 +1,9 @@
+[package]
+name = "data_url"
+description = "Decode bounded data URLs for static resources, URL loads and script responses"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+url_loader = { path = "../url_loader" }
+percent-encoding = "2"

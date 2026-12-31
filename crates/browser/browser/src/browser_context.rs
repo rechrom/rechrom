@@ -156,7 +156,7 @@ impl BrowserContext {
         host: crate::PageHostEnvironment,
         client: Option<Rc<RefCell<dyn PageClient>>>,
         scripting: Option<Scripted<PageScripting>>,
-        rendering: crate::PageRendering,
+        mut rendering: crate::PageRendering,
     ) -> io::Result<Page> {
         let fonts = &host.environment.font_components;
         if rendering.initial.layout.is_some() && (fonts.typefaces.is_none() || fonts.shaping.is_none()) {
@@ -188,9 +188,13 @@ impl BrowserContext {
             threads.workers = scripting.workers;
             let environment = ScriptEnvironment {
                 runtime: scripting.runtime,
-                xhr: loader::fetch::xhr_transport::CreateObservedHTTPTransport(
-                    &self.network, Some(network::script_observer(observer)),
-                )?,
+                xhr: match rendering.loader.take_xhr() {
+                    Some(xhr) => xhr,
+                    None => loader::fetch::xhr_transport::CreateObservedHTTPTransport(
+                        &self.network,
+                        Some(network::script_observer(observer)),
+                    )?,
+                },
                 user_agent_metadata: self.network.user_agent_metadata.clone().unwrap_or_default(),
                 user_agent: self.network.user_agent.clone(),
             };

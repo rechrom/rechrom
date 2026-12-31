@@ -928,6 +928,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cors"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "http",
+ "url_loader",
+ "weborigin",
+]
+
+[[package]]
 name = "cpufeatures"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1063,6 +1073,14 @@ name = "data-encoding"
 version = "2.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "759826d540d3707afbe81a6bf65c19d99a57c83859d0b79679db04f0513c2a92"
+
+[[package]]
+name = "data_url"
+version = "0.0.1"
+dependencies = [
+ "percent-encoding",
+ "url_loader",
+]
 
 [[package]]
 name = "decode_jobs"
@@ -1976,6 +1994,36 @@ dependencies = [
  "http",
  "http-body",
  "pin-project-lite",
+]
+
+[[package]]
+name = "http_client"
+version = "0.0.1"
+dependencies = [
+ "base64 0.22.1",
+ "brotli",
+ "browser_tracing",
+ "bytes",
+ "cookies",
+ "cors",
+ "flate2",
+ "h2",
+ "http",
+ "hyper-util",
+ "native_websocket",
+ "navigation_history",
+ "network_transport",
+ "percent-encoding",
+ "platform_http",
+ "rustls",
+ "rustls-rustcrypto",
+ "tokio",
+ "tokio-rustls",
+ "url",
+ "url_loader",
+ "weborigin",
+ "webpki-roots",
+ "websocket",
 ]
 
 [[package]]
@@ -4079,6 +4127,7 @@ dependencies = [
  "page_contracts",
  "resources",
  "url_loader",
+ "xhr_contracts",
 ]
 
 [[package]]
@@ -4090,6 +4139,7 @@ dependencies = [
  "memory_allocator",
  "resources",
  "url_loader",
+ "xhr_contracts",
 ]
 
 [[package]]
@@ -6345,32 +6395,21 @@ dependencies = [
 name = "transport"
 version = "0.0.1"
 dependencies = [
- "base64 0.22.1",
  "brotli",
  "browser_tracing",
- "bytes",
  "cookies",
+ "cors",
+ "data_url",
  "fileapi",
  "filename",
  "flate2",
  "foundation",
- "h2",
  "http",
- "hyper-util",
- "native_websocket",
- "navigation_history",
- "network_transport",
+ "http_client",
  "percent-encoding",
  "platform_http",
- "rustls",
- "rustls-rustcrypto",
- "tokio",
- "tokio-rustls",
- "url",
  "url_loader",
- "weborigin",
- "webpki-roots",
- "websocket",
+ "xhr",
 ]
 
 [[package]]
@@ -7390,6 +7429,30 @@ name = "xcursor"
 version = "0.3.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "163b33ed8786455e2fa5d72f554057ce3f3182425434f756cd39c99839d88e23"
+
+[[package]]
+name = "xhr"
+version = "0.0.1"
+dependencies = [
+ "cookies",
+ "cors",
+ "data_url",
+ "http_client",
+ "platform_http",
+ "url_loader",
+ "weborigin",
+ "websocket",
+ "xhr_contracts",
+]
+
+[[package]]
+name = "xhr_contracts"
+version = "0.0.1"
+dependencies = [
+ "cookies",
+ "url_loader",
+ "websocket",
+]
 
 [[package]]
 name = "xkbcommon-dl"

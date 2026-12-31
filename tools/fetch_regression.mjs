@@ -89,6 +89,12 @@ function serve(req, res) {
     if (url === "/expiry") res.setHeader("Access-Control-Max-Age", "1");
     res.setHeader("Access-Control-Allow-Headers", "X-Test, Content-Type");
     res.setHeader("Access-Control-Allow-Methods", "PUT");
+    if (url === "/retry") {
+      res.setHeader("Access-Control-Max-Age", "600");
+      // Deny the first preflight, then permit the same header on retry.
+      const probes = seen.filter(r => r.url === url && r.method === "OPTIONS");
+      if (probes.length === 1) res.removeHeader("Access-Control-Allow-Headers");
+    }
     return res.end();
   }
   if (url === "/revoked") res.removeHeader("Access-Control-Allow-Origin");
@@ -290,6 +296,17 @@ try {
   for (const path of ["/reuse", "/revoked", "/expiry"]) assert.deepEqual(methods(path), cached, path);
   for (const path of ["/zero", "/cred", "/bypass"]) assert.deepEqual(methods(path), repeated, path);
   assert.deepEqual(methods("/permissions"), ["OPTIONS", "PUT", "OPTIONS"]);
+  // A refused preflight must leave no cached grant. The next successful
+  // reply covers the third request, including its X-Test header.
+  assert.deepEqual(await inPage(async other => {
+    const statuses = [];
+    for (let n = 0; n < 3; ++n) {
+      const init = { method: "PUT", headers: { "X-Test": "retry" } };
+      statuses.push(await fetch(other + "/retry", init).then(r => r.status, e => e.name));
+    }
+    return statuses;
+  }, cross), ["TypeError", 200, 200]);
+  assert.deepEqual(methods("/retry"), ["OPTIONS", "OPTIONS", "PUT", "PUT"]);
   await sleep(1100);
   assert.deepEqual(await inPage(async other => [(await fetch(other + "/expiry", { method: "PUT" })).status], cross), [200]);
   assert.deepEqual(methods("/expiry"), [...cached, "OPTIONS", "PUT"]);

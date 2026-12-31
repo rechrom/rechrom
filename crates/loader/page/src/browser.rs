@@ -8,6 +8,7 @@ use decode_jobs::{DecodeServices, IDecodeEngine};
 use resources::{IResourceFetchEngine, ResourceFetchContext};
 use frame::{FrameAttachmentEngine, IFrameAttachmentEngine};
 use url_loader::URLLoader;
+use xhr_contracts::XMLHttpRequestTransport;
 use std::{cell::RefCell, io, rc::Rc};
 
 pub struct BrowserLoader {
@@ -15,6 +16,7 @@ pub struct BrowserLoader {
     fetcher: Box<dyn IResourceFetchEngine>,
     decoder: Box<dyn IDecodeEngine>,
     transport: Option<Rc<RefCell<dyn URLLoader>>>,
+    xhr: Option<Box<dyn XMLHttpRequestTransport>>,
 }
 
 impl BrowserLoader {
@@ -29,7 +31,16 @@ impl BrowserLoader {
             fetcher,
             decoder,
             transport,
+            xhr: None,
         }
+    }
+
+    /// Install one script transport for this Page's Windows. The service is
+    /// responsible for its own network policy, cookie access and observation.
+    /// Document loading and worker transports retain their own selections.
+    pub fn with_xhr(mut self, xhr: Box<dyn XMLHttpRequestTransport>) -> Self {
+        self.xhr = Some(xhr);
+        self
     }
 }
 
@@ -49,6 +60,10 @@ impl IPageLoaderEngine for BrowserLoader {
         self.transport.clone()
     }
 
+    fn take_xhr(&mut self) -> Option<Box<dyn XMLHttpRequestTransport>> {
+        self.xhr.take()
+    }
+
     fn bitmap_types(&self) -> Option<&'static [&'static str]> {
         self.decoder.BitmapTypes()
     }
@@ -59,6 +74,7 @@ impl IPageLoaderEngine for BrowserLoader {
             mut fetcher,
             mut decoder,
             transport,
+            xhr: _,
         } = *self;
         decoder.BindServices(services.decode);
         // Blink ResourceFetcher::Create, resource_fetcher.cc:806–879.

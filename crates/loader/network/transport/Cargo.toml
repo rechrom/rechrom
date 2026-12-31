@@ -1,40 +1,24 @@
 [package]
 name = "transport"
-description = "Dispatch URL loads and provide HTTP, WebSocket and XMLHttpRequest transports"
+description = "Dispatch URL loads across HTTP, file, data and memory sources"
 version = "0.0.1"
 edition = "2021"
 
 [dependencies]
-websocket = { path = "../websocket" }
-filename = { path = "../filename" }
 cookies = { path = "../cookies" }
+cors = { path = "../cors" }
+data_url = { path = "../data_url" }
+filename = { path = "../filename" }
+http_client = { path = "../http_client" }
 url_loader = { path = "../url_loader" }
-weborigin = { path = "../../../base/weborigin" }
-navigation_history = { path = "../../../base/navigation_history" }
+xhr = { path = "../xhr" }
 fileapi = { path = "../../../script/webapi/fileapi" }
 foundation = { path = "../../../base/foundation" }
-browser_tracing = { path = "../../../base/tracing" }
-base64 = "0.22"
-bytes = "1"
-brotli = "8"
-flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 percent-encoding = "2"
-url = "2.5.8"
-
-http = "1"
-network_transport = { path = "../../../base/network_transport" }
-tokio = { version = "1", features = ["sync", "macros"] }
-
-[target.'cfg(not(target_family = "wasm"))'.dependencies]
-native_websocket = { path = "../native_websocket" }
-tokio = { version = "1", features = ["rt-multi-thread", "time", "io-util"] }
 
 [dev-dependencies]
+browser_tracing = { path = "../../../base/tracing" }
 platform_http = { path = "../../../platform/platform_http" }
-h2 = "0.4.19"
-hyper-util = { version = "0.1.21", features = ["client", "client-legacy", "client-proxy", "http1", "http2", "tokio"] }
-rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "custom-provider"] }
-rustls-rustcrypto = "=0.0.2-alpha"
-tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "io-util"] }
-tokio-rustls = { version = "0.26", default-features = false, features = ["tls12"] }
-webpki-roots = "1"
+http = "1"
+brotli = "8"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }

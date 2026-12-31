@@ -1,8 +1,9 @@
 //! Default URL dispatcher. Scheme implementations are private; every caller
 //! uses the same URL request, response and operation interfaces.
 #![allow(non_snake_case)]
+use data_url::DecodeDataURL;
 use crate::{
-    data::DecodeDataURL, file::FileURLLoad, http::HTTPURLLoad, memory::MemoryURLs,
+    file::FileURLLoad, http::HTTPURLLoad, memory::MemoryURLs,
     metadata::invalid, ready::ReadyURLLoad,
 };
 use crate::{URLLoadOperation, URLLoader, URLRequest};
@@ -17,7 +18,7 @@ pub struct DefaultURLLoader {
     options: DefaultURLLoaderOptions,
     http: HTTPRequestTransport,
     memory_urls: MemoryURLs,
-    accept: crate::network_utils::AcceptHeaders,
+    accept: crate::accept::AcceptHeaders,
 }
 
 impl DefaultURLLoader {
@@ -36,13 +37,13 @@ impl DefaultURLLoader {
             options,
             http,
             memory_urls: MemoryURLs::default(),
-            accept: crate::network_utils::AcceptHeaders::new(&["image/avif", "image/webp", "image/apng"]),
+            accept: crate::accept::AcceptHeaders::new(&["image/avif", "image/webp", "image/apng"]),
         })
     }
 
     /// Restrict the profile's advertised image formats to its injected decoder.
     pub fn with_image_types(mut self, types: &[&str]) -> Self {
-        self.accept = crate::network_utils::AcceptHeaders::new(types);
+        self.accept = crate::accept::AcceptHeaders::new(types);
         self
     }
 

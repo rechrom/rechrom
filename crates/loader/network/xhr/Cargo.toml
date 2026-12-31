@@ -1,0 +1,18 @@
+[package]
+name = "xhr"
+description = "Deliver HTTP and data URL responses to script with the appropriate response filter"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+cookies = { path = "../cookies" }
+cors = { path = "../cors" }
+data_url = { path = "../data_url" }
+http_client = { path = "../http_client" }
+url_loader = { path = "../url_loader" }
+websocket = { path = "../websocket" }
+xhr_contracts = { path = "../xhr_contracts" }
+weborigin = { path = "../../../base/weborigin" }
+
+[dev-dependencies]
+platform_http = { path = "../../../platform/platform_http" }
