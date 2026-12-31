@@ -54,6 +54,11 @@ def check(browser, url):
                     '<script src="/script.js"></script><script type="module">import "/dependency.js"</script>' +
                     '<img src="/tile.svg" width="100" height="100">' +
                     '<iframe style="display:none" srcdoc="<body><script>document.body.offsetWidth;' +
+                    // Pending transforms retain stream promises in the child's realm.
+                    // A controller-to-transform cycle would keep the whole Page alive.
+                    `window.transform = new TransformStream();` +
+                    `const input = new Blob([new Uint8Array(256)]).stream();` +
+                    `window.compressed = new Response(input.pipeThrough(new CompressionStream('gzip'))).arrayBuffer();` +
                     `fetch('https://fixture.test/frame-ready')</script>"></iframe>` +
                     '<a href="#target" style="position:fixed;inset:0;display:block">Link</a>' +
                     '<p id="target">Heap accounting</p><script>' +

@@ -117,13 +117,17 @@ enum DefaultAlgorithmKind {
 }
 
 struct DefaultAlgorithm {
-    stream: Rc<TransformStream>,
+    // The stream owns both controllers' algorithms (transform_stream.cc:
+    // 752-831). Trace the back edge through VisitNativeObjects, like the
+    // controller's controlled_transform_stream, so the wrapper graph keeps
+    // either endpoint usable without an Rc cycle after realm teardown.
+    stream: Weak<TransformStream>,
     kind: DefaultAlgorithmKind,
 }
 
 impl NativeStreamAlgorithm for DefaultAlgorithm {
     fn Run(&self, i: &dyn ScriptInvocation, argv: &[Value]) -> Option<ScriptPromise> {
-        let stream = &self.stream;
+        let stream = &self.stream.upgrade()?;
         let argument = argv.first().cloned().unwrap_or_else(|| i.Undefined());
         match self.kind {
             // DefaultSinkWriteAlgorithm (transform_stream.cc:312-407).
@@ -253,7 +257,9 @@ impl NativeStreamAlgorithm for DefaultAlgorithm {
         }
     }
     fn VisitNativeObjects(&self, visit: &mut dyn FnMut(Rc<dyn ScriptNativeObject>)) {
-        visit(self.stream.clone());
+        if let Some(stream) = self.stream.upgrade() {
+            visit(stream);
+        }
     }
 }
 
@@ -444,7 +450,7 @@ fn Initialize(
 ) -> Result<(), Value> {
     let algorithm = |kind| {
         StreamAlgorithm::Native(Rc::new(DefaultAlgorithm {
-            stream: stream.clone(),
+            stream: Rc::downgrade(stream),
             kind,
         }))
     };
