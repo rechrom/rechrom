@@ -23,8 +23,11 @@ the GPU path. Its renderer process has a much broader scope.
 IRendererEngine<T> = RendererEngine<T>
 ├─ IOcclusionEngine = OcclusionEngine
 └─ IDirectRendererEngine<T> = DirectRendererEngine<B>
+   ├─ IRenderPassPlanningEngine = RenderPassPlanningEngine
    ├─ IQuadOrderEngine = QuadOrderEngine
    └─ RendererBackend<Target = T> = SoftwareRenderer
+      ├─ IPicturePlaybackEngine = PicturePlaybackEngine
+      ├─ IRenderPassFilterEngine = RenderPassFilterEngine
       └─ IVideoSamplingEngine = VideoSamplingEngine
 ```
 
@@ -32,59 +35,73 @@ IRendererEngine<T> = RendererEngine<T>
 | --- | --- | --- |
 | [renderer](renderer/src/lib.rs) | `occlusion`, `direct_renderer`, `render_contracts` | One display transaction and public exports for assembly |
 | [occlusion](occlusion/src/lib.rs) | `render_contracts` | In-place reduction of overdraw using the selected thresholds |
-| [direct_renderer](direct/direct_renderer/src/lib.rs) | `quad_order`, `render_contracts` | Damage tracking, pass allocation, clipping and recovery across draws |
+| [direct_renderer](direct/direct_renderer/src/lib.rs) | `render_pass_planning`, `quad_order`, `render_contracts` | Pass lifetime, damage tracking, skip decisions, clipping and recovery |
+| [render_pass_planning](direct/render_pass_planning/src/lib.rs) | `render_contracts` | Backing dimensions, alpha mode and pass damage expanded for moving filters |
 | [quad_order](direct/quad_order/src/lib.rs) | `render_contracts` | Back-to-front pass-local indices and optional borrowed BSP fragments |
-| [software_renderer](software/software_renderer/src/lib.rs) | `render_contracts`, `video_sampling` | Software playback, retained pass bitmaps, filters and host storage |
+| [software_renderer](software/software_renderer/src/lib.rs) | `render_contracts`, `software_contracts`, `picture_playback`, `pass_filters`, `video_sampling` | Draw queues, Canvas state, retained pass bitmaps and host storage |
+| [software_contracts](software/software_contracts/src/lib.rs) | `render_contracts` | Borrowed software draw inputs, filter and playback interfaces, N32 bitmap storage |
+| [picture_playback](software/picture_playback/src/lib.rs) | `software_contracts` | Display-list replay into the current Raster target |
+| [pass_filters](software/pass_filters/src/lib.rs) | `render_contracts`, `software_contracts` | Foreground images and backdrop composition with a per-display blur cache |
 | [video_sampling](software/video_sampling/src/lib.rs) | None | Tightly packed RGBA8 pixels sampled from a leased NV12 video resource |
 | [render_contracts](render_contracts/src/lib.rs) | None | Engine and backend interfaces, settings, shared geometry and output values |
 
 The [browser display](../browser/browser/src/display_engines.rs) chooses
 the concrete backend. Its type stays local to `DirectRendererEngine<B>`.
-A caller can replace the whole direct renderer without supplying a backend
-or a quad walk. To replace one stage, assemble from the leaves up through
-the `renderer` and `software_renderer` exports. The `direct/` and `software/`
+A caller can replace the whole direct renderer without supplying its
+backend, planner or quad walk. To replace one stage, assemble the leaves
+through the `renderer` and `software_renderer` exports. The `direct/` and `software/`
 directories group related packages. Each package has a flat `src/` tree.
 
 ```rust
 use renderer::{
-    DirectRendererEngine, IQuadOrderEngine, IRendererEngine, OcclusionEngine,
-    QuadOrderEngine, RendererEngine, RendererSettings,
+    DirectRendererEngine, IRendererEngine, OcclusionEngine, QuadOrderEngine,
+    RendererEngine, RendererSettings, RenderPassPlanningEngine,
 };
-use software_renderer::{IVideoSamplingEngine, RenderTarget, SoftwareRenderer, VideoSamplingEngine};
+use software_renderer::{
+    PicturePlaybackEngine, RenderPassFilterEngine, RenderTarget, SoftwareRenderer,
+    VideoSamplingEngine,
+};
 
-fn display(
-    order: Box<dyn IQuadOrderEngine>,
-    video: Box<dyn IVideoSamplingEngine>,
-) -> Box<dyn IRendererEngine<RenderTarget>> {
+fn display(fonts: raster::FontRenderSettings) -> Box<dyn IRendererEngine<RenderTarget>> {
     let settings = RendererSettings {
         partial_swap_enabled: true,
         ..Default::default()
     };
     let culler = OcclusionEngine::new(settings.occlusion_culler_settings.clone());
-    let backend = SoftwareRenderer::new(Default::default(), video);
-    let direct = DirectRendererEngine::new(settings, backend, order);
+    let backend = SoftwareRenderer::new(
+        Box::new(PicturePlaybackEngine::new(fonts)),
+        Box::new(RenderPassFilterEngine::default()),
+        Box::new(VideoSamplingEngine),
+    );
+    let direct = DirectRendererEngine::new(
+        settings,
+        backend,
+        Box::new(RenderPassPlanningEngine),
+        Box::new(QuadOrderEngine),
+    );
     Box::new(RendererEngine::new(Box::new(culler), Box::new(direct)))
 }
-
-let renderer = display(Box::new(QuadOrderEngine), Box::new(VideoSamplingEngine));
 ```
 
 Calls to `Renderer::new(backend)` migrate to this assembly. The public
 renderer type parameter changes from the backend to its target. Replace
 `renderer_skia::RendererSkiaBackend` with `software_renderer::SoftwareRenderer`
-and import target and surface types from `software_renderer`. For the
-visible window, pass the raster service's font settings as the first
-argument to `SoftwareRenderer::new`. The copy path uses
-`SoftwareRenderer::default()`, which supplies the default fonts and a
-fresh video sampler through the same constructor.
+and import target and surface types from `software_renderer`. Existing
+`DirectRendererEngine::new` callers insert a planner before the quad walk.
+Move the font settings from `SoftwareRenderer::new` to
+`PicturePlaybackEngine::new` and supply the selected filter engine before
+the video sampler. The visible display uses the raster service's font
+settings. Each copy uses `SoftwareRenderer::default()`, which supplies
+default fonts and fresh services through the same constructor.
 
 ## A frame through the display
 
 The compositor's [`IRenderPassEngine`](../compositor/compositor/src/frame.rs)
-builds passes for submission. Viz aggregates them. On the display side
-`DirectRendererEngine` keeps backing requirements, damage and draw
-decisions together. The backend owns the pixels and identifies passes
-that can be drawn directly by their consumers.
+builds passes for submission. Viz aggregates them. The display's
+[planner](direct/render_pass_planning/src/engine.rs) works on these
+existing passes. It follows Chromium's [backing and scissor calculations](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/components/viz/service/display/direct_renderer.cc#L899-L1202).
+The backend owns the pixels and identifies passes that can be drawn
+directly by their consumers.
 
 1. The [window](../browser/browser_app/src/display.rs) and
    [synchronous presenter](../browser/browser/src/page/synchronous_presenter/present.rs)
@@ -93,9 +110,13 @@ that can be drawn directly by their consumers.
    in place. The direct renderer then borrows the same aggregate for drawing.
    See Chromium [Display::DrawAndSwap](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/components/viz/service/display/display.cc#L938-L969).
 2. [DirectRendererEngine](direct/direct_renderer/src/engine.rs) binds the
-   target and determines which passes need backings. It combines root
-   damage with framebuffer repair. A retained root with no damage can skip
-   the entire walk. Each drawn pass gets a scissor and a borrowed sink.
+   target and asks the planner for one requirement per backed pass. The
+   same frame-local map drives eviction and allocation. Host roots acquire
+   their backing before the skip decision. Child allocation waits for a
+   nonempty scissor. With partial swap enabled, an undamaged retained root
+   can skip drawing. For a partial redraw the planner combines root damage
+   with the framebuffer damage already checked by the parent. A child
+   missing its backing needs a full draw.
 3. [QuadOrderEngine](direct/quad_order/src/engine.rs) skips invisible quads,
    flushes a 3D sorting context at each boundary and emits ordinary quads
    directly. The [BSP walk](direct/quad_order/src/walk.rs) borrows the
@@ -110,6 +131,30 @@ that can be drawn directly by their consumers.
    separate `AggregateForCopy` transaction without consuming window damage
    or presentation feedback.
 
+## Software drawing
+
+The [backend](software/software_renderer/src/engine.rs) owns the target,
+pass bitmaps and draw services. Its private [draw queue](software/software_renderer/src/drawing.rs)
+saves the clear scissor and each quad's clip before flushing to the pass.
+The [material handlers](software/software_renderer/src/materials.rs) save
+the canvas, position the Picture, clip it to the content rect and restore
+the canvas even if replay fails. The selected [playback engine](software/picture_playback/src/lib.rs)
+borrows the original display list, scroll offsets and image animation map.
+It uses Raster's display-list replay. Animated Picture frames still need a
+native image resolver and take the existing unsupported-material path.
+
+The [pass draw](software/software_renderer/src/passes.rs) chooses when to
+apply a foreground filter and when to read the destination behind a child.
+The [filter engine](software/pass_filters/src/engine.rs) returns a foreground
+bitmap with its expanded bounds. Backdrops draw directly into the active
+canvas with a borrowed mask. Cached blur reuse checks captured pixels,
+filter operations, transform, bounds and opacity. Retention is limited to
+one viewport each of source and filtered pixels. The backend passes the
+live requirements to the cache each frame and clears it on visibility
+loss or frame abort. The [bitmap contract](software/software_contracts/src/bitmap.rs)
+keeps the allocation stride private and holds immutable image readers
+through SkData.
+
 ## Video textures
 
 The [software backend](software/software_renderer/src/engine.rs) chooses
@@ -123,7 +168,8 @@ The [adapter](software/software_renderer/src/adapter.rs) checks the exact
 byte length and transfers the RGBA buffer to SkData. Skia releases it
 with the last reader. The sampler never receives the canvas or pass cache.
 
-A bypass must work for every reference to the child. The backend reports
+The setting `disable_render_pass_bypassing` forces an intermediate backing.
+Otherwise a bypass must work for every reference to the child. The backend reports
 the decision through `CanPassBeDrawnDirectly` for the duration of the frame.
 As in Chromium's [allocation](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/components/viz/service/display/direct_renderer.cc#L158-L198)
 and [draw](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/components/viz/service/display/direct_renderer.cc#L606-L619)
@@ -141,11 +187,17 @@ NV12 on the CPU. Its fast path follows the single-quad
 and [texture color handling](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/components/viz/service/display/skia_renderer.cc#L2713-L2741)
 of Chromium's GPU renderer.
 
+## Verification
+
 The [display tests](../browser/browser/src/display_engines/tests.rs)
 change the visible rect, observe the quad order and fail inside a BSP
-visit. The video test presents one surface first at source size and then
-scaled. It checks the lease identity, sampler output, short-buffer failure,
-retry, independent copy, exit from bypass and teardown. The
+visit. A custom planner requests an 8 × 4 backing for a 4 × 2 pass.
+The injected filters see that size during retention and drawing. A failure
+after foreground filtering clears the cache and the retry replays the
+same Picture list. A second submission selects a backdrop filter and checks
+the resulting pixels. The video test presents one surface first at source
+size and then scaled. It checks the lease identity, sampler output, short-buffer failure,
+retry, independent copy, opt-out from bypass and teardown. The
 [crate ladder](../../tools/crate_ladder/tests/ladder.rs) checks the package
 map separately.
 
@@ -162,19 +214,33 @@ compresses the optimized module. All sizes are bytes.
 | --- | ---: | ---: | ---: |
 | Renderer with external culler and direct renderer | 248,109 | 197,547 | 71,833 |
 | Add occlusion only | 334,712 | 265,151 | 94,894 |
-| Direct renderer and software backend, external culler and order | 3,452,016 | 2,729,392 | 797,245 |
-| Direct renderer, software backend and order, external culler | 3,469,960 | 2,744,443 | 802,828 |
+| Direct renderer and software backend, external culler and order | 3,439,887 | 2,721,707 | 795,306 |
+| Direct renderer, software backend and order, external culler | 3,457,831 | 2,736,750 | 800,583 |
+| Defaults with external pass planner | 3,481,602 | 2,754,976 | 806,714 |
+| Defaults with external picture replay | 3,429,624 | 2,712,253 | 792,438 |
+| Defaults with external pass filters | 3,460,140 | 2,737,338 | 800,889 |
+| Defaults with external video sampler | 3,445,433 | 2,722,841 | 800,347 |
 | Defaults at `ce9b5fa8b` | 3,491,316 | 2,760,739 | 808,474 |
-| Defaults at `b8e1aea24` | 3,492,583 | 2,761,612 | 807,907 |
-| All except the externally supplied video sampler | 3,457,436 | 2,730,074 | 801,722 |
-| Current defaults | 3,494,996 | 2,763,753 | 809,641 |
-| Change with defaults from `ce9b5fa8b` | +3,680 | +3,014 | +1,167 |
+| Defaults at `9e3112a26` | 3,494,996 | 2,763,753 | 809,641 |
+| Current defaults | 3,482,964 | 2,756,189 | 806,475 |
+| Change with defaults from `ce9b5fa8b` | -8,352 | -4,550 | -1,999 |
 
 The base link map keeps `Render` and excludes `OcclusionEngine`,
-`DirectRendererEngine`, `QuadOrderEngine` and `SoftwareRenderer`.
-The external sampler probe keeps the software backend and excludes
-`video_sampling` and `MapVideoResourceForRead`. The full set is the
-smallest self-contained software renderer shipped here. Replacing services
-changes which shared dependencies remain reachable, so individual size
-differences can overlap. These measurements cover the renderer in
-isolation. Whole-browser size and timing remain unmeasured.
+`DirectRendererEngine`, `QuadOrderEngine` and `SoftwareRenderer`. Each
+external service probe retains its real parent. The matching map drops
+the selected default planner, display-list replay, filter builder or
+video mapping function. Some generic collection routines still link
+from the filter archive when a caller supplies the filters. Supplying
+the planner externally removes 1,362 raw bytes but adds 239 Brotli bytes
+relative to the defaults.
+
+The full set is the smallest self-contained software renderer shipped
+here. Shared dependencies make the individual differences overlap.
+These measurements cover the renderer in isolation. Whole-browser size
+and timing remain unmeasured.
+
+A separate Node 24 WASI run used the browser's default assembly and
+the display test's 4 × 2 fixture. Two independent lifetimes each drew
+one pass, copied the surface with a fresh renderer and skipped an idle
+frame. Both the initial image and the copy contained eight red pixels.
+The execution fixture is excluded from the size table.

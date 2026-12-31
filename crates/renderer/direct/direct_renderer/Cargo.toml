@@ -5,10 +5,9 @@ edition = "2021"
 
 [dependencies]
 gfx = { path = "../../../base/gfx" }
-cc_base = { path = "../../../compositor/cc_base" }
+render_pass_planning = { path = "../render_pass_planning" }
 viz = { path = "../../../viz/viz" }
 viz_common = { path = "../../../viz/viz_common" }
-foundation = { path = "../../../base/foundation" }
 browser_tracing = { path = "../../../base/tracing" }
 quad_order = { path = "../quad_order" }
 render_contracts = { path = "../../render_contracts" }

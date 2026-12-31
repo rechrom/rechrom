@@ -140,6 +140,7 @@ fn renderer_reuses_supplied_stages_and_recovers_the_bound_target() {
             ..Default::default()
         },
         SoftwareRenderer::default(),
+        Box::new(RenderPassPlanningEngine),
         Box::new(Order(calls.clone())),
     );
     display.renderer = Box::new(RendererEngine::new(
@@ -262,7 +263,8 @@ fn merged_and_bypassed_video_share_one_sampler_and_lease() {
     let calls = Rc::new(Cell::new(0));
     let mut display = DisplayEngines::new(Default::default());
     display.renderer = display_renderer(SoftwareRenderer::new(
-        Default::default(),
+        Box::new(PicturePlaybackEngine::default()),
+        Box::new(RenderPassFilterEngine::default()),
         Box::new(Sampler {
             calls: calls.clone(),
             original: original.clone(),
@@ -354,6 +356,28 @@ fn merged_and_bypassed_video_share_one_sampler_and_lease() {
     assert_eq!(calls.get(), 3);
     drop(copy);
 
+    // Turning off bypass must force a real backing even at full opacity.
+    let settings = RendererSettings {
+        disable_render_pass_bypassing: true,
+        ..Default::default()
+    };
+    let mut unmerged = RendererEngine::new(
+        Box::new(OcclusionEngine::new(
+            settings.occlusion_culler_settings.clone(),
+        )),
+        Box::new(DirectRendererEngine::new(
+            settings,
+            SoftwareRenderer::default(),
+            Box::new(RenderPassPlanningEngine),
+            Box::new(QuadOrderEngine),
+        )),
+    );
+    let mut copy = display.viz.AggregateForCopy(parent, output).unwrap();
+    let (update, _) =
+        renderer::IRendererEngine::Render(&mut unmerged, &mut copy, target()).unwrap();
+    assert_eq!(update.passes, 2);
+    drop(copy);
+
     // Only parent opacity changed. The bypassed pass has no reusable
     // pixels, even though Viz reports no new damage from the video.
     let mut faded = embed(3, output);
@@ -373,4 +397,226 @@ fn merged_and_bypassed_video_share_one_sampler_and_lease() {
     drop(display);
     assert_eq!(Rc::strong_count(&calls), 1);
     assert!(original.upgrade().is_none());
+}
+
+#[test]
+fn failed_pass_discards_filtered_pixels_and_replays_the_same_picture() {
+    use gfx::geometry::{RectF, Vector2dF};
+    use layerize::host::{assembly::MainLayerServices, CreateMainHostParams};
+    use paint::artifact::cc::paint::filter_operation::FilterOperation;
+    use renderer::{IRenderPassPlanningEngine, PassDamage, RenderPassRequirements};
+    use software_renderer::{
+        Backdrop, Foreground, IPicturePlaybackEngine, IRenderPassFilterEngine, PassBacking,
+        PictureList, PicturePlayback, RasterTarget,
+    };
+    use std::{
+        cell::RefCell,
+        collections::BTreeMap,
+        sync::{Arc, Weak},
+    };
+
+    type Events = Rc<RefCell<Vec<&'static str>>>;
+    struct Planner(Events);
+    impl IRenderPassPlanningEngine for Planner {
+        fn CalculateRenderPassRequirements(
+            &mut self,
+            pass: &AggregatedRenderPass,
+            root: bool,
+            settings: &RendererSettings,
+        ) -> RenderPassRequirements {
+            assert!(!root, "this display draws its root into the host target");
+            self.0.borrow_mut().push("plan");
+            let mut req =
+                RenderPassPlanningEngine.CalculateRenderPassRequirements(pass, root, settings);
+            req.size = Size::new(8, 4);
+            req
+        }
+
+        fn ComputeScissorRectForRenderPass(
+            &mut self,
+            input: &VizOutput,
+            pass: &AggregatedRenderPass,
+            damage: PassDamage,
+        ) -> Rect {
+            self.0.borrow_mut().push(match damage {
+                PassDamage::Root { .. } => "root",
+                PassDamage::Child { .. } => "child",
+            });
+            RenderPassPlanningEngine.ComputeScissorRectForRenderPass(input, pass, damage)
+        }
+    }
+
+    struct Pictures(Events, Weak<PictureList>, PicturePlaybackEngine);
+    impl IPicturePlaybackEngine for Pictures {
+        fn Replay(
+            &mut self,
+            target: &mut RasterTarget<'_>,
+            picture: PicturePlayback<'_>,
+        ) -> io::Result<()> {
+            assert!(std::ptr::eq(self.1.as_ptr(), picture.list));
+            self.0.borrow_mut().push("picture");
+            self.2.Replay(target, picture)?;
+            target.clear(0xff00ff00).unwrap();
+            Ok(())
+        }
+    }
+
+    struct Filters(Events, RenderPassFilterEngine, bool);
+    impl IRenderPassFilterEngine for Filters {
+        fn RetainBackdrops(&mut self, req: &BTreeMap<RenderPassId, RenderPassRequirements>) {
+            assert_eq!(req.len(), 1);
+            assert_eq!(req.values().next().unwrap().size, Size::new(8, 4));
+            self.0.borrow_mut().push("retain");
+            self.1.RetainBackdrops(req);
+        }
+
+        fn ClearBackdrops(&mut self) {
+            self.0.borrow_mut().push("clear");
+            self.1.ClearBackdrops();
+        }
+
+        fn ApplyImageFilter(
+            &mut self,
+            request: Foreground<'_>,
+        ) -> io::Result<Option<(PassBacking, Rect)>> {
+            assert_eq!(request.source.unwrap().rect().size(), Size::new(8, 4));
+            self.0.borrow_mut().push("filter");
+            let result = self.1.ApplyImageFilter(request)?;
+            if std::mem::take(&mut self.2) {
+                return Err(io::Error::other("injected filter failure"));
+            }
+            Ok(result)
+        }
+
+        fn DrawBackdropFilter(
+            &mut self,
+            target: &mut RasterTarget<'_>,
+            update: &mut RenderUpdate,
+            request: Backdrop<'_>,
+        ) -> io::Result<()> {
+            self.0.borrow_mut().push("backdrop");
+            self.1.DrawBackdropFilter(target, update, request)
+        }
+    }
+
+    let params = CreateMainHostParams(&Default::default()).unwrap();
+    let services = MainLayerServices::Create(
+        params.paint_features,
+        params.paint_diagnostics,
+        Default::default(),
+    )
+    .unwrap();
+    let mut list = services.CreateDisplayItemList();
+    list.Finalize();
+    let list = Arc::new(list);
+    let events = Events::default();
+    let backend = SoftwareRenderer::new(
+        Box::new(Pictures(
+            events.clone(),
+            Arc::downgrade(&list),
+            PicturePlaybackEngine::default(),
+        )),
+        Box::new(Filters(
+            events.clone(),
+            RenderPassFilterEngine::default(),
+            true,
+        )),
+        Box::new(VideoSamplingEngine),
+    );
+    let settings = RendererSettings {
+        partial_swap_enabled: true,
+        ..Default::default()
+    };
+    let culler = OcclusionEngine::new(settings.occlusion_culler_settings.clone());
+    let direct = DirectRendererEngine::new(
+        settings,
+        backend,
+        Box::new(Planner(events.clone())),
+        Box::new(QuadOrderEngine),
+    );
+    let mut display = DisplayEngines::new(Default::default());
+    display.renderer = Box::new(RendererEngine::new(Box::new(culler), Box::new(direct)));
+
+    let rect = Rect::FromXYWH(0, 0, 4, 2);
+    let surface_id = SurfaceId(1);
+    let placements = [SurfacePlacement {
+        surface_id,
+        destination: rect,
+    }];
+    let submit = |token| {
+        let mut input = frame(rect);
+        input.metadata.frame_token = token;
+        let child = &mut input.render_pass_list[0];
+        child.has_damage_from_contributing_content = true;
+        if token == 1 {
+            child
+                .filters
+                .Append(&FilterOperation::CreateOpacityFilter(1.));
+        } else {
+            child
+                .backdrop_filters
+                .Append(&FilterOperation::CreateBlurFilter(1.));
+        }
+        child.quad_list.truncate(1);
+        child.quad_list[0].material = QuadMaterial::Picture {
+            tex_coord_rect: RectF::from(rect),
+            content_rect: rect,
+            nearest_neighbor: false,
+            contents_scale: 1.,
+            image_animation_map: Default::default(),
+            display_item_list: Some(list.clone()),
+            raster_inducing_scroll_offsets: Default::default(),
+        };
+        let mut root = frame(rect).render_pass_list.pop().unwrap();
+        root.id = RenderPassId(2);
+        root.quad_list.truncate(1);
+        root.quad_list[0].material = QuadMaterial::CompositorRenderPass {
+            render_pass_id: child.id,
+            mask_resource_id: Default::default(),
+            mask_uv_rect: Default::default(),
+            mask_texture_size: Default::default(),
+            filters_scale: Vector2dF::new(1., 1.),
+            filters_origin: Default::default(),
+            force_anti_aliasing_off: true,
+            backdrop_filter_quality: 1.,
+            intersects_damage_under: true,
+        };
+        input.render_pass_list.push(root);
+        input
+    };
+    display.viz.SubmitFrame(surface_id, submit(1)).unwrap();
+    let mut failed = display.viz.Aggregate(rect, &placements).unwrap();
+    let err = display
+        .renderer
+        .Render(&mut failed, target())
+        .err()
+        .unwrap();
+    assert_eq!(err.to_string(), "injected filter failure");
+    assert_eq!(
+        events.take(),
+        ["plan", "retain", "child", "picture", "root", "filter", "clear"]
+    );
+    drop(failed);
+
+    for (token, action) in [(1, "filter"), (2, "backdrop")] {
+        if token == 2 {
+            display.viz.SubmitFrame(surface_id, submit(token)).unwrap();
+        }
+        let mut input = display.viz.Aggregate(rect, &placements).unwrap();
+        let (update, image) = display.renderer.Render(&mut input, target()).unwrap();
+        assert_eq!(
+            events.take(),
+            ["plan", "retain", "child", "picture", "root", action]
+        );
+        assert_eq!(update.picture_quads, 1);
+        assert!(
+            image.pixels.iter().all(|&p| p == 0xff00ff00),
+            "{:?}",
+            &image.pixels[..]
+        );
+        display.viz.DidDraw(input);
+    }
+    drop(display);
+    assert_eq!(Rc::strong_count(&events), 1);
+    assert_eq!(Arc::strong_count(&list), 1);
 }

@@ -6,6 +6,7 @@ mod backend;
 mod engines;
 mod geometry;
 mod output;
+mod planning;
 mod settings;
 
 pub use alpha::RenderPassAlphaType;
@@ -16,4 +17,5 @@ pub use engines::{
 };
 pub use geometry::{expanded_rect, shared, ShouldApplyRoundedCorner};
 pub use output::{HostPixelStorage, PixelFormat, RenderUpdate};
+pub use planning::{IRenderPassPlanningEngine, PassDamage};
 pub use settings::{DebugRendererSettings, OcclusionCullerSettings, RendererSettings};

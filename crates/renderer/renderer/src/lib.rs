@@ -5,7 +5,8 @@
 mod engine;
 
 pub use direct_renderer::{
-    DirectRendererEngine, IDirectRendererEngine, IQuadOrderEngine, QuadOrderEngine, QuadSink,
+    DirectRendererEngine, IDirectRendererEngine, IQuadOrderEngine, IRenderPassPlanningEngine,
+    PassDamage, QuadOrderEngine, QuadSink, RenderPassPlanningEngine,
 };
 pub use engine::RendererEngine;
 pub use occlusion::{IOcclusionEngine, OcclusionCullStats, OcclusionEngine};

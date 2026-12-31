@@ -1,9 +1,12 @@
 //! Per-display engines. Construct them on the display sequence so neither
 //! retained renderer backings nor Viz surface state need to cross threads.
 use renderer::{
-    DirectRendererEngine, OcclusionEngine, QuadOrderEngine, RendererEngine, RendererSettings,
+    DirectRendererEngine, OcclusionEngine, QuadOrderEngine, RenderPassPlanningEngine,
+    RendererEngine, RendererSettings,
 };
-use software_renderer::{SoftwareRenderer, VideoSamplingEngine};
+use software_renderer::{
+    PicturePlaybackEngine, RenderPassFilterEngine, SoftwareRenderer, VideoSamplingEngine,
+};
 
 pub type DisplayRenderer = Box<dyn renderer::IRendererEngine<software_renderer::RenderTarget>>;
 
@@ -18,7 +21,11 @@ impl DisplayEngines {
     pub fn new(fonts: raster::FontRenderSettings) -> Self {
         Self {
             viz: Box::new(viz::adapter::VizEngine::New()),
-            renderer: display_renderer(SoftwareRenderer::new(fonts, Box::new(VideoSamplingEngine))),
+            renderer: display_renderer(SoftwareRenderer::new(
+                Box::new(PicturePlaybackEngine::new(fonts)),
+                Box::new(RenderPassFilterEngine::default()),
+                Box::new(VideoSamplingEngine),
+            )),
             create_copy_renderer: || display_renderer(SoftwareRenderer::default()),
         }
     }
@@ -32,7 +39,12 @@ fn display_renderer(backend: SoftwareRenderer) -> DisplayRenderer {
         ..Default::default()
     };
     let occlusion = OcclusionEngine::new(settings.occlusion_culler_settings.clone());
-    let direct = DirectRendererEngine::new(settings, backend, Box::new(QuadOrderEngine));
+    let direct = DirectRendererEngine::new(
+        settings,
+        backend,
+        Box::new(RenderPassPlanningEngine),
+        Box::new(QuadOrderEngine),
+    );
     Box::new(RendererEngine::new(Box::new(occlusion), Box::new(direct)))
 }
 

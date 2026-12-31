@@ -279,7 +279,8 @@ const ENGINES: &[Engine] = &[
         // with the renderer through render_contracts (AGENTS.md 1.3).
         facades: &["renderer", "software_renderer"],
         internals: &[
-            "render_contracts", "occlusion", "direct_renderer", "quad_order", "video_sampling",
+            "render_contracts", "occlusion", "direct_renderer", "render_pass_planning",
+            "quad_order", "software_contracts", "picture_playback", "pass_filters", "video_sampling",
         ],
         // Raster replays pictures and maps host video leases.
         uses: &["viz", "raster"],
@@ -989,7 +990,11 @@ const CC_PACKAGES_NAMED_BELOW_CC: &[(&str, &[&str])] = &[
     ("renderer", &[]),
     ("render_contracts", &["cc_base"]),
     ("occlusion", &["cc_base"]),
-    ("direct_renderer", &["cc_base"]),
+    ("direct_renderer", &[]),
+    ("render_pass_planning", &["cc_base"]),
+    ("software_contracts", &[]),
+    ("picture_playback", &[]),
+    ("pass_filters", &[]),
     ("quad_order", &["cc_base"]),
     ("software_renderer", &["cc_base"]),
     ("video_sampling", &[]),
@@ -1039,10 +1044,17 @@ fn renderer_packages_follow_assembly() {
         ("occlusion", &["render_contracts"]),
         (
             "direct/direct_renderer",
-            &["quad_order", "render_contracts"],
+            &["quad_order", "render_contracts", "render_pass_planning"],
         ),
         ("direct/quad_order", &["render_contracts"]),
-        ("software/software_renderer", &["render_contracts", "video_sampling"]),
+        ("direct/render_pass_planning", &["render_contracts"]),
+        (
+            "software/software_renderer",
+            &["pass_filters", "picture_playback", "render_contracts", "software_contracts", "video_sampling"],
+        ),
+        ("software/software_contracts", &["render_contracts"]),
+        ("software/picture_playback", &["software_contracts"]),
+        ("software/pass_filters", &["render_contracts", "software_contracts"]),
         ("software/video_sampling", &[]),
         ("render_contracts", &[]),
     ];
@@ -1102,13 +1114,16 @@ fn renderer_packages_follow_assembly() {
                 children.iter().copied().collect(),
                 "dependencies of {name}"
             );
-            if name != "software_renderer" {
-                assert!(!deps.contains("skia"), "{name} selects Skia playback");
-            }
+            let uses_skia = matches!(
+                name.as_str(), "software_renderer" | "software_contracts" | "pass_filters"
+            );
+            let uses_raster = matches!(
+                name.as_str(), "software_renderer" | "picture_playback" | "pass_filters" | "video_sampling"
+            );
+            assert_eq!(deps.contains("skia"), uses_skia, "{name} Skia boundary");
+            assert_eq!(deps.contains("raster"), uses_raster, "{name} Raster boundary");
             if name == "video_sampling" {
                 assert_eq!(deps, BTreeSet::from(["gfx".into(), "raster".into(), "viz_common".into()]));
-            } else if name != "software_renderer" {
-                assert!(!deps.contains("raster"), "{name} selects raster playback");
             }
         } else if name == "platform" {
             assert_eq!(local, BTreeSet::from(["render_contracts"]));

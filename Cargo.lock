@@ -1159,11 +1159,10 @@ name = "direct_renderer"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
- "cc_base",
- "foundation",
  "gfx",
  "quad_order",
  "render_contracts",
+ "render_pass_planning",
  "viz",
  "viz_common",
 ]
@@ -4529,6 +4528,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "pass_filters"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "bytemuck",
+ "foundation",
+ "gfx",
+ "paint_artifact",
+ "raster",
+ "render_contracts",
+ "skia",
+ "software_contracts",
+ "viz_common",
+]
+
+[[package]]
 name = "paste"
 version = "1.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4548,6 +4563,14 @@ name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
+
+[[package]]
+name = "picture_playback"
+version = "0.0.1"
+dependencies = [
+ "raster",
+ "software_contracts",
+]
 
 [[package]]
 name = "pin-project"
@@ -5309,6 +5332,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "render_pass_planning"
+version = "0.0.1"
+dependencies = [
+ "cc_base",
+ "gfx",
+ "render_contracts",
+ "viz",
+ "viz_common",
+]
+
+[[package]]
 name = "renderer"
 version = "0.0.1"
 dependencies = [
@@ -5890,6 +5924,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "software_contracts"
+version = "0.0.1"
+dependencies = [
+ "bytemuck",
+ "gfx",
+ "image_resource",
+ "paint_artifact",
+ "render_contracts",
+ "skia",
+ "viz_common",
+]
+
+[[package]]
 name = "software_renderer"
 version = "0.0.1"
 dependencies = [
@@ -5898,10 +5945,12 @@ dependencies = [
  "cc_base",
  "foundation",
  "gfx",
- "paint_artifact",
+ "pass_filters",
+ "picture_playback",
  "raster",
  "render_contracts",
  "skia",
+ "software_contracts",
  "video_sampling",
  "viz",
  "viz_common",

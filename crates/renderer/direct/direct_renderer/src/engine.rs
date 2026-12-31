@@ -3,39 +3,43 @@
 //! Root identity is supplied by VizOutput::RootDestination: each supplied root
 //! is a host composition plane, rather than assuming only the final pass is root.
 #![allow(non_snake_case)]
-use crate::{IDirectRendererEngine, IQuadOrderEngine, RendererBackend, RendererSettings};
-use cc_base::math_util::MathUtil;
+use crate::{
+    IDirectRendererEngine, IQuadOrderEngine, IRenderPassPlanningEngine, PassDamage,
+    RendererBackend, RendererSettings,
+};
 use gfx::geometry::{Rect, Size};
-use render_contracts::{
-    expanded_rect, shared, RenderPassAlphaType, RenderPassRequirements, RenderUpdate,
-};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    io,
-};
+use render_contracts::{shared, RenderPassRequirements, RenderUpdate};
+use std::{collections::BTreeMap, io};
 use viz::{
     adapter::{AggregatedRenderPass, VizOutput},
     common::quads::aggregated_render_pass::DrawQuad,
 };
-use viz_common::draw_quad::{QuadMaterial, RenderPassId};
+use viz_common::draw_quad::RenderPassId;
+
+// Roots have already acquired their target before the root skip check.
+// Child allocation remains lazy until its scissor is known to be nonempty.
+#[derive(Clone, Copy)]
+enum PassTarget<'a> {
+    Root {
+        damage: Rect,
+        framebuffer_damage: Rect,
+    },
+    Child(&'a RenderPassRequirements),
+}
 
 // Source: components/viz/service/display/direct_renderer.h:136-152,351-451.
 // DrawingFrame borrows the canonical aggregate; no pass/quad snapshot is retained.
 pub struct DirectRendererEngine<B> {
     backend: B,
     settings: RendererSettings,
+    planning: Box<dyn IRenderPassPlanningEngine>,
     order: Box<dyn IQuadOrderEngine>,
     use_partial_swap: bool,
     allow_undamaged_nonroot_render_pass_to_skip: bool,
-    rpdq_filter_lookup_optimizations: bool,
-    buffer_queue_per_render_pass: bool,
     max_texture_size: i32,
     supports_viewporter: bool,
     device_viewport_size: Size,
     last_viewport_resize_time: Option<std::time::Instant>,
-    backdrop_filter_output_rects: foundation::IdMap<RenderPassId, Rect>,
-    has_pixel_moving_foreground_filters: bool,
-    skipped_render_pass_ids: BTreeSet<RenderPassId>,
     last_root_render_pass_scissor_rect: Rect,
     visible: bool,
     initialized: bool,
@@ -50,6 +54,7 @@ impl<B: RendererBackend> DirectRendererEngine<B> {
     pub fn new(
         settings: RendererSettings,
         mut backend: B,
+        planning: Box<dyn IRenderPassPlanningEngine>,
         order: Box<dyn IQuadOrderEngine>,
     ) -> Self {
         // Source: components/viz/service/display/display.cc:531-542.
@@ -57,18 +62,14 @@ impl<B: RendererBackend> DirectRendererEngine<B> {
         let mut engine = Self {
             backend,
             settings,
+            planning,
             order,
             use_partial_swap: false,
             allow_undamaged_nonroot_render_pass_to_skip: true,
-            rpdq_filter_lookup_optimizations: true,
-            buffer_queue_per_render_pass: false,
             max_texture_size: 0,
             supports_viewporter: false,
             device_viewport_size: Size::default(),
             last_viewport_resize_time: None,
-            backdrop_filter_output_rects: foundation::IdMap::new(),
-            has_pixel_moving_foreground_filters: false,
-            skipped_render_pass_ids: BTreeSet::new(),
             last_root_render_pass_scissor_rect: Rect::default(),
             visible: false,
             initialized: false,
@@ -105,13 +106,12 @@ impl<B: RendererBackend> DirectRendererEngine<B> {
     fn DecideRenderPassAllocationsForFrame(
         &mut self,
         input: &VizOutput,
-        skip_root: bool,
-    ) -> io::Result<()> {
+    ) -> io::Result<BTreeMap<RenderPassId, RenderPassRequirements>> {
         let mut requirements = BTreeMap::new();
         for pass in input.Frame().RenderPasses() {
             let root = input.RootDestination(pass.RenderPassId()).is_some();
             if root {
-                if skip_root || self.backend.IsRootFrameTarget(pass.RenderPassId()) {
+                if self.backend.IsRootFrameTarget(pass.RenderPassId()) {
                     continue;
                 }
             } else if self.backend.CanPassBeDrawnDirectly(pass.RenderPassId()) {
@@ -119,12 +119,24 @@ impl<B: RendererBackend> DirectRendererEngine<B> {
                 // pass later needs pixels again, even if its damage is empty.
                 continue;
             }
-            requirements.insert(
-                pass.RenderPassId(),
-                self.CalculateRenderPassRequirements(pass, root),
-            );
+            let mut req = self
+                .planning
+                .CalculateRenderPassRequirements(pass, root, &self.settings);
+            if !root {
+                req.size = Size::new(
+                    req.size
+                        .width()
+                        .saturating_add(self.enlarge_pass_texture_amount.width()),
+                    req.size
+                        .height()
+                        .saturating_add(self.enlarge_pass_texture_amount.height()),
+                );
+            }
+            requirements.insert(pass.RenderPassId(), req);
         }
-        self.backend.UpdateRenderPassTextures(input, &requirements)
+        self.backend
+            .UpdateRenderPassTextures(input, &requirements)?;
+        Ok(requirements)
     }
 }
 
@@ -142,8 +154,6 @@ impl<B: RendererBackend> IDirectRendererEngine<B::Target> for DirectRendererEngi
         target: B::Target,
     ) -> io::Result<(RenderUpdate, B::Target)> {
         let result = self.DrawFrameInternal(input, viewport, target);
-        self.backdrop_filter_output_rects.clear();
-        self.has_pixel_moving_foreground_filters = false;
         if result.is_err() {
             self.next_frame_needs_full_frame_redraw = true;
             self.backend.AbortDrawingFrame();
@@ -166,60 +176,24 @@ impl<B: RendererBackend> DirectRendererEngine<B> {
             self.reshape_size != Some(surface_size) || self.next_frame_needs_full_frame_redraw;
         self.reshape_size = Some(surface_size);
         self.next_frame_needs_full_frame_redraw = false;
-        self.skipped_render_pass_ids.clear();
         self.total_pixels_rendered_this_frame = 0;
         self.backend.BeginDrawingFrame(input)?;
         let began_at = profile_started.map(|_| std::time::Instant::now());
-        // Source: components/viz/service/display/direct_renderer.cc:265-291.
-        if !self.rpdq_filter_lookup_optimizations {
-            let mut candidates = BTreeMap::new();
-            for pass in input.Frame().RenderPasses() {
-                candidates.insert(
-                    pass.RenderPassId(),
-                    MathUtil::MapEnclosingClippedRect(
-                        &pass.transform_to_root_target,
-                        pass.output_rect,
-                    ),
-                );
-                for quad in &pass.quad_list {
-                    if let QuadMaterial::CompositorRenderPass { render_pass_id, .. } =
-                        &quad.material
-                    {
-                        let child = input
-                            .Frame()
-                            .RenderPasses()
-                            .iter()
-                            .find(|p| p.RenderPassId() == *render_pass_id)
-                            .ok_or_else(|| io::Error::other("missing aggregate child pass"))?;
-                        if child.filters.HasFilterThatMovesPixels() {
-                            self.has_pixel_moving_foreground_filters = true;
-                        }
-                        if child.backdrop_filters.HasFilterThatMovesPixels() {
-                            self.backdrop_filter_output_rects.insert(
-                                *render_pass_id,
-                                *candidates.get(render_pass_id).ok_or_else(|| {
-                                    io::Error::other("aggregate child does not precede parent")
-                                })?,
-                            );
-                        }
-                    }
-                }
-            }
-        }
         // SoftwareRenderer binds SoftwareOutputDevice before allocating
         // non-root render-pass bitmaps. This also selects the single display
         // root that can draw straight into the host target.
         self.backend.BindFrameTarget(input, target)?;
         let bound_at = profile_started.map(|_| std::time::Instant::now());
-        self.DecideRenderPassAllocationsForFrame(input, false)?;
+        let requirements = self.DecideRenderPassAllocationsForFrame(input)?;
         // Multiple host roots remain a compatibility fallback until the
         // aggregator always materializes one display root. Only those roots
         // need intermediate resources.
         for pass in input.Frame().RenderPasses() {
-            if input.RootDestination(pass.RenderPassId()).is_some()
-                && !self.backend.IsRootFrameTarget(pass.RenderPassId())
-            {
-                self.EnsureRenderPassAllocated(pass, true)?;
+            let id = pass.RenderPassId();
+            if input.RootDestination(id).is_some() {
+                if let Some(req) = requirements.get(&id) {
+                    self.backend.AllocateRenderPassResourceIfNeeded(id, req)?;
+                }
             }
         }
         let allocated_at = profile_started.map(|_| std::time::Instant::now());
@@ -228,7 +202,10 @@ impl<B: RendererBackend> DirectRendererEngine<B> {
         for pass in input.Frame().RenderPasses() {
             let root = input.RootDestination(pass.RenderPassId()).is_some();
             if !root {
-                self.DrawRenderPassAndExecuteCopyRequests(input, pass, false, pass.damage_rect)?;
+                // A child omitted at allocation time is drawn by its consumers.
+                if let Some(req) = requirements.get(&pass.RenderPassId()) {
+                    self.DrawRenderPassAndExecuteCopyRequests(input, pass, PassTarget::Child(req))?;
+                }
                 continue;
             }
             let mut damage = pass.damage_rect;
@@ -255,7 +232,14 @@ impl<B: RendererBackend> DirectRendererEngine<B> {
                 damage = surface
             }
             if !skip {
-                self.DrawRenderPassAndExecuteCopyRequests(input, pass, true, damage)?
+                self.DrawRenderPassAndExecuteCopyRequests(
+                    input,
+                    pass,
+                    PassTarget::Root {
+                        damage,
+                        framebuffer_damage,
+                    },
+                )?
             }
         }
         let passes_at = profile_started.map(|_| std::time::Instant::now());
@@ -317,14 +301,10 @@ impl<B: RendererBackend> DirectRendererEngine<B> {
         &mut self,
         input: &VizOutput,
         pass: &AggregatedRenderPass,
-        root: bool,
-        damage: Rect,
+        target: PassTarget<'_>,
     ) -> io::Result<()> {
-        if !root && self.backend.CanPassBeDrawnDirectly(pass.RenderPassId()) {
-            return Ok(());
-        }
         for _ in 0..self.settings.slow_down_compositing_scale_factor {
-            self.DrawRenderPass(input, pass, root, damage)?
+            self.DrawRenderPass(input, pass, target)?
         }
         Ok(())
     }
@@ -333,22 +313,38 @@ impl<B: RendererBackend> DirectRendererEngine<B> {
         &mut self,
         input: &VizOutput,
         pass: &AggregatedRenderPass,
-        root: bool,
-        damage: Rect,
+        target: PassTarget<'_>,
     ) -> io::Result<()> {
         let mut trace = browser_tracing::span("renderer", "Renderer.DrawRenderPass");
+        let root = matches!(target, PassTarget::Root { .. });
         trace.set("root", root as u8 as f64);
         trace.set("quads", pass.Quads().len() as f64);
         trace.set("width", pass.output_rect.width() as f64);
         trace.set("height", pass.output_rect.height() as f64);
         if self.CanSkipRenderPass(pass, root) {
-            self.skipped_render_pass_ids.insert(pass.RenderPassId());
             return Ok(());
         }
         let surface = pass.output_rect;
         let mut scissor = surface;
         if self.use_partial_swap {
-            scissor.Intersect(self.ComputeScissorRectForRenderPass(input, pass, root, damage))
+            let damage = match target {
+                PassTarget::Root {
+                    damage,
+                    framebuffer_damage,
+                } => PassDamage::Root {
+                    damage,
+                    framebuffer_damage,
+                },
+                PassTarget::Child(_) => PassDamage::Child {
+                    drawn_rect: self
+                        .backend
+                        .GetRenderPassBackingDrawnRect(pass.RenderPassId()),
+                },
+            };
+            scissor.Intersect(
+                self.planning
+                    .ComputeScissorRectForRenderPass(input, pass, damage),
+            );
         }
         if root {
             if let Some(clip) = self.output_surface_clip_rect {
@@ -358,15 +354,15 @@ impl<B: RendererBackend> DirectRendererEngine<B> {
         if !root && scissor.IsEmpty() {
             return Ok(());
         }
-        if !root || !self.backend.IsRootFrameTarget(pass.RenderPassId()) {
-            self.EnsureRenderPassAllocated(pass, root)?;
-        }
-        if !root
-            && !self
+        if let PassTarget::Child(req) = target {
+            self.backend
+                .AllocateRenderPassResourceIfNeeded(pass.RenderPassId(), req)?;
+            if !self
                 .backend
                 .IsRenderPassResourceAllocated(pass.RenderPassId())
-        {
-            return Ok(());
+            {
+                return Ok(());
+            }
         }
         self.total_pixels_rendered_this_frame +=
             scissor.width().max(0) as u64 * scissor.height().max(0) as u64;
@@ -457,164 +453,6 @@ impl<B: RendererBackend> DirectRendererEngine<B> {
                 .IsRenderPassResourceAllocated(pass.RenderPassId());
         }
         false
-    }
-    // Source: components/viz/service/display/direct_renderer.cc:899-958,975-990.
-    fn CalculateRenderPassRequirements(
-        &self,
-        pass: &AggregatedRenderPass,
-        root: bool,
-    ) -> RenderPassRequirements {
-        if root {
-            assert!(!pass.generate_mipmap);
-        }
-        RenderPassRequirements {
-            size: if root {
-                Size::new(pass.output_rect.width(), pass.output_rect.height())
-            } else {
-                self.CalculateTextureSizeForRenderPass(pass)
-            },
-            generate_mipmap: !root && pass.generate_mipmap,
-            alpha_type: if root && !pass.has_transparent_background {
-                RenderPassAlphaType::kOpaque
-            } else {
-                RenderPassAlphaType::kPremul
-            },
-            is_scanout: root,
-        }
-    }
-    fn EnsureRenderPassAllocated(
-        &mut self,
-        pass: &AggregatedRenderPass,
-        root: bool,
-    ) -> io::Result<()> {
-        let mut r = self.CalculateRenderPassRequirements(pass, root);
-        if !root {
-            r.size = Size::new(
-                r.size
-                    .width()
-                    .saturating_add(self.enlarge_pass_texture_amount.width()),
-                r.size
-                    .height()
-                    .saturating_add(self.enlarge_pass_texture_amount.height()),
-            )
-        }
-        self.backend
-            .AllocateRenderPassResourceIfNeeded(pass.RenderPassId(), &r)
-    }
-    // Source: components/viz/service/display/direct_renderer.cc:992-1074.
-    // The aggregate owns child filters; RPDQ child IDs resolve that canonical
-    // value rather than duplicating filter state onto the renderer's quads.
-    fn ExpandDamageForPixelMovingFilters(
-        &self,
-        input: &VizOutput,
-        pass: &AggregatedRenderPass,
-        damage: &mut Rect,
-    ) {
-        if damage.IsEmpty() {
-            return;
-        }
-        if !self.rpdq_filter_lookup_optimizations
-            && self.backdrop_filter_output_rects.is_empty()
-            && !self.has_pixel_moving_foreground_filters
-        {
-            return;
-        }
-        for quad in &pass.quad_list {
-            let QuadMaterial::CompositorRenderPass { render_pass_id, .. } = &quad.material else {
-                continue;
-            };
-            let Some(child) = input
-                .Frame()
-                .RenderPasses()
-                .iter()
-                .find(|p| p.RenderPassId() == *render_pass_id)
-            else {
-                continue;
-            };
-            let shared = shared(pass, quad);
-            if self.rpdq_filter_lookup_optimizations
-                && !child.backdrop_filters.IsEmpty()
-                && child.backdrop_filters.HasFilterThatMovesPixels()
-            {
-                let r = MathUtil::MapEnclosingClippedRect(
-                    &shared.quad_to_target_transform,
-                    quad.geometry.rect,
-                );
-                if damage.Intersects(r) {
-                    damage.Union(r)
-                }
-            }
-            if !self.rpdq_filter_lookup_optimizations {
-                if let Some(r) = self.backdrop_filter_output_rects.get(render_pass_id) {
-                    if damage.Intersects(*r) {
-                        damage.Union(*r);
-                    }
-                }
-            }
-            if child.filters.HasFilterThatMovesPixels() {
-                let mut r = MathUtil::MapEnclosingClippedRect(
-                    &shared.quad_to_target_transform,
-                    expanded_rect(input, quad),
-                );
-                if let Some(clip) = shared.clip_rect {
-                    r.Intersect(clip)
-                }
-                if damage.Intersects(r) {
-                    damage.Union(r)
-                }
-            }
-        }
-    }
-    // Source: components/viz/service/display/direct_renderer.cc:1076-1174.
-    fn ComputeScissorRectForRenderPass(
-        &self,
-        input: &VizOutput,
-        pass: &AggregatedRenderPass,
-        root: bool,
-        damage: Rect,
-    ) -> Rect {
-        if root {
-            let mut damage = damage;
-            damage.Union(
-                self.backend
-                    .GetCurrentFramebufferDamage(pass.RenderPassId()),
-            );
-            self.ExpandDamageForPixelMovingFilters(input, pass, &mut damage);
-            return damage;
-        }
-        if self
-            .backend
-            .GetRenderPassBackingDrawnRect(pass.RenderPassId())
-            == pass.output_rect
-        {
-            if self.buffer_queue_per_render_pass {
-                let mut damage = pass.damage_rect;
-                damage.Union(
-                    self.backend
-                        .GetCurrentFramebufferDamage(pass.RenderPassId()),
-                );
-                self.ExpandDamageForPixelMovingFilters(input, pass, &mut damage);
-                damage.Intersect(pass.output_rect);
-                return damage;
-            }
-            pass.damage_rect
-        } else {
-            pass.output_rect
-        }
-    }
-    // Source: components/viz/service/display/direct_renderer.cc:1176-1202.
-    fn CalculateTextureSizeForRenderPass(&self, pass: &AggregatedRenderPass) -> Size {
-        let mut width = pass.output_rect.width();
-        let mut height = pass.output_rect.height();
-        if !self.settings.dont_round_texture_sizes_for_pixel_tests {
-            width = round_up(width, 64);
-            height = round_up(height, 64);
-            if self.max_texture_size > 0 {
-                width = width.min(self.max_texture_size);
-                height = height.min(self.max_texture_size);
-            }
-        }
-        Size::new(width, height)
     }
     // Source: components/viz/service/display/direct_renderer.cc:1204-1267.
     fn CalculateSizeForOutputSurface(&mut self, requested: Size) -> Size {

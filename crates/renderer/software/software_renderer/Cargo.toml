@@ -16,7 +16,9 @@ gfx = { path = "../../../base/gfx" }
 cc_base = { path = "../../../compositor/cc_base" }
 foundation = { path = "../../../base/foundation" }
 skia = { path = "../../../base/skia" }
-paint_artifact = { path = "../../../paint/paint_artifact" }
+pass_filters = { path = "../pass_filters" }
+picture_playback = { path = "../picture_playback" }
+software_contracts = { path = "../software_contracts" }
 viz = { path = "../../../viz/viz" }
 raster = { path = "../../../graphics/raster" }
 

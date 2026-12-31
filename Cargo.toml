@@ -108,9 +108,13 @@ members = [
     "crates/renderer/render_contracts",
     "crates/renderer/occlusion",
     "crates/renderer/direct/direct_renderer",
+    "crates/renderer/direct/render_pass_planning",
     "crates/renderer/direct/quad_order",
     "crates/renderer/software/software_renderer",
     "crates/renderer/software/video_sampling",
+    "crates/renderer/software/software_contracts",
+    "crates/renderer/software/picture_playback",
+    "crates/renderer/software/pass_filters",
     "crates/dom/dom",
     "crates/dom/dom_node",
     "crates/base/navigation_history",
@@ -270,6 +274,9 @@ opt-level = 3
 [profile.dev.package.direct_renderer]
 opt-level = 3
 
+[profile.dev.package.render_pass_planning]
+opt-level = 3
+
 [profile.dev.package.quad_order]
 opt-level = 3
 
@@ -280,6 +287,15 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.video_sampling]
+opt-level = 3
+
+[profile.dev.package.software_contracts]
+opt-level = 3
+
+[profile.dev.package.picture_playback]
+opt-level = 3
+
+[profile.dev.package.pass_filters]
 opt-level = 3
 
 [profile.dev.package.software_renderer]

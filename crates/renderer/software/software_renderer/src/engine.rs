@@ -2,58 +2,31 @@
 // Source: components/viz/service/display/software_renderer.cc:1-1119
 //! SoftwareRenderer execution through the source-aligned `skia` Canvas.
 //!
-//! DirectRenderer continues to own traversal, pass allocation requirements and
-//! damage. This backend owns only pass pixels and synchronous drawing. Missing
-//! translated materials fail the frame; execution never retries with legacy
-//! Skia after mutating a pass.
+//! DirectRenderer schedules the passes. This backend binds the host output,
+//! retains pass pixels and flushes draw queues. A failed frame invalidates
+//! both retained pixels and the filter cache before the next bind.
 #![allow(non_snake_case)]
 
 use crate::{
-    adapter::*,
-    filters::{self, BlurredBackdrop},
-    IVideoSamplingEngine, RenderTarget, VideoSamplingEngine,
+    adapter::*, IPicturePlaybackEngine, IRenderPassFilterEngine, IVideoSamplingEngine,
+    PendingClear, PicturePlaybackEngine, RenderPassFilterEngine, RenderTarget, SoftwareRenderer,
+    VideoSamplingEngine,
 };
 use foundation::{FlatMap, FlatSet, IdMap};
-use gfx::geometry::{PointF, Rect, RectF, Size};
+use gfx::geometry::{PointF, Rect, Size};
 use render_contracts::{RenderPassRequirements, RenderUpdate, RendererBackend, RendererSettings};
 use skia::{
-    include::core::{
-        SkClipOp::SkClipOp,
-        SkPathTypes::SkPathFillType,
-        SkSamplingOptions::{SkFilterMode, SkSamplingOptions},
-        SkTileMode::SkTileMode,
-    },
-    raster_target::{N32BlitMode, PixelFormat, RasterTarget},
+    raster_target::{PixelFormat, RasterTarget},
     src::core::{
         SkBlendMode::SkBlendMode,
-        SkCanvas::SrcRectConstraint,
-        SkColor::{SK_ColorBLUE, SK_ColorTRANSPARENT, SkColor},
-        SkMatrix::SkMatrix,
-        SkPaint::{SkPaint, Style},
-        SkPathBuilder::SkPathBuilder,
-        SkRect::SkRect,
+        SkColor::{SK_ColorBLUE, SK_ColorTRANSPARENT},
+        SkPaint::SkPaint,
     },
 };
-use std::{collections::BTreeMap, io, sync::Arc};
-use viz::{
-    adapter::{AggregatedRenderPass, VizOutput},
-    common::quads::aggregated_render_pass::{DrawQuad, SharedQuadState},
-};
+use software_contracts::{raster_error, rect, PassBacking};
+use std::{collections::BTreeMap, io};
+use viz::adapter::{AggregatedRenderPass, VizOutput};
 use viz_common::draw_quad::{QuadMaterial, RenderPassId};
-use viz_common::SkBlendMode as BlendMode;
-
-struct PendingDraw {
-    index: usize,
-    draw_region: Option<[PointF; 4]>,
-    scissor_rect: Option<Rect>,
-}
-
-// The software backend executes the pass after queueing its quads. Capture
-// the update scissor before individual quads change the renderer's scissor.
-struct PendingClear {
-    color: SkColor,
-    scissor: Option<Rect>,
-}
 
 impl PendingClear {
     // cpp: components/viz/service/display/software_renderer.cc:218-228,263-265.
@@ -74,7 +47,7 @@ impl PendingClear {
     }
 
     // cpp: components/viz/service/display/software_renderer.cc:203-216.
-    fn ClearCanvas(&self, target: &mut RasterTarget<'_>) -> io::Result<()> {
+    pub(super) fn ClearCanvas(&self, target: &mut RasterTarget<'_>) -> io::Result<()> {
         let result = if let Some(bounds) = self.scissor {
             let mut paint = SkPaint::default();
             paint.setColor(self.color);
@@ -98,47 +71,28 @@ fn CanDrawRootDirect(
         && output == target_bounds
 }
 
-pub struct SoftwareRenderer {
-    video: Box<dyn IVideoSamplingEngine>,
-    render_pass_bitmaps: IdMap<RenderPassId, PassBacking>,
-    backdrops: IdMap<RenderPassId, BlurredBackdrop>,
-    video_bypass_passes: FlatSet<RenderPassId>,
-    settings: RendererSettings,
-    update: RenderUpdate,
-    current_pass: Option<RenderPassId>,
-    current_rect: Rect,
-    scissor_rect: Option<Rect>,
-    profile_input: bool,
-    framebuffer_damage: IdMap<RenderPassId, Rect>,
-    drawn_damage: IdMap<RenderPassId, Rect>,
-    pending_draws: Vec<PendingDraw>,
-    pending_clear: Option<PendingClear>,
-    frame_target: Option<RenderTarget>,
-    direct_root_pass: Option<RenderPassId>,
-    // The system text rendering settings PictureDrawQuad replay configures its
-    // glyph strikes with (FontCache::AntialiasedTextEnabled / LcdTextEnabled).
-    font_render_settings: raster::FontRenderSettings,
-}
-
 impl Default for SoftwareRenderer {
     fn default() -> Self {
-        Self::new(Default::default(), Box::new(VideoSamplingEngine))
+        Self::new(
+            Box::new(PicturePlaybackEngine::default()),
+            Box::new(RenderPassFilterEngine::default()),
+            Box::new(VideoSamplingEngine),
+        )
     }
 }
 
 impl SoftwareRenderer {
-    /// The embedding supplies the same text rendering settings it gives the
-    /// Page's RasterEngine, so Picture quads replay text as tiles do.
-    /// Both ordinary and bypassed video draws borrow the same sampler.
+    /// Use these services throughout this display's lifetime, including retry.
     pub fn new(
-        font_render_settings: raster::FontRenderSettings,
+        pictures: Box<dyn IPicturePlaybackEngine>,
+        filters: Box<dyn IRenderPassFilterEngine>,
         video: Box<dyn IVideoSamplingEngine>,
     ) -> Self {
         Self {
+            pictures,
+            filters,
             video,
-            font_render_settings,
             render_pass_bitmaps: IdMap::default(),
-            backdrops: IdMap::default(),
             video_bypass_passes: FlatSet::default(),
             settings: RendererSettings::default(),
             update: RenderUpdate::default(),
@@ -154,6 +108,23 @@ impl SoftwareRenderer {
             direct_root_pass: None,
         }
     }
+}
+
+impl RendererBackend for SoftwareRenderer {
+    type Target = RenderTarget;
+
+    fn Configure(&mut self, settings: &RendererSettings) {
+        self.settings = settings.clone();
+    }
+
+    fn ValidateTarget(&self, input: &VizOutput, target: &RenderTarget) -> io::Result<Size> {
+        validate_target(input, target)?;
+        Ok(Size::new(target.width as i32, target.height as i32))
+    }
+
+    fn CanPassBeDrawnDirectly(&self, id: RenderPassId) -> bool {
+        self.video_bypass_passes.contains(&id)
+    }
 
     fn CanPartialSwap(&self) -> bool {
         true
@@ -165,6 +136,10 @@ impl SoftwareRenderer {
         self.profile_input = browser_tracing::profile_input();
         self.framebuffer_damage.clear();
         self.drawn_damage.clear();
+        // Source: components/viz/service/display/skia_renderer.cc:2051-2055.
+        if self.settings.disable_render_pass_bypassing {
+            return Ok(());
+        }
         // SkiaRenderer bypasses a one-quad RenderPass and draws its content
         // with the consuming RPDQ transform. This is especially important for
         // video: Y and UV must be sampled at the final device resolution
@@ -217,80 +192,6 @@ impl SoftwareRenderer {
             }
         }
         Ok(())
-    }
-
-    fn CanBypassVideoRenderPass(
-        parent: &AggregatedRenderPass,
-        outer: &DrawQuad,
-        child: &AggregatedRenderPass,
-    ) -> bool {
-        if !child.Filters().IsEmpty()
-            || !child.BackdropFilters().IsEmpty()
-            || child.Quads().len() != 1
-            || outer.geometry.rect != child.OutputRect()
-            || outer.geometry.visible_rect != child.OutputRect()
-        {
-            return false;
-        }
-        let texture = &child.Quads()[0];
-        let QuadMaterial::Texture {
-            tex_coord_rect,
-            is_tex_coord_rect_normalized,
-            nearest_neighbor,
-            secure_output_only,
-            is_video_frame,
-            ..
-        } = &texture.material
-        else {
-            return false;
-        };
-        if !*is_video_frame
-            || !*is_tex_coord_rect_normalized
-            || *nearest_neighbor
-            || *secure_output_only
-            || texture.geometry.rect != child.OutputRect()
-            || texture.geometry.visible_rect != child.OutputRect()
-            || tex_coord_rect.x() != 0.0
-            || tex_coord_rect.y() != 0.0
-            || tex_coord_rect.width() != 1.0
-            || tex_coord_rect.height() != 1.0
-        {
-            return false;
-        }
-        let Some(inner_shared) = texture
-            .geometry
-            .shared_quad_state
-            .and_then(|handle| child.TrySharedQuadState(handle))
-        else {
-            return false;
-        };
-        let Some(outer_shared) = outer
-            .geometry
-            .shared_quad_state
-            .and_then(|handle| parent.TrySharedQuadState(handle))
-        else {
-            return false;
-        };
-        let inner = inner_shared.quad_to_target_transform.as_source();
-        let outer_transform = outer_shared.quad_to_target_transform.as_source();
-        let nearly = |a: f64, b: f64| (a - b).abs() <= 1.0 / 4096.0;
-        inner_shared.opacity == 1.0
-            && inner_shared.mask_filter_info.IsEmpty()
-            && inner_shared.clip_rect.is_none()
-            && nearly(inner.rc(0, 0), 1.0)
-            && nearly(inner.rc(1, 1), 1.0)
-            && nearly(inner.rc(0, 1), 0.0)
-            && nearly(inner.rc(1, 0), 0.0)
-            && nearly(inner.rc(0, 3), 0.0)
-            && nearly(inner.rc(1, 3), 0.0)
-            && outer_shared.opacity == 1.0
-            && outer_shared.mask_filter_info.IsEmpty()
-            && !inner.HasPerspective()
-            && !outer_transform.HasPerspective()
-            && nearly(outer_transform.rc(0, 1), 0.0)
-            && nearly(outer_transform.rc(1, 0), 0.0)
-            && outer_transform.rc(0, 0) > 0.0
-            && outer_transform.rc(1, 1) > 0.0
     }
 
     fn FinishDrawingFrame(&mut self) -> io::Result<()> {
@@ -409,8 +310,7 @@ impl SoftwareRenderer {
                 .render_pass_bitmaps
                 .get_mut(&pass.RenderPassId())
                 .ok_or_else(|| io::Error::other("translated render-pass bitmap not allocated"))?;
-            backing.rect.set_x(pass.OutputRect().x());
-            backing.rect.set_y(pass.OutputRect().y());
+            backing.set_origin(pass.OutputRect().x(), pass.OutputRect().y());
         }
         self.current_pass = Some(pass.RenderPassId());
         self.current_rect = pass.OutputRect();
@@ -437,968 +337,9 @@ impl SoftwareRenderer {
         Ok(())
     }
 
-    fn clip_draw_region(target: &mut RasterTarget<'_>, region: &[PointF; 4], visible: Rect) {
-        let mut path = SkPathBuilder::with_fill_type(SkPathFillType::kWinding);
-        for (index, point) in region.iter().enumerate() {
-            let x = point.x() - visible.x() as f32;
-            let y = point.y() - visible.y() as f32;
-            if index == 0 {
-                path.moveToXY(x, y);
-            } else {
-                path.lineToXY(x, y);
-            }
-        }
-        path.close();
-        target.clip_path(&path.detach(None), SkClipOp::kIntersect, false);
-    }
-
-    fn TraceTargetPixel(target: &mut RasterTarget<'_>, x: i32, y: i32) -> io::Result<[u8; 4]> {
-        let mut pixel = [0u32; 1];
-        let info = image_info(
-            1,
-            1,
-            viz_common::shared_image_format::SinglePlaneFormat::BGRA_8888,
-        )?;
-        if !target
-            .read_pixels(
-                &info,
-                bytemuck::cast_slice_mut(pixel.as_mut_slice()),
-                4,
-                x,
-                y,
-            )
-            .map_err(|error| raster_error("translated trace pixel readback failed", error))?
-        {
-            return Err(io::Error::other(
-                "translated trace pixel readback returned false",
-            ));
-        }
-        Ok(pixel[0].to_ne_bytes())
-    }
-
-    fn DrawQuadIntoTarget(
-        &mut self,
-        target: &mut RasterTarget<'_>,
-        input: &VizOutput,
-        pass: &AggregatedRenderPass,
-        index: usize,
-        draw_region: Option<&[PointF; 4]>,
-    ) -> io::Result<()> {
-        let quad_started = self.profile_input.then(std::time::Instant::now);
-        let quad = pass
-            .Quads()
-            .get(index)
-            .ok_or_else(|| io::Error::other("translated draw-quad index is invalid"))?;
-        let shared = pass
-            .TrySharedQuadState(
-                quad.geometry
-                    .shared_quad_state
-                    .ok_or_else(|| io::Error::other("quad lacks SharedQuadState"))?,
-            )
-            .ok_or_else(|| io::Error::other("invalid SharedQuadState handle"))?;
-        let material = match &quad.material {
-            QuadMaterial::SolidColor { .. } => 0,
-            QuadMaterial::Tile { .. } => 1,
-            QuadMaterial::Texture { .. } => 2,
-            QuadMaterial::DebugBorder { .. } => 3,
-            QuadMaterial::CompositorRenderPass { .. } => 4,
-            QuadMaterial::Picture { .. } => 5,
-            QuadMaterial::SharedElement { .. } => 6,
-            QuadMaterial::Surface { .. } => 7,
-        };
-        let mut trace = browser_tracing::span("renderer", "Renderer.Skia.DrawQuad");
-        trace.set("material", material as f64);
-        trace.set(
-            "pixels",
-            quad.geometry.visible_rect.width().max(0) as f64
-                * quad.geometry.visible_rect.height().max(0) as f64,
-        );
-        trace.set(
-            "root_pass",
-            (self.direct_root_pass == Some(pass.RenderPassId())) as u8 as f64,
-        );
-        trace.set("layer_id", shared.layer_id as f64);
-        trace.set("opacity", shared.opacity as f64);
-        trace.set(
-            "translate_x",
-            shared.quad_to_target_transform.as_source().rc(0, 3),
-        );
-        trace.set(
-            "translate_y",
-            shared.quad_to_target_transform.as_source().rc(1, 3),
-        );
-        let current_rect = self.current_rect;
-        let scissor = self.scissor_rect;
-        let settings = self.settings.clone();
-        let font_render_settings = self.font_render_settings;
-        target.save();
-        let draw_result = (|| -> io::Result<()> {
-            if let Some(scissor) = scissor {
-                target.clip_rect(&rect(scissor), SkClipOp::kIntersect, false);
-            }
-            target.set_matrix(&SkMatrix::Translate(
-                -current_rect.x() as f32,
-                -current_rect.y() as f32,
-            ));
-            if render_contracts::ShouldApplyRoundedCorner(quad, shared) {
-                target.clip_rrect(
-                    &rrect(&shared.mask_filter_info.rounded_corner_bounds),
-                    SkClipOp::kIntersect,
-                    true,
-                );
-            }
-            // A perspective quad keeps its projective SkMatrix, as Chromium's
-            // TransformToFlattenedSkMatrix does; a non-finite one draws
-            // nothing (SkCanvas quickReject), so the quad is skipped.
-            let Some(transform) = matrix(shared.quad_to_target_transform.as_source(), current_rect)
-            else {
-                return Ok(());
-            };
-            target.set_matrix(&transform);
-            let antialias =
-                if settings.force_antialiasing || !is_scale_and_integer_translate(&transform) {
-                    let exterior = quad.geometry.rect == shared.quad_layer_rect;
-                    settings.allow_antialiasing && (settings.force_antialiasing || exterior)
-                } else {
-                    false
-                };
-            let should_blend = quad.geometry.needs_blending
-                || shared.opacity < 1.
-                || !shared.mask_filter_info.IsEmpty()
-                || shared.blend_mode != BlendMode::kSrcOver;
-            let blend = if should_blend {
-                blend_mode(shared.blend_mode)
-            } else {
-                SkBlendMode::kSrc
-            };
-            trace.set("antialias", antialias as u8 as f64);
-            trace.set("blend", blend as u8 as f64);
-            trace.set("scale_x", transform.rc(0, 0).into());
-            trace.set("scale_y", transform.rc(1, 1).into());
-            if let Some(region) = draw_region {
-                Self::clip_draw_region(target, region, quad.geometry.visible_rect);
-            }
-            let material_result = (|| -> io::Result<()> {
-                match &quad.material {
-                    QuadMaterial::SolidColor { .. } => {
-                        Self::DrawSolidColorQuad(target, quad, shared, blend, antialias)?;
-                        self.update.solid_quads += 1;
-                    }
-                    QuadMaterial::Tile { .. } => {
-                        self.DrawTileQuad(target, input, quad, shared, blend, antialias)?;
-                        self.update.tile_quads += 1;
-                    }
-                    QuadMaterial::Texture { .. } => {
-                        self.DrawTextureQuad(target, input, quad, shared, blend, antialias)?;
-                        self.update.tile_quads += 1;
-                    }
-                    QuadMaterial::DebugBorder { .. } => {
-                        Self::DrawDebugBorderQuad(target, quad, shared, blend)?;
-                    }
-                    QuadMaterial::CompositorRenderPass { .. } => {
-                        self.DrawRenderPassQuad(target, input, quad, shared, blend, antialias)?;
-                        self.update.render_pass_quads += 1;
-                    }
-                    QuadMaterial::Picture { .. } => {
-                        Self::DrawPictureQuad(target, quad, shared, font_render_settings)?;
-                        self.update.picture_quads += 1;
-                    }
-                    QuadMaterial::SharedElement { .. } => {
-                        return Err(io::Error::other(
-                            "unresolved SharedElement reached translated SoftwareRenderer",
-                        ));
-                    }
-                    QuadMaterial::Surface { .. } => {
-                        return Err(io::Error::other(
-                            "unaggregated SurfaceDrawQuad reached translated SoftwareRenderer",
-                        ));
-                    }
-                }
-                Ok(())
-            })();
-            // Chromium's SoftwareRenderer::DoDrawQuad cannot fail: content the
-            // software output cannot draw goes to DrawUnsupportedQuad
-            // (software_renderer.cc:361-368, 440-444, 625-633). A quad whose
-            // content the translated renderer reports as Unsupported takes the
-            // same path instead of ending the window's Display; structural
-            // invariant violations (Chromium's NOTREACHED) stay errors.
-            match material_result {
-                Err(error) if error.kind() == io::ErrorKind::Unsupported => {
-                    eprintln!(
-                        "rechrom-renderer-unsupported-quad {{\"material\":{material},\"message\":{:?}}}",
-                        error.to_string()
-                    );
-                    Self::DrawUnsupportedQuad(target, quad, shared, blend, antialias)
-                }
-                result => result,
-            }
-        })();
-        let restore_started = self.profile_input.then(std::time::Instant::now);
-        let restore_result = target
-            .restore()
-            .map_err(|error| raster_error("translated draw-quad restore failed", error));
-        if matches!(&quad.material, QuadMaterial::CompositorRenderPass { .. }) {
-            if let Some(started) = restore_started {
-                self.update.render_pass_restore_ns = self
-                    .update
-                    .render_pass_restore_ns
-                    .saturating_add(started.elapsed().as_nanos().min(u64::MAX as u128) as u64);
-            }
-        }
-        draw_result.and(restore_result)?;
-
-        if let Some(started) = quad_started {
-            let elapsed = started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
-            let counter = match &quad.material {
-                QuadMaterial::Tile { .. } | QuadMaterial::Texture { .. } => {
-                    Some(&mut self.update.tile_ns)
-                }
-                QuadMaterial::Picture { .. } => Some(&mut self.update.picture_ns),
-                QuadMaterial::SolidColor { .. } => Some(&mut self.update.solid_ns),
-                QuadMaterial::CompositorRenderPass { .. } => Some(&mut self.update.render_pass_ns),
-                _ => None,
-            };
-            if let Some(counter) = counter {
-                *counter = counter.saturating_add(elapsed);
-            }
-        }
-        self.update.quads += 1;
-        self.update.damage_pixels = self.update.damage_pixels.saturating_add(
-            quad.geometry.visible_rect.width().max(0) as usize
-                * quad.geometry.visible_rect.height().max(0) as usize,
-        );
-        Ok(())
-    }
-
-    fn DrawSolidColorQuad(
-        target: &mut RasterTarget<'_>,
-        quad: &DrawQuad,
-        shared: &SharedQuadState,
-        blend: SkBlendMode,
-        antialias: bool,
-    ) -> io::Result<()> {
-        let QuadMaterial::SolidColor { color: value, .. } = &quad.material else {
-            return Ok(());
-        };
-        let mut paint = SkPaint::default();
-        paint.setColor4f(&color(*value, shared.opacity), None);
-        paint.setBlendMode(blend);
-        paint.setAntiAlias(antialias);
-        unsafe { target.draw_rect(&rect(quad.geometry.visible_rect), &paint) }
-            .map_err(|error| raster_error("translated solid-color draw failed", error))
-    }
-
-    // Source: components/viz/service/display/software_renderer.cc:625-633
-    // (release build: white; current_paint_ keeps DoDrawQuad's blend mode and
-    // antialiasing).
-    fn DrawUnsupportedQuad(
-        target: &mut RasterTarget<'_>,
-        quad: &DrawQuad,
-        shared: &SharedQuadState,
-        blend: SkBlendMode,
-        antialias: bool,
-    ) -> io::Result<()> {
-        let mut paint = SkPaint::default();
-        paint.setColor4f(
-            &skia::src::core::SkColor::SkColor4f {
-                fR: 1.,
-                fG: 1.,
-                fB: 1.,
-                fA: 1.,
-            },
-            None,
-        );
-        paint.setAlpha((shared.opacity.clamp(0., 1.) * 255.) as u32);
-        paint.setBlendMode(blend);
-        paint.setAntiAlias(antialias);
-        unsafe { target.draw_rect(&rect(quad.geometry.rect), &paint) }
-            .map_err(|error| raster_error("translated unsupported-quad draw failed", error))
-    }
-
-    fn DrawDebugBorderQuad(
-        target: &mut RasterTarget<'_>,
-        quad: &DrawQuad,
-        shared: &SharedQuadState,
-        blend: SkBlendMode,
-    ) -> io::Result<()> {
-        let QuadMaterial::DebugBorder {
-            color: value,
-            width,
-        } = &quad.material
-        else {
-            return Ok(());
-        };
-        let mut paint = SkPaint::default();
-        paint.setColor4f(&color(*value, shared.opacity), None);
-        paint.setBlendMode(blend);
-        paint.setStyle(Style::kStroke_Style);
-        paint.setStrokeWidth(*width as f32);
-        paint.setAntiAlias(false);
-        unsafe { target.draw_rect(&rect(quad.geometry.rect), &paint) }
-            .map_err(|error| raster_error("translated debug-border draw failed", error))
-    }
-
-    // Source: components/viz/service/display/software_renderer.cc:494-513.
-    // The Canvas owns clip, matrix, sprite selection and pixel format dispatch.
-    fn DrawTileQuad(
-        &mut self,
-        target: &mut RasterTarget<'_>,
-        input: &VizOutput,
-        quad: &DrawQuad,
-        shared: &SharedQuadState,
-        blend: SkBlendMode,
-        antialias: bool,
-    ) -> io::Result<()> {
-        let QuadMaterial::Tile {
-            resource_id,
-            tex_coord_rect,
-            nearest_neighbor,
-            ..
-        } = &quad.material
-        else {
-            return Ok(());
-        };
-        let source = cc_base::math_util::MathUtil::ScaleRectProportional(
-            *tex_coord_rect,
-            RectF::from(quad.geometry.rect),
-            RectF::from(quad.geometry.visible_rect),
-        );
-        let sampling = SkSamplingOptions::with_filter(if *nearest_neighbor {
-            SkFilterMode::kNearest
-        } else {
-            SkFilterMode::kLinear
-        });
-        if self.profile_input {
-            let transform = shared.quad_to_target_transform.as_source();
-            let fractional = |value: f32| (value - value.round()).abs() > 1. / 4096.;
-            let fractional_source = fractional(source.x())
-                || fractional(source.y())
-                || fractional(source.right())
-                || fractional(source.bottom());
-            let source_width = source.width().max(0.);
-            let source_height = source.height().max(0.);
-            let target_scale_x = (transform.rc(0, 0).powi(2) + transform.rc(1, 0).powi(2)).sqrt();
-            let target_scale_y = (transform.rc(0, 1).powi(2) + transform.rc(1, 1).powi(2)).sqrt();
-            let target_width = quad.geometry.visible_rect.width().max(0) as f64 * target_scale_x;
-            let target_height = quad.geometry.visible_rect.height().max(0) as f64 * target_scale_y;
-            self.update.tile_source_pixels = self.update.tile_source_pixels.saturating_add(
-                (f64::from(source_width) * f64::from(source_height))
-                    .round()
-                    .max(0.) as u64,
-            );
-            self.update.tile_target_pixels = self
-                .update
-                .tile_target_pixels
-                .saturating_add((target_width * target_height).round().max(0.) as u64);
-            self.update.tile_linear_quads += usize::from(!*nearest_neighbor);
-            self.update.tile_fractional_source_quads += usize::from(fractional_source);
-            self.update.tile_scaled_quads += usize::from(
-                (f64::from(source_width) - target_width).abs() > 1. / 4096.
-                    || (f64::from(source_height) - target_height).abs() > 1. / 4096.,
-            );
-            self.update.tile_blended_quads += usize::from(blend != SkBlendMode::kSrc);
-            let integer_translation = |value: f64| (value - value.round()).abs() <= 1. / 4096.;
-            self.update.tile_integer_translation_quads += usize::from(
-                integer_translation(transform.rc(0, 3)) && integer_translation(transform.rc(1, 3)),
-            );
-        }
-        // Keep the immutable read lease scoped to this draw. Chromium's
-        // resource lifetime protocol releases it before cc attempts partial
-        // raster into the same backing on a later frame.
-        let lease = resource(input, *resource_id)?;
-        let image_started = self.profile_input.then(std::time::Instant::now);
-        let image = lease_image(lease)?;
-        if let Some(started) = image_started {
-            self.update.tile_image_ns = self
-                .update
-                .tile_image_ns
-                .saturating_add(started.elapsed().as_nanos().min(u64::MAX as u128) as u64);
-        }
-        let mut paint = SkPaint::default();
-        paint.setAlphaf(shared.opacity.clamp(0., 1.));
-        paint.setBlendMode(blend);
-        paint.setAntiAlias(antialias);
-        let draw_started = self.profile_input.then(std::time::Instant::now);
-        let result = unsafe {
-            target.draw_image_rect(
-                &image,
-                Some(&rectf(source)),
-                &rect(quad.geometry.visible_rect),
-                &sampling,
-                Some(&paint),
-                SrcRectConstraint::kStrict_SrcRectConstraint,
-            )
-        }
-        .map_err(|error| raster_error("translated tile draw failed", error));
-        if let Some(started) = draw_started {
-            self.update.tile_draw_ns = self
-                .update
-                .tile_draw_ns
-                .saturating_add(started.elapsed().as_nanos().min(u64::MAX as u128) as u64);
-        }
-        result
-    }
-
-    // Source: components/viz/service/display/software_renderer.cc and
-    // texture_draw_quad.h. Single-plane textures share SoftwareRenderer's
-    // image draw. Multiplanar video leases are kept as Texture (never Tile)
-    // and enter the dedicated YUVA mapping path beside lease_image.
-    fn DrawTextureQuad(
-        &mut self,
-        target: &mut RasterTarget<'_>,
-        input: &VizOutput,
-        quad: &DrawQuad,
-        shared: &SharedQuadState,
-        blend: SkBlendMode,
-        antialias: bool,
-    ) -> io::Result<()> {
-        let QuadMaterial::Texture {
-            resource_id,
-            tex_coord_rect,
-            is_tex_coord_rect_normalized,
-            nearest_neighbor,
-            secure_output_only,
-            is_video_frame,
-            ..
-        } = &quad.material
-        else {
-            return Ok(());
-        };
-        if *secure_output_only {
-            return Err(io::Error::other(
-                "secure TextureDrawQuad cannot use the software output",
-            ));
-        }
-        let lease = resource(input, *resource_id)?;
-        let size = lease.size();
-        if size.width() <= 0 || size.height() <= 0 {
-            return Err(io::Error::other("TextureDrawQuad resource is empty"));
-        }
-        if lease.format().is_multi_plane() {
-            if !*is_video_frame {
-                return Err(io::Error::other(
-                    "multiplanar TextureDrawQuad must identify a video frame",
-                ));
-            }
-            let source = if *is_tex_coord_rect_normalized {
-                RectF::FromXYWH(
-                    tex_coord_rect.x() * size.width() as f32,
-                    tex_coord_rect.y() * size.height() as f32,
-                    tex_coord_rect.width() * size.width() as f32,
-                    tex_coord_rect.height() * size.height() as f32,
-                )
-            } else {
-                *tex_coord_rect
-            };
-            let source = cc_base::math_util::MathUtil::ScaleRectProportional(
-                source,
-                RectF::from(quad.geometry.rect),
-                RectF::from(quad.geometry.visible_rect),
-            );
-            let image = video_image(self.video.as_mut(), lease.as_ref(), size)?;
-            let sampling = SkSamplingOptions::with_filter(if *nearest_neighbor {
-                SkFilterMode::kNearest
-            } else {
-                SkFilterMode::kLinear
-            });
-            let mut paint = SkPaint::default();
-            paint.setAlphaf(shared.opacity.clamp(0., 1.));
-            paint.setBlendMode(blend);
-            paint.setAntiAlias(antialias);
-            return unsafe {
-                target.draw_image_rect(
-                    &image,
-                    Some(&rectf(source)),
-                    &rect(quad.geometry.visible_rect),
-                    &sampling,
-                    Some(&paint),
-                    SrcRectConstraint::kStrict_SrcRectConstraint,
-                )
-            }
-            .map_err(|error| raster_error("translated video texture draw failed", error));
-        }
-        let mut tile = quad.clone();
-        tile.material = QuadMaterial::Tile {
-            resource_id: *resource_id,
-            tex_coord_rect: if *is_tex_coord_rect_normalized {
-                RectF::FromXYWH(
-                    tex_coord_rect.x() * size.width() as f32,
-                    tex_coord_rect.y() * size.height() as f32,
-                    tex_coord_rect.width() * size.width() as f32,
-                    tex_coord_rect.height() * size.height() as f32,
-                )
-            } else {
-                *tex_coord_rect
-            },
-            nearest_neighbor: *nearest_neighbor,
-            force_anti_aliasing_off: false,
-        };
-        drop(lease);
-        self.DrawTileQuad(target, input, &tile, shared, blend, antialias)
-    }
-
-    // Source: components/viz/service/display/software_renderer.cc:393-431.
-    // Picture geometry belongs to SoftwareRenderer; PaintOp execution remains
-    // in raster's translated replay adapter and uses this exact live pass
-    // target. No tile allocation or RasterEngine resource is introduced here.
-    fn DrawPictureQuad(
-        target: &mut RasterTarget<'_>,
-        quad: &DrawQuad,
-        shared: &SharedQuadState,
-        font_render_settings: raster::FontRenderSettings,
-    ) -> io::Result<()> {
-        let QuadMaterial::Picture {
-            content_rect,
-            tex_coord_rect,
-            contents_scale,
-            nearest_neighbor,
-            image_animation_map,
-            display_item_list,
-            raster_inducing_scroll_offsets,
-        } = &quad.material
-        else {
-            return Ok(());
-        };
-        if !image_animation_map.is_empty() {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "animated Picture replay requires the native PaintImage frame resolver",
-            ));
-        }
-        let content = if tex_coord_rect.IsEmpty() {
-            SkMatrix::I().clone()
-        } else {
-            let sx = quad.geometry.rect.width() as f32 / tex_coord_rect.width();
-            let sy = quad.geometry.rect.height() as f32 / tex_coord_rect.height();
-            SkMatrix::MakeAll(
-                sx,
-                0.,
-                quad.geometry.rect.x() as f32 - tex_coord_rect.x() * sx,
-                0.,
-                sy,
-                quad.geometry.rect.y() as f32 - tex_coord_rect.y() * sy,
-                0.,
-                0.,
-                1.,
-            )
-        };
-        target.save();
-        let draw_result = (|| -> io::Result<()> {
-            target.concat(&content);
-            target.translate(-content_rect.x() as f32, -content_rect.y() as f32);
-            target.clip_rect(&rect(*content_rect), SkClipOp::kIntersect, false);
-            target.scale(*contents_scale, *contents_scale);
-            raster::execution::ReplayDisplayItemListIntoTranslatedTarget(
-                display_item_list
-                    .as_deref()
-                    .ok_or_else(|| io::Error::other("Picture quad lacks display list"))?,
-                *nearest_neighbor,
-                raster_inducing_scroll_offsets,
-                shared.opacity,
-                target,
-                font_render_settings,
-            )
-        })();
-        let restore_result = target
-            .restore()
-            .map_err(|error| raster_error("translated Picture geometry restore failed", error));
-        draw_result.and(restore_result)
-    }
-
-    fn DrawRenderPassQuad(
-        &mut self,
-        target: &mut RasterTarget<'_>,
-        input: &VizOutput,
-        quad: &DrawQuad,
-        shared: &SharedQuadState,
-        blend: SkBlendMode,
-        antialias: bool,
-    ) -> io::Result<()> {
-        let setup_started = self.profile_input.then(std::time::Instant::now);
-        let QuadMaterial::CompositorRenderPass {
-            render_pass_id,
-            mask_resource_id,
-            mask_uv_rect,
-            mask_texture_size,
-            filters_scale,
-            filters_origin,
-            ..
-        } = &quad.material
-        else {
-            return Ok(());
-        };
-        let child = input
-            .Frame()
-            .RenderPasses()
-            .iter()
-            .find(|pass| pass.RenderPassId() == *render_pass_id)
-            .ok_or_else(|| io::Error::other("referenced aggregate pass is absent"))?;
-        if self.CanPassBeDrawnDirectly(*render_pass_id) {
-            return self.DrawBypassedVideoRenderPass(target, input, quad, child, shared, blend);
-        }
-        self.update.render_pass_pixels = self.update.render_pass_pixels.saturating_add(
-            quad.geometry.visible_rect.width().max(0) as u64
-                * quad.geometry.visible_rect.height().max(0) as u64,
-        );
-        self.update.transparent_render_pass_quads += child.has_transparent_background as usize;
-        let local = SkMatrix::MakeAll(
-            filters_scale.x(),
-            0.,
-            filters_origin.x() * filters_scale.x(),
-            0.,
-            filters_scale.y(),
-            filters_origin.y() * filters_scale.y(),
-            0.,
-            0.,
-            1.,
-        );
-        let backing = self.render_pass_bitmaps.get(render_pass_id);
-        let filter_image = if child.Filters().IsEmpty() {
-            None
-        } else {
-            filters::ApplyImageFilter(child.Filters(), backing, &local, quad.geometry.rect)?
-        };
-        if !child.Filters().IsEmpty() && filter_image.is_none() {
-            return Ok(());
-        }
-        let (dest, visible, source_size) = if let Some((_, dest)) = &filter_image {
-            (*dest, *dest, dest.size())
-        } else if let Some(backing) = backing {
-            if backing.drawn_rect.IsEmpty() {
-                return Ok(());
-            }
-            let dest = if quad.geometry.rect.IsEmpty() {
-                backing.drawn_rect
-            } else {
-                quad.geometry.rect
-            };
-            // SoftwareRenderer's content_rect covers the pixels actually
-            // drawn by the child pass; dest_rect remains the
-            // RenderPassDrawQuad rect. They differ for a stretched
-            // SurfaceDrawQuad (including device-scale mapping), and the
-            // reusable backing may be larger than the drawn pass. Sampling
-            // either destination size or backing allocation size includes
-            // transparent padding and leaves DPR>1 output partially blank.
-            // Source: components/viz/service/display/software_renderer.cc:
-            //         537-577.
-            (dest, quad.geometry.visible_rect, backing.drawn_rect.size())
-        } else {
-            return Ok(());
-        };
-        let source = SkRect::MakeLTRB(
-            0.,
-            0.,
-            source_size.width() as f32,
-            source_size.height() as f32,
-        );
-        // AggregatedRenderPassDrawQuad has no nearest-neighbor override.
-        // Chromium's production SkiaRenderer therefore resolves it through
-        // GetSampling() to bilinear, including integer device-scale mapping.
-        // Keeping SoftwareRenderer's default-nearest state here first
-        // rasterized a delegated video Surface at 1x and then duplicated its
-        // edge texels at DPR>1.
-        // Source: components/viz/service/display/skia_renderer.cc:302-324.
-        let sampling = SkSamplingOptions::with_filter(SkFilterMode::kLinear);
-        let mask = if mask_resource_id.0 == 0 {
-            None
-        } else {
-            Some(resource(input, *mask_resource_id)?)
-        };
-        let mask_image = mask.map(lease_image).transpose()?;
-        let mask_source = SkRect::MakeLTRB(
-            mask_uv_rect.x() * mask_texture_size.width() as f32,
-            mask_uv_rect.y() * mask_texture_size.height() as f32,
-            mask_uv_rect.right() * mask_texture_size.width() as f32,
-            mask_uv_rect.bottom() * mask_texture_size.height() as f32,
-        );
-        let opacity = (shared.opacity * 255.) as u8 as f32 / 255.;
-        if filters::ShouldApplyBackdropFilters(child.BackdropFilters(), shared.opacity) {
-            debug_assert!(
-                child.Filters().IsEmpty(),
-                "Filters should always be in a separate Effect node"
-            );
-            target.save();
-            target.clip_rect(&rect(visible), SkClipOp::kIntersect, false);
-            let backdrop_mask = mask_image.as_ref().map(|image| {
-                (
-                    Arc::clone(image),
-                    mask_source.clone(),
-                    dest,
-                    sampling.clone(),
-                )
-            });
-            let draw_result = filters::DrawBackdropFilter(
-                &mut self.backdrops,
-                *render_pass_id,
-                target,
-                &mut self.update,
-                child.BackdropFilters(),
-                child.BackdropFilterBounds(),
-                &local,
-                quad.geometry.visible_rect,
-                shared.opacity,
-                self.current_rect.size(),
-                backdrop_mask,
-            );
-            let restore_result = target
-                .restore()
-                .map_err(|error| raster_error("translated backdrop outer restore failed", error));
-            draw_result.and(restore_result)?;
-        }
-
-        // Source: components/viz/service/display/software_renderer.cc
-        // (DrawRenderPassQuad). Chromium draws the pass as
-        // drawRect(dest_visible_rect) with the pass bitmap's image shader; for
-        // an unfiltered, pixel-aligned, fully opaque (alpha 255) paint the
-        // legacy ARGB32 shader blitter reduces to the same N32 source-over /
-        // source row copy as this direct blit. A translucent paint is not
-        // equivalent: the shader context first scales each source pixel by
-        // SkAlpha255To256(paint alpha) and then blends it with
-        // S32A_Opaque, which rounds differently from a global-alpha row
-        // blend. Those quads take the shader path below.
-        let transform = shared.quad_to_target_transform.as_source();
-        let nearly = |a: f64, b: f64| (a - b).abs() <= 1. / 4096.;
-        let integral = |value: f64| (value - value.round()).abs() <= 1. / 4096.;
-        let direct_pass_blit = opacity >= 1.
-            && child.Filters().IsEmpty()
-            && mask_image.is_none()
-            && shared.mask_filter_info.IsEmpty()
-            && !antialias
-            && matches!(blend, SkBlendMode::kSrc | SkBlendMode::kSrcOver)
-            && !transform.HasPerspective()
-            && nearly(transform.rc(0, 0), 1.)
-            && nearly(transform.rc(1, 1), 1.)
-            && nearly(transform.rc(0, 1), 0.)
-            && nearly(transform.rc(1, 0), 0.)
-            && integral(transform.rc(0, 3))
-            && integral(transform.rc(1, 3))
-            && dest.width() == source_size.width()
-            && dest.height() == source_size.height();
-        if direct_pass_blit {
-            if let Some(backing) = backing {
-                let mut region = visible;
-                let mut destination = Rect::FromXYWH(
-                    region.x() + transform.rc(0, 3).round() as i32 - self.current_rect.x(),
-                    region.y() + transform.rc(1, 3).round() as i32 - self.current_rect.y(),
-                    region.width(),
-                    region.height(),
-                );
-                let original_destination = destination;
-                destination.Intersect(Rect::FromXYWH(
-                    0,
-                    0,
-                    self.current_rect.width(),
-                    self.current_rect.height(),
-                ));
-                if let Some(scissor) = self.scissor_rect {
-                    destination.Intersect(scissor);
-                }
-                if destination.IsEmpty() {
-                    return Ok(());
-                }
-                region.set_x(region.x() + (destination.x() - original_destination.x()));
-                region.set_y(region.y() + (destination.y() - original_destination.y()));
-                region.set_width(destination.width());
-                region.set_height(destination.height());
-                let source_x = region.x().saturating_sub(dest.x());
-                let source_y = region.y().saturating_sub(dest.y());
-                let mode = if blend == SkBlendMode::kSrc {
-                    N32BlitMode::Src
-                } else {
-                    N32BlitMode::SrcOver
-                };
-                if let Some(started) = setup_started {
-                    self.update.render_pass_setup_ns = self
-                        .update
-                        .render_pass_setup_ns
-                        .saturating_add(started.elapsed().as_nanos().min(u64::MAX as u128) as u64);
-                }
-                let blit_started = self.profile_input.then(std::time::Instant::now);
-                if target.blit_n32(
-                    bytemuck::cast_slice(backing.pixels()),
-                    backing.rect.width(),
-                    backing.rect.height(),
-                    backing.rect.width() as usize * 4,
-                    source_x,
-                    source_y,
-                    destination.x(),
-                    destination.y(),
-                    destination.width(),
-                    destination.height(),
-                    mode,
-                    (opacity * 255.).round().clamp(0., 255.) as u8,
-                    !child.has_transparent_background,
-                ) {
-                    if let Some(started) = blit_started {
-                        self.update.render_pass_blit_ns =
-                            self.update.render_pass_blit_ns.saturating_add(
-                                started.elapsed().as_nanos().min(u64::MAX as u128) as u64,
-                            );
-                    }
-                    self.update.render_pass_blit_quads += 1;
-                    return Ok(());
-                }
-            }
-        }
-        // SoftwareRenderer::DrawRenderPassQuad (software_renderer.cc:537-590).
-        // An unfiltered image shader must clamp at the drawn content edge.
-        // The direct N32 blit above already reads only the requested rows.
-        let image = if let Some((filtered, _)) = &filter_image {
-            filtered.image()?
-        } else if let Some(backing) = backing {
-            backing.image_for_size(source_size)?
-        } else {
-            return Ok(());
-        };
-        target.save();
-        target.clip_rect(&rect(visible), SkClipOp::kIntersect, false);
-        let draw_result = (|| -> io::Result<()> {
-            if mask_image.is_some() {
-                let mut layer = SkPaint::default();
-                layer.setAlphaf(opacity);
-                layer.setBlendMode(blend);
-                target
-                    .save_layer(None, Some(&layer))
-                    .map_err(|error| raster_error("translated child mask layer failed", error))?;
-            }
-            let mut content = SkPaint::default();
-            content.setAlphaf(if mask_image.is_some() { 1. } else { opacity });
-            content.setBlendMode(if mask_image.is_some() {
-                SkBlendMode::kSrcOver
-            } else {
-                blend
-            });
-            content.setAntiAlias(antialias);
-            // Source: software_renderer.cc DrawRenderPassQuad:
-            //   SkMatrix content_mat = SkMatrix::RectToRect(content_rect, dest_rect);
-            //   shader = source_bitmap->makeShader(current_sampling_, content_mat);
-            //   current_paint_.setShader(std::move(shader));
-            //   current_canvas_->drawRect(dest_visible_rect, current_paint_);
-            // The paint alpha therefore reaches the image shader context
-            // (SkBitmapProcState's alpha scale) instead of a drawImageRect
-            // sprite's global-alpha row blend. `source` starts at the origin,
-            // so RectToRect(kFill) is a scale plus the destination origin.
-            let content_mat = SkMatrix::MakeAll(
-                dest.width() as f32 / source.width(),
-                0.,
-                dest.x() as f32,
-                0.,
-                dest.height() as f32 / source.height(),
-                dest.y() as f32,
-                0.,
-                0.,
-                1.,
-            );
-            let shader = image
-                .makeShaderWithMatrix(
-                    SkTileMode::kClamp,
-                    SkTileMode::kClamp,
-                    &sampling,
-                    &content_mat,
-                )
-                .ok_or_else(|| io::Error::other("translated child-pass image shader failed"))?;
-            content.setShader(Some(shader));
-            unsafe { target.draw_rect(&rect(visible), &content) }
-                .map_err(|error| raster_error("translated child-pass draw failed", error))?;
-            if let Some(mask_image) = &mask_image {
-                let mut mask_paint = SkPaint::default();
-                mask_paint.setAlphaf(1.);
-                mask_paint.setBlendMode(SkBlendMode::kDstIn);
-                mask_paint.setAntiAlias(false);
-                unsafe {
-                    target.draw_image_rect(
-                        mask_image,
-                        Some(&mask_source),
-                        &rect(dest),
-                        &sampling,
-                        Some(&mask_paint),
-                        SrcRectConstraint::kFast_SrcRectConstraint,
-                    )
-                }
-                .map_err(|error| raster_error("translated child-pass mask draw failed", error))?;
-                target.restore().map_err(|error| {
-                    raster_error("translated child-pass mask layer restore failed", error)
-                })?;
-            }
-            Ok(())
-        })();
-        let restore_result = target
-            .restore()
-            .map_err(|error| raster_error("translated child-pass restore failed", error));
-        draw_result.and(restore_result)
-    }
-
-    fn DrawBypassedVideoRenderPass(
-        &mut self,
-        target: &mut RasterTarget<'_>,
-        input: &VizOutput,
-        outer: &DrawQuad,
-        child: &AggregatedRenderPass,
-        shared: &SharedQuadState,
-        blend: SkBlendMode,
-    ) -> io::Result<()> {
-        let texture = child
-            .Quads()
-            .first()
-            .ok_or_else(|| io::Error::other("bypassed video pass lost its texture quad"))?;
-        let QuadMaterial::Texture { resource_id, .. } = &texture.material else {
-            return Err(io::Error::other(
-                "bypassed video pass no longer contains a TextureDrawQuad",
-            ));
-        };
-        let transform = shared.quad_to_target_transform.as_source();
-        let output_width = (outer.geometry.rect.width() as f64 * transform.rc(0, 0))
-            .round()
-            .clamp(1.0, i32::MAX as f64) as i32;
-        let output_height = (outer.geometry.rect.height() as f64 * transform.rc(1, 1))
-            .round()
-            .clamp(1.0, i32::MAX as f64) as i32;
-        let lease = resource(input, *resource_id)?;
-        let image_started = self.profile_input.then(std::time::Instant::now);
-        let image = video_image(
-            self.video.as_mut(),
-            lease.as_ref(),
-            Size::new(output_width, output_height),
-        )?;
-        if let Some(started) = image_started {
-            self.update.tile_image_ns = self
-                .update
-                .tile_image_ns
-                .saturating_add(started.elapsed().as_nanos().min(u64::MAX as u128) as u64);
-        }
-        let source = SkRect::MakeLTRB(0.0, 0.0, output_width as f32, output_height as f32);
-        let sampling = SkSamplingOptions::with_filter(SkFilterMode::kNearest);
-        let mut paint = SkPaint::default();
-        paint.setAlphaf(shared.opacity.clamp(0.0, 1.0));
-        paint.setBlendMode(blend);
-        paint.setAntiAlias(false);
-        target.save();
-        target.clip_rect(
-            &rect(outer.geometry.visible_rect),
-            SkClipOp::kIntersect,
-            false,
-        );
-        let draw_result = unsafe {
-            target.draw_image_rect(
-                &image,
-                Some(&source),
-                &rect(outer.geometry.rect),
-                &sampling,
-                Some(&paint),
-                SrcRectConstraint::kStrict_SrcRectConstraint,
-            )
-        }
-        .map_err(|error| raster_error("translated bypassed video draw failed", error));
-        let restore_result = target
-            .restore()
-            .map_err(|error| raster_error("translated bypassed video restore failed", error));
-        self.update.tile_quads += 1;
-        draw_result.and(restore_result)
-    }
-
     fn DidChangeVisibility(&mut self, visible: bool) {
         if !visible {
-            self.backdrops.clear();
+            self.filters.ClearBackdrops();
         }
     }
 
@@ -1407,11 +348,11 @@ impl SoftwareRenderer {
         _input: &VizOutput,
         requirements: &BTreeMap<RenderPassId, RenderPassRequirements>,
     ) -> io::Result<()> {
-        self.backdrops.retain(|id, _| requirements.contains_key(id));
+        self.filters.RetainBackdrops(requirements);
         self.render_pass_bitmaps.retain(|id, backing| {
             requirements.get(id).is_some_and(|required| {
-                backing.rect.width() >= required.size.width()
-                    && backing.rect.height() >= required.size.height()
+                backing.rect().width() >= required.size.width()
+                    && backing.rect().height() >= required.size.height()
             })
         });
         Ok(())
@@ -1447,7 +388,7 @@ impl SoftwareRenderer {
     fn GetRenderPassBackingPixelSize(&self, id: RenderPassId) -> Size {
         self.render_pass_bitmaps
             .get(&id)
-            .map_or(Size::default(), |backing| backing.rect.size())
+            .map_or(Size::default(), |backing| backing.rect().size())
     }
 
     fn SetRenderPassBackingDrawnRect(&mut self, id: RenderPassId, value: Rect) {
@@ -1462,157 +403,15 @@ impl SoftwareRenderer {
             .map_or(Rect::default(), |backing| backing.drawn_rect)
     }
 
-    fn QueueDrawQuad(&mut self, index: usize, draw_region: Option<&[PointF; 4]>) {
-        self.pending_draws.push(PendingDraw {
-            index,
-            draw_region: draw_region.copied(),
-            scissor_rect: self.scissor_rect,
-        });
-    }
-
-    fn DrawPendingIntoTarget(
+    fn DoDrawQuad(
         &mut self,
-        input: &VizOutput,
-        pass: &AggregatedRenderPass,
-        draws: Vec<PendingDraw>,
-        pending_clear: Option<PendingClear>,
-        pixels: &mut [u32],
-        width: i32,
-        height: i32,
-        row_bytes: usize,
-        format: PixelFormat,
+        _input: &VizOutput,
+        _pass: &AggregatedRenderPass,
+        index: usize,
+        draw_region: Option<&[PointF; 4]>,
     ) -> io::Result<()> {
-        let trace_pixel = (self.direct_root_pass == Some(pass.RenderPassId()))
-            .then(|| std::env::var("RECHROM_TRACE_COMPOSITOR_PIXEL").ok())
-            .flatten()
-            .and_then(|value| {
-                let (x, y) = value.split_once(',')?;
-                Some((x.parse::<i32>().ok()?, y.parse::<i32>().ok()?))
-            })
-            .filter(|(x, y)| *x >= 0 && *y >= 0 && *x < width && *y < height);
-        let mut creation = browser_tracing::span("renderer", "Renderer.Skia.CreateTarget");
-        creation.set(
-            "direct_root",
-            (self.direct_root_pass == Some(pass.RenderPassId())) as u8 as f64,
-        );
-        creation.set("transparent", pass.has_transparent_background as u8 as f64);
-        creation.set("clear", pending_clear.is_some() as u8 as f64);
-        let target_started = self.profile_input.then(std::time::Instant::now);
-        let target = RasterTarget::new(
-            bytemuck::cast_slice_mut(pixels),
-            width,
-            height,
-            row_bytes,
-            format,
-            None,
-        );
-        drop(creation);
-        match target {
-            Ok(mut target) => {
-                if let Some(started) = target_started {
-                    self.update.target_create_ns = self
-                        .update
-                        .target_create_ns
-                        .saturating_add(started.elapsed().as_nanos().min(u64::MAX as u128) as u64);
-                }
-                let draw_result = (|| -> io::Result<()> {
-                    if let Some(clear) = pending_clear {
-                        let mut trace =
-                            browser_tracing::span("renderer", "Renderer.Skia.ClearFramebuffer");
-                        trace.set("scissored", clear.scissor.is_some() as u8 as f64);
-                        let bounds = clear.scissor.unwrap_or(Rect::FromXYWH(0, 0, width, height));
-                        trace.set(
-                            "pixels",
-                            f64::from(bounds.width()) * f64::from(bounds.height()),
-                        );
-                        let clear_started = self.profile_input.then(std::time::Instant::now);
-                        clear.ClearCanvas(&mut target)?;
-                        if let Some(started) = clear_started {
-                            self.update.target_clear_ns =
-                                self.update.target_clear_ns.saturating_add(
-                                    started.elapsed().as_nanos().min(u64::MAX as u128) as u64,
-                                );
-                        }
-                    }
-                    for draw in draws {
-                        self.scissor_rect = draw.scissor_rect;
-                        let before = trace_pixel
-                            .map(|(x, y)| Self::TraceTargetPixel(&mut target, x, y))
-                            .transpose()?;
-                        self.DrawQuadIntoTarget(
-                            &mut target,
-                            input,
-                            pass,
-                            draw.index,
-                            draw.draw_region.as_ref(),
-                        )?;
-                        if let (Some((x, y)), Some(before)) = (trace_pixel, before) {
-                            let after = Self::TraceTargetPixel(&mut target, x, y)?;
-                            if after != before {
-                                let quad = &pass.Quads()[draw.index];
-                                let tile = match &quad.material {
-                                    QuadMaterial::Tile {
-                                        resource_id,
-                                        tex_coord_rect,
-                                        nearest_neighbor,
-                                        force_anti_aliasing_off,
-                                    } => Some((
-                                        resource_id,
-                                        tex_coord_rect,
-                                        nearest_neighbor,
-                                        force_anti_aliasing_off,
-                                    )),
-                                    _ => None,
-                                };
-                                let shared = quad
-                                    .geometry
-                                    .shared_quad_state
-                                    .and_then(|id| pass.TrySharedQuadState(id));
-                                eprintln!(
-                                    "compositor-pixel ({},{}) pass={:?} quad={} material={:?} tile={:?} before={:?} after={:?} rect={:?} visible={:?} layer={} opacity={} blend={:?} clip={:?} layer_rect={:?} mask={:?} transform={:?}",
-                                    x,
-                                    y,
-                                    pass.RenderPassId(),
-                                    draw.index,
-                                    std::mem::discriminant(&quad.material),
-                                    tile,
-                                    before,
-                                    after,
-                                    quad.geometry.rect,
-                                    quad.geometry.visible_rect,
-                                    shared.map_or(0, |state| state.layer_id),
-                                    shared.map_or(1.0, |state| state.opacity),
-                                    shared.map(|state| state.blend_mode),
-                                    shared.and_then(|state| state.clip_rect),
-                                    shared.map(|state| state.quad_layer_rect),
-                                    shared.map(|state| &state.mask_filter_info),
-                                    shared.map(|state| &state.quad_to_target_transform),
-                                );
-                            }
-                        }
-                    }
-                    Ok(())
-                })();
-                let finish_started = self.profile_input.then(std::time::Instant::now);
-                let finish_result = target.finish().map_err(|error| {
-                    raster_error("translated render-pass target finish failed", error)
-                });
-                if let Some(started) = finish_started {
-                    self.update.target_finish_ns = self
-                        .update
-                        .target_finish_ns
-                        .saturating_add(started.elapsed().as_nanos().min(u64::MAX as u128) as u64);
-                }
-                match (draw_result, finish_result) {
-                    (Ok(()), Ok(())) => Ok(()),
-                    (Err(error), _) | (_, Err(error)) => Err(error),
-                }
-            }
-            Err(error) => Err(raster_error(
-                "translated render-pass target creation failed",
-                error,
-            )),
-        }
+        self.QueueDrawQuad(index, draw_region);
+        Ok(())
     }
 
     fn FinishDrawingRenderPass(
@@ -1660,7 +459,7 @@ impl SoftwareRenderer {
             .render_pass_bitmaps
             .remove(&id)
             .ok_or_else(|| io::Error::other("translated active pass backing disappeared"))?;
-        let rect = backing.rect;
+        let rect = backing.rect();
         let result = self.DrawPendingIntoTarget(
             input,
             pass,
@@ -1693,7 +492,7 @@ impl SoftwareRenderer {
         self.pending_draws.clear();
         self.pending_clear = None;
         self.render_pass_bitmaps.clear();
-        self.backdrops.clear();
+        self.filters.ClearBackdrops();
         self.framebuffer_damage.clear();
         self.drawn_damage.clear();
         self.frame_target = None;
@@ -1701,185 +500,10 @@ impl SoftwareRenderer {
     }
 }
 
-impl RendererBackend for SoftwareRenderer {
-    type Target = RenderTarget;
-
-    fn Configure(&mut self, settings: &RendererSettings) {
-        self.settings = settings.clone();
-    }
-
-    fn ValidateTarget(&self, input: &VizOutput, target: &RenderTarget) -> io::Result<Size> {
-        validate_target(input, target)?;
-        Ok(Size::new(target.width as i32, target.height as i32))
-    }
-
-    fn BindFrameTarget(&mut self, input: &VizOutput, target: RenderTarget) -> io::Result<()> {
-        Self::BindFrameTarget(self, input, target)
-    }
-
-    fn ReleaseFrameTarget(
-        &mut self,
-        input: &VizOutput,
-    ) -> io::Result<(RenderUpdate, RenderTarget)> {
-        Self::ReleaseFrameTarget(self, input)
-    }
-
-    fn IsRootFrameTarget(&self, id: RenderPassId) -> bool {
-        Self::IsRootFrameTarget(self, id)
-    }
-
-    fn CanPassBeDrawnDirectly(&self, id: RenderPassId) -> bool {
-        self.video_bypass_passes.contains(&id)
-    }
-
-    fn CanPartialSwap(&self) -> bool {
-        Self::CanPartialSwap(self)
-    }
-
-    fn BeginDrawingFrame(&mut self, input: &VizOutput) -> io::Result<()> {
-        Self::BeginDrawingFrame(self, input)
-    }
-
-    fn FinishDrawingFrame(&mut self) -> io::Result<()> {
-        Self::FinishDrawingFrame(self)
-    }
-
-    fn EnsureScissorTestDisabled(&mut self) {
-        Self::EnsureScissorTestDisabled(self)
-    }
-
-    fn SetScissorTestRect(&mut self, rect: Rect) {
-        Self::SetScissorTestRect(self, rect)
-    }
-
-    fn BeginDrawingRenderPass(
-        &mut self,
-        pass: &AggregatedRenderPass,
-        needs_clear: bool,
-        update: Rect,
-        viewport: Size,
-    ) -> io::Result<()> {
-        Self::BeginDrawingRenderPass(self, pass, needs_clear, update, viewport)
-    }
-
-    fn DoDrawQuad(
-        &mut self,
-        _input: &VizOutput,
-        _pass: &AggregatedRenderPass,
-        index: usize,
-        draw_region: Option<&[PointF; 4]>,
-    ) -> io::Result<()> {
-        self.QueueDrawQuad(index, draw_region);
-        Ok(())
-    }
-
-    fn FinishDrawingRenderPass(
-        &mut self,
-        input: &VizOutput,
-        pass: &AggregatedRenderPass,
-    ) -> io::Result<()> {
-        Self::FinishDrawingRenderPass(self, input, pass)
-    }
-
-    fn GetCurrentFramebufferDamage(&self, id: RenderPassId) -> Rect {
-        Self::GetCurrentFramebufferDamage(self, id)
-    }
-
-    fn DidChangeVisibility(&mut self, visible: bool) {
-        Self::DidChangeVisibility(self, visible)
-    }
-
-    fn UpdateRenderPassTextures(
-        &mut self,
-        input: &VizOutput,
-        requirements: &BTreeMap<RenderPassId, RenderPassRequirements>,
-    ) -> io::Result<()> {
-        Self::UpdateRenderPassTextures(self, input, requirements)
-    }
-
-    fn AllocateRenderPassResourceIfNeeded(
-        &mut self,
-        id: RenderPassId,
-        requirements: &RenderPassRequirements,
-    ) -> io::Result<()> {
-        Self::AllocateRenderPassResourceIfNeeded(self, id, requirements)
-    }
-
-    fn IsRenderPassResourceAllocated(&self, id: RenderPassId) -> bool {
-        Self::IsRenderPassResourceAllocated(self, id)
-    }
-
-    fn GetRenderPassBackingPixelSize(&self, id: RenderPassId) -> Size {
-        Self::GetRenderPassBackingPixelSize(self, id)
-    }
-
-    fn SetRenderPassBackingDrawnRect(&mut self, id: RenderPassId, rect: Rect) {
-        Self::SetRenderPassBackingDrawnRect(self, id, rect)
-    }
-
-    fn GetRenderPassBackingDrawnRect(&self, id: RenderPassId) -> Rect {
-        Self::GetRenderPassBackingDrawnRect(self, id)
-    }
-
-    fn AbortDrawingFrame(&mut self) {
-        Self::AbortDrawingFrame(self)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{CanDrawRootDirect, PendingClear, PixelFormat, RasterTarget, SK_ColorBLUE};
     use gfx::geometry::Rect;
-
-    #[test]
-    fn backdrop_reuse_requires_identical_pixels_and_filter() {
-        use super::{filters, IdMap, RenderPassId, RenderUpdate, SkMatrix};
-        use paint_artifact::cc::paint::{
-            filter_operation::FilterOperation, filter_operations::FilterOperations,
-        };
-
-        let mut cache = IdMap::new();
-        let mut draw = |color: u32, sigma: f32| {
-            let mut pixels = vec![0xff00_0000_u32; 32 * 32];
-            pixels[..512].fill(color);
-            let mut target = RasterTarget::new(
-                bytemuck::cast_slice_mut(&mut pixels),
-                32,
-                32,
-                128,
-                PixelFormat::Bgra8888,
-                None,
-            )
-            .unwrap();
-            let rect = Rect::FromXYWH(0, 0, 32, 32);
-            let mut update = RenderUpdate::default();
-            let filters = FilterOperations::new(vec![FilterOperation::CreateBlurFilter(sigma)]);
-            filters::DrawBackdropFilter(
-                &mut cache,
-                RenderPassId(1),
-                &mut target,
-                &mut update,
-                &filters,
-                None,
-                &SkMatrix::I(),
-                rect,
-                1.,
-                rect.size(),
-                None,
-            )
-            .unwrap();
-            target.finish().unwrap();
-            (pixels, update)
-        };
-        let (first, _) = draw(0xffff_ffff, 3.);
-        let (same, update) = draw(0xffff_ffff, 3.);
-        assert_eq!(same, first);
-        assert_eq!(update.backdrop_filter_ns, 0);
-        let (changed, _) = draw(0xffff_0000, 3.);
-        assert_ne!(changed, first);
-        let (sharper, _) = draw(0xffff_0000, 1.);
-        assert_ne!(sharper, changed);
-    }
 
     #[test]
     fn opaque_pass_clear_is_debug_only() {
