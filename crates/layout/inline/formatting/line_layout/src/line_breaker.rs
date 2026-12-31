@@ -43,7 +43,6 @@ use layout_base::internal::fragmentation_utils::FollowColumnSpannerPath;
 use layout_base::internal::hyphen_result::HyphenResult;
 use layout_base::internal::inline_item::{CollapseType, InlineItem, InlineItemType, InlineItems};
 use layout_base::internal::inline_item_result::{InlineItemResult, InlineItemResults};
-use layout_base::internal::inline_item_segment::InlineItemSegment;
 use layout_base::internal::inline_item_text_index::InlineItemTextIndex;
 use layout_base::internal::inline_node::InlineNode;
 use layout_base::internal::layout_block_flow::LayoutBlockFlow;
@@ -69,13 +68,6 @@ use crate::line_break_candidate::{LineBreakCandidateContext, State as CandidateS
 use crate::line_break_point::LineBreakPoint;
 use crate::line_info::LineInfo;
 use crate::ruby_utils::ParseRubyInInlineItems;
-
-// StringImpl storage width is owned by //src/foundation. Keep the source
-// Is8Bit branch as a typed dependency until that owner exposes the flag.
-unsafe extern "Rust" {
-    fn StringIs8BitForInline(text: &String) -> bool;
-}
-
 
 // cpp: layoutng_inline/line_breaker.h:39-39
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1531,29 +1523,14 @@ impl LineBreaker {
         options: ShapeOptions,
     ) -> *const ShapeResult {
         let style = unsafe { &*item.Style() };
-        let shape_result = if items_data.segments.Get().is_null() {
-            let segment_range =
-                InlineItemSegment::UnpackSegmentData(start, end, item.SegmentData());
-            shaper.ShapeSingleRange(
-                style.GetFont(),
-                item.Direction(),
-                start,
-                end,
-                segment_range,
-                options,
-            )
-        } else {
-            crate::item_segment::InlineItemSegmentsShapeText(
-                unsafe { &*items_data.segments.Get() },
-                shaper,
-                style.GetFont(),
-                item.Direction(),
-                start,
-                end,
-                item.Index(),
-                options,
-            )
-        };
+        let shape_result = inline_runs::shape_item_range(
+            shaper,
+            unsafe { &*style.GetFont() },
+            item,
+            unsafe { items_data.segments.Get().as_ref() },
+            start..end,
+            options,
+        );
         if spacing.HasSpacing() {
             unsafe { &mut *shape_result }.ApplySpacing(spacing, 0);
         }
@@ -3423,7 +3400,7 @@ impl LineBreaker {
         }
 
         let text = self.Text();
-        if unsafe { StringIs8BitForInline(text) } {
+        if text.Is8Bit() {
             return;
         }
         let units = text.Span16().unwrap_or_default();

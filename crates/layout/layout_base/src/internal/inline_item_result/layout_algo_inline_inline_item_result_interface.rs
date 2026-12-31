@@ -16,7 +16,7 @@ use super::super::text_offset_range::TextOffsetRange;
 
 // R5: the out-of-line members (constructor, ShapeHyphen, CheckConsistency,
 // ToString) and FindTextScale(Internal) are line-breaker
-// code in `inline_formatting::item_result`.
+// code in `line_layout::item_result`.
 
 // cpp: layoutng/internal/inline_item_result.h:42-70
 #[derive(Clone)]

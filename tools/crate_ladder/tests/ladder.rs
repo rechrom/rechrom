@@ -199,6 +199,8 @@ const ENGINES: &[Engine] = &[
             "block_flow",
             "inline_layout",
             "inline_formatting",
+            "line_layout",
+            "inline_runs",
             "flex_layout",
             "grid_layout",
             "table_layout",
@@ -3104,6 +3106,9 @@ const LAYOUT_PACKAGE_EDGES: &[(&str, &str, &str)] = &[
     // collection and conversion to physical fragment items.
     ("layout_algo_svg", "layout_algo_svg_text_attributes", "core/layout/inline/inline_node.cc:1126-1214"),
     ("layout_algo_svg", "layout_algo_svg_text", "core/layout/inline/fragment_items_builder.cc:444-455"),
+    ("inline_formatting", "line_layout", "core/layout/inline/inline_node.cc:1932-1942,2339"),
+    ("inline_formatting", "inline_runs", "core/layout/inline/inline_node.cc:298-314"),
+    ("line_layout", "inline_runs", "core/layout/inline/line_breaker.cc:ShapeText"),
     ("inline_layout", "inline_formatting", "core/layout/inline/inline_node.cc:637,1106,1932-1942,2339"),
     ("block_layout", "block_flow", "core/layout/block_node.cc:186-210,538-560,1491-1500"),
     // Anonymous column boxes also use BlockLayoutAlgorithm.
@@ -3219,7 +3224,7 @@ fn layout_three_doors() {
     );
     let layout_engine = engine_packages("Layout");
     let is_algo = |name: &str| name.starts_with("layout_algo_")
-        || matches!(name, "inline_layout" | "inline_formatting" | "block_layout" | "block_flow" | "multicol_layout" | "column_content" | "fieldset_layout" | "flex_layout" | "grid_layout" | "replaced_layout" | "table_layout" | "table_row" | "table_section");
+        || matches!(name, "inline_layout" | "inline_formatting" | "line_layout" | "inline_runs" | "block_layout" | "block_flow" | "multicol_layout" | "column_content" | "fieldset_layout" | "flex_layout" | "grid_layout" | "replaced_layout" | "table_layout" | "table_row" | "table_section");
     let is_service = |name: &str| {
         LAYOUT_QUERIES.contains(&name) || LAYOUT_OBJECT_SERVICES.contains(&name)
     };
@@ -3243,7 +3248,7 @@ fn layout_three_doors() {
         if from == LAYOUT_FACADE {
             for dep in production_path_deps(dir).1 {
                 if let Some(name) = family.get(&dep) {
-                    if name == "inline_formatting" {
+                    if matches!(name.as_str(), "inline_formatting" | "line_layout" | "inline_runs") {
                         violations.push(format!("layout -> {name}: use the inline_layout branch exports"));
                     }
                     if name == "block_flow" {

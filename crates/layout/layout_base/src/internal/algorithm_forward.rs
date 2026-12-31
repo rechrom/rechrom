@@ -12,7 +12,7 @@ pub use crate::offset_mapping::OffsetMapping;
 pub enum TextDiffRange {}
 
 // cpp: layoutng/internal/inline_item_result.h:31
-// Forward declaration of the inline-owned column in `inline_formatting::ruby_column`.
+// Forward declaration of the inline-owned column in `line_layout::ruby_column`.
 // Inline casts `InlineItemResult::ruby_column`
 // to its concrete type; base only tests the member for null.
 pub enum InlineItemResultRubyColumn {}

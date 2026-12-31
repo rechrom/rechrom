@@ -72,7 +72,7 @@ pub mod registry {
             BlockAlgorithm, BlockLayoutParams, BlockMeasureParams,
             ILayoutAlgorithmEngine, IMulticolLayoutEngine,
             IInlineContainer, InlineChildLayoutContext, ParagraphScale,
-            IBlockLayoutEngine, IInlineLayoutEngine, IInlineFormattingEngine, ITableLayoutEngine, IReplacedLayoutEngine,
+            IBlockLayoutEngine, IInlineLayoutEngine, IInlineFormattingEngine, ILineLayoutEngine, ITableLayoutEngine, IReplacedLayoutEngine,
             IGridLanesLayoutEngine, IMathMLLayoutEngine, IFragmentationEngine,
             InlineAlgorithm, InlineLayoutParams, InlineMeasureParams, LayoutAlgorithmSet,
         },
@@ -155,7 +155,7 @@ pub mod registry {
     pub use list_markers::{ListLayoutEngine, Register as RegisterList};
 
     #[cfg(feature = "inline_layout")]
-    pub use inline_layout::{InlineFormattingEngine, InlineLayoutEngine};
+    pub use inline_layout::{InlineFormattingEngine, InlineLayoutEngine, LineLayoutEngine};
 
     /// Store two views of the same inline engine, including in a host
     /// built without the default implementation.

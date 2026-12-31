@@ -139,11 +139,11 @@ pub trait IInlineLayoutEngine:
 {
 }
 
-// Kept: InlineNode preparation and lazy editing data belong to the inline algorithm.
-pub trait IInlineFormattingEngine:
+// Kept: one line algorithm creates the stack context for a paragraph,
+// consumes it on each line and decides whether previous lines can be reused.
+pub trait ILineLayoutEngine:
     for<'a> ILayoutAlgorithmEngine<InlineLayoutParams<'a>, InlineMeasureParams<'a>>
 {
-    fn PrepareLayoutIfNeeded(&self, node: &InlineNode);
     fn ReuseLines(
         &self,
         node: &InlineNode,
@@ -163,6 +163,11 @@ pub trait IInlineFormattingEngine:
         fragment: &crate::physical_fragment::PhysicalFragment,
         width: LayoutUnit,
     ) -> ParagraphScale;
+}
+
+// Kept: the formatter owns preparation and lazy editing data for its lines.
+pub trait IInlineFormattingEngine: ILineLayoutEngine {
+    fn PrepareLayoutIfNeeded(&self, node: &InlineNode);
     fn GetOffsetMapping(&self, block: *mut LayoutBlockFlow) -> *const OffsetMapping;
 }
 

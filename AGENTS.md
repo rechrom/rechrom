@@ -826,7 +826,8 @@ topics (`layout::testing` in tests), and no production manifest depends on
 `layout_base` name only shared roots; an algorithm names `layout_base`, the
 shared roots and the cited algorithm edges (
 `block_layout` → `block_flow`,
-`inline_layout` → `inline_formatting`,
+`inline_layout` → `inline_formatting` → `line_layout`,
+`inline_formatting` and `line_layout` → `inline_runs`,
 `multicol_layout` → `column_content` → `block_flow`,
 `table_layout` → `table_row` and `table_section`,
 SVG → text attributes and text layout). The service edge
@@ -842,7 +843,7 @@ service or a documented upward facet, marked `// Kept:`. `tools/crate_ladder`
 applied by the base crate `layout_base` (attach, style binding) → invalidation
 (LayoutObject dirty bits and their container-chain walks) → cache reuse
 (LayoutBox::CachedLayoutResult) → algorithms
-(`block_layout`, `block_flow`, `inline_layout`, `inline_formatting`,
+(`block_layout`, `block_flow`, `inline_layout`, `inline_formatting`, `line_layout`,
 `flex_layout`, `grid_layout`,
 `multicol_layout`, `column_content`,
 `replaced_layout`, `_svg`, `fieldset_layout`,
@@ -887,8 +888,12 @@ internal.
   `IInlineLayoutEngine` for object construction and formatting. Both
   registry views must share the same instance. The default
   `InlineLayoutEngine::new(formatting)` holds one `Box<InlineAlgorithm>`
-  for Measure, Layout, line reuse, paragraph contexts and offset mapping.
-  Block lends the paragraph callback through `IInlineContainer`.
+  for preparation, Measure, Layout and offset mapping. Under `formatting/`,
+  `InlineFormattingEngine::new(lines)` owns one `Box<dyn ILineLayoutEngine>`
+  for intrinsic sizing, line layout, reuse and the matching paragraph context.
+  Block lends the paragraph callback through `IInlineContainer`. Preparation
+  and line breaking share the UTF-16 range operations in `inline_runs`.
+  FontEngine dispatches each uncached run through the selected font.
   `LayoutOptions.grid`
   and `LayoutOptions.flex` each accept one engine covering named and
   anonymous object creation, object operations, Measure and Layout.

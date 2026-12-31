@@ -1,0 +1,85 @@
+use super::*;
+use crate::{
+    BrowserContext, ContextOptions, FontComponents, FontRun, FontServices, FontShapingEngine,
+    IFontShapingEngine, Utf16Run,
+};
+use std::sync::{atomic::Ordering::Relaxed, Mutex};
+
+/// Keep real glyphs, clusters and fallback. Change only the advances that
+/// intrinsic measurement and the line breaker must both consume.
+struct AdvanceProbe {
+    step: i32,
+    calls: AtomicUsize,
+    mixed: Mutex<Vec<std::ops::Range<u32>>>,
+}
+
+impl IFontShapingEngine for AdvanceProbe {
+    fn Shape(&self, run: &FontRun<'_>) -> Utf16Run {
+        let mut result = FontShapingEngine.Shape(run);
+        if run.text.iter().copied().eq("abcαβγ".encode_utf16()) {
+            self.mixed.lock().unwrap().push(run.range.clone());
+        } else if run
+            .text
+            .starts_with(&[b'a' as u16, b'b' as u16, b'c' as u16])
+        {
+            self.calls.fetch_add(1, Relaxed);
+            for glyph in &mut result.glyphs {
+                glyph.x_advance = self.step << 16;
+            }
+        }
+        result
+    }
+}
+
+#[test]
+fn font_shaping_drives_inline_measurement_and_line_breaks() {
+    crate::test_thread::run(|| {
+        for step in [13, 19] {
+            let probe = Arc::new(AdvanceProbe {
+                step,
+                calls: AtomicUsize::new(0),
+                mixed: Mutex::default(),
+            });
+            let fonts = FontServices::new(
+                FontComponents {
+                    shaping: Some(probe.clone()),
+                    ..Default::default()
+                },
+                None,
+            );
+            let context = BrowserContext::new(None, ContextOptions::new(fonts.into()));
+            let alloc = context.memory_allocator.child("Page");
+            let rendering = PageRendering::default_in(&alloc, context.options.fonts.render, None);
+            let mut config = PageConfig::new(&context, 320., 200., rendering);
+            config.allocator = Some(alloc);
+            let mut page = Page::new(config).unwrap();
+            for (text, width) in [
+                ("abc", "max-content"),
+                ("abcd", "max-content"),
+                ("abcdef", "44px"),
+                ("abcαβγ", "max-content"),
+            ] {
+                page.ParseDocumentSource(&format!(
+                    "<!doctype html><div id='box' style='font:20px/20px sans-serif;width:{width};word-break:break-all'>{text}</div>"
+                )).unwrap();
+                page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+                let rect = &geometry(&page.state, id(&page.state, "box"))[0];
+                match text {
+                    "abcαβγ" => {
+                        let runs = probe.mixed.lock().unwrap();
+                        assert!(runs.contains(&(0..3)) && runs.contains(&(3..6)), "{runs:?}");
+                    }
+                    "abcdef" => {
+                        assert_eq!(rect.width, 44.);
+                        assert_eq!(rect.height, if step == 13 { 40. } else { 60. });
+                    }
+                    _ => assert_eq!(rect.width, f64::from(step) * text.len() as f64),
+                }
+                let count = probe.calls.load(Relaxed);
+                assert!(count > 0);
+                page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+                assert_eq!(probe.calls.load(Relaxed), count);
+            }
+        }
+    });
+}

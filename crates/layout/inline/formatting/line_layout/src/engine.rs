@@ -2,21 +2,19 @@ use layout_base::{
     internal::{
         inline_node::InlineNode,
         layout_algorithm_set::{
-            IInlineContainer, IInlineFormattingEngine, ILayoutAlgorithmEngine, InlineLayoutParams,
+            IInlineContainer, ILayoutAlgorithmEngine, ILineLayoutEngine, InlineLayoutParams,
             InlineMeasureParams, ParagraphScale,
         },
-        layout_block_flow::LayoutBlockFlow,
         min_max_sizes::MinMaxSizesResult,
     },
     layout_result::LayoutResult,
-    offset_mapping::OffsetMapping,
 };
 
 #[derive(Default)]
-pub struct InlineFormattingEngine;
+pub struct LineLayoutEngine;
 
 impl<'a> ILayoutAlgorithmEngine<InlineLayoutParams<'a>, InlineMeasureParams<'a>>
-    for InlineFormattingEngine
+    for LineLayoutEngine
 {
     fn PerformanceOwner(&self) -> &'static str {
         env!("CARGO_PKG_NAME")
@@ -24,20 +22,24 @@ impl<'a> ILayoutAlgorithmEngine<InlineLayoutParams<'a>, InlineMeasureParams<'a>>
 
     // cpp: layoutng_inline/assembly.cc:21-28
     fn Layout(&self, params: InlineLayoutParams<'a>) -> *const LayoutResult {
-        let _trace = browser_tracing::span("layout", "inline_formatting.Layout");
-        crate::node::InlineNodeLayout(
-            params.node,
+        let _trace = browser_tracing::span("layout", "line_layout.Layout");
+        debug_assert!(params.node.IsPrepareLayoutFinished());
+        let mut algorithm = crate::algorithm::InlineLayoutAlgorithm::new(
+            params.node.clone(),
             params.space,
-            params.break_token,
+            foundation::To::<crate::inline_break_token::InlineBreakToken>(params.break_token),
             params.column_spanner_path,
-            params.context,
-        )
+            params
+                .context
+                .cast::<crate::context::InlineChildLayoutContext>(),
+        );
+        algorithm.Layout()
     }
 
     // cpp: layoutng_inline/assembly.cc:30-36
     fn Measure(&self, params: InlineMeasureParams<'a>) -> MinMaxSizesResult {
-        let _trace = browser_tracing::span("layout", "inline_formatting.Measure");
-        crate::node::InlineNodeComputeMinMaxSizes(
+        let _trace = browser_tracing::span("layout", "line_layout.Measure");
+        crate::measure::InlineNodeComputeMinMaxSizes(
             params.node,
             params.writing_mode,
             params.space,
@@ -46,11 +48,7 @@ impl<'a> ILayoutAlgorithmEngine<InlineLayoutParams<'a>, InlineMeasureParams<'a>>
     }
 }
 
-impl IInlineFormattingEngine for InlineFormattingEngine {
-    fn PrepareLayoutIfNeeded(&self, node: &InlineNode) {
-        crate::node::InlineNodePrepareLayoutIfNeeded(node);
-    }
-
+impl ILineLayoutEngine for LineLayoutEngine {
     // cpp: layoutng_block/block_inline_layout.cc:142-195
     fn ReuseLines(
         &self,
@@ -59,7 +57,7 @@ impl IInlineFormattingEngine for InlineFormattingEngine {
         builder: &mut layout_base::box_fragment_builder::BoxFragmentBuilder,
         lines_until_clamp: Option<i32>,
     ) -> Option<layout_base::fragment_items_builder::AddPreviousItemsResult> {
-        let _trace = browser_tracing::span("layout", "inline_formatting.ReuseLines");
+        let _trace = browser_tracing::span("layout", "line_layout.ReuseLines");
         let items = unsafe { previous.Items().as_ref() }.expect("previous inline items");
         layout_base::fragment_items::FragmentItems::DirtyLinesFromNeedsLayout(unsafe {
             &*node.GetLayoutBlockFlow()
@@ -95,7 +93,7 @@ impl IInlineFormattingEngine for InlineFormattingEngine {
         node: &InlineNode,
         scale: Option<&ParagraphScale>,
     ) -> *const LayoutResult {
-        let _trace = browser_tracing::span("layout", "inline_formatting.LayoutParagraph");
+        let _trace = browser_tracing::span("layout", "line_layout.LayoutParagraph");
         crate::context::LayoutParagraph(container, node, scale)
     }
 
@@ -106,10 +104,5 @@ impl IInlineFormattingEngine for InlineFormattingEngine {
         width: foundation::LayoutUnit,
     ) -> ParagraphScale {
         crate::text_fit_utils::MeasurePerBlockScale(node, fragment, width)
-    }
-
-    fn GetOffsetMapping(&self, block: *mut LayoutBlockFlow) -> *const OffsetMapping {
-        let _trace = browser_tracing::span("layout", "inline_formatting.GetOffsetMapping");
-        crate::node::InlineNodeGetOffsetMapping(block)
     }
 }

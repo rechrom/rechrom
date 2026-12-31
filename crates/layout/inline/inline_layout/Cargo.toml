@@ -7,7 +7,7 @@ edition = "2021"
 browser_tracing = { path = "../../../base/tracing" }
 foundation = { path = "../../../base/foundation" }
 style_values = { path = "../../../base/style_values" }
-inline_formatting = { path = "../inline_formatting" }
+inline_formatting = { path = "../formatting/inline_formatting" }
 layout_base = { path = "../../layout_base", features = ["translation_in_progress"] }
 layout_style = { path = "../../layout_style" }
 

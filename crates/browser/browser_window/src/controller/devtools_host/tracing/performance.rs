@@ -24,7 +24,7 @@ fn performance_owner<'a>(name: &'a str, category: &'a str) -> &'a str {
     if matches!(
         prefix,
         "layout_invalidation" | "layout_reuse" | "layout_fragment" | "layout_commit"
-            | "fieldset_layout" | "form_controls" | "list_markers" | "float_placement" | "shape_outside" | "out_of_flow" | "inline_layout" | "inline_formatting" | "block_layout" | "block_flow" | "multicol_layout" | "column_content" | "flex_layout" | "grid_layout" | "replaced_layout" | "table_layout" | "table_row" | "table_section"
+            | "fieldset_layout" | "form_controls" | "list_markers" | "float_placement" | "shape_outside" | "out_of_flow" | "inline_layout" | "inline_formatting" | "line_layout" | "block_layout" | "block_flow" | "multicol_layout" | "column_content" | "flex_layout" | "grid_layout" | "replaced_layout" | "table_layout" | "table_row" | "table_section"
     ) || prefix.strip_prefix("layout_algo_").is_some_and(|suffix| {
         !suffix.is_empty()
             && suffix
@@ -368,7 +368,7 @@ mod tests {
             performance_owner("list_markers.PositionOutsideMarker", "layout"),
             "list_markers"
         );
-        for name in ["inline_layout", "inline_formatting", "block_layout", "block_flow", "fieldset_layout", "flex_layout", "grid_layout", "replaced_layout", "table_layout", "table_row", "table_section"] {
+        for name in ["inline_layout", "inline_formatting", "line_layout", "block_layout", "block_flow", "fieldset_layout", "flex_layout", "grid_layout", "replaced_layout", "table_layout", "table_row", "table_section"] {
             assert_eq!(performance_owner(&format!("{name}.Layout"), "layout"), name);
         }
         assert_eq!(performance_owner("LayoutEngine.Layout", "layout"), "layout");

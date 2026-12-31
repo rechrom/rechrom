@@ -388,8 +388,8 @@ old `layoutng_*` source-package names at the repository boundary.
   LayoutRubyAsBlock and their member bodies) is base code in
   `layout_base/src/inline/`; the `core/layout/inline/*` algorithms (InlineNode
   preparation, item building, segmentation, shaping, line breaking, inline
-  layout) live in `inline/inline_formatting`. Its private modules implement
-  the algorithm bodies on the shared types. Object construction and
+  layout) live under `inline/formatting/`. The formatter prepares the input
+  for its line engine. Object construction and
   text-combine operations live in `inline/inline_layout`. The base reaches
   those engines through the two views of one registered instance.
   `HyphenResult` is colocated in `hyphen_result_interface.rs`, and its HarfBuzz
@@ -1154,7 +1154,7 @@ remain on that object. The resource resolver borrows the tree only for the
 current query. See `../browser/browser/src/page/layout_output_tests/layout_packages.rs`
 for instance sharing, delegation and cross-document editing queries.
 
-### Inline layout and formatting
+### Inline layout, formatting and lines
 
 Choose one `IInlineLayoutEngine` through `LayoutOptions.inline`. A manual
 host calls `RegisterInline(&mut registry, inline)`. The `inline_layout`
@@ -1164,10 +1164,11 @@ when the feature is off. With `None`, touching inline content reports
 
 ```rust
 use layout::{CreateLayoutRegistry, LayoutEngine, LayoutOptions};
-use layout::registry::{InlineFormattingEngine, InlineLayoutEngine};
+use layout::registry::{InlineFormattingEngine, InlineLayoutEngine, LineLayoutEngine};
 use std::sync::Arc;
 
-let inline = InlineLayoutEngine::new(Box::new(InlineFormattingEngine));
+let formatter = InlineFormattingEngine::new(Box::new(LineLayoutEngine));
+let inline = InlineLayoutEngine::new(Box::new(formatter));
 let registry = CreateLayoutRegistry(LayoutOptions {
     inline: Some(Arc::new(inline)),
     ..Default::default()
@@ -1179,14 +1180,28 @@ The engine in `inline/inline_layout` implements both registry views.
 `objects.inline` constructs inline boxes, text, breaks and block ruby,
 and owns text-combine and selection behavior. Ink overflow borrows an
 `InlineCursor` for the call. `algorithms.inline` uses one formatter for
-Measure, Layout, line reuse, paragraph scaling, node preparation and
-editing offsets. The default formatter lives in `inline/inline_formatting`.
+both `Measure` and `Layout`. The formatter also handles lazy editing offsets
+on the owning document outside a layout pass.
 
-The formatter chooses the stack context and calls back through
-`IInlineContainer`. Block lends its builder, lays out the lines and reads
-parallel break tokens from the shared context prefix. There is no Cargo
-edge from Block to Inline. See the
-[Inline migration and measurements](../../docs/logs/architecture/layout-inline.md).
+Under `inline/formatting/`, `inline_formatting` first prepares the items,
+including bidi, script and orientation runs, then delegates to one
+`Box<dyn ILineLayoutEngine>`. Use `InlineFormattingEngine::default()`
+for the default line engine. A custom formatter now implements
+`ILineLayoutEngine` for paragraph callbacks, reuse and scale, and
+`IInlineFormattingEngine` for preparation and editing.
+
+The `line_layout` child uses the same line breaker for intrinsic widths
+and for building a line from the available space and continuation token.
+It owns the paragraph context for the duration of the
+`IInlineContainer::LayoutLines` callback. Block lends its builder, drives
+the loop and reads parallel break tokens from the shared context prefix.
+Block has no Cargo dependency on Inline.
+
+Both packages use `inline_runs` to shape ranges in the original UTF-16
+context. The font resolved by FontEngine carries the host's
+`IFontShapingEngine`. Replacing the line engine preserves that selection.
+See the [Inline migration](../../docs/logs/architecture/layout-inline.md)
+and [line layout measurements](../../docs/logs/architecture/layout-line.md).
 
 ### Block layout and reuse
 
@@ -1588,8 +1603,10 @@ The source-to-artifact adapter is the only place where that equivalence is
 applied.
 
 Inline dispatch uses `inline_layout.Measure` and `inline_layout.Layout`.
-The formatter records its own work under `inline_formatting.*`, including
-paragraph layout, line reuse and editing offsets.
+The formatter records preparation within `inline_formatting.Measure` and
+`inline_formatting.Layout`, and records `inline_formatting.GetOffsetMapping`
+for editing. The line engine records `line_layout.Measure`, `line_layout.Layout`,
+`line_layout.LayoutParagraph` and `line_layout.ReuseLines`.
 Chromium hyphenation, text-transform, and phrase-break provider adapters are
 physically owned by `layout_base/src/internal/boundary/layout_boundary/layout_algo_inline_text_input_environment.rs`;
 their validation calls retain sampling frames without per-word trace events.
@@ -1739,4 +1756,5 @@ The placement and contour services come from the object's registry.
 The fragment tree has reciprocal concrete-type dependencies with LayoutNG
 and compiles as base modules composed by `layout_base`, nested under
 `layout_fragment_package` so demangled sampling symbols retain their owner.
-The inline packages are `inline_layout` and its child `inline_formatting`.
+The inline branch is `inline_layout → inline_formatting → line_layout`.
+The latter two packages share `inline_runs`.

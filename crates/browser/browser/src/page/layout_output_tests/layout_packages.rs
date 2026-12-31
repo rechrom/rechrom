@@ -11,6 +11,8 @@ mod inline;
 mod list;
 #[cfg(feature = "inline_layout")]
 mod multicol;
+#[cfg(feature = "inline_layout")]
+mod shaping;
 use super::*;
 use layout::object::LayoutReplaced;
 use layout::registry::{

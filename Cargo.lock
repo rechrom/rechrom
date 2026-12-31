@@ -3066,11 +3066,11 @@ dependencies = [
  "browser_tracing",
  "font_engine",
  "foundation",
- "gfx",
  "icu",
+ "inline_runs",
  "layout_base",
- "layout_geometry",
  "layout_style",
+ "line_layout",
  "style_values",
  "text_break",
 ]
@@ -3085,6 +3085,15 @@ dependencies = [
  "layout_base",
  "layout_style",
  "style_values",
+]
+
+[[package]]
+name = "inline_runs"
+version = "0.0.1"
+dependencies = [
+ "font_engine",
+ "foundation",
+ "layout_base",
 ]
 
 [[package]]
@@ -3776,6 +3785,23 @@ name = "liburlpattern"
 version = "0.0.1"
 dependencies = [
  "icu_properties",
+]
+
+[[package]]
+name = "line_layout"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "font_engine",
+ "foundation",
+ "gfx",
+ "icu",
+ "inline_runs",
+ "layout_base",
+ "layout_geometry",
+ "layout_style",
+ "style_values",
+ "text_break",
 ]
 
 [[package]]

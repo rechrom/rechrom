@@ -4,7 +4,11 @@
 
 use text_break::character::Character;
 use font_engine::description::FontHeight;
-use foundation::{kNotFound, HeapVector, IsA, MakeGarbageCollected, Member, String, StringBuilder, StringView, TextDirection, To, UChar, UnicodeBidi, Visitor};
+use foundation::{
+    kNotFound, HeapVector, IsA, MakeGarbageCollected, Member, RuntimeEnabledFeatures, String,
+    StringBuilder, StringBuilderCapacity, StringBuilderReserve16BitCapacity,
+    StringBuilderReserveCapacity, StringView, TextDirection, To, UChar, UnicodeBidi, Visitor,
+};
 use style_values::{ETextTransform};
 use style_values::{EOrder, TextEmphasisMark};
 use layout_base::internal::inline_item::{CollapseType, InlineItem, InlineItemType, InlineItems};
@@ -182,22 +186,6 @@ fn FindControlItemCharacter(string: &StringView, start: u32) -> u32 {
     (start..string.length())
         .find(|&index| IsControlItemCharacter(string[index as usize]))
         .unwrap_or(kNotFound)
-}
-
-// The source feature snapshot defines both switches as constexpr true. Keep
-// their foundation ownership explicit until that crate exports these methods.
-unsafe extern "Rust" {
-    // cpp: foundation/layout_features/runtime_enabled_features.h:21-21,40-40
-    fn OffsetMappingReuseFullWidthSpaceFixEnabled() -> bool;
-    fn CollapseZeroWidthSpaceWhenReuseItemEnabled() -> bool;
-    // cpp: foundation/layout_features/runtime_enabled_features.h:16-16
-    fn CSSLineClampLineBreakingEllipsisEnabled() -> bool;
-    // cpp: foundation/blink_base/wtf/text/string_builder.h:94-111,159-169
-    fn StringBuilderCapacity(builder: &StringBuilder) -> u32;
-    fn StringBuilderReserveCapacity(builder: &mut StringBuilder, capacity: u32);
-    fn StringBuilderReserve16BitCapacity(builder: &mut StringBuilder, capacity: u32);
-    // cpp: foundation/blink_base/wtf/text/string_view.h:258-260
-    fn StringViewIs8Bit(view: &StringView) -> bool;
 }
 
 // cpp: layoutng_inline/inline_items_builder.cc:190-201
@@ -465,7 +453,7 @@ impl<MappingBuilder: InlineItemsMappingMode> InlineItemsBuilderTemplate<MappingB
                         match original_units[old_item0.StartOffset() as usize] {
                             0x20 => return false,
                             0x3000 => {
-                                if unsafe { OffsetMappingReuseFullWidthSpaceFixEnabled() }
+                                if RuntimeEnabledFeatures::OffsetMappingReuseFullWidthSpaceFixEnabled()
                                     && GetCollapsedSpaceChar(new_style) == 0x3000
                                 {
                                     return false;
@@ -477,7 +465,7 @@ impl<MappingBuilder: InlineItemsMappingMode> InlineItemsBuilderTemplate<MappingB
                                 }
                             }
                             0x200b => {
-                                if unsafe { CollapseZeroWidthSpaceWhenReuseItemEnabled() }
+                                if RuntimeEnabledFeatures::CollapseZeroWidthSpaceWhenReuseItemEnabled()
                                     && old_item0.TextType() == TextItemType::kFlowControl
                                 {
                                     return false;
@@ -542,7 +530,7 @@ impl<MappingBuilder: InlineItemsMappingMode> InlineItemsBuilderTemplate<MappingB
             }
         } else if collapse_spaces {
             let leading_char = original_units[old_item0.StartOffset() as usize];
-            let full_width_fix_applies = unsafe { OffsetMappingReuseFullWidthSpaceFixEnabled() }
+            let full_width_fix_applies = RuntimeEnabledFeatures::OffsetMappingReuseFullWidthSpaceFixEnabled()
                 && GetCollapsedSpaceChar(new_style) == 0x3000;
             if leading_char == 0x20 || (leading_char == 0x3000 && full_width_fix_applies) {
                 return false;
@@ -685,14 +673,14 @@ impl<MappingBuilder: InlineItemsMappingMode> InlineItemsBuilderTemplate<MappingB
             self.AppendEmptyTextItem(layout_object);
             return;
         }
-        let capacity = unsafe { StringBuilderCapacity(&self.text_) };
+        let capacity = StringBuilderCapacity(&self.text_);
         let estimated_length = self.text_.ToString().length() + string.length();
         if capacity != 0 && estimated_length > capacity {
             let new_capacity = estimated_length.max(capacity * 2);
-            if unsafe { StringViewIs8Bit(string) } {
-                unsafe { StringBuilderReserveCapacity(&mut self.text_, new_capacity) };
+            if string.Is8Bit() {
+                StringBuilderReserveCapacity(&mut self.text_, new_capacity);
             } else {
-                unsafe { StringBuilderReserve16BitCapacity(&mut self.text_, new_capacity) };
+                StringBuilderReserve16BitCapacity(&mut self.text_, new_capacity);
             }
         }
         let _scope = self
@@ -822,7 +810,7 @@ impl<MappingBuilder: InlineItemsMappingMode> InlineItemsBuilderTemplate<MappingB
 
     // cpp: layoutng_inline/inline_items_builder.cc:1473-1525
     pub fn EnterBlock(&mut self, style: &ComputedStyle) {
-        if unsafe { CSSLineClampLineBreakingEllipsisEnabled() } && style.HasLineClamp() {
+        if RuntimeEnabledFeatures::CSSLineClampLineBreakingEllipsisEnabled() && style.HasLineClamp() {
             self.is_score_line_break_disabled_ = true;
         }
         if style.RtlOrdering() == EOrder::kLogical {

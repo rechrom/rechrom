@@ -16,6 +16,8 @@ const INTERNAL: &[&str] = &[
     "out_of_flow",
     "inline_layout",
     "inline_formatting",
+    "line_layout",
+    "inline_runs",
     "block_layout",
     "block_flow",
     "multicol_layout",

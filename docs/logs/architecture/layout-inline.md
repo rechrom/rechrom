@@ -1,5 +1,7 @@
 # Inline object ownership and formatting
 
+For the subsequent split of the formatter, see [Line layout beneath inline formatting](layout-line.md).
+
 Baseline `935967113` constructed a fixed Inline implementation in
 `layout_algo_inline::registration::Register`. Replacing it required
 editing two public registry fields after registration. A standalone
@@ -19,7 +21,7 @@ Both paths keep measurement and layout on the same instance. The
 | Share object and algorithm views | [layout_base/src/layout_registry.rs](../../../crates/layout/layout_base/src/layout_registry.rs) | Layout validates the pair before use and retains the same allocation after the caller drops the registry |
 | Own the formatter | [inline/inline_layout/src/lib.rs](../../../crates/layout/inline/inline_layout/src/lib.rs) | `InlineLayoutEngine::new` takes one `Box<InlineAlgorithm>` and checks its performance owner |
 | Create and update objects | [objects.rs](../../../crates/layout/inline/inline_layout/src/objects.rs) and [combine.rs](../../../crates/layout/inline/inline_layout/src/combine.rs) | The parent creates inline boxes, text and breaks and handles selection and combined text |
-| Measure and lay out lines | [inline/inline_formatting/src/engine.rs](../../../crates/layout/inline/inline_formatting/src/engine.rs) | `InlineFormattingEngine` borrows node state, constraints and continuation data for the call |
+| Measure and lay out lines | [inline/inline_formatting/src/engine.rs](https://github.com/rechrom/rechrom/blob/10ec1e3825f3369105c2f7ed8748a58fb847580f/crates/layout/inline/inline_formatting/src/engine.rs) | `InlineFormattingEngine` borrows node state, constraints and continuation data for the call |
 | Lend the container | [block/block_flow/src/inline.rs](../../../crates/layout/block/block_flow/src/inline.rs) | `IInlineContainer` exposes the builder and `LayoutLines` only during paragraph layout |
 
 The Cargo path is `layout → inline_layout → inline_formatting`.
@@ -53,11 +55,11 @@ The corresponding Chromium files at
 2. `inline/inline_node.cc:637,1932–1942,2339` covers preparation, layout
    and intrinsic sizing. The child calls `InlineNodeComputeMinMaxSizes`
    from `Measure` and `InlineNodeLayout` from `Layout` in
-   [node.rs](../../../crates/layout/inline/inline_formatting/src/node.rs).
+   [node.rs](https://github.com/rechrom/rechrom/blob/10ec1e3825f3369105c2f7ed8748a58fb847580f/crates/layout/inline/inline_formatting/src/node.rs).
    Those paths return `MinMaxSizesResult` and a layout result respectively.
 3. `block_layout_algorithm.cc:681–800` controls text-fit and simple or
    optimal line contexts. The Rust formatter owns the concrete
-   [stack context](../../../crates/layout/inline/inline_formatting/src/context.rs).
+   [stack context](https://github.com/rechrom/rechrom/blob/10ec1e3825f3369105c2f7ed8748a58fb847580f/crates/layout/inline/inline_formatting/src/context.rs).
    It calls back into Block with the shared prefix, including parallel
    break tokens. Block gets the next line through the selected algorithm.
    Keeping preparation, line reuse and context construction on that

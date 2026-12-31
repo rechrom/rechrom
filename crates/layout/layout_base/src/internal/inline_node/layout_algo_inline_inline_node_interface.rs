@@ -25,10 +25,8 @@ use super::super::svg_inline_node_data::SvgTextContentRange;
 // - GetOffsetMapping is called by base editing, selection and OffsetMapping
 //   code, also outside a layout pass, so it goes through the
 //   inline algorithm of the document owning the block.
-// - Everything else (Layout, ComputeMinMaxSizes, PrepareLayout, CollectInlines,
-//   segmentation, shaping, ...) is inline-algorithm code that only the inline
-//   package and block's inline extension call:
-//   the `InlineNode*` functions of `inline_formatting::node`.
+// - inline_formatting collects, segments and shapes the node's items.
+//   Its line_layout child measures and lays out those prepared items.
 
 // cpp: layoutng/internal/inline_node.h:39-202
 #[repr(C)]

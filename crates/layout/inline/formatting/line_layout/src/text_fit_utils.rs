@@ -90,29 +90,14 @@ fn shape_for_fit(
                 text_content.Span16().unwrap()[start_offset as usize],
             ));
     }
-    let result = if !segments.is_null() {
-        crate::item_segment::InlineItemSegmentsShapeText(
-            unsafe { &*segments },
-            shaper,
-            font,
-            item.Direction(),
-            start_offset,
-            end_offset,
-            item.Index(),
-            options,
-        )
-    } else {
-        let mut range = item.CreateRunSegmenterRange();
-        range.end = end_offset;
-        shaper.ShapeSingleRange(
-            font,
-            item.Direction(),
-            start_offset,
-            end_offset,
-            range,
-            options,
-        )
-    };
+    let result = inline_runs::shape_item_range(
+        shaper,
+        font,
+        item,
+        unsafe { segments.as_ref() },
+        start_offset..end_offset,
+        options,
+    );
 
     let original = item.TextShapeResult();
     if !original.is_null() {

@@ -1,8 +1,8 @@
 //! Exercise object and formatting dispatch through the same host choice.
 use super::*;
 use layout::registry::{
-    IInlineFormattingEngine, IInlineLayoutEngine, InlineFormattingEngine, InlineLayoutEngine,
-    InlineLayoutParams, InlineMeasureParams,
+    IInlineFormattingEngine, IInlineLayoutEngine, ILineLayoutEngine, InlineFormattingEngine,
+    InlineLayoutEngine, InlineLayoutParams, InlineMeasureParams, LineLayoutEngine,
 };
 use std::sync::atomic::Ordering::Relaxed;
 
@@ -11,7 +11,11 @@ struct Calls {
     creates: AtomicUsize,
     measures: AtomicUsize,
     layouts: AtomicUsize,
+    continuations: AtomicUsize,
+    reused_lines: AtomicUsize,
     paragraphs: AtomicUsize,
+    measured_scale: std::sync::atomic::AtomicU32,
+    scaled_paragraphs: AtomicUsize,
     combined: AtomicUsize,
     reads: AtomicUsize,
 }
@@ -22,7 +26,7 @@ struct InlineProbe<T> {
     extra: i32,
 }
 
-impl<'a, T: IInlineFormattingEngine>
+impl<'a, T: ILineLayoutEngine>
     ILayoutAlgorithmEngine<InlineLayoutParams<'a>, InlineMeasureParams<'a>> for InlineProbe<T>
 {
     fn PerformanceOwner(&self) -> &'static str {
@@ -30,6 +34,9 @@ impl<'a, T: IInlineFormattingEngine>
     }
     fn Layout(&self, input: InlineLayoutParams<'a>) -> *const LayoutResult {
         self.calls.layouts.fetch_add(1, Relaxed);
+        if !input.break_token.is_null() {
+            self.calls.continuations.fetch_add(1, Relaxed);
+        }
         self.inner.Layout(input)
     }
     fn Measure(&self, input: InlineMeasureParams<'a>) -> MinMaxSizesResult {
@@ -106,6 +113,52 @@ impl layout::registry::IInlineLayoutObjectEngine for InlineProbe<InlineLayoutEng
     }
 }
 
+impl<T: ILineLayoutEngine> ILineLayoutEngine for InlineProbe<T> {
+    fn ReuseLines(
+        &self,
+        node: &layout::registry::InlineNode,
+        previous: &layout::registry::PhysicalBoxFragment,
+        builder: &mut layout::registry::BoxFragmentBuilder,
+        lines_until_clamp: Option<i32>,
+    ) -> Option<layout::registry::AddPreviousItemsResult> {
+        let result = self
+            .inner
+            .ReuseLines(node, previous, builder, lines_until_clamp)?;
+        self.calls
+            .reused_lines
+            .fetch_add(result.line_count as usize, Relaxed);
+        Some(result)
+    }
+    fn LayoutParagraph(
+        &self,
+        container: &mut dyn layout::registry::IInlineContainer,
+        node: &layout::registry::InlineNode,
+        scale: Option<&layout::registry::ParagraphScale>,
+    ) -> *const LayoutResult {
+        self.calls.paragraphs.fetch_add(1, Relaxed);
+        if let Some(scale) = scale.filter(|s| s.scale > 1.) {
+            assert_eq!(
+                scale.scale.to_bits(),
+                self.calls.measured_scale.load(Relaxed)
+            );
+            self.calls.scaled_paragraphs.fetch_add(1, Relaxed);
+        }
+        self.inner.LayoutParagraph(container, node, scale)
+    }
+    fn MeasureParagraphScale(
+        &self,
+        node: &layout::registry::InlineNode,
+        fragment: &layout::registry::PhysicalFragment,
+        width: layout::registry::LayoutUnit,
+    ) -> layout::registry::ParagraphScale {
+        let result = self.inner.MeasureParagraphScale(node, fragment, width);
+        self.calls
+            .measured_scale
+            .store(result.scale.to_bits(), Relaxed);
+        result
+    }
+}
+
 impl<T: IInlineFormattingEngine> IInlineFormattingEngine for InlineProbe<T> {
     fn PrepareLayoutIfNeeded(&self, node: &layout::registry::InlineNode) {
         if node.IsTextCombine() {
@@ -117,33 +170,6 @@ impl<T: IInlineFormattingEngine> IInlineFormattingEngine for InlineProbe<T> {
         }
         self.inner.PrepareLayoutIfNeeded(node)
     }
-    fn ReuseLines(
-        &self,
-        node: &layout::registry::InlineNode,
-        previous: &layout::registry::PhysicalBoxFragment,
-        builder: &mut layout::registry::BoxFragmentBuilder,
-        lines_until_clamp: Option<i32>,
-    ) -> Option<layout::registry::AddPreviousItemsResult> {
-        self.inner
-            .ReuseLines(node, previous, builder, lines_until_clamp)
-    }
-    fn LayoutParagraph(
-        &self,
-        container: &mut dyn layout::registry::IInlineContainer,
-        node: &layout::registry::InlineNode,
-        scale: Option<&layout::registry::ParagraphScale>,
-    ) -> *const LayoutResult {
-        self.calls.paragraphs.fetch_add(1, Relaxed);
-        self.inner.LayoutParagraph(container, node, scale)
-    }
-    fn MeasureParagraphScale(
-        &self,
-        node: &layout::registry::InlineNode,
-        fragment: &layout::registry::PhysicalFragment,
-        width: layout::registry::LayoutUnit,
-    ) -> layout::registry::ParagraphScale {
-        self.inner.MeasureParagraphScale(node, fragment, width)
-    }
     fn GetOffsetMapping(
         &self,
         block: *mut layout::registry::LayoutBlockFlow,
@@ -153,24 +179,39 @@ impl<T: IInlineFormattingEngine> IInlineFormattingEngine for InlineProbe<T> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Level {
+    Inline,
+    Formatting,
+    Line,
+}
+
 fn inline_page(
     context: &crate::BrowserContext,
     calls: &Arc<Calls>,
-    nested: bool,
+    level: Level,
     extra: i32,
 ) -> Page {
-    let inline: Arc<dyn IInlineLayoutEngine> = if nested {
-        Arc::new(InlineLayoutEngine::new(Box::new(InlineProbe {
-            inner: InlineFormattingEngine,
-            calls: calls.clone(),
-            extra,
-        })))
-    } else {
-        Arc::new(InlineProbe {
+    let inline: Arc<dyn IInlineLayoutEngine> = match level {
+        Level::Inline => Arc::new(InlineProbe {
             inner: InlineLayoutEngine::default(),
             calls: calls.clone(),
             extra,
-        })
+        }),
+        Level::Formatting => Arc::new(InlineLayoutEngine::new(Box::new(InlineProbe {
+            inner: InlineFormattingEngine::default(),
+            calls: calls.clone(),
+            extra,
+        }))),
+        Level::Line => {
+            let lines = InlineProbe {
+                inner: LineLayoutEngine,
+                calls: calls.clone(),
+                extra,
+            };
+            let formatter = InlineFormattingEngine::new(Box::new(lines));
+            Arc::new(InlineLayoutEngine::new(Box::new(formatter)))
+        }
     };
     let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
         inline: Some(inline.clone()),
@@ -188,9 +229,13 @@ fn inline_page(
 fn inline_uses_the_same_package_contract_for_measurement_and_layout() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
-        for (nested, extra) in [(false, 4), (true, 7)] {
+        for (level, extra) in [
+            (Level::Inline, 4),
+            (Level::Formatting, 7),
+            (Level::Line, 11),
+        ] {
             let calls = Arc::new(Calls::default());
-            let mut page = inline_page(&context, &calls, nested, extra);
+            let mut page = inline_page(&context, &calls, level, extra);
             let samples =
                 || [&calls.measures, &calls.layouts, &calls.paragraphs].map(|n| n.load(Relaxed));
             for width in [41, 63] {
@@ -205,7 +250,7 @@ fn inline_uses_the_same_package_contract_for_measurement_and_layout() {
                     clean.into_iter().zip(before).all(|(a, b)| a > b),
                     "{before:?} -> {clean:?}"
                 );
-                assert_eq!(calls.creates.load(Relaxed) > 0, !nested);
+                assert_eq!(calls.creates.load(Relaxed) > 0, level == Level::Inline);
                 let parent = id(&page.state, "parent");
                 let child = id(&page.state, "child");
                 assert_eq!(
@@ -241,7 +286,7 @@ fn combined_digits_keep_their_horizontal_font_after_rebinding() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
         let calls = Arc::new(Calls::default());
-        let mut page = inline_page(&context, &calls, true, 0);
+        let mut page = inline_page(&context, &calls, Level::Formatting, 0);
         for (mode, combine, expected) in [
             ("horizontal-tb", "all", false),
             ("vertical-rl", "all", true),
@@ -261,6 +306,58 @@ fn combined_digits_keep_their_horizontal_font_after_rebinding() {
                 "{mode} {combine}"
             );
         }
+    });
+}
+
+#[test]
+fn line_engine_gets_continuations_and_reflows_after_a_late_change() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let calls = Arc::new(Calls::default());
+        let mut page = inline_page(&context, &calls, Level::Line, 0);
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>body{margin:0;font:0/0 sans-serif}
+            span{display:inline-block;width:20px;height:12px;vertical-align:top}</style>
+            <div id="box" style="width:44px"><span></span><br><span></span><br><span></span><br><span></span><span id="last"></span></div>"#
+        ).unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(geometry(&page.state, id(&page.state, "box"))[0].height, 48.);
+        assert!(calls.continuations.load(Relaxed) > 0);
+        let old = calls.layouts.load(Relaxed);
+        let reused = calls.reused_lines.load(Relaxed);
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(calls.layouts.load(Relaxed), old);
+        page.ApplyDOMMutation(DOMMutation {
+            mutation_type: DOMMutationType::kSetAttribute,
+            target_node_id: id(&page.state, "last"),
+            name: "style".into(),
+            value: "width:30px".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(geometry(&page.state, id(&page.state, "box"))[0].height, 60.);
+        assert!(calls.layouts.load(Relaxed) > old);
+        assert!(calls.reused_lines.load(Relaxed) > reused);
+        drop(page);
+        assert_eq!(Arc::strong_count(&calls), 1);
+    });
+}
+
+#[test]
+fn line_engine_receives_the_scale_it_measured_for_mixed_text() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let calls = Arc::new(Calls::default());
+        let mut page = inline_page(&context, &calls, Level::Line, 0);
+        page.ParseDocumentSource(
+            r#"<!doctype html><div style="width:240px;font:20px/40px sans-serif;white-space:pre;letter-spacing:1px;text-fit:grow consistent">abcαβγ</div>"#
+        ).unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        let scaled = calls.scaled_paragraphs.load(Relaxed);
+        assert!(scaled > 0);
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(calls.scaled_paragraphs.load(Relaxed), scaled);
     });
 }
 
@@ -289,16 +386,16 @@ fn read_mapping(page: &Page) {
 fn editing_uses_the_document_inline_engine_after_another_page_ran_layout() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
-        let create = |nested| {
+        let create = |level| {
             let calls = Arc::new(Calls::default());
-            let mut page = inline_page(&context, &calls, nested, 0);
+            let mut page = inline_page(&context, &calls, level, 0);
             page.ParseDocumentSource("<!doctype html><p>hello</p>")
                 .unwrap();
             page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
             (page, calls)
         };
-        let (first, a) = create(false);
-        let (second, b) = create(true);
+        let (first, a) = create(Level::Inline);
+        let (second, b) = create(Level::Formatting);
         for (page, own, other) in [(&first, &a, &b), (&second, &b, &a)] {
             let initial = own.reads.load(Relaxed);
             let untouched = other.reads.load(Relaxed);

@@ -1,10 +1,6 @@
-// C++: layoutng_inline/inline_item_segment.cc (Chromium
-// core/layout/inline/inline_item_segment.cc). Segmentation, font
-// orientation, splitting and shaping of base's InlineItemSegments record,
-// as the `InlineItemSegments*` free functions below; only the inline package
-// calls them. The record members (packing, construction,
-// clone) are base code (R5).
-#![allow(non_snake_case)]
+//! Shared run metadata and UTF-16 range shaping for paragraph preparation,
+//! line breaks and text fitting. FontEngine selects the actual shaper.
+#![allow(non_snake_case, non_upper_case_globals)]
 
 use font_engine::shaping::OrientationIterator;
 use font_engine::{
@@ -17,15 +13,13 @@ use font_engine::{
 use foundation::{HeapVector, Member, String, TextDirection, TextOffsetMap};
 use layout_base::internal::inline_item::InlineItem;
 use layout_base::internal::inline_item_segment::{
-    InlineItemSegment, InlineItemSegments, InlineItemSegmentsIterator, RunSegmenterRanges,
+    InlineItemSegment, InlineItemSegments, InlineItemSegmentsIterator,
 };
 
 // cpp: layoutng_inline/inline_item_segment.cc:18-34
 const SCRIPT_BITS: u32 = InlineItemSegment::kScriptBits;
 const PRIORITY_BITS: u32 = InlineItemSegment::kFontFallbackPriorityBits;
 const ORIENTATION_BITS: u32 = InlineItemSegment::kRenderOrientationBits;
-const SCRIPT_MASK: u32 = (1 << SCRIPT_BITS) - 1;
-const PRIORITY_MASK: u32 = (1 << PRIORITY_BITS) - 1;
 const ORIENTATION_MASK: u32 = (1 << ORIENTATION_BITS) - 1;
 const _: () =
     assert!(InlineItemSegment::kSegmentDataBits == SCRIPT_BITS + ORIENTATION_BITS + PRIORITY_BITS);
@@ -37,7 +31,7 @@ fn SetRenderOrientation(value: u32, orientation: RenderOrientation) -> u32 {
 }
 
 // cpp: layoutng_inline/inline_item_segment.cc:107-110
-pub fn InlineItemSegmentsOffsetForSegment(
+fn InlineItemSegmentsOffsetForSegment(
     segments: &InlineItemSegments,
     segment: &InlineItemSegment,
 ) -> u32 {
@@ -50,7 +44,7 @@ pub fn InlineItemSegmentsOffsetForSegment(
 
 // cpp: layoutng_inline/inline_item_segment.cc:112-120
 #[cfg(debug_assertions)]
-pub fn InlineItemSegmentsCheckOffset(
+fn InlineItemSegmentsCheckOffset(
     segments: &InlineItemSegments,
     offset: u32,
     segment: *const InlineItemSegment,
@@ -61,18 +55,8 @@ pub fn InlineItemSegmentsCheckOffset(
     debug_assert!(offset < unsafe { &*segment }.EndOffset());
 }
 
-// cpp: layoutng_inline/inline_item_segment.cc:122-129
-pub fn InlineItemSegmentsToRanges(segments: &InlineItemSegments, ranges: &mut RunSegmenterRanges) {
-    ranges.reserve(segments.segments_.len());
-    let mut start_offset = 0;
-    for segment in segments.segments_.iter() {
-        ranges.push(segment.ToRunSegmenterRange(start_offset));
-        start_offset = segment.EndOffset();
-    }
-}
-
 // cpp: layoutng_inline/inline_item_segment.cc:131-160
-pub fn InlineItemSegmentsRanges(
+fn InlineItemSegmentsRanges(
     segments: &InlineItemSegments,
     start_offset: u32,
     end_offset: u32,
@@ -155,7 +139,7 @@ pub fn InlineItemSegmentsAppendMixedFontOrientation(
 }
 
 // cpp: layoutng_inline/inline_item_segment.cc:191-223
-pub fn InlineItemSegmentsPopulateItemsFromFontOrientation(
+fn InlineItemSegmentsPopulateItemsFromFontOrientation(
     segments: &mut InlineItemSegments,
     start_offset: u32,
     end_offset: u32,
@@ -196,11 +180,7 @@ pub fn InlineItemSegmentsPopulateItemsFromFontOrientation(
 }
 
 // cpp: layoutng_inline/inline_item_segment.cc:225-232
-pub fn InlineItemSegmentsSplit(
-    segments: &mut InlineItemSegments,
-    index: u32,
-    offset: u32,
-) {
+fn InlineItemSegmentsSplit(segments: &mut InlineItemSegments, index: u32, offset: u32) {
     let segment = &mut segments.segments_[index as usize];
     debug_assert!(offset < segment.EndOffset());
     let end_offset = segment.EndOffset();
@@ -212,10 +192,7 @@ pub fn InlineItemSegmentsSplit(
 }
 
 // cpp: layoutng_inline/inline_item_segment.cc:234-238
-pub fn InlineItemSegmentsAdjustOffsets(
-    segments: &mut InlineItemSegments,
-    map: &TextOffsetMap,
-) {
+pub fn InlineItemSegmentsAdjustOffsets(segments: &mut InlineItemSegments, map: &TextOffsetMap) {
     for segment in segments.segments_.iter_mut() {
         segment.end_offset_ = map.MapOffset(segment.end_offset_);
     }
@@ -245,11 +222,43 @@ pub fn InlineItemSegmentsComputeItemIndex(
     }
 }
 
+/// Use the item's packed run for a single script and orientation, or the
+/// paragraph's segment table for mixed runs. Keep offsets in the original
+/// UTF-16 context, even when a line break or a reused span cuts a run short.
+/// Each caller applies its own spacing after shaping.
+// core/layout/inline/inline_node.cc:298-314 and inline_item_segment.cc.
+pub fn shape_item_range(
+    shaper: &HarfBuzzShaper,
+    font: &Font,
+    item: &InlineItem,
+    segments: Option<&InlineItemSegments>,
+    range: std::ops::Range<u32>,
+    options: ShapeOptions,
+) -> *mut ShapeResult {
+    let std::ops::Range { start, end } = range;
+    debug_assert!(start < end);
+    let direction = item.Direction();
+    if let Some(segments) = segments {
+        return InlineItemSegmentsShapeText(
+            segments,
+            shaper,
+            font,
+            direction,
+            start,
+            end,
+            item.Index(),
+            options,
+        );
+    }
+    let segment = InlineItemSegment::UnpackSegmentData(start, end, item.SegmentData());
+    shaper.ShapeSingleRange(font, direction, start, end, segment, options)
+}
+
 // cpp: layoutng_inline/inline_item_segment.cc:255-273
-pub fn InlineItemSegmentsShapeText(
+fn InlineItemSegmentsShapeText(
     segments: &InlineItemSegments,
-    shaper: *const HarfBuzzShaper,
-    font: *const Font,
+    shaper: &HarfBuzzShaper,
+    font: &Font,
     direction: TextDirection,
     start_offset: u32,
     end_offset: u32,
@@ -262,17 +271,10 @@ pub fn InlineItemSegmentsShapeText(
         ranges.push(*iterator.Get());
         iterator.Increment();
     }
-    let result = unsafe { &*shaper }.ShapeWithRanges(
-        font,
-        direction,
-        start_offset,
-        end_offset,
-        &ranges,
-        options,
-    );
+    let result =
+        shaper.ShapeWithRanges(font, direction, start_offset, end_offset, &ranges, options);
     debug_assert!(!result.is_null());
     debug_assert_eq!(unsafe { &*result }.StartIndex(), start_offset);
     debug_assert_eq!(unsafe { &*result }.EndIndex(), end_offset);
     result
 }
-

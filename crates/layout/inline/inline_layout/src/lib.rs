@@ -6,7 +6,7 @@
 //! use std::sync::Arc;
 //!
 //! let engine: Arc<dyn IInlineLayoutEngine> =
-//!     Arc::new(InlineLayoutEngine::new(Box::new(InlineFormattingEngine)));
+//!     Arc::new(InlineLayoutEngine::new(Box::new(InlineFormattingEngine::default())));
 //! assert_eq!(engine.PerformanceOwner(), "inline_layout");
 //! ```
 #![allow(non_snake_case)]
@@ -14,7 +14,7 @@
 mod combine;
 mod objects;
 
-pub use inline_formatting::InlineFormattingEngine;
+pub use inline_formatting::{InlineFormattingEngine, LineLayoutEngine};
 pub use layout_base::internal::layout_algorithm_set::IInlineLayoutEngine;
 use layout_base::{
     box_fragment_builder::BoxFragmentBuilder,
@@ -23,8 +23,8 @@ use layout_base::{
         inline_node::InlineNode,
         layout_algorithm_set::{
             validate_performance_owner, IInlineContainer, IInlineFormattingEngine,
-            ILayoutAlgorithmEngine, InlineAlgorithm, InlineLayoutParams, InlineMeasureParams,
-            ParagraphScale,
+            ILayoutAlgorithmEngine, ILineLayoutEngine, InlineAlgorithm, InlineLayoutParams,
+            InlineMeasureParams, ParagraphScale,
         },
         layout_block_flow::LayoutBlockFlow,
         min_max_sizes::MinMaxSizesResult,
@@ -52,7 +52,7 @@ impl InlineLayoutEngine {
 
 impl Default for InlineLayoutEngine {
     fn default() -> Self {
-        Self::new(Box::new(InlineFormattingEngine))
+        Self::new(Box::new(InlineFormattingEngine::default()))
     }
 }
 
@@ -76,11 +76,7 @@ impl<'a> ILayoutAlgorithmEngine<InlineLayoutParams<'a>, InlineMeasureParams<'a>>
     }
 }
 
-impl IInlineFormattingEngine for InlineLayoutEngine {
-    fn PrepareLayoutIfNeeded(&self, node: &InlineNode) {
-        self.formatting.PrepareLayoutIfNeeded(node);
-    }
-
+impl ILineLayoutEngine for InlineLayoutEngine {
     fn ReuseLines(
         &self,
         node: &InlineNode,
@@ -108,6 +104,12 @@ impl IInlineFormattingEngine for InlineLayoutEngine {
         width: foundation::LayoutUnit,
     ) -> ParagraphScale {
         self.formatting.MeasureParagraphScale(node, fragment, width)
+    }
+}
+
+impl IInlineFormattingEngine for InlineLayoutEngine {
+    fn PrepareLayoutIfNeeded(&self, node: &InlineNode) {
+        self.formatting.PrepareLayoutIfNeeded(node);
     }
 
     fn GetOffsetMapping(&self, block: *mut LayoutBlockFlow) -> *const OffsetMapping {
