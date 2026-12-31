@@ -1,7 +1,9 @@
-// The snapshot fixture decorates the same six engines across navigations.
+//! Observe one selected instance at a time, then check their coordination.
+mod independent;
+mod walk;
+pub(super) use independent::verify_independent_replacements;
 use paint::registry::pre_paint::*;
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
 use std::rc::Rc;
 
 #[derive(Default)]
@@ -11,6 +13,9 @@ pub(super) struct Calls {
     pub propagation: RefCell<Vec<bool>>,
     pub ancestor_clients: Cell<usize>,
     pub scroll_checks: Cell<usize>,
+    isolated: bool,
+    scroll_attempts: Cell<usize>,
+    applied_scroll: Cell<bool>,
     fixed_background: Cell<usize>,
     flex_items: Cell<usize>,
     changed: Cell<bool>,
@@ -62,19 +67,37 @@ impl<T> Probe<T> {
     }
 }
 
-pub(super) fn assemble(calls: &[Rc<Calls>; 6]) -> PrePaintEngine {
+pub(super) fn assemble(
+    [builder, invalidator, updater, object, boxes, cells]: [Option<&Rc<Calls>>; 6],
+) -> PrePaintEngine {
+    let invalidator_engine = PaintInvalidator::new(
+        match object {
+            Some(calls) => Box::new(Probe(calls.clone(), ObjectPaintInvalidator)),
+            None => Box::new(ObjectPaintInvalidator),
+        },
+        match boxes {
+            Some(calls) => Box::new(Probe(calls.clone(), BoxPaintInvalidator::default())),
+            None => Box::new(BoxPaintInvalidator::default()),
+        },
+        match cells {
+            Some(calls) => Box::new(Probe(calls.clone(), TableCellPaintInvalidator)),
+            None => Box::new(TableCellPaintInvalidator),
+        },
+    );
     PrePaintEngine::new(
         Default::default(),
-        Box::new(Probe(calls[0].clone(), PaintPropertyTreeBuilder)),
-        Box::new(Probe(
-            calls[1].clone(),
-            PaintInvalidator::new(
-                Box::new(Probe(calls[3].clone(), ObjectPaintInvalidator)),
-                Box::new(Probe(calls[4].clone(), BoxPaintInvalidator::default())),
-                Box::new(Probe(calls[5].clone(), TableCellPaintInvalidator)),
-            ),
-        )),
-        Box::new(Probe(calls[2].clone(), CullRectUpdater)),
+        match builder {
+            Some(calls) => Box::new(Probe(calls.clone(), PaintPropertyTreeBuilder)),
+            None => Box::new(PaintPropertyTreeBuilder),
+        },
+        match invalidator {
+            Some(calls) => Box::new(Probe(calls.clone(), invalidator_engine)),
+            None => Box::new(invalidator_engine),
+        },
+        match updater {
+            Some(calls) => Box::new(Probe(calls.clone(), CullRectUpdater)),
+            None => Box::new(CullRectUpdater),
+        },
     )
 }
 
@@ -92,8 +115,10 @@ impl IPaintPropertyTreeBuilder for Probe<PaintPropertyTreeBuilder> {
         self.0
             .fixed_background
             .set(self.0.fixed_background.get() + 1);
-        self.1
-            .EstablishesFixedBackgroundContainingBlock(fragment, is_root)
+        (self.0.isolated && is_root)
+            || self
+                .1
+                .EstablishesFixedBackgroundContainingBlock(fragment, is_root)
     }
 
     fn ChildrenAreFlexOrGridItems(&self, fragment: &FragmentPaintData) -> bool {
@@ -139,19 +164,22 @@ impl IPaintInvalidator for Probe<PaintInvalidator> {
         input: PaintInvalidationInput<'_>,
     ) -> bool {
         self.update();
-        self.1.InvalidatePaint(fragment, input)
+        let changed = self.1.InvalidatePaint(fragment, input);
+        changed || (self.0.isolated && fragment.GetLayoutObject().is_some_and(|o| o.IsTableCell()))
     }
 
     fn InvalidateAncestorAndPropagate(&mut self, container: &mut FragmentPaintData) -> bool {
-        self.1.InvalidateAncestorAndPropagate(container)
+        let propagate = self.1.InvalidateAncestorAndPropagate(container);
+        if self.0.isolated {
+            // Stop at the row, before the normal section and table callbacks.
+            self.0.propagation.borrow_mut().push(propagate);
+            return false;
+        }
+        propagate
     }
 
     fn FinishPass(&mut self) {
         self.1.FinishPass();
-    }
-
-    fn PendingDelayedPaintInvalidations(&self) -> &HashSet<u64> {
-        self.1.PendingDelayedPaintInvalidations()
     }
 }
 
@@ -245,6 +273,9 @@ impl IObjectInvalidationEngine for Probe<ObjectPaintInvalidator> {
         fragment: &FragmentPaintData,
         input: &PaintInvalidationInput<'_>,
     ) -> PaintInvalidationReason {
+        if self.0.isolated {
+            return PaintInvalidationReason::kPaintProperty;
+        }
         self.1.ComputeReason(fragment, input)
     }
 
@@ -296,7 +327,12 @@ impl IBoxInvalidationEngine for Probe<BoxPaintInvalidator> {
         background: BackgroundInvalidation,
     ) -> PaintInvalidationReason {
         self.update();
-        self.1.InvalidateBox(fragment, input, reason, background)
+        let reason = self.1.InvalidateBox(fragment, input, reason, background);
+        if self.0.isolated {
+            PaintInvalidationReason::kFullLayer
+        } else {
+            reason
+        }
     }
 
     fn FinishPass(&mut self) {

@@ -33,7 +33,7 @@ style = { path = "../../style/style" }
 browser_tracing = { path = "../../base/tracing" }
 url = "2"
 document_resources = { path = "../document_resources" }
-document = { path = "../document" }
+document = { path = "../document/document" }
 document_engines = { path = "../document_engines" }
 loader = { path = "../../loader/loader" }
 memory_allocator = { path = "../../base/memory_allocator" }

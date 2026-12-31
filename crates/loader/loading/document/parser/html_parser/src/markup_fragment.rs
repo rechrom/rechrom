@@ -2,15 +2,12 @@
 //! Native fragment creation from core/editing/serializers/serialization.cc
 //! 153–181,402–527. All nodes are allocated in the destination DOM arena.
 use super::{
-    html_parser::{
-        InertHTMLParserHost, ParseHTMLFragment, ParseHTMLFragmentUTF16WithPolicyAndHost,
-    },
+    html_parser::{InertHTMLParserHost, ParseHTMLFragmentUTF16WithPolicyAndHost},
     parser::parser_content_policy::ParserContentPolicy,
     HTMLParserHost,
 };
 use dom::{
     dom_mutation::{DOMMutation, DOMMutationError},
-    error::{DOMException, DOMExceptionKind},
     persistent_document::{DOMNamespace, DOMNodeType, PersistentDocument},
 };
 
@@ -231,73 +228,13 @@ pub fn CreateFragmentFromMarkupWithContextAndHost(
     Ok(Some(fragment))
 }
 
-/// The innerHTML fragment parser lent to `dom::document_mutation`'s
-/// `ApplyDOMMutation` (and `tree_mutation::ApplyMutation`) for
-/// `kSetInnerHTML`; returns the insertion target and the parsed fragment.
-/// It is the same lent parser service for `kParseFromString` (DOMParser's
-/// whole-Document parse, `crate::dom_parser`), which returns the new
-/// Document as both.
+pub use crate::{IMarkupParserEngine, MarkupParserEngine};
+
+/// Standalone entry for callers without a resident document engine.
+/// The default composition also accepts a DOMParser request.
 pub fn ParseInnerHTMLFragment(
     document: &mut PersistentDocument,
     mutation: &DOMMutation,
-) -> Result<(usize, usize), DOMMutationError> {
-    if mutation.mutation_type == dom::dom_mutation::DOMMutationType::kParseFromString {
-        let created = crate::dom_parser::ParseFromString(document, mutation)?;
-        return Ok((created, created));
-    }
-    let Some(mut target) = document.FindNodeById(mutation.target_node_id) else {
-        return Err(DOMException {
-            kind: DOMExceptionKind::InvalidArgument,
-            message: "invalid innerHTML target",
-        });
-    };
-    if !matches!(
-        document.Node(target).Type(),
-        DOMNodeType::kElement | DOMNodeType::kDocumentFragment
-    ) {
-        return Err(DOMException {
-            kind: DOMExceptionKind::InvalidArgument,
-            message: "invalid innerHTML target",
-        });
-    }
-    // Range::createContextualFragment (Chromium core/dom/range.cc:1001-1054
-    // at 6c1d401f): a new DocumentFragment target whose `source_node_id`
-    // names the context element CreateContextualFragment parses with
-    // (core/html/parser/fragment_parser.cc:285-331).
-    let contextual = (mutation.source_node_id != 0
-        && document.Node(target).Type() == DOMNodeType::kDocumentFragment
-        && document.ShadowHost(target).is_none())
-    .then(|| document.FindNodeById(mutation.source_node_id))
-    .flatten();
-    // cpp: ShadowRoot::SetInnerHTMLInternal supplies host() as the HTML
-    // fragment context. A ShadowRoot itself has no element namespace.
-    let context = document
-        .Node(contextual.unwrap_or_else(|| document.ShadowHost(target).unwrap_or(target)))
-        .clone();
-    let fragment = ParseHTMLFragment(document, &context, &mutation.value);
-    if contextual.is_some() {
-        // fragment_parser.cc:314-328: pop <html> and <body> and remove
-        // <head> (RemoveElementPreservingChildren), continuing with the
-        // popped element's first child.
-        let mut position = 0;
-        loop {
-            let Some(child) = document.Node(fragment).Children().get(position).copied() else {
-                break;
-            };
-            let node = document.Node(child);
-            if node.IsHTMLElement("html") || node.IsHTMLElement("head") || node.IsHTMLElement("body") {
-                for grandchild in node.Children().to_vec() {
-                    document.Remove(grandchild);
-                    document.InsertBefore(fragment, grandchild, child);
-                }
-                document.Remove(child);
-            } else {
-                position += 1;
-            }
-        }
-    }
-    if let Some(contents) = document.TemplateContents(target) {
-        target = contents;
-    }
-    Ok((target, fragment))
+) -> Result<dom::Node, DOMMutationError> {
+    MarkupParserEngine::default().Parse(document, mutation)
 }

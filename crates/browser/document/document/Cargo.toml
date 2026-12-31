@@ -1,0 +1,18 @@
+[package]
+name = "document"
+description = "Bind a live DOM to the document services selected for a frame"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+animation_data = { path = "../../../animation/animation_data" }
+browser_tracing = { path = "../../../base/tracing" }
+cssom = { path = "../../../dom/cssom" }
+document_animation = { path = "../animation/document_animation" }
+document_contracts = { path = "../document_contracts" }
+document_mutations = { path = "../document_mutations" }
+document_scroll = { path = "../scroll/document_scroll" }
+dom = { path = "../../../dom/dom" }
+foundation = { path = "../../../base/foundation" }
+layout = { path = "../../../layout/layout" }
+layout_style = { path = "../../../layout/layout_style" }

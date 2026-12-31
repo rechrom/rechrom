@@ -1,0 +1,10 @@
+[package]
+name = "document_mutations"
+description = "Apply DOM and CSSOM changes with the supplied markup parser"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+cssom = { path = "../../../dom/cssom" }
+dom = { path = "../../../dom/dom" }
+html_parser = { path = "../../../loader/loading/document/parser/html_parser" }

@@ -19,6 +19,7 @@ pub(super) const PACKAGES: &[(&str, &str)] = &[
     ),
     ("loading/document/parser/document_parser", "document_parser"),
     ("loading/document/parser/html_parser", "html_parser"),
+    ("loading/document/parser/dom_parser", "dom_parser"),
     ("loading/document/parser/html", "html"),
     ("loading/document/parser/html_scanner", "html_scanner"),
     ("loading/document/parser/tokenizer", "tokenizer"),
@@ -96,6 +97,11 @@ const TREE: &[&str] = &[
     "│  └─ file: URLLoader",
     "└─ XMLHttpRequestTransport",
     "WebSocketTransport",
+    "IMarkupParserEngine",
+    "├─ IHTMLFragmentParserEngine",
+    "└─ IDOMParserEngine",
+    "   ├─ IHTMLDocumentParserEngine",
+    "   └─ IXMLParserEngine",
 ];
 
 fn rows<'a>(readme: &'a str, heading: &str) -> impl Iterator<Item = &'a str> {
@@ -142,7 +148,11 @@ fn items(module: &str) -> Vec<Item> {
 fn is_loader_contract(name: &str) -> bool {
     matches!(
         name,
-        "URLLoader" | "ImageDecoder" | "LoaderDocumentPipeline" | "WebSocketTransport" | "XMLHttpRequestTransport"
+        "URLLoader"
+            | "ImageDecoder"
+            | "LoaderDocumentPipeline"
+            | "WebSocketTransport"
+            | "XMLHttpRequestTransport"
     ) || (name.starts_with('I') && name.ends_with("Engine"))
 }
 
@@ -282,6 +292,22 @@ fn check_binding(interface: &str, implementation: &str, entry: &str) {
             "DocumentParserEngine",
             &["Box<dyn IHTMLParserEngine>", "Box<dyn IXMLParserEngine>"],
         ),
+        "IMarkupParserEngine" => (
+            "MarkupParserEngine",
+            &[
+                "Box<dyn IHTMLFragmentParserEngine>",
+                "Box<dyn IDOMParserEngine>",
+            ],
+        ),
+        "IHTMLFragmentParserEngine" => ("HTMLFragmentParserEngine", &[]),
+        "IDOMParserEngine" => (
+            "DOMParserEngine",
+            &[
+                "Box<dyn IHTMLDocumentParserEngine>",
+                "Option<Box<dyn IXMLParserEngine>>",
+            ],
+        ),
+        "IHTMLDocumentParserEngine" => ("HTMLDocumentParserEngine", &[]),
         "IHTMLParserEngine" => ("HTMLParserEngine", &[]),
         "IXMLParserEngine" => ("XMLParserEngine", &[]),
         "IResourceFetchEngine" => (
@@ -295,7 +321,10 @@ fn check_binding(interface: &str, implementation: &str, entry: &str) {
         "URLLoader" if implementation == "file_url" => ("FileURLLoader", &["usize"]),
         "URLLoader" if entry.ends_with("::with_files") => (
             "DefaultURLLoader",
-            &["DefaultURLLoaderOptions", "Box<dyn URLLoader + Send + Sync>"],
+            &[
+                "DefaultURLLoaderOptions",
+                "Box<dyn URLLoader + Send + Sync>",
+            ],
         ),
         "URLLoader" => ("DefaultURLLoader", &["DefaultURLLoaderOptions"]),
         "ImageDecoder" => ("SkiaImageDecoder", &[]),
@@ -350,7 +379,10 @@ fn check_binding(interface: &str, implementation: &str, entry: &str) {
         .rsplit_once(&format!("::{owner}"))
         .expect("constructor owner");
     let source = items(module);
-    if matches!(interface, "IPageLoaderEngine" | "IFrameAttachmentEngine") {
+    if matches!(
+        interface,
+        "IPageLoaderEngine" | "IFrameAttachmentEngine" | "IMarkupParserEngine" | "IDOMParserEngine"
+    ) {
         assert_eq!(method, "::new");
         super::page::check_slots(&source, owner, args);
         return;

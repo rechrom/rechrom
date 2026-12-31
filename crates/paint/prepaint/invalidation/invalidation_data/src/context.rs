@@ -156,9 +156,8 @@ impl PaintInvalidatorContext {
     ) -> bool {
         // paint_invalidator.cc:207-213: `object.IsSVGHiddenContainer() ||
         // object.IsLayoutTableCol()`.
-        if fragment
-            .GetLayoutObject()
-            .is_some_and(|object| object.IsSVGHiddenContainer() || object.IsLayoutTableCol())
+        if fragment.paint.IsSVGHiddenContainer()
+            || fragment.GetLayoutObject().is_some_and(|object| object.IsLayoutTableCol())
         {
             context.subtree_flags |= PaintInvalidatorContext::SUBTREE_NO_INVALIDATION;
         }

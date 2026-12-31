@@ -15,7 +15,14 @@ pub use animation::embedder::{
     CSSTransitionEngine, ICSSTransitionEngine, WebAnimationEngine, IWebAnimationEngine,
     CompositorAnimationPlanningEngine, ICompositorAnimationPlanningEngine,
 };
-pub use document::{engine::IDocumentEngine, DocumentEngine};
+pub use document::{
+    CSSAnimationEventEngine, DOMParserEngine, DocumentAnimationEngine, DocumentComponents,
+    DocumentEngine, DocumentMutationEngine, DocumentScrollEngine, HTMLDocumentParserEngine,
+    HTMLFragmentParserEngine, ICSSAnimationEventEngine, IDOMParserEngine, IDocumentAnimationEngine,
+    IDocumentEngine, IDocumentMutationEngine, IDocumentScrollEngine, IHTMLDocumentParserEngine,
+    IHTMLFragmentParserEngine, IMarkupParserEngine, IScrollEventEngine, IXMLParserEngine,
+    MarkupParserEngine, ScriptableDocumentParser, ScrollEventEngine, XMLParserEngine,
+};
 pub use loader::fetch::{default_resource_fetch_engine, IResourceFetchEngine, ResourceFetchContext};
 pub use loader::{
     default_document_loader_engine, default_loader_engine, document_loader_with_parser,
@@ -162,7 +169,7 @@ pub mod web_modules {
     pub use crate::web_features::DedicatedWorker;
     pub use webapi::modules::{WebApiModules, Canvas2D, CanvasEncoding, ImageBitmap, ImageData, OffscreenCanvas, DOMGeometry, FontLoading, HTMLMedia, IndexedDB, PerformanceTimeline, StreamPipes, SVGDOM, URLPattern, WebAnimations, WebAudio, WebGL, WebGPU, XPath};
 }
-pub mod dom_mutation;
+pub use script_runner::dom_mutation;
 mod form_submission;
 mod image_bitmap_service;
 #[cfg(test)]

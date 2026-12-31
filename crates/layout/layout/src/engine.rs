@@ -216,23 +216,6 @@ impl LayoutEngine {
         invalidation
     }
 
-    /// LocalFrameView::EnqueueScrollEvents (core/frame/local_frame_view.cc)
-    /// after a layout: every resident PaintLayerScrollableArea whose offset
-    /// a clamping or scroll-anchoring update changed
-    /// (PaintLayerScrollableArea::UpdateScrollOffset with kClamping /
-    /// kAnchoring, paint_layer_scrollable_area.cc:427-509) enqueues its
-    /// scroll event on `document` (EnqueueScrollEventIfNeeded ->
-    /// Document::EnqueueScrollEventForNode). This is not a new scroll
-    /// request and invalidates nothing. Returns the moved scrollers, whose
-    /// offsets the completed layout already published.
-    pub fn EnqueueScrollEvents(&self, document: &LayoutDocument) -> Vec<u64> {
-        let moved = self.engine.TakeScrollEventTargets();
-        moved
-            .into_iter()
-            .filter(|&node_id| document.EnqueueScrollEventForScroller(node_id))
-            .collect()
-    }
-
     /// Elements whose layout subtree a document detach destroyed.
     #[inline]
     pub fn TakeDetachedElements(&mut self) -> Vec<u64> {

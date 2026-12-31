@@ -624,20 +624,34 @@ fn main() {
         },
     ];
     let media = &[
-        // text_track_list.idl: no TextTrack exists, so length and
-        // getTrackById are the facade's 0 and null; onchange /
-        // onaddtrack / onremovetrack are generated EventHandler attributes.
         Binding {
             interface: "TextTrackList",
             native: &[],
-            host: &["length", "getTrackById"],
+            host: &["length", "AnonymousIndexedGetter", "getTrackById"],
+        },
+        Binding {
+            interface: "TextTrack",
+            native: &["kind", "label", "language", "id", "mode"],
+            host: &["cues", "activeCues"],
+        },
+        Binding {
+            interface: "TextTrackCueList",
+            native: &[],
+            host: &["length", "AnonymousIndexedGetter", "getCueById"],
         },
     ];
-    let media_members = &[Binding {
-        interface: "HTMLMediaElement",
-        native: &[],
-        host: &["textTracks"],
-    }];
+    let media_members = &[
+        Binding {
+            interface: "HTMLMediaElement",
+            native: &[],
+            host: &["textTracks"],
+        },
+        Binding {
+            interface: "HTMLTrackElement",
+            native: &[],
+            host: &["track"],
+        },
+    ];
     webidl_codegen::GenerateReflectingBindingsWithPartials(
         core,
         &[("HTML_MEDIA", media)],

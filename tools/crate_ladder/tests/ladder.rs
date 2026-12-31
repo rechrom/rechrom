@@ -320,7 +320,7 @@ const ENGINES: &[Engine] = &[
         // Fragment and SVG parsing are public even for standalone callers.
         facades: &["loader", "html_parser"],
         internals: &[
-            "parser_contracts", "document_parser", "html",
+            "parser_contracts", "document_parser", "dom_parser", "html",
             "tokenizer", "html_tokens", "html_input", "html_scanner", "xml_parser",
             "cookies", "filename",
             "page_contracts", "page", "frame_contracts", "frame", "loader_contracts", "load_loop",
@@ -550,6 +550,12 @@ const ASSEMBLY: &[&str] = &[
     "platform_windows",
     "document",
     "document_engines",
+    "document_contracts",
+    "document_animation",
+    "animation_events",
+    "document_mutations",
+    "document_scroll",
+    "scroll_events",
     // Document-side ResourceClients (LinkStyle, ImageLoader, FontFace,
     // ModuleScriptLoader): they parse CSS, admit fonts and images into the
     // Layout resource catalog and compile modules, over the Loader's
@@ -3603,7 +3609,8 @@ fn loader_three_doors() {
                         "document_loader" | "document_state" | "decoder" | "decode_jobs" |
                         "fetcher" | "resources" | "document_fetch" | "transport" | "html_parser" | "image_codec"),
                     "html_parser" => matches!(to.as_str(),
-                        "document_parser" | "parser_contracts" | "html" | "xml_parser"),
+                        "document_parser" | "dom_parser" | "parser_contracts" | "html"),
+                    "dom_parser" => matches!(to.as_str(), "parser_contracts" | "html" | "xml_parser"),
                     "document_parser" => matches!(to.as_str(),
                         "parser_contracts" | "html" | "xml_parser"),
                     "html" => matches!(to.as_str(), "html_scanner" | "tokenizer" | "parser_contracts"),

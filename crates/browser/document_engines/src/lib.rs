@@ -13,7 +13,7 @@ pub use registry::CreateLayoutRegistry;
 
 use ::layout::LayoutEngine;
 use ::style::{embedder::StyleComponents, StyleEngine};
-use document::DocumentEngine;
+use document::{DocumentComponents, DocumentEngine};
 use dom::DOM;
 use memory_allocator::MemoryAllocator;
 use std::{cell::RefCell, io, rc::Rc};
@@ -43,8 +43,10 @@ impl DocumentEngines {
     }
 
     pub fn default_in(allocator: &MemoryAllocator, components: StyleComponents) -> Self {
-        let document = Rc::new(DocumentEngine::FromDOM(
-            DOM::new_in(allocator.child("DOM")).WithoutEditingMutationQueue(),
+        let dom = DOM::new_in(allocator.child("DOM")).WithoutEditingMutationQueue();
+        let document = Rc::new(DocumentEngine::new(
+            Rc::new(RefCell::new(dom)),
+            DocumentComponents::default(),
         ));
         let style = StyleEngine::new(&document.borrow(), components);
         let layout = LayoutEngine::new_in(&CreateLayoutRegistry(), allocator.child("Layout"));

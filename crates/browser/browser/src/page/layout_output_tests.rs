@@ -1,4 +1,6 @@
 use super::*;
+mod document_assembly;
+mod document_branches;
 mod engine_lifecycle;
 mod loader_assembly;
 mod layout_geometry;
@@ -243,7 +245,7 @@ fn preview_paints_without_installing_input_on_document_replacement() {
 fn navigation_engines() -> PageRendering {
     PageRendering::new(
         DocumentEngines::new(
-            Rc::new(DocumentEngine::new()), None, None,
+            Rc::new(DocumentEngine::default()), None, None,
             Box::new(crate::AnimationEngine::WithoutScript()),
         ),
         Box::new(BrowserLoader::default()),
@@ -397,7 +399,7 @@ fn navigation_shares_the_loader_dom_without_visual_services() {
 fn initial_engines_are_the_supplied_instances_and_commits_replace_them() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
-        let document = Rc::new(DocumentEngine::new());
+        let document = Rc::new(DocumentEngine::default());
         let style = Rc::new(RefCell::new(style::StyleEngine::new(&document.borrow(), Default::default())));
         let layout = Rc::new(RefCell::new(layout::LayoutEngine::new(&crate::CreateLayoutRegistry())));
         let animation: Box<dyn crate::IAnimationEngine> =
@@ -439,7 +441,7 @@ fn rejected_style_owner_is_not_silently_replaced() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
         let mut rendering = styled_engines();
-        rendering.initial.document = Rc::new(DocumentEngine::new());
+        rendering.initial.document = Rc::new(DocumentEngine::default());
         let result = Page::new(PageConfig::new(&context, 320., 200., rendering));
         assert!(matches!(result, Err(e) if e.kind() == io::ErrorKind::InvalidInput));
     });
@@ -1289,6 +1291,7 @@ fn snapshot_keeps_selected_layout_and_painters_across_documents() {
         }
 
         let context = crate::BrowserContext::with_script_provider(None);
+        pre_paint::verify_independent_replacements(&context);
         let frames = Rc::new(Cell::new(0));
         let mut layout = layout::LayoutRegistry {
             paint: Some(Arc::new(layout::registry::LayoutPaintEngine::default())),
@@ -1311,7 +1314,7 @@ fn snapshot_keeps_selected_layout_and_painters_across_documents() {
         let roots = Rc::new(Cell::new(0));
         let paint = paint::PaintEngine::new(
             Default::default(),
-            Box::new(pre_paint::assemble(&probes)),
+            Box::new(pre_paint::assemble(probes.each_ref().map(Some))),
             Box::new(CountingLayerPainter(roots.clone())),
             painters,
         );

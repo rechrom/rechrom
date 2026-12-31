@@ -352,25 +352,14 @@ impl DOMParserImpl for DOMParserBinding<'_> {
     // applies; its id is the arena's next node id.
     fn parseFromString(&mut self, markup: HostValue, r#type: SupportedType) -> IDLResult<HostObjectRef> {
         NativeOf::<DOMParserOwner>(self.store, self.receiver)?;
-        if r#type.AsStr() != "text/html" && foundation::WEB_MODULES.xml.is_none() {
-            return Err(IDLException::DOM("NotSupportedError", "XML parsing unavailable"));
-        }
         let (text, units) = match markup {
             HostValue::String(text) => (text, None),
             HostValue::String16(units) => (String::from_utf16_lossy(&units), Some(units)),
             _ => (String::new(), None),
         };
-        let owner = self.document.Node(self.document.Root()).Id();
-        let id = self.document.NextNodeId();
-        self.mutation = Some(DOMMutation {
-            mutation_type: DOMMutationType::kParseFromString,
-            target_node_id: owner,
-            child_node_id: id,
-            name: r#type.AsStr().to_owned(),
-            value: text,
-            utf16_value: units,
-            ..Default::default()
-        });
+        let mutation = DOMMutation::ParseFromString(self.document, r#type.AsStr(), text, units);
+        let id = mutation.child_node_id;
+        self.mutation = Some(mutation);
         Ok(HostObjectRef { id })
     }
 }
@@ -421,7 +410,7 @@ pub fn DispatchDOMParsing(
                         mutation,
                         result,
                         trace: true,
-                        catch_dom_exception: false,
+                        catch_dom_exception: true,
                     }
                 }
                 _ => DOMOperation::Done(result),

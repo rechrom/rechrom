@@ -1621,6 +1621,24 @@ fn retained_pipeline_covers_selector_lists_media_and_layers() {
 }
 
 #[test]
+fn all_reset_respects_stronger_inherited_longhands() {
+    let _heap = foundation::LayoutHeapScope::new();
+    let mut owner = html_parser::html_parser::ParseHTML(
+        "<!doctype html><h2 id=target class=title>Title</h2>",
+    );
+    owner.GetDocumentMut().AppendStyleSheet(ParseCSS(
+        "body { font-size:16px } h2 { all:unset; display:revert } .title { font-size:60px; color:white }",
+    ));
+    let target = node(&owner, "target");
+    let mut engine = StyleEngine::new(&owner, Default::default());
+    engine.UpdateWith(&mut owner, &media(800.0), &[]).unwrap();
+    let style = owner.GetDocument().ResolvedStyleFor(target).unwrap();
+    let computed = unsafe { &*style.computed_style_owner.Get() };
+    assert_eq!(computed.GetFontDescription().SpecifiedSize(), 60.0);
+    assert_eq!(computed.Color().GetColor(), foundation::Color::kWhite);
+}
+
+#[test]
 fn translated_cascade_expands_all_through_cascade_expansion() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner =

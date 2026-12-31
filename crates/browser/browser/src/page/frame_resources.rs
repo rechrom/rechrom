@@ -97,13 +97,16 @@ impl FrameDocument {
         };
         let receiver = Rc::downgrade(self);
         resources.SetStyleSheetReceiver(Rc::new(move |document, sheet| {
-            let effects = DocumentEngine::AppendStyleSheetTo(document, sheet);
+            let Some(owner) = receiver.upgrade() else {
+                return;
+            };
+            let effects = owner.engines.document.AppendStyleSheetTo(document, sheet);
             // A newly connected sheet can change both geometry and the set of
             // referenced @font-face/image resources. CSSOM owns rule
             // invalidation; the frame owns lifecycle and resource discovery.
             // The parser lends this exact Document under its mutable arena
             // borrow; merging the flags never re-borrows it.
-            if let Some(frame) = receiver.upgrade().and_then(|doc| doc.CurrentFrame()) {
+            if let Some(frame) = owner.CurrentFrame() {
                 frame.ApplyInvalidation(effects.invalidation);
             }
         }));
@@ -295,7 +298,15 @@ impl FrameDocument {
         };
         let svg_documents = {
             let _trace = browser_tracing::span("lifecycle", "Page.PollSVGResourceDocuments");
-            resources.PollPendingSVGResourceDocuments(&mut client)
+            let responses = resources.PollPendingSVGResourceDocuments();
+            let completed = responses.len();
+            for (url, markup) in responses {
+                let invalidation = self.engines.document.DidLoadSVGResourceDocument(&url, markup);
+                if let Some(frame) = self.CurrentFrame() {
+                    frame.ApplyInvalidation(invalidation);
+                }
+            }
+            completed
         };
         trace.set("svg_document_completions", svg_documents as f64);
         trace.set("image_completions", images as f64);

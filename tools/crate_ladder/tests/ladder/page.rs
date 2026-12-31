@@ -132,6 +132,26 @@ fn page_engine_slots_keep_supplied_instances() {
         ],
     );
     check_slots(
+        &items("browser/document/document/src/owner.rs"),
+        "DocumentEngine",
+        &["Rc<RefCell<DOM>>", "DocumentComponents"],
+    );
+    check_slots(
+        &items("browser/document/document_mutations/src/lib.rs"),
+        "DocumentMutationEngine",
+        &["Box<dyn IMarkupParserEngine>"],
+    );
+    check_slots(
+        &items("browser/document/animation/document_animation/src/lib.rs"),
+        "DocumentAnimationEngine",
+        &["Box<dyn ICSSAnimationEventEngine>"],
+    );
+    check_slots(
+        &items("browser/document/scroll/document_scroll/src/lib.rs"),
+        "DocumentScrollEngine",
+        &["Rc<dyn IScrollEventEngine>"],
+    );
+    check_slots(
         &items("browser/browser/src/page/interaction_module.rs"),
         "InteractionModule",
         &["Box<dyn interaction::embedder::IInteractionEngine>"],
@@ -191,7 +211,7 @@ fn page_engine_modules_follow_the_assembly_tree() {
         (
             "browser",
             "document_engines",
-            ["browser/document", "style/style", "layout/layout", "animation/animation"],
+            ["browser/document/document", "style/style", "layout/layout", "animation/animation"],
         ),
         (
             "compositor",
@@ -244,6 +264,28 @@ fn page_engine_modules_follow_the_assembly_tree() {
         ("PageRendering", "PageRendering"),
         ("├─ DocumentEngines", "DocumentEngines"),
         ("│  ├─ IDocumentEngine", "DocumentEngine"),
+        ("│  │  ├─ IDocumentMutationEngine", "DocumentMutationEngine"),
+        ("│  │  │  └─ IMarkupParserEngine", "MarkupParserEngine"),
+        (
+            "│  │  │     ├─ IHTMLFragmentParserEngine",
+            "HTMLFragmentParserEngine",
+        ),
+        ("│  │  │     └─ IDOMParserEngine", "DOMParserEngine"),
+        (
+            "│  │  │        ├─ IHTMLDocumentParserEngine",
+            "HTMLDocumentParserEngine",
+        ),
+        ("│  │  │        └─ IXMLParserEngine", "XMLParserEngine"),
+        (
+            "│  │  ├─ IDocumentAnimationEngine",
+            "DocumentAnimationEngine",
+        ),
+        (
+            "│  │  │  └─ ICSSAnimationEventEngine",
+            "CSSAnimationEventEngine",
+        ),
+        ("│  │  └─ IDocumentScrollEngine", "DocumentScrollEngine"),
+        ("│  │     └─ IScrollEventEngine", "ScrollEventEngine"),
         ("│  ├─ IStyleEngine", "DocumentStyleEngine"),
         ("│  ├─ ILayoutEngine", "LayoutEngine"),
         ("│  └─ IAnimationEngine", "AnimationEngine"),
@@ -328,4 +370,71 @@ fn check_window_export(tree: &syn::UseTree) {
     ] {
         assert_ne!(name, private, "the window owns its controller protocol");
     }
+}
+
+/// Only the mutation package chooses a markup parser. Window clients need
+/// the contract alone, and the other document services cannot select siblings.
+#[test]
+fn document_packages_follow_the_assembly_tree() {
+    let family = root().join("crates/browser/document");
+    let graph = super::graph();
+    let packages = [
+        ("document", "browser"),
+        ("document_contracts", "document"),
+        ("document_mutations", "document"),
+        ("animation/document_animation", "document"),
+        ("animation/animation_events", "document_animation"),
+        ("scroll/document_scroll", "document"),
+        ("scroll/scroll_events", "document_scroll"),
+    ];
+    for (path, parent) in packages {
+        let dir = family.join(path);
+        let name = dir.file_name().unwrap().to_str().unwrap();
+        assert_eq!(super::parse_manifest(&dir).name, name);
+        let src = dir.join("src");
+        let mut files = Vec::new();
+        super::all_rust_files(&src, &mut files);
+        assert!(files.contains(&src.join("lib.rs")));
+        for file in files {
+            assert_eq!(
+                file.parent(),
+                Some(src.as_path()),
+                "nested module in {name}"
+            );
+        }
+        assert_eq!(
+            graph[name].contains("html_parser"),
+            name == "document_mutations",
+            "{name}"
+        );
+        // FrameDocument owns animation sampling. Its document receives only values.
+        assert!(
+            !graph[name].contains("animation"),
+            "{name} selects the animation engine"
+        );
+        assert_eq!(
+            graph[name].contains("animation_data"),
+            matches!(
+                name,
+                "document" | "document_contracts" | "document_animation" | "animation_events"
+            ),
+            "animation values in {name}"
+        );
+        assert!(graph[parent].contains(name), "missing {parent} -> {name}");
+        for (caller, deps) in &graph {
+            if deps.contains(name) && caller != parent {
+                // Page also creates standalone documents in parse_html.
+                // The resident document is assembled by DocumentEngines.
+                if name == "document" && caller == "document_engines" {
+                    continue;
+                }
+                assert!(
+                    name == "document_contracts"
+                        && matches!(caller.as_str(), "script_runner" | "document_scroll"),
+                    "{caller} bypasses {parent} for {name}"
+                );
+            }
+        }
+    }
+    assert!(graph["script_runner"].contains("document_contracts"));
 }

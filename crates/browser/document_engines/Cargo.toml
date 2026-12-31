@@ -5,7 +5,7 @@ edition = "2021"
 
 [dependencies]
 animation = { path = "../../animation/animation" }
-document = { path = "../document" }
+document = { path = "../document/document" }
 dom = { path = "../../dom/dom" }
 foundation = { path = "../../base/foundation" }
 layout = { path = "../../layout/layout", default-features = false }

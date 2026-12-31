@@ -227,11 +227,13 @@ fn innerhtml_script_and_json_nodes_are_not_executed() {
     run(
         r#"<html><head><script>
         globalThis.order=[];const box=document.createElement('div');document.head.appendChild(box);
+        const parsed = new DOMParser().parseFromString('<p>standalone</p>', 'text/html');
+        globalThis.detachedText = parsed.body.textContent;
         box.innerHTML='<script>order.push("innerHTML")<\/script>';
         const data=document.createElement('script');data.type='application/json';data.textContent='order.push("json")';document.head.appendChild(data);
     </script></head></html>"#,
         |runtime, realm, _, client, _, _| {
-            assert_js(runtime, realm, "order.length===0");
+            assert_js(runtime, realm, "order.length===0 && detachedText==='standalone'");
             assert!(client.borrow().executed.is_empty());
         },
     );

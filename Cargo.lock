@@ -165,6 +165,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "animation_events"
+version = "0.0.1"
+dependencies = [
+ "animation_data",
+ "dom",
+]
+
+[[package]]
 name = "appearance"
 version = "0.0.1"
 dependencies = [
@@ -1352,12 +1360,36 @@ dependencies = [
 name = "document"
 version = "0.0.1"
 dependencies = [
- "animation",
+ "animation_data",
  "browser_tracing",
+ "cssom",
+ "document_animation",
+ "document_contracts",
+ "document_mutations",
+ "document_scroll",
+ "dom",
+ "foundation",
+ "layout",
+ "layout_style",
+]
+
+[[package]]
+name = "document_animation"
+version = "0.0.1"
+dependencies = [
+ "animation_data",
+ "animation_events",
+ "dom",
+]
+
+[[package]]
+name = "document_contracts"
+version = "0.0.1"
+dependencies = [
+ "animation_data",
  "cssom",
  "dom",
  "foundation",
- "html_parser",
  "layout",
  "layout_style",
 ]
@@ -1420,6 +1452,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "document_mutations"
+version = "0.0.1"
+dependencies = [
+ "cssom",
+ "dom",
+ "html_parser",
+]
+
+[[package]]
 name = "document_parser"
 version = "0.0.1"
 dependencies = [
@@ -1453,6 +1494,16 @@ dependencies = [
  "url",
  "viz_common",
  "weborigin",
+]
+
+[[package]]
+name = "document_scroll"
+version = "0.0.1"
+dependencies = [
+ "document_contracts",
+ "dom",
+ "layout",
+ "scroll_events",
 ]
 
 [[package]]
@@ -1528,6 +1579,18 @@ dependencies = [
  "text_break",
  "url",
  "weborigin",
+]
+
+[[package]]
+name = "dom_parser"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "foundation",
+ "html",
+ "layout",
+ "parser_contracts",
+ "xml_parser",
 ]
 
 [[package]]
@@ -2195,11 +2258,10 @@ version = "0.0.1"
 dependencies = [
  "document_parser",
  "dom",
- "foundation",
+ "dom_parser",
  "html",
  "layout",
  "parser_contracts",
- "xml_parser",
 ]
 
 [[package]]
@@ -6017,7 +6079,7 @@ dependencies = [
  "browser_tracing",
  "cssom",
  "display_values",
- "document",
+ "document_contracts",
  "document_resources",
  "dom",
  "dom_values",
@@ -6038,6 +6100,13 @@ name = "scroll_animation"
 version = "0.0.1"
 dependencies = [
  "scroll_snap",
+]
+
+[[package]]
+name = "scroll_events"
+version = "0.0.1"
+dependencies = [
+ "dom",
 ]
 
 [[package]]

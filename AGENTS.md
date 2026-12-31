@@ -67,7 +67,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | Folder | Packages |
 |---|---|
 | `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values`, `display_values` and `dom_values`, `browser_tracing`, `memory_allocator`, `executor`, `skia`, `icu`, `image_resource`, `navigation_history`, `record_log` (the checksummed append log under the profile's IndexedDB and cookie files), `liburlpattern` (third_party/liburlpattern, under URLPattern) |
-| `loader/` | `loader`, `page_contracts`, `page`, `frame_contracts`, `frame`, `loader_contracts`, `load_loop`, `document_state`, `document_loader`, `parser_contracts`, `document_parser`, `html_parser`, `html`, `html_scanner`, `tokenizer`, `html_input`, `html_tokens`, `xml_parser`, `resources`, `resource_load`, `document_fetch`, `fetcher`, `url_loader`, `data_url`, `file_url`, `cors`, `http_client`, `http_exchange`, `xhr_contracts`, `xhr`, `transport`, `websocket`, `native_websocket`, `cookies`, `filename`, `decode_jobs`, `decoder`, `image_codec`, `avif_decoder`, `image_decoders` |
+| `loader/` | `loader`, `page_contracts`, `page`, `frame_contracts`, `frame`, `loader_contracts`, `load_loop`, `document_state`, `document_loader`, `parser_contracts`, `document_parser`, `html_parser`, `dom_parser`, `html`, `html_scanner`, `tokenizer`, `html_input`, `html_tokens`, `xml_parser`, `resources`, `resource_load`, `document_fetch`, `fetcher`, `url_loader`, `data_url`, `file_url`, `cors`, `http_client`, `http_exchange`, `xhr_contracts`, `xhr`, `transport`, `websocket`, `native_websocket`, `cookies`, `filename`, `decode_jobs`, `decoder`, `image_codec`, `avif_decoder`, `image_decoders` |
 | `dom/` | `dom`, `dom_node`, `cssom`, `css_parser` |
 | `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |
 | `viz/` | `viz`, `surface_store`, `display_damage`, `aggregator`, `frame_resolution`, `display_scheduler`, `surface_data`, `viz_common` |
@@ -79,7 +79,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | `graphics/` | `raster/*` (`raster`, `raster_contracts`, `replay/*`, `drag/*`, `image_scaler`, `ui_surface`), `canvas/*`, `gpu/*` |
 | `media/` | `webaudio` (Blink modules/webaudio + platform/audio), `media` (Chromium media/ playback + Blink platform/media WebMediaPlayerImpl) |
 | `platform/` | `platform` (host contracts), `platform_system` (system defaults), `platform_desktop` (shared window backend), `platform_linux`, `platform_macos`, `platform_windows`, `platform_ios`, `platform_android` (native providers), `platform_web` (web canvas host) |
-| `browser/` | the assembly: `browser`, `browser_app`, `browser_profile`, `browser_window`, `browser_renderer`, `web_contents`, `browser_inspection`, `url_formatter`, `document`, `document_engines`, `document_resources`, `document_image`, `event_loop` |
+| `browser/` | the assembly: `browser`, `browser_app`, `browser_profile`, `browser_window`, `browser_renderer`, `web_contents`, `browser_inspection`, `url_formatter`, `document`, `document_engines`, `document_contracts`, `document_mutations`, `document_animation`, `animation_events`, `document_scroll`, `scroll_events`, `document_resources`, `document_image`, `event_loop` |
 
 Engine owners write probes at the source through `browser_tracing`. The
 browser URLLoader shares a request ID with its optional resource observer.
@@ -327,6 +327,7 @@ loading/
     parser/
       parser_contracts  parser contracts, script borrows and scanner protocols
       html_parser       public DOM and fragment entry points
+      dom_parser        detached documents built by DOMParser
       document_parser   DocumentParserEngine selects HTML or XML
       html              HTMLParserEngine, document parsing and tree building
       html_scanner      charset detection, preload and diagnostic scans
@@ -386,6 +387,39 @@ for an injected in-process impl and display. External windows supply these
 on their own threads. Keep the widget, presenter and child surfaces in
 `browser`. Output borrows `LayerTreeViewDelegate` for the duration of the
 operation. Stop the synchronous presenter before shutting down the main tree.
+
+The packages under `browser/document/` assemble the resident document.
+Window code uses `document_contracts::IDocumentEngine` without the default
+owner. `DocumentEngine::new(dom, components)` adopts the exact arena. A new
+frame or commit shares its mutation and animation services and asks the
+selected scroll engine for empty queues. `DocumentMutationEngine::new(parser)`
+lends its markup parser to DOM mutations. The fragment parser and DOMParser
+are selected through `MarkupParserEngine::new(fragment, detached)` independently
+of navigation. The markup parser returns one `dom::Node`. The DOM transaction
+checks the handle in its own arena and chooses the insertion target, including
+template contents. Check a detached document against its reserved ID, document
+class and MIME type even when the whole markup parser is replaced.
+`DOMParserEngine::new(html, xml)` fills a detached document
+through the supplied inert HTML parser or optional XML engine. Check XML
+availability before allocation. For XML only the root target installs the frame
+parser. Static external SVG use resources follow the document's selected
+detached parser after the fetcher validates the response.
+A streaming stylesheet goes through the same selected mutation service
+using the parser's mutable Document borrow. Never reborrow the swapped-out
+facade.
+`DocumentAnimationEngine::new(events)` filters missing targets before
+asking `animation_events` to create each record. The frame owns the animation
+timeline and effects. Document packages depend on `animation_data` for the
+samples and events it delivers. The scroll engine shares its selected
+`scroll_events` policy across documents. Ask `ShouldEnqueue(node_id)` before
+borrowing the event queue. Only the scroll engine deduplicates and appends
+targets in arrival order. Keep both queues
+in `DocumentScrollEngine` and preserve the original scroller for paint
+even when the event targets the Document. Layout reports clamping and
+anchoring through `Scroll().TakeScrollEventTargets()`. Release the Layout
+borrow before calling `IDocumentEngine::DidLayoutScroll`. The document
+retires published paint work and uses its selected event policy. Only the
+document scroll service queues targets for dispatch by the Window.
 
 `browser::PageLoader` exposes `loader::IPageLoaderEngine`. Its contract
 lives in `page_contracts`. `BrowserLoader::new` accepts the frame
@@ -458,7 +492,8 @@ Keep the [Loader assembly tree](crates/loader/README.md#assembly-tree)
 aligned with the modules checked by `loader_assembly_matches_modules`.
 The parser owns its decoder and pause state. Require the selected
 `IXMLParserEngine` for SVG.
-Only a detached XML document uses the standalone factory directly.
+Pass the frame root to the navigation parser. The detached parser instead
+receives the new document node in the same arena through the same contract.
 For child `about:` navigations, `OpenAbout` hands the original request and
 local body to `IDocumentLoaderEngine::StartLoadingAbout`. The engine owns
 the bounded parser, resource turn and completion decision for local and

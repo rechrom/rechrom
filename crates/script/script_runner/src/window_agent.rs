@@ -23,7 +23,7 @@ use crate::navigation_window::NavigationWindowEnvironment;
 use crate::script_scheduler::ScriptLoadClient;
 use crate::window_interaction::{HostRuntimeFocusTurn, WindowInteraction};
 use crate::window_proxy::WindowProxyManager;
-use document::engine::IDocumentEngine;
+use document_contracts::IDocumentEngine;
 use javascript::javascript_runtime::{
     HostObjectRef, HostValue, JavaScriptException, JavaScriptHostRuntime, JavaScriptRealm,
     JavaScriptRuntime,

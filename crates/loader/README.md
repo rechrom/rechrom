@@ -35,6 +35,23 @@ of the default, and injection means a selected instance reaches execution.
 | `│  └─ file: URLLoader` | ✅ | ✅ | ✅ |
 | `└─ XMLHttpRequestTransport` | ✅ | ✅ | ✅ |
 | `WebSocketTransport` | ✅ | ✅ | ✅ |
+| `IMarkupParserEngine` | ✅ | ✅ | ✅ |
+| `├─ IHTMLFragmentParserEngine` | ✅ | ✅ | ✅ |
+| `└─ IDOMParserEngine` | ✅ | ✅ | ✅ |
+| `   ├─ IHTMLDocumentParserEngine` | ✅ | ✅ | ✅ |
+| `   └─ IXMLParserEngine` | ✅ | ✅ | ✅ |
+
+The markup subtree belongs to the [resident document](../browser/README.md#document-services).
+The document mutation service supplies it independently of the frame
+loader. The HTML fragment parser borrows the chosen context. DOMParser
+creates a detached document in the same arena. `IMarkupParserEngine::Parse`
+returns one `dom::Node`. DOM validates its identity before insertion or
+publishing a detached document. The [Page tests](../browser/browser/src/page/layout_output_tests/document_assembly.rs)
+exercise both instances across navigation. The detached parser accepts
+an inert HTML implementation and an optional XML engine. Both use a
+typed target in the calling arena. Navigation passes the frame root to
+`IXMLParserEngine::CreateParser(document, target)`. A detached parser
+has its own lifecycle and leaves the navigation parser installed.
 
 The Page selects its URL loader. Script clients share a separate
 `XMLHttpRequestTransport`. Its HTTP adapter binds the network context’s
@@ -91,6 +108,8 @@ lead to the manifest and the code that uses the selected dependency.
 | [`load_loop`](loading/load_loop/Cargo.toml) | Ordered document commits, script turns and resource updates | `document_state` provides `IDocumentLoaderEngine` | [LoaderEngine::new](loading/load_loop/src/lib.rs) |
 | [`document_loader`](loading/document/document_loader/Cargo.toml) | A document built from a response stream | `parser_contracts` provides `IDocumentParserEngine` | [document_loader_with_parser](loading/document/document_loader/src/assembly.rs) |
 | [`document_parser`](loading/document/parser/document_parser/Cargo.toml) | A parser selected by MIME type | `html`, `xml_parser` | [DocumentParserEngine::new](loading/document/parser/document_parser/src/lib.rs) |
+| [`html_parser`](loading/document/parser/html_parser/Cargo.toml) | Context selection and checked fragment or document results | `html`, `dom_parser`, `parser_contracts`, `document_parser` | [MarkupParserEngine::new](loading/document/parser/html_parser/src/markup.rs) |
+| [`dom_parser`](loading/document/parser/dom_parser/Cargo.toml) | Inert document construction and MIME selection | `html`, `xml_parser`, `parser_contracts` | [DOMParserEngine::new](loading/document/parser/dom_parser/src/lib.rs) |
 | [`html`](loading/document/parser/html/Cargo.toml) | A DOM built incrementally from HTML | `tokenizer`, `html_scanner` | [HTMLDocumentParserState](loading/document/parser/html/src/document.rs) |
 | [`tokenizer`](loading/document/parser/tokenizer/Cargo.toml) | The next token from a segmented input | `html_input`, `html_tokens` | [HTMLTokenizer](loading/document/parser/tokenizer/src/tokenizer.rs) |
 | [`html_scanner`](loading/document/parser/html_scanner/Cargo.toml) | Speculative resource candidates from the parser's decoded segments | `parser_contracts`, `tokenizer` | [HTMLPreloadScanner](loading/document/parser/html_scanner/src/preload.rs) |
@@ -131,6 +150,10 @@ checks](#assembly-checks) cover which installed instances receive calls.
 | `IDocumentLoaderEngine` | `document_state::assembly` | `document_loader::assembly` | `document_loader::loader::DocumentLoader::WithParserEngine` |
 | `IDocumentParserEngine` | `parser_contracts` | `document_parser` | `document_parser::DocumentParserEngine::new` |
 | `IHTMLParserEngine` | `parser_contracts` | `html` | `html::HTMLParserEngine` |
+| `IMarkupParserEngine` | `parser_contracts::markup` | `html_parser::markup` | `html_parser::markup::MarkupParserEngine::new` |
+| `IHTMLFragmentParserEngine` | `parser_contracts::markup` | `html::fragment` | `html::fragment::HTMLFragmentParserEngine` |
+| `IDOMParserEngine` | `parser_contracts::markup` | `dom_parser` | `dom_parser::DOMParserEngine::new` |
+| `IHTMLDocumentParserEngine` | `parser_contracts::markup` | `html::document` | `html::document::HTMLDocumentParserEngine` |
 | `IXMLParserEngine` | `parser_contracts` | `xml_parser` | `xml_parser::XMLParserEngine` |
 | `LoaderDocumentPipeline` | `loader_contracts` | `script_runner::document_pipeline` | `script_runner::document_pipeline::ParserServices::CreateDocumentPipeline` |
 | `IResourceFetchEngine` | `resources::assembly` | `fetcher::engine` | `fetcher::engine::ResourceFetcher::WithDecodeEngine` |
@@ -167,6 +190,7 @@ to [`page`](page/src/lib.rs) and [`page_contracts`](page_contracts/src/lib.rs).
 | [`loading/document/document_loader`](loading/document/document_loader/src/loader.rs) | DocumentLoader and StaticDataNavigationBodyLoader | Main response, document policy, body stream, parser selection and feeding |
 | [`loading/document/parser/parser_contracts`](loading/document/parser/parser_contracts/src/lib.rs) | ScriptableDocumentParser | Parser selection, host notifications, script execution scope and scanner results |
 | [`loading/document/parser/html_parser`](loading/document/parser/html_parser/src/lib.rs) | Document | Fragment and standalone DOM entry points |
+| [`loading/document/parser/dom_parser`](loading/document/parser/dom_parser/src/lib.rs) | DOMParser | Detached HTML, XML and SVG documents |
 | [`loading/document/parser/document_parser`](loading/document/parser/document_parser/src/lib.rs) | Document::CreateParser | Dispatch to the selected HTML or XML parser |
 | [`loading/document/parser/tokenizer`](loading/document/parser/tokenizer/src/lib.rs) | core/html/parser | Tokenizer state machine |
 | [`loading/document/parser/html_input`](loading/document/parser/html_input/src/lib.rs) | SegmentedString, HTMLEntityParser | Source lines, input preprocessing and entity lookup |
@@ -346,7 +370,7 @@ The default uses `DocumentParserEngine::new` when XML is enabled and
 `DocumentParserEngine::HTMLOnly` otherwise. Both take owned instances.
 The selected instance survives document replacement and can reject a
 creation. An unavailable XML parser fails before installation. The
-built-in XML factory also serves detached documents in their own arena.
+same XML contract accepts a detached target in the caller's arena.
 HTML receives its synchronization policy when the parser is created. Static
 replacement forces synchronous parsing (`document_loader.cc:3519–3523`).
 The resulting `ScriptableDocumentParser` owns encoding, buffered input and

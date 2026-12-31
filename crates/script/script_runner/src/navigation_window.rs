@@ -10,7 +10,7 @@
 
 use crate::local_dom_window::DOMWindowFrame;
 use crate::window_interaction::WindowInteraction;
-use document::engine::IDocumentEngine;
+use document_contracts::IDocumentEngine;
 use interaction::{
     embedder::{
         navigation::{

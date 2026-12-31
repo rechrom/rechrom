@@ -20,7 +20,13 @@ pub(crate) struct WebFontRegistry {
     pub requests: Vec<u64>,
 }
 impl WebFontRegistry {
-    pub fn WillUse(&mut self, description: &FontDescription, text: &[u16], fallback: bool) {
+    pub fn WillUse(
+        &mut self,
+        description: &FontDescription,
+        text: &[u16],
+        fallback: bool,
+        missing_family: impl Fn(&str, f64, bool) -> bool,
+    ) {
         let weight = description.Weight().ToFloat() as f64;
         let italic = description.Style().ToFloat() != 0.;
         let mut family = description.Family() as *const crate::FontFamily;
@@ -59,10 +65,12 @@ impl WebFontRegistry {
                     }
                 }
             }
-            if !fallback {
+            family = entry.Next();
+            if !fallback
+                && (family.is_null() || best.is_some() || !missing_family(&name, weight, italic))
+            {
                 break;
             }
-            family = entry.Next();
         }
     }
 }
@@ -133,6 +141,38 @@ mod tests {
         queries.RequestWebFonts(&description(400), &[65], false);
         assert_eq!(queries.DrainWebFontRequests(), vec![0]);
     }
+    #[test]
+    fn a_later_web_family_waits_for_the_matching_platform_miss() {
+        use crate::system_fonts::SystemFontQuery;
+        let queries = FontQueryCollector::default();
+        queries.RegisterWebFonts(vec![face(7, 400., 0x20, 0x7f)]);
+        let mut d = description(400);
+        let web = SharedFontFamily::Create(
+            AtomicString::FromUtf8(b"Test"),
+            FontFamilyType::kFamilyName,
+            None,
+        );
+        d.SetFamily(&SharedFontFamily::Create(
+            AtomicString::FromUtf8(b"Local"),
+            FontFamilyType::kFamilyName,
+            Some(web),
+        ));
+        let local = |weight| SystemFontQuery::MatchFamily {
+            family: "Local".into(),
+            weight,
+            italic: false,
+            locale: d.LocaleOrDefault().Ascii(),
+        };
+        queries.RegisterMatches(&local(700.), &[]);
+        queries.RequestWebFonts(&d, &[65], false);
+        assert!(queries.DrainWebFontRequests().is_empty());
+        let revision = queries.BindingRevision();
+        queries.RegisterMatches(&local(400.), &[]);
+        assert_ne!(queries.BindingRevision(), revision);
+        queries.RequestWebFonts(&d, &[65], false);
+        assert_eq!(queries.DrainWebFontRequests(), vec![7]);
+    }
+
     #[test]
     fn loaded_faces_and_unused_families_do_not_emit_downloads() {
         let queries = FontQueryCollector::default();

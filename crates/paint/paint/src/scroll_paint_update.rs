@@ -8,7 +8,7 @@ use paint_artifact::{
     display_item_id::DisplayItemIdType,
     geometry_mapper::{MapRectToRoot, MapRectWithTransforms, MultiplyTransforms},
     paint_property_tree::{
-        ClipPaintPropertyNode, EffectPaintPropertyNode, PaintPropertyNodeStore, PaintPropertyOwner,
+        ClipPaintPropertyNode, EffectPaintPropertyNode, PaintPropertyOwner,
         PropertyTreeState, TransformPaintPropertyNode,
     },
     PaintRect,
@@ -16,7 +16,7 @@ use paint_artifact::{
 use paint_artifact::{artifact_access, DisplayItem, PaintPhase, PaintRecording};
 use paint_painter_base::{paint_context, paint_info, paint_object, PainterRegistry};
 use prepaint::fragment_data::PrePaintFragmentData;
-use prepaint::PaintFragmentSource;
+use prepaint::{PaintFragmentSource, ScrollTranslationInputs};
 use crate::registry::IPrePaintEngine;
 
 use crate::PaintArtifact;
@@ -475,11 +475,11 @@ impl RetainedScrollPaintState {
     pub(crate) fn capture(
         prepaint: &dyn IPrePaintEngine,
         source: PaintFragmentSource<'_>,
-        store: &PaintPropertyNodeStore,
         artifact: &PaintArtifact,
     ) -> Option<Self> {
         let mut nodes = Vec::new();
         gather(prepaint, source.Cursor(), None, &mut nodes);
+        let viewport_clip = prepaint.ViewportClip();
         let mut fragments = Vec::with_capacity(nodes.len());
         let mut fragment_indices = HashMap::with_capacity(nodes.len());
         let mut worlds = BTreeMap::new();
@@ -549,7 +549,7 @@ impl RetainedScrollPaintState {
                     &properties,
                     &masks,
                     &mut mask_cache,
-                    store.viewport_clip(),
+                    viewport_clip,
                     &mut worlds,
                     &mut clip_cache,
                     0.0,
@@ -703,8 +703,8 @@ fn collect_current_fragments<'a>(
     source: PaintFragmentSource<'a>,
     retained: &RetainedScrollPaintState,
     nodes: &mut [Option<PaintFragmentSource<'a>>],
-    offsets: &mut BTreeMap<PaintPropertyOwner, Offset>,
-    sticky: &mut BTreeMap<PaintPropertyOwner, (Offset, StickyPositionPaintData)>,
+    inputs: &mut ScrollTranslationInputs,
+    scroll_changed: &mut bool,
     dirty_offsets: &mut BTreeMap<PaintPropertyOwner, Offset>,
     dirty_sticky: &mut BTreeMap<PaintPropertyOwner, (Offset, StickyPositionPaintData)>,
     explicit: &mut HashSet<usize>,
@@ -855,8 +855,7 @@ fn collect_current_fragments<'a>(
         // slot. Refresh only the existing StickyTranslation owner; an
         // unrelated dirty bit on the fragment must not turn an ordinary node into a
         // synthetic sticky-property candidate.
-        let tracks_sticky = sticky.contains_key(&owner);
-        if tracks_sticky {
+        if let Some(slot) = inputs.sticky.get_mut(&owner) {
             let Some(constraint) = f.paint.StickyConstraint() else {
                 return false;
             };
@@ -867,12 +866,12 @@ fn collect_current_fragments<'a>(
             {
                 return false;
             }
-            sticky.insert(owner, current);
+            *slot = current;
         }
         // As above, bind the live Layout value to the existing
         // ScrollTranslation slot. Property topology changes use normal
         // PrePaint/Paint instead of manufacturing a retained owner here.
-        if offsets.contains_key(&owner) {
+        if let Some(slot) = inputs.scroll.get_mut(&owner) {
             let scroll_position = f
                 .ViewScrollContainer()
                 .map_or(f.paint.ScrollOffset(), |scroll| scroll.scroll_position);
@@ -882,7 +881,10 @@ fn collect_current_fragments<'a>(
             {
                 return false;
             }
-            offsets.insert(owner, scroll_position);
+            // Conflicting duplicate owners were rejected above. Compare
+            // before replacing the recorded value, without a second map.
+            *scroll_changed |= *slot != scroll_position;
+            *slot = scroll_position;
         }
     }
     // LayoutSVGHiddenContainer remains in Layout snapshots for resource users,
@@ -898,8 +900,8 @@ fn collect_current_fragments<'a>(
                 child,
                 retained,
                 nodes,
-                offsets,
-                sticky,
+                inputs,
+                scroll_changed,
                 dirty_offsets,
                 dirty_sticky,
                 explicit,
@@ -992,9 +994,7 @@ pub fn DirectlyUpdateCompositorScrollTranslations(
     prepaint: &mut dyn IPrePaintEngine,
 ) -> Result<ScrollPropertyUpdate, ScrollPaintInvalidation> {
     use ScrollPaintInvalidation::*;
-    let store = prepaint.PropertyNodes();
-    let sticky = store.sticky_offsets();
-    let mut offsets = store.scroll_offsets();
+    let mut inputs = prepaint.ScrollTranslationInputs();
     let mut changed = false;
     for update in scrollers {
         let scroller = update.node_id;
@@ -1003,13 +1003,13 @@ pub fn DirectlyUpdateCompositorScrollTranslations(
         let Some(cursor) = layout.ScrollerPaintCursor(scroller) else {
             return Err(FragmentChanged);
         };
-        if !sticky.is_empty() && !cursor.AllConsumedStickyDescendants(|descendant| {
+        if !inputs.sticky.is_empty() && !cursor.AllConsumedStickyDescendants(|descendant| {
             let f = descendant.PaintData();
             let owner = PaintPropertyOwner::Fragment {
                 client: f.paint.DisplayItemClientId(),
                 fragment: f.ViewDisplayItemFragment(),
             };
-            sticky.get(&owner).is_some_and(|(offset, constraint)| {
+            inputs.sticky.get(&owner).is_some_and(|(offset, constraint)| {
                 f.paint.StickyOffset() == *offset
                     && f.paint.StickyConstraint().as_ref() == Some(constraint)
             })
@@ -1021,7 +1021,7 @@ pub fn DirectlyUpdateCompositorScrollTranslations(
             client: f.paint.DisplayItemClientId(),
             fragment: f.ViewDisplayItemFragment(),
         };
-        let Some(slot) = offsets.get_mut(&owner) else {
+        let Some(slot) = inputs.scroll.get_mut(&owner) else {
             return Err(PropertyChanged);
         };
         // The value the retained path binds to the same slot
@@ -1035,11 +1035,9 @@ pub fn DirectlyUpdateCompositorScrollTranslations(
     if !changed {
         return Ok(ScrollPropertyUpdate::default());
     }
-    let updates = store
-        .retained_scroll_update(&offsets, &sticky)
-        .ok_or(PropertyChanged)?;
-    let store = prepaint.PropertyNodesMut();
-    paint_artifact::property_cell::with_writer(|writer| store.ApplyRetainedScrollUpdate(writer, &updates));
+    if !prepaint.UpdateScrollTranslations(inputs) {
+        return Err(PropertyChanged);
+    }
     Ok(ScrollPropertyUpdate::default())
 }
 
@@ -1086,7 +1084,6 @@ pub fn TryUpdateScrollPropertiesWithPrePaint(
             *retained_scroll_state = RetainedScrollPaintState::capture(
                 prepaint,
                 fragments,
-                prepaint.PropertyNodes(),
                 artifact,
             );
             *retained_scroll_state_initialized = true;
@@ -1111,8 +1108,8 @@ pub fn TryUpdateScrollPropertiesWithPrePaint(
     // Verify current geometry independently and carry Layout's resolved sticky
     // values into its existing property slot before validating recorded coverage.
     let mut nodes = vec![None; retained.fragments.len()];
-    let mut offsets = prepaint.PropertyNodes().scroll_offsets();
-    let mut sticky = prepaint.PropertyNodes().sticky_offsets();
+    let mut inputs = prepaint.ScrollTranslationInputs();
+    let mut scroll_changed = false;
     let mut dirty_offsets = BTreeMap::new();
     let mut dirty_sticky = BTreeMap::new();
     let mut explicit = HashSet::new();
@@ -1123,8 +1120,8 @@ pub fn TryUpdateScrollPropertiesWithPrePaint(
         fragments,
         retained,
         &mut nodes,
-        &mut offsets,
-        &mut sticky,
+        &mut inputs,
+        &mut scroll_changed,
         &mut dirty_offsets,
         &mut dirty_sticky,
         &mut explicit,
@@ -1150,17 +1147,6 @@ pub fn TryUpdateScrollPropertiesWithPrePaint(
     );
     collect_trace.set("clean_subtrees", clean_ranges.len() as f64);
     drop(collect_trace);
-    // These layers are recorded in the owning box-decoration record. Until
-    // they are promoted to Chromium's dedicated scrolling/fixed background
-    // chunk, their phase is a function of the current scroll offsets. Reject
-    // the property-only path so Paint re-records exact geometry instead of
-    // reusing a tile phase from the preceding scroll position.
-    let recorded_offsets = prepaint.PropertyNodes().scroll_offsets();
-    let scroll_changed = offsets.iter().any(|(owner, current)| {
-        recorded_offsets
-            .get(owner)
-            .is_some_and(|recorded| recorded != current)
-    });
     // A scroll transaction cannot publish the old property tree as a
     // successful retained update.  This also catches a stale/missing source
     // owner directory: Chromium falls back to the ordinary PrePaint/Paint
@@ -1169,6 +1155,7 @@ pub fn TryUpdateScrollPropertiesWithPrePaint(
     if !scroll_changed {
         return Err(PropertyChanged);
     }
+    // Repaint scroll-dependent backgrounds at their current tile phase.
     if retained.has_scroll_dependent_background {
         if browser_tracing::profile_input() {
             eprintln!("scroll-paint-reject stage=scroll-dependent-background");
@@ -1177,32 +1164,14 @@ pub fn TryUpdateScrollPropertiesWithPrePaint(
         return Err(FragmentChanged);
     }
     let property_trace = browser_tracing::span("prepaint", "ScrollPaint.UpdateScrollTranslations");
-    let updates = prepaint
-        .PropertyNodes()
-        .retained_scroll_update(&offsets, &sticky)
-        .ok_or_else(|| {
-            browser_tracing::instant("paint_reuse", "ScrollPaintReuseRejected", &[("stage", 5.0)]);
-            PropertyChanged
-        })?;
-    // Chromium's PrePaint updates the ScrollTranslation and StickyTranslation
-    // nodes in place before Paint decides what to repaint. The coverage
-    // proofs below map the current (updated) nodes against the recorded world
-    // values captured with the retained state; a rejection is followed by the
-    // ordinary lifecycle, which computes these same values.
-    // A StickyTranslation value changed in place moves the cull rects PrePaint
-    // mapped through it (CullRectUpdater::PaintPropertiesChanged); a
-    // scroll-only update keeps them, as Chromium's scroll keeps the
-    // descendants' FragmentData.
-    let changes_sticky_values = updates
-        .iter()
-        .any(|update| update.ChangesNonScrollTranslation());
-    let store = prepaint.PropertyNodesMut();
-    paint_artifact::property_cell::with_writer(|writer| store.ApplyRetainedScrollUpdate(writer, &updates));
-    if changes_sticky_values {
-        prepaint.PropertyValuesChangedOutsideWalk();
+    // PrePaint updates the existing nodes before the coverage proof below.
+    // A later rejection repaints against those same live nodes.
+    if !prepaint.UpdateScrollTranslations(inputs) {
+        browser_tracing::instant("paint_reuse", "ScrollPaintReuseRejected", &[("stage", 5.0)]);
+        return Err(PropertyChanged);
     }
     drop(property_trace);
-    let viewport_clip = prepaint.PropertyNodes().viewport_clip().cloned();
+    let viewport_clip = prepaint.ViewportClip().cloned();
     let artifact_to_device_scale = fragments
         .Cursor()
         .DocumentResources()
