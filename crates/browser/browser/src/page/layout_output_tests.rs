@@ -1243,15 +1243,18 @@ fn snapshot_keeps_selected_layout_and_painters_across_documents() {
         };
         layout::registry::RegisterBlock(&mut layout);
         layout::registry::RegisterInline(&mut layout);
+        layout::registry::RegisterTable(&mut layout);
         let mut painters = paint::registry::PainterRegistry::default();
         paint::registry::RegisterBox(&mut painters);
+        paint::registry::RegisterTable(&mut painters);
+        paint::registry::RegisterForms(&mut painters);
         let calls = Arc::new(AtomicUsize::new(0));
         let inner = painters.box_painter.take().unwrap();
         painters.box_painter = Some(Box::new(CountingBoxPainter {
             calls: calls.clone(),
             inner,
         }));
-        let probes: [Rc<pre_paint::Calls>; 3] = Default::default();
+        let probes: [Rc<pre_paint::Calls>; 6] = Default::default();
         let roots = Rc::new(Cell::new(0));
         let paint = paint::PaintEngine::new(
             Default::default(),
@@ -1261,19 +1264,43 @@ fn snapshot_keeps_selected_layout_and_painters_across_documents() {
         );
         let mut rendering = styled_engines();
         rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&layout))));
-        rendering.paint = Some(Rc::new(RefCell::new(paint)));
+        let paint = Rc::new(RefCell::new(paint));
+        rendering.paint = Some(paint.clone());
         rendering.compositor = Some(Box::new(CustomSnapshot(frames.clone())));
         let mut page = Page::new(PageConfig::new(&context, 96., 64., rendering)).unwrap();
         for (color, expected) in [("red", 0xff0000ff), ("blue", 0xffff0000)] {
             let before_roots = roots.get();
             let boxes = calls.load(Ordering::Relaxed);
             let before = probes.each_ref().map(|probe| probe.updates.get());
-            let html = format!("<!doctype html><body style='margin:0;background:{color}'>");
+            let html = format!(
+                "<!doctype html><body style='margin:0;background:{color}'>\
+                 <div id=scroller style='overflow:auto;height:24px'>\
+                 <table><tbody><tr><td style='width:12px;height:80px'></td></tr></tbody></table></div>"
+            );
             page.ParseDocumentSource(&html).unwrap();
             let mut pixels = vec![0u32; 96 * 64];
             page.PaintInto(96, 64, 1., &mut pixels, PixelFormat::Rgba8888, 96)
                 .unwrap();
             assert_eq!(pixels[0], expected);
+            // A cell change propagates through row and section, stopping at the table.
+            assert_eq!(probes[5].propagation.take(), [true, true, false]);
+            assert_eq!(probes[3].ancestor_clients.take(), 1);
+            let doc = page.MainDocument();
+            let scroll = layout::values::PendingScrollUpdate {
+                node_id: id(&page.state, "scroller"),
+                before: Default::default(),
+            };
+            let checks = probes[2].scroll_checks.get();
+            let admission = paint
+                .borrow()
+                .ScrollCullRectAdmission(
+                    &*doc.Layout().borrow(),
+                    doc.document.borrow().GetDocument(),
+                    &[scroll],
+                )
+                .unwrap();
+            assert!(admission.refresh_cull_rect);
+            assert_eq!(probes[2].scroll_checks.get(), checks + 1);
             assert_eq!(roots.get(), before_roots + 1);
             assert!(calls.load(Ordering::Relaxed) > boxes);
             for (index, probe) in probes.iter().enumerate() {

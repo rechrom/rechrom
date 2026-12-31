@@ -15,11 +15,16 @@ pub use paint_artifact::paint_property_tree::{
 pub use paint_artifact::PaintResult;
 pub use paint_artifact::{PaintCompositorViewport, PaintRect, PaintVisualViewportState};
 pub use paint_walk::paint_layer_painter::LocalFrameRoots;
+pub use foundation::PaintInvalidationReason;
+pub use paint_input_types::{layout_input::Offset, PaintResources};
 pub use prepaint::{
     cull_rect_updater::{
         CullRectDecisionInputs, CullRectUpdater, ICullRectUpdater, InfiniteCullRectDecision,
     },
     paint_invalidator::{
+        BackgroundInvalidation, BackgroundInvalidationType, BoxPaintInvalidator, CellAncestorUpdate,
+        IBoxInvalidationEngine, ICellInvalidationEngine, IObjectInvalidationEngine,
+        ObjectPaintInvalidator, TableCellPaintInvalidator,
         IPaintInvalidator, PaintInvalidationInput, PaintInvalidator, PaintInvalidatorContext,
     },
     pre_paint_tree_walk::{
@@ -49,6 +54,13 @@ pub trait IPrePaintEngine: LocalFrameRoots {
     /// Drop document leases and cached walk state while retaining the selected engine.
     fn ResetForDocument(&mut self, owner: MemoryAllocator);
     fn Walk(&mut self, root: PaintFragmentSource<'_>, source_lease: PaintFragmentLease);
+    /// Query the same cull policy used for a full walk before admitting a scroll-only update.
+    fn HasScrolledEnough(
+        &self,
+        fragment: &FragmentPaintData,
+        resources: Option<&PaintResources>,
+        current: Offset,
+    ) -> bool;
     fn CommitWalk(&mut self);
     fn MarkPrePaintRecorded(&mut self);
     fn RootNeedsRepaint(&self, root: PaintFragmentCursor<'_>) -> bool;
@@ -128,6 +140,14 @@ impl IPrePaintEngine for PrePaintEngine {
     }
     fn Walk(&mut self, root: PaintFragmentSource<'_>, source_lease: PaintFragmentLease) {
         PrePaintEngine::Walk(self, root, source_lease)
+    }
+    fn HasScrolledEnough(
+        &self,
+        fragment: &FragmentPaintData,
+        resources: Option<&PaintResources>,
+        current: Offset,
+    ) -> bool {
+        PrePaintEngine::HasScrolledEnough(self, fragment, resources, current)
     }
     fn CommitWalk(&mut self) {
         PrePaintEngine::CommitWalk(self)

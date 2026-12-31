@@ -21,4 +21,4 @@ canvas = { path = "../../graphics/canvas/canvas" }
 # VideoPainter tests paint a poster image.
 image_resource = { path = "../../base/image_resource" }
 # The painter tests build PrePaint fixture nodes.
-prepaint = { path = "../prepaint" }
+prepaint = { path = "../prepaint/prepaint" }

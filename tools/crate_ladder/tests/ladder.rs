@@ -219,6 +219,14 @@ const ENGINES: &[Engine] = &[
         facades: &["paint"],
         internals: &[
             "prepaint",
+            "prepaint_data",
+            "paint_properties",
+            "culling",
+            "invalidation",
+            "invalidation_data",
+            "object_invalidation",
+            "box_invalidation",
+            "cell_invalidation",
             "paint_walk",
             "paint_painter_base",
             "paint_painter_box",
@@ -1147,6 +1155,29 @@ fn renderer_packages_follow_assembly() {
                 );
             }
         }
+    }
+}
+
+/// The walk selects its three engines. Only the invalidator knows its
+/// object, box and cell implementations. The shared data packages are leaves.
+#[test]
+fn prepaint_packages_follow_assembly() {
+    let graph = graph();
+    let packages = engine_packages("Paint");
+    for (owner, children) in [
+        ("prepaint", &["culling", "invalidation", "paint_properties", "prepaint_data"][..]),
+        ("paint_properties", &["prepaint_data"]),
+        ("culling", &["prepaint_data"]),
+        ("prepaint_data", &[]),
+        ("invalidation", &["box_invalidation", "cell_invalidation", "invalidation_data", "object_invalidation"]),
+        ("object_invalidation", &["invalidation_data"]),
+        ("box_invalidation", &["invalidation_data"]),
+        ("cell_invalidation", &[]),
+        ("invalidation_data", &[]),
+    ] {
+        let actual: Vec<_> = graph[owner].iter().map(String::as_str)
+            .filter(|dep| packages.contains(dep)).collect();
+        assert_eq!(actual, children, "direct Paint dependencies of {owner}");
     }
 }
 

@@ -95,6 +95,15 @@ fn page_engine_slots_keep_supplied_instances() {
         ],
     );
     check_slots(
+        &items("paint/prepaint/invalidation/invalidation/src/engine.rs"),
+        "PaintInvalidator",
+        &[
+            "Box<dyn IObjectInvalidationEngine>",
+            "Box<dyn IBoxInvalidationEngine>",
+            "Box<dyn ICellInvalidationEngine>",
+        ],
+    );
+    check_slots(
         &items("animation/css/css_animations/src/engine.rs"),
         "CSSAnimationEngine",
         &[

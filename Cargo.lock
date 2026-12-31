@@ -307,6 +307,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "box_invalidation"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "foundation",
+ "invalidation_data",
+ "layout",
+ "layout_style_paint",
+ "paint_input_types",
+]
+
+[[package]]
 name = "brotli"
 version = "8.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -635,6 +647,15 @@ dependencies = [
  "compositor_tree",
  "compositor_values",
  "viz_common",
+]
+
+[[package]]
+name = "cell_invalidation"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "layout",
+ "paint_input_types",
 ]
 
 [[package]]
@@ -1091,6 +1112,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0369ee1ad671834580515889b80f2ea915f23b8be8d0daa4bbaf2ac5c7590835"
 dependencies = [
  "cipher",
+]
+
+[[package]]
+name = "culling"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "layout",
+ "paint_artifact",
+ "paint_input_types",
+ "prepaint_data",
 ]
 
 [[package]]
@@ -3002,6 +3034,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "invalidation"
+version = "0.0.1"
+dependencies = [
+ "box_invalidation",
+ "cell_invalidation",
+ "foundation",
+ "invalidation_data",
+ "layout",
+ "object_invalidation",
+ "paint_input_types",
+]
+
+[[package]]
+name = "invalidation_data"
+version = "0.0.1"
+dependencies = [
+ "layout",
+ "paint_input_types",
+]
+
+[[package]]
 name = "invalidator"
 version = "0.0.1"
 dependencies = [
@@ -4227,6 +4280,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "object_invalidation"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "invalidation_data",
+ "layout",
+ "layout_style_paint",
+ "paint_input_types",
+ "style_values",
+]
+
+[[package]]
 name = "occlusion"
 version = "0.0.1"
 dependencies = [
@@ -4532,6 +4597,26 @@ dependencies = [
  "paint_input_types",
  "paint_painter_base",
  "prepaint",
+ "style_values",
+]
+
+[[package]]
+name = "paint_properties"
+version = "0.0.1"
+dependencies = [
+ "font_engine",
+ "foundation",
+ "gfx",
+ "image_resource",
+ "layout",
+ "layout_geometry",
+ "layout_style",
+ "layout_style_paint",
+ "memory_allocator",
+ "paint_artifact",
+ "paint_input_types",
+ "paint_shape",
+ "prepaint_data",
  "style_values",
 ]
 
@@ -4999,11 +5084,12 @@ name = "prepaint"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
+ "culling",
  "dom_values",
- "font_engine",
  "foundation",
  "gfx",
  "image_resource",
+ "invalidation",
  "layout",
  "layout_geometry",
  "layout_style",
@@ -5011,8 +5097,21 @@ dependencies = [
  "memory_allocator",
  "paint_artifact",
  "paint_input_types",
+ "paint_properties",
  "paint_shape",
+ "prepaint_data",
  "style_values",
+]
+
+[[package]]
+name = "prepaint_data"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "gfx",
+ "layout",
+ "paint_artifact",
+ "paint_input_types",
 ]
 
 [[package]]

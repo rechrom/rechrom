@@ -822,8 +822,8 @@ internal.
   algorithms. It does not parse CSS, fetch resources, record final paint
   commands, raster or present.
 
-**Paint**: `prepaint` (core/paint PrePaint: property trees, coordinates,
-culling, invalidation, retained-state proofs) → `paint_walk`
+**Paint**: [PrePaint](crates/paint/prepaint/README.md) (property trees,
+coordinates, culling, invalidation and retained-state proofs) → `paint_walk`
 (PaintLayerPainter, paint order, phases, culling; dispatch by object type) →
 the painter family crates (`paint_painter_box`, `_inline`, `_text`, `_table`,
 `_svg`, `_forms`, `_replaced`, `_mathml`), over `paint_painter_base` (core/paint painter infrastructure: PaintInfo,
@@ -850,7 +850,14 @@ PrePaint and drops document caches while preserving the selected engines.
 `PrePaintEngine::new` takes the allocator and boxed `IPaintPropertyTreeBuilder`,
 `IPaintInvalidator` and `ICullRectUpdater` instances. The walk owns the Layout
 leases and live property store. Its fragment visits borrow those components,
-including retained updates and the special-paint cull override.
+including retained updates and the special-paint cull override. Scroll
+admission asks the same updater whether the scroll requires a new cull.
+The `prepaint` package selects `paint_properties`, `culling` and `invalidation`.
+Only `PaintInvalidator::new` assembles `IObjectInvalidationEngine`,
+`IBoxInvalidationEngine` and `ICellInvalidationEngine`. It applies cell
+ancestor changes through the selected object engine and resets all three
+children in place. Shared visit data lives in `prepaint_data` and
+`invalidation_data`.
 The walk and cross-family calls dispatch through the registry. Calls
 inside one Blink painter family stay direct. Box controls fragment traversal
 and dispatches text, text-combine and forced-color backplates to Text.

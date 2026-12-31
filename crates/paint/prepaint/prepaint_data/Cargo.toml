@@ -1,0 +1,11 @@
+[package]
+name = "prepaint_data"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+gfx = { path = "../../../base/gfx" }
+foundation = { path = "../../../base/foundation" }
+layout = { path = "../../../layout/layout" }
+paint_input_types = { path = "../../../layout/paint_input_types" }
+paint_artifact = { path = "../../paint_artifact" }

@@ -1274,8 +1274,12 @@ The default `PrePaintEngine` accepts three instances from
 `paint::registry::pre_paint`. An `IPaintPropertyTreeBuilder` updates the
 current object's property slots through a borrowed `PaintPropertyUpdate`.
 An `IPaintInvalidator` compares geometry and manages delayed invalidations.
+[PaintInvalidator::new](../paint/prepaint/README.md#select-the-engines)
+accepts the selected object, box and table cell engines. It keeps those
+three instances across documents.
 An `ICullRectUpdater` decides infinite coverage and maps rects between
 property spaces, including for clean visits, direct transforms and drag images.
+Scroll admission checks the same updater's `HasScrolledEnough` decision.
 The walk owns the Layout leases, property store, sidecar writes and visit
 order. It resets all three instances before dropping the old document.
 Isolated SVG image documents have their own assembly.
