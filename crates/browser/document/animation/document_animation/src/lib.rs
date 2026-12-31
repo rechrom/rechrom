@@ -1,16 +1,16 @@
 //! Commit sampled styles and CSS events to the caller's document.
 #![allow(non_snake_case)]
 
+use animation_data::{AnimationCascadeOrigin, CSSAnimationEvent, DocumentMutation};
 pub use animation_events::{CSSAnimationEventEngine, ICSSAnimationEventEngine};
 use dom::{Document, DOM};
 
 // Kept: embedders select how animation output reaches a document.
 pub trait IDocumentAnimationEngine {
     /// Return whether the document needs style recalculation.
-    fn Apply(&self, dom: &mut DOM, mutation: animation::DocumentMutation) -> bool;
+    fn Apply(&self, dom: &mut DOM, mutation: DocumentMutation) -> bool;
     /// Return whether any live target received an event for the next frame.
-    fn EnqueueEvents(&self, document: &Document, events: Vec<animation::CSSAnimationEvent>)
-        -> bool;
+    fn EnqueueEvents(&self, document: &Document, events: Vec<CSSAnimationEvent>) -> bool;
 }
 
 pub struct DocumentAnimationEngine {
@@ -30,28 +30,28 @@ impl Default for DocumentAnimationEngine {
 }
 
 impl IDocumentAnimationEngine for DocumentAnimationEngine {
-    fn Apply(&self, dom: &mut DOM, mutation: animation::DocumentMutation) -> bool {
+    fn Apply(&self, dom: &mut DOM, mutation: DocumentMutation) -> bool {
         match mutation {
-            animation::DocumentMutation::ApplyStyleBatch(samples) => {
+            DocumentMutation::ApplyStyleBatch(samples) => {
                 for sample in samples {
                     if dom.GetDocument().FindNodeById(sample.node_id).is_none() {
                         // A CSSTransition whose element left the Document
                         // before Style cancelled it (CSSAnimations::Cancel
                         // runs at the next style update): its sample has no
                         // element to apply to.
-                        if sample.cascade_origin == animation::AnimationCascadeOrigin::Transition {
+                        if sample.cascade_origin == AnimationCascadeOrigin::Transition {
                             dom.SetTransitionStyle(sample.node_id, sample.effect_id, Vec::new());
                             continue;
                         }
                         dom::error::invalid_argument("Animation target missing");
                     }
                     match sample.cascade_origin {
-                        animation::AnimationCascadeOrigin::Animation => dom.SetAnimationStyle(
+                        AnimationCascadeOrigin::Animation => dom.SetAnimationStyle(
                             sample.node_id,
                             sample.effect_id,
                             sample.declarations,
                         ),
-                        animation::AnimationCascadeOrigin::Transition => dom.SetTransitionStyle(
+                        AnimationCascadeOrigin::Transition => dom.SetTransitionStyle(
                             sample.node_id,
                             sample.effect_id,
                             sample.declarations,
@@ -63,7 +63,7 @@ impl IDocumentAnimationEngine for DocumentAnimationEngine {
                 // image request.
                 true
             }
-            animation::DocumentMutation::SetPropertyFlags(flags) => {
+            DocumentMutation::SetPropertyFlags(flags) => {
                 dom.GetDocumentMut().SetAnimationPropertyFlags(
                     flags
                         .into_iter()
@@ -79,11 +79,7 @@ impl IDocumentAnimationEngine for DocumentAnimationEngine {
     /// ScriptedAnimationController::EnqueueEvent schedules an animation
     /// frame. Events of a node no longer in the Document are dropped (its
     /// event target is gone).
-    fn EnqueueEvents(
-        &self,
-        document: &Document,
-        events: Vec<animation::CSSAnimationEvent>,
-    ) -> bool {
+    fn EnqueueEvents(&self, document: &Document, events: Vec<CSSAnimationEvent>) -> bool {
         let mut queued = false;
         for event in events {
             if document.FindNodeById(event.node_id).is_none() {

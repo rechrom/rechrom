@@ -1,6 +1,6 @@
-// The snapshot fixture decorates the same three engines across navigations.
+// The snapshot fixture decorates the same six engines across navigations.
 use paint::registry::pre_paint::*;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -8,6 +8,9 @@ use std::rc::Rc;
 pub(super) struct Calls {
     pub updates: Cell<usize>,
     pub resets: Cell<usize>,
+    pub propagation: RefCell<Vec<bool>>,
+    pub ancestor_clients: Cell<usize>,
+    pub scroll_checks: Cell<usize>,
 }
 
 struct Probe<T>(Rc<Calls>, T);
@@ -20,11 +23,18 @@ impl<T> Probe<T> {
     }
 }
 
-pub(super) fn assemble(calls: &[Rc<Calls>; 3]) -> PrePaintEngine {
+pub(super) fn assemble(calls: &[Rc<Calls>; 6]) -> PrePaintEngine {
     PrePaintEngine::new(
         Default::default(),
         Box::new(Probe(calls[0].clone(), PaintPropertyTreeBuilder)),
-        Box::new(Probe(calls[1].clone(), PaintInvalidator::default())),
+        Box::new(Probe(
+            calls[1].clone(),
+            PaintInvalidator::new(
+                Box::new(Probe(calls[3].clone(), ObjectPaintInvalidator)),
+                Box::new(Probe(calls[4].clone(), BoxPaintInvalidator::default())),
+                Box::new(Probe(calls[5].clone(), TableCellPaintInvalidator)),
+            ),
+        )),
         Box::new(Probe(calls[2].clone(), CullRectUpdater)),
     )
 }
@@ -95,6 +105,18 @@ impl ICullRectUpdater for Probe<CullRectUpdater> {
         self.1.ResetForDocument();
     }
 
+    fn HasScrolledEnough(
+        &self,
+        _: &FragmentPaintData,
+        _: Option<&PaintResources>,
+        _: Offset,
+    ) -> bool {
+        self.0.scroll_checks.set(self.0.scroll_checks.get() + 1);
+        // Request a refresh even at the initial offset to prove the caller
+        // uses this updater's decision.
+        true
+    }
+
     fn ShouldUseInfiniteCullRect(
         &self,
         fragment: &FragmentPaintData,
@@ -118,5 +140,99 @@ impl ICullRectUpdater for Probe<CullRectUpdater> {
         self.update();
         self.1
             .MapCullRect(input, old, root, from, to, expansion_ratio)
+    }
+}
+
+impl IObjectInvalidationEngine for Probe<ObjectPaintInvalidator> {
+    fn ResetForDocument(&mut self) {
+        self.reset();
+        self.1.ResetForDocument();
+    }
+
+    fn ComputeReason(
+        &self,
+        fragment: &FragmentPaintData,
+        input: &PaintInvalidationInput<'_>,
+    ) -> PaintInvalidationReason {
+        self.1.ComputeReason(fragment, input)
+    }
+
+    fn Invalidate(&mut self, fragment: &mut FragmentPaintData, reason: PaintInvalidationReason) {
+        self.update();
+        self.1.Invalidate(fragment, reason);
+    }
+
+    fn InvalidateClient(
+        &mut self,
+        fragment: &mut FragmentPaintData,
+        reason: PaintInvalidationReason,
+    ) {
+        assert_eq!(reason, PaintInvalidationReason::kLayout);
+        self.0
+            .ancestor_clients
+            .set(self.0.ancestor_clients.get() + 1);
+        self.1.InvalidateClient(fragment, reason);
+    }
+}
+
+impl IBoxInvalidationEngine for Probe<BoxPaintInvalidator> {
+    fn ResetForDocument(&mut self) {
+        self.reset();
+        self.1.ResetForDocument();
+    }
+
+    fn BeginPass(&mut self, root: &FragmentPaintData) {
+        self.1.BeginPass(root);
+    }
+
+    fn GeometryMatchesPrevious(&self, fragment: &FragmentPaintData) -> bool {
+        self.1.GeometryMatchesPrevious(fragment)
+    }
+
+    fn Background(
+        &self,
+        fragment: &FragmentPaintData,
+        input: &PaintInvalidationInput<'_>,
+    ) -> BackgroundInvalidation {
+        self.1.Background(fragment, input)
+    }
+
+    fn InvalidateBox(
+        &mut self,
+        fragment: &mut FragmentPaintData,
+        input: &PaintInvalidationInput<'_>,
+        reason: PaintInvalidationReason,
+        background: BackgroundInvalidation,
+    ) -> PaintInvalidationReason {
+        self.update();
+        self.1.InvalidateBox(fragment, input, reason, background)
+    }
+
+    fn FinishPass(&mut self) {
+        self.1.FinishPass();
+    }
+}
+
+impl ICellInvalidationEngine for Probe<TableCellPaintInvalidator> {
+    fn ResetForDocument(&mut self) {
+        self.reset();
+        self.1.ResetForDocument();
+    }
+
+    fn GeometryChanged(&self, _: &FragmentPaintData, _: Option<Offset>, _: Offset) -> bool {
+        self.update();
+        // Force a change on the first visit, before a previous size exists.
+        true
+    }
+
+    fn AncestorUpdate(&self, container: &FragmentPaintData) -> CellAncestorUpdate {
+        let update = self.1.AncestorUpdate(container);
+        self.0.propagation.borrow_mut().push(update.propagate);
+        // Request a client update at the terminal table even without a
+        // background. The parent must send it to the supplied object engine.
+        CellAncestorUpdate {
+            invalidate: !update.propagate,
+            ..update
+        }
     }
 }

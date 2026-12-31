@@ -24,6 +24,107 @@ pub(crate) unsafe fn js_throw_type_error(
     }
     JS_UNDEFINED
 }
+
+// V8 96550751177d src/init/bootstrapper.cc:2346-2354. Install only in
+// browser realms, leaving QuickJS's own poison pill and .arguments alone.
+pub unsafe fn JS_InstallLegacyFunctionCaller(ctx: *mut JSContext) -> i32 {
+    let get = JS_NewCFunction(ctx, Some(legacy_caller_get), c"get caller".as_ptr(), 0);
+    if JS_IsException(get) != 0 {
+        return -1;
+    }
+    let set = JS_NewCFunction(ctx, Some(legacy_caller_set), c"set caller".as_ptr(), 1);
+    if JS_IsException(set) != 0 {
+        JS_FreeValue(ctx, get);
+        return -1;
+    }
+    JS_DefinePropertyGetSet(
+        ctx,
+        (*ctx).function_proto,
+        crate::quickjs_atom::JS_ATOM_caller,
+        get,
+        set,
+        JS_PROP_CONFIGURABLE | JS_PROP_THROW,
+    )
+}
+
+// src/builtins/builtins-function.cc:274-278,307-329. Access is limited
+// to ordinary non-strict functions. Assignment leaves the accessor intact.
+unsafe fn is_sloppy_normal_function(value: JSValueConst) -> bool {
+    let b = JS_GetFunctionBytecode(value);
+    !b.is_null()
+        && (*b).js_mode & JS_MODE_STRICT as u8 == 0
+        && (*b).func_kind() as u32 == JS_FUNC_NORMAL
+        && (*b).has_prototype() != 0
+}
+
+unsafe fn legacy_caller_set(
+    ctx: *mut JSContext,
+    receiver: JSValueConst,
+    _argc: i32,
+    _argv: *mut JSValueConst,
+) -> JSValue {
+    if !is_sloppy_normal_function(receiver) {
+        return JS_ThrowTypeError(ctx, c"invalid property access".as_ptr());
+    }
+    JS_UNDEFINED
+}
+
+unsafe fn legacy_caller_get(
+    ctx: *mut JSContext,
+    receiver: JSValueConst,
+    _argc: i32,
+    _argv: *mut JSValueConst,
+) -> JSValue {
+    if !is_sloppy_normal_function(receiver) {
+        return JS_ThrowTypeError(ctx, c"invalid property access".as_ptr());
+    }
+    // src/builtins/accessors.cc:552-590,650-703. Find the innermost
+    // activation, then its caller. Inspect live frames without invoking JS.
+    // QuickJS realms do not share security tokens, so stay in this context.
+    if (*JS_GetFunctionBytecode(receiver)).realm != ctx {
+        return JS_NULL;
+    }
+    let mut found = false;
+    let mut frame = (*(*ctx).rt).current_stack_frame;
+    while !frame.is_null() {
+        if (*frame).js_mode & JS_MODE_BACKTRACE_BARRIER != 0 {
+            break;
+        }
+        let function = (*frame).cur_func;
+        frame = (*frame).prev_frame;
+        let b = JS_GetFunctionBytecode(function);
+        if !b.is_null() && (*b).realm != ctx {
+            break;
+        }
+        if !found {
+            found = JS_SameValue(ctx, function, receiver) != 0;
+            continue;
+        }
+        if b.is_null() {
+            // QuickJS records native forwarding frames for call/apply.
+            // Other native callbacks are boundaries, e.g. Array.map.
+            let apply = JSCFunctionType {
+                generic_magic: Some(js_function_apply),
+            };
+            if JS_IsCFunction(ctx, function, Some(js_function_call), 0) != 0
+                || JS_IsCFunction(ctx, function, apply.generic, 0) != 0
+                || JS_IsCFunction(ctx, function, Some(js_reflect_apply), 0) != 0
+            {
+                continue;
+            }
+            break;
+        }
+        if (*b).func_name == crate::quickjs_atom::JS_ATOM__eval_ {
+            continue;
+        }
+        if (*b).js_mode & JS_MODE_STRICT as u8 != 0 {
+            break;
+        }
+        return JS_DupValue(ctx, function);
+    }
+    JS_NULL
+}
+
 pub(crate) unsafe fn js_function_proto_fileName(ctx: *mut JSContext, this_val: JSValueConst) -> JSValue {
     let b = JS_GetFunctionBytecode(this_val);
     if !b.is_null() && (*b).has_debug() != 0 {

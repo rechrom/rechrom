@@ -68,11 +68,16 @@ pub trait IDocumentEngine: 'static {
     /// swapped out. Use this borrow directly, without borrowing arena().
     fn AppendStyleSheetTo(&self, document: &mut Document, sheet: CSSStyleSheet) -> DocumentEffects;
     /// Finish one external SVG use request. Failed loads have no markup.
-    fn DidLoadSVGResourceDocument(&self, url: &str, markup: Option<String>) -> LifecycleInvalidation;
-    fn ApplyAnimationMutation(&self, mutation: animation::DocumentMutation) -> DocumentEffects;
+    fn DidLoadSVGResourceDocument(
+        &self,
+        url: &str,
+        markup: Option<String>,
+    ) -> LifecycleInvalidation;
+    fn ApplyAnimationMutation(&self, mutation: animation_data::DocumentMutation)
+        -> DocumentEffects;
     fn EnqueueCSSAnimationEvents(
         &self,
-        events: Vec<animation::CSSAnimationEvent>,
+        events: Vec<animation_data::CSSAnimationEvent>,
     ) -> LifecycleInvalidation;
     fn ScrollEventTarget(&self, target_node_id: u64) -> Option<u64>;
     fn EnqueueScrollEventForScroller(&self, target_node_id: u64);

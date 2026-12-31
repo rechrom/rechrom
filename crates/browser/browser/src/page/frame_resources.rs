@@ -37,10 +37,6 @@ impl FrameDocument {
             document.Handle(),
             &environment,
         ));
-        document_resources::frame_fetch_context::InstallFrameFetchSecurity(
-            &resources,
-            document.Handle(),
-        );
         if !frame.Page().is_some_and(|page| page.has_style) {
             return resources;
         }
@@ -78,9 +74,9 @@ impl FrameDocument {
 
     /// The Document's fetcher connects to the Document's owners: parsed
     /// sheets commit into the Document's own CSSOM collection (as Blink's
-    /// Document owns its StyleEngine collection), lazy image candidates and
-    /// LayoutImage updates reach this Document, and the CSSOM and connected
-    /// resource discovery share the fetcher's referrer policy. Every hook is
+    /// Document owns its StyleEngine collection), LayoutImage updates reach
+    /// this Document, and CSSOM and connected resource discovery share
+    /// the fetcher's referrer policy. Every hook is
     /// bound to this Document: once its frame shows another Document, they
     /// do nothing.
     pub(super) fn ConnectResources(
@@ -126,17 +122,6 @@ impl FrameDocument {
     }
 
     pub(super) fn ConnectLayoutImages(self: &Rc<Self>, resources: &DocumentResourceFetcher) {
-        let lazy = Rc::downgrade(self);
-        resources.SetHTMLImageLazyMonitoring(Rc::new(move |node, monitored| {
-            let Some(doc) = lazy.upgrade() else {
-                return;
-            };
-            if monitored {
-                doc.lazy_image_nodes.borrow_mut().insert(node);
-            } else {
-                doc.lazy_image_nodes.borrow_mut().remove(&node);
-            }
-        }));
         // ImageLoader::UpdateLayoutObject and LayoutImage::ImageChanged:
         // ImageResourceContent completion updates the resident LayoutImage
         // which observes that exact content owner (LayoutImageResource keeps

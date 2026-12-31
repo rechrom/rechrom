@@ -13710,6 +13710,7 @@ pub struct DocumentTappedBadTarget {
 }
 
 mod serialization_attributes;
+pub use serialization_attributes::CssValueFromFontSizeNumber;
 
 mod temporal_input_shadow;
 

@@ -159,7 +159,10 @@ impl IDocumentEngine for DocumentEngine {
         LifecycleInvalidation::STYLE
     }
 
-    fn ApplyAnimationMutation(&self, mutation: animation::DocumentMutation) -> DocumentEffects {
+    fn ApplyAnimationMutation(
+        &self,
+        mutation: animation_data::DocumentMutation,
+    ) -> DocumentEffects {
         let mut dom = self.dom.borrow_mut();
         let invalidation = if self.components.animation.Apply(&mut dom, mutation) {
             LifecycleInvalidation::STYLE
@@ -175,7 +178,7 @@ impl IDocumentEngine for DocumentEngine {
 
     fn EnqueueCSSAnimationEvents(
         &self,
-        events: Vec<animation::CSSAnimationEvent>,
+        events: Vec<animation_data::CSSAnimationEvent>,
     ) -> LifecycleInvalidation {
         if self
             .components

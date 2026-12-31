@@ -525,27 +525,10 @@ impl<'d> StyleResolver<'d, '_> {
                     return;
                 }
                 "size" => {
-                    let size = value
-                        .trim()
-                        .parse::<i32>()
-                        .ok()
-                        .map(|value| value.clamp(1, 7));
-                    let keyword = match size {
-                        Some(1) => Some("x-small"),
-                        Some(2) => Some("small"),
-                        Some(3) => Some("medium"),
-                        Some(4) => Some("large"),
-                        Some(5) => Some("x-large"),
-                        Some(6) => Some("xx-large"),
-                        Some(7) => Some("xxx-large"),
-                        _ => None,
-                    };
-                    if let Some(keyword) = keyword {
-                        self.AddPresentationAttributeProperty(
-                            properties,
-                            CSSPropertyID::kFontSize,
-                            keyword,
-                        );
+                    if let Some(keyword) =
+                        dom::persistent_document::CssValueFromFontSizeNumber(value.as_bytes())
+                    {
+                        self.SetLonghandProperty(properties, CSSPropertyID::kFontSize, keyword);
                     }
                     return;
                 }

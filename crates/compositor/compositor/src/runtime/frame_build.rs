@@ -53,11 +53,8 @@ impl HostImplBServices for FrameBuildServices {
         )
     }
     fn ShouldRecordSubsampledMetric(&self, probability: f64) -> bool {
-        assert!((0.0..=1.0).contains(&probability));
-        let mut bytes = [0u8; 8];
-        getrandom::fill(&mut bytes).expect("native sampling entropy");
-        let uniform = (u64::from_ne_bytes(bytes) >> 11) as f64 / ((1u64 << 53) as f64);
-        uniform < probability
+        // cc/tiles/tile_manager.cc:1129,1272.
+        browser_tracing::metrics::ShouldRecordSubsampledMetric(probability)
     }
     fn CrashKey(&mut self, name: &str, value: HostCrashKeyValue) -> HostCrashKey {
         self.crash.SetCrashKey(name, value)

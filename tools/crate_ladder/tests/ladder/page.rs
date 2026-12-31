@@ -91,6 +91,24 @@ fn page_engine_slots_keep_supplied_instances() {
             "Rc<dyn document::engine::IDocumentEngine>",
             "Option<Rc<dyn PageStyle>>",
             "Option<Rc<dyn PageLayout>>",
+            "Box<dyn animation::IAnimationEngine>",
+        ],
+    );
+    check_slots(
+        &items("paint/prepaint/invalidation/invalidation/src/engine.rs"),
+        "PaintInvalidator",
+        &[
+            "Box<dyn IObjectInvalidationEngine>",
+            "Box<dyn IBoxInvalidationEngine>",
+            "Box<dyn ICellInvalidationEngine>",
+        ],
+    );
+    check_slots(
+        &items("animation/css/css_animations/src/engine.rs"),
+        "CSSAnimationEngine",
+        &[
+            "Box<dyn ICSSTransitionEngine>",
+            "Box<dyn ICompositorAnimationPlanningEngine>",
         ],
     );
     check_slots(
@@ -159,7 +177,13 @@ fn page_engine_modules_follow_the_assembly_tree() {
         ("│  │  └─ IDocumentScrollEngine", "DocumentScrollEngine"),
         ("│  │     └─ IScrollEventEngine", "ScrollEventEngine"),
         ("│  ├─ IStyleEngine", "DocumentStyleEngine"),
-        ("│  └─ ILayoutEngine", "LayoutEngine"),
+        ("│  ├─ ILayoutEngine", "LayoutEngine"),
+        ("│  └─ IAnimationEngine", "AnimationEngine"),
+        ("│     ├─ IAnimationTimelineEngine", "AnimationTimelineEngine"),
+        ("│     ├─ ICSSAnimationEngine", "CSSAnimationEngine"),
+        ("│     │  ├─ ICSSTransitionEngine", "CSSTransitionEngine"),
+        ("│     │  └─ ICompositorAnimationPlanningEngine", "CompositorAnimationPlanningEngine"),
+        ("│     └─ IWebAnimationEngine", "WebAnimationEngine"),
         ("├─ IPageLoaderEngine", "BrowserLoader"),
         ("├─ IPaintEngine", "PaintEngine"),
         ("├─ ICompositorEngine", "MainCompositor"),
@@ -229,6 +253,19 @@ fn document_packages_follow_the_assembly_tree() {
             graph[name].contains("html_parser"),
             name == "document_mutations",
             "{name}"
+        );
+        // FrameDocument owns animation sampling. Its document receives only values.
+        assert!(
+            !graph[name].contains("animation"),
+            "{name} selects the animation engine"
+        );
+        assert_eq!(
+            graph[name].contains("animation_data"),
+            matches!(
+                name,
+                "document" | "document_contracts" | "document_animation" | "animation_events"
+            ),
+            "animation values in {name}"
         );
         assert!(graph[parent].contains(name), "missing {parent} -> {name}");
         for (caller, deps) in &graph {

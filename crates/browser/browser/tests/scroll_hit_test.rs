@@ -77,7 +77,7 @@ fn fixture_with_options(body: &'static [u8], device_scale: f64, printing: bool) 
             height,
             device_scale,
             &mut pixels,
-            renderer_skia::PixelFormat::Rgba8888,
+            software_renderer::PixelFormat::Rgba8888,
             width as usize,
         )
         .unwrap();

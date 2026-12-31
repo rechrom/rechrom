@@ -327,6 +327,7 @@ pub(crate) fn spawn(
     font_render: platform::font::FontRenderSettings,
     raster: crate::MemoryAllocator,
     config: Config,
+    mut scheduler: crate::WindowScheduler,
     target: DisplayTarget,
     output: Output,
     source: Arc<LogicalBeginFrameSource>,
@@ -346,7 +347,10 @@ pub(crate) fn spawn(
                 target_id: 1,
                 ..Default::default()
             });
-            let result = run(initialize_thread, font_render, raster, config, target, output.clone(), source, receiver, reply);
+            let result = run(
+                initialize_thread, font_render, raster, config, scheduler.as_mut(),
+                target, output.clone(), source, receiver, reply,
+            );
             if let Err(error) = result {
                 (output.notify)(UserEvent::Fatal(crate::engine::FatalError::new(
                     "window-presentation",
@@ -378,7 +382,7 @@ fn display_timing(frame: BeginFrame) -> viz::FrameTiming {
 // a dedicated display thread the queued draw must already occupy a slot.
 // Every draw completes with either a real swap ACK or a skipped swap.
 fn scheduled_draw(
-    scheduler: &mut viz::DisplayScheduler<BeginFrame>,
+    scheduler: &mut dyn viz::IDisplaySchedulerEngine<BeginFrame>,
     frame: BeginFrame,
 ) -> DisplayWork {
     browser_tracing::instant(
@@ -399,7 +403,7 @@ fn scheduled_draw(
 // Renew demand only if the deadline closed with undrawn damage. An open
 // interval is rescheduled by the ACK itself and retains its original ID.
 fn release_swap_slot(
-    scheduler: &mut viz::DisplayScheduler<BeginFrame>,
+    scheduler: &mut dyn viz::IDisplaySchedulerEngine<BeginFrame>,
     surfaces: &SurfaceReadiness,
 ) -> bool {
     let throttled = !scheduler.CanDrawAndSwap();
@@ -446,6 +450,7 @@ fn run(
     font_render: platform::font::FontRenderSettings,
     raster: crate::MemoryAllocator,
     config: Config,
+    scheduler: &mut dyn viz::IDisplaySchedulerEngine<BeginFrame>,
     mut target: DisplayTarget,
     output: Output,
     source: Arc<LogicalBeginFrameSource>,
@@ -530,10 +535,6 @@ fn run(
         }
         Ok(())
     };
-    // Chromium keeps kAllowMultipleSwapsPerVsync feature-gated. Rechrom opts
-    // in explicitly at this application assembly point because Page and
-    // Display share physical BeginFrameIds and the typed swap ACK path below.
-    let mut scheduler = viz::DisplayScheduler::new(viz::PendingSwapParams::default(), false, true);
     let mut surfaces = SurfaceReadiness::default();
     // DisplayScheduler::current_begin_frame_args_ (its frame id).
     let mut current_begin_frame = viz::BeginFrameId::default();
@@ -671,7 +672,7 @@ fn run(
                     if let Some(frame) = scheduler.OnDisplayDamaged(damage_frame_id, Instant::now())
                     {
                         surfaces.did_schedule_draw();
-                        dispatch(scheduled_draw(&mut scheduler, frame))?;
+                        dispatch(scheduled_draw(scheduler, frame))?;
                     }
                 }
                 if all_surfaces_ready.is_some() {
@@ -692,7 +693,7 @@ fn run(
                 awaiting_damage = completion.as_ref().map(|_| timing.frame_time);
                 if let Some(previous) = scheduler.OnBeginFrameContinuation(frame, timing) {
                     surfaces.did_schedule_draw();
-                    dispatch(scheduled_draw(&mut scheduler, previous))?;
+                    dispatch(scheduled_draw(scheduler, previous))?;
                 }
                 // DisplayScheduler::OnBeginFrameContinuation ->
                 // UpdateHasPendingSurfaces (display_scheduler.cc:461-484) and
@@ -710,11 +711,10 @@ fn run(
                 // finished display frame (see the Prepare arm above).
                 surfaces.interaction_damage = false;
                 scheduler.OnPendingSurfacesChanged(surfaces.has_pending_surfaces(current_begin_frame));
-                let pending = scheduler.PendingFrame().unwrap();
-                scheduler.MarkPrepared(pending, true);
+                scheduler.DidPrepareFrame();
             }
             Ok(completion @ (Command::SwapSkipped | Command::Ack(_))) => {
-                let resume = release_swap_slot(&mut scheduler, &surfaces);
+                let resume = release_swap_slot(scheduler, &surfaces);
                 if let Command::Ack(id) = completion {
                     browser_tracing::instant(
                         "compositor",
@@ -732,7 +732,7 @@ fn run(
         if let Some(frame) = scheduler.TakeIfDrawDue(Instant::now()) {
             awaiting_damage = None;
             surfaces.did_schedule_draw();
-            dispatch(scheduled_draw(&mut scheduler, frame))?;
+            dispatch(scheduled_draw(scheduler, frame))?;
         }
         // Only the worker completes a scheduled draw. A Page waiting solely
         // for a possible new tree need not hold the host transaction open.
@@ -813,7 +813,7 @@ mod tests {
         let start = Instant::now();
         let interval = Duration::from_micros(16_667);
         let mut scheduler = viz::DisplayScheduler::new(viz::PendingSwapParams::default(), false, true);
-        let tick = |sequence_number: u32, scheduler: &mut viz::DisplayScheduler<BeginFrame>| {
+        let tick = |sequence_number: u32, scheduler: &mut dyn viz::IDisplaySchedulerEngine<BeginFrame>| {
             let frame_time = start + interval * sequence_number;
             let frame = BeginFrame::from(foundation::begin_frame::BeginFrameArgs {
                 source_id: 1,
@@ -849,6 +849,27 @@ mod tests {
         surfaces.did_schedule_draw();
         let _queued = scheduled_draw(&mut scheduler, last);
         assert!(!release_swap_slot(&mut scheduler, &surfaces));
+
+        // Hand off a live instance with an outstanding swap and a two-slot
+        // budget. Rebuilding the default scheduler loses both facts.
+        let params = viz::PendingSwapParams { max_pending_swaps: 2, ..Default::default() };
+        let mut selected = viz::DisplaySchedulerEngine::new(params, false, true);
+        selected.SetNeedsOneBeginFrame(true);
+        selected.DidSwapBuffers();
+        let mut options = crate::Options::without_script(None);
+        options.display_scheduler = Some(Box::new(selected));
+        let mut installed = options.take_display_scheduler();
+        let scheduler = installed.as_mut();
+        assert!(tick(9, scheduler).is_none());
+        assert!(scheduler.CanDrawAndSwap());
+        scheduler.DidPrepareFrame();
+        let queued = tick(10, scheduler).unwrap();
+        assert_eq!(queued.sequence_number, 9);
+        let _queued = scheduled_draw(scheduler, queued);
+        scheduler.OnDisplayDamaged(viz::BeginFrameId::default(), start + interval * 10);
+        assert!(!scheduler.CanDrawAndSwap());
+        assert!(!release_swap_slot(scheduler, &surfaces));
+        assert!(scheduler.CanDrawAndSwap());
     }
 
     #[test]

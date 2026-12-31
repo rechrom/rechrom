@@ -1,6 +1,6 @@
 //! CSSAnimations event delegates (css_animations.cc:3493-3517, 3688-3702).
 #![allow(non_snake_case)]
-use animation::{CSSAnimationEvent, CSSAnimationEventDetail};
+use animation_data::{CSSAnimationEvent, CSSAnimationEventDetail};
 use dom::persistent_document::{AnimationFrameEvent, AnimationFrameEventDetail};
 
 // Kept: embedders select CSS event construction independently of style sampling.

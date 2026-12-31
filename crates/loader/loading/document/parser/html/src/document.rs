@@ -152,7 +152,7 @@ fn IsVoidElement(name: &str) -> bool {
     )
 }
 
-// cpp: html/html_parser.cc:46-52
+// html_tree_builder.cc:830-857,939-976,1027-1030,1059-1077 (6c1d401f).
 fn ClosesParagraph(name: &str) -> bool {
     IsOneOf(
         name,
@@ -161,9 +161,15 @@ fn ClosesParagraph(name: &str) -> bool {
             "article",
             "aside",
             "blockquote",
+            "center",
+            "details",
+            "dialog",
+            "dir",
             "div",
             "dl",
             "fieldset",
+            "figcaption",
+            "figure",
             "footer",
             "form",
             "h1",
@@ -175,16 +181,20 @@ fn ClosesParagraph(name: &str) -> bool {
             "header",
             "hgroup",
             "hr",
+            "listing",
             "main",
             "menu",
             "nav",
             "ol",
             "p",
+            "plaintext",
             "pre",
             "search",
             "section",
+            "summary",
             "table",
             "ul",
+            "xmp",
         ],
     )
 }
@@ -1473,15 +1483,19 @@ impl<'a> DocumentTreeBuilder<'a> {
 
     // html_element_stack.cc:47-82,421-431,477-479.
     fn HasInScope(&self, name: &str) -> bool {
-        self.InScopeMatching(|_, node| node.IsHTMLElement(name))
+        self.InScopeMatching(None, |_, node| node.IsHTMLElement(name))
     }
 
     // html_element_stack.cc:421-431 InScope(Element*).
     fn NodeInScope(&self, target: usize) -> bool {
-        self.InScopeMatching(|entry, _| entry == target)
+        self.InScopeMatching(None, |entry, _| entry == target)
     }
 
-    fn InScopeMatching(&self, matches: impl Fn(usize, &DOMNode) -> bool) -> bool {
+    fn InScopeMatching(
+        &self,
+        boundary: Option<&str>,
+        matches: impl Fn(usize, &DOMNode) -> bool,
+    ) -> bool {
         for &entry in self.site_.OpenElements().iter().rev() {
             let node = self.site_.OwnerDocument().Node(entry);
             if matches(entry, node) {
@@ -1502,7 +1516,10 @@ impl<'a> DocumentTreeBuilder<'a> {
                 DOMNamespace::kSVG => IsOneOf(node.Name(), &["foreignObject", "desc", "title"]),
                 _ => false,
             };
-            if marker || node.Type() == DOMNodeType::kDocumentFragment {
+            if marker
+                || node.Type() == DOMNodeType::kDocumentFragment
+                || boundary.is_some_and(|name| node.IsHTMLElement(name))
+            {
                 return false;
             }
         }
@@ -1536,8 +1553,13 @@ impl<'a> DocumentTreeBuilder<'a> {
                 break;
             }
         }
-        // html_tree_builder.cc:654 ProcessFakePEndTagIfPInButtonScope.
-        if self.HasInScope("p") {
+        self.ProcessFakePEndTagIfPInButtonScope();
+    }
+
+    // html_tree_builder.cc:618-623,654. A button between the insertion
+    // point and the paragraph prevents the implied end tag.
+    fn ProcessFakePEndTagIfPInButtonScope(&mut self) {
+        if self.InScopeMatching(Some("button"), |_, node| node.IsHTMLElement("p")) {
             self.site_.PopUntil("p");
         }
     }
@@ -2003,8 +2025,11 @@ impl<'a> DocumentTreeBuilder<'a> {
                 self.CallTheAdoptionAgency("nobr");
             }
         }
-        if ClosesParagraph(&name) && self.HasInScope("p") {
-            self.site_.PopUntil("p");
+        if ClosesParagraph(&name)
+            && (name != "table"
+                || self.site_.OwnerDocument().GetCompatibilityMode() != CompatibilityMode::kQuirks)
+        {
+            self.ProcessFakePEndTagIfPInButtonScope();
         }
         if IsOneOf(&name, &["h1", "h2", "h3", "h4", "h5", "h6"]) {
             for heading in ["h1", "h2", "h3", "h4", "h5", "h6"] {

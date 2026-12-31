@@ -109,11 +109,13 @@ fn animation_property_flags_invalidate_style_only_when_changed() {
     let engine = DocumentEngine::default();
     let node_id = connected_div(&engine);
     let flags = || {
-        animation::DocumentMutation::SetPropertyFlags(vec![animation::AnimationPropertyFlags {
-            node_id,
-            transform: true,
-            opacity: false,
-        }])
+        animation_data::DocumentMutation::SetPropertyFlags(vec![
+            animation_data::AnimationPropertyFlags {
+                node_id,
+                transform: true,
+                opacity: false,
+            },
+        ])
     };
 
     let effects = engine.ApplyAnimationMutation(flags());

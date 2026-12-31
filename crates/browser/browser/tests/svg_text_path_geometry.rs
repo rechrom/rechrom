@@ -121,7 +121,7 @@ fn pixels(page: &Page) -> Vec<u32> {
         240,
         1.0,
         &mut pixels,
-        renderer_skia::PixelFormat::Rgba8888,
+        software_renderer::PixelFormat::Rgba8888,
         320,
     )
     .unwrap();

@@ -1,0 +1,8 @@
+[package]
+name = "document_timeline"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+animation_data = { path = "../animation_data" }
+browser_tracing = { path = "../../base/tracing" }

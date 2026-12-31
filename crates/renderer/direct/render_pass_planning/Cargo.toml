@@ -1,0 +1,11 @@
+[package]
+name = "render_pass_planning"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+cc_base = { path = "../../../compositor/cc_base" }
+gfx = { path = "../../../base/gfx" }
+render_contracts = { path = "../../render_contracts" }
+viz = { path = "../../../viz/viz" }
+viz_common = { path = "../../../viz/viz_common" }

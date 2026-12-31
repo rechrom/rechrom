@@ -44,7 +44,6 @@ pub(super) struct HTMLImageFetchContext {
     pub(super) security:
         RefCell<Option<Rc<dyn Fn() -> Arc<loader::network::fetch_policy::RawFetchSecurityContext>>>>,
     runner: RefCell<Option<Rc<dyn Fn(HTMLImageLoaderTask)>>>,
-    lazy_monitoring: RefCell<Option<Rc<dyn Fn(u64, bool)>>>,
     // Document::EnsureLazyLoadImageObserver: this Document's one observer.
     pub(super) lazy_load_observer: super::LazyLoadImageObserver,
     layout_update: RefCell<Option<Rc<dyn Fn(u64, image_resource::ImageResourceContentUpdate)>>>,
@@ -57,26 +56,15 @@ impl DocumentResourceFetcher {
     ) {
         *self.html_images.security.borrow_mut() = Some(security);
     }
-    /// LazyImageHelper::Start/StopMonitoring route to the Document's one
-    /// LazyLoadMediaObserver, after releasing all document/content borrows.
-    pub fn SetHTMLImageLazyMonitoring(&self, route: Rc<dyn Fn(u64, bool)>) {
-        *self.html_images.lazy_monitoring.borrow_mut() = Some(route);
-    }
     fn SetHTMLImageLazyMonitored(&self, node: u64, monitored: bool) {
         // LazyImageHelper::StartMonitoring / StopMonitoring
-        // (core/html/lazy_load_image_observer.cc).
+        // (core/loader/lazy_image_helper.cc:31-43).
         if monitored {
             self.html_images
                 .lazy_load_observer
                 .StartMonitoringNearViewport(node);
         } else {
             self.html_images.lazy_load_observer.StopMonitoring(node);
-        }
-        // R11: the Page's route is removed in wave 2, once the frame runs
-        // `UpdateLazyLoadIntersections`.
-        let route = self.html_images.lazy_monitoring.borrow().clone();
-        if let Some(route) = route {
-            route(node, monitored);
         }
     }
     pub fn SetHTMLImageLoaderTaskRunner(&self, runner: Rc<dyn Fn(HTMLImageLoaderTask)>) {
@@ -508,8 +496,7 @@ impl DocumentResourceFetcher {
                 self.deferred_images.borrow_mut().push(DeferredImage {
                     source: source.clone(),
                     url,
-                    referrer_policy: policy,
-                    request: Some(request),
+                    request,
                 });
                 loader.DoUpdateFromElement(&task, Some(content), active);
                 self.NotifyHTMLImageLoaderLayout(&loader);
@@ -627,31 +614,23 @@ impl DocumentResourceFetcher {
         }
         if loader.IsLazyDeferred() {
             loader.LoadDeferredImage();
+            // LazyLoadMediaObserver::LoadIfNearViewport unobserves the
+            // admitted element, even when its content is already shared.
+            self.html_images.lazy_load_observer.StopMonitoring(node_id);
         }
         let index = {
             let deferred = self.deferred_images.borrow();
             let contents = self.html_images.contents.borrow();
             deferred.iter().position(|image| {
-                let request = image.request.clone().unwrap_or_else(|| URLRequest {
-                    url: image.url.clone(),
-                    referrer_policy: image.referrer_policy,
-                    destination: RequestDestination::kImage,
-                    ..Default::default()
-                });
                 contents
-                    .get(&self.ImageRequestKey(&request))
+                    .get(&self.ImageRequestKey(&image.request))
                     .is_some_and(|(_, candidate)| Rc::ptr_eq(candidate, &content))
             })
         };
         let mut started = 0;
         if let Some(index) = index {
             let image = self.deferred_images.borrow_mut().remove(index);
-            let request = image.request.unwrap_or_else(|| URLRequest {
-                url: image.url.clone(),
-                referrer_policy: image.referrer_policy,
-                destination: RequestDestination::kImage,
-                ..Default::default()
-            });
+            let request = image.request;
             let (resource, content) = self.StartImageRequestWithReloadAndPolicy(
                 &image.source,
                 request,

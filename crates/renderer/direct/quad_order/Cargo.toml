@@ -1,0 +1,10 @@
+[package]
+name = "quad_order"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+gfx = { path = "../../../base/gfx" }
+cc_base = { path = "../../../compositor/cc_base" }
+viz = { path = "../../../viz/viz" }
+render_contracts = { path = "../../render_contracts" }

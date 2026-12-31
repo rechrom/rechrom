@@ -6,5 +6,5 @@ edition = "2021"
 
 [dependencies]
 animation_events = { path = "../animation_events" }
-animation = { path = "../../../../animation" }
+animation_data = { path = "../../../../animation/animation_data" }
 dom = { path = "../../../../dom/dom" }

@@ -5,5 +5,5 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
-animation = { path = "../../../../animation" }
+animation_data = { path = "../../../../animation/animation_data" }
 dom = { path = "../../../../dom/dom" }

@@ -1465,7 +1465,7 @@ impl PaintEngine {
             else {
                 return false;
             };
-            prepaint::CullRectUpdater::HasScrolledEnough(
+            self.pre_paint.HasScrolledEnough(
                 &scroller,
                 scroller.DocumentResources().map(|resources| &**resources),
                 offset,

@@ -49,7 +49,7 @@ URL / input
                                                   (cc main side: PaintArtifactCompositor, LayerTreeHost, commit)
   -> Compositor  compositor, compositor_*        (cc impl side: layers, tiles, raster scheduling, draw)
   -> Viz         viz                 (surface aggregation, display scheduling)
-  -> Renderer    renderer, renderer_skia
+  -> Renderer    renderer (facade) over occlusion and direct_renderer, with software_renderer
   -> host render target / display
 ```
 
@@ -69,10 +69,10 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | `loader/` | `loader`, `page_contracts`, `page`, `frame_contracts`, `frame`, `loader_contracts`, `load_loop`, `document_state`, `document_loader`, `parser_contracts`, `document_parser`, `html_parser`, `dom_parser`, `html`, `html_scanner`, `tokenizer`, `html_input`, `html_tokens`, `xml_parser`, `resources`, `resource_load`, `document_fetch`, `fetcher`, `url_loader`, `data_url`, `file_url`, `cors`, `http_client`, `http_exchange`, `xhr_contracts`, `xhr`, `transport`, `websocket`, `native_websocket`, `cookies`, `filename`, `decode_jobs`, `decoder`, `image_codec`, `avif_decoder`, `image_decoders` |
 | `dom/` | `dom`, `dom_node`, `cssom`, `css_parser` |
 | `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |
-| `viz/` | `viz`, `viz_common` |
-| `renderer/` | `renderer`, `renderer_skia` |
+| `viz/` | `viz`, `surface_store`, `display_damage`, `aggregator`, `frame_resolution`, `display_scheduler`, `surface_data`, `viz_common` |
+| `renderer/` | `renderer`, `render_contracts`, `occlusion`, `direct_renderer`, `render_pass_planning`, `quad_order`, `software_renderer`, `software_contracts`, `picture_playback`, `pass_filters`, `video_sampling` |
 | `interaction/` | Interaction packages |
-| `animation/` | core/animation |
+| `animation/` | `animation`, `document_timeline`, `web_animations`, `animation_data`, `css/{css_animations,transitions,compositor_planning,playback}` |
 | `text/` | `font_engine`, `text_break`, `web_font_base`, `web_font` |
 | `script/` | `javascript`, `script_runner`, `quickjs`, `quickjs_tools`, `wasm_engine`, `webapi/*` |
 | `graphics/` | `raster`, `canvas/*`, `gpu/*` |
@@ -248,7 +248,7 @@ document thread and pushes its artifact inside `ProxyMain::BeginMainFrame`; no
 | 6 | Layerize → Compositor | `layerize::commit` (the ProxyMain side is `layerize::host`; commit deferral is `ProxyMain::Start/StopDeferringCommits`): impl → main `BeginMainFrame` with impl deltas as values; main → impl `ReadyToCommit(CommitState)` or `BeginMainFrameAborted`; impl `FinishCommit` pushes dirty main-layer and animation properties through the push-target traits. The impl side takes the ProxyMain → ProxyImpl tasks through one door, `compositor::CompositorEngine::RunMainThreadTask(MainToImplTask)` (`NotifyReadyToCommit`, `BeginMainFrameAborted`, ...), and posts `ImplToMainTask`s on the `to_main` queue it was built with. | `CommitState` moved (cc property trees as a value inside it); main layers stay on main and are borrowed through `ThreadUnsafeCommitState` while main is parked (`ProtectedCommitLease`, `CompletionEvent`); display lists and paint records share their existing `Arc`. `compositor` may use only `layerize_commit` (re-exported to the Page as `layerize::commit`); no Layerize package depends on `compositor`. |
 | 7 | Compositor → Viz | `CompositorEngine::BeginFrame(BeginFrameArgs)` and `Poll()` return a `CompositorOutput` that may carry the moved `compositor::frame::CompositorFrameSubmission` (a `CompositorFrame { metadata, render_pass_list, resource_list }` with its `LocalSurfaceId`), plus frame-scoped raster read leases; Viz returns `FrameSubmission` with returned resources, and the frame's owner feeds acknowledgement, presentation feedback and returned resources back through `Apply(CompositorMutation::{DidReceiveCompositorFrameAck, DidPresentCompositorFrame, ReclaimResources})`. | Frame moved. |
 | 8 | Viz → Renderer | `Aggregate(DeviceRect, &[SurfacePlacement]) -> VizOutput` (an `AggregatedFrame` of `AggregatedRenderPass`es). | Aggregate moved. |
-| 9 | Renderer → display | `HostOutput::Render(&mut VizOutput, B::Target) -> (RenderUpdate, B::Target)`; backend injected through `DirectRendererBackend`. | Borrowed host render target; the host presents. |
+| 9 | Renderer → display | `IRendererEngine<T>::Render(&mut VizOutput, T) -> io::Result<(RenderUpdate, T)>` with injected occlusion and direct renderer. | The host presents the returned target. |
 
 Besides the Proxy tasks, the document thread posts input tasks to the
 compositor thread: requests for the impl input handler (injected scrollbar
@@ -347,7 +347,7 @@ image_decoders    platform/image-decoders: codecs only
 `PageRendering::new` accepts the initial `DocumentEngines`, a boxed
 `PageLoader`, optional paint, compositor and `InteractionModule` instances.
 Keep assembly in `browser/src/page/page_rendering.rs` and the initial document,
-style and layout group in `page/document_engines.rs`. The application and
+style, layout and animation group in `page/document_engines.rs`. The application and
 `PageRendering::default_in` use the same constructor.
 
 The packages under `browser/document/` assemble the resident document.
@@ -362,11 +362,14 @@ through the supplied inert HTML parser or optional XML engine. Check XML
 availability before allocation. For XML only the root target installs the frame
 parser. Static external SVG use resources follow the document's selected
 detached parser after the fetcher validates the response.
-A streaming stylesheet goes through the same selected mutation
-service using the parser's mutable Document borrow. Never reborrow the swapped-out facade.
+A streaming stylesheet goes through the same selected mutation service
+using the parser's mutable Document borrow. Never reborrow the swapped-out
+facade.
 `DocumentAnimationEngine::new(events)` filters missing targets before
-asking `animation_events` to create each record. The scroll engine shares
-its selected `scroll_events` policy across documents. Keep both queues
+asking `animation_events` to create each record. The frame owns the animation
+timeline and effects. Document packages depend on `animation_data` for the
+samples and events it delivers. The scroll engine shares its selected
+`scroll_events` policy across documents. Keep both queues
 in `DocumentScrollEngine` and preserve the original scroller for paint
 even when the event targets the Document. Layout reports clamping and
 anchoring through `Scroll().TakeScrollEventTargets()`. Release the Layout
@@ -567,6 +570,12 @@ an embedder service.
 capabilities at compile time. Style re-exports the registry through
 `style_model`. Animation uses the same selection for CSS effects only.
 Script animations keep their timeline, sampling and cascade.
+`DocumentEngines` moves the selected `IAnimationEngine` into the first
+Document. Commits, child frames and animated SVG images use `for_document`
+to retain the selection with independent state. The animation base selects
+the clock, CSS and Web Animations. CSS selects transitions and compositor
+planning. The cc animation engine executes installed models. See
+[`animation/README.md`](crates/animation/README.md).
 The parser, rule sets, cascade, computed
 values and CSSOM share that selection. Assign each canonical ID once in
 `css_modules!` and group shorthands with the longhands they expand to.
@@ -842,8 +851,8 @@ internal.
   algorithms. It does not parse CSS, fetch resources, record final paint
   commands, raster or present.
 
-**Paint**: `prepaint` (core/paint PrePaint: property trees, coordinates,
-culling, invalidation, retained-state proofs) → `paint_walk`
+**Paint**: [PrePaint](crates/paint/prepaint/README.md) (property trees,
+coordinates, culling, invalidation and retained-state proofs) → `paint_walk`
 (PaintLayerPainter, paint order, phases, culling; dispatch by object type) →
 the painter family crates (`paint_painter_box`, `_inline`, `_text`, `_table`,
 `_svg`, `_forms`, `_replaced`, `_mathml`), over `paint_painter_base` (core/paint painter infrastructure: PaintInfo,
@@ -870,7 +879,14 @@ PrePaint and drops document caches while preserving the selected engines.
 `PrePaintEngine::new` takes the allocator and boxed `IPaintPropertyTreeBuilder`,
 `IPaintInvalidator` and `ICullRectUpdater` instances. The walk owns the Layout
 leases and live property store. Its fragment visits borrow those components,
-including retained updates and the special-paint cull override.
+including retained updates and the special-paint cull override. Scroll
+admission asks the same updater whether the scroll requires a new cull.
+The `prepaint` package selects `paint_properties`, `culling` and `invalidation`.
+Only `PaintInvalidator::new` assembles `IObjectInvalidationEngine`,
+`IBoxInvalidationEngine` and `ICellInvalidationEngine`. It applies cell
+ancestor changes through the selected object engine and resets all three
+children in place. Shared visit data lives in `prepaint_data` and
+`invalidation_data`.
 The walk and cross-family calls dispatch through the registry. Calls
 inside one Blink painter family stay direct. Box controls fragment traversal
 and dispatches text, text-combine and forced-color backplates to Text.
@@ -1281,8 +1297,13 @@ new adapter name or module fails it.
   activation gate commits without blocking impl input/display or impl-only
   tile coverage.
 
-**Viz** (`viz`): surface manager → aggregator (`Aggregate`) → display
-scheduling. The frame values are the value root `viz_common`
+**[Viz](crates/viz/README.md)** (`viz`) accepts a Surface engine and an
+aggregation engine. Only `surface_store` selects `display_damage`. Only
+`aggregator` selects `frame_resolution`. Both branches borrow live
+frame data through `surface_data`. A copy uses the same selected resolver
+with isolated aggregation history. The window presentation sequence
+owns its `display_scheduler` instance independently of the display thread.
+The frame values are the value root `viz_common`
 (components/viz/common: quads, render passes, frame metadata, surface ids,
 transferable/returned resources and shared-image values, CopyOutputRequest,
 LatencyInfo); cc fills them, Viz and the renderer read them. The ui/gfx
@@ -1299,16 +1320,25 @@ until those viz values move below cc_paint, `compositor_tree` and
 and swap acknowledgements; output is a validated aggregate and swap decision.
 Pure state and logic: no Skia, window, IOSurface, GPU or OS dependency.
 
-**Renderer** (`renderer`, `renderer_skia`): `HostOutput::Render` → occlusion
-culling → `DirectRenderer::DrawFrame` (damage, allocation requirements,
-clipping, BSP ordering) → injected backend. `renderer` never reads backend
-pixel maps, never depends on Skia, Raster or a native window, and never drives
-Page, DOM, Style, Layout or Paint backward. `renderer_skia` implements the
-backend with the translated SoftwareRenderer: CPU pass backings, Canvas
-execution, sampling/blending/filters, Picture playback, writing into a
-borrowed CPU target. Its dependency on `renderer` is one-way; Page constructs
-and injects it. No GPU backend exists yet. Native surface allocation and
-swap/present are host responsibilities.
+**[Renderer](crates/renderer/README.md)**. The display supplies one
+`IOcclusionEngine` and one `IDirectRendererEngine<T>` to `RendererEngine::new`.
+Validate the target before culling the borrowed aggregate in place.
+`DirectRendererEngine::new` takes settings, a `RendererBackend`, an
+`IRenderPassPlanningEngine` and an `IQuadOrderEngine`. It decides which passes
+need backings and when to skip, draw or abort. The planner computes each
+backing requirement once and derives scissors from damage. The quad walk
+owns sorting contexts and BSP traversal. The platform and backend share
+`render_contracts`. Software-only inputs and bitmaps live in `software_contracts`.
+`SoftwareRenderer::new` takes an `IPicturePlaybackEngine`, an
+`IRenderPassFilterEngine` and an `IVideoSamplingEngine`. The backend owns
+the output target, pass backings, draw queue and Canvas state. The display
+gives Picture playback the same font settings as Raster. The filter engine
+retains backdrop pixels until eviction, visibility loss or abort. Both
+ordinary and bypassed video draws lend the original lease to the sampler.
+The management crates never depend on Skia, Raster or native windows
+and never drive Page, DOM, Style, Layout or Paint backward. Each copy uses
+its own renderer. Native surface allocation and presentation stay with the
+host. No GPU playback backend exists yet.
 
 ### 1.4 Side engines
 

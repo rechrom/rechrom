@@ -2,7 +2,8 @@
 // example and only relay to origins explicitly chosen by its operator.
 import http from 'node:http';
 import { subscribe } from 'node:diagnostics_channel';
-import { createReadStream, existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -46,9 +47,30 @@ async function listen(server, port) {
   });
   return 'http://127.0.0.1:' + server.address().port;
 }
-function file(res, name, type) {
-  res.setHeader('Content-Type', type);
-  pipeline(createReadStream(resolve(site, name)), res, () => {});
+async function file(req, res, name, type) {
+  // Revalidate stable SDK URLs on each visit. Use the same open file for
+  // metadata and bytes across a rebuild that replaces the file by rename.
+  let handle;
+  try {
+    handle = await open(resolve(site, name));
+    const { ino, size, mtimeNs, ctimeNs } = await handle.stat({ bigint: true });
+    const tag = `"${ino}-${size}-${mtimeNs}-${ctimeNs}"`;
+    res.setHeader('Content-Type', type);
+    res.setHeader('Cache-Control', 'private, no-cache');
+    res.setHeader('ETag', 'W/' + tag);
+    // If-None-Match uses weak comparison on GET and HEAD (RFC 9110 §13.1.2).
+    const validators = req.headers['if-none-match'];
+    if (validators === '*' || validators?.split(',').some(v => v.trim().replace(/^W\//, '') === tag))
+      return res.writeHead(304).end();
+    res.setHeader('Content-Length', String(size));
+    if (req.method === 'HEAD') return res.end();
+    pipeline(handle.createReadStream(), res, () => {});
+    handle = undefined; // the stream now owns the handle
+  } catch (error) {
+    res.writeHead(error.code === 'ENOENT' ? 404 : 500).end();
+  } finally {
+    await handle?.close();
+  }
 }
 
 // With no arguments, a second loopback origin makes the demo reproducible
@@ -57,7 +79,7 @@ let fixture;
 let url = values.url;
 if (!url) {
   fixture = http.createServer((req, res) => {
-    if (req.url === '/welcome.html') return file(res, 'welcome.html', 'text/html');
+    if (req.url === '/welcome.html') return file(req, res, 'welcome.html', 'text/html');
     res.writeHead(404).end();
   });
   url = (await listen(fixture, 0)) + '/welcome.html';
@@ -112,10 +134,10 @@ const server = http.createServer({ maxHeaderSize: 65536, headersTimeout: 10000,
     return res.end(home);
   }
   const name = files.get(req.url);
-  if (!name || !existsSync(resolve(site, name))) return res.writeHead(404).end();
+  if (!name) return res.writeHead(404).end();
   const type = name.endsWith('.html') ? 'text/html' : name.endsWith('.css') ? 'text/css'
     : name.endsWith('.wasm') ? 'application/wasm' : 'text/javascript';
-  file(res, name, type);
+  file(req, res, name, type);
 });
 server.maxConnections = 1024;
 const address = await listen(server, Number(values.port));
