@@ -974,8 +974,15 @@ impl LocalFrame {
                     environment.canvas_draw_element_enabled,
                     foundation::RuntimeEnabledFeatures::ElementCanvasTransformEnabled(),
                 );
-            document.borrow_mut().GetDocumentMut().BindDOMWindow();
-            document.borrow().GetDocument().SetLifecycleActive(true);
+        }
+        // A static child inherits policy from the replaced Document and
+        // never passes through the parent-driven navigation constructor.
+        // All Documents must be active before the StyleEngine attaches.
+        {
+            let mut owner = document.borrow_mut();
+            let doc = owner.GetDocumentMut();
+            doc.BindDOMWindow();
+            doc.SetLifecycleActive(true);
         }
         if let Some(engine) = &style {
             engine.Attach(&page, &document, &view, main);

@@ -60,9 +60,9 @@ impl LocalFrame {
     /// Document::ExecuteJavaScriptUrls (document.cc:9758-9773): the queued
     /// URLs run in order in the Document's Window; a URL that detached the
     /// frame ends the task.
-    pub(super) fn ExecuteJavaScriptUrls(self: &Rc<Self>) {
+    pub(super) fn ExecuteJavaScriptUrls(self: &Rc<Self>) -> io::Result<()> {
         let Some(doc) = self.CurrentDocument() else {
-            return;
+            return Ok(());
         };
         let urls = doc
             .document
@@ -70,37 +70,33 @@ impl LocalFrame {
             .GetDocument()
             .TakePendingJavaScriptUrls();
         for pending in urls {
-            self.ExecuteJavaScriptURL(&doc, &pending.url);
+            self.ExecuteJavaScriptURL(&doc, &pending.url)?;
             if self.state.Lifecycle().GetState()
                 != dom::frame_lifecycle::FrameLifecycleState::Attached
             {
                 break;
             }
         }
+        Ok(())
     }
 
     /// ScriptController::ExecuteJavaScriptURL (script_controller.cc) in the
     /// Window of `doc`, the frame's Document when the URL was queued.
-    fn ExecuteJavaScriptURL(self: &Rc<Self>, doc: &Rc<FrameDocument>, url: &str) {
+    fn ExecuteJavaScriptURL(self: &Rc<Self>, doc: &Rc<FrameDocument>, url: &str) -> io::Result<()> {
         // A navigation that replaced the Document drops the URL with it
         // (DocumentLoader commit cancels the old Document's task).
         if !self
             .CurrentDocument()
             .is_some_and(|current| Rc::ptr_eq(&current, doc))
         {
-            return;
+            return Ok(());
         }
         // The Document's Window. An initial empty Document (the main
         // frame's or a child frame's) gets its Window here if script never
         // reached it before (LocalWindowProxy::Initialize); a Page without
         // script has none and cannot execute the URL.
-        let window = match self.EnsureDomWindow(doc) {
-            Ok(Some(window)) => window,
-            Ok(None) => return,
-            Err(error) => {
-                eprintln!("rechrom-javascript-url-error\tWindow: {error}");
-                return;
-            }
+        let Some(window) = self.EnsureDomWindow(doc)? else {
+            return Ok(());
         };
         let had_navigation_before = self.Loader().HasProvisionalNavigation();
 
@@ -120,7 +116,7 @@ impl LocalFrame {
             .AllowInlineNavigation(&decoded, CSPWorld::Main, Default::default())
             .allowed
         {
-            return;
+            return Ok(());
         }
         let source: Vec<u16> = decoded
             .get("javascript:".len()..)
@@ -165,30 +161,34 @@ impl LocalFrame {
         // The task's microtask checkpoint.
         window.PerformMicrotaskCheckpoint();
 
-        // If executing script removed this frame, its Document is not
-        // replaced.
-        if self.state.Lifecycle().GetState()
-            != dom::frame_lifecycle::FrameLifecycleState::Attached
-        {
-            return;
-        }
-        // A navigation begun by the script wins over its return value.
-        if !had_navigation_before && self.Loader().HasProvisionalNavigation() {
-            return;
-        }
+        // ScriptController::ExecuteJavaScriptURL, script_controller.cc:
+        // 270–301. Script or its microtasks can remove the frame, replace
+        // the Document, start navigation or schedule a form submission.
         let Some(result) = string_result else {
-            return;
+            return Ok(());
         };
-        // A string result replaces the Document (CreateWebNavigationParams
-        // ToCloneDocument, FillStaticResponse("text/html"), CommitNavigation
-        // with CommitReason::kJavascriptUrl). The loader's static commit
-        // (loader::document_loader::StaticDocumentCommit::ForJavaScriptURL,
-        // LoaderEngine::BeginStaticDocumentCommit / CommitStaticDocument) is
-        // not yet driven by the frame; the current Document stays.
-        browser_tracing::instant(
-            "loader",
-            "JavaScriptURL.ReplaceDocumentUnsupported",
-            &[("result_length", result.len() as f64)],
-        );
+        if !window.IsCurrent()
+            || self.state.Lifecycle().GetState()
+                != dom::frame_lifecycle::FrameLifecycleState::Attached
+            || !self
+                .CurrentDocument()
+                .is_some_and(|current| Rc::ptr_eq(&current, doc))
+        {
+            return Ok(());
+        }
+        if !had_navigation_before
+            && (self.Loader().HasProvisionalNavigation()
+                || !doc.pending_form_submissions.borrow().is_empty()
+                || self.Page().is_some_and(|page| {
+                    page.InteractionEngine().is_some_and(|engine| {
+                        engine.HasPendingFormSubmissions(self.state.Identity())
+                    })
+                }))
+        {
+            return Ok(());
+        }
+        let source = doc.document.borrow().GetDocument().RootHandle();
+        self.Loader()
+            .CommitJavaScriptURL(source, result, window.credentialless)
     }
 }

@@ -30,6 +30,12 @@ pub trait IFrameLoaderEngine: 'static {
     fn EnableDiagnosticReadAhead(&self, scripting: bool);
     fn StartNavigation(&self, navigation: ProvisionalNavigation);
     fn CommitNavigation(&self, request: URLRequest, budget: DocumentLoadBudget) -> io::Result<()>;
+    fn CommitJavaScriptURL(
+        &self,
+        source: dom::Node,
+        result: Rc<[u16]>,
+        credentialless: bool,
+    ) -> io::Result<()>;
     fn ParseSuppliedDocument(
         &self,
         source: &str,
@@ -99,6 +105,15 @@ impl IFrameLoaderEngine for FrameLoader {
     #[inline]
     fn CommitNavigation(&self, request: URLRequest, budget: DocumentLoadBudget) -> io::Result<()> {
         FrameLoader::CommitNavigation(self, request, budget)
+    }
+    #[inline]
+    fn CommitJavaScriptURL(
+        &self,
+        source: dom::Node,
+        result: Rc<[u16]>,
+        credentialless: bool,
+    ) -> io::Result<()> {
+        FrameLoader::CommitJavaScriptURL(self, source, result, credentialless)
     }
     #[inline]
     fn ParseSuppliedDocument(

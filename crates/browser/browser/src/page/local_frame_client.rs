@@ -84,11 +84,9 @@ impl loader::LocalFrameClient for LocalFrameClientImpl {
         Ok(installation)
     }
 
-    fn DidCommitNavigation(
-        &self,
-        url: &str,
-        loader: &Rc<loader::document_loader::DocumentLoaderNavigationState>,
-    ) {
+    fn DidCommitNavigation(&self, commit: &LoaderCommitRequest) {
+        let url = commit.url.as_str();
+        let loader = &commit.owners.navigation;
         let Some(frame) = self.Frame() else {
             return;
         };
@@ -99,12 +97,16 @@ impl loader::LocalFrameClient for LocalFrameClientImpl {
         // committed token and URL, its fetch context's URL and the Window's
         // location (the Document's origin was selected at its creation and
         // stays).
-        runtime.CommitNavigationDocumentURL(url);
-        runtime
-            .document
-            .borrow_mut()
-            .GetDocumentMut()
-            .SetDocumentURL(url.to_owned());
+        // CreateWebNavigationParamsToCloneDocument keeps the previous
+        // DocumentToken and URL. Its policy snapshot already installed both.
+        if !commit.reason.IsReplacement() {
+            runtime.CommitNavigationDocumentURL(url);
+            runtime
+                .document
+                .borrow_mut()
+                .GetDocumentMut()
+                .SetDocumentURL(url.to_owned());
+        }
         let window = runtime.Window();
         if let Some(window) = &window {
             window.SetURL(url.to_owned());
@@ -154,6 +156,12 @@ impl loader::LocalFrameClient for LocalFrameClientImpl {
                     );
                 }
             }
+        }
+        // A replacement notifies local observers (render_frame_impl.cc:
+        // 4201–4219) without dispatching a second browser navigation.
+        if commit.reason.IsReplacement() {
+            frame.ScheduleVisualUpdate();
+            return;
         }
         // LocalFrameClient::DispatchDidCommitLoad.
         use browser_tracing::timeline as tl;
@@ -727,56 +735,27 @@ impl FrameTree {
         // FramesInTreeOrder starts at the main frame.
         for frame in self.FramesInTreeOrder().into_iter().skip(1) {
             let _frame = browser_tracing::timeline::enter(frame.state.Identity(), self.root);
-            // Document::ExecuteJavaScriptUrls, the frame's kNetworking task.
-            if frame.HasPendingJavaScriptUrls() {
-                frame.ExecuteJavaScriptUrls();
-            }
-            let loader = frame.Loader().clone();
-            // A frame's DocumentLoader keeps advancing from the provisional
-            // navigation's start (FrameLoader::StartNavigation) through its
-            // response and commit (DocumentLoader::CommitNavigation) to the
-            // load's end: the network loader delivers to it whether or not a
-            // Document has committed yet. BeginProvisionalNavigation takes
-            // the provisional entry and PrepareForDocumentNavigation clears
-            // the committed flag, so between the request and the commit only
-            // FrameLoader::IsLoading says the navigation is in flight;
-            // without it the child's response is never consumed and the
-            // frame (and its parent's load event) never completes.
-            let navigating = loader.HasProvisionalNavigation() || loader.IsLoading();
-            let active = navigating || loader.Query().HasCommittedDocument();
-            if active {
-                let result = loader.RunTaskTurn(milliseconds);
-                if let Err(error) = result {
-                    // A child frame's failed load is that frame's, never the
-                    // Page's: DocumentLoader::LoadFailed / FrameLoader::
-                    // DidFailNavigation (document_loader.cc,
-                    // frame_loader.cc) stop only this frame's loaders and
-                    // report through its LocalFrameClient, and the browser
-                    // commits an error page into that frame alone. A
-                    // navigation failure is already recorded and reported by
-                    // the FrameLoader (RecordFailure); any other failure of
-                    // the turn stops the frame's loading here.
-                    browser_tracing::instant_with_text(
-                        "navigation",
-                        "ChildFrameLoadFailed",
-                        &error.to_string(),
-                        &[],
-                    );
-                    if loader.HasProvisionalNavigation() || loader.IsLoading() {
-                        loader.StopAllLoaders();
-                        frame.Client().WebClient().borrow_mut().DidFail(&error.to_string());
-                    }
+            if let Err(error) = frame.RunChildLoaderTaskTurn(milliseconds) {
+                let loader = frame.Loader();
+                // A child frame's failed load is that frame's, never the
+                // Page's: DocumentLoader::LoadFailed / FrameLoader::
+                // DidFailNavigation (document_loader.cc,
+                // frame_loader.cc) stop only this frame's loaders and
+                // report through its LocalFrameClient, and the browser
+                // commits an error page into that frame alone. A
+                // navigation failure is already recorded and reported by
+                // the FrameLoader (RecordFailure); any other failure of
+                // the turn stops the frame's loading here.
+                browser_tracing::instant_with_text(
+                    "navigation",
+                    "ChildFrameLoadFailed",
+                    &error.to_string(),
+                    &[],
+                );
+                if loader.HasProvisionalNavigation() || loader.IsLoading() {
+                    loader.StopAllLoaders();
+                    frame.Client().WebClient().borrow_mut().DidFail(&error.to_string());
                 }
-            }
-            // ImageLoader::UpdateFromElement (image_loader.cc:616-676)
-            // also runs after load. LoaderEngine::Advance no longer drives
-            // resources then. Give this Document the same bounded resource
-            // turn as the main frame, without polling twice on a commit.
-            if !navigating && frame.CurrentDocument().is_some_and(|doc| doc.HasPendingResources()) {
-                loader.Client().UpdateDocumentResources(1, false)?;
-            }
-            if let Some(window) = frame.DomWindow() {
-                window.RunTaskTurn(milliseconds);
             }
         }
         Ok(())
@@ -784,6 +763,47 @@ impl FrameTree {
 }
 
 impl LocalFrame {
+    fn RunChildLoaderTaskTurn(self: &Rc<Self>, milliseconds: f64) -> io::Result<()> {
+        if self.HasPendingJavaScriptUrls() {
+            let generation = self.generation.get();
+            self.ExecuteJavaScriptUrls()?;
+            // A replacement already drove its own loader and resources.
+            // Pending external scripts resume on the next frame task.
+            if self.generation.get() != generation
+                || self.state.Lifecycle().GetState()
+                    != dom::frame_lifecycle::FrameLifecycleState::Attached
+            {
+                return Ok(());
+            }
+        }
+        let loader = self.Loader();
+        // A frame's DocumentLoader keeps advancing from the provisional
+        // navigation's start (FrameLoader::StartNavigation) through its
+        // response and commit (DocumentLoader::CommitNavigation) to the
+        // load's end: the network loader delivers to it whether or not a
+        // Document has committed yet. BeginProvisionalNavigation takes
+        // the provisional entry and PrepareForDocumentNavigation clears
+        // the committed flag, so between the request and the commit only
+        // FrameLoader::IsLoading says the navigation is in flight;
+        // without it the child's response is never consumed and the
+        // frame (and its parent's load event) never completes.
+        let navigating = loader.HasProvisionalNavigation() || loader.IsLoading();
+        let active = navigating || loader.Query().HasCommittedDocument();
+        if active {
+            loader.RunTaskTurn(milliseconds)?;
+        }
+        // ImageLoader::UpdateFromElement (image_loader.cc:616-676) also
+        // runs after load. Give this Document the main frame's bounded
+        // resource turn without polling twice on a commit.
+        if !navigating && self.CurrentDocument().is_some_and(|doc| doc.HasPendingResources()) {
+            loader.Client().UpdateDocumentResources(1, false)?;
+        }
+        if let Some(window) = self.DomWindow() {
+            window.RunTaskTurn(milliseconds);
+        }
+        Ok(())
+    }
+
     /// FrameLoader::StartNavigation -> LocalFrameClient::BeginNavigation for
     /// this frame's own navigation (`request.target` is the frame itself):
     /// one entry for script, anchor, form, Location and Navigation API
@@ -931,7 +951,9 @@ impl LocalFrame {
         // policies for srcdoc, including the referrer policy
         // (policy_container_host.cc:215-220). Install that value before parsing.
         // The iframe attribute governs its navigation, not the new document.
-        if let ("about:srcdoc", Some(id)) = (commit.url.as_str(), self.ParentId()) {
+        if let ("about:srcdoc", Some(id), false) =
+            (commit.url.as_str(), self.ParentId(), commit.reason.IsReplacement())
+        {
             let parent = self
                 .Tree()
                 .and_then(|tree| tree.Resources(id))

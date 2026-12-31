@@ -67,10 +67,7 @@ pub use frame_loader::{
     default_loader_engine, loader_engine_with_document, DecodeJavaScriptURL, FrameLoader, FrameLoaderQuery, FrameLoaderQueries,
     IFrameLoaderEngine, ILoaderEngine, LocalFrameClient, ProvisionalFrameOwner, ProvisionalNavigation,
 };
-pub use static_document_commit::{
-    LoaderDocumentOwners, PreparedStaticDocumentCommit, StaticDocumentCommitResult,
-    StaticDocumentInstallation, StaticDocumentReplacementNotification,
-};
+pub use static_document_commit::{LoaderCommitReason, LoaderDocumentOwners};
 
 pub use document_loader::{
     default_document_loader_engine, document_loader_with_parser, DocumentParserDriver,
@@ -216,10 +213,8 @@ pub struct LoaderCommitRequest {
     /// Create and install a new Document/Window (InitializeWindow and
     /// InstallNewDocument). False when the host already prepared it.
     pub initialize_document: bool,
-    /// Publish the committed URL and window navigation state
-    /// (DispatchDidCommitLoad / InitializeWindowNavigation). False when an
-    /// embedding supplies a document body without a navigation commit.
-    pub commit_url: bool,
+    /// Select ordinary navigation, a supplied body or a static replacement.
+    pub reason: LoaderCommitReason,
     pub resources: Rc<dyn IResourceFetchEngine>,
     pub owners: LoaderDocumentOwners,
     /// The Document the Loader created for this commit, with its Window
@@ -233,7 +228,7 @@ impl std::fmt::Debug for LoaderCommitRequest {
         f.debug_struct("LoaderCommitRequest")
             .field("url", &self.url)
             .field("initialize_document", &self.initialize_document)
-            .field("commit_url", &self.commit_url)
+            .field("replacement", &self.reason.IsReplacement())
             .finish_non_exhaustive()
     }
 }
@@ -242,7 +237,7 @@ impl PartialEq for LoaderCommitRequest {
     fn eq(&self, other: &Self) -> bool {
         self.url == other.url
             && self.initialize_document == other.initialize_document
-            && self.commit_url == other.commit_url
+            && std::mem::discriminant(&self.reason) == std::mem::discriminant(&other.reason)
             && Rc::ptr_eq(&self.resources, &other.resources)
             && Rc::ptr_eq(&self.owners.navigation, &other.owners.navigation)
             && match (&self.document, &other.document) {
@@ -284,6 +279,13 @@ pub enum LoaderMutation {
         budget: DocumentLoadBudget,
     },
     CommitURL(String),
+    /// ScriptController::ExecuteJavaScriptURL, script_controller.cc:270–301.
+    /// The Window has checked CSP and obtained a primitive string result.
+    CommitJavaScriptURL {
+        source: dom::Node,
+        result: Rc<[u16]>,
+        credentialless: bool,
+    },
     /// Reply to `LoaderEffect::CommitNavigation`.
     DocumentCommitted(LoaderCommittedDocument),
     /// Reply to `LoaderEffect::UpdateDocumentResources`.
@@ -341,8 +343,6 @@ pub enum LoaderUpdate<'a> {
     ParseSuppliedDocument { source: &'a str, chunk_size: usize, token_budget: usize },
     FinishSuppliedStyleSheets,
     FinishSuppliedLoad,
-    /// A committed static document starts its response.
-    StartStaticDocumentResponse,
 }
 
 /// Where a bounded navigation turn stopped. The Loader suspends at the two
@@ -559,6 +559,9 @@ impl LoaderEngine {
         match mutation {
             LoaderMutation::Open { request, budget } => Ok(vec![self.Open(request, budget)?]),
             LoaderMutation::CommitURL(url) => self.CommitURL(url),
+            LoaderMutation::CommitJavaScriptURL { source, result, credentialless } => {
+                Ok(vec![self.CommitJavaScriptURL(source, &result, credentialless)?])
+            }
             LoaderMutation::Stop => Ok(vec![self.Stop()]),
             LoaderMutation::Fail { kind, message } => {
                 Ok(vec![self.Fail(&io::Error::new(kind, message))])
@@ -628,7 +631,6 @@ impl LoaderEngine {
                 Ok(Vec::new())
             }
             LoaderUpdate::FinishSuppliedLoad => Ok(vec![self.FinishSuppliedLoad()]),
-            LoaderUpdate::StartStaticDocumentResponse => self.StartStaticDocumentResponse(),
         }
     }
 
@@ -691,6 +693,11 @@ impl LoaderEngine {
                 else {
                     return Err(io::Error::other("no document commit is pending"));
                 };
+                if let Some((document, _)) = &created {
+                    if !Rc::ptr_eq(document, &committed.services.document) {
+                        return Err(io::Error::other("commit returned another document"));
+                    }
+                }
                 let selected = match &committed.installation {
                     Some(installed) => installed.script_executor.as_ref(),
                     None => self.script_executor.as_ref(),
@@ -780,8 +787,8 @@ impl LoaderEngine {
     pub(crate) fn PrepareForDocumentNavigation(&mut self) {
         let previous = self.loader.NavigationState().CurrentHistoryItem();
         self.DetachDocumentLoader();
-        self.resources = self.resources.ForDocument(String::new());
-        self.loader.ReplaceForNavigation(self.resources.clone());
+        let resources = self.resources.ForDocument(String::new());
+        self.loader.ReplaceForNavigation(resources.clone());
         if let Some(scripting) = self.diagnostic_read_ahead {
             self.loader.EnableDiagnosticReadAhead(scripting);
         }
@@ -791,6 +798,13 @@ impl LoaderEngine {
         self.loader
             .NavigationState()
             .SetPreviousDocumentHistoryItem(previous);
+        self.ResetForDocument(resources);
+    }
+
+    /// Every new loader has separate cancellation, scheduling and completion
+    /// state. Keep the frame's services and rebind the original wake callback.
+    fn ResetForDocument(&mut self, resources: Rc<dyn IResourceFetchEngine>) {
+        self.resources = resources;
         self.lifecycle = LoaderDocumentLifecycle::default();
         self.document_started = false;
         self.document_initialized = false;
@@ -867,7 +881,7 @@ impl LoaderEngine {
         if matches!(self.phase, AdvancePhase::Committed { .. }) {
             self.InstallCommittedParserState()?;
             let pipeline = self.pipeline.as_mut().expect("document pipeline installed");
-            pipeline.BeginTaskTurn(true);
+            pipeline.BeginTaskTurn(!self.loader.ForcesSynchronousParsing());
             pipeline.BeginDocument(&mut *self.loader)?;
             if !matches!(
                 self.loader.Status(),
@@ -1009,16 +1023,25 @@ impl LoaderEngine {
             return Ok(Vec::new());
         }
         let url = self.current_url.clone();
-        Ok(vec![self.RequestCommit(url, false)])
+        Ok(vec![self.RequestCommit(url, LoaderCommitReason::Supplied)])
     }
 
-    fn RequestCommit(&mut self, url: String, commit_url: bool) -> LoaderEffect {
+    fn RequestCommit(&mut self, url: String, reason: LoaderCommitReason) -> LoaderEffect {
         let initialize_document = !self.document_initialized;
         let document = initialize_document
             .then(|| self.current_document.as_ref())
             .flatten()
             .and_then(|previous| self.CreateCommitDocument(previous, &url))
             .map(Rc::new);
+        self.AwaitCommit(url, reason, document)
+    }
+
+    fn AwaitCommit(
+        &mut self,
+        url: String,
+        reason: LoaderCommitReason,
+        document: Option<Rc<NavigationDocument>>,
+    ) -> LoaderEffect {
         self.phase = AdvancePhase::AwaitingCommit {
             url: url.clone(),
             created: document
@@ -1027,8 +1050,8 @@ impl LoaderEngine {
         };
         LoaderEffect::CommitNavigation(LoaderCommitRequest {
             url,
-            initialize_document,
-            commit_url,
+            initialize_document: !self.document_initialized,
+            reason,
             resources: self.resources.clone(),
             owners: self.DocumentOwners(),
             document,
@@ -1169,7 +1192,7 @@ impl LoaderEngine {
     /// `LoaderMutation::DocumentCommitted`.
     pub(crate) fn CommitURL(&mut self, url: String) -> io::Result<Vec<LoaderEffect>> {
         let committed = self.ApplyOne(LoaderMutation::CommitURL(url.clone()))?;
-        Ok(vec![committed, self.RequestCommit(url, true)])
+        Ok(vec![committed, self.RequestCommit(url, LoaderCommitReason::Navigation)])
     }
 
     fn BindModuleWake(&self) {

@@ -147,6 +147,15 @@ impl PersistentDocument {
     pub fn TakeDisallowedBaseURLSchemes(&mut self) -> Vec<&'static str> {
         std::mem::take(&mut self.base_url.disallowed_schemes)
     }
+    /// CreateWebNavigationParamsToCloneDocument (document_loader.cc:762,
+    /// 3192) carries the navigation's fallback URL across a replacement.
+    /// An authored <base> belongs to the previous tree.
+    pub fn InheritNavigationBaseURLFrom(&mut self, previous: &Self) {
+        if let Some(url) = &previous.base_url.override_ {
+            self.base_url.override_ = Some(url.clone());
+            self.UpdateBaseURL();
+        }
+    }
     /// Document::SetBaseURLOverride, document.cc:5158-5161.
     pub fn SetBaseURLOverride(&mut self, value: &str) {
         self.base_url.override_ = (!value.is_empty()).then(|| DocumentURLValue::Absolute(value));

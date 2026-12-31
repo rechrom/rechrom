@@ -476,6 +476,114 @@ fn navigate_child(page: &mut Page, turns: &mut Turns, url: &str) {
     );
 }
 
+// ScriptController::ExecuteJavaScriptURL (script_controller.cc:270–301).
+#[test]
+fn javascript_url_replaces_main_document_with_its_original_policy_and_token() {
+    test_thread::run(|| {
+        let (mut page, mut turns) = loaded("<!doctype html><body>original");
+        let (root, token) = {
+            let owner = page.Document();
+            let doc = owner.GetDocument();
+            doc.AddResponseContentSecurityPolicies(
+                doc.DocumentURL(),
+                &["script-src 'unsafe-inline'".into()],
+                &[],
+            );
+            (doc.RootHandle(), doc.Token())
+        };
+        check(
+            &mut page,
+            r#"
+            location.href = "javascript:'" + encodeURIComponent(
+                '<!doctype html><body id="new"><script>document.write("ready")</script>'
+            ) + "'";
+            "#,
+        );
+        for _ in 0..8 {
+            turns.Run(&mut page);
+        }
+        check(
+            &mut page,
+            r#"
+            if (document.body.id !== 'new' || document.body.lastChild.data !== 'ready' ||
+                location.href !== 'https://page.test/frame.html' || document.readyState !== 'complete')
+                throw Error('main replacement: ' + document.body.innerHTML + '/' + document.readyState);
+            "#,
+        );
+        let owner = page.Document();
+        let doc = owner.GetDocument();
+        assert_ne!(doc.RootHandle(), root);
+        assert_eq!(doc.Token(), token);
+        assert!(!doc.ContentSecurityPolicy().AllowsScriptPreload(
+            &"https://page.test/script.js".parse().unwrap(),
+            "",
+        ));
+    });
+}
+
+#[test]
+fn javascript_url_replaces_the_child_document_and_keeps_history() {
+    test_thread::run(|| {
+        let (mut page, mut turns) = loaded(DYNAMIC);
+        navigate_child(&mut page, &mut turns, "/child");
+        check(
+            &mut page,
+            r#"
+            var oldDoc = f.contentDocument, oldURL = oldDoc.URL, entries = history.length;
+            f.src = "javascript:window.ran = 42";
+            "#,
+        );
+        for _ in 0..8 {
+            turns.Run(&mut page);
+        }
+        check(
+            &mut page,
+            r#"
+            if (initial.ran !== 42 || f.contentDocument !== oldDoc)
+                throw Error('non-string result changed the document or did not execute');
+            f.src = "javascript:'" + encodeURIComponent(
+                '<!doctype html><body id="replacement">你好<script>window.ready = 42</script>'
+            ) + "'";
+            "#,
+        );
+        for _ in 0..12 {
+            turns.Run(&mut page);
+        }
+        check(
+            &mut page,
+            r#"
+            var next = f.contentDocument;
+            if (next === oldDoc || initial !== f.contentWindow || next !== initial.document)
+                throw Error('Document or WindowProxy identity');
+            if (next.URL !== oldURL || history.length !== entries)
+                throw Error('replacement navigation changed URL or history');
+            if (next.body.id !== 'replacement' || next.body.firstChild.data !== '你好' ||
+                initial.ready !== 42 || initial.ran !== undefined || next.readyState !== 'complete')
+                throw Error('replacement body or Window: ' + next.body.innerHTML + '/' + next.readyState);
+            "#,
+        );
+        // A navigation started during execution wins over its string result.
+        check(
+            &mut page,
+            r#"
+            source = null;
+            f.src = "javascript:location.href = '/next/child'; 'ignored'";
+            "#,
+        );
+        for _ in 0..24 {
+            turns.Run(&mut page);
+        }
+        check(
+            &mut page,
+            r#"
+            if (source !== initial || f.contentDocument.URL !== 'https://page.test/next/child' ||
+                history.length !== entries + 1)
+                throw Error('lost the new navigation: ' + f.contentDocument.URL + '/' + history.length);
+            "#,
+        );
+    });
+}
+
 // FrameLoader::StartNavigation (frame_loader.cc:773-776). Losing the
 // replacement load type also prunes forward history on parent restoration.
 #[test]

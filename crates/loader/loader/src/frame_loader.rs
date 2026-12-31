@@ -18,7 +18,7 @@ use crate::document_loader::{
 };
 use crate::navigation_document::ChildFrameOwner;
 use crate::{
-    LoaderCommitRequest, LoaderCommittedDocument, LoaderDocumentLifecycleState,
+    LoaderCommitReason, LoaderCommitRequest, LoaderCommittedDocument, LoaderDocumentLifecycleState,
     LoaderDocumentOwners, LoaderDocumentServices,
     LoaderDocumentWindowInstallation, LoaderEffect, LoaderMutation,
     LoaderResourceCompletionScope, LoaderResourceReport, LoaderStatus, LoaderUpdate,
@@ -61,7 +61,7 @@ pub trait LocalFrameClient {
     /// (LocalFrameClient::DispatchDidCommitLoad) and InitializeWindow's
     /// navigation state: the committed HistoryItem and the Window's
     /// Navigation API.
-    fn DidCommitNavigation(&self, url: &str, loader: &Rc<DocumentLoaderNavigationState>);
+    fn DidCommitNavigation(&self, commit: &LoaderCommitRequest);
     /// The committed Document's parser services (DocumentLoader::
     /// StartLoadingResponse hands the body to this Document's parser).
     fn PrepareDocumentServices(&self, url: &str) -> LoaderDocumentServices;
@@ -255,6 +255,31 @@ impl FrameLoader {
         match &result {
             Ok(()) => self.is_loading.set(true),
             Err(error) => self.RecordFailure(error),
+        }
+        result
+    }
+
+    /// ScriptController::ExecuteJavaScriptURL (script_controller.cc:270–301).
+    /// The script has unwound. Install the resident response, then route its
+    /// ordinary commit and resource effects in the same networking task.
+    pub fn CommitJavaScriptURL(
+        &self,
+        source: dom::Node,
+        result: Rc<[u16]>,
+        credentialless: bool,
+    ) -> io::Result<()> {
+        self.ApplyDeferredStop();
+        self.client.DidUpdateCurrentHistoryItem();
+        let effects = self.Apply(LoaderMutation::CommitJavaScriptURL {
+            source,
+            result,
+            credentialless,
+        })?;
+        self.provisional.borrow_mut().take();
+        self.is_loading.set(true);
+        let result = self.RouteEffects(effects, None);
+        if let Err(error) = &result {
+            self.RecordFailure(error);
         }
         result
     }
@@ -615,11 +640,27 @@ impl FrameLoader {
                     && !owner.load_type.IsTraversal()
                     && request.url.split(['?', '#']).next() == Some("about:blank")
             });
+        let replacement = if let LoaderCommitReason::JavaScriptURL(commit) = &request.reason {
+            let created = request
+                .document
+                .as_ref()
+                .ok_or_else(|| io::Error::other("replacement needs a new Document"))?;
+            if !created.window_choice.IsFor(commit)
+                || !Rc::ptr_eq(&request.owners.navigation, &commit.NavigationState())
+            {
+                return Err(io::Error::other("replacement belongs to another navigation"));
+            }
+            Some((commit, created))
+        } else {
+            None
+        };
         let installation = self.client.InstallNewDocument(&request)?;
         self.on_initial_empty_document.set(initial_blank);
-        if request.commit_url {
-            self.client
-                .DidCommitNavigation(&request.url, &request.owners.navigation);
+        if let Some((commit, created)) = replacement {
+            commit.InstallDocumentSecurity(created.document.borrow_mut().GetDocumentMut());
+        }
+        if !matches!(request.reason, LoaderCommitReason::Supplied) {
+            self.client.DidCommitNavigation(&request);
         }
         let services = self.client.PrepareDocumentServices(&request.url);
         *self.committed_document.borrow_mut() = Some(services.document.clone());

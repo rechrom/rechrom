@@ -209,11 +209,18 @@ impl Page {
             let scheduler = self.Scheduler();
             let ran_popup_task = scheduler.RunDuePopupTask(std::time::Instant::now())?;
             drop(housekeeping_trace);
-            scheduler.RunWindowTasks(
+            // A javascript: URL may synchronously replace the main Document
+            // after PumpLoading. Retire the old presentation even on error.
+            let generation = self.state.MainFrame().generation.get();
+            let result = scheduler.RunWindowTasks(
                 milliseconds,
                 ran_popup_task,
                 self.begin_frame.source.is_none(),
-            )?;
+            );
+            if self.state.MainFrame().generation.get() != generation {
+                self.DidInstallNewDocument();
+            }
+            result?;
             let tasks_done = started.map(|start| start.elapsed());
             self.Lifecycle()
                 .UpdateFrameAndStartVisibleDeferredImages()?;
@@ -292,7 +299,7 @@ impl PageScheduler<'_> {
         // task (each child frame's runs in its loader task turn).
         let main_frame = &self.frames.main_frame;
         if main_frame.HasPendingJavaScriptUrls() {
-            main_frame.ExecuteJavaScriptUrls();
+            main_frame.ExecuteJavaScriptUrls()?;
         }
         // One task turn of every frame's Window, in frame tree order.
         for frame in self.frames.FramesInTreeOrder() {

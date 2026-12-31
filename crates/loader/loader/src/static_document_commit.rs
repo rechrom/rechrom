@@ -1,9 +1,12 @@
-//! Chromium frame_loader.cc:1503-1558; document_loader.cc:3015-3044,
-//! 3144-3192,3300-3362. The same LoaderEngine installs a new DocumentLoader and
-//! parsing pipeline. StartLoading/history precede the Window transition;
-//! InstallNewDocument/parser creation follow it. No URL transport is involved.
+//! FrameLoader::CommitNavigation with CommitReason::kJavascriptUrl
+//! (frame_loader.cc:1206–1219,1503–1558, document_loader.cc:2743–2786,
+//! 3044–3045,3144–3192,3401–3417,3519–3523). The static response has its
+//! own loader and arena. The ordinary commit and parser drive the rest.
 use super::*;
-use crate::document_loader::{DocumentLoaderNavigationState, InitialScrollState, StaticDocumentCommit};
+use crate::document_loader::{
+    DocumentLoaderNavigationState, InitialScrollState, StaticDocumentCommit,
+    StaticDocumentWindowReuseFacts,
+};
 
 /// Publish these aliases as one owner snapshot. Retained aliases to the old
 /// DocumentLoader continue to name the original navigation/lifetime.
@@ -13,61 +16,23 @@ pub struct LoaderDocumentOwners {
     pub initial_scroll: Rc<InitialScrollState>,
     pub lifecycle: Rc<LoaderDocumentLifecycleState>,
 }
-/// Receipt for the source-installed loader. The Window transition may not be
-/// run before BeginStaticDocumentCommit, or be applied to a different loader.
-pub struct PreparedStaticDocumentCommit {
-    owners: LoaderDocumentOwners,
-    source_document: dom::Node,
-    window_initialization_started: Cell<bool>,
+/// The reason determines how the frame publishes navigation state.
+/// A JavaScript URL clones the old navigation and retains its document token.
+#[derive(Clone)]
+pub enum LoaderCommitReason {
+    Navigation,
+    Supplied,
+    JavaScriptURL(Rc<StaticDocumentCommit>),
 }
-impl PreparedStaticDocumentCommit {
-    pub fn Owners(&self) -> LoaderDocumentOwners {
-        self.owners.clone()
-    }
-    /// DocumentLoader.cc3027-3044. Run after the client transition and before
-    /// the VM creates/selects the actual Window. Missing initial-window facts
-    /// remain explicit; they cannot turn into a guessed reuse decision.
-    pub fn BeginWindowInitialization(
-        &self,
-        commit: &StaticDocumentCommit,
-        facts: Option<crate::document_loader::StaticDocumentWindowReuseFacts>,
-    ) -> Option<crate::document_loader::StaticDocumentWindowChoice> {
-        assert!(Rc::ptr_eq(
-            &self.owners.navigation,
-            &commit.NavigationState()
-        ));
-        let choice = commit.WindowDisposition(facts)?;
-        assert!(
-            !self.window_initialization_started.replace(true),
-            "one Window initialization per loader"
-        );
-        self.owners.navigation.SetCommitted();
-        Some(choice)
+
+impl LoaderCommitReason {
+    pub fn IsReplacement(&self) -> bool {
+        matches!(self, Self::JavaScriptURL(_))
     }
 }
-pub struct StaticDocumentInstallation {
-    pub window_choice: crate::document_loader::StaticDocumentWindowChoice,
-    pub services: LoaderDocumentServices,
-    pub script_executor: Option<ScriptExecutor>,
-}
-pub struct StaticDocumentCommitResult {
-    pub owners: LoaderDocumentOwners,
-    pub document: dom::Node,
-    pub window_disposition: crate::document_loader::StaticDocumentWindowDisposition,
-    pub replacement_notification: StaticDocumentReplacementNotification,
-}
-/// LocalFrameClient::DidCommitDocumentReplacementNavigation, cc3401-3417.
-/// The client receives canonical history identity before StartLoadingResponse.
-pub struct StaticDocumentReplacementNotification {
-    pub document: dom::Node,
-    pub document_token: [u64; 2],
-    pub history_item: Rc<navigation_history::HistoryItemOwner>,
-    pub load_type: navigation_history::FrameLoadType,
-}
+
 impl LoaderEngine {
-    /// Called at DetachDocumentLoader, before Document::Shutdown. The caller
-    /// separately delivers XHR abort/microtask dispatch, which may remove the
-    /// frame; BeginStaticDocumentCommit is never called after such removal.
+    /// Retire the active load before replacing its navigation aliases.
     pub(crate) fn DetachDocumentLoader(&mut self) {
         // ImageDownloaderImpl::ContextDestroyed cancels this document's clients.
         self.image_downloads = Default::default();
@@ -78,141 +43,84 @@ impl LoaderEngine {
         self.lifecycle.SetIsLoading(false);
         self.pipeline.take();
     }
-    /// FrameLoader.cc1508-1544: SetDocumentLoader, SetCommitReason(JSURL),
-    /// StartLoading(static), history and unload timing. The caller next routes
-    /// TransitionToCommittedForNewPage and the source-selected Window change.
-    pub fn BeginStaticDocumentCommit(
+
+    pub(super) fn CommitJavaScriptURL(
         &mut self,
-        commit: &StaticDocumentCommit,
-        resources: Rc<dyn IResourceFetchEngine>,
-        budget: DocumentLoadBudget,
-        unload_timing: Option<navigation_history::UnloadEventTiming>,
-    ) -> io::Result<PreparedStaticDocumentCommit> {
-        if budget.body_bytes == 0 || budget.parser_tokens == 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "static document budgets must be positive",
-            ));
-        }
-        if self.pipeline.is_some() {
-            return Err(io::Error::other(
-                "old DocumentLoader must be detached before static commit",
-            ));
-        }
-        self.loader.ReplaceForStaticCommit(resources.clone(), commit);
-        commit.SetHistoryItemStateForCommit();
-        self.loader.ApplyPreviousDocumentUnloadTiming(unload_timing);
-        self.resources = resources;
-        self.current_url = commit.NavigationState().URL();
-        self.resources.Context().SetDocumentURL(self.current_url.clone());
-        self.lifecycle = LoaderDocumentLifecycle::default();
-        self.lifecycle.SetIsLoading(true);
-        self.document_started = false;
-        self.document_initialized = false;
-        self.stopped = false;
-        self.failure = None;
-        self.budget = budget;
-        if let Some(callback) = self.wake_callback.clone() {
-            self.resources.SetWakeCallback(callback.clone());
-            self.loader.SetWakeCallback(callback);
-        }
-        Ok(PreparedStaticDocumentCommit {
-            owners: self.DocumentOwners(),
-            source_document: commit.SourceDocument(),
-            window_initialization_started: Cell::new(false),
-        })
-    }
-    /// DocumentLoader.cc3015-3044,3144-3192,3300-3362. The real Window/realm
-    /// transition has completed; install the fresh Document and create only
-    /// its parser. Pumping its static body occurs through ordinary Advance.
-    pub fn CommitStaticDocument(
-        &mut self,
-        prepared: PreparedStaticDocumentCommit,
-        commit: &StaticDocumentCommit,
-        installation: StaticDocumentInstallation,
-    ) -> io::Result<StaticDocumentCommitResult> {
-        if !Rc::ptr_eq(&prepared.owners.navigation, &self.NavigationState())
-            || !Rc::ptr_eq(&prepared.owners.navigation, &commit.NavigationState())
-            || prepared.source_document != commit.SourceDocument()
-            || !prepared.window_initialization_started.get()
-            || self.document_started
-            || self.pipeline.is_some()
-        {
-            return Err(io::Error::other(
-                "static installation no longer owns the source loader transaction",
-            ));
-        }
-        if !installation.window_choice.IsFor(commit) {
-            return Err(io::Error::other(
-                "Window choice belongs to a different static commit",
-            ));
-        }
-        let StaticDocumentInstallation {
-            window_choice,
-            services,
-            script_executor,
-        } = installation;
-        {
-            let document = services.document.borrow();
-            if document.GetDocument().RootHandle() == commit.SourceDocument()
-                || document.GetDocument().GetDocumentParser().is_some()
-            {
+        source: dom::Node,
+        result: &[u16],
+        credentialless: bool,
+    ) -> io::Result<LoaderEffect> {
+        let previous = self
+            .current_document
+            .as_ref()
+            .ok_or_else(|| io::Error::other("missing JavaScript URL source document"))?;
+        let (commit, created) = {
+            let previous = previous.borrow();
+            let old = previous.GetDocument();
+            if old.RootHandle() != source || old.IsContextDestroyed() {
                 return Err(io::Error::other(
-                    "static commit requires the new Document arena",
+                    "JavaScript URL source document has left the frame",
                 ));
             }
+            let commit =
+                StaticDocumentCommit::ForJavaScriptURL(&self.NavigationState(), old, result);
+            let mut document = previous.NewNavigationDocument();
+            let next = document.GetDocumentMut();
+            next.InheritBlobURLRegistryFrom(old);
+            // Install the inherited CSP and origin before any resource client
+            // can capture them, including the Window's bindings.
+            commit.PrepareDocumentSecurity(next);
+            next.InheritNavigationBaseURLFrom(old);
+            next.SetScriptingEnabled(old.ScriptingEnabled());
+            next.SetRequiredDocumentPolicy(old.RequiredDocumentPolicy());
+            let facts = StaticDocumentWindowReuseFacts {
+                // InitializeWindow takes the old PolicyContainer unchanged.
+                window_anonymous_matching: self
+                    .current_window_credentialless
+                    .is_none_or(|current| current == credentialless),
+                cross_origin_isolation_keys_match: old
+                    .ExecutionContextIsolation()
+                    .CrossOriginIsolatedCapability()
+                    == next
+                        .ExecutionContextIsolation()
+                        .CrossOriginIsolatedCapability(),
+            };
+            let window_choice = commit
+                .WindowDisposition(Some(facts))
+                .ok_or_else(|| io::Error::other("missing static Window reuse facts"))?;
+            if window_choice.Disposition()
+                == crate::document_loader::StaticDocumentWindowDisposition::ReuseInitialWindow
+            {
+                next.ReuseWindowExecutionContext(old);
+            }
+            let created = Rc::new(NavigationDocument {
+                document: Rc::new(RefCell::new(document)),
+                window_choice,
+                credentialless,
+            });
+            (commit, created)
+        };
+        let url = commit.NavigationState().URL();
+        let resources = self.resources.ForDocument(url.clone());
+        resources
+            .Context()
+            .SetReferrerPolicy(self.resources.Context().ReferrerPolicy());
+        self.DetachDocumentLoader();
+        self.loader
+            .ReplaceForStaticCommit(resources.clone(), &commit);
+        if let Some(scripting) = self.diagnostic_read_ahead {
+            self.loader.EnableDiagnosticReadAhead(scripting);
         }
-        services.ValidateWindow(script_executor.as_ref())?;
-        self.script_executor = script_executor;
-        self.document_initialized = true;
-        if let Some(callback) = self.wake_callback.clone() {
-            self.SetWakeCallback(callback);
-        }
-        // Never pass through CommitURL: it generates a new initiator token.
-        // This Document uses the cloned token and compiled inherited policies;
-        // no old node, observer, parser, or Window global is rebound to it.
-        commit.InstallDocumentSecurity(services.document.borrow_mut().GetDocumentMut());
-        let document = services.document.borrow().GetDocument().RootHandle();
-        // The host initializes window navigation from `result.owners.navigation`
-        // (InitializeWindowNavigation) before StartStaticDocumentResponse.
-        self.InstallParserState(services, &self.current_url.clone())?;
-        Ok(StaticDocumentCommitResult {
-            owners: self.DocumentOwners(),
-            document,
-            window_disposition: window_choice.Disposition(),
-            replacement_notification: StaticDocumentReplacementNotification {
-                document,
-                document_token: commit.DocumentToken(),
-                history_item: commit
-                    .NavigationState()
-                    .CurrentHistoryItem()
-                    .expect("source history before replacement notification"),
-                load_type: commit.LoadType(),
-            },
-        })
-    }
-    /// DocumentLoader.cc2189-2280,3519-3523. Route the replacement notification
-    /// first, then feed the resident static response in this same source task.
-    /// Inline scripts and tokenization run synchronously; an actual pending
-    /// external parser-blocking script is the only parser wait boundary.
-    pub(crate) fn StartStaticDocumentResponse(
-        &mut self,
-    ) -> io::Result<Vec<LoaderEffect>> {
-        if self.document_started
-            || !self.loader.ForcesSynchronousParsing()
-            || self.loader.Status() != DocumentLoaderStatus::kResponseReady
-        {
-            return Err(io::Error::other(
-                "static response does not own an unstarted committed parser",
-            ));
-        }
-        self.pipeline
-            .as_mut()
-            .expect("new document pipeline")
-            .BeginDocument(&mut *self.loader)?;
-        self.document_started = true;
-        let mut effects = vec![LoaderEffect::DocumentStarted];
-        effects.extend(self.Advance()?);
-        Ok(effects)
+        self.ResetForDocument(resources);
+        self.current_url = url.clone();
+        self.lifecycle.SetIsLoading(true);
+        commit.SetHistoryItemStateForCommit();
+
+        self.loader.NavigationState().SetCommitted();
+        Ok(self.AwaitCommit(
+            url,
+            LoaderCommitReason::JavaScriptURL(commit),
+            Some(created),
+        ))
     }
 }
