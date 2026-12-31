@@ -220,7 +220,7 @@ fn merged_and_bypassed_video_share_one_sampler_and_lease() {
             assert!(std::ptr::addr_eq(lease, original.as_ref()));
             let call = self.calls.get() + 1;
             self.calls.set(call);
-            let expected = if call == 1 {
+            let expected = if call == 1 || call == 4 {
                 Size::new(2, 1)
             } else {
                 Size::new(4, 2)
@@ -341,7 +341,8 @@ fn merged_and_bypassed_video_share_one_sampler_and_lease() {
     assert_eq!(failure.kind(), io::ErrorKind::InvalidData);
     drop(separate);
     let mut retry = display.viz.Aggregate(output, &placements).unwrap();
-    let (_, result) = display.renderer.Render(&mut retry, target()).unwrap();
+    let (update, result) = display.renderer.Render(&mut retry, target()).unwrap();
+    assert_eq!(update.passes, 1);
     assert!(result.pixels.iter().all(|&p| p == 0xff0022ff));
     display.viz.DidDraw(retry);
 
@@ -352,6 +353,19 @@ fn merged_and_bypassed_video_share_one_sampler_and_lease() {
     assert!(image.pixels.iter().all(|&p| p == 0xff002200));
     assert_eq!(calls.get(), 3);
     drop(copy);
+
+    // Only parent opacity changed. The bypassed pass has no reusable
+    // pixels, even though Viz reports no new damage from the video.
+    let mut faded = embed(3, output);
+    faded.render_pass_list[0].shared_quad_state_list[0].opacity = 0.5;
+    display.viz.SubmitFrame(parent, faded).unwrap();
+    let mut input = display.viz.Aggregate(output, &placements).unwrap();
+    assert!(!input.Frame().RenderPasses()[0].has_damage_from_contributing_content);
+    let (update, faded) = display.renderer.Render(&mut input, result).unwrap();
+    assert_eq!(calls.get(), 4);
+    assert_eq!(update.passes, 2);
+    assert!(faded.pixels.iter().all(|&p| p & 0xff != 0));
+    display.viz.DidDraw(input);
     drop(display);
     assert_eq!(Rc::strong_count(&calls), 1);
     assert!(original.upgrade().is_none());

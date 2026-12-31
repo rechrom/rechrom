@@ -102,7 +102,6 @@ impl<B: RendererBackend> DirectRendererEngine<B> {
         self.next_frame_needs_full_frame_redraw = true
     }
     // Source: components/viz/service/display/direct_renderer.cc:158-198.
-    // CPU backend has no pass bypass (base CanPassBeDrawnDirectly returns nullopt).
     fn DecideRenderPassAllocationsForFrame(
         &mut self,
         input: &VizOutput,
@@ -111,7 +110,13 @@ impl<B: RendererBackend> DirectRendererEngine<B> {
         let mut requirements = BTreeMap::new();
         for pass in input.Frame().RenderPasses() {
             let root = input.RootDestination(pass.RenderPassId()).is_some();
-            if root && (skip_root || self.backend.IsRootFrameTarget(pass.RenderPassId())) {
+            if root {
+                if skip_root || self.backend.IsRootFrameTarget(pass.RenderPassId()) {
+                    continue;
+                }
+            } else if self.backend.CanPassBeDrawnDirectly(pass.RenderPassId()) {
+                // Drop any previous backing. It cannot be reused when the
+                // pass later needs pixels again, even if its damage is empty.
                 continue;
             }
             requirements.insert(
@@ -315,6 +320,9 @@ impl<B: RendererBackend> DirectRendererEngine<B> {
         root: bool,
         damage: Rect,
     ) -> io::Result<()> {
+        if !root && self.backend.CanPassBeDrawnDirectly(pass.RenderPassId()) {
+            return Ok(());
+        }
         for _ in 0..self.settings.slow_down_compositing_scale_factor {
             self.DrawRenderPass(input, pass, root, damage)?
         }

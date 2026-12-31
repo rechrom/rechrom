@@ -13,7 +13,7 @@ use crate::{
     filters::{self, BlurredBackdrop},
     IVideoSamplingEngine, RenderTarget, VideoSamplingEngine,
 };
-use foundation::{FlatSet, IdMap};
+use foundation::{FlatMap, FlatSet, IdMap};
 use gfx::geometry::{PointF, Rect, RectF, Size};
 use render_contracts::{RenderPassRequirements, RenderUpdate, RendererBackend, RendererSettings};
 use skia::{
@@ -171,10 +171,28 @@ impl SoftwareRenderer {
         // before color conversion, rather than materialized into a 1x RGB
         // backing and scaled afterward.
         // Source: components/viz/service/display/skia_renderer.cc:2075-2312,3346-3359.
-        for parent in input.Frame().RenderPasses() {
-            if input.RootDestination(parent.RenderPassId()).is_none() {
-                continue;
+        let mut candidates = FlatMap::new();
+        for pass in input.Frame().RenderPasses() {
+            let [quad] = pass.Quads() else { continue };
+            if matches!(
+                quad.material,
+                QuadMaterial::Texture {
+                    is_video_frame: true,
+                    ..
+                }
+            ) && input.RootDestination(pass.RenderPassId()).is_none()
+            {
+                candidates.insert(pass.RenderPassId(), pass);
             }
+        }
+        if candidates.is_empty() {
+            return Ok(());
+        }
+        // The backing decision applies to the whole pass. A single consumer
+        // requiring a mask, intermediate pass or unsupported transform vetoes
+        // bypass for every reference, regardless of their order.
+        for parent in input.Frame().RenderPasses() {
+            let root = input.RootDestination(parent.RenderPassId()).is_some();
             for quad in parent.Quads() {
                 let QuadMaterial::CompositorRenderPass {
                     render_pass_id,
@@ -184,19 +202,17 @@ impl SoftwareRenderer {
                 else {
                     continue;
                 };
-                if mask_resource_id.0 != 0 {
-                    continue;
-                }
-                let Some(child) = input
-                    .Frame()
-                    .RenderPasses()
-                    .iter()
-                    .find(|pass| pass.RenderPassId() == *render_pass_id)
-                else {
+                let Some(child) = candidates.get(render_pass_id) else {
                     continue;
                 };
-                if Self::CanBypassVideoRenderPass(parent, quad, child) {
+                if root
+                    && mask_resource_id.0 == 0
+                    && Self::CanBypassVideoRenderPass(parent, quad, child)
+                {
                     self.video_bypass_passes.insert(*render_pass_id);
+                } else {
+                    self.video_bypass_passes.remove(render_pass_id);
+                    candidates.remove(render_pass_id);
                 }
             }
         }
@@ -283,6 +299,7 @@ impl SoftwareRenderer {
                 "translated renderer ended a frame with an unfinished render pass",
             ));
         }
+        self.video_bypass_passes.clear();
         Ok(())
     }
 
@@ -1016,7 +1033,7 @@ impl SoftwareRenderer {
             .iter()
             .find(|pass| pass.RenderPassId() == *render_pass_id)
             .ok_or_else(|| io::Error::other("referenced aggregate pass is absent"))?;
-        if self.video_bypass_passes.contains(render_pass_id) {
+        if self.CanPassBeDrawnDirectly(*render_pass_id) {
             return self.DrawBypassedVideoRenderPass(target, input, quad, child, shared, blend);
         }
         self.update.render_pass_pixels = self.update.render_pass_pixels.saturating_add(
@@ -1611,14 +1628,6 @@ impl SoftwareRenderer {
                 "translated renderer finished a different render pass",
             ));
         }
-        if self.video_bypass_passes.contains(&id) {
-            self.pending_draws.clear();
-            self.pending_clear = None;
-            if let Some(backing) = self.render_pass_bitmaps.get_mut(&id) {
-                backing.drawn_rect = self.current_rect;
-            }
-            return Ok(());
-        }
         let draws = std::mem::take(&mut self.pending_draws);
         let pending_clear = self.pending_clear.take();
         if self.direct_root_pass == Some(id) {
@@ -1679,6 +1688,7 @@ impl SoftwareRenderer {
     }
 
     fn AbortDrawingFrame(&mut self) {
+        self.video_bypass_passes.clear();
         self.current_pass = None;
         self.pending_draws.clear();
         self.pending_clear = None;
@@ -1716,6 +1726,10 @@ impl RendererBackend for SoftwareRenderer {
 
     fn IsRootFrameTarget(&self, id: RenderPassId) -> bool {
         Self::IsRootFrameTarget(self, id)
+    }
+
+    fn CanPassBeDrawnDirectly(&self, id: RenderPassId) -> bool {
+        self.video_bypass_passes.contains(&id)
     }
 
     fn CanPartialSwap(&self) -> bool {

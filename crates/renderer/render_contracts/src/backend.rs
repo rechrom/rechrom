@@ -34,6 +34,14 @@ pub trait RendererBackend {
         false
     }
 
+    /// Source: components/viz/service/display/direct_renderer.h:303-309.
+    /// The backend can draw this child directly from each consuming quad.
+    /// Keep the answer stable from BeginDrawingFrame through the last pass.
+    /// A bypassed pass has no backing to retain, allocate or mark as drawn.
+    fn CanPassBeDrawnDirectly(&self, _id: RenderPassId) -> bool {
+        false
+    }
+
     fn CanPartialSwap(&self) -> bool;
     fn UpdateRenderPassTextures(
         &mut self,

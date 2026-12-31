@@ -117,6 +117,14 @@ The [adapter](software/software_renderer/src/adapter.rs) checks the exact
 byte length and transfers the RGBA buffer to SkData. Skia releases it
 with the last reader. The sampler never receives the canvas or pass cache.
 
+A bypass must work for every reference to the child. The backend reports
+the decision through `CanPassBeDrawnDirectly` for the duration of the frame.
+As in Chromium's [allocation](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/components/viz/service/display/direct_renderer.cc#L158-L198)
+and [draw](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/components/viz/service/display/direct_renderer.cc#L606-L619)
+steps, DirectRenderer excludes that child from both backing requirements
+and pass traversal. When a later opacity change requires a backing again,
+the missing allocation forces a redraw even for an unchanged video frame.
+
 Chromium's [software texture draw](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/components/viz/service/display/software_renderer.cc#L440-L492)
 borrows an image from a software resource provider. Rechrom also supports
 NV12 on the CPU. Its fast path follows the single-quad
@@ -128,7 +136,7 @@ The [display tests](../browser/browser/src/display_engines/tests.rs)
 change the visible rect, observe the quad order and fail inside a BSP
 visit. The video test presents one surface first at source size and then
 scaled. It checks the lease identity, sampler output, short-buffer failure,
-retry, independent copy and teardown. The
+retry, independent copy, exit from bypass and teardown. The
 [crate ladder](../../tools/crate_ladder/tests/ladder.rs) checks the package
 map separately.
 
@@ -145,13 +153,13 @@ compresses the optimized module. All sizes are bytes.
 | --- | ---: | ---: | ---: |
 | Renderer with external culler and direct renderer | 248,109 | 197,547 | 71,833 |
 | Add occlusion only | 334,712 | 265,151 | 94,894 |
-| Direct renderer and software backend, external culler and order | 3,450,280 | 2,728,058 | 796,647 |
-| Direct renderer, software backend and order, external culler | 3,468,224 | 2,743,109 | 802,738 |
+| Direct renderer and software backend, external culler and order | 3,451,940 | 2,729,296 | 797,402 |
+| Direct renderer, software backend and order, external culler | 3,469,884 | 2,744,347 | 802,356 |
 | Defaults at `ce9b5fa8b` | 3,491,316 | 2,760,739 | 808,474 |
-| Defaults after the management split | 3,492,583 | 2,761,612 | 807,907 |
-| All except the externally supplied video sampler | 3,455,700 | 2,728,729 | 801,387 |
-| Current defaults | 3,493,260 | 2,762,407 | 809,597 |
-| Change with defaults from `ce9b5fa8b` | +1,944 | +1,668 | +1,123 |
+| Defaults at `b8e1aea24` | 3,492,583 | 2,761,612 | 807,907 |
+| All except the externally supplied video sampler | 3,457,360 | 2,729,966 | 802,002 |
+| Current defaults | 3,494,920 | 2,763,674 | 809,235 |
+| Change with defaults from `ce9b5fa8b` | +3,604 | +2,935 | +761 |
 
 The base link map keeps `Render` and excludes `OcclusionEngine`,
 `DirectRendererEngine`, `QuadOrderEngine` and `SoftwareRenderer`.
