@@ -295,8 +295,10 @@ const ENGINES: &[Engine] = &[
         // Fragment and SVG parsing are public even for standalone callers.
         facades: &["loader", "html_parser"],
         internals: &[
-            "loader_parser_base", "loader_html_parser", "loader_xml_parser",
-            "loader_page_base", "loader_frame_base", "loader_engine_base", "loader_engine",
+            "loader_parser_base", "loader_document_parser", "loader_html_parser",
+            "loader_html_tokenizer", "loader_xml_parser",
+            "loader_cookies", "loader_net_filename",
+            "loader_page_base", "loader_page", "loader_frame_base", "loader_frame", "loader_engine_base", "loader_engine",
             "loader_document", "loader_document_base",
             "loader_fetch_base", "loader_fetch", "loader_network_base", "loader_network", "loader_decode_base", "loader_decode",
         ],
@@ -3278,10 +3280,22 @@ fn loader_three_doors() {
             let Some(to) = expected.get(dep) else { continue };
             let allowed = if inside {
                 match from.as_str() {
-                    "loader" => !matches!(to.as_str(), "loader_html_parser" | "loader_xml_parser" | "image_decoders"),
+                    "loader" => matches!(to.as_str(),
+                        "loader_page" | "loader_frame" | "loader_engine" | "loader_engine_base" |
+                        "loader_document" | "loader_document_base" | "loader_decode" | "loader_decode_base" |
+                        "loader_fetch" | "loader_fetch_base" | "loader_network" | "html_parser" | "image_decoder_base"),
                     "html_parser" => matches!(to.as_str(),
+                        "loader_document_parser" | "loader_parser_base" | "loader_html_parser" | "loader_xml_parser"),
+                    "loader_document_parser" => matches!(to.as_str(),
                         "loader_parser_base" | "loader_html_parser" | "loader_xml_parser"),
-                    "loader_html_parser" | "loader_xml_parser" => to == "loader_parser_base",
+                    "loader_html_parser" => matches!(to.as_str(), "loader_html_tokenizer" | "loader_parser_base"),
+                    "loader_xml_parser" => to == "loader_parser_base",
+                    "loader_page" => matches!(to.as_str(),
+                        "loader_page_base" | "loader_frame" | "loader_fetch" | "loader_fetch_base" |
+                        "loader_decode" | "loader_decode_base" | "loader_network_base"),
+                    "loader_frame" => matches!(to.as_str(),
+                        "loader_frame_base" | "loader_engine" | "loader_engine_base" | "loader_document" |
+                        "loader_document_base" | "loader_document_parser" | "loader_fetch_base" | "loader_network_base"),
                     "loader_page_base" => matches!(to.as_str(),
                         "loader_frame_base" | "loader_fetch_base" | "loader_decode_base" | "loader_network_base"),
                     "loader_frame_base" => matches!(to.as_str(),
@@ -3297,7 +3311,8 @@ fn loader_three_doors() {
                     "loader_fetch" => matches!(to.as_str(),
                         "loader_fetch_base" | "loader_decode_base" | "image_decoder_base" | "loader_network_base"),
                     "loader_fetch_base" => matches!(to.as_str(), "loader_decode_base" | "image_decoder_base" | "loader_network_base"),
-                    "loader_network" => to == "loader_network_base",
+                    "loader_network" => matches!(to.as_str(),
+                        "loader_network_base" | "loader_cookies" | "loader_net_filename"),
                     "loader_decode" => matches!(to.as_str(), "loader_decode_base" | "image_decoder_base"),
                     "loader_decode_base" | "image_decoders" => to == "image_decoder_base",
                     _ => false,

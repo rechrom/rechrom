@@ -4,6 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+loader_html_tokenizer = { path = "../loader_html_tokenizer" }
 browser_tracing = { path = "../../../../../base/tracing" }
 dom = { path = "../../../../../dom/dom" }
 dom_values = { path = "../../../../../base/dom_values" }

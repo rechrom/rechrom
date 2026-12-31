@@ -1739,6 +1739,7 @@ dependencies = [
  "dom",
  "foundation",
  "layout",
+ "loader_document_parser",
  "loader_html_parser",
  "loader_parser_base",
  "loader_xml_parser",
@@ -3179,7 +3180,6 @@ checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
 name = "loader"
 version = "0.0.1"
 dependencies = [
- "browser_tracing",
  "dom",
  "font_engine",
  "html_parser",
@@ -3193,10 +3193,20 @@ dependencies = [
  "loader_engine_base",
  "loader_fetch",
  "loader_fetch_base",
- "loader_frame_base",
+ "loader_frame",
  "loader_network",
- "loader_page_base",
+ "loader_page",
  "navigation_history",
+ "weborigin",
+]
+
+[[package]]
+name = "loader_cookies"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "record_log",
+ "url",
  "weborigin",
 ]
 
@@ -3255,6 +3265,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "loader_document_parser"
+version = "0.0.1"
+dependencies = [
+ "layout",
+ "loader_html_parser",
+ "loader_parser_base",
+ "loader_xml_parser",
+]
+
+[[package]]
 name = "loader_engine"
 version = "0.0.1"
 dependencies = [
@@ -3308,6 +3328,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "loader_frame"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "dom",
+ "loader_document",
+ "loader_document_base",
+ "loader_document_parser",
+ "loader_engine",
+ "loader_engine_base",
+ "loader_fetch_base",
+ "loader_frame_base",
+ "loader_network_base",
+ "navigation_history",
+ "weborigin",
+]
+
+[[package]]
 name = "loader_frame_base"
 version = "0.0.1"
 dependencies = [
@@ -3328,8 +3366,27 @@ dependencies = [
  "dom_values",
  "foundation",
  "layout",
+ "loader_html_tokenizer",
  "loader_parser_base",
  "memory_allocator",
+]
+
+[[package]]
+name = "loader_html_tokenizer"
+version = "0.0.1"
+dependencies = [
+ "dom_values",
+ "foundation",
+ "memory_allocator",
+]
+
+[[package]]
+name = "loader_net_filename"
+version = "0.0.1"
+dependencies = [
+ "base64 0.22.1",
+ "icu",
+ "url",
 ]
 
 [[package]]
@@ -3346,13 +3403,13 @@ dependencies = [
  "h2",
  "http",
  "hyper-util",
- "icu",
+ "loader_cookies",
+ "loader_net_filename",
  "loader_network_base",
  "navigation_history",
  "network_transport",
  "percent-encoding",
  "platform_http",
- "record_log",
  "rustls",
  "rustls-rustcrypto",
  "tokio",
@@ -3372,6 +3429,19 @@ dependencies = [
  "network_transport",
  "url",
  "weborigin",
+]
+
+[[package]]
+name = "loader_page"
+version = "0.0.1"
+dependencies = [
+ "loader_decode",
+ "loader_decode_base",
+ "loader_fetch",
+ "loader_fetch_base",
+ "loader_frame",
+ "loader_network_base",
+ "loader_page_base",
 ]
 
 [[package]]

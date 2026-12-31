@@ -1,0 +1,11 @@
+[package]
+name = "loader_page_base"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+memory_allocator = { path = "../../../base/memory_allocator" }
+loader_frame_base = { path = "../../frame/loader_frame_base" }
+loader_fetch_base = { path = "../../fetch/loader_fetch_base" }
+loader_decode_base = { path = "../../decode/loader_decode_base" }
+loader_network_base = { path = "../../network/loader_network_base" }

@@ -1,0 +1,12 @@
+[package]
+name = "loader_document_parser"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+loader_parser_base = { path = "../loader_parser_base" }
+loader_html_parser = { path = "../loader_html_parser" }
+loader_xml_parser = { path = "../loader_xml_parser" }
+
+[dev-dependencies]
+layout = { path = "../../../../../layout/layout" }

@@ -1,0 +1,10 @@
+[package]
+name = "loader_cookies"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+foundation = { path = "../../../base/foundation" }
+weborigin = { path = "../../../base/weborigin" }
+record_log = { path = "../../../base/record_log" }
+url = "2.5.8"

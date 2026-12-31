@@ -1,7 +1,7 @@
 //! Parser family assembly and standalone DOM entry points.
 #![allow(non_snake_case, non_upper_case_globals)]
 
-pub mod document_parser;
+pub use loader_document_parser as document_parser;
 pub mod dom_parser;
 pub mod link_style;
 pub mod markup_fragment;

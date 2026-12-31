@@ -4,21 +4,20 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+loader_net_filename = { path = "../loader_net_filename" }
+loader_cookies = { path = "../loader_cookies" }
 loader_network_base = { path = "../loader_network_base" }
 weborigin = { path = "../../../base/weborigin" }
 navigation_history = { path = "../../../base/navigation_history" }
 fileapi = { path = "../../../script/webapi/fileapi" }
 foundation = { path = "../../../base/foundation" }
 browser_tracing = { path = "../../../base/tracing" }
-# The persistent cookie store's checksummed record log.
-record_log = { path = "../../../base/record_log" }
 base64 = "0.22"
 bytes = "1"
 brotli = "8"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 percent-encoding = "2"
 url = "2.5.8"
-icu = { path = "../../../base/icu" }
 
 http = "1"
 network_transport = { path = "../../../base/network_transport" }

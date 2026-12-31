@@ -3,6 +3,8 @@
 #![allow(non_snake_case, non_camel_case_types)]
 
 mod engine;
+#[cfg(test)]
+mod test_decoder;
 mod fetcher_lifecycle;
 mod raw_resource;
 mod text_track_resource;

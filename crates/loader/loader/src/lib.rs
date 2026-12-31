@@ -14,11 +14,15 @@
 
 pub mod document_loader;
 mod fetch_context;
-mod page_loader;
-pub use loader_page_base::{IPageLoaderEngine, PageLoadServices, PageLoading};
-pub use page_loader::{page_decode_engine, page_resource_fetch_engine, BrowserLoader};
-/// One FrameLoader per LocalFrame, talking up through its `LocalFrameClient`.
-pub mod frame_loader;
+pub mod font_resource;
+mod import_map;
+mod url_reference;
+
+pub use loader_frame as frame_loader;
+pub use loader_page::{
+    page_decode_engine, page_resource_fetch_engine, BrowserLoader, IPageLoaderEngine,
+    PageLoadServices, PageLoading,
+};
 
 /// platform/loader/fetch as the embedding and its resource clients name it:
 /// ResourceFetcher, its resources, decode jobs and the XHR transport.
@@ -31,29 +35,23 @@ pub mod network {
     pub use loader_network::http_transport::{HTTPTransport, NetworkTransport};
     pub use loader_network::websocket::WebSocketTransport;
     pub use loader_network::{
-        cookies, cors, fetch_policy, net_filename, websocket, DecodeStaticDataURL, DefaultURLLoader,
-        DefaultURLLoaderOptions,
-        FetchCredentialsMode, FetchKeepaliveMetricsSnapshot, FetchMode, FetchOrigin,
-        FetchRedirectMode, NetworkFetchOptions, RedirectInfo, ReferrerPolicy, RequestDefer,
-        RequestDestination,
+        cookies, cors, fetch_policy, net_filename, websocket, DecodeStaticDataURL,
+        DefaultURLLoader, DefaultURLLoaderOptions, FetchCredentialsMode,
+        FetchKeepaliveMetricsSnapshot, FetchMode, FetchOrigin, FetchRedirectMode,
+        NetworkFetchOptions, RedirectInfo, ReferrerPolicy, RequestDefer, RequestDestination,
         ResourceLoadPriority, ScriptType, URLLoadEvent, URLLoadOperation, URLLoader, URLRequest,
         URLResponse, URLResponseHead, URLStreamOperation, URLWakeCallback, PRODUCT_MAJOR_VERSION,
         PRODUCT_VERSION,
     };
 }
-mod frame_navigation;
-pub use frame_navigation::{
-    ChildFrameNavigation, HistoryItemRequest,
-    RestoreChildFrameNavigation, RestoreHistoryRequest,
+pub use document_loader::{
+    default_document_loader_engine, document_loader_with_parser, DocumentParserDriver,
+    IDocumentLoaderEngine,
 };
 pub use frame_loader::{
     default_loader_engine, loader_engine_with_document, DecodeJavaScriptURL, FrameAttachmentEngine,
     FrameLoader, FrameLoaderQueries, FrameLoaderQuery, IFrameAttachmentEngine, IFrameLoaderEngine,
     ILoaderEngine, LocalFrameClient, ProvisionalFrameOwner, ProvisionalNavigation,
-};
-pub use document_loader::{
-    default_document_loader_engine, document_loader_with_parser, DocumentParserDriver,
-    IDocumentLoaderEngine,
 };
 pub use loader_document_base::{HistoryReferrerPolicy, LoaderReferrerPolicy};
 pub use loader_engine::{
@@ -62,12 +60,22 @@ pub use loader_engine::{
 };
 pub use loader_engine_base::{
     ChildFrameOwner, ImageDownloadId, ImageDownloadResult, LoaderCommitReason, LoaderCommitRequest,
-    LoaderCommittedDocument, LoaderDocumentLifecycle, LoaderDocumentLifecycleState, LoaderDocumentOwners,
-    LoaderDocumentPipeline, LoaderDocumentServices, LoaderDocumentWindowInstallation, LoaderEffect,
-    LoaderMutation, LoaderParserServices, LoaderResourceCompletionScope,
-    LoaderResourceReport, LoaderScriptExecutor, LoaderStatus, LoaderUpdate, ModuleTaskClient,
-    NavigationDocument, ParserServices, ScriptExecutor, ScriptHost,
+    LoaderCommittedDocument, LoaderDocumentLifecycle, LoaderDocumentLifecycleState,
+    LoaderDocumentOwners, LoaderDocumentPipeline, LoaderDocumentServices,
+    LoaderDocumentWindowInstallation, LoaderEffect, LoaderMutation, LoaderParserServices,
+    LoaderResourceCompletionScope, LoaderResourceReport, LoaderScriptExecutor, LoaderStatus,
+    LoaderUpdate, ModuleTaskClient, NavigationDocument, ParserServices, ScriptExecutor, ScriptHost,
+};
+pub use loader_frame::{
+    ChildFrameNavigation, HistoryItemRequest, RestoreChildFrameNavigation, RestoreHistoryRequest,
 };
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod fetch_tests;
+#[cfg(test)]
+mod loading_tests;
+#[cfg(test)]
+mod streaming_tests;

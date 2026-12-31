@@ -5,6 +5,7 @@
 
 pub mod fetch_policy;
 mod fetch_request;
+mod local_network_access;
 mod stream;
 mod url_loader;
 

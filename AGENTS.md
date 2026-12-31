@@ -66,7 +66,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | Folder | Packages |
 |---|---|
 | `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values`, `display_values` and `dom_values`, `browser_tracing`, `memory_allocator`, `executor`, `skia`, `icu`, `image_resource`, `navigation_history`, `record_log` (the checksummed append log under the profile's IndexedDB and cookie files), `liburlpattern` (third_party/liburlpattern, under URLPattern) |
-| `loader/` | `loader`, `loader_page_base`, `loader_frame_base`, `loader_engine_base`, `loader_engine`, `loader_document_base`, `loader_document`, `loader_parser_base`, `html_parser`, `loader_html_parser`, `loader_xml_parser`, `loader_fetch_base`, `loader_fetch`, `loader_network_base`, `loader_network`, `loader_decode_base`, `loader_decode`, `image_decoder_base`, `image_decoders` |
+| `loader/` | `loader`, `loader_page_base`, `loader_page`, `loader_frame_base`, `loader_frame`, `loader_engine_base`, `loader_engine`, `loader_document_base`, `loader_document`, `loader_parser_base`, `loader_document_parser`, `html_parser`, `loader_html_parser`, `loader_html_tokenizer`, `loader_xml_parser`, `loader_fetch_base`, `loader_fetch`, `loader_network_base`, `loader_network`, `loader_cookies`, `loader_net_filename`, `loader_decode_base`, `loader_decode`, `image_decoder_base`, `image_decoders` |
 | `dom/` | `dom`, `dom_node`, `cssom`, `css_parser` |
 | `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |
 | `viz/` | `viz`, `viz_common` |
@@ -288,7 +288,7 @@ a trace category named after it, so profiles identify the stage before
 lower-level investigation. A facade may aggregate those values but must not
 collapse them into one opaque timer.
 
-**Loader** (`crates/loader/`, nineteen packages). A page load follows
+**Loader** (`crates/loader/`, twenty-five packages). A page load follows
 network → fetch → DocumentLoader → parser → DOM, with
 `<script>` going to `script_runner` and `<link>`/`<img>` to the resource
 clients.
@@ -297,7 +297,9 @@ clients.
 network/
   loader_network_base  URLLoader, request and response values, stream contracts
                        and fetch security policy
-  loader_network       default dispatcher, HTTP, WebSocket, cookies, XHR, MIME
+  loader_network       default dispatcher, HTTP, WebSocket, XHR, MIME
+  loader_cookies       cookie validation, storage and access
+  loader_net_filename  Content-Disposition and suggested filenames
 fetch/
   loader_fetch_base   IResourceFetchEngine, document context, transfer
                       handles, loader membership and timing
@@ -306,9 +308,13 @@ decode/
   image_decoder_base  ImageDecoder, bitmap data and video frame validation
   loader_decode_base  IDecodeEngine, job submission, polling and completion wake
   loader_decode       default bitmap, video, font and document image services
-loader_page_base  IPageLoaderEngine, PageLoadServices and PageLoading
-loader_frame_base IFrameAttachmentEngine, IFrameLoaderEngine and LocalFrameClient
-loader            BrowserLoader, FrameLoader and default assembly
+page/
+  loader_page_base   IPageLoaderEngine, PageLoadServices and PageLoading
+  loader_page        BrowserLoader and initial fetch and decode selection
+frame/
+  loader_frame_base  IFrameAttachmentEngine, IFrameLoaderEngine and LocalFrameClient
+  loader_frame       FrameAttachmentEngine, FrameLoader and navigation
+loader               public exports and standalone assembly
 loading/
   loader_engine_base    ILoaderEngine, FrameLoaderQueries and host commands
   loader_engine         LoaderEngine, commit, script turns and completion
@@ -318,22 +324,24 @@ loading/
     loader_document       response stream, document policy and parser lifetime
     parser/
       loader_parser_base  parser contracts, script borrows and scanner protocols
-      html_parser         DocumentParserEngine, DOM and fragment entry points
-      loader_html_parser  HTMLParserEngine, tokenizer, tree builder and scanners
+      html_parser             DOM and fragment entry points
+      loader_document_parser  DocumentParserEngine selects HTML or XML
+      loader_html_parser      HTMLParserEngine, tree builder and scanners
+      loader_html_tokenizer   character streams, entities and tokens
       loader_xml_parser   XMLParserEngine, XML reader and SVG documents
 image_decoders   platform/image-decoders: codecs only
 ```
 
 `PageRendering::new` accepts the initial `DocumentEngines`, a boxed
 `PageLoader`, optional paint, compositor and `InteractionModule` instances.
-Keep assembly in `browser/src/page/engines.rs` and the initial document,
-style and layout group in `page/frame_document.rs`. The application and
+Keep assembly in `browser/src/page/page_rendering.rs` and the initial document,
+style and layout group in `page/document_engines.rs`. The application and
 `PageRendering::default_in` use the same constructor.
 
 `browser::PageLoader` exposes `loader::IPageLoaderEngine`. Its contract
 lives in `loader_page_base`. `BrowserLoader::new` accepts the frame
 attachment engine, initial fetcher, decoder and optional transport.
-Keep the defaults in the Loader facade. The context resolves a missing
+Keep Page defaults in `loader_page`. The context resolves a missing
 transport with the selected bitmap formats. `PageLoader::start` consumes
 the selection and binds services before publishing the first fetcher.
 Reject reuse of a fetcher that already has a document. Each later
@@ -343,7 +351,8 @@ instance. The context owns URL and policy, memory accounts and the decode
 wake slot. Page-wide services and image IDs survive document replacement.
 Only the loader family names the default ResourceFetcher and DecodeEngine.
 The loading loop and both document packages depend on `loader_fetch_base`.
-Only the Loader facade selects `loader_fetch` and `loader_network`. Both
+The facade and `loader_page` select `loader_fetch`. Only the facade selects
+`loader_network`. Both
 Fetch packages and the document and loading engines use
 `loader_network_base` for URL operations. Keep the default scheme dispatcher
 and HTTP runtime out of those packages. A cache or loader-set handle
@@ -373,13 +382,13 @@ the child's initial empty document before publication, then replaces its
 document-specific state on navigation. `loader_engine_with_document`
 accepts the selected `Box<dyn IDocumentLoaderEngine>` with its initial
 fetch context. The default is `default_document_loader_engine(fetcher)`.
-The frame assembly in `loader` selects the default. Keep `loader_engine`
+The frame assembly in `loader_frame` selects the default. Keep `loader_engine`
 independent of `loader_document`. Both depend on `loader_document_base`
 for navigation transitions, the retained owners and the parser driver.
 Only the document implementation owns response bytes and parser lifetime.
 The loading engine orders detach, replacement, policy and history transfer.
 `document_loader_with_parser` supplies a frame's `IDocumentParserEngine`.
-Only the facade chooses the default parser. Both document packages use
+The frame assembly chooses the default parser. Both document packages use
 `loader_parser_base` for script turns, parser results and host notifications.
 Keep the tokenizer, XML reader and diagnostic scanner out of their dependency
 trees. Ask the installed parser for its scanning capabilities.

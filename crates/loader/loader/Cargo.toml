@@ -8,8 +8,8 @@ edition = "2021"
 # Script execution and the parser's script/style host are injected through
 # `ScriptHost`; the assembly-side implementation is `script_loading`.
 [dependencies]
-loader_page_base = { path = "../loader_page_base" }
-loader_frame_base = { path = "../loader_frame_base" }
+loader_page = { path = "../page/loader_page" }
+loader_frame = { path = "../frame/loader_frame" }
 loader_engine_base = { path = "../loading/loader_engine_base" }
 loader_document_base = { path = "../loading/document/loader_document_base" }
 loader_document = { path = "../loading/document/loader_document" }
@@ -17,8 +17,6 @@ loader_engine = { path = "../loading/loader_engine" }
 loader_decode_base = { path = "../decode/loader_decode_base" }
 loader_decode = { path = "../decode/loader_decode" }
 weborigin = { path = "../../base/weborigin" }
-navigation_history = { path = "../../base/navigation_history" }
-browser_tracing = { path = "../../base/tracing" }
 dom = { path = "../../dom/dom" }
 loader_fetch_base = { path = "../fetch/loader_fetch_base" }
 loader_fetch = { path = "../fetch/loader_fetch" }
@@ -30,5 +28,6 @@ font_engine = { path = "../../text/font_engine" }
 test_support = []
 
 [dev-dependencies]
+navigation_history = { path = "../../base/navigation_history" }
 image_decoder_base = { path = "../decode/image_decoder_base" }
 image_resource = { path = "../../base/image_resource" }

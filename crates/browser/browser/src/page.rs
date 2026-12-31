@@ -10,7 +10,8 @@ use paint::artifact::DocumentImageContainerRecords as _;
 use dom::DOMLayoutMutations as _;
 pub(crate) mod lifecycle;
 mod frame_document;
-pub use frame_document::DocumentEngines;
+mod document_engines;
+pub use document_engines::DocumentEngines;
 mod frame_api;
 mod chrome_client;
 mod image_downloader;
@@ -35,15 +36,16 @@ mod tasks;
 mod loading;
 mod construction;
 mod config;
-pub use construction::InteractionModule;
+mod interaction_module;
+pub use interaction_module::InteractionModule;
 pub use widget::{
     CompositorHost, FrameTarget, MainCompositor, ICompositorEngine, SnapshotCompositor, SnapshotFrame,
     SnapshotFrameBuilder, WebFrameWidget,
 };
 use lifecycle::rendering;
 pub use rendering::{PageLayout, PagePaint};
-mod engines;
-pub use engines::{default_page_paint, BrowserLoader, PageLoader, PageRendering};
+mod page_rendering;
+pub use page_rendering::{default_page_paint, BrowserLoader, PageLoader, PageRendering};
 pub use lifecycle::assembly::{parse_html, PageStyle};
 pub(crate) use local_frame_window::WindowBindings;
 /// A script runtime or agent travels with the Window operations selected by

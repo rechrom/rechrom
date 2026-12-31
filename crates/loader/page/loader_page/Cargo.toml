@@ -1,0 +1,13 @@
+[package]
+name = "loader_page"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+loader_page_base = { path = "../loader_page_base" }
+loader_frame = { path = "../../frame/loader_frame" }
+loader_fetch_base = { path = "../../fetch/loader_fetch_base" }
+loader_fetch = { path = "../../fetch/loader_fetch" }
+loader_decode_base = { path = "../../decode/loader_decode_base" }
+loader_decode = { path = "../../decode/loader_decode" }
+loader_network_base = { path = "../../network/loader_network_base" }

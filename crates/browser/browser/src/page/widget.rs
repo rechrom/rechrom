@@ -632,7 +632,7 @@ impl LayerTreeView {
     }
 }
 
-mod output;
+mod main_compositor;
 mod snapshot;
 
 /// Both frame producers move a CompositorFrame into their sink. The pass
@@ -652,9 +652,9 @@ pub(super) trait FrameSink {
     ) -> io::Result<Self::Ack>;
 }
 
-pub use output::{MainCompositor, ICompositorEngine, FrameTarget, CompositorHost};
+pub use main_compositor::{MainCompositor, ICompositorEngine, FrameTarget, CompositorHost};
 pub use snapshot::{SnapshotCompositor, SnapshotFrame, SnapshotFrameBuilder};
-use output::NoLayers;
+use main_compositor::NoLayers;
 
 /// WebFrameWidgetImpl / WidgetBase of the Page's local root.
 pub struct WebFrameWidget {

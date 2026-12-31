@@ -74,7 +74,7 @@ fn items(file: &str) -> Vec<Item> {
 #[test]
 fn page_engine_slots_keep_supplied_instances() {
     check_slots(
-        &items("browser/browser/src/page/engines.rs"),
+        &items("browser/browser/src/page/page_rendering.rs"),
         "PageRendering",
         &[
             "DocumentEngines",
@@ -85,7 +85,7 @@ fn page_engine_slots_keep_supplied_instances() {
         ],
     );
     check_slots(
-        &items("browser/browser/src/page/frame_document.rs"),
+        &items("browser/browser/src/page/document_engines.rs"),
         "DocumentEngines",
         &[
             "Rc<dyn document::engine::IDocumentEngine>",
@@ -94,7 +94,7 @@ fn page_engine_slots_keep_supplied_instances() {
         ],
     );
     check_slots(
-        &items("browser/browser/src/page/construction.rs"),
+        &items("browser/browser/src/page/interaction_module.rs"),
         "InteractionModule",
         &["Box<dyn interaction::embedder::IInteractionEngine>"],
     );

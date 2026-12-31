@@ -5,8 +5,10 @@ use syn::{FnArg, ImplItem, Item, Type, Visibility};
 
 pub(super) const PACKAGES: &[(&str, &str)] = &[
     ("loader", "loader"),
-    ("loader_page_base", "loader_page_base"),
-    ("loader_frame_base", "loader_frame_base"),
+    ("page/loader_page_base", "loader_page_base"),
+    ("page/loader_page", "loader_page"),
+    ("frame/loader_frame_base", "loader_frame_base"),
+    ("frame/loader_frame", "loader_frame"),
     ("loading/loader_engine_base", "loader_engine_base"),
     (
         "loading/document/loader_document_base",
@@ -15,6 +17,14 @@ pub(super) const PACKAGES: &[(&str, &str)] = &[
     ("loading/document/loader_document", "loader_document"),
     ("loading/loader_engine", "loader_engine"),
     ("loading/document/parser/html_parser", "html_parser"),
+    (
+        "loading/document/parser/loader_document_parser",
+        "loader_document_parser",
+    ),
+    (
+        "loading/document/parser/loader_html_tokenizer",
+        "loader_html_tokenizer",
+    ),
     (
         "loading/document/parser/loader_parser_base",
         "loader_parser_base",
@@ -33,9 +43,54 @@ pub(super) const PACKAGES: &[(&str, &str)] = &[
     ("fetch/loader_fetch", "loader_fetch"),
     ("network/loader_network_base", "loader_network_base"),
     ("network/loader_network", "loader_network"),
+    ("network/loader_cookies", "loader_cookies"),
+    ("network/loader_net_filename", "loader_net_filename"),
     ("decode/loader_decode_base", "loader_decode_base"),
     ("decode/loader_decode", "loader_decode"),
 ];
+
+#[test]
+fn loader_packages_match_rust_layout() {
+    let root = root().join("crates/loader");
+    for &(path, package) in PACKAGES {
+        let dir = root.join(path);
+        assert_eq!(dir.file_name().unwrap(), package);
+        let src = dir.join("src");
+        assert!(src.join("lib.rs").is_file(), "{package} needs a crate root");
+        let mut files = Vec::new();
+        all_rust_files(&src, &mut files);
+        for file in files {
+            let stem = file.file_stem().unwrap().to_str().unwrap();
+            assert!(
+                stem.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'),
+                "expected lowercase snake_case in {}",
+                file.display()
+            );
+            // Check the packages deliberately flattened here. File count and
+            // single-word stems are preferences, not architecture boundaries.
+            if matches!(
+                package,
+                "loader"
+                    | "loader_page"
+                    | "loader_frame"
+                    | "loader_html_parser"
+                    | "loader_html_tokenizer"
+                    | "loader_document_parser"
+                    | "loader_fetch"
+                    | "loader_network_base"
+                    | "loader_cookies"
+                    | "loader_net_filename"
+            ) {
+                assert_eq!(
+                    file.parent(),
+                    Some(src.as_path()),
+                    "nested module in {package}"
+                );
+            }
+        }
+    }
+}
 
 const TREE: &[&str] = &[
     "IPageLoaderEngine",

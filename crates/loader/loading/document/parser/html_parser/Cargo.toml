@@ -4,6 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+loader_document_parser = { path = "../loader_document_parser" }
 dom = { path = "../../../../../dom/dom" }
 foundation = { path = "../../../../../base/foundation" }
 loader_html_parser = { path = "../loader_html_parser" }

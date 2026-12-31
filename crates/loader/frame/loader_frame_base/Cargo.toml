@@ -1,0 +1,12 @@
+[package]
+name = "loader_frame_base"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+dom = { path = "../../../dom/dom" }
+navigation_history = { path = "../../../base/navigation_history" }
+loader_document_base = { path = "../../loading/document/loader_document_base" }
+loader_engine_base = { path = "../../loading/loader_engine_base" }
+loader_fetch_base = { path = "../../fetch/loader_fetch_base" }
+loader_network_base = { path = "../../network/loader_network_base" }

@@ -4,10 +4,10 @@
 // Chromium identifiers keep their source spelling.
 #![allow(non_snake_case)]
 
-pub mod cookies;
+pub use loader_cookies as cookies;
 pub mod cors;
 pub use loader_network_base::fetch_policy;
-pub mod net_filename;
+pub use loader_net_filename as net_filename;
 pub mod http_transport;
 /// services/network/websocket.cc over net/websockets: the WebSocket client.
 pub mod websocket;

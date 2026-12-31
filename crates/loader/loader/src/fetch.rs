@@ -38,6 +38,3 @@ pub fn resource_fetch_engine_with_transport(
         Default::default(),
     ))
 }
-
-#[cfg(test)]
-mod tests;

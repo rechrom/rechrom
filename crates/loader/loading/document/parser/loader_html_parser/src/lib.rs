@@ -4,9 +4,27 @@
 #![allow(non_snake_case, non_upper_case_globals, non_camel_case_types)]
 
 pub mod diagnostic_scanner;
+pub mod html_construction_site;
+mod html_meta_charset_parser;
 pub mod html_parser;
-mod html_tag_names;
-pub mod parser;
+pub mod html_srcset_parser;
+pub mod parser_content_policy;
+pub mod sizes_attribute_parser;
+use loader_html_tokenizer::tags as html_tag_names;
+
+/// The parser's existing public module paths also serve fragment and SVG clients.
+pub mod parser {
+    pub use crate::{
+        html_construction_site, html_srcset_parser, parser_content_policy, sizes_attribute_parser,
+    };
+    pub use loader_html_tokenizer::{
+        entities as html_entity_parser, entity_search as html_entity_search,
+        entity_table as html_entity_table, idioms as html_parser_idioms, literal_buffer,
+        markup as markup_tokenizer_inlines, options as html_parser_options,
+        preprocessor as input_stream_preprocessor, ranges as html_attributes_ranges,
+        segmented_string, token as html_token, tokenizer as html_tokenizer,
+    };
+}
 pub mod preload_scanner;
 pub use loader_parser_base::{
     html_parser_host, HTMLParserHost, ParserElementEvent, ParserElementPhase,
@@ -37,7 +55,7 @@ impl IHTMLParserEngine for HTMLParserEngine {
 
 fn html_text_decoder(label: &str) -> io::Result<loader_parser_base::text_decoder::TextDecoder> {
     loader_parser_base::text_decoder::TextDecoder::new_html(label, || {
-        let mut meta = parser::html_meta_charset_parser::HTMLMetaCharsetParser::new();
+        let mut meta = html_meta_charset_parser::HTMLMetaCharsetParser::new();
         Box::new(move |input| meta.CheckForMetaCharset(input))
     })
 }

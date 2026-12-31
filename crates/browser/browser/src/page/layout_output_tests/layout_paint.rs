@@ -40,10 +40,8 @@ impl Probe {
             svg: None,
             geometry: Default::default(),
         });
-        let rendering = PageRendering {
-            layout: Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry)))),
-            ..styled_engines()
-        };
+        let mut rendering = styled_engines();
+        rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
         Page::new(PageConfig::new(context, 320., 200., rendering)).unwrap()
     }
 }
@@ -330,10 +328,8 @@ fn omitting_publication_keeps_layout_clean_geometry_across_documents() {
             geometry: Default::default(),
         });
         assert!(registry.paint.is_none());
-        let rendering = PageRendering {
-            layout: Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry)))),
-            ..styled_engines()
-        };
+        let mut rendering = styled_engines();
+        rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
         for width in [37, 58] {
             page.ParseDocumentSource(&format!(

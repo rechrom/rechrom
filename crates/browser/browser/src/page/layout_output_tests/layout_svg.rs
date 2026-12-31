@@ -85,10 +85,8 @@ fn svg_children_share_live_inputs_across_updates_and_documents() {
             svg: Some(Arc::new(svg)),
             ..Default::default()
         });
-        let rendering = PageRendering {
-            layout: Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry)))),
-            ..styled_engines()
-        };
+        let mut rendering = styled_engines();
+        rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
         drop(registry);
         let mut host = constraints();
         host.fonts = vec![layout::values::FontFace {
@@ -100,7 +98,7 @@ fn svg_children_share_live_inputs_across_updates_and_documents() {
         }]
         .into();
         let mut page = context
-            .assemble_page(host, None, None, None, rendering)
+            .assemble_page(host, None, None, rendering)
             .unwrap();
         for (text, builds) in [("H", &observed.single), ("Hello", &observed.chunks)] {
             let before = builds.load(Relaxed);

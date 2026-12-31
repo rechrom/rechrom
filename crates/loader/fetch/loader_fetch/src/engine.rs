@@ -401,8 +401,7 @@ mod tests {
     use super::*;
     use image_resource::ContainerKey;
     use loader_fetch_base::DecodedImageResource;
-    mod decoder;
-    use decoder::BitmapDecoder;
+    use crate::test_decoder::BitmapDecoder;
     use loader_network_base::{URLLoadOperation, URLResponse};
 
     struct Pending;
