@@ -2,7 +2,6 @@
 //! Canonical manager/queue/pool policy is not implemented by this object.
 use super::{
     execution::{EngineTask, EngineTaskQueue, ExecutorTaskGraphRunner},
-    raster_resources::{EngineRasterFailure, RasterPoolImages},
     services::EventSink,
 };
 use compositor_tile::tile_manager_services::*;
@@ -12,19 +11,16 @@ use crate::cc::tiles::tile_manager::RasterCompletion;
 use crate::cc::tiles::tile_manager::TileManagerCommand;
 use crate::cc::tiles::tile_priority::TileResolution;
 use crate::CompositorExecutor;
-use crate::CompositorRasterProvider;
 use compositor_raster::raster_task::*;
 use compositor_tile::tile_types::{TileManagerId, TileTraceContext, TileTraceId};
 use std::sync::{
     atomic::{AtomicU64, Ordering},
-    Arc, OnceLock, Weak,
+    Arc, Weak,
 };
 
 pub struct TileExecution {
     pub(crate) checker_client: Arc<dyn CheckerImageClient>,
     images: Option<(TileImages, ImageTracking)>,
-    raster_provider: Arc<dyn CompositorRasterProvider>,
-    shared_images: OnceLock<Arc<RasterPoolImages>>,
     raster: Arc<dyn CompositorExecutor>,
     raster_worker_limit: usize,
     task_graph: Option<Arc<ExecutorTaskGraphRunner<RasterCompletion>>>,
@@ -36,7 +32,6 @@ pub struct TileExecution {
 impl TileExecution {
     pub fn new(
         checker_client: Arc<dyn CheckerImageClient>,
-        raster_provider: Arc<dyn CompositorRasterProvider>,
         origin: Arc<dyn CompositorExecutor>,
         raster: Arc<dyn CompositorExecutor>,
         commands: EngineTaskQueue,
@@ -51,8 +46,6 @@ impl TileExecution {
             checker_client,
             images: None,
             config: TileExecutionConfig::default(),
-            raster_provider,
-            shared_images: OnceLock::new(),
             raster,
             raster_worker_limit,
             task_graph: None,
@@ -60,17 +53,6 @@ impl TileExecution {
             origin,
             commands,
         }
-    }
-
-    // The allocation namespace outlives individual frame sinks, including a
-    // sink replacement while the previous sink still has exported resources.
-    pub(crate) fn SharedImages(&self) -> &Arc<RasterPoolImages> {
-        self.shared_images.get_or_init(|| {
-            Arc::new(RasterPoolImages::new(
-                self.raster_provider.clone(),
-                Arc::new(EngineRasterFailure::new(self.commands.clone())),
-            ))
-        })
     }
 
     // Only a manager using the injected raster executor needs a worker graph.

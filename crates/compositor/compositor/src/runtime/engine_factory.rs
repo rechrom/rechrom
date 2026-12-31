@@ -117,6 +117,8 @@ pub(crate) fn CreateImpl(
     scheduler_engine: std::rc::Rc<dyn crate::frame::ISchedulerEngine>,
     image_decode: std::rc::Rc<dyn crate::frame::IImageDecodeCacheEngine>,
     pools: std::rc::Rc<dyn crate::frame::IResourcePoolEngine>,
+    shared_images: std::rc::Rc<dyn crate::frame::ISharedImageEngine>,
+    buffers: std::rc::Rc<dyn crate::frame::IRasterBufferProviderEngine>,
     tile_engine: std::rc::Rc<dyn crate::frame::ITileEngine>,
     input: Option<&mut (dyn crate::input::ICompositorInputEngine + 'static)>,
     animations: &mut MutatorHost,
@@ -180,7 +182,6 @@ pub(crate) fn CreateImpl(
     });
     let tile_execution = Arc::new(Mutex::new(TileExecution::new(
         checker,
-        injected.raster_provider.clone(),
         injected.compositor.clone(),
         injected.raster,
         commands.clone(),
@@ -237,6 +238,7 @@ pub(crate) fn CreateImpl(
             )),
         )),
         picture_services: Box::new(CpuPictureLayerServices::new(
+            tile_engine.picture_layers(),
             options.picture.clone(),
             options.events.clone(),
             resources.clone(),
@@ -274,6 +276,9 @@ pub(crate) fn CreateImpl(
         activation: Box::new(ActivationServices::new(
             capabilities.clone(),
             image_decode,
+            shared_images,
+            buffers,
+            injected.raster_provider,
             Arc::new(super::raster_resources::EngineRasterFailure::new(commands.clone())),
             impl_paint.PaintValues(),
         )),

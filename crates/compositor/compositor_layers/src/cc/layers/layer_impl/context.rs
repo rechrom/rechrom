@@ -103,6 +103,7 @@ pub trait LayerImplServices {
     // "Compositing.Renderer.CheckerboardedTiles").
     fn CheckerboardTrace(&self, missing_tile_count: i32);
     // PictureLayerImpl services.
+    fn picture_layers(&self) -> &crate::cc::layers::picture_layer_impl::PictureLayerEngines;
     fn AllocateTilingSetId(
         &mut self,
     ) -> crate::cc::tiles::raster_tile_priority_queue::PictureLayerTilingSetId;

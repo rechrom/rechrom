@@ -1,6 +1,6 @@
 //! External immutable raster values and call-scoped live owner capabilities.
-//! All tiling/priority/creation/occlusion algorithms remain in the canonical
-//! translated PictureLayerTiling; none of these services mirrors owner state.
+//! PictureLayerTiling and its engines borrow the live client through these
+//! services. The client retains ownership of the layer and pending region.
 use crate::{
     picture_layer_tiling::{PictureLayerTiling, PictureLayerTilingClient, PictureLayerTilingState},
     tile::{CreateInfo, Tile},

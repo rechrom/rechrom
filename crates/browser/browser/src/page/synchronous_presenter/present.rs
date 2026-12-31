@@ -741,6 +741,24 @@ mod injection_tests {
             IDecodedImageTrackerEngine, IImageControllerEngine, IImageDecodeRequests,
             ImageControllerEngine, ImageControllerInit, ImageTracking, SequencedTaskRunner,
         };
+        use crate::compositing::raster_buffer::{
+            IRasterBufferProvider, IRasterBufferProviderEngine, ISharedImageEngine,
+            ISharedImageInterface, RasterBufferMode, RasterBufferProviderEngine,
+            RasterBufferProviderInit, SharedImageEngine, SharedImageInit,
+        };
+        use crate::compositing::tiling::{
+            ITileInvalidationEngine, ITileReuseEngine, InvalidatedTiles, TileInvalidation,
+            ITileOcclusionEngine, ITileRequirementEngine, TileActivationContext, TileOcclusionContext,
+            TileOcclusionEngine, TileRequirementEngine, TileVisibility,
+            TileInvalidationEngine, TileReuseContext, TileReuseEngine, WhichTree,
+            IRasterScaleEngine, ITileSizeEngine, PictureLayerEngines, RasterScaleContext,
+            RasterScaleEngine, RasterScaleSelection, Size as TileSize, TileSizeEngine, TileSizeParams,
+            IPictureLayerTilingEngine, IPictureLayerTilingSetEngine, ITilingPriorityGeometryEngine,
+            PictureLayerTiling, PictureLayerTilingEngine, PictureLayerTilingInit, PictureLayerTilingSet,
+            PictureLayerTilingSetEngine, PictureLayerTilingSetInit, PictureLayerTilingState,
+            Rect as TilingRect, TileMemoryLimitPolicy, TilingPriorityGeometryEngine,
+            TilingPriorityInput, TilingPriorityRects,
+        };
         use crate::compositing::resource_pool::ResourcePoolServices;
         use renderer_skia::RenderTarget;
 
@@ -775,6 +793,18 @@ mod injection_tests {
         struct TileCalls {
             managers: Cell<u32>,
             stores: Cell<u32>,
+            sets: Cell<u32>,
+            tilings: Cell<u32>,
+            scales: Cell<u32>,
+            sizes: Cell<u32>,
+            invalidations: Cell<u32>,
+            reuse_checks: Cell<u32>,
+            activation_checks: Cell<u32>,
+            draw_checks: Cell<u32>,
+            occlusion_checks: Cell<u32>,
+            local_occlusion_checks: Cell<u32>,
+            geometry: Cell<u32>,
+            live_rects: Cell<u32>,
             controllers: Cell<u32>,
             requests: RefCell<Option<std::sync::Weak<dyn IImageDecodeRequests>>>,
             inserted: Cell<u32>,
@@ -782,6 +812,8 @@ mod injection_tests {
             removed: Cell<u32>,
             bindings: Cell<u32>,
             pools: Cell<u32>,
+            buffers: Cell<u32>,
+            shared_images: RefCell<Option<std::sync::Weak<dyn ISharedImageInterface>>>,
             pool_services: RefCell<Option<std::sync::Weak<dyn ResourcePoolServices>>>,
             caches: Cell<u32>,
             cache: RefCell<Option<std::sync::Weak<dyn crate::compositing::IImageDecodeCache>>>,
@@ -795,6 +827,24 @@ mod injection_tests {
             decode: Cell<u32>,
         }
 
+        impl ISharedImageEngine for TileCalls {
+            fn CreateSharedImages(&self, init: SharedImageInit<'_>) -> Arc<dyn ISharedImageInterface> {
+                let images = SharedImageEngine.CreateSharedImages(init);
+                assert!(self.shared_images.replace(Some(Arc::downgrade(&images))).is_none());
+                images
+            }
+        }
+        impl IRasterBufferProviderEngine for TileCalls {
+            fn CreateProvider(&self, init: RasterBufferProviderInit<'_>) -> Box<dyn IRasterBufferProvider> {
+                let images = self.shared_images.borrow().as_ref().unwrap().upgrade().unwrap();
+                assert!(Arc::ptr_eq(&images, init.images));
+                assert!(matches!(init.mode, RasterBufferMode::Software));
+                self.buffers.set(self.buffers.get() + 1);
+                let provider = RasterBufferProviderEngine.CreateProvider(init);
+                assert!(provider.RasterFlushCapability().is_none());
+                provider
+            }
+        }
         impl crate::compositing::IResourcePoolEngine for TileCalls {
             fn CreatePool(
                 &self,
@@ -860,6 +910,9 @@ mod injection_tests {
 
         struct Tiles(TileEngine, Rc<TileCalls>);
         impl ITileEngine for Tiles {
+            fn picture_layers(&self) -> Rc<PictureLayerEngines> {
+                self.0.picture_layers()
+            }
             fn CreateManager(&self, init: TileManagerInit<'_>) -> Box<dyn ITileManager> {
                 self.1.managers.set(self.1.managers.get() + 1);
                 let manager = self.0.CreateManager(init);
@@ -884,6 +937,18 @@ mod injection_tests {
         struct OrderedTiles {
             calls: Rc<TileCalls>,
             entries: std::collections::BTreeMap<TileKey, TileId>,
+        }
+        impl IRasterScaleEngine for TilePolicy {
+            fn SelectRasterScale(&self, context: RasterScaleContext<'_>) -> RasterScaleSelection {
+                self.0.scales.set(self.0.scales.get() + 1);
+                RasterScaleEngine.SelectRasterScale(context)
+            }
+        }
+        impl ITileSizeEngine for TilePolicy {
+            fn CalculateTileSize(&self, params: &TileSizeParams) -> TileSize {
+                self.0.sizes.set(self.0.sizes.get() + 1);
+                TileSizeEngine.CalculateTileSize(params)
+            }
         }
         impl IImageControllerEngine for TilePolicy {
             fn CreateImages(&self, init: ImageControllerInit<'_>) -> ImageTracking {
@@ -915,6 +980,83 @@ mod injection_tests {
                 let decoded = self.0.requests.borrow().as_ref().unwrap().upgrade().unwrap();
                 assert!(Arc::ptr_eq(&decoded, &requests));
                 CheckerImageTrackerEngine.CreateTracker(requests, client, enabled, minimum)
+            }
+        }
+        struct PictureSets(PictureLayerTilingSetEngine, Rc<TileCalls>);
+        impl IPictureLayerTilingSetEngine for PictureSets {
+            fn CreateSet(&self, init: PictureLayerTilingSetInit) -> Box<PictureLayerTilingSet> {
+                self.1.sets.set(self.1.sets.get() + 1);
+                self.0.CreateSet(init)
+            }
+        }
+        impl ITileInvalidationEngine for TileCalls {
+            fn InvalidatedTiles(&self, damage: TileInvalidation<'_>) -> InvalidatedTiles {
+                self.invalidations.set(self.invalidations.get() + 1);
+                TileInvalidationEngine.InvalidatedTiles(damage)
+            }
+            fn Intersects(&self, damage: TileInvalidation<'_>, tile: TilingRect) -> bool {
+                TileInvalidationEngine.Intersects(damage, tile)
+            }
+            fn InvalidatedContentRect(
+                &self,
+                damage: TileInvalidation<'_>,
+                tile: TilingRect,
+            ) -> TilingRect {
+                TileInvalidationEngine.InvalidatedContentRect(damage, tile)
+            }
+        }
+        impl ITileRequirementEngine for TileCalls {
+            fn IsRequiredForActivation(&self, input: TileActivationContext<'_>) -> bool {
+                self.activation_checks.set(self.activation_checks.get() + 1);
+                TileRequirementEngine.IsRequiredForActivation(input)
+            }
+            fn IsRequiredForDraw(&self, input: TileVisibility<'_>) -> bool {
+                self.draw_checks.set(self.draw_checks.get() + 1);
+                TileRequirementEngine.IsRequiredForDraw(input)
+            }
+        }
+        impl ITileOcclusionEngine for TileCalls {
+            fn IsTileOccludedOnCurrentTree(&self, input: TileVisibility<'_>) -> bool {
+                self.local_occlusion_checks.set(self.local_occlusion_checks.get() + 1);
+                TileOcclusionEngine.IsTileOccludedOnCurrentTree(input)
+            }
+            fn IsTileOccluded(&self, input: TileOcclusionContext<'_>) -> bool {
+                self.occlusion_checks.set(self.occlusion_checks.get() + 1);
+                TileOcclusionEngine.IsTileOccluded(input)
+            }
+        }
+        impl ITileReuseEngine for TileCalls {
+            fn ShouldCreateTileAt(&self, input: TileReuseContext<'_>) -> bool {
+                assert_eq!(input.pending.tree(), WhichTree::PENDING_TREE);
+                assert_eq!(input.active.tree(), WhichTree::ACTIVE_TREE);
+                self.reuse_checks.set(self.reuse_checks.get() + 1);
+                TileReuseEngine.ShouldCreateTileAt(input)
+            }
+        }
+        struct Tilings(PictureLayerTilingEngine, Rc<TileCalls>);
+        impl IPictureLayerTilingEngine for Tilings {
+            fn CreateTiling(&self, init: PictureLayerTilingInit<'_>) -> Box<PictureLayerTiling> {
+                self.1.tilings.set(self.1.tilings.get() + 1);
+                let id = init.id;
+                let tiling = self.0.CreateTiling(init);
+                assert_eq!(tiling.identity(), id);
+                tiling
+            }
+            fn LiveTilesRect(
+                &self,
+                tiling: &PictureLayerTilingState,
+                policy: TileMemoryLimitPolicy,
+                slimming: bool,
+            ) -> Option<TilingRect> {
+                self.1.live_rects.set(self.1.live_rects.get() + 1);
+                self.0.LiveTilesRect(tiling, policy, slimming)
+            }
+        }
+        impl ITilingPriorityGeometryEngine for TileCalls {
+            fn ComputePriorityRects(&self, input: TilingPriorityInput<'_>) -> TilingPriorityRects {
+                self.geometry.set(self.geometry.get() + 1);
+                assert!(input.history.len() <= 2);
+                TilingPriorityGeometryEngine.ComputePriorityRects(input)
             }
         }
         impl ITileStoreEngine for TilePolicy {
@@ -1062,7 +1204,24 @@ mod injection_tests {
             let scheduling = Rc::new(Scheduling::default());
             let sync = Rc::new(SyncCalls::default());
             let tiles = Rc::new(TileCalls::default());
+            let tilings = Rc::new(Tilings(
+                PictureLayerTilingEngine::new(
+                    tiles.clone(),
+                    tiles.clone(),
+                    tiles.clone(),
+                    tiles.clone(),
+                ),
+                tiles.clone(),
+            ));
             let tile_engine = TileEngine::new(
+                Rc::new(PictureLayerEngines::new(
+                    Box::new(PictureSets(
+                        PictureLayerTilingSetEngine::new(tilings, tiles.clone()),
+                        tiles.clone(),
+                    )),
+                    Box::new(TilePolicy(tiles.clone())),
+                    Box::new(TilePolicy(tiles.clone())),
+                )),
                 Box::new(TilePolicy(tiles.clone())),
                 Box::new(TilePolicy(tiles.clone())),
                 Box::new(TilePolicy(tiles.clone())),
@@ -1085,6 +1244,8 @@ mod injection_tests {
                         None,
                         Box::new(crate::compositing::ViewportEngine::default()),
                         None,
+                        tiles.clone(),
+                        tiles.clone(),
                         tiles.clone(),
                         tiles.clone(),
                         Rc::new(Tiles(tile_engine, tiles.clone())),
@@ -1132,12 +1293,23 @@ mod injection_tests {
                 assert!(sync.commits.get() > before_commits);
                 assert_eq!(tiles.managers.get(), 1);
                 assert_eq!(tiles.stores.get(), 1);
+                assert!(tiles.sets.get() > 0);
+                assert!(tiles.tilings.get() > 0);
+                assert!(tiles.scales.get() > 0);
+                assert!(tiles.sizes.get() > 0);
+                assert!(tiles.activation_checks.get() > 0);
+                assert!(tiles.draw_checks.get() > 0);
+                assert!(tiles.occlusion_checks.get() > 0);
+                assert!(tiles.local_occlusion_checks.get() >= tiles.occlusion_checks.get());
+                assert!(tiles.geometry.get() > 0);
+                assert!(tiles.live_rects.get() >= tiles.geometry.get());
                 assert_eq!(tiles.controllers.get(), 1);
                 assert!(tiles.requests.borrow().as_ref().unwrap().upgrade().is_some());
                 assert!(tiles.inserted.get() > 0);
                 assert!(tiles.lookups.get() > 0);
                 assert!(tiles.bindings.get() > 0);
                 assert_eq!(tiles.pools.get(), tiles.bindings.get());
+                assert_eq!(tiles.buffers.get(), tiles.bindings.get());
                 assert!(tiles.pool_services.borrow().as_ref().unwrap().upgrade().is_some());
                 assert_eq!(tiles.caches.get(), tiles.bindings.get());
                 assert!(tiles.cache.borrow().as_ref().unwrap().upgrade().is_some());
@@ -1159,8 +1331,32 @@ mod injection_tests {
                     page.state.widget.RasterEngine().unwrap()
                 ));
             }
+            // A new document can replace every layer. Repaint a retained
+            // layer so that the pending resolution has an active twin.
+            let square = {
+                let owner = page.Document();
+                let doc = owner.GetDocument();
+                doc.Node(doc.Node(doc.BodyElement().unwrap()).Children()[0]).Id()
+            };
+            let before = tiles.reuse_checks.get();
+            assert_eq!(pixels[24 * 96 + 24], 0xffffffff);
+            page.ApplyDOMMutation(dom::dom_mutation::DOMMutation {
+                mutation_type: dom::dom_mutation::DOMMutationType::kSetAttribute,
+                target_node_id: square,
+                name: "style".into(),
+                value: "margin:12px;width:24px;height:24px;border-radius:6px;background:lime".into(),
+                ..Default::default()
+            })
+            .unwrap();
+            page.PaintInto(96, 64, 1., &mut pixels, PixelFormat::Rgba8888, 96)
+                .unwrap();
+            assert_eq!(pixels[24 * 96 + 24], 0xff00ff00);
+            assert_eq!(pixels[0], 0xffff0000);
+            assert!(tiles.invalidations.get() > 0);
+            assert!(tiles.reuse_checks.get() > before);
             drop(page);
             assert_eq!(tiles.destroyed.get(), 1);
+            assert!(tiles.shared_images.borrow().as_ref().unwrap().upgrade().is_none());
             assert!(tiles.requests.borrow().as_ref().unwrap().upgrade().is_none());
             assert_eq!(tiles.removed.get(), tiles.inserted.get());
             assert!(tiles.pool_services.borrow().as_ref().unwrap().upgrade().is_none());

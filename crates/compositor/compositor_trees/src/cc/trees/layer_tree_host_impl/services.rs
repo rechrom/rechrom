@@ -833,32 +833,13 @@ pub trait HostImplFServices {
         &self,
         provider: HostImplContextProviderId,
     ) -> HostSharedImageInterfaceId;
-    fn CreateZeroCopyRasterBufferProvider(
-        &mut self,
+    fn RasterSharedImages(&self) -> &dyn compositor_resource::resource_pool_boundary::PoolSharedImageInterface;
+    fn CreateRasterBufferProvider(
+        &self,
         interface: HostSharedImageInterfaceId,
-        is_software: bool,
-        images: &std::sync::Arc<crate::runtime::raster_resources::RasterPoolImages>,
-    ) -> Box<crate::runtime::host_owners::RasterBufferProvider>;
-    fn CreateGpuRasterBufferProvider(
-        &mut self,
-        interface: HostSharedImageInterfaceId,
-        compositor: HostImplContextProviderId,
-        worker: HostImplContextProviderId,
-        overlay_candidate: bool,
-        max_tile_size: Size,
-        queries: Option<&crate::runtime::host_owners::RasterQueryQueue>,
-    ) -> Box<crate::runtime::host_owners::RasterBufferProvider>;
+        mode: crate::runtime::raster_resources::RasterBufferMode<'_>,
+    ) -> Box<dyn compositor_tile::tile_manager_services::RasterBufferProvider>;
     fn MissingWorkerContextForcingZeroCopy(&self);
-    fn CreateOneCopyRasterBufferProvider(
-        &mut self,
-        interface: HostSharedImageInterfaceId,
-        runner: HostImplTaskRunnerId,
-        compositor: HostImplContextProviderId,
-        worker: HostImplContextProviderId,
-        use_partial_raster: bool,
-        max_staging_bytes: i32,
-        overlay_candidate: bool,
-    ) -> Box<crate::runtime::host_owners::RasterBufferProvider>;
 }
 // This trace-only live adapter has no main-thread layer owner or fallback path.
 pub struct HostPendingSynchronizationTrace<'a>(pub &'a crate::runtime::host_services::CpuHostServices);

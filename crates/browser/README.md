@@ -247,10 +247,28 @@ let raster = browser::NewPageRasterEngine(fonts, context.memory_allocator.child(
 use browser::compositing::{
     BrowserControlsEngine, CompositorAnimationEngine, CompositorInputEngine, DrawEngine, FrameEngine,
     ImageAnimationEngine, ImageDecodeCacheEngine, PageScaleAnimationEngine, RenderPassEngine,
-    ResourcePoolEngine, SchedulerEngine, ScrollbarAnimationEngine, TileAssignmentEngine, ViewportEngine,
-    ImageControllerEngine, TileEngine, TilePriorityEngine, TileStoreEngine, TileTaskEngine, TreeSyncEngine,
+    RasterBufferProviderEngine, ResourcePoolEngine, SchedulerEngine, ScrollbarAnimationEngine,
+    SharedImageEngine, TileAssignmentEngine, ViewportEngine,
+    ImageControllerEngine, PictureLayerEngines, PictureLayerTilingEngine,
+    PictureLayerTilingSetEngine, RasterScaleEngine, TileSizeEngine,
+    TileReuseEngine, TileInvalidationEngine, TileRequirementEngine, TileOcclusionEngine,
+    TilingPriorityGeometryEngine, TileEngine, TilePriorityEngine, TileStoreEngine,
+    TileTaskEngine, TreeSyncEngine,
 };
 let tiles = TileEngine::new(
+    Rc::new(PictureLayerEngines::new(
+        Box::new(PictureLayerTilingSetEngine::new(
+            Rc::new(PictureLayerTilingEngine::new(
+                Rc::new(TileReuseEngine),
+                Rc::new(TileInvalidationEngine),
+                Rc::new(TileRequirementEngine),
+                Rc::new(TileOcclusionEngine),
+            )),
+            Rc::new(TilingPriorityGeometryEngine),
+        )),
+        Box::new(RasterScaleEngine),
+        Box::new(TileSizeEngine),
+    )),
     Box::new(TileStoreEngine),
     Box::new(ImageControllerEngine::default()),
     Box::new(TilePriorityEngine),
@@ -270,6 +288,8 @@ let compositor = browser::ImplCompositorEngine::new(
     Some(Box::new(PageScaleAnimationEngine::default())),
     Rc::new(ImageDecodeCacheEngine),
     Rc::new(ResourcePoolEngine),
+    Rc::new(SharedImageEngine),
+    Rc::new(RasterBufferProviderEngine),
     Rc::new(tiles),
     Rc::new(draw),
     Rc::new(FrameEngine),
@@ -305,8 +325,21 @@ that implement the following contracts from `browser::compositing`.
 | `IImageDecodeCache` | Host, image controller and raster tasks | Manage decode references, memory pressure and scoped pixel leases. |
 | `IResourcePoolEngine` | Frame sink | Create a pool for each local sink using its identity, services and reuse settings. |
 | `IResourcePool` | Host, tiles, raster and display returns | Acquire, reuse, export and release allocations within memory limits. |
+| `ISharedImageEngine` | Impl host | Create a shared allocation interface on first use and retain it across sink changes. |
+| `ISharedImageInterface` | Pool backing | Allocate the image used for playback and export. |
+| `IRasterBufferProviderEngine` | Tile resource binding | Create the provider for the selected raster mode. |
+| `IRasterBufferProvider` | Tile manager | Acquire playback buffers, report readiness, register callbacks and supply optional worker flushing. |
 | `ITileEngine` | Impl host | Create a manager per attachment, prepare tiles, refill work and check readiness. |
 | `ITileManager` | Impl host and tile engine | Own the resident store, bind frame resources, schedule work, handle commands and drain tasks. |
+| `IPictureLayerTilingSetEngine` | Picture layer | Create the layer’s set of resolutions on attachment and resource recreation. |
+| `IRasterScaleEngine` | Picture layer | Choose whether to reuse the current scale, composite an image directly or raster at new scales. |
+| `ITileSizeEngine` | Picture layer | Calculate tile dimensions when the layer's sizing inputs change. |
+| `IPictureLayerTilingEngine` | Tiling set | Create individual resolutions and determine the live tile area, including during activation. |
+| `ITileReuseEngine` | Pending tiling | Decide whether to create a tile when the active tree has a matching resolution. |
+| `ITileInvalidationEngine` | Tiling | Compute affected indices, detect intersections and clip damage for partial raster. |
+| `ITileRequirementEngine` | Tiling | Decide which tiles are required for activation and which are required for drawing. |
+| `ITileOcclusionEngine` | Tiling | Test local occlusion and resolve the opposite tree only when needed. |
+| `ITilingPriorityGeometryEngine` | Tiling set | Compute priority areas once per update from the viewport and recent scroll history. |
 | `ITileStoreEngine` | Tile engine | Create an empty index for the attached manager. |
 | `IImageControllerEngine` | Tile engine | Create the controller and both trackers once per manager attachment. |
 | `IDecodedImageTrackerEngine` | Image controller engine | Track decoded image locks through draws, commits and expiry. |

@@ -336,7 +336,7 @@
         pub worker_visibility: &'a mut Option<Box<crate::runtime::host_owners::ContextVisibility>>,
         pub image_frame: ImageFrameFields<'a>,
         pub execution: &'a mut crate::runtime::tile_execution::TileExecution,
-        pub raster_provider: &'a mut Option<Box<crate::runtime::host_owners::RasterBufferProvider>>,
+        pub raster_provider: &'a mut Option<Box<dyn compositor_tile::tile_manager_services::RasterBufferProvider>>,
         pub raster_queries: &'a mut Option<Box<crate::runtime::host_owners::RasterQueryQueue>>,
         pub(super) synchronous_runner: Option<&'a mut Option<SynchronousRunner>>,
         pub services: &'a mut crate::runtime::host_services::CpuHostServices,
@@ -596,22 +596,10 @@
             self.execution.TraceTileDeleted(category, event, id, flow)
         }
     }
-    // Source: cc/raster/zero_copy_raster_buffer_provider.cc:190. There is no
-    // deferred GPU command stream in the native CPU provider.
-    struct RasterFlush;
-    impl crate::cc::tiles::tile_manager::TileManagerRasterFlush for RasterFlush {
-        fn FlushTileRasterGraphiteCommands(&self) {}
-    }
     impl Runtime<'_> {
         fn CheckRasterProvider(&self, id: RasterBufferProviderId) {
-            let provider = self
-                .raster_provider
-                .as_deref()
-                .expect("source raster provider");
-            assert_eq!(
-                id.0, provider as *const _ as usize as u64,
-                "same native source raster provider"
-            );
+            let pool = self.pool.as_deref().expect("raster provider requires a live pool");
+            assert_eq!(id.0, pool.identity().0, "raster provider belongs to the current sink");
         }
         fn ResourcePool(&self, id: ResourcePoolId) -> &dyn IResourcePool {
             let pool = self.pool.as_deref().expect("source resource pool");
@@ -628,7 +616,7 @@
             id: RasterBufferProviderId,
         ) -> &mut dyn RasterBufferProvider {
             self.CheckRasterProvider(id);
-            self.raster_provider.as_deref_mut().unwrap().0.as_mut()
+            self.raster_provider.as_deref_mut().expect("source raster provider")
         }
         fn CreatePlaybackImageProvider(
             &mut self,
@@ -658,7 +646,6 @@
             self.raster_provider
                 .as_deref_mut()
                 .unwrap()
-                .0
                 .AcquireBufferForRaster(resource, pool, content, previous)
         }
         fn RasterQueryCapability(
@@ -678,15 +665,8 @@
         fn CheckRasterFinishedQueries(&mut self, id: RasterQueryQueueId) -> bool {
             self.RasterQueryCapability(id).CheckRasterFinishedQueries()
         }
-        fn RasterFlushCapability(
-            &self,
-            id: RasterBufferProviderId,
-        ) -> Arc<dyn crate::cc::tiles::tile_manager::TileManagerRasterFlush> {
-            self.CheckRasterProvider(id);
-            Arc::new(RasterFlush)
-        }
         fn TestSharedImageInterface(&self) -> &dyn PoolSharedImageInterface {
-            self.execution.SharedImages().as_ref()
+            super::services::HostImplFServices::RasterSharedImages(self.services)
         }
         fn OnceCommand(
             &self,
@@ -1045,21 +1025,28 @@
             self.raster_provider
                 .as_deref()
                 .unwrap()
-                .0
                 .IsResourceReadyToDraw(tile.draw_info().GetResource())
         }
         fn SetReadyToDrawCallbackForTiles(
             &mut self,
             provider: RasterBufferProviderId,
-            _resources: &[TileId],
-            _callback: OnceClosure,
-            _previous: u64,
+            resources: &[TileId],
+            callback: OnceClosure,
+            previous: u64,
         ) -> u64 {
             self.CheckRasterProvider(provider);
-            // Source: cc/raster/zero_copy_raster_buffer_provider.cc:203-209.
-            // CPU playback publishes before task completion, so no delayed
-            // GPU readiness callback exists. This is the native CPU branch.
-            0
+            let mut leases = resources.iter().map(|id| {
+                Self::FindTilingIn(
+                    [self.active.as_deref(), self.pending.as_deref(), self.recycle.as_deref()],
+                    &self.locations,
+                    id.tiling,
+                )
+                .TileById(*id)
+                .draw_info()
+                .GetResource()
+            });
+            self.raster_provider.as_deref().expect("source raster provider")
+                .SetReadyToDrawCallback(&mut leases, callback, previous)
         }
         fn BuildRasterQueue(
             &mut self,
@@ -1497,12 +1484,6 @@
             id: RasterQueryQueueId,
         ) -> Arc<crate::cc::tiles::tile_manager::TileManagerRasterQueryQueue> {
             Runtime::RasterQueryCapability(self, id)
-        }
-        fn RasterFlushCapability(
-            &self,
-            id: RasterBufferProviderId,
-        ) -> Arc<dyn crate::cc::tiles::tile_manager::TileManagerRasterFlush> {
-            Runtime::RasterFlushCapability(self, id)
         }
         fn FeatureEnabled(&self, feature: TileManagerFeature) -> bool {
             Runtime::FeatureEnabled(self, feature)

@@ -18,11 +18,6 @@ fn round_up(n: i32, multiple: i32) -> i32 {
     }
 }
 
-// cc/layers/tile_size_calculator.cc: TileSizeCalculator holds
-// PictureLayerImpl* layer_impl_ and reads it concretely through the
-// PictureLayerImpl field split PictureTileSizeContext.
-use crate::cc::layers::picture_layer_impl::PictureTileSizeContext;
-
 fn ScaleToCeiledSize(size: Size, scale: f32) -> Size {
     Size::new(
         (size.width() as f32 * scale).ceil() as i32,
@@ -107,100 +102,75 @@ fn CalculateGpuRawDrawTileSize(
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct AffectingParams {
-    max_texture_size: i32,
-    use_gpu_rasterization: bool,
-    device_scale_factor: f32,
-    max_tile_size: Size,
-    min_height_for_gpu_raster_tile: i32,
-    gpu_raster_max_texture_size: Size,
-    max_untiled_layer_size: Size,
-    default_tile_size: Size,
-    content_bounds: Size,
+pub struct TileSizeParams {
+    pub max_texture_size: i32,
+    pub use_gpu_rasterization: bool,
+    pub device_scale_factor: f32,
+    pub max_tile_size: Size,
+    pub min_height_for_gpu_raster_tile: i32,
+    pub gpu_raster_max_texture_size: Size,
+    pub max_untiled_layer_size: Size,
+    pub default_tile_size: Size,
+    pub content_bounds: Size,
+    pub is_using_raw_draw: bool,
+    pub raw_draw_tile_size_factor: f64,
 }
 
-pub struct TileSizeCalculator {
-    is_using_raw_draw_: bool,
-    raw_draw_tile_size_factor_: f64,
-    affecting_params_: AffectingParams,
-    tile_size_: Size,
+// Kept: cc::TileSizeCalculator::CalculateTileSize (cc/layers/tile_size_calculator.cc).
+/// Called on a cache miss for a tiled layer. The same inputs must produce
+/// the same size. Backdrop masks always use the full content bounds.
+pub trait ITileSizeEngine {
+    fn CalculateTileSize(&self, params: &TileSizeParams) -> Size;
 }
 
-impl TileSizeCalculator {
-    pub fn new(is_using_raw_draw: bool, raw_draw_tile_size_factor: f64) -> Self {
-        Self {
-            is_using_raw_draw_: is_using_raw_draw,
-            raw_draw_tile_size_factor_: raw_draw_tile_size_factor,
-            affecting_params_: AffectingParams::default(),
-            tile_size_: Size::default(),
-        }
-    }
+/// Only the resident layer owns the last result. An engine can serve many layers.
+#[derive(Default)]
+pub(crate) struct TileSizeCache {
+    params: TileSizeParams,
+    size: Size,
+}
 
-    fn UpdateAffectingParams(
-        &mut self,
-        content_bounds: Size,
-        context: &PictureTileSizeContext<'_>,
-    ) -> bool {
-        let new_params = Self::GetAffectingParams(content_bounds, context);
-        if self.affecting_params_ == new_params {
-            return false;
-        }
-        self.affecting_params_ = new_params;
-        true
-    }
-
-    fn GetAffectingParams(
-        content_bounds: Size,
-        context: &PictureTileSizeContext<'_>,
-    ) -> AffectingParams {
-        AffectingParams {
-            max_texture_size: context.MaxTextureSize(),
-            use_gpu_rasterization: context.UseGpuRasterization(),
-            max_tile_size: context.MaxGpuRasterTileSize(),
-            min_height_for_gpu_raster_tile: context.MinHeightForGpuRasterTile(),
-            gpu_raster_max_texture_size: context.GpuRasterMaxTextureSize(),
-            device_scale_factor: context.DeviceScaleFactor(),
-            max_untiled_layer_size: context.MaxUntiledLayerSize(),
-            default_tile_size: context.DefaultTileSize(),
-            content_bounds,
-        }
-    }
-
+impl TileSizeCache {
     pub(crate) fn CalculateTileSize(
         &mut self,
-        content_bounds: Size,
-        context: &PictureTileSizeContext<'_>,
+        engine: &dyn ITileSizeEngine,
+        params: TileSizeParams,
     ) -> Size {
-        if context.IsBackdropFilterMask() {
-            debug_assert!(content_bounds.width() <= context.MaxTextureSize());
-            debug_assert!(content_bounds.height() <= context.MaxTextureSize());
-            return content_bounds;
+        if self.params != params {
+            self.size = engine.CalculateTileSize(&params);
+            self.params = params;
         }
-        if !self.UpdateAffectingParams(content_bounds, context) {
-            return self.tile_size_;
-        }
+        self.size
+    }
+}
+
+pub struct TileSizeEngine;
+
+impl ITileSizeEngine for TileSizeEngine {
+    fn CalculateTileSize(&self, params: &TileSizeParams) -> Size {
+        let content_bounds = params.content_bounds;
         let (mut default_tile_width, mut default_tile_height);
-        if self.affecting_params_.use_gpu_rasterization {
-            let max_tile_size = self.affecting_params_.max_tile_size;
+        if params.use_gpu_rasterization {
+            let max_tile_size = params.max_tile_size;
             let mut base_tile_size = ApplyDsfAdjustment(
-                self.affecting_params_.gpu_raster_max_texture_size,
-                self.affecting_params_.device_scale_factor,
+                params.gpu_raster_max_texture_size,
+                params.device_scale_factor,
             );
             let mut default_tile_size;
-            if self.is_using_raw_draw_ {
+            if params.is_using_raw_draw {
                 default_tile_size = CalculateGpuRawDrawTileSize(
                     base_tile_size,
                     content_bounds,
                     max_tile_size,
-                    self.affecting_params_.min_height_for_gpu_raster_tile,
-                    self.raw_draw_tile_size_factor_,
+                    params.min_height_for_gpu_raster_tile,
+                    params.raw_draw_tile_size_factor,
                 );
             } else {
                 default_tile_size = CalculateGpuTileSize(
                     base_tile_size,
                     content_bounds,
                     max_tile_size,
-                    self.affecting_params_.min_height_for_gpu_raster_tile,
+                    params.min_height_for_gpu_raster_tile,
                 );
                 if content_bounds.width() > default_tile_size.width() {
                     base_tile_size =
@@ -209,17 +179,17 @@ impl TileSizeCalculator {
                         base_tile_size,
                         content_bounds,
                         max_tile_size,
-                        self.affecting_params_.min_height_for_gpu_raster_tile,
+                        params.min_height_for_gpu_raster_tile,
                     );
                 }
             }
             default_tile_width = default_tile_size.width();
             default_tile_height = default_tile_size.height();
         } else {
-            let max_untiled_content_width = self.affecting_params_.max_untiled_layer_size.width();
-            let max_untiled_content_height = self.affecting_params_.max_untiled_layer_size.height();
-            default_tile_width = self.affecting_params_.default_tile_size.width();
-            default_tile_height = self.affecting_params_.default_tile_size.height();
+            let max_untiled_content_width = params.max_untiled_layer_size.width();
+            let max_untiled_content_height = params.max_untiled_layer_size.height();
+            default_tile_width = params.default_tile_size.width();
+            default_tile_height = params.default_tile_size.height();
             if content_bounds.width() < default_tile_width {
                 default_tile_height = max_untiled_content_height;
             }
@@ -241,12 +211,9 @@ impl TileSizeCalculator {
         if content_bounds.height() < default_tile_height {
             tile_height = round_up(content_bounds.height(), kTileRoundUp).min(default_tile_height);
         }
-        tile_width = round_up(tile_width, kTileMinimalAlignment)
-            .min(self.affecting_params_.max_texture_size);
-        tile_height = round_up(tile_height, kTileMinimalAlignment)
-            .min(self.affecting_params_.max_texture_size);
-        self.tile_size_ = Size::new(tile_width, tile_height);
-        self.tile_size_
+        tile_width = round_up(tile_width, kTileMinimalAlignment).min(params.max_texture_size);
+        tile_height = round_up(tile_height, kTileMinimalAlignment).min(params.max_texture_size);
+        Size::new(tile_width, tile_height)
     }
 }
 

@@ -11,7 +11,10 @@ use crate::runtime::paint::TileRasterBuffer;
 use crate::runtime::resources::RasterBufferUsage;
 use crate::runtime::resources::RasterColorSpace;
 use crate::runtime::resources::RasterSharedImage;
-use crate::runtime::skia::SkRegion;
+use crate::cc::trees::layer_tree_host_impl::services::{
+    HostImplContextProviderId, HostImplTaskRunnerId, HostSharedImageInterfaceId,
+};
+use compositor_tile::tile_manager::{TileManagerRasterFlush, TileManagerRasterQueryQueue};
 use compositor_tile::tile_manager_services::RasterBufferProvider;
 use compositor_resource::resource_pool_boundary::{
     PoolSharedImageInterface, SharedImageDescriptor, SharedImageTestDescriptor,
@@ -23,6 +26,77 @@ use std::{
         Arc,
     },
 };
+
+/// Allocation identity belongs to the impl host and survives sink replacement.
+pub struct SharedImageInit<'a> {
+    pub raster: &'a Arc<dyn CompositorRasterProvider>,
+    pub failure: &'a Arc<EngineRasterFailure>,
+}
+
+// Kept: gpu::SharedImageInterface (gpu/command_buffer/client/shared_image_interface.h).
+pub trait ISharedImageEngine {
+    fn CreateSharedImages(&self, init: SharedImageInit<'_>) -> Arc<dyn PoolSharedImageInterface>;
+}
+
+pub struct SharedImageEngine;
+
+impl ISharedImageEngine for SharedImageEngine {
+    fn CreateSharedImages(&self, init: SharedImageInit<'_>) -> Arc<dyn PoolSharedImageInterface> {
+        Arc::new(RasterPoolImages {
+            provider: init.raster.clone(),
+            ids: RasterAllocationIds::new(),
+            failure: init.failure.clone(),
+        })
+    }
+}
+
+/// The host selects the cc raster path using the live sink's contexts.
+pub enum RasterBufferMode<'a> {
+    Software,
+    ZeroCopy,
+    OneCopy {
+        runner: HostImplTaskRunnerId,
+        compositor: HostImplContextProviderId,
+        worker: HostImplContextProviderId,
+        use_partial_raster: bool,
+        max_staging_bytes: i32,
+        overlay_candidate: bool,
+    },
+    Gpu {
+        compositor: HostImplContextProviderId,
+        worker: HostImplContextProviderId,
+        overlay_candidate: bool,
+        max_tile_size: layerize_commit::geometry::Size,
+        queries: Option<&'a Arc<TileManagerRasterQueryQueue>>,
+    },
+}
+
+/// Sink-scoped access to the shared allocator and the actual playback backend.
+pub struct RasterBufferProviderInit<'a> {
+    pub mode: RasterBufferMode<'a>,
+    pub interface: HostSharedImageInterfaceId,
+    pub images: &'a Arc<dyn PoolSharedImageInterface>,
+    pub raster: &'a Arc<dyn CompositorRasterProvider>,
+    pub failure: &'a Arc<EngineRasterFailure>,
+}
+
+// Kept: cc::LayerTreeHostImpl::CreateRasterBufferProvider (cc/trees/layer_tree_host_impl.cc:4384-4430).
+pub trait IRasterBufferProviderEngine {
+    fn CreateProvider(&self, init: RasterBufferProviderInit<'_>) -> Box<dyn RasterBufferProvider>;
+}
+
+pub struct RasterBufferProviderEngine;
+
+impl IRasterBufferProviderEngine for RasterBufferProviderEngine {
+    fn CreateProvider(&self, init: RasterBufferProviderInit<'_>) -> Box<dyn RasterBufferProvider> {
+        assert!(matches!(init.mode, RasterBufferMode::Software), "software frame sink required");
+        Box::new(ZeroCopyRasterBufferProvider {
+            images: init.images.clone(),
+            raster: init.raster.clone(),
+            failure: init.failure.clone(),
+        })
+    }
+}
 
 /// Native allocation identities are independent of Viz's imported-resource
 /// identities. This allocator owns no pool, backing, pixel or exported frame.
@@ -52,22 +126,12 @@ impl EngineRasterFailure {
 
 /// Source shared-image calls retain the actual native image returned by the
 /// pixel backend. Neither service nor allocator stores a pool/owner backpointer.
-pub struct RasterPoolImages {
+struct RasterPoolImages {
     provider: Arc<dyn CompositorRasterProvider>,
     ids: RasterAllocationIds,
     failure: Arc<EngineRasterFailure>,
 }
 impl RasterPoolImages {
-    pub fn new(
-        provider: Arc<dyn CompositorRasterProvider>,
-        failure: Arc<EngineRasterFailure>,
-    ) -> Self {
-        Self {
-            provider,
-            ids: RasterAllocationIds::new(),
-            failure,
-        }
-    }
     fn Allocate(
         &self,
         size: layerize_commit::geometry::Size,
@@ -109,22 +173,32 @@ impl PoolSharedImageInterface for RasterPoolImages {
     }
 }
 
-pub struct ExternalRasterBufferProvider {
-    images: Arc<RasterPoolImages>,
+struct ZeroCopyRasterBufferProvider {
+    images: Arc<dyn PoolSharedImageInterface>,
+    raster: Arc<dyn CompositorRasterProvider>,
+    failure: Arc<EngineRasterFailure>,
 }
-impl ExternalRasterBufferProvider {
-    pub fn new(images: Arc<RasterPoolImages>) -> Self {
-        Self { images }
+impl RasterBufferProvider for ZeroCopyRasterBufferProvider {
+    // cc/raster/zero_copy_raster_buffer_provider.cc:190,203-209. Playback
+    // publishes synchronously and leaves no commands to flush on a worker.
+    fn RasterFlushCapability(&self) -> Option<Arc<dyn TileManagerRasterFlush>> {
+        None
     }
-}
-impl RasterBufferProvider for ExternalRasterBufferProvider {
+    fn SetReadyToDrawCallback(
+        &self,
+        _resources: &mut dyn Iterator<Item = &InUsePoolResource>,
+        _callback: compositor_values::task_runner::OnceClosure,
+        _previous: u64,
+    ) -> u64 {
+        0
+    }
     fn Shutdown(&mut self) {
-        if let Err(error) = self.images.provider.Shutdown() {
-            self.images.failure.OnRasterFailure(error);
+        if let Err(error) = self.raster.Shutdown() {
+            self.failure.OnRasterFailure(error);
         }
     }
     fn NotifyWorkSubmitted(&mut self) {
-        self.images.provider.NotifyWorkSubmitted();
+        self.raster.NotifyWorkSubmitted();
     }
     // Source: cc/raster/zero_copy_raster_buffer_provider.cc:197-201.
     // Playback publishes the raster resource before the worker task completes;
@@ -137,7 +211,7 @@ impl RasterBufferProvider for ExternalRasterBufferProvider {
     }
 
     fn CanPartialRasterIntoProvidedResource(&self) -> bool {
-        self.images.provider.CanPartialRasterIntoProvidedResource()
+        self.raster.CanPartialRasterIntoProvidedResource()
     }
     fn AcquireBufferForRaster(
         &mut self,
@@ -171,7 +245,7 @@ impl RasterBufferProvider for ExternalRasterBufferProvider {
                 .expect("source software shared image")
                 .RasterAllocationId()
         });
-        match self.images.provider.AcquireBufferForRaster(
+        match self.raster.AcquireBufferForRaster(
             id,
             *resource.size(),
             resource.format(),
@@ -180,27 +254,12 @@ impl RasterBufferProvider for ExternalRasterBufferProvider {
         ) {
             Ok(buffer) => Some(Box::new(TileRasterBuffer::FromBoxed(
                 buffer,
-                self.images.failure.clone(),
+                self.failure.clone(),
             ))),
             Err(error) => {
-                self.images.failure.OnRasterFailure(error);
+                self.failure.OnRasterFailure(error);
                 None
             }
         }
-    }
-}
-
-impl ExternalRasterBufferProvider {
-    pub fn shared_images(&self) -> &RasterPoolImages {
-        &self.images
-    }
-    // Source: cc/raster/zero_copy_raster_buffer_provider.cc:203-209.
-    pub fn SetReadyToDrawCallback(
-        &self,
-        _resources: &[&InUsePoolResource],
-        _callback: compositor_values::task_runner::OnceClosure,
-        _previous: u64,
-    ) -> u64 {
-        0
     }
 }

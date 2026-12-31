@@ -88,6 +88,91 @@ pub mod resource_pool {
 }
 pub use resource_pool::{IResourcePool, IResourcePoolEngine, ResourcePoolEngine, ResourcePoolInit};
 
+/// Tile backing allocation is shared across sinks. Each binding owns its
+/// buffer provider until the manager drains all raster tasks.
+pub mod raster_buffer {
+    pub use super::resource_pool::{
+        IResourcePool, InUsePoolResource, RasterColorSpace, ResourceId, SharedImageFormat, Size,
+    };
+    pub use crate::CompositorRasterProvider;
+    pub use compositor_resource::resource_pool_boundary::{
+        PoolSharedImageInterface as ISharedImageInterface, SharedImageDescriptor,
+        SharedImageTestDescriptor, SharedImageUsageSet,
+    };
+    pub use compositor_tile::{
+        tile_manager::{TileManagerRasterFlush as IRasterCommandFlush, TileManagerRasterQueryQueue},
+        tile_manager_services::{
+            RasterBufferProvider as IRasterBufferProvider, RasterPlaybackRequest,
+            TileManagerRasterBuffer as IRasterBuffer,
+        },
+        tile_types::RasterBuffer,
+    };
+    pub use compositor_trees::{
+        cc::trees::layer_tree_host_impl::services::{
+            HostImplContextProviderId, HostImplTaskRunnerId, HostSharedImageInterfaceId,
+        },
+        runtime::{
+            paint::TileRasterBuffer,
+            raster_resources::{
+                EngineRasterFailure, IRasterBufferProviderEngine, ISharedImageEngine,
+                RasterBufferMode, RasterBufferProviderEngine, RasterBufferProviderInit,
+                SharedImageEngine, SharedImageInit,
+            },
+        },
+    };
+    pub use compositor_values::task_runner::OnceClosure;
+    pub use viz_common::shared_image::{RasterBufferUsage, RasterSharedImage};
+}
+pub use raster_buffer::{
+    IRasterBufferProvider, IRasterBufferProviderEngine, ISharedImageEngine, ISharedImageInterface,
+    RasterBufferProviderEngine, RasterBufferProviderInit, SharedImageEngine, SharedImageInit,
+};
+
+/// Picture tiling on the impl sequence. The set retains history while each
+/// resolution reads the same frame geometry and keeps its own live tiles.
+pub mod tiling {
+    pub use compositor_layers::cc::layers::{
+        picture_layer_impl::{
+            raster_scale::{
+                IRasterScaleEngine, RasterScaleContext, RasterScaleEngine, RasterScaleSelection,
+                RasterScales,
+            },
+            PictureLayerEngines,
+        },
+        tile_size_calculator::{ITileSizeEngine, TileSizeEngine, TileSizeParams},
+    };
+    pub use layerize_commit::geometry::{Size, Vector2dF};
+    pub use compositor_tile::{
+        picture_layer_tiling::{PictureLayerTiling, PictureLayerTilingState},
+        picture_layer_tiling_set::PictureLayerTilingSet,
+        picture_layer_tiling_types::PictureLayerTilingClientId,
+        occlusion::Occlusion,
+        tile::CreateInfo as TileCreateInfo,
+        tile_index::TileIndex,
+        tile_types::{PictureLayerTilingId, RasterSource, RasterTransform},
+        tiling_engine::{
+            FrameVisibleRect, IPictureLayerTilingEngine, IPictureLayerTilingSetEngine,
+            ITileInvalidationEngine, ITileReuseEngine, InvalidatedTiles, TileInvalidation,
+            TileInvalidationEngine, TileReuseContext, TileReuseEngine, TilingPolicies,
+            ITileOcclusionEngine, ITileRequirementEngine, TileActivationContext,
+            TileOcclusionContext, TileOcclusionEngine, TileRequirementEngine, TileTwin,
+            TileVisibility,
+            ITilingPriorityGeometryEngine, PictureLayerTilingEngine, PictureLayerTilingInit,
+            PictureLayerTilingSetEngine, PictureLayerTilingSetInit, TilingPriorityGeometryEngine,
+            TilingPriorityInput, TilingPriorityRects,
+        },
+        PictureLayerTilingSetId, TileMemoryLimitPolicy, WhichTree,
+    };
+    pub use compositor_tree::{geometry::Rect, region::Region};
+}
+pub use tiling::{
+    IPictureLayerTilingEngine, IPictureLayerTilingSetEngine, ITilingPriorityGeometryEngine,
+    PictureLayerTilingEngine, PictureLayerTilingSetEngine, TilingPriorityGeometryEngine,
+    IRasterScaleEngine, ITileSizeEngine, PictureLayerEngines, RasterScaleEngine, TileSizeEngine,
+    ITileInvalidationEngine, ITileReuseEngine, TileInvalidationEngine, TileReuseEngine,
+    ITileOcclusionEngine, ITileRequirementEngine, TileOcclusionEngine, TileRequirementEngine,
+};
+
 /// Tile policy and borrowed operations. The host keeps the resident trees,
 /// resource pool, task graph and worker callbacks.
 pub use compositor_trees::cc::trees::layer_tree_host_impl::tile_engine::{

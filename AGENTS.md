@@ -693,13 +693,14 @@ full and fast-path updates, pending layers, property-tree conversion).
 **Compositor**: cc's impl side, two loops driven by `compositor_scheduler`
 (BeginFrame state machine; commit, activation and draw action selection),
 with `ProxyImpl` receiving the commit.
-`CompositorEngine::new(scheduler, tree_sync, input, animations, image_animations, scrollbars, controls, viewport, page_scale, image_decode, pools, tiles, draw, frame)` receives
+`CompositorEngine::new(scheduler, tree_sync, input, animations, image_animations, scrollbars, controls, viewport, page_scale, image_decode, pools, shared_images, buffers, tiles, draw, frame)` receives
 `Rc<dyn ISchedulerEngine>`, `Rc<dyn ITreeSyncEngine>`,
 `Option<Box<dyn ICompositorInputEngine>>`, `Option<Box<dyn ICompositorAnimationEngine>>`,
 `Option<Box<dyn IImageAnimationEngine>>`, `Option<Box<dyn IScrollbarAnimationEngine>>`,
 `Option<Box<dyn IBrowserControlsEngine>>`, `Box<dyn IViewportEngine>`,
 `Option<Box<dyn IPageScaleAnimationEngine>>`, `Rc<dyn IImageDecodeCacheEngine>`,
-`Rc<dyn IResourcePoolEngine>`, `Rc<dyn ITileEngine>`,
+`Rc<dyn IResourcePoolEngine>`, `Rc<dyn ISharedImageEngine>`,
+`Rc<dyn IRasterBufferProviderEngine>`, `Rc<dyn ITileEngine>`,
 `Rc<dyn IDrawEngine>` and `Rc<dyn IFrameEngine>` on the impl sequence.
 The input engine attaches before scheduler startup and detaches after host
 shutdown. The default instance owns the input proxy and its pending events.
@@ -728,9 +729,23 @@ The scheduler engine borrows
 The cc scheduler owns timers, state transitions and action execution.
 The same tree sync instance handles Commit within the protected lease and
 Activate on the scheduler's activation action. LayerTreeHostImpl owns the
-active, pending and recycle slots. `TileEngine::new` receives boxed
-`ITileStoreEngine`, `IImageControllerEngine`, `ITilePriorityEngine`,
-`ITileAssignmentEngine` and `ITileTaskEngine` instances.
+active, pending and recycle slots. `TileEngine::new` receives a shared
+`PictureLayerEngines` and boxed `ITileStoreEngine`,
+`IImageControllerEngine`, `ITilePriorityEngine`, `ITileAssignmentEngine`
+and `ITileTaskEngine` instances. `PictureLayerEngines::new` takes boxed
+`IPictureLayerTilingSetEngine`, `IRasterScaleEngine` and `ITileSizeEngine`.
+Each layer applies scale decisions and owns its tile size cache. Picture
+layers use the same set engine for initial creation and resource recreation.
+Each set shares its
+`IPictureLayerTilingEngine` and `ITilingPriorityGeometryEngine` with
+other sets while retaining its own tilings and visible rect history.
+`PictureLayerTilingEngine::new` shares `ITileReuseEngine`,
+`ITileInvalidationEngine`, `ITileRequirementEngine` and `ITileOcclusionEngine`
+through one `Rc<TilingPolicies>` per resolution. They borrow the live tilings,
+selected tile and invalidation region. The tiling writes the activation and
+draw flags in order. Resource traversal uses the same occlusion engine with
+a lazy twin lookup. Activation moves pending tiles into the active tiling
+and rebinds their ids in the resident store.
 The host retains the tile engine across attachments. Each attachment calls
 `ITileEngine::CreateManager` once for its own `Box<dyn ITileManager>`. The
 manager validates posted commands and reports accepted refills to the
@@ -743,6 +758,12 @@ host owns the resulting `Box<dyn IResourcePool>`. Tiles and raster providers
 borrow that pool. The display returns exported resources through the same
 frame sink and the original pool generation's weak callback. A live
 `InUsePoolResource` moves back to its owner before the resource can be reused.
+The host lazily creates one shared image interface through
+`ISharedImageEngine`. Frame sink replacement preserves that interface and
+its allocation ids. The default manager binds one `IRasterBufferProvider`
+per sink through `IRasterBufferProviderEngine`. The provider borrows the
+current pool and its leases. It controls readiness callbacks and can lend
+a worker-safe command flush endpoint to the completion task.
 For a manager with image bindings, `IImageDecodeCacheEngine::CreateCache`
 receives the frame sink's raster capabilities, working set budget, failure
 reporter and paint values. The host, image controller and raster playback

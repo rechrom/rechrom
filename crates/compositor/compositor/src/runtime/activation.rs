@@ -6,11 +6,20 @@ use compositor_trees::cc::trees::layer_tree_impl::services::LayerTreeId;
 use crate::cc::trees::layer_tree_impl::LayerTreeImpl;
 use super::paint::{CpuPaintValueServices, EngineRasterFailure};
 use crate::frame::{IImageDecodeCacheEngine, ImageDecodeCacheInit};
-use std::{rc::Rc, sync::Arc};
+use super::raster_resources::{
+    IRasterBufferProviderEngine, ISharedImageEngine, RasterBufferMode, RasterBufferProviderInit,
+    SharedImageInit,
+};
+use compositor_resource::resource_pool_boundary::PoolSharedImageInterface;
+use std::{cell::OnceCell, rc::Rc, sync::Arc};
 
 pub(crate) struct ActivationServices {
     capabilities: Arc<FactoryCapabilities>,
     image_decode: Rc<dyn IImageDecodeCacheEngine>,
+    shared_images: Rc<dyn ISharedImageEngine>,
+    buffers: Rc<dyn IRasterBufferProviderEngine>,
+    raster: Arc<dyn crate::CompositorRasterProvider>,
+    images: OnceCell<Arc<dyn PoolSharedImageInterface>>,
     failure: Arc<EngineRasterFailure>,
     values: Arc<dyn CpuPaintValueServices>,
 }
@@ -18,16 +27,34 @@ impl ActivationServices {
     pub(crate) fn new(
         capabilities: Arc<FactoryCapabilities>,
         image_decode: Rc<dyn IImageDecodeCacheEngine>,
+        shared_images: Rc<dyn ISharedImageEngine>,
+        buffers: Rc<dyn IRasterBufferProviderEngine>,
+        raster: Arc<dyn crate::CompositorRasterProvider>,
         failure: Arc<EngineRasterFailure>,
         values: Arc<dyn CpuPaintValueServices>,
     ) -> Self {
         Self {
             capabilities,
             image_decode,
+            shared_images,
+            buffers,
+            raster,
+            images: OnceCell::new(),
             failure,
             values,
         }
     }
+    // A replacement sink can overlap the previous sink's exported images.
+    // They must keep a single allocation namespace for this host.
+    fn SharedImages(&self) -> &Arc<dyn PoolSharedImageInterface> {
+        self.images.get_or_init(|| {
+            self.shared_images.CreateSharedImages(SharedImageInit {
+                raster: &self.raster,
+                failure: &self.failure,
+            })
+        })
+    }
+
     fn Trace(&self, event: &str) {
         if self.capabilities.frame_trace_categories.contains("cc") {
             self.capabilities.events.Emit("cc", event.into());
@@ -180,53 +207,26 @@ impl HostImplFServices for ActivationServices {
     ) -> HostSharedImageInterfaceId {
         panic!("CPU source branch has no context provider")
     }
-    fn CreateZeroCopyRasterBufferProvider(
-        &mut self,
-        interface: HostSharedImageInterfaceId,
-        is_software: bool,
-        images: &std::sync::Arc<crate::runtime::raster_resources::RasterPoolImages>,
-    ) -> Box<RasterBufferProvider> {
-        assert!(is_software, "CPU zero-copy requires software shared images");
-        assert_eq!(
-            interface.0,
-            self.capabilities
-                .frame_sink
-                .lock()
-                .expect("frame sink")
-                .id()
-                .0
-        );
-        Box::new(RasterBufferProvider(Box::new(
-            super::raster_resources::ExternalRasterBufferProvider::new(images.clone()),
-        )))
+    fn RasterSharedImages(&self) -> &dyn PoolSharedImageInterface {
+        self.SharedImages().as_ref()
     }
-    fn CreateGpuRasterBufferProvider(
-        &mut self,
-        _interface: HostSharedImageInterfaceId,
-        _compositor: HostImplContextProviderId,
-        _worker: HostImplContextProviderId,
-        _overlay: bool,
-        _max: layerize_commit::geometry::Size,
-        _queries: Option<&RasterQueryQueue>,
-    ) -> Box<RasterBufferProvider> {
-        panic!("CPU source branch never selects GPU raster")
+    fn CreateRasterBufferProvider(
+        &self,
+        interface: HostSharedImageInterfaceId,
+        mode: RasterBufferMode<'_>,
+    ) -> Box<dyn compositor_tile::tile_manager_services::RasterBufferProvider> {
+        self.buffers.CreateProvider(RasterBufferProviderInit {
+            mode,
+            interface,
+            images: self.SharedImages(),
+            raster: &self.raster,
+            failure: &self.failure,
+        })
     }
     fn MissingWorkerContextForcingZeroCopy(&self) {
         self.capabilities.events.Emit(
             "cc",
             "Missing worker context; forcing zero-copy raster".into(),
         );
-    }
-    fn CreateOneCopyRasterBufferProvider(
-        &mut self,
-        _interface: HostSharedImageInterfaceId,
-        _runner: HostImplTaskRunnerId,
-        _compositor: HostImplContextProviderId,
-        _worker: HostImplContextProviderId,
-        _partial: bool,
-        _max: i32,
-        _overlay: bool,
-    ) -> Box<RasterBufferProvider> {
-        panic!("CPU source branch never selects GPU one-copy raster")
     }
 }

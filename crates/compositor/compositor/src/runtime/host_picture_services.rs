@@ -243,6 +243,7 @@ impl HostPictureMutationServices for CpuHostPictureMutationServices {
 }
 
 pub(crate) struct CpuPictureLayerServices {
+    picture_layers: std::rc::Rc<crate::frame::PictureLayerEngines>,
     features: Arc<HostPictureFeatures>,
     events: Arc<EventSink>,
     resources: RasterClientResources,
@@ -250,11 +251,13 @@ pub(crate) struct CpuPictureLayerServices {
 
 impl CpuPictureLayerServices {
     pub(crate) fn new(
+        picture_layers: std::rc::Rc<crate::frame::PictureLayerEngines>,
         features: Arc<HostPictureFeatures>,
         events: Arc<EventSink>,
         resources: RasterClientResources,
     ) -> Self {
         Self {
+            picture_layers,
             features,
             events,
             resources,
@@ -324,6 +327,9 @@ impl LayerImplServices for CpuPictureLayerServices {
             gfx::SizeF::new(1.0, 1.0),
         ));
         unit.width().max(unit.height())
+    }
+    fn picture_layers(&self) -> &crate::frame::PictureLayerEngines {
+        &self.picture_layers
     }
     fn AllocateTilingSetId(
         &mut self,

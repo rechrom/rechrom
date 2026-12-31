@@ -2325,7 +2325,7 @@ impl TileManager {
             .map(|id| context.RasterQueryCapability(id));
         let raster_buffer_provider = self
             .raster_buffer_provider_
-            .map(|id| context.RasterFlushCapability(id));
+            .and_then(|id| context.RasterBufferProvider(id).RasterFlushCapability());
         let all_done_task: TileTaskRef<RasterCompletion> =
             Arc::new(DidFinishRunningAllTilesTask::new(
                 self.task_runner_.clone(),

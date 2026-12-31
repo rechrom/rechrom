@@ -8,16 +8,8 @@ use crate::traits::*;
 // Source: cc/layers/picture_layer_impl.cc:1-50,99-100.
 // Rust imports/modules replace the C++ includes and anonymous namespace.
 use layerize_commit::geometry::Rect;
-// Source: cc/layers/picture_layer_impl.cc:51-53.
-const kMaxScaleRatioDuringPinch: f32 = 2.0;
-// Source: cc/layers/picture_layer_impl.cc:55-57.
-const kSnapToExistingTilingRatio: f32 = 1.2;
 // Source: cc/layers/picture_layer_impl.cc:59-65.
 const kMaxIdealContentsScale: f32 = 10000.;
-// Source: cc/layers/picture_layer_impl.cc:67-70.
-const kMinScaleRatioForWillChangeTransform: f32 = 0.25;
-// Source: cc/layers/picture_layer_impl.cc:72-79.
-const kRatioToAdjustRasterScaleForTransformAnimation: f32 = 1.5;
 // Source: cc/layers/picture_layer_impl.cc:81-98.
 fn SafeIntersectRects(one: Rect, two: Rect) -> Rect {
     if one.IsEmpty() || two.IsEmpty() {
@@ -38,7 +30,44 @@ fn SafeIntersectRects(one: Rect, two: Rect) -> Rect {
         (rb - i64::from(ry)) as i32,
     )
 }
-use super::{tile_based_layer_impl::TileBasedLayerImpl, tile_size_calculator::TileSizeCalculator};
+use super::{
+    tile_based_layer_impl::TileBasedLayerImpl,
+    tile_size_calculator::{ITileSizeEngine, TileSizeCache, TileSizeEngine, TileSizeParams},
+};
+use compositor_tile::tiling_engine::{IPictureLayerTilingSetEngine, PictureLayerTilingSetEngine};
+pub mod raster_scale;
+use raster_scale::{
+    IRasterScaleEngine, RasterScaleContext, RasterScaleEngine, RasterScaleSelection, RasterScales,
+};
+
+/// Shared across the host's picture layers. Per-layer history and size caches
+/// remain in the layer and tiling set.
+pub struct PictureLayerEngines {
+    tilings: Box<dyn IPictureLayerTilingSetEngine>,
+    raster_scale: Box<dyn IRasterScaleEngine>,
+    tile_size: Box<dyn ITileSizeEngine>,
+}
+
+impl PictureLayerEngines {
+    pub fn new(
+        tilings: Box<dyn IPictureLayerTilingSetEngine>,
+        raster_scale: Box<dyn IRasterScaleEngine>,
+        tile_size: Box<dyn ITileSizeEngine>,
+    ) -> Self {
+        Self { tilings, raster_scale, tile_size }
+    }
+}
+
+impl Default for PictureLayerEngines {
+    fn default() -> Self {
+        Self::new(
+            Box::new(PictureLayerTilingSetEngine::default()),
+            Box::new(RasterScaleEngine),
+            Box::new(TileSizeEngine),
+        )
+    }
+}
+
 use layerize_commit::geometry::Size;
 use layerize_commit::geometry::Vector2dF;
 use crate::cc::layers::layer_impl::context::LayerImplContext;
@@ -138,14 +167,8 @@ pub struct PictureLayerImplState {
     pending_raster_source_: Option<Arc<layerize_commit::paint::RasterSourceStorage>>,
     pending_invalidation_: Region,
     // Source: cc/layers/picture_layer_impl.h:324-341.
-    ideal_page_scale_: f32,
-    ideal_device_scale_: f32,
-    ideal_source_scale_: Vector2dF,
-    ideal_contents_scale_: Vector2dF,
-    raster_page_scale_: f32,
-    raster_device_scale_: f32,
-    raster_source_scale_: Vector2dF,
-    raster_contents_scale_: Vector2dF,
+    ideal: RasterScales,
+    raster: RasterScales,
     // Source: cc/layers/picture_layer_impl.h:354-369.
     was_screen_space_transform_animating_: bool,
     raster_source_size_changed_: bool,
@@ -158,7 +181,7 @@ pub struct PictureLayerImplState {
     viewport_rect_for_tile_priority_in_content_space_: Rect,
     gpu_raster_max_texture_size_: Size,
     paint_worklet_records_: PaintWorkletRecordMap<layerize_commit::paint::CpuWorkletInput, layerize_commit::paint::CpuPaintRecord>,
-    tile_size_calculator_: TileSizeCalculator,
+    tile_size_cache_: TileSizeCache,
 }
 impl PictureLayerImpl {
     /// Pure projection of this same resident inherited base for the native
@@ -229,7 +252,7 @@ impl PictureLayerImpl {
     }
     // Source: cc/layers/picture_layer_impl.h:218-220.
     pub fn SetRasterContentsScaleForTesting(&mut self, scale: f32) {
-        self.state_.raster_contents_scale_ = Vector2dF::new(scale, scale);
+        self.state_.raster.contents = Vector2dF::new(scale, scale);
     }
     // Source: cc/layers/picture_layer_impl.h:222-222.
     pub fn ClearLastAppendsQuadsScalesForTesting(&mut self) {
@@ -238,22 +261,22 @@ impl PictureLayerImpl {
     // Source: cc/layers/picture_layer_impl.h:343-345.
     pub fn ideal_source_scale_key(&self) -> f32 {
         layerize_commit::geometry::cpp_max(
-            self.state_.ideal_source_scale_.x(),
-            self.state_.ideal_source_scale_.y(),
+            self.state_.ideal.source.x(),
+            self.state_.ideal.source.y(),
         )
     }
     // Source: cc/layers/picture_layer_impl.h:347-349.
     pub fn raster_source_scale_key(&self) -> f32 {
         layerize_commit::geometry::cpp_max(
-            self.state_.raster_source_scale_.x(),
-            self.state_.raster_source_scale_.y(),
+            self.state_.raster.source.x(),
+            self.state_.raster.source.y(),
         )
     }
     // Source: cc/layers/picture_layer_impl.h:350-352.
     pub fn raster_contents_scale_key(&self) -> f32 {
         layerize_commit::geometry::cpp_max(
-            self.state_.raster_contents_scale_.x(),
-            self.state_.raster_contents_scale_.y(),
+            self.state_.raster.contents.x(),
+            self.state_.raster.contents.y(),
         )
     }
 }
@@ -316,11 +339,27 @@ impl PictureLayerImpl {
     // Source: cc/layers/picture_layer_impl.cc:1669-1675.
     // Source: cc/layers/picture_layer_impl.h:62-62.
     pub fn ResetRasterScale(&mut self) {
-        self.state_.raster_page_scale_ = 0.;
-        self.state_.raster_device_scale_ = 0.;
-        self.state_.raster_source_scale_ = Vector2dF::new(0., 0.);
-        self.state_.raster_contents_scale_ = Vector2dF::new(0., 0.);
+        self.state_.raster = RasterScales::default();
         self.state_.directly_composited_image_default_raster_scale_ = 0.;
+    }
+    fn ApplyRasterScale(&mut self, selection: RasterScaleSelection) -> bool {
+        self.state_.raster = match selection {
+            RasterScaleSelection::Reuse => return false,
+            RasterScaleSelection::DirectImage(scale) => {
+                debug_assert!(self.IsDirectlyCompositedImage() && scale > 0.);
+                self.state_.directly_composited_image_default_raster_scale_changed_ = false;
+                let contents = Vector2dF::new(scale, scale);
+                RasterScales { page: 1., device: 1., source: contents, contents }
+            }
+            RasterScaleSelection::Raster(scales) => {
+                if self.IsDirectlyCompositedImage() {
+                    self.state_.directly_composited_image_default_raster_scale_changed_ = false;
+                    self.state_.directly_composited_image_default_raster_scale_ = 0.;
+                }
+                scales
+            }
+        };
+        true
     }
     // Source: cc/layers/picture_layer_impl.cc:1714-1717.
     // Source: cc/layers/picture_layer_impl.h:271-271.
@@ -453,14 +492,8 @@ impl PictureLayerImpl {
             discardable_image_map_: None,
             pending_raster_source_: None,
             pending_invalidation_: Region::default(),
-            ideal_page_scale_: 0.,
-            ideal_device_scale_: 0.,
-            ideal_source_scale_: Vector2dF::default(),
-            ideal_contents_scale_: Vector2dF::default(),
-            raster_page_scale_: 0.,
-            raster_device_scale_: 0.,
-            raster_source_scale_: Vector2dF::default(),
-            raster_contents_scale_: Vector2dF::default(),
+            ideal: RasterScales::default(),
+            raster: RasterScales::default(),
             was_screen_space_transform_animating_: false,
             raster_source_size_changed_: false,
             directly_composited_image_default_raster_scale_changed_: false,
@@ -471,10 +504,7 @@ impl PictureLayerImpl {
             viewport_rect_for_tile_priority_in_content_space_: Rect::default(),
             gpu_raster_max_texture_size_: Size::default(),
             paint_worklet_records_: PaintWorkletRecordMap::default(),
-            tile_size_calculator_: TileSizeCalculator::new(
-                c.services.IsUsingRawDraw(),
-                c.services.RawDrawTileSizeFactor(),
-            ),
+            tile_size_cache_: TileSizeCache::default(),
         };
         Self {
             state_: state,
@@ -501,23 +531,22 @@ impl PictureLayerImpl {
         assert_eq!(base.base().tree_id(), c.tree.id());
         let active = c.tree.IsActiveTree();
         use crate::cc::tiles::tile_priority::WhichTree;
-        PictureLayerTilingSet::Create(
+        let init = compositor_tile::tiling_engine::PictureLayerTilingSetInit {
             identity,
-            if active {
-                WhichTree::ACTIVE_TREE
-            } else {
-                WhichTree::PENDING_TREE
-            },
+            tree: if active { WhichTree::ACTIVE_TREE } else { WhichTree::PENDING_TREE },
             client,
-            settings.tiling_interest_area_padding,
-            if c.tree.raster_caps().use_gpu_rasterization {
+            tiling_interest_area_padding: settings.tiling_interest_area_padding,
+            skewport_target_time_in_seconds: if c.tree.raster_caps().use_gpu_rasterization {
                 settings.gpu_rasterization_skewport_target_time_in_seconds
             } else {
                 settings.skewport_target_time_in_seconds
             },
-            settings.skewport_extrapolation_limit_in_screen_pixels,
-            settings.max_preraster_distance_in_screen_pixels as f32,
-        )
+            skewport_extrapolation_limit_in_screen_pixels: settings.skewport_extrapolation_limit_in_screen_pixels,
+            max_preraster_distance: settings.max_preraster_distance_in_screen_pixels as f32,
+        };
+        let set = c.services.picture_layers().tilings.CreateSet(init);
+        assert_eq!(set.identity(), identity);
+        set
     }
 }
 impl PictureLayerImpl {
@@ -552,10 +581,7 @@ impl PictureLayerImpl {
             );
             debug_assert!(self.picture_layer_tiling_set().num_tilings() <= 1);
             target.set_gpu_raster_max_texture_size(self.state_.gpu_raster_max_texture_size_, c);
-            target.state_.raster_page_scale_ = self.state_.raster_page_scale_;
-            target.state_.raster_device_scale_ = self.state_.raster_device_scale_;
-            target.state_.raster_source_scale_ = self.state_.raster_source_scale_;
-            target.state_.raster_contents_scale_ = self.state_.raster_contents_scale_;
+            target.state_.raster = self.state_.raster;
             target.state_.lcd_text_disallowed_reason_ = self.state_.lcd_text_disallowed_reason_;
         }
     }
@@ -668,65 +694,6 @@ impl PictureLayerImpl {
             self.base_.base_mut().NoteLayerPropertyChanged(c);
         }
     }
-    // Source: cc/layers/picture_layer_impl.cc:1024-1046.
-    // Source: cc/layers/picture_layer_impl.h:245-245.
-    pub fn ShouldDirectlyCompositeImage(&self, scale: f32, c: &LayerImplContext<'_>) -> bool {
-        if scale < 0.1 {
-            return true;
-        }
-        let bounds = self.base_.base().bounds(c);
-        let layer =
-            layerize_commit::geometry::SizeF::new(bounds.width() as f32, bounds.height() as f32);
-        let scaled = layerize_commit::geometry::RectF::FromXYWH(
-            0.,
-            0.,
-            layer.width() * scale,
-            layer.height() * scale,
-        );
-        let enclosed = layerize_commit::geometry::ToEnclosingRect(scaled);
-        let content = layerize_commit::geometry::RectF::FromXYWH(
-            enclosed.x() as f32 / scale,
-            enclosed.y() as f32 / scale,
-            enclosed.width() as f32 / scale,
-            enclosed.height() as f32 / scale,
-        );
-        (layer.width() - content.width()).abs() < 1.
-            && (layer.height() - content.height()).abs() < 1.
-    }
-    // Source: cc/layers/picture_layer_impl.cc:1048-1090.
-    // Source: cc/layers/picture_layer_impl.h:252-252.
-    pub fn CalculateDirectlyCompositedImageRasterScale(&self) -> f32 {
-        debug_assert!(self.IsDirectlyCompositedImage());
-        let mut adjusted = if self
-            .state_
-            .directly_composited_image_default_raster_scale_changed_
-        {
-            self.state_.directly_composited_image_default_raster_scale_
-        } else {
-            self.raster_source_scale_key()
-        };
-        let max = layerize_commit::geometry::cpp_max(
-            self.state_.directly_composited_image_default_raster_scale_,
-            self.MinimumContentsScale(),
-        );
-        let min = self.MinimumContentsScale();
-        let ideal = self.ideal_source_scale_key().clamp(min, max);
-        const kFarAwayFactor: f32 = 32.;
-        if adjusted < ideal / kFarAwayFactor {
-            adjusted = ideal;
-        } else if adjusted > ideal * kFarAwayFactor {
-            adjusted = ideal;
-        } else {
-            while adjusted < ideal {
-                adjusted *= 2.;
-            }
-            while adjusted >= 2. * ideal {
-                adjusted /= 2.;
-            }
-        }
-        adjusted = adjusted.clamp(min, max);
-        adjusted
-    }
     // Source: cc/layers/picture_layer_impl.cc:1647-1667.
     // Source: cc/layers/picture_layer_impl.h:242-242.
     pub fn MaximumContentsScale(&self, c: &LayerImplContext<'_>) -> f32 {
@@ -764,293 +731,19 @@ impl PictureLayerImpl {
     // Source: cc/layers/picture_layer_impl.cc:699-704.
     // Source: cc/layers/picture_layer_impl.h:285-285.
     pub fn AffectedByWillChangeTransformHint(&self, c: &LayerImplContext<'_>) -> bool {
+        self.WillChangeTransformForTree(c.tree)
+    }
+    fn WillChangeTransformForTree(
+        &self,
+        tree: &dyn super::layer_impl::context::LayerImplReadTree,
+    ) -> bool {
         let id = self.base_.base().transform_tree_index();
         id != crate::cc::trees::property_ids::kInvalidPropertyNodeId
-            && c.tree
+            && tree
                 .property_trees()
                 .transform_tree()
                 .Node(id)
                 .node_or_ancestors_will_change_transform
-    }
-    // Source: cc/layers/picture_layer_impl.cc:1561-1582.
-    // Source: cc/layers/picture_layer_impl.h:237-237.
-    pub fn MinimumRasterContentsScaleForWillChangeTransform(
-        &self,
-        c: &LayerImplContext<'_>,
-    ) -> f32 {
-        debug_assert!(self.AffectedByWillChangeTransformHint(c));
-        let combined_scale = self.state_.ideal_device_scale_ * self.state_.ideal_page_scale_;
-        let ideal = self.GetIdealContentsScaleKey();
-        if ideal < combined_scale * kMinScaleRatioForWillChangeTransform {
-            return ideal * kMinScaleRatioForWillChangeTransform;
-        }
-        combined_scale
-    }
-    // Source: cc/layers/picture_layer_impl.cc:1234-1363.
-    // Source: cc/layers/picture_layer_impl.h:233-233.
-    pub fn ShouldAdjustRasterScale(
-        &self,
-        c: &mut crate::cc::layers::picture_layer_impl::context::PictureLayerImplContext<'_>,
-    ) -> bool {
-        use layerize_commit::geometry::cpp_max;
-        use layerize_commit::geometry::cpp_min;
-        if self.state_.raster_contents_scale_.x() == 0.
-            || self.state_.raster_contents_scale_.y() == 0.
-        {
-            return true;
-        }
-        if self.state_.raster_source_size_changed_ {
-            return true;
-        }
-        if self.IsDirectlyCompositedImage() {
-            if self
-                .state_
-                .directly_composited_image_default_raster_scale_changed_
-            {
-                return true;
-            }
-            let max = cpp_max(
-                self.state_.directly_composited_image_default_raster_scale_,
-                self.MinimumContentsScale(),
-            );
-            if self.raster_source_scale_key() < cpp_min(self.ideal_source_scale_key(), max) {
-                return true;
-            }
-            if self.raster_source_scale_key() > 4. * self.ideal_source_scale_key() {
-                return true;
-            }
-            return false;
-        }
-        if self.state_.was_screen_space_transform_animating_
-            != self
-                .base_
-                .base()
-                .draw_properties()
-                .screen_space_transform_is_animating
-        {
-            if self
-                .base_
-                .base()
-                .draw_properties()
-                .screen_space_transform_is_animating
-            {
-                let maximum = c
-                    .tree
-                    .property_trees_mut()
-                    .MaximumAnimationToScreenScale(self.base_.base().transform_tree_index());
-                if maximum != self.state_.raster_contents_scale_.x()
-                    || maximum != self.state_.raster_contents_scale_.y()
-                {
-                    return true;
-                }
-            } else if !self.AffectedByWillChangeTransformHint(&c.BaseContext()) {
-                return true;
-            }
-        }
-        let pinching = c.tree.PinchGestureActive();
-        if pinching && self.state_.raster_page_scale_ != 0. {
-            let ratio = self.state_.ideal_page_scale_ / self.state_.raster_page_scale_;
-            if self.state_.raster_page_scale_ > self.state_.ideal_page_scale_
-                || ratio > kMaxScaleRatioDuringPinch
-            {
-                return true;
-            }
-        }
-        if !pinching && self.state_.raster_page_scale_ != self.state_.ideal_page_scale_ {
-            return true;
-        }
-        if self.state_.raster_device_scale_ != self.state_.ideal_device_scale_ {
-            return true;
-        }
-        let max = self.MaximumContentsScale(&c.BaseContext());
-        if self.state_.raster_contents_scale_.x() > max
-            || self.state_.raster_contents_scale_.y() > max
-        {
-            return true;
-        }
-        let min = self.MinimumContentsScale();
-        if self.state_.raster_contents_scale_.x() < min
-            || self.state_.raster_contents_scale_.y() < min
-        {
-            return true;
-        }
-        if self
-            .base_
-            .base()
-            .draw_properties()
-            .screen_space_transform_is_animating
-        {
-            if c.tree.device_viewport_rect_changed() {
-                return true;
-            }
-            if self.state_.ideal_contents_scale_.x()
-                > self.state_.raster_contents_scale_.x()
-                    * kRatioToAdjustRasterScaleForTransformAnimation
-                || self.state_.ideal_contents_scale_.y()
-                    > self.state_.raster_contents_scale_.y()
-                        * kRatioToAdjustRasterScaleForTransformAnimation
-            {
-                let trees = c.tree.property_trees_mut();
-                let id = self.base_.base().transform_tree_index();
-                if trees.AnimationScaleCacheIsInvalid(id)
-                    || !trees.AnimationAffectedByInvalidScale(id)
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
-        if self.state_.raster_source_scale_ == self.state_.ideal_source_scale_ {
-            return false;
-        }
-        if self.AffectedByWillChangeTransformHint(&c.BaseContext()) {
-            let min = self.MinimumRasterContentsScaleForWillChangeTransform(&c.BaseContext());
-            if self.state_.raster_contents_scale_.x() >= min
-                && self.state_.raster_contents_scale_.y() >= min
-            {
-                return false;
-            }
-        }
-        true
-    }
-    // Source: cc/layers/picture_layer_impl.cc:1365-1445.
-    // Source: cc/layers/picture_layer_impl.h:234-234.
-    pub fn RecalculateRasterScales(
-        &mut self,
-        c: &mut crate::cc::layers::picture_layer_impl::context::PictureLayerImplContext<'_>,
-    ) {
-        use layerize_commit::geometry::cpp_max;
-        use layerize_commit::geometry::AxisTransform2d;
-        if self.IsDirectlyCompositedImage() {
-            let scale = self.CalculateDirectlyCompositedImageRasterScale();
-            self.state_
-                .directly_composited_image_default_raster_scale_changed_ = false;
-            if self.ShouldDirectlyCompositeImage(scale, &c.BaseContext()) {
-                self.state_.raster_source_scale_ = Vector2dF::new(scale, scale);
-                self.state_.raster_page_scale_ = 1.;
-                self.state_.raster_device_scale_ = 1.;
-                self.state_.raster_contents_scale_ = self.state_.raster_source_scale_;
-                return;
-            }
-            self.state_.directly_composited_image_default_raster_scale_ = 0.;
-        }
-        let old_contents = self.state_.raster_contents_scale_;
-        let old_page = self.state_.raster_page_scale_;
-        let mut preserved = old_contents;
-        self.state_.raster_device_scale_ = self.state_.ideal_device_scale_;
-        self.state_.raster_page_scale_ = self.state_.ideal_page_scale_;
-        self.state_.raster_source_scale_ = self.state_.ideal_source_scale_;
-        self.state_.raster_contents_scale_ = self.state_.ideal_contents_scale_;
-        let pinching = c.tree.PinchGestureActive();
-        if pinching && !old_contents.IsZero() {
-            let zooming_out = old_page > self.state_.ideal_page_scale_;
-            let mut desired = cpp_max(old_contents.x(), old_contents.y());
-            let ideal = self.GetIdealContentsScaleKey();
-            if zooming_out {
-                while desired > ideal {
-                    desired /= kMaxScaleRatioDuringPinch;
-                }
-            } else {
-                while desired < ideal {
-                    desired *= kMaxScaleRatioDuringPinch;
-                }
-            }
-            if let Some(tiling) = self
-                .picture_layer_tiling_set()
-                .FindTilingWithNearestScaleKeyRef(desired, kSnapToExistingTilingRatio)
-            {
-                self.state_.raster_contents_scale_ = *tiling.raster_transform().scale();
-            } else {
-                self.state_.raster_contents_scale_ = old_contents;
-                let factor = desired / self.raster_contents_scale_key();
-                self.state_.raster_contents_scale_.ScaleUniform(factor);
-            }
-            preserved = self.state_.raster_contents_scale_;
-            self.state_.raster_page_scale_ = cpp_max(
-                self.state_.raster_contents_scale_.x() / self.state_.raster_source_scale_.x(),
-                self.state_.raster_contents_scale_.y() / self.state_.raster_source_scale_.y(),
-            ) / self.state_.raster_device_scale_;
-        }
-        if self
-            .base_
-            .base()
-            .draw_properties()
-            .screen_space_transform_is_animating
-        {
-            self.AdjustRasterScaleForTransformAnimation(preserved, c);
-        }
-        if self.AffectedByWillChangeTransformHint(&c.BaseContext()) {
-            let min = self.MinimumRasterContentsScaleForWillChangeTransform(&c.BaseContext());
-            self.state_
-                .raster_contents_scale_
-                .SetToMax(&Vector2dF::new(min, min));
-        }
-        let min = self.MinimumContentsScale();
-        let max = self.MaximumContentsScale(&c.BaseContext());
-        self.state_
-            .raster_contents_scale_
-            .SetToMax(&Vector2dF::new(min, min));
-        self.state_
-            .raster_contents_scale_
-            .SetToMin(&Vector2dF::new(max, max));
-        debug_assert!(self.state_.raster_contents_scale_.x() >= min);
-        debug_assert!(self.state_.raster_contents_scale_.y() >= min);
-        debug_assert!(self.state_.raster_contents_scale_.x() <= max);
-        debug_assert!(self.state_.raster_contents_scale_.y() <= max);
-    }
-    // Source: cc/layers/picture_layer_impl.cc:1447-1491.
-    // Source: cc/layers/picture_layer_impl.h:235-236.
-    pub fn AdjustRasterScaleForTransformAnimation(
-        &mut self,
-        preserved: Vector2dF,
-        c: &mut crate::cc::layers::picture_layer_impl::context::PictureLayerImplContext<'_>,
-    ) {
-        use layerize_commit::geometry::SizeF;
-        debug_assert!(
-            self.base_
-                .base()
-                .draw_properties()
-                .screen_space_transform_is_animating
-        );
-        let maximum = c
-            .tree
-            .property_trees_mut()
-            .MaximumAnimationToScreenScale(self.base_.base().transform_tree_index());
-        self.state_
-            .raster_contents_scale_
-            .SetToMax(&Vector2dF::new(maximum, maximum));
-        if self.AffectedByWillChangeTransformHint(&c.BaseContext()) {
-            self.state_.raster_contents_scale_.SetToMax(&preserved);
-        }
-        let viewport = c.tree.GetDeviceViewport().size();
-        const kMinViewportDimension: i32 = 500;
-        let max_dimension = viewport
-            .width()
-            .max(viewport.height())
-            .max(kMinViewportDimension) as f32;
-        debug_assert!(max_dimension != 0.);
-        let squared = max_dimension * max_dimension;
-        let bounds = self
-            .state_
-            .raster_source_
-            .as_ref()
-            .expect("source nonnull raster")
-            .recorded_bounds()
-            .size();
-        let visible = SizeF::new(
-            layerize_commit::geometry::cpp_min(bounds.width() as f32, max_dimension),
-            layerize_commit::geometry::cpp_min(bounds.height() as f32, max_dimension),
-        );
-        let scaled = SizeF::new(
-            visible.width() * self.state_.raster_contents_scale_.x(),
-            visible.height() * self.state_.raster_contents_scale_.y(),
-        );
-        let area = scaled.width() * scaled.height();
-        if area > squared {
-            self.state_
-                .raster_contents_scale_
-                .ScaleUniform(1. / (area / squared).sqrt());
-        }
     }
     // Source: cc/layers/picture_layer_impl.cc:1732-1773.
     // Source: cc/layers/picture_layer_impl.h:270-270.
@@ -1061,13 +754,13 @@ impl PictureLayerImpl {
         debug_assert!(self.CanHaveTilings(&c.BaseContext()));
         let min = self.MinimumContentsScale();
         debug_assert!(min > 0.);
-        self.state_.ideal_device_scale_ = c.tree.device_scale_factor();
-        self.state_.ideal_page_scale_ = 1.;
-        self.state_.ideal_contents_scale_ =
+        self.state_.ideal.device = c.tree.device_scale_factor();
+        self.state_.ideal.page = 1.;
+        self.state_.ideal.contents =
             self.base_.base().GetIdealContentsScale(&c.BaseContext());
         if c.tree.PageScaleTransformNode().is_some() {
             debug_assert!(c.tree.settings().is_for_scalable_page);
-            self.state_.ideal_page_scale_ =
+            self.state_.ideal.page =
                 if self.base_.base().IsAffectedByPageScale(&c.BaseContext()) {
                     c.tree.current_page_scale_factor()
                 } else {
@@ -1082,18 +775,17 @@ impl PictureLayerImpl {
                 || external == 1.
                 || c.tree.current_page_scale_factor() == 1.
         );
-        self.state_.ideal_page_scale_ *= external;
-        self.state_.ideal_contents_scale_.ScaleUniform(external);
-        self.state_
-            .ideal_contents_scale_
+        self.state_.ideal.page *= external;
+        self.state_.ideal.contents.ScaleUniform(external);
+        self.state_.ideal.contents
             .SetToMax(&Vector2dF::new(min, min));
-        self.state_.ideal_contents_scale_.SetToMin(&Vector2dF::new(
+        self.state_.ideal.contents.SetToMin(&Vector2dF::new(
             kMaxIdealContentsScale,
             kMaxIdealContentsScale,
         ));
-        self.state_.ideal_source_scale_ = Vector2dF::new(
-            self.state_.ideal_contents_scale_.x() / self.state_.ideal_page_scale_,
-            self.state_.ideal_contents_scale_.y() / self.state_.ideal_page_scale_,
+        self.state_.ideal.source = Vector2dF::new(
+            self.state_.ideal.contents.x() / self.state_.ideal.page,
+            self.state_.ideal.contents.y() / self.state_.ideal.page,
         );
     }
 }
@@ -1475,9 +1167,9 @@ struct PictureTilingClientState<'a> {
     paint_worklet_records_:
         &'a PaintWorkletRecordMap<layerize_commit::paint::CpuWorkletInput, layerize_commit::paint::CpuPaintRecord>,
     gpu_raster_max_texture_size_: &'a Size,
-    tile_size_calculator_: &'a mut TileSizeCalculator,
+    tile_size_cache_: &'a mut TileSizeCache,
     viewport_rect_for_tile_priority_in_content_space_: &'a Rect,
-    ideal_contents_scale_: &'a Vector2dF,
+    ideal_contents_scale: &'a Vector2dF,
 }
 impl PictureLayerImplState {
     fn TilingClientState(&mut self) -> PictureTilingClientState<'_> {
@@ -1490,51 +1182,14 @@ impl PictureLayerImplState {
             discardable_image_map_: &self.discardable_image_map_,
             paint_worklet_records_: &self.paint_worklet_records_,
             gpu_raster_max_texture_size_: &self.gpu_raster_max_texture_size_,
-            tile_size_calculator_: &mut self.tile_size_calculator_,
+            tile_size_cache_: &mut self.tile_size_cache_,
             viewport_rect_for_tile_priority_in_content_space_: &self
                 .viewport_rect_for_tile_priority_in_content_space_,
-            ideal_contents_scale_: &self.ideal_contents_scale_,
+            ideal_contents_scale: &self.ideal.contents,
         }
     }
 }
 
-/// The PictureLayerImpl* layer_impl_ TileSizeCalculator reads
-/// (cc/layers/tile_size_calculator.cc): the layer's own fields plus its
-/// layer_tree_impl().
-pub(crate) struct PictureTileSizeContext<'a> {
-    is_backdrop_filter_mask: &'a bool,
-    gpu_raster_max_texture_size: &'a Size,
-    tree: &'a dyn crate::cc::layers::picture_layer_impl::context::PictureLayerImplReadTree,
-}
-impl PictureTileSizeContext<'_> {
-    pub(crate) fn IsBackdropFilterMask(&self) -> bool {
-        *self.is_backdrop_filter_mask
-    }
-    pub(crate) fn MaxTextureSize(&self) -> i32 {
-        self.tree.max_texture_size()
-    }
-    pub(crate) fn UseGpuRasterization(&self) -> bool {
-        self.tree.UseGpuRasterization()
-    }
-    pub(crate) fn MaxGpuRasterTileSize(&self) -> Size {
-        self.tree.settings().max_gpu_raster_tile_size
-    }
-    pub(crate) fn MinHeightForGpuRasterTile(&self) -> i32 {
-        self.tree.settings().min_height_for_gpu_raster_tile
-    }
-    pub(crate) fn GpuRasterMaxTextureSize(&self) -> Size {
-        *self.gpu_raster_max_texture_size
-    }
-    pub(crate) fn DeviceScaleFactor(&self) -> f32 {
-        self.tree.device_scale_factor()
-    }
-    pub(crate) fn MaxUntiledLayerSize(&self) -> Size {
-        self.tree.settings().max_untiled_layer_size
-    }
-    pub(crate) fn DefaultTileSize(&self) -> Size {
-        self.tree.settings().default_tile_size
-    }
-}
 // Source: cc/layers/picture_layer_impl.cc:920-946.
 // Shared only to lend either the resident owner or its selected source client;
 // the raster-inducing-scroll algorithm has this single canonical body.
@@ -1868,7 +1523,7 @@ impl PictureLayerImpl {
         draw.PostScale(external, external);
         if !crate::cc::trees::draw_property_utils::RasterScalesApproximatelyEqual(
             draw.To2dScale(),
-            self.state_.raster_contents_scale_,
+            self.state_.raster.contents,
         ) {
             return false;
         }
@@ -1966,7 +1621,7 @@ impl PictureLayerImpl {
             return false;
         }
         if self.state_.lcd_text_disallowed_reason_ == LCDTextDisallowedReason::kNoText
-            && *high.raster_transform().scale() == self.state_.raster_contents_scale_
+            && *high.raster_transform().scale() == self.state_.raster.contents
         {
             return false;
         }
@@ -1995,7 +1650,7 @@ impl PictureLayerImpl {
         debug_assert!(transform.scale().y() <= self.MaximumContentsScale(&c.BaseContext()));
         debug_assert!(self.state_.raster_source_.as_ref().unwrap().HasRecordings());
         let lcd = self.state_.lcd_text_disallowed_reason_ == LCDTextDisallowedReason::kNone
-            && *transform.scale() == self.state_.raster_contents_scale_;
+            && *transform.scale() == self.state_.raster.contents;
         let source = Arc::clone(self.state_.raster_source_.as_ref().expect("source raster"));
         self.WithTilingSet(c, |set, client| {
             set.AddTiling(transform, source, lcd, client)
@@ -2021,7 +1676,7 @@ impl PictureLayerImpl {
         if let Some(id) = high {
             let selected = self.picture_layer_tiling_set().TilingById(id);
             let nonideal = *selected.raster_transform().scale()
-                != self.state_.raster_contents_scale_
+                != self.state_.raster.contents
                 || *selected.raster_transform().translation() != translation;
             let lcd_changed = selected.can_use_lcd_text()
                 != (self.state_.lcd_text_disallowed_reason_ == LCDTextDisallowedReason::kNone);
@@ -2052,7 +1707,7 @@ impl PictureLayerImpl {
         if high.is_none() {
             high = Some(self.AddTiling(
                 &compositor_values::axis_transform2d::RasterTransform::FromScaleAndTranslation(
-                    self.state_.raster_contents_scale_,
+                    self.state_.raster.contents,
                     translation,
                 ),
                 c,
@@ -2187,10 +1842,7 @@ impl PictureLayerImpl {
         c: &mut crate::cc::layers::picture_layer_impl::context::PictureLayerImplContext<'_>,
     ) -> bool {
         if !self.CanHaveTilings(&c.BaseContext()) {
-            self.state_.ideal_page_scale_ = 0.;
-            self.state_.ideal_device_scale_ = 0.;
-            self.state_.ideal_contents_scale_ = Vector2dF::default();
-            self.state_.ideal_source_scale_ = Vector2dF::default();
+            self.state_.ideal = RasterScales::default();
             #[cfg(debug_assertions)]
             self.SanityCheckTilingState(&c.BaseContext());
             return false;
@@ -2199,18 +1851,18 @@ impl PictureLayerImpl {
             self.CleanUpTilingsOnActiveLayer(c);
         }
         self.UpdateIdealScales(c);
-        let adjusted = self.ShouldAdjustRasterScale(c);
-        if adjusted {
-            self.RecalculateRasterScales(c);
-        }
+        let selection = c.services.picture_layers().raster_scale.SelectRasterScale(
+            RasterScaleContext { layer: self, tree: c.tree },
+        );
+        let adjusted = self.ApplyRasterScale(selection);
         self.UpdateTilingsForRasterScaleAndTranslation(adjusted, c);
         self.state_.raster_source_size_changed_ = false;
-        debug_assert!(self.state_.raster_page_scale_ != 0.);
-        debug_assert!(self.state_.raster_device_scale_ != 0.);
-        debug_assert!(self.state_.raster_source_scale_.x() != 0.);
-        debug_assert!(self.state_.raster_source_scale_.y() != 0.);
-        debug_assert!(self.state_.raster_contents_scale_.x() != 0.);
-        debug_assert!(self.state_.raster_contents_scale_.y() != 0.);
+        debug_assert!(self.state_.raster.page != 0.);
+        debug_assert!(self.state_.raster.device != 0.);
+        debug_assert!(self.state_.raster.source.x() != 0.);
+        debug_assert!(self.state_.raster.source.y() != 0.);
+        debug_assert!(self.state_.raster.contents.x() != 0.);
+        debug_assert!(self.state_.raster.contents.y() != 0.);
         self.state_.was_screen_space_transform_animating_ = self
             .base_
             .base()
@@ -2238,8 +1890,8 @@ impl PictureLayerImpl {
                     .state
                     .viewport_rect_for_tile_priority_in_content_space_,
                 layerize_commit::geometry::cpp_max(
-                    client.state.ideal_contents_scale_.x(),
-                    client.state.ideal_contents_scale_.y(),
+                    client.state.ideal_contents_scale.x(),
+                    client.state.ideal_contents_scale.y(),
                 ),
                 seconds,
                 occlusion,
@@ -2559,16 +2211,16 @@ impl PictureLayerImplReadView<'_> {
     // Source: cc/layers/picture_layer_impl.h:350-352.
     fn raster_contents_scale_key(&self) -> f32 {
         layerize_commit::geometry::cpp_max(
-            self.state.raster_contents_scale_.x(),
-            self.state.raster_contents_scale_.y(),
+            self.state.raster.contents.x(),
+            self.state.raster.contents.y(),
         )
     }
     // Source: cc/layers/picture_layer_impl.cc:2124-2126.
     // Source: cc/layers/picture_layer_impl.h:346-346.
     fn GetIdealContentsScaleKey(&self) -> f32 {
         layerize_commit::geometry::cpp_max(
-            self.state.ideal_contents_scale_.x(),
-            self.state.ideal_contents_scale_.y(),
+            self.state.ideal.contents.x(),
+            self.state.ideal.contents.y(),
         )
     }
 }
@@ -3037,27 +2689,27 @@ impl PictureLayerImpl {
         state.SetDouble("min_contents_scale", self.MinimumContentsScale() as f64);
         state.EndDictionary();
         state.BeginDictionary("raster_scales");
-        state.SetDouble("page_scale", self.state_.raster_page_scale_ as f64);
-        state.SetDouble("device_scale", self.state_.raster_device_scale_ as f64);
+        state.SetDouble("page_scale", self.state_.raster.page as f64);
+        state.SetDouble("device_scale", self.state_.raster.device as f64);
         state.BeginArray("source_scale");
-        state.AppendDouble(self.state_.raster_source_scale_.x() as f64);
-        state.AppendDouble(self.state_.raster_source_scale_.y() as f64);
+        state.AppendDouble(self.state_.raster.source.x() as f64);
+        state.AppendDouble(self.state_.raster.source.y() as f64);
         state.EndArray();
         state.BeginArray("contents_scale");
-        state.AppendDouble(self.state_.raster_contents_scale_.x() as f64);
-        state.AppendDouble(self.state_.raster_contents_scale_.y() as f64);
+        state.AppendDouble(self.state_.raster.contents.x() as f64);
+        state.AppendDouble(self.state_.raster.contents.y() as f64);
         state.EndArray();
         state.EndDictionary();
         state.BeginDictionary("ideal_scales");
-        state.SetDouble("page_scale", self.state_.ideal_page_scale_ as f64);
-        state.SetDouble("device_scale", self.state_.ideal_device_scale_ as f64);
+        state.SetDouble("page_scale", self.state_.ideal.page as f64);
+        state.SetDouble("device_scale", self.state_.ideal.device as f64);
         state.BeginArray("source_scale");
-        state.AppendDouble(self.state_.ideal_source_scale_.x() as f64);
-        state.AppendDouble(self.state_.ideal_source_scale_.y() as f64);
+        state.AppendDouble(self.state_.ideal.source.x() as f64);
+        state.AppendDouble(self.state_.ideal.source.y() as f64);
         state.EndArray();
         state.BeginArray("contents_scale");
-        state.AppendDouble(self.state_.ideal_contents_scale_.x() as f64);
-        state.AppendDouble(self.state_.ideal_contents_scale_.y() as f64);
+        state.AppendDouble(self.state_.ideal.contents.x() as f64);
+        state.AppendDouble(self.state_.ideal.contents.y() as f64);
         state.EndArray();
         state.EndDictionary();
     }
@@ -3130,8 +2782,8 @@ fn DebugTilingResolutionForState(
     }
     if tiling.contents_scale_key()
         > layerize_commit::geometry::cpp_max(
-            state.raster_contents_scale_.x(),
-            state.raster_contents_scale_.y(),
+            state.raster.contents.x(),
+            state.raster.contents.y(),
         )
     {
         return TilingResolution::kAboveHigh;
@@ -3144,8 +2796,8 @@ fn IdealContentsScaleKeyForState(
     state: &PictureLayerImplState,
 ) -> f32 {
     layerize_commit::geometry::cpp_max(
-        state.ideal_contents_scale_.x(),
-        state.ideal_contents_scale_.y(),
+        state.ideal.contents.x(),
+        state.ideal.contents.y(),
     )
 }
 // Source: cc/layers/picture_layer_impl.cc:268-270. Single canonical body.
@@ -3636,13 +3288,29 @@ impl PictureLayerImpl {
 
 impl PictureTilingClient<'_> {
     fn CalculateTileSize(&mut self, bounds: Size) -> Size {
-        self.state.tile_size_calculator_.CalculateTileSize(
-            bounds,
-            &PictureTileSizeContext {
-                is_backdrop_filter_mask: self.is_backdrop_filter_mask,
-                gpu_raster_max_texture_size: &self.state.gpu_raster_max_texture_size_,
-                tree: self.tree,
-            },
+        let max_texture_size = self.tree.max_texture_size();
+        if *self.is_backdrop_filter_mask {
+            debug_assert!(bounds.width() <= max_texture_size);
+            debug_assert!(bounds.height() <= max_texture_size);
+            return bounds;
+        }
+        let settings = self.tree.settings();
+        let params = TileSizeParams {
+            content_bounds: bounds,
+            max_texture_size,
+            use_gpu_rasterization: self.tree.UseGpuRasterization(),
+            max_tile_size: settings.max_gpu_raster_tile_size,
+            min_height_for_gpu_raster_tile: settings.min_height_for_gpu_raster_tile,
+            gpu_raster_max_texture_size: *self.state.gpu_raster_max_texture_size_,
+            device_scale_factor: self.tree.device_scale_factor(),
+            max_untiled_layer_size: settings.max_untiled_layer_size,
+            default_tile_size: settings.default_tile_size,
+            is_using_raw_draw: self.services.IsUsingRawDraw(),
+            raw_draw_tile_size_factor: self.services.RawDrawTileSizeFactor(),
+        };
+        self.state.tile_size_cache_.CalculateTileSize(
+            &*self.services.picture_layers().tile_size,
+            params,
         )
     }
 }

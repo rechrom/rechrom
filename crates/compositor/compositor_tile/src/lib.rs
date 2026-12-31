@@ -19,6 +19,7 @@ pub mod index_rect;
 pub mod mipmap_util;
 pub mod picture_layer_tiling;
 pub mod picture_layer_tiling_set;
+pub mod tiling_engine;
 pub mod picture_layer_tiling_types;
 pub mod picture_layer_update;
 pub mod prepaint_trim;

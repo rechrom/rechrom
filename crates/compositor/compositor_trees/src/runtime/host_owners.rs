@@ -339,12 +339,6 @@ impl LayerContext {
         match *self {}
     }
 }
-/// The native raster provider is owned here, while all acquisition/selection
-/// decisions remain in canonical TileManager. Its private capability is only
-/// lent by actual embedding services during the current call.
-pub struct RasterBufferProvider(
-    pub Box<dyn compositor_tile::tile_manager_services::RasterBufferProvider>,
-);
 use crate::cc::tiles::tile_manager::TileManagerRasterQueryQueue;
 // cc::RasterQueryQueue, held by LayerTreeHostImpl and shared with the
 // DidFinishRunningAllTilesTask that checks it on the worker.

@@ -86,7 +86,7 @@ pub use viz_common::shared_image::{ResourcePoolMemoryDump, SharedImageTracingImp
 // cc/resources/resource_pool.cc:64-109).
 // The injected raster service allocates the images.
 // Kept: embedder service gpu::SharedImageInterface, impl in compositor_trees
-pub trait PoolSharedImageInterface {
+pub trait PoolSharedImageInterface: Send + Sync {
     fn CreateSharedImage(
         &self,
         descriptor: SharedImageDescriptor<'_, RasterColorSpace>,

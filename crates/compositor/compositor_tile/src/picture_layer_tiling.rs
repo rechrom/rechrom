@@ -4,6 +4,8 @@
 // found in the LICENSE file.
 // Source: cc/tiles/picture_layer_tiling.h:1-77,80-84,92-96,263-275,444,453,462,468,474,485,493-495;
 //         cc/tiles/picture_layer_tiling.cc:1-32,941.
+pub(crate) mod visibility;
+use visibility::{TileActivationContext, TileOcclusionContext, TileVisibility};
 use crate::tile_priority::GlobalStateThatImpactsTilePriority;
 use crate::{
     picture_layer_tiling_types::{
@@ -17,7 +19,11 @@ use crate::{
     tile_priority::{PriorityBin, TilePriority, TileResolution},
     tiling_coverage_iterator::TilingCoverageIterator,
     tiling_set_coverage_iterator::TilingWithCover,
-    TileMemoryLimitPolicy, WhichTree,
+    tiling_engine::{
+        IPictureLayerTilingEngine, PictureLayerTilingInit, TileInvalidation, TileReuseContext,
+        TilingPolicies,
+    },
+    WhichTree,
 };
 
 impl TilingWithCover for PictureLayerTiling {
@@ -61,6 +67,7 @@ pub trait PictureLayerTilingClient {
 use std::{
     collections::{BTreeMap, HashMap},
     ops::{Deref, DerefMut},
+    rc::Rc,
     sync::Arc,
 };
 
@@ -101,6 +108,7 @@ pub type TileMap = HashMap<TileIndex, Option<Box<Tile>>>;
 // Rust ownership split of the same resident owner, never a copied output.
 // Source: cc/tiles/picture_layer_tiling.h:445-484.
 pub struct PictureLayerTilingState {
+    policies: Rc<TilingPolicies>,
     id_: PictureLayerTilingId,
     // Source: cc/tiles/picture_layer_tiling.h:445-451.
     raster_transform_: crate::tile_types::RasterTransform,
@@ -160,18 +168,17 @@ impl PictureLayerTiling {
     // Source: cc/tiles/picture_layer_tiling.h:85-91;
     //         cc/tiles/picture_layer_tiling.cc:33-75.
     pub fn new(
-        id: PictureLayerTilingId,
-        client: PictureLayerTilingClientId,
-        tree: WhichTree,
-        raster_transform: &crate::tile_types::RasterTransform,
-        raster_source: Arc<crate::tile_types::RasterSource>,
-        min: f32,
-        max: f32,
-        lcd: bool,
-        context: &mut dyn PictureLayerTilingContext,
+        init: PictureLayerTilingInit<'_>,
+        policies: Rc<TilingPolicies>,
     ) -> Self {
+        let PictureLayerTilingInit {
+            id, client, tree, raster_transform, raster_source,
+            min_preraster_distance: min, max_preraster_distance: max,
+            can_use_lcd_text: lcd, context,
+        } = init;
         let mut result = Self {
             state_: PictureLayerTilingState {
+                policies,
                 id_: id,
                 raster_transform_: raster_transform.clone(),
                 client_: client,
@@ -346,25 +353,20 @@ impl PictureLayerTiling {
             }
             let info = self.CreateInfoForTile(index.i, index.j);
             if self.ShouldCreateTileAt(&info, context) {
-                let tile = self.CreateTile(&info, context);
-                if let Some(tile) = tile {
-                    if invalidation.is_some()
-                        && self.TilingMatchesTileIndices(context.TilingById(active_twin.unwrap()))
-                    {
-                        if let Some(old_tile) =
-                            context.TilingById(active_twin.unwrap()).TileAtIndex(&index)
-                        {
-                            let old_id = old_tile.id();
-                            let tile_rect = *self.TileById(tile).content_rect();
-                            let mut invalidated = Rect::default();
-                            for rect in context.PendingInvalidationById(invalidation.unwrap()) {
-                                let mut invalid_content =
-                                    self.EnclosingContentsRectFromLayerRect(rect);
-                                invalid_content.Intersect(tile_rect);
-                                invalidated.Union(invalid_content);
-                            }
-                            self.TileByIdMutable(tile)
-                                .SetInvalidated(&invalidated, old_id);
+                if let (Some(tile), Some(twin), Some(region)) =
+                    (self.CreateTile(&info, context), active_twin, invalidation)
+                {
+                    let active = context.TilingById(twin);
+                    if self.TilingMatchesTileIndices(active) {
+                        if let Some(old) = active.TileAtIndex(&index) {
+                            let invalidated = self.policies.invalidation.InvalidatedContentRect(
+                                TileInvalidation {
+                                    tiling: &self.state_,
+                                    region: context.PendingInvalidationById(region),
+                                },
+                                *self.TileById(tile).content_rect(),
+                            );
+                            self.TileByIdMutable(tile).SetInvalidated(&invalidated, old.id());
                         }
                     }
                 }
@@ -377,6 +379,7 @@ impl PictureLayerTiling {
     //         cc/tiles/picture_layer_tiling.cc:138-169.
     pub fn TakeTilesAndPropertiesFrom(
         &mut self,
+        engine: &dyn IPictureLayerTilingEngine,
         pending: &mut Self,
         invalidation: &Region,
         context: &mut dyn PictureLayerTilingContext,
@@ -415,6 +418,7 @@ impl PictureLayerTiling {
             self.state_.all_tiles_done_.set(false);
         }
         self.ComputeTilePriorityRects(
+            engine,
             &pending.current_visible_rect_in_layer_space_,
             &pending.current_skewport_rect_in_layer_space_,
             &pending.current_soon_border_rect_in_layer_space_,
@@ -547,29 +551,10 @@ impl PictureLayerTiling {
         recreate: bool,
         context: &mut dyn PictureLayerTilingContext,
     ) {
-        if self.current_eventually_rect_.IsEmpty() {
-            return;
-        }
-        let mut remove_tiles: BTreeMap<TileIndex, Rect> = BTreeMap::new();
-        let expanded = self
-            .tiling_data_
-            .ExpandRectToTileBounds(&self.current_eventually_rect_);
-        for layer_rect in invalidation {
-            let invalid_content_rect = self.EnclosingContentsRectFromLayerRect(layer_rect);
-            let mut coverage = invalid_content_rect;
-            coverage.Intersect(expanded);
-            if coverage.IsEmpty() {
-                continue;
-            }
-            let mut iter = DataIterator::new(&self.tiling_data_, &coverage, true);
-            while iter.IsValid() {
-                remove_tiles
-                    .entry(TileIndex::from(iter.index()))
-                    .or_default()
-                    .Union(invalid_content_rect);
-                iter.Advance();
-            }
-        }
+        let remove_tiles = self.policies.invalidation.InvalidatedTiles(TileInvalidation {
+            tiling: &self.state_,
+            region: invalidation,
+        });
         for (index, invalid_content_rect) in remove_tiles {
             let old = self.TakeTileAt(index.i, index.j);
             if recreate && old.is_some() {
@@ -606,8 +591,6 @@ impl PictureLayerTiling {
         info: &CreateInfo<crate::tile_types::RasterTransform>,
         queries: &dyn PictureLayerTilingQueries,
     ) -> bool {
-        let i = info.tiling_i_index;
-        let j = info.tiling_j_index;
         if self.tree_ == WhichTree::ACTIVE_TREE {
             return true;
         }
@@ -617,37 +600,13 @@ impl PictureLayerTiling {
         let Some(id) = twin else {
             return true;
         };
-        let twin = queries.TilingById(id);
-        if !self.TilingMatchesTileIndices(twin) {
-            return true;
-        }
-        if self.can_use_lcd_text() != twin.can_use_lcd_text()
-            || self.raster_transform() != twin.raster_transform()
-        {
-            return true;
-        }
-        if !twin.source().IntersectsRect(info.enclosing_layer_rect) {
-            return true;
-        }
-        let invalidation = WithTilingClient(queries, self.client_, |client| {
-            client.GetPendingInvalidation(queries)
+        self.policies.reuse.ShouldCreateTileAt(TileReuseContext {
+            pending: &self.state_,
+            active: queries.TilingById(id),
+            candidate: info,
+            queries,
+            invalidation: &*self.policies.invalidation,
         })
-        .expect("source nonnull pending invalidation");
-        for layer_rect in queries.PendingInvalidationById(invalidation) {
-            let rect = self.EnclosingContentsRectFromLayerRect(layer_rect);
-            if rect.Intersects(info.content_rect) {
-                return true;
-            }
-        }
-        if twin.TileAt(i, j).is_none() && self.current_visible_rect_.Intersects(info.content_rect) {
-            return true;
-        }
-        false
-    }
-    // Source: cc/tiles/picture_layer_tiling.h:361;
-    //         cc/tiles/picture_layer_tiling.cc:407-412.
-    fn TilingMatchesTileIndices(&self, twin: &Self) -> bool {
-        self.state_.MatchesState(&twin.state_)
     }
     // Source: cc/tiles/picture_layer_tiling.h:358-360;
     //         cc/tiles/picture_layer_tiling.cc:414-421.
@@ -708,6 +667,7 @@ impl PictureLayerTiling {
     //         cc/tiles/picture_layer_tiling.cc:457-526.
     pub fn ComputeTilePriorityRects(
         &mut self,
+        engine: &dyn IPictureLayerTilingEngine,
         visible: &Rect,
         skewport: &Rect,
         soon: &Rect,
@@ -735,32 +695,11 @@ impl PictureLayerTiling {
         );
         self.state_.max_skewport_extent_in_screen_space_ =
             self.current_content_to_screen_scale_ * self.state_.SkewportExtent() as f32;
-        let mut live;
-        if context.IsCCSlimmingEnabled() {
-            live = self.current_visible_rect_;
-            let mut draws = self.has_visible_rect_tiles_;
-            if policy >= TileMemoryLimitPolicy::ALLOW_PREPAINT_ONLY {
-                draws |= self.has_skewport_rect_tiles_;
-                if self.has_skewport_rect_tiles_ {
-                    live.Union(self.current_skewport_rect_);
-                }
-                draws |= self.has_soon_border_rect_tiles_;
-                if self.has_soon_border_rect_tiles_ {
-                    live.Union(self.current_soon_border_rect_);
-                }
-            }
-            if policy >= TileMemoryLimitPolicy::ALLOW_ANYTHING {
-                draws |= self.has_eventually_rect_tiles_;
-                if self.has_eventually_rect_tiles_ {
-                    live.Union(self.current_eventually_rect_);
-                }
-            }
-            if !draws {
+        let mut live = engine.LiveTilesRect(&self.state_, policy, context.IsCCSlimmingEnabled())
+            .unwrap_or_else(|| {
                 self.state_.all_tiles_done_.set(true);
-            }
-        } else {
-            live = self.current_eventually_rect_;
-        }
+                Rect::default()
+            });
         live.Intersect(*self.tiling_rect());
         self.SetLiveTilesRect(live, context);
     }
@@ -881,8 +820,7 @@ impl PictureLayerTiling {
         q: &dyn PictureLayerTilingQueries,
     ) -> bool {
         self.state_.IsRequiredForActivation(
-            tile,
-            &|t| self.state_.IsTileVisible(t),
+            TileVisibility::new(&self.state_, tile, None),
             self.state_.IsTileOccluded(tile, q),
             q,
             SelectedTile {
@@ -892,8 +830,9 @@ impl PictureLayerTiling {
         )
     }
     pub fn IsTileRequiredForDraw(&self, tile: &Tile) -> bool {
-        self.state_
-            .IsRequiredForDraw(tile, |t| self.state_.IsTileVisible(t))
+        self.policies
+            .requirements
+            .IsRequiredForDraw(TileVisibility::new(&self.state_, tile, None))
     }
     pub fn IsTileOccluded(&self, tile: &Tile, q: &dyn PictureLayerTilingQueries) -> bool {
         self.state_.IsTileOccluded(tile, q)
@@ -1190,7 +1129,7 @@ impl PictureLayerTilingState {
     pub fn raster_source(&self) -> &Option<Arc<crate::tile_types::RasterSource>> {
         &self.raster_source_
     }
-    fn source(&self) -> &crate::tile_types::RasterSource {
+    pub(crate) fn source(&self) -> &crate::tile_types::RasterSource {
         self.raster_source_
             .as_deref()
             .expect("source nonnull RasterSource")
@@ -1242,13 +1181,6 @@ impl PictureLayerTilingState {
     pub fn tree(&self) -> WhichTree {
         self.tree_
     }
-    // Source: cc/tiles/picture_layer_tiling.h:284-288.
-    fn IsTileVisible(&self, tile: &Tile) -> bool {
-        let bounds = self
-            .tiling_data_
-            .TileBounds(tile.tiling_i_index(), tile.tiling_j_index());
-        bounds.Intersects(self.current_visible_rect_)
-    }
     // This resolver only selects native live twin state. Selected tile/state
     // are actual source borrows, allowing the source recursive pending→active
     // query to revisit the original entry while its map is exclusively borrowed.
@@ -1266,98 +1198,30 @@ impl PictureLayerTilingState {
             TwinRead::Resident(q.TilingById(id))
         })
     }
-    // Source: cc/tiles/picture_layer_tiling.h:290-346.
     fn IsRequiredForActivation(
         &self,
-        tile: &Tile,
-        is_visible: &dyn Fn(&Tile) -> bool,
-        is_tile_occluded: bool,
-        q: &dyn PictureLayerTilingQueries,
+        candidate: TileVisibility<'_>,
+        occluded: bool,
+        queries: &dyn PictureLayerTilingQueries,
         selected: SelectedTile<'_>,
     ) -> bool {
-        if self.tree_ == WhichTree::PENDING_TREE {
-            if !self.can_require_tiles_for_activation_
-                || self.resolution_ != TileResolution::HIGH_RESOLUTION
-                || is_tile_occluded
-            {
-                return false;
-            }
-            if tile.tiling_i_index() >= self.tiling_data_.num_tiles_x()
-                || tile.tiling_j_index() >= self.tiling_data_.num_tiles_y()
-            {
-                return false;
-            }
-            if !is_visible(tile) {
-                return false;
-            }
-            if WithTilingClient(q, self.client_, |client| client.RequiresHighResToDraw()) {
-                return true;
-            }
-            let twin = self.Twin(q, selected);
-            let Some(twin) = twin else {
-                return true;
-            };
-            if !self.MatchesState(twin.state()) {
-                return true;
-            }
-            if twin.state().source().size() != self.source().size()
-                || twin.state().source().recorded_bounds() != self.source().recorded_bounds()
-            {
-                return true;
-            }
-            if twin.state().current_visible_rect_ != self.current_visible_rect_ {
-                return true;
-            }
-            if !twin.HasTileMatching(tile) {
-                return false;
-            }
-            return true;
-        }
-        debug_assert_eq!(self.tree_, WhichTree::ACTIVE_TREE);
-        let twin = self.Twin(q, selected);
-        let Some(twin) = twin else {
-            return false;
-        };
-        if !self.MatchesState(twin.state()) || twin.HasTileMatching(tile) {
-            return false;
-        }
-        let pending = twin.state();
-        pending.IsRequiredForActivation(
-            tile,
-            &|t| pending.IsTileVisible(t),
-            pending.IsTileOccludedWithSelected(tile, q, selected),
-            q,
+        self.policies.requirements.IsRequiredForActivation(TileActivationContext {
+            candidate,
+            occluded,
+            queries,
             selected,
-        )
+        })
     }
-    // Source: cc/tiles/picture_layer_tiling.h:348-353.
-    fn IsRequiredForDraw(&self, tile: &Tile, is_visible: impl Fn(&Tile) -> bool) -> bool {
-        self.tree_ == WhichTree::ACTIVE_TREE
-            && self.resolution_ == TileResolution::HIGH_RESOLUTION
-            && is_visible(tile)
-            && !self.IsTileOccludedOnCurrentTree(tile)
-    }
-    // Source: cc/tiles/picture_layer_tiling.cc:407-412.
-    fn MatchesState(&self, twin: &Self) -> bool {
+    // Source: cc/tiles/picture_layer_tiling.h:361;
+    //         cc/tiles/picture_layer_tiling.cc:407-412.
+    pub fn TilingMatchesTileIndices(&self, twin: &Self) -> bool {
         self.tiling_data_.max_texture_size() == twin.tiling_data_.max_texture_size()
             && self.tiling_rect().origin() == twin.tiling_rect().origin()
     }
-    // Source: cc/tiles/picture_layer_tiling.h:367;
-    //         cc/tiles/picture_layer_tiling.cc:645-659.
     fn IsTileOccludedOnCurrentTree(&self, tile: &Tile) -> bool {
-        if !self.current_occlusion_in_layer_space_.HasOcclusion() {
-            return false;
-        }
-        let bounds = self
-            .tiling_data_
-            .TileBounds(tile.tiling_i_index(), tile.tiling_j_index());
-        let mut query = bounds;
-        query.Intersect(self.current_visible_rect_);
-        if query.IsEmpty() {
-            return false;
-        }
-        query = self.EnclosingLayerRectFromContentsRect(query);
-        self.current_occlusion_in_layer_space_.IsOccluded(query)
+        self.policies
+            .occlusion
+            .IsTileOccludedOnCurrentTree(TileVisibility::new(self, tile, None))
     }
     // Source: cc/tiles/picture_layer_tiling.h:371-398.
     pub fn IsTileOccluded(&self, tile: &Tile, q: &dyn PictureLayerTilingQueries) -> bool {
@@ -1378,30 +1242,20 @@ impl PictureLayerTilingState {
     fn IsTileOccludedWithTwin<'a>(
         &self,
         tile: &Tile,
-        resolve_twin: impl FnOnce() -> Option<TwinRead<'a>>,
-    ) -> bool
-    {
-        if !self.IsTileOccludedOnCurrentTree(tile) {
-            return false;
-        }
-        if self.tree_ == WhichTree::PENDING_TREE {
-            return true;
-        }
-        if let Some(twin) = resolve_twin() {
-            if !self.MatchesState(twin.state()) || twin.HasTileMatching(tile) {
-                return true;
-            }
-            return twin.state().IsTileOccludedOnCurrentTree(tile);
-        }
-        true
+        mut resolve_twin: impl FnMut() -> Option<TwinRead<'a>>,
+    ) -> bool {
+        self.policies.occlusion.IsTileOccluded(TileOcclusionContext {
+            candidate: TileVisibility::new(self, tile, None),
+            resolve_twin: &mut || resolve_twin(),
+        })
     }
     pub fn IsTileOccludedWithResolvedTwin<'a>(
         &self,
         tile: &Tile,
         resolve_twin: impl FnOnce() -> Option<&'a PictureLayerTiling>,
-    ) -> bool
-    {
-        self.IsTileOccludedWithTwin(tile, || resolve_twin().map(TwinRead::Resident))
+    ) -> bool {
+        let mut resolve = std::iter::once_with(resolve_twin);
+        self.IsTileOccludedWithTwin(tile, || resolve.next().flatten().map(TwinRead::Resident))
     }
 
     // Source: cc/tiles/picture_layer_tiling.cc:661-692.
@@ -1419,23 +1273,28 @@ impl PictureLayerTilingState {
         let Some(twin) = twin else {
             return !self.IsTileOccludedOnCurrentTree(tile);
         };
-        if !self.MatchesState(twin.state()) || twin.HasTileMatching(tile) {
+        if !self.TilingMatchesTileIndices(twin.state()) || twin.HasTileMatching(tile) {
             return false;
         }
         !twin.state().IsTileOccludedOnCurrentTree(tile)
     }
     // Source: cc/tiles/picture_layer_tiling.cc:694-700.
     fn UpdateRequiredStatesOnTile(&self, tile: &Tile, q: &dyn PictureLayerTilingQueries) {
+        self.ApplyRequirements(tile, None, self.IsTileOccluded(tile, q), q);
+    }
+    fn ApplyRequirements(
+        &self,
+        tile: &Tile,
+        queue_visible: Option<bool>,
+        occluded: bool,
+        q: &dyn PictureLayerTilingQueries,
+    ) {
+        let candidate = TileVisibility::new(self, tile, queue_visible);
         let activation = self.IsRequiredForActivation(
-            tile,
-            &|t| self.IsTileVisible(t),
-            self.IsTileOccluded(tile, q),
-            q,
-            SelectedTile { state: self, tile },
+            candidate, occluded, q, SelectedTile { state: self, tile },
         );
         tile.set_required_for_activation(activation);
-        let draw = self.IsRequiredForDraw(tile, |t| self.IsTileVisible(t));
-        tile.set_required_for_draw(draw);
+        tile.set_required_for_draw(self.policies.requirements.IsRequiredForDraw(candidate));
     }
     // Source: cc/tiles/picture_layer_tiling.cc:708-746.
     fn MakePrioritizedTile(
@@ -1446,16 +1305,7 @@ impl PictureLayerTilingState {
         q: &dyn PictureLayerTilingQueries,
     ) -> PrioritizedTile {
         debug_assert!(self.source().IntersectsRect(*tile.enclosing_layer_rect()));
-        let activation = self.IsRequiredForActivation(
-            tile,
-            &|_| kind == PriorityRectType::VISIBLE_RECT,
-            is_tile_occluded,
-            q,
-            SelectedTile { state: self, tile },
-        );
-        tile.set_required_for_activation(activation);
-        let draw = self.IsRequiredForDraw(tile, |_| kind == PriorityRectType::VISIBLE_RECT);
-        tile.set_required_for_draw(draw);
+        self.ApplyRequirements(tile, Some(kind == PriorityRectType::VISIBLE_RECT), is_tile_occluded, q);
         let priority = self.ComputePriorityForTile(tile, kind, is_tile_occluded, q);
         debug_assert!(
             (!tile.required_for_activation() && !tile.required_for_draw())

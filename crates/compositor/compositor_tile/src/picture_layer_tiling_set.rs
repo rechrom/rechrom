@@ -4,7 +4,13 @@
 // found in the LICENSE file.
 // Source: cc/tiles/picture_layer_tiling_set.h:5-28
 // Source: cc/tiles/picture_layer_tiling_set.cc:5-24
-use compositor_tree::geometry::{Rect, RectF, ToEnclosingRect};
+use compositor_tree::geometry::Rect;
+use crate::tiling_engine::{
+    FrameVisibleRect, IPictureLayerTilingEngine, ITilingPriorityGeometryEngine,
+    PictureLayerTilingInit, PictureLayerTilingSetInit, TilingPriorityInput,
+    kMaxSoonBorderDistanceInScreenPixels,
+};
+use std::rc::Rc;
 use std::ops::Deref;
 
 // Source: cc/tiles/picture_layer_tiling_set.h:31-41
@@ -32,23 +38,6 @@ fn LargerRatio(float1: f32, float2: f32) -> f32 {
         float1 / float2
     } else {
         float2 / float1
-    }
-}
-const kSoonBorderDistanceViewportPercentage: f32 = 0.15;
-const kMaxSoonBorderDistanceInScreenPixels: f32 = 312.0;
-
-// Source: cc/tiles/picture_layer_tiling_set.h:152-160
-#[derive(Clone, Copy)]
-struct FrameVisibleRect {
-    visible_rect_in_layer_space: Rect,
-    frame_time_in_seconds: f64,
-}
-impl FrameVisibleRect {
-    fn new(rect: Rect, time_in_seconds: f64) -> Self {
-        Self {
-            visible_rect_in_layer_space: rect,
-            frame_time_in_seconds: time_in_seconds,
-        }
     }
 }
 // Source: cc/tiles/picture_layer_tiling_set.h:162-182
@@ -112,141 +101,6 @@ fn TilingsNeedUpdate(
     }
     false
 }
-// Borrow-only facade over the source's resident history and interest rectangles.
-// Immutable configuration is borrowed too. It owns no duplicate state.
-struct PriorityGeometry<'a> {
-    tiling_interest_area_padding_: &'a i32,
-    skewport_target_time_in_seconds_: &'a f32,
-    skewport_extrapolation_limit_in_screen_pixels_: &'a i32,
-    visible_rect_history_: &'a mut Vec<FrameVisibleRect>,
-    visible_rect_in_layer_space_: &'a mut Rect,
-    skewport_rect_in_layer_space_: &'a mut Rect,
-    soon_border_rect_in_layer_space_: &'a mut Rect,
-    eventually_rect_in_layer_space_: &'a mut Rect,
-}
-impl PriorityGeometry<'_> {
-    // Source: cc/tiles/picture_layer_tiling_set.h:201-203
-    // Source: cc/tiles/picture_layer_tiling_set.cc:399-449
-    fn ComputeSkewport(
-        &self,
-        visible_rect_in_layer_space: Rect,
-        current_frame_time_in_seconds: f64,
-        ideal_contents_scale: f32,
-    ) -> Rect {
-        let mut skewport = visible_rect_in_layer_space;
-        if skewport.IsEmpty() || self.visible_rect_history_.is_empty() {
-            return skewport;
-        }
-        let historical_frame = self.visible_rect_history_.first().unwrap();
-        let time_delta = current_frame_time_in_seconds - historical_frame.frame_time_in_seconds;
-        if time_delta == 0.0 {
-            return skewport;
-        }
-        let extrapolation_multiplier =
-            f64::from(*self.skewport_target_time_in_seconds_) / time_delta;
-        let old_x = historical_frame.visible_rect_in_layer_space.x();
-        let old_y = historical_frame.visible_rect_in_layer_space.y();
-        let old_right = historical_frame.visible_rect_in_layer_space.right();
-        let old_bottom = historical_frame.visible_rect_in_layer_space.bottom();
-        let new_x = visible_rect_in_layer_space.x();
-        let new_y = visible_rect_in_layer_space.y();
-        let new_right = visible_rect_in_layer_space.right();
-        let new_bottom = visible_rect_in_layer_space.bottom();
-        let inset_x = (f64::from(new_x - old_x) * extrapolation_multiplier) as i32;
-        let inset_y = (f64::from(new_y - old_y) * extrapolation_multiplier) as i32;
-        let inset_right = (f64::from(old_right - new_right) * extrapolation_multiplier) as i32;
-        let inset_bottom = (f64::from(old_bottom - new_bottom) * extrapolation_multiplier) as i32;
-        let skewport_extrapolation_limit_in_layer_pixels =
-            (*self.skewport_extrapolation_limit_in_screen_pixels_ as f32 / ideal_contents_scale)
-                as i32;
-        let mut max_skewport = skewport;
-        let inset = -skewport_extrapolation_limit_in_layer_pixels;
-        max_skewport.InsetTLBR(inset, inset, inset, inset);
-        skewport.InsetTLBR(inset_y, inset_x, inset_bottom, inset_right);
-        skewport.Union(visible_rect_in_layer_space);
-        skewport.Intersect(max_skewport);
-        skewport.Union(visible_rect_in_layer_space);
-        skewport.Intersect(*self.eventually_rect_in_layer_space_);
-        skewport
-    }
-    // Source: cc/tiles/picture_layer_tiling_set.h:204-205
-    // Source: cc/tiles/picture_layer_tiling_set.cc:451-463
-    fn ComputeSoonBorderRect(&self, visible_rect: Rect, ideal_contents_scale: f32) -> Rect {
-        let max_dimension = visible_rect.width().max(visible_rect.height());
-        // Native std::min<int> converts each floating operand to int first.
-        let distance = ((kMaxSoonBorderDistanceInScreenPixels * ideal_contents_scale) as i32)
-            .min((max_dimension as f32 * kSoonBorderDistanceViewportPercentage) as i32);
-        let mut soon_border_rect = visible_rect;
-        soon_border_rect.InsetTLBR(-distance, -distance, -distance, -distance);
-        soon_border_rect.Intersect(*self.eventually_rect_in_layer_space_);
-        soon_border_rect
-    }
-    // Source: cc/tiles/picture_layer_tiling_set.h:206-208
-    // Source: cc/tiles/picture_layer_tiling_set.cc:465-518
-    // The lazy getter keeps RasterSource::recorded_bounds at its native branch
-    // and call position; it borrows the actual immutable handle, not its tree.
-    fn UpdatePriorityRects(
-        &mut self,
-        visible_rect_in_layer_space: Rect,
-        current_frame_time_in_seconds: f64,
-        ideal_contents_scale: f32,
-        recorded_bounds: impl FnOnce() -> Rect,
-    ) {
-        let mut has_visible_rects = false;
-        if !visible_rect_in_layer_space.IsEmpty() {
-            let mut eventually_rectf = RectF::from(visible_rect_in_layer_space);
-            let inset = -*self.tiling_interest_area_padding_ as f32 / ideal_contents_scale;
-            eventually_rectf.InsetTLBR(inset, inset, inset, inset);
-            if eventually_rectf.Intersects(&RectF::from(recorded_bounds())) {
-                *self.visible_rect_in_layer_space_ = visible_rect_in_layer_space;
-                *self.eventually_rect_in_layer_space_ = ToEnclosingRect(eventually_rectf);
-                has_visible_rects = true;
-            }
-        }
-        if !has_visible_rects {
-            *self.visible_rect_in_layer_space_ = Rect::default();
-            *self.eventually_rect_in_layer_space_ = Rect::default();
-            *self.skewport_rect_in_layer_space_ = Rect::default();
-            *self.soon_border_rect_in_layer_space_ = Rect::default();
-            self.visible_rect_history_.clear();
-            return;
-        }
-        *self.skewport_rect_in_layer_space_ = self.ComputeSkewport(
-            *self.visible_rect_in_layer_space_,
-            current_frame_time_in_seconds,
-            ideal_contents_scale,
-        );
-        debug_assert!(self
-            .skewport_rect_in_layer_space_
-            .Contains(*self.visible_rect_in_layer_space_));
-        debug_assert!(self
-            .eventually_rect_in_layer_space_
-            .Contains(*self.skewport_rect_in_layer_space_));
-        *self.soon_border_rect_in_layer_space_ =
-            self.ComputeSoonBorderRect(*self.visible_rect_in_layer_space_, ideal_contents_scale);
-        debug_assert!(self
-            .soon_border_rect_in_layer_space_
-            .Contains(*self.visible_rect_in_layer_space_));
-        debug_assert!(self
-            .eventually_rect_in_layer_space_
-            .Contains(*self.soon_border_rect_in_layer_space_));
-        let frame_visible_rect = FrameVisibleRect::new(
-            *self.visible_rect_in_layer_space_,
-            current_frame_time_in_seconds,
-        );
-        if self.visible_rect_history_.len() < 2 {
-            self.visible_rect_history_
-                .reserve(2 - self.visible_rect_history_.len());
-            self.visible_rect_history_.push(frame_visible_rect);
-        } else {
-            debug_assert_eq!(self.visible_rect_history_.len(), 2);
-            // Native initializer-list assignment reuses the two-element buffer.
-            self.visible_rect_history_[0] = self.visible_rect_history_[1];
-            self.visible_rect_history_[1] = frame_visible_rect;
-        }
-    }
-}
-
 use crate::{
     picture_layer_tiling::PictureLayerTiling,
     picture_layer_tiling_types::{
@@ -372,10 +226,8 @@ impl LargestToSmallestScaleFunctor {
 // external service owns the collection or copies its mutable metadata.
 // Reverse member declaration preserves native member destruction order.
 pub struct PictureLayerTilingSet {
-    eventually_rect_in_layer_space_: Rect,
-    soon_border_rect_in_layer_space_: Rect,
-    skewport_rect_in_layer_space_: Rect,
-    visible_rect_in_layer_space_: Rect,
+    engine: Rc<dyn IPictureLayerTilingEngine>,
+    geometry: Rc<dyn ITilingPriorityGeometryEngine>,
     raster_source_: Option<Arc<crate::tile_types::RasterSource>>,
     state_since_last_tile_priority_update_: StateSinceLastTilePriorityUpdate,
     visible_rect_history_: Vec<FrameVisibleRect>,
@@ -392,41 +244,19 @@ pub struct PictureLayerTilingSet {
 impl PictureLayerTilingSet {
     // Source: cc/tiles/picture_layer_tiling_set.h:43-54
     // Source: cc/tiles/picture_layer_tiling_set.cc:45-57
-    pub fn Create(
-        identity: PictureLayerTilingSetId,
-        tree: WhichTree,
-        client: PictureLayerTilingClientId,
-        tiling_interest_area_padding: i32,
-        skewport_target_time_in_seconds: f32,
-        skewport_extrapolation_limit_in_screen_pixels: i32,
-        max_preraster_distance: f32,
-    ) -> Box<Self> {
-        Box::new(Self::new(
-            identity,
-            tree,
-            client,
-            tiling_interest_area_padding,
-            skewport_target_time_in_seconds,
-            skewport_extrapolation_limit_in_screen_pixels,
-            max_preraster_distance,
-        ))
-    }
-    // Source: cc/tiles/picture_layer_tiling_set.h:184-190,210-230
-    // Source: cc/tiles/picture_layer_tiling_set.cc:59-72
-    fn new(
-        identity: PictureLayerTilingSetId,
-        tree: WhichTree,
-        client: PictureLayerTilingClientId,
-        tiling_interest_area_padding: i32,
-        skewport_target_time_in_seconds: f32,
-        skewport_extrapolation_limit_in_screen_pixels: i32,
-        max_preraster_distance: f32,
+    pub fn new(
+        init: PictureLayerTilingSetInit,
+        engine: Rc<dyn IPictureLayerTilingEngine>,
+        geometry: Rc<dyn ITilingPriorityGeometryEngine>,
     ) -> Self {
+        let PictureLayerTilingSetInit {
+            identity, tree, client, tiling_interest_area_padding,
+            skewport_target_time_in_seconds, skewport_extrapolation_limit_in_screen_pixels,
+            max_preraster_distance,
+        } = init;
         Self {
-            eventually_rect_in_layer_space_: Rect::default(),
-            soon_border_rect_in_layer_space_: Rect::default(),
-            skewport_rect_in_layer_space_: Rect::default(),
-            visible_rect_in_layer_space_: Rect::default(),
+            engine,
+            geometry,
             raster_source_: None,
             state_since_last_tile_priority_update_: StateSinceLastTilePriorityUpdate::default(),
             visible_rect_history_: Vec::new(),
@@ -509,13 +339,13 @@ impl PictureLayerTilingSet {
         }
         let mut tiling_sort_required = false;
         for pending_twin_tiling in &mut pending_twin_set.tilings_ {
-            let raster_transform = pending_twin_tiling.raster_transform().clone();
+            let raster_transform = pending_twin_tiling.raster_transform();
             let can_use_lcd_text = pending_twin_tiling.can_use_lcd_text();
             let mut this_tiling =
                 self.FindTilingWithScaleKey(pending_twin_tiling.contents_scale_key());
             if let Some(id) = this_tiling {
                 let tiling = self.TilingById(id);
-                if *tiling.raster_transform() != raster_transform
+                if tiling.raster_transform() != raster_transform
                     || tiling.can_use_lcd_text() != can_use_lcd_text
                 {
                     self.Remove(id, context);
@@ -523,25 +353,13 @@ impl PictureLayerTilingSet {
                 }
             }
             if this_tiling.is_none() {
-                let id = context.AllocateTilingId();
-                let new_tiling = Box::new(PictureLayerTiling::new(
-                    id,
-                    self.client_,
-                    self.tree_,
-                    &raster_transform,
+                this_tiling = Some(self.AppendTiling(
+                    raster_transform,
                     Arc::clone(self.raster_source_.as_ref().expect("active raster source")),
-                    kMaxSoonBorderDistanceInScreenPixels,
-                    self.max_preraster_distance_,
                     can_use_lcd_text,
-                    &mut SetTilingContext {
-                        external: context,
-                        all_tiles_done: &mut self.all_tiles_done_,
-                    },
+                    context,
                 ));
-                self.tilings_.push(new_tiling);
-                this_tiling = Some(self.tilings_.last().unwrap().identity());
                 tiling_sort_required = true;
-                self.state_since_last_tile_priority_update_.added_tilings = true;
             }
             let identity = this_tiling.unwrap();
             let this_tiling = self
@@ -550,6 +368,7 @@ impl PictureLayerTilingSet {
                 .find(|tiling| tiling.identity() == identity)
                 .expect("native selected resident tiling");
             this_tiling.TakeTilesAndPropertiesFrom(
+                &*self.engine,
                 pending_twin_tiling,
                 layer_invalidation,
                 &mut SetTilingContext {
@@ -805,25 +624,39 @@ impl PictureLayerTilingSet {
                 ));
             }
         }
+        let appended = self.AppendTiling(raster_transform, raster_source, can_use_lcd_text, context);
+        self.SortTilings();
+        appended
+    }
+
+    // Activation sorts once after transferring all pending tilings. Adding
+    // a single resolution sorts immediately after this same allocation.
+    fn AppendTiling(
+        &mut self,
+        raster_transform: &crate::tile_types::RasterTransform,
+        raster_source: Arc<crate::tile_types::RasterSource>,
+        can_use_lcd_text: bool,
+        context: &mut dyn PictureLayerTilingSetContext,
+    ) -> PictureLayerTilingId {
         let id = context.AllocateTilingId();
-        self.tilings_.push(Box::new(PictureLayerTiling::new(
+        let tiling = self.engine.CreateTiling(PictureLayerTilingInit {
             id,
-            self.client_,
-            self.tree_,
+            client: self.client_,
+            tree: self.tree_,
             raster_transform,
             raster_source,
-            kMaxSoonBorderDistanceInScreenPixels,
-            self.max_preraster_distance_,
+            min_preraster_distance: kMaxSoonBorderDistanceInScreenPixels,
+            max_preraster_distance: self.max_preraster_distance_,
             can_use_lcd_text,
-            &mut SetTilingContext {
+            context: &mut SetTilingContext {
                 external: context,
                 all_tiles_done: &mut self.all_tiles_done_,
             },
-        )));
-        let appended = self.tilings_.last().unwrap().identity();
+        });
+        assert_eq!(tiling.identity(), id);
+        self.tilings_.push(tiling);
         self.state_since_last_tile_priority_update_.added_tilings = true;
-        self.SortTilings();
-        appended
+        id
     }
     // Source: cc/tiles/picture_layer_tiling_set.h:88
     // Source: cc/tiles/picture_layer_tiling_set.cc:278-281
@@ -1018,58 +851,64 @@ impl PictureLayerTilingSet {
         }
         let mut trace =
             browser_tracing::span("compositor.tile", "Compositor.Tile.UpdatePriorityGeometry");
-        // Split only the actual fields needed by the single canonical geometry
-        // body, while AutoClear retains the source state field's mutable borrow.
-        PriorityGeometry {
-            tiling_interest_area_padding_: &self.tiling_interest_area_padding_,
-            skewport_target_time_in_seconds_: &self.skewport_target_time_in_seconds_,
-            skewport_extrapolation_limit_in_screen_pixels_: &self
-                .skewport_extrapolation_limit_in_screen_pixels_,
-            visible_rect_history_: &mut self.visible_rect_history_,
-            visible_rect_in_layer_space_: &mut self.visible_rect_in_layer_space_,
-            skewport_rect_in_layer_space_: &mut self.skewport_rect_in_layer_space_,
-            soon_border_rect_in_layer_space_: &mut self.soon_border_rect_in_layer_space_,
-            eventually_rect_in_layer_space_: &mut self.eventually_rect_in_layer_space_,
+        let rects = self.geometry.ComputePriorityRects(TilingPriorityInput {
+            visible: visible_rect_in_layer_space,
+            frame_time: current_frame_time_in_seconds,
+            ideal_scale: ideal_contents_scale,
+            tiling_interest_area_padding: self.tiling_interest_area_padding_,
+            skewport_target_time_in_seconds: self.skewport_target_time_in_seconds_,
+            skewport_extrapolation_limit_in_screen_pixels: self.skewport_extrapolation_limit_in_screen_pixels_,
+            history: &self.visible_rect_history_,
+            raster_source: self.raster_source_.as_deref(),
+        });
+        // Source: cc/tiles/picture_layer_tiling_set.cc:465-518. Keep two
+        // samples in the set across changes in the number of resolutions.
+        let history = &mut self.visible_rect_history_;
+        if rects.visible.IsEmpty() {
+            history.clear();
+        } else {
+            debug_assert!(rects.skewport.Contains(rects.visible));
+            debug_assert!(rects.soon.Contains(rects.visible));
+            debug_assert!(rects.eventually.Contains(rects.skewport));
+            debug_assert!(rects.eventually.Contains(rects.soon));
+            let sample = FrameVisibleRect::new(rects.visible, current_frame_time_in_seconds);
+            if history.len() < 2 {
+                history.reserve(2 - history.len());
+                history.push(sample);
+            } else {
+                history[0] = history[1];
+                history[1] = sample;
+            }
         }
-        .UpdatePriorityRects(
-            visible_rect_in_layer_space,
-            current_frame_time_in_seconds,
-            ideal_contents_scale,
-            || {
-                self.raster_source_
-                    .as_ref()
-                    .expect("priority update raster source")
-                    .recorded_bounds()
-            },
-        );
         trace.set("tree", self.tree_ as u8 as f64);
         trace.set("tilings", self.tilings_.len() as f64);
-        trace.set("visible_y", self.visible_rect_in_layer_space_.y() as f64);
+        trace.set("visible_y", rects.visible.y() as f64);
         trace.set(
             "visible_height",
-            self.visible_rect_in_layer_space_.height() as f64,
+            rects.visible.height() as f64,
         );
-        trace.set("skewport_y", self.skewport_rect_in_layer_space_.y() as f64);
+        trace.set("skewport_y", rects.skewport.y() as f64);
         trace.set(
             "skewport_height",
-            self.skewport_rect_in_layer_space_.height() as f64,
+            rects.skewport.height() as f64,
         );
         trace.set(
             "eventually_y",
-            self.eventually_rect_in_layer_space_.y() as f64,
+            rects.eventually.y() as f64,
         );
         trace.set(
             "eventually_height",
-            self.eventually_rect_in_layer_space_.height() as f64,
+            rects.eventually.height() as f64,
         );
         self.all_tiles_done_ = true;
         for tiling in &mut self.tilings_ {
             tiling.set_can_require_tiles_for_activation(can_require_tiles_for_activation);
             tiling.ComputeTilePriorityRects(
-                &self.visible_rect_in_layer_space_,
-                &self.skewport_rect_in_layer_space_,
-                &self.soon_border_rect_in_layer_space_,
-                &self.eventually_rect_in_layer_space_,
+                &*self.engine,
+                &rects.visible,
+                &rects.skewport,
+                &rects.soon,
+                &rects.eventually,
                 ideal_contents_scale,
                 occlusion_in_layer_space,
                 &mut SetTilingContext {

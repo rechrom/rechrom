@@ -252,10 +252,6 @@ pub trait TileManagerRuntime:
         &self,
         id: RasterQueryQueueId,
     ) -> Arc<crate::tile_manager::TileManagerRasterQueryQueue>;
-    fn RasterFlushCapability(
-        &self,
-        id: RasterBufferProviderId,
-    ) -> Arc<dyn crate::tile_manager::TileManagerRasterFlush>;
     fn FeatureEnabled(&self, feature: TileManagerFeature) -> bool;
     fn ReclaimDelayInSeconds(&self) -> i64;
     fn Now(&self) -> TimeTicks;
@@ -367,6 +363,15 @@ pub trait RasterBufferProvider {
     fn Shutdown(&mut self);
     fn NotifyWorkSubmitted(&mut self);
     fn IsResourceReadyToDraw(&self, resource: &InUsePoolResource) -> bool;
+    /// The resources are borrowed only until the callback has been registered.
+    fn SetReadyToDrawCallback(
+        &self,
+        resources: &mut dyn Iterator<Item = &InUsePoolResource>,
+        callback: OnceClosure,
+        previous: u64,
+    ) -> u64;
+    /// Only the worker-safe command endpoint may escape into a completion task.
+    fn RasterFlushCapability(&self) -> Option<Arc<dyn crate::tile_manager::TileManagerRasterFlush>>;
     fn CanPartialRasterIntoProvidedResource(&self) -> bool;
     fn AcquireBufferForRaster(
         &mut self,

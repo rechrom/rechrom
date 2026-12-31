@@ -3,7 +3,7 @@
 This crate is the source-aligned, platform-independent compositor core. Its
 outer boundary is `CompositorEngine` (AGENTS.md 1.3 Compositor).
 
-- `new(scheduler, tree_sync, input, animations, image_animations, scrollbars, controls, viewport, page_scale, image_decode, pools, tiles, draw, frame)` selects the impl components.
+- `new(scheduler, tree_sync, input, animations, image_animations, scrollbars, controls, viewport, page_scale, image_decode, pools, shared_images, buffers, tiles, draw, frame)` selects the impl components.
   The default engine supplies `SchedulerEngine`, `TreeSyncEngine`,
   `Some(Box::new(CompositorInputEngine::default()))`,
   `Some(Box::new(CompositorAnimationEngine::default()))`,
@@ -13,6 +13,7 @@ outer boundary is `CompositorEngine` (AGENTS.md 1.3 Compositor).
   `Box::new(ViewportEngine::default())`,
   `Some(Box::new(PageScaleAnimationEngine::default()))`,
   `Rc::new(ImageDecodeCacheEngine)`, `Rc::new(ResourcePoolEngine)`,
+  `Rc::new(SharedImageEngine)`, `Rc::new(RasterBufferProviderEngine)`,
   `Rc::new(TileEngine::default())`,
   `DrawEngine::new(Box::new(RenderPassEngine))` and `FrameEngine`.
 - `Initialize(services, init, to_main)` constructs ProxyImpl from the posted
@@ -116,6 +117,22 @@ the release callback arrives. The pool calls `FinishExport` before reusing
 it. Delayed eviction and release callbacks carry a weak generation identity
 so they can expire when the sink detaches.
 
+The next two arguments select shared image allocation and raster buffers.
+`ISharedImageEngine::CreateSharedImages` runs on first use. All sinks
+attached to the same impl host share that allocation namespace, including
+while a previous sink still has outstanding exports. The allocator returns
+the actual image. Its allocation id identifies the backing for playback.
+
+`IRasterBufferProviderEngine::CreateProvider` runs when the default tile
+manager binds a sink. It receives the selected raster mode, shared image
+interface, pixel provider and failure reporter. The default implementation
+supports software zero-copy playback. It writes into the pool's backing and
+publishes the result before completing the task. A provider with deferred
+work can register a readiness callback over borrowed resources and supply
+a command flush endpoint for the worker. The host drains tasks before
+releasing the provider. A manager that skips binding creates neither
+service.
+
 The `frame` topic exposes `ISchedulerEngine`. Each decision borrows a
 read-only `SchedulerContext`. The engine chooses the next action, whether
 to subscribe to BeginFrames and the deadline mode. The cc scheduler owns
@@ -143,7 +160,55 @@ fences, notifiers and worker generations. The host binds the frame sink's
 pool before calling `SetResources`. It drains tasks before clearing that
 binding.
 
-The second argument to `TileEngine::new` is an `IImageControllerEngine`.
+The first argument to `TileEngine::new` is an `Rc<PictureLayerEngines>`.
+`ITileEngine::picture_layers()` shares it with the host on attachment.
+`PictureLayerEngines::new` accepts three boxed engines in order.
+
+- `IPictureLayerTilingSetEngine` creates the set when a layer is created
+  or its resources are recreated.
+- `IRasterScaleEngine` borrows the layer's ideal and current scales.
+  It can query animation and tiling state on demand. The layer applies
+  the returned decision before updating its tilings.
+- `ITileSizeEngine` chooses tile dimensions on a per-layer cache miss.
+  Equal inputs must produce the same size. Backdrop masks use the full
+  content bounds and bypass the cache and engine.
+
+The default `PictureLayerTilingSetEngine` takes two shared engines.
+
+- `ITilingPriorityGeometryEngine` borrows up to two previous visible
+  rectangles and the raster source. Its result gives every resolution
+  the same visible, predicted scroll, near and eventual priority areas
+  in layer coordinates. The set owns its history and clears it when the
+  visible area becomes empty.
+- `IPictureLayerTilingEngine` creates a resolution for both a normal
+  addition and a missing active tiling during activation. It also selects
+  the live area in raster coordinates under the current memory policy.
+  Each tiling clips this area to its bounds and updates the resident tiles.
+
+`PictureLayerTilingEngine::new(reuse, invalidation, requirements, occlusion)`
+shares one `Rc<TilingPolicies>` with each resolution at creation.
+
+- `ITileReuseEngine` decides whether a pending tile with an active twin
+  needs to be created. The default checks the grid, LCD text mode, raster
+  transform and source coverage before querying pending damage. A missing
+  visible active tile requires a new tile even with no damage.
+- `ITileInvalidationEngine` borrows the layer region and maps it to content
+  coordinates. A reuse query can stop at the first intersection. Partial
+  raster takes the union clipped to the new tile. Removal includes borders
+  and keeps the full damage for each affected index.
+- `ITileRequirementEngine` decides whether activation or drawing needs a
+  tile. The queue supplies its visibility result. Direct queries use the
+  current tile bounds. When a pending tiling relies on an active tile, the
+  pending engine checks visibility again against its own viewport.
+- `ITileOcclusionEngine` tests the visible part of a tile in layer space.
+  Drawing and checker image decoding can query a single tree. Raster and
+  eviction queues and resource traversal can also query the opposite tree.
+  The default resolves that twin only for an occluded active tile.
+
+The tiling applies removals and replacements. Activation moves pending
+tiles and updates their manager identities before releasing replaced tiles.
+
+The third argument to `TileEngine::new` is an `IImageControllerEngine`.
 Each manager attachment calls `CreateImages` once outside the execution
 lock. The default `ImageControllerEngine::new(decoded, checker)` gives
 both tracker engines the same `IImageDecodeRequests` endpoint. They can
@@ -163,7 +228,7 @@ manager can accept the sink without constructing any of these resources.
 After each manager call the host releases the execution lock before waking
 workers with queued work.
 
-The first argument to `TileEngine::new` is an `ITileStoreEngine`. Each
+The second argument to `TileEngine::new` is an `ITileStoreEngine`. Each
 attachment gets a fresh `ITileStore`. The default `TileStore` maps a stable
 tile id to its current tiling and index using a hash map. The tiling owns
 the tile allocation. Raster completion resolves its location once, then

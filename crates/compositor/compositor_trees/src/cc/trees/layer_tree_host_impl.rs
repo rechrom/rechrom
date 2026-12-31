@@ -506,7 +506,7 @@ pub struct LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.h:1143.
     resource_pool_: Option<Box<dyn crate::cc::resources::resource_pool::IResourcePool>>,
     // Source: cc/trees/layer_tree_host_impl.h:1142.
-    raster_buffer_provider_: Option<Box<crate::runtime::host_owners::RasterBufferProvider>>,
+    raster_buffer_provider_: Option<Box<dyn compositor_tile::tile_manager_services::RasterBufferProvider>>,
     // Source: cc/trees/layer_tree_host_impl.h:1140.
     pub raster_caps_: RasterCapabilities,
     // Source: cc/trees/layer_tree_host_impl.h:1138.
@@ -4244,7 +4244,7 @@ pub struct HostImplRuntimeCore<'a> {
     pub image_decode_cache_: &'a Option<ImageDecodeCache>,
     pub pending_raster_queries_: &'a mut Option<Box<crate::runtime::host_owners::RasterQueryQueue>>,
     pub resource_pool_: &'a mut Option<Box<dyn crate::cc::resources::resource_pool::IResourcePool>>,
-    pub raster_buffer_provider_: &'a mut Option<Box<crate::runtime::host_owners::RasterBufferProvider>>,
+    pub raster_buffer_provider_: &'a mut Option<Box<dyn compositor_tile::tile_manager_services::RasterBufferProvider>>,
     pub raster_caps_: &'a mut RasterCapabilities,
     pub worker_context_visibility_: &'a mut Option<Box<crate::runtime::host_owners::ContextVisibility>>,
     pub compositor_context_visibility_: &'a mut Option<Box<crate::runtime::host_owners::ContextVisibility>>,

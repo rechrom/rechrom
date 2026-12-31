@@ -1,11 +1,14 @@
 //! Engines for the resident tile path. The manager, trees, resource pool
 //! and command lifetimes stay on the host. Each call borrows them together.
 use super::{tile_manager_runtime::Runtime, HostPictureQueueLayers, HostPictureSiblingQueries};
+use compositor_layers::cc::layers::picture_layer_impl::PictureLayerEngines;
 use compositor_tile::{
     tile_assignment::AssignTileWork,
     tile_manager::{IImageControllerEngine, TileAssignmentWork},
     tile_task_engine::{ITileTaskEngine, TileTaskEngine},
 };
+
+use std::rc::Rc;
 
 mod manager;
 mod resources;
@@ -32,9 +35,12 @@ pub trait ITileEngine {
     fn PrepareToDraw(&self, context: TileDrawContext<'_, '_>) -> bool;
     /// Readiness and idle eviction can request queues outside PrepareTiles.
     fn priority(&self) -> &dyn ITilePriorityEngine;
+    /// Shared with picture layers once per host attachment.
+    fn picture_layers(&self) -> Rc<PictureLayerEngines>;
 }
 
 pub struct TileEngine {
+    picture_layers: Rc<PictureLayerEngines>,
     stores: Box<dyn ITileStoreEngine>,
     images: Box<dyn IImageControllerEngine>,
     priority: Box<dyn ITilePriorityEngine>,
@@ -44,6 +50,7 @@ pub struct TileEngine {
 
 impl TileEngine {
     pub fn new(
+        picture_layers: Rc<PictureLayerEngines>,
         stores: Box<dyn ITileStoreEngine>,
         images: Box<dyn IImageControllerEngine>,
         priority: Box<dyn ITilePriorityEngine>,
@@ -51,6 +58,7 @@ impl TileEngine {
         tasks: Box<dyn ITileTaskEngine>,
     ) -> Self {
         Self {
+            picture_layers,
             stores,
             images,
             priority,
@@ -63,6 +71,7 @@ impl TileEngine {
 impl Default for TileEngine {
     fn default() -> Self {
         Self::new(
+            Rc::new(PictureLayerEngines::default()),
             Box::new(TileStoreEngine),
             Box::new(crate::runtime::images::ImageControllerEngine::default()),
             Box::new(TilePriorityEngine),
@@ -84,6 +93,10 @@ impl ITileEngine for TileEngine {
 
     fn PrepareToDraw(&self, context: TileDrawContext<'_, '_>) -> bool {
         context.CheckReadyToDraw()
+    }
+
+    fn picture_layers(&self) -> Rc<PictureLayerEngines> {
+        self.picture_layers.clone()
     }
 
     fn priority(&self) -> &dyn ITilePriorityEngine {

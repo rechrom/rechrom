@@ -5,6 +5,7 @@ use super::super::{
     TaskRunnerForHost,
 };
 use super::Runtime;
+use crate::runtime::raster_resources::RasterBufferMode;
 use compositor_raster::task_graph_runner::TaskGraphRunner;
 use compositor_tile::{
     tile_manager::{RasterCompletion, TileManager},
@@ -37,7 +38,9 @@ impl TileResources {
             *runtime.raster_queries = Some(runtime.services.CreateRasterQueryQueue(worker));
         }
         let provider = self.CreateRasterBufferProvider(runtime);
-        let provider_id = RasterBufferProviderId(&*provider as *const _ as usize as u64);
+        // The sink owns exactly one provider for its pool generation.
+        let pool = runtime.pool.as_deref().expect("bound tile pool");
+        let provider_id = RasterBufferProviderId(pool.identity().0);
         *runtime.raster_provider = Some(provider);
         let queries = runtime
             .raster_queries
@@ -67,7 +70,7 @@ impl TileResources {
     fn CreateRasterBufferProvider(
         &self,
         runtime: &mut Runtime<'_>,
-    ) -> Box<crate::runtime::host_owners::RasterBufferProvider> {
+    ) -> Box<dyn compositor_tile::tile_manager_services::RasterBufferProvider> {
         debug_assert!(!runtime.settings.trees_in_viz_in_viz_process);
         #[cfg(debug_assertions)]
         debug_assert_ne!(
@@ -78,10 +81,8 @@ impl TileResources {
         let compositor = runtime.services.FrameSinkContextProvider(sink);
         let Some(compositor) = compositor else {
             let interface = runtime.services.FrameSinkSharedImageInterface(sink);
-            return runtime.services.CreateZeroCopyRasterBufferProvider(
-                interface,
-                true,
-                runtime.execution.SharedImages(),
+            return runtime.services.CreateRasterBufferProvider(
+                interface, RasterBufferMode::Software,
             );
         };
         let worker = runtime.services.FrameSinkWorkerContextProvider(sink);
@@ -89,13 +90,15 @@ impl TileResources {
             debug_assert!(worker.is_some());
             let worker = worker.unwrap();
             let interface = runtime.services.ContextProviderSharedImageInterface(worker);
-            return runtime.services.CreateGpuRasterBufferProvider(
+            return runtime.services.CreateRasterBufferProvider(
                 interface,
-                compositor,
-                worker,
-                runtime.caps.tile_overlay_candidate,
-                runtime.settings.max_gpu_raster_tile_size,
-                runtime.raster_queries.as_deref(),
+                RasterBufferMode::Gpu {
+                    compositor,
+                    worker,
+                    overlay_candidate: runtime.caps.tile_overlay_candidate,
+                    max_tile_size: runtime.settings.max_gpu_raster_tile_size,
+                    queries: runtime.raster_queries.as_deref().map(|queue| &queue.0),
+                },
             );
         }
         let mut use_zero_copy = runtime.settings.use_zero_copy;
@@ -107,23 +110,23 @@ impl TileResources {
             let interface = runtime
                 .services
                 .ContextProviderSharedImageInterface(compositor);
-            return runtime.services.CreateZeroCopyRasterBufferProvider(
-                interface,
-                false,
-                runtime.execution.SharedImages(),
+            return runtime.services.CreateRasterBufferProvider(
+                interface, RasterBufferMode::ZeroCopy,
             );
         }
         let worker = worker.unwrap();
         let interface = runtime.services.ContextProviderSharedImageInterface(worker);
         let task_runner = TaskRunnerForHost(self.task_runner_provider, runtime.services);
-        runtime.services.CreateOneCopyRasterBufferProvider(
+        runtime.services.CreateRasterBufferProvider(
             interface,
-            task_runner,
-            compositor,
-            worker,
-            runtime.settings.use_partial_raster,
-            runtime.settings.max_staging_buffer_usage_in_bytes,
-            runtime.caps.tile_overlay_candidate,
+            RasterBufferMode::OneCopy {
+                runner: task_runner,
+                compositor,
+                worker,
+                use_partial_raster: runtime.settings.use_partial_raster,
+                max_staging_bytes: runtime.settings.max_staging_buffer_usage_in_bytes,
+                overlay_candidate: runtime.caps.tile_overlay_candidate,
+            },
         )
     }
 }

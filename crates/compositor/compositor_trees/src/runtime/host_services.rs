@@ -1709,58 +1709,18 @@ impl HostImplFServices for CpuHostServices {
             .ContextProviderSharedImageInterface(provider)
     }
 
-    fn CreateZeroCopyRasterBufferProvider(
-        &mut self,
-        interface: HostSharedImageInterfaceId,
-        is_software: bool,
-        images: &std::sync::Arc<crate::runtime::raster_resources::RasterPoolImages>,
-    ) -> Box<crate::runtime::host_owners::RasterBufferProvider> {
-        self.activation
-            .CreateZeroCopyRasterBufferProvider(interface, is_software, images)
+    fn RasterSharedImages(&self) -> &dyn compositor_resource::resource_pool_boundary::PoolSharedImageInterface {
+        self.activation.RasterSharedImages()
     }
-
-    fn CreateGpuRasterBufferProvider(
-        &mut self,
+    fn CreateRasterBufferProvider(
+        &self,
         interface: HostSharedImageInterfaceId,
-        compositor: HostImplContextProviderId,
-        worker: HostImplContextProviderId,
-        overlay_candidate: bool,
-        max_tile_size: Size,
-        queries: Option<&crate::runtime::host_owners::RasterQueryQueue>,
-    ) -> Box<crate::runtime::host_owners::RasterBufferProvider> {
-        self.activation.CreateGpuRasterBufferProvider(
-            interface,
-            compositor,
-            worker,
-            overlay_candidate,
-            max_tile_size,
-            queries,
-        )
+        mode: crate::runtime::raster_resources::RasterBufferMode<'_>,
+    ) -> Box<dyn compositor_tile::tile_manager_services::RasterBufferProvider> {
+        self.activation.CreateRasterBufferProvider(interface, mode)
     }
-
     fn MissingWorkerContextForcingZeroCopy(&self) {
         self.activation.MissingWorkerContextForcingZeroCopy()
-    }
-
-    fn CreateOneCopyRasterBufferProvider(
-        &mut self,
-        interface: HostSharedImageInterfaceId,
-        runner: HostImplTaskRunnerId,
-        compositor: HostImplContextProviderId,
-        worker: HostImplContextProviderId,
-        use_partial_raster: bool,
-        max_staging_bytes: i32,
-        overlay_candidate: bool,
-    ) -> Box<crate::runtime::host_owners::RasterBufferProvider> {
-        self.activation.CreateOneCopyRasterBufferProvider(
-            interface,
-            runner,
-            compositor,
-            worker,
-            use_partial_raster,
-            max_staging_bytes,
-            overlay_candidate,
-        )
     }
 }
 impl HostImplAServices for CpuHostServices {
