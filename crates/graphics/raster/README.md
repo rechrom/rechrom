@@ -47,7 +47,7 @@ The remaining direct dependencies within Raster match the default assembly.
 | `drag_replay` | `link_drag`, `record_drag`, `paint_canvas` | Straight RGBA drag image after a successful draw |
 | `link_drag`, `record_drag` | `paint_canvas` | Shaped link text or a converted frame record drawn on borrowed pixels |
 | `paint_replay` | `raster_source`, `display_list`, `paint_canvas` | Replay on the caller's borrowed target |
-| `paint_canvas` | `display_list` | Common drawing operations and standalone display list replay |
+| `paint_canvas` | None | Common drawing operations with a borrowed list receiver for cc playback |
 | `raster_source` | `opaque_raster` | A prepared clip and transform, or an early exit |
 
 | Slot in `RasterComponents` | Interface | Default and lifetime |
@@ -172,10 +172,14 @@ and [PlaybackToMemory](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b
 
 ## Other callers and verification
 
-Renderer picture quads, standalone `RasterizePaintOps*`, document bitmaps,
-image orientation and resize helpers, and Canvas2D use the exported Skia
-operations directly. They have their own targets and lifetimes. Changing
-the Page's tile service affects only cc-selected tile playback.
+[SoftwareRenderer::DrawPictureQuad](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/components/viz/service/display/software_renderer.cc#L393-L430)
+owns the pass geometry, opacity and clip. The display supplies a separate
+`IDisplayListEngine` to its backend constructor. The backend lends that
+instance to `ReplayDisplayItemListIntoTranslatedTarget` for both the outer
+list and scrolling children. The [display test](../../browser/browser/src/display_engines/picture_tests.rs)
+renders an aggregate without creating a Page. Standalone `RasterizePaintOps*`,
+document bitmaps and Canvas2D play records on their own targets. Canvas2D
+child records have snapshots and no raster-inducing scroll offsets.
 
 The [component tests](raster/tests/components.rs) exercise partial replay,
 failure after mutation, retry, independent drag and surface selection and

@@ -37,6 +37,20 @@ pub fn default_page_paint(
     <dyn PagePaint>::with_document_image_style(paint, components)
 }
 
+/// Allocate the Page's command buffer before attaching the widget. The
+/// compositor keeps this exact instance across navigation and reattachment.
+pub fn default_page_compositor(
+    allocator: &crate::MemoryAllocator,
+    fonts: raster::FontRenderSettings,
+) -> MainCompositor {
+    let raster = NewPageRasterEngine(raster::default_raster_components(fonts), allocator.child("Raster"));
+    MainCompositor::new(
+        Rc::new(RefCell::new(crate::LayerizeEngine::default())),
+        raster,
+        None,
+    )
+}
+
 impl PageRendering {
     pub fn new(
         initial: DocumentEngines,
@@ -57,6 +71,7 @@ impl PageRendering {
     /// Standard rendering. Pass None for a preview without widget input.
     pub fn default_in(
         allocator: &crate::MemoryAllocator,
+        fonts: raster::FontRenderSettings,
         interaction: Option<InteractionModule>,
     ) -> Self {
         let components = crate::StyleComponents::default();
@@ -64,7 +79,7 @@ impl PageRendering {
             DocumentEngines::default_in(allocator, components.clone()),
             Box::new(BrowserLoader::default()),
             Some(default_page_paint(allocator, components)),
-            Some(Box::new(MainCompositor::default())),
+            Some(Box::new(default_page_compositor(allocator, fonts))),
             interaction,
         )
     }

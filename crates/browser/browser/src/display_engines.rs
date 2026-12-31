@@ -16,10 +16,13 @@ impl DisplayEngines {
         Self {
             viz: Box::new(viz::VizEngine::default()),
             renderer: Box::new(renderer::Renderer::new(
-                RendererSkiaBackend::default().WithFontRenderSettings(fonts),
+                RendererSkiaBackend::new(fonts, Box::new(raster::DisplayListEngine)),
             )),
             create_copy_renderer: || {
-                Box::new(renderer::Renderer::new(RendererSkiaBackend::default()))
+                Box::new(renderer::Renderer::new(RendererSkiaBackend::new(
+                    Default::default(),
+                    Box::new(raster::DisplayListEngine),
+                )))
             },
         }
     }
@@ -40,3 +43,6 @@ impl SynchronousEngines {
         }
     }
 }
+
+#[cfg(test)]
+mod picture_tests;

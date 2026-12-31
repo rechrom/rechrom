@@ -5,7 +5,6 @@ edition = "2021"
 publish = false
 
 [dependencies]
-display_list = { path = "../display_list" }
 raster_contracts = { path = "../../raster_contracts" }
 canvas = { path = "../../../canvas/canvas" }
 cc_paint = { path = "../../../../compositor/cc_paint" }

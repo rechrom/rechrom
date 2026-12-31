@@ -1285,8 +1285,10 @@ pixel maps, never depends on Skia, Raster or a native window, and never drives
 Page, DOM, Style, Layout or Paint backward. `renderer_skia` implements the
 backend with the translated SoftwareRenderer: CPU pass backings, Canvas
 execution, sampling/blending/filters, Picture playback, writing into a
-borrowed CPU target. Its dependency on `renderer` is one-way; Page constructs
-and injects it. No GPU backend exists yet. Native surface allocation and
+borrowed CPU target. Each display backend receives its own
+`IDisplayListEngine` at construction and lends it to Picture replay,
+including scrolling children. The display never retains a Page's tile engine.
+Its dependency on `renderer` is one-way. No GPU backend exists yet. Native surface allocation and
 swap/present are host responsibilities.
 
 ### 1.4 Side engines
@@ -1572,6 +1574,7 @@ swap/present are host responsibilities.
   raster-command vocabulary, replay and tile pixel resources.
   [RasterEngine](crates/graphics/raster/README.md) accepts tile playback,
   drag replay, decode scaling and UI surface instances in `RasterComponents`.
+  The Page supplies its live Raster instance before widget attachment.
   Tile and drag receivers share a Page's `ReplayFonts` through `paint_canvas`.
   `DragReplayEngine` selects `ILinkDragEngine` for shaped labels and
   `IRecordDragEngine` for frame records, then applies opacity and exports

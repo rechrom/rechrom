@@ -225,3 +225,67 @@ impl WindowCompositor {
         Ok(root)
     }
 }
+
+#[test]
+fn window_thumbnails_use_the_supplied_raster_and_release_it() {
+    use crate::page_presentation::Thumbnail;
+    use std::sync::Arc;
+    let mut display = browser::DisplayEngines::new(Default::default());
+    let bounds = DeviceRect::FromXYWH(0, 0, 2, 2);
+    let mut uploads = Vec::new();
+    for (command_buffer, pixel) in [(801, 0xffff0000), (802, 0xff00ff00)] {
+        let engine: Arc<dyn browser::IRasterEngine> = Arc::new(browser::RasterEngine::new(
+            command_buffer,
+            Default::default(),
+            Default::default(),
+        ));
+        let owner = Arc::downgrade(&engine);
+        let mut window = WindowCompositor::new(engine);
+        let surface = SurfaceId(command_buffer);
+        window
+            .submit_thumbnail(
+                display.viz.as_mut(),
+                Thumbnail {
+                    surface,
+                    width: 2,
+                    height: 2,
+                },
+                &[pixel; 4],
+            )
+            .unwrap();
+        let frame = display.viz.AggregateForCopy(surface, bounds).unwrap();
+        let upload = frame
+            .Frame()
+            .RenderPasses()
+            .iter()
+            .flat_map(|pass| pass.Quads())
+            .find_map(|quad| frame.TransferableResource(quad.resource_id()))
+            .unwrap();
+        assert_eq!(upload.sync_token.command_buffer_id, command_buffer);
+        let allocation = upload.shared_image.RasterAllocationId();
+        window.release_thumbnail(display.viz.as_mut(), surface);
+        drop(window);
+        assert!(owner.upgrade().is_none());
+        uploads.push((allocation, pixel, frame));
+    }
+    // Both producers allocated the same local id. Viz holds each original
+    // lease, even after both surfaces and both producers are gone.
+    assert_eq!(uploads[0].0, uploads[1].0);
+    for (_, pixel, mut frame) in uploads {
+        let (_, target) = display
+            .renderer
+            .Render(
+                &mut frame,
+                renderer_skia::RenderTarget {
+                    width: 2,
+                    height: 2,
+                    row_stride: 2,
+                    format: renderer_skia::PixelFormat::Bgra8888,
+                    pixels: renderer_skia::PixelStorage::owned(vec![0; 4]),
+                    framebuffer_damage: bounds,
+                },
+            )
+            .unwrap();
+        assert_eq!(&target.pixels[..], &[pixel; 4]);
+    }
+}

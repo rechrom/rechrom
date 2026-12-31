@@ -126,8 +126,10 @@ struct BlurredBackdrop {
     clipped: PassBacking,
 }
 
-#[derive(Default)]
 pub struct TranslatedSoftwareRenderer {
+    // Each display owns its PictureDrawQuad receiver. The Page's tile
+    // receiver can be on another sequence or already gone at draw time.
+    lists: Box<dyn raster::IDisplayListEngine>,
     render_pass_bitmaps: IdMap<RenderPassId, PassBacking>,
     backdrops: IdMap<RenderPassId, BlurredBackdrop>,
     video_bypass_passes: FlatSet<RenderPassId>,
@@ -149,11 +151,29 @@ pub struct TranslatedSoftwareRenderer {
 }
 
 impl TranslatedSoftwareRenderer {
-    /// The embedding supplies the same text rendering settings it gives the
-    /// Page's RasterEngine, so Picture quads replay text as tiles do.
-    pub fn WithFontRenderSettings(mut self, settings: raster::FontRenderSettings) -> Self {
-        self.font_render_settings = settings;
-        self
+    pub fn new(
+        font_render_settings: raster::FontRenderSettings,
+        lists: Box<dyn raster::IDisplayListEngine>,
+    ) -> Self {
+        Self {
+            lists,
+            render_pass_bitmaps: IdMap::new(),
+            backdrops: IdMap::new(),
+            video_bypass_passes: FlatSet::new(),
+            settings: RendererSettings::default(),
+            update: RenderUpdate::default(),
+            current_pass: None,
+            current_rect: Rect::default(),
+            scissor_rect: None,
+            profile_input: false,
+            framebuffer_damage: IdMap::new(),
+            drawn_damage: IdMap::new(),
+            pending_draws: Vec::new(),
+            pending_clear: None,
+            frame_target: None,
+            direct_root_pass: None,
+            font_render_settings,
+        }
     }
 
     fn CanPartialSwap(&self) -> bool {
@@ -513,7 +533,6 @@ impl TranslatedSoftwareRenderer {
         let current_rect = self.current_rect;
         let scissor = self.scissor_rect;
         let settings = self.settings.clone();
-        let font_render_settings = self.font_render_settings;
         target.save();
         let draw_result = (|| -> io::Result<()> {
             if let Some(scissor) = scissor {
@@ -598,7 +617,7 @@ impl TranslatedSoftwareRenderer {
                         self.update.render_pass_quads += 1;
                     }
                     QuadMaterial::Picture { .. } => {
-                        Self::DrawPictureQuad(target, quad, shared, font_render_settings)?;
+                        self.DrawPictureQuad(target, quad, shared)?;
                         self.update.picture_quads += 1;
                     }
                     QuadMaterial::SharedElement { .. } => {
@@ -947,10 +966,10 @@ impl TranslatedSoftwareRenderer {
     // in raster's translated replay adapter and uses this exact live pass
     // target. No tile allocation or RasterEngine resource is introduced here.
     fn DrawPictureQuad(
+        &self,
         target: &mut RasterTarget<'_>,
         quad: &DrawQuad,
         shared: &SharedQuadState,
-        font_render_settings: raster::FontRenderSettings,
     ) -> io::Result<()> {
         let QuadMaterial::Picture {
             content_rect,
@@ -994,6 +1013,7 @@ impl TranslatedSoftwareRenderer {
             target.clip_rect(&rect(*content_rect), SkClipOp::kIntersect, false);
             target.scale(*contents_scale, *contents_scale);
             raster::ReplayDisplayItemListIntoTranslatedTarget(
+                self.lists.as_ref(),
                 display_item_list
                     .as_deref()
                     .ok_or_else(|| io::Error::other("Picture quad lacks display list"))?,
@@ -1001,7 +1021,7 @@ impl TranslatedSoftwareRenderer {
                 raster_inducing_scroll_offsets,
                 shared.opacity,
                 target,
-                font_render_settings,
+                self.font_render_settings,
             )
         })();
         let restore_result = target

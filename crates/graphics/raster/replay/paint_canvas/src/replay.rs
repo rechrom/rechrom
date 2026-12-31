@@ -1,7 +1,7 @@
 //! Paint replay into the source-aligned `skia` Canvas.
 //!
-//! The same engine can serve tile and source drag replay. Each call borrows
-//! its inputs and the two paths share the system font settings and cache.
+//! Tile and Picture callers lend their own list receivers for the draw.
+//! Source drags and Canvas2D play records without a tile or display owner.
 
 use crate::commands::{
     self as command, CommandKind, DrawCommand, FontSmoothing, ImageInterpolationQuality,
@@ -17,7 +17,6 @@ use cc_paint::{
 };
 use gfx::geometry::{Rect, Transform as _};
 use gfx::color_space::{ColorMatrixId, ColorPrimaryId, ColorRangeId, ColorTransferId, RasterColorSpace};
-use crate::DisplayListEngine;
 use raster_contracts::{IDisplayListEngine, OpaqueRasterRects, RasterCanvas};
 use skia::{
     include::core::{
@@ -7677,6 +7676,7 @@ impl CpuPaintCanvas for TranslatedCanvas<'_, '_> {
 /// independent of `RasterEngine` and does not allocate, publish or retain a
 /// tile resource.
 pub fn ReplayDisplayItemListIntoTranslatedTarget(
+    lists: &dyn IDisplayListEngine,
     list: &ContentDisplayItemList,
     nearest: bool,
     scrolls: &ScrollOffsetMap,
@@ -7689,9 +7689,9 @@ pub fn ReplayDisplayItemListIntoTranslatedTarget(
     // fast path while retaining an independent nearest-only wrapper.
     let wrap = (opacity * 255.).round() < 255. || nearest;
     let opacity = if wrap && opacity < 1. { opacity } else { 1. };
-    let mut replay = TranslatedCanvas::new(target, nearest, opacity, Some(&DisplayListEngine))
+    let mut replay = TranslatedCanvas::new(target, nearest, opacity, Some(lists))
         .with_font_render_settings(font_render_settings);
-    let result = DisplayListEngine.Raster(
+    let result = lists.Raster(
         list,
         &mut replay,
         &mut RasterPlaybackParams {

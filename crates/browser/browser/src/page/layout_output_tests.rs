@@ -126,7 +126,7 @@ fn preview_paints_without_installing_input_on_document_replacement() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
         assert!(context.script.is_none());
-        let rendering = PageRendering::default_in(&context.memory_allocator, None);
+        let rendering = PageRendering::default_in(&context.memory_allocator, context.options.fonts.render, None);
         let mut config = PageConfig::new(&context, 320., 200., rendering);
         config.scripts = ScriptConfig::Enabled;
         assert!(matches!(Page::new(config), Err(e) if e.kind() == io::ErrorKind::InvalidInput));
@@ -144,7 +144,7 @@ fn preview_paints_without_installing_input_on_document_replacement() {
             DocumentEngines::default_in(&context.memory_allocator, components.clone()),
             Box::new(BrowserLoader::default()),
             Some(default_page_paint(&context.memory_allocator, components)),
-            Some(Box::new(MainCompositor::default())),
+            Some(Box::new(default_page_compositor(&context.memory_allocator, context.options.fonts.render))),
             None,
         );
         let mut preview = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
@@ -157,6 +157,7 @@ fn preview_paints_without_installing_input_on_document_replacement() {
         let identity = std::ptr::from_ref(engine.as_ref()).cast::<()>();
         let rendering = PageRendering::default_in(
             &context.memory_allocator,
+            context.options.fonts.render,
             Some(InteractionModule::new(engine)),
         );
         let mut reference = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
@@ -261,11 +262,11 @@ fn page_rendering_keeps_standalone_parsing_independent_and_checks_dependencies()
         assert_eq!(doc.borrow().GetDocument().Title(), "standalone");
 
         let context = crate::BrowserContext::with_script_provider(None);
-        let mut without_style = PageRendering::default_in(&context.memory_allocator, None);
+        let mut without_style = PageRendering::default_in(&context.memory_allocator, context.options.fonts.render, None);
         without_style.initial.style = None;
-        let mut without_layout = PageRendering::default_in(&context.memory_allocator, None);
+        let mut without_layout = PageRendering::default_in(&context.memory_allocator, context.options.fonts.render, None);
         without_layout.initial.layout = None;
-        let mut without_paint = PageRendering::default_in(&context.memory_allocator, None);
+        let mut without_paint = PageRendering::default_in(&context.memory_allocator, context.options.fonts.render, None);
         without_paint.paint = None;
         for rendering in [without_style, without_layout, without_paint] {
             let config = PageConfig::new(&context, 320., 200., rendering);
@@ -462,7 +463,7 @@ fn page_keeps_the_selected_xhr_across_windows() {
         let allocator = context.memory_allocator.child("Page");
         let rendering = PageRendering {
             loader: Box::new(loader),
-            ..PageRendering::default_in(&allocator, Some(crate::InteractionModule::default()))
+            ..PageRendering::default_in(&allocator, context.options.fonts.render, Some(crate::InteractionModule::default()))
         };
         let mut config = PageConfig::new(&context, 320., 200., rendering);
         config.allocator = Some(allocator);
@@ -513,7 +514,7 @@ fn committed_pipeline_drives_scripts_after_navigation() {
         let allocator = context.memory_allocator.child("Page");
         let rendering = PageRendering {
             loader: loader.install(),
-            ..PageRendering::default_in(&allocator, Some(crate::InteractionModule::default()))
+            ..PageRendering::default_in(&allocator, context.options.fonts.render, Some(crate::InteractionModule::default()))
         };
         let mut config = PageConfig::new(&context, 320., 200., rendering);
         config.allocator = Some(allocator);
@@ -1274,6 +1275,7 @@ fn scriptless_page_dispatches_registered_input_on_frame_or_task() {
         let context = crate::BrowserContext::default();
         let rendering = PageRendering::default_in(
             &context.memory_allocator,
+            context.options.fonts.render,
             Some(InteractionModule::default()),
         );
         let config = PageConfig::new(&context, 320., 200., rendering);

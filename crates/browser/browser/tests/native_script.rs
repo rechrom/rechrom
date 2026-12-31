@@ -31,6 +31,7 @@ fn native_entry_is_typed_once_per_document_and_independent_of_the_vm() {
         let allocator = context.memory_allocator.child("Page");
         let rendering = browser::PageRendering::default_in(
             &allocator,
+            context.options.fonts.render,
             Some(browser::InteractionModule::default()),
         );
         let mut config = browser::PageConfig::new(&context, 320., 240., rendering);
@@ -68,6 +69,7 @@ fn js_and_rust_listeners_share_one_event_and_registration_order() {
         let allocator = context.memory_allocator.child("Page");
         let rendering = browser::PageRendering::default_in(
             &allocator,
+            context.options.fonts.render,
             Some(browser::InteractionModule::default()),
         );
         let mut config = browser::PageConfig::new(&context, 320., 240., rendering);

@@ -165,7 +165,7 @@ mod display_engines;
 pub use display_engines::{DisplayEngines, DisplayRenderer, SynchronousEngines};
 pub mod page;
 pub use page::{
-    default_page_paint, parse_html, BrowserLoader, DocumentEngines, MainCompositor, CompositorHost,
+    default_page_compositor, default_page_paint, parse_html, BrowserLoader, DocumentEngines, MainCompositor, CompositorHost,
     FrameTarget, WebFrameWidget,
     InteractionModule, Page, PageConfig, PageLayout, PageLoader, ICompositorEngine,
     PagePaint, PagePreferences, PageRendering, PageStyle, ScriptConfig,

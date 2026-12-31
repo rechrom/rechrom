@@ -13,7 +13,6 @@ mod surface;
 pub mod svg_filter_graph;
 
 pub use canvas_2d::Canvas2DRasterBackendFactory;
-pub use display_list::DisplayListEngine;
 pub use drag_bitmap::{
     finish_drag, ResizeAndOrientDragImage, ResizeDragImageBitmap, ScaleCachedDragImage,
 };

@@ -1089,7 +1089,6 @@ fn raster_components_are_independent() {
             "paint_replay" => BTreeSet::from([
                 "raster_contracts", "raster_source", "display_list", "paint_canvas",
             ]),
-            "paint_canvas" => BTreeSet::from(["raster_contracts", "display_list"]),
             "drag_replay" => BTreeSet::from([
                 "raster_contracts", "link_drag", "record_drag", "paint_canvas",
             ]),

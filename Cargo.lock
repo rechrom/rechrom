@@ -4353,7 +4353,6 @@ dependencies = [
  "bytemuck",
  "canvas",
  "cc_paint",
- "display_list",
  "font_engine",
  "foundation",
  "gfx",

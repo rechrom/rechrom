@@ -31,13 +31,7 @@ pub trait ICompositorEngine {
     fn supports_interaction(&self) -> bool {
         self.Layers().is_some()
     }
-    fn Attach(
-        &mut self,
-        _lcd: bool,
-        _fonts: raster::FontRenderSettings,
-        _allocator: crate::MemoryAllocator,
-    ) {
-    }
+    fn Attach(&mut self, _lcd: bool) {}
     fn Composite(
         &self,
         widget: &WebFrameWidget,
@@ -97,7 +91,7 @@ pub struct MainCompositor {
 pub struct CompositorHost {
     // Shared by the presenter, video resources and drag images. The snapshot
     // sink replays its own recording directly into the borrowed target.
-    raster: Option<Arc<dyn IRasterEngine>>,
+    raster: Arc<dyn IRasterEngine>,
     presentation: RefCell<Option<crate::SynchronousEngines>>,
     pub(super) layer_tree: LayerTreeView,
     pub(super) presenter: RefCell<Option<SynchronousPresenter>>,
@@ -106,30 +100,9 @@ pub struct CompositorHost {
     pub(super) outbound_child_frames: RefCell<std::collections::VecDeque<PageChildCompositorFrame>>,
 }
 
-impl Default for MainCompositor {
-    fn default() -> Self {
-        Self {
-            host: CompositorHost::new(
-                Rc::new(RefCell::new(crate::LayerizeEngine::default())),
-                None,
-                None,
-            ),
-        }
-    }
-}
-
 impl CompositorHost {
-    /// Called by the owning CompositorEngine once the widget has its font settings.
-    pub fn Attach(
-        &mut self,
-        lcd: bool,
-        fonts: raster::FontRenderSettings,
-        allocator: crate::MemoryAllocator,
-    ) {
+    pub fn Attach(&mut self, lcd: bool) {
         self.layer_tree.lcd_enabled = lcd;
-        self.raster.get_or_insert_with(|| {
-            compositor_input::NewPageRasterEngine(raster::default_raster_components(fonts), allocator)
-        });
     }
 
     pub fn Shutdown(&self) {
@@ -141,14 +114,12 @@ impl CompositorHost {
     }
 
     pub(super) fn Raster(&self) -> &Arc<dyn IRasterEngine> {
-        self.raster
-            .as_ref()
-            .expect("widget attached before rendering")
+        &self.raster
     }
 
     pub fn new(
         layerize: Rc<RefCell<dyn crate::ILayerizeEngine>>,
-        raster: Option<Arc<dyn IRasterEngine>>,
+        raster: Arc<dyn IRasterEngine>,
         presentation: Option<crate::SynchronousEngines>,
     ) -> Self {
         Self {
@@ -172,19 +143,14 @@ impl MainCompositor {
         presentation: Option<crate::SynchronousEngines>,
     ) -> Self {
         Self {
-            host: CompositorHost::new(layerize, Some(raster), presentation),
+            host: CompositorHost::new(layerize, raster, presentation),
         }
     }
 }
 
 impl ICompositorEngine for MainCompositor {
-    fn Attach(
-        &mut self,
-        lcd: bool,
-        fonts: raster::FontRenderSettings,
-        allocator: crate::MemoryAllocator,
-    ) {
-        self.host.Attach(lcd, fonts, allocator);
+    fn Attach(&mut self, lcd: bool) {
+        self.host.Attach(lcd);
     }
 
     fn Layers(&self) -> Option<&CompositorHost> {

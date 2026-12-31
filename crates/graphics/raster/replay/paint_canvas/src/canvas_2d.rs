@@ -861,7 +861,9 @@ fn replay_element(
         // The prefix belongs to ContentLayerClientImpl's record, after the
         // source crop clip and before its original operations.
         target.translate(source.offset.x(), source.offset.y());
-        let mut replay = TranslatedCanvas::new(target, false, 1., Some(&crate::DisplayListEngine))
+        // DrawElementImage plays a record with call-time snapshots and no
+        // raster-inducing scroll offsets. It has no child list receiver.
+        let mut replay = TranslatedCanvas::new(target, false, 1., None)
             .with_font_render_settings(font_render_settings);
         replay.canvas_snapshots = Some(&resolved.replacements);
         let mut provider = CanvasImageProvider {
