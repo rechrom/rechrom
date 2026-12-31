@@ -2271,9 +2271,6 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
                 .as_ref()
                 .is_some_and(|animations| !animations.IsEmpty()) as u8 as f64,
         );
-        let retained_base_data = (!state.builder.BaseData().is_null())
-            .then(|| Persistent::from_ptr(state.builder.BaseData()));
-        let base = Persistent::from_ptr(state.builder.CloneStyle().cast_mut());
         let mut parent = state.parent.as_deref().cloned();
         // cpp: style_resolver.cc:1796-1802. The root element has no DOM
         // parent, but cascade inheritance and relative-value resolution use
@@ -2298,7 +2295,7 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
             StyleCascadeInputs {
                 document: Some(self.document),
                 media: self.media.clone(),
-                base,
+                base: InitialStyleSingletonHandle(),
                 parent,
                 root_style: self.collaborators.root_style.clone(),
                 match_result,
@@ -2327,19 +2324,12 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
                 font_metrics: self.collaborators.font_metrics,
             },
             filter,
+            &mut state.builder,
         );
         *cascade.result.borrow_mut() = match_result;
         match outcome {
             Ok(output) => {
-                trace.set("output_opacity", StyleRef(&output.style).Opacity() as f64);
-                state.builder = ComputedStyleBuilder::from_style(StyleRef(&output.style));
-                if let Some(base_data) = retained_base_data {
-                    // The inner cascade rebuilds its state from the current
-                    // style snapshot. Chromium's outer StyleCascade mutates the
-                    // existing builder, whose StyleBaseData must survive the
-                    // interpolation pass unchanged.
-                    state.builder.SetBaseData(base_data.Get());
-                }
+                trace.set("output_opacity", state.builder.Opacity() as f64);
                 // The first cascade pass publishes its dependency sets by
                 // move; a later pass (legacy-overlapping, animations) unions.
                 MergeNameSet(
