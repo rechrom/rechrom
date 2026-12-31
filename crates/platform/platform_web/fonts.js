@@ -129,26 +129,36 @@ export function fontImports(memory, enabled, send) {
     } catch { return false; }
   }
 
-  let selectedFont;
+  // Strike::metrics and generateImage usually ask for a run of glyphs
+  // with one font. Compare the short UTF-8 inputs before decoding CSS
+  // again. Keep private copies only, since Wasm reuses addresses and its
+  // shared memory may grow between calls.
+  let selected;
+  function sameBytes(bytes, start, length, saved) {
+    if (length !== saved.length) return false;
+    for (let i = 0; i < length; i++) {
+      if (bytes[start + i] !== saved[i]) return false;
+    }
+    return true;
+  }
+
   function select(p, n, locale, len, size, weight, italic) {
     const c = context();
     if (!c || !(size > 0) || !Number.isFinite(size)) return null;
-    c.resetTransform();
-    if ('lang' in c) {
-      const lang = read(locale, len) || 'und';
-      if (c.lang !== lang) {
-        c.lang = lang;
-        selectedFont = undefined;
-      }
-    }
-    const font = (italic ? 'italic ' : '') + weight + ' ' + size + 'px ' + read(p, n);
-    if (font !== selectedFont) {
-      c.font = font;
-      c.textBaseline = 'alphabetic';
-      c.textAlign = 'left';
-      c.direction = 'ltr';
-      selectedFont = font;
-    }
+    const bytes = new Uint8Array(memory.buffer);
+    if (selected && selected.size === size && selected.weight === weight &&
+        selected.italic === italic && sameBytes(bytes, p, n, selected.family) &&
+        sameBytes(bytes, locale, len, selected.language)) return c;
+
+    const family = bytes.slice(p, p + n);
+    const language = bytes.slice(locale, locale + len);
+    const lang = decoder.decode(language) || 'und';
+    if ('lang' in c && c.lang !== lang) c.lang = lang;
+    c.font = (italic ? 'italic ' : '') + weight + ' ' + size + 'px ' + decoder.decode(family);
+    c.textBaseline = 'alphabetic';
+    c.textAlign = 'left';
+    c.direction = 'ltr';
+    selected = n + len <= 512 ? { family, language, size, weight, italic } : undefined;
     return c;
   }
 
@@ -253,13 +263,14 @@ export function fontImports(memory, enabled, send) {
     if (width > canvas.width || height > canvas.height) {
       if (width > canvas.width) canvas.width = width;
       if (height > canvas.height) canvas.height = height;
-      selectedFont = undefined;
+      selected = undefined;
     }
     const target = select(p, n, locale, len, size, weight, italic);
     if (!target) return;
     target.clearRect(0, 0, width, height);
     target.setTransform(a, b, c, d, x, y);
     target.fillText(String.fromCodePoint(scalar), 0, 0);
+    target.resetTransform();
     const pixels = target.getImageData(0, 0, width, height).data;
     const dst = new Uint8Array(memory.buffer, out, height * stride);
     if (color) {
