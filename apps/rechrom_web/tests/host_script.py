@@ -31,6 +31,25 @@ if (this !== window || window !== globalThis || self !== window ||
     button !== document.getElementById('guest') || !(button instanceof HTMLButtonElement) || button.ownerDocument !== document ||
     button.style !== button.style) throw new Error('wrong window or wrapper');
 
+// A library can temporarily replace globalThis while installing its
+// exports. Generated bindings still belong to the original Window.
+const savedGlobal = Object.getOwnPropertyDescriptor(window, 'globalThis');
+let windowCalls = 0;
+function onProbe(event) {
+  if (this === window && event.target === window) ++windowCalls;
+}
+try {
+  window.globalThis = {};
+  window.addEventListener('probe', onProbe);
+  delete window.globalThis;
+  window.dispatchEvent(new Event('probe'));
+  window.removeEventListener('probe', onProbe);
+  window.dispatchEvent(new Event('probe'));
+  if (windowCalls !== 1) throw new Error('wrong window event receiver');
+} finally {
+  Object.defineProperty(window, 'globalThis', savedGlobal);
+}
+
 function removed() { calls += 10; }
 button.addEventListener('click', removed);
 button.removeEventListener('click', removed);
