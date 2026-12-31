@@ -259,18 +259,18 @@ impl DocumentStyleEngine {
         let mut direct_rules = Vec::new();
         let mut serialization_declarations = Vec::new();
         {
-            let container_runtime =
-                crate::container_query_evaluator::ContainerQueryEvaluator {
-                    document,
-                    media,
-                    states: &self.container_states,
-                    snapped_dependencies: None,
-                    stored_custom: &self.custom_properties,
-                    current_styles: computed_style,
-                    current_custom: custom,
-                    environment: environment_variables,
-                    registered: Some(&self.property_registry),
-                };
+            let container_runtime = ContainerQueryEvaluator {
+                engine: self.container_query.as_ref(),
+                document,
+                media,
+                states: &self.container_states,
+                snapped_dependencies: None,
+                stored_custom: &self.custom_properties,
+                current_styles: computed_style,
+                current_custom: custom,
+                environment: environment_variables,
+                registered: Some(&self.property_registry),
+            };
             self.translated_rule_shadow_stats.elements_probed += 1;
             let pseudo_request = match pseudo {
                 None => matching::element_rule_collector::StyleRequest::Element(),

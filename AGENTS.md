@@ -573,6 +573,11 @@ branch only the local root directly depends on its two children.
 The resolution branch under `crates/style/resolve/` has a local root,
 `resolver`. It assembles `cascade` and the root of its
 `adjustment/` branch, `adjuster`, which selects `appearance`.
+Under `resolve/cascade/`, `cascade` assembles `substitution` and
+`interpolation`. Preserve the same selection during reentrant property
+lookup, animation recascade and single-value serialization. The cascade
+owns priority, token recursion, locks and the temporary builder. Both
+children must opt in before reusing matched properties.
 `style_builder` contains property application and conversion for the
 resolver and cascade. Shared element predicates, LayoutTheme system colors
 and font staging belong to `style_computed`. Keep those concrete operations
@@ -594,8 +599,13 @@ resolution root. The resolver uses `cascade` (StyleCascade and the
 temporary StyleResolverState) and `style_builder` to apply declarations.
 Resolution, invalidation and document queries all borrow the shared
 collector and retained signatures in `matching` (ElementRuleCollector,
-StyleRuleMatchingEngine, SelectorChecker, container evaluation and element
-and pseudo requests). `style_variables` owns computed custom properties,
+StyleRuleMatchingEngine and element and pseudo requests). Under
+`matching/`, `matching` assembles `easy_selector` and `selector_checking`.
+Both use the live `selector_core` shared with DOM selector queries.
+Under `container/`, `container_query` assembles `container_selection`
+and `container_evaluation`. Lend the document's selection to each
+container query and unit conversion. Keep current and committed maps
+with the document. `style_variables` owns computed custom properties,
 their persistent storage and typed substitutions shared with the cascade.
 Both packages use `style_sheets` (Blink's style-sheet layer:
 StyleSheetContents and the StyleRule classes, RuleSet and RuleFeatureSet,
@@ -656,7 +666,7 @@ tests), and depends on no internal Style package; `tools/crate_ladder`
 (`style_three_doors`) enforces it and lists the remaining allowances.
 Assembly through `style::embedder` selects the required
 `IStyleSheetEngine`, `IStyleInvalidationEngine`, `IStyleRecalcEngine`,
-`IStyleResolverEngine`, `IStyleRuleMatchingEngine` and the font components.
+`IStyleResolverEngine`, `IStyleRuleMatchingEngine`, `IContainerQueryEngine` and the font components.
 Each new document shares these implementations and starts with fresh
 pending changes and caches. Pass the same StyleComponents to
 `DocumentEngines::default_in` for the initial document and
@@ -684,8 +694,8 @@ Invalidation borrows this view without depending on the sheet engine or
 its cache. The document records physical builds
 and commits the medium after the selected sheet engine returns. Detach
 releases that cache while other documents keep their own. The document
-detaches the resolver, recalc, invalidation, sheets
-and shared rule matcher in that order. The sheet engine detaches its
+detaches the resolver, recalc, invalidation, sheets, shared rule matcher
+and container query engine in that order. The sheet engine detaches its
 synchronizer before its collector.
 
 `UpdateForStyleRequest` runs the selected invalidator after active sheets

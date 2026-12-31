@@ -175,11 +175,19 @@ const ENGINES: &[Engine] = &[
             "rule_changes",
             "recalc",
             "style_variables",
+            "container_selection",
+            "container_evaluation",
+            "container_query",
+            "selector_core",
+            "easy_selector",
+            "selector_checking",
             "matching",
             "style_computed",
             "appearance",
             "adjuster",
             "style_builder",
+            "substitution",
+            "interpolation",
             "cascade",
             "resolver",
         ],
@@ -1956,11 +1964,19 @@ const STYLE_ORDER: &[&str] = &[
     "rule_sync",
     "sheet_update",
     "style_variables",
+    "container_selection",
+    "container_evaluation",
+    "container_query",
+    "selector_core",
+    "easy_selector",
+    "selector_checking",
     "matching",
     "style_computed",
     "appearance",
     "adjuster",
     "style_builder",
+    "substitution",
+    "interpolation",
     "cascade",
     "resolver",
     "recalc",
@@ -2092,6 +2108,15 @@ fn style_three_doors() {
                 && name != "invalidator"
             {
                 violations.push(format!("{name} -> {to}: enter the invalidation branch through invalidator"));
+            }
+            if matches!(to.as_str(), "container_selection" | "container_evaluation") && name != "container_query" {
+                violations.push(format!("{name} -> {to}: assemble through container_query"));
+            }
+            if matches!(to.as_str(), "easy_selector" | "selector_checking") && name != "matching" {
+                violations.push(format!("{name} -> {to}: assemble through matching"));
+            }
+            if matches!(to.as_str(), "substitution" | "interpolation") && name != "cascade" {
+                violations.push(format!("{name} -> {to}: assemble through cascade"));
             }
             if to == "appearance" && name != "adjuster" {
                 violations.push(format!("{name} -> {to}: select control appearance through adjuster"));

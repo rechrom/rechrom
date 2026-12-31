@@ -1,0 +1,10 @@
+[package]
+name = "substitution"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+dom = { package = "dom_node", path = "../../../../dom/dom_node" }
+foundation = { path = "../../../../base/foundation" }
+style_model = { path = "../../../style_model" }
+style_parser = { path = "../../../style_parser" }

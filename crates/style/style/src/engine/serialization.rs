@@ -170,18 +170,18 @@ impl DocumentStyleEngine {
         let attribute_state = AttributeResolutionState::new();
         let attributes = AttributeResolver::new(&attribute_source, &attribute_state, false);
         let images = crate::resolver::element_style_resources::ElementStyleResources::new(document, index);
-        let containers =
-            crate::container_query_evaluator::ContainerQueryEvaluator {
-                document,
-                media: &media,
-                states: &self.container_states,
-                snapped_dependencies: None,
-                stored_custom: &self.custom_properties,
-                current_styles: None,
-                current_custom: None,
-                environment: environment_variables,
-                registered: Some(&self.property_registry),
-            };
+        let containers = ContainerQueryEvaluator {
+            engine: self.container_query.as_ref(),
+            document,
+            media: &media,
+            states: &self.container_states,
+            snapped_dependencies: None,
+            stored_custom: &self.custom_properties,
+            current_styles: None,
+            current_custom: None,
+            environment: environment_variables,
+            registered: Some(&self.property_registry),
+        };
         let functions = style_model::css_registry::CSS_REGISTRY
             .Contains(style_model::css_registry::CSSModule::Functions)
             .then(|| {

@@ -354,7 +354,7 @@ impl crate::embedder::IStyleAdjusterEngine for ObservedAdjuster {
     }
 }
 
-struct ObservedCascade(std::rc::Rc<CascadeCalls>);
+struct ObservedCascade(std::rc::Rc<CascadeCalls>, crate::embedder::StyleCascadeEngine);
 
 impl crate::embedder::IStyleCascadeEngine for ObservedCascade {
     fn ResolveSubstitutions(
@@ -363,7 +363,7 @@ impl crate::embedder::IStyleCascadeEngine for ObservedCascade {
     ) -> Option<crate::embedder::CSSValueRef> {
         self.0.substitutions.set(self.0.substitutions.get() + 1);
         self.0.replacement.take().or_else(|| {
-            crate::embedder::StyleCascadeEngine.ResolveSubstitutions(request)
+            self.1.ResolveSubstitutions(request)
         })
     }
 
@@ -379,7 +379,7 @@ impl crate::embedder::IStyleCascadeEngine for ObservedCascade {
             assert!(!stack.is_empty());
             self.0.samples.borrow_mut().push(origin);
         });
-        crate::embedder::StyleCascadeEngine.Apply(context)
+        self.1.Apply(context)
     }
 
     fn ApplyInline(
@@ -396,6 +396,7 @@ impl crate::embedder::IStyleCascadeEngine for ObservedCascade {
 
 #[derive(Default)]
 struct ResolverCalls {
+    matching_engine: crate::embedder::StyleRuleMatchingEngine,
     inner: crate::embedder::StyleResolverEngine,
     matching: std::cell::RefCell<Vec<(dom::Element, crate::embedder::RuleMatchPurpose)>>,
     pseudos: std::cell::RefCell<Vec<(dom::Element, layout_style::style::computed_style_constants::PseudoId)>>,
@@ -408,7 +409,7 @@ impl crate::embedder::IStyleRuleMatchingEngine for ResolverCalls {
         if !context.IsUserAgent() {
             self.matching.borrow_mut().push((context.GetElement(), context.Purpose()));
         }
-        crate::embedder::StyleRuleMatchingEngine.Match(context)
+        self.matching_engine.Match(context)
     }
 }
 
@@ -454,7 +455,7 @@ impl ResolverCalls {
     fn with_cascade(calls: &std::rc::Rc<CascadeCalls>) -> std::rc::Rc<Self> {
         std::rc::Rc::new(Self {
             inner: crate::embedder::StyleResolverEngine::new(
-                Box::new(ObservedCascade(calls.clone())),
+                Box::new(ObservedCascade(calls.clone(), Default::default())),
                 Box::new(ObservedAdjuster {
                     calls: calls.clone(),
                     inner: crate::embedder::StyleAdjusterEngine::default(),
@@ -477,6 +478,7 @@ impl ResolverCalls {
                 invalidation: Rc::new(StyleInvalidationEngine::default()),
                 recalc: Rc::new(StyleRecalcEngine),
                 resolver: self.clone(),
+                container_query: Rc::new(crate::embedder::ContainerQueryEngine::default()),
                 matching: self.clone(),
             },
         )
@@ -1919,6 +1921,22 @@ fn update_publishes_translated_style_resolver_result_with_inline_owner() {
     assert!((style.Opacity() - 0.4).abs() < f32::EPSILON);
 }
 
+// cpp: style_resolver.cc:1767-1776. With no explicit root rules, the UA
+// initial color still contributes one cascade in builds that include color.
+fn assert_cascades_with_initial_root(
+    stats: &crate::document_style_engine::TranslatedRuleShadowStats,
+    targets: usize,
+) {
+    let root = usize::from(
+        style_model::css_registry::CSS_REGISTRY.HasCanonical(style_values::CSSPropertyID::kColor),
+    );
+    assert_eq!(stats.translated_style_cascade_root_attempts, root, "{stats:?}");
+    assert_eq!(stats.translated_style_cascade_root_applied, root, "{stats:?}");
+    assert_eq!(stats.translated_style_cascade_attempts, root + targets, "{stats:?}");
+    assert_eq!(stats.translated_style_cascade_applied, root + targets, "{stats:?}");
+    assert_eq!(stats.translated_style_cascade_failures, 0, "{stats:?}");
+}
+
 #[test]
 fn update_publishes_translated_cascade_for_typed_numeric_math() {
     let _heap = foundation::LayoutHeapScope::new();
@@ -1931,9 +1949,7 @@ fn update_publishes_translated_cascade_for_typed_numeric_math() {
     let mut engine = StyleEngine::new(&owner, Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let stats = engine.TranslatedRuleShadowStats();
-    assert_eq!(stats.translated_style_cascade_attempts, 1, "{stats:?}");
-    assert_eq!(stats.translated_style_cascade_applied, 1, "{stats:?}");
-    assert_eq!(stats.translated_style_cascade_failures, 0, "{stats:?}");
+    assert_cascades_with_initial_root(&stats, 1);
     let style = unsafe {
         &*owner
             .GetDocument()
@@ -2657,9 +2673,7 @@ fn translated_style_cascade_uses_document_substitution_and_image_owners() {
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 
     let stats = engine.TranslatedRuleShadowStats();
-    assert_eq!(stats.translated_style_cascade_attempts, 1, "{stats:?}");
-    assert_eq!(stats.translated_style_cascade_applied, 1, "{stats:?}");
-    assert_eq!(stats.translated_style_cascade_failures, 0, "{stats:?}");
+    assert_cascades_with_initial_root(&stats, 1);
     let style = unsafe {
         &*owner
             .GetDocument()
@@ -4664,9 +4678,7 @@ fn registered_property_owner_is_dependency_scoped_and_reports_exact_apply() {
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 
     let stats = engine.TranslatedRuleShadowStats();
-    assert_eq!(stats.translated_style_cascade_attempts, 5, "{stats:?}");
-    assert_eq!(stats.translated_style_cascade_applied, 5, "{stats:?}");
-    assert_eq!(stats.translated_style_cascade_failures, 0, "{stats:?}");
+    assert_cascades_with_initial_root(&stats, 5);
     assert_eq!(
         stats.translated_style_cascade_registered_attempts, 4,
         "{stats:?}"

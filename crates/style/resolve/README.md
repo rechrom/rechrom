@@ -7,7 +7,9 @@ instance, including the innermost appearance engine.
 
 ```text
 IStyleResolverEngine = StyleResolverEngine          resolver/
-├── IStyleCascadeEngine = StyleCascadeEngine        cascade/
+├── IStyleCascadeEngine = StyleCascadeEngine        cascade/cascade/
+│   ├── IVariableSubstitutionEngine                 cascade/substitution/
+│   └── IInterpolationApplicationEngine             cascade/interpolation/
 └── IStyleAdjusterEngine = StyleAdjusterEngine      adjustment/adjuster/
     └── IControlAppearanceEngine                    adjustment/appearance/
         = ControlAppearanceEngine
@@ -16,7 +18,7 @@ IStyleResolverEngine = StyleResolverEngine          resolver/
 | Owner | Decisions and state |
 | --- | --- |
 | [StyleResolverEngine](resolver/src/engine.rs) | Select the cascade and adjuster. The [resolver](resolver/src/style_resolver.rs) controls matching, cache eligibility, parent selection, retries and publishing the result. |
-| [StyleCascadeEngine](cascade/src/engine.rs) | Apply filtered declarations, interpolations and inline changes. Resolve variables for single-value queries on the borrowed clone. |
+| [StyleCascadeEngine](cascade/cascade/src/engine.rs) | Apply filtered declarations, interpolations and inline changes. Resolve variables for single-value queries on the borrowed clone. |
 | [StyleAdjusterEngine](adjustment/adjuster/src/engine.rs) | Adjust the borrowed builder, enforce the element and appearance conditions and select a control appearance implementation. |
 | [ControlAppearanceEngine](adjustment/appearance/src/engine.rs) | Use native control type, author flags and theme metrics to compute effective appearance and control dimensions. |
 
@@ -60,8 +62,8 @@ and [cache invalidation](https://github.com/chromium/chromium/blob/6c1d401fcca5e
 
 1. The resolver decides between reusing matched properties, applying
    independent inline changes and running a full pass. The [cascade
-   entry points](cascade/src/style_cascade/apply.rs) lend the selected
-   engine a temporary [state](cascade/src/style_resolver_state.rs).
+   entry points](cascade/cascade/src/style_cascade/apply.rs) lend the selected
+   engine a temporary [state](cascade/cascade/src/style_resolver_state.rs).
    Return the same match result before the resolver handles failure or
    starts another pass.
 2. For [single-value serialization](../style/src/resolver/document_cascade.rs)
@@ -71,11 +73,29 @@ and [cache invalidation](https://github.com/chromium/chromium/blob/6c1d401fcca5e
    calls use the same selected engine, state and tree scope. Only the
    computed value leaves the clone.
 3. The resolver and cascade share [property application](style_builder/src/lib.rs)
-   and conversion. The [collector](../matching/src/element_rule_collector.rs)
+   and conversion. The [collector](../matching/matching/src/element_rule_collector.rs)
    owns candidate order and container checks. Matching and the cascade read
    [custom properties](../style_variables/src/custom_properties.rs) through
-   the same storage. The [request types](../matching/src/style_request.rs)
+   the same storage. The [request types](../matching/matching/src/style_request.rs)
    carry the original element and pseudo identities.
+
+## Cascade assembly
+
+`StyleCascadeEngine::new(substitution, interpolation)` receives two boxed
+services. The [substitution engine](cascade/substitution/src/engine.rs)
+chooses data, fallback or invalid after binding lookup. The cascade owns
+cycle locks, variable dependency tracking, recursion on the original
+token stream and the fallback length limit. The same choice applies to
+single-value queries, including pre-resolution before a property shadows
+its old value.
+
+The [interpolation engine](cascade/interpolation/src/engine.rs) consumes an
+ordered stack of typed replacement samples. It handles animation taint on
+custom properties. The cascade keeps origin, priority, visited-property
+ordering, reentrant resolution and the write to the original builder.
+Both services must opt in to reusing matched properties. They separately
+report whether tracked reads cover all variable dependencies. Detach reaches
+interpolation first, then substitution.
 
 ## One control
 

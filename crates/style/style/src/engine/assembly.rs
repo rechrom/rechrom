@@ -13,6 +13,7 @@ pub struct StyleComponents {
     pub invalidation: Rc<dyn IStyleInvalidationEngine>,
     pub recalc: Rc<dyn IStyleRecalcEngine>,
     pub resolver: Rc<dyn IStyleResolverEngine>,
+    pub container_query: Rc<dyn IContainerQueryEngine>,
     pub matching: Rc<dyn IStyleRuleMatchingEngine>,
 }
 
@@ -24,7 +25,8 @@ impl Default for StyleComponents {
             invalidation: Rc::new(StyleInvalidationEngine::default()),
             recalc: Rc::new(StyleRecalcEngine),
             resolver: Rc::new(StyleResolverEngine::default()),
-            matching: Rc::new(StyleRuleMatchingEngine),
+            container_query: Rc::new(ContainerQueryEngine::default()),
+            matching: Rc::new(StyleRuleMatchingEngine::default()),
         }
     }
 }

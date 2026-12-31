@@ -44,7 +44,6 @@ pub use style_parser::property_parser::{
     ParseEasingFunction, ParseFontForMatching, ParsedEasingFunction,
 };
 pub mod attribute_source;
-pub(crate) mod container_query_evaluator;
 pub mod media_queries;
 pub mod parser;
 pub mod properties;
@@ -71,6 +70,21 @@ pub mod engine;
 pub use engine as document_style_engine;
 /// Instances and scoped inputs for assembling the built-in StyleEngine.
 pub mod embedder {
+    pub use style_model::kleene_value::KleeneValue as ContainerConditionValue;
+    pub use ::resolver::style_cascade::engine::{
+        IInterpolationApplicationEngine, InterpolationApplicationEngine, InterpolationContext, InterpolationKind,
+        IVariableSubstitutionEngine, VariableSource, VariableSubstitution, VariableSubstitutionContext,
+        VariableSubstitutionEngine,
+    };
+    pub use matching::{
+        EasySelectorContext, EasySelectorEngine, IEasySelectorEngine,
+        ISelectorCheckingEngine, SelectorCheckContext, SelectorCheckingEngine,
+    };
+    pub use container_query::{
+        ContainerEvaluationContext, ContainerEvaluationEngine, ContainerQueryEngine, ContainerQueryResult,
+        ContainerCandidate, ContainerSearch, ContainerSelectionContext, ContainerSelectionEngine, IContainerEvaluationEngine,
+        IContainerQueryEngine, IContainerSelectionEngine,
+    };
     pub use crate::document_style_engine::assembly::StyleComponents;
     pub use ::recalc::{
         IStyleRecalcEngine, RecalcChildrenContext, RecalcTraversal, StyleRecalcContext,

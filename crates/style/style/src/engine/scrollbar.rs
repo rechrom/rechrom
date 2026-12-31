@@ -186,7 +186,8 @@ impl DocumentStyleEngine {
             let attributes = AttributeResolver::new(&attribute_source, &attribute_state, false);
             let images =
                 crate::resolver::element_style_resources::ElementStyleResources::new(document, element);
-            let container_runtime = crate::container_query_evaluator::ContainerQueryEvaluator {
+            let container_runtime = ContainerQueryEvaluator {
+                engine: self.container_query.as_ref(),
                 document,
                 media,
                 states: &self.container_states,

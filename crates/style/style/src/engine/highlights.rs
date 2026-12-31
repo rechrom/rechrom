@@ -163,7 +163,8 @@ impl DocumentStyleEngine {
             });
             let highlight_parent = (!highlight_parent.is_null())
                 .then(|| Persistent::from_ptr(highlight_parent.cast_mut()));
-            let container_runtime = crate::container_query_evaluator::ContainerQueryEvaluator {
+            let container_runtime = ContainerQueryEvaluator {
+                engine: self.container_query.as_ref(),
                 document,
                 media,
                 states: &self.container_states,

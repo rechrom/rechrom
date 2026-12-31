@@ -2,7 +2,7 @@
 //! Document style lifecycle and assembly. One document owns the retained
 //! state and lends it to its selected services for each update.
 #![allow(non_snake_case)]
-use crate::container_query_evaluator::{NodeComputedStyleMap, NodeCustomPropertiesMap};
+use container_query::{ContainerQueryEngine, ContainerQueryEvaluator, IContainerQueryEngine, NodeComputedStyleMap, NodeCustomPropertiesMap};
 use crate::mutation::StyleMutation;
 use crate::{
     css_property_name::CSSPropertyName,
@@ -233,6 +233,7 @@ pub struct DocumentStyleEngine {
     invalidation: Rc<dyn IStyleInvalidationEngine>,
     recalc: Rc<dyn IStyleRecalcEngine>,
     resolver: Rc<dyn IStyleResolverEngine>,
+    container_query: Rc<dyn IContainerQueryEngine>,
     matching: Rc<dyn IStyleRuleMatchingEngine>,
     interaction_invalidation: InteractionInvalidation,
     diagnostics: Vec<DocumentStyleError>,
@@ -320,7 +321,7 @@ pub struct DocumentStyleEngine {
         Persistent<ComputedStyle>,
     )>,
     matches: TrustedIdentityHashMap<usize, RetainedRuleSignature>,
-    custom_properties: crate::container_query_evaluator::NodeCustomPropertiesMap,
+    custom_properties: NodeCustomPropertiesMap,
     sheet_dependencies: Vec<SelectorDependencies>,
     // RuleFeatureSet-style metadata belongs to immutable parsed contents, not
     // its position or CSSOM attachment. Weak ownership follows the text cache.
@@ -437,6 +438,7 @@ impl DocumentStyleEngine {
             invalidation,
             recalc,
             resolver,
+            container_query,
             matching,
         } = components;
         let cssom_document =
@@ -453,6 +455,7 @@ impl DocumentStyleEngine {
             invalidation,
             recalc,
             resolver,
+            container_query,
             matching,
             interaction_invalidation: Default::default(),
             diagnostics: vec![],
@@ -557,6 +560,7 @@ impl DocumentStyleEngine {
         self.invalidation.DidDetach(self.document);
         self.style_sheets.DidDetach(self.document);
         self.matching.DidDetach(self.document);
+        self.container_query.DidDetach(self.document);
     }
 
     pub(crate) fn EnsureAttached(&self) -> Result<(), DocumentStyleError> {
@@ -578,6 +582,7 @@ impl IStyleEngine for DocumentStyleEngine {
                 invalidation: self.invalidation.clone(),
                 recalc: self.recalc.clone(),
                 resolver: self.resolver.clone(),
+                container_query: self.container_query.clone(),
                 matching: self.matching.clone(),
             },
         )

@@ -360,18 +360,18 @@ impl DocumentStyleEngine {
         let parent_handle = originating.computed_style_owner.clone();
         let root_handle = root_style
             .map(|style| Persistent::from_ptr(style as *const ComputedStyle as *mut ComputedStyle));
-        let container_runtime =
-            crate::container_query_evaluator::ContainerQueryEvaluator {
-                document,
-                media,
-                states: &self.container_states,
-                snapped_dependencies: None,
-                stored_custom: &self.custom_properties,
-                current_styles: Some(current_styles),
-                current_custom: Some(current_custom),
-                environment: environment_variables,
-                registered: Some(&self.property_registry),
-            };
+        let container_runtime = ContainerQueryEvaluator {
+            engine: self.container_query.as_ref(),
+            document,
+            media,
+            states: &self.container_states,
+            snapped_dependencies: None,
+            stored_custom: &self.custom_properties,
+            current_styles: Some(current_styles),
+            current_custom: Some(current_custom),
+            environment: environment_variables,
+            registered: Some(&self.property_registry),
+        };
         let selector_backend = self
             .selectors
             .borrow_mut()

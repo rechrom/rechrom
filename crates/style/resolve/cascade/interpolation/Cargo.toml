@@ -1,0 +1,9 @@
+[package]
+name = "interpolation"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+dom = { package = "dom_node", path = "../../../../dom/dom_node" }
+style_model = { path = "../../../style_model" }
+style_parser = { path = "../../../style_parser" }

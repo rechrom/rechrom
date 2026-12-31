@@ -2,6 +2,7 @@ use super::*;
 mod document_assembly;
 mod document_branches;
 mod engine_lifecycle;
+mod style_branches;
 mod loader_assembly;
 mod layout_geometry;
 #[cfg(feature = "inline_layout")]
@@ -141,6 +142,7 @@ fn preview_paints_without_installing_input_on_document_replacement() {
             invalidation: Rc::new(crate::StyleInvalidationEngine::default()),
             recalc: Rc::new(crate::StyleRecalcEngine),
             resolver: Rc::new(crate::StyleResolverEngine::default()),
+            container_query: Rc::new(crate::ContainerQueryEngine::default()),
             matching: matching.clone(),
         };
         let mut engines = DocumentEngines::default_in(&context.memory_allocator, components.clone());

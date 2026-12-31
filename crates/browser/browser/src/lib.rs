@@ -54,6 +54,15 @@ pub use font_engine::embedder::{
 
 pub use style::{queries::IStyleEngine, DocumentStyleError, StyleEngine};
 pub use style::embedder::{
+    ContainerConditionValue,
+    IInterpolationApplicationEngine, InterpolationApplicationEngine, InterpolationContext, InterpolationKind,
+    IVariableSubstitutionEngine, VariableSource, VariableSubstitution, VariableSubstitutionContext,
+    VariableSubstitutionEngine,
+    EasySelectorContext, EasySelectorEngine, IEasySelectorEngine,
+    ISelectorCheckingEngine, SelectorCheckContext, SelectorCheckingEngine,
+    ContainerEvaluationContext, ContainerEvaluationEngine, ContainerQueryEngine, ContainerQueryResult,
+    ContainerCandidate, ContainerSearch, ContainerSelectionContext, ContainerSelectionEngine, IContainerEvaluationEngine,
+    IContainerQueryEngine, IContainerSelectionEngine,
     ActiveStyleSheetCandidate, ActiveStyleSheetsContext, ActiveStyleSheetsEngine,
     IActiveStyleSheetsEngine, IRuleSetSynchronizationEngine, IStyleSheetEngine,
     PreparedStyleSheets, RuleSetSynchronizationContext, RuleSetSynchronizationEngine,

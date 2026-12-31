@@ -344,9 +344,8 @@ children work together. That owner is the local composition root.
 
 ### Worked example with Style
 
-**Label the directories, then follow the constructors.** At `7379ea7ba`,
-[Style](../../../crates/style/README.md) has 13 engine packages and eight
-shared packages. The tree marks grouping directories with 📁 and Cargo
+**Label the directories, then follow the constructors.** [Style](../../../crates/style/README.md)
+has 20 engine packages and nine shared packages. The tree marks grouping directories with 📁 and Cargo
 packages with 📦. Each package has its own `Cargo.toml` and an entry in
 the [workspace](../../../Cargo.toml). The right column identifies the
 engine interface or shared capability.
@@ -363,10 +362,21 @@ engine interface or shared capability.
 │   ├── 📦 traversal/                IInvalidationTraversalEngine
 │   └── 📦 rule_changes/             IRuleSetInvalidationEngine
 ├── 📦 recalc/                       IStyleRecalcEngine
-├── 📦 matching/                     IStyleRuleMatchingEngine
+├── 📁 matching/
+│   ├── 📦 matching/                 IStyleRuleMatchingEngine
+│   ├── 📦 easy_selector/            IEasySelectorEngine
+│   ├── 📦 selector_checking/        ISelectorCheckingEngine
+│   └── 📦 selector_core/            Shared selector state and DOM queries
+├── 📁 container/
+│   ├── 📦 container_query/          IContainerQueryEngine
+│   ├── 📦 container_selection/      IContainerSelectionEngine
+│   └── 📦 container_evaluation/     IContainerEvaluationEngine
 ├── 📁 resolve/
 │   ├── 📦 resolver/                 IStyleResolverEngine
-│   ├── 📦 cascade/                  IStyleCascadeEngine
+│   ├── 📁 cascade/
+│   │   ├── 📦 cascade/              IStyleCascadeEngine
+│   │   ├── 📦 substitution/         IVariableSubstitutionEngine
+│   │   └── 📦 interpolation/        IInterpolationApplicationEngine
 │   ├── 📁 adjustment/
 │   │   ├── 📦 adjuster/             IStyleAdjusterEngine
 │   │   └── 📦 appearance/           IControlAppearanceEngine
@@ -397,6 +407,13 @@ selects one matcher for resolution, invalidation and rule queries. Each
 [resolution request](../../../crates/style/style/src/engine/resolve.rs)
 borrows it. Giving the resolver a second matcher would let two paths
 disagree about the same rule.
+
+The same rule applies to [container queries](../../../crates/style/container/container_query/src/engine.rs).
+The document selects a shared query engine for matching and the cascade.
+`ContainerQueryEngine::new(selection, evaluation)` chooses its direct
+children. The caller lends current styles and container observations per
+request. The [Page test](../../../crates/browser/browser/src/page/layout_output_tests/style_branches.rs)
+replaces the query branch and each leaf in separate runs.
 
 **Where does the split stop?** Inside [`adjuster/src/`](../../../crates/style/resolve/adjustment/adjuster/src/),
 `lib.rs` exports the API, `engine.rs` coordinates the two passes and

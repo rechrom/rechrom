@@ -604,6 +604,13 @@ The names below refer to the public exports of `browser`.
 | `IStyleAdjusterEngine` | `StyleAdjusterEngine` |
 | `IControlAppearanceEngine` | `ControlAppearanceEngine` |
 | `IStyleRuleMatchingEngine` | `StyleRuleMatchingEngine` |
+| `IEasySelectorEngine` | `EasySelectorEngine` |
+| `ISelectorCheckingEngine` | `SelectorCheckingEngine` |
+| `IContainerQueryEngine` | `ContainerQueryEngine` |
+| `IContainerSelectionEngine` | `ContainerSelectionEngine` |
+| `IContainerEvaluationEngine` | `ContainerEvaluationEngine` |
+| `IVariableSubstitutionEngine` | `VariableSubstitutionEngine` |
+| `IInterpolationApplicationEngine` | `InterpolationApplicationEngine` |
 | `ILayoutEngine` | `LayoutEngine` |
 | `IPaintEngine` | `PaintEngine` |
 | `IInteractionEngine` | `InteractionEngine` |
@@ -864,10 +871,10 @@ Use `request.InitialStyle()` for the initial viewport without propagation.
 The document commits that result even on updates with no dirty elements,
 retaining the old object when the values are equal.
 
-The built-in resolver assembles [declaration application](../style/resolve/cascade/src/engine.rs)
+The built-in resolver assembles [declaration application](../style/resolve/cascade/cascade/src/engine.rs)
 and [style adjustment](../style/resolve/adjustment/adjuster/src/engine.rs).
 Supply both instances to its constructor. To replace only one, use
-`Box::new(StyleCascadeEngine)` or `Box::new(StyleAdjusterEngine::default())` for its sibling.
+`Box::new(StyleCascadeEngine::default())` or `Box::new(StyleAdjusterEngine::default())` for its sibling.
 
 ```rust
 use browser::{IStyleAdjusterEngine, IStyleCascadeEngine, StyleComponents, StyleResolverEngine};
@@ -895,7 +902,7 @@ Implement `IStyleCascadeEngine::ResolveSubstitutions` for single-value
 queries. The resolver invokes it for custom properties requiring variable
 resolution before it calls `Apply`. Return `Some(CSSValueRef)` to substitute
 a value or `None` to apply the original declaration. To use the built-in
-algorithm, call `StyleCascadeEngine.ResolveSubstitutions(request)` with
+algorithm, call `cascade.ResolveSubstitutions(request)` on your assembled cascade with
 the same `&StyleValueRequest`. Each query works on a temporary clone.
 
 Leave `CanReuseMatchedProperties` false if the algorithm reads anything
@@ -924,7 +931,15 @@ sizes, or delegate to `ControlAppearanceEngine.AdjustStyle(context)`.
 The child receives the original document's `DidDetach` on navigation.
 System colors remain part of the document environment.
 
-The [rule matcher](../style/matching/src/engine.rs)
+Use `StyleCascadeEngine::new(substitution, interpolation)` to select
+variable substitution and application of sampled animation stacks separately.
+Use `StyleRuleMatchingEngine::new(easy, checking)` to select the fast and
+full selector checks. The document's `container_query` field accepts
+`Rc::new(ContainerQueryEngine::new(selection, evaluation))`. Each local
+constructor takes its direct children in boxes. See the [independent
+Page replacements](browser/src/page/layout_output_tests/style_branches.rs).
+
+The [rule matcher](../style/matching/matching/src/engine.rs)
 checks each selector that survives bucket, pseudo and starting-style
 filters. The document shares this service across all collectors. Use
 `context.Purpose()` to distinguish resolution, pseudo rule collection,
@@ -936,18 +951,18 @@ For example, this matcher runs the full selector checker on each candidate
 instead of taking the bucket and simple-selector shortcuts.
 
 ```rust
-use browser::{IStyleRuleMatchingEngine, RuleMatchingContext, StyleComponents};
+use browser::{IStyleRuleMatchingEngine, RuleMatchingContext, SelectorCheckingEngine, StyleComponents};
 use std::rc::Rc;
 
-struct FullCheck;
+struct FullCheck(SelectorCheckingEngine);
 impl IStyleRuleMatchingEngine for FullCheck {
     fn Match(&self, context: RuleMatchingContext<'_, '_>) -> bool {
-        context.CheckSelector()
+        context.CheckSelector(&self.0)
     }
 }
 
 let components = StyleComponents {
-    matching: Rc::new(FullCheck),
+    matching: Rc::new(FullCheck(SelectorCheckingEngine)),
     ..StyleComponents::default()
 };
 ```
@@ -956,7 +971,7 @@ Each context borrows the candidate and the request's selector session
 for one call. The full check retains scoped matching, pseudo results, visited-link
 restrictions and dynamic dependency flags. To use the standard shortcuts
 for selected candidates, pass their contexts to
-`browser::StyleRuleMatchingEngine.Match(context)`. A custom implementation
+the assembled matcher’s `Match(context)` method. A custom implementation
 can reject a candidate directly. The collector owns ordering, container
 queries, specificity, transfer and early exit on invalidation. On document
 detach the shared matcher is released after its consumers.

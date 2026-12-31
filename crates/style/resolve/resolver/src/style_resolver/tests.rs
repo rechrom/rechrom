@@ -32,8 +32,9 @@ impl<'d> StyleResolver<'d, '_> {
         }
         let root_font_size = inputs.media.em_size;
         let engines = engine::StyleResolverEngine::default();
+        let matcher = StyleRuleMatchingEngine::default();
         let resolver = engines.ForElement(
-            &StyleRuleMatchingEngine, inputs, StyleResolverInputs::ordinary(root_font_size),
+            &matcher, inputs, StyleResolverInputs::ordinary(root_font_size),
         );
         let state = resolver.NewStyleResolverState(element, &StyleRequest::Element());
         let recalc = StyleRecalcContext::ForElement(
@@ -78,7 +79,7 @@ impl<'d> StyleResolver<'d, '_> {
     fn ResolveStyleForElement(
         inputs: BaseStyleInputs<'d>,
     ) -> Result<BaseStyleOutput, Vec<StyleResolutionFailure>> {
-        inputs.Resolve(&engine::StyleResolverEngine::default(), &StyleRuleMatchingEngine).map(|output| {
+        inputs.Resolve(&engine::StyleResolverEngine::default(), &StyleRuleMatchingEngine::default()).map(|output| {
             let BaseStyleOutput {
                 style: mut builder,
                 custom_properties,
@@ -128,7 +129,8 @@ impl<'d> StyleResolver<'d, '_> {
         }
         collaborators.subject_node.get_or_insert(element);
         let engines = engine::StyleResolverEngine::default();
-        let resolver = engines.ForElement(&StyleRuleMatchingEngine, inputs, collaborators);
+        let matcher = StyleRuleMatchingEngine::default();
+        let resolver = engines.ForElement(&matcher, inputs, collaborators);
         let context = resolver.NewStyleRecalcContext();
         let style =
             resolver.ResolveBaseStyle(element, Some(&parent), Some(&layout_parent), &context);
@@ -217,8 +219,9 @@ fn production_element_and_pseudo_hosts_share_selector_state_but_not_sessions() {
         collaborators.pseudo_id = pseudo;
         collaborators.selectors = Some(selectors.clone());
         let engines = engine::StyleResolverEngine::default();
+        let matcher = StyleRuleMatchingEngine::default();
         let resolver = engines.ForElement(
-            &StyleRuleMatchingEngine,
+            &matcher,
             matching_inputs(document, subject, &media, ua_rule_set("", &media), Vec::new()),
             collaborators,
         );
@@ -230,8 +233,9 @@ fn production_element_and_pseudo_hosts_share_selector_state_but_not_sessions() {
         assert!(!Rc::ptr_eq(&original, &current));
     }
     let engines = engine::StyleResolverEngine::default();
+    let matcher = StyleRuleMatchingEngine::default();
     let standalone = engines.ForElement(
-        &StyleRuleMatchingEngine,
+        &matcher,
         matching_inputs(document, first, &media, ua_rule_set("", &media), Vec::new()),
         StyleResolverInputs::ordinary(media.em_size),
     );
@@ -675,10 +679,10 @@ fn translated_html_ua_auto_appearance_uses_form_control_and_theme_owner() {
         }
     }
     let selected = engine::StyleResolverEngine::new(
-        Box::new(StyleCascadeEngine),
+        Box::new(StyleCascadeEngine::default()),
         Box::new(StyleAdjusterEngine::new(Box::new(RetryAppearance(Cell::new(true))))),
     );
-    let retry = || inputs("checkbox").Resolve(&selected, &StyleRuleMatchingEngine);
+    let retry = || inputs("checkbox").Resolve(&selected, &StyleRuleMatchingEngine::default());
     assert!(matches!(
         retry(),
         Err(errors) if errors == [StyleResolutionFailure::Unsupported("control unavailable")]
@@ -1016,8 +1020,9 @@ fn translated_state_records_author_flags() {
     let owner = html_parser::html_parser::ParseHTML("<!doctype html><div id=target></div>");
     let target = element_with_id(owner.GetDocument(), "target");
     let engines = engine::StyleResolverEngine::default();
+    let matcher = StyleRuleMatchingEngine::default();
     let resolver = engines.ForElement(
-        &StyleRuleMatchingEngine,
+        &matcher,
         matching_inputs(owner.GetDocument(), target, &media, rule_set("", &media), Vec::new()),
         StyleResolverInputs::ordinary(media.em_size),
     );
@@ -1074,7 +1079,7 @@ fn translated_matched_properties_cache_hits_and_rejects_stateful_results() {
         }
     }
     let selected = engine::StyleResolverEngine::new(
-        Box::new(StyleCascadeEngine),
+        Box::new(StyleCascadeEngine::default()),
         Box::new(AdjustByElement(owner.GetDocument().ElementHandle(first).unwrap())),
     );
     let resolve = |target, animations: Option<&ActiveInterpolationsMap>| {
@@ -1094,7 +1099,7 @@ fn translated_matched_properties_cache_hits_and_rejects_stateful_results() {
             parent: Some(parent.clone()),
             collaborators,
         }
-        .Resolve(&selected, &StyleRuleMatchingEngine)
+        .Resolve(&selected, &StyleRuleMatchingEngine::default())
         .unwrap_or_else(|failures| panic!("unexpected cache failure: {failures:?}"))
     };
 
@@ -1179,8 +1184,9 @@ fn translated_matched_properties_cache_hits_and_rejects_stateful_results() {
     let mut collaborators = StyleResolverInputs::ordinary(media.em_size);
     collaborators.matched_properties_cache = Some(cache.clone());
     let engines = engine::StyleResolverEngine::default();
+    let matcher = StyleRuleMatchingEngine::default();
     let resolver = engines.ForElement(
-        &StyleRuleMatchingEngine,
+        &matcher,
         matching_inputs(owner.GetDocument(), first, &media, rule_set("", &media), vec![author]),
         collaborators,
     );
@@ -1305,8 +1311,9 @@ fn translated_match_all_rules_retains_parser_owned_inline_style() {
         let mut collaborators = StyleResolverInputs::ordinary(media.em_size);
         collaborators.declarations = Some(declarations.clone());
         let engines = engine::StyleResolverEngine::default();
+        let matcher = StyleRuleMatchingEngine::default();
         let resolver = engines.ForElement(
-            &StyleRuleMatchingEngine,
+            &matcher,
             matching_inputs(document, target, &media, rule_set("", &media), Vec::new()),
             collaborators,
         );
@@ -1616,8 +1623,9 @@ fn retained_ua_shadow_names_and_media_host_reach_source_callbacks() {
         .UAShadowPseudoElement(target, "-webkit-input-placeholder")
         .expect("placeholder must retain its UA-shadow implementation element");
     let engines = engine::StyleResolverEngine::default();
+    let matcher = StyleRuleMatchingEngine::default();
     let resolver = engines.ForElement(
-        &StyleRuleMatchingEngine,
+        &matcher,
         matching_inputs(owner.GetDocument(), placeholder, &media, rule_set("", &media), Vec::new()),
         StyleResolverInputs::ordinary(media.em_size),
     );

@@ -656,6 +656,7 @@ dependencies = [
  "font_engine",
  "foundation",
  "gfx",
+ "interpolation",
  "layout_style",
  "layout_style_paint",
  "matching",
@@ -667,6 +668,7 @@ dependencies = [
  "style_sheets",
  "style_values",
  "style_variables",
+ "substitution",
 ]
 
 [[package]]
@@ -1012,6 +1014,47 @@ name = "const-oid"
 version = "0.9.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2459377285ad874054d797f3ccebf984978aa39129f6eafde5cdc8315b612f8"
+
+[[package]]
+name = "container_evaluation"
+version = "0.0.1"
+dependencies = [
+ "cssom",
+ "dom_node",
+ "foundation",
+ "layout_style",
+ "style_model",
+ "style_parser",
+ "style_sheets",
+ "style_values",
+ "style_variables",
+]
+
+[[package]]
+name = "container_query"
+version = "0.0.1"
+dependencies = [
+ "container_evaluation",
+ "container_selection",
+ "dom_node",
+ "foundation",
+ "layout_style",
+ "style_model",
+ "style_sheets",
+ "style_variables",
+]
+
+[[package]]
+name = "container_selection"
+version = "0.0.1"
+dependencies = [
+ "dom_node",
+ "foundation",
+ "layout_style",
+ "style_model",
+ "style_parser",
+ "style_sheets",
+]
 
 [[package]]
 name = "cookies"
@@ -1710,6 +1753,18 @@ name = "dtor"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "edf234dd1594d6dd434a8fb8cada51ddbbc593e40e4a01556a0b31c62da2775b"
+
+[[package]]
+name = "easy_selector"
+version = "0.0.1"
+dependencies = [
+ "dom_node",
+ "foundation",
+ "layout_style",
+ "selector_core",
+ "style_model",
+ "style_sheets",
+]
 
 [[package]]
 name = "ecdsa"
@@ -3305,6 +3360,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "interpolation"
+version = "0.0.1"
+dependencies = [
+ "dom_node",
+ "style_model",
+ "style_parser",
+]
+
+[[package]]
 name = "intersection_geometry"
 version = "0.0.1"
 dependencies = [
@@ -3911,18 +3975,19 @@ name = "matching"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
- "cssom",
+ "container_query",
  "dom_node",
- "dom_values",
+ "easy_selector",
  "foundation",
  "html_parser",
  "layout_style",
  "memory_allocator",
+ "selector_checking",
+ "selector_core",
  "style_model",
  "style_parser",
  "style_sheets",
  "style_values",
- "style_variables",
 ]
 
 [[package]]
@@ -6167,6 +6232,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "selector_checking"
+version = "0.0.1"
+dependencies = [
+ "dom_node",
+ "selector_core",
+ "style_model",
+]
+
+[[package]]
+name = "selector_core"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "cssom",
+ "dom_node",
+ "dom_values",
+ "foundation",
+ "html_parser",
+ "layout_style",
+ "memory_allocator",
+ "style_model",
+ "style_parser",
+ "style_sheets",
+]
+
+[[package]]
 name = "semver"
 version = "1.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6516,6 +6607,7 @@ version = "0.0.1"
 dependencies = [
  "animation",
  "browser_tracing",
+ "container_query",
  "cssom",
  "dom_node",
  "font_engine",
@@ -6660,6 +6752,16 @@ dependencies = [
  "style_parser",
  "style_sheets",
  "style_values",
+]
+
+[[package]]
+name = "substitution"
+version = "0.0.1"
+dependencies = [
+ "dom_node",
+ "foundation",
+ "style_model",
+ "style_parser",
 ]
 
 [[package]]

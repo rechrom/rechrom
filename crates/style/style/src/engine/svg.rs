@@ -8,7 +8,7 @@ use super::*;
 fn ResolveSVGMarkerLengthValues(
     document: &Document,
     node: usize,
-    context: &crate::container_query_evaluator::ContainerQueryEvaluator<'_>,
+    context: &ContainerQueryEvaluator<'_>,
 ) -> Result<Arc<layout_style::css::svg_length_value::SVGMarkerLengthValues>, DocumentStyleError> {
     let inputs = document.Node(node).SVGMarkerLengthInputs();
     if !inputs.HasUnparsed() {
@@ -35,7 +35,7 @@ fn ResolveSVGMarkerLengthValues(
 fn ResolveSVGRegionLengthValues(
     document: &Document,
     node: usize,
-    context: &crate::container_query_evaluator::ContainerQueryEvaluator<'_>,
+    context: &ContainerQueryEvaluator<'_>,
 ) -> Result<
     Option<Arc<layout_style::css::svg_length_value::SVGRegionLengthValues>>,
     DocumentStyleError,
@@ -69,7 +69,7 @@ fn ResolveSVGRegionLengthValues(
 fn ResolveSVGLengthInputs(
     document: &Document,
     node: usize,
-    context: &crate::container_query_evaluator::ContainerQueryEvaluator<'_>,
+    context: &ContainerQueryEvaluator<'_>,
     inputs: &[&style_parser::svg_length_parser::SVGLengthInput],
 ) -> Result<Vec<Arc<crate::css_numeric_literal_value::CSSNumericLiteralValue>>, DocumentStyleError>
 {
@@ -126,7 +126,7 @@ fn ResolveSVGMarkerLengths(
     document: &Document,
     resident_svg_styles: &HashSet<usize>,
     changed_style_nodes: &HashSet<usize>,
-    containers: &crate::container_query_evaluator::ContainerQueryEvaluator<'_>,
+    containers: &ContainerQueryEvaluator<'_>,
     stats: &mut StyleUpdateStats,
     impact: &mut StyleUpdateImpact,
 ) -> Result<Vec<(usize, ResolvedStyleResources)>, DocumentStyleError> {
@@ -263,7 +263,8 @@ impl DocumentStyleEngine {
             document,
             &self.svg_style_elements,
             changed_style_nodes,
-            &crate::container_query_evaluator::ContainerQueryEvaluator {
+            &ContainerQueryEvaluator {
+                engine: self.container_query.as_ref(),
                 document,
                 media,
                 states: &self.container_states,
