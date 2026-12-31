@@ -283,11 +283,15 @@ fn yielding_does_not_read_more_body_and_cancellation_preserves_dom() {
     assert!(loader.Pump(owner.GetDocumentMut(), &mut Host, 1).is_err());
 }
 #[test]
-fn malformed_stream_order_and_truncated_utf8_fail_without_finishing_parser() {
+fn malformed_stream_order_fails_but_html_recovers_from_encoding_errors() {
     let (mut loader, events, _, dropped) = setup();
     events.borrow_mut().push_back(URLLoadEvent::Finished);
     assert!(loader.PollResponse().is_err());
+    assert_eq!(loader.Status(), DocumentLoaderStatus::kFailed);
     assert!(dropped.get());
+
+    // TextResourceDecoder::Flush (text_resource_decoder.cc:437-470) uses
+    // lenient decoding for HTML. EOF emits one replacement character.
     let (mut loader, events, _, _) = setup();
     events.borrow_mut().push_back(head());
     loader.PollResponse().unwrap();
@@ -298,10 +302,28 @@ fn malformed_stream_order_and_truncated_utf8_fail_without_finishing_parser() {
     events
         .borrow_mut()
         .extend([URLLoadEvent::Data(vec![0xf0, 0x9f]), URLLoadEvent::Finished]);
-    assert!(loader
-        .Pump(owner.GetDocumentMut(), &mut Host, 4096)
-        .is_err());
-    assert_eq!(loader.Status(), DocumentLoaderStatus::kFailed);
+    loader.Pump(owner.GetDocumentMut(), &mut Host, 4096).unwrap();
+    assert_eq!(loader.Status(), DocumentLoaderStatus::kFinished);
+    assert_eq!(text(&owner), "\u{fffd}");
+
+    // TextResourceDecoder::SetEncoding (text_resource_decoder.cc:101-107,
+    // 412-429) ignores unknown HTTP labels. The HTML meta still selects
+    // the decoder, and the Document must expose that same encoding.
+    let (mut loader, events, _, _) = setup();
+    let URLLoadEvent::Response(mut response) = head() else { unreachable!() };
+    response.text_encoding = "unsupported".into();
+    events.borrow_mut().extend([
+        URLLoadEvent::Response(response),
+        URLLoadEvent::Data(b"<meta charset=windows-1252><body>\x80".to_vec()),
+        URLLoadEvent::Finished,
+    ]);
+    loader.PollResponse().unwrap().unwrap();
+    let mut owner = DOM::new();
+    loader.BeginParsing(owner.GetDocumentMut(), &mut Host).unwrap();
+    loader.Pump(owner.GetDocumentMut(), &mut Host, 4096).unwrap();
+    assert_eq!(loader.Status(), DocumentLoaderStatus::kFinished);
+    assert_eq!(owner.GetDocument().EncodingName(), "windows-1252");
+    assert_eq!(text(&owner), "€");
 }
 
 #[test]

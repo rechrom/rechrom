@@ -157,13 +157,7 @@ fn main_document_redirect_encoding_and_one_shot_headers_precede_parsing() {
 
 #[test]
 fn document_failures_and_cancelled_loads_do_not_enter_parsing() {
-    let (backend, drops) = backend(
-        Ok(URLResponse {
-            text_encoding: "unsupported".into(),
-            ..Default::default()
-        }),
-        0,
-    );
+    let (backend, drops) = backend(Err(io::Error::other("response failed")), 0);
     let mut loader = DocumentLoader::new(backend);
     loader
         .StartLoading(&URLRequest {
@@ -171,10 +165,7 @@ fn document_failures_and_cancelled_loads_do_not_enter_parsing() {
             ..Default::default()
         })
         .unwrap();
-    loader.PollResponse().unwrap().unwrap();
-    assert!(loader
-        .BeginParsing(DOM::new().GetDocumentMut(), &mut Host)
-        .is_err());
+    assert_eq!(loader.PollResponse().unwrap_err().to_string(), "response failed");
     assert_eq!(loader.Status(), DocumentLoaderStatus::kFailed);
     assert_eq!(drops.get(), 1);
     assert!(loader.PollResponse().is_err());
