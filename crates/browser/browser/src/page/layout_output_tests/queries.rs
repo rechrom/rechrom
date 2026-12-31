@@ -1,0 +1,392 @@
+//! A published result and the live frame must consult the same services.
+use super::*;
+use foundation::{CompositorElementId, PhysicalOffset};
+use intersection_observer::{
+    geometry_flags as flags, CachedRects, IntersectionGeometry, IntersectionObserverParams,
+    OcclusionState, RequiredIntersectionMechanism, RootGeometry,
+};
+use layout::mutation::{PointerMutation, ScrollMutation};
+use layout::object::Scrollbar;
+use layout::queries::{
+    pointer::*,
+    scroll::{NativeCompositorScrollUpdate, NativeScrollFrameGeometry, NativeScrollSource},
+    NativeAutoscrollLayout, NativeAutoscrollSource, NativeCompositorScrollArea,
+    NativeLogicalScrollArea, NativePageScaleGeometry, NativeUserScrollSource,
+    NativeWheelScrollableAreaTraversal,
+};
+use layout::registry::{
+    ILayoutIntersectionEngine, ILayoutPointerEngine, ILayoutScrollEngine, LayoutIntersectionEngine,
+    LayoutPointerEngine, LayoutRead, LayoutScrollEngine, LayoutWrite,
+};
+use layout::result::NativeIntersectionRoot;
+use layout::values::{
+    NativeScrollMarkerScroller, NativeScrollResult, NativeScrollbarActivity, ResizerHitTestType,
+};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering::Relaxed},
+    Arc,
+};
+
+fn params() -> IntersectionObserverParams {
+    IntersectionObserverParams {
+        thresholds: vec![0.],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn resident_queries_and_published_geometry_use_the_same_optional_engines() {
+    use layout::queries::selection::{SelectionMutation, SelectionStyleAndPaintInvalidation};
+    use layout::registry::{
+        ILayoutSelectionEngine, LayoutRead, LayoutSelectionEngine, LayoutWrite,
+    };
+
+    struct SelectionProbe;
+    impl ILayoutSelectionEngine for SelectionProbe {
+        fn Apply(&self, pass: LayoutWrite<'_>, mutation: SelectionMutation<'_>) -> bool {
+            LayoutSelectionEngine.Apply(pass, mutation)
+        }
+        fn SelectionTextOverflowOwnerIdentity(
+            &self,
+            pass: LayoutRead<'_>,
+            id: u64,
+        ) -> Option<usize> {
+            LayoutSelectionEngine.SelectionTextOverflowOwnerIdentity(pass, id)
+        }
+        fn InvalidateStyleAndPaintForSelection(
+            &self,
+            pass: LayoutWrite<'_>,
+        ) -> SelectionStyleAndPaintInvalidation {
+            LayoutSelectionEngine.InvalidateStyleAndPaintForSelection(pass)
+        }
+        fn SetContainsSelectionFocusByIdentity(
+            &self,
+            pass: LayoutWrite<'_>,
+            owner: usize,
+            focus: bool,
+        ) -> Option<u64> {
+            LayoutSelectionEngine.SetContainsSelectionFocusByIdentity(pass, owner, focus)
+        }
+        fn AbsoluteLayoutSelectionBounds(&self, pass: LayoutRead<'_>) -> gfx::Rect {
+            LayoutSelectionEngine.AbsoluteLayoutSelectionBounds(pass)
+        }
+        fn TextControlValueWithHardLineBreaks(
+            &self,
+            pass: LayoutRead<'_>,
+            id: u64,
+        ) -> Option<Rc<[u16]>> {
+            assert!(pass.Geometry().is_some());
+            Some(Rc::from([id as u16]))
+        }
+    }
+
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
+            scroll: None,
+            pointer: None,
+            intersection: None,
+            selection: Some(Arc::new(SelectionProbe)),
+            ..Default::default()
+        });
+        let mut rendering = styled_engines();
+        rendering.initial.layout =
+            Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
+        let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
+        page.ParseDocumentSource("<!doctype html><div id='box' style='height:500px'></div>")
+            .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        let target = id(&page.state, "box");
+        let _lease = page.LeaseLayoutDocument().unwrap();
+        let layout = page.TryGetLayoutEngine().unwrap();
+        assert!(layout.Pointer().HasLayoutView());
+        assert!(layout.Pointer().MouseLayoutViewportScrollOffset().is_none());
+        assert!(layout.Scroll().LayoutViewportVisibleContentSize().is_some());
+        let query = layout.Query();
+        let output = query.Output().unwrap();
+        assert!(output.Node(target).is_some());
+        assert!(layout.Pointer().MouseCoordinateLayout(target).is_none());
+        assert!(output.MouseCoordinateLayout(target).is_none());
+        assert_eq!(
+            query
+                .ComputeIntersectionGeometryForNode(
+                    target,
+                    None,
+                    true,
+                    OcclusionState::Unknown,
+                    &params(),
+                    0,
+                    &mut None,
+                    &mut CachedRects::default(),
+                )
+                .unwrap_err(),
+            RequiredIntersectionMechanism::LayoutGeometry,
+        );
+        assert!(query.PageScaleGeometry().is_none());
+        assert!(output.PageScaleGeometry().is_none());
+        assert!(output.WheelScrollableAreaTraversal(1).next().is_none());
+        assert_eq!(&*query.TextControlValueWithHardLineBreaks(7).unwrap(), &[7]);
+        assert_eq!(
+            &*output.TextControlValueWithHardLineBreaks(9).unwrap(),
+            &[9]
+        );
+    });
+}
+
+// Keep unrelated operations on the real implementations, including the
+// mutable sources that must retain their original document lifetime.
+macro_rules! delegate {
+    ($engine:ident, $($name:ident $(<$lt:lifetime>)? ($($arg:ident: $ty:ty),*) -> $result:ty;)*) => {
+        $(
+            fn $name $(<$lt>)? (&self, $($arg: $ty),*) -> $result {
+                $engine.$name($($arg),*)
+            }
+        )*
+    };
+}
+
+#[derive(Default)]
+struct Probe {
+    lookups: AtomicUsize,
+    sources: AtomicUsize,
+    cached: AtomicUsize,
+}
+
+impl ILayoutPointerEngine for Probe {
+    fn MouseCoordinateLayout(
+        &self,
+        pass: LayoutRead<'_>,
+        id: u64,
+    ) -> Option<NativeMouseCoordinateLayout> {
+        self.lookups.fetch_add(1, Relaxed);
+        LayoutPointerEngine.MouseCoordinateLayout(pass, id)
+    }
+    fn AbsoluteBoundingBoxIncludingDescendants(
+        &self,
+        pass: LayoutRead<'_>,
+        object: &NativeMouseCoordinateLayout,
+    ) -> gfx::Rect {
+        let bounds = LayoutPointerEngine.AbsoluteBoundingBoxIncludingDescendants(pass, object);
+        gfx::Rect::new(
+            bounds.origin(),
+            gfx::Size::new(bounds.width() + 7, bounds.height()),
+        )
+    }
+    delegate! {
+        LayoutPointerEngine,
+        Apply(pass: LayoutRead<'_>, mutation: PointerMutation<'_>) -> bool;
+        MouseLayoutViewportScrollOffset(pass: LayoutRead<'_>) -> Option<(f32, f32)>;
+        MouseLayoutViewportScrollOffsetInt(pass: LayoutRead<'_>) -> Option<(i32, i32)>;
+        RegisteredScrollableAreas(pass: LayoutRead<'_>) -> Vec<NativeRegisteredScrollableArea>;
+        SimulatedClickRootFrameCenter(pass: LayoutRead<'_>, object: &NativeMouseCoordinateLayout) -> Option<(PhysicalOffset, f32)>;
+        DragNodeImageGeometry(pass: LayoutRead<'_>, object: &NativeMouseCoordinateLayout) -> Option<NativeDragNodeImageGeometry>;
+        PointerScrollbarInteraction(pass: LayoutRead<'_>, bar: &Scrollbar, action: NativeScrollbarInteraction, popup: bool) -> Option<(NativePointerResizeArea, NativeOverlayVisibilityUpdate)>;
+        PublishPointerMacScrollbarAnimation(pass: LayoutRead<'_>, bar: &Scrollbar, thumb: f32, track: f32, width: i32, thumb_dirty: bool, track_dirty: bool, hidden: Option<bool>) -> Option<NativeMacScrollbarAnimationUpdate>;
+        PointerScrollbarTargetThumbGeometry(pass: LayoutRead<'_>, bar: &Scrollbar, target: gfx::Vector2dF) -> (i32, i32);
+        PointerScrollbarPointFromRootFrame(pass: LayoutRead<'_>, bar: &Scrollbar, point: gfx::Point) -> gfx::Point;
+        PointerResizeAreaForNode(pass: LayoutRead<'_>, node: u64) -> Option<NativePointerResizeArea>;
+        PointerResizeAreaInResizeMode(pass: LayoutRead<'_>, area: &NativePointerResizeArea) -> bool;
+        PointerResizeAreaHasLayerAndLayoutBox(pass: LayoutRead<'_>, area: &NativePointerResizeArea) -> bool;
+        PointerResizeAreaContainsPoint(pass: LayoutRead<'_>, area: &NativePointerResizeArea, point: gfx::Point, hit: ResizerHitTestType) -> bool;
+        InitializePointerResizeTransform(pass: LayoutRead<'_>, area: &NativePointerResizeArea, point: gfx::Point) -> gfx::Transform;
+        PlanPointerResize(pass: LayoutRead<'_>, area: &NativePointerResizeArea, point: gfx::Point, transform: &gfx::Transform) -> Option<NativeResizePlan>;
+    }
+}
+
+impl ILayoutScrollEngine for Probe {
+    fn PageScaleGeometry(&self, pass: LayoutRead<'_>) -> Option<NativePageScaleGeometry> {
+        let mut geometry = LayoutScrollEngine.PageScaleGeometry(pass)?;
+        geometry.document_size.set_width(731);
+        Some(geometry)
+    }
+    fn NativeScrollSource<'b>(
+        &self,
+        pass: LayoutWrite<'b>,
+        id: u64,
+    ) -> Option<NativeScrollSource<'b>> {
+        self.sources.fetch_add(1, Relaxed);
+        LayoutScrollEngine.NativeScrollSource(pass, id)
+    }
+    delegate! {
+        LayoutScrollEngine,
+        Apply(pass: LayoutWrite<'_>, mutation: ScrollMutation) -> bool;
+        AutoscrollLayoutFor(pass: LayoutRead<'_>, id: u64) -> Option<NativeAutoscrollLayout>;
+        LogicalScrollLayoutFor(pass: LayoutRead<'_>, id: u64) -> Option<NativeAutoscrollLayout>;
+        LogicalScrollLayoutView(pass: LayoutRead<'_>) -> Option<NativeAutoscrollLayout>;
+        ScrollMarkerScroller(pass: LayoutRead<'_>, id: u64) -> Option<NativeScrollMarkerScroller>;
+        ScrollMarkerTargetOffset(pass: LayoutRead<'_>, scroller: u64, target: u64) -> Option<Offset>;
+        NativeUserScrollSource<'b>(pass: LayoutWrite<'b>, area: &'b NativeLogicalScrollArea) -> Option<NativeUserScrollSource<'b>>;
+        NativeAutoscrollSource<'b>(pass: LayoutWrite<'b>, object: &'b NativeAutoscrollLayout, frame: NativeScrollFrameGeometry) -> Option<NativeAutoscrollSource<'b>>;
+        DidCompositorScroll(pass: LayoutWrite<'_>, id: CompositorElementId, position: Offset, source: compositor_values::scroll_source_type::ScrollSourceType) -> Option<NativeCompositorScrollUpdate>;
+        ScrollSelectedScrollMarkerIntoView(pass: LayoutWrite<'_>, group: u64, marker: u64, snap: bool) -> Option<NativeScrollResult>;
+        TakeNativeScrollbarActivities(pass: LayoutWrite<'_>) -> Vec<NativeScrollbarActivity>;
+        LayoutViewportLogicalScrollArea(pass: LayoutRead<'_>) -> Option<NativeLogicalScrollArea>;
+        WheelScrollableAreaTraversal(pass: LayoutRead<'_>, id: u64) -> NativeWheelScrollableAreaTraversal;
+        CompositorScrollArea(pass: LayoutRead<'_>, id: CompositorElementId) -> Option<NativeCompositorScrollArea>;
+        CompositorScrollbarOwner(pass: LayoutRead<'_>, id: CompositorElementId) -> Option<u64>;
+        BlockZoomBoundsForNode(pass: LayoutRead<'_>, node: u64) -> Option<(bool, gfx::Rect)>;
+    }
+}
+
+impl ILayoutIntersectionEngine for Probe {
+    fn ComputeIntersectionGeometryForNode(
+        &self,
+        pass: LayoutRead<'_>,
+        target_id: u64,
+        root: Option<NativeIntersectionRoot>,
+        zoom: bool,
+        occlusion: OcclusionState,
+        params: &IntersectionObserverParams,
+        flags: u32,
+        geometry: &mut Option<RootGeometry>,
+        cache: &mut CachedRects,
+    ) -> Result<IntersectionGeometry, RequiredIntersectionMechanism> {
+        if flags & flags::COMPUTE_VISIBILITY != 0 {
+            return Err(RequiredIntersectionMechanism::VisibilityHitTest);
+        }
+        if flags & flags::SCROLL_AND_VISIBILITY_ONLY != 0 && cache.valid {
+            self.cached.fetch_add(1, Relaxed);
+        }
+        let mut result = LayoutIntersectionEngine.ComputeIntersectionGeometryForNode(
+            pass, target_id, root, zoom, occlusion, params, flags, geometry, cache,
+        )?;
+        result.intersection_ratio *= 0.5;
+        Ok(result)
+    }
+}
+
+#[test]
+fn page_and_output_share_selected_queries_across_documents() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let probe = Arc::new(Probe::default());
+        let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
+            pointer: Some(probe.clone()),
+            scroll: Some(probe.clone()),
+            intersection: Some(probe.clone()),
+            ..Default::default()
+        });
+        let mut rendering = styled_engines();
+        rendering.initial.layout =
+            Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
+        drop(registry);
+        let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
+        for width in [37, 58] {
+            page.ParseDocumentSource(&format!(
+                "<!doctype html><div id='box' style='width:{width}px;height:30px;overflow:hidden'><div id='inner' style='height:20px'></div><div style='height:80px'></div></div>
+                 <select id='list' size='2'><option>one<option>two<option id='last'>three</select>"
+            )).unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            let frame = main_document(&page.state);
+            let node = id(&page.state, "box");
+            let list = id(&page.state, "list");
+            let option = id(&page.state, "last");
+            let container = {
+                let owner = frame.engines.document.borrow();
+                let doc = owner.GetDocument();
+                let index = doc.FindNodeById(list).unwrap();
+                doc.Node(doc.SelectListboxElement(index).unwrap_or(index))
+                    .Id()
+            };
+            {
+                let _lease = page.LeaseLayoutDocument().unwrap();
+                let mut layout = frame.Layout().borrow_mut();
+                let before = probe.lookups.load(Relaxed);
+                let query = layout.Query();
+                let output = query.Output().unwrap();
+                let live = layout.Pointer().MouseCoordinateLayout(node).unwrap();
+                let published = output.MouseCoordinateLayout(node).unwrap();
+                assert_eq!(probe.lookups.load(Relaxed), before + 2);
+                assert_eq!(
+                    layout
+                        .Pointer()
+                        .AbsoluteBoundingBoxIncludingDescendants(&live)
+                        .width(),
+                    width + 7
+                );
+                assert_eq!(
+                    output
+                        .AbsoluteBoundingBoxIncludingDescendants(&published)
+                        .width(),
+                    width + 7
+                );
+                assert_eq!(
+                    query.PageScaleGeometry().unwrap().document_size.width(),
+                    731
+                );
+                assert_eq!(
+                    output.PageScaleGeometry().unwrap().document_size.width(),
+                    731
+                );
+                let before = probe.sources.load(Relaxed);
+                assert!(layout
+                    .ScrollMut()
+                    .NativeScrollSource(node)
+                    .unwrap()
+                    .IsScrollContainerBox());
+                assert_eq!(probe.sources.load(Relaxed), before + 1);
+                layout
+                    .FormControl()
+                    .ScrollSelectOptionIntoView(container, option);
+                assert_eq!(probe.sources.load(Relaxed), before + 2);
+            }
+
+            let tree = page.state.FrameTree();
+            let observer_target = |node| {
+                let owner = frame.engines.document.borrow();
+                let doc = owner.GetDocument();
+                let handle = doc.NodeHandle(doc.FindNodeById(node).unwrap());
+                tree.EnsureIntersectionTarget(tree.root, &frame.engines.document, doc, handle)
+                    .unwrap()
+            };
+            let scroller = observer_target(node);
+            let target = observer_target(id(&page.state, "inner"));
+            let mut cache = CachedRects::default();
+            let mut root = None;
+            let before = probe.cached.load(Relaxed);
+            for (flags, visible_height) in [(0, 20.), (flags::SCROLL_AND_VISIBILITY_ONLY, 10.)] {
+                if flags != 0 {
+                    let mut heap = foundation::LayoutHeapScope::new();
+                    heap.DeferCollection();
+                    let owner = frame.engines.document.borrow();
+                    frame.Layout().borrow_mut().Apply(
+                        owner.GetDocument(),
+                        layout::mutation::LayoutMutation::ScrollOffset {
+                            node_id: node,
+                            offset: Offset { x: 0., y: 10. },
+                            scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
+                        },
+                    );
+                }
+                let result = target
+                    .ComputeGeometry(
+                        Some(&*scroller),
+                        &params(),
+                        flags | flags::REPORT_ROOT_BOUNDS,
+                        &mut root,
+                        &mut cache,
+                    )
+                    .unwrap();
+                assert!(result.did_compute_geometry && cache.valid && root.is_some());
+                assert_eq!(result.target_rect.width(), width as f32);
+                assert_eq!(result.intersection_rect.height(), visible_height);
+                assert_eq!(result.intersection_ratio, f64::from(visible_height) / 40.);
+            }
+            assert_eq!(probe.cached.load(Relaxed), before + 1);
+            // The frame turns an unsupported mechanism into an uncomputed
+            // observation and must invalidate the observation's own cache.
+            let failed = target
+                .ComputeGeometry(
+                    Some(&*scroller),
+                    &params(),
+                    flags::COMPUTE_VISIBILITY,
+                    &mut root,
+                    &mut cache,
+                )
+                .unwrap();
+            assert!(!failed.did_compute_geometry && !cache.valid);
+        }
+        drop(page);
+        assert_eq!(Arc::strong_count(&probe), 1);
+    });
+}

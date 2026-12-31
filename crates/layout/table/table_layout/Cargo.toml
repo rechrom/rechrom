@@ -1,0 +1,22 @@
+[package]
+name = "table_layout"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+dom_values = { path = "../../../base/dom_values" }
+style_values = { path = "../../../base/style_values" }
+gfx = { path = "../../../base/gfx" }
+browser_tracing = { path = "../../../base/tracing" }
+foundation = { path = "../../../base/foundation" }
+layout_base = { path = "../../layout_base", features = ["translation_in_progress"] }
+table_row = { path = "../table_row" }
+table_section = { path = "../table_section" }
+layout_geometry = { path = "../../layout_geometry" }
+layout_style = { path = "../../layout_style" }
+
+[dev-dependencies]
+dom = { path = "../../../dom/dom" }
+html_parser = { path = "../../../loader/loading/document/parser/html_parser" }
+cssom = { path = "../../../dom/cssom" }
+style = { path = "../../../style/style" }

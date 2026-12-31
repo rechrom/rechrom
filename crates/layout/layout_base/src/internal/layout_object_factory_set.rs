@@ -2,6 +2,7 @@ use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
 use layout_style::style::style_difference::StyleDifference;
 use std::sync::Arc;
 
+use super::layout_algorithm_set::{BlockLayoutParams, BlockMeasureParams, ILayoutAlgorithmEngine, IReplacedLayoutEngine};
 use super::layout_block::LayoutBlock;
 use super::layout_block_flow::LayoutBlockFlow;
 use super::layout_box::LayoutBox;
@@ -96,7 +97,13 @@ impl<F: Fn() -> *mut LayoutBlock + Send + Sync> IAnonymousLayoutBlockFactory for
 // Kept: LayoutListItem and ListMarker virtuals share their construction and ordinal owner.
 pub trait IListLayoutEngine: ILayoutObjectFactory {
     fn PerformanceOwner(&self) -> &'static str;
+    /// Called after the base insertion or removal notification, while the
+    /// item still belongs to the tree that supplied its factory.
+    fn ItemInsertedOrRemoved(&self, item: &LayoutObject);
     fn SubtreeDidChange(&self, object: &mut LayoutObject);
+    /// Generate default marker text during attachment, before the marker
+    /// or later siblings necessarily have layout objects.
+    fn MarkerText(&self, node: LiveNode<'_>, style: &ComputedStyle) -> String;
     fn UpdateMarkerText(&self, object: &mut LayoutObject);
     fn MarkerOccupiesWholeLine(&self, marker: &LayoutObject) -> bool;
     fn SymbolMarkerText(&self, item: &LayoutObject) -> *const LayoutObject;
@@ -105,6 +112,12 @@ pub trait IListLayoutEngine: ILayoutObjectFactory {
         style: &ComputedStyle,
         list_style: &foundation::AtomicString,
     ) -> foundation::LayoutUnit;
+    fn RelativeSymbolMarkerRect(
+        &self,
+        style: &ComputedStyle,
+        list_style: &foundation::AtomicString,
+        width: foundation::LayoutUnit,
+    ) -> foundation::PhysicalRect;
     fn OutsideMarkerInlineOffset(
         &self,
         object: &LayoutObject,
@@ -114,7 +127,7 @@ pub trait IListLayoutEngine: ILayoutObjectFactory {
 }
 
 // Kept: the package constructing a control supplies LayoutBox intrinsic sizes.
-pub trait IFormLayoutEngine: ILayoutObjectFactory + IInnerEditorLayout + IFieldsetLayout {
+pub trait IFormLayoutEngine: ILayoutObjectFactory + IInnerEditorLayout {
     fn PerformanceOwner(&self) -> &'static str;
     fn IntrinsicInlineSize(&self, control: &LayoutBox) -> foundation::LayoutUnit;
     fn IntrinsicBlockSize(
@@ -165,7 +178,7 @@ pub struct ReplacedImageResourceFacts {
     pub device_pixel_ratio: f32,
 }
 
-// Kept: LayoutTable and its subclasses, impl in layout_algo_table.
+// Kept: LayoutTable and its subclasses, impl in table_layout.
 pub trait ITableLayoutObjectEngine: ILayoutObjectFactory {
     fn FocusgroupFacts(
         &self,
@@ -227,6 +240,7 @@ pub trait ITableLayoutObjectEngine: ILayoutObjectFactory {
         object: &LayoutBox,
         behavior: foundation::OverlayScrollbarClipBehavior,
     ) -> foundation::PhysicalRect;
+    fn ColSpan(&self, object: &LayoutBox) -> u32;
     fn ComputedRowSpan(&self, object: &LayoutBox) -> u32;
     fn UpdateFromElement(&self, object: &mut LayoutObject);
     fn InnerTextRowNeedsNewline(&self, object: &LayoutObject) -> bool;
@@ -239,8 +253,12 @@ pub trait ITableLayoutObjectEngine: ILayoutObjectFactory {
     );
 }
 
-// Kept: LayoutFlexibleBox, impl in layout_algo_flex.
-pub trait IFlexLayoutObjectEngine: ILayoutObjectFactory + IAnonymousLayoutBlockFactory {
+// Kept: LayoutFlexibleBox, impl in flex_layout.
+pub trait IFlexLayoutEngine:
+    ILayoutObjectFactory
+    + IAnonymousLayoutBlockFactory
+    + for<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>
+{
     fn StitchedRowGapIndex(
         &self,
         o: *const LayoutObject,
@@ -250,8 +268,12 @@ pub trait IFlexLayoutObjectEngine: ILayoutObjectFactory + IAnonymousLayoutBlockF
     ) -> usize;
 }
 
-// Kept: LayoutGrid, impl in layout_algo_grid.
-pub trait IGridLayoutObjectEngine: ILayoutObjectFactory + IAnonymousLayoutBlockFactory {
+// Kept: LayoutGrid, impl in grid_layout.
+pub trait IGridLayoutEngine:
+    ILayoutObjectFactory
+    + IAnonymousLayoutBlockFactory
+    + for<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>
+{
     fn AddChild(&self, o: *mut LayoutObject, child: *mut LayoutObject, before: *mut LayoutObject);
     fn RemoveChild(&self, o: *mut LayoutObject, child: *mut LayoutObject);
     fn StyleDidChange(
@@ -284,7 +306,7 @@ pub trait IGridLayoutObjectEngine: ILayoutObjectFactory + IAnonymousLayoutBlockF
     ) -> Option<Vec<foundation::LayoutUnit>>;
 }
 
-// Kept: LayoutTextControlInnerEditor, impl in layout_algo_forms.
+// Kept: LayoutTextControlInnerEditor, impl in form_controls.
 pub trait IInnerEditorLayout: Send + Sync {
     fn RemoveInnerEditorChild(&self, editor: &mut LayoutBlockFlow, child: &mut LayoutObject);
     fn InnerEditorAllowsInlineChildren(&self, editor: &LayoutBlockFlow) -> bool;
@@ -304,8 +326,11 @@ pub trait IInnerEditorLayout: Send + Sync {
     );
 }
 
-// Kept: LayoutFieldset, impl in layout_algo_forms.
-pub trait IFieldsetLayout: Send + Sync {
+// Kept: the fieldset algorithm operates on the box created by this factory.
+pub trait IFieldsetLayoutEngine:
+    ILayoutObjectFactory
+    + for<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>
+{
     fn FieldsetAddChild(
         &self,
         fieldset: &mut LayoutBlockFlow,
@@ -319,12 +344,12 @@ pub trait IFieldsetLayout: Send + Sync {
         child: *const LayoutObject,
         builder: &mut ComputedStyleBuilder,
     );
-    fn FieldsetContentLayoutBox(&self, fieldset: &mut LayoutBlockFlow) -> *mut LayoutBox;
+    fn FieldsetContentLayoutBox(&self, fieldset: &LayoutBlockFlow) -> *mut LayoutBox;
     fn FieldsetScrollWidth(&self, fieldset: &LayoutBlockFlow) -> foundation::LayoutUnit;
     fn FieldsetScrollHeight(&self, fieldset: &LayoutBlockFlow) -> foundation::LayoutUnit;
 }
 
-// Kept: LayoutInline and LayoutText subclasses, impl in layout_algo_inline.
+// Kept: LayoutInline and LayoutText subclasses, impl in inline_layout.
 pub trait IInlineLayoutObjectEngine: ILayoutObjectFactory {
     fn InsertInlineTextChild(
         &self,
@@ -453,9 +478,12 @@ pub trait ICustomLayoutObjectEngine: ILayoutObjectFactory {
     fn CreateCustomChild(&self, child: &mut LayoutBox);
 }
 
-// Kept: LayoutBox spanner invalidation, impl in layout_algo_multicol.
-pub trait IColumnSpannerEngine: Send + Sync {
-    fn InvalidateColumnSpanners(&self, container: &mut LayoutBox);
+// Kept: embedder service for Blink OutOfFlowLayoutPart::Run.
+// The builder has its final size and anchor data. Child sizing and layout
+// still dispatch through the child's own algorithm.
+pub trait IOutOfFlowLayoutEngine: Send + Sync {
+    fn PerformanceOwner(&self) -> &'static str;
+    fn Run(&self, builder: &mut crate::box_fragment_builder::BoxFragmentBuilder);
 }
 
 // Kept: LayoutBlock anonymous child and element constructors.
@@ -470,30 +498,37 @@ impl<T: ILayoutObjectFactory + IAnonymousLayoutBlockFactory> IAnonymousLayoutObj
 #[derive(Clone, Default)]
 pub struct LayoutObjectFactorySet {
     pub inline: Option<Arc<dyn IInlineLayoutObjectEngine>>,
-    pub replaced: Option<Arc<dyn IReplacedLayoutObjectFactory>>,
-    pub flex: Option<Arc<dyn IFlexLayoutObjectEngine>>,
-    pub grid: Option<Arc<dyn IGridLayoutObjectEngine>>,
+    pub replaced: Option<Arc<dyn IReplacedLayoutEngine>>,
+    pub flex: Option<Arc<dyn IFlexLayoutEngine>>,
+    pub grid: Option<Arc<dyn IGridLayoutEngine>>,
     pub grid_lanes: Option<Arc<dyn IAnonymousLayoutObjectFactory>>,
     pub table: Option<Arc<dyn ITableLayoutObjectEngine>>,
     pub custom: Option<Arc<dyn ICustomLayoutObjectEngine>>,
     pub forms: Option<Arc<dyn IFormLayoutEngine>>,
+    pub fieldset: Option<Arc<dyn IFieldsetLayoutEngine>>,
     pub frameset: Option<LayoutObjectFactory>,
+    pub out_of_flow: Option<Arc<dyn IOutOfFlowLayoutEngine>>,
+    pub floats: Option<Arc<dyn super::floats::IFloatPlacementEngine>>,
     pub list: Option<Arc<dyn IListLayoutEngine>>,
     pub mathml: Option<Arc<dyn IAnonymousLayoutObjectFactory>>,
     pub svg: Option<Arc<dyn super::svg_layout_engine::ISvgLayoutEngine>>,
-    pub multicol: Option<Arc<dyn IColumnSpannerEngine>>,
+    pub multicol: Option<Arc<dyn super::layout_algorithm_set::IMulticolLayoutEngine>>,
 }
 
 impl LayoutObjectFactorySet {
     pub(crate) fn Inline(&self) -> &dyn IInlineLayoutObjectEngine {
-        self.inline
-            .as_deref()
-            .expect("inline layout module is not installed")
+        self.inline.as_deref().unwrap_or_else(|| {
+            std::panic::panic_any(foundation::UnsupportedLayout::new(
+                "inline layout module is not installed",
+            ))
+        })
     }
     pub(crate) fn List(&self) -> &dyn IListLayoutEngine {
-        self.list
-            .as_deref()
-            .expect("list layout module is not installed")
+        self.list.as_deref().unwrap_or_else(|| {
+            std::panic::panic_any(foundation::UnsupportedLayout::new(
+                "list layout module is not installed",
+            ))
+        })
     }
     pub(crate) fn GridLanes(&self) -> &dyn IAnonymousLayoutObjectFactory {
         self.grid_lanes
@@ -515,12 +550,12 @@ impl LayoutObjectFactorySet {
             .as_deref()
             .expect("frameset layout module is not installed")
     }
-    pub(crate) fn Flex(&self) -> &dyn IFlexLayoutObjectEngine {
+    pub(crate) fn Flex(&self) -> &dyn IFlexLayoutEngine {
         self.flex
             .as_deref()
             .expect("flex layout module is not installed")
     }
-    pub(crate) fn Grid(&self) -> &dyn IGridLayoutObjectEngine {
+    pub(crate) fn Grid(&self) -> &dyn IGridLayoutEngine {
         self.grid
             .as_deref()
             .expect("grid layout module is not installed")
@@ -530,12 +565,17 @@ impl LayoutObjectFactorySet {
             .as_deref()
             .expect("table layout module is not installed")
     }
+    pub(crate) fn Fieldset(&self) -> &dyn IFieldsetLayoutEngine {
+        self.fieldset
+            .as_deref()
+            .expect("fieldset layout module is not installed")
+    }
     pub(crate) fn Forms(&self) -> &dyn IFormLayoutEngine {
         self.forms
             .as_deref()
             .expect("forms layout module is not installed")
     }
-    pub(crate) fn Replaced(&self) -> &dyn IReplacedLayoutObjectFactory {
+    pub(crate) fn Replaced(&self) -> &dyn IReplacedLayoutEngine {
         self.replaced
             .as_deref()
             .expect("replaced layout module is not installed")
@@ -547,12 +587,15 @@ impl LayoutObjectFactorySet {
     }
     pub fn validate_performance_owners(&self) {
         for (slot, owner) in [
+            ("out_of_flow", self.out_of_flow.as_ref().map(|e| e.PerformanceOwner())),
+            ("floats", self.floats.as_ref().map(|e| e.PerformanceOwner())),
+            ("shape_outside", self.floats.as_ref().and_then(|e| e.ShapeOutside()).map(|e| e.PerformanceOwner())),
             ("list", self.list.as_ref().map(|e| e.PerformanceOwner())),
             ("forms", self.forms.as_ref().map(|e| e.PerformanceOwner())),
             ("svg", self.svg.as_ref().map(|e| e.PerformanceOwner())),
         ] {
             if let Some(owner) = owner {
-                super::layout_algorithm_set::validate_algorithm(slot, owner, None);
+                super::layout_algorithm_set::validate_performance_owner(slot, owner, None);
             }
         }
     }

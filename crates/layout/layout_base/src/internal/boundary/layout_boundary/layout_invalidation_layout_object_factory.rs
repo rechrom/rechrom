@@ -106,7 +106,7 @@ pub(crate) fn CreateLayoutObject(
                 return create(factories.Flex(), "flex");
             }
         }
-        NodeKind::kFieldset => return create(factories.Forms(), "forms"),
+        NodeKind::kFieldset => return create(factories.Fieldset(), "fieldset"),
         NodeKind::kFrameSet => return create(factories.FrameSet(), "frameset"),
         NodeKind::kSvgRoot
         | NodeKind::kSvgViewportContainer

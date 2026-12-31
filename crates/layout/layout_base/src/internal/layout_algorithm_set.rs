@@ -6,7 +6,6 @@ use crate::offset_mapping::OffsetMapping;
 use crate::physical_box_fragment::PhysicalBoxFragment;
 use foundation::{LayoutUnit, WritingMode};
 use layout_geometry::geometry::box_strut::BoxStrut;
-use layout_geometry::geometry::logical_size::LogicalSize;
 use layout_style::style::computed_style::ComputedStyle;
 use layout_style::style::natural_sizing_info::PhysicalNaturalSizingInfo;
 use std::sync::Arc;
@@ -17,17 +16,13 @@ use super::algorithm_forward::{
 use super::block_node::BlockNode;
 use super::column_spanner_path::ColumnSpannerPath;
 use super::constraint_space::ConstraintSpace;
-use super::exclusions::exclusion_space::ExclusionSpace;
 use super::inline_node::InlineNode;
+use super::layout_object_factory_set::{IFieldsetLayoutEngine, IFlexLayoutEngine, IGridLayoutEngine, IReplacedLayoutObjectFactory};
 use super::layout_algorithm::LayoutAlgorithmParams;
 use super::layout_block_flow::LayoutBlockFlow;
-use super::layout_box::LayoutBox;
 use super::layout_input_node::{LayoutInputNode, MinMaxSizesFloatInput};
 use super::min_max_sizes::MinMaxSizesResult;
-use super::positioned_float::PositionedFloat;
-use super::shapes::shape::Shape;
 use super::table_node::TableNode;
-use super::unpositioned_float::UnpositionedFloat;
 
 // cpp: layoutng/internal/layout_algorithm_set.h:53-60
 /// One package instance owns layout and intrinsic sizing for a node kind.
@@ -107,14 +102,23 @@ pub type BlockAlgorithm =
     dyn for<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>;
 pub type InlineAlgorithm = dyn IInlineFormattingEngine;
 
-pub(super) fn validate_algorithm(slot: &str, owner: &str, root_trace: Option<&str>) {
+/// Validate both registry entries and nested algorithms owned by a package.
+pub fn validate_performance_owner(slot: &str, owner: &str, root_trace: Option<&str>) {
     assert!(
-        owner.starts_with("layout_algo_"),
-        "LayoutNG algorithm slot {slot} has non-package performance owner {owner:?}"
+        super::algorithm_entry::IsLayoutPerformanceOwner(owner),
+        "LayoutNG slot {slot} has non-package performance owner {owner:?}"
     );
     if let Some(name) = root_trace {
         super::algorithm_entry::AssertPackageTraceName(owner, name);
     }
+}
+
+// Kept: the host selects one multicol engine for intrinsic sizing,
+// fragment construction and LayoutBox spanner invalidation.
+pub trait IMulticolLayoutEngine:
+    for<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>
+{
+    fn InvalidateColumnSpanners(&self, container: &mut super::layout_box::LayoutBox);
 }
 
 // Kept: BlockNode::RunSimplifiedLayout reuses the installed block algorithm.
@@ -126,6 +130,13 @@ pub trait IBlockLayoutEngine:
         params: BlockLayoutParams<'_>,
         previous: &LayoutResult,
     ) -> *const LayoutResult;
+}
+
+// Kept: one host choice creates inline objects, formats their contents
+// and supplies lazy offset mappings for the same resident tree.
+pub trait IInlineLayoutEngine:
+    IInlineFormattingEngine + super::layout_object_factory_set::IInlineLayoutObjectEngine
+{
 }
 
 // Kept: InlineNode preparation and lazy editing data belong to the inline algorithm.
@@ -155,10 +166,13 @@ pub trait IInlineFormattingEngine:
     fn GetOffsetMapping(&self, block: *mut LayoutBlockFlow) -> *const OffsetMapping;
 }
 
-// Kept: TableNode sizing and TableRowLayoutAlgorithm cell finalization.
+// Kept: TableNode sizing, table objects and the algorithms dispatched by BlockNode.
 pub trait ITableLayoutEngine:
     for<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>
+    + super::layout_object_factory_set::ITableLayoutObjectEngine
 {
+    fn Row(&self) -> &BlockAlgorithm;
+    fn Section(&self) -> &BlockAlgorithm;
     fn InlineSize(
         &self,
         node: &TableNode,
@@ -196,41 +210,10 @@ pub trait IFragmentationEngine: Send + Sync {
     fn FinishRepeatableRoot(&self, node: &BlockNode);
 }
 
-// cpp: layoutng/internal/layout_algorithm_set.h:119-123
-// Kept: OutOfFlowLayoutPart::Run, implemented in layout_algo_out_of_flow.
-pub trait IOutOfFlowLayoutEngine: Send + Sync {
-    fn PerformanceOwner(&self) -> &'static str;
-    fn Run(&self, builder: &mut BoxFragmentBuilder);
-}
-
-pub struct FloatShapeUpdate<'a> {
-    pub node: &'a BlockNode,
-    pub result: &'a LayoutResult,
-    pub space: &'a ConstraintSpace,
-}
-
-// cpp: layoutng/internal/layout_algorithm_set.h:125-137
-// Kept: float positioning and shape-outside operations in layout_algo_float.
-pub trait IFloatLayoutEngine: Send + Sync {
-    fn PerformanceOwner(&self) -> &'static str;
-    fn MarginBoxInlineSize(&self, float: *mut UnpositionedFloat) -> LayoutUnit;
-    fn Position(
-        &self,
-        float: *mut UnpositionedFloat,
-        space: *mut ExclusionSpace,
-    ) -> PositionedFloat;
-    fn CreateShape(
-        &self,
-        layout_box: &LayoutBox,
-        size: LogicalSize,
-        basis: LayoutUnit,
-    ) -> Option<Box<dyn Shape>>;
-    fn UpdateShapeOutside(&self, update: FloatShapeUpdate<'_>);
-}
-
 // Kept: LayoutReplaced::GetNaturalDimensions during intrinsic sizing.
 pub trait IReplacedLayoutEngine:
-    for<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>
+    IReplacedLayoutObjectFactory
+    + for<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>
 {
     fn NaturalSizingInfo(&self, node: &LayoutInputNode) -> PhysicalNaturalSizingInfo;
 }
@@ -261,22 +244,18 @@ pub trait IGridLanesLayoutEngine:
 pub struct LayoutAlgorithmSet {
     pub block: Option<Arc<dyn IBlockLayoutEngine>>,
     pub inline: Option<Arc<InlineAlgorithm>>,
-    pub flex: Option<Arc<BlockAlgorithm>>,
+    pub flex: Option<Arc<dyn IFlexLayoutEngine>>,
     pub table: Option<Arc<dyn ITableLayoutEngine>>,
-    pub table_row: Option<Arc<BlockAlgorithm>>,
-    pub table_section: Option<Arc<BlockAlgorithm>>,
     pub custom: Option<Arc<BlockAlgorithm>>,
     pub mathml: Option<Arc<dyn IMathMLLayoutEngine>>,
-    pub grid: Option<Arc<BlockAlgorithm>>,
+    pub grid: Option<Arc<dyn IGridLayoutEngine>>,
     pub grid_lanes: Option<Arc<dyn IGridLanesLayoutEngine>>,
     pub replaced: Option<Arc<dyn IReplacedLayoutEngine>>,
-    pub fieldset: Option<Arc<BlockAlgorithm>>,
+    pub fieldset: Option<Arc<dyn IFieldsetLayoutEngine>>,
     pub frameset: Option<Arc<BlockAlgorithm>>,
-    pub multicol: Option<Arc<BlockAlgorithm>>,
+    pub multicol: Option<Arc<dyn IMulticolLayoutEngine>>,
     pub paged: Option<Arc<BlockAlgorithm>>,
     pub fragmentation: Option<Arc<dyn IFragmentationEngine>>,
-    pub out_of_flow: Option<Arc<dyn IOutOfFlowLayoutEngine>>,
-    pub float: Option<Arc<dyn IFloatLayoutEngine>>,
 }
 
 impl LayoutAlgorithmSet {
@@ -316,15 +295,18 @@ impl LayoutAlgorithmSet {
                     .as_deref()
                     .map(|engine| engine as &BlockAlgorithm),
             ),
-            ("flex", self.flex.as_deref()),
+            (
+                "flex",
+                self.flex.as_deref().map(|engine| engine as &BlockAlgorithm),
+            ),
             (
                 "table",
                 self.table
                     .as_deref()
                     .map(|engine| engine as &BlockAlgorithm),
             ),
-            ("table_row", self.table_row.as_deref()),
-            ("table_section", self.table_section.as_deref()),
+            ("table_row", self.table.as_deref().map(|table| table.Row())),
+            ("table_section", self.table.as_deref().map(|table| table.Section())),
             ("custom", self.custom.as_deref()),
             (
                 "mathml",
@@ -332,7 +314,10 @@ impl LayoutAlgorithmSet {
                     .as_deref()
                     .map(|engine| engine as &BlockAlgorithm),
             ),
-            ("grid", self.grid.as_deref()),
+            (
+                "grid",
+                self.grid.as_deref().map(|engine| engine as &BlockAlgorithm),
+            ),
             (
                 "grid_lanes",
                 self.grid_lanes
@@ -345,27 +330,24 @@ impl LayoutAlgorithmSet {
                     .as_deref()
                     .map(|engine| engine as &BlockAlgorithm),
             ),
-            ("fieldset", self.fieldset.as_deref()),
+            (
+                "fieldset",
+                self.fieldset.as_deref().map(|engine| engine as &BlockAlgorithm),
+            ),
             ("frameset", self.frameset.as_deref()),
-            ("multicol", self.multicol.as_deref()),
+            ("multicol", self.multicol.as_deref().map(|e| e as &BlockAlgorithm)),
             ("paged", self.paged.as_deref()),
         ] {
             if let Some(engine) = entry {
-                validate_algorithm(slot, engine.PerformanceOwner(), engine.RootTraceName());
+                validate_performance_owner(slot, engine.PerformanceOwner(), engine.RootTraceName());
             }
         }
         if let Some(engine) = &self.inline {
-            validate_algorithm("inline", engine.PerformanceOwner(), engine.RootTraceName());
-        }
-        if let Some(engine) = &self.float {
-            validate_algorithm("float", engine.PerformanceOwner(), None);
-        }
-        if let Some(engine) = &self.out_of_flow {
-            validate_algorithm("out_of_flow", engine.PerformanceOwner(), None);
+            validate_performance_owner("inline", engine.PerformanceOwner(), engine.RootTraceName());
         }
 
         if let Some(engine) = &self.fragmentation {
-            validate_algorithm("fragmentation", engine.PerformanceOwner(), None);
+            validate_performance_owner("fragmentation", engine.PerformanceOwner(), None);
         }
     }
 }
@@ -410,7 +392,7 @@ mod tests {
         let mut algorithms = LayoutAlgorithmSet::default();
         algorithms.custom = Some(Arc::new(TestAlgorithm(
             "layout_algo_custom",
-            Some("layout_algo_block.RootLayout"),
+            Some("layout_algo_foreign_test.RootLayout"),
         )));
         algorithms.validate_performance_ownership();
     }

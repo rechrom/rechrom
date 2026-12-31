@@ -1,0 +1,11 @@
+[package]
+name = "shape_outside"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+gfx = { path = "../../../base/gfx" }
+browser_tracing = { path = "../../../base/tracing" }
+foundation = { path = "../../../base/foundation" }
+layout_base = { path = "../../layout_base", features = ["translation_in_progress"] }
+layout_geometry = { path = "../../layout_geometry" }

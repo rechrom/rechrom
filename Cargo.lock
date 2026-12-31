@@ -315,6 +315,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "block_flow"
+version = "0.0.1"
+dependencies = [
+ "font_engine",
+ "foundation",
+ "gfx",
+ "layout_base",
+ "layout_geometry",
+ "layout_style",
+ "style_values",
+]
+
+[[package]]
+name = "block_layout"
+version = "0.0.1"
+dependencies = [
+ "block_flow",
+ "browser_tracing",
+ "foundation",
+ "layout_base",
+ "layout_geometry",
+]
+
+[[package]]
 name = "box_invalidation"
 version = "0.0.1"
 dependencies = [
@@ -756,6 +780,15 @@ name = "color_quant"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d7b894f5411737b7867f4827955924d7c254fc9f4d91a6aad6b097804b1018b"
+
+[[package]]
+name = "column_content"
+version = "0.0.1"
+dependencies = [
+ "block_flow",
+ "browser_tracing",
+ "layout_base",
+]
 
 [[package]]
 name = "combine"
@@ -1832,6 +1865,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "28dea519a9695b9977216879a3ebfddf92f1c08c05d984f8996aecd6ecdc811d"
 
 [[package]]
+name = "fieldset_layout"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "layout_base",
+ "layout_geometry",
+ "layout_style",
+ "style_values",
+]
+
+[[package]]
 name = "file_url"
 version = "0.0.1"
 dependencies = [
@@ -1883,6 +1927,31 @@ dependencies = [
  "crc32fast",
  "miniz_oxide 0.9.1",
  "zlib-rs",
+]
+
+[[package]]
+name = "flex_layout"
+version = "0.0.1"
+dependencies = [
+ "font_engine",
+ "foundation",
+ "layout_base",
+ "layout_geometry",
+ "layout_style",
+ "style_values",
+]
+
+[[package]]
+name = "float_placement"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "foundation",
+ "layout_base",
+ "layout_geometry",
+ "layout_style",
+ "shape_outside",
+ "style_values",
 ]
 
 [[package]]
@@ -1953,6 +2022,20 @@ name = "foreign-types-shared"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
+
+[[package]]
+name = "form_controls"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "font_engine",
+ "foundation",
+ "gfx",
+ "layout_base",
+ "layout_geometry",
+ "layout_style",
+ "style_values",
+]
 
 [[package]]
 name = "form_urlencoded"
@@ -2139,6 +2222,19 @@ name = "gpu_webgl"
 version = "0.0.1"
 dependencies = [
  "canvas",
+]
+
+[[package]]
+name = "grid_layout"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "font_engine",
+ "foundation",
+ "layout_base",
+ "layout_geometry",
+ "layout_style",
+ "style_values",
 ]
 
 [[package]]
@@ -2964,6 +3060,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "inline_formatting"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "font_engine",
+ "foundation",
+ "gfx",
+ "icu",
+ "layout_base",
+ "layout_geometry",
+ "layout_style",
+ "style_values",
+ "text_break",
+]
+
+[[package]]
+name = "inline_layout"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "foundation",
+ "inline_formatting",
+ "layout_base",
+ "layout_style",
+ "style_values",
+]
+
+[[package]]
 name = "inout"
 version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3178,6 +3302,17 @@ dependencies = [
  "scroll_animation",
  "scroll_snap",
  "style_values",
+]
+
+[[package]]
+name = "intersection_geometry"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "gfx",
+ "intersection_observer",
+ "layout_base",
+ "layout_geometry",
 ]
 
 [[package]]
@@ -3459,160 +3594,31 @@ dependencies = [
 name = "layout"
 version = "0.0.1"
 dependencies = [
+ "block_layout",
+ "fieldset_layout",
+ "flex_layout",
+ "float_placement",
+ "form_controls",
  "foundation",
  "gfx",
+ "grid_layout",
  "image_resource",
+ "inline_layout",
+ "intersection_geometry",
  "intersection_observer",
- "layout_algo_block",
- "layout_algo_flex",
- "layout_algo_float",
- "layout_algo_forms",
- "layout_algo_grid",
- "layout_algo_inline",
- "layout_algo_list",
- "layout_algo_multicol",
- "layout_algo_out_of_flow",
- "layout_algo_replaced",
  "layout_algo_svg",
- "layout_algo_table",
  "layout_base",
  "layout_geometry",
  "layout_style",
  "layout_style_paint",
+ "list_markers",
  "memory_allocator",
+ "multicol_layout",
+ "out_of_flow",
  "paint_input_types",
+ "replaced_layout",
  "scroll_snap",
-]
-
-[[package]]
-name = "layout_algo_block"
-version = "0.0.1"
-dependencies = [
- "font_engine",
- "foundation",
- "gfx",
- "layout_base",
- "layout_geometry",
- "layout_style",
- "paint",
- "raster",
- "style_values",
-]
-
-[[package]]
-name = "layout_algo_flex"
-version = "0.0.1"
-dependencies = [
- "font_engine",
- "foundation",
- "layout_base",
- "layout_geometry",
- "layout_style",
- "style_values",
-]
-
-[[package]]
-name = "layout_algo_float"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
- "foundation",
- "gfx",
- "layout_base",
- "layout_geometry",
- "layout_style",
- "style_values",
-]
-
-[[package]]
-name = "layout_algo_forms"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
- "font_engine",
- "foundation",
- "gfx",
- "layout_base",
- "layout_geometry",
- "layout_style",
- "style_values",
-]
-
-[[package]]
-name = "layout_algo_grid"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
- "font_engine",
- "foundation",
- "layout_base",
- "layout_geometry",
- "layout_style",
- "style_values",
-]
-
-[[package]]
-name = "layout_algo_inline"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
- "font_engine",
- "foundation",
- "gfx",
- "icu",
- "layout_base",
- "layout_geometry",
- "layout_style",
- "style_values",
- "text_break",
-]
-
-[[package]]
-name = "layout_algo_list"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
- "font_engine",
- "foundation",
- "layout_base",
- "layout_style",
- "style_values",
-]
-
-[[package]]
-name = "layout_algo_multicol"
-version = "0.0.1"
-dependencies = [
- "foundation",
- "layout_algo_block",
- "layout_base",
- "layout_geometry",
- "layout_style",
- "style_values",
-]
-
-[[package]]
-name = "layout_algo_out_of_flow"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
- "foundation",
- "layout_base",
- "layout_geometry",
- "layout_style",
- "style_values",
-]
-
-[[package]]
-name = "layout_algo_replaced"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
- "foundation",
- "image_resource",
- "layout_base",
- "layout_geometry",
- "layout_style",
+ "table_layout",
 ]
 
 [[package]]
@@ -3651,26 +3657,6 @@ dependencies = [
  "browser_tracing",
  "foundation",
  "layout_base",
-]
-
-[[package]]
-name = "layout_algo_table"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
- "cssom",
- "dom",
- "dom_values",
- "foundation",
- "gfx",
- "html_parser",
- "layout_algo_block",
- "layout_algo_replaced",
- "layout_base",
- "layout_geometry",
- "layout_style",
- "style",
- "style_values",
 ]
 
 [[package]]
@@ -3818,6 +3804,19 @@ name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
+
+[[package]]
+name = "list_markers"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "font_engine",
+ "foundation",
+ "layout_base",
+ "layout_geometry",
+ "layout_style",
+ "style_values",
+]
 
 [[package]]
 name = "litemap"
@@ -4013,6 +4012,19 @@ checksum = "bb85c154ba489f01b25c0d36ae69a87e4a1c73a72631fc6c0eb6dde34a73e44b"
 dependencies = [
  "num-traits",
  "pxfm",
+]
+
+[[package]]
+name = "multicol_layout"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "column_content",
+ "foundation",
+ "layout_base",
+ "layout_geometry",
+ "layout_style",
+ "style_values",
 ]
 
 [[package]]
@@ -4526,6 +4538,18 @@ checksum = "5df339f526ea9a60e371768d50efc2f2508c7203290731565d1f7a6f71d21747"
 dependencies = [
  "libc",
  "libredox",
+]
+
+[[package]]
+name = "out_of_flow"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "foundation",
+ "layout_base",
+ "layout_geometry",
+ "layout_style",
+ "style_values",
 ]
 
 [[package]]
@@ -5800,6 +5824,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "replaced_layout"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "foundation",
+ "image_resource",
+ "layout_base",
+ "layout_geometry",
+ "layout_style",
+]
+
+[[package]]
 name = "resize_observer"
 version = "0.0.1"
 
@@ -6208,6 +6244,17 @@ dependencies = [
  "cfg-if",
  "cpufeatures",
  "digest",
+]
+
+[[package]]
+name = "shape_outside"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "foundation",
+ "gfx",
+ "layout_base",
+ "layout_geometry",
 ]
 
 [[package]]
@@ -6846,6 +6893,45 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.6",
+]
+
+[[package]]
+name = "table_layout"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "cssom",
+ "dom",
+ "dom_values",
+ "foundation",
+ "gfx",
+ "html_parser",
+ "layout_base",
+ "layout_geometry",
+ "layout_style",
+ "style",
+ "style_values",
+ "table_row",
+ "table_section",
+]
+
+[[package]]
+name = "table_row"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "layout_base",
+ "layout_geometry",
+ "style_values",
+]
+
+[[package]]
+name = "table_section"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "layout_base",
+ "layout_geometry",
 ]
 
 [[package]]

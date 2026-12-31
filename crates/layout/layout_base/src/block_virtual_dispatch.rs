@@ -1001,7 +1001,7 @@ pub extern "Rust" fn DispatchLayoutObjectAddChild(
         LayoutObjectClass::Fieldset => {
             unsafe { &*object }
                 .ObjectEngines()
-                .Forms()
+                .Fieldset()
                 .FieldsetAddChild(
                     unsafe { &mut *object.cast::<LayoutBlockFlow>() },
                     child,
@@ -1661,7 +1661,7 @@ pub extern "Rust" fn DispatchLayoutObjectUpdateAnonymousChildStyle(
     if class(object) == LayoutObjectClass::Fieldset {
         unsafe { &*object }
             .ObjectEngines()
-            .Forms()
+            .Fieldset()
             .FieldsetUpdateAnonymousChildStyle(
                 unsafe { &*object.cast::<LayoutBlockFlow>() },
                 child,
@@ -1691,10 +1691,16 @@ pub extern "Rust" fn DispatchLayoutObjectInsertedIntoTree(object: *mut LayoutObj
     } else if class(object) == LayoutObjectClass::Fieldset {
         unsafe { &*object }
             .ObjectEngines()
-            .Forms()
+            .Fieldset()
             .FieldsetInsertedIntoTree(unsafe { &mut *object.cast::<LayoutBlockFlow>() });
     } else {
         unsafe { &mut *object }.InsertedIntoTreeBase();
+        // core/layout/list/layout_list_item.cc:28-32 and
+        // core/layout/list/layout_inline_list_item.cc:33-41.
+        if matches!(class(object), LayoutObjectClass::ListItem | LayoutObjectClass::InlineListItem) {
+            let item = unsafe { &*object };
+            item.ListLayout().ItemInsertedOrRemoved(item);
+        }
     }
 }
 
@@ -1714,17 +1720,20 @@ pub extern "Rust" fn DispatchLayoutObjectWillBeRemovedFromTree(object: *mut Layo
             .SvgTextWillBeRemovedFromTree(unsafe { &mut *object.cast::<LayoutBlockFlow>() });
     } else {
         unsafe { &mut *object }.WillBeRemovedFromTreeBase();
+        // core/layout/list/layout_list_item.cc:34-38 and
+        // core/layout/list/layout_inline_list_item.cc:33-41.
+        if matches!(class(object), LayoutObjectClass::ListItem | LayoutObjectClass::InlineListItem) {
+            let item = unsafe { &*object };
+            item.ListLayout().ItemInsertedOrRemoved(item);
+        }
     }
 }
 
 // cpp: layoutng_forms/layout_fieldset.h:30-35
 pub extern "Rust" fn LayoutBoxContentLayoutBoxProvider(box_: &mut LayoutBox) -> *mut LayoutBox {
     if class(box_ as *mut LayoutBox as *mut LayoutObject) == LayoutObjectClass::Fieldset {
-        let forms = unsafe { box_.FactorySet().as_ref() }
-            .expect("resident fieldset")
-            .Forms();
-        forms.FieldsetContentLayoutBox(unsafe {
-            &mut *(box_ as *mut LayoutBox as *mut LayoutBlockFlow)
+        box_.ObjectEngines().Fieldset().FieldsetContentLayoutBox(unsafe {
+            &*(box_ as *const LayoutBox as *const LayoutBlockFlow)
         })
     } else {
         box_.ContentLayoutBoxBase()
@@ -1736,7 +1745,7 @@ pub extern "Rust" fn LayoutBoxContentLayoutBoxProvider(box_: &mut LayoutBox) -> 
 pub extern "Rust" fn LayoutBoxScrollWidthProvider(box_: &LayoutBox) -> LayoutUnit {
     if class(box_ as *const LayoutBox as *const LayoutObject) == LayoutObjectClass::Fieldset {
         box_.ObjectEngines()
-            .Forms()
+            .Fieldset()
             .FieldsetScrollWidth(unsafe { &*(box_ as *const LayoutBox as *const LayoutBlockFlow) })
     } else {
         box_.ScrollWidthBase()
@@ -1746,7 +1755,7 @@ pub extern "Rust" fn LayoutBoxScrollWidthProvider(box_: &LayoutBox) -> LayoutUni
 pub extern "Rust" fn LayoutBoxScrollHeightProvider(box_: &LayoutBox) -> LayoutUnit {
     if class(box_ as *const LayoutBox as *const LayoutObject) == LayoutObjectClass::Fieldset {
         box_.ObjectEngines()
-            .Forms()
+            .Fieldset()
             .FieldsetScrollHeight(unsafe { &*(box_ as *const LayoutBox as *const LayoutBlockFlow) })
     } else {
         box_.ScrollHeightBase()

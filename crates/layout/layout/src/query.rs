@@ -198,12 +198,7 @@ impl LayoutQueries for LayoutEngine {
         intersection_observer::IntersectionGeometry,
         intersection_observer::RequiredIntersectionMechanism,
     > {
-        let (engine, pass) = self
-            .engine
-            .IntersectionEngine()
-            .ok_or(intersection_observer::RequiredIntersectionMechanism::LayoutGeometry)?;
-        engine.ComputeIntersectionGeometryForNode(
-            pass,
+        self.engine.ComputeIntersectionGeometryForNode(
             target_id,
             root_node,
             standardized_browser_zoom,

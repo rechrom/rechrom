@@ -194,7 +194,7 @@ impl BlockNode {
     // cpp: layoutng/internal/block_node.h:125
     // GetFieldsetContent() is forms code (layoutng_forms/layout_fieldset.cc)
     // that only the fieldset algorithm calls:
-    // `layout_algo_forms::layout_fieldset::BlockNodeGetFieldsetContent`.
+    // `fieldset_layout::object::BlockNodeGetFieldsetContent`.
 
     // cpp: layoutng/internal/block_node.h:177-178
     // Bodies: //src/layoutng_custom/layout_custom.cc.
@@ -454,6 +454,16 @@ impl BlockNode {
         layout_result
     }
 
+    // Blink block_node.cc:1010-1018, shared by the direct replaced
+    // measurement and the general block intrinsic sizing path.
+    pub fn DependsOnBlockConstraints(&self, constraint_space: &ConstraintSpace) -> bool {
+        let style = self.Style();
+        style.LogicalHeight().HasPercentOrStretch()
+            || style.LogicalMinHeight().HasPercentOrStretch()
+            || style.LogicalMaxHeight().HasPercentOrStretch()
+            || (style.LogicalHeight().HasAuto() && constraint_space.IsBlockAutoBehaviorStretch())
+    }
+
     // cpp: layoutng/internal/block_node.cc:662-841
     pub fn ComputeMinMaxSizes(
         &self,
@@ -522,23 +532,15 @@ impl BlockNode {
             );
         }
 
-        let depends_on_block_constraints = || {
-            let style = self.Style();
-            style.LogicalHeight().HasPercentOrStretch()
-                || style.LogicalMinHeight().HasPercentOrStretch()
-                || style.LogicalMaxHeight().HasPercentOrStretch()
-                || (style.LogicalHeight().HasAuto()
-                    && constraint_space.IsBlockAutoBehaviorStretch())
-        };
-
+        // Blink block_node.cc:1020-1026. Replaced intrinsic sizes bypass
+        // the general cache, content minimum and aspect-ratio corrections.
         if self.IsReplaced() {
-            let inline_size =
-                IntrinsicFragmentGeometry(&mut cached_fragment_geometry, constraint_space, self)
-                    .border_box_size
-                    .inline_size;
-            let mut sizes = MinMaxSizes::default();
-            sizes.Assign(inline_size);
-            return MinMaxSizesResult::new(sizes, depends_on_block_constraints());
+            let geometry =
+                IntrinsicFragmentGeometry(&mut cached_fragment_geometry, constraint_space, self);
+            let params = LayoutAlgorithmParams::new(self.clone(), geometry, constraint_space);
+            return self.base.WithReplacedEngine(|engine| {
+                engine.Measure(BlockMeasureParams { params: &params, float_input: &float_input })
+            });
         }
 
         let has_aspect_ratio = !self.Style().AspectRatio().IsAuto();
@@ -558,7 +560,7 @@ impl BlockNode {
                         min_size: inline_size_from_ar,
                         max_size: inline_size_from_ar,
                     },
-                    depends_on_block_constraints(),
+                    self.DependsOnBlockConstraints(constraint_space),
                     true,
                 );
             }
@@ -624,7 +626,7 @@ impl BlockNode {
         }
 
         let result = result.as_mut().expect("measured sizes");
-        result.depends_on_block_constraints = (depends_on_block_constraints()
+        result.depends_on_block_constraints = (self.DependsOnBlockConstraints(constraint_space)
             || self.UseParentPercentageResolutionBlockSizeForChildren())
             && (result.depends_on_block_constraints || has_aspect_ratio);
         *result
@@ -968,12 +970,13 @@ impl BlockNode {
         if layout_result.Status() != EStatus::kSuccess {
             return;
         }
-        use super::super::layout_algorithm_set::FloatShapeUpdate;
-        LayoutPassScope::WithFloat(|engine| engine.UpdateShapeOutside(FloatShapeUpdate {
+        // core/layout/block_node.cc:468,663,1536-1554. This also runs
+        // on a cache hit with a new percentage resolution size.
+        box_.RequireShapeOutside().Update(super::super::floats::FloatShapeUpdate {
             node: self,
             result: layout_result,
             space: constraint_space,
-        }));
+        });
     }
 
     // cpp: layoutng/internal/block_node.cc:968-1018
@@ -1129,16 +1132,16 @@ fn SelectAlgorithm<'a>(
 ) -> Option<&'a BlockAlgorithm> {
     let box_ = unsafe { &*params.node.GetLayoutBox() };
     if box_.IsFlexibleBox() {
-        return algorithms.flex.as_deref();
+        return algorithms.flex.as_deref().map(|engine| engine as &BlockAlgorithm);
     }
     if box_.IsTable() {
         return algorithms.table.as_deref().map(|engine| engine as &BlockAlgorithm);
     }
     if box_.IsTableRow() {
-        return algorithms.table_row.as_deref();
+        return algorithms.table.as_deref().map(|table| table.Row());
     }
     if box_.IsTableSection() {
-        return algorithms.table_section.as_deref();
+        return algorithms.table.as_deref().map(|table| table.Section());
     }
     if box_.IsLayoutCustom() {
         return algorithms.custom.as_deref();
@@ -1147,7 +1150,7 @@ fn SelectAlgorithm<'a>(
         return algorithms.mathml.as_deref().map(|engine| engine as &BlockAlgorithm);
     }
     if box_.IsLayoutGrid() {
-        return algorithms.grid.as_deref();
+        return algorithms.grid.as_deref().map(|engine| engine as &BlockAlgorithm);
     }
     if box_.IsLayoutGridLanes() {
         return algorithms.grid_lanes.as_deref().map(|engine| engine as &BlockAlgorithm);
@@ -1156,13 +1159,19 @@ fn SelectAlgorithm<'a>(
         return algorithms.replaced.as_deref().map(|engine| engine as &BlockAlgorithm);
     }
     if box_.IsFieldset() {
-        return algorithms.fieldset.as_deref();
+        return algorithms.fieldset.as_deref().map(|engine| engine as &BlockAlgorithm);
     }
     if box_.IsFrameSet() {
         return algorithms.frameset.as_deref();
     }
     if box_.IsMulticolContainer() {
-        return algorithms.multicol.as_deref();
+        // Blink core/layout/block_node.cc:181. A multicol container must
+        // use the selected column engine for both intrinsic sizing and layout.
+        return Some(algorithms.multicol.as_deref().unwrap_or_else(|| {
+            std::panic::panic_any(foundation::UnsupportedLayout::new(
+                "multicol layout module is not installed",
+            ))
+        }));
     }
     if box_.Parent().is_null() && params.node.IsPaginatedRoot() {
         return algorithms.paged.as_deref();

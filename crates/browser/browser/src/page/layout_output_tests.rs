@@ -7,6 +7,7 @@ mod layout_geometry;
 #[cfg(feature = "inline_layout")]
 mod layout_svg;
 mod layout_packages;
+mod queries;
 mod layout_paint;
 mod pre_paint;
 mod interaction_components;
@@ -1297,9 +1298,10 @@ fn snapshot_keeps_selected_layout_and_painters_across_documents() {
             paint: Some(Arc::new(layout::registry::LayoutPaintEngine::default())),
             ..Default::default()
         };
-        layout::registry::RegisterBlock(&mut layout);
-        layout::registry::RegisterInline(&mut layout);
-        layout::registry::RegisterTable(&mut layout);
+        use layout::registry::{BlockLayoutEngine, InlineLayoutEngine, TableLayoutEngine};
+        layout::registry::RegisterBlock(&mut layout, Arc::new(BlockLayoutEngine::default()));
+        layout::registry::RegisterInline(&mut layout, Arc::new(InlineLayoutEngine::default()));
+        layout::registry::RegisterTable(&mut layout, Arc::new(TableLayoutEngine::default()));
         let mut painters = paint::registry::PainterRegistry::default();
         paint::registry::RegisterBox(&mut painters);
         paint::registry::RegisterTable(&mut painters);

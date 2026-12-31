@@ -79,10 +79,6 @@ impl<'n, 'f, 'c, 'o> TextFragmentPainter<'n, 'f, 'c, 'o> {
         FragmentEnclosingRect(self.node, self.fragment_data, rect)
     }
 
-    fn PixelSnappedOffset(&self, offset: Offset) -> Offset {
-        self.node.PixelSnappedOffset(offset)
-    }
-
     // box_fragment_painter.cc:2016-2021,2121-2132, drawing_recorder.cc:28-50.
     // Cull before recording a drawing. Once open, it must describe the
     // entire item, even when only part of it intersects today's cull rect.
@@ -542,25 +538,16 @@ impl<'n, 'f, 'c, 'o> TextFragmentPainter<'n, 'f, 'c, 'o> {
             self.context.borrow_mut().Append(concat, self.node);
         }
         if let Some(symbol) = text_item_facts.2 {
-            if glyph_runs.is_empty() {
-                panic!("symbol list marker has no shaped run");
-            }
-            let ascent = glyph_runs[0].baseline as i32;
-            let two_thirds_ascent = ascent * 2 / 3;
-            let bullet_width = (two_thirds_ascent + 1) / 2;
-            let marker_top = 3 * (ascent - two_thirds_ascent) / 2;
-            let unsnapped_x = self.PaintOffset().x + if text_item_facts.3 { 0.0 } else { 1.0 };
-            let unsnapped_y = self.PaintOffset().y + marker_top as f64;
-            let marker_origin = self.PixelSnappedOffset(Offset {
-                x: unsnapped_x,
-                y: unsnapped_y,
+            // core/paint/text_fragment_painter.cc:288-330. Move the symbol
+            // with its text box and snap both edges in paint coordinates.
+            let Some(relative) = fragment.ViewSymbolMarkerRect() else { return };
+            let origin = self.PaintOffset();
+            let marker_rect = self.PixelSnappedRect(&PaintRect {
+                x: origin.x + relative.offset.x,
+                y: origin.y + relative.offset.y,
+                width: relative.size.width,
+                height: relative.size.height,
             });
-            let marker_rect = PaintRect {
-                x: marker_origin.x,
-                y: marker_origin.y,
-                width: bullet_width as f64,
-                height: bullet_width as f64,
-            };
             let mut marker = DisplayItem {
                 r#type: DisplayItemType::kDrawEllipse,
                 phase,

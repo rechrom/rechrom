@@ -46,7 +46,6 @@ pub use document_lease::{
 // state; the crate root re-exports it as `crate::engine`.
 pub mod engine;
 pub use self::engine::form_control::input_control_platform::FormControlMutation;
-pub use self::engine::observers::intersection_observer_geometry::NativeIntersectionRoot;
 pub use self::engine::scroll::scroll_anchor_suppression::SuppressScrollAnchorScope;
 pub use self::engine::selection::document_markers::DocumentMarkerInvalidationType;
 
@@ -87,14 +86,11 @@ pub enum LayoutEngineError {
     RuntimeError(&'static str),
 }
 
-mod layout_query_engines;
-pub use layout_query_engines::{
-    LayoutRead, LayoutWrite,
-    ILayoutPointerEngine, LayoutPointerEngine,
-    ILayoutSelectionEngine, LayoutSelectionEngine,
-    ILayoutScrollEngine, LayoutScrollEngine,
-    ILayoutIntersectionEngine, LayoutIntersectionEngine,
-};
+mod queries;
+pub use queries::{ILayoutIntersectionEngine, LayoutRead, LayoutWrite, NativeIntersectionRoot};
+pub use engine::pointer::queries::{ILayoutPointerEngine, LayoutPointerEngine};
+pub use engine::selection::queries::{ILayoutSelectionEngine, LayoutSelectionEngine};
+pub use engine::scroll::queries::{ILayoutScrollEngine, LayoutScrollEngine};
 mod paint;
 pub use paint::{
     ILayoutPaintEngine, LayoutPaintEngine, LayoutPaintPass,
@@ -691,6 +687,7 @@ impl LayoutEngine {
     }
 
     pub fn new_in(registry: &LayoutRegistry, allocator: memory_allocator::MemoryAllocator) -> Self {
+        registry.validate_object_engines();
         registry.algorithms.validate_performance_ownership();
         registry.objects.validate_performance_owners();
         Self::from_registry(Arc::new(registry.clone()), allocator)
@@ -1623,7 +1620,7 @@ impl LayoutEngine {
             unsafe { &*root_box }.GetLayoutResult(0)
         };
         let missing_forms = self.registry_.objects.forms.is_none();
-        let missing_float = self.registry_.algorithms.float.is_none();
+        let missing_float = self.registry_.objects.floats.is_none();
 
         // These facts change with LayoutObject topology or style ownership,
         // both of which invalidate tree_facts_ at the mutation boundary. A

@@ -1917,6 +1917,23 @@ impl FragmentPaintData {
         }
     }
 
+    /// TextFragmentPainter::PaintSymbol (text_fragment_painter.cc:288-296).
+    /// A paint-time read uses the registry that created this resident item.
+    pub fn ViewSymbolMarkerRect(&self) -> Option<FragmentPaintRect> {
+        let (item, _) = self.ResidentTextItem()?;
+        if !item.IsSymbolMarker() {
+            return None;
+        }
+        let object = unsafe { item.GetLayoutObject().as_ref() }?;
+        let style = item.Style();
+        let kind = crate::layout_counter::LayoutCounter::ListStyle(object, style);
+        let rect = object.ListLayout().RelativeSymbolMarkerRect(style, &kind, item.Size().width);
+        Some(FragmentPaintRect {
+            offset: Offset { x: rect.offset.left.ToDouble(), y: rect.offset.top.ToDouble() },
+            size: Size { width: rect.size.width.ToDouble(), height: rect.size.height.ToDouble() },
+        })
+    }
+
     /// A resident text item's shaped glyph ink in item-local physical
     /// coordinates (the glyph stage of InkOverflow::ComputeTextInkOverflow,
     /// ink_overflow.cc:439-489). `None` for other owners.

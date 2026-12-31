@@ -525,12 +525,8 @@ impl DocumentStyleEngine {
                     PseudoStyleKind::Marker
                         | PseudoStyleKind::BeforeMarker
                         | PseudoStyleKind::AfterMarker
-                ) && parent.Display() != EDisplay::kInlineListItem
-                    && parent.ListStylePosition() == style_values::EListStylePosition::kOutside
-                {
-                    // cpp: StyleAdjuster::AdjustStyleForMarker.
-                    builder.SetDisplay(EDisplay::kInlineBlock);
-                    builder.SetWhiteSpace(EWhiteSpace::kPre);
+                ) {
+                    builder.AdjustStyleForMarker(parent);
                 }
                 self.ResolveFontFeatureValues(&mut builder);
                 let mut style = Persistent::from_ptr(builder.TakeStyle() as *mut ComputedStyle);

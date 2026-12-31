@@ -1,7 +1,7 @@
 //! LayoutReplaced and LayoutImage member bodies (Chromium 6c1d401fcca5,
 //! core/layout/layout_replaced.cc, core/layout/layout_image.cc). These are
 //! object-model classes: base since R7a. The replaced layout algorithm
-//! (core/layout/replaced_layout_algorithm.cc) stays in `layout_algo_replaced`.
+//! (core/layout/replaced_layout_algorithm.cc) stays in `replaced_layout`.
 #![allow(non_snake_case)]
 
 use foundation::{AspectRatioFit, DynamicTo, IsLtr, LayoutUnit, PhysicalOffset, PhysicalRect, PhysicalSize, UnsupportedLayout};

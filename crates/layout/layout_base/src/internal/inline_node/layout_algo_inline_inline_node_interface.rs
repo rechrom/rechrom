@@ -28,7 +28,7 @@ use super::super::svg_inline_node_data::SvgTextContentRange;
 // - Everything else (Layout, ComputeMinMaxSizes, PrepareLayout, CollectInlines,
 //   segmentation, shaping, ...) is inline-algorithm code that only the inline
 //   package and block's inline extension call:
-//   the `InlineNode*` functions of `layout_algo_inline::inline_node`.
+//   the `InlineNode*` functions of `inline_formatting::node`.
 
 // cpp: layoutng/internal/inline_node.h:39-202
 #[repr(C)]
@@ -127,7 +127,7 @@ impl InlineNode {
             && self.Data().HasFirstLineItems()
     }
 
-    // cpp: layoutng_inline/inline_node.cc:1128-1145 (body in layout_algo_inline)
+    // cpp: layoutng_inline/inline_node.cc:1128-1145 (body in inline_formatting)
     pub fn GetOffsetMapping(block: *mut LayoutBlockFlow) -> *const OffsetMapping {
         let Some(owner) = (unsafe { block.as_ref() }) else {
             return std::ptr::null();

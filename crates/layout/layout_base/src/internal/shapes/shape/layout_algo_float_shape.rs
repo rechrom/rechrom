@@ -30,7 +30,7 @@ pub struct ShapeBase {
 // shape owners embed ShapeBase to retain the base's margin state.
 // cpp: layoutng/internal/shapes/shape.h:57-96
 // Kept: Blink virtual class Shape; Ellipse, Inset, Raster and Contour shapes
-// in layout_algo_float.
+// in shape_outside.
 #[allow(non_snake_case)]
 pub trait Shape {
     fn base(&self) -> &ShapeBase;

@@ -1,0 +1,11 @@
+[package]
+name = "intersection_geometry"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+foundation = { path = "../../base/foundation" }
+gfx = { path = "../../base/gfx" }
+intersection_observer = { path = "../../script/webapi/intersection_observer" }
+layout_base = { path = "../layout_base", features = ["translation_in_progress"] }
+layout_geometry = { path = "../layout_geometry" }

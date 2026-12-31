@@ -1,0 +1,321 @@
+//! Exercise object and formatting dispatch through the same host choice.
+use super::*;
+use layout::registry::{
+    IInlineFormattingEngine, IInlineLayoutEngine, InlineFormattingEngine, InlineLayoutEngine,
+    InlineLayoutParams, InlineMeasureParams,
+};
+use std::sync::atomic::Ordering::Relaxed;
+
+#[derive(Default)]
+struct Calls {
+    creates: AtomicUsize,
+    measures: AtomicUsize,
+    layouts: AtomicUsize,
+    paragraphs: AtomicUsize,
+    combined: AtomicUsize,
+    reads: AtomicUsize,
+}
+
+struct InlineProbe<T> {
+    inner: T,
+    calls: Arc<Calls>,
+    extra: i32,
+}
+
+impl<'a, T: IInlineFormattingEngine>
+    ILayoutAlgorithmEngine<InlineLayoutParams<'a>, InlineMeasureParams<'a>> for InlineProbe<T>
+{
+    fn PerformanceOwner(&self) -> &'static str {
+        self.inner.PerformanceOwner()
+    }
+    fn Layout(&self, input: InlineLayoutParams<'a>) -> *const LayoutResult {
+        self.calls.layouts.fetch_add(1, Relaxed);
+        self.inner.Layout(input)
+    }
+    fn Measure(&self, input: InlineMeasureParams<'a>) -> MinMaxSizesResult {
+        self.calls.measures.fetch_add(1, Relaxed);
+        let mut result = self.inner.Measure(input);
+        result.sizes.max_size += LayoutUnit::from_signed(self.extra);
+        result
+    }
+}
+
+impl IInlineLayoutEngine for InlineProbe<InlineLayoutEngine> {}
+
+impl ILayoutObjectFactory for InlineProbe<InlineLayoutEngine> {
+    fn Create(
+        &self,
+        creation: &LayoutObjectCreation<'_>,
+        style: &ComputedStyle,
+    ) -> *mut LayoutObject {
+        self.calls.creates.fetch_add(1, Relaxed);
+        self.inner.Create(creation, style)
+    }
+}
+
+impl layout::registry::IInlineLayoutObjectEngine for InlineProbe<InlineLayoutEngine> {
+    fn InsertInlineTextChild(
+        &self,
+        parent: &mut LayoutObject,
+        child: &mut LayoutObject,
+        before: *mut LayoutObject,
+    ) -> bool {
+        self.inner.InsertInlineTextChild(parent, child, before)
+    }
+    fn UpdateInlineStyle(
+        &self,
+        block: &mut layout::registry::LayoutBlockFlow,
+        old_style: *const layout::registry::ComputedStyle,
+        new_style: &layout::registry::ComputedStyle,
+    ) {
+        self.inner.UpdateInlineStyle(block, old_style, new_style)
+    }
+    fn UpdateAnonymousTextCombineStyle(
+        &self,
+        child: &mut LayoutObject,
+        builder: &mut layout::registry::ComputedStyleBuilder,
+    ) {
+        self.inner.UpdateAnonymousTextCombineStyle(child, builder)
+    }
+    fn AdjustCombinedTextStyle(&self, builder: &mut layout::registry::ComputedStyleBuilder) {
+        self.inner.AdjustCombinedTextStyle(builder)
+    }
+    fn IsTextFragmentSelected(&self, text: &layout::registry::LayoutText) -> bool {
+        self.inner.IsTextFragmentSelected(text)
+    }
+    fn TextFragmentSelectionFacts(
+        &self,
+        text: &layout::registry::LayoutText,
+    ) -> layout::registry::TextFragmentSelectionFacts {
+        self.inner.TextFragmentSelectionFacts(text)
+    }
+    fn AdjustTextCombineBoundingBox(
+        &self,
+        object: &LayoutObject,
+        rect: &foundation::PhysicalRect,
+    ) -> foundation::PhysicalRect {
+        self.inner.AdjustTextCombineBoundingBox(object, rect)
+    }
+    fn RecalcTextCombineContentsInkOverflow(
+        &self,
+        object: &LayoutObject,
+        cursor: &layout::registry::InlineCursor,
+    ) -> foundation::PhysicalRect {
+        self.inner
+            .RecalcTextCombineContentsInkOverflow(object, cursor)
+    }
+}
+
+impl<T: IInlineFormattingEngine> IInlineFormattingEngine for InlineProbe<T> {
+    fn PrepareLayoutIfNeeded(&self, node: &layout::registry::InlineNode) {
+        if node.IsTextCombine() {
+            assert_eq!(
+                node.Style().GetFontDescription().Orientation(),
+                font_engine::description::FontOrientation::kHorizontal
+            );
+            self.calls.combined.fetch_add(1, Relaxed);
+        }
+        self.inner.PrepareLayoutIfNeeded(node)
+    }
+    fn ReuseLines(
+        &self,
+        node: &layout::registry::InlineNode,
+        previous: &layout::registry::PhysicalBoxFragment,
+        builder: &mut layout::registry::BoxFragmentBuilder,
+        lines_until_clamp: Option<i32>,
+    ) -> Option<layout::registry::AddPreviousItemsResult> {
+        self.inner
+            .ReuseLines(node, previous, builder, lines_until_clamp)
+    }
+    fn LayoutParagraph(
+        &self,
+        container: &mut dyn layout::registry::IInlineContainer,
+        node: &layout::registry::InlineNode,
+        scale: Option<&layout::registry::ParagraphScale>,
+    ) -> *const LayoutResult {
+        self.calls.paragraphs.fetch_add(1, Relaxed);
+        self.inner.LayoutParagraph(container, node, scale)
+    }
+    fn MeasureParagraphScale(
+        &self,
+        node: &layout::registry::InlineNode,
+        fragment: &layout::registry::PhysicalFragment,
+        width: layout::registry::LayoutUnit,
+    ) -> layout::registry::ParagraphScale {
+        self.inner.MeasureParagraphScale(node, fragment, width)
+    }
+    fn GetOffsetMapping(
+        &self,
+        block: *mut layout::registry::LayoutBlockFlow,
+    ) -> *const layout::registry::OffsetMapping {
+        self.calls.reads.fetch_add(1, Ordering::Relaxed);
+        self.inner.GetOffsetMapping(block)
+    }
+}
+
+fn inline_page(
+    context: &crate::BrowserContext,
+    calls: &Arc<Calls>,
+    nested: bool,
+    extra: i32,
+) -> Page {
+    let inline: Arc<dyn IInlineLayoutEngine> = if nested {
+        Arc::new(InlineLayoutEngine::new(Box::new(InlineProbe {
+            inner: InlineFormattingEngine,
+            calls: calls.clone(),
+            extra,
+        })))
+    } else {
+        Arc::new(InlineProbe {
+            inner: InlineLayoutEngine::default(),
+            calls: calls.clone(),
+            extra,
+        })
+    };
+    let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
+        inline: Some(inline.clone()),
+        ..Default::default()
+    });
+    assert_eq!(Arc::strong_count(&inline), 3);
+    let mut rendering = styled_engines();
+    rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
+    drop(registry);
+    assert_eq!(Arc::strong_count(&inline), 3);
+    Page::new(PageConfig::new(context, 320., 200., rendering)).unwrap()
+}
+
+#[test]
+fn inline_uses_the_same_package_contract_for_measurement_and_layout() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        for (nested, extra) in [(false, 4), (true, 7)] {
+            let calls = Arc::new(Calls::default());
+            let mut page = inline_page(&context, &calls, nested, extra);
+            let samples =
+                || [&calls.measures, &calls.layouts, &calls.paragraphs].map(|n| n.load(Relaxed));
+            for width in [41, 63] {
+                let before = samples();
+                page.ParseDocumentSource(&format!(
+                    r#"<!doctype html><div id="parent" style="width:max-content"><span><span id="child"
+                    style="display:inline-block;width:{width}px;height:12px"></span></span></div>"#
+                )).unwrap();
+                page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+                let clean = samples();
+                assert!(
+                    clean.into_iter().zip(before).all(|(a, b)| a > b),
+                    "{before:?} -> {clean:?}"
+                );
+                assert_eq!(calls.creates.load(Relaxed) > 0, !nested);
+                let parent = id(&page.state, "parent");
+                let child = id(&page.state, "child");
+                assert_eq!(
+                    geometry(&page.state, parent)[0].width,
+                    f64::from(width + extra)
+                );
+                assert_eq!(geometry(&page.state, child)[0].width, f64::from(width));
+                page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+                assert_eq!(samples(), clean);
+                page.ApplyDOMMutation(DOMMutation {
+                    mutation_type: DOMMutationType::kSetAttribute,
+                    target_node_id: child,
+                    name: "style".into(),
+                    value: format!("display:inline-block;width:{}px;height:12px", width + 10),
+                    ..Default::default()
+                })
+                .unwrap();
+                page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+                assert_eq!(
+                    geometry(&page.state, parent)[0].width,
+                    f64::from(width + 10 + extra)
+                );
+                assert!(samples()[0] > clean[0] && samples()[1] > clean[1]);
+            }
+            drop(page);
+            assert_eq!(Arc::strong_count(&calls), 1);
+        }
+    });
+}
+
+#[test]
+fn combined_digits_keep_their_horizontal_font_after_rebinding() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let calls = Arc::new(Calls::default());
+        let mut page = inline_page(&context, &calls, true, 0);
+        for (mode, combine, expected) in [
+            ("horizontal-tb", "all", false),
+            ("vertical-rl", "all", true),
+            ("vertical-rl", "none", false),
+            ("vertical-lr", "all", true),
+        ] {
+            let before = calls.combined.load(Relaxed);
+            page.ParseDocumentSource(&format!(
+                r#"<!doctype html><div style="writing-mode:{mode};height:100px"><span
+                style="text-combine-upright:{combine}">42</span></div>"#
+            ))
+            .unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            assert_eq!(
+                calls.combined.load(Relaxed) > before,
+                expected,
+                "{mode} {combine}"
+            );
+        }
+    });
+}
+
+fn read_mapping(page: &Page) {
+    let main = main_document(&page.state);
+    let text = {
+        let owner = main.engines.document.borrow();
+        let doc = owner.GetDocument();
+        (0..doc.NodeCount())
+            .map(|i| doc.Node(i))
+            .find(|node| node.Data() == "hello")
+            .unwrap()
+            .Id()
+    };
+    // As in Page::Dispatch, a lazy editing query may allocate a mapping.
+    let mut heap = foundation::LayoutHeapScope::new();
+    heap.DeferCollection();
+    let _lease = page.LeaseLayoutDocument().unwrap();
+    let layout = page.TryGetLayoutEngine().unwrap();
+    let query = layout.Query();
+    let node = query.Output().unwrap().Node(text).unwrap();
+    assert!(node.EditingFindMapping().is_some());
+}
+
+#[test]
+fn editing_uses_the_document_inline_engine_after_another_page_ran_layout() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let create = |nested| {
+            let calls = Arc::new(Calls::default());
+            let mut page = inline_page(&context, &calls, nested, 0);
+            page.ParseDocumentSource("<!doctype html><p>hello</p>")
+                .unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            (page, calls)
+        };
+        let (first, a) = create(false);
+        let (second, b) = create(true);
+        for (page, own, other) in [(&first, &a, &b), (&second, &b, &a)] {
+            let initial = own.reads.load(Relaxed);
+            let untouched = other.reads.load(Relaxed);
+            read_mapping(page);
+            assert!(own.reads.load(Relaxed) > initial);
+            assert_eq!(other.reads.load(Relaxed), untouched);
+        }
+        drop((first, second));
+        assert_eq!(Arc::strong_count(&a), 1);
+        assert_eq!(Arc::strong_count(&b), 1);
+    });
+}
+
+#[test]
+#[should_panic(expected = "inline formatting and object construction must share the same engine")]
+fn inline_rejects_unrelated_object_ownership() {
+    let mut registry = layout::CreateLayoutRegistry(Default::default());
+    registry.objects.inline = Some(Arc::new(InlineLayoutEngine::default()));
+    let _ = layout::LayoutEngine::new(&registry);
+}

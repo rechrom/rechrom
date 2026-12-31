@@ -1,0 +1,12 @@
+[package]
+name = "replaced_layout"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+browser_tracing = { path = "../../base/tracing" }
+foundation = { path = "../../base/foundation" }
+image_resource = { path = "../../base/image_resource" }
+layout_base = { path = "../layout_base", features = ["translation_in_progress"] }
+layout_geometry = { path = "../layout_geometry" }
+layout_style = { path = "../layout_style" }

@@ -143,10 +143,9 @@ impl LayoutObject {
     pub fn SubtreeDidChange(&mut self) {
         self.CheckIsNotDestroyed();
         if self.IsListItem() {
-            let engine = unsafe { self.FactorySet().as_ref() }
-                .and_then(|set| set.list.as_deref())
+            let factories = unsafe { self.FactorySet().as_ref() }
                 .expect("list object retains its factory");
-            engine.SubtreeDidChange(self);
+            factories.List().SubtreeDidChange(self);
         }
     }
 

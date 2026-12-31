@@ -26,6 +26,7 @@ fn manifest_section_value<'a>(contents: &'a str, section: &str, key: &str) -> Op
 
 fn is_performance_owner(name: &str) -> bool {
     name.starts_with("layout_algo_")
+        || matches!(name, "fieldset_layout" | "form_controls" | "list_markers" | "float_placement" | "shape_outside" | "out_of_flow" | "inline_layout" | "inline_formatting" | "block_layout" | "block_flow" | "multicol_layout" | "column_content" | "flex_layout" | "grid_layout" | "replaced_layout" | "table_layout" | "table_row" | "table_section")
 }
 
 fn rust_sources(directory: &Path, output: &mut Vec<PathBuf>) {
@@ -75,9 +76,7 @@ fn lifecycle_trace_names_are_declared_only_by_their_owner_package() {
         let relative = source.strip_prefix(root).expect("relative Layout source");
         let contents = std::fs::read_to_string(&source).expect("read Layout source");
         for (owner, allowed) in owners {
-            if contents.contains(&format!("\"{owner}."))
-                && !relative.starts_with(allowed)
-            {
+            if contents.contains(&format!("\"{owner}.")) && !relative.starts_with(allowed) {
                 violations.push(format!(
                     "{} declares {owner} trace names",
                     relative.display()
@@ -103,27 +102,25 @@ fn algorithm_trace_names_are_declared_only_by_their_owner_package() {
     for source in sources {
         let relative = source.strip_prefix(root).expect("relative Layout source");
         let contents = std::fs::read_to_string(&source).expect("read Layout source");
+        let package = source
+            .ancestors()
+            .find(|path| path.join("Cargo.toml").is_file())
+            .and_then(Path::file_name)
+            .and_then(|name| name.to_str());
         for line in contents.lines() {
-            let mut remainder = line;
-            while let Some(start) = remainder.find("\"layout_algo_") {
-                let literal_start = &remainder[start + 1..];
-                let Some(end) = literal_start.find('"') else {
-                    break;
-                };
-                let literal = &literal_start[..end];
-                remainder = &literal_start[end + 1..];
+            for literal in line.split('"').skip(1).step_by(2) {
                 let Some((owner, _)) = literal.split_once('.') else {
                     continue;
                 };
                 // Source paths in ownership-contract fixtures can start with an
                 // algorithm package name as well. They are not trace literals.
-                if owner.contains('/') {
+                if !is_performance_owner(owner) || owner.contains('/') {
                     continue;
                 }
                 if owner.ends_with("_test") {
                     continue;
                 }
-                if !root.join(owner).is_dir() || !relative.starts_with(Path::new(owner)) {
+                if package != Some(owner) {
                     violations.push(format!(
                         "{} declares {owner} trace names",
                         relative.display()
@@ -144,33 +141,39 @@ fn performance_owner_identity_matches_directory_and_dependency_key() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("layout package root");
-    let mut owners = Vec::new();
+    let mut pending = vec![root.to_owned()];
     let mut manifests = Vec::new();
-    for entry in std::fs::read_dir(root).expect("read Layout package directory") {
-        let entry = entry.expect("read Layout package entry");
-        let path = entry.path();
-        if !path.is_dir() || !path.join("Cargo.toml").is_file() {
-            continue;
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(dir).expect("read Layout package directory") {
+            let path = entry.expect("read Layout package entry").path();
+            if !path.is_dir() || path.ends_with("target") {
+                continue;
+            }
+            if path.join("Cargo.toml").is_file() {
+                manifests.push(path.join("Cargo.toml"));
+            } else {
+                pending.push(path);
+            }
         }
-        let name = path
-            .file_name()
-            .expect("package directory name")
-            .to_string_lossy()
-            .into_owned();
-        if is_performance_owner(&name) {
-            owners.push(name);
-        }
-        manifests.push(path.join("Cargo.toml"));
     }
-    owners.sort();
+    manifests.sort();
 
     let mut violations = Vec::new();
-    for owner in &owners {
-        let manifest_path = root.join(owner).join("Cargo.toml");
+    for manifest_path in &manifests {
+        let owner = manifest_path
+            .parent()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap();
+        if !is_performance_owner(owner) {
+            continue;
+        }
         let contents =
-            std::fs::read_to_string(&manifest_path).expect("read performance owner manifest");
+            std::fs::read_to_string(manifest_path).expect("read performance owner manifest");
         let package_name = manifest_section_value(&contents, "package", "name");
-        if package_name != Some(owner.as_str()) {
+        if package_name != Some(owner) {
             violations.push(format!(
                 "{owner}/Cargo.toml declares package {package_name:?}"
             ));

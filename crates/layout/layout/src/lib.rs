@@ -56,8 +56,9 @@ pub mod registry {
         ILayoutPointerEngine, LayoutPointerEngine,
         ILayoutSelectionEngine, LayoutSelectionEngine,
         ILayoutScrollEngine, LayoutScrollEngine,
-        ILayoutIntersectionEngine, LayoutIntersectionEngine,
+        ILayoutIntersectionEngine,
     };
+    pub use intersection_geometry::LayoutIntersectionEngine;
     pub use layout_base::layout_engine::{
         ILayoutPaintEngine, LayoutPaintEngine, LayoutPaintPass,
         ILayoutPublicationEngine, LayoutPublicationEngine, LayoutPublication,
@@ -68,17 +69,17 @@ pub mod registry {
         layout_algorithm::LayoutAlgorithmParams,
         exclusions::exclusion_space::ExclusionSpace,
         layout_algorithm_set::{
-            BlockAlgorithm, BlockLayoutParams, BlockMeasureParams, FloatShapeUpdate,
-            IFloatLayoutEngine, ILayoutAlgorithmEngine, IOutOfFlowLayoutEngine,
+            BlockAlgorithm, BlockLayoutParams, BlockMeasureParams,
+            ILayoutAlgorithmEngine, IMulticolLayoutEngine,
             IInlineContainer, InlineChildLayoutContext, ParagraphScale,
-            IBlockLayoutEngine, IInlineFormattingEngine, ITableLayoutEngine, IReplacedLayoutEngine,
+            IBlockLayoutEngine, IInlineLayoutEngine, IInlineFormattingEngine, ITableLayoutEngine, IReplacedLayoutEngine,
             IGridLanesLayoutEngine, IMathMLLayoutEngine, IFragmentationEngine,
             InlineAlgorithm, InlineLayoutParams, InlineMeasureParams, LayoutAlgorithmSet,
         },
         algorithm_forward::{GridItems, GridLanesSizingSubtreeRequest, GridLanesSubgriddedItemsRequest},
         block_node::BlockNode, constraint_space::ConstraintSpace,
         inline_node::InlineNode, layout_block_flow::LayoutBlockFlow,
-        layout_input_node::LayoutInputNode, table_node::TableNode,
+        layout_input::LiveNode, layout_input_node::LayoutInputNode, table_node::TableNode,
         layout_box_model_object::LayoutBoxModelObject, layout_input::{SvgShapeData, SvgImagePaintData},
         layout_object_builder::{LayoutObjectTree, PaintInputUpdate, PaintResourceFacts},
         svg_character_data::SvgCharacterData,
@@ -95,12 +96,14 @@ pub mod registry {
         unpositioned_float::UnpositionedFloat,
         layout_block::LayoutBlock,
         layout_input_node::MinMaxSizesFloatInput,
-        layout_object::LayoutObject,
+        layout_object::{BoxQuadType, LayoutObject, StyleChangeContext},
+        layout_object_child_list::LayoutObjectChildList,
+        map_coordinates_flags::MapCoordinatesFlags,
         layout_object_factory_set::{
             AnonymousLayoutBlockFactory, IAnonymousLayoutBlockFactory, ILayoutObjectFactory,
-            IAnonymousLayoutObjectFactory, IColumnSpannerEngine, ICustomLayoutObjectEngine,
-            IFieldsetLayout, IFlexLayoutObjectEngine, IGridLayoutObjectEngine, IInnerEditorLayout,
-            IInlineLayoutObjectEngine, ISvgLayoutTree, ITableLayoutObjectEngine,
+            IAnonymousLayoutObjectFactory, ICustomLayoutObjectEngine,
+            IFieldsetLayoutEngine, IFlexLayoutEngine, IGridLayoutEngine, IInnerEditorLayout,
+            IInlineLayoutObjectEngine, IOutOfFlowLayoutEngine, ISvgLayoutTree, ITableLayoutObjectEngine,
             TextFragmentSelectionFacts,
             IFormLayoutEngine, IListLayoutEngine, IReplacedLayoutObjectFactory, ReplacedImageResourceFacts,
             LayoutObjectCreation, LayoutObjectFactory, LayoutObjectFactorySet,
@@ -119,9 +122,11 @@ pub mod registry {
         SvgLayoutEngine, SvgTextAttributesEngine, SvgTextLayoutEngine,
     };
     pub use layout_base::{block_break_token::BlockBreakToken, offset_mapping::OffsetMapping, physical_box_fragment::PhysicalBoxFragment};
-    pub use layout_geometry::geometry::box_strut::BoxStrut;
+    pub use layout_geometry::geometry::box_strut::{BoxStrut, PhysicalBoxStrut};
+    pub use layout_style::style::style_difference::StyleDifference;
     pub use layout_style::style::natural_sizing_info::PhysicalNaturalSizingInfo;
     pub use layout_base::box_fragment_builder::BoxFragmentBuilder;
+    pub use layout_geometry::geometry::logical_rect::LogicalRect;
     pub use layout_geometry::geometry::logical_size::LogicalSize;
     pub use foundation::LayoutUnit;
     pub use layout_base::algorithm_data::{
@@ -135,21 +140,43 @@ pub mod registry {
         shape_path_measure::{IPathMeasure, IPathMeasureEngine, PathMeasureEngine},
     };
     pub use layout_base::layout_registry::LayoutRegistry;
-    pub use layout_algo_block::registration::Register as RegisterBlock;
-    pub use layout_algo_multicol::registration::Register as RegisterMulticol;
-    pub use layout_algo_flex::registration::Register as RegisterFlex;
-    pub use layout_algo_grid::registration::Register as RegisterGrid;
-    pub use layout_algo_table::registration::Register as RegisterTable;
-    pub use layout_algo_float::registration::Register as RegisterFloat;
-    pub use layout_algo_forms::registration::Register as RegisterForms;
-    pub use layout_algo_replaced::registration::Register as RegisterReplaced;
-    pub use layout_algo_list::registration::Register as RegisterList;
+    pub use block_layout::{BlockFlowEngine, BlockLayoutEngine, Register as RegisterBlock};
+    pub use multicol_layout::{ColumnContentEngine, MulticolLayoutEngine, Register as RegisterMulticol};
+    pub use flex_layout::{Register as RegisterFlex, FlexLayoutEngine};
+    pub use grid_layout::{Register as RegisterGrid, GridLayoutEngine};
+    pub use table_layout::{Register as RegisterTable, TableLayoutEngine, TableRowEngine, TableSectionEngine};
+    pub use float_placement::{
+        FloatPlacementEngine, FloatShapeUpdate, IFloatPlacementEngine, IShapeOutsideEngine,
+        Register as RegisterFloat, ShapeOutsideEngine,
+    };
+    pub use form_controls::{FormLayoutEngine, Register as RegisterForms};
+    pub use fieldset_layout::{FieldsetLayoutEngine, Register as RegisterFieldset};
+    pub use replaced_layout::{Register as RegisterReplaced, ReplacedLayoutEngine};
+    pub use list_markers::{ListLayoutEngine, Register as RegisterList};
 
     #[cfg(feature = "inline_layout")]
-    pub use layout_algo_inline::registration::Register as RegisterInline;
+    pub use inline_layout::{InlineFormattingEngine, InlineLayoutEngine};
+
+    /// Store two views of the same inline engine, including in a host
+    /// built without the default implementation.
+    pub fn RegisterInline(
+        registry: &mut LayoutRegistry,
+        engine: std::sync::Arc<dyn IInlineLayoutEngine>,
+    ) {
+        registry.objects.inline = Some(engine.clone());
+        registry.algorithms.inline = Some(engine);
+    }
 
     #[cfg(feature = "inline_layout")]
-    pub use layout_algo_out_of_flow::registration::Register as RegisterOutOfFlow;
+    pub use out_of_flow::OutOfFlowLayoutEngine;
+
+    /// Install a positioning service independently of the bundled Inline engine.
+    pub fn RegisterOutOfFlow(
+        registry: &mut LayoutRegistry,
+        engine: std::sync::Arc<dyn IOutOfFlowLayoutEngine>,
+    ) {
+        registry.objects.out_of_flow = Some(engine);
+    }
 }
 
 /// The `Apply` inputs: boundary-3 mutations and the family commands they carry.
@@ -487,7 +514,7 @@ pub mod object {
 /// [`LayoutEngine`], the topic modules and the [`queries`] views.
 #[doc(hidden)]
 pub mod testing {
-    pub use layout_algo_grid::layout_grid::LayoutGrid;
+    pub use grid_layout::LayoutGrid;
     // The base boundary steps of one layout pass, for fixtures that lay out
     // a subtree by hand.
     pub use layout_base::internal::boundary::input::PrepareConstraints;
@@ -526,12 +553,42 @@ pub mod testing {
     }
 }
 
-/// Optional layout capabilities. The embedding supplies geometry services
+/// Block layout and optional layout capabilities. The embedding supplies geometry services
 /// so Layout can use them without depending on the paint implementation.
 #[derive(Clone)]
 pub struct LayoutOptions {
+    /// Required for the root, ordinary blocks and simplified layout attempts.
+    pub block: std::sync::Arc<dyn registry::IBlockLayoutEngine>,
+    /// One instance creates inline objects, formats lines and serves editing queries.
+    pub inline: Option<std::sync::Arc<dyn registry::IInlineLayoutEngine>>,
+    /// Each query service is optional. Omission leaves the resident tree
+    /// available for geometry and does not install a fallback implementation.
+    pub pointer: Option<std::sync::Arc<dyn registry::ILayoutPointerEngine>>,
+    pub selection: Option<std::sync::Arc<dyn registry::ILayoutSelectionEngine>>,
+    pub scroll: Option<std::sync::Arc<dyn registry::ILayoutScrollEngine>>,
+    pub intersection: Option<std::sync::Arc<dyn registry::ILayoutIntersectionEngine>>,
     /// None leaves only geometry. The default includes PrePaint publication.
     pub paint: Option<std::sync::Arc<dyn registry::ILayoutPaintEngine>>,
+    /// One multicol engine owns intrinsic widths, column layout and spanner invalidation.
+    pub multicol: Option<std::sync::Arc<dyn registry::IMulticolLayoutEngine>>,
+    /// One instance creates flex boxes, measures them and lays them out.
+    pub flex: Option<std::sync::Arc<dyn registry::IFlexLayoutEngine>>,
+    /// One instance creates grid boxes, measures them and lays them out.
+    pub grid: Option<std::sync::Arc<dyn registry::IGridLayoutEngine>>,
+    /// Absolute and fixed positioning. None rejects pending positioning work.
+    pub out_of_flow: Option<std::sync::Arc<dyn registry::IOutOfFlowLayoutEngine>>,
+    /// Float placement and its optional CSS shape-outside engine.
+    pub floats: Option<std::sync::Arc<dyn registry::IFloatPlacementEngine>>,
+    /// List items, their markers and the ordinals read by editing.
+    pub list: Option<std::sync::Arc<dyn registry::IListLayoutEngine>>,
+    /// Text controls, their inner editors and intrinsic control sizes.
+    pub forms: Option<std::sync::Arc<dyn registry::IFormLayoutEngine>>,
+    /// Fieldset boxes, legend placement, measurement and layout.
+    pub fieldset: Option<std::sync::Arc<dyn registry::IFieldsetLayoutEngine>>,
+    /// One instance creates replaced boxes and owns their resource updates and sizing.
+    pub replaced: Option<std::sync::Arc<dyn registry::IReplacedLayoutEngine>>,
+    /// One table instance supplies the object factory, sizing, row and section algorithms.
+    pub table: Option<std::sync::Arc<dyn registry::ITableLayoutEngine>>,
     /// An assembled SVG engine. None leaves the SVG object slot absent.
     pub svg: Option<std::sync::Arc<dyn registry::ISvgLayoutEngine>>,
     /// Host instances for compiled shape coverage and motion path measurement.
@@ -541,7 +598,29 @@ pub struct LayoutOptions {
 impl Default for LayoutOptions {
     fn default() -> Self {
         Self {
+            block: std::sync::Arc::new(registry::BlockLayoutEngine::default()),
+            #[cfg(feature = "inline_layout")]
+            inline: Some(std::sync::Arc::new(registry::InlineLayoutEngine::default())),
+            #[cfg(not(feature = "inline_layout"))]
+            inline: None,
+            pointer: Some(std::sync::Arc::new(registry::LayoutPointerEngine)),
+            selection: Some(std::sync::Arc::new(registry::LayoutSelectionEngine)),
+            scroll: Some(std::sync::Arc::new(registry::LayoutScrollEngine)),
+            intersection: Some(std::sync::Arc::new(registry::LayoutIntersectionEngine)),
             paint: Some(std::sync::Arc::new(registry::LayoutPaintEngine::default())),
+            multicol: Some(std::sync::Arc::new(registry::MulticolLayoutEngine::default())),
+            flex: Some(std::sync::Arc::new(registry::FlexLayoutEngine)),
+            grid: Some(std::sync::Arc::new(registry::GridLayoutEngine)),
+            #[cfg(feature = "inline_layout")]
+            out_of_flow: Some(std::sync::Arc::new(registry::OutOfFlowLayoutEngine)),
+            #[cfg(not(feature = "inline_layout"))]
+            out_of_flow: None,
+            floats: Some(std::sync::Arc::new(registry::FloatPlacementEngine::default())),
+            list: Some(std::sync::Arc::new(registry::ListLayoutEngine)),
+            forms: Some(std::sync::Arc::new(registry::FormLayoutEngine)),
+            fieldset: Some(std::sync::Arc::new(registry::FieldsetLayoutEngine)),
+            replaced: Some(std::sync::Arc::new(registry::ReplacedLayoutEngine)),
+            table: Some(std::sync::Arc::new(registry::TableLayoutEngine::default())),
             svg: None,
             geometry: Default::default(),
         }
@@ -556,47 +635,66 @@ impl Default for LayoutOptions {
 /// Registration order (a later registration may overwrite a slot an earlier
 /// one filled, so the order is part of the contract):
 ///
-/// 1. `layout_algo_block::registration::Register`
-/// 2. `layout_algo_multicol::registration::Register`
-/// 3. `layout_algo_flex::registration::Register`
-/// 4. `layout_algo_grid::registration::Register`
-/// 5. `layout_algo_table::registration::Register`
-/// 6. `layout_algo_float::registration::Register`
-/// 7. `layout_algo_forms::registration::Register`
-/// 8. `layout_algo_replaced::registration::Register`
-/// 9. `layout_algo_list::registration::Register`
+/// 1. the required `IBlockLayoutEngine` instance
+/// 2. the optional `IMulticolLayoutEngine` instance
+/// 3. the optional `IFlexLayoutEngine` instance
+/// 4. the optional `IGridLayoutEngine` instance
+/// 5. the optional `ITableLayoutEngine` instance
+/// 6. the optional `IFloatPlacementEngine` and its selected shape engine
+/// 7. the optional `IFormLayoutEngine` and `IFieldsetLayoutEngine` instances
+/// 8. the optional `IReplacedLayoutEngine` instance
+/// 9. the optional `IListLayoutEngine` instance
 /// 10. the embedding's optional `ISvgLayoutEngine` instance
 /// 11. the embedding's geometry services
-/// 12. only with feature `inline_layout`: `layout_algo_inline`'s
-///     `registration::Register` (the `layout_algo_inline` crate), then
-///     `layout_algo_out_of_flow::registration::Register`
+/// 12. the optional `IInlineLayoutEngine` instance
+/// 13. the optional `IOutOfFlowLayoutEngine` instance
 ///
 /// Layout owns its environment, constraint and tree preparation, and result
 /// leases. The selected paint engine supplies the PrePaint work.
 pub fn CreateLayoutRegistry(options: LayoutOptions) -> LayoutRegistry {
     let mut registry = LayoutRegistry {
-        pointer: Some(std::sync::Arc::new(registry::LayoutPointerEngine)),
-        selection: Some(std::sync::Arc::new(registry::LayoutSelectionEngine)),
-        scroll: Some(std::sync::Arc::new(registry::LayoutScrollEngine)),
-        intersection: Some(std::sync::Arc::new(registry::LayoutIntersectionEngine)),
+        pointer: options.pointer,
+        selection: options.selection,
+        scroll: options.scroll,
+        intersection: options.intersection,
         paint: options.paint,
         ..Default::default()
     };
-    registry::RegisterBlock(&mut registry);
-    registry::RegisterMulticol(&mut registry);
-    registry::RegisterFlex(&mut registry);
-    registry::RegisterGrid(&mut registry);
-    registry::RegisterTable(&mut registry);
-    registry::RegisterFloat(&mut registry);
-    registry::RegisterForms(&mut registry);
-    registry::RegisterReplaced(&mut registry);
-    registry::RegisterList(&mut registry);
+    registry::RegisterBlock(&mut registry, options.block);
+    if let Some(multicol) = options.multicol {
+        registry::RegisterMulticol(&mut registry, multicol);
+    }
+    if let Some(flex) = options.flex {
+        registry::RegisterFlex(&mut registry, flex);
+    }
+    if let Some(grid) = options.grid {
+        registry::RegisterGrid(&mut registry, grid);
+    }
+    if let Some(table) = options.table {
+        registry::RegisterTable(&mut registry, table);
+    }
+    if let Some(floats) = options.floats {
+        registry::RegisterFloat(&mut registry, floats);
+    }
+    if let Some(forms) = options.forms {
+        registry::RegisterForms(&mut registry, forms);
+    }
+    if let Some(fieldset) = options.fieldset {
+        registry::RegisterFieldset(&mut registry, fieldset);
+    }
+    if let Some(replaced) = options.replaced {
+        registry::RegisterReplaced(&mut registry, replaced);
+    }
+    if let Some(list) = options.list {
+        registry::RegisterList(&mut registry, list);
+    }
     registry.objects.svg = options.svg;
     registry.geometry = options.geometry;
-    #[cfg(feature = "inline_layout")]
-    {
-        registry::RegisterInline(&mut registry);
-        registry::RegisterOutOfFlow(&mut registry);
+    if let Some(inline) = options.inline {
+        registry::RegisterInline(&mut registry, inline);
+    }
+    if let Some(engine) = options.out_of_flow {
+        registry::RegisterOutOfFlow(&mut registry, engine);
     }
     registry
 }

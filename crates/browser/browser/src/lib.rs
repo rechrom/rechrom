@@ -207,23 +207,24 @@ pub use document_engines::CreateLayoutRegistry;
 
 #[cfg(test)]
 #[test]
-fn installed_layout_algorithms_keep_their_performance_owner() {
+fn installed_layout_packages_keep_their_performance_owner() {
     let registry = CreateLayoutRegistry();
     let algorithms = &registry.algorithms;
     let objects = &registry.objects;
     let entries = [
-        (algorithms.block.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_block"),
-        (algorithms.flex.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_flex"),
-        (algorithms.grid.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_grid"),
-        (algorithms.table.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_table"),
-        (algorithms.table_row.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_table"),
-        (algorithms.table_section.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_table"),
-        (algorithms.replaced.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_replaced"),
-        (algorithms.fieldset.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_forms"),
-        (algorithms.multicol.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_multicol"),
-        (algorithms.float.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_float"),
-        (objects.list.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_list"),
-        (objects.forms.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_forms"),
+        (algorithms.block.as_deref().map(|e| e.PerformanceOwner()), "block_layout"),
+        (algorithms.flex.as_deref().map(|e| e.PerformanceOwner()), "flex_layout"),
+        (algorithms.grid.as_deref().map(|e| e.PerformanceOwner()), "grid_layout"),
+        (algorithms.table.as_deref().map(|e| e.PerformanceOwner()), "table_layout"),
+        (algorithms.table.as_deref().map(|e| e.Row().PerformanceOwner()), "table_row"),
+        (algorithms.table.as_deref().map(|e| e.Section().PerformanceOwner()), "table_section"),
+        (algorithms.replaced.as_deref().map(|e| e.PerformanceOwner()), "replaced_layout"),
+        (algorithms.fieldset.as_deref().map(|e| e.PerformanceOwner()), "fieldset_layout"),
+        (algorithms.multicol.as_deref().map(|e| e.PerformanceOwner()), "multicol_layout"),
+        (objects.floats.as_deref().map(|e| e.PerformanceOwner()), "float_placement"),
+        (objects.floats.as_deref().and_then(|e| e.ShapeOutside()).map(|e| e.PerformanceOwner()), "shape_outside"),
+        (objects.list.as_deref().map(|e| e.PerformanceOwner()), "list_markers"),
+        (objects.forms.as_deref().map(|e| e.PerformanceOwner()), "form_controls"),
     ];
     if foundation::WEB_MODULES.svg.is_some() {
         assert_eq!(objects.svg.as_ref().unwrap().PerformanceOwner(), "layout_algo_svg");
@@ -235,8 +236,8 @@ fn installed_layout_algorithms_keep_their_performance_owner() {
     }
     #[cfg(feature = "inline_layout")]
     for (actual, expected) in [
-        (algorithms.inline.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_inline"),
-        (algorithms.out_of_flow.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_out_of_flow"),
+        (objects.out_of_flow.as_deref().map(|e| e.PerformanceOwner()), "out_of_flow"),
+        (algorithms.inline.as_deref().map(|e| e.PerformanceOwner()), "inline_layout"),
     ] {
         assert_eq!(actual, Some(expected));
     }

@@ -162,66 +162,6 @@ fn SelectDisplayedText(document: &Document, index: usize) -> String {
             trim(&text)
         })
 }
-// cpp: dom_to_layout/layout_object_tree_builder.cc:806-851
-fn DefaultListMarkerText(document: &Document, index: usize, style: &StyleComputedStyle) -> String {
-    let style_name = unsafe { style.ListStyleType().Get().as_ref() }
-        .filter(|style| style.IsCounterStyle())
-        .map(|style| style.GetCounterStyleName().Utf8())
-        .unwrap_or_else(|| "none".into());
-    match style_name.as_str() {
-        "none" => return String::new(),
-        "circle" => return "○ ".into(),
-        "square" => return "■ ".into(),
-        "disc" => return "• ".into(),
-        _ => {}
-    }
-    let Some(parent) = document
-        .Node(index)
-        .Parent()
-        .filter(|&p| document.Node(p).IsHTMLElement("ol"))
-    else {
-        return "1. ".into();
-    };
-    let list = document.Node(parent);
-    let reversed = attribute(list, "reversed").is_some();
-    let mut value = attribute_integer(list, "start").unwrap_or_else(|| {
-        if reversed {
-            list.Children()
-                .iter()
-                .filter(|&&i| document.Node(i).IsHTMLElement("li"))
-                .count() as i32
-        } else {
-            1
-        }
-    });
-    let step = if reversed { -1 } else { 1 };
-    for &child in list.Children() {
-        let node = document.Node(child);
-        if !node.IsHTMLElement("li") {
-            continue;
-        }
-        if let Some(explicit) = attribute_integer(node, "value") {
-            value = explicit;
-        }
-        if child == index {
-            if matches!(style_name.as_str(), "lower-alpha" | "lower-latin") {
-                let mut marker = String::new();
-                let mut current = value;
-                while current > 0 {
-                    current -= 1;
-                    marker.insert(0, (b'a' + (current % 26) as u8) as char);
-                    current /= 26;
-                }
-                if !marker.is_empty() {
-                    return format!("{marker}. ");
-                }
-            }
-            return format!("{value}. ");
-        }
-        value = value.wrapping_add(step);
-    }
-    format!("{value}. ")
-}
 // Author shadow attachment consumes DOM's single active flat-tree view. UA
 // controls still have specialized owners below (source file nodes, synthesized
 // editor/slider/menu, and host-painted meter/progress). Preserve that existing
@@ -570,7 +510,6 @@ fn AppendInitialLetter(
 struct MarkerObjectBits {
     box_bit: u64,
     text_bit: u64,
-    suffix_bit: u64,
     image_bit: u64,
 }
 
@@ -588,6 +527,9 @@ fn AppendListMarker(
     name: &str,
     bits: MarkerObjectBits,
 ) {
+    if !item_style.IsDisplayListItem() {
+        return;
+    }
     let pseudo_style =
         marker_pseudo.and_then(|pseudo| unsafe { pseudo.computed_style_owner.Get().as_ref() });
     let marker_has_custom_content =
@@ -607,16 +549,14 @@ fn AppendListMarker(
     let marker_text = if marker_has_custom_content {
         marker_pseudo.map_or_else(String::new, |pseudo| pseudo.text.clone())
     } else {
-        DefaultListMarkerText(document, originating_index, marker_style)
+        // Use the installed list service before the generated text child
+        // exists. The originating node is borrowed only during attachment.
+        unsafe { &*parent }.ListLayout().MarkerText(
+            document.LiveNodeAt(originating_index),
+            marker_style,
+        )
     };
-    if !matches!(
-        item_style.Display(),
-        style_values::EDisplay::kListItem
-            | style_values::EDisplay::kInlineListItem
-            | style_values::EDisplay::kFlowRootListItem
-            | style_values::EDisplay::kInlineFlowRootListItem
-    ) || (!marker_has_custom_content && marker_image.is_none() && marker_text.is_empty())
-    {
+    if !marker_has_custom_content && marker_image.is_none() && marker_text.is_empty() {
         return;
     }
     let replaced_image_shader = None;
@@ -711,43 +651,16 @@ fn AppendListMarker(
                     format!("{name}-image"),
                 );
             } else {
-                let marker_type = unsafe { marker_style.ListStyleType().Get().as_ref() }
-                    .filter(|style| style.IsCounterStyle())
-                    .map(|style| style.GetCounterStyleName().Utf8());
-                let symbol = marker_type
-                    .as_ref()
-                    .is_some_and(|name| matches!(name.as_str(), "disc" | "circle" | "square"));
-                if symbol && marker_text.ends_with(' ') {
-                    tree.AddText(
-                        unsafe { &mut *marker },
-                        id | bits.text_bit,
-                        marker_text[..marker_text.len() - 1].into(),
-                        format!("{name}-symbol"),
-                        true,
-                    );
-                    let mut suffix_builder = ComputedStyleBuilder::from_style(marker_style);
-                    suffix_builder.SetWidth(&foundation::Length::Fixed(12.0));
-                    suffix_builder.SetHeight(&foundation::Length::Fixed(0.0));
-                    let suffix = suffix_builder.TakeStyle();
-                    tree.AddBoxFromStyle(
-                        unsafe { &mut *marker },
-                        id | bits.suffix_bit,
-                        unsafe { &*suffix },
-                        &resources,
-                        None,
-                        format!("{name}-suffix"),
-                        NodeKind::kBox,
-                        true,
-                    );
-                } else {
-                    tree.AddText(
-                        unsafe { &mut *marker },
-                        id | bits.text_bit,
-                        marker_text,
-                        format!("{name}-text"),
-                        true,
-                    );
-                }
+                // core/layout/list/list_marker.cc:147-157,180-195,297-330.
+                // The prefix, symbol and suffix belong to a single text child.
+                // A separate box would repeat the marker's logical margins.
+                tree.AddText(
+                    unsafe { &mut *marker },
+                    id | bits.text_bit,
+                    marker_text,
+                    format!("{name}-text"),
+                    true,
+                );
             }
         },
     );
@@ -887,14 +800,12 @@ fn AppendPseudoElement(
                 MarkerObjectBits {
                     box_bit: 1 << 59,
                     text_bit: 1 << 57,
-                    suffix_bit: 1 << 55,
                     image_bit: 1 << 53,
                 }
             } else {
                 MarkerObjectBits {
                     box_bit: 1 << 58,
                     text_bit: 1 << 56,
-                    suffix_bit: 1 << 54,
                     image_bit: 1 << 52,
                 }
             },
@@ -1769,7 +1680,6 @@ fn AppendSelectedChildren<'a>(
             MarkerObjectBits {
                 box_bit: 1 << 63,
                 text_bit: 1 << 62,
-                suffix_bit: 1 << 61,
                 image_bit: 1 << 60,
             },
         );

@@ -216,7 +216,8 @@ impl LayoutEngine {
 /// (drag_controller.cc DraggableNode, DragImageForNode / bounding boxes).
 impl crate::layout_engine::LayoutOutput<'_> {
     pub fn MouseCoordinateLayout(&self, id: u64) -> Option<NativeMouseCoordinateLayout> {
-        NativeMouseCoordinateLayout::new(self.engine.GetLayoutTree()?.OutputNode(id)? as *const _ as *mut LayoutObject)
+        let (engine, pass) = self.engine.PointerEngine()?;
+        engine.MouseCoordinateLayout(pass, id)
     }
     /// mouse_event.cc:479-522. Borrow the same resident pass as the
     /// target lookup, including its current scroll and transform state.
@@ -230,8 +231,9 @@ impl crate::layout_engine::LayoutOutput<'_> {
         &self,
         object: &NativeMouseCoordinateLayout,
     ) -> gfx::Rect {
-        let _scope = self.engine.NativeScrollPassScope();
-        object.object().AbsoluteBoundingBoxRectIncludingDescendants()
+        self.engine.PointerEngine().map_or_else(Default::default, |(engine, pass)| {
+            engine.AbsoluteBoundingBoxIncludingDescendants(pass, object)
+        })
     }
 }
 

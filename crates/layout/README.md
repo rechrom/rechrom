@@ -313,14 +313,42 @@ old `layoutng_*` source-package names at the repository boundary.
   LayoutObject regular/first-line fallback validity admission is likewise owned
   by `layout_object_font_validity.rs`, giving stale-font cache misses a
   reuse-qualified sampling frame without per-object trace events.
-- `layout_base/src/engine/` holds the core `LayoutEngine`'s method families,
+- `layout_base/src/layout_engine/engine/` holds the core `LayoutEngine`'s method families,
   one directory per family (`scroll`, `pointer`, `selection`, `form_control`,
   `observers`, `frame_view`, `event_registry`, `hit_test`), matching the
   facade's `layout::queries::<family>` views and `LayoutMutation` family
   variants. The module is a child of `layout_engine`, re-exported as
   `layout_base::engine`, so the families keep the engine's private state;
   files that extend `LayoutNode` are declared from `layout_output.rs`.
-- `layout_algo_*` owns concrete formatting and replaced-content algorithms.
+- [`intersection_geometry`](intersection_geometry/src/lib.rs) implements the
+  observer query on the borrowed tree. Its flat modules cover
+  [bounds](intersection_geometry/src/bounds.rs),
+  [clipping](intersection_geometry/src/clip.rs),
+  [observation](intersection_geometry/src/observer.rs) and
+  [scroll thresholds](intersection_geometry/src/scroll.rs).
+  Its contract and call scopes live in `layout_base/src/layout_engine/queries.rs`.
+  Query packages depend only on the base and shared roots.
+- [Grid](grid_layout/src/lib.rs) and [Flex](flex_layout/src/lib.rs) each
+  supply a single engine for their native boxes, measurement and layout.
+- [Form controls](forms/form_controls/src/lib.rs) create and size controls.
+  [Fieldset](forms/fieldset_layout/src/lib.rs) measures and lays out the
+  legend and anonymous content box. Each can be chosen independently.
+- [Multicol](multicol/multicol_layout/src/lib.rs) sizes and balances columns
+  and rechecks spanner eligibility. Its [column algorithm](multicol/column_content/src/lib.rs)
+  measures anonymous content and produces each column fragment.
+- [Out-of-flow positioning](out_of_flow/src/lib.rs) places absolute and
+  fixed descendants on the current fragment builder.
+- [Float placement](floats/float_placement/src/lib.rs) positions floating
+  boxes for Block and Inline. Its optional [shape engine](floats/shape_outside/src/lib.rs)
+  computes CSS exclusion contours.
+- [List markers](list_markers/src/lib.rs) supplies item and marker objects,
+  symbol geometry and editing ordinals to the host's Block and Inline engines.
+- [Replaced](replaced_layout/src/lib.rs) supplies the algorithm, box creation
+  and resource handling for images and media.
+- [Table](table/table_layout/src/lib.rs) supplies the table algorithm and its
+  objects. Its [row](table/table_row/src/lib.rs) and
+  [section](table/table_section/src/lib.rs) algorithms are independent packages.
+- `layout_algo_*` packages own the other formatting and replaced-content algorithms.
   Shared page/column breaking policy is a base library in
   `layout_base/src/fragmentation/` (its control data, `BreakAppeal` and
   `EarlyBreak`, in `layout_base/src/fragment/fragmentation/`); the former
@@ -347,8 +375,8 @@ old `layoutng_*` source-package names at the repository boundary.
   `ConstraintSpace` itself remains a shared core schema: its fixed-cost clone
   body is forced inline, while exclusion-state cloning forwards to a
   package-qualified float-owner frame and the block-in-inline text-trim clone
-  keeps an inline fast path plus an out-of-line, package-qualified
-  `layout_algo_inline` slow-path frame.
+  keeps its slow path in the base module
+  `constraint_space::layout_algo_inline_constraint_space_block_in_inline`.
   Inline collapsible-whitespace predecessor lookup, including floating/out-of-flow
   sibling skipping and transformed-text tail inspection, is base code in
   `layout_base/src/internal/layout_object_builder/layout_algo_inline_collapsible_whitespace.rs` (with the other 18
@@ -360,11 +388,10 @@ old `layoutng_*` source-package names at the repository boundary.
   LayoutRubyAsBlock and their member bodies) is base code in
   `layout_base/src/inline/`; the `core/layout/inline/*` algorithms (InlineNode
   preparation, item building, segmentation, shaping, line breaking, inline
-  layout) stay in `layout_algo_inline`. Members of base-declared inline types
-  whose bodies are inline algorithms are extension traits
-  (`layout_algo_inline::algorithms`), so calls inside the inline package stay
-  direct. Base reaches inline behaviour only through registry slots; no
-  `extern "Rust"`/`#[no_mangle]` link joins the two crates.
+  layout) live in `inline/inline_formatting`. Its private modules implement
+  the algorithm bodies on the shared types. Object construction and
+  text-combine operations live in `inline/inline_layout`. The base reaches
+  those engines through the two views of one registered instance.
   `HyphenResult` is colocated in `hyphen_result_interface.rs`, and its HarfBuzz
   shaping provider retains an out-of-line inline-package sampling frame without
   adding a high-frequency trace event.
@@ -428,10 +455,8 @@ old `layoutng_*` source-package names at the repository boundary.
   `unpositioned_list_marker_interface.rs`. Marker layout, fragment insertion, and
   float-intrusion computation retain separate block sampling frames; marker
   content creation and symbol measurement remain attributable to
-  `layout_algo_list`. Generic summary/list-marker role predicates are
-  physically owned by
-  `layout_algo_list/src/layout_object_list_marker_queries.rs`; their
-  fixed-cost provider dispatch remains inlineable beneath list work.
+  `list_markers`. The list service returns the symbol rectangle through
+  the resident text fragment so Paint can draw it in fragment coordinates.
   Line-clamp state, ancestor-chain resolution, and final clamped block-size
   calculation are physically owned by
   `layout_base/src/internal/line_clamp_data/layout_algo_block_line_clamp_data.rs`; their small value queries
@@ -449,9 +474,9 @@ old `layoutng_*` source-package names at the repository boundary.
   implemented by `grid_track_list_input.rs`; public value-type methods
   inline into package-qualified Grid sampling functions, and the shared
   `layout_input.rs` retains only the input schema and owner-module loader.
-  `layout_algo_grid` owns the grid tree, subtree cursors, track and baseline
-  storage, item groups and gap aggregation. `grid_track_collection.rs` and
-  its `types` module live beside the sizing algorithms. The Grid Lanes
+  `grid_layout` owns the grid tree, subtree cursors, track and baseline
+  storage, item groups and gap aggregation. `tracks.rs` and
+  `track_data.rs` live beside `track_sizing.rs`. The Grid Lanes
   registry forwards opaque request and item pointers. Only the algorithms
   interpret them. Constraint-space reuse checks pointer identity first and
   delegates structural equality to the producer for distinct subtrees.
@@ -459,17 +484,16 @@ old `layoutng_*` source-package names at the repository boundary.
   `layout_base/src/internal/table_constraint_space_data/layout_algo_table_table_constraint_space_data.rs`; row-cell and
   section-row scans retain distinct table sampling frames. Collapsed-border
   state and column locations are colocated in `table_borders_types.rs`
-  and `table_column_location.rs`; the border computation itself is the table
-  crate's `TableBordersAlgorithms` extension trait. The table algorithm owns
+  and `table_column_location.rs`; the border computation lives in
+  `table/table_layout/src/borders.rs`. The table algorithm owns
   its cell, column, row, section and grouped-child records in
-  `layout_algo_table/src/table_layout_algorithm_types/data.rs`. `TableNode`
+  `table/table_layout/src/data.rs`. `TableNode`
   remains a shared input to sizing, flex and table layout.
-  `shape-outside` contour, radius, inset, and reference-box validation is owned
-  by `layout_base/src/internal/boundary/input/layout_invalidation_input/layout_algo_float_shape_style_projection.rs`; author-sized shape
-  projection has a float-algorithm sampling frame rather than core input self time.
-  ShapeOutsideInfo weak-map admission, cached geometry, writing-mode projection,
-  and float-factory dispatch live in `shape_outside_info.rs`; map misses
-  and shape cache misses retain separate float sampling frames.
+  `layout_base/src/style_projection.rs` reads the computed shape.
+  `floats/shape_outside/src/geometry.rs` resolves the contour against
+  the reference box. `ShapeOutsideInfo` owns the cached shape.
+  A contour, shape margin or image threshold change invalidates the
+  cached value and marks the floating box's containing block for layout.
   The complete exclusion-space implementation—including shelf maintenance,
   opportunity enumeration, derived-geometry cache rebuild, exclusion insertion,
   incremental update, and space merge—is physically owned by
@@ -493,7 +517,7 @@ old `layoutng_*` source-package names at the repository boundary.
   tiny accessors inlineable while exclusion search and placement stay visible in
   float-qualified frames.
   Flex diagnostic line/item geometry is physically owned by
-  `layout_algo_flex/src/devtools_flex_info.rs`; exporting diagnostic data
+  `flex_layout/src/devtools.rs`; exporting diagnostic data
   no longer makes flex-specific state appear as generic core ownership.
   SVG path commands, shape transforms, and textPath point validation are owned
   by `layout_base/src/internal/layout_node_metadata/layout_algo_svg_metadata_validation.rs`; ordinary element
@@ -517,24 +541,23 @@ old `layoutng_*` source-package names at the repository boundary.
   accessor and non-scaling-stroke summary bit are colocated there as inlineable
   SVG-owned state.
   The typed `LayoutReplaced`/`LayoutInputReplaced` interface is likewise owned by
-  `layout_base/src/internal/layout_replaced/layout_algo_replaced_layout_replaced_interface.rs`, and its member bodies
+  `layout_base/src/internal/layout_replaced/objects.rs`, and its member bodies
   (Chromium `layout_replaced.cc`, `layout_image.cc`, `layout_video.cc`,
   `layout_media.cc`) by the sibling `layout_replaced_core.rs`, `layout_video.rs`
   and `layout_media.rs` (R7a); they are direct calls. Cross-algorithm natural
-  sizing keeps its package-qualified `layout_algo_replaced.NaturalSizingInfo`
+  sizing keeps its package-qualified `replaced_layout.NaturalSizingInfo`
   sampling entry.
   Multicol break-token state is physically owned by
-  `layout_algo_multicol/src/multicol_break_token_data.rs`, keeping retained
+  `multicol/multicol_layout/src/token.rs`, keeping retained
   algorithm state adjacent to the code that creates and consumes it.
-  Form-control classification, fixed-size policy, and HTML form-node metadata
-  are physically owned by `layout_base/src/internal/form_control_types/layout_algo_forms_form_control_types.rs`,
-  `form_control_sizing_service.rs`, and `form_node_metadata_interface.rs`.
-  Construction still enters through the traced `layout_algo_forms.CreateMetadata`
-  callback, so metadata cost and later intrinsic sizing remain attributable to
-  the forms package while legacy core paths stay re-export-only.
-  Generated list-marker child lookup is owned by
-  `layout_base/src/internal/layout_node_metadata/layout_algo_list_marker_lookup.rs`, keeping its sibling scan
-  visible as list-algorithm work. Root-level counter and list-item population
+  The shared control classification and sizing types remain in
+  `layout_base/src/internal/form_control_types/` and
+  `layout_base/src/internal/form_control_sizing_service/`. Control creation
+  and sizing use the `form_controls.CreateObject`, `IntrinsicInlineSize`
+  and `IntrinsicBlockSize` spans. Fieldsets use `fieldset_layout.Measure`
+  and `fieldset_layout.Layout`.
+  `list_markers/src/marker.rs` looks up the generated marker through
+  the item's live pseudo-element. Root-level counter and list-item population
   counts live in `layout_view_list_index.rs`; their O(1) mutations stay
   inlineable while no longer appearing as generic LayoutView policy.
   Block/multicol column-spanner admission, including ancestor scanning and
@@ -946,7 +969,7 @@ old `layoutng_*` source-package names at the repository boundary.
   Layout's borrowed, zero-initialized A8 rows. The browser registers
   `paint_skia::shape_coverage::ShapeCoverageEngine`, which invokes the
   Skia path scan converter directly. Logical axes, exclusion intervals
-  and shape margins stay with the float algorithm.
+  and shape margins stay with `shape_outside`.
   CSS motion-path geometry (Blink core/style/computed_style.cc
   CalculatePointAndTangentOnBasicShape / OnPath) lives in
   `internal/transform_utils/motion_path.rs`. Layout resolves the reference
@@ -1053,28 +1076,35 @@ cannot silently leave the previous algorithm's sizing or reuse code installed.
 | Registry slot | Contract | Responsibility |
 |---|---|---|
 | `algorithms.block` | `IBlockLayoutEngine` | Block layout, intrinsic sizing and simplified layout on the previous result |
+| `BlockLayoutEngine::new(flow)` | `Box<BlockAlgorithm>` | Intrinsic sizing and full layout on ordinary blocks |
 | `algorithms.inline` | `IInlineFormattingEngine` | Inline layout, intrinsic sizing, input preparation and lazy offset mapping |
-| `algorithms.flex`, `grid`, `table_row`, `table_section`, `fieldset`, `multicol` | `ILayoutAlgorithmEngine<BlockLayoutParams, BlockMeasureParams>` | Layout and intrinsic sizing with block inputs |
-| `algorithms.table` | `ITableLayoutEngine` | Table layout and measurement, borders, caption sizing and cell finalization |
+| `algorithms.grid`, `objects.grid` | `IGridLayoutEngine` | Grid boxes, sizing, layout, child mutation, track queries, gaps and anchor geometry |
+| `algorithms.flex`, `objects.flex` | `IFlexLayoutEngine` | Flex boxes, intrinsic sizing, layout and stitched row gaps |
+| `algorithms.fieldset`, `objects.fieldset` | `IFieldsetLayoutEngine` | Fieldset creation, legend and content layout, intrinsic widths and scroll metrics |
+| `algorithms.multicol` | `IMulticolLayoutEngine` | Size and balance columns with the same instance used for spanner invalidation |
+| `MulticolLayoutEngine::new(content)` | `Box<BlockAlgorithm>` | Measure one anonymous column and lay out each balancing or final fragment |
+| `algorithms.table` | `ITableLayoutEngine` | Table objects, layout and measurement, row and section dispatch, borders, caption sizing and cell finalization |
 | `algorithms.replaced` | `IReplacedLayoutEngine` | Replaced layout, measurement and natural dimensions |
 | `algorithms.mathml`, `grid_lanes` | `IMathMLLayoutEngine`, `IGridLanesLayoutEngine` | Optional math metrics and recursive subgrid operations on the corresponding algorithm |
 | `algorithms.fragmentation` | `IFragmentationEngine` | Optional repeated roots and empty fragmentainers |
-| `objects.list`, `forms` | `IListLayoutEngine`, `IFormLayoutEngine` | Construct the native objects and provide marker, ordinal and control metrics |
+| `objects.forms` | `IFormLayoutEngine` | Text control construction, editor operations and intrinsic control sizes |
+| `objects.list` | `IListLayoutEngine` | List objects, markers and ordinals |
 | `objects.svg` | `ISvgLayoutEngine` | Construct SVG objects, lay out SVG roots and text, lend geometry and resolve resources |
-| `algorithms.float` | `IFloatLayoutEngine` | Float sizing, placement, shape creation and updates |
-| `algorithms.out_of_flow` | `IOutOfFlowLayoutEngine` | Process positioned descendants on the current fragment builder |
+| `objects.floats` | `IFloatPlacementEngine` | Compute a margin-box width, place the float and add its exclusion |
+| `objects.floats` → `ShapeOutside()` | `IShapeOutsideEngine` | Update reference geometry and compute a contour on demand |
+| `objects.out_of_flow` | `IOutOfFlowLayoutEngine` | Process positioned descendants on the current fragment builder |
 | `paint` | `ILayoutPaintEngine` | Publish and refresh PrePaint inputs on the resident result |
 | `pointer` | `ILayoutPointerEngine` | Mouse coordinates, drag images, scrollbar interaction and resizing |
 | `selection` | `ILayoutSelectionEngine` | Commit selections, invalidate style and paint, resolve bounds and hard wraps |
 | `scroll` | `ILayoutScrollEngine` | Wheel and autoscroll sources, zoom, scroll markers and compositor interaction |
 | `intersection` | `ILayoutIntersectionEngine` | Resolve observer geometry against the resident layout |
-| `objects.replaced` | `IReplacedLayoutObjectFactory` | Create replaced objects and dispatch image, poster, video and overflow updates |
+| `objects.replaced` | `IReplacedLayoutEngine` | Create replaced objects and dispatch image, poster, video and overflow updates |
 | Named object factories | `ILayoutObjectFactory` | Create the selected subtype from the attachment facts and computed style |
 | Anonymous block factories | `IAnonymousLayoutBlockFactory` | Create an anonymous block without DOM attachment inputs |
 
 A host can replace individual instances on a registry before construction.
 For selective linking, start with `LayoutRegistry::default()` and call only
-the required package registrations from `layout::registry`. Each family
+the required package registrations from `layout::registry`. Each family with a concrete subtype
 installs one object engine in `LayoutObjectFactorySet`. Its trait requires
 the constructor and the operations that depend on the concrete subtype.
 For example, replacing `objects.grid` replaces both constructors, child
@@ -1089,14 +1119,31 @@ destruction, including when another document has installed a nested scope.
 Anonymous block construction uses the parent’s set. The dispatch path
 borrows engine instances without cloning an `Arc` per node or virtual call.
 
-The full registry installs all four query engines. A selective registry can
-install them independently. `LayoutRead` lends the current tree and completed
-geometry. `LayoutWrite` lends exclusive access for mutations and scroll sources.
-Direct queries and published geometry use the same document's engines.
-Omitting them leaves the resident tree, viewport dimensions, CSS scroll offsets,
-anchoring, sticky constraints and SVG paint resource resolution available.
-Input queries return empty results when their engine is absent. An intersection
-request without an engine returns `RequiredIntersectionMechanism::LayoutGeometry`.
+`LayoutOptions` selects the four query services independently. Its default
+supplies all four. `CreateLayoutRegistry` moves each instance into its slot
+once, including when the embedding selects `None`. A bare `LayoutRegistry`
+starts with all four absent. To omit all queries while keeping the formatting
+algorithms and publication, set the four fields explicitly.
+
+```rust
+let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
+    pointer: None,
+    selection: None,
+    scroll: None,
+    intersection: None,
+    ..Default::default()
+});
+```
+
+`LayoutRead` lends the current tree, zoom and completed geometry.
+`LayoutWrite` lends exclusive access for mutations and scroll sources.
+Live and published queries consult the same services, including mouse
+target lookup and descendant bounds. Omitting them leaves the resident
+tree, viewport dimensions, CSS scroll offsets, anchoring, sticky constraints
+and SVG paint resource resolution available. Input queries return empty
+results when their service is absent. A missing intersection service
+returns `RequiredIntersectionMechanism::LayoutGeometry`. See the
+[query ownership and validation report](../../docs/logs/architecture/layout-queries.md).
 
 The active layout pass borrows algorithms for recursive dispatch. Outside a
 pass, inline editing and MathML paint follow the owning LayoutView's frozen
@@ -1107,55 +1154,343 @@ remain on that object. The resource resolver borrows the tree only for the
 current query. See `../browser/browser/src/page/layout_output_tests/layout_packages.rs`
 for instance sharing, delegation and cross-document editing queries.
 
-`layout_algo_inline` registers one formatting engine through
-`registration::Register`. The block package lends its builder through
-`IInlineContainer` and lays out the lines. The inline engine selects the
-stack context, measures paragraph scaling and reuses eligible lines.
-Block reads the parallel break tokens from the shared context prefix.
-There is no Cargo edge from Block to Inline.
+### Inline layout and formatting
 
-The same `InlineLayoutEngine` instance supplies `objects.inline` and
-`algorithms.inline`. Its `IInlineLayoutObjectEngine` constructs inline boxes,
-text, breaks and block ruby, and owns text-combine and selection behavior.
-Ink overflow borrows an `InlineCursor` for the duration of the call.
+Choose one `IInlineLayoutEngine` through `LayoutOptions.inline`. A manual
+host calls `RegisterInline(&mut registry, inline)`. The `inline_layout`
+feature bundles the defaults. Both entry points also accept a host engine
+when the feature is off. With `None`, touching inline content reports
+`UnsupportedLayout` on demand.
 
-`layout_algo_replaced::registration::Register` shares one `ReplacedLayoutEngine`
-between `algorithms.replaced` and `objects.replaced`. The first slot supplies
-layout, measurement and natural dimensions. The second owns construction,
-overflow behavior and image and video updates. A replacement factory implements
-all of these object operations together so each downcast matches its constructor.
-The retained tree borrows the factory for each resource update.
+```rust
+use layout::{CreateLayoutRegistry, LayoutEngine, LayoutOptions};
+use layout::registry::{InlineFormattingEngine, InlineLayoutEngine};
+use std::sync::Arc;
 
-`layout_algo_table` has no `extern "Rust"`/`#[no_mangle]` coupling with base
-either (R7a). Members of base-declared table types that only table code calls
-(`TableNode`, `TableBorders`, `TableTypes`, `CellInlineConstraint`, `Column`,
-`TableGroupedChildren`, its iterator, and the four `LayoutInputNode` table
-members) are extension traits in `layout_algo_table::algorithms`, imported by
-every table module. Table slots, all filled by
-`layout_algo_table::registration::Register`:
+let inline = InlineLayoutEngine::new(Box::new(InlineFormattingEngine));
+let registry = CreateLayoutRegistry(LayoutOptions {
+    inline: Some(Arc::new(inline)),
+    ..Default::default()
+});
+let engine = LayoutEngine::new(&registry);
+```
 
-| slot | signature | read through |
+The engine in `inline/inline_layout` implements both registry views.
+`objects.inline` constructs inline boxes, text, breaks and block ruby,
+and owns text-combine and selection behavior. Ink overflow borrows an
+`InlineCursor` for the call. `algorithms.inline` uses one formatter for
+Measure, Layout, line reuse, paragraph scaling, node preparation and
+editing offsets. The default formatter lives in `inline/inline_formatting`.
+
+The formatter chooses the stack context and calls back through
+`IInlineContainer`. Block lends its builder, lays out the lines and reads
+parallel break tokens from the shared context prefix. There is no Cargo
+edge from Block to Inline. See the
+[Inline migration and measurements](../../docs/logs/architecture/layout-inline.md).
+
+### Block layout and reuse
+
+An ordinary document needs Block for its root. Choose the entire
+`IBlockLayoutEngine` in `LayoutOptions.block` or supply the ordinary
+flow algorithm to `BlockLayoutEngine::new`. A manual host passes
+the same instance to `RegisterBlock(&mut registry, block)`.
+
+```rust
+use layout::{CreateLayoutRegistry, LayoutEngine, LayoutOptions};
+use layout::registry::{BlockFlowEngine, BlockLayoutEngine, IBlockLayoutEngine};
+use std::sync::Arc;
+
+let flow = Box::new(BlockFlowEngine);
+let block: Arc<dyn IBlockLayoutEngine> = Arc::new(BlockLayoutEngine::new(flow));
+let registry = CreateLayoutRegistry(LayoutOptions {
+    block: block.clone(),
+    ..Default::default()
+});
+assert!(Arc::ptr_eq(registry.algorithms.block.as_ref().unwrap(), &block));
+let engine = LayoutEngine::new(&registry);
+```
+
+The default in `block/block_layout` borrows the same flow instance for
+`Measure`, `Layout` and retries. The `block/block_flow` package creates a
+fresh algorithm for each borrowed input. The resident tree and its
+successors share the selected instance. A clean cache hit skips both calls.
+
+When BlockNode asks for `LayoutSimplified`, the parent reuses geometry
+and children from the previous result. This private path has no intrinsic
+width request. A null result tells BlockNode to select the full algorithm
+for the node, which may be a grid or a flex box. Supply the whole
+`IBlockLayoutEngine` to change the reuse decision. A custom flow should
+produce fragments compatible with default reuse or request full layout
+through the result's reuse policy.
+
+A table row and section use `layout_base::internal::block_child_iterator`
+to traverse children. The default anonymous column still needs
+`block_flow::BlockLayoutAlgorithm` to set the column box type. Its choice
+is independent of ordinary block flow. See [multicol containers](#multicol-containers)
+and the [Block validation and size report](../../docs/logs/architecture/layout-block.md).
+
+### Form controls and fieldsets
+
+Choose the control service and fieldset algorithm independently.
+
+```rust
+use layout::{CreateLayoutRegistry, LayoutEngine, LayoutOptions};
+use layout::registry::{FieldsetLayoutEngine, FormLayoutEngine};
+use std::sync::Arc;
+
+let registry = CreateLayoutRegistry(LayoutOptions {
+    forms: Some(Arc::new(FormLayoutEngine)),
+    fieldset: Some(Arc::new(FieldsetLayoutEngine)),
+    ..Default::default()
+});
+let engine = LayoutEngine::new(&registry);
+```
+
+`RegisterForms` installs control construction, inner editor operations and
+intrinsic control sizes. `RegisterFieldset` installs a single instance for
+the fieldset object and both algorithm entries. The fieldset retains its
+legend and creates the anonymous content box. A fieldset containing ordinary
+blocks can run with `forms: None`. An input inside that fieldset needs the
+control service too. A page with controls and no fieldsets can select
+`fieldset: None`. See the [assembly checks](../../docs/logs/architecture/layout-forms.md).
+
+### Float placement and contours
+
+Select the two services together through the float branch.
+
+```rust
+use layout::{CreateLayoutRegistry, LayoutEngine, LayoutOptions};
+use layout::registry::{FloatPlacementEngine, ShapeOutsideEngine};
+use std::sync::Arc;
+
+let floats = FloatPlacementEngine::new(Some(Box::new(ShapeOutsideEngine)));
+let registry = CreateLayoutRegistry(LayoutOptions {
+    floats: Some(Arc::new(floats)),
+    ..Default::default()
+});
+let engine = LayoutEngine::new(&registry);
+```
+
+`FloatPlacementEngine::new(None)` supports ordinary rectangular floats.
+Hosts without floats can set `floats: None`. An absent capability reports
+`UnsupportedLayout` when needed. The default installs both services.
+Only `float_placement` depends on the concrete `shape_outside` package.
+
+The line breaker can ask for the float's margin-box width. This calls
+the child's actual layout and saves its result on `UnpositionedFloat`.
+Placement reuses that result where fragmentation allows it. The child
+formatting algorithm retains its own Measure and Layout operations.
+The width query has its own `float_placement.MarginBoxInlineSize` trace.
+
+Block and Inline borrow the service from the float's construction table.
+The resident box updates its reference geometry even when the layout
+result came from the cache. When an exclusion needs a contour,
+`ShapeOutsideInfo` calls the same branch's selected engine. See the
+[assembly and cache checks](../../docs/logs/architecture/layout-floats.md).
+
+### Multicol containers
+
+The host selects the engine for the whole container. The default parent
+takes one required child through the same paired `Measure` and `Layout`
+contract used by other block algorithms.
+
+```rust
+use layout::{CreateLayoutRegistry, LayoutEngine, LayoutOptions};
+use layout::registry::{ColumnContentEngine, MulticolLayoutEngine};
+use std::sync::Arc;
+
+let columns = MulticolLayoutEngine::new(Box::new(ColumnContentEngine));
+let registry = CreateLayoutRegistry(LayoutOptions {
+    multicol: Some(Arc::new(columns)),
+    ..Default::default()
+});
+assert!(Arc::ptr_eq(registry.algorithms.multicol.as_ref().unwrap(),
+                    registry.objects.multicol.as_ref().unwrap()));
+let engine = LayoutEngine::new(&registry);
+```
+
+The parent owns column widths, gap distribution, balancing and retries.
+It calls the child's `Measure` for intrinsic widths. Balancing runs
+`Layout` because it needs a fragment's height, shortages and break token.
+Only `column_content` depends on the concrete Block implementation in
+this branch. Both parent and Block use the shared alignment routine in
+`layout_base`. The tree borrows its multicol instance during style changes.
+
+Manual hosts call `layout::registry::RegisterMulticol(&mut registry, engine)`.
+Omitting both slots permits ordinary blocks. A multicol container then
+reports `UnsupportedLayout`. Installing a single slot or unrelated
+instances fails at engine construction. See the
+[execution and size checks](../../docs/logs/architecture/layout-multicol.md).
+
+### Absolute and fixed positioning
+
+The `inline_layout` feature bundles `OutOfFlowLayoutEngine`. Hosts may
+supply their own `IOutOfFlowLayoutEngine` through the registry with or
+without that feature. A bare registry has no positioning service.
+
+```rust
+use layout::{CreateLayoutRegistry, LayoutEngine, LayoutOptions};
+use layout::registry::{IOutOfFlowLayoutEngine, OutOfFlowLayoutEngine};
+use std::sync::Arc;
+
+let service: Arc<dyn IOutOfFlowLayoutEngine> = Arc::new(OutOfFlowLayoutEngine);
+let registry = CreateLayoutRegistry(LayoutOptions {
+    out_of_flow: Some(service.clone()),
+    ..Default::default()
+});
+assert!(Arc::ptr_eq(registry.objects.out_of_flow.as_ref().unwrap(), &service));
+let engine = LayoutEngine::new(&registry);
+```
+
+For manual assembly call `layout::registry::RegisterOutOfFlow(&mut registry,
+service)`. Both normal and simplified layout reach
+`BoxFragmentBuilder::HandleOofsAndSpecialDescendants`. The builder borrows
+the container's service to process candidates after size-dependent data
+has propagated. Each child uses its own measurement and layout algorithm.
+The service runs before scroll-marker handling. An omitted service allows
+in-flow layout and reports `UnsupportedLayout` on pending positioning work.
+See the [execution checks](../../docs/logs/architecture/layout-oof.md).
+
+### List items and markers
+
+Hosts can replace the entire list object service or omit it on pages
+without list items. Both Block and Inline keep their Measure and Layout
+entries.
+
+```rust
+use layout::{CreateLayoutRegistry, LayoutEngine, LayoutOptions};
+use layout::registry::ListLayoutEngine;
+use std::sync::Arc;
+
+let registry = CreateLayoutRegistry(LayoutOptions {
+    list: Some(Arc::new(ListLayoutEngine)),
+    ..Default::default()
+});
+let engine = LayoutEngine::new(&registry);
+```
+
+`RegisterList` installs one `IListLayoutEngine` in `registry.objects.list`.
+It creates both kinds of list item and marker, formats default marker text
+and computes symbol width, outside offset and the painted symbol rectangle.
+Each item owns its ordinal. Insertion and removal invalidate dependent
+values before the next editing query. Default and cascaded marker styles
+use the same logical margins. See the [assembly and rendering checks](../../docs/logs/architecture/layout-lists.md).
+
+### Replaced elements
+
+A host supplies a single `IReplacedLayoutEngine` for image and media boxes.
+
+```rust
+use layout::{CreateLayoutRegistry, LayoutEngine, LayoutOptions};
+use layout::registry::ReplacedLayoutEngine;
+use std::sync::Arc;
+
+let registry = CreateLayoutRegistry(LayoutOptions {
+    replaced: Some(Arc::new(ReplacedLayoutEngine)),
+    ..Default::default()
+});
+let engine = LayoutEngine::new(&registry);
+```
+
+Selective hosts can use `layout::registry::RegisterReplaced(&mut registry, engine)`.
+The object and algorithm slots retain the same allocation. A host can omit
+both with `replaced: None`. A missing half or two separate allocations
+fail when `LayoutEngine::new` freezes the registry.
+
+`IReplacedLayoutEngine` extends the image and video operations in
+`IReplacedLayoutObjectFactory` and pairs `Measure` with `Layout`.
+For the direct intrinsic-width branch in Blink's `BlockNode`, the engine
+reads the initial border box before the generic width cache. Only
+`Layout` builds a new fragment. Natural dimensions come from the box's
+current image or media resource. See the
+[call paths and checks](../../docs/logs/architecture/layout-replaced.md).
+
+### Grid and Flex
+
+A host supplies each family through its own `LayoutOptions` field. The
+default is a stateless engine whose `Measure` and `Layout` entries construct
+fresh per-node algorithm state. A replacement implements the same pair plus
+the constructors and operations for its concrete boxes.
+
+```rust
+use layout::{CreateLayoutRegistry, LayoutEngine, LayoutOptions};
+use layout::registry::{FlexLayoutEngine, GridLayoutEngine};
+use std::sync::Arc;
+
+let registry = CreateLayoutRegistry(LayoutOptions {
+    grid: Some(Arc::new(GridLayoutEngine)),
+    flex: Some(Arc::new(FlexLayoutEngine)),
+    ..Default::default()
+});
+let engine = LayoutEngine::new(&registry);
+```
+
+For selective assembly use `RegisterGrid(&mut registry, grid)` or
+`RegisterFlex(&mut registry, flex)` from `layout::registry`. The two
+views of each family share a single allocation. `LayoutEngine::new` rejects
+a missing half or two different instances. Passing `None` in the options
+leaves both views empty and preserves the existing missing-module error
+if the document later needs that family.
+
+A Grid inside Flex still enters through `BlockNode`. The Grid implementation
+owns auto-placement and track distribution. A subgrid borrows its sizing
+subtree inside that operation. After the pass, computed track sizes go
+through the factory retained by the grid's own tree. Grid Lanes remains a
+separate optional capability. See the [assembly and verification notes](../../docs/logs/architecture/layout-grid-flex.md).
+
+### Table algorithms
+
+An embedding can select how table sections and rows produce fragments.
+`TableLayoutEngine::new` takes two built block algorithms. The built-in
+choice uses the same constructor.
+
+```rust
+use layout::registry::{TableLayoutEngine, TableRowEngine, TableSectionEngine};
+use std::sync::Arc;
+
+let table = TableLayoutEngine::new(Box::new(TableRowEngine), Box::new(TableSectionEngine));
+let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
+    table: Some(Arc::new(table)),
+    ..Default::default()
+});
+let engine = layout::LayoutEngine::new(&registry);
+```
+
+For a hand-built registry use `layout::registry::RegisterTable(&mut registry, table)`
+with an `Arc<dyn ITableLayoutEngine>`. Passing `table: None` to `LayoutOptions`
+leaves both table slots empty. The object factory and table sizing must use
+the same engine. Layout checks their identity when freezing the registry.
+
+| Caller | Borrowed service | Work |
 |---|---|---|
-| `LayoutAlgorithmSet::table` | `ITableLayoutEngine` | `length_utils` borrows the borders and asks for inline size, Flex asks for caption size and Block passes the current builder to `FinalizeCell` |
-| `LayoutAlgorithmSet::{table_row, table_section}` | `Arc<BlockAlgorithm>` | active pass |
-| `LayoutObjectFactorySet::table` | `ITableLayoutObjectEngine` | The same table engine constructs table parts and handles child insertion, geometry, editing and focus queries |
+| `BlockNode` | `algorithms.table` | Intrinsic sizing and table fragment layout |
+| `BlockNode` | `table.Section()` | Dispatch rows through the current pass and advance section break tokens |
+| `BlockNode` | `table.Row()` | Lay out cells using resolved column locations, baselines and row break tokens |
+| Sizing, Flex and Block | `algorithms.table` | Borders, inline size, caption size and cell finalization |
+| Tree construction and object queries | `objects.table` | Create and update table parts, resolve spans, geometry, editing and focus facts |
 
-The grid, flex, block, out-of-flow, float, forms and list packages have no
-link-time coupling with base either (R7a). Members of
-base-declared types whose bodies are those packages' algorithms are extension
-traits in the package (`UnpositionedListMarkerAlgorithms`,
-`BlockNodeFormsAlgorithms`, `InlineContainingBlockUtilsAlgorithms`,
-`layout_algo_grid::algorithms`); `CurrentShapeImage` is a plain float
-function. Slots base dispatches to:
+Each algorithm implements the block `Layout` and `Measure` pair. Blink
+computes column constraints from cells. Direct intrinsic measurement of a
+row or section is unreachable. Measurement and row layout share the cell
+constraint builder and baseline tabulator in
+`layout_base/src/internal/table_constraint_space_data/cell.rs`. The table
+keeps its own distribution, fragment generation and concrete object types
+private. See the [table verification notes](../../docs/logs/architecture/layout-tables.md).
+
+### Other layout packages
+
+Block, out-of-flow, float and list packages use the same link-time
+boundary (R7a). Packages extend base types through local traits such as
+`UnpositionedListMarkerAlgorithms` and `InlineContainingBlockUtilsAlgorithms`.
+The shape package keeps `CurrentShapeImage` private to its image module.
+The base uses these slots.
 
 | slot | signature | filled by | read through |
 |---|---|---|---|
-| `objects.grid` | `IGridLayoutObjectEngine` | `layout_algo_grid` | Grid and anonymous grid creation, mutation, track sizes, gaps and anchors |
-| `objects.flex` | `IFlexLayoutObjectEngine` | `layout_algo_flex` | Flex and anonymous flex creation, stitched row gaps |
-| `objects.forms` | `IFormLayoutEngine` | `layout_algo_forms` | Intrinsic metrics, `IInnerEditorLayout` and `IFieldsetLayout` |
 | `objects.svg` | `ISvgLayoutEngine` | `layout_algo_svg` | `ISvgLayoutTree`, `ISvgResources`, geometry, text and resource queries. The engine owns the three instances below. |
-| `objects.multicol` | `IColumnSpannerEngine` | `layout_algo_multicol` | Spanner invalidation on box style changes |
-| `LayoutObjectFactorySet::list` | `IListLayoutEngine::ListItemValue` | `layout_algo_list::registration::Register` | the object’s factory set, including editing after layout |
+| `objects.out_of_flow` | `IOutOfFlowLayoutEngine::Run` | `layout::registry::RegisterOutOfFlow` | the container’s factory set during fragment construction |
+| `objects.multicol` | `IMulticolLayoutEngine` | `multicol_layout` | Spanner invalidation on box style changes |
+| `LayoutObjectFactorySet::list` | `IListLayoutEngine::ListItemValue` | `layout::registry::RegisterList` | the object’s factory set, including editing after layout |
 | `BreakTokenAlgorithmData::total_row_gap_count_` | `TotalRowGapCountOverride = fn(*const BreakTokenAlgorithmData) -> u32` | the flex/grid data constructors (`NewWithTotalRowGapCount`) | the data value itself (a per-object vptr) |
 
 `LayoutEngine::new` checks package performance ownership. Registering
@@ -1185,8 +1520,7 @@ let paint = LayoutPaintEngine::new(
 );
 let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
     paint: Some(Arc::new(paint)),
-    svg: None,
-    geometry: Default::default(),
+    ..Default::default()
 });
 let layout = layout::LayoutEngine::new(&registry);
 ```
@@ -1253,15 +1587,16 @@ text rotation and selection-bound edge orientation differ from `vertical-lr`.
 The source-to-artifact adapter is the only place where that equivalence is
 applied.
 
-Runtime work from the inline sources keeps the `layout_algo_inline.*` trace
-prefix, and its sampling frames are `layout_algo_inline::*` crate symbols.
+Inline dispatch uses `inline_layout.Measure` and `inline_layout.Layout`.
+The formatter records its own work under `inline_formatting.*`, including
+paragraph layout, line reuse and editing offsets.
 Chromium hyphenation, text-transform, and phrase-break provider adapters are
 physically owned by `layout_base/src/internal/boundary/layout_boundary/layout_algo_inline_text_input_environment.rs`;
 their validation calls retain sampling frames without per-word trace events.
-Chromium shape-image lookup and bitmap validation are likewise owned by
-`layout_base/src/internal/boundary/layout_boundary/layout_algo_float_shape_image_environment.rs`; its resolver trait,
-TLS scope, and current-resolver contract are colocated in
-`shape_image_services.rs` rather than generic core.
+Shape images use a resolver scoped to the frame's image inputs in
+`layout_base/src/internal/shapes/shape_image_services/`.
+`floats/shape_outside/src/image.rs` resolves the current bitmap.
+The placement and contour services come from the object's registry.
 
 - `paint_input_types` (shared root, not an internal package) holds the plain
   paint values Layout publishes, including the resolved SVG filter geometry
@@ -1271,12 +1606,12 @@ TLS scope, and current-resolver contract are colocated in
 ## Performance attribution contract
 
 - Every concrete formatting entry is traced as
-  `layout_algo_<type>.Layout` or `layout_algo_<type>.Measure`. Supporting hot
+  `<package>.Layout` or `<package>.Measure`. Supporting hot
   paths such as float positioning, out-of-flow layout, inline layout, list
   marker measurement, form intrinsic sizing, table constraint resolution, and
   SVG text preparation retain that package prefix. Chromium algorithm
   registration validates both trace names against its declared
-  `layout_algo_*` owner, and retains that owner on the installed algorithm
+  package owner, and retains that owner on the installed algorithm
   entry so the final browser assembly can verify every supported slot. Support
   callback groups (inline, float, table, forms, list, replaced sizing, SVG, and
   out-of-flow) retain the same owner metadata for the same reason. Optional root-dispatch traces travel through the same
@@ -1288,12 +1623,12 @@ TLS scope, and current-resolver contract are colocated in
   callback. A deliberately unsupported slot must remain fully empty. This
   prevents partially assembled algorithms or support paths from producing
   unowned samples. Cross-algorithm replaced-content sizing enters through the
-  out-of-line `layout_algo_replaced.NaturalSizingInfo` callback, so its CPU
+  out-of-line `replaced_layout.NaturalSizingInfo` callback, so its CPU
   time is not charged to the outer block, flex, or grid algorithm.
   The generic source layout/measure trampolines are also kept out of line and
   monomorphized with the concrete algorithm type; demangled sampling symbols
-  therefore include `layout_algo_block`, `layout_algo_flex`,
-  `layout_algo_grid`, `layout_algo_table`, or the corresponding package even
+  therefore include `block_flow`, `flex_layout`,
+  `grid_layout`, `table_layout`, `table_row`, `table_section`, or the corresponding package even
   though the shared trampoline implementation lives at the assembly boundary.
   Assembly contracts allow core `#[inline(never)]` frames only for the generic
   algorithm trampolines and an explicit, reviewed list of shared boundaries
@@ -1346,7 +1681,7 @@ TLS scope, and current-resolver contract are colocated in
   dependency key agree; only the documented composition-only fragment alias is
   exempt. Bottom-up, call-tree, and overview views derive grouping, explicit
   package labels, filters, and color from the same package prefix as the flame
-  chart. Each `layout_algo_*` owner has a stable package color instead of
+  chart. Each algorithm owner has a stable package color instead of
   collapsing all algorithms into the generic Layout color. Exported
   performance summaries also include exclusive owner totals and package-owned
   percentile rows, so API consumers and the Statistics pane use the same
@@ -1404,4 +1739,4 @@ TLS scope, and current-resolver contract are colocated in
 The fragment tree has reciprocal concrete-type dependencies with LayoutNG
 and compiles as base modules composed by `layout_base`, nested under
 `layout_fragment_package` so demangled sampling symbols retain their owner.
-The inline implementation is the `layout_algo_inline` crate.
+The inline packages are `inline_layout` and its child `inline_formatting`.

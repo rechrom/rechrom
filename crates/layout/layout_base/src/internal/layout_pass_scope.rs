@@ -2,9 +2,8 @@ use std::cell::Cell;
 use std::marker::PhantomData;
 use std::rc::Rc;
 
-use super::layout_algorithm_set::{IFloatLayoutEngine, LayoutAlgorithmSet};
+use super::layout_algorithm_set::LayoutAlgorithmSet;
 use super::layout_object_factory_set::LayoutObjectFactorySet;
-use foundation::UnsupportedLayout;
 
 // cpp: layoutng/internal/layout_pass_scope.h:28-31
 // cpp: layoutng/internal/layout_pass_scope.cc:14-15
@@ -105,20 +104,6 @@ impl LayoutPassScope {
 
     pub fn Objects() -> *const LayoutObjectFactorySet {
         LayoutObjectFactoryScope::Objects()
-    }
-
-    // cpp: layoutng/internal/layout_pass_scope.cc:44-51
-    #[inline]
-    pub fn WithFloat<R>(call: impl FnOnce(&dyn IFloatLayoutEngine) -> R) -> R {
-        // The callback cannot retain the borrow after the active pass ends.
-        let engine = unsafe { Self::Algorithms().as_ref() }
-            .and_then(|set| set.float.as_deref())
-            .unwrap_or_else(|| {
-                std::panic::panic_any(UnsupportedLayout::new(
-                    "float layout module is not installed",
-                ))
-            });
-        call(engine)
     }
 
     /// Borrow the active table for one dispatch. Recursive layout may

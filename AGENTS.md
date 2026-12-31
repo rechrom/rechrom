@@ -822,10 +822,18 @@ explicitly by topic, never as whole packages or `internal` modules. Outside
 `crates/layout` code names only those root items and the
 `layout::{registry, mutation, lifecycle, result, queries, values, object}`
 topics (`layout::testing` in tests), and no production manifest depends on
-`layout_base` or an algorithm package. Inside, the shared roots and
+`layout_base`, a query package or an algorithm package. Inside, the shared roots and
 `layout_base` name only shared roots; an algorithm names `layout_base`, the
-shared roots and the cited algorithm edges (multicol → block, table → block,
-SVG → text attributes and text layout). No internal package names the facade.
+shared roots and the cited algorithm edges (
+`block_layout` → `block_flow`,
+`inline_layout` → `inline_formatting`,
+`multicol_layout` → `column_content` → `block_flow`,
+`table_layout` → `table_row` and `table_section`,
+SVG → text attributes and text layout). The service edge
+`float_placement` → `shape_outside` belongs to the float branch.
+The facade assembles that branch through `float_placement`. A query package such as `intersection_geometry` reads
+`layout_base` and shared roots. Only the facade selects its implementation.
+No internal package names the facade.
 There is no adapter layer (`*Backend`, `*Adapter`, `*Collaborators`,
 `Production*`, `adapter` modules). A trait stays only for a Blink virtual
 class or template parameter with several implementations, an embedder
@@ -834,8 +842,11 @@ service or a documented upward facet, marked `// Kept:`. `tools/crate_ladder`
 applied by the base crate `layout_base` (attach, style binding) → invalidation
 (LayoutObject dirty bits and their container-chain walks) → cache reuse
 (LayoutBox::CachedLayoutResult) → algorithms
-(`layout_algo_block`, `_inline`, `_flex`, `_grid`, `_table`, `_multicol`,
-`_float`, `_out_of_flow`, `_replaced`, `_svg`, `_forms`, `_list`) →
+(`block_layout`, `block_flow`, `inline_layout`, `inline_formatting`,
+`flex_layout`, `grid_layout`,
+`multicol_layout`, `column_content`,
+`replaced_layout`, `_svg`, `fieldset_layout`,
+`table_layout`, `table_row`, `table_section`) →
 the resident fragment tree (base modules of `layout_base`;
 published to Paint and Interaction through `layout::result`) →
 publication. Invalidation, reuse and publication are base modules
@@ -859,8 +870,73 @@ internal.
   Paint data stays attached to those owners.
 - Synchronous geometry queries read the same resident fragments and must not
   materialize or cache a parallel document-wide tree.
+  `LayoutOptions` supplies the optional pointer, selection, scroll and
+  intersection services. Published geometry and live queries consult the
+  same instances. `intersection_geometry` computes observer geometry
+  from the current tree and borrows the observation's rectangle cache.
+  Query services have no slot in `LayoutAlgorithmSet`.
 - Algorithm packages stay separate crates. Most register their slots
-  through one function taking the mutable registry. `LayoutOptions.svg`
+  through one function taking the mutable registry. `LayoutOptions.block`
+  receives the required `IBlockLayoutEngine`. The default
+  `BlockLayoutEngine::new(flow)` holds one `Box<BlockAlgorithm>` for
+  intrinsic measurement and full layout. It tries simplified layout
+  on the previous result when requested by BlockNode. If reuse declines,
+  BlockNode selects the full algorithm by node kind. Block, TableRow and
+  TableSection share the base's `BlockChildIterator`.
+  Under `crates/layout/inline/`, `LayoutOptions.inline` selects one
+  `IInlineLayoutEngine` for object construction and formatting. Both
+  registry views must share the same instance. The default
+  `InlineLayoutEngine::new(formatting)` holds one `Box<InlineAlgorithm>`
+  for Measure, Layout, line reuse, paragraph contexts and offset mapping.
+  Block lends the paragraph callback through `IInlineContainer`.
+  `LayoutOptions.grid`
+  and `LayoutOptions.flex` each accept one engine covering named and
+  anonymous object creation, object operations, Measure and Layout.
+  The defaults live in `grid_layout` and `flex_layout`. Both registry
+  views of a family must share one instance. Grid auto-placement, track
+  sizing and subgrid sizing operate on private Grid state. Grid Lanes
+  retains its own optional dispatch. The `replaced_layout` engine in
+  `LayoutOptions.replaced` owns creation, image and video updates,
+  natural sizing, Measure and Layout. BlockNode passes the intrinsic
+  geometry to Measure before its general width cache. Only Layout
+  constructs the fragment builder.
+  Under `crates/layout/multicol/`, `LayoutOptions.multicol` accepts
+  one engine for intrinsic sizing, layout and spanner invalidation.
+  The two registry slots share that instance. The default
+  `MulticolLayoutEngine::new(content)` owns one required column
+  algorithm. It measures anonymous content and lays out real column
+  fragments during balancing, retries and continuation. The default
+  `ColumnContentEngine` owns block formatting inside each column.
+  The shared block alignment calculation lives in `layout_base`.
+  `LayoutOptions.out_of_flow` accepts an optional positioning service.
+  `inline_layout` bundles the default in `out_of_flow`. The container
+  lends its instance to `BoxFragmentBuilder` after final sizing and
+  anchor propagation, including on simplified layout. A missing service
+  rejects pending descendants. Child algorithms keep Measure and Layout.
+  Under `crates/layout/floats/`, `LayoutOptions.floats` selects
+  `FloatPlacementEngine::new(shapes)` in `float_placement`. The
+  optional child in `shape_outside` computes exclusion contours.
+  Block and Inline borrow placement from the float's object table.
+  Width queries can lay out a child and reuse that result for placement.
+  The float owns its shape cache. Style or reference geometry changes
+  invalidate that cache and affected lines.
+  Under `crates/layout/forms/`, `form_controls` supplies the optional
+  `LayoutOptions.forms` object, editor and intrinsic sizing service.
+  `fieldset_layout` supplies `LayoutOptions.fieldset`. One instance
+  creates fieldsets, maintains the anonymous content box and handles
+  Measure and Layout. A fieldset with ordinary children can run without
+  the text control service.
+  `list_markers` supplies the optional `LayoutOptions.list` object service
+  for block and inline list items, marker text and geometry, and the
+  ordinals read by editing. Block and Inline own Measure and Layout.
+  Under `crates/layout/table/`,
+  `table_layout` supplies `TableLayoutEngine::new(row, section)`. The host
+  passes this engine in `LayoutOptions.table`. Its object and algorithm slots
+  share one instance. BlockNode borrows each child from that instance on
+  dispatch. All three algorithms implement both Layout and Measure. Table
+  measures cells directly. Blink marks intrinsic row and section sizing
+  unreachable. The common cell constraints live in `layout_base`.
+  `LayoutOptions.svg`
   accepts a live `Arc<dyn ISvgLayoutEngine>`. Under `crates/layout/svg/`,
   `layout_algo_svg` exposes `SvgLayoutEngine::new(paths, attributes, text)`
   and the two text packages through the Layout facade. The embedding

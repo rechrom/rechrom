@@ -39,6 +39,7 @@ pub mod internal {
     }
     pub mod background_bleed_avoidance;
     pub mod baseline_utils;
+    pub mod block_child_iterator;
     pub mod block_node;
     pub mod block_node_data;
     pub mod break_appeal {
@@ -88,6 +89,7 @@ pub mod internal {
             pub use layout_algo_float_shape_exclusions::*;
         }
     }
+    pub mod floats;
     pub mod form_control_sizing_service;
     pub mod form_control_types {
         mod layout_algo_forms_form_control_types;
@@ -263,6 +265,7 @@ pub mod internal {
         pub use layout_algo_table_table_column_location::*;
     }
     pub mod table_constraint_space_data {
+        pub mod cell;
         mod layout_algo_table_table_constraint_space_data;
         pub use layout_algo_table_table_constraint_space_data::*;
     }
@@ -337,13 +340,13 @@ pub mod layout_fragment_sticky_offsets;
 // OffsetMapping (core/layout/inline/offset_mapping.h) are LayoutObject and
 // DOM-position classes that base, editing and inline all name. They sit under
 // `inline/` with the other LayoutText/LayoutInline classes; base declares them
-// so `layout_algo_inline` only depends on base, never the reverse.
+// so `inline_formatting` only depends on base, never the reverse.
 #[cfg(feature = "translation_in_progress")]
 pub mod layout_text_fragment;
 // LayoutBR, LayoutCounter, LayoutRubyAsBlock and LayoutWordBreak (Chromium
 // core/layout/layout_br.cc, layout_counter.cc, layout_ruby_as_block.cc,
 // layout_word_break.cc) are object-model classes: base since R5 part 2.
-// `layout_algo_inline::registration` still constructs them.
+// `inline_layout::objects` still constructs them.
 #[cfg(feature = "translation_in_progress")]
 pub mod layout_br;
 #[cfg(feature = "translation_in_progress")]

@@ -10,7 +10,7 @@ use style_values::{EDisplay, EVisibility};
 use crate::inline_cursor::InlineCursor;
 // The table rows and sections are core/layout/table/ objects: the query is
 // the `inner_text_row_needs_newline` table-virtual slot (filled by
-// layout_algo_table registration) on the object's own factory set.
+// table_layout registration) on the object's own factory set.
 fn TableRowNeedsNewline(object: &LayoutObject) -> bool {
     let table = unsafe { object.FactorySet().as_ref() }
         .and_then(|objects| objects.table.as_deref())

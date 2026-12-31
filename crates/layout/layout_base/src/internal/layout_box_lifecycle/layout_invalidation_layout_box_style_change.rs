@@ -58,6 +58,7 @@ pub(super) fn LayoutBoxStyleDidChange(
             }
         }
     }
+    UpdateShapeOutsideInfoAfterStyleChange(box_, new_style, unsafe { old_style.as_ref() });
     let axes = box_.ComputeOverflowClipAxes();
     box_.SetOverflowClipAxes(axes);
 
@@ -95,5 +96,34 @@ pub(super) fn LayoutBoxStyleDidChange(
     if diff.transform_changed() && box_.TransformsChangeMayRequireLayout() {
         let reason = unsafe { &layout_invalidation_reason::kStyleChange as *const _ };
         box_.SetNeedsLayoutAndFullPaintInvalidation(reason);
+    }
+}
+
+// core/layout/layout_box.cc:691,794-833. A new contour can move adjacent
+// inline content without changing either dimension of the float.
+fn UpdateShapeOutsideInfoAfterStyleChange(
+    box_: &mut LayoutBox,
+    style: &ComputedStyle,
+    old_style: Option<&ComputedStyle>,
+) {
+    let shape = style.ShapeOutside();
+    let old_shape = old_style.map_or(std::ptr::null_mut(), ComputedStyle::ShapeOutside);
+    if shape == old_shape
+        && old_style.is_none_or(|old| {
+            old.ShapeMargin() == style.ShapeMargin()
+                && old.ShapeImageThreshold() == style.ShapeImageThreshold()
+        })
+    {
+        return;
+    }
+    if shape.is_null() {
+        ShapeOutsideInfo::RemoveInfo(box_);
+    } else {
+        unsafe { &mut *ShapeOutsideInfo::EnsureInfo(box_) }.MarkShapeAsDirty();
+    }
+    if box_.IsFloating() && (!shape.is_null() || shape != old_shape) {
+        if let Some(container) = unsafe { box_.ContainingBlock().as_mut() } {
+            container.SetChildNeedsLayout();
+        }
     }
 }

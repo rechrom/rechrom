@@ -295,7 +295,7 @@ fn notify_resource_image_clients(
     let current = unsafe { &*object };
     if current.IsLayoutTableCol() {
         // Source: core/layout/table/layout_table_column.cc:94-100
-        // (translated in layout_algo_table/src/layout_table_column.rs). A
+        // (translated in table/table_layout/src/column.rs). A
         // column observes its background images but paints nothing itself;
         // its table is invalidated instead.
         if !fill_layers_match(current.StyleRef().BackgroundLayers(), &matches) {
