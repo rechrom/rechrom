@@ -13,7 +13,6 @@ use icu::intl::{
     DisplayNameKind, DisplayNameStyle, IntlProvider, TimeZoneNameRequest, TimeZoneNameStyle,
     WordKind,
 };
-use icu_locale_core::Locale;
 use unicode_segmentation::UnicodeSegmentation;
 
 fn text(ctx: &mut Context, args: &[Value], index: usize) -> JsResult<String> {
@@ -207,8 +206,9 @@ fn service(intl: &IntlProvider, ctx: &mut Context, args: &[Value]) -> JsResult<V
         _ => {}
     }
     let tag = text(ctx, args, 1)?;
-    tag.parse::<Locale>()
-        .map_err(|_| ctx.range_error("Invalid language tag"))?;
+    // CanonicalizeLocaleList has already validated each tag through
+    // Intl.Locale. SupportedLocales is a lookup, not another parse with a
+    // different locale grammar (V8 intl-objects.cc:872-943).
     let want_parts = |index: usize| number(args, index) != 0.0;
     let parts = match operation.as_str() {
         "segment" => {

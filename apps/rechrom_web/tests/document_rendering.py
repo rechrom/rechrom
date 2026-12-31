@@ -53,6 +53,10 @@ function report() {
   tracks.push(list.length, list[0] === undefined, list.getTrackById('captions') === null);
   video.appendChild(element);
   tracks.push(list[0] === track);
+  // A valid but unsupported language falls back during date formatting.
+  // An invalid identifier must still fail at canonicalization.
+  let invalidTag;
+  try { Intl.getCanonicalLocales('en_US'); } catch (e) { invalidTag = e.name; }
   const result = [
     byId('large').parentElement.parentElement.tagName,
     getComputedStyle(byId('large')).fontSize,
@@ -62,7 +66,9 @@ function report() {
     byId('poster').offsetWidth, byId('poster').offsetHeight,
     getComputedStyle(byId('poster')).aspectRatio,
     getComputedStyle(byId('spectrum')).backgroundImage, tracks,
-    byId('generated').offsetHeight
+    byId('generated').offsetHeight,
+    new Date(2026, 2, 5).toLocaleString('default', {month: 'long'}),
+    Intl.getCanonicalLocales(['ABCDE-us', 'iw-IL']), invalidTag
   ];
   fetch('/result?' + encodeURIComponent(JSON.stringify(result)));
 }
