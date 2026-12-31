@@ -444,15 +444,28 @@ mod video_tests {
                 "encoded={encoded}"
             );
         }
-        for threshold in BT709_APPLE_TO_SRGB_THRESHOLD_BITS {
-            for bits in [threshold - 1, threshold, threshold + 1] {
-                let encoded = f32::from_bits(bits);
+        for (index, threshold) in BT709_APPLE_TO_SRGB_THRESHOLD_BITS.into_iter().enumerate() {
+            // The checked-in thresholds define the byte transitions on every
+            // host. Verify both sides exactly, including nearest-even ties.
+            let below = index as u8;
+            let above = below + 1;
+            for (bits, expected) in [
+                (threshold - 1, below),
+                (threshold, above),
+                (threshold + 1, above),
+            ] {
                 assert_eq!(
-                    bt709_apple_to_srgb_byte(encoded),
-                    bt709_apple_to_srgb_byte_slow(encoded),
+                    bt709_apple_to_srgb_byte(f32::from_bits(bits)),
+                    expected,
                     "encoded_bits={bits:#010x}"
                 );
             }
+            // Rust leaves powf precision platform dependent. At 0x3f13938d
+            // the Linux reference crosses to 158 one input ULP earlier.
+            // Bracket the reference transition within one ULP of the table.
+            let reference = |bits| bt709_apple_to_srgb_byte_slow(f32::from_bits(bits));
+            assert_eq!(reference(threshold - 2), below);
+            assert_eq!(reference(threshold + 1), above);
         }
     }
 
