@@ -4,6 +4,11 @@ use dom::Document;
 use foundation::text_codec::TextEncoding;
 use loader::document_loader::{RequireResponse, ResourceLoader};
 use std::io;
+use std::sync::Arc;
+
+// Blink core/script/classic_pending_script.cc:519-534,633-643 retains
+// one ClassicScript from load completion through readiness and execution.
+pub(crate) type ClassicSource = (Arc<String>, String);
 
 pub(crate) struct ClassicPendingScript {
     pub resource: ResourceLoader,
@@ -31,7 +36,7 @@ impl ClassicPendingScript {
     pub fn TakeSource(
         mut self,
         fallback_url: impl FnOnce() -> io::Result<String>,
-    ) -> io::Result<(String, String)> {
+    ) -> io::Result<ClassicSource> {
         let response = RequireResponse(self.resource.TakeResult())?;
         let name = if response.final_url.is_empty() {
             fallback_url()?
@@ -41,7 +46,7 @@ impl ClassicPendingScript {
         let label = TextEncoding::resource_label(&response.text_encoding)
             .map_or(self.encoding, TextEncoding::name);
         Ok((
-            html_parser::DecodeTextResource(label, &response.body)?,
+            Arc::new(html_parser::DecodeTextResource(label, &response.body)?),
             name,
         ))
     }

@@ -319,6 +319,15 @@ struct PreparedClassicScript {
     worker: module_worker::Job,
     outcome: Option<module_worker::Outcome>,
 }
+impl PreparedClassicScript {
+    fn matches(&self, realm: &JavaScriptRealm, source: &str, name: &str) -> bool {
+        // A readiness poll normally borrows the worker's own immutable text.
+        // Keep value equality for callers supplying a separate allocation.
+        let text = self.worker.source.as_str();
+        &self.realm == realm && self.worker.name == name
+            && (std::ptr::eq(text, source) || text == source)
+    }
+}
 pub struct QuickJsJavaScriptRuntime {
     memory_allocator: memory_allocator::MemoryAllocator,
     realms: Rc<RefCell<Vec<JavaScriptRealm>>>,
@@ -345,6 +354,55 @@ impl Default for QuickJsJavaScriptRuntime {
     }
 }
 impl QuickJsJavaScriptRuntime {
+    fn prepare_classic_script(
+        &mut self,
+        realm: &JavaScriptRealm,
+        source: &str,
+        name: &str,
+        share: impl FnOnce() -> Arc<String>,
+    ) -> bool {
+        if !self.realms.borrow().contains(realm)
+            || self.module_worker_unavailable
+            || self.compilation_executor.is_none()
+        {
+            return true;
+        }
+        if let Some(job) = self
+            .prepared_classic_scripts
+            .iter_mut()
+            .find(|job| job.matches(realm, source, name))
+        {
+            if job.outcome.is_none() {
+                job.outcome = job.worker.poll();
+            }
+            return job.outcome.is_some();
+        }
+        if self.module_worker.is_none() {
+            let mut worker = module_worker::Worker::with_executor(
+                self.compilation_executor.as_ref().unwrap().clone(),
+                self.memory_allocator.child("ScriptCompiler"),
+            );
+            worker.set_wake(self.module_compilation_wake.clone());
+            self.module_worker = Some(worker);
+        }
+        let worker =
+            self.module_worker
+                .as_ref()
+                .unwrap()
+                .begin_classic(
+                    share(),
+                    name,
+                    self.stack_budget,
+                    // PrepareClassicScript serves external scripts only.
+                    module_worker::CodeCacheSource::ForScript(self.code_cache.as_ref(), name),
+                );
+        self.prepared_classic_scripts.push(PreparedClassicScript {
+            realm: realm.clone(),
+            worker,
+            outcome: None,
+        });
+        false
+    }
     /// The platform facts ECMA-402 reads (the host default time zone);
     /// realms created afterwards see them.
     pub fn with_intl_environment(mut self, environment: IntlEnvironment) -> Self {
@@ -2394,45 +2452,15 @@ impl JavaScriptRuntime for QuickJsJavaScriptRuntime {
     }
 
     fn PrepareClassicScript(&mut self, realm: &JavaScriptRealm, source: &str, name: &str) -> bool {
-        if !self.realms.borrow().contains(realm)
-            || self.module_worker_unavailable
-            || self.compilation_executor.is_none()
-        {
-            return true;
-        }
-        if let Some(job) = self.prepared_classic_scripts.iter_mut().find(|job| {
-            &job.realm == realm && job.worker.name == name && job.worker.source.as_str() == source
-        }) {
-            if job.outcome.is_none() {
-                job.outcome = job.worker.poll();
-            }
-            return job.outcome.is_some();
-        }
-        if self.module_worker.is_none() {
-            let mut worker = module_worker::Worker::with_executor(
-                self.compilation_executor.as_ref().unwrap().clone(),
-                self.memory_allocator.child("ScriptCompiler"),
-            );
-            worker.set_wake(self.module_compilation_wake.clone());
-            self.module_worker = Some(worker);
-        }
-        let worker =
-            self.module_worker
-                .as_ref()
-                .unwrap()
-                .begin_classic(
-                    source,
-                    name,
-                    self.stack_budget,
-                    // PrepareClassicScript serves external scripts only.
-                    module_worker::CodeCacheSource::ForScript(self.code_cache.as_ref(), name),
-                );
-        self.prepared_classic_scripts.push(PreparedClassicScript {
-            realm: realm.clone(),
-            worker,
-            outcome: None,
-        });
-        false
+        self.prepare_classic_script(realm, source, name, || Arc::new(source.to_owned()))
+    }
+    fn PrepareSharedClassicScript(
+        &mut self,
+        realm: &JavaScriptRealm,
+        source: &Arc<String>,
+        name: &str,
+    ) -> bool {
+        self.prepare_classic_script(realm, source, name, || source.clone())
     }
     fn Evaluate(&mut self, realm: &JavaScriptRealm, source: &str, name: &str) -> JavaScriptResult {
         let mut trace = browser_tracing::timeline::evaluate(name);
@@ -2449,11 +2477,7 @@ impl JavaScriptRuntime for QuickJsJavaScriptRuntime {
         let prepared = self
             .prepared_classic_scripts
             .iter()
-            .position(|job| {
-                &job.realm == realm
-                    && job.worker.name == name
-                    && job.worker.source.as_str() == source
-            })
+            .position(|job| job.matches(realm, source, name))
             .map(|index| self.prepared_classic_scripts.swap_remove(index));
         let compiled = prepared.and_then(|job| job.outcome);
         trace.set(
@@ -6269,6 +6293,28 @@ mod background_module_tests {
             HostResult::default()
         }
     }
+    #[test]
+    fn external_classic_preparation_shares_text_and_distinguishes_replaced_sources() {
+        let mut runtime = QuickJsJavaScriptRuntime::new();
+        let realm = runtime.CreateRealm(Rc::new(RefCell::new(EmptyHost)));
+        let name = "external.js";
+        let first = Arc::new("globalThis.value=1;".to_owned());
+        let second = Arc::new("globalThis.value=2;".to_owned());
+        for source in [&first, &second] {
+            assert!(!runtime.PrepareSharedClassicScript(&realm, source, name));
+            let job = runtime.prepared_classic_scripts.last().unwrap();
+            assert!(Arc::ptr_eq(&job.worker.source, source));
+            // The default inline executor has completed by the next poll.
+            assert!(runtime.PrepareSharedClassicScript(&realm, source, name));
+        }
+        assert_eq!(runtime.prepared_classic_scripts.len(), 2);
+        assert!(runtime.Evaluate(&realm, &second, name).Succeeded());
+        assert!(runtime.Evaluate(&realm, "if(value!==2)throw Error(value)", "check.js").Succeeded());
+        // A distinct allocation with the same text can consume the first job.
+        assert!(runtime.Evaluate(&realm, &first.to_string(), name).Succeeded());
+        assert!(runtime.prepared_classic_scripts.is_empty());
+    }
+
     #[test]
     fn external_classic_preparation_preserves_owner_bindings_and_exceptions() {
         let mut runtime = QuickJsJavaScriptRuntime::new();

@@ -109,11 +109,11 @@ impl Worker {
         stack: usize,
         code_cache: Option<CodeCacheSource>,
     ) -> Job {
-        self.begin_kind(source, name, stack, true, code_cache)
+        self.begin_kind(Arc::new(source.to_owned()), name, stack, true, code_cache)
     }
     pub fn begin_classic(
         &self,
-        source: &str,
+        source: Arc<String>,
         name: &str,
         stack: usize,
         code_cache: Option<CodeCacheSource>,
@@ -122,13 +122,12 @@ impl Worker {
     }
     fn begin_kind(
         &self,
-        source: &str,
+        source: Arc<String>,
         name: &str,
         stack: usize,
         module: bool,
         code_cache: Option<CodeCacheSource>,
     ) -> Job {
-        let source = Arc::new(source.to_owned());
         let (reply, mut receiver) = completion::channel();
         let cancelled = Arc::new(AtomicBool::new(false));
         let request = Request {

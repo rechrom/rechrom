@@ -1,6 +1,6 @@
 #![allow(non_snake_case)]
 //! Page's connected-subtree script tasks over the existing persistent DOM.
-use crate::classic_pending_script::ClassicPendingScript;
+use crate::classic_pending_script::{ClassicPendingScript, ClassicSource};
 use crate::script_scheduler::ScriptLoadClient;
 use loader::document_loader::ResolveUrl;
 use dom::{Document, DOM};
@@ -51,7 +51,7 @@ pub struct DynamicScriptTasks {
     render_blocking_scripts: RefCell<
         HashMap<u64, Rc<dom::render_blocking_resource_manager::ScriptRenderBlockingRegistration>>,
     >,
-    prepared_classic_sources: RefCell<HashMap<u64, io::Result<(String, String)>>>,
+    prepared_classic_sources: RefCell<HashMap<u64, io::Result<ClassicSource>>>,
     registrations: RefCell<VecDeque<u64>>,
     // ScriptLoader::PrepareScript's "immediately" scripts (inline classic,
     // not parser-inserted), with the source text captured at preparation
@@ -355,12 +355,12 @@ impl DynamicScriptTasks {
                 .insert(id, source);
         }
         match self.prepared_classic_sources.borrow().get(&id).unwrap() {
-            Ok((source, name)) => runtime.PrepareClassicScript(realm, source, name),
+            Ok((source, name)) => runtime.PrepareSharedClassicScript(realm, source, name),
             Err(_) => true,
         }
     }
     // cpp: browser/browser.cc:1469-1499
-    fn ScriptSource(&self, id: u64) -> io::Result<(String, String)> {
+    fn ScriptSource(&self, id: u64) -> io::Result<ClassicSource> {
         if let Some(source) = self.prepared_classic_sources.borrow_mut().remove(&id) {
             return source;
         }
@@ -383,7 +383,7 @@ impl DynamicScriptTasks {
             (src, text)
         };
         if src.is_empty() {
-            return Ok((inline, self.current_url.clone()));
+            return Ok((inline.into(), self.current_url.clone()));
         }
         // Readiness started and polled this request before scheduling execution.
         let mut pending = self
@@ -439,7 +439,7 @@ impl DynamicScriptTasks {
             None
         };
         let (source, name) = if let Some(module) = &module_source {
-            (module.source.clone(), module.url.clone())
+            (module.source.clone().into(), module.url.clone())
         } else {
             match self.ScriptSource(id) {
                 Ok(source) => source,

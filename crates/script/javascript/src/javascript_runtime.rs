@@ -1693,6 +1693,16 @@ pub trait JavaScriptRuntime {
     ) -> bool {
         true
     }
+    /// Parser and dynamic script queues retain the decoded source until
+    /// execution. A background compiler can share that allocation across polls.
+    fn PrepareSharedClassicScript(
+        &mut self,
+        realm: &JavaScriptRealm,
+        source: &Arc<String>,
+        source_name: &str,
+    ) -> bool {
+        self.PrepareClassicScript(realm, source, source_name)
+    }
     /// Trusted embedder initialization only; page-provided source uses Evaluate.
     fn EvaluateBootstrap(
         &mut self,

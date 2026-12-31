@@ -2,7 +2,7 @@
 
 //! Source script scheduling over the persistent parser arena.
 
-use crate::classic_pending_script::ClassicPendingScript;
+use crate::classic_pending_script::{ClassicPendingScript, ClassicSource};
 use crate::{dynamic_scripts::DynamicScriptTasks, script_execution::ParserScriptTasks};
 use loader::document_loader::{DecodeText, DocumentLoader, ResolveUrl};
 use document_resources::ResolveCSSStyleSheetURLs;
@@ -742,7 +742,7 @@ pub struct ScriptScheduler {
     script_resources: HashMap<u64, ClassicPendingScript>,
     render_blocking_scripts:
         HashMap<u64, Rc<dom::render_blocking_resource_manager::ScriptRenderBlockingRegistration>>,
-    prepared_classic_sources: HashMap<u64, io::Result<(String, String)>>,
+    prepared_classic_sources: HashMap<u64, io::Result<ClassicSource>>,
     async_scripts: Vec<ParserScript>,
     deferred_scripts: Vec<ParserScript>,
     running_async: bool,
@@ -1109,7 +1109,7 @@ impl ScriptScheduler {
             self.prepared_classic_sources.insert(script.node_id, source);
         }
         match self.prepared_classic_sources.get(&script.node_id).unwrap() {
-            Ok((source, name)) => runtime.PrepareClassicScript(realm, source, name),
+            Ok((source, name)) => runtime.PrepareSharedClassicScript(realm, source, name),
             Err(_) => true, // run_script reports the existing resource failure.
         }
     }
@@ -1155,13 +1155,13 @@ impl ScriptScheduler {
         &mut self,
         script: ParserScript,
         descriptor: &ScriptDescriptor,
-    ) -> io::Result<(String, String)> {
+    ) -> io::Result<ClassicSource> {
         if let Some(source) = self.prepared_classic_sources.remove(&script.node_id) {
             return source;
         }
         if descriptor.src.is_empty() {
             return Ok((
-                descriptor.source.clone(),
+                descriptor.source.clone().into(),
                 self.resources.borrow().current_url.clone(),
             ));
         }
@@ -1384,7 +1384,7 @@ impl ScriptScheduler {
             None
         };
         let (source, source_name) = if let Some(module) = &module_source {
-            (module.source.clone(), module.url.clone())
+            (module.source.clone().into(), module.url.clone())
         } else {
             match self.script_source(script, &descriptor) {
                 Ok(source) => source,
