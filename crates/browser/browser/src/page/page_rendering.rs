@@ -23,13 +23,7 @@ pub fn default_page_paint(
     components: crate::StyleComponents,
 ) -> Rc<dyn PagePaint> {
     let paint_allocator = allocator.child("Paint");
-    use paint::registry::pre_paint::{CullRectUpdater, PaintInvalidator, PaintPropertyTreeBuilder};
-    let pre_paint = paint::registry::PrePaintEngine::new(
-        paint_allocator.child("PrePaint"),
-        Box::new(PaintPropertyTreeBuilder),
-        Box::new(PaintInvalidator::default()),
-        Box::new(CullRectUpdater),
-    );
+    let pre_paint = paint::registry::PrePaintEngine::default_in(paint_allocator.child("PrePaint"));
     let paint = paint::PaintEngine::new(
         paint_allocator,
         Box::new(pre_paint),
@@ -37,6 +31,19 @@ pub fn default_page_paint(
         paint::registry::Full(),
     );
     <dyn PagePaint>::with_document_image_style(paint, components)
+}
+
+/// Allocate the Page's command buffer before attaching the widget. The
+/// compositor keeps this exact instance across navigation and reattachment.
+pub fn default_page_compositor(
+    allocator: &crate::MemoryAllocator,
+    fonts: raster::FontRenderSettings,
+) -> MainCompositor {
+    let raster = NewPageRasterEngine(raster::default_raster_components(fonts), allocator.child("Raster"));
+    MainCompositor::new(
+        Rc::new(RefCell::new(crate::LayerizeEngine::default())),
+        raster,
+    )
 }
 
 impl PageRendering {
@@ -66,6 +73,7 @@ impl PageRendering {
     /// Standard rendering. Pass None for a preview without widget input.
     pub fn default_in(
         allocator: &crate::MemoryAllocator,
+        fonts: raster::FontRenderSettings,
         interaction: Option<InteractionModule>,
     ) -> Self {
         let components = crate::StyleComponents::default();
@@ -73,7 +81,7 @@ impl PageRendering {
             DocumentEngines::default_in(allocator, components.clone()),
             Box::new(BrowserLoader::default()),
             Some(default_page_paint(allocator, components)),
-            Some(Box::new(MainCompositor::default())),
+            Some(Box::new(default_page_compositor(allocator, fonts))),
             interaction,
         )
     }

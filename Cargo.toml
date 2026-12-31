@@ -78,9 +78,29 @@ members = [
     "crates/paint/paint_painter_forms",
     "crates/paint/paint_painter_replaced",
     "crates/paint/paint_painter_mathml",
-    "crates/paint/prepaint",
+    "crates/paint/prepaint/culling",
+    "crates/paint/prepaint/invalidation/box_invalidation",
+    "crates/paint/prepaint/invalidation/cell_invalidation",
+    "crates/paint/prepaint/invalidation/invalidation",
+    "crates/paint/prepaint/invalidation/invalidation_data",
+    "crates/paint/prepaint/invalidation/object_invalidation",
+    "crates/paint/prepaint/paint_properties",
+    "crates/paint/prepaint/prepaint",
+    "crates/paint/prepaint/prepaint_data",
     "crates/paint/paint",
-    "crates/graphics/raster",
+    "crates/graphics/raster/raster",
+    "crates/graphics/raster/raster_contracts",
+    "crates/graphics/raster/replay/paint_replay",
+    "crates/graphics/raster/replay/paint_canvas",
+    "crates/graphics/raster/drag/drag_replay",
+    "crates/graphics/raster/drag/link_drag",
+    "crates/graphics/raster/drag/record_drag",
+    "crates/graphics/raster/drag/image_drag",
+    "crates/graphics/raster/replay/display_list",
+    "crates/graphics/raster/replay/source/raster_source",
+    "crates/graphics/raster/replay/source/opaque_raster",
+    "crates/graphics/raster/image_scaler",
+    "crates/graphics/raster/ui_surface",
     "crates/compositor/scroll_snap",
     "crates/compositor/scroll_animation",
     "crates/compositor/cc_base",
@@ -102,10 +122,25 @@ members = [
     "crates/layerize/layerize_compositing",
     "crates/layerize/layerize",
     "crates/compositor/compositor",
+    "crates/viz/surface_data",
+    "crates/viz/surfaces/display_damage",
+    "crates/viz/surfaces/surface_store",
+    "crates/viz/aggregation/frame_resolution",
+    "crates/viz/aggregation/aggregator",
+    "crates/viz/display_scheduler",
     "crates/viz/viz",
     "crates/viz/viz_common",
     "crates/renderer/renderer",
-    "crates/renderer/renderer_skia",
+    "crates/renderer/render_contracts",
+    "crates/renderer/occlusion",
+    "crates/renderer/direct/direct_renderer",
+    "crates/renderer/direct/render_pass_planning",
+    "crates/renderer/direct/quad_order",
+    "crates/renderer/software/software_renderer",
+    "crates/renderer/software/video_sampling",
+    "crates/renderer/software/software_contracts",
+    "crates/renderer/software/picture_playback",
+    "crates/renderer/software/pass_filters",
     "crates/dom/dom",
     "crates/dom/dom_node",
     "crates/base/navigation_history",
@@ -204,7 +239,14 @@ members = [
     "crates/interaction/interaction_output",
     "crates/interaction/interaction_event_handling",
     "crates/interaction/interaction",
-    "crates/animation",
+    "crates/animation/animation",
+    "crates/animation/animation_data",
+    "crates/animation/document_timeline",
+    "crates/animation/web_animations",
+    "crates/animation/css/playback",
+    "crates/animation/css/css_animations",
+    "crates/animation/css/compositor_planning",
+    "crates/animation/css/transitions",
     "crates/browser/url_formatter",
     "crates/browser/browser",
     "crates/platform/platform",
@@ -247,7 +289,7 @@ strip = "debuginfo"
 
 # Native experiential checks run the workspace's dev artifact. The software
 # renderer and its Skia playback loops are real-time pixel paths: leaving these
-# three packages at opt-level 0 turns a DPR 2 scroll frame into tens of
+# packages at opt-level 0 turns a DPR 2 scroll frame into tens of
 # milliseconds and hides the compositor's actual scheduling behavior.
 # The AV1 decoder's hot loops only keep up with real-time playback when
 # they inline; split into 256 codegen units a 360p clip underflows on two
@@ -264,7 +306,34 @@ opt-level = 3
 [profile.dev.package.renderer]
 opt-level = 3
 
-[profile.dev.package.renderer_skia]
+[profile.dev.package.direct_renderer]
+opt-level = 3
+
+[profile.dev.package.render_pass_planning]
+opt-level = 3
+
+[profile.dev.package.quad_order]
+opt-level = 3
+
+[profile.dev.package.occlusion]
+opt-level = 3
+
+[profile.dev.package.render_contracts]
+opt-level = 3
+
+[profile.dev.package.video_sampling]
+opt-level = 3
+
+[profile.dev.package.software_contracts]
+opt-level = 3
+
+[profile.dev.package.picture_playback]
+opt-level = 3
+
+[profile.dev.package.pass_filters]
+opt-level = 3
+
+[profile.dev.package.software_renderer]
 opt-level = 3
 
 [patch.crates-io]

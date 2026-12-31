@@ -191,7 +191,7 @@ impl PageAnimator<'_> {
                     },
                 );
             }
-            if animation::WEB_ANIMATIONS_ENABLED && doc.animation_engine.borrow().HasScriptAnimations() {
+            if animation::WEB_ANIMATIONS_ENABLED && doc.engines.animation.borrow().HasScriptAnimations() {
                 // The frame's own Window clock maps the frame time to its
                 // DOMHighResTimeStamp.
                 let timeline_time = frame
@@ -244,7 +244,7 @@ impl PageAnimator<'_> {
             let Some(doc) = frame.CurrentDocument() else {
                 continue;
             };
-            if !doc.animation_engine.borrow().HasScriptAnimations() {
+            if !doc.engines.animation.borrow().HasScriptAnimations() {
                 continue;
             }
             // PendingAnimations::Update (pending_animations.cc:62-200):
@@ -259,7 +259,7 @@ impl PageAnimator<'_> {
                 animation::AnimationMutation::UpdatePendingAnimations,
             );
             let notified = doc
-                .animation_engine
+                .engines.animation
                 .borrow()
                 .ScriptAnimations()
                 .HasNotifications();

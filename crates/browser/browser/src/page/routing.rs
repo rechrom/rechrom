@@ -154,7 +154,7 @@ impl LocalFrame {
         let begin_frame_sample =
             matches!(&mutation, animation::AnimationMutation::BeginFrame { .. });
         let output = doc
-            .animation_engine
+            .engines.animation
             .borrow_mut()
             .ApplyMutation(mutation)
             .unwrap_or_else(|_| {

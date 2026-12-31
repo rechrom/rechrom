@@ -18,7 +18,7 @@ layout_style_paint = { path = "../../layout/layout_style_paint" }
 paint_artifact = { path = "../paint_artifact" }
 paint_input_types = { path = "../../layout/paint_input_types" }
 paint_painter_base = { path = "../paint_painter_base" }
-prepaint = { path = "../prepaint" }
+prepaint = { path = "../prepaint/prepaint" }
 
 [dev-dependencies]
 # BoxFragmentPainter unit tests paint through the full registry: the box

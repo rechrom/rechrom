@@ -17,7 +17,7 @@ layout_style = { path = "../../layout/layout_style" }
 paint_artifact = { path = "../paint_artifact" }
 paint_input_types = { path = "../../layout/paint_input_types" }
 paint_painter_base = { path = "../paint_painter_base" }
-prepaint = { path = "../prepaint" }
+prepaint = { path = "../prepaint/prepaint" }
 
 [dev-dependencies]
 # SVG painter tests reach the box family's SVG outline painter through the

@@ -1,0 +1,10 @@
+[package]
+name = "raster_source"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+raster_contracts = { path = "../../../raster_contracts" }
+opaque_raster = { path = "../opaque_raster" }
+gfx = { path = "../../../../../base/gfx" }

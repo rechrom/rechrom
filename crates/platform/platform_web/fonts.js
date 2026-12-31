@@ -76,7 +76,7 @@ function canvasFont(bytes) {
 
 // A worker-local scratch surface. The guest never sees this context, the
 // names of other installed fonts or pixels other than its own rendered text.
-export function fontImports(memory, enabled) {
+export function fontImports(memory, enabled, send) {
   const decoder = new TextDecoder();
   const read = (p, n) => decoder.decode(new Uint8Array(memory.buffer, p, n).slice());
   let ctx;
@@ -129,17 +129,43 @@ export function fontImports(memory, enabled) {
     } catch { return false; }
   }
 
+  // Strike::metrics and generateImage usually ask for a run of glyphs
+  // with one font. Compare the short UTF-8 inputs before decoding CSS
+  // again. Keep private copies only, since Wasm reuses addresses and its
+  // shared memory may grow between calls.
+  let selected;
+  function sameBytes(bytes, start, length, saved) {
+    if (length !== saved.length) return false;
+    for (let i = 0; i < length; i++) {
+      if (bytes[start + i] !== saved[i]) return false;
+    }
+    return true;
+  }
+
   function select(p, n, locale, len, size, weight, italic) {
     const c = context();
     if (!c || !(size > 0) || !Number.isFinite(size)) return null;
-    c.resetTransform();
-    if ('lang' in c) c.lang = read(locale, len) || 'und';
-    c.font = (italic ? 'italic ' : '') + weight + ' ' + size + 'px ' + read(p, n);
+    const bytes = new Uint8Array(memory.buffer);
+    if (selected && selected.size === size && selected.weight === weight &&
+        selected.italic === italic && sameBytes(bytes, p, n, selected.family) &&
+        sameBytes(bytes, locale, len, selected.language)) return c;
+
+    const family = bytes.slice(p, p + n);
+    const language = bytes.slice(locale, locale + len);
+    const lang = decoder.decode(language) || 'und';
+    if ('lang' in c && c.lang !== lang) c.lang = lang;
+    c.font = (italic ? 'italic ' : '') + weight + ' ' + size + 'px ' + decoder.decode(family);
     c.textBaseline = 'alphabetic';
     c.textAlign = 'left';
     c.direction = 'ltr';
+    selected = n + len <= 512 ? { family, language, size, weight, italic } : undefined;
     return c;
   }
+
+  // A family probe always uses the same 48px strike. Different sizes
+  // and weights can share both hits and misses in this worker. Keep the
+  // canvas language in the key since it can affect fallback selection.
+  const probes = new Map();
 
   // Only probe requested names. FontFaceSet.check also succeeds for
   // non-existent families. Two distinct fallback stacks let us detect a
@@ -149,11 +175,35 @@ export function fontImports(memory, enabled) {
     if (!c) return false;
     const name = read(p, n);
     if (/^RechromData[0-9]+$/i.test(name)) return false;
+    const key = scalar + '\0' + (c.lang ?? '') + '\0' + name;
+    const cached = probes.get(key);
+    if (cached !== undefined) return cached;
+    const matched = probe(c.lang, name, scalar);
+    if (key.length <= 256) {
+      if (probes.size >= 2048) probes.delete(probes.keys().next().value);
+      probes.set(key, matched);
+    }
+    return matched;
+  }
+
+  // A run often probes hundreds of scalars from one family. Keep a tiny
+  // measurement context per fallback so switching stacks doesn't reparse
+  // the font for each scalar or disturb the currently selected raster font.
+  const stacks = ['monospace', 'serif', 'sans-serif'].map(base => ({ base }));
+  function probe(lang, name, scalar) {
     const family = JSON.stringify(name);
     const text = scalar ? String.fromCodePoint(scalar) : 'Wi1m@ 0823';
     let reference;
-    for (const base of ['monospace', 'serif', 'sans-serif']) {
-      c.font = '48px ' + family + ', ' + base;
+    for (const stack of stacks) {
+      const c = stack.ctx ??= new OffscreenCanvas(1, 1).getContext('2d');
+      if (!c) return false;
+      if (stack.family !== family || c.lang !== lang) {
+        if ('lang' in c) c.lang = lang;
+        c.font = '48px ' + family + ', ' + stack.base;
+        c.textAlign = 'left';
+        c.direction = 'ltr';
+        stack.family = family;
+      }
       const m = c.measureText(text);
       if (!reference) reference = m;
       else if (m.width !== reference.width ||
@@ -165,9 +215,30 @@ export function fontImports(memory, enabled) {
     return true;
   }
 
+  // Only a system strike's font metrics need the host's normal line height.
+  // Never wait on individual glyphs or expose a view into Wasm memory.
+  const heights = new Map();
+  function leading(c, ascent, descent) {
+    if (!send) return 0;
+    const font = c.font, lang = c.lang || 'und';
+    const key = lang + '\0' + font;
+    if (key.length > 512) return 0;
+    let height = heights.get(key);
+    if (height === undefined) {
+      const result = new Int32Array(new SharedArrayBuffer(4));
+      result[0] = -1;
+      send({ type: 'fontLineHeight', font, lang, result });
+      Atomics.wait(result, 0, -1);
+      height = Atomics.load(result, 0);
+      if (heights.size >= 256) heights.delete(heights.keys().next().value);
+      heights.set(key, height);
+    }
+    return height > 0 ? height - Math.round(ascent) - Math.round(descent) : 0;
+  }
+
   function measure(p, n, locale, len, size, weight, italic, scalar, out) {
     const c = select(p, n, locale, len, size, weight, italic);
-    if (!c) return;
+    if (!c) return 0;
     const data = new Float32Array(memory.buffer, out, 5);
     if (!scalar) {
       const m = c.measureText('Hg');
@@ -175,11 +246,13 @@ export function fontImports(memory, enabled) {
         m.fontBoundingBoxDescent ?? m.actualBoundingBoxDescent,
         c.measureText('x').actualBoundingBoxAscent, c.measureText('H').actualBoundingBoxAscent,
         c.measureText('0').width]);
+      return leading(c, data[0], data[1]);
     } else {
       const m = c.measureText(String.fromCodePoint(scalar));
       data.set([m.width, -m.actualBoundingBoxLeft, -m.actualBoundingBoxAscent,
         m.actualBoundingBoxRight, m.actualBoundingBoxDescent]);
     }
+    return 0;
   }
 
   function mask(p, n, locale, len, size, weight, italic, scalar,
@@ -187,13 +260,17 @@ export function fontImports(memory, enabled) {
     const canvas = context()?.canvas;
     if (!canvas || width < 1 || height < 1 || width > 4096 || height > 4096) return;
     // Resize before setting the font since resizing resets context state.
-    if (width > canvas.width) canvas.width = width;
-    if (height > canvas.height) canvas.height = height;
+    if (width > canvas.width || height > canvas.height) {
+      if (width > canvas.width) canvas.width = width;
+      if (height > canvas.height) canvas.height = height;
+      selected = undefined;
+    }
     const target = select(p, n, locale, len, size, weight, italic);
     if (!target) return;
     target.clearRect(0, 0, width, height);
     target.setTransform(a, b, c, d, x, y);
     target.fillText(String.fromCodePoint(scalar), 0, 0);
+    target.resetTransform();
     const pixels = target.getImageData(0, 0, width, height).data;
     const dst = new Uint8Array(memory.buffer, out, height * stride);
     if (color) {

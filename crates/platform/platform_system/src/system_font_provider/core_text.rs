@@ -146,7 +146,7 @@ impl MatchedFont {
         index: u32,
     ) -> Option<font_engine::embedder::SharedFontBytes> {
         // SAFETY: self.native owns the CTFont for this call. Skia retains it.
-        unsafe { raster::SkiaFontBackendFactory::FromCTFont(bytes, index, self.font()) }
+        unsafe { raster::FontRasterBackendFactory::FromCTFont(bytes, index, self.font()) }
     }
 
     fn font(&self) -> Ref {
@@ -1213,7 +1213,7 @@ mod tests {
             // Exercise both metrics and glyphs after the provider goes away.
             drop(provider);
             use font_engine::embedder::IFontRasterEngine;
-            let factory = raster::SkiaFontBackendFactory::new(
+            let factory = raster::FontRasterBackendFactory::new(
                 super::super::PlatformFontRenderSettings(),
             );
             let backend = factory.Create(&opened);

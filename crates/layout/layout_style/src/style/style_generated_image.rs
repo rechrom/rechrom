@@ -129,6 +129,7 @@ mod tests {
     fn generated_with_color(color: Color) -> *mut StyleGeneratedImage {
         let value = MakeGarbageCollected(CSSGeneratedGradientValue::FromResolved(
             LinearGradientData {
+                prefixed: false,
                 start: [0.0, 0.0],
                 end: [1.0, 0.0],
                 angle_degrees: None,

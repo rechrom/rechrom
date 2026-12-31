@@ -240,27 +240,6 @@ pub fn PresentationFeedbackDetails(
     Some((frame_token, details))
 }
 
-/// The impl half's injected services (`IImplCompositorEngine::Initialize`) for an
-/// embedding: the impl task runner and raster worker executors, and a
-/// RasterEngine as raster and UI resource provider. Returns the clock
-/// mapping of the impl task runner.
-pub fn NewCompositorServices(
-    compositor: Arc<dyn executor::Executor>,
-    raster: Arc<dyn executor::Executor>,
-    font_render: raster::FontRenderSettings,
-) -> (compositor::CompositorServices, PageCompositorClockMapping) {
-    NewCompositorServicesIn(compositor, raster, font_render, Default::default())
-}
-
-pub fn NewCompositorServicesIn(
-    compositor: Arc<dyn executor::Executor>,
-    raster: Arc<dyn executor::Executor>,
-    font_render: raster::FontRenderSettings,
-    allocator: crate::MemoryAllocator,
-) -> (compositor::CompositorServices, PageCompositorClockMapping) {
-    CompositorServices(compositor, raster, NewPageRasterEngine(font_render, allocator))
-}
-
 /// Share the same command buffer between tile work and UI resource uploads.
 pub fn CompositorServices(
     compositor: Arc<dyn executor::Executor>,
@@ -277,19 +256,6 @@ pub fn CompositorServices(
         ),
         clock,
     )
-}
-
-/// Separate UI allocator for the window producer. No Page raster state crosses
-/// the producer boundary, even if their resource ids coincide.
-pub fn NewWindowFrameSink(font_render: raster::FontRenderSettings) -> compositor::slim::FrameSink {
-    NewWindowFrameSinkIn(font_render, Default::default())
-}
-
-pub fn NewWindowFrameSinkIn(
-    font_render: raster::FontRenderSettings,
-    allocator: crate::MemoryAllocator,
-) -> compositor::slim::FrameSink {
-    compositor::slim::FrameSink::new(NewPageRasterEngine(font_render, allocator))
 }
 
 pub use page_output::NewPageRasterEngine;

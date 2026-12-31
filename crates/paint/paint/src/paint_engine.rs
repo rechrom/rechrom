@@ -1237,13 +1237,7 @@ fn SameEditingPaintInputs(last: &EditingPaintState, editing: &EditingPaintState)
 impl Default for PaintEngine {
     fn default() -> Self {
         let allocator = memory_allocator::MemoryAllocator::default();
-        use crate::registry::pre_paint::{CullRectUpdater, PaintInvalidator, PaintPropertyTreeBuilder};
-        let pre_paint = Box::new(PrePaintEngine::new(
-            allocator.child("PrePaint"),
-            Box::new(PaintPropertyTreeBuilder),
-            Box::new(PaintInvalidator::default()),
-            Box::new(CullRectUpdater),
-        ));
+        let pre_paint = Box::new(PrePaintEngine::default_in(allocator.child("PrePaint")));
         Self::new(allocator, pre_paint, Box::new(PaintLayerPainter), crate::registry::Full())
     }
 }
@@ -1465,7 +1459,7 @@ impl PaintEngine {
             else {
                 return false;
             };
-            prepaint::CullRectUpdater::HasScrolledEnough(
+            self.pre_paint.HasScrolledEnough(
                 &scroller,
                 scroller.DocumentResources().map(|resources| &**resources),
                 offset,

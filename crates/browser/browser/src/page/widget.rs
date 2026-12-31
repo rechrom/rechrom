@@ -129,13 +129,11 @@ impl WebFrameWidget {
         compositor_executor: Arc<PageCompositorExecutor>,
         compositor_raster_executor: Arc<PageCompositorExecutor>,
         lcd_enabled: bool,
-        font_render: raster::FontRenderSettings,
-        raster_allocator: crate::MemoryAllocator,
         mut output: Option<Box<dyn ICompositorEngine>>,
         engines: Option<crate::SynchronousEngines>,
     ) -> Self {
         if let Some(compositor) = output.as_mut() {
-            compositor.Attach(lcd_enabled, font_render, raster_allocator);
+            compositor.Attach(lcd_enabled);
         }
         Self {
             needs_begin_main_frame: Cell::new(output.is_some()),
@@ -1409,7 +1407,7 @@ fn external_widget_publishes_the_input_router_scale() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
         for scale in [2.0, 1.0] {
-            let rendering = PageRendering::default_in(&context.memory_allocator, None);
+            let rendering = PageRendering::default_in(&context.memory_allocator, context.options.fonts.render, None);
             let mut config = PageConfig::new(&context, 96., 64., rendering);
             config.scale = scale;
             let mut page = Page::new(config).unwrap();

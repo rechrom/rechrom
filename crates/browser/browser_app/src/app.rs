@@ -425,6 +425,7 @@ impl Application {
             frame_source: crate::begin_frame_source::OrderedBeginFrameSource::new(
                 |notify| (binding.connect_vsync)(screen, notify),
             )?,
+            scheduler: self.options.take_display_scheduler(),
             config: presentation_config(
                 std::env::var_os("RECHROM_CAPTURE_FRAMES").is_some(),
                 &self.options,

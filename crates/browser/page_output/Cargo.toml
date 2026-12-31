@@ -15,8 +15,8 @@ image_resource = { path = "../../base/image_resource" }
 layerize = { path = "../../layerize/layerize" }
 memory_allocator = { path = "../../base/memory_allocator" }
 paint = { path = "../../paint/paint" }
-raster = { path = "../../graphics/raster" }
+raster = { path = "../../graphics/raster/raster" }
 renderer = { path = "../../renderer/renderer" }
-renderer_skia = { path = "../../renderer/renderer_skia" }
+software_renderer = { path = "../../renderer/software/software_renderer" }
 scroll_animation = { path = "../../compositor/scroll_animation" }
 viz_common = { path = "../../viz/viz_common" }

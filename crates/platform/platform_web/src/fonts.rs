@@ -37,7 +37,7 @@ impl platform::font::FontProvider for WebFontProvider {
                 services.engines.outlines = Some(Arc::new(outlines::WebOutlines(engine)));
             }
             let cache = Arc::new(Mutex::new(VecDeque::new()));
-            services.engines.raster = Some(Arc::new(raster::SkiaFontBackendFactory::new(
+            services.engines.raster = Some(Arc::new(raster::FontRasterBackendFactory::new(
                 services.render,
             )));
             services.create_provider = Arc::new(move || {
@@ -149,9 +149,7 @@ impl SystemFontProvider for Provider {
                 let name = match generic.as_str() {
                     "-webkit-standard" => "serif",
                     "serif" | "sans-serif" | "monospace" | "cursive" | "fantasy" | "system-ui"
-                    | "ui-serif" | "ui-sans-serif" | "ui-monospace" | "ui-rounded" | "math" => {
-                        generic
-                    }
+                    | "math" => generic,
                     _ => return Answer::Unavailable,
                 };
                 (name, *weight, *italic, locale.as_str(), true)

@@ -2,7 +2,18 @@ use std::{io, path::Path};
 
 use browser::PagePreferences;
 
+/// The host supplies a live scheduler before handing the window to its sequence.
+pub type WindowScheduler = Box<dyn viz::IDisplaySchedulerEngine<browser::begin_frame_source::BeginFrame> + Send>;
+
 impl Options {
+    pub(crate) fn take_display_scheduler(&mut self) -> WindowScheduler {
+        self.display_scheduler.take().unwrap_or_else(|| {
+            // Page and Display share physical BeginFrameIds and explicit swap
+            // ACKs, so the default allows multiple swaps within one VSync.
+            Box::new(viz::DisplaySchedulerEngine::new(viz::PendingSwapParams::default(), false, true))
+        })
+    }
+
     pub(crate) fn chrome_height(&self) -> u32 {
         self.layout.map_or(0, |layout| layout.controls_height())
     }
@@ -50,6 +61,9 @@ pub enum MainThreadPolicy {
 /// writable working directory nor a listening socket.
 pub struct Options {
     pub compositor: CompositorFactories,
+    /// Optional override for the window's presentation thread. Moved once at
+    /// attachment. The default uses Viz's display scheduler on every backend.
+    pub display_scheduler: Option<WindowScheduler>,
     /// Called once per window, on its display thread.
     pub display: fn(platform::font::FontRenderSettings) -> browser::DisplayEngines,
     /// This application's allocator. Pass a fresh root or a child of a host group.
@@ -137,6 +151,7 @@ impl Options {
         Self {
             compositor: Default::default(),
             display: browser::DisplayEngines::new,
+            display_scheduler: None,
             memory_allocator: Default::default(),
             script: None,
             features: crate::web_modules::minimal,
@@ -238,7 +253,9 @@ impl Default for CompositorFactories {
         Self {
             layerize: || std::rc::Rc::new(std::cell::RefCell::new(browser::LayerizeEngine::default())),
             compositor: || Box::new(browser::ImplCompositorEngine::default()),
-            raster: browser::NewPageRasterEngine,
+            raster: |fonts, allocator| {
+                browser::NewPageRasterEngine(browser::default_raster_components(fonts), allocator)
+            },
         }
     }
 }

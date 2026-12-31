@@ -11,7 +11,7 @@ platform = { path = "../platform" }
 platform_http = { path = "../platform_http" }
 font_engine = { path = "../../text/font_engine" }
 browser_tracing = { path = "../../base/tracing" }
-raster = { path = "../../graphics/raster" }
+raster = { path = "../../graphics/raster/raster" }
 web_font = { path = "../../text/web_font" }
 style_values = { path = "../../base/style_values" }
 

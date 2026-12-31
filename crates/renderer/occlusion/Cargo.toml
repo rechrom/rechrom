@@ -1,0 +1,11 @@
+[package]
+name = "occlusion"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+gfx = { path = "../../base/gfx" }
+cc_base = { path = "../../compositor/cc_base" }
+viz = { path = "../../viz/viz" }
+viz_common = { path = "../../viz/viz_common" }
+render_contracts = { path = "../render_contracts" }

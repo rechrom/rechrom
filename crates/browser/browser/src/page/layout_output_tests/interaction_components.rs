@@ -136,7 +136,7 @@ fn reduced_interaction_reuses_components_across_document_turns() {
             &context,
             320.,
             200.,
-            PageRendering::default_in(&context.memory_allocator, Some(components.into())),
+            PageRendering::default_in(&context.memory_allocator, context.options.fonts.render, Some(components.into())),
         );
         let mut page = Page::new(config).unwrap();
         for color in ["red", "blue"] {
@@ -238,7 +238,7 @@ fn native_scroll_owners_work_without_focus_selection_or_editor() {
             &context,
             320.,
             200.,
-            PageRendering::default_in(&context.memory_allocator, interaction),
+            PageRendering::default_in(&context.memory_allocator, context.options.fonts.render, interaction),
         );
         let mut page = Page::new(config).unwrap();
         page.ParseDocumentSource("<!doctype html><div style='height:2000px'>scroll</div>")
@@ -335,7 +335,7 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
             &context,
             320.,
             200.,
-            PageRendering::default_in(&context.memory_allocator, interaction),
+            PageRendering::default_in(&context.memory_allocator, context.options.fonts.render, interaction),
         );
         let mut page = Page::new(config).unwrap();
         page.SetSystemCursorSize(0., 0.).unwrap();
@@ -430,7 +430,7 @@ fn focus_works_without_widget_input_selection_editor_or_default_actions() {
             &context,
             320.,
             200.,
-            PageRendering::default_in(&context.memory_allocator, interaction),
+            PageRendering::default_in(&context.memory_allocator, context.options.fonts.render, interaction),
         );
         let mut page = Page::new(config).unwrap();
         let mut pixels = vec![0u32; 320 * 200];
@@ -496,7 +496,7 @@ fn mouse_and_tab_navigation_share_focus_without_selection_or_editor() {
             &context,
             320.,
             200.,
-            PageRendering::default_in(&context.memory_allocator, interaction),
+            PageRendering::default_in(&context.memory_allocator, context.options.fonts.render, interaction),
         );
         let mut page = Page::new(config).unwrap();
         page.SetSystemCursorSize(0., 0.).unwrap();

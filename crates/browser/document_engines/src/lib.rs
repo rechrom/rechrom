@@ -1,4 +1,4 @@
-//! Document, style and layout instances installed together in a frame.
+//! Document, style, layout and animation instances installed together in a frame.
 //! The same assembly owns the initial instances, replacement and detach.
 //! The frame supplies the arena and schedules rendering on the live instances.
 #![allow(non_snake_case)]
@@ -24,6 +24,7 @@ pub struct DocumentEngines {
     pub document: Rc<dyn document::engine::IDocumentEngine>,
     pub style: Option<Rc<dyn PageStyle>>,
     pub layout: Option<Rc<dyn PageLayout>>,
+    pub animation: RefCell<Box<dyn animation::IAnimationEngine>>,
 }
 
 impl DocumentEngines {
@@ -31,11 +32,13 @@ impl DocumentEngines {
         document: Rc<dyn document::engine::IDocumentEngine>,
         style: Option<Rc<dyn PageStyle>>,
         layout: Option<Rc<dyn PageLayout>>,
+        animation: Box<dyn animation::IAnimationEngine>,
     ) -> Self {
         Self {
             document,
             style,
             layout,
+            animation: RefCell::new(animation),
         }
     }
 
@@ -49,6 +52,7 @@ impl DocumentEngines {
             document,
             Some(Rc::new(RefCell::new(style))),
             Some(Rc::new(RefCell::new(layout))),
+            Box::new(animation::AnimationEngine::WithoutScript()),
         )
     }
 
@@ -103,7 +107,8 @@ impl DocumentEngines {
         } else {
             None
         };
-        let next = Self::new(document, style, layout);
+        let animation = self.animation.borrow().for_document();
+        let next = Self::new(document, style, layout, animation);
         next.validate()?;
         Ok(next)
     }

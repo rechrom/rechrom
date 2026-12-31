@@ -387,7 +387,7 @@ impl PageScheduler<'_> {
             .filter_map(|frame| {
                 frame
                     .CurrentDocument()?
-                    .animation_engine
+                    .engines.animation
                     .borrow()
                     .NextServiceDeadline()
             })

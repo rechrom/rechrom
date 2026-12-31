@@ -35,7 +35,7 @@ impl webapi::AnimationHost for FrameAnimationHost {
         // clock (the DOMHighResTimeStamp of now).
         let now = frame.window_performance_timing.borrow().Now();
         let output = doc
-            .animation_engine
+            .engines.animation
             .borrow_mut()
             .RunScriptAnimations(now, operation);
         page.ApplyFrameAnimationOutput(&frame, &doc, output);
@@ -63,7 +63,7 @@ impl webapi::AnimationHost for FrameAnimationHost {
             return;
         };
         let output = {
-            let mut animations = doc.animation_engine.borrow_mut();
+            let mut animations = doc.engines.animation.borrow_mut();
             let output = animations.RunCSSAnimationObjects(operation);
             animations.UpdateCompositorAnimations(&|time| page.compositor_executor.TimeTicks(time));
             output
@@ -107,11 +107,17 @@ impl webapi::AnimationHost for FrameAnimationHost {
 
 /// The Web Animations door of `document`'s frame (bound into the frame's
 /// DOMBindingsHost when its Window installs).
-pub(super) fn CreateFrameAnimationHost(document: &Rc<FrameDocument>) -> Rc<dyn webapi::AnimationHost> {
-    document.animation_engine.borrow_mut().EnableScriptAnimations();
-    Rc::new(FrameAnimationHost {
+pub(super) fn CreateFrameAnimationHost(
+    document: &Rc<FrameDocument>,
+) -> Option<Rc<dyn webapi::AnimationHost>> {
+    let mut engine = document.engines.animation.borrow_mut();
+    engine.EnableScriptAnimations();
+    if !engine.HasScriptAnimations() {
+        return None;
+    }
+    Some(Rc::new(FrameAnimationHost {
         document: Rc::downgrade(document),
-    })
+    }))
 }
 
 /// The compositor half of each local Document's animations
@@ -134,7 +140,7 @@ impl super::lifecycle::PageLifecycle<'_> {
                 continue;
             };
             let (replacements, mut removals) = {
-                let mut animations = doc.animation_engine.borrow_mut();
+                let mut animations = doc.engines.animation.borrow_mut();
                 (
                     animations.TakeCompositorAnimationReplacements(),
                     animations.TakeCompositorAnimationRemovals(),
@@ -192,7 +198,7 @@ impl super::lifecycle::PageLifecycle<'_> {
             .collect::<Vec<_>>();
         let executor = self.state.compositor_executor.clone();
         let starts = doc
-            .animation_engine
+            .engines.animation
             .borrow()
             .PlanCompositorAnimationStarts(&bindings, &|time| executor.TimeTicks(time));
         let mut started = Vec::with_capacity(starts.len());
@@ -211,7 +217,7 @@ impl super::lifecycle::PageLifecycle<'_> {
             return Ok(());
         }
         self.state.widget.DidMutateMainCompositor()?;
-        let mut animations = doc.animation_engine.borrow_mut();
+        let mut animations = doc.engines.animation.borrow_mut();
         for (key, property, installation) in started {
             animations.DidStartAnimationOnCompositor(key, property, installation);
         }

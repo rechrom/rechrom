@@ -49,6 +49,16 @@ pub(super) fn check_slots(source: &[Item], owner: &str, args: &[&str]) {
             syn::parse_str::<Type>(expected).unwrap(),
             "{owner}.{name}"
         );
+        // The animation slot permits mutation through a shared FrameDocument.
+        // Check both the exact field type and the value passed into RefCell.
+        if owner == "DocumentEngines" && name == "animation" {
+            let field_ty = syn::parse_str::<Type>(&format!("RefCell<{expected}>")).unwrap();
+            assert!(fields.iter().any(|f| f.ident.as_ref() == Some(name) && f.ty == field_ty));
+            let wrapped = syn::parse_str::<Expr>("RefCell::new(animation)").unwrap();
+            assert!(init.fields.iter().any(|f| f.member == Member::Named(name.clone())
+                && f.expr == wrapped));
+            continue;
+        }
         assert!(
             fields
                 .iter()
@@ -91,6 +101,24 @@ fn page_engine_slots_keep_supplied_instances() {
             "Rc<dyn document::engine::IDocumentEngine>",
             "Option<Rc<dyn PageStyle>>",
             "Option<Rc<dyn PageLayout>>",
+            "Box<dyn animation::IAnimationEngine>",
+        ],
+    );
+    check_slots(
+        &items("paint/prepaint/invalidation/invalidation/src/engine.rs"),
+        "PaintInvalidator",
+        &[
+            "Box<dyn IObjectInvalidationEngine>",
+            "Box<dyn IBoxInvalidationEngine>",
+            "Box<dyn ICellInvalidationEngine>",
+        ],
+    );
+    check_slots(
+        &items("animation/css/css_animations/src/engine.rs"),
+        "CSSAnimationEngine",
+        &[
+            "Box<dyn ICSSTransitionEngine>",
+            "Box<dyn ICompositorAnimationPlanningEngine>",
         ],
     );
     check_slots(
@@ -114,7 +142,7 @@ fn page_engine_modules_follow_the_assembly_tree() {
         ),
         (
             "page_output",
-            ["layerize/layerize", "graphics/raster", "paint/paint"],
+            ["layerize/layerize", "graphics/raster/raster", "paint/paint"],
         ),
     ] {
         let group = crates.join("browser").join(name);
@@ -158,7 +186,13 @@ fn page_engine_modules_follow_the_assembly_tree() {
         ("├─ DocumentEngines", "DocumentEngines"),
         ("│  ├─ IDocumentEngine", "DocumentEngine"),
         ("│  ├─ IStyleEngine", "DocumentStyleEngine"),
-        ("│  └─ ILayoutEngine", "LayoutEngine"),
+        ("│  ├─ ILayoutEngine", "LayoutEngine"),
+        ("│  └─ IAnimationEngine", "AnimationEngine"),
+        ("│     ├─ IAnimationTimelineEngine", "AnimationTimelineEngine"),
+        ("│     ├─ ICSSAnimationEngine", "CSSAnimationEngine"),
+        ("│     │  ├─ ICSSTransitionEngine", "CSSTransitionEngine"),
+        ("│     │  └─ ICompositorAnimationPlanningEngine", "CompositorAnimationPlanningEngine"),
+        ("│     └─ IWebAnimationEngine", "WebAnimationEngine"),
         ("├─ IPageLoaderEngine", "BrowserLoader"),
         ("├─ IPaintEngine", "PaintEngine"),
         ("├─ ICompositorEngine", "MainCompositor"),

@@ -170,7 +170,7 @@ impl PageState {
         }
         let _trace = browser_tracing::span("lifecycle", "Page.ApplyCSSAnimationUpdate");
         let output = {
-            let mut animations = doc.animation_engine.borrow_mut();
+            let mut animations = doc.engines.animation.borrow_mut();
             let output = animations
                 .ApplyMutation(animation::AnimationMutation::ApplyCSSAnimationUpdate(update))
                 .unwrap_or_else(|_| dom::error::invalid_argument("CSS animation update failed"));

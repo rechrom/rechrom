@@ -14,9 +14,9 @@ pub use frame::{
 use layerize::host::ILayerizeEngine;
 use layerize::mutation::LayerizeMutation;
 use memory_allocator::MemoryAllocator;
-use raster::execution::engine::IRasterEngine;
+use raster::IRasterEngine;
 use renderer::RenderUpdate;
-use renderer_skia::PixelFormat;
+use software_renderer::PixelFormat;
 pub use snapshot::{
     SharedRootPaintRecord, SnapshotCompositor, SnapshotFrame, SnapshotFrameBuilder,
 };
@@ -66,13 +66,7 @@ pub trait ICompositorEngine {
     fn supports_interaction(&self) -> bool {
         self.Layers().is_some()
     }
-    fn Attach(
-        &mut self,
-        _lcd: bool,
-        _fonts: raster::FontRenderSettings,
-        _allocator: MemoryAllocator,
-    ) {
-    }
+    fn Attach(&mut self, _lcd: bool) {}
     fn Composite(
         &self,
         client: &dyn LayerTreeViewDelegate,
@@ -138,47 +132,23 @@ pub struct MainCompositor {
 /// Shared cc state used by input, the presenter and external frame sinks.
 /// A standalone compositor never needs to allocate a host.
 pub struct CompositorHost {
-    raster: Option<Arc<dyn IRasterEngine>>,
+    raster: Arc<dyn IRasterEngine>,
     pub layer_tree: LayerTreeView,
 }
 
 /// A Page's RasterEngine (one command-buffer identity per engine).
 pub fn NewPageRasterEngine(
-    font_render: raster::FontRenderSettings,
+    components: raster::RasterComponents,
     allocator: crate::MemoryAllocator,
 ) -> Arc<dyn IRasterEngine> {
     static NEXT_COMMAND_BUFFER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let command_buffer = NEXT_COMMAND_BUFFER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    Arc::new(raster::RasterEngine::new_in(
-        command_buffer,
-        64 * 1024 * 1024,
-        font_render,
-        allocator,
-    ))
-}
-
-impl Default for MainCompositor {
-    fn default() -> Self {
-        Self {
-            host: CompositorHost::new(
-                Rc::new(RefCell::new(layerize::host::LayerizeEngine::default())),
-                None,
-            ),
-        }
-    }
+    Arc::new(raster::RasterEngine::new(command_buffer, allocator, components))
 }
 
 impl CompositorHost {
-    /// Called by the owning CompositorEngine once the widget has its font settings.
-    pub fn Attach(
-        &mut self,
-        lcd: bool,
-        fonts: raster::FontRenderSettings,
-        allocator: MemoryAllocator,
-    ) {
+    pub fn Attach(&mut self, lcd: bool) {
         self.layer_tree.lcd_enabled = lcd;
-        self.raster
-            .get_or_insert_with(|| NewPageRasterEngine(fonts, allocator));
     }
 
     pub fn Shutdown(&self) {
@@ -187,14 +157,12 @@ impl CompositorHost {
     }
 
     pub fn Raster(&self) -> &Arc<dyn IRasterEngine> {
-        self.raster
-            .as_ref()
-            .expect("widget attached before rendering")
+        &self.raster
     }
 
     pub fn new(
         layerize: Rc<RefCell<dyn ILayerizeEngine>>,
-        raster: Option<Arc<dyn IRasterEngine>>,
+        raster: Arc<dyn IRasterEngine>,
     ) -> Self {
         Self {
             raster,
@@ -207,14 +175,14 @@ impl MainCompositor {
     /// Select the two resident engines for this local root.
     pub fn new(layerize: Rc<RefCell<dyn ILayerizeEngine>>, raster: Arc<dyn IRasterEngine>) -> Self {
         Self {
-            host: CompositorHost::new(layerize, Some(raster)),
+            host: CompositorHost::new(layerize, raster),
         }
     }
 }
 
 impl ICompositorEngine for MainCompositor {
-    fn Attach(&mut self, lcd: bool, fonts: raster::FontRenderSettings, allocator: MemoryAllocator) {
-        self.host.Attach(lcd, fonts, allocator);
+    fn Attach(&mut self, lcd: bool) {
+        self.host.Attach(lcd);
     }
 
     fn Layers(&self) -> Option<&CompositorHost> {

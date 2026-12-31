@@ -992,7 +992,7 @@ impl LocalFrame {
         if let Some(previous) = self.CurrentDocument() {
             let mut removals = runtime.pending_property_animation_removals.borrow_mut();
             removals.extend(previous.pending_property_animation_removals.borrow().iter().copied());
-            removals.extend(previous.animation_engine.borrow_mut().CancelAllCompositorAnimations());
+            removals.extend(previous.engines.animation.borrow_mut().CancelAllCompositorAnimations());
         }
         self.ConnectDocument(&runtime, resources);
         // A new Document's Layout has nothing laid out yet; its first
@@ -1332,7 +1332,7 @@ impl ContentFrameSource for LocalFrame {
                 if let Some(root) = domain.main_frame.CurrentDocument() {
                     let mut removals = root.pending_property_animation_removals.borrow_mut();
                     removals.extend(runtime.pending_property_animation_removals.borrow().iter().copied());
-                    removals.extend(runtime.animation_engine.borrow_mut().CancelAllCompositorAnimations());
+                    removals.extend(runtime.engines.animation.borrow_mut().CancelAllCompositorAnimations());
                 }
             }
             runtime.Shutdown();

@@ -2,6 +2,7 @@
 #[cfg(feature = "allocation_diagnostics")]
 pub mod allocation;
 pub mod diagnostics;
+pub mod metrics;
 pub mod timeline;
 pub mod js_profile;
 use serde::{Deserialize, Serialize};

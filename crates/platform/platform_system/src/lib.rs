@@ -67,7 +67,7 @@ pub fn font_services() -> platform::font::FontServices {
         decoded_allocator: Default::default(),
         engines: font_engine::embedder::FontComponents {
             #[cfg(any(target_vendor = "apple", windows))]
-            raster: Some(Arc::new(raster::SkiaFontBackendFactory::new(render))),
+            raster: Some(Arc::new(raster::FontRasterBackendFactory::new(render))),
             ..Default::default()
         },
         web_fonts: Some(Arc::new(web_font::WebFontEngine)),

@@ -514,7 +514,7 @@ impl PageLifecycle<'_> {
         let mut due = false;
         for frame in self.state.FrameTree().FramesInTreeOrder() {
             if let Some(doc) = frame.CurrentDocument() {
-                due |= doc.animation_engine.borrow_mut().TakeDueService(now);
+                due |= doc.engines.animation.borrow_mut().TakeDueService(now);
             }
         }
         if due {
@@ -736,7 +736,7 @@ impl PageLifecycle<'_> {
         let mut bindings = Vec::new();
         if animation::CSS_ANIMATIONS_ENABLED {
             for doc in std::iter::once(main).chain(child_paint.iter().map(|child| &child.runtime)) {
-                let targets = doc.animation_engine.borrow().CompositorCandidates()
+                let targets = doc.engines.animation.borrow().CompositorCandidates()
                     .into_iter()
                     .map(|candidate| candidate.key.node_id)
                     .collect::<BTreeSet<_>>();
@@ -1047,7 +1047,7 @@ impl PageState {
         doc: &FrameDocument,
         mutation: animation::AnimationMutation,
     ) {
-        let output = doc.animation_engine.borrow_mut().ApplyMutation(mutation).unwrap_or_else(|_| {
+        let output = doc.engines.animation.borrow_mut().ApplyMutation(mutation).unwrap_or_else(|_| {
             dom::error::invalid_argument("animation time must be finite and frame ordered")
         });
         self.ApplyFrameAnimationOutput(frame, doc, output);

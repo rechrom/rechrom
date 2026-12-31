@@ -1,0 +1,15 @@
+[package]
+name = "invalidation"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+foundation = { path = "../../../../base/foundation" }
+layout = { path = "../../../../layout/layout" }
+box_invalidation = { path = "../box_invalidation" }
+cell_invalidation = { path = "../cell_invalidation" }
+invalidation_data = { path = "../invalidation_data" }
+object_invalidation = { path = "../object_invalidation" }
+
+[dev-dependencies]
+paint_input_types = { path = "../../../../layout/paint_input_types" }

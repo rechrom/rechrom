@@ -6,7 +6,7 @@
 use super::*;
 
 pub(crate) struct FrameDocument {
-    /// One installed group. A commit replaces all three engines together.
+    /// One installed group. A commit replaces the document-local engines together.
     pub(crate) engines: DocumentEngines,
     /// FrameSelection / FrameCaret state Layout paints.
     pub(crate) editing: Rc<layout::values::LayoutEditingState>,
@@ -50,11 +50,6 @@ pub(crate) struct FrameDocument {
         RefCell<std::collections::VecDeque<interaction::output::PreparedFormSubmission>>,
     /// FileChooser directory requests of this Document's file inputs.
     pub(super) directory_drop_requests: RefCell<HashMap<u64, u64>>,
-    /// LazyLoadImageObserver's retained HTML image candidates.
-    /// DocumentResourceFetcher announces loader monitoring transitions;
-    /// lifecycle visibility checks must not rediscover them with a
-    /// document-wide geometry walk.
-    pub(super) lazy_image_nodes: RefCell<std::collections::HashSet<u64>>,
     /// HTMLVideoElement's original decoded planes. Layout and software
     /// Paint consume the separate PaintImage fallback; Browser retains this
     /// producer value for VideoFrameSubmitter/compositor publication.
@@ -70,8 +65,6 @@ pub(crate) struct FrameDocument {
     pub(super) discovered_style_image_revision: Cell<u64>,
     #[cfg(test)]
     pub(super) full_layout_lifecycles: Cell<usize>,
-    /// DocumentAnimations / DocumentTimeline.
-    pub(super) animation_engine: RefCell<animation::AnimationEngine>,
     /// The Document's animations running on the compositor
     /// (CompositorAnimations), keyed by animation and target property.
     pub(super) compositor_driven_animations: RefCell<
@@ -113,7 +106,6 @@ impl FrameDocument {
             discovered_style_image_revision: Cell::new(0),
             #[cfg(test)]
             full_layout_lifecycles: Cell::new(0),
-            animation_engine: RefCell::new(animation::AnimationEngine::WithoutScript()),
             compositor_driven_animations: Default::default(),
             pending_property_animation_replacements: Default::default(),
             pending_property_animation_removals: Default::default(),
@@ -134,7 +126,6 @@ impl FrameDocument {
             bindings: RefCell::new(Weak::new()),
             pending_form_submissions: Default::default(),
             directory_drop_requests: Default::default(),
-            lazy_image_nodes: Default::default(),
             video_frame_resources: Default::default(),
             window_bindings: Default::default(),
             window: Default::default(),

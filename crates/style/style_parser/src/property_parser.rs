@@ -3856,17 +3856,7 @@ fn ConsumeContent<
             Some(CSSValueID::kImageSet | CSSValueID::kWebkitImageSet)
         ) {
             Some(ConsumeImageSet(id, stream, mode, context)?)
-        } else if matches!(
-            stream.Peek().FunctionId(),
-            Some(
-                CSSValueID::kLinearGradient
-                    | CSSValueID::kRepeatingLinearGradient
-                    | CSSValueID::kRadialGradient
-                    | CSSValueID::kRepeatingRadialGradient
-                    | CSSValueID::kConicGradient
-                    | CSSValueID::kRepeatingConicGradient
-            )
-        ) {
+        } else if IsGeneratedGradient(stream.Peek().FunctionId()) {
             // cpp: css_parsing_utils.cc ConsumeImage:3860-3927/ConsumeGeneratedImage:3663-3747.
             Some(ConsumeGeneratedGradient(id, stream, mode)?)
         } else if let Some(image) = ConsumeContentImage(id, stream, context)? {
@@ -3895,15 +3885,7 @@ fn ConsumeContent<
             if matches!(
                 stream.Peek().FunctionId(),
                 Some(
-                    CSSValueID::kLinearGradient
-                        | CSSValueID::kRadialGradient
-                        | CSSValueID::kConicGradient
-                        | CSSValueID::kRepeatingLinearGradient
-                        | CSSValueID::kRepeatingRadialGradient
-                        | CSSValueID::kRepeatingConicGradient
-                        | CSSValueID::kWebkitLinearGradient
-                        | CSSValueID::kWebkitRadialGradient
-                        | CSSValueID::kWebkitRepeatingLinearGradient
+                    CSSValueID::kWebkitRadialGradient
                         | CSSValueID::kWebkitRepeatingRadialGradient
                         | CSSValueID::kWebkitGradient
                         | CSSValueID::kWebkitCrossFade
@@ -4165,17 +4147,7 @@ pub(super) fn ConsumeImageSet<
                 ))
             } else if let Some(image) = ConsumeContentImage(id, &mut args, context)? {
                 image
-            } else if matches!(
-                args.Peek().FunctionId(),
-                Some(
-                    CSSValueID::kLinearGradient
-                        | CSSValueID::kRepeatingLinearGradient
-                        | CSSValueID::kRadialGradient
-                        | CSSValueID::kRepeatingRadialGradient
-                        | CSSValueID::kConicGradient
-                        | CSSValueID::kRepeatingConicGradient
-                )
-            ) {
+            } else if IsGeneratedGradient(args.Peek().FunctionId()) {
                 ConsumeGeneratedGradient(id, &mut args, mode)?
             } else {
                 return Err(invalid(id));
@@ -4240,17 +4212,7 @@ fn ConsumeSingleBackgroundImage<
     ) {
         return ConsumeImageSet(id, stream, mode, context);
     }
-    if matches!(
-        stream.Peek().FunctionId(),
-        Some(
-            CSSValueID::kLinearGradient
-                | CSSValueID::kRepeatingLinearGradient
-                | CSSValueID::kRadialGradient
-                | CSSValueID::kRepeatingRadialGradient
-                | CSSValueID::kConicGradient
-                | CSSValueID::kRepeatingConicGradient
-        )
-    ) {
+    if IsGeneratedGradient(stream.Peek().FunctionId()) {
         return ConsumeGeneratedGradient(id, stream, mode);
     }
     if stream.Peek().FunctionId() == Some(CSSValueID::kLightDark) {
@@ -4287,15 +4249,36 @@ enum GradientStopPosition {
     AnglePercentage,
 }
 
+// core/css/properties/css_parsing_utils.cc:3663-3747. Content, image-set,
+// list-style and fill layers share the generated image function dispatch.
+pub(super) fn IsGeneratedGradient(function: Option<CSSValueID>) -> bool {
+    matches!(
+        function,
+        Some(
+            CSSValueID::kLinearGradient
+                | CSSValueID::kRepeatingLinearGradient
+                | CSSValueID::kWebkitLinearGradient
+                | CSSValueID::kWebkitRepeatingLinearGradient
+                | CSSValueID::kRadialGradient
+                | CSSValueID::kRepeatingRadialGradient
+                | CSSValueID::kConicGradient
+                | CSSValueID::kRepeatingConicGradient
+        )
+    )
+}
+
 pub(super) fn ConsumeGeneratedGradient<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
 ) -> Result<ValueRef, PropertyParseError> {
     match stream.Peek().FunctionId() {
-        Some(CSSValueID::kLinearGradient | CSSValueID::kRepeatingLinearGradient) => {
-            ConsumeLinearGradient(id, stream, mode)
-        }
+        Some(
+            CSSValueID::kLinearGradient
+            | CSSValueID::kRepeatingLinearGradient
+            | CSSValueID::kWebkitLinearGradient
+            | CSSValueID::kWebkitRepeatingLinearGradient,
+        ) => ConsumeLinearGradient(id, stream, mode),
         Some(CSSValueID::kRadialGradient | CSSValueID::kRepeatingRadialGradient) => {
             ConsumeRadialGradient(id, stream, mode)
         }
@@ -4340,6 +4323,7 @@ fn ConsumeGradientStops<T: TokenStreamTokenizer>(
     stream: &mut Stream<T>,
     mode: CSSParserMode,
     position: GradientStopPosition,
+    supports_color_hints: bool,
 ) -> Result<Vec<values::CSSGradientColorStop>, PropertyParseError> {
     fn optional_color<T: TokenStreamTokenizer>(
         id: CSSPropertyID,
@@ -4403,7 +4387,8 @@ fn ConsumeGradientStops<T: TokenStreamTokenizer>(
     let mut previous_hint = true;
     loop {
         let color = optional_color(id, stream, mode)?;
-        if color.is_none() && previous_hint {
+        // css_parsing_utils.cc:3039-3054. The prefixed syntax has no hints.
+        if color.is_none() && (!supports_color_hints || previous_hint) {
             return Err(invalid(id));
         }
         previous_hint = color.is_none();
@@ -4441,7 +4426,17 @@ fn ConsumeLinearGradient<T: TokenStreamTokenizer>(
     stream: &mut Stream<T>,
     mode: CSSParserMode,
 ) -> Result<ValueRef, PropertyParseError> {
-    let repeating = stream.Peek().FunctionId() == Some(CSSValueID::kRepeatingLinearGradient);
+    // css_parsing_utils.cc:3273-3348. Prefixed sides name the start
+    // point without "to". The implicit "top" consumes no comma.
+    let function = stream.Peek().FunctionId();
+    let prefixed = matches!(
+        function,
+        Some(CSSValueID::kWebkitLinearGradient | CSSValueID::kWebkitRepeatingLinearGradient)
+    );
+    let repeating = matches!(
+        function,
+        Some(CSSValueID::kRepeatingLinearGradient | CSSValueID::kWebkitRepeatingLinearGradient)
+    );
     let gradient;
     {
         let mut args = RestoringBlockGuard::new(stream);
@@ -4450,8 +4445,10 @@ fn ConsumeLinearGradient<T: TokenStreamTokenizer>(
         let mut angle = ConsumeGradientAngle(id, &mut args, false)?;
         let mut end_x = None;
         let mut end_y = None;
-        if angle.is_none() && args.Peek().Id() == CSSValueID::kTo {
-            args.ConsumeIncludingWhitespace();
+        if angle.is_none() && (prefixed || args.Peek().Id() == CSSValueID::kTo) {
+            if !prefixed {
+                args.ConsumeIncludingWhitespace();
+            }
             loop {
                 match args.Peek().Id() {
                     side @ (CSSValueID::kLeft | CSSValueID::kRight) if end_x.is_none() => {
@@ -4464,7 +4461,7 @@ fn ConsumeLinearGradient<T: TokenStreamTokenizer>(
                 }
                 args.ConsumeIncludingWhitespace();
             }
-            if end_x.is_none() && end_y.is_none() {
+            if !prefixed && end_x.is_none() && end_y.is_none() {
                 return Err(invalid(id));
             }
         }
@@ -4480,14 +4477,19 @@ fn ConsumeLinearGradient<T: TokenStreamTokenizer>(
             }
             args.ConsumeIncludingWhitespace();
         }
-        let stops =
-            ConsumeGradientStops(id, &mut args, mode, GradientStopPosition::LengthPercentage)?;
+        if prefixed && angle.is_none() && end_x.is_none() && end_y.is_none() {
+            end_y = Some(CSSValueID::kTop);
+        }
+        let stops = ConsumeGradientStops(
+            id, &mut args, mode, GradientStopPosition::LengthPercentage, !prefixed,
+        )?;
         if !args.AtEnd() || !args.Release() {
             return Err(invalid(id));
         }
         let (color_interpolation_space, hue_interpolation_method) =
             interpolation.unwrap_or((ColorSpace::kNone, HueInterpolationMethod::kShorter));
         gradient = values::CSSLinearGradientValue {
+            prefixed,
             angle: angle.take(),
             end_x,
             end_y,
@@ -4617,8 +4619,9 @@ fn ConsumeRadialGradient<T: TokenStreamTokenizer>(
             }
             args.ConsumeIncludingWhitespace();
         }
-        let stops =
-            ConsumeGradientStops(id, &mut args, mode, GradientStopPosition::LengthPercentage)?;
+        let stops = ConsumeGradientStops(
+            id, &mut args, mode, GradientStopPosition::LengthPercentage, true,
+        )?;
         if !args.AtEnd() || !args.Release() {
             return Err(invalid(id));
         }
@@ -4687,8 +4690,9 @@ fn ConsumeConicGradient<T: TokenStreamTokenizer>(
             }
             args.ConsumeIncludingWhitespace();
         }
-        let stops =
-            ConsumeGradientStops(id, &mut args, mode, GradientStopPosition::AnglePercentage)?;
+        let stops = ConsumeGradientStops(
+            id, &mut args, mode, GradientStopPosition::AnglePercentage, true,
+        )?;
         if !args.AtEnd() || !args.Release() {
             return Err(invalid(id));
         }

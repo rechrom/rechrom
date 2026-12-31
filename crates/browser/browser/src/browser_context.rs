@@ -146,6 +146,7 @@ impl BrowserContext {
         let scripting = scripting.map(|runtime| (runtime, &WindowBindings::SCRIPTED));
         let rendering = crate::PageRendering::default_in(
             &host.memory_allocator,
+            host.font_services.render,
             Some(crate::InteractionModule::default()),
         );
         self.assemble_page(host, client, scripting, rendering)
@@ -182,7 +183,9 @@ impl BrowserContext {
                 observer.clone(),
             )?,
         };
-        let document_images = rendering.paint.as_ref().and_then(|r| r.document_images(&host));
+        let document_images = rendering.paint.as_ref().and_then(|paint| {
+            paint.document_images(&host, rendering.initial.animation.borrow().as_ref())
+        });
         let mut threads = self.threads.clone();
         let environment = if let Some((scripting, bindings)) = scripting {
             threads.workers = scripting.workers;
@@ -237,6 +240,7 @@ mod tests {
                 let allocator = context.memory_allocator.child("Page");
                 let rendering = crate::PageRendering::default_in(
                     &allocator,
+                    context.options.fonts.render,
                     Some(crate::InteractionModule::default()),
                 );
                 let mut config = crate::PageConfig::new(&context, 320.5, 240.0, rendering);
@@ -309,6 +313,7 @@ mod tests {
             let allocator = context.memory_allocator.child("Page");
             let rendering = crate::PageRendering::default_in(
                 &allocator,
+                context.options.fonts.render,
                 Some(crate::InteractionModule::default()),
             );
             let mut config = crate::PageConfig::new(&context, 320., 240., rendering);

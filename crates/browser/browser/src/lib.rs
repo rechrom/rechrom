@@ -8,6 +8,13 @@ use font_engine::description::FontFaceCatalog;
 use layout::values::{FrameEnvironment, OverscrollType, Size, ViewportGeometry};
 use layout::values::{ControlThemeMetrics, IntSize, ScrollbarThemeMetrics};
 use layout::LayoutRegistry;
+pub use animation as document_animation;
+pub use animation::{AnimationEngine, IAnimationEngine};
+pub use animation::embedder::{
+    AnimationTimelineEngine, IAnimationTimelineEngine, CSSAnimationEngine, ICSSAnimationEngine,
+    CSSTransitionEngine, ICSSTransitionEngine, WebAnimationEngine, IWebAnimationEngine,
+    CompositorAnimationPlanningEngine, ICompositorAnimationPlanningEngine,
+};
 pub use document::{engine::IDocumentEngine, DocumentEngine};
 pub use loader::fetch::{default_resource_fetch_engine, IResourceFetchEngine, ResourceFetchContext};
 pub use loader::{
@@ -118,10 +125,22 @@ pub mod compositing {
         TileTaskEngine, TileTaskMembership, TreePriority,
     };
 }
-pub use raster::{execution::engine::IRasterEngine, RasterEngine};
+pub use raster::{default_raster_components, IRasterEngine, RasterComponents, RasterEngine};
+pub mod raster_engines {
+    pub use raster::{
+        default_drag_replay, ContentDisplayItemList, CpuPaintCanvas, DisplayListEngine,
+        DocumentPaintRecord, DragImageSource, DragRecord, DragReplayEngine, DragSnapshots,
+        DragTarget, DragText, FontRenderSettings, IDisplayListEngine, IDragReplayEngine,
+        IImageDragEngine, IImageScaler, ILinkDragEngine, IOpaqueRasterEngine, IRasterSourceEngine,
+        IRecordDragEngine, ITilePlaybackEngine, IUiSurfaceEngine, ImageDragEngine,
+        ImageScalerEngine, LinkDragEngine, OpaqueRasterEngine, OpaqueRasterRects,
+        PaintReplayEngine, RasterCanvas, RasterPlayback, RasterPlaybackParams, RasterSourceEngine,
+        RecordDragEngine, ReplayFonts, SourcePlayback, TileTarget, UiSurfaceEngine,
+    };
+}
 pub use page::{MainCompositor as CompositorEngine, NewPageRasterEngine};
-pub use viz::adapter::{engine::IVizEngine, VizEngine};
-pub use renderer::{IRendererEngine, Renderer as RendererEngine};
+pub use viz::{embedder as viz_engines, IVizEngine, VizEngine};
+pub use renderer::{IRendererEngine, RendererEngine};
 use std::cell::RefCell;
 use std::io;
 #[cfg(any(test, feature = "synchronous_presenter"))]
@@ -155,7 +174,7 @@ pub use page_output::LayerTreeViewDelegate;
 pub use display_engines::{DisplayEngines, DisplayRenderer, SynchronousEngines};
 pub mod page;
 pub use page::{
-    default_page_paint, parse_html, BrowserLoader, DocumentEngines, MainCompositor, CompositorHost,
+    default_page_compositor, default_page_paint, parse_html, BrowserLoader, DocumentEngines, MainCompositor, CompositorHost,
     FrameTarget, WebFrameWidget,
     InteractionModule, Page, PageConfig, PageLayout, PageLoader, ICompositorEngine,
     PagePaint, PagePreferences, PageRendering, PageStyle, ScriptConfig,
@@ -227,14 +246,17 @@ pub(crate) fn document_image_decoder(
     host: &PageHostEnvironment,
 ) -> Option<std::rc::Rc<RefCell<dyn image_resource::DocumentImageDecoder>>> {
     svg?;
-    Some(document_image_decoder_with_style(host, StyleComponents::default()))
+    Some(document_image_decoder_with_engines(
+        host, StyleComponents::default(), Box::new(AnimationEngine::WithoutScript()),
+    ))
 }
 
-fn document_image_decoder_with_style(
+fn document_image_decoder_with_engines(
     host: &PageHostEnvironment,
     components: StyleComponents,
+    animation: Box<dyn IAnimationEngine>,
 ) -> std::rc::Rc<RefCell<dyn image_resource::DocumentImageDecoder>> {
-    let decoder = CreateSVGImageDecoderWithStyle(&CreateLayoutRegistry(), host, components);
+    let decoder = CreateSVGImageDecoderWithEngines(&CreateLayoutRegistry(), host, components, animation);
     std::rc::Rc::new(RefCell::new(decoder))
 }
 
@@ -264,6 +286,18 @@ pub fn CreateSVGImageDecoderWithStyle(
     host: &PageHostEnvironment,
     components: StyleComponents,
 ) -> document_image::SVGImageDecoder {
+    CreateSVGImageDecoderWithEngines(
+        registry, host, components, Box::new(AnimationEngine::WithoutScript()),
+    )
+}
+
+/// The selected animation engine supplies fresh clocks for animated resources.
+pub fn CreateSVGImageDecoderWithEngines(
+    registry: &LayoutRegistry,
+    host: &PageHostEnvironment,
+    components: StyleComponents,
+    animation: Box<dyn IAnimationEngine>,
+) -> document_image::SVGImageDecoder {
     // The isolated image Page shares the host's FontCache when it has one;
     // otherwise it builds one over the platform catalog.
     let environment = if host.environment.font_engine.is_some() {
@@ -278,8 +312,8 @@ pub fn CreateSVGImageDecoderWithStyle(
     fn StaticDataFetcher(url: &str) -> std::io::Result<(Vec<u8>, String)> {
         loader::network::DecodeStaticDataURL(url, 64 * 1024 * 1024)
     }
-    document_image::SVGImageDecoder::with_style(
-        registry, &environment, StaticDataFetcher, host.web_api.images.clone(), components,
+    document_image::SVGImageDecoder::with_engines(
+        registry, &environment, StaticDataFetcher, host.web_api.images.clone(), components, animation,
     )
 }
 
@@ -660,7 +694,7 @@ fn RenderPagePng(page: &mut page::Page, width: u32, height: u32) -> io::Result<V
         height,
         1.0,
         &mut pixels,
-        renderer_skia::PixelFormat::Rgba8888,
+        software_renderer::PixelFormat::Rgba8888,
         width as usize,
     )?;
     // Rgba8888 is packed as host N32 with red in the low byte; serialize the

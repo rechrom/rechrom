@@ -121,7 +121,7 @@ fn pixel(page: &Page, x: usize, y: usize) -> [u8; 4] {
         240,
         1.0,
         &mut result,
-        renderer_skia::PixelFormat::Rgba8888,
+        software_renderer::PixelFormat::Rgba8888,
         320,
     )
     .unwrap();
