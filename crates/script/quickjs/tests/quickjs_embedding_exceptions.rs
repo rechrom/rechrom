@@ -29,6 +29,46 @@ unsafe fn text(ctx: *mut JSContext, v: JSValue) -> String {
     text
 }
 #[test]
+fn browser_caller_tracks_active_functions_and_respects_realm_boundaries() {
+    unsafe {
+        fixture(|ctx| {
+            let initial = eval(ctx, "(function f(){ return f.caller })()");
+            assert_ne!(JS_IsUndefined(initial), 0);
+            JS_FreeValue(ctx, initial);
+            assert!(JS_InstallLegacyFunctionCaller(ctx) > 0);
+            let result = eval(ctx, r#"
+                function callerOf(fn) { return fn.caller }
+                function loader() { return callerOf(loader) }
+                function callback() { return loader() }
+                function viaApply() { return loader.apply(null, []) }
+                function strict() { 'use strict'; return loader() }
+                function nested(n) { return n ? nested(n-1) : nested.caller }
+                function denied(fn) {
+                    try { fn.caller; return false } catch (e) { return e instanceof TypeError }
+                }
+                loader.caller = callback;
+                [loader.caller === null, loader() === null, callback() === callback,
+                 viaApply() === viaApply, strict() === null, nested(1) === nested,
+                 [0].map(loader)[0] === null, denied(strict), denied(()=>0),
+                 denied(Array)].every(Boolean)
+            "#);
+            assert_eq!(text(ctx, result), "true");
+            JS_FreeValue(ctx, result);
+
+            let other = JS_NewContext(JS_GetRuntime(ctx));
+            assert!(!other.is_null());
+            let foreign = eval(other, "(function foreign(fn){ return fn() })");
+            let mut loader = eval(ctx, "loader");
+            let result = JS_Call(other, foreign, JS_UNDEFINED, 1, &mut loader);
+            assert_ne!(JS_IsNull(result), 0);
+            JS_FreeValue(other, result);
+            JS_FreeValue(ctx, loader);
+            JS_FreeValue(other, foreign);
+            JS_FreeContext(other);
+        });
+    }
+}
+#[test]
 fn default_and_enabled_diagnostics_match_unchanged_c_js_visible_output() {
     let sources=[
  "var e=new Error('kept');JSON.stringify([e.stack,Object.getOwnPropertyDescriptor(e,'stack'),Object.keys(e)])",

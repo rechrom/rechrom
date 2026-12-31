@@ -107,11 +107,17 @@ impl webapi::AnimationHost for FrameAnimationHost {
 
 /// The Web Animations door of `document`'s frame (bound into the frame's
 /// DOMBindingsHost when its Window installs).
-pub(super) fn CreateFrameAnimationHost(document: &Rc<FrameDocument>) -> Rc<dyn webapi::AnimationHost> {
-    document.animation_engine.borrow_mut().EnableScriptAnimations();
-    Rc::new(FrameAnimationHost {
+pub(super) fn CreateFrameAnimationHost(
+    document: &Rc<FrameDocument>,
+) -> Option<Rc<dyn webapi::AnimationHost>> {
+    let mut engine = document.animation_engine.borrow_mut();
+    engine.EnableScriptAnimations();
+    if !engine.HasScriptAnimations() {
+        return None;
+    }
+    Some(Rc::new(FrameAnimationHost {
         document: Rc::downgrade(document),
-    })
+    }))
 }
 
 /// The compositor half of each local Document's animations

@@ -20,7 +20,7 @@ pub struct DisplayEngines {
 impl DisplayEngines {
     pub fn new(fonts: raster::FontRenderSettings) -> Self {
         Self {
-            viz: Box::new(viz::adapter::VizEngine::New()),
+            viz: Box::new(viz::VizEngine::default()),
             renderer: display_renderer(SoftwareRenderer::new(
                 Box::new(PicturePlaybackEngine::new(fonts)),
                 Box::new(RenderPassFilterEngine::default()),

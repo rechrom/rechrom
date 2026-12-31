@@ -68,6 +68,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "aggregator"
+version = "0.0.1"
+dependencies = [
+ "base_containers",
+ "cc_base",
+ "frame_resolution",
+ "gfx",
+ "surface_data",
+ "viz_common",
+]
+
+[[package]]
 name = "ahash"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -133,13 +145,23 @@ checksum = "fc7eb209b1518d6bb87b283c20095f5228ecda460da70b44f0802523dea6da04"
 name = "animation"
 version = "0.0.1"
 dependencies = [
+ "animation_data",
  "browser_tracing",
  "compositor_animation",
- "compositor_tree",
+ "css_animations",
  "cssom",
+ "document_timeline",
  "foundation",
  "scroll_animation",
  "style_values",
+ "web_animations",
+]
+
+[[package]]
+name = "animation_data"
+version = "0.0.1"
+dependencies = [
+ "cssom",
 ]
 
 [[package]]
@@ -419,6 +441,7 @@ dependencies = [
 name = "browser_tracing"
 version = "0.0.1"
 dependencies = [
+ "getrandom 0.4.3",
  "libc",
  "serde",
  "serde_json",
@@ -694,7 +717,6 @@ dependencies = [
  "compositor_trees",
  "compositor_values",
  "foundation",
- "getrandom 0.4.3",
  "gfx",
  "image_resource",
  "layerize_commit",
@@ -762,6 +784,18 @@ dependencies = [
  "layerize_commit",
  "paint_artifact",
  "viz_common",
+]
+
+[[package]]
+name = "compositor_planning"
+version = "0.0.1"
+dependencies = [
+ "animation_data",
+ "browser_tracing",
+ "compositor_animation",
+ "compositor_tree",
+ "foundation",
+ "scroll_animation",
 ]
 
 [[package]]
@@ -1011,6 +1045,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "css_animations"
+version = "0.0.1"
+dependencies = [
+ "animation_data",
+ "browser_tracing",
+ "compositor_planning",
+ "cssom",
+ "playback",
+ "transitions",
+ "web_animations",
+]
+
+[[package]]
 name = "css_parser"
 version = "0.0.1"
 dependencies = [
@@ -1184,6 +1231,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "display_damage"
+version = "0.0.1"
+dependencies = [
+ "base_containers",
+ "gfx",
+ "surface_data",
+ "viz_common",
+]
+
+[[package]]
+name = "display_scheduler"
+version = "0.0.1"
+
+[[package]]
 name = "display_values"
 version = "0.0.1"
 
@@ -1314,6 +1375,14 @@ dependencies = [
  "url",
  "url_loader",
  "weborigin",
+]
+
+[[package]]
+name = "document_timeline"
+version = "0.0.1"
+dependencies = [
+ "animation_data",
+ "browser_tracing",
 ]
 
 [[package]]
@@ -1765,6 +1834,16 @@ dependencies = [
  "navigation_history",
  "resources",
  "url_loader",
+]
+
+[[package]]
+name = "frame_resolution"
+version = "0.0.1"
+dependencies = [
+ "base_containers",
+ "gfx",
+ "surface_data",
+ "viz_common",
 ]
 
 [[package]]
@@ -4823,6 +4902,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "playback"
+version = "0.0.1"
+dependencies = [
+ "animation_data",
+ "web_animations",
+]
+
+[[package]]
 name = "png"
 version = "0.18.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6169,6 +6256,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
+name = "surface_data"
+version = "0.0.1"
+dependencies = [
+ "base_containers",
+ "gfx",
+ "viz_common",
+]
+
+[[package]]
+name = "surface_store"
+version = "0.0.1"
+dependencies = [
+ "base_containers",
+ "display_damage",
+ "gfx",
+ "surface_data",
+ "viz_common",
+]
+
+[[package]]
 name = "symphonia"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6571,6 +6678,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "transitions"
+version = "0.0.1"
+dependencies = [
+ "animation_data",
+ "browser_tracing",
+ "cssom",
+ "foundation",
+ "playback",
+ "web_animations",
+]
+
+[[package]]
 name = "transport"
 version = "0.0.1"
 dependencies = [
@@ -6748,9 +6867,12 @@ dependencies = [
 name = "viz"
 version = "0.0.1"
 dependencies = [
+ "aggregator",
  "base_containers",
- "cc_base",
+ "display_scheduler",
  "gfx",
+ "surface_data",
+ "surface_store",
  "viz_common",
 ]
 
@@ -7041,6 +7163,16 @@ checksum = "5a6580f308b1fad9207618087a65c04e7a10bc77e02c8e84e9b00dd4b12fa0bb"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "web_animations"
+version = "0.0.1"
+dependencies = [
+ "animation_data",
+ "cssom",
+ "foundation",
+ "scroll_animation",
 ]
 
 [[package]]

@@ -203,7 +203,8 @@ map separately.
 
 ## Isolated Wasm link comparison
 
-Compared with `ce9b5fa8b`, using the same cached dependencies, Rust 1.98.0,
+Measured at `b52531f8e` against `ce9b5fa8b` with the same cached
+dependencies, Rust 1.98.0,
 `wasm32-wasip1-threads`, opt-level 1, 16 codegen units, LTO off, panic
 abort and tail calls. Each stripped probe exports `create`, `render` and
 `destroy` for a boxed `IRendererEngine<RenderTarget>`. The optimized column uses
@@ -222,7 +223,7 @@ compresses the optimized module. All sizes are bytes.
 | Defaults with external video sampler | 3,445,433 | 2,722,841 | 800,347 |
 | Defaults at `ce9b5fa8b` | 3,491,316 | 2,760,739 | 808,474 |
 | Defaults at `9e3112a26` | 3,494,996 | 2,763,753 | 809,641 |
-| Current defaults | 3,482,964 | 2,756,189 | 806,475 |
+| Defaults at `b52531f8e` | 3,482,964 | 2,756,189 | 806,475 |
 | Change with defaults from `ce9b5fa8b` | -8,352 | -4,550 | -1,999 |
 
 The base link map keeps `Render` and excludes `OcclusionEngine`,

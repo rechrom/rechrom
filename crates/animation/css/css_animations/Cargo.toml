@@ -1,0 +1,13 @@
+[package]
+name = "css_animations"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+animation_data = { path = "../../animation_data" }
+browser_tracing = { path = "../../../base/tracing" }
+compositor_planning = { path = "../compositor_planning" }
+cssom = { path = "../../../dom/cssom" }
+playback = { path = "../playback" }
+transitions = { path = "../transitions" }
+web_animations = { path = "../../web_animations" }

@@ -262,7 +262,7 @@ self.onmessage = async ({ data: msg }) => {
         ({ memory, counters } = msg);
         const imports = wasiImports(memory, counters, send);
         imports.text_codec = textCodecImports(memory);
-        imports.fonts = fontImports(memory, msg.fonts);
+        imports.fonts = fontImports(memory, msg.fonts, msg.fontLineHeight ? send : undefined);
         const modules = new Set(WebAssembly.Module.imports(msg.module).map(i => i.module));
         if (modules.has('images')) imports.images = imageImports();
         if (modules.has('audio')) imports.audio = audioImports();

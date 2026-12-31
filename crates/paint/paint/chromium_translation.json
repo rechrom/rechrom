@@ -27953,7 +27953,7 @@
         {
           "status": "translated",
           "lines": [[72, 73], [80, 93], [97, 100], [150, 183]],
-          "rust": "crates/paint/paint/src/link_highlight_impl.rs; crates/browser/browser/src/page/lifecycle/link_highlight.rs; crates/animation/src/compositor_animations.rs",
+          "rust": "crates/paint/paint/src/link_highlight_impl.rs; crates/browser/browser/src/page/lifecycle/link_highlight.rs; crates/animation/css/compositor_planning/src/engine.rs",
           "note": "The page owns the target lifetime and schedules the minimum visible interval plus the 100 ms ease fade. Paint binds the primary opacity effect and the compositor runs the float curve."
         },
         {

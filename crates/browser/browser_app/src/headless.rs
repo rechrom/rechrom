@@ -38,7 +38,7 @@ pub fn run_with_cdp(
 }
 
 fn run_inner(
-    options: Options,
+    mut options: Options,
     context_options: platform::ContextOptions,
     services: Arc<platform::host::WindowServices>,
     connect: impl FnOnce(platform::vsync::VSyncCallback)
@@ -75,6 +75,7 @@ fn run_inner(
         target: DisplayTarget::Offscreen(Default::default()),
         frame_source,
         config: crate::app::presentation_config(true, &options),
+        scheduler: options.take_display_scheduler(),
     };
     let renderer = RendererRuntime::new(&context, options.main_thread_policy)?;
     let window = BrowserWindow::spawn(

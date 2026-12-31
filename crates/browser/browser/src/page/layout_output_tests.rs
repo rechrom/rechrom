@@ -140,8 +140,11 @@ fn preview_paints_without_installing_input_on_document_replacement() {
             resolver: Rc::new(crate::StyleResolverEngine::default()),
             matching: matching.clone(),
         };
+        let mut engines = DocumentEngines::default_in(&context.memory_allocator, components.clone());
+        let frames = Rc::new(RefCell::new(Vec::new()));
+        engines.animation = engine_lifecycle::with_frame_log(frames.clone());
         let rendering = PageRendering::new(
-            DocumentEngines::default_in(&context.memory_allocator, components.clone()),
+            engines,
             Box::new(BrowserLoader::default()),
             Some(default_page_paint(&context.memory_allocator, components)),
             Some(Box::new(MainCompositor::default())),
@@ -171,8 +174,9 @@ fn preview_paints_without_installing_input_on_document_replacement() {
                 <body style='margin:0'><div id=b style='width:80px;height:20px;background:{color}'></div>\
                 <div id=host></div>\
                 <img style='position:absolute;left:0;top:30px' width=8 height=8 src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='8'%3E\
-                %3Cstyle%3E%23host%7Bfill:{color}%7D%3C/style%3E\
+                %3Cstyle%3E%23host%7Bfill:{color}%7Drect%7Banimation:hold%201s%20infinite%7D@keyframes%20hold%7Bfrom%7Bopacity:1%7Dto%7Bopacity:1%7D%7D%3C/style%3E\
                 %3Crect id='host' width='8' height='8' fill='{color}'/%3E%3C/svg%3E\">");
+            frames.borrow_mut().clear();
             matching.filtered.borrow_mut().clear();
             preview.ParseDocumentSource(&html).unwrap();
             reference.ParseDocumentSource(&html).unwrap();
@@ -226,6 +230,9 @@ fn preview_paints_without_installing_input_on_document_replacement() {
             let matched = matching.filtered.borrow();
             assert!(matched.contains(&root));
             assert!(matched.iter().any(|&doc| doc != root), "SVG must use the selected matcher");
+            assert!(frames.borrow().contains(&(0, 0)), "SVG must advance the selected clock");
+            assert!(frames.borrow().contains(&(1, sequence)), "Page must advance the selected clock");
+            assert!(super::web_animations::CreateFrameAnimationHost(&preview.MainDocument()).is_none());
             assert_ne!(last_png.as_ref(), Some(&png), "replacement Document must repaint");
             last_png = Some(png);
         }
@@ -234,7 +241,10 @@ fn preview_paints_without_installing_input_on_document_replacement() {
 
 fn navigation_engines() -> PageRendering {
     PageRendering::new(
-        DocumentEngines::new(Rc::new(DocumentEngine::new()), None, None),
+        DocumentEngines::new(
+            Rc::new(DocumentEngine::new()), None, None,
+            Box::new(crate::AnimationEngine::WithoutScript()),
+        ),
         Box::new(BrowserLoader::default()),
         None, None, None,
     )
@@ -386,8 +396,11 @@ fn initial_engines_are_the_supplied_instances_and_commits_replace_them() {
         let document = Rc::new(DocumentEngine::new());
         let style = Rc::new(RefCell::new(style::StyleEngine::new(&document.borrow(), Default::default())));
         let layout = Rc::new(RefCell::new(layout::LayoutEngine::new(&crate::CreateLayoutRegistry())));
+        let animation: Box<dyn crate::IAnimationEngine> =
+            Box::new(crate::AnimationEngine::WithoutScript());
+        let initial = std::ptr::from_ref(animation.as_ref());
         let rendering = PageRendering::new(
-            DocumentEngines::new(document.clone(), Some(style.clone()), Some(layout.clone())),
+            DocumentEngines::new(document.clone(), Some(style.clone()), Some(layout.clone()), animation),
             Box::new(BrowserLoader::default()),
             None, None, None,
         );
@@ -396,13 +409,19 @@ fn initial_engines_are_the_supplied_instances_and_commits_replace_them() {
         assert!(std::ptr::addr_eq(first.document.as_ref(), document.as_ref()));
         assert!(std::ptr::addr_eq(first.Style(), style.as_ref()));
         assert!(std::ptr::addr_eq(first.Layout(), layout.as_ref()));
+        assert!(std::ptr::addr_eq(first.animation_engine.borrow().as_ref(), initial));
         assert!(style.borrow().Query().FontEngine().is_some());
         for title in ["first", "second"] {
             let previous = page.MainDocument();
+            page.state.MainFrame().ApplyAnimationTick(AnimationTick {
+                monotonic_time: 42., ..Default::default()
+            });
             page.ParseDocumentSource(&format!("<title>{title}</title>")).unwrap();
             assert_eq!(page.Title(), title);
             let current = page.MainDocument();
             assert!(!Rc::ptr_eq(&previous.document, &current.document));
+            assert_eq!(previous.animation_engine.borrow().LastTime(), 42.);
+            assert_eq!(current.animation_engine.borrow().LastTime(), 0.);
             assert!(!std::ptr::eq(previous.Style(), current.Style()));
             assert!(!Rc::ptr_eq(previous.layout.as_ref().unwrap(), current.layout.as_ref().unwrap()));
             assert!(current.Style().borrow().Query().BelongsTo(current.document.borrow().GetDocument()));
@@ -941,7 +960,10 @@ fn document_page_loads_linked_style_without_a_frame_clock() {
 fn child_engines_share_fonts_but_own_their_trees() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
-        let mut page = Page::new(PageConfig::new(&context, 320., 200., layout_engines())).unwrap();
+        let mut rendering = layout_engines();
+        let clocks = Rc::new(RefCell::new(Vec::new()));
+        rendering.initial.animation = engine_lifecycle::with_frame_log(clocks.clone());
+        let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
         page.Navigate("data:text/html,%3Ciframe%20srcdoc=%22%3Cp%3Echild%3C/p%3E%22%3E%3C/iframe%3E").unwrap();
         for _ in 0..100 {
             page.RunTask().unwrap();
@@ -956,6 +978,13 @@ fn child_engines_share_fonts_but_own_their_trees() {
         assert!(!Rc::ptr_eq(&main.document, &child.document));
         assert!(!std::ptr::eq(main.Style(), child.Style()));
         assert!(!std::ptr::eq(main.Layout(), child.Layout()));
+        frames[1].ApplyAnimationMutation(animation::AnimationMutation::BeginFrame {
+            source_id: 8, begin_frame_sequence: 17, frame_time: std::time::Instant::now(),
+        });
+        assert_eq!(clocks.borrow().last(), Some(&(8, 17)));
+        frames[1].ApplyAnimationTick(AnimationTick { monotonic_time: 3., ..Default::default() });
+        assert_eq!(child.animation_engine.borrow().LastTime(), 3.);
+        assert_eq!(main.animation_engine.borrow().LastTime(), 0.);
         let main_style = main.Style().borrow();
         let child_style = child.Style().borrow();
         assert!(child_style.Query().FontEngine().unwrap().ptr_eq(main_style.Query().FontEngine().unwrap()));

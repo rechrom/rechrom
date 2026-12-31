@@ -28,7 +28,7 @@ url_formatter = { path = "../url_formatter" }
 resize_observer = { path = "../../script/webapi/resize_observer" }
 event_loop = { path = "../event_loop" }
 executor = { path = "../../base/executor" }
-animation = { path = "../../animation" }
+animation = { path = "../../animation/animation" }
 style = { path = "../../style/style" }
 browser_tracing = { path = "../../base/tracing" }
 url = "2"

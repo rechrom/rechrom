@@ -65,7 +65,9 @@ pub mod web_modules;
 /// Opaque work posted to the UI sequence. Deliver it through WindowEvent::Message.
 pub struct UserEvent(engine::UserEvent);
 pub use headless::run as run_headless;
-pub use options::{normalize_address, MainThreadPolicy, Options, CompositorFactories};
+pub use browser::begin_frame_source::BeginFrame;
+pub use viz::{BeginFrameId, DisplaySchedulerEngine, FrameTiming, IDisplaySchedulerEngine, PendingSwapParams};
+pub use options::{normalize_address, CompositorFactories, MainThreadPolicy, Options, WindowScheduler};
 pub use platform::font::{FontProvider, FontServices};
 
 #[cfg(all(feature = "cdp", not(target_arch = "wasm32")))]

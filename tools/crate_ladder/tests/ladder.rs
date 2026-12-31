@@ -267,7 +267,10 @@ const ENGINES: &[Engine] = &[
         name: "Viz",
         pipeline: true,
         facades: &["viz"],
-        internals: &[],
+        internals: &[
+            "surface_data", "display_damage", "surface_store",
+            "frame_resolution", "aggregator", "display_scheduler",
+        ],
         // Frames arrive as moved viz_common values; Viz names no cc package
         // (components/viz/service depends on components/viz/common).
         uses: &[],
@@ -478,7 +481,10 @@ const ENGINES: &[Engine] = &[
         name: "animation",
         pipeline: false,
         facades: &["animation"],
-        internals: &[],
+        internals: &[
+            "animation_data", "document_timeline", "web_animations", "css_animations",
+            "playback", "transitions", "compositor_planning",
+        ],
         uses: &["cssom"],
     },
     // Canvas: core/html/canvas, modules/canvas/canvas2d and the canvas
@@ -986,7 +992,13 @@ const CC_PACKAGES_NAMED_BELOW_CC: &[(&str, &[&str])] = &[
     // components/viz/service/BUILD.gn depends on //cc/base: MathUtil
     // (surface_aggregator.cc, direct_renderer.cc, draw_polygon.cc,
     // software_renderer.cc) and Region (occlusion_culler.cc).
-    ("viz", &["cc_base"]),
+    ("viz", &[]),
+    ("surface_data", &[]),
+    ("display_damage", &[]),
+    ("surface_store", &[]),
+    ("frame_resolution", &[]),
+    ("aggregator", &["cc_base"]),
+    ("display_scheduler", &[]),
     ("renderer", &[]),
     ("render_contracts", &["cc_base"]),
     ("occlusion", &["cc_base"]),
@@ -1135,6 +1147,49 @@ fn renderer_packages_follow_assembly() {
                 );
             }
         }
+    }
+}
+
+/// The document chooses the timeline, CSS and Web Animations. Only the CSS
+/// owner selects transitions and cc planning. No child reaches the facade.
+#[test]
+fn animation_packages_follow_assembly() {
+    let graph = graph();
+    let packages = engine_packages("animation");
+    for (owner, children) in [
+        ("animation", &["animation_data", "css_animations", "document_timeline", "web_animations"][..]),
+        ("document_timeline", &["animation_data"]),
+        ("web_animations", &["animation_data"]),
+        ("css_animations", &["animation_data", "compositor_planning", "playback", "transitions", "web_animations"]),
+        ("compositor_planning", &["animation_data"]),
+        ("transitions", &["animation_data", "playback", "web_animations"]),
+        ("playback", &["animation_data", "web_animations"]),
+        ("animation_data", &[]),
+    ] {
+        let actual: Vec<_> = graph[owner].iter().map(String::as_str)
+            .filter(|dep| packages.contains(dep)).collect();
+        assert_eq!(actual, children, "direct animation dependencies of {owner}");
+    }
+}
+
+/// Only direct parents select Viz services. The two branches share live
+/// frame contracts. A copy must not introduce a second resolver dependency.
+#[test]
+fn viz_packages_follow_assembly() {
+    let graph = graph();
+    let packages = engine_packages("Viz");
+    for (owner, children) in [
+        ("viz", &["aggregator", "display_scheduler", "surface_data", "surface_store"][..]),
+        ("surface_store", &["display_damage", "surface_data"]),
+        ("display_damage", &["surface_data"]),
+        ("aggregator", &["frame_resolution", "surface_data"]),
+        ("frame_resolution", &["surface_data"]),
+        ("surface_data", &[]),
+        ("display_scheduler", &[]),
+    ] {
+        let actual: Vec<_> = graph[owner].iter().map(String::as_str)
+            .filter(|dep| packages.contains(dep)).collect();
+        assert_eq!(actual, children, "direct Viz dependencies of {owner}");
     }
 }
 
