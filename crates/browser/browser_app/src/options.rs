@@ -253,7 +253,9 @@ impl Default for CompositorFactories {
         Self {
             layerize: || std::rc::Rc::new(std::cell::RefCell::new(browser::LayerizeEngine::default())),
             compositor: || Box::new(browser::ImplCompositorEngine::default()),
-            raster: browser::NewPageRasterEngine,
+            raster: |fonts, allocator| {
+                browser::NewPageRasterEngine(browser::default_raster_components(fonts), allocator)
+            },
         }
     }
 }

@@ -21,7 +21,7 @@ paint_input_types = { path = "../../layout/paint_input_types" }
 memory_allocator = { path = "../../base/memory_allocator" }
 foundation = { path = "../../base/foundation" }
 renderer = { path = "../../renderer/renderer" }
-raster = { path = "../../graphics/raster" }
+raster = { path = "../../graphics/raster/raster" }
 style_values = { path = "../../base/style_values" }
 media = { path = "../../media/media" }
 webaudio = { path = "../../media/webaudio" }

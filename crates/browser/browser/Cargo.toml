@@ -53,7 +53,7 @@ paint = { path = "../../paint/paint" }
 paint_skia = { path = "../../paint/paint_skia" }
 renderer = { path = "../../renderer/renderer" }
 renderer_skia = { path = "../../renderer/renderer_skia" }
-raster = { path = "../../graphics/raster" }
+raster = { path = "../../graphics/raster/raster" }
 foundation = { path = "../../base/foundation" }
 web_font = { path = "../../text/web_font" }
 font_engine = { path = "../../text/font_engine" }

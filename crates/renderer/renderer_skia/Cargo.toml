@@ -17,7 +17,7 @@ foundation = { path = "../../base/foundation" }
 skia = { path = "../../base/skia" }
 paint_artifact = { path = "../../paint/paint_artifact" }
 viz = { path = "../../viz/viz" }
-raster = { path = "../../graphics/raster" }
+raster = { path = "../../graphics/raster/raster" }
 
 [dev-dependencies]
 

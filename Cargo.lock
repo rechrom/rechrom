@@ -1193,6 +1193,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "display_list"
+version = "0.0.1"
+dependencies = [
+ "raster_contracts",
+]
+
+[[package]]
 name = "display_scheduler"
 version = "0.0.1"
 
@@ -2703,6 +2710,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "image_scaler"
+version = "0.0.1"
+dependencies = [
+ "gfx",
+ "raster_contracts",
+ "skia",
+]
+
+[[package]]
 name = "indexed_db"
 version = "0.0.1"
 dependencies = [
@@ -4183,6 +4199,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
 
 [[package]]
+name = "opaque_raster"
+version = "0.0.1"
+dependencies = [
+ "gfx",
+ "paint_artifact",
+ "raster_contracts",
+]
+
+[[package]]
 name = "opus-decoder"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4466,6 +4491,29 @@ dependencies = [
  "paint_painter_base",
  "prepaint",
  "style_values",
+]
+
+[[package]]
+name = "paint_replay"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "bytemuck",
+ "canvas",
+ "cc_paint",
+ "display_list",
+ "font_engine",
+ "foundation",
+ "gfx",
+ "image_resource",
+ "paint",
+ "paint_artifact",
+ "paint_input_types",
+ "raster_contracts",
+ "raster_source",
+ "skia",
+ "style_values",
+ "viz_common",
 ]
 
 [[package]]
@@ -5064,22 +5112,41 @@ dependencies = [
 name = "raster"
 version = "0.0.1"
 dependencies = [
- "browser_tracing",
- "bytemuck",
  "canvas",
  "cc_paint",
  "cc_raster",
  "font_engine",
- "foundation",
  "gfx",
  "image_resource",
+ "image_scaler",
  "memory_allocator",
- "paint",
- "paint_artifact",
- "paint_input_types",
+ "paint_replay",
+ "raster_contracts",
  "skia",
- "style_values",
+ "ui_surface",
  "viz_common",
+]
+
+[[package]]
+name = "raster_contracts"
+version = "0.0.1"
+dependencies = [
+ "canvas",
+ "cc_paint",
+ "cc_raster",
+ "font_engine",
+ "gfx",
+ "image_resource",
+ "viz_common",
+]
+
+[[package]]
+name = "raster_source"
+version = "0.0.1"
+dependencies = [
+ "gfx",
+ "opaque_raster",
+ "raster_contracts",
 ]
 
 [[package]]
@@ -6598,6 +6665,16 @@ name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
+
+[[package]]
+name = "ui_surface"
+version = "0.0.1"
+dependencies = [
+ "cc_raster",
+ "gfx",
+ "raster_contracts",
+ "skia",
+]
 
 [[package]]
 name = "unicode-bidi"

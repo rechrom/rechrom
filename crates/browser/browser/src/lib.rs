@@ -118,7 +118,16 @@ pub mod compositing {
         TileTaskEngine, TileTaskMembership, TreePriority,
     };
 }
-pub use raster::{execution::engine::IRasterEngine, RasterEngine};
+pub use raster::{default_raster_components, IRasterEngine, RasterComponents, RasterEngine};
+pub mod raster_engines {
+    pub use raster::{
+        ContentDisplayItemList, CpuPaintCanvas, DisplayListEngine, FontRenderSettings,
+        IDisplayListEngine, IDragReplayEngine, IImageScaler, IOpaqueRasterEngine, IRasterSourceEngine,
+        ITilePlaybackEngine, IUiSurfaceEngine, ImageScalerEngine, OpaqueRasterEngine, OpaqueRasterRects,
+        PaintReplayEngine, RasterCanvas, RasterPlayback, RasterPlaybackParams, RasterSourceEngine,
+        SourcePlayback, TileTarget, UiSurfaceEngine,
+    };
+}
 pub use page::{MainCompositor as CompositorEngine, NewPageRasterEngine};
 pub use viz::{embedder as viz_engines, IVizEngine, VizEngine};
 pub use renderer::{IRendererEngine, Renderer as RendererEngine};

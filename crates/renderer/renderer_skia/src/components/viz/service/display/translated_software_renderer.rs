@@ -993,7 +993,7 @@ impl TranslatedSoftwareRenderer {
             target.translate(-content_rect.x() as f32, -content_rect.y() as f32);
             target.clip_rect(&rect(*content_rect), SkClipOp::kIntersect, false);
             target.scale(*contents_scale, *contents_scale);
-            raster::execution::ReplayDisplayItemListIntoTranslatedTarget(
+            raster::ReplayDisplayItemListIntoTranslatedTarget(
                 display_item_list
                     .as_deref()
                     .ok_or_else(|| io::Error::other("Picture quad lacks display list"))?,
@@ -1426,7 +1426,7 @@ impl TranslatedSoftwareRenderer {
         let offset = SkMatrix::Translate(-bounds.x() as f32, -bounds.y() as f32);
         let mut filter_matrix = offset.clone();
         filter_matrix.preConcat(local);
-        let filter = raster::execution::BuildTranslatedFilterOperations(
+        let filter = raster::BuildTranslatedFilterOperations(
             filters,
             &SkM44::from(&filter_matrix),
         )?;
@@ -1553,7 +1553,7 @@ impl TranslatedSoftwareRenderer {
         let mut filter_matrix = offset.clone();
         filter_matrix.preConcat(local);
         let build_started = std::time::Instant::now();
-        let filter = raster::execution::BuildTranslatedFilterOperations(
+        let filter = raster::BuildTranslatedFilterOperations(
             filters,
             &SkM44::from(&filter_matrix),
         )?;

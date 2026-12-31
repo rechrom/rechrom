@@ -75,7 +75,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | `animation/` | core/animation |
 | `text/` | `font_engine`, `text_break`, `web_font_base`, `web_font` |
 | `script/` | `javascript`, `script_runner`, `quickjs`, `quickjs_tools`, `wasm_engine`, `webapi/*` |
-| `graphics/` | `raster`, `canvas/*`, `gpu/*` |
+| `graphics/` | `raster/*` (`raster`, `raster_contracts`, `replay/*`, `image_scaler`, `ui_surface`), `canvas/*`, `gpu/*` |
 | `media/` | `webaudio` (Blink modules/webaudio + platform/audio), `media` (Chromium media/ playback + Blink platform/media WebMediaPlayerImpl) |
 | `platform/` | `platform` (host contracts), `platform_system` (system defaults), `platform_desktop` (shared window backend), `platform_linux`, `platform_macos`, `platform_windows`, `platform_ios`, `platform_android` (native providers), `platform_web` (web canvas host) |
 | `browser/` | the assembly: `browser`, `browser_app`, `browser_inspection`, `url_formatter`, `document`, `document_resources`, `document_image`, `event_loop` |
@@ -1569,8 +1569,16 @@ swap/present are host responsibilities.
   `webapi_html::html_media_element`.
 - **`raster`**: input is raster work selected by Compositor (moved, records
   shared by `Arc`); output is raster resources and typed completions. Owns the
-  backend-neutral raster-command vocabulary, Skia replay and tile pixel
-  resources. Replay uses CoreText on Apple, DirectWrite on Windows, a
+  raster-command vocabulary, replay and tile pixel resources.
+  [RasterEngine](crates/graphics/raster/README.md) accepts tile playback,
+  drag replay, decode scaling and UI surface instances in `RasterComponents`.
+  The default tile and drag receivers share one `PaintReplayEngine`.
+  Its `IRasterSourceEngine` prepares the borrowed canvas and selects
+  opaque clear bands through `IOpaqueRasterEngine`. Its `IDisplayListEngine`
+  handles top-level and nested scrolling lists. The decode cache retains
+  only the selected scaler. RasterEngine owns write
+  admission, partial replay selection, publication and sync tokens. Its
+  children borrow unpublished pixels or return images. Replay uses CoreText on Apple, DirectWrite on Windows, a
   Canvas-backed SkTypeface for Web host fonts and Fontations elsewhere.
   On Windows it also uses Fontations for the CBDT/CBLC, COLRv1, sbix,
   CFF2 and avar2 faces Blink's WebFontTypefaceFactory sends to Fontations.

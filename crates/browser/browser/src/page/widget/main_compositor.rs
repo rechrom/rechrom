@@ -127,8 +127,9 @@ impl CompositorHost {
         allocator: crate::MemoryAllocator,
     ) {
         self.layer_tree.lcd_enabled = lcd;
-        self.raster
-            .get_or_insert_with(|| compositor_input::NewPageRasterEngine(fonts, allocator));
+        self.raster.get_or_insert_with(|| {
+            compositor_input::NewPageRasterEngine(raster::default_raster_components(fonts), allocator)
+        });
     }
 
     pub fn Shutdown(&self) {

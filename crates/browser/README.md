@@ -626,7 +626,14 @@ The widget attaches its queue and task runner to the supplied layerizer
 when the viewport becomes available. ProxyMain drives the same instance
 through `LayerTreeCommit` and releases borrows before calling the client.
 Tile raster, UI resources, drag images and video share a single raster
-engine for the synchronous presenter.
+engine for the synchronous presenter. [Raster assembly](../graphics/raster/README.md)
+selects tile playback, drag replay, image scaling and UI surfaces. Supply
+those instances to `NewPageRasterEngine` to keep the browser's unique
+command-buffer identity when replacing a service. The `raster_engines`
+module exposes the nested choices. Build `RasterSourceEngine` with an
+`IOpaqueRasterEngine`, then pass it and an `IDisplayListEngine` to
+`PaintReplayEngine::new`. Share that replay instance between the tile and
+drag slots to share the Page's typefaces.
 
 `LayerizeEngine::new` takes three engines. The example selects the same
 implementations as `LayerizeEngine::default()`. Each widget attachment gets
@@ -651,7 +658,10 @@ use browser::layerization::{
     PictureRecordingEngine, ScrollbarRasterEngine,
 };
 let fonts = context.options.fonts.render;
-let raster = browser::NewPageRasterEngine(fonts, context.memory_allocator.child("Raster"));
+let raster = browser::NewPageRasterEngine(
+    browser::default_raster_components(fonts),
+    context.memory_allocator.child("Raster"),
+);
 use browser::compositing::{
     assembly::LayerTreeHostEngine, BrowserControlsEngine, CompositorAnimationEngine, CompositorHitTestingEngine,
     CompositorInputEngine, DrawEngine, FrameEngine,
