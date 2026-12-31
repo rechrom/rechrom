@@ -197,6 +197,81 @@ pub struct CSSLightDarkValuePair {
     pair: CSSValuePair,
 }
 
+// core/css/css_relative_color_value.cc:16-73,101-108. Keep the
+// origin and channel values unresolved until style conversion.
+pub struct CSSRelativeColorValue {
+    pub origin_color: ValueRef,
+    pub color_interpolation_space: ColorSpace,
+    pub channels: [ValueRef; 3],
+    pub alpha: Option<ValueRef>,
+}
+
+impl CSSValueSubclass for CSSRelativeColorValue {
+    fn CustomCSSText(&self) -> String {
+        use ColorSpace::*;
+        let space = match self.color_interpolation_space {
+            kSRGBLegacy => "rgb",
+            kHSL => "hsl",
+            kHWB => "hwb",
+            kLab => "lab",
+            kLch => "lch",
+            kOklab => "oklab",
+            kOklch => "oklch",
+            kSRGB => "srgb",
+            kSRGBLinear => "srgb-linear",
+            kDisplayP3 => "display-p3",
+            kDisplayP3Linear => "display-p3-linear",
+            kA98RGB => "a98-rgb",
+            kProPhotoRGB => "prophoto-rgb",
+            kRec2020 => "rec2020",
+            kRec2100Linear => "rec2100-linear",
+            kXYZD50 => "xyz-d50",
+            kXYZD65 => "xyz-d65",
+            kNone => unreachable!("relative color without a color space"),
+        };
+        let predefined = Color::IsPredefinedColorSpace(self.color_interpolation_space);
+        let mut result = String::from(if predefined { "color" } else { space });
+        result.push_str("(from ");
+        result.push_str(&self.origin_color.CssText().Utf8());
+        if predefined {
+            result.push_str(" ");
+            result.push_str(space);
+        }
+        for channel in &self.channels {
+            result.push_str(" ");
+            result.push_str(&channel.CssText().Utf8());
+        }
+        if let Some(alpha) = &self.alpha {
+            result.push_str(" / ");
+            result.push_str(&alpha.CssText().Utf8());
+        }
+        result.push_str(")");
+        result
+    }
+
+    fn Equals(&self, other: &Self) -> bool {
+        self.color_interpolation_space == other.color_interpolation_space
+            && self.origin_color == other.origin_color
+            && self.channels == other.channels
+            && self.alpha == other.alpha
+    }
+}
+
+impl CSSValueRandom for CSSRelativeColorValue {
+    fn HasRandomFunctions(&self) -> bool {
+        self.origin_color.HasRandomFunctions()
+            || self.channels.iter().any(|value| value.HasRandomFunctions())
+            || self
+                .alpha
+                .as_ref()
+                .is_some_and(|value| value.HasRandomFunctions())
+    }
+}
+
+pub fn relative_color(value: CSSRelativeColorValue) -> ValueRef {
+    Value::Shared(CSSValuePayload::kRelativeColorClass(value))
+}
+
 // cpp: css_color_mix_value.h:20-78; css_color_mix_value.cc:14-67.
 // Percentages remain typed CSS values so normalization happens at computed
 // value time. The interpolation space and hue method are retained verbatim for

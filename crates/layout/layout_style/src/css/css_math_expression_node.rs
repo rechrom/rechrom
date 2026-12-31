@@ -53,6 +53,8 @@ pub enum CSSMathOperator {
 #[derive(Clone, Debug, PartialEq)]
 pub enum CSSMathExpressionNode {
     Numeric(CSSNumericLiteralValue),
+    // css_math_expression_node.cc:1776-1779,5023-5036,5368-5373.
+    ColorChannelKeyword(foundation::ColorChannelKeyword),
     Operation {
         operator: CSSMathOperator,
         operands: Vec<Self>,
@@ -66,6 +68,7 @@ pub enum MathError {
     UnsupportedTypedArithmetic,
     MissingLengthContext,
     MissingPercentageBasis,
+    MissingColorChannel,
     DepthLimit,
 }
 /// CSSLengthResolver boundary: callers provide actual zoom/font/viewport and
@@ -120,6 +123,7 @@ impl CSSMathExpressionNode {
     /// the typed expression tree so no serialized CSS is consulted.
     pub fn UsesUnit(&self, unit: UnitType) -> bool {
         match self {
+            Self::ColorChannelKeyword(_) => false,
             Self::Numeric(value) => value.GetType() == unit,
             Self::Operation { operands, .. } => {
                 operands.iter().any(|operand| operand.UsesUnit(unit))
@@ -229,7 +233,10 @@ impl CSSMathExpressionNode {
                     };
                     CSSMathExpressionNode::Operation(operator, operands)?
                 }
-                Node::Identifier(_) | Node::SizingKeyword(_) | Node::ColorChannelKeyword(_) => {
+                Node::ColorChannelKeyword(keyword) => {
+                    CSSMathExpressionNode::ColorChannelKeyword(*keyword)
+                }
+                Node::Identifier(_) | Node::SizingKeyword(_) => {
                     return Err(MathError::UnsupportedTypedArithmetic)
                 }
             })
@@ -240,6 +247,7 @@ impl CSSMathExpressionNode {
 
     pub fn Category(&self) -> CalculationResultCategory {
         match self {
+            Self::ColorChannelKeyword(_) => CalculationResultCategory::Number,
             Self::Numeric(n) => UnitCategory(n.GetType()).expect("validated math unit"),
             Self::Operation { category, .. } => *category,
         }
@@ -353,7 +361,7 @@ impl CSSMathExpressionNode {
     }
     fn Depth(&self) -> usize {
         match self {
-            Self::Numeric(_) => 1,
+            Self::Numeric(_) | Self::ColorChannelKeyword(_) => 1,
             Self::Operation { operands, .. } => {
                 1 + operands.iter().map(Self::Depth).max().unwrap_or(0)
             }
@@ -413,6 +421,7 @@ impl CSSMathExpressionNode {
         use CSSMathOperator::*;
         use UnitType::*;
         match self {
+            Self::ColorChannelKeyword(_) => Err(MathError::MissingColorChannel),
             Self::Numeric(n) => {
                 let v = n.DoubleValue();
                 Ok(match n.GetType() {
@@ -490,6 +499,9 @@ impl CSSMathExpressionNode {
     ) -> Result<Arc<CalculationNode>, MathError> {
         use CSSMathOperator::*;
         Ok(match self {
+            Self::ColorChannelKeyword(keyword) => {
+                Arc::new(CalculationNode::ColorChannelKeyword(*keyword))
+            }
             Self::Numeric(n) => {
                 let value = n.DoubleValue() as f32;
                 Arc::new(match self.Category() {
@@ -577,6 +589,25 @@ impl CSSMathExpressionNode {
         use CSSMathOperator::*;
         match self {
             Self::Numeric(n) => n.CssText().Utf8(),
+            Self::ColorChannelKeyword(keyword) => {
+                use foundation::ColorChannelKeyword::*;
+                match keyword {
+                    kA => "a",
+                    kB => "b",
+                    kC => "c",
+                    kG => "g",
+                    kH => "h",
+                    kL => "l",
+                    kR => "r",
+                    kS => "s",
+                    kW => "w",
+                    kX => "x",
+                    kY => "y",
+                    kZ => "z",
+                    kAlpha => "alpha",
+                }
+                .into()
+            }
             Self::Operation {
                 operator, operands, ..
             } => {

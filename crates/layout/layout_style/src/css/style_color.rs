@@ -256,6 +256,7 @@ fn ResolveColorOperand(
         UnderlyingColorType::kColorFunction => {
             match unsafe { &*color.unresolved_color_function.Get() } {
                 UnresolvedColorFunction::ColorMix(value) => value.Resolve(current_color),
+                UnresolvedColorFunction::RelativeColor(value) => value.Resolve(current_color),
                 _ => panic!("unretained unresolved color function"),
             }
         }
@@ -289,45 +290,86 @@ pub struct UnresolvedRelativeColor {
     origin_color_type_: UnderlyingColorType,
     color_interpolation_space_: ColorSpace,
     alpha_was_specified_: bool,
-    channel0_: Member<CalculationValue>,
-    channel1_: Member<CalculationValue>,
-    channel2_: Member<CalculationValue>,
-    alpha_: Member<CalculationValue>,
+    // CalculationValue owns its immutable graph with Arc in foundation.
+    channels_: [Option<std::sync::Arc<CalculationValue>>; 3],
+    alpha_: Option<std::sync::Arc<CalculationValue>>,
 }
 
-#[allow(non_snake_case)]
 impl UnresolvedRelativeColor {
-    // cpp: layoutng_style/css/style_color.h:174-180
-    // No constructor definition is supplied in this package.
+    // core/css/style_color.cc:320-357. The style builder converts CSS
+    // channels at the parser/layout boundary before handing them to us.
     pub fn new(
         origin: &StyleColor,
         space: ColorSpace,
-        channel0: &CSSValue,
-        channel1: &CSSValue,
-        channel2: &CSSValue,
-        alpha: *const CSSValue,
-        resolver: &CSSLengthResolver,
+        channels: [Option<std::sync::Arc<CalculationValue>>; 3],
+        alpha: Option<Option<std::sync::Arc<CalculationValue>>>,
     ) -> Self {
-        unsafe {
-            UnresolvedRelativeColorConstruct(
-                origin, space, channel0, channel1, channel2, alpha, resolver,
-            )
+        use foundation::{CalculationExpressionNode, ColorChannelKeyword, LengthValueRange};
+        Self {
+            origin_color_: origin.color_or_unresolved_color_function_.clone(),
+            origin_color_type_: UnderlyingColorTypeFor(origin),
+            color_interpolation_space_: space,
+            alpha_was_specified_: alpha.is_some(),
+            channels_: channels,
+            // An omitted alpha inherits the origin's alpha. Explicit
+            // "none" is a missing channel, including in later interpolation.
+            alpha_: alpha.unwrap_or_else(|| {
+                Some(CalculationValue::CreateSimplified(
+                    std::sync::Arc::new(CalculationExpressionNode::ColorChannelKeyword(
+                        ColorChannelKeyword::kAlpha,
+                    )),
+                    LengthValueRange::kAll,
+                ))
+            }),
         }
     }
-    // cpp: layoutng_style/css/style_color.h:182-189
     pub fn Trace(&self, visitor: &mut Visitor) {
         self.origin_color_.Trace(visitor);
-        visitor.Trace(&self.channel0_);
-        visitor.Trace(&self.channel1_);
-        visitor.Trace(&self.channel2_);
-        visitor.Trace(&self.alpha_);
     }
     // cpp: layoutng_style/css/style_color.h:190-191
     pub fn ToCSSValue(&self) -> *mut CSSValue {
         unsafe { UnresolvedRelativeColorToCSSValue(self) }
     }
     pub fn Resolve(&self, current_color: &Color) -> Color {
-        unsafe { UnresolvedRelativeColorResolve(self, current_color) }
+        // core/css/style_color.cc:371-440. Evaluate each expression in
+        // the origin's converted space using its channel-specific basis.
+        use super::color_function::MetadataForColorSpace;
+        use foundation::{ColorChannelKeyword, EvaluationInput};
+        let space = self.color_interpolation_space_;
+        let origin =
+            ResolveColorOperand(&self.origin_color_, self.origin_color_type_, current_color)
+                .ConvertToColorSpace(space);
+        let metadata = MetadataForColorSpace(space);
+        let cylindrical = matches!(space, ColorSpace::kHSL | ColorSpace::kHWB);
+        let mut values = [origin.Param0(), origin.Param1(), origin.Param2()];
+        if cylindrical {
+            values[1] *= 100.;
+            values[2] *= 100.;
+        }
+        let mut input = EvaluationInput::default();
+        for (name, value) in metadata.names.into_iter().zip(values) {
+            input.SetColorChannelKeywordValue(name, value);
+        }
+        input.SetColorChannelKeywordValue(ColorChannelKeyword::kAlpha, origin.Alpha());
+        // css_color_function_parser.cc:343-419. Preserve out-of-gamut
+        // relative channels. Adjust hue and restore HSL/HWB's unit scale.
+        let params: [Option<f32>; 3] = std::array::from_fn(|i| {
+            let max = metadata.percentages[i].unwrap_or(f32::MAX);
+            let v = self.channels_[i].as_ref()?.Evaluate(max, &input);
+            Some(if metadata.names[i] == ColorChannelKeyword::kH {
+                if v.is_finite() {
+                    v.rem_euclid(360.)
+                } else {
+                    0.
+                }
+            } else if cylindrical && i > 0 {
+                v / 100.
+            } else {
+                v
+            })
+        });
+        let alpha = self.alpha_.as_ref().map(|a| a.Evaluate(1., &input));
+        Color::FromColorSpace(space, params[0], params[1], params[2], alpha)
     }
 }
 
@@ -337,10 +379,8 @@ impl PartialEq for UnresolvedRelativeColor {
         if self.origin_color_type_ != other.origin_color_type_
             || self.color_interpolation_space_ != other.color_interpolation_space_
             || self.alpha_was_specified_ != other.alpha_was_specified_
-            || !foundation::ValuesEquivalent(&self.channel0_, &other.channel0_)
-            || !foundation::ValuesEquivalent(&self.channel1_, &other.channel1_)
-            || !foundation::ValuesEquivalent(&self.channel2_, &other.channel2_)
-            || !foundation::ValuesEquivalent(&self.alpha_, &other.alpha_)
+            || self.channels_ != other.channels_
+            || self.alpha_ != other.alpha_
         {
             return false;
         }
@@ -550,9 +590,17 @@ impl StyleColor {
             *output = self.IsCurrentColor();
         }
         if self.IsUnresolvedColorFunction() {
-            return match self.GetUnresolvedColorFunction() {
+            // style_color.cc:463-481. Only the outer function converts a
+            // legacy result to sRGB. Nested operands retain their space.
+            let result = match self.GetUnresolvedColorFunction() {
                 UnresolvedColorFunction::ColorMix(value) => value.Resolve(&current_color),
+                UnresolvedColorFunction::RelativeColor(value) => value.Resolve(&current_color),
                 _ => panic!("unretained unresolved color function"),
+            };
+            return if Color::IsLegacyColorSpace(result.GetColorSpace()) {
+                result.ConvertToColorSpace(ColorSpace::kSRGB)
+            } else {
+                result
             };
         }
         if self.IsCurrentColor() {
@@ -723,20 +771,7 @@ unsafe extern "Rust" {
         formatter: &mut std::fmt::Formatter<'_>,
     ) -> std::fmt::Result;
     fn UnresolvedColorMixToCSSValue(value: &UnresolvedColorMix) -> *mut CSSValue;
-    fn UnresolvedRelativeColorConstruct(
-        origin: &StyleColor,
-        space: ColorSpace,
-        channel0: &CSSValue,
-        channel1: &CSSValue,
-        channel2: &CSSValue,
-        alpha: *const CSSValue,
-        resolver: &CSSLengthResolver,
-    ) -> UnresolvedRelativeColor;
     fn UnresolvedRelativeColorToCSSValue(value: &UnresolvedRelativeColor) -> *mut CSSValue;
-    fn UnresolvedRelativeColorResolve(
-        value: &UnresolvedRelativeColor,
-        current_color: &Color,
-    ) -> Color;
     fn UnresolvedContrastColorConstruct(color: &StyleColor) -> UnresolvedContrastColor;
     fn UnresolvedContrastColorToCSSValue(value: &UnresolvedContrastColor) -> *mut CSSValue;
     fn UnresolvedContrastColorResolve(
