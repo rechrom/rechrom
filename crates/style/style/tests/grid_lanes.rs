@@ -1,8 +1,14 @@
-use style_values::{CSSPropertyID as P, EDisplay};
 use layout_style::style::computed_style::ComputedStyle;
 use style::{
-    document_style_engine::DocumentStyleError, media_queries::MediaValuesCachedData, StyleEngine,
+    media_queries::MediaValuesCachedData,
+    parser::{
+        css_parser_mode::CSSParserMode,
+        property_parser::{ParseProperty, PropertyParseErrorKind},
+    },
+    testing::StyleEngineTesting,
+    StyleEngine,
 };
+use style_values::{CSSPropertyID as P, EDisplay};
 
 // runtime_enabled_features.json5:1641-1643 marks CSSGridLanesLayout experimental.
 // Author declarations must stay hidden before CSS-wide or var() expansion.
@@ -10,26 +16,41 @@ use style::{
 fn style_engine_grid_lanes_exposure_keeps_stable_grid_fields_and_computed_style_defaults() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner = html_parser::html_parser::ParseHTML(
-        "<style>#g{display:block;grid-template-columns:10px 1fr;grid-template-rows:20px;grid-template-areas:'a a';grid-lanes:row 99px 'b';grid-lanes-direction:row fill-reverse;grid-lanes-pack:dense}</style><div id=g style='--lanes:row 30px;grid-lanes:var(--lanes);grid-lanes:initial;grid-lanes-direction:inherit;grid-lanes-pack:unset;flow-tolerance:1px;display:grid-lanes'><div id=c style='grid-lanes:inherit;display:inline grid-lanes'></div></div>",
+        r#"<style>
+        #g { display:block; grid-template-columns:10px 1fr; grid-template-rows:20px;
+             grid-template-areas:'a a'; grid-lanes:row 99px 'b';
+             grid-lanes-direction:row fill-reverse; grid-lanes-pack:dense }
+        </style>
+        <div id=g style="--lanes:row 30px; grid-lanes:var(--lanes); grid-lanes:initial;
+             grid-lanes-direction:inherit; grid-lanes-pack:unset; flow-tolerance:1px;
+             display:grid-lanes">
+          <div id=c style="grid-lanes:inherit; display:block; display:inline grid-lanes"></div>
+          <div id=legacy style="display:inline-grid; display:inline-grid-lanes"></div>
+        </div>"#,
     );
     let mut engine = StyleEngine::new(&owner, Default::default());
     engine
         .UpdateWith(&mut owner, &MediaValuesCachedData::default(), &[])
         .unwrap();
-    for id in [
-        P::kGridLanes,
-        P::kGridLanesDirection,
-        P::kGridLanesPack,
-        P::kFlowTolerance,
+    // Exposure is checked while parsing, before the declaration reaches
+    // the cascade. Check the typed rejection at that boundary.
+    for (id, value) in [
+        (P::kGridLanes, "var(--lanes)"),
+        (P::kGridLanes, "initial"),
+        (P::kGridLanesDirection, "inherit"),
+        (P::kGridLanesPack, "unset"),
+        (P::kFlowTolerance, "1px"),
     ] {
-        assert!(
-            engine
-                .Diagnostics()
-                .iter()
-                .any(|e| matches!(e, DocumentStyleError::Property{property,..} if *property==id)),
-            "{id:?}: {:?}",
-            engine.Diagnostics()
-        );
+        let error = ParseProperty(
+            id,
+            &foundation::String::from(value),
+            false,
+            CSSParserMode::kHTMLStandardMode,
+        )
+        .err()
+        .expect("experimental grid declaration accepted");
+        assert_eq!(error.property, id);
+        assert_eq!(error.kind, PropertyParseErrorKind::Unsupported);
     }
     let d = owner.GetDocument();
     let computed_style = |id: &str| {
@@ -41,6 +62,8 @@ fn style_engine_grid_lanes_exposure_keeps_stable_grid_fields_and_computed_style_
     let initial = unsafe { &*ComputedStyle::GetInitialStyleSingleton() };
     let g = computed_style("g");
     assert_eq!(g.Display(), EDisplay::kBlock);
+    assert_eq!(computed_style("c").Display(), EDisplay::kBlock);
+    assert_eq!(computed_style("legacy").Display(), EDisplay::kInlineGrid);
     let areas = unsafe { &*g.GridTemplateAreas().Get() };
     assert_eq!((areas.row_count, areas.column_count), (1, 2));
     assert!(areas
@@ -64,5 +87,3 @@ fn style_engine_grid_lanes_exposure_keeps_stable_grid_fields_and_computed_style_
         .Get()
         .is_null());
 }
-
-use style::testing::StyleEngineTesting as _;

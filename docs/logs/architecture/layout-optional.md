@@ -88,6 +88,27 @@ Specialized math layout, under/over invalidation, Grid Lanes placement
 and its invalidation, reversed overflow and recursive subgrid operations
 need separate implementation and execution checks.
 
+## Author CSS at the layout boundary
+
+A follow-up against `6aaac3ee5` found a second route into optional
+layout. The legacy display range included `inline-grid-lanes` between
+`inline-grid` and `-webkit-box`. A default host could receive a request
+for an engine it had never installed. Blink checks the experimental
+feature for this keyword in `IsDisplayLegacy` before accepting that
+range. The [display parser](../../../crates/style/style_parser/src/property_parser.rs)
+now excludes the keyword with the gate closed.
+
+The original [Style test](../../../crates/style/style/tests/grid_lanes.rs)
+expected a property diagnostic during the document update. On the
+unmodified upstream checkout the diagnostics list was empty. The
+parser had already rejected the experimental property. The test now
+checks the property and typed error at the parser, then checks the
+resulting display and ordinary track values after the document update.
+Before the fix, the additional legacy declaration changed an inline
+grid's computed display to `kInlineGridLanes`. The valid fallback must
+remain `kInlineGrid`. Both other Grid Lanes spellings must likewise
+leave their preceding block display intact.
+
 ## Linked hosts
 
 The baseline is `d57a37c4c`. The second build includes this change on

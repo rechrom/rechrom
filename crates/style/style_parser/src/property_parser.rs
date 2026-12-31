@@ -1449,8 +1449,11 @@ fn ConsumeLonghandWithAlias<
                 .contains(&(keyword as i32))
             || (CSSValueID::kTableRowGroup as i32..=CSSValueID::kRubyText as i32)
                 .contains(&(keyword as i32))
-            || (CSSValueID::kInlineBlock as i32..=CSSValueID::kWebkitInlineFlex as i32)
-                .contains(&(keyword as i32))
+            // IsDisplayLegacy (longhands_custom.cc:3640-3645) excludes
+            // inline-grid-lanes while CSSGridLanesLayout is disabled.
+            || (keyword != CSSValueID::kInlineGridLanes
+                && (CSSValueID::kInlineBlock as i32..=CSSValueID::kWebkitInlineFlex as i32)
+                    .contains(&(keyword as i32)))
             || matches!(
                 keyword,
                 CSSValueID::kFlow
