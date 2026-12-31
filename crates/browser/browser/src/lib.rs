@@ -121,7 +121,9 @@ pub mod compositing {
 pub use raster::{default_raster_components, IRasterEngine, RasterComponents, RasterEngine};
 pub mod raster_engines {
     pub use raster::{
-        ContentDisplayItemList, CpuPaintCanvas, DisplayListEngine, FontRenderSettings,
+        default_drag_replay, ContentDisplayItemList, CpuPaintCanvas, DisplayListEngine, DragRecord,
+        DragReplayEngine, DragSnapshots, DragTarget, DragText, FontRenderSettings, ILinkDragEngine,
+        IRecordDragEngine, LinkDragEngine, RecordDragEngine, ReplayFonts,
         IDisplayListEngine, IDragReplayEngine, IImageScaler, IOpaqueRasterEngine, IRasterSourceEngine,
         ITilePlaybackEngine, IUiSurfaceEngine, ImageScalerEngine, OpaqueRasterEngine, OpaqueRasterRects,
         PaintReplayEngine, RasterCanvas, RasterPlayback, RasterPlaybackParams, RasterSourceEngine,

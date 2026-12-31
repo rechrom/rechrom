@@ -75,7 +75,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | `animation/` | core/animation |
 | `text/` | `font_engine`, `text_break`, `web_font_base`, `web_font` |
 | `script/` | `javascript`, `script_runner`, `quickjs`, `quickjs_tools`, `wasm_engine`, `webapi/*` |
-| `graphics/` | `raster/*` (`raster`, `raster_contracts`, `replay/*`, `image_scaler`, `ui_surface`), `canvas/*`, `gpu/*` |
+| `graphics/` | `raster/*` (`raster`, `raster_contracts`, `replay/*`, `drag/*`, `image_scaler`, `ui_surface`), `canvas/*`, `gpu/*` |
 | `media/` | `webaudio` (Blink modules/webaudio + platform/audio), `media` (Chromium media/ playback + Blink platform/media WebMediaPlayerImpl) |
 | `platform/` | `platform` (host contracts), `platform_system` (system defaults), `platform_desktop` (shared window backend), `platform_linux`, `platform_macos`, `platform_windows`, `platform_ios`, `platform_android` (native providers), `platform_web` (web canvas host) |
 | `browser/` | the assembly: `browser`, `browser_app`, `browser_inspection`, `url_formatter`, `document`, `document_resources`, `document_image`, `event_loop` |
@@ -1572,7 +1572,10 @@ swap/present are host responsibilities.
   raster-command vocabulary, replay and tile pixel resources.
   [RasterEngine](crates/graphics/raster/README.md) accepts tile playback,
   drag replay, decode scaling and UI surface instances in `RasterComponents`.
-  The default tile and drag receivers share one `PaintReplayEngine`.
+  Tile and drag receivers share a Page's `ReplayFonts` through `paint_canvas`.
+  `DragReplayEngine` selects `ILinkDragEngine` for shaped labels and
+  `IRecordDragEngine` for frame records, then applies opacity and exports
+  straight RGBA. `PaintReplayEngine` owns the tile shader cache.
   Its `IRasterSourceEngine` prepares the borrowed canvas and selects
   opaque clear bands through `IOpaqueRasterEngine`. Its `IDisplayListEngine`
   handles top-level and nested scrolling lists. The decode cache retains

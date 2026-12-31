@@ -471,7 +471,8 @@ const ENGINES: &[Engine] = &[
         facades: &["raster"],
         internals: &[
             "raster_contracts", "image_scaler", "paint_replay", "ui_surface",
-            "raster_source", "opaque_raster", "display_list",
+            "raster_source", "opaque_raster", "display_list", "paint_canvas",
+            "drag_replay", "link_drag", "record_drag",
         ],
         // Canvas2D playback and canvas snapshot images replay the canvas
         // engine's records and frames.
@@ -1002,7 +1003,11 @@ const CC_PACKAGES_NAMED_BELOW_CC: &[(&str, &[&str])] = &[
     // replays.
     ("raster", &["cc_raster", "cc_paint"]),
     ("raster_contracts", &["cc_raster", "cc_paint"]),
-    ("paint_replay", &["cc_paint"]),
+    ("paint_replay", &[]),
+    ("paint_canvas", &["cc_paint"]),
+    ("drag_replay", &[]),
+    ("link_drag", &[]),
+    ("record_drag", &[]),
     ("display_list", &[]),
     ("raster_source", &[]),
     ("opaque_raster", &[]),
@@ -1077,14 +1082,24 @@ fn raster_components_are_independent() {
         let local: BTreeSet<_> = deps.iter().map(String::as_str)
             .filter(|dep| packages.contains(dep)).collect();
         let expected = match name.as_str() {
-            "raster" => BTreeSet::from(["raster_contracts", "paint_replay", "image_scaler", "ui_surface"]),
-            "paint_replay" => BTreeSet::from(["raster_contracts", "raster_source", "display_list"]),
+            "raster" => BTreeSet::from([
+                "raster_contracts", "paint_replay", "drag_replay", "paint_canvas",
+                "image_scaler", "ui_surface",
+            ]),
+            "paint_replay" => BTreeSet::from([
+                "raster_contracts", "raster_source", "display_list", "paint_canvas",
+            ]),
+            "paint_canvas" => BTreeSet::from(["raster_contracts", "display_list"]),
+            "drag_replay" => BTreeSet::from([
+                "raster_contracts", "link_drag", "record_drag", "paint_canvas",
+            ]),
+            "link_drag" | "record_drag" => BTreeSet::from(["raster_contracts", "paint_canvas"]),
             "raster_source" => BTreeSet::from(["raster_contracts", "opaque_raster"]),
             "raster_contracts" => BTreeSet::new(),
             _ => BTreeSet::from(["raster_contracts"]),
         };
         assert_eq!(local, expected, "direct dependencies of {name}");
-        if !matches!(name.as_str(), "paint_replay" | "image_scaler" | "ui_surface") {
+        if !matches!(name.as_str(), "paint_canvas" | "link_drag" | "image_scaler" | "ui_surface") {
             assert!(!deps.contains("skia"), "{name} must not select Skia directly");
         }
         found.insert(name);

@@ -632,8 +632,10 @@ those instances to `NewPageRasterEngine` to keep the browser's unique
 command-buffer identity when replacing a service. The `raster_engines`
 module exposes the nested choices. Build `RasterSourceEngine` with an
 `IOpaqueRasterEngine`, then pass it and an `IDisplayListEngine` to
-`PaintReplayEngine::new`. Share that replay instance between the tile and
-drag slots to share the Page's typefaces.
+`PaintReplayEngine::new`. Build `DragReplayEngine` separately with an
+`ILinkDragEngine` and an `IRecordDragEngine`. Pass clones of the same
+`ReplayFonts` to share the Page's typefaces without retaining a tile
+source or shader cache in the drag receivers.
 
 `LayerizeEngine::new` takes three engines. The example selects the same
 implementations as `LayerizeEngine::default()`. Each widget attachment gets

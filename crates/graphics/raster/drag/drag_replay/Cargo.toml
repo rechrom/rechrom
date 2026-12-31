@@ -1,0 +1,13 @@
+[package]
+name = "drag_replay"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+raster_contracts = { path = "../../raster_contracts" }
+paint_canvas = { path = "../../replay/paint_canvas" }
+link_drag = { path = "../link_drag" }
+record_drag = { path = "../record_drag" }
+gfx = { path = "../../../../base/gfx" }
+image_resource = { path = "../../../../base/image_resource" }

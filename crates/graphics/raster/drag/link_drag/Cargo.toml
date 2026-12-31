@@ -1,0 +1,10 @@
+[package]
+name = "link_drag"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+raster_contracts = { path = "../../raster_contracts" }
+paint_canvas = { path = "../../replay/paint_canvas" }
+skia = { path = "../../../../base/skia" }

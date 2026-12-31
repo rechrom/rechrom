@@ -13,12 +13,19 @@ raster/                                package group
 │   ├── src/assembly.rs                RasterComponents and Page defaults
 │   ├── src/engine.rs                  write sessions, publication and mapping
 │   └── src/png.rs                     screenshot encoding
-├── raster_contracts/                  interfaces and borrowed TileTarget
+├── raster_contracts/                  interfaces and borrowed targets
+│   ├── src/drag.rs                    DragTarget, link and record contracts
+│   └── src/playback.rs                tile source and display list contracts
+├── drag/                              package group
+│   ├── drag_replay/                   DragReplayEngine
+│   ├── link_drag/                     LinkDragEngine
+│   └── record_drag/                   RecordDragEngine
 ├── replay/                            package group
 │   ├── paint_replay/                  PaintReplayEngine
-│   │   ├── src/tile.rs                target, caches and child selection
+│   ├── paint_canvas/                  shared drawing primitives
+│   │   ├── src/surface.rs             borrowed targets and ReplayFonts
 │   │   ├── src/replay.rs              canvas, drawing and cache algorithms
-│   │   ├── src/drag.rs                source records and shaped link text
+│   │   ├── src/drag_bitmap.rs         image transforms and alpha conversion
 │   │   └── src/canvas_2d.rs           Canvas2D and nested canvas images
 │   ├── display_list/                  DisplayListEngine
 │   └── source/                        package group
@@ -36,14 +43,17 @@ The remaining direct dependencies within Raster match the default assembly.
 
 | Package | Direct implementation dependencies | Caller receives |
 | --- | --- | --- |
-| `raster` | `paint_replay`, `image_scaler`, `ui_surface` | One provider for a command buffer |
-| `paint_replay` | `raster_source`, `display_list` | Replay on the caller's borrowed target |
+| `raster` | `paint_replay`, `drag_replay`, `paint_canvas`, `image_scaler`, `ui_surface` | One provider for a command buffer |
+| `drag_replay` | `link_drag`, `record_drag`, `paint_canvas` | Straight RGBA drag image after a successful draw |
+| `link_drag`, `record_drag` | `paint_canvas` | Shaped link text or a converted frame record drawn on borrowed pixels |
+| `paint_replay` | `raster_source`, `display_list`, `paint_canvas` | Replay on the caller's borrowed target |
+| `paint_canvas` | `display_list` | Common drawing operations and standalone display list replay |
 | `raster_source` | `opaque_raster` | A prepared clip and transform, or an early exit |
 
 | Slot in `RasterComponents` | Interface | Default and lifetime |
 | --- | --- | --- |
 | `playback` | `ITilePlaybackEngine` | `PaintReplayEngine` replays the selected source. Its record shader cache has a 64 MiB limit in the Page defaults. |
-| `drag` | `IDragReplayEngine` | The same `Arc<PaintReplayEngine>` reuses typefaces and font settings when replaying a cc record or a shaped link. |
+| `drag` | `IDragReplayEngine` | `DragReplayEngine` shares `ReplayFonts` with the tile receiver. Only tiles retain a source engine and record shader cache. |
 | `scaler` | cc's `IImageScaler` | `ImageScalerEngine` resamples a decoded subset. The decode cache can retain this instance after frame sink shutdown without keeping the replay caches alive. |
 | `surfaces` | `IUiSurfaceEngine` | `UiSurfaceEngine` creates compatible source bitmaps, borrowed surfaces and owned surfaces. The parent still allocates and publishes shared images. |
 
@@ -51,21 +61,26 @@ Build the four services before calling `RasterEngine::new`. This standalone
 example supplies its own replay cache budget and command-buffer ID.
 
 ```rust
-use raster::{DisplayListEngine, ImageScalerEngine, IRasterEngine, OpaqueRasterEngine,
-             PaintReplayEngine, RasterComponents, RasterEngine, RasterSourceEngine,
+use raster::{DisplayListEngine, DragReplayEngine, ImageScalerEngine, IRasterEngine,
+             LinkDragEngine, OpaqueRasterEngine, PaintReplayEngine, RasterComponents,
+             RasterEngine, RasterSourceEngine, RecordDragEngine, ReplayFonts,
              UiSurfaceEngine};
 use std::sync::Arc;
 
+let fonts = ReplayFonts::new(Default::default());
 let source = RasterSourceEngine::new(Box::new(OpaqueRasterEngine));
 let replay = Arc::new(PaintReplayEngine::new(
     8 * 1024 * 1024,
-    Default::default(),
+    fonts.clone(),
     Box::new(source),
     Box::new(DisplayListEngine),
 ));
 let components = RasterComponents {
-    playback: replay.clone(),
-    drag: replay,
+    playback: replay,
+    drag: Arc::new(DragReplayEngine::new(
+        Box::new(LinkDragEngine::new(fonts.clone())),
+        Box::new(RecordDragEngine::new(fonts)),
+    )),
     scaler: Arc::new(ImageScalerEngine),
     surfaces: Box::new(UiSurfaceEngine),
 };
@@ -81,11 +96,36 @@ The browser assigns a unique command-buffer identity. The widget shares
 that instance with the tile and UI clients. `RasterComponents::default()`
 uses the standalone font defaults.
 
+## Source drag images
+
+The frame obtains the Page's raster service for two synchronous requests.
+[DragReplayEngine](drag/drag_replay/src/lib.rs) computes the device dimensions,
+allocates transparent premultiplied RGBA8 and lends a `DragTarget` for one
+draw. It checks opacity before calling the receiver. A failed draw discards
+all unpublished pixels. The parent applies opacity after painting and
+exports straight RGBA8 to the native drag packet.
+
+- [ILinkDragEngine](drag/link_drag/src/lib.rs) draws the rounded background
+  and the already shaped label and URL. The Interaction and Font engines
+  own text layout, truncation and direction. The receiver shares the glyph
+  run drawing code with Canvas2D. See [DragImage::Create](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/third_party/blink/renderer/core/page/drag_image.cc#L143-L270).
+- [IRecordDragEngine](drag/record_drag/src/lib.rs) applies the scaled negative
+  paint offset, then the viewport scale, and replays the converted cc
+  record with the frame's borrowed canvas snapshots. See
+  [DataTransfer::CreateDragImageForFrame](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/third_party/blink/renderer/core/clipboard/data_transfer.cc#L455-L491).
+
+To replace both receivers together, set `RasterComponents::drag` to the
+selected `IDragReplayEngine`. To keep the defaults while sharing typefaces,
+pass a clone of the tile receiver's `ReplayFonts` to `default_drag_replay`.
+Cached bitmap and document-image requests continue to use their independent
+orientation, resizing and export operations.
+
 ## Tile playback
 
-[PaintReplayEngine](replay/paint_replay/src/tile.rs) wraps the unpublished
-pixels using the format, color space and LCD settings supplied by cc.
-It calls two children and unwinds the target even on failure.
+[PaintReplayEngine](replay/paint_replay/src/lib.rs) calls its two children
+on a [TileSurface](replay/paint_canvas/src/surface.rs). The surface wraps
+unpublished pixels using the format, color space and LCD settings supplied
+by cc, then unwinds the target even on failure.
 
 1. [IRasterSourceEngine](replay/source/raster_source/src/lib.rs) intersects
    the tile and playback bounds. A full transparent clear precedes the clip.
@@ -140,7 +180,10 @@ the Page's tile service affects only cc-selected tile playback.
 The [component tests](raster/tests/components.rs) exercise partial replay,
 failure after mutation, retry, independent drag and surface selection and
 scaler lifetime through `dyn IRasterEngine`. They also change the selected
-source and edge band and inspect the resulting pixels. The
+source and edge band, inject link and record painters and check exported
+pixels after a failed draw and retry. The
 [Page presenter test](../../browser/browser/src/page/synchronous_presenter/present.rs)
 checks the selected display-list instance on two documents and a retained repaint.
+It requests both link and node drag images through the frame, checks which
+receiver ran and verifies the pixels and the receivers' release on teardown.
 `crate_ladder` checks the package edges separately.

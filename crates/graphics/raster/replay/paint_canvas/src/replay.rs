@@ -9,7 +9,7 @@ use crate::commands::{
     PaintPathCommand, PaintPathVerb, ResourceContext,
 };
 use crate::convert::{record_resources, ToSkia};
-use crate::{drag, ResizeAndOrientDragImage};
+use crate::{drag_bitmap, ResizeAndOrientDragImage};
 use cc_paint::{
     ContentDisplayItemList, CpuDrawImage, CpuDynamicRangeLimit, CpuFilterQuality, CpuPaintCanvas,
     CpuPaintColorFilter, CpuPaintFlags, CpuPaintImage, CpuPaintOp, CpuPaintOpBuffer, CpuPaintOpRef,
@@ -4480,7 +4480,7 @@ fn orient_image_pixels(
     Ok((oriented, oriented_width, oriented_height))
 }
 
-pub(crate) struct TranslatedCanvas<'target, 'pixels> {
+pub struct TranslatedCanvas<'target, 'pixels> {
     // Standalone Blink records and reflection masks have no cc display list.
     // Nested cc scrolling contents must use the enclosing replay's choice.
     lists: Option<&'target dyn IDisplayListEngine>,
@@ -7970,7 +7970,7 @@ mod tests {
         playback_rect: &Rect,
         requires_clear: bool,
     ) -> io::Result<()> {
-        crate::RasterSourceEngine::default().Prepare(canvas, SourcePlayback {
+        raster_source::RasterSourceEngine::default().Prepare(canvas, SourcePlayback {
             content_rect: *content_rect,
             playback_rect: *playback_rect,
             size: content_rect.size(),
@@ -9897,7 +9897,7 @@ pub fn ScaleDocumentDragImage(
         ),
         true,
     )?;
-    drag::ScaleDragPixels(
+    drag_bitmap::ScaleDragPixels(
         &image_resource::ImmutableImageBitmap {
             width: size.0,
             height: size.1,

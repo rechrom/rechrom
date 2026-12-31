@@ -16,10 +16,10 @@ pub struct RasterComponents {
 
 /// The built-in Page composition uses a 64 MiB record shader cache.
 pub fn default_raster_components(fonts: FontRenderSettings) -> RasterComponents {
-    let replay = Arc::new(paint_replay::default_paint_replay(fonts));
+    let fonts = crate::ReplayFonts::new(fonts);
     RasterComponents {
-        playback: replay.clone(),
-        drag: replay,
+        playback: Arc::new(paint_replay::default_paint_replay(fonts.clone())),
+        drag: Arc::new(drag_replay::default_drag_replay(fonts)),
         scaler: Arc::new(ImageScalerEngine),
         surfaces: Box::new(UiSurfaceEngine),
     }

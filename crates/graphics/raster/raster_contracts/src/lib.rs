@@ -9,8 +9,13 @@ use viz_common::{
     shared_image_format::SharedImageFormat, transferable_resource::RasterTransferableResource,
 };
 
+mod drag;
 mod playback;
 pub use cc_raster::raster_buffer_provider::{IImageScaler, RasterPlayback};
+pub use drag::{
+    DragRecord, DragSnapshots, DragTarget, DragText, IDragReplayEngine, ILinkDragEngine,
+    IRecordDragEngine,
+};
 pub use playback::{
     ContentDisplayItemList, CpuPaintCanvas, IDisplayListEngine, IOpaqueRasterEngine,
     IRasterSourceEngine, OpaqueRasterRects, RasterCanvas, RasterPlaybackParams, SourcePlayback,
@@ -36,30 +41,6 @@ pub trait IRasterEngine:
 // Kept: cc::RasterBufferProvider playback target, impl in paint_replay
 pub trait ITilePlaybackEngine: Send + Sync {
     fn Raster(&self, request: RasterPlayback<'_, '_>, target: TileTarget<'_>) -> io::Result<()>;
-}
-
-/// Source drag records and shaped link text share a Page's typefaces.
-/// Source: data_transfer.cc:455-491 and drag_image.cc:225-291.
-// Kept: embedder drag image replay, impl in paint_replay
-pub trait IDragReplayEngine: Send + Sync {
-    fn RasterizeLinkDragImage(
-        &self,
-        size: (i32, i32),
-        scale: f32,
-        text: &[((f32, f32), font_engine::embedder::PlainTextPaint)],
-    ) -> io::Result<Option<image_resource::ImmutableImageBitmap>>;
-    fn RasterizeDragImageRecord(
-        &self,
-        record: &cc_paint::CpuPaintRecord,
-        layout_size: (f64, f64),
-        paint_offset: (f64, f64),
-        scale: f32,
-        opacity: f32,
-        snapshots: &std::collections::BTreeMap<
-            u32,
-            canvas::child_paint_record::CanvasSnapshotReplacement,
-        >,
-    ) -> io::Result<Option<image_resource::ImmutableImageBitmap>>;
 }
 
 /// A source bitmap and both kinds of destination must use the same image

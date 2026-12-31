@@ -1414,6 +1414,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
+name = "drag_replay"
+version = "0.0.1"
+dependencies = [
+ "gfx",
+ "image_resource",
+ "link_drag",
+ "paint_canvas",
+ "raster_contracts",
+ "record_drag",
+]
+
+[[package]]
 name = "drm"
 version = "0.14.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3545,6 +3557,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "link_drag"
+version = "0.0.1"
+dependencies = [
+ "paint_canvas",
+ "raster_contracts",
+ "skia",
+]
+
+[[package]]
 name = "linux-raw-sys"
 version = "0.4.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4325,6 +4346,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "paint_canvas"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "bytemuck",
+ "canvas",
+ "cc_paint",
+ "display_list",
+ "font_engine",
+ "foundation",
+ "gfx",
+ "image_resource",
+ "paint",
+ "paint_artifact",
+ "paint_input_types",
+ "raster_contracts",
+ "raster_source",
+ "skia",
+ "style_values",
+ "viz_common",
+]
+
+[[package]]
 name = "paint_chunk_conversion"
 version = "0.0.1"
 dependencies = [
@@ -4498,22 +4542,11 @@ name = "paint_replay"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
- "bytemuck",
- "canvas",
- "cc_paint",
  "display_list",
- "font_engine",
- "foundation",
  "gfx",
- "image_resource",
- "paint",
- "paint_artifact",
- "paint_input_types",
+ "paint_canvas",
  "raster_contracts",
  "raster_source",
- "skia",
- "style_values",
- "viz_common",
 ]
 
 [[package]]
@@ -5115,11 +5148,13 @@ dependencies = [
  "canvas",
  "cc_paint",
  "cc_raster",
+ "drag_replay",
  "font_engine",
  "gfx",
  "image_resource",
  "image_scaler",
  "memory_allocator",
+ "paint_canvas",
  "paint_replay",
  "raster_contracts",
  "skia",
@@ -5275,6 +5310,14 @@ dependencies = [
  "platform_web",
  "serde_json",
  "webapi",
+]
+
+[[package]]
+name = "record_drag"
+version = "0.0.1"
+dependencies = [
+ "paint_canvas",
+ "raster_contracts",
 ]
 
 [[package]]

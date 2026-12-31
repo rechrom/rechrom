@@ -555,8 +555,8 @@ fn draw_with_looper(
 }
 
 /// PlainTextPainter's draw (plain_text_painter.cc DrawWithBidiReorder): one
-/// SkTextBlob per glyph run at `origin`, as drag_image.rs draws its labels.
-fn draw_plain_text(
+/// SkTextBlob per glyph run at `origin`, shared with link drag labels.
+pub(super) fn draw_plain_text(
     target: &mut RasterTarget<'_>,
     cache: &TypefaceCache,
     text: &font_engine::embedder::PlainTextPaint,
@@ -600,7 +600,7 @@ fn draw_plain_text(
         font.setEmbolden(run.synthetic_bold);
         font.setSkewX(if run.synthetic_italic { -0.25 } else { 0. });
         let count = i32::try_from(run.glyphs.len())
-            .map_err(|_| io::Error::other("Canvas2D glyph count"))?;
+            .map_err(|_| io::Error::other("plain text glyph count"))?;
         let mut builder = SkTextBlobBuilder::new();
         unsafe {
             let b = builder.allocRunPos(&font, count, None);
@@ -623,7 +623,7 @@ fn draw_plain_text(
                 paint,
             )
         }
-        .map_err(|e| raster_error("Canvas2D text draw failed", e))?;
+        .map_err(|e| raster_error("plain text draw failed", e))?;
     }
     Ok(())
 }

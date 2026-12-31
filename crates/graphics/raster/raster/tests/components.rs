@@ -15,10 +15,11 @@ use gfx::{
 };
 use image_resource::ImmutableImageBitmap;
 use raster::{
-    DisplayListEngine, IDragReplayEngine, IImageScaler, IOpaqueRasterEngine, IRasterEngine,
-    IRasterSourceEngine, ITilePlaybackEngine, IUiSurfaceEngine, MapResourceForRead,
-    OpaqueRasterRects, PaintReplayEngine, RasterCanvas, RasterComponents, RasterEngine,
-    RasterPlayback, RasterSourceEngine, SourcePlayback, TileTarget, UiSurfaceEngine,
+    DisplayListEngine, DragRecord, DragReplayEngine, DragSnapshots, DragTarget, DragText,
+    IDragReplayEngine, IImageScaler, ILinkDragEngine, IOpaqueRasterEngine, IRasterEngine,
+    IRasterSourceEngine, IRecordDragEngine, ITilePlaybackEngine, IUiSurfaceEngine,
+    MapResourceForRead, OpaqueRasterRects, PaintReplayEngine, RasterCanvas, RasterComponents,
+    RasterEngine, RasterPlayback, RasterSourceEngine, SourcePlayback, TileTarget, UiSurfaceEngine,
 };
 use std::{
     collections::BTreeMap,
@@ -278,6 +279,96 @@ fn page_services_use_the_selected_instances_and_only_the_scaler_outlives_the_sin
         )
         .unwrap();
     assert_eq!(&pixels[..4], &[42; 4]);
+}
+
+#[test]
+fn drag_children_see_separate_inputs_and_only_successful_pixels_are_exported() -> io::Result<()> {
+    struct Label;
+    impl ILinkDragEngine for Label {
+        fn Draw(
+            &self,
+            target: DragTarget<'_>,
+            size: (i32, i32),
+            scale: f32,
+            _: &DragText,
+        ) -> io::Result<()> {
+            assert_eq!((size, scale), ((5, 3), 1.5));
+            assert_eq!(target.size(), Size::new(7, 4));
+            target.into_pixels()[..4].copy_from_slice(&[128, 0, 0, 128]);
+            Ok(())
+        }
+    }
+
+    struct Record(Arc<Mutex<usize>>);
+    impl IRecordDragEngine for Record {
+        fn Draw(
+            &self,
+            target: DragTarget<'_>,
+            _: &DragRecord,
+            offset: (f64, f64),
+            scale: f32,
+            snapshots: &DragSnapshots,
+        ) -> io::Result<()> {
+            assert_eq!((offset, scale), ((-3., 4.), 2.));
+            assert_eq!(target.size(), Size::new(4, 6));
+            assert!(matches!(
+                snapshots.get(&17),
+                Some(canvas::child_paint_record::CanvasSnapshotReplacement::EmptyCanvas)
+            ));
+            let pixels = target.into_pixels();
+            assert!(pixels.iter().all(|v| *v == 0));
+            for pixel in pixels.chunks_exact_mut(4) {
+                pixel.copy_from_slice(&[0, 255, 0, 255]);
+            }
+            let mut calls = self.0.lock().unwrap();
+            *calls += 1;
+            if *calls == 1 {
+                return Err(io::Error::other("record refused"));
+            }
+            Ok(())
+        }
+    }
+
+    let calls = Arc::new(Mutex::new(0));
+    let engine: Arc<dyn IRasterEngine> = Arc::new(RasterEngine::new(
+        94,
+        Default::default(),
+        RasterComponents {
+            drag: Arc::new(DragReplayEngine::new(
+                Box::new(Label),
+                Box::new(Record(calls.clone())),
+            )),
+            ..Default::default()
+        },
+    ));
+    assert!(engine.RasterizeLinkDragImage((0, 2), 1., &[])?.is_none());
+    let link = engine.RasterizeLinkDragImage((5, 3), 1.5, &[])?.unwrap();
+    assert_eq!((link.width, link.height), (7, 4));
+    assert_eq!(&link.rgba8[..4], &[255, 0, 0, 128]);
+    let snapshots = BTreeMap::from([(
+        17,
+        canvas::child_paint_record::CanvasSnapshotReplacement::EmptyCanvas,
+    )]);
+    let replay = |opacity| {
+        engine.RasterizeDragImageRecord(
+            &DragRecord::default(),
+            (2., 3.),
+            (-3., 4.),
+            2.,
+            opacity,
+            &snapshots,
+        )
+    };
+    assert!(replay(f32::NAN).is_err());
+    assert_eq!(*calls.lock().unwrap(), 0);
+    assert_eq!(replay(0.5).err().unwrap().to_string(), "record refused");
+    let record = replay(0.5)?.unwrap();
+    assert_eq!((record.width, record.height), (4, 6));
+    assert!(record.rgba8.chunks_exact(4).all(|p| p == [0, 255, 0, 127]));
+    assert_eq!(*calls.lock().unwrap(), 2);
+    drop(engine);
+    assert_eq!(Arc::strong_count(&calls), 1);
+    Ok(())
 }
 
 // Finish the tile after its preamble. Missing display-list validation must

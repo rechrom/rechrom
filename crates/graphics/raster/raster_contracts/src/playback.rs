@@ -38,7 +38,7 @@ pub trait IOpaqueRasterEngine: Send + Sync {
 
 /// Operations used by RasterSource::PlaybackToCanvas before drawing the
 /// list. The target owner unwinds the saved clip on both success and failure.
-// Kept: cc::RasterSource playback target, impl in paint_replay
+// Kept: cc::RasterSource playback target, impl in paint_canvas
 pub trait RasterCanvas {
     fn Clear(&mut self, color: Color4f, band: Option<OpaqueRasterRects>) -> io::Result<()>;
     fn SaveAndClip(&mut self, content: Rect, playback: Rect);
