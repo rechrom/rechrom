@@ -21,6 +21,8 @@ pub(super) struct Calls {
     pub starts: Cell<usize>,
     pub replacements: Cell<usize>,
     pub pumps: Cell<usize>,
+    pub parsers: RefCell<Vec<dom::Node>>,
+    pub reject_parser: Cell<bool>,
     pub supplied_bytes: Cell<usize>,
     pub document_dropped: Cell<bool>,
     pub reject_open: Cell<bool>,
@@ -48,7 +50,10 @@ impl PageLoader for ObservedLoader {
     ) -> Rc<dyn IFrameLoaderEngine> {
         let calls = Rc::new(Calls::default());
         let document = document::ObservedDocument {
-            inner: crate::default_document_loader_engine(fetcher),
+            inner: crate::document_loader_with_parser(
+                fetcher,
+                Rc::new(document::ObservedParser(calls.clone())),
+            ),
             calls: calls.clone(),
         };
         let engine = ObservedEngine {

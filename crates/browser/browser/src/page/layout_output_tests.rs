@@ -391,6 +391,11 @@ fn navigation_reaches_child_frames() {
         let child = frames[1].CurrentDocument().unwrap();
         assert!(child.style.is_none() && child.layout.is_none());
         assert_eq!(child.document.borrow().GetDocument().Title(), "child");
+        // Initial blank and srcdoc each get their own resident parser.
+        assert_eq!(child_log.parsers.borrow().len(), 2);
+        assert_ne!(child_log.parsers.borrow()[0], child_log.parsers.borrow()[1]);
+        assert_eq!(child_log.parsers.borrow()[1], child.document.borrow().GetDocument().RootHandle());
+        assert_eq!(main.parsers.borrow().len(), 1);
         drop(child);
         drop(frames);
 
@@ -401,6 +406,16 @@ fn navigation_reaches_child_frames() {
         page.RunTask().unwrap();
         assert_eq!(main.stops.get(), 1);
         assert_eq!(page.LoaderStatus(), loader::LoaderStatus::Stopped);
+        main.reject_parser.set(true);
+        page.Navigate("data:text/html,denied").unwrap();
+        for _ in 0..100 {
+            if page.RunTask().is_err() || !page.IsLoading() {
+                break;
+            }
+        }
+        assert_eq!(page.LoadingFailure().as_deref(), Some("rejected parser"));
+        assert!(!page.IsLoading());
+        assert_eq!(main.pumps.get(), pumps);
         page.Navigate("data:text/html,%3Ctitle%3Eagain%3C/title%3E").unwrap();
         for _ in 0..100 {
             page.RunTask().unwrap();
@@ -410,9 +425,11 @@ fn navigation_reaches_child_frames() {
         }
         assert_eq!(page.Title(), "again");
         assert!(!page.IsLoading());
-        assert_eq!(main.opens.get(), 4);
+        assert_eq!(main.opens.get(), 5);
         assert_eq!(main.starts.get(), main.opens.get());
-        assert_eq!(main.replacements.get(), replacements + 2);
+        assert_eq!(main.replacements.get(), replacements + 3);
+        assert_eq!(main.parsers.borrow().len(), 3);
+        assert_eq!(main.parsers.borrow()[2], main_document(&page.state).document.borrow().GetDocument().RootHandle());
         assert!(main.pumps.get() > pumps);
         assert_eq!(main.stops.get(), 1);
         assert!(!Rc::ptr_eq(&committed.lifecycle, &frame.LifecycleState()));

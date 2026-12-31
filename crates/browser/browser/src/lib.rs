@@ -11,7 +11,8 @@ use layout::LayoutRegistry;
 pub use document::{engine::IDocumentEngine, DocumentEngine};
 pub use loader::fetch::{default_resource_fetch_engine, IResourceFetchEngine, ResourceFetchContext};
 pub use loader::{
-    default_document_loader_engine, default_loader_engine, loader_engine_with_document,
+    default_document_loader_engine, default_loader_engine, document_loader_with_parser,
+    loader_engine_with_document,
     DocumentParserDriver, FrameLoader as FrameLoaderEngine, FrameLoaderQueries, IDocumentLoaderEngine,
     IFrameLoaderEngine, ILoaderEngine,
 };

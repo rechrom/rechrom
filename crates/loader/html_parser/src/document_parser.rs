@@ -1,19 +1,72 @@
 //! The original ScriptableDocumentParser boundary shared by HTML and XML.
-//! Document::CreateParser, document.cc:3653-3685. Each variant owns one parser
+//! Document::CreateParser, document.cc:3653-3685. Each document owns one parser
 //! and borrows the same original arena only during pump or synchronous script.
 #![allow(non_snake_case)]
 use crate::{
-    html_parser::{HTMLDocumentParser, HTMLDocumentParserState, HTMLParserResult},
+    html_parser::{
+        HTMLDocumentParser, HTMLDocumentParserState, HTMLParserResult, ParserSynchronizationPolicy,
+    },
     preload_scanner::PreloadScanResult,
     HTMLParserHost,
 };
 use dom::Document;
 use std::{io, time::Duration};
 
-/// Document::CreateParser selects the parser before consuming any input.
-/// Only the optional parser crosses a virtual boundary. HTML keeps its
-/// concrete tokenizer, scanner and synchronous document.write path.
-// Kept: Blink ScriptableDocumentParser, impl in html_parser::xml_document_parser.
+/// Document::CreateParser (document.cc:3653–3685). One selected engine
+/// survives frame navigation. Every call creates a fresh document parser.
+/// XML is a build capability, also used by DOMParser and detached SVG.
+// Kept: Blink Document::CreateParser, implemented by DocumentParserEngine.
+pub trait IDocumentParserEngine {
+    fn XMLParser(&self) -> Option<XMLParserFactory>;
+    fn CreateHTMLParser(
+        &self,
+        document: &mut Document,
+        host: &mut dyn HTMLParserHost,
+        policy: ParserSynchronizationPolicy,
+    ) -> io::Result<Box<dyn ScriptableDocumentParser>>;
+}
+
+pub struct DocumentParserEngine {
+    xml: Option<XMLParserFactory>,
+}
+
+impl DocumentParserEngine {
+    pub fn new(xml: Option<XMLParserFactory>) -> Self {
+        Self { xml }
+    }
+}
+
+impl Default for DocumentParserEngine {
+    fn default() -> Self {
+        Self::new(XML_PARSER)
+    }
+}
+
+impl IDocumentParserEngine for DocumentParserEngine {
+    fn XMLParser(&self) -> Option<XMLParserFactory> {
+        self.xml
+    }
+
+    fn CreateHTMLParser(
+        &self,
+        document: &mut Document,
+        host: &mut dyn HTMLParserHost,
+        policy: ParserSynchronizationPolicy,
+    ) -> io::Result<Box<dyn ScriptableDocumentParser>> {
+        let mut parser = HTMLDocumentParserState::new(document, host);
+        parser.SetSynchronizationPolicy(policy);
+        Ok(Box::new(parser))
+    }
+}
+
+/// HTMLDocumentParser's speculative scanner. XML has no preload scanner.
+// Kept: HTMLDocumentParser::ScanInBackground, implemented by HTMLDocumentParserState.
+pub trait ParserPreloadScanner {
+    fn EnablePreloadScanning(&mut self, scripting: bool);
+    fn DisablePreloadScanning(&mut self);
+    fn ScanPreloads(&mut self, budget: usize) -> PreloadScanResult;
+}
+
 pub trait ScriptableDocumentParser {
     fn Lifecycle(&self) -> std::rc::Rc<dom::document_parser_lifecycle::DocumentParserLifecycle>;
     fn Detach(&mut self);
@@ -28,6 +81,16 @@ pub trait ScriptableDocumentParser {
     fn IsPaused(&self) -> bool;
     fn IsFinished(&self) -> bool;
     fn ResumeAfterScript(&mut self);
+    fn InsertFromScript(&mut self, text: &str) -> Result<(), dom::error::DOMException>;
+    fn PreloadScanner(&mut self) -> Option<&mut dyn ParserPreloadScanner>;
+    /// Lend the resident parser for one synchronous script task, including
+    /// deferred scripts after EOF. The task cannot retain the document.
+    fn RunParserTask(
+        &mut self,
+        document: &mut Document,
+        host: &mut dyn HTMLParserHost,
+        task: &mut dyn FnMut(&mut DocumentParser<'_, '_>) -> io::Result<()>,
+    ) -> io::Result<()>;
     fn PumpWithTimeBudget(
         &mut self,
         document: &mut Document,
@@ -46,25 +109,21 @@ pub const XML_PARSER: Option<XMLParserFactory> = match foundation::WEB_MODULES.x
     None => None,
 };
 
-pub enum DocumentParserState {
-    HTML(HTMLDocumentParserState),
-    XML(Box<dyn ScriptableDocumentParser>),
-}
 pub enum DocumentParser<'p, 'd> {
     HTML(&'p mut HTMLDocumentParser<'d>),
-    XML(&'p mut dyn ScriptableDocumentParser, &'p mut Document),
+    Scriptable(&'p mut dyn ScriptableDocumentParser, &'p mut Document),
 }
 impl DocumentParser<'_, '_> {
     pub fn WithDocument<R>(&mut self, task: impl FnOnce(&mut Document) -> R) -> R {
         match self {
             Self::HTML(parser) => parser.WithDocument(task),
-            Self::XML(_, document) => task(document),
+            Self::Scriptable(_, document) => task(document),
         }
     }
     pub fn WithPausedDocument<R>(&mut self, task: impl FnOnce(&mut Document) -> R) -> R {
         match self {
             Self::HTML(parser) => parser.WithPausedDocument(task),
-            Self::XML(parser, document) => {
+            Self::Scriptable(parser, document) => {
                 assert!(parser.IsPaused());
                 let _script_scope = parser.Lifecycle().EnterExecutingScript();
                 task(document)
@@ -74,157 +133,97 @@ impl DocumentParser<'_, '_> {
     pub fn ResumeAfterScript(&mut self) {
         match self {
             Self::HTML(parser) => parser.ResumeAfterScript(),
-            Self::XML(parser, _) => parser.ResumeAfterScript(),
+            Self::Scriptable(parser, _) => parser.ResumeAfterScript(),
         }
     }
     pub fn InsertFromScript(&mut self, text: &str) {
         match self {
             Self::HTML(parser) => parser.InsertFromScript(text),
-            Self::XML(_, _) => std::panic::panic_any(dom::error::DOMException {
-                kind: dom::error::DOMExceptionKind::InvalidStateError,
-                message: "document.write is unavailable on XML documents",
-            }),
+            Self::Scriptable(parser, _) => {
+                if let Err(error) = parser.InsertFromScript(text) {
+                    std::panic::panic_any(error);
+                }
+            }
         }
     }
 }
-impl DocumentParserState {
-    pub fn NewHTML(document: &mut Document, host: &mut dyn HTMLParserHost) -> Self {
-        Self::HTML(HTMLDocumentParserState::new(document, host))
+
+impl ParserPreloadScanner for HTMLDocumentParserState {
+    fn EnablePreloadScanning(&mut self, scripting: bool) {
+        self.EnablePreloadScanning(scripting)
     }
-    pub fn NewXML(document: &Document, create: XMLParserFactory) -> Self {
-        Self::XML(create(document, None))
+    fn DisablePreloadScanning(&mut self) {
+        self.DisablePreloadScanning()
     }
-    pub fn Lifecycle(
-        &self,
-    ) -> std::rc::Rc<dom::document_parser_lifecycle::DocumentParserLifecycle> {
-        match self {
-            Self::HTML(p) => p.Lifecycle(),
-            Self::XML(p) => p.Lifecycle(),
-        }
+    fn ScanPreloads(&mut self, budget: usize) -> PreloadScanResult {
+        self.ScanPreloads(budget)
     }
-    pub fn Detach(&mut self) {
-        match self {
-            Self::HTML(p) => p.Detach(),
-            Self::XML(p) => p.Detach(),
-        }
+}
+
+impl ScriptableDocumentParser for HTMLDocumentParserState {
+    fn Lifecycle(&self) -> std::rc::Rc<dom::document_parser_lifecycle::DocumentParserLifecycle> {
+        self.Lifecycle()
     }
-    pub fn StopParsing(&mut self) {
-        match self {
-            Self::HTML(p) => p.StopParsing(),
-            Self::XML(p) => p.StopParsing(),
-        }
+    fn Detach(&mut self) {
+        self.Detach()
     }
-    pub fn SetTextEncoding(&mut self, label: &str) -> io::Result<()> {
-        match self {
-            Self::HTML(p) => p.SetTextEncoding(label),
-            Self::XML(p) => p.SetTextEncoding(label),
-        }
+    fn StopParsing(&mut self) {
+        self.StopParsing()
     }
-    pub fn AppendBytes(&mut self, bytes: &[u8]) -> io::Result<()> {
-        match self {
-            Self::HTML(p) => p.AppendBytes(bytes),
-            Self::XML(p) => p.AppendBytes(bytes),
-        }
+    fn SetTextEncoding(&mut self, label: &str) -> io::Result<()> {
+        self.SetTextEncoding(label)
     }
-    pub fn FinishBytes(&mut self) -> io::Result<()> {
-        match self {
-            Self::HTML(p) => p.FinishBytes(),
-            Self::XML(p) => p.FinishBytes(),
-        }
+    fn AppendBytes(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.AppendBytes(bytes)
     }
-    pub fn Append(&mut self, text: &str) {
-        match self {
-            Self::HTML(p) => p.Append(text),
-            Self::XML(p) => p.Append(text),
-        }
+    fn FinishBytes(&mut self) -> io::Result<()> {
+        self.FinishBytes()
     }
-    pub fn FinishInput(&mut self) {
-        match self {
-            Self::HTML(p) => p.FinishInput(),
-            Self::XML(p) => p.FinishInput(),
-        }
+    fn Append(&mut self, text: &str) {
+        self.Append(text)
     }
-    pub fn CommitDecodedEncodingData(&self, document: &mut Document) {
-        match self {
-            Self::HTML(p) => p.CommitDecodedEncodingData(document),
-            Self::XML(p) => p.CommitDecodedEncodingData(document),
-        }
+    fn FinishInput(&mut self) {
+        self.FinishInput()
     }
-    pub fn BufferedInputCharacters(&self) -> usize {
-        match self {
-            Self::HTML(p) => p.BufferedInputCharacters(),
-            Self::XML(p) => p.BufferedInputCharacters(),
-        }
+    fn CommitDecodedEncodingData(&self, document: &mut Document) {
+        self.CommitDecodedEncodingData(document)
     }
-    pub fn IsPaused(&self) -> bool {
-        match self {
-            Self::HTML(p) => p.IsPaused(),
-            Self::XML(p) => p.IsPaused(),
-        }
+    fn BufferedInputCharacters(&self) -> usize {
+        self.BufferedInputCharacters()
     }
-    pub fn IsFinished(&self) -> bool {
-        match self {
-            Self::HTML(p) => p.IsFinished(),
-            Self::XML(p) => p.IsFinished(),
-        }
+    fn IsPaused(&self) -> bool {
+        self.IsPaused()
     }
-    pub fn ResumeAfterScript(&mut self) {
-        match self {
-            Self::HTML(p) => p.ResumeAfterScript(),
-            Self::XML(p) => p.ResumeAfterScript(),
-        }
+    fn IsFinished(&self) -> bool {
+        self.IsFinished()
     }
-    pub fn InsertFromScript(&mut self, text: &str) -> io::Result<()> {
-        match self {
-            Self::HTML(p) => {
-                p.InsertFromScript(text);
-                Ok(())
-            }
-            Self::XML(_) => Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "document.write is unavailable on XML documents",
-            )),
-        }
+    fn ResumeAfterScript(&mut self) {
+        self.ResumeAfterScript()
     }
-    pub fn EnablePreloadScanning(&mut self, scripting: bool) {
-        if let Self::HTML(p) = self {
-            p.EnablePreloadScanning(scripting)
-        }
+    fn InsertFromScript(&mut self, text: &str) -> Result<(), dom::error::DOMException> {
+        self.InsertFromScript(text);
+        Ok(())
     }
-    pub fn DisablePreloadScanning(&mut self) {
-        if let Self::HTML(p) = self {
-            p.DisablePreloadScanning()
-        }
+    fn PreloadScanner(&mut self) -> Option<&mut dyn ParserPreloadScanner> {
+        Some(self)
     }
-    pub fn ScanPreloads(&mut self, budget: usize) -> PreloadScanResult {
-        match self {
-            Self::HTML(p) => p.ScanPreloads(budget),
-            Self::XML(_) => PreloadScanResult::default(),
-        }
-    }
-    pub fn PumpWithTimeBudget(
+    fn PumpWithTimeBudget(
         &mut self,
         document: &mut Document,
         host: &mut dyn HTMLParserHost,
         budget: usize,
         time: Duration,
     ) -> io::Result<HTMLParserResult> {
-        match self {
-            Self::HTML(p) => Ok(p.PumpWithTimeBudget(document, host, budget, time)),
-            Self::XML(p) => p.PumpWithTimeBudget(document, host, budget, time),
-        }
+        Ok(self.PumpWithTimeBudget(document, host, budget, time))
     }
-    pub fn WithParser<R>(
+    fn RunParserTask(
         &mut self,
         document: &mut Document,
         host: &mut dyn HTMLParserHost,
-        task: impl FnOnce(&mut DocumentParser<'_, '_>) -> R,
-    ) -> R {
-        match self {
-            Self::HTML(p) => p.WithParser(document, host, |parser| {
-                task(&mut DocumentParser::HTML(parser))
-            }),
-            Self::XML(p) => task(&mut DocumentParser::XML(p.as_mut(), document)),
-        }
+        task: &mut dyn FnMut(&mut DocumentParser<'_, '_>) -> io::Result<()>,
+    ) -> io::Result<()> {
+        self.WithParser(document, host, |parser| {
+            task(&mut DocumentParser::HTML(parser))
+        })
     }
 }

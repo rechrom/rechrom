@@ -40,7 +40,8 @@ PageRendering.loader: Rc<dyn PageLoader>
     ├── provisional navigation, parent load delay, published owner handles
     └── Box<dyn ILoaderEngine> = LoaderEngine
           ├── Box<dyn IDocumentLoaderEngine> = DocumentLoader
-          │     ├── response stream, parser, navigation and scroll state
+          │     ├── response stream, navigation and scroll state
+          │     ├── IDocumentParserEngine → one ScriptableDocumentParser
           │     └── lends DocumentParserDriver to the pipeline
           ├── Rc<dyn IResourceFetchEngine> shared with the document loader
           │     ├── requests, cache and loader membership
@@ -75,6 +76,24 @@ commit uses `ReplaceForStaticCommit` with the source navigation and body
 lifecycle handles after Apply. A parser-blocking script can read those
 handles while the engine is exclusively borrowed. Query lends a
 `FrameLoaderQueries` view only while the engine is available.
+
+### Selecting the navigation parser
+
+Pass the selected `Rc<dyn IDocumentParserEngine>` and resource engine to
+`document_loader_with_parser`. Both ordinary and static replacement carry
+the same parser engine into a fresh document loader. Standalone users can
+use `DocumentLoader::WithParserEngine`. The default uses
+[`DocumentParserEngine`](html_parser/src/document_parser.rs).
+
+The response owner selects the document type before feeding any input
+(Blink `document.cc:3653–3685`). SVG requires the selected XML capability.
+An unavailable XML parser fails the response before a parser is installed.
+HTML receives its synchronization policy when the parser is created. Static
+replacement forces synchronous parsing (`document_loader.cc:3519–3523`).
+The resulting `ScriptableDocumentParser` owns encoding, buffered input and
+resumption. The loader bounds input and task time, delivers speculative
+requests and suspends scanning at policy boundaries. Only the HTML parser
+provides a preload scanner (`html_document_parser.cc:1643–1683`).
 
 ### Selecting the document fetcher
 
@@ -326,6 +345,7 @@ The size probes below supply each replacement as an opaque input instead.
 | FrameLoader → loading engine | 🟢 | The [outer observer](../browser/browser/src/page/layout_output_tests/loader_assembly.rs) stops a borrowed engine and sees the next navigation. |
 | Child initial document | 🟢 | The initial owner records the suppressed finish. The srcdoc call supplies the exact body and starts no network load. |
 | Loading engine → document load and parsing | 🟢 | The [document observer](../browser/browser/src/page/layout_output_tests/loader_assembly/document.rs) rejects a request, then sees new fetch contexts and parser work on retry and later navigation. |
+| Document loader → navigation parser | 🟢 | [Parser observer](../browser/browser/src/page/layout_output_tests/loader_assembly/document.rs) records the child’s two arenas and rejects one main-frame parser before a successful retry. [Document tests](loader/src/document_loader/loading_tests.rs) cover optional XML, script insertion and synchronous static replacement with no transport. |
 | Module tasks in main and child frames | 🟢 | [Compilation wake tests](../browser/browser/tests/module_compile_wake.rs) drain eight roots on owner wakes. Streaming tests cover deferred sheets, dynamic imports and cancellation. The crate guard excludes concrete pipelines from the browser. |
 | ScriptHost and script pipeline | 🟢 | [Script runner](../script/script_runner/src/document_pipeline.rs) builds and runs its pipeline without downcasting. The reused iframe and compilation wake tests cover the live path. `document_commit_rejects_a_foreign_or_retired_script_window` exercises both invalid identities before wake or parser setup. |
 | Resource context and transport | 🟢 | The [fetch observer](../browser/browser/src/page/layout_output_tests/loader_assembly/fetch.rs) rejects a stream and follows two requests through external CSS, computed style and detach. Child frames retain the selected engine and share only the Page services. |
@@ -387,3 +407,20 @@ this baseline. All three maps contain the 33 frame methods, the default
 document loader and the HTML parser. The external row has no symbols
 for the default `ResourceFetcher` and excludes the supplied engine.
 These results precede the public raw and text-track handle changes.
+
+### Isolated script task and pipeline links
+
+The same frame probe takes a concrete fetcher and a frame client. Each row
+rebuilds the loading code at the indicated commit. The client and script
+runner implementations are outside this probe. These measurements cover
+the dispatch and ownership changes inside the loader.
+
+| Frame composition | Raw | Optimized | Brotli |
+|---|---:|---:|---:|
+| Before module task changes, `8b87b3bb` | 2,410,701 | 2,021,513 | 642,105 |
+| Pipeline-owned module tasks, `ebdaa95e` | 2,410,640 | 2,021,562 | 642,102 |
+| Window-bound parser services, `88a11407` | 2,410,846 | 2,021,652 | 642,005 |
+
+Together the two changes add 145 raw bytes and 139 optimized bytes. The
+compressed frame module shrinks by 100 bytes. These links precede injection
+of the navigation parser.

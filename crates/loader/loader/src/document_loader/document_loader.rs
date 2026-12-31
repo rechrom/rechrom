@@ -1,8 +1,8 @@
 #![allow(non_snake_case)]
 use dom::Document;
-use html_parser::html_parser::{HTMLParserResult, HTMLParserStatus};
+use html_parser::html_parser::{HTMLParserResult, HTMLParserStatus, ParserSynchronizationPolicy};
 use html_parser::{
-    document_parser::{DocumentParser, DocumentParserState, XML_PARSER},
+    document_parser::{DocumentParser, DocumentParserEngine, IDocumentParserEngine, ScriptableDocumentParser},
     HTMLParserHost,
 };
 use loader_fetch::IResourceFetchEngine;
@@ -87,7 +87,8 @@ pub struct DocumentLoader {
     stream: Option<Box<dyn URLStreamOperation>>,
     response: Option<URLResponseHead>,
     requested_url: String,
-    parser: Option<DocumentParserState>,
+    pub(super) parser_engine: Rc<dyn IDocumentParserEngine>,
+    parser: Option<Box<dyn ScriptableDocumentParser>>,
     status: DocumentLoaderStatus,
     body_finished: bool,
     received_bytes: u64,
@@ -162,6 +163,13 @@ impl DocumentLoader {
     }
 
     pub fn WithResourceEngine(resources: Rc<dyn IResourceFetchEngine>) -> Self {
+        Self::WithParserEngine(resources, Rc::new(DocumentParserEngine::default()))
+    }
+
+    pub fn WithParserEngine(
+        resources: Rc<dyn IResourceFetchEngine>,
+        parser_engine: Rc<dyn IDocumentParserEngine>,
+    ) -> Self {
         let initial_scroll_state = Rc::new(InitialScrollState::default());
         let navigation_state =
             crate::document_loader::DocumentLoaderNavigationState::new(initial_scroll_state.clone());
@@ -177,6 +185,7 @@ impl DocumentLoader {
             stream: None,
             response: None,
             requested_url: String::new(),
+            parser_engine,
             parser: None,
             status: DocumentLoaderStatus::kIdle,
             body_finished: false,
@@ -210,7 +219,14 @@ impl DocumentLoader {
         resources: Rc<dyn IResourceFetchEngine>,
         commit: &crate::document_loader::StaticDocumentCommit,
     ) -> Self {
-        let mut loader = Self::WithResourceEngine(resources);
+        Self::WithResourceEngine(resources).WithStaticResponse(commit)
+    }
+
+    pub(super) fn WithStaticResponse(
+        self,
+        commit: &crate::document_loader::StaticDocumentCommit,
+    ) -> Self {
+        let mut loader = self;
         loader.navigation_state = commit.NavigationState();
         loader.render_blocking_timing = loader.navigation_state.LoadTiming();
         loader.initial_scroll_state = loader.navigation_state.InitialScrollState();
@@ -263,7 +279,7 @@ impl DocumentLoader {
     pub fn IsWaitingForParserBlockingScript(&self) -> bool {
         self.parser
             .as_ref()
-            .is_some_and(DocumentParserState::IsPaused)
+            .is_some_and(|parser| parser.IsPaused())
     }
     // ProgressTracker::IncrementProgress. A missing length gets a 1 MiB
     // estimate. Decoded bytes can outgrow the advertised transfer length.
@@ -510,7 +526,7 @@ impl DocumentLoader {
                 .eq_ignore_ascii_case("image/svg+xml")
         });
         let xml_parser = if svg {
-            let Some(create) = XML_PARSER else {
+            let Some(create) = self.parser_engine.XMLParser() else {
                 return self.Fail(io::Error::new(io::ErrorKind::Unsupported, "XML parsing unavailable"));
             };
             document.SetDocumentType(
@@ -538,9 +554,18 @@ impl DocumentLoader {
         }
         document.BindRenderBlockingLoadTiming(self.render_blocking_timing.clone());
         let mut parser = if let Some(create) = xml_parser {
-            DocumentParserState::NewXML(document, create)
+            create(document, None)
         } else {
-            DocumentParserState::NewHTML(document, host)
+            // DocumentLoader::StartLoadingResponse, document_loader.cc:3519–3523.
+            let policy = if self.is_javascript_url_commit {
+                ParserSynchronizationPolicy::ForceSynchronousParsing
+            } else {
+                ParserSynchronizationPolicy::AllowDeferredParsing
+            };
+            match self.parser_engine.CreateHTMLParser(document, host, policy) {
+                Ok(parser) => parser,
+                Err(error) => return self.Fail(error),
+            }
         };
         if self.document_policy.WasBlocked() {
             parser.FinishInput();
@@ -558,14 +583,14 @@ impl DocumentLoader {
         }
         // Until a CSP owner can admit speculative requests, do not speculate
         // past HTTP policy. The scanner similarly stops at a meta CSP boundary.
-        if let Some(scripting) = self.preload_scripting {
-            parser.EnablePreloadScanning(scripting);
+        if let (Some(scripting), Some(scanner)) = (self.preload_scripting, parser.PreloadScanner()) {
+            scanner.EnablePreloadScanning(scripting);
             if self
                 .response
                 .as_ref()
                 .is_some_and(|head| !head.content_security_policy.is_empty())
             {
-                parser.DisablePreloadScanning();
+                scanner.DisablePreloadScanning();
             }
         }
         if let Some(scripting) = self.diagnostic_scripting.filter(|_| !svg) {
@@ -576,16 +601,6 @@ impl DocumentLoader {
             self.diagnostic = Some(crate::document_loader::diagnostic_read_ahead::DiagnosticReadAhead::new(
                 encoding, scripting,
             )?);
-        }
-        if self.is_javascript_url_commit {
-            let DocumentParserState::HTML(html) = &mut parser else {
-                return Err(io::Error::other(
-                    "JavaScript URL replacement requires a new HTML document",
-                ));
-            };
-            html.SetSynchronizationPolicy(
-                html_parser::html_parser::ParserSynchronizationPolicy::ForceSynchronousParsing,
-            );
         }
         self.parser = Some(parser);
         self.status = DocumentLoaderStatus::kParsing;
@@ -720,19 +735,19 @@ impl DocumentLoader {
             }
             body_budget_exhausted = remaining == 0 && self.stream.is_some();
         }
-        let scan = self
-            .parser
-            .as_mut()
-            .unwrap()
-            .ScanPreloads(budget.parser_tokens);
-        for candidate in &scan.candidates {
-            host.HandlePreloadCandidate(candidate);
+        let parser = self.parser.as_mut().unwrap();
+        let mut preload_work_pending = false;
+        if let Some(scanner) = parser.PreloadScanner() {
+            let scan = scanner.ScanPreloads(budget.parser_tokens);
+            for candidate in &scan.candidates {
+                host.HandlePreloadCandidate(candidate);
+            }
+            preload_work_pending = scan.work_pending;
+            if scan.stopped_for_csp {
+                scanner.DisablePreloadScanning();
+            }
         }
-        let preload_work_pending = scan.work_pending;
-        if scan.stopped_for_csp {
-            self.parser.as_mut().unwrap().DisablePreloadScanning();
-        }
-        let result = match self.parser.as_mut().unwrap().PumpWithTimeBudget(
+        let result = match parser.PumpWithTimeBudget(
             document,
             host,
             budget.parser_tokens,
@@ -814,12 +829,12 @@ impl DocumentLoader {
         self.status = DocumentLoaderStatus::kFailed;
         Err(error)
     }
-    fn Parser(&mut self) -> io::Result<&mut DocumentParserState> {
+    fn Parser(&mut self) -> io::Result<&mut (dyn ScriptableDocumentParser + 'static)> {
         self.CheckFailure()?;
         if self.status != DocumentLoaderStatus::kParsing {
             return Err(io::Error::other("document parser is not active"));
         }
-        Ok(self.parser.as_mut().expect("active parser exists"))
+        Ok(self.parser.as_deref_mut().expect("active parser exists"))
     }
     // Caller-supplied HTML and parser script adapters. Ordinary navigation uses
     // only StartLoading/PollResponse/BeginParsing/Pump/StopLoading above.
@@ -842,12 +857,12 @@ impl DocumentLoader {
         self.needs_input = false;
         Ok(())
     }
-    pub fn WithParser<R>(
+    pub fn RunParserTask(
         &mut self,
         document: &mut Document,
         host: &mut dyn HTMLParserHost,
-        task: impl FnOnce(&mut DocumentParser<'_, '_>) -> R,
-    ) -> io::Result<R> {
+        task: &mut dyn FnMut(&mut DocumentParser<'_, '_>) -> io::Result<()>,
+    ) -> io::Result<()> {
         // EOF has been parsed, but deferred scripts may still need scoped access.
         self.CheckFailure()?;
         let parser = self
@@ -859,7 +874,7 @@ impl DocumentLoader {
             .diagnostic
             .as_ref()
             .map(|_| parser.BufferedInputCharacters());
-        let result = parser.WithParser(document, host, task);
+        let result = parser.RunParserTask(document, host, task);
         if was_paused
             && input_before.is_some_and(|before| {
                 !parser.IsPaused() || parser.BufferedInputCharacters() != before
@@ -878,14 +893,15 @@ impl DocumentLoader {
                 wake();
             }
         }
-        Ok(result)
+        result
     }
     pub fn InsertFromScript(&mut self, text: &str) -> io::Result<()> {
         if let Some(diagnostic) = &mut self.diagnostic {
             diagnostic.cancel_scan(2);
         }
-        self.Parser()?.InsertFromScript(text)?;
-        Ok(())
+        self.Parser()?
+            .InsertFromScript(text)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.message))
     }
     pub fn ResumeAfterScript(&mut self) -> io::Result<()> {
         if let Some(diagnostic) = &mut self.diagnostic {

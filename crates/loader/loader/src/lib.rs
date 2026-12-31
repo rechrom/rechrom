@@ -72,7 +72,10 @@ pub use static_document_commit::{
     StaticDocumentInstallation, StaticDocumentReplacementNotification,
 };
 
-pub use document_loader::{default_document_loader_engine, DocumentParserDriver, IDocumentLoaderEngine};
+pub use document_loader::{
+    default_document_loader_engine, document_loader_with_parser, DocumentParserDriver,
+    IDocumentLoaderEngine,
+};
 use crate::document_loader::{
     DocumentLoadBudget, DocumentLoadProgress, DocumentLoaderStatus,
 };

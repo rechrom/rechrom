@@ -2,7 +2,14 @@
 //! the script host. Failing the first request here must reach Page.
 use super::Calls;
 use dom::{document_policy::DocumentPolicyFeatureState, Document};
-use html_parser::{document_parser::DocumentParser, HTMLParserHost};
+use html_parser::{
+    document_parser::{
+        DocumentParser, DocumentParserEngine, IDocumentParserEngine, ScriptableDocumentParser,
+        XMLParserFactory,
+    },
+    html_parser::ParserSynchronizationPolicy,
+    HTMLParserHost,
+};
 use loader::document_loader::{
     DocumentLoadBudget, DocumentLoadProgress, DocumentLoaderNavigationState, DocumentLoaderStatus,
     StaticDocumentCommit,
@@ -14,6 +21,27 @@ use loader::{
 };
 use navigation_history::UnloadEventTiming;
 use std::{io, rc::Rc};
+
+pub(super) struct ObservedParser(pub Rc<Calls>);
+
+impl IDocumentParserEngine for ObservedParser {
+    fn XMLParser(&self) -> Option<XMLParserFactory> {
+        DocumentParserEngine::default().XMLParser()
+    }
+
+    fn CreateHTMLParser(
+        &self,
+        document: &mut Document,
+        host: &mut dyn HTMLParserHost,
+        policy: ParserSynchronizationPolicy,
+    ) -> io::Result<Box<dyn ScriptableDocumentParser>> {
+        self.0.parsers.borrow_mut().push(document.RootHandle());
+        if self.0.reject_parser.replace(false) {
+            return Err(io::Error::other("rejected parser"));
+        }
+        DocumentParserEngine::default().CreateHTMLParser(document, host, policy)
+    }
+}
 
 pub(super) struct ObservedDocument {
     pub inner: Box<dyn IDocumentLoaderEngine>,

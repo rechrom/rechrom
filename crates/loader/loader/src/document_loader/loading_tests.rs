@@ -165,7 +165,10 @@ fn document_failures_and_cancelled_loads_do_not_enter_parsing() {
             ..Default::default()
         })
         .unwrap();
-    assert_eq!(loader.PollResponse().unwrap_err().to_string(), "response failed");
+    assert_eq!(
+        loader.PollResponse().unwrap_err().to_string(),
+        "response failed"
+    );
     assert_eq!(loader.Status(), DocumentLoaderStatus::kFailed);
     assert_eq!(drops.get(), 1);
     assert!(loader.PollResponse().is_err());
@@ -187,12 +190,90 @@ fn document_failures_and_cancelled_loads_do_not_enter_parsing() {
     assert!(loader
         .BeginParsing(DOM::new().GetDocumentMut(), &mut Host)
         .is_err());
+
+    // An engine without XML must fail SVG admission before touching the
+    // parser lifecycle. A present XML parser must reject document.write.
+    use html_parser::document_parser::{DocumentParserEngine, XML_PARSER};
+    let svg = |xml| {
+        let url = "https://test/page.svg";
+        let (backend, _) = self::backend(
+            Ok(URLResponse {
+                final_url: url.into(),
+                mime_type: "image/svg+xml; charset=UTF-8".into(),
+                text_encoding: "utf-8".into(),
+                status_code: 200,
+                body: br#"<svg xmlns="http://www.w3.org/2000/svg"><g id="group"/></svg>"#.to_vec(),
+                ..Default::default()
+            }),
+            0,
+        );
+        let resources = loader_fetch::resource_fetch_engine_with_transport(backend, String::new());
+        let mut loader =
+            DocumentLoader::WithParserEngine(resources, Rc::new(DocumentParserEngine::new(xml)));
+        loader
+            .StartLoading(&URLRequest {
+                url: url.into(),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(loader.PollResponse().unwrap().is_some());
+        loader
+    };
+    let mut owner = DOM::new();
+    let mut unavailable = svg(None);
+    let error = unavailable
+        .BeginParsing(owner.GetDocumentMut(), &mut Host)
+        .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+    assert_eq!(unavailable.Status(), DocumentLoaderStatus::kFailed);
+    assert!(owner.GetDocument().GetDocumentParser().is_none());
+    if let Some(create) = XML_PARSER {
+        let mut owner = DOM::new();
+        let mut loader = svg(Some(create));
+        loader
+            .BeginParsing(owner.GetDocumentMut(), &mut Host)
+            .unwrap();
+        assert_eq!(
+            loader.InsertFromScript("text").unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+        let progress = loader.Pump(owner.GetDocumentMut(), &mut Host, 100).unwrap();
+        assert_eq!(progress.parser.status, HTMLParserStatus::kFinished);
+        assert!(has_id(owner.GetDocument(), "group"));
+    }
 }
 
 #[test]
 fn resident_document_parser_keeps_identity_script_pause_and_input_between_turns() {
+    use html_parser::{
+        document_parser::{
+            DocumentParserEngine, IDocumentParserEngine, ScriptableDocumentParser, XMLParserFactory,
+        },
+        html_parser::ParserSynchronizationPolicy,
+    };
+
+    #[derive(Default)]
+    struct Parser(RefCell<Vec<ParserSynchronizationPolicy>>);
+    impl IDocumentParserEngine for Parser {
+        fn XMLParser(&self) -> Option<XMLParserFactory> {
+            None
+        }
+        fn CreateHTMLParser(
+            &self,
+            document: &mut Document,
+            host: &mut dyn HTMLParserHost,
+            policy: ParserSynchronizationPolicy,
+        ) -> io::Result<Box<dyn ScriptableDocumentParser>> {
+            self.0.borrow_mut().push(policy);
+            DocumentParserEngine::default().CreateHTMLParser(document, host, policy)
+        }
+    }
+
     let (backend, _) = backend(Ok(URLResponse::default()), 0);
-    let mut loader = DocumentLoader::new(backend);
+    let resources =
+        loader_fetch::resource_fetch_engine_with_transport(backend.clone(), String::new());
+    let parser = Rc::new(Parser::default());
+    let mut loader = DocumentLoader::WithParserEngine(resources.clone(), parser.clone());
     let mut owner = DOM::new();
     let mut host = Host;
     let root = owner.GetDocument().RootHandle();
@@ -246,4 +327,40 @@ fn resident_document_parser_keeps_identity_script_pause_and_input_between_turns(
     assert!(has_id(owner.GetDocument(), "written"));
     assert!(has_id(owner.GetDocument(), "later"));
     assert!(loader.Append("tail").is_err());
+
+    // A static replacement has another arena and a synchronous body. The
+    // selected engine remains the same. No second transport is started.
+    let commit = StaticDocumentCommit::ForJavaScriptURL(
+        &loader.NavigationState(),
+        owner.GetDocument(),
+        &"<section id=replacement>next</section>"
+            .encode_utf16()
+            .collect::<Vec<_>>(),
+    );
+    loader.StopLoading();
+    loader.ReplaceForStaticCommit(
+        resources.ForDocument(commit.NavigationState().URL()),
+        &commit,
+    );
+    commit.SetHistoryItemStateForCommit();
+    let mut next = DOM::new();
+    commit.PrepareDocumentSecurity(next.GetDocumentMut());
+    commit.InstallDocumentSecurity(next.GetDocumentMut());
+    loader
+        .BeginParsing(next.GetDocumentMut(), &mut host)
+        .unwrap();
+    let result = loader.Pump(next.GetDocumentMut(), &mut host, 1).unwrap();
+    assert_eq!(result.parser.status, HTMLParserStatus::kFinished);
+    assert_ne!(root, next.GetDocument().RootHandle());
+    assert!(has_id(next.GetDocument(), "replacement"));
+    assert!(!has_id(next.GetDocument(), "written"));
+    assert!(has_id(owner.GetDocument(), "written"));
+    assert_eq!(
+        *parser.0.borrow(),
+        [
+            ParserSynchronizationPolicy::AllowDeferredParsing,
+            ParserSynchronizationPolicy::ForceSynchronousParsing,
+        ]
+    );
+    assert!(backend.borrow().requests.borrow().is_empty());
 }

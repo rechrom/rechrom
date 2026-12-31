@@ -300,6 +300,7 @@ loader_fetch     platform/loader/fetch: IResourceFetchEngine and its context,
                  decode jobs (bitmap, video, web font, SVG-image documents), XHR
 loader           core/loader: FrameLoader/DocumentLoader, navigation, commit;
                  IFrameLoaderEngine → ILoaderEngine → IDocumentLoaderEngine
+                 IDocumentParserEngine selects a resident ScriptableDocumentParser
                  DocumentParserDriver lends the navigation parser to script
 html_parser      core/html/parser + core/xml: the real parser, building into
                  the live DOM
@@ -324,6 +325,11 @@ document-specific state on navigation. `loader_engine_with_document`
 accepts the selected `Box<dyn IDocumentLoaderEngine>` with its initial
 fetch context. The default is `default_document_loader_engine(fetcher)`.
 The loading engine orders detach, replacement, policy and history transfer.
+`document_loader_with_parser` supplies a frame's `IDocumentParserEngine`.
+Carry the same engine across navigation and static commits. Each document
+gets one fresh parser. The document loader selects MIME and synchronization
+policy, limits input and delivers preload candidates. The parser owns its
+decoder and pause state. Require the selected XML capability for SVG.
 Keep concrete DocumentLoader creation out of the browser. The committed
 document supplies `LoaderParserServices`. The services create exactly one
 `LoaderDocumentPipeline`, including its synchronous `ScriptHost`. The

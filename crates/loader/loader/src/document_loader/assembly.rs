@@ -6,7 +6,7 @@ use super::{
     DocumentLoaderStatus, StaticDocumentCommit,
 };
 use dom::{document_policy::DocumentPolicyFeatureState, Document};
-use html_parser::{document_parser::DocumentParser, HTMLParserHost};
+use html_parser::{document_parser::{DocumentParser, IDocumentParserEngine}, HTMLParserHost};
 use loader_fetch::IResourceFetchEngine;
 use loader_network::{URLRequest, URLResponseHead, URLWakeCallback};
 use navigation_history::UnloadEventTiming;
@@ -82,6 +82,15 @@ pub fn default_document_loader_engine(
     Box::new(DocumentLoader::WithResourceEngine(resources))
 }
 
+/// Keep the selected parser engine for this frame. A committed document
+/// gets its own parser after headers, origin and document policy are known.
+pub fn document_loader_with_parser(
+    resources: Rc<dyn IResourceFetchEngine>,
+    parser: Rc<dyn IDocumentParserEngine>,
+) -> Box<dyn IDocumentLoaderEngine> {
+    Box::new(DocumentLoader::WithParserEngine(resources, parser))
+}
+
 impl DocumentParserDriver for DocumentLoader {
     fn Status(&self) -> DocumentLoaderStatus {
         self.Status()
@@ -119,7 +128,7 @@ impl DocumentParserDriver for DocumentLoader {
         host: &mut dyn HTMLParserHost,
         task: &mut dyn FnMut(&mut DocumentParser<'_, '_>) -> io::Result<()>,
     ) -> io::Result<()> {
-        self.WithParser(document, host, task)?
+        DocumentLoader::RunParserTask(self, document, host, task)
     }
 }
 
@@ -138,14 +147,14 @@ impl IDocumentLoaderEngine for DocumentLoader {
         self.InitializeLocalFrameDocument(document, policy)
     }
     fn ReplaceForNavigation(&mut self, resources: Rc<dyn IResourceFetchEngine>) {
-        *self = Self::WithResourceEngine(resources);
+        *self = Self::WithParserEngine(resources, self.parser_engine.clone());
     }
     fn ReplaceForStaticCommit(
         &mut self,
         resources: Rc<dyn IResourceFetchEngine>,
         commit: &StaticDocumentCommit,
     ) {
-        *self = Self::ForStaticDocumentCommit(resources, commit);
+        *self = Self::WithParserEngine(resources, self.parser_engine.clone()).WithStaticResponse(commit);
     }
     fn ApplyPreviousDocumentUnloadTiming(&self, timing: Option<UnloadEventTiming>) {
         self.ApplyPreviousDocumentUnloadTiming(timing)

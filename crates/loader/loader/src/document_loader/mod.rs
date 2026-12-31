@@ -7,7 +7,10 @@
 //! layout and frame scheduling.
 
 mod assembly;
-pub use assembly::{default_document_loader_engine, DocumentParserDriver, IDocumentLoaderEngine};
+pub use assembly::{
+    default_document_loader_engine, document_loader_with_parser, DocumentParserDriver,
+    IDocumentLoaderEngine,
+};
 mod diagnostic_read_ahead;
 mod document_loader;
 mod document_policy;

@@ -5,7 +5,7 @@
 //! The reader owns incremental input; the stack contains original DOM indices.
 #![allow(non_snake_case)]
 use crate::{
-    document_parser::ScriptableDocumentParser,
+    document_parser::{DocumentParser, ParserPreloadScanner, ScriptableDocumentParser},
     html_parser::{HTMLParserResult, HTMLParserStatus, HTMLSourcePosition, ParserScript},
     HTMLParserHost, ParserElementPhase,
 };
@@ -107,6 +107,23 @@ impl XMLDocumentParserState {
 }
 
 impl ScriptableDocumentParser for XMLDocumentParserState {
+    fn PreloadScanner(&mut self) -> Option<&mut dyn ParserPreloadScanner> {
+        None
+    }
+    fn InsertFromScript(&mut self, _: &str) -> Result<(), dom::error::DOMException> {
+        Err(dom::error::DOMException {
+            kind: dom::error::DOMExceptionKind::InvalidStateError,
+            message: "document.write is unavailable on XML documents",
+        })
+    }
+    fn RunParserTask(
+        &mut self,
+        document: &mut Document,
+        _: &mut dyn HTMLParserHost,
+        task: &mut dyn FnMut(&mut DocumentParser<'_, '_>) -> io::Result<()>,
+    ) -> io::Result<()> {
+        task(&mut DocumentParser::Scriptable(self, document))
+    }
     fn SetTextEncoding(&mut self, label: &str) -> io::Result<()> {
         if self.decoder.is_some() {
             return Err(io::Error::other("XML decoder already initialized"));
