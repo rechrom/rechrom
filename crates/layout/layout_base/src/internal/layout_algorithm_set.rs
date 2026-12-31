@@ -117,10 +117,18 @@ pub fn validate_performance_owner(slot: &str, owner: &str, root_trace: Option<&s
 }
 
 // Kept: the host selects one multicol engine for intrinsic sizing,
-// fragment construction and LayoutBox spanner invalidation.
+// column construction, positioned continuations and spanner invalidation.
 pub trait IMulticolLayoutEngine:
     for<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>
 {
+    /// Prepare the next column after in-flow layout. The positioned pass
+    /// finishes the fragment synchronously while the column inputs are live.
+    fn CreateEmptyColumn(
+        &self,
+        container: &BoxFragmentBuilder,
+        previous: &PhysicalBoxFragment,
+        layout: &mut dyn FnMut(BlockLayoutParams<'_>) -> *const PhysicalBoxFragment,
+    ) -> *const PhysicalBoxFragment;
     fn InvalidateColumnSpanners(&self, container: &mut super::layout_box::LayoutBox);
 }
 
@@ -203,7 +211,7 @@ pub trait ITableLayoutEngine:
     fn FinalizeCell(&self, size: LayoutUnit, builder: &mut BoxFragmentBuilder);
 }
 
-// Kept: the optional fragmentation package owns repeated roots and OOF continuations.
+// Kept: the optional fragmentation package owns repeated roots and extra pages.
 pub trait IFragmentationEngine: Send + Sync {
     fn PerformanceOwner(&self) -> &'static str;
     fn EmptyPage(
@@ -213,12 +221,6 @@ pub trait IFragmentationEngine: Send + Sync {
         index: u32,
         previous: &PhysicalBoxFragment,
         needs_total: &mut bool,
-    ) -> *const PhysicalBoxFragment;
-    fn EmptyColumn(
-        &self,
-        node: &BlockNode,
-        space: &ConstraintSpace,
-        previous: &PhysicalBoxFragment,
     ) -> *const PhysicalBoxFragment;
     fn LayoutRepeatableRoot(
         &self,
@@ -295,6 +297,14 @@ impl LayoutAlgorithmSet {
         self.table.as_deref().unwrap_or_else(|| {
             std::panic::panic_any(foundation::UnsupportedLayout::new(
                 "table layout module is not installed",
+            ))
+        })
+    }
+
+    pub fn RequireMulticol(&self) -> &(dyn IMulticolLayoutEngine + 'static) {
+        self.multicol.as_deref().unwrap_or_else(|| {
+            std::panic::panic_any(foundation::UnsupportedLayout::new(
+                "multicol layout module is not installed",
             ))
         })
     }

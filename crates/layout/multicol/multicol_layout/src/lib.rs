@@ -22,6 +22,7 @@ use algorithm::ColumnLayoutAlgorithm;
 pub use column_content::ColumnContentEngine;
 pub use layout_base::internal::layout_algorithm_set::IMulticolLayoutEngine;
 use layout_base::{
+    box_fragment_builder::BoxFragmentBuilder,
     internal::{
         layout_algorithm_set::{
             validate_performance_owner, BlockAlgorithm, BlockLayoutParams, BlockMeasureParams,
@@ -32,6 +33,7 @@ use layout_base::{
     },
     layout_registry::LayoutRegistry,
     layout_result::LayoutResult,
+    physical_box_fragment::PhysicalBoxFragment,
 };
 use std::sync::Arc;
 
@@ -80,6 +82,16 @@ impl<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>
 }
 
 impl IMulticolLayoutEngine for MulticolLayoutEngine {
+    fn CreateEmptyColumn(
+        &self,
+        container: &BoxFragmentBuilder,
+        previous: &PhysicalBoxFragment,
+        layout: &mut dyn FnMut(BlockLayoutParams<'_>) -> *const PhysicalBoxFragment,
+    ) -> *const PhysicalBoxFragment {
+        let _trace = browser_tracing::span("layout", "multicol_layout.CreateEmptyColumn");
+        algorithm::CreateEmptyColumn(container, previous, layout)
+    }
+
     fn InvalidateColumnSpanners(&self, container: &mut LayoutBox) {
         let _trace = browser_tracing::span("layout", "multicol_layout.InvalidateColumnSpanners");
         spanners::MarkColumnSpannerCandidatesForLayoutIfNeeded(container);

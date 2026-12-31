@@ -34,14 +34,16 @@ and `MeasureAlgorithm`.
   supplies `MulticolLayoutEngine::new(Box::new(ColumnContentEngine))`.
 - Manual hosts call `RegisterMulticol(&mut registry, instance)`.
   Implement `IMulticolLayoutEngine` with the usual block measurement
-  and layout contract plus `InvalidateColumnSpanners`. This replaces
+  and layout contract plus `InvalidateColumnSpanners` and
+  [`CreateEmptyColumn`](layout-column-continuation.md). This replaces
   the separate `IColumnSpannerEngine` contract.
 - A default or manually assembled host can omit both slots. Ordinary
   block layout remains available. A multicol request reports the typed
   `UnsupportedLayout` error. Partial installation and mismatched
   instances fail when the host constructs `LayoutEngine`.
 - Traces now use `multicol_layout.Measure`, `multicol_layout.Layout`,
-  `multicol_layout.InvalidateColumnSpanners`, `column_content.Measure`
+  `multicol_layout.InvalidateColumnSpanners`,
+  `multicol_layout.CreateEmptyColumn`, `column_content.Measure`
   and `column_content.Layout`. DevTools attributes each span to its package.
 
 ## Execution

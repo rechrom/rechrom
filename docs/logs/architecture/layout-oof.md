@@ -197,9 +197,6 @@ The comparison covers screen layout, including columns. Printed page
 areas, repeated fixed roots, display locks and top-layer transitions
 did not receive end-to-end coverage. The private modules also expose
 existing unused anchor and pagination paths to Rust's dead-code warnings.
-The next hard-coded choice is
-[the multicol registration](../../../crates/layout/layout_algo_multicol/src/lib.rs).
-It constructs the column algorithm and a separate spanner invalidator.
-Check the identity of those two consumers through a style change before
-moving them together. Repeated roots and empty fragmentainers have
-a separate optional contract.
+The [multicol engine](layout-multicol.md) now owns spanner invalidation
+and [additional columns for positioned content](layout-column-continuation.md).
+Repeated roots and extra pages still have a separate optional contract.

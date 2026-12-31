@@ -13,7 +13,7 @@ use layout_base::{
     block_break_token::BlockBreakToken,
     box_fragment_builder::BoxFragmentBuilder,
     internal::{
-        layout_algorithm_set::{BlockAlgorithm, BlockMeasureParams},
+        layout_algorithm_set::{BlockAlgorithm, BlockLayoutParams, BlockMeasureParams},
         layout_alignment_utils::AlignBlockContent,
         block_node::BlockNode,
         break_appeal::{kBreakAppealPerfect, BreakAppeal},
@@ -21,7 +21,7 @@ use layout_base::{
         constraint_space_builder::ConstraintSpaceBuilder,
         fragmentation_utils::{
             BlockSizeForFragmentation, CreateConstraintSpaceForFragmentainer,
-            UpdateMinimalSpaceShortage,
+            CreateConstraintSpaceForFragmentainerDefault, UpdateMinimalSpaceShortage,
         },
         layout_algorithm::{LayoutAlgorithm, LayoutAlgorithmParams},
         layout_input_node::MinMaxSizesFloatInput,
@@ -42,7 +42,7 @@ use layout_base::{
 };
 use layout_geometry::geometry::{
     layout_unit_diffuser::LayoutUnitDiffuser, logical_offset::LogicalOffset,
-    logical_size::LogicalSize,
+    logical_size::{LogicalSize, ToLogicalSize},
 };
 use layout_style::style::computed_style::ComputedStyle;
 use std::ops::{Deref, DerefMut};
@@ -64,6 +64,33 @@ fn CombinedColumnGapSize(style: &ComputedStyle, available: LayoutUnit, count: i3
         );
     }
     LayoutUnit::from_signed(style.GetFontDescription().ComputedPixelSize() * count)
+}
+
+// column_layout_algorithm.cc:499-519. Positioned descendants can require
+// columns beyond the last in-flow child. Use the previous column's actual
+// size for both the available space and percentage resolution.
+pub(super) fn CreateEmptyColumn(
+    container: &BoxFragmentBuilder,
+    previous: &PhysicalBoxFragment,
+    layout: &mut dyn FnMut(BlockLayoutParams<'_>) -> *const PhysicalBoxFragment,
+) -> *const PhysicalBoxFragment {
+    debug_assert!(previous.IsColumnBox());
+    let parent = container.GetConstraintSpace();
+    let size = ToLogicalSize(previous.Size(), parent.GetWritingMode());
+    let space = CreateConstraintSpaceForFragmentainerDefault(
+        parent,
+        FragmentationType::kFragmentColumn,
+        size,
+        size,
+        false,
+        BreakAppeal::kBreakAppealLastResort,
+    );
+    let node = container.Node();
+    let token = previous.GetBreakToken();
+    let geometry = CalculateInitialFragmentGeometry(&space, &node, token, false);
+    let mut params = LayoutAlgorithmParams::new(node, &geometry, &space);
+    params.break_token = token;
+    layout(&params)
 }
 
 pub(super) struct ColumnLayoutAlgorithm<'a> {

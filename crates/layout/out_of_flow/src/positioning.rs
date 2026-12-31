@@ -2202,37 +2202,44 @@ impl OutOfFlowLayoutPart {
         }
         let mut fragmentainer_offset =
             self.FragmentationContextChildren()[last_fragmentainer_index].offset;
-        let node = unsafe { &*self.container_builder_ }.Node().clone();
+        let container = unsafe { &*self.container_builder_ };
+        let node = container.Node();
         if is_new_fragment {
-            let previous_fragmentainer =
-                self.GetChildFragment(last_fragmentainer_index) as *const PhysicalBoxFragment;
-            let algorithms = LayoutPassScope::Algorithms();
-            assert!(
-                !algorithms.is_null(),
-                "LayoutNG algorithm set was not installed"
-            );
-            let fragmentation = unsafe { &*algorithms }.RequireFragmentation();
+            // Blink out_of_flow_layout_part.cc:2877-2893. Pages and columns
+            // use different owners even when both require a continuation.
+            let previous = self.GetChildFragment(last_fragmentainer_index);
             let new_fragmentainer = if node.IsPaginatedRoot() {
                 let mut needs_total_page_count = false;
-                let page = fragmentation.EmptyPage(
-                    &node,
-                    self.GetConstraintSpace(),
-                    index
-                        .try_into()
-                        .expect("fragmentainer index exceeds 32 bits"),
-                    unsafe { &*previous_fragmentainer },
-                    &mut needs_total_page_count,
-                );
+                let page = LayoutPassScope::WithAlgorithms(|set| {
+                    set.RequireFragmentation().EmptyPage(
+                        &node,
+                        container.GetConstraintSpace(),
+                        index
+                            .try_into()
+                            .expect("fragmentainer index exceeds 32 bits"),
+                        previous,
+                        &mut needs_total_page_count,
+                    )
+                });
                 self.needs_total_page_count_ |= needs_total_page_count;
                 self.additional_pages_were_added_ = true;
                 page
             } else {
-                fragmentation.EmptyColumn(&node, self.GetConstraintSpace(), unsafe {
-                    &*previous_fragmentainer
+                LayoutPassScope::WithAlgorithms(|set| {
+                    set.RequireMulticol()
+                        .CreateEmptyColumn(container, previous, &mut |params| {
+                            let mut column = SimplifiedOofLayoutAlgorithm::new(params, previous);
+                            column.ResumeColumnLayout(params.break_token);
+                            let result =
+                                unsafe { column.Layout().as_ref() }.expect("empty column result");
+                            To::<PhysicalBoxFragment>(result.GetPhysicalFragment())
+                        })
                 })
             };
             fragmentainer_offset += fragmentainer_progression;
-            self.AddFragmentainer(unsafe { &*new_fragmentainer }, fragmentainer_offset);
+            let fragment = unsafe { new_fragmentainer.as_ref() }
+                .expect("expected a new fragmentainer for positioned content");
+            self.AddFragmentainer(fragment, fragmentainer_offset);
             debug_assert_eq!(index + 1, self.ChildCount());
         }
 

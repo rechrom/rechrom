@@ -936,6 +936,10 @@ internal.
   fragments during balancing, retries and continuation. The default
   `ColumnContentEngine` owns block formatting inside each column.
   The shared block alignment calculation lives in `layout_base`.
+  For positioned content beyond the last column, the installed multicol
+  engine prepares the next column and lends its layout inputs to the
+  positioning pass. Only extra pages and repeated roots require the
+  optional `IFragmentationEngine`.
   `LayoutOptions.out_of_flow` accepts an optional positioning service.
   `inline_layout` bundles the default in `out_of_flow`. The container
   lends its instance to `BoxFragmentBuilder` after final sizing and

@@ -1081,13 +1081,13 @@ cannot silently leave the previous algorithm's sizing or reuse code installed.
 | `algorithms.grid`, `objects.grid` | `IGridLayoutEngine` | Grid boxes, sizing, layout, child mutation, track queries, gaps and anchor geometry |
 | `algorithms.flex`, `objects.flex` | `IFlexLayoutEngine` | Flex boxes, intrinsic sizing, layout and stitched row gaps |
 | `algorithms.fieldset`, `objects.fieldset` | `IFieldsetLayoutEngine` | Fieldset creation, legend and content layout, intrinsic widths and scroll metrics |
-| `algorithms.multicol` | `IMulticolLayoutEngine` | Size and balance columns with the same instance used for spanner invalidation |
+| `algorithms.multicol` | `IMulticolLayoutEngine` | Size, balance and extend columns with the same instance used for spanner invalidation |
 | `MulticolLayoutEngine::new(content)` | `Box<BlockAlgorithm>` | Measure one anonymous column and lay out each balancing or final fragment |
 | `algorithms.table` | `ITableLayoutEngine` | Table objects, layout and measurement, row and section dispatch, borders, caption sizing and cell finalization |
 | `algorithms.replaced` | `IReplacedLayoutEngine` | Replaced layout, measurement and natural dimensions |
 | `algorithms.mathml`, `objects.mathml` | `IMathMLLayoutEngine` | MathML blocks, intrinsic widths, layout and math metrics |
 | `algorithms.grid_lanes`, `objects.grid_lanes` | `IGridLanesLayoutEngine` | Grid Lanes blocks, intrinsic widths, layout and recursive subgrid operations |
-| `algorithms.fragmentation` | `IFragmentationEngine` | Optional repeated roots and empty fragmentainers |
+| `algorithms.fragmentation` | `IFragmentationEngine` | Optional repeated roots and extra pages |
 | `objects.forms` | `IFormLayoutEngine` | Text control construction, editor operations and intrinsic control sizes |
 | `objects.list` | `IListLayoutEngine` | List objects, markers and ordinals |
 | `objects.svg` | `ISvgLayoutEngine` | Construct SVG objects, lay out SVG roots and text, lend geometry and resolve resources |
@@ -1386,6 +1386,14 @@ It calls the child's `Measure` for intrinsic widths. Balancing runs
 Only `column_content` depends on the concrete Block implementation in
 this branch. Both parent and Block use the shared alignment routine in
 `layout_base`. The tree borrows its multicol instance during style changes.
+
+An absolutely positioned descendant can start beyond the last column
+built for in-flow content. The positioning pass calls
+`IMulticolLayoutEngine::CreateEmptyColumn` on the same instance. The
+engine derives the next column's size and break token from its predecessor
+and lends `BlockLayoutParams` to the supplied callback. The callback
+finishes that column synchronously. Only extra pages and repeated roots
+use `IFragmentationEngine`. See [positioned column continuations](../../docs/logs/architecture/layout-column-continuation.md).
 
 Manual hosts call `layout::registry::RegisterMulticol(&mut registry, engine)`.
 Omitting both slots permits ordinary blocks. A multicol container then

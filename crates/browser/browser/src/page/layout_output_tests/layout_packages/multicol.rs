@@ -2,12 +2,34 @@
 //! from unrelated packages. The same owner must see the entire update.
 use super::*;
 use layout::registry::{
-    BlockLayoutParams, BlockMeasureParams, ColumnContentEngine, IMulticolLayoutEngine,
-    MulticolLayoutEngine,
+    BlockLayoutParams, BlockMeasureParams, BoxFragmentBuilder, ColumnContentEngine,
+    IMulticolLayoutEngine, MulticolLayoutEngine,
 };
 use std::sync::atomic::Ordering::Relaxed;
 
 impl IMulticolLayoutEngine for PackageProbe<MulticolLayoutEngine, MulticolLayoutEngine> {
+    fn CreateEmptyColumn(
+        &self,
+        container: &BoxFragmentBuilder,
+        previous: &PhysicalBoxFragment,
+        layout: &mut dyn FnMut(BlockLayoutParams<'_>) -> *const PhysicalBoxFragment,
+    ) -> *const PhysicalBoxFragment {
+        assert!(previous.IsColumnBox());
+        self.algorithm
+            .CreateEmptyColumn(container, previous, &mut |params| {
+                self.reads.fetch_add(1, Relaxed);
+                assert_eq!(params.break_token, previous.GetBreakToken());
+                let space = params.space;
+                assert_eq!(space.AvailableSize(), space.PercentageResolutionSize());
+                assert_eq!(
+                    space.FragmentainerBlockSize(),
+                    space.AvailableSize().block_size
+                );
+                assert!(!space.IsInitialColumnBalancingPass());
+                layout(params)
+            })
+    }
+
     fn InvalidateColumnSpanners(&self, container: &mut LayoutBox) {
         self.updates.fetch_add(1, Relaxed);
         self.algorithm.InvalidateColumnSpanners(container);
@@ -49,6 +71,17 @@ impl<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>> f
     }
 }
 
+fn multicol_page(context: &crate::BrowserContext, engine: Arc<dyn IMulticolLayoutEngine>) -> Page {
+    let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
+        multicol: Some(engine),
+        ..Default::default()
+    });
+    assert!(registry.algorithms.fragmentation.is_none());
+    let mut rendering = styled_engines();
+    rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
+    Page::new(PageConfig::new(context, 320., 200., rendering)).unwrap()
+}
+
 #[test]
 fn multicol_uses_one_owner_for_column_content_and_spanner_changes() {
     crate::test_thread::run(|| {
@@ -57,15 +90,7 @@ fn multicol_uses_one_owner_for_column_content_and_spanner_changes() {
         let engine = PackageProbe::observe(MulticolLayoutEngine::new(Box::new(WiderColumn(
             child.clone(),
         ))));
-        let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
-            multicol: Some(engine.clone()),
-            ..Default::default()
-        });
-        let mut rendering = styled_engines();
-        rendering.initial.layout =
-            Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
-        drop(registry);
-        let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
+        let mut page = multicol_page(&context, engine.clone());
         let calls = || {
             [
                 engine.measures.load(Relaxed),
@@ -138,4 +163,49 @@ fn multicol_rejects_unrelated_spanner_ownership() {
     let mut registry = layout::CreateLayoutRegistry(Default::default());
     registry.objects.multicol = Some(Arc::new(MulticolLayoutEngine::default()));
     let _ = layout::LayoutEngine::new(&registry);
+}
+
+#[test]
+fn positioned_child_can_start_beyond_the_last_column() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let engine = PackageProbe::observe(MulticolLayoutEngine::default());
+        let mut page = multicol_page(&context, engine.clone());
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>
+            body{margin:0}
+            #cols{width:210px;height:60px;column-count:2;column-gap:10px;column-fill:auto}
+            #cb{position:relative;height:20px}
+            #abs{position:absolute;top:145px;left:4px;width:12px;height:10px}
+            </style><div id=cols><div id=cb><div id=abs></div></div></div>"#,
+        )
+        .unwrap();
+        let target = id(&page.state, "abs");
+        let check = |page: &mut Page, x, y| {
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            let rect = geometry(&page.state, target)[0];
+            assert_eq!((rect.x, rect.y, rect.width, rect.height), (x, y, 12., 10.));
+        };
+        // One in-flow column. The third column needs two continuations.
+        check(&mut page, 224., 25.);
+        let calls = engine.reads.load(Relaxed);
+        assert!(calls >= 2);
+        check(&mut page, 224., 25.);
+        assert_eq!(engine.reads.load(Relaxed), calls);
+
+        for (top, x, y) in [(5, 4., 5.), (85, 114., 25.), (205, 334., 25.)] {
+            page.ApplyDOMMutation(DOMMutation {
+                mutation_type: DOMMutationType::kSetAttribute,
+                target_node_id: target,
+                name: "style".into(),
+                value: format!("top:{top}px").into(),
+                ..Default::default()
+            })
+            .unwrap();
+            check(&mut page, x, y);
+        }
+        assert!(engine.reads.load(Relaxed) > calls);
+        drop(page);
+        assert_eq!(Arc::strong_count(&engine), 1);
+    });
 }
