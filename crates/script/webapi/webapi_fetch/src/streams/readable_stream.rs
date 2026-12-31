@@ -106,7 +106,7 @@ impl ReadableStream {
     /// ReadableStream::ReadableStream + Initialize (readable_stream.cc:
     /// 482-483, 834-845): state "readable", no reader, no stored error,
     /// not disturbed.
-    fn new() -> Rc<Self> {
+    pub(super) fn new() -> Rc<Self> {
         Rc::new(Self {
             state: Cell::new(State::Readable),
             is_disturbed: Cell::new(false),
@@ -264,7 +264,6 @@ pub fn Create(
 /// (readable_stream.cc:349-387, CreateReadableStream in the standard): a
 /// stream over native algorithms (a TransformStream's readable side). `Err`
 /// is the exception the start algorithm threw.
-#[cfg(rechrom_stream_pipes)]
 pub(super) fn CreateWithAlgorithms(
     i: &dyn ScriptInvocation,
     start_algorithm: StreamStartAlgorithm,

@@ -210,7 +210,7 @@ impl ReadableStreamBYOBReader {
     }
 
     /// ReadableStreamBYOBReaderRead (readable_stream_byob_reader.cc Read).
-    fn Read(
+    pub(super) fn Read(
         i: &dyn ScriptInvocation,
         reader: &Rc<Self>,
         facts: super::array_buffer::ViewFacts,

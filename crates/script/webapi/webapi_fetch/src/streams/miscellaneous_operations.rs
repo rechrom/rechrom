@@ -10,10 +10,8 @@
 
 use crate::script_value::value;
 use interaction::script::{ScriptInvocation, ScriptPromise, Value};
-#[cfg(rechrom_stream_pipes)]
 use interaction::script::ScriptNativeObject;
 use javascript::javascript_runtime::HostValue;
-#[cfg(rechrom_stream_pipes)]
 use std::rc::Rc;
 
 fn Units(message: &str) -> Vec<u16> {
@@ -76,9 +74,8 @@ pub enum StreamAlgorithm {
     /// algorithm's arguments only (a WritableStream's close / abort).
     #[cfg(rechrom_stream_pipes)]
     WithoutExtraArg { method: Value, recv: Value },
-    /// A native algorithm (TransformStream's default sink and source
+    /// A native algorithm (TeeEngine, TransformStream's default sink and source
     /// algorithms, the TransformStreamTransformer algorithms).
-    #[cfg(rechrom_stream_pipes)]
     Native(Rc<dyn NativeStreamAlgorithm>),
 }
 
@@ -87,7 +84,6 @@ pub enum StreamAlgorithm {
 /// transform_stream_default_controller.cc's DefaultTransformAlgorithm).
 // Kept: StreamAlgorithm, a Blink virtual class with several native
 // implementations in this module.
-#[cfg(rechrom_stream_pipes)]
 pub trait NativeStreamAlgorithm {
     /// StreamAlgorithm::Run. `None` only when the realm cannot create a
     /// promise.
@@ -103,7 +99,6 @@ impl StreamAlgorithm {
             Self::Trivial => ToResolvedUndefinedPromise(i),
             #[cfg(rechrom_stream_pipes)]
             Self::WithoutExtraArg { method, recv } => PromiseCall(i, method, recv, argv),
-            #[cfg(rechrom_stream_pipes)]
             Self::Native(algorithm) => algorithm.Run(i, argv),
             Self::WithExtraArg {
                 method,
@@ -140,7 +135,6 @@ impl StreamAlgorithm {
     }
 
     /// The algorithm's native Member edges (its Trace).
-    #[cfg(rechrom_stream_pipes)]
     pub fn VisitNativeObjects(&self, visit: &mut dyn FnMut(Rc<dyn ScriptNativeObject>)) {
         if let Self::Native(algorithm) = self {
             algorithm.VisitNativeObjects(visit);

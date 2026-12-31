@@ -125,7 +125,6 @@ impl ScriptNativeObject for ReadableStreamDefaultController {
         }
         // A native pull / cancel algorithm's Members (a TransformStream's
         // readable side holds its TransformStream).
-        #[cfg(rechrom_stream_pipes)]
         for algorithm in [&self.pull_algorithm, &self.cancel_algorithm] {
             if let Some(algorithm) = &*algorithm.borrow() {
                 algorithm.VisitNativeObjects(visit);
@@ -459,6 +458,10 @@ impl ReadableStreamDefaultController {
         // 2. If this.[[queue]] is not empty,
         let chunk = controller.queue.borrow_mut().DequeueValue();
         if let Some(chunk) = chunk {
+            // The dequeued value is a local handle through Close or pull
+            // callbacks and the read request (readable_stream_default_controller.cc:356-387,
+            // PullSteps). It is no longer traced by the queue.
+            let _keep_alive = i.KeepAlive(std::slice::from_ref(&chunk));
             // a. Let chunk be ! DequeueValue(this).
             // b. If this.[[closeRequested]] is true and this.[[queue]] is
             //    empty,

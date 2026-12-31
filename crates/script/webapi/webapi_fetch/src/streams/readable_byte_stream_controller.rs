@@ -125,6 +125,12 @@ impl ScriptNativeObject for ReadableByteStreamController {
         if let Some(stream) = self.Stream() {
             visit(stream);
         }
+        // The tee pull and cancel algorithms retain the source stream.
+        for algorithm in [&self.pull_algorithm, &self.cancel_algorithm] {
+            if let Some(algorithm) = &*algorithm.borrow() {
+                algorithm.VisitNativeObjects(visit);
+            }
+        }
         if let Some(request) = self.byob_request.borrow().clone() {
             visit(request);
         }

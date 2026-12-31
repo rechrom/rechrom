@@ -36,6 +36,7 @@ pub struct BodyBindingContext<'a> {
     pub runtime: &'a mut dyn JavaScriptHostRuntime,
     /// v8::JSON::Parse / Stringify in the realm.
     pub json: &'a dyn ScriptJSON,
+    pub stream_context: &'a dyn Fn() -> crate::response::StreamContext,
     /// The DOMException factory (name, message).
     pub exception: &'a dyn Fn(&str, &str) -> HostValue,
     /// The cryptographic random source (base::RandBytes).
@@ -69,6 +70,7 @@ pub fn DispatchBody(
         random_bytes,
         base_url,
         script,
+        stream_context,
     } = context;
     match interface {
         "Blob" | "File" => {
@@ -123,6 +125,7 @@ pub fn DispatchBody(
         ),
         "Response" => idl::DispatchResponse(
             &mut ResponseBinding {
+                stream_context,
                 store,
                 runtime,
                 json,

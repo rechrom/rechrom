@@ -15,12 +15,22 @@ use crate::body::{Body, BodyConsumer, BodyData, ExtractBody, ScriptStateScope};
 use crate::headers::{FetchHeaderList, Guard, Headers};
 use crate::idl::{ResponseImpl, ResponseInit, ResponseType};
 use crate::promise::{Completed, ScriptJSON};
-use crate::wrapper_store::FetchBindingsHost;
-use interaction::script::ScriptNativeObject;
+use crate::readable_stream_bytes_consumer::{Conversion, StartLoading};
+use crate::script_value::host;
+use crate::streams::{array_buffer::ArrayBuffers, ReadableStream};
+use crate::wrapper_store::{FetchBindingsHost, NativeFromValue};
+use interaction::script::{ScriptInvocation, ScriptNativeObject, Value};
 use javascript::javascript_runtime::{HostObjectRef, HostValue, JavaScriptHostRuntime};
 use std::{any::Any, cell::RefCell, rc::Rc, sync::Arc};
 use url::Url;
-use webapi_bindings::idl::{DOMString, IDLException, IDLResult};
+use webapi_bindings::idl::{DOMString, IDLException, IDLResult, ScriptException};
+
+/// The window's captured intrinsics, borrowed only when loading a
+/// supplied stream. The loader cannot borrow the binding across async reads.
+pub struct StreamContext {
+    pub buffers: Option<ArrayBuffers>,
+    pub parse: Option<Value>,
+}
 
 /// Response (response.h) with its FetchResponseData.
 pub struct Response {
@@ -109,6 +119,7 @@ pub struct ResponseBinding<'a> {
     pub base_url: &'a str,
     /// The Window's ScriptState invocation (the body stream's algorithms).
     pub script: ScriptStateScope<'a>,
+    pub stream_context: &'a dyn Fn() -> StreamContext,
     pub receiver: u64,
 }
 
@@ -131,6 +142,61 @@ impl ResponseBinding<'_> {
             script: self.script,
         }
     }
+    /// Acquire the Window's current ScriptState for the synchronous start
+    /// of a read or tee. Subsequent callbacks run in their own invocation.
+    fn WithStream<T>(
+        &mut self,
+        run: impl FnOnce(&dyn ScriptInvocation) -> Result<T, Value>,
+    ) -> IDLResult<T> {
+        let mut start = Some(run);
+        let mut result = None;
+        (self.script)(self.runtime, &mut |i| {
+            if let Some(start) = start.take() {
+                result = Some(start(i));
+            }
+        });
+        result
+            .ok_or_else(|| IDLException::TypeError("The stream's realm is unavailable".into()))?
+            .map_err(|e| IDLException::Script(ScriptException {
+                thrown: Some(host(&e)),
+                exception: None,
+            }))
+    }
+
+    /// Body::LoadAndConvertBody (body.cc:230-262). The completed buffer
+    /// path also handles null bodies. Streams use a reader until EOF.
+    fn LoadAndConvertBody(
+        &mut self,
+        complete: impl FnOnce(&mut BodyConsumer<'_>, &Response) -> IDLResult<HostValue>,
+        conversion: impl FnOnce(&Response, Option<Value>) -> Conversion,
+    ) -> IDLResult<HostValue> {
+        let response = match self.Response() {
+            Ok(response) => response,
+            Err(e) => return RejectPromise(self.runtime, self.exception, e),
+        };
+        let Some(source) = response.body.StreamSource() else {
+            return complete(&mut self.Consumer(), &response);
+        };
+        if let Err(e) = response.body.RejectInvalidConsumption() {
+            return RejectPromise(self.runtime, self.exception, e);
+        }
+        let StreamContext { buffers, parse } = (self.stream_context)();
+        let Some(buffers) = buffers else {
+            return RejectPromise(
+                self.runtime,
+                self.exception,
+                IDLException::TypeError("The stream's realm is unavailable".into()),
+            );
+        };
+        let promise = self.WithStream(|i| {
+            StartLoading(i, source, buffers, conversion(&response, parse))
+        });
+        match promise {
+            Ok(promise) => Ok(host(&promise.0)),
+            Err(e) => RejectPromise(self.runtime, self.exception, e),
+        }
+    }
+
     fn Bind(&self, response: Rc<Response>) -> HostObjectRef {
         let id = self.store.Allocate();
         self.store.StoreAt(id, response.clone());
@@ -142,7 +208,7 @@ impl ResponseBinding<'_> {
     /// (response.cc:234-328).
     fn Create(
         &self,
-        body: Option<BodyData>,
+        body: Body,
         content_type: Option<String>,
         init: ResponseInit,
     ) -> IDLResult<Rc<Response>> {
@@ -165,10 +231,16 @@ impl ResponseBinding<'_> {
             headers.FillWith(init.headers)?;
         }
         // "8. If body is non-null".
-        if body.is_some() {
+        if body.HasBody() {
             if IsNullBodyStatus(status) {
                 return Err(IDLException::TypeError(
                     "Response with null body status cannot have body".into(),
+                ));
+            }
+            // Response::Create (core/fetch/response.cc:298-308).
+            if body.IsBodyLocked() || body.IsBodyUsed() {
+                return Err(IDLException::TypeError(
+                    "Response body object should not be disturbed or locked".into(),
                 ));
             }
             if let Some(content_type) = content_type {
@@ -185,7 +257,7 @@ impl ResponseBinding<'_> {
             status_text,
             headers,
             mime_type: RefCell::new(mime_type),
-            body: Body::new(body),
+            body,
         }))
     }
 }
@@ -195,10 +267,14 @@ impl ResponseImpl for ResponseBinding<'_> {
     /// extract a non-null body, then Create.
     fn Constructor(&mut self, body: HostValue, init: ResponseInit) -> IDLResult<HostObjectRef> {
         let (data, content_type) = match &body {
-            HostValue::Null(_) | HostValue::Undefined(_) => (None, None),
+            HostValue::Null(_) | HostValue::Undefined(_) => (Body::new(None), None),
             body => {
-                let extracted = ExtractBody(self.store, self.random_bytes, body)?;
-                (Some(extracted.data), extracted.content_type)
+                if let Some(stream) = NativeFromValue::<ReadableStream>(self.store, body) {
+                    (Body::FromStream(stream), None)
+                } else {
+                    let extracted = ExtractBody(self.store, self.random_bytes, body)?;
+                    (Body::new(Some(extracted.data)), extracted.content_type)
+                }
             }
         };
         let response = self.Create(data, content_type, init)?;
@@ -250,7 +326,7 @@ impl ResponseImpl for ResponseBinding<'_> {
             _ => return Err(IDLException::TypeError("The data is not JSON serializable".into())),
         };
         let body = BodyData::Bytes(Arc::from(text.into_bytes()));
-        let response = self.Create(Some(body), Some("application/json".into()), init)?;
+        let response = self.Create(Body::new(Some(body)), Some("application/json".into()), init)?;
         Ok(self.Bind(response))
     }
     fn r#type(&self) -> IDLResult<ResponseType> {
@@ -294,6 +370,16 @@ impl ResponseImpl for ResponseBinding<'_> {
         if response.body.IsBodyLocked() || response.body.IsBodyUsed() {
             return Err(IDLException::TypeError("Response body is already used".into()));
         }
+        // BodyStreamBuffer::Tee (body_stream_buffer.cc:288-333). Replace
+        // both streams: the input was locked by the tee's own reader.
+        let body = if let Some(source) = response.body.StreamSource() {
+            let (left, right) = self.WithStream(|i| crate::streams::TeeForBody(i, source))?;
+            response.body.SetStream(left);
+            self.store.Trace(response.clone());
+            Body::FromStream(right)
+        } else {
+            Body::new(response.body.Buffer())
+        };
         let clone = Rc::new(Response {
             r#type: response.r#type,
             url_list: response.url_list.clone(),
@@ -301,7 +387,7 @@ impl ResponseImpl for ResponseBinding<'_> {
             status_text: response.status_text.clone(),
             headers: response.headers.CloneHeaders(),
             mime_type: RefCell::new(response.mime_type.borrow().clone()),
-            body: Body::new(response.body.Buffer()),
+            body,
         });
         Ok(self.Bind(clone))
     }
@@ -309,36 +395,36 @@ impl ResponseImpl for ResponseBinding<'_> {
         Ok(self.Response()?.body.IsBodyUsed())
     }
     fn arrayBuffer(&mut self) -> IDLResult<HostValue> {
-        match self.Response() {
-            Ok(response) => self.Consumer().ArrayBuffer(&response.body),
-            Err(error) => RejectPromise(self.runtime, self.exception, error),
-        }
+        self.LoadAndConvertBody(
+            |consumer, r| consumer.ArrayBuffer(&r.body),
+            |_, _| Conversion::ArrayBuffer,
+        )
     }
     fn bytes(&mut self) -> IDLResult<HostValue> {
-        match self.Response() {
-            Ok(response) => self.Consumer().Bytes(&response.body),
-            Err(error) => RejectPromise(self.runtime, self.exception, error),
-        }
+        self.LoadAndConvertBody(
+            |consumer, r| consumer.Bytes(&r.body),
+            |_, _| Conversion::Bytes,
+        )
     }
     fn blob(&mut self) -> IDLResult<HostValue> {
-        match self.Response() {
-            Ok(response) => {
-                let mime_type = response.mime_type.borrow().clone();
-                self.Consumer().Blob(&response.body, &mime_type)
-            }
-            Err(error) => RejectPromise(self.runtime, self.exception, error),
-        }
+        self.LoadAndConvertBody(
+            |consumer, r| {
+                let mime_type = r.mime_type.borrow().clone();
+                consumer.Blob(&r.body, &mime_type)
+            },
+            |r, _| Conversion::Blob(r.mime_type.borrow().clone()),
+        )
     }
     fn json(&mut self) -> IDLResult<HostValue> {
-        match self.Response() {
-            Ok(response) => self.Consumer().Json(&response.body),
-            Err(error) => RejectPromise(self.runtime, self.exception, error),
-        }
+        self.LoadAndConvertBody(
+            |consumer, r| consumer.Json(&r.body),
+            |_, parse| Conversion::Json(parse),
+        )
     }
     fn text(&mut self) -> IDLResult<HostValue> {
-        match self.Response() {
-            Ok(response) => self.Consumer().Text(&response.body),
-            Err(error) => RejectPromise(self.runtime, self.exception, error),
-        }
+        self.LoadAndConvertBody(
+            |consumer, r| consumer.Text(&r.body),
+            |_, _| Conversion::Text,
+        )
     }
 }

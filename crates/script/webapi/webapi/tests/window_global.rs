@@ -314,6 +314,27 @@ fn composed_window_bootstrap_url_globals_and_tasks() {
                 a.length === 2 && a[0] === 0 && b[1] === 255 && response.bodyUsed && request.bodyUsed &&
                 again === 'TypeError' && (await empty.bytes()).length === 0 && !empty.bodyUsed;
         })();
+        var streamPassed = false;
+        (async () => {
+            const source = new ReadableStream({start(controller) {
+                controller.enqueue(new Uint8Array([0, 255]));
+                controller.enqueue(new Uint8Array([7]));
+                controller.close();
+            }});
+            const response = new Response(source);
+            if (response.body !== source || response.headers.get('content-type') !== null) return;
+            const copy = response.clone();
+            const a = await response.bytes();
+            a[0] = 9;
+            const b = await copy.bytes();
+            const invalid = new ReadableStream({start(controller) {
+                controller.enqueue('invalid');
+                controller.close();
+            }});
+            const error = await new Response(invalid).bytes().catch(e => e.name);
+            streamPassed = source.locked && response.bodyUsed && copy.bodyUsed &&
+                a.join() === '9,255,7' && b.join() === '0,255,7' && error === 'TypeError';
+        })();
         var blobPassed=false, revokePassed=false, blobMethodPassed=false;
         fetch(objectURL).then(response=>{if(response.status!==200||response.headers.get('content-length')!=='7'||response.headers.get('content-type')!=='application/octet-stream')throw Error('blob headers');return response.arrayBuffer()}).then(buffer=>{var bytes=new Uint8Array(buffer);blobPassed=bytes.length===7&&bytes[0]===104&&bytes[5]===0&&bytes[6]===255;});
         fetch(otherObjectURL,{method:'POST'}).catch(error=>{blobMethodPassed=error instanceof TypeError;});
@@ -354,7 +375,7 @@ fn composed_window_bootstrap_url_globals_and_tasks() {
     assert_script(
         &mut runtime,
         &realm,
-        "blobPassed && revokePassed && blobMethodPassed && bytesPassed",
+        "blobPassed && revokePassed && blobMethodPassed && bytesPassed && streamPassed",
     );
     let mut errors = Vec::new();
     // Explicitly pump separate host turns to complete this finite fixture.

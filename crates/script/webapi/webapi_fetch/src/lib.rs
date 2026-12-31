@@ -68,6 +68,7 @@ mod idl;
 pub mod navigation;
 pub mod permissions;
 pub mod promise;
+mod readable_stream_bytes_consumer;
 pub mod request;
 pub mod response;
 pub mod scheduler;
