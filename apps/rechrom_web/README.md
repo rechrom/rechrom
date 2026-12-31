@@ -23,9 +23,10 @@ in `target/web/`. The default build also writes `intl.js`. Deploy the files
 from the same build together.
 To create a local npm tarball run `npm pack` from the output directory.
 
-The Web build sets Rust optimization level 3 for `skia`, `renderer_skia`
-and `renderer`. Other crates default to level 1. This keeps the pixel loops
-optimized while limiting the size of the rest of the engine.
+The Web build sets Rust optimization level 3 for `quickjs`, `skia`,
+`renderer_skia` and `renderer`. This optimizes script compilation, bytecode
+execution and pixel processing. Other crates default to level 1 to limit
+code size.
 
 The default build strips function names, shortens relocated instructions
 and runs `wasm-opt -Oz`. It caches the optimized module beside Cargo's

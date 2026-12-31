@@ -196,9 +196,10 @@ if [[ $mode != --with-names ]]; then
   # Keep the feature declarations so post-link tools recognize threads and tail calls.
   link+=(-C strip=symbols -C link-arg=--keep-section=target_features -C link-arg=--compress-relocations)
 fi
-# Match the native renderer's optimization level without increasing the
-# default code size of the rest of the Web engine.
-cargo rustc --config profile.release.package.skia.opt-level=3 \
+# Optimize the script compiler and interpreter as well as the pixel loops.
+# Keep the rest of the Web engine at the size-conscious default above.
+cargo rustc --config profile.release.package.quickjs.opt-level=3 \
+  --config profile.release.package.skia.opt-level=3 \
   --config profile.release.package.renderer_skia.opt-level=3 \
   --config profile.release.package.renderer.opt-level=3 \
   --locked --release --target "$target" --target-dir "$target_dir" -p rechrom_web "${features[@]}" -- \
