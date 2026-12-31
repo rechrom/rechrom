@@ -9655,7 +9655,7 @@
               4627
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/boundary_types.rs; crates/layoutng/layout_fragment/src/fragment_geometry_export.rs; crates/paint/paint_model/src/paint_property_tree.rs; crates/paint/prepaint/paint_properties/src/reasons.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs",
+          "rust": "crates/layoutng/layout_fragment/src/boundary_types.rs; crates/layoutng/layout_fragment/src/fragment_geometry_export.rs; crates/paint/paint_artifact/src/paint_property_tree.rs; crates/paint/prepaint/paint_properties/src/reasons.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/prepaint/prepaint/src/properties.rs; crates/paint/paint/src/scroll_paint_update.rs",
           "note": "verified Scroll/ScrollTranslation orchestration and clearing, exact ScrollPosition matrix plus ScrollOrigin child paint offset, main-thread scroll metadata, overlay scrollbar effect creation/clearing, tainted/drawable-canvas state inheritance, Canvas opacity-animation suppression and retained property state"
         },
         {
@@ -9836,7 +9836,7 @@
               4313
             ]
           ],
-          "rust": "crates/layoutng/layout_fragment/src/sticky_paint_export.rs; crates/paint/prepaint/paint_properties/src/tree.rs; crates/paint/prepaint/paint_properties/src/geometry.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/paint_model/src/paint_property_tree.rs",
+          "rust": "crates/layoutng/layout_fragment/src/sticky_paint_export.rs; crates/paint/prepaint/paint_properties/src/tree.rs; crates/paint/prepaint/paint_properties/src/geometry.rs; crates/paint/prepaint/prepaint/src/visit.rs; crates/paint/prepaint/paint_properties/src/engine.rs; crates/paint/prepaint/paint_properties/src/writer.rs; crates/paint/paint_artifact/src/paint_property_tree.rs; crates/paint/prepaint/prepaint/src/properties.rs; crates/paint/paint/src/scroll_paint_update.rs",
           "note": "sticky ancestor lookup, rounded PaintOffset-plus-sticky matrix, retained local remainder, compositor constraint geometry/IDs, kCanvasChild drawable-subtree propagation, transform source order and self-property update ordering now follow UpdateForObjectLocation and UpdateStickyTranslation"
         },
         {

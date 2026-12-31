@@ -32,7 +32,6 @@ pub trait IPaintInvalidator {
     ) -> bool;
     fn InvalidateAncestorAndPropagate(&mut self, container: &mut FragmentPaintData) -> bool;
     fn FinishPass(&mut self);
-    fn PendingDelayedPaintInvalidations(&self) -> &HashSet<u64>;
 }
 
 impl IPaintInvalidator for PaintInvalidator {
@@ -107,10 +106,6 @@ impl IPaintInvalidator for PaintInvalidator {
         self.boxes.FinishPass();
         self.ProcessPendingDelayedPaintInvalidations();
     }
-
-    fn PendingDelayedPaintInvalidations(&self) -> &HashSet<u64> {
-        &self.pending_delayed_paint_invalidations
-    }
 }
 
 /// Source: paint_invalidator.h:82-110.
@@ -184,7 +179,8 @@ impl PaintInvalidator {
     }
 
     /// Client identities scheduled by this pass for a delayed invalidation.
-    pub fn PendingDelayedPaintInvalidations(&self) -> &HashSet<u64> {
+    #[cfg(test)]
+    fn PendingDelayedPaintInvalidations(&self) -> &HashSet<u64> {
         &self.pending_delayed_paint_invalidations
     }
 

@@ -14,6 +14,8 @@ pub use prepaint_data::{fragment as fragment_data, slots as object_paint_propert
 
 pub mod client_rects;
 pub mod clients;
+mod properties;
+pub use properties::ScrollTranslationInputs;
 mod stats;
 #[cfg(test)]
 mod tests;

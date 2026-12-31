@@ -88,9 +88,34 @@ scroll admission. [Special paint](prepaint/src/special.rs) maps with zero
 expansion through the same updater. The scope saves the original rectangles
 before each override and restores them on drop.
 
+## Update properties between walks
+
+[PrePaint](prepaint/src/properties.rs) owns the live property store. Paint
+reads the viewport clip and the compositor update generation and cause.
+Caret, link highlight and frame view changes request a compositor update
+through `SetPaintArtifactCompositorNeedsUpdate`.
+
+For [a scroll update](../paint/src/scroll_paint_update.rs), Paint gets
+`ScrollTranslationInputs` for the existing slots and fills in Layout's
+current scroll and sticky values. PrePaint validates the whole batch before
+writing any node. A rejected batch leaves the nodes unchanged. On success
+the same nodes are updated in place. Sticky changes invalidate the mapping
+for the next walk. If Paint subsequently rejects coverage, the ordinary
+walk sees the updated nodes. Both scroll paths use this contract.
+
+## Verify the selection
+
 [The browser snapshot fixture](../../browser/browser/src/page/layout_output_tests/pre_paint.rs)
-decorates all six instances. The [caller](../../browser/browser/src/page/layout_output_tests.rs)
-checks dispatch across two documents, table propagation, scroll admission,
+[replaces one slot at a time](../../browser/browser/src/page/layout_output_tests/pre_paint/independent.rs),
+including the entire walk, through the public Paint API. Each selection
+stays in place across two documents and is released with the Page.
+[The replacement walk](../../browser/browser/src/page/layout_output_tests/pre_paint/walk.rs)
+checks rejection of the first scroll batch and acceptance of the next one.
+A compositor scroll then advances the property generation while preserving
+the recording without another walk.
+
+The [same caller](../../browser/browser/src/page/layout_output_tests.rs)
+also decorates all six children together. It checks table propagation, scroll admission,
 a custom expansion ratio, drag-image cull restoration and the resulting
 pixels. It then scrolls the second document. The builder must classify
 more nodes than it rebuilds because the walk also needs a child context
