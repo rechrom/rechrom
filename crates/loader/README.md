@@ -98,6 +98,18 @@ started during a cancellation callback cannot survive unintentionally.
 A renderer-owned keepalive can retain its original fetcher until completion
 or timeout. A new document's requests live in separate loader sets.
 
+A fetch engine can use `ResourceFetchContext::PrepareRawRequest` to apply
+the Document's raw admission policy, then keep its own `ResourceLoader`
+and return a `RawResource::FromLoader` client of the same transfer. It
+owns admission to its quota and in-flight sets. `StopForFetcher` retires
+that entry through the engine's callback before it notifies clients. A
+reentrant request therefore sees the released quota and stays outside
+the current stop snapshot (Blink `resource_fetcher.cc:3172–3201`).
+For text tracks, `TextTrackResource::Start` applies the track policy and
+opens the stream. The engine keeps the resource and drives `Poll` until
+terminal. The track client binds before it finishes a blocked request
+(Blink `raw_resource.cc:80–87` and `resource_fetcher.cc:1144–1156`).
+
 ## Data flow
 
 ```text
@@ -304,7 +316,7 @@ The size probes below supply each replacement as an opaque input instead.
 | Loading engine → document load and parsing | 🟢 | The [document observer](../browser/browser/src/page/layout_output_tests/loader_assembly/document.rs) rejects a request, then sees new fetch contexts and parser work on retry and later navigation. |
 | ScriptHost and script pipeline | 🟡 | [Script runner](../script/script_runner/src/document_pipeline.rs) still downcasts its pipeline, services and executor. Trace module tasks and executor replacement on a reused Window. |
 | Resource context and transport | 🟢 | The [fetch observer](../browser/browser/src/page/layout_output_tests/loader_assembly/fetch.rs) rejects a stream and follows two requests through external CSS, computed style and detach. Child frames retain the selected engine and share only the Page services. |
-| Raw requests and text tracks | 🟡 | Check independent creation of resource handles, terminal delivery and keepalive teardown through the public contract. |
+| Raw requests and text tracks | 🟢 | [Resource client tests](../browser/document_resources/src/loading_tests.rs) cover shared handle identity, streamed and blocked tracks, cancellation and a reentrant 64 KiB ping with a native keepalive test transport. |
 | DOM, history, scroll, lifecycle and resource IDs | ⚪ | These are live owner aliases or identity values. Consumers must see the same state within a document. |
 
 The table covers ordinary frame navigation. Static replacement uses the
@@ -342,3 +354,23 @@ loading engine also removes the default `LoaderEngine`. The external rows
 exclude the supplied code. Both defaults are required for the built-in
 streaming path in this probe. Execution was checked through native Page
 tests. A standalone Wasm execution and full browser size remain unmeasured.
+
+### Isolated resource links
+
+These probes use the same flags and exports as the frame probes. They
+rebuild both `loader` and `loader_fetch` against one set of dependencies.
+The first two take a concrete fetcher as input. The last takes an opaque
+resource engine. The frame, loading loop and document parser stay built in.
+
+| Resource composition | Raw | Optimized | Brotli |
+|---|---:|---:|---:|
+| Before resource injection, `9d8a5788` | 2,368,033 | 1,988,689 | 634,091 |
+| Default resource engine, `61028eb7` | 2,409,670 | 2,020,481 | 642,136 |
+| External resource engine, `61028eb7` | 2,328,387 | 1,959,115 | 625,888 |
+
+The default now exposes its full virtual method table. The link adds
+41,637 raw bytes, 31,792 optimized bytes and 8,045 compressed bytes over
+this baseline. All three maps contain the 33 frame methods, the default
+document loader and the HTML parser. The external row has no symbols
+for the default `ResourceFetcher` and excludes the supplied engine.
+These results precede the public raw and text-track handle changes.

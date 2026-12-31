@@ -280,7 +280,9 @@ impl ResourceLoader {
             .cancellation_clients
             .retain(|client| !Weak::ptr_eq(client, &weak));
     }
-    pub(crate) fn NotifyCancellationClients(&self) {
+    /// Called after cancellation and quota accounting, before notifying the
+    /// resource observer. Clients can reenter the fetcher during delivery.
+    fn NotifyCancellationClients(&self) {
         let (identity, request, clients) = {
             let shared = self.shared.borrow();
             (
@@ -311,7 +313,28 @@ impl ResourceLoader {
         self.Request()
             .is_some_and(|request| request.fetch.as_ref().is_some_and(|fetch| fetch.keepalive))
     }
-    pub(crate) fn ShouldBeKeptAliveWhenDetached(&self) -> io::Result<bool> {
+    /// ResourceFetcher::StopFetchingInternal (resource_fetcher.cc:3172-3201).
+    /// Stop the original transfer. Retire the engine's entry and quota before
+    /// any cancellation client can reenter it. Terminal resources do neither.
+    pub fn StopForFetcher(&mut self, retire: impl FnOnce(u64)) -> io::Result<bool> {
+        if !self.IsKeepalive() {
+            if !Self::CancelShared(&self.shared) {
+                return Ok(false);
+            }
+        } else if self.shared.borrow().status != ResourceLoadStatus::kLoading {
+            return Ok(false);
+        } else if foundation::blink_features::KeepAliveInBrowserMigrationEnabled() {
+            // Only detach the renderer. The network owner keeps the transfer.
+            self.DetachForKeepalive()?;
+        } else {
+            self.CancelKeepalive()?;
+        }
+        retire(self.Identity());
+        self.NotifyCancellationClients();
+        Ok(true)
+    }
+
+    pub fn ShouldBeKeptAliveWhenDetached(&self) -> io::Result<bool> {
         if foundation::blink_features::KeepAliveInBrowserMigrationEnabled() || !self.IsKeepalive() {
             return Ok(false);
         }

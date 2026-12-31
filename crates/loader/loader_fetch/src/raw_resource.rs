@@ -1,7 +1,7 @@
 //! RawResource::Fetch and ResourceFetcher's nonblocking loader ownership.
 //! Chromium raw_resource.cc:65-72; resource_fetcher.cc:2755-2828,
 //! 2582-2612/2683-2687. Every native raw request owns its original transfer.
-use crate::{ResourceFetcher, ResourceLoadStatus, ResourceLoader};
+use crate::{ResourceFetchContext, ResourceFetcher, ResourceLoadStatus, ResourceLoader};
 use weborigin::content_security_policy::{
     CSPCheckHeaderType, CSPRedirectStatus, CSPReportingDisposition, CSPRequest,
 };
@@ -13,6 +13,14 @@ pub struct RawResource {
     loader: ResourceLoader,
 }
 impl RawResource {
+    /// A client of an admitted transfer. The fetch engine keeps polling the
+    /// original loader and retiring its quota even if this client goes away.
+    pub fn FromLoader(loader: &ResourceLoader) -> Self {
+        Self {
+            loader: ResourceLoader::FromShared(loader.Shared()),
+        }
+    }
+
     pub fn Identity(&self) -> u64 {
         self.loader.Identity()
     }
@@ -72,7 +80,13 @@ pub(crate) struct RawLoad {
     pub(crate) bytes: u32,
     pub(crate) fetch: loader_network::NetworkFetchOptions,
 }
-impl ResourceFetcher {
+impl ResourceFetchContext {
+    /// Apply the Document's raw-request policy before the one-way transfer
+    /// is started. Both default and supplied engines can use this admission.
+    pub fn PrepareRawRequest(&self, request: URLRequest) -> Result<URLRequest, RawResource> {
+        self.PrepareRawResourceRequest(request, RawRequestKind::OneWay)
+    }
+
     /// FetchParameters owns a checked current-world PolicyContainer view.
     /// Native one-way consumers are no-cors; other modes require their source
     /// Fetch/CORS owner and are rejected here rather than silently downgraded.
@@ -84,7 +98,7 @@ impl ResourceFetcher {
         if let Some(fetch) = request.fetch.as_mut() {
             // Retain only the source wake slot weakly. A detached network task
             // must not retain/call the Document's scheduler callback.
-            fetch.policy_effect_wake = self.context.wake_callback.borrow().as_ref().map(|wake| {
+            fetch.policy_effect_wake = self.wake_callback.borrow().as_ref().map(|wake| {
                 let weak = Arc::downgrade(wake);
                 let detached = fetch.context_detached.clone();
                 Arc::new(move || {
@@ -102,7 +116,7 @@ impl ResourceFetcher {
                 "RawResource requires typed FetchParameters",
             ));
         };
-        let observer = self.context.raw_observer.borrow().clone();
+        let observer = self.raw_observer.borrow().clone();
         if let Some(observer) = observer {
             observer.DidDispatch(&request);
         }
@@ -121,7 +135,7 @@ impl ResourceFetcher {
                 .metrics
                 .Record(fetch.context, FetchKeepaliveRequestState::Total, false);
         }
-        if !self.context.active.get() {
+        if !self.active.get() {
             return Err(RawResource::FailedWithRequest(
                 request,
                 "raw fetch context is detached",
@@ -194,13 +208,16 @@ impl ResourceFetcher {
             .as_mut()
             .expect("admitted FetchParameters")
             .upgrade_if_insecure = request.upgrade_if_insecure;
-        Ok(self.context.NormalizeRequest(request))
+        Ok(self.NormalizeRequest(request))
     }
+}
+
+impl ResourceFetcher {
     pub fn FetchRaw(&self, request: URLRequest) -> RawResource {
         let _request = crate::fetcher_lifecycle::RequestResourceScope::new(
             self.is_in_request_resource.clone(),
         );
-        let request = match self.PrepareRawResourceRequest(request, RawRequestKind::OneWay) {
+        let request = match self.context.PrepareRawRequest(request) {
             Ok(request) => request,
             Err(resource) => return resource,
         };
@@ -248,7 +265,7 @@ impl ResourceFetcher {
         if let Some(wake) = self.context.wake_callback.borrow().clone() {
             loader.SetWakeCallback(wake);
         }
-        let handle = ResourceLoader::FromShared(loader.Shared());
+        let handle = RawResource::FromLoader(&loader);
         self.raw_loads.borrow_mut().insert(
             identity,
             RawLoad {
@@ -260,7 +277,7 @@ impl ResourceFetcher {
         // An already-terminal transport result still belongs to this same
         // Resource; releasing quota never depends on callers retaining handles.
         self.PollRawResources();
-        RawResource { loader: handle }
+        handle
     }
     pub fn HasPendingRawResources(&self) -> bool {
         !self.raw_loads.borrow().is_empty() || !self.text_track_resources.borrow().is_empty()

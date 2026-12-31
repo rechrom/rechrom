@@ -496,3 +496,228 @@ fn font_fallback_progresses_one_poll_pass_at_a_time_and_keeps_failure_callbacks(
     assert!(client.host.invalidations.borrow().is_empty());
     assert_eq!(fetcher.PollPendingFonts(&mut Client::default()), 0);
 }
+
+#[test]
+fn raw_handle_follows_the_original_transfer_and_retires_before_notification() {
+    use loader::fetch::{
+        RawResource, ResourceCancellationClient, ResourceLoadStatus, ResourceLoader,
+    };
+
+    struct Client(Rc<Cell<Option<u64>>>);
+    impl ResourceCancellationClient for Client {
+        fn ResourceCancelled(&self, id: u64, request: &URLRequest) {
+            assert_eq!(self.0.take(), Some(id));
+            assert_eq!(request.url, "https://page.test/a");
+        }
+    }
+
+    let request = URLRequest {
+        url: "https://page.test/a".into(),
+        ..Default::default()
+    };
+    let (backend, drops) = backend(
+        Ok(URLResponse {
+            status_code: 200,
+            ..Default::default()
+        }),
+        0,
+    );
+    let mut transfer = ResourceLoader::Start(&mut *backend.borrow_mut(), &request);
+    let resource = RawResource::FromLoader(&transfer);
+    assert_eq!(resource.Identity(), transfer.Identity());
+    assert_eq!(resource.Request().unwrap().url, request.url);
+    assert!(transfer.Poll());
+    assert!(!transfer
+        .StopForFetcher(|_| panic!("terminal load"))
+        .unwrap());
+    assert_eq!(resource.GetStatus(), ResourceLoadStatus::kComplete);
+
+    let mut pending = ResourceLoader::Start(&mut *backend.borrow_mut(), &request);
+    let handle = RawResource::FromLoader(&pending);
+    let retired = Rc::new(Cell::new(None));
+    let client: Rc<dyn ResourceCancellationClient> = Rc::new(Client(retired.clone()));
+    handle.RegisterCancellationClient(&client);
+    assert!(pending.StopForFetcher(|id| retired.set(Some(id))).unwrap());
+    assert_eq!(handle.GetStatus(), ResourceLoadStatus::kCancelled);
+    assert_eq!(retired.get(), None);
+    assert!(!pending
+        .StopForFetcher(|_| panic!("double retirement"))
+        .unwrap());
+    assert_eq!(drops.get(), 2);
+}
+
+#[test]
+fn text_track_binds_before_failure_and_delivers_each_terminal_state_once() {
+    use loader::fetch::{
+        DocumentRequestOrigin, FrameFetchSecurity, ResourceLoadStatus, TextTrackResourceClient,
+    };
+    use loader::network::{FetchCredentialsMode, FetchMode, FetchRedirectMode};
+    use weborigin::content_security_policy::{CSPRequestContext, CSPWorld};
+
+    #[derive(Default)]
+    struct Track {
+        data: RefCell<Vec<(u64, Vec<u8>)>>,
+        finished: RefCell<Vec<(u64, bool)>>,
+    }
+    impl TextTrackResourceClient for Track {
+        fn DataReceived(&self, id: u64, data: &[u8]) {
+            self.data.borrow_mut().push((id, data.to_vec()));
+        }
+        fn NotifyFinished(&self, id: u64, error: bool) {
+            self.finished.borrow_mut().push((id, error));
+        }
+    }
+
+    let url = "https://page.test/captions.vtt";
+    let (backend, drops) = backend(
+        Ok(URLResponse {
+            final_url: url.into(),
+            status_code: 200,
+            body: b"WEBVTT\n\n".to_vec(),
+            ..Default::default()
+        }),
+        1,
+    );
+    let (resources, owner) = fetcher_with_document(backend.clone());
+    let track = Rc::new(Track::default());
+    let client: Rc<dyn TextTrackResourceClient> = track.clone();
+    let start = |mode| {
+        let options = {
+            let owner = owner.borrow();
+            let doc = owner.GetDocument();
+            RawResourceFetchOptions {
+                security: FrameFetchSecurity(doc),
+                context: CSPRequestContext::Track,
+                world: CSPWorld::Main,
+                requestor_origin: DocumentRequestOrigin(doc),
+                mode,
+                credentials: FetchCredentialsMode::SameOrigin,
+                redirect: FetchRedirectMode::Follow,
+            }
+        };
+        resources.FetchTextTrack(
+            URLRequest {
+                url: url.into(),
+                ..Default::default()
+            },
+            options,
+            Rc::downgrade(&client),
+        )
+    };
+    let loaded = start(FetchMode::SameOrigin);
+    assert_eq!(loaded.Request().destination, RequestDestination::kTrack);
+    assert!(resources.HasPendingRawResources());
+    assert_eq!(
+        (0..8)
+            .map(|_| resources.PollPendingRawResources())
+            .sum::<usize>(),
+        1
+    );
+    assert_eq!(loaded.Status(), ResourceLoadStatus::kComplete);
+    assert!(!resources.HasPendingRawResources());
+    assert_eq!(
+        *track.data.borrow(),
+        [(loaded.Identity(), b"WEBVTT\n\n".to_vec())]
+    );
+    assert_eq!(*track.finished.borrow(), [(loaded.Identity(), false)]);
+
+    let blocked = start(FetchMode::NoCors);
+    assert_eq!(blocked.Status(), ResourceLoadStatus::kFailed);
+    assert_eq!(track.finished.borrow().len(), 1);
+    blocked.FinishBlockedRequestAfterClientBinding();
+    blocked.FinishBlockedRequestAfterClientBinding();
+    resources.PollPendingRawResources();
+
+    let pending = start(FetchMode::Cors);
+    resources.StopFetching().unwrap();
+    resources.DetachDocumentFetchContext().unwrap();
+    assert_eq!(pending.Status(), ResourceLoadStatus::kCancelled);
+    assert!(!resources.HasPendingRawResources());
+    assert_eq!(backend.borrow().requests.borrow().len(), 2);
+    assert_eq!(drops.get(), 2);
+    assert_eq!(
+        *track.finished.borrow(),
+        [
+            (loaded.Identity(), false),
+            (blocked.Identity(), true),
+            (pending.Identity(), true),
+        ]
+    );
+}
+
+#[test]
+fn keepalive_stop_releases_quota_before_reentrant_ping_and_detaches_both() {
+    use loader::fetch::{RawResource, ResourceCancellationClient, ResourceLoadStatus};
+    use weborigin::content_security_policy::CSPWorld;
+
+    #[derive(Clone, Default)]
+    struct Network(Rc<Cell<usize>>);
+    impl URLLoader for Network {
+        fn Load(&mut self, _: &URLRequest) -> io::Result<Box<dyn URLLoadOperation>> {
+            panic!("must use native keepalive")
+        }
+        fn LoadKeepalive(&mut self, request: &URLRequest) -> io::Result<Box<dyn URLLoadOperation>> {
+            assert_eq!(request.body.len(), 65536);
+            Ok(Box::new(self.clone()))
+        }
+    }
+    impl URLLoadOperation for Network {
+        fn Poll(&mut self) -> io::Result<Option<URLResponse>> {
+            Ok(None)
+        }
+        fn DetachForKeepalive(&mut self) -> io::Result<()> {
+            self.0.set(self.0.get() + 1);
+            Ok(())
+        }
+    }
+    struct Ping {
+        resources: DocumentResourceFetcher,
+        owner: Rc<RefCell<DOM>>,
+        next: Cell<Option<RawResource>>,
+    }
+    impl Ping {
+        fn send(&self) -> RawResource {
+            crate::ping_loader::SendLinkAuditPing(
+                &self.resources,
+                self.owner.borrow().GetDocument(),
+                None,
+                URLRequest {
+                    url: "https://page.test/ping".into(),
+                    method: "POST".into(),
+                    body: vec![0; 65536],
+                    ..Default::default()
+                },
+                CSPWorld::Main,
+            )
+        }
+    }
+    impl ResourceCancellationClient for Ping {
+        fn ResourceCancelled(&self, _: u64, _: &URLRequest) {
+            assert!(self.next.replace(Some(self.send())).is_none());
+        }
+    }
+    let network = Network::default();
+    let (resources, owner) = fetcher_with_document(Rc::new(RefCell::new(network.clone())));
+    let ping = Rc::new(Ping {
+        resources,
+        owner,
+        next: Cell::new(None),
+    });
+    let first = ping.send();
+    assert_eq!(first.GetStatus(), ResourceLoadStatus::kLoading);
+    assert_eq!(ping.send().GetStatus(), ResourceLoadStatus::kFailed);
+    let client: Rc<dyn ResourceCancellationClient> = ping.clone();
+    first.RegisterCancellationClient(&client);
+    ping.resources.StopFetching().unwrap();
+    let next = ping.next.take().expect("synchronous cancellation");
+    assert_eq!(first.GetStatus(), ResourceLoadStatus::kCancelled);
+    assert_ne!(first.Identity(), next.Identity());
+    assert_eq!(next.GetStatus(), ResourceLoadStatus::kLoading);
+    assert_eq!(network.0.get(), 1);
+
+    ping.resources.DetachDocumentFetchContext().unwrap();
+    assert_eq!(next.GetStatus(), ResourceLoadStatus::kCancelled);
+    assert_eq!(network.0.get(), 2);
+    assert!(!ping.resources.HasPendingRawResources());
+    assert_eq!(ping.send().GetStatus(), ResourceLoadStatus::kFailed);
+}

@@ -9,9 +9,7 @@ use std::{
     collections::HashMap,
     io,
     rc::{Rc, Weak},
-    sync::{
-        atomic::Ordering,
-    },
+    sync::atomic::Ordering,
 };
 use loader_network::URLRequest;
 
@@ -228,42 +226,29 @@ impl ResourceFetcher {
             if !self.fetcher_loaders.Contains(&shared) {
                 continue;
             }
-            let mut loader = ResourceLoader::FromShared(shared.clone());
-            if loader.IsKeepalive()
-                && foundation::blink_features::KeepAliveInBrowserMigrationEnabled()
-            {
-                // Cancel the renderer loader while preserving the original
-                // browser-owned transfer. Failure means the required native
-                // keepalive producer did not implement its accepted contract.
-                loader.DetachForKeepalive()?;
-            } else if loader.IsKeepalive() {
-                loader.CancelKeepalive()?;
-            } else {
-                ResourceLoader::CancelShared(&shared);
-            }
-            if loader.Status() != ResourceLoadStatus::kCancelled {
-                continue;
-            }
-            let identity = loader.Identity();
-            let raw_load = self.raw_loads.borrow_mut().remove(&identity);
-            let was_raw = raw_load.is_some();
-            if let Some(load) = raw_load {
-                self.raw_inflight_bytes.set(
-                    self.raw_inflight_bytes
-                        .get()
-                        .checked_sub(load.bytes)
-                        .expect("original keepalive quota"),
-                );
-                if load.fetch.keepalive && !load.fetch.failed.swap(true, Ordering::AcqRel) {
-                    load.fetch.metrics.Record(
-                        load.fetch.context,
-                        loader_network::FetchKeepaliveRequestState::Failed,
-                        self.context.context_detached.load(Ordering::Acquire),
+            let mut loader = ResourceLoader::FromShared(shared);
+            let mut was_raw = false;
+            loader.StopForFetcher(|identity| {
+                let raw_load = self.raw_loads.borrow_mut().remove(&identity);
+                was_raw = raw_load.is_some();
+                if let Some(load) = raw_load {
+                    self.raw_inflight_bytes.set(
+                        self.raw_inflight_bytes
+                            .get()
+                            .checked_sub(load.bytes)
+                            .expect("original keepalive quota"),
                     );
+                    if load.fetch.keepalive && !load.fetch.failed.swap(true, Ordering::AcqRel) {
+                        load.fetch.metrics.Record(
+                            load.fetch.context,
+                            loader_network::FetchKeepaliveRequestState::Failed,
+                            self.context.context_detached.load(Ordering::Acquire),
+                        );
+                    }
                 }
-            }
+            })?;
             // FinishAsError precedes ResourceLoadObserver::DidFailLoading.
-            loader.NotifyCancellationClients();
+            let identity = loader.Identity();
             let observer = self.context.raw_observer.borrow().clone();
             if was_raw {
                 if let Some(observer) = observer {

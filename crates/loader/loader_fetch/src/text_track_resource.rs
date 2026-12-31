@@ -2,7 +2,7 @@
 //! Fetch/CORS transport, with RawResourceClient streaming and cancellation.
 use crate::{
     raw_resource::RawRequestKind, resource_loader::NextResourceLoadIdentity, RawResource,
-    ResourceFetcher, ResourceLoadStatus,
+    ResourceFetchContext, ResourceFetcher, ResourceLoadStatus,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -24,6 +24,59 @@ pub struct TextTrackResource {
     _blocked: Option<RawResource>,
 }
 impl TextTrackResource {
+    /// Admit and start the stream on the supplied Document's transport.
+    /// The fetch engine retains this resource, then schedules its first poll.
+    pub fn Start(
+        context: &ResourceFetchContext,
+        request: URLRequest,
+        client: Weak<dyn TextTrackResourceClient>,
+    ) -> Rc<Self> {
+        // ResourceFetcher::ResourceForBlockedRequest, cc:1144-1156, creates
+        // the original failed Resource and binds its client too. A policy
+        // rejection is not a null FetchTextTrack result or a direct track event.
+        let (id, request, stream, status, blocked_owner) =
+            match context.PrepareRawResourceRequest(request, RawRequestKind::TextTrack) {
+                Ok(request) => {
+                    let id = NextResourceLoadIdentity();
+                    let request = Arc::new(request);
+                    if let Some(observer) = context.raw_observer.borrow().clone() {
+                        observer.WillSendRequest(id, &request);
+                    }
+                    match context.loader.borrow_mut().LoadStream(&request) {
+                        Ok(stream) => (
+                            id,
+                            request,
+                            Some(stream),
+                            ResourceLoadStatus::kLoading,
+                            None,
+                        ),
+                        Err(_) => (id, request, None, ResourceLoadStatus::kFailed, None),
+                    }
+                }
+                Err(blocked) => {
+                    let id = blocked.Identity();
+                    let request = blocked
+                        .Request()
+                        .expect("blocked request retains its original ResourceRequest");
+                    let status = blocked.GetStatus();
+                    (id, request, None, status, Some(blocked))
+                }
+            };
+        let resource = Rc::new(TextTrackResource {
+            id,
+            request,
+            stream: RefCell::new(stream),
+            client,
+            status: Cell::new(status),
+            notified: Cell::new(false),
+            _blocked: blocked_owner,
+        });
+        if let Some(wake) = context.wake_callback.borrow().clone() {
+            resource.SetWakeCallback(wake);
+        }
+        resource
+    }
+
     pub fn Identity(&self) -> u64 {
         self.id
     }
@@ -48,13 +101,13 @@ impl TextTrackResource {
             self.status.set(ResourceLoadStatus::kCancelled);
         }
     }
-    pub(crate) fn CancelForFetcher(&self) {
+    pub fn CancelForFetcher(&self) {
         if self.status.get() == ResourceLoadStatus::kLoading {
             self.Cancel();
             self.NotifyFinished();
         }
     }
-    pub(crate) fn SetWakeCallback(&self, wake: URLWakeCallback) {
+    pub fn SetWakeCallback(&self, wake: URLWakeCallback) {
         if let Some(stream) = self.stream.borrow_mut().as_mut() {
             stream.SetWakeCallback(wake);
         }
@@ -67,7 +120,10 @@ impl TextTrackResource {
             }
         }
     }
-    fn Poll(&self) -> (bool, bool) {
+    /// Consume up to one record and return (terminal, made progress).
+    /// The engine releases its resource on terminal and requests another
+    /// turn on progress. A pending stream wakes through SetWakeCallback.
+    pub fn Poll(&self) -> (bool, bool) {
         if self.status.get() == ResourceLoadStatus::kCancelled {
             return (true, false);
         }
@@ -122,52 +178,10 @@ impl ResourceFetcher {
         let _request = crate::fetcher_lifecycle::RequestResourceScope::new(
             self.is_in_request_resource.clone(),
         );
-        // ResourceFetcher::ResourceForBlockedRequest, cc:1144-1156, creates
-        // the original failed Resource and binds its client too. A policy
-        // rejection is not a null FetchTextTrack result or a direct track event.
-        let (id, request, stream, status, blocked_owner) =
-            match self.PrepareRawResourceRequest(request, RawRequestKind::TextTrack) {
-                Ok(request) => {
-                    let id = NextResourceLoadIdentity();
-                    let request = Arc::new(request);
-                    if let Some(observer) = self.context.raw_observer.borrow().clone() {
-                        observer.WillSendRequest(id, &request);
-                    }
-                    match self.context.loader.borrow_mut().LoadStream(&request) {
-                        Ok(stream) => (
-                            id,
-                            request,
-                            Some(stream),
-                            ResourceLoadStatus::kLoading,
-                            None,
-                        ),
-                        Err(_) => (id, request, None, ResourceLoadStatus::kFailed, None),
-                    }
-                }
-                Err(blocked) => {
-                    let id = blocked.Identity();
-                    let request = blocked
-                        .Request()
-                        .expect("blocked request retains its original ResourceRequest");
-                    let status = blocked.GetStatus();
-                    (id, request, None, status, Some(blocked))
-                }
-            };
-        let resource = Rc::new(TextTrackResource {
-            id,
-            request,
-            stream: RefCell::new(stream),
-            client,
-            status: Cell::new(status),
-            notified: Cell::new(false),
-            _blocked: blocked_owner,
-        });
-        if let Some(wake) = self.context.wake_callback.borrow().clone() {
-            resource.SetWakeCallback(wake);
-        }
+        let resource = TextTrackResource::Start(&self.context, request, client);
         self.text_track_resources
             .borrow_mut()
-            .insert(id, resource.clone());
+            .insert(resource.Identity(), resource.clone());
         self.context.RequestWake();
         resource
     }

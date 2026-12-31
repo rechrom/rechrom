@@ -29,7 +29,8 @@ pub mod fetch {
         IResourceFetchEngine, ResourceFetchContext,
         AwaitResource, DecodedImageResource, DecodedVideoFrame,
         FetcherTaskRunner, ImageDownloads, RawResource, RawResourceObserver, RegisterEmbeddedImage,
-        RequireResponse, ResourceFetcher, ResourceLoadEventPolicy, ResourceMemoryDiagnostics,
+        RequireResponse, ResourceCancellationClient, ResourceFetcher, ResourceLoadEventPolicy,
+        ResourceLoader, ResourceLoadStatus, ResourceMemoryDiagnostics,
         ResourceTimingContext, ResourceTimingInfo, TextTrackResource, TextTrackResourceClient,
     };
 }
