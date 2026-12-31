@@ -637,6 +637,7 @@ unsafe fn interrupt_on_close(_: *mut JSRuntime, opaque: *mut c_void) -> i32 {
 }
 
 struct AgentOwner {
+    gc_target_bytes: Cell<usize>,
     termination: Option<Arc<AtomicBool>>,
     host_functions: MemoryAllocator,
     host_graph: MemoryAllocator,
@@ -658,7 +659,6 @@ struct EngineOwner {
     rt: *mut JSRuntime,
     ctx: *mut JSContext,
     callbacks: *mut CallbackState,
-    gc_target_bytes: Cell<usize>,
 }
 impl Drop for EngineOwner {
     fn drop(&mut self) {
@@ -1249,12 +1249,17 @@ impl Context {
     /// Reference counting still releases acyclic values immediately; only the
     /// stop-the-world cycle scan moves out of author callbacks.
     pub(super) fn defer_cycle_collection(&self) {
+        // Installing a child context must not raise the allocation target
+        // of an existing heap or postpone a collection already requested.
+        if self.owner.agent.gc_target_bytes.get() != usize::MAX {
+            return;
+        }
         unsafe { JS_SetGCThreshold(self.owner.rt, usize::MAX) };
         self.update_gc_target();
     }
 
     pub(super) fn cycle_collection_requested(&self) -> bool {
-        (unsafe { JS_GetAllocatedMemory(self.owner.rt) }) >= self.owner.gc_target_bytes.get()
+        (unsafe { JS_GetAllocatedMemory(self.owner.rt) }) >= self.owner.agent.gc_target_bytes.get()
     }
 
     pub(super) fn collect_cycles(&self) {
@@ -1266,7 +1271,7 @@ impl Context {
         let allocated = unsafe { JS_GetAllocatedMemory(self.owner.rt) };
         // Preserve QuickJS's post-GC 1.5x growth policy. The floor avoids
         // scheduling collection while a fresh realm installs its built-ins.
-        self.owner.gc_target_bytes.set(
+        self.owner.agent.gc_target_bytes.set(
             allocated
                 .saturating_add(allocated >> 1)
                 .max(8 * 1024 * 1024),
@@ -1363,6 +1368,7 @@ impl Context {
             JS_SetGlobalObjectExoticMethods(rt, ptr::addr_of!(GLOBAL_OBJECT_EXOTIC));
             let slot = Rc::new(RefCell::new(None));
             let agent = Rc::new(AgentOwner {
+                gc_target_bytes: Cell::new(usize::MAX),
                 termination,
                 host_graph: heap.as_ref().map(|a| a.child("HostGraph")).unwrap_or_default(),
                 host_functions: heap.as_ref().map(|a| a.child("HostFunctions")).unwrap_or_default(),
@@ -1450,7 +1456,6 @@ impl Context {
             rt,
             ctx,
             callbacks,
-            gc_target_bytes: Cell::new(usize::MAX),
         });
         (*callbacks).owner = Rc::downgrade(&owner);
         JS_SetContextOpaque(ctx, callbacks.cast());

@@ -354,6 +354,21 @@ impl Default for QuickJsJavaScriptRuntime {
     }
 }
 impl QuickJsJavaScriptRuntime {
+    // LocalWindowProxy::CreateContext (local_window_proxy.cc:320-336)
+    // creates contexts within the existing isolate. ThreadState registers
+    // GC callbacks once per isolate (thread_state.cc:139-153). JS_RunGC
+    // similarly traces every context of the runtime, including child frames.
+    fn for_each_agent_heap(&self, mut visit: impl FnMut(&Context)) {
+        let mut visited = std::collections::HashSet::new();
+        for realm in self.realms.borrow().iter() {
+            realm.WithImplementation::<QuickJsRealm, _>(|realm| {
+                if visited.insert(realm.context.AgentIdentity()) {
+                    visit(&realm.context);
+                }
+            });
+        }
+    }
+
     fn prepare_classic_script(
         &mut self,
         realm: &JavaScriptRealm,
@@ -2409,11 +2424,7 @@ impl JavaScriptRuntime for QuickJsJavaScriptRuntime {
     }
 
     fn CollectGarbage(&mut self) {
-        for realm in self.realms.borrow().iter() {
-            realm.WithImplementation::<QuickJsRealm, _>(|realm| {
-                realm.context.collect_cycles();
-            });
-        }
+        self.for_each_agent_heap(Context::collect_cycles);
     }
 
     fn MemoryDiagnostics(&self, realm: &JavaScriptRealm) -> Option<JavaScriptMemoryDiagnostics> {
@@ -5422,6 +5433,9 @@ mod tests {
             "test:shared-agent-checkpoint",
         );
         assert!(result.Succeeded(), "{:?}", result.exception);
+        let mut visits = 0;
+        runtime.for_each_agent_heap(|_| visits += 1);
+        assert_eq!(visits, 1, "a child frame shares its parent's heap");
         runtime.CollectGarbage();
         let result = runtime.Evaluate(
             child.borrow().as_ref().unwrap(),
