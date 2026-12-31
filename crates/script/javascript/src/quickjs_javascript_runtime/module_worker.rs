@@ -335,22 +335,27 @@ unsafe fn compile_source(request: &Request) -> Outcome {
     let Ok(name) = CString::new(request.name.as_bytes()) else {
         return Outcome::MainFallback;
     };
-    let module = JS_Eval(
-        ctx,
-        source.as_ptr().cast(),
-        request.source.len(),
-        name.as_ptr(),
-        JS_EVAL_FLAG_COMPILE_ONLY
-            | if request.module {
-                JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_HOST_NO_RESOLVE
-            } else {
-                JS_EVAL_TYPE_GLOBAL
-            },
-    );
+    let module = JS_WithCompileCancellation(ctx, &request.cancelled, || {
+        JS_Eval(
+            ctx,
+            source.as_ptr().cast(),
+            request.source.len(),
+            name.as_ptr(),
+            JS_EVAL_FLAG_COMPILE_ONLY
+                | if request.module {
+                    JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_HOST_NO_RESOLVE
+                } else {
+                    JS_EVAL_TYPE_GLOBAL
+                },
+        )
+    });
     if JS_IsException(module) != 0 {
         return Outcome::MainFallback;
     }
     let _module_owner = Module { ctx, value: module };
+    if request.cancelled.load(Ordering::Acquire) {
+        return Outcome::MainFallback;
+    }
     (|| {
         let Some(metadata) = JS_ExportCompiledSourceMetadata(ctx, module) else {
             return Outcome::MainFallback;
@@ -389,6 +394,37 @@ mod tests {
             self.execute(task)
         }
     }
+    #[test]
+    fn cancellation_stops_compilation_without_poisoning_the_next_script() {
+        unsafe {
+            let rt = JS_NewRuntime();
+            assert!(!rt.is_null());
+            let ctx = JS_NewContext(rt);
+            let _runtime = Runtime { rt, ctx };
+            assert!(!ctx.is_null());
+            let source = c"function f() { return 1; }";
+            let compile = || {
+                JS_Eval(
+                    ctx,
+                    source.as_ptr(),
+                    source.to_bytes().len(),
+                    c"cancel.js".as_ptr(),
+                    JS_EVAL_FLAG_COMPILE_ONLY | JS_EVAL_TYPE_GLOBAL,
+                )
+            };
+            let cancelled = Arc::new(AtomicBool::new(false));
+            let result = JS_WithCompileCancellation(ctx, &cancelled, || {
+                cancelled.store(true, Ordering::Release);
+                compile()
+            });
+            assert_ne!(JS_IsException(result), 0);
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            let next = compile();
+            assert_eq!(JS_IsException(next), 0);
+            JS_FreeValue(ctx, next);
+        }
+    }
+
     #[test]
     fn background_module_worker_uses_injected_executor_and_discards_cancelled_jobs() {
         let executor = Arc::new(Queued::default());

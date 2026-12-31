@@ -11697,7 +11697,9 @@ let mut vd_3: *mut JSVarDef = core::ptr::null_mut();
 let mut vd1_1: *mut JSBytecodeVarDef = core::ptr::null_mut();
 let mut i_1: i32 = 0;
 let mut cv: *mut JSClosureVar = core::ptr::null_mut();
-let mut vm_block: usize = 161;
+// A cancelled compiler owns fd just as on the ordinary failure path
+// (quickjs.c:36162). Release it and unlink it from its parent there.
+let mut vm_block: usize = if js_compile_cancelled(ctx) { 2 } else { 161 };
 loop { match vm_block {
 // C line ?
 0 => {

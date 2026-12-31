@@ -1,5 +1,41 @@
 // quickjs.c:31936..32104. Compiler function allocation and ownership. MIT.
 use super::*;
+use std::sync::{atomic::AtomicBool, Arc};
+
+type Compilation = (*mut JSContext, Arc<AtomicBool>);
+thread_local! {
+    static BACKGROUND_COMPILE: std::cell::RefCell<Option<Compilation>> = const { std::cell::RefCell::new(None) };
+}
+
+/// ResourceScriptStreamer::Cancel (script_streamer.cc:392-398,848-866)
+/// can retire an already running background parse. Keep the pending request
+/// local to this compilation, separate from author script interrupt polls.
+pub fn JS_WithCompileCancellation<T>(
+    ctx: *mut JSContext,
+    cancelled: &Arc<AtomicBool>,
+    compile: impl FnOnce() -> T,
+) -> T {
+    struct Restore(Option<Compilation>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            BACKGROUND_COMPILE.set(self.0.take());
+        }
+    }
+    let _restore = Restore(BACKGROUND_COMPILE.replace(Some((ctx, cancelled.clone()))));
+    compile()
+}
+
+pub(crate) unsafe fn js_compile_cancelled(ctx: *mut JSContext) -> bool {
+    let cancelled = BACKGROUND_COMPILE.with_borrow(|active| {
+        active.as_ref().is_some_and(|(owner, flag)| {
+            *owner == ctx && flag.load(std::sync::atomic::Ordering::Acquire)
+        })
+    });
+    if cancelled {
+        JS_ThrowInterrupted(ctx);
+    }
+    cancelled
+}
 
 pub(crate) unsafe fn js_new_function_def(
     ctx: *mut JSContext,
@@ -10,6 +46,9 @@ pub(crate) unsafe fn js_new_function_def(
     source_ptr: *const u8,
     get_line_col_cache: *mut GetLineColCache,
 ) -> *mut JSFunctionDef {
+    if js_compile_cancelled(ctx) {
+        return ptr::null_mut();
+    }
     let fd = js_mallocz(ctx, size_of::<JSFunctionDef>()).cast::<JSFunctionDef>();
     if fd.is_null() {
         return ptr::null_mut();
