@@ -400,9 +400,24 @@ announced font loads and run Update again), plus `UpdateForElement` for a
 script-queried element (Element::EnsureComputedStyle). The output is read
 through `Query()` (a `style::queries::StyleQuery` view over the live
 engine). Outside `crates/style` code names only these doors, their values
-and the `style::{mutation, queries}` and value topics (`style::testing` in
+and the `style::{embedder, mutation, queries}` and value topics (`style::testing` in
 tests), and depends on no internal Style package; `tools/crate_ladder`
 (`style_three_doors`) enforces it and lists the remaining allowances.
+Assembly through `style::embedder` selects the required
+`IStyleInvalidationEngine` and the font components. Each new document
+shares these implementations and starts with fresh pending changes.
+`UpdateForStyleRequest` runs the selected invalidator after active sheets
+are synchronized, including on retries and element queries. It builds the
+ancestor paths from the selected subjects and retains control of commit
+and detach. The default `StyleInvalidationEngine` receives two required
+instances. It schedules attribute, non-subject `:has()` and pseudo-state
+batches for `IInvalidationTraversalEngine` and consumes the DOM marks once
+per traversal, even for an empty pending map. On incremental updates it
+dispatches document, media and shadow-scope rule changes together to
+`IRuleSetInvalidationEngine` after DOM changes. The child borrows the old
+and current sheet owners and adds subjects to the same dirty set. Both
+children receive document detach. Keep RuleSets, selector caches and
+writable DOM access private.
 Trace categories: `style_rules` (sheet and RuleSet work), `style_walk`
 (recalc traversal), `style_diff` (style difference) and `style_commit`
 (storing on the element) outlive their former packages so traces stay

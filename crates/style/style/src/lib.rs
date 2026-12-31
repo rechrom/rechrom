@@ -100,6 +100,18 @@ pub use style_sheet_projection::{
 pub use vision_deficiency::{CreateVisionDeficiencyFilterUrl, VisionDeficiency};
 
 pub mod document_style_engine;
+/// Instances and scoped inputs for assembling the built-in StyleEngine.
+pub mod embedder {
+    pub use crate::document_style_engine::invalidation_traversal::{
+        IInvalidationTraversalEngine, InvalidationTraversalContext, InvalidationTraversalEngine,
+    };
+    pub use crate::document_style_engine::rule_set_changes::{
+        IRuleSetInvalidationEngine, RuleSetInvalidationContext, RuleSetInvalidationEngine,
+    };
+    pub use crate::document_style_engine::assembly::{
+        IStyleInvalidationEngine, StyleComponents, StyleInvalidationContext, StyleInvalidationEngine,
+    };
+}
 pub use document_style_engine::{DocumentStyleEngine as StyleEngine, DocumentStyleError};
 /// The style half of a lifecycle update: what `StyleEngine::Update` reports to
 /// Layout and Paint (reattach / relayout / repaint). The value is the DOM's

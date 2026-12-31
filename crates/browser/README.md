@@ -188,6 +188,9 @@ The names below refer to the public exports of `browser`.
 | `IFrameLoaderEngine` | `FrameLoaderEngine` |
 | `IDocumentEngine` | `DocumentEngine` |
 | `IStyleEngine` | `StyleEngine` |
+| `IStyleInvalidationEngine` | `StyleInvalidationEngine` |
+| `IInvalidationTraversalEngine` | `InvalidationTraversalEngine` |
+| `IRuleSetInvalidationEngine` | `RuleSetInvalidationEngine` |
 | `ILayoutEngine` | `LayoutEngine` |
 | `IPaintEngine` | `PaintEngine` |
 | `IInteractionEngine` | `InteractionEngine` |
@@ -226,6 +229,46 @@ that Paint sees the resident layout handle and that Page returns the same
 Implementations still have to supply compatible fragments, cursors and
 other result types. Queries that compute lists can allocate, and mutating
 an artifact shared with an older frame can trigger copy-on-write.
+
+To change which elements need style recalc while keeping the document's
+style lifecycle, pass an `Rc<dyn browser::IStyleInvalidationEngine>` to
+`browser::StyleComponents::new(fonts, invalidation)` and pass the result to
+`browser::StyleEngine::with_components(&document.borrow(), components)`.
+`StyleEngine::new` and the font-only `StyleEngine::assemble` both select
+`StyleInvalidationEngine`.
+
+The same instance serves child frames and later navigations. Read pending
+changes from `StyleInvalidationContext::GetDocument()` during the call.
+Select elements with `SetNeedsStyleRecalc` or use `InvalidateAll` for a
+conservative pass. An implementation can also run the default invalidator
+first and add subjects. The document restricts element queries to missing
+ancestors and constructs the traversal paths once. Key any retained state
+by the document root handle and release it on `DidDetach`.
+
+The default invalidation base takes two required instances through
+`browser::StyleInvalidationEngine::new(traversal, rule_sets)`. Supply a
+`Box<dyn browser::IInvalidationTraversalEngine>` and a
+`Box<dyn browser::IRuleSetInvalidationEngine>`, then pass the result in an
+`Rc` to `StyleComponents::new`. Keep either built-in implementation by
+passing `Box::new(browser::InvalidationTraversalEngine)` or
+`Box::new(browser::RuleSetInvalidationEngine)`. The base forwards
+`DidDetach` to both. `StyleInvalidationEngine::default()` selects both
+built-ins through the same constructor.
+
+`InvalidationTraversalContext` borrows one live pending batch. Use
+`PendingNodes()` to identify sources, `MatchesDescendant` to test a candidate
+in its scope, and `SetNeedsStyleRecalc` or `SetNeedsSubtreeStyleRecalc` to
+mark elements. A limited walker can delegate batches it cannot handle to
+`InvalidationTraversalEngine` before marking elements. The parent collects
+the DOM marks once per batch, including direct marks with no pending sets.
+
+`RuleSetInvalidationContext` borrows the old and current sheet owners.
+`ChangedSheetSlots()` pairs them by position. Check `DocumentRulesChanged()`,
+`MediaRulesChanged()` and `ChangedTreeScopes()` even when no slot changed.
+The base calls this engine after DOM changes, including for shadow-only
+sheet changes. Use `SetNeedsStyleRecalc` for elements that gained or lost
+a match. For unsupported changes delegate to `RuleSetInvalidationEngine`
+or call `InvalidateAll()`. Earlier DOM marks survive either choice.
 
 Implement `ICompositorEngine::Composite` to consume the current artifact and the
 borrowed `FrameTarget`. A picture compositor can call `target.submit(frame)`

@@ -232,9 +232,8 @@ pub struct DocumentStyleEngine {
     pub(crate) cssom_document: Rc<crate::cssom_execution_context::DocumentCSSOMSource>,
     document: dom::Node,
     selectors: Rc<RefCell<SelectorDocumentState>>,
-    interaction_changed_nodes: HashSet<u64>,
-    interaction_changed_subtrees: HashSet<u64>,
-    interaction_invalidation_roots: PseudoTypeMap<HashSet<usize>>,
+    invalidation: Rc<dyn IStyleInvalidationEngine>,
+    interaction_invalidation: InteractionInvalidation,
     diagnostics: Vec<DocumentStyleError>,
     active_sheets: Arc<Vec<(Rc<CSSStyleSheet>, CascadeOrigin)>>,
     /// TreeScope owner aligned with `active_sheets`; UA entries have no
@@ -410,6 +409,7 @@ pub struct CustomPropertyMemoryDiagnostics {
 
 mod serialization_style_query_impl;
 
+pub(crate) mod assembly;
 mod commit;
 mod css_animations;
 mod cssom_source;
@@ -417,18 +417,23 @@ pub(crate) mod engine_lifecycle;
 mod doors;
 mod invalidate_style;
 mod invalidation;
+pub(crate) mod invalidation_traversal;
 mod queries;
 mod recalc;
 mod resolve;
+pub(crate) mod rule_set_changes;
 mod sheets;
 mod update_active_style;
 
+use assembly::*;
 use commit::*;
 use invalidate_style::*;
 use invalidation::*;
+use invalidation_traversal::*;
 use queries::*;
 pub use queries::{StyleQueries, StyleQuery};
 use recalc::*;
 use resolve::*;
+use rule_set_changes::*;
 use sheets::*;
 use update_active_style::*;

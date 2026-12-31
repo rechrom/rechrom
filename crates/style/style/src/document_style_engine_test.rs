@@ -1,4 +1,8 @@
-use crate::{media_queries::MediaValuesCachedData, StyleEngine};
+use crate::{
+    embedder::{IInvalidationTraversalEngine, IRuleSetInvalidationEngine},
+    media_queries::MediaValuesCachedData,
+    StyleEngine,
+};
 use foundation::{Color};
 use style_values::{EDisplay, EOverflow, EPosition};
 fn media() -> MediaValuesCachedData {
@@ -52,7 +56,8 @@ fn viewport_media_non_inherited_change_skips_unchanged_descendants() {
         "@media screen {h2{display:block}p{display:block}code{font-family:monospace}}",
         cssom::CSSUserAgentStyleSheetRole::kHTML,
     );
-    let mut engine = StyleEngine::new(&owner);
+    let batches = InvalidationBatches::default();
+    let mut engine = batches.engine(&owner);
     engine
         .UpdateWith(&mut owner, &wide, std::slice::from_ref(&ua))
         .unwrap();
@@ -65,9 +70,13 @@ fn viewport_media_non_inherited_change_skips_unchanged_descendants() {
         .filter(|style| unsafe { &*style.computed_style_owner.Get() }.HasViewportUnits())
         .count();
     assert_eq!(viewport_styles, 1);
+    assert!(batches.rules.borrow().is_empty(), "full recalc skips rule matching");
     engine
         .UpdateWith(&mut owner, &narrow, std::slice::from_ref(&ua))
         .unwrap();
+    let changes = batches.rules.take();
+    assert_eq!(changes.len(), 1);
+    assert!(changes[0].document && changes[0].media);
     let stats = &owner.GetDocument().StyleState().stats;
     assert!(
         stats.resolved_nodes <= 2,
@@ -906,6 +915,9 @@ fn internal_multi_select_focus_uses_canonical_option_owner() {
         focus_visible_element: Some(list_id),
         ..Default::default()
     };
+    // This fixture has no FocusController. Element::SetFocused stores
+    // the select's DOM focus separately from the active option (element.cc:8615).
+    owner.GetDocumentMut().StoreElementFocused(list, true);
     owner
         .GetDocumentMut()
         .SetOptionMultiSelectFocused(second, true);
@@ -995,6 +1007,52 @@ fn spatial_navigation_policy_rejects_unimplemented_enabled_mode() {
     ));
 }
 
+/// Record the inputs that each selected implementation receives, then
+/// exercise the production algorithms on the very same batch.
+#[derive(Clone, Default)]
+struct InvalidationBatches {
+    traversal: std::rc::Rc<std::cell::RefCell<Vec<Vec<dom::Node>>>>,
+    rules: std::rc::Rc<std::cell::RefCell<Vec<RuleSetBatch>>>,
+}
+
+struct RuleSetBatch {
+    document: bool,
+    media: bool,
+    scopes: Vec<dom::Node>,
+}
+
+impl IInvalidationTraversalEngine for InvalidationBatches {
+    fn Invalidate(&self, context: &mut crate::embedder::InvalidationTraversalContext<'_>) {
+        self.traversal.borrow_mut().push(context.PendingNodes().collect());
+        crate::embedder::InvalidationTraversalEngine.Invalidate(context);
+    }
+}
+
+impl IRuleSetInvalidationEngine for InvalidationBatches {
+    fn InvalidateForRuleSetChanges(&self, context: &mut crate::embedder::RuleSetInvalidationContext<'_>) {
+        self.rules.borrow_mut().push(RuleSetBatch {
+            document: context.DocumentRulesChanged(),
+            media: context.MediaRulesChanged(),
+            scopes: context.ChangedTreeScopes().collect(),
+        });
+        crate::embedder::RuleSetInvalidationEngine.InvalidateForRuleSetChanges(context);
+    }
+}
+
+impl InvalidationBatches {
+    fn engine(&self, owner: &dom::DOM) -> StyleEngine {
+        use crate::embedder::{StyleComponents, StyleInvalidationEngine};
+        let invalidation = StyleInvalidationEngine::new(
+            Box::new(self.clone()),
+            Box::new(self.clone()),
+        );
+        StyleEngine::with_components(
+            owner,
+            StyleComponents::new(Default::default(), std::rc::Rc::new(invalidation)),
+        )
+    }
+}
+
 #[test]
 fn hover_and_active_follow_flat_tree_chain_label_and_top_layer_boundary() {
     let _heap = foundation::LayoutHeapScope::new();
@@ -1005,7 +1063,7 @@ fn hover_and_active_follow_flat_tree_chain_label_and_top_layer_boundary() {
          <div id=top-parent><dialog id=dialog><span id=modal-hit>modal</span></dialog></div>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
-        "#outer:hover{opacity:.11} #label:hover{opacity:.12} #control:hover{opacity:.13}\
+        "#outer:hover #hit{width:42px} #outer:hover{opacity:.11} #label:hover{opacity:.12} #control:hover{opacity:.13}\
          #outer:active{opacity:.21} #label:active{opacity:.22} #control:active{opacity:.23}\
          #top-parent:hover{opacity:.31} #dialog:hover{opacity:.32} #modal-hit:hover{opacity:.33}",
     ));
@@ -1020,7 +1078,8 @@ fn hover_and_active_follow_flat_tree_chain_label_and_top_layer_boundary() {
     let hit_id = owner.GetDocument().ElementHandle(hit).unwrap();
     let modal_hit_id = owner.GetDocument().ElementHandle(modal_hit).unwrap();
     let opacity = |owner: &dom::DOM, element| unsafe { (&*pointer(owner, element)).Opacity() };
-    let mut engine = StyleEngine::new(&owner);
+    let batches = InvalidationBatches::default();
+    let mut engine = batches.engine(&owner);
 
     engine
         .SetUserInteractionState(
@@ -1037,6 +1096,8 @@ fn hover_and_active_follow_flat_tree_chain_label_and_top_layer_boundary() {
     assert_eq!(opacity(&owner, outer), 0.11);
     assert_eq!(opacity(&owner, label), 0.12);
     assert_eq!(opacity(&owner, control), 0.13);
+    assert_eq!(width(&owner, hit), 42.0);
+    assert!(batches.traversal.take().is_empty(), "full recalc skips traversal");
 
     engine
         .SetUserInteractionState(
@@ -1051,6 +1112,8 @@ fn hover_and_active_follow_flat_tree_chain_label_and_top_layer_boundary() {
     assert_eq!(opacity(&owner, top_parent), 1.0);
     assert_eq!(opacity(&owner, dialog), 0.32);
     assert_eq!(opacity(&owner, modal_hit), 0.33);
+    assert!(batches.traversal.take().iter().flatten().any(|&node| node == owner.GetDocument().NodeHandle(outer)));
+    assert!(unsafe { &*pointer(&owner, hit) }.Width().IsAuto());
 
     engine
         .SetUserInteractionState(
@@ -3434,7 +3497,8 @@ fn incremental_sheet_replacement_and_removal_invalidate_old_and_new_targets() {
     let first = node(&owner, "first");
     let second = node(&owner, "second");
     let unrelated = node(&owner, "unrelated");
-    let mut engine = StyleEngine::new(&owner);
+    let batches = InvalidationBatches::default();
+    let mut engine = batches.engine(&owner);
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let full = owner.GetDocument().StyleState().stats.resolved_nodes;
     let unrelated_pointer = pointer(&owner, unrelated);
@@ -3452,6 +3516,14 @@ fn incremental_sheet_replacement_and_removal_invalidate_old_and_new_targets() {
     assert!(unsafe { &*pointer(&owner, second) }.Width().IsAuto());
     assert_eq!(owner.GetDocument().StyleState().stats.resolved_nodes, 1);
     assert_eq!(pointer(&owner, unrelated), unrelated_pointer);
+
+    assert!(batches.traversal.take().is_empty(), "sheet changes use rule-set invalidation");
+    let changes = batches.rules.take();
+    assert_eq!(changes.len(), 2, "one replacement and one removal");
+    for batch in changes {
+        assert!(batch.document && !batch.media);
+        assert_eq!(batch.scopes, [owner.GetDocument().RootHandle()]);
+    }
 
     // Appending a sheet must preserve old matches in an unchanged sheet.
     // A later batch can remove it and change its ancestor selector together.
@@ -3527,6 +3599,25 @@ fn incremental_append_and_reverse_position_invalidation_preserve_other_branches(
 
 #[test]
 fn incremental_explicit_inheritance_and_display_suppression_follow_parent_changes() {
+    use crate::embedder::{
+        IStyleInvalidationEngine, StyleComponents, StyleInvalidationContext, StyleInvalidationEngine,
+    };
+    use std::{cell::Cell, rc::Rc};
+
+    // A broad result must still respect an element query's missing ancestor
+    // chain. Cached reads must not call the injected engine again.
+    struct ObserveEnsure(Cell<usize>, StyleInvalidationEngine);
+    impl IStyleInvalidationEngine for ObserveEnsure {
+        fn InvalidateStyle(&self, context: &mut StyleInvalidationContext<'_>) {
+            if context.EnsureTarget().is_some() {
+                self.0.set(self.0.get() + 1);
+                context.InvalidateAll();
+            } else {
+                self.1.InvalidateStyle(context);
+            }
+        }
+    }
+
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner = html_parser::html_parser::ParseHTML(
         "<html><body><div id=parent style='opacity:.1;display:none'><span id=child style='opacity:inherit'><b id=grandchild style='opacity:inherit'></b></span></div><section id=unrelated><b></b><b></b></section></body></html>",
@@ -3535,7 +3626,11 @@ fn incremental_explicit_inheritance_and_display_suppression_follow_parent_change
     let child = node(&owner, "child");
     let grandchild = node(&owner, "grandchild");
     let unrelated = node(&owner, "unrelated");
-    let mut engine = StyleEngine::new(&owner);
+    let invalidation = Rc::new(ObserveEnsure(Cell::new(0), StyleInvalidationEngine::default()));
+    let mut engine = StyleEngine::with_components(
+        &owner,
+        StyleComponents::new(Default::default(), invalidation.clone()),
+    );
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let unrelated_pointer = pointer(&owner, unrelated);
     assert!(owner.GetDocument().ResolvedStyleFor(parent).is_none());
@@ -3545,6 +3640,7 @@ fn incremental_explicit_inheritance_and_display_suppression_follow_parent_change
     engine
         .EnsureComputedStyle(&mut owner, &media(), &[], grandchild)
         .unwrap();
+    assert_eq!(invalidation.0.get(), 1);
     assert_eq!(owner.GetDocument().StyleState().stats.resolved_nodes, 3);
     for target in [parent, child, grandchild] {
         let resolved = owner.GetDocument().ResolvedStyleFor(target).unwrap();
@@ -3560,6 +3656,7 @@ fn incremental_explicit_inheritance_and_display_suppression_follow_parent_change
     engine
         .EnsureComputedStyle(&mut owner, &media(), &[], grandchild)
         .unwrap();
+    assert_eq!(invalidation.0.get(), 1);
     assert_eq!(pointer(&owner, grandchild), cached);
     set_attribute(&mut owner, parent, "style", "opacity:.15;display:none");
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
@@ -3568,6 +3665,7 @@ fn incremental_explicit_inheritance_and_display_suppression_follow_parent_change
     engine
         .EnsureComputedStyle(&mut owner, &media(), &[], grandchild)
         .unwrap();
+    assert_eq!(invalidation.0.get(), 2);
     assert_eq!(unsafe { &*pointer(&owner, grandchild) }.Opacity(), 0.15);
     set_attribute(&mut owner, parent, "style", "opacity:.2;display:contents");
     let impact = engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
@@ -3695,7 +3793,8 @@ fn empty_state_keeps_self_invalidation_when_has_also_observes_it() {
     ));
     let container = node(&owner, "box");
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::new(&owner);
+    let batches = InvalidationBatches::default();
+    let mut engine = batches.engine(&owner);
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, container), 21.0);
     assert_eq!(width(&owner, target), 34.0);
@@ -3704,6 +3803,8 @@ fn empty_state_keeps_self_invalidation_when_has_also_observes_it() {
         .CreateElementDefault(dom::persistent_document::DOMNamespace::kHTML, "b".into());
     owner.GetDocumentMut().AppendChild(container, inserted);
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
+    assert!(batches.traversal.take().iter().any(Vec::is_empty));
+    assert!(!owner.GetDocument().NeedsStyleRecalc(container));
     for index in [container, target] {
         assert!(unsafe { &*pointer(&owner, index) }.Width().IsAuto());
     }
@@ -3726,12 +3827,15 @@ fn incremental_has_and_filtered_nth_selectors_track_mutated_selector_dependencie
     let first = node(&owner, "first");
     let second = node(&owner, "second");
     let unrelated = node(&owner, "unrelated");
-    let mut engine = StyleEngine::new(&owner);
+    let batches = InvalidationBatches::default();
+    let mut engine = batches.engine(&owner);
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(unsafe { &*pointer(&owner, second) }.Height().Pixels(), 17.0);
     let unrelated_pointer = pointer(&owner, unrelated);
     set_attribute(&mut owner, first, "class", "active");
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
+    let anchor = owner.GetDocument().NodeHandle(host);
+    assert!(batches.traversal.take().iter().any(|batch| batch.contains(&anchor)));
     assert_eq!(width(&owner, host), 25.0);
     assert_eq!(unsafe { &*pointer(&owner, second) }.Opacity(), 0.41);
     assert!(unsafe { &*pointer(&owner, second) }.Height().IsAuto());
@@ -3751,6 +3855,7 @@ fn incremental_has_and_filtered_nth_selectors_track_mutated_selector_dependencie
     owner.GetDocumentMut().Remove(probe);
     set_attribute(&mut owner, first, "class", "selected");
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
+    assert!(batches.traversal.take().iter().any(|batch| batch.contains(&anchor)));
     assert_eq!(unsafe { &*pointer(&owner, second) }.Opacity(), 1.0);
     assert_eq!(pointer(&owner, unrelated), unrelated_pointer);
 }
@@ -4587,7 +4692,8 @@ fn shadow_sheet_change_preserves_unrelated_document_dependency_proofs() {
     let shadow = owner
         .GetDocumentMut()
         .AttachShadowRoot(host, dom::persistent_document::DOMShadowRootMode::kOpen);
-    let mut engine = StyleEngine::new(&owner);
+    let batches = InvalidationBatches::default();
+    let mut engine = batches.engine(&owner);
 
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let unrelated_style = owner.GetDocument().ResolvedStyleHandle(unrelated).unwrap();
@@ -4601,8 +4707,19 @@ fn shadow_sheet_change_preserves_unrelated_document_dependency_proofs() {
         .unwrap();
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 
+    let changes = batches.rules.take();
+    assert_eq!(changes.len(), 1);
+    assert!(!changes[0].document && !changes[0].media);
+    assert_eq!(changes[0].scopes, [owner.GetDocument().NodeHandle(shadow)]);
+    assert_eq!(unsafe { &*pointer(&owner, host) }.Height().Pixels(), 19.0);
+    assert!(std::sync::Arc::ptr_eq(
+        &unrelated_style,
+        &owner.GetDocument().ResolvedStyleHandle(unrelated).unwrap()
+    ));
+
     set_attribute(&mut owner, parent, "style", "--size:47px;--tone:blue");
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
+    assert!(batches.rules.borrow().is_empty(), "inline changes keep the active rules");
     assert_eq!(width(&owner, consumer), 47.0);
     assert!(std::sync::Arc::ptr_eq(
         &unrelated_style,

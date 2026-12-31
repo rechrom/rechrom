@@ -169,21 +169,32 @@ impl DocumentStyleEngine {
         let scoped_sheets =
             ScopedSheetLists(document, active_sheets.as_slice(), active_sheet_scopes.as_slice());
         drop(global_invalidation);
-        let invalidation = self.InvalidateStyle(
+        // cpp: style_engine.cc:2448-2454,4195-4238. Use the same instance for
+        // a normal pass, an EnsureComputedStyle request and a font retry.
+        let mut context = StyleInvalidationContext {
             document,
-            media,
-            environment_variables,
+            active: &active,
             ensure_target,
-            &active,
-            &scoped_sheets,
-        );
+            active_sheets: &self.active_sheets,
+            active_sheet_scopes: &self.active_sheet_scopes,
+            translated_rule_sets: &self.translated_rule_sets,
+            typed_sheets: &self.typed_sheets,
+            selectors: &self.selectors,
+            interaction: &mut self.interaction_invalidation,
+            matches: &mut self.matches,
+            viewport_dependent_elements: &mut self.viewport_dependent_elements,
+            container_dependencies: &mut self.container_dependencies,
+            dirty: HashSet::new(),
+            incremental_style_candidates: HashSet::new(),
+            animation_style_changes: HashSet::new(),
+        };
+        self.invalidation.InvalidateStyle(&mut context);
+        let invalidation = context.Finish();
         if invalidation.visit.is_empty() {
             if let Some(dependencies) = self.container_dependencies.first_mut() {
                 dependencies.invalidated.clear();
             }
-            self.interaction_changed_nodes.clear();
-            self.interaction_changed_subtrees.clear();
-            self.interaction_invalidation_roots.clear();
+            self.interaction_invalidation.clear();
             self.sheet_revision = Some(active.revision);
             self.active_sheets = active.active_sheets;
             self.active_sheet_scopes = active.active_sheet_scopes;
@@ -2297,9 +2308,7 @@ impl DocumentStyleEngine {
         }
         self.matches.extend(pending_matches);
         self.custom_properties.extend(pending_custom_properties);
-        self.interaction_changed_nodes.clear();
-        self.interaction_changed_subtrees.clear();
-        self.interaction_invalidation_roots.clear();
+        self.interaction_invalidation.clear();
         if let Some(dependencies) = self.container_dependencies.first_mut() {
             dependencies.invalidated.clear();
             for (index, dependent) in pending_container_dependencies {

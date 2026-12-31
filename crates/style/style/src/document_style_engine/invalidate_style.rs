@@ -21,32 +21,29 @@ pub(super) struct StyleInvalidation {
     pub(super) animation_style_changes: HashSet<usize>,
 }
 
-impl DocumentStyleEngine {
+impl InteractionInvalidation {
     // Element::CheckForEmptyStyleChange (element.cc:8029-8042) schedules
     // kPseudoEmpty on the parent. The compiled sets decide whether the
     // parent itself, its descendants or following siblings need recalc.
     fn ScheduleEmptyStateChange(&mut self, parent: usize) {
         let pseudo = PseudoType::kPseudoEmpty;
-        self.interaction_invalidation_roots
+        self.roots
             .get_or_insert_with(pseudo, HashSet::new)
             .insert(parent);
     }
+}
 
-    /// cpp: style_engine.cc:2448-2454 StyleEngine::InvalidateStyle, called from
-    /// UpdateStyleAndLayoutTree after UpdateActiveStyle.
-    pub(super) fn InvalidateStyle(
-        &mut self,
-        document: &Document,
-        media: &MediaValuesCachedData,
-        environment_variables: Option<&dyn EnvironmentVariableResolver>,
-        ensure_target: Option<usize>,
-        active: &ActiveStyleUpdate,
-        scoped_sheets: &HashMap<usize, Vec<(&CSSStyleSheet, CascadeOrigin)>>,
-    ) -> StyleInvalidation {
+impl IStyleInvalidationEngine for StyleInvalidationEngine {
+    fn DidDetach(&self, document: dom::Node) {
+        self.traversal.DidDetach(document);
+        self.rule_sets.DidDetach(document);
+    }
+
+    fn InvalidateStyle(&self, context: &mut StyleInvalidationContext<'_>) {
+        let document = context.document;
+        let active = context.active;
         let &ActiveStyleUpdate {
             ref active_sheets,
-            ref active_sheet_scopes,
-            ua_unchanged,
             viewport_only_environment_change,
             ref old_rule_sets,
             font_features_changed,
@@ -56,12 +53,6 @@ impl DocumentStyleEngine {
             environment_changed,
             all_dirty,
             ref sheet_changes,
-            media_rule_sets_changed,
-            rule_sets_changed,
-            ref changed_tree_scopes,
-            document_sheets_changed,
-            rule_set_invalidation_context_unchanged,
-            signature_non_rule_context_unchanged,
             signature_context_unchanged,
             ordinary_signature_complete,
             ref dependencies,
@@ -92,9 +83,9 @@ impl DocumentStyleEngine {
                 // consumed viewport units. Media queries whose truth value did
                 // not change keep their RuleSet and unrelated ComputedStyles.
                 // Layout still receives the new containing-block constraint.
-                self.viewport_dependent_elements
+                context.viewport_dependent_elements
                     .retain(|&index| ConnectedElement(document, index));
-                dirty.extend(self.viewport_dependent_elements.iter().copied());
+                dirty.extend(context.viewport_dependent_elements.iter().copied());
             }
             let state = document.StyleState();
             dirty.extend(state.detach_parent_recalc_roots.iter().copied());
@@ -195,7 +186,7 @@ impl DocumentStyleEngine {
                         // all compiled descendant/sibling/relational feature
                         // data on the existing pseudo-invalidation path below.
                         dirty.insert(index);
-                        self.PseudoStateChangedForElement(
+                        context.interaction.PseudoStateChangedForElement(
                             document,
                             document.Node(index).Id(),
                             PseudoType::kPseudoSelection,
@@ -203,17 +194,17 @@ impl DocumentStyleEngine {
                     }
                     StyleChange::Directionality(index) => {
                         dirty.insert(index);
-                        self.interaction_changed_nodes
+                        context.interaction.nodes
                             .insert(document.Node(index).Id());
-                        self.interaction_invalidation_roots
+                        context.interaction.roots
                             .get_or_insert_with(PseudoType::kPseudoDir, HashSet::new)
                             .insert(index);
                     }
                     StyleChange::Defined(index) => {
                         dirty.insert(index);
-                        self.interaction_changed_nodes
+                        context.interaction.nodes
                             .insert(document.Node(index).Id());
-                        self.interaction_invalidation_roots
+                        context.interaction.roots
                             .get_or_insert_with(PseudoType::kPseudoDefined, HashSet::new)
                             .insert(index);
                     }
@@ -226,16 +217,18 @@ impl DocumentStyleEngine {
                             if document.IsNodeDragged(index) {
                                 continue;
                             }
-                            let relational = self.selectors.borrow().ElementHasInvalidationFlag(
+                            let relational = context.selectors.borrow().ElementHasInvalidationFlag(
                                 index, crate::selector_checker::ElementInvalidationFlag::ChildrenOrSiblingsAffectedByDrag,
                             );
                             if !relational {
-                                self.interaction_changed_nodes
+                                context.interaction.nodes
                                     .insert(document.Node(index).Id());
                                 continue;
                             }
                         }
-                        self.RecordUserActionChange(
+                        context.interaction.RecordUserActionChange(
+                            context.selectors,
+                            context.translated_rule_sets,
                             document,
                             document.Node(index).Id(),
                             PseudoType::kPseudoDrag,
@@ -259,7 +252,13 @@ impl DocumentStyleEngine {
                                 PseudoType::kPseudoFocusWithin
                             }
                         };
-                        self.RecordUserActionChange(document, document.Node(index).Id(), pseudo);
+                        context.interaction.RecordUserActionChange(
+                            context.selectors,
+                            context.translated_rule_sets,
+                            document,
+                            document.Node(index).Id(),
+                            pseudo,
+                        );
                     }
                     StyleChange::ControlPseudo(index, state) => {
                         use dom::style_state::ControlPseudoState;
@@ -297,33 +296,33 @@ impl DocumentStyleEngine {
                             index = facts.originating_element;
                         }
                         dirty.insert(index);
-                        self.interaction_changed_nodes
+                        context.interaction.nodes
                             .insert(document.Node(index).Id());
-                        self.interaction_invalidation_roots
+                        context.interaction.roots
                             .get_or_insert_with(pseudo, HashSet::new)
                             .insert(index);
                     }
                     StyleChange::PlaceholderShown(index) => {
                         dirty.insert(index);
-                        self.interaction_changed_nodes
+                        context.interaction.nodes
                             .insert(document.Node(index).Id());
-                        self.interaction_invalidation_roots
+                        context.interaction.roots
                             .get_or_insert_with(PseudoType::kPseudoPlaceholderShown, HashSet::new)
                             .insert(index);
                     }
                     StyleChange::EmptyState(parent) => {
                         use crate::selector_checker::ElementInvalidationFlag as E;
-                        let empty = self
+                        let empty = context
                             .selectors
                             .borrow()
                             .ElementHasInvalidationFlag(parent, E::StyleAffectedByEmpty);
                         if empty {
-                            self.ScheduleEmptyStateChange(parent);
+                            context.interaction.ScheduleEmptyStateChange(parent);
                             if dependencies.has {
                                 let step = dirty.len();
                                 let fallback_step = candidates.len();
                                 self.InvalidateHasAncestors(
-                                    document,
+                                    context,
                                     parent,
                                     false,
                                     &mut dirty,
@@ -384,7 +383,7 @@ impl DocumentStyleEngine {
                             .is_some_and(|change| change.names.contains("href"))
                             && matches!(document.Node(index).Name(), "a" | "area" | "link")
                         {
-                            self.interaction_changed_nodes
+                            context.interaction.nodes
                                 .insert(document.Node(index).Id());
                             for pseudo in [
                                 PseudoType::kPseudoAnyLink,
@@ -392,7 +391,7 @@ impl DocumentStyleEngine {
                                 PseudoType::kPseudoLink,
                                 PseudoType::kPseudoVisited,
                             ] {
-                                self.interaction_invalidation_roots
+                                context.interaction.roots
                                     .get_or_insert_with(pseudo, HashSet::new)
                                     .insert(index);
                             }
@@ -403,7 +402,7 @@ impl DocumentStyleEngine {
                             attribute_invalidation_rules
                                 .get_or_init(|| {
                                     AttributeInvalidationRuleSets(
-                                        &self.translated_rule_sets,
+                                        context.translated_rule_sets,
                                         &active_sheets,
                                         old_rule_sets.as_deref(),
                                     )
@@ -412,7 +411,7 @@ impl DocumentStyleEngine {
                             &mut candidates,
                         ) {
                             self.InvalidateRelations(
-                                document,
+                                context,
                                 index,
                                 &dependencies,
                                 &mut candidates,
@@ -425,17 +424,17 @@ impl DocumentStyleEngine {
                                 attribute_invalidation_rules.get().and_then(|r| r.as_deref()),
                             )
                         {
-                            self.InvalidateHasForAttribute(document, index, &mut candidates);
+                            self.InvalidateHasForAttribute(context, index, &mut candidates);
                         }
                     }
                     StyleChange::Node(index) => {
                         dirty.insert(index);
                         InvalidateSlotAssignmentForNode(document, index, &mut dirty);
-                        self.InvalidateRelations(document, index, &dependencies, &mut candidates);
+                        self.InvalidateRelations(context, index, &dependencies, &mut candidates);
                     }
                     StyleChange::ExportParts(index) => {
                         dirty.insert(index);
-                        self.InvalidateRelations(document, index, &dependencies, &mut candidates);
+                        self.InvalidateRelations(context, index, &dependencies, &mut candidates);
                         // cpp: style_engine.cc:2041-2056. Blink schedules the
                         // global part invalidation set on the host. In this
                         // retained owner, that is the attached shadow subtree
@@ -462,7 +461,7 @@ impl DocumentStyleEngine {
                                 attribute_invalidation_rules
                                     .get_or_init(|| {
                                         AttributeInvalidationRuleSets(
-                                            &self.translated_rule_sets,
+                                            context.translated_rule_sets,
                                             &active_sheets,
                                             old_rule_sets.as_deref(),
                                         )
@@ -471,7 +470,7 @@ impl DocumentStyleEngine {
                                 &mut candidates,
                             ) {
                                 self.InvalidateRelations(
-                                    document,
+                                    context,
                                     index,
                                     &dependencies,
                                     &mut candidates,
@@ -493,7 +492,7 @@ impl DocumentStyleEngine {
                                 // gated by
                                 // RuleInvalidationData::NeedsHasInvalidationForAttribute.
                                 self.InvalidateHasForAttribute(
-                                    document,
+                                    context,
                                     index,
                                     &mut candidates,
                                 );
@@ -526,7 +525,7 @@ impl DocumentStyleEngine {
                         // false while the parent was still parsing
                         // (selector_checker.cc:2356-2496).
                         use crate::selector_checker::ContainerInvalidationFlag as C;
-                        let selectors = self.selectors.borrow();
+                        let selectors = context.selectors.borrow();
                         let affected = |flag| selectors.ContainerHasInvalidationFlag(parent, flag);
                         let backward = affected(C::ChildrenAffectedByBackwardPositionalRules);
                         let last = affected(C::ChildrenAffectedByLastChildRules);
@@ -557,7 +556,7 @@ impl DocumentStyleEngine {
                                 .rev()
                                 .find(|&&child| document.Node(child).Type() == DOMNodeType::kElement)
                                 .filter(|&&last_element| {
-                                    self.selectors.borrow().ElementHasInvalidationFlag(
+                                    context.selectors.borrow().ElementHasInvalidationFlag(
                                         last_element,
                                         crate::selector_checker::ElementInvalidationFlag::AffectedByLastChildRules,
                                     )
@@ -578,7 +577,7 @@ impl DocumentStyleEngine {
                         use crate::selector_checker::{
                             ContainerInvalidationFlag as C, ElementInvalidationFlag as E,
                         };
-                        let selectors = self.selectors.borrow();
+                        let selectors = context.selectors.borrow();
                         let affected = |flag| selectors.ContainerHasInvalidationFlag(parent, flag);
                         let forward = affected(C::ChildrenAffectedByForwardPositionalRules);
                         let backward = affected(C::ChildrenAffectedByBackwardPositionalRules);
@@ -590,12 +589,12 @@ impl DocumentStyleEngine {
                             selectors.ElementHasInvalidationFlag(parent, E::StyleAffectedByEmpty);
                         drop(selectors);
                         if empty {
-                            self.ScheduleEmptyStateChange(parent);
+                            context.interaction.ScheduleEmptyStateChange(parent);
                             children_sources[0] += 1;
                         }
                         InvalidateSlotAssignmentForChildren(document, parent, &mut dirty);
                         let element_flag = |element, flag| {
-                            self.selectors.borrow().ElementHasInvalidationFlag(element, flag)
+                            context.selectors.borrow().ElementHasInvalidationFlag(element, flag)
                         };
                         // The new first / last children whose
                         // Element::PseudoStateChanged(kPseudoFirstChild /
@@ -695,9 +694,9 @@ impl DocumentStyleEngine {
                         // sets on it, as for any other pseudo-state change.
                         for (element, pseudo) in child_position_changes {
                             let id = document.Node(element).Id();
-                            self.interaction_changed_nodes.insert(id);
+                            context.interaction.nodes.insert(id);
                             for pseudo in [pseudo, PseudoType::kPseudoOnlyChild] {
-                                self.interaction_invalidation_roots
+                                context.interaction.roots
                                     .get_or_insert_with(pseudo, HashSet::new)
                                     .insert(element);
                             }
@@ -741,13 +740,13 @@ impl DocumentStyleEngine {
                                 Some(false)
                             } else {
                                 self.HasInvalidationForChildrenChange(
-                                    document,
+                                    context,
                                     parent,
                                     state.has_changed_children.get(&parent),
                                     attribute_invalidation_rules
                                         .get_or_init(|| {
                                             AttributeInvalidationRuleSets(
-                                                &self.translated_rule_sets,
+                                                context.translated_rule_sets,
                                                 &active_sheets,
                                                 old_rule_sets.as_deref(),
                                             )
@@ -757,7 +756,7 @@ impl DocumentStyleEngine {
                             };
                             if let Some(pseudo_only) = pseudo_only {
                                 self.InvalidateHasAncestors(
-                                    document,
+                                    context,
                                     parent,
                                     pseudo_only,
                                     &mut dirty,
@@ -875,263 +874,10 @@ impl DocumentStyleEngine {
                 ],
             );
             drop(dom_invalidation);
-            // Rule-set invalidation checks both previously matched rules and
-            // current matches. The former survives simultaneous DOM mutations.
-            if rule_sets_changed && document_sheets_changed {
-                let mut changed_sheets_trace = browser_tracing::span(
-                    "style_invalidation",
-                    "StyleEngine.InvalidateChangedSheets",
-                );
-                let precise_changes = old_rule_sets.as_ref().and_then(|old_rules| {
-                    ChangedRuleSetSheetIdentities(
-                        &self.active_sheets,
-                        &active_sheets,
-                        old_rules,
-                        &self.translated_rule_sets,
-                    )
-                });
-                changed_sheets_trace.set("old_rule_sets", old_rule_sets.is_some() as u8 as f64);
-                changed_sheets_trace.set("precise_changes", precise_changes.is_some() as u8 as f64);
-                changed_sheets_trace.set(
-                    "changed_rule_sets",
-                    precise_changes.as_ref().map_or(0, HashSet::len) as f64,
-                );
-                changed_sheets_trace.set(
-                    "signature_context",
-                    signature_non_rule_context_unchanged as u8 as f64,
-                );
-                changed_sheets_trace.set(
-                    "rule_set_context",
-                    rule_set_invalidation_context_unchanged as u8 as f64,
-                );
-                changed_sheets_trace.set("ua_unchanged", ua_unchanged as u8 as f64);
-                let mut old_sheets_changed = false;
-                let mut old_highlight_pseudos = PseudoIdFlags::default();
-                let changed_rules = precise_changes.as_ref().and_then(|changed| {
-                    if !rule_set_invalidation_context_unchanged || !ua_unchanged {
-                        return None;
-                    }
-                    let mut rules = Vec::new();
-                    let mut media_diff_sheets = HashSet::new();
-                    for (position, (sheet, _)) in self.active_sheets.iter().enumerate() {
-                        if changed.contains(&(sheet.Identity(), sheet.Revision())) {
-                            let scope = self
-                                .active_sheet_scopes
-                                .get(position)
-                                .copied()
-                                .flatten()
-                                .unwrap_or_else(|| document.Root());
-                            let typed = sheet
-                                .ParsedBacking::<crate::parsed_style_sheet::ParsedStyleSheet>()
-                                .or_else(|| {
-                                    self.typed_sheets
-                                        .get(&(sheet.Identity(), sheet.Revision()))
-                                        .cloned()
-                                })?;
-                            if typed.HasFunctionsOrMixins() { return None; }
-                            let old = old_rule_sets.as_ref()?.get(position)?.as_ref()?;
-                            old_sheets_changed = true;
-                            // Highlights contribute originating-style metadata,
-                            // not ordinary transferred declarations/signatures.
-                            // Preserve that positive old-match evidence too.
-                            for data in old.AllRuleData() {
-                                for selector in data.Selector().SimpleSelectors() {
-                                    let pseudo = GetPseudoId(selector.GetPseudoType());
-                                    if layout_style::style::computed_style_constants::IsHighlightPseudoElement(pseudo) {
-                                        old_highlight_pseudos.Set(pseudo);
-                                    }
-                                }
-                            }
-                            let key = (sheet.Identity(), sheet.Revision());
-                            if media_rule_sets_changed {
-                                if let Some(current) = self.translated_rule_sets.get(&key) {
-                                    // cpp: RuleSetDiff::CreateDiffRuleset. A
-                                    // media change invalidates selectors that
-                                    // entered or left the active RuleSet, not
-                                    // every selector in the owning sheet.
-                                    let difference = RuleSetDifference(old, current);
-                                    // The media attribute on <style>/<link> is
-                                    // owner metadata, outside StyleSheetContents.
-                                    // Its truth-value can change while the
-                                    // retained RuleSet remains byte-for-byte
-                                    // identical. Chromium toggles that complete
-                                    // ActiveStyleSheet entry; use the owning
-                                    // RuleSet when the inner diff is empty.
-                                    rules.push((
-                                        scope,
-                                        if difference.RuleCount() == 0 {
-                                            old.clone()
-                                        } else {
-                                            difference
-                                        },
-                                    ));
-                                    media_diff_sheets.insert(key);
-                                    continue;
-                                }
-                            }
-                            rules.push((scope, old.clone()));
-                        }
-                    }
-                    for (position, (sheet, _)) in active_sheets.iter().enumerate() {
-                        let key = (sheet.Identity(), sheet.Revision());
-                        if changed.contains(&key) && !media_diff_sheets.contains(&key) {
-                            let scope = active_sheet_scopes
-                                .get(position)
-                                .copied()
-                                .flatten()
-                                .unwrap_or_else(|| document.Root());
-                            let typed = self.typed_sheets.get(&key)?;
-                            if typed.HasFunctionsOrMixins() { return None; }
-                            let ruleset = self.translated_rule_sets.get(&key)?;
-                            if !rules.iter().any(|(old_scope, old)| {
-                                *old_scope == scope && Rc::ptr_eq(old, ruleset)
-                            }) {
-                                rules.push((scope, ruleset.clone()));
-                            }
-                        }
-                    }
-                    Some(rules)
-                });
-                changed_sheets_trace.set("changed_rules", changed_rules.is_some() as u8 as f64);
-                changed_sheets_trace.set(
-                    "rule_sets",
-                    changed_rules.as_ref().map_or(0, Vec::len) as f64,
-                );
-                let dirty_before_changed_sheets = dirty.len();
-                let mut invalidated_count = 0usize;
-                let mut missing_old_match_count = 0usize;
-                // Blink runs ApplyRuleSetInvalidationForTreeScope in element
-                // traversal order and keeps SelectorFilter's ancestor stack in
-                // step with that walk. Preserve the same order here; iterating
-                // a HashSet rebuilds the ancestor filter for almost every node.
-                let elements = ConnectedElements(document).collect::<Vec<_>>();
-                let invalidated = changed_rules.as_ref().and_then(|rules| {
-                    // ApplyRuleSetChanges is scoped. A shadow sheet containing
-                    // :host, ::slotted or another tree-scope selector cannot be
-                    // checked by the document-scope invalidator, but it also
-                    // cannot justify invalidating the entire document. Keep the
-                    // precise production matcher for document rules and confine
-                    // the compatibility fallback to each changed shadow scope.
-                    let document_root = document.Root();
-                    let document_rules = rules
-                        .iter()
-                        .filter(|(scope, _)| *scope == document_root)
-                        .map(|(_, rules)| rules.clone())
-                        .collect::<Vec<_>>();
-                    let shadow_scopes = rules
-                        .iter()
-                        .filter_map(|(scope, _)| (*scope != document_root).then_some(*scope))
-                        .collect::<HashSet<_>>();
-                    changed_sheets_trace.set("shadow_fallback_scopes", shadow_scopes.len() as f64);
-                    let mut invalidated = if document_rules.is_empty() {
-                        HashSet::new()
-                    } else {
-                        crate::rule_set_invalidation::InvalidateRuleSets(
-                            &document_rules,
-                            document,
-                            &mut self.selectors.borrow_mut(),
-                            &elements
-                                .iter()
-                                .copied()
-                                .filter(|index| !dirty.contains(index))
-                                .collect::<Vec<_>>(),
-                        )?
-                    };
-                    InvalidateChangedTreeScopes(document, &shadow_scopes, &mut invalidated);
-                    Some(invalidated)
-                });
-                if let Some(invalidated) = invalidated {
-                    invalidated_count = invalidated.len();
-                    dirty.extend(invalidated);
-                    if old_sheets_changed {
-                        for &index in &elements {
-                            if dirty.contains(&index) {
-                                continue;
-                            }
-                            // The DOM adapter batches mutation facts. Losing a
-                            // current selector match cannot revoke a committed
-                            // old match, as mutation-time pending invalidation
-                            // already protects it in Blink. Missing provenance
-                            // must conservatively recalc; stable node IDs alone
-                            // never prove that an old rule did not apply.
-                            // An element with no committed ComputedStyle has
-                            // no old rule effects to retain. Chromium still
-                            // tests the changed RuleSets on that element, but
-                            // does not manufacture a recalc for missing style.
-                            let old_style = document.ResolvedStyleFor(index);
-                            // A pure viewport media change has no selector-state
-                            // mutation to preserve. The diff RuleSet above
-                            // tested both the entering and leaving rules against
-                            // every connected element, matching Blink's
-                            // ApplyRuleSetChanges path. A missing Rechrom
-                            // equality sidecar is therefore not evidence for a
-                            // recalc. Keep the conservative old-match fallback
-                            // only when DOM changes were batched with the rule
-                            // change and the current tree cannot prove the old
-                            // selector state by itself.
-                            let missing_old_match = (!media_rule_sets_changed
-                                || !document.StyleState().changes.is_empty())
-                                && old_style.is_some()
-                                && !self.matches.contains_key(&index);
-                            let old_highlight = old_style
-                                .and_then(|style| unsafe {
-                                    style.computed_style_owner.Get().as_ref()
-                                })
-                                .is_some_and(|style| {
-                                    style.HasAnyOfPseudoElementStyles(old_highlight_pseudos)
-                                });
-                            if missing_old_match || old_highlight {
-                                missing_old_match_count += usize::from(dirty.insert(index));
-                            }
-                        }
-                    }
-                } else {
-                    let mut fallback_trace = browser_tracing::span(
-                        "style_invalidation",
-                        "StyleEngine.InvalidateFallbackRules",
-                    );
-                    fallback_trace.set("elements", elements.len() as f64);
-                    // Production RuleSet invalidation is the only retained
-                    // selector-feature proof. If it cannot represent this
-                    // sheet change, schedule one conservative scope recalc.
-                    // A second complete old/new selector match before that
-                    // recalc has no Chromium counterpart and doubles the hot
-                    // path on late stylesheet arrival.
-                    fallback_trace.set("full_scope", 1.0);
-                    AddSubtree(document, document.Root(), &mut dirty);
-                    self.matches.clear();
-                }
-                changed_sheets_trace.set(
-                    "dirty_before_changed_sheets",
-                    dirty_before_changed_sheets as f64,
-                );
-                changed_sheets_trace.set("invalidated", invalidated_count as f64);
-                changed_sheets_trace.set(
-                    "missing_old_match_invalidated",
-                    missing_old_match_count as f64,
-                );
-                changed_sheets_trace.set("dirty_after_changed_sheets", dirty.len() as f64);
-                browser_tracing::instant(
-                    "style_invalidation",
-                    "StyleChangedSheetInvalidationOutcome",
-                    &[
-                        ("dirty_before", dirty_before_changed_sheets as f64),
-                        ("invalidated", invalidated_count as f64),
-                        (
-                            "missing_old_match_invalidated",
-                            missing_old_match_count as f64,
-                        ),
-                        ("dirty_after", dirty.len() as f64),
-                    ],
-                );
-            }
-            // cpp: style_engine.cc:3225-3231. A ShadowRoot sheet collection
-            // update invalidates its scoped subtree plus the exact elements
-            // reached through :host and ::slotted. Outer-scope ::part rules
-            // can reach into descendant shadow scopes, so a changed ancestor
-            // scope also visits those scoped subtrees.
-            InvalidateChangedTreeScopes(document, &changed_tree_scopes, &mut dirty);
-            for id in &self.interaction_changed_subtrees {
+            // Run after DOM invalidation so a simultaneous sheet replacement
+            // cannot discard targets selected using the previous RuleSets.
+            self.InvalidateForRuleSetChanges(context, &mut dirty);
+            for id in &context.interaction.subtrees {
                 if let Some(node) = document
                     .FindNodeById(*id)
                     .filter(|&node| ConnectedElement(document, node))
@@ -1141,8 +887,8 @@ impl DocumentStyleEngine {
             }
             // A relational pseudo can invalidate only siblings, with no
             // local style change on the element whose state changed.
-            if !self.interaction_changed_nodes.is_empty()
-                || !self.interaction_invalidation_roots.entries().is_empty()
+            if !context.interaction.nodes.is_empty()
+                || !context.interaction.roots.entries().is_empty()
             {
                 // RuleSet's compiled features select relational subjects.
                 // Local user-action state was compared through the production
@@ -1154,14 +900,14 @@ impl DocumentStyleEngine {
                 let mut pending =
                     crate::invalidation::pending_invalidations::PendingInvalidations::default();
                 for (sheet, _) in active_sheets.iter() {
-                    let Some(rules) = self
+                    let Some(rules) = context
                         .translated_rule_sets
                         .get(&(sheet.Identity(), sheet.Revision()))
                     else {
                         whole_scope = true;
                         continue;
                     };
-                    for (pseudo, roots) in self.interaction_invalidation_roots.entries() {
+                    for (pseudo, roots) in context.interaction.roots.entries() {
                         let Some(set) = rules.Features().pseudo_state_invalidation.get(pseudo)
                         else {
                             continue;
@@ -1232,21 +978,7 @@ impl DocumentStyleEngine {
                         );
                     }
                 }
-                {
-                    crate::invalidation::style_invalidator::StyleInvalidator::new(
-                        pending.GetPendingInvalidationMap(),
-                    )
-                    .Invalidate(document, document.DocumentElement());
-                    // The Node style bits the pass set on dom become this
-                    // recalc's candidates; taking them clears the bits.
-                    document.TakeStyleChanges(|index, change| {
-                        if change == dom::persistent_document::StyleChangeType::SubtreeStyleChange {
-                            AddSubtree(document, index, &mut candidates);
-                        } else {
-                            candidates.insert(index);
-                        }
-                    });
-                }
+                self.InvalidatePending(document, pending, &mut candidates);
                 let set_candidates = candidates.len() - candidates_before_interaction;
                 // Only a sheet without a RuleSet, a scoped pseudo-class or a
                 // selector neither set reaches (shadow part/slot, :has(),
@@ -1267,7 +999,7 @@ impl DocumentStyleEngine {
                 }
                 // Element's own computed style/control state must be refreshed
                 // even when its ordinary matched-rule signature is equal.
-                for &id in &self.interaction_changed_nodes {
+                for &id in &context.interaction.nodes {
                     if let Some(index) = document
                         .FindNodeById(id)
                         .filter(|&index| ConnectedElement(document, index))
@@ -1279,7 +1011,7 @@ impl DocumentStyleEngine {
                     // Attribute only this pass's own candidates: the running
                     // total also holds the DOM, sheet and :has candidates.
                     let mut pseudos = String::new();
-                    for (pseudo, _) in self.interaction_invalidation_roots.entries() {
+                    for (pseudo, _) in context.interaction.roots.entries() {
                         if !pseudos.is_empty() {
                             pseudos.push(',');
                         }
@@ -1301,7 +1033,7 @@ impl DocumentStyleEngine {
                                     - set_candidates) as f64,
                             ),
                             ("candidates", candidates.len() as f64),
-                            ("nodes", self.interaction_changed_nodes.len() as f64),
+                            ("nodes", context.interaction.nodes.len() as f64),
                         ],
                     );
                 }
@@ -1322,12 +1054,6 @@ impl DocumentStyleEngine {
             // Candidates now go straight to recalc; the resolver's
             // MatchedPropertiesCache and the style difference keep unchanged
             // styles cheap and invisible downstream.
-            let _ = (
-                media,
-                environment_variables,
-                scoped_sheets,
-                signature_non_rule_context_unchanged,
-            );
             for index in candidates {
                 // StyleInvalidator::CheckInvalidationSetsAgainstElement skips
                 // an element already marked for recalc
@@ -1343,7 +1069,7 @@ impl DocumentStyleEngine {
                 }
                 candidate_checks += 1;
                 incomplete_candidates += usize::from(
-                    self.matches
+                    context.matches
                         .get(&index)
                         .is_some_and(|signature| !signature.complete),
                 );
@@ -1364,7 +1090,7 @@ impl DocumentStyleEngine {
         // merely because a sheet contains @container. A size/state publication
         // starts at its owning container and reaches flat-tree descendants.
         let mut container_dependents = 0;
-        if let Some(dependencies) = self.container_dependencies.first_mut() {
+        if let Some(dependencies) = context.container_dependencies.first_mut() {
             let _container_invalidation = browser_tracing::span(
                 "style_invalidation",
                 "StyleEngine.InvalidateContainerDependents",
@@ -1401,7 +1127,7 @@ impl DocumentStyleEngine {
         // Element::SetNeedsAnimationStyleRecalc (element.cc:7349-7366): a
         // sampled element no other source dirtied recalcs as an animation
         // style change; the others recalc as ordinary changes.
-        let mut animation_style_changes = if css_animations::CSSAnimations::ENABLED {
+        let animation_style_changes = if css_animations::CSSAnimations::ENABLED {
             animation_dirty
                 .iter()
                 .copied()
@@ -1471,11 +1197,11 @@ impl DocumentStyleEngine {
                     ("dirty_elements", dirty.len() as f64),
                     (
                         "interaction_nodes",
-                        self.interaction_changed_nodes.len() as f64,
+                        context.interaction.nodes.len() as f64,
                     ),
                     (
                         "interaction_pseudos",
-                        self.interaction_invalidation_roots.entries().len() as f64,
+                        context.interaction.roots.entries().len() as f64,
                     ),
                     ("changes", state.changes.len() as f64),
                     (
@@ -1500,6 +1226,25 @@ impl DocumentStyleEngine {
                 ],
             );
         }
+        context.dirty = dirty;
+        context.incremental_style_candidates = incremental_style_candidates;
+        context.animation_style_changes = animation_style_changes;
+    }
+}
+
+impl StyleInvalidationContext<'_> {
+    // Element::EnsureComputedStyle (element.cc:10249-10346) restricts the
+    // request even when the chosen implementation invalidated every element.
+    // Build the ancestor paths exactly once for the final set of subjects.
+    pub(super) fn Finish(self) -> StyleInvalidation {
+        let Self {
+            document,
+            ensure_target,
+            mut dirty,
+            incremental_style_candidates,
+            mut animation_style_changes,
+            ..
+        } = self;
         let mut ensure_path = HashSet::new();
         if let Some(target) = ensure_target {
             let mut ancestor = Some(target);

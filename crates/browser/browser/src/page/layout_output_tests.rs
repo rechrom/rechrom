@@ -605,9 +605,26 @@ fn child_engines_share_fonts_but_own_their_trees() {
 
 #[test]
 fn document_page_styles_child_frames_without_begin_frames() {
+    // Exercise a complete replacement that never calls the built-in invalidator.
+    #[derive(Default)]
+    struct AllElements(RefCell<Vec<dom::Node>>);
+    impl crate::IStyleInvalidationEngine for AllElements {
+        fn InvalidateStyle(&self, context: &mut crate::StyleInvalidationContext<'_>) {
+            self.0.borrow_mut().push(context.GetDocument().RootHandle());
+            context.InvalidateAll();
+        }
+    }
+
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
-        let mut page = Page::new(PageConfig::new(&context, 320., 200., styled_engines())).unwrap();
+        let invalidation = Rc::new(AllElements::default());
+        let mut rendering = navigation_engines();
+        let style = crate::StyleEngine::with_components(
+            &rendering.document.borrow(),
+            crate::StyleComponents::new(Default::default(), invalidation.clone()),
+        );
+        rendering.style = Some(Rc::new(RefCell::new(style)));
+        let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
         page.Navigate("data:text/html,%3C!doctype%20html%3E%3Ciframe%20srcdoc=%22%3Ctitle%3Echild%3C/title%3E%3Cbody%20style='width:48px'%3E%22%3E%3C/iframe%3E").unwrap();
         for _ in 0..100 {
             page.RunTask().unwrap();
@@ -622,6 +639,8 @@ fn document_page_styles_child_frames_without_begin_frames() {
         assert!(child.layout.is_none());
         let owner = child.document.borrow();
         let tree = owner.GetDocument();
+        assert!(invalidation.0.borrow().contains(&page.Document().GetDocument().RootHandle()));
+        assert!(invalidation.0.borrow().contains(&tree.RootHandle()));
         assert_eq!(tree.Title(), "child");
         let body = (0..tree.NodeCount()).find(|&i| tree.Node(i).IsHTMLElement("body")).unwrap();
         let style = tree.ResolvedStyleFor(body).and_then(|s| s.ComputedStyle()).unwrap();

@@ -32,6 +32,11 @@ pub use font_engine::embedder::{
 };
 
 pub use style::{queries::IStyleEngine, StyleEngine};
+pub use style::embedder::{
+    IInvalidationTraversalEngine, InvalidationTraversalContext, InvalidationTraversalEngine,
+    IRuleSetInvalidationEngine, RuleSetInvalidationContext, RuleSetInvalidationEngine,
+    IStyleInvalidationEngine, StyleComponents, StyleInvalidationContext, StyleInvalidationEngine,
+};
 pub use layout::{lifecycle::ILayoutEngine, LayoutEngine};
 pub use paint::{queries::IPaintEngine, PaintEngine};
 pub use layerize::host::{assembly as layerization, ILayerizeEngine, LayerizeEngine};

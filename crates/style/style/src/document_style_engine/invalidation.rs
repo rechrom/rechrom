@@ -787,7 +787,22 @@ pub(super) fn ContainerConditionsMatch(
     })
 }
 
-impl DocumentStyleEngine {
+/// Recorded at mutation time and during the update. Recalc consumes the
+/// batch only on success, so retries see the same pending interaction.
+#[derive(Default)]
+pub(super) struct InteractionInvalidation {
+    pub(super) nodes: HashSet<u64>,
+    pub(super) subtrees: HashSet<u64>,
+    pub(super) roots: PseudoTypeMap<HashSet<usize>>,
+}
+
+impl InteractionInvalidation {
+    pub(super) fn clear(&mut self) {
+        self.nodes.clear();
+        self.subtrees.clear();
+        self.roots.clear();
+    }
+
     /// Production counterpart of StyleEngine::PseudoStateChangedForElement
     /// (style_engine.cc:1982-2021). The existing retained RuleSet/Pending-
     /// Invalidations stage consumes these roots with its compiled pseudo data.
@@ -803,8 +818,8 @@ impl DocumentStyleEngine {
         else {
             return;
         };
-        self.interaction_changed_nodes.insert(id);
-        self.interaction_invalidation_roots
+        self.nodes.insert(id);
+        self.roots
             .get_or_insert_with(pseudo, HashSet::new)
             .insert(index);
     }
@@ -815,6 +830,8 @@ impl DocumentStyleEngine {
     // a state change on an unrelated ancestor does not dirty the document.
     pub(super) fn RecordUserActionChange(
         &mut self,
+        selectors: &RefCell<SelectorDocumentState>,
+        rule_sets: &TrustedIdentityHashMap<(u64, u64), RetainedRuleSet>,
         document: &Document,
         id: u64,
         pseudo: PseudoType,
@@ -827,7 +844,7 @@ impl DocumentStyleEngine {
         let style = document
             .ResolvedStyleFor(index)
             .and_then(|style| unsafe { style.computed_style_owner.Get().as_ref() });
-        let selectors = self.selectors.borrow();
+        let selectors = selectors.borrow();
         let subject = selectors.SubjectMatchFlags(index);
         let (local, children, ancestors) = match pseudo {
             PseudoType::kPseudoHover => (
@@ -867,7 +884,7 @@ impl DocumentStyleEngine {
             _ => (true, None, None),
         };
         if local {
-            self.interaction_changed_nodes.insert(id);
+            self.nodes.insert(id);
             // Element::FocusStateChanged/FocusVisibleStateChanged/
             // FocusWithinStateChanged preserve kSubtreeStyleChange when the
             // same canonical style owns ::first-letter (element.cc:9065-9150).
@@ -882,7 +899,7 @@ impl DocumentStyleEngine {
                     layout_style::style::computed_style_constants::PseudoId::kPseudoIdFirstLetter,
                 )
             }) {
-                self.interaction_changed_subtrees.insert(id);
+                self.subtrees.insert(id);
             }
         }
         let relational = children
@@ -890,12 +907,11 @@ impl DocumentStyleEngine {
             .chain(ancestors)
             .any(|flag| selectors.ElementHasInvalidationFlag(index, flag));
         // Scope activation uses the separate compiled scope dependency owner.
-        let scoped = self
-            .translated_rule_sets
+        let scoped = rule_sets
             .values()
             .any(|rules| rules.Features().scope_pseudo_states.contains(&pseudo));
         if relational || scoped {
-            self.interaction_invalidation_roots
+            self.roots
                 .get_or_insert_with(pseudo, HashSet::new)
                 .insert(index);
         }
@@ -913,7 +929,9 @@ impl DocumentStyleEngine {
             );
         }
     }
+}
 
+impl StyleInvalidationEngine {
     // Source's invalidation traversal is separate from the style resolver.
     // Relations widen candidates; retained matched-rule signatures decide which
     // candidates need a cascade. This includes losing a selector match.
@@ -931,7 +949,6 @@ impl DocumentStyleEngine {
         use crate::invalidation::{
             invalidation_set::InvalidationLists,
         };
-        use dom::persistent_document::StyleChangeType;
         use style_sheets::rule_feature_set::AttributeInvalidationKey as Key;
         let Some(change) = document.StyleState().attribute_changes.get(&index) else {
             return false;
@@ -1013,19 +1030,7 @@ impl DocumentStyleEngine {
                 document,
             );
         }
-        crate::invalidation::style_invalidator::StyleInvalidator::new(
-            pending.GetPendingInvalidationMap(),
-        )
-        .Invalidate(document, document.DocumentElement());
-        // The Node style bits the pass set on dom become candidates;
-        // taking them clears the bits.
-        document.TakeStyleChanges(|index, change| {
-            if change == StyleChangeType::SubtreeStyleChange {
-                AddSubtree(document, index, candidates);
-            } else {
-                candidates.insert(index);
-            }
-        });
+        self.InvalidatePending(document, pending, candidates);
         true
     }
 
@@ -1074,11 +1079,12 @@ impl DocumentStyleEngine {
 
     pub(super) fn InvalidateRelations(
         &self,
-        document: &Document,
+        context: &StyleInvalidationContext<'_>,
         index: usize,
         dependencies: &SelectorDependencies,
         candidates: &mut HashSet<usize>,
     ) {
+        let document = context.document;
         let state = document.StyleState();
         let before = candidates.len();
         if dependencies.descendant && state.descendant_sensitive_nodes.contains(&index) {
@@ -1117,7 +1123,7 @@ impl DocumentStyleEngine {
             );
         }
         if dependencies.has {
-            self.InvalidateHasForAttribute(document, index, candidates);
+            self.InvalidateHasForAttribute(context, index, candidates);
         }
     }
 
@@ -1126,11 +1132,11 @@ impl DocumentStyleEngine {
     // 1708-1752). SelectorChecker retains the same ancestor and sibling flags.
     pub(super) fn InvalidateHasForAttribute(
         &self,
-        document: &Document,
+        context: &StyleInvalidationContext<'_>,
         changed: usize,
         candidates: &mut HashSet<usize>,
     ) {
-        self.InvalidateHasForAttributeInto(document, changed, candidates, None, false);
+        self.InvalidateHasForAttributeInto(context, changed, candidates, None, false);
     }
 
     /// InvalidateHasForAttribute writing the elements Chromium marks for
@@ -1141,17 +1147,19 @@ impl DocumentStyleEngine {
     /// SetForElementAffectedByPseudoInHas: StyleEngine::
     /// InvalidateElementAffectedByHas skips every element without the
     /// AffectedByPseudoInHas flag (style_engine.cc:1511-1517).
-    pub(super) fn InvalidateHasForAttributeInto(
+    fn InvalidateHasForAttributeInto(
         &self,
-        document: &Document,
+        context: &StyleInvalidationContext<'_>,
         changed: usize,
         candidates: &mut HashSet<usize>,
         mut fallback: Option<&mut HashSet<usize>>,
         pseudo_only: bool,
     ) {
+        let document = context.document;
         use crate::selector_checker::ElementInvalidationFlag as F;
-        let selectors = self.selectors.borrow();
-        let flag = |index, flag| selectors.ElementHasInvalidationFlag(index, flag);
+        // Release each selector borrow before invoking a supplied traversal.
+        let flag = |index, flag| context.selectors.borrow().ElementHasInvalidationFlag(index, flag);
+        let has_sibling_flags = |index| context.selectors.borrow().SiblingsAffectedByHasFlags(index) != 0;
         let previous = |index| {
             let parent = document.Node(index).Parent()?;
             let siblings = document.Node(parent).Children();
@@ -1173,7 +1181,7 @@ impl DocumentStyleEngine {
             None
         };
         let mut current = if to_parent { parent } else { None };
-        if selectors.SiblingsAffectedByHasFlags(changed) != 0 {
+        if has_sibling_flags(changed) {
             if let Some(sibling) = previous(changed) {
                 current = Some(sibling);
                 shadow_host = None;
@@ -1189,7 +1197,7 @@ impl DocumentStyleEngine {
                 candidates.insert(index);
             }
             if flag(index, F::AffectedByNonSubjectHas) {
-                self.InvalidateNonSubjectHasInto(document, index, candidates, fallback);
+                self.InvalidateNonSubjectHasInto(context, index, candidates, fallback);
             }
         };
         if flag(changed, F::AffectedByLogicalCombinationsInHas) {
@@ -1198,7 +1206,7 @@ impl DocumentStyleEngine {
         while let Some(index) = current {
             to_parent |= flag(index, F::AncestorsOrAncestorSiblingsAffectedByHas);
             invalidate(index, candidates, fallback.as_deref_mut());
-            if selectors.SiblingsAffectedByHasFlags(index) != 0 {
+            if has_sibling_flags(index) {
                 if let Some(sibling) = previous(index) {
                     current = Some(sibling);
                     continue;
@@ -1230,12 +1238,13 @@ impl DocumentStyleEngine {
     /// (PseudoHasInvalidationTraversalContext::SetForElementAffectedByPseudoInHas).
     pub(super) fn InvalidateHasAncestors(
         &self,
-        document: &Document,
+        context: &StyleInvalidationContext<'_>,
         index: usize,
         pseudo_only: bool,
         targets: &mut HashSet<usize>,
         fallback: &mut HashSet<usize>,
     ) {
+        let document = context.document;
         // cpp: StyleEngine::ScheduleInvalidationsForHasPseudoAffectedByInsertion
         // / ...ByRemoval (style_engine.cc). An inserted or removed child can
         // change the :has() state of only (a) the parent and its ancestors /
@@ -1251,7 +1260,7 @@ impl DocumentStyleEngine {
         if document.Node(index).Type() != DOMNodeType::kElement {
             return;
         }
-        let selectors = self.selectors.borrow();
+        let selectors = context.selectors.borrow();
         let skip_self = pseudo_only
             && !selectors.ElementHasInvalidationFlag(index, F::AffectedByPseudoInHas);
         let subject =
@@ -1273,10 +1282,10 @@ impl DocumentStyleEngine {
             targets.insert(index);
         }
         if non_subject {
-            self.InvalidateNonSubjectHasInto(document, index, targets, Some(&mut *fallback));
+            self.InvalidateNonSubjectHasInto(context, index, targets, Some(&mut *fallback));
         }
         self.InvalidateHasForAttributeInto(
-            document,
+            context,
             index,
             targets,
             Some(&mut *fallback),
@@ -1284,7 +1293,7 @@ impl DocumentStyleEngine {
         );
         for child in sibling_sources {
             self.InvalidateHasForAttributeInto(
-                document,
+                context,
                 child,
                 targets,
                 Some(&mut *fallback),
@@ -1363,11 +1372,12 @@ impl DocumentStyleEngine {
     /// limited to AffectedByPseudoInHas elements.
     pub(super) fn HasInvalidationForChildrenChange(
         &self,
-        document: &Document,
+        context: &StyleInvalidationContext<'_>,
         parent: usize,
         changed: Option<&Option<Vec<usize>>>,
         rule_sets: Option<&[RetainedRuleSet]>,
     ) -> Option<bool> {
+        let document = context.document;
         use crate::selector_checker::{
             ContainerInvalidationFlag as C, ElementInvalidationFlag as F,
         };
@@ -1382,7 +1392,7 @@ impl DocumentStyleEngine {
         if document.Node(parent).Type() != DOMNodeType::kElement {
             return Some(false);
         }
-        let selectors = self.selectors.borrow();
+        let selectors = context.selectors.borrow();
         // InsertionOrRemovalPossiblyAffectHasStateOfAncestorsOrAncestorSiblings
         // (style_engine.cc:1461-1472).
         let parent_affects = selectors
@@ -1493,32 +1503,22 @@ impl DocumentStyleEngine {
     // 1511-1543). Non-subject Has schedules the compiled kPseudoHas
     // descendant and sibling sets on the affected anchor, rather than
     // promoting the complete document to style recalc.
-    pub(super) fn InvalidateNonSubjectHas(
+    // Write document-wide fallbacks separately when requested.
+    fn InvalidateNonSubjectHasInto(
         &self,
-        document: &Document,
-        anchor: usize,
-        candidates: &mut HashSet<usize>,
-    ) {
-        self.InvalidateNonSubjectHasInto(document, anchor, candidates, None);
-    }
-
-    /// InvalidateNonSubjectHas with the document-wide fallback written to
-    /// allback when given (else to candidates).
-    pub(super) fn InvalidateNonSubjectHasInto(
-        &self,
-        document: &Document,
+        context: &StyleInvalidationContext<'_>,
         anchor: usize,
         candidates: &mut HashSet<usize>,
         fallback: Option<&mut HashSet<usize>>,
     ) {
+        let document = context.document;
         use crate::invalidation::{
             invalidation_set::InvalidationLists,
         };
-        use dom::persistent_document::StyleChangeType;
         let mut descendants = Vec::new();
         let mut siblings = Vec::new();
-        for (sheet_index, (sheet, _)) in self.active_sheets.iter().enumerate() {
-            let Some(rules) = self
+        for (sheet_index, (sheet, _)) in context.active_sheets.iter().enumerate() {
+            let Some(rules) = context
                 .translated_rule_sets
                 .get(&(sheet.Identity(), sheet.Revision()))
             else {
@@ -1586,21 +1586,11 @@ impl DocumentStyleEngine {
             anchor,
             document,
         );
-        crate::invalidation::style_invalidator::StyleInvalidator::new(
-            pending.GetPendingInvalidationMap(),
-        )
-        .Invalidate(document, document.DocumentElement());
-        // The Node style bits the pass set on dom become candidates;
-        // taking them clears the bits.
-        document.TakeStyleChanges(|index, change| {
-            if change == StyleChangeType::SubtreeStyleChange {
-                AddSubtree(document, index, candidates);
-            } else {
-                candidates.insert(index);
-            }
-        });
+        self.InvalidatePending(document, pending, candidates);
     }
+}
 
+impl DocumentStyleEngine {
     pub(super) fn BuildRuleCandidateIndex(
         &mut self,
         document: &Document,

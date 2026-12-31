@@ -319,13 +319,19 @@ impl DocumentStyleEngine {
     }
 
     pub fn new(owner: &DOM) -> Self {
-        Self::assemble(owner, Default::default())
+        Self::with_components(owner, StyleComponents::default())
     }
 
     /// Supply the font computations used by this document and its successors.
     /// Omitting measurement leaves the UA date/time editor's intrinsic size
     /// unset. Use the default components for a rendered browser.
     pub fn assemble(owner: &DOM, fonts: font_engine::embedder::StyleFontComponents) -> Self {
+        Self::with_components(owner, StyleComponents::new(fonts, Rc::new(StyleInvalidationEngine::default())))
+    }
+
+    /// Bind the selected algorithms to fresh document-local state.
+    pub fn with_components(owner: &DOM, components: StyleComponents) -> Self {
+        let StyleComponents { fonts, invalidation } = components;
         let cssom_document =
             Rc::new(crate::cssom_execution_context::DocumentCSSOMSource::default());
         let declarations = Rc::new(
@@ -339,9 +345,8 @@ impl DocumentStyleEngine {
             detached: false,
             cssom_document,
             selectors: Default::default(),
-            interaction_changed_nodes: HashSet::new(),
-            interaction_changed_subtrees: HashSet::new(),
-            interaction_invalidation_roots: Default::default(),
+            invalidation,
+            interaction_invalidation: Default::default(),
             diagnostics: vec![],
             active_sheets: Default::default(),
             active_sheet_scopes: Default::default(),
@@ -432,9 +437,7 @@ impl DocumentStyleEngine {
         self.sheet_revision = None;
         self.selectors = Default::default();
         // No pending invalidation/recalc/rebuild root survives detach.
-        self.interaction_changed_nodes = Default::default();
-        self.interaction_changed_subtrees = Default::default();
-        self.interaction_invalidation_roots = Default::default();
+        self.interaction_invalidation = Default::default();
         self.viewport_dependent_elements = Default::default();
         self.svg_style_elements = Default::default();
         self.container_states = Default::default();
@@ -453,6 +456,7 @@ impl DocumentStyleEngine {
         self.cssom_document.DidDetach();
         self.diagnostics = Default::default();
         self.detached = true;
+        self.invalidation.DidDetach(self.document);
     }
 
     pub(crate) fn EnsureAttached(&self) -> Result<(), DocumentStyleError> {
@@ -603,6 +607,16 @@ impl DocumentStyleEngine {
         &self.diagnostics
     }
 
+    fn RecordUserActionChange(&mut self, document: &Document, id: u64, pseudo: PseudoType) {
+        self.interaction_invalidation.RecordUserActionChange(
+            &self.selectors,
+            &self.translated_rule_sets,
+            document,
+            id,
+            pseudo,
+        );
+    }
+
     /// Publish the immutable interaction snapshot used by selector matching.
     /// Interaction owns transitions; the document retains matching dependency
     /// flags and schedules the corresponding local and relational invalidation.
@@ -627,7 +641,7 @@ impl DocumentStyleEngine {
                 .SetUserActionTargets(state.hover_element, state.active_element);
         }
         self.selectors.borrow_mut().interaction = state;
-        self.interaction_changed_nodes.extend(
+        self.interaction_invalidation.nodes.extend(
             [previous.focused_element, state.focused_element]
                 .into_iter()
                 .flatten()

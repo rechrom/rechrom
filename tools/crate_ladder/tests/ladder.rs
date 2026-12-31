@@ -1531,9 +1531,9 @@ fn check_facade_names(file: &Path, krate: &str, allowed: &dyn Fn(&str, bool) -> 
 const STYLE_DOORS: &[&str] = &["StyleEngine", "StyleUpdateResult", "DocumentStyleError", "PreferredColorScheme"];
 
 /// Topic modules of the `style` facade other engines may name: the
-/// `StyleMutation` input, the `StyleQuery` read view and value topics.
+/// assembly, the `StyleMutation` input, the `StyleQuery` read view and value topics.
 const STYLE_TOPICS: &[&str] =
-    &["mutation", "queries", "media_queries", "editing_style", "responsive_image", "cssom_rules"];
+    &["embedder", "mutation", "queries", "media_queries", "editing_style", "responsive_image", "cssom_rules"];
 
 /// Facade items outside crates still name directly. They predate the
 /// three doors; each moves under a topic (`style::mutation` /
