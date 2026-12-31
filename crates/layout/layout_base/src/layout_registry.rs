@@ -34,6 +34,10 @@ impl LayoutRegistry {
         }
 
         assert!(
+            paired(self.algorithms.multicol.as_deref(), self.objects.multicol.as_deref()),
+            "multicol layout and spanner invalidation must share the same engine"
+        );
+        assert!(
             paired(self.algorithms.fieldset.as_deref(), self.objects.fieldset.as_deref()),
             "fieldset algorithms and objects must share the same engine"
         );

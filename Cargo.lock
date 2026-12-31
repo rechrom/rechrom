@@ -657,6 +657,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d7b894f5411737b7867f4827955924d7c254fc9f4d91a6aad6b097804b1018b"
 
 [[package]]
+name = "column_content"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "layout_algo_block",
+ "layout_base",
+]
+
+[[package]]
 name = "combine"
 version = "4.6.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3171,7 +3180,6 @@ dependencies = [
  "intersection_observer",
  "layout_algo_block",
  "layout_algo_inline",
- "layout_algo_multicol",
  "layout_algo_svg",
  "layout_base",
  "layout_geometry",
@@ -3179,6 +3187,7 @@ dependencies = [
  "layout_style_paint",
  "list_markers",
  "memory_allocator",
+ "multicol_layout",
  "out_of_flow",
  "paint_input_types",
  "replaced_layout",
@@ -3215,18 +3224,6 @@ dependencies = [
  "layout_style",
  "style_values",
  "text_break",
-]
-
-[[package]]
-name = "layout_algo_multicol"
-version = "0.0.1"
-dependencies = [
- "foundation",
- "layout_algo_block",
- "layout_base",
- "layout_geometry",
- "layout_style",
- "style_values",
 ]
 
 [[package]]
@@ -3590,6 +3587,19 @@ checksum = "bb85c154ba489f01b25c0d36ae69a87e4a1c73a72631fc6c0eb6dde34a73e44b"
 dependencies = [
  "num-traits",
  "pxfm",
+]
+
+[[package]]
+name = "multicol_layout"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "column_content",
+ "foundation",
+ "layout_base",
+ "layout_geometry",
+ "layout_style",
+ "style_values",
 ]
 
 [[package]]

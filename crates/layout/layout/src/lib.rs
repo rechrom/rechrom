@@ -70,7 +70,7 @@ pub mod registry {
         exclusions::exclusion_space::ExclusionSpace,
         layout_algorithm_set::{
             BlockAlgorithm, BlockLayoutParams, BlockMeasureParams,
-            ILayoutAlgorithmEngine,
+            ILayoutAlgorithmEngine, IMulticolLayoutEngine,
             IInlineContainer, InlineChildLayoutContext, ParagraphScale,
             IBlockLayoutEngine, IInlineFormattingEngine, ITableLayoutEngine, IReplacedLayoutEngine,
             IGridLanesLayoutEngine, IMathMLLayoutEngine, IFragmentationEngine,
@@ -101,7 +101,7 @@ pub mod registry {
         map_coordinates_flags::MapCoordinatesFlags,
         layout_object_factory_set::{
             AnonymousLayoutBlockFactory, IAnonymousLayoutBlockFactory, ILayoutObjectFactory,
-            IAnonymousLayoutObjectFactory, IColumnSpannerEngine, ICustomLayoutObjectEngine,
+            IAnonymousLayoutObjectFactory, ICustomLayoutObjectEngine,
             IFieldsetLayoutEngine, IFlexLayoutEngine, IGridLayoutEngine, IInnerEditorLayout,
             IInlineLayoutObjectEngine, IOutOfFlowLayoutEngine, ISvgLayoutTree, ITableLayoutObjectEngine,
             TextFragmentSelectionFacts,
@@ -141,7 +141,7 @@ pub mod registry {
     };
     pub use layout_base::layout_registry::LayoutRegistry;
     pub use layout_algo_block::registration::Register as RegisterBlock;
-    pub use layout_algo_multicol::registration::Register as RegisterMulticol;
+    pub use multicol_layout::{ColumnContentEngine, MulticolLayoutEngine, Register as RegisterMulticol};
     pub use flex_layout::{Register as RegisterFlex, FlexLayoutEngine};
     pub use grid_layout::{Register as RegisterGrid, GridLayoutEngine};
     pub use table_layout::{Register as RegisterTable, TableLayoutEngine, TableRowEngine, TableSectionEngine};
@@ -555,6 +555,8 @@ pub struct LayoutOptions {
     pub intersection: Option<std::sync::Arc<dyn registry::ILayoutIntersectionEngine>>,
     /// None leaves only geometry. The default includes PrePaint publication.
     pub paint: Option<std::sync::Arc<dyn registry::ILayoutPaintEngine>>,
+    /// One multicol engine owns intrinsic widths, column layout and spanner invalidation.
+    pub multicol: Option<std::sync::Arc<dyn registry::IMulticolLayoutEngine>>,
     /// One instance creates flex boxes, measures them and lays them out.
     pub flex: Option<std::sync::Arc<dyn registry::IFlexLayoutEngine>>,
     /// One instance creates grid boxes, measures them and lays them out.
@@ -587,6 +589,7 @@ impl Default for LayoutOptions {
             scroll: Some(std::sync::Arc::new(registry::LayoutScrollEngine)),
             intersection: Some(std::sync::Arc::new(registry::LayoutIntersectionEngine)),
             paint: Some(std::sync::Arc::new(registry::LayoutPaintEngine::default())),
+            multicol: Some(std::sync::Arc::new(registry::MulticolLayoutEngine::default())),
             flex: Some(std::sync::Arc::new(registry::FlexLayoutEngine)),
             grid: Some(std::sync::Arc::new(registry::GridLayoutEngine)),
             #[cfg(feature = "inline_layout")]
@@ -614,7 +617,7 @@ impl Default for LayoutOptions {
 /// one filled, so the order is part of the contract):
 ///
 /// 1. `layout_algo_block::registration::Register`
-/// 2. `layout_algo_multicol::registration::Register`
+/// 2. the optional `IMulticolLayoutEngine` instance
 /// 3. the optional `IFlexLayoutEngine` instance
 /// 4. the optional `IGridLayoutEngine` instance
 /// 5. the optional `ITableLayoutEngine` instance
@@ -639,7 +642,9 @@ pub fn CreateLayoutRegistry(options: LayoutOptions) -> LayoutRegistry {
         ..Default::default()
     };
     registry::RegisterBlock(&mut registry);
-    registry::RegisterMulticol(&mut registry);
+    if let Some(multicol) = options.multicol {
+        registry::RegisterMulticol(&mut registry, multicol);
+    }
     if let Some(flex) = options.flex {
         registry::RegisterFlex(&mut registry, flex);
     }

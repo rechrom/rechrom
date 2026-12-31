@@ -24,7 +24,7 @@ fn performance_owner<'a>(name: &'a str, category: &'a str) -> &'a str {
     if matches!(
         prefix,
         "layout_invalidation" | "layout_reuse" | "layout_fragment" | "layout_commit"
-            | "fieldset_layout" | "form_controls" | "list_markers" | "float_placement" | "shape_outside" | "out_of_flow" | "flex_layout" | "grid_layout" | "replaced_layout" | "table_layout" | "table_row" | "table_section"
+            | "fieldset_layout" | "form_controls" | "list_markers" | "float_placement" | "shape_outside" | "out_of_flow" | "multicol_layout" | "column_content" | "flex_layout" | "grid_layout" | "replaced_layout" | "table_layout" | "table_row" | "table_section"
     ) || prefix.strip_prefix("layout_algo_").is_some_and(|suffix| {
         !suffix.is_empty()
             && suffix
@@ -360,6 +360,8 @@ mod tests {
             "form_controls"
         );
         assert_eq!(performance_owner("float_placement.Position", "layout"), "float_placement");
+        assert_eq!(performance_owner("multicol_layout.Layout", "layout"), "multicol_layout");
+        assert_eq!(performance_owner("column_content.Measure", "layout"), "column_content");
         assert_eq!(performance_owner("out_of_flow.Run", "layout"), "out_of_flow");
         assert_eq!(performance_owner("shape_outside.Create", "layout"), "shape_outside");
         assert_eq!(

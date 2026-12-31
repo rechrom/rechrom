@@ -9,14 +9,12 @@
 use foundation::{kIndefiniteSize, HeapVector, LayoutUnit, Member, To, Traceable, UnsupportedLayout, Visitor};
 use style_values::{EColumnFill, EColumnWrap};
 use foundation::{Length, MinimumValueForLength};
-use layout_algo_block::{
-    block_layout_algorithm::BlockLayoutAlgorithm, block_layout_utils::AlignBlockContent,
-};
 use layout_base::{
     block_break_token::BlockBreakToken,
     box_fragment_builder::BoxFragmentBuilder,
     internal::{
-        algorithm_entry::LayoutAlgorithmImplementation,
+        layout_algorithm_set::{BlockAlgorithm, BlockMeasureParams},
+        layout_alignment_utils::AlignBlockContent,
         block_node::BlockNode,
         break_appeal::{kBreakAppealPerfect, BreakAppeal},
         constraint_space::{AutoSizeBehavior, ConstraintSpace, FragmentationType},
@@ -41,7 +39,6 @@ use layout_base::{
     logical_box_fragment::LogicalBoxFragment,
     logical_fragment::LogicalFragment,
     physical_box_fragment::PhysicalBoxFragment,
-    physical_fragment::BoxType,
 };
 use layout_geometry::geometry::{
     layout_unit_diffuser::LayoutUnitDiffuser, logical_offset::LogicalOffset,
@@ -69,8 +66,8 @@ fn CombinedColumnGapSize(style: &ComputedStyle, available: LayoutUnit, count: i3
     LayoutUnit::from_signed(style.GetFontDescription().ComputedPixelSize() * count)
 }
 
-#[repr(C)]
-pub struct ColumnLayoutAlgorithm {
+pub(super) struct ColumnLayoutAlgorithm<'a> {
+    content: &'a BlockAlgorithm,
     base: LayoutAlgorithm<BlockNode, BoxFragmentBuilder, BlockBreakToken>,
     used_column_count_: i32,
     combined_column_inline_size_: LayoutUnit,
@@ -78,36 +75,23 @@ pub struct ColumnLayoutAlgorithm {
     inline_stride_: LayoutUnit,
     tallest_unbreakable_block_size_: LayoutUnit,
 }
-impl Deref for ColumnLayoutAlgorithm {
+impl Deref for ColumnLayoutAlgorithm<'_> {
     type Target = LayoutAlgorithm<BlockNode, BoxFragmentBuilder, BlockBreakToken>;
     fn deref(&self) -> &Self::Target {
         &self.base
     }
 }
-impl DerefMut for ColumnLayoutAlgorithm {
+impl DerefMut for ColumnLayoutAlgorithm<'_> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.base
     }
 }
-impl LayoutAlgorithmImplementation for ColumnLayoutAlgorithm {
-    const LAYOUT_TRACE_NAME: &'static str = "layout_algo_multicol.Layout";
-    const MEASURE_TRACE_NAME: &'static str = "layout_algo_multicol.Measure";
-
-    fn new(params: &LayoutAlgorithmParams) -> Self {
-        Self::new(params)
-    }
-    fn layout(&mut self) -> *const LayoutResult {
-        self.Layout()
-    }
-    fn compute_min_max_sizes(&mut self, _: &MinMaxSizesFloatInput) -> MinMaxSizesResult {
-        self.ComputeMinMaxSizes()
-    }
-}
-impl ColumnLayoutAlgorithm {
-    pub fn new(params: &LayoutAlgorithmParams) -> Self {
+impl<'a> ColumnLayoutAlgorithm<'a> {
+    pub fn new(params: &LayoutAlgorithmParams, content: &'a BlockAlgorithm) -> Self {
         let mut base = LayoutAlgorithm::from_params(params);
         base.container_builder_.SetInitialTextBoxTrim();
         Self {
+            content,
             base,
             used_column_count_: 1,
             combined_column_inline_size_: LayoutUnit::default(),
@@ -119,7 +103,7 @@ impl ColumnLayoutAlgorithm {
 
     // The remaining upstream branches need a part walker, spanner layout,
     // outer fragmentation and gap accumulator collaborators (fragmented OOF
-    // descendants run through OutOfFlowLayoutPart, see CheckColumnResult).
+    // descendants run through OutOfFlowLayoutPart, see LayoutColumn).
     // Keep admission in the algorithm owner and use canonical ComputedStyle.
     fn CheckSupported(&self) {
         if self.GetConstraintSpace().HasBlockFragmentation() || !self.GetBreakToken().is_null() {
@@ -263,16 +247,14 @@ impl ColumnLayoutAlgorithm {
                 );
                 let mut params = LayoutAlgorithmParams::new(self.Node().clone(), &geometry, &space);
                 params.break_token = token;
-                let mut algorithm = BlockLayoutAlgorithm::new(&params);
-                algorithm.SetBoxType(BoxType::kColumnBox);
-                let result = algorithm.Layout();
-                let result_ref = unsafe { &*result };
-                self.CheckColumnResult(result_ref);
+                // Blink column_layout_algorithm.cc:935-948. Every retry and
+                // continuation receives the same engine and its own token.
+                let result_ref = self.LayoutColumn(&params);
                 let column = unsafe {
                     &*To::<PhysicalBoxFragment>(result_ref.GetPhysicalFragment() as *const _)
                 };
                 columns.push(ResultWithOffset {
-                    result: Member::from_ptr(result as *mut _),
+                    result: Member::from_ptr(result_ref as *const LayoutResult as *mut _),
                     offset: LogicalOffset {
                         inline_offset,
                         block_offset: line_offset,
@@ -324,7 +306,11 @@ impl ColumnLayoutAlgorithm {
         size.block_size
     }
 
-    fn CheckColumnResult(&self, result: &LayoutResult) {
+    fn LayoutColumn(&self, params: &LayoutAlgorithmParams) -> &LayoutResult {
+        // The supplied algorithm must return a live column from the current
+        // layout heap. A failed call cannot be used to continue a break token.
+        let result = unsafe { self.content.Layout(params).as_ref() }
+            .expect("column content must return a layout result");
         assert_eq!(
             result.Status(),
             EStatus::kSuccess,
@@ -333,10 +319,12 @@ impl ColumnLayoutAlgorithm {
         if !result.GetColumnSpannerPath().is_null() {
             unsupported("multicol: column spanners are not translated");
         }
+        assert!(result.GetPhysicalFragment().IsColumnBox(), "expected a column fragment");
         // FragmentBuilder::AddChild propagates fragmentainer descendants from
         // each column into the multicol builder. HandleOofsAndSpecialDescendants
         // then runs the translated OutOfFlowLayoutPart after the final multicol
         // size is known, matching the source's deferred fragmented-OOF path.
+        result
     }
 
     // column_layout_algorithm.cc:1495-1517.
@@ -377,10 +365,9 @@ impl ColumnLayoutAlgorithm {
         loop {
             let mut params = LayoutAlgorithmParams::new(self.Node().clone(), &geometry, &space);
             params.break_token = token;
-            let mut algorithm = BlockLayoutAlgorithm::new(&params);
-            algorithm.SetBoxType(BoxType::kColumnBox);
-            let result = unsafe { &*algorithm.Layout() };
-            self.CheckColumnResult(result);
+            // Blink column_layout_algorithm.cc:1628-1642. Balancing needs
+            // a real fragment, including break data and unbreakable heights.
+            let result = self.LayoutColumn(&params);
             let fragment =
                 unsafe { &*To::<PhysicalBoxFragment>(result.GetPhysicalFragment() as *const _) };
             let logical =
@@ -393,10 +380,10 @@ impl ColumnLayoutAlgorithm {
                 breaks: 0,
             });
             tallest_content = tallest_content.max(height);
+            token = fragment.GetBreakToken();
             self.tallest_unbreakable_block_size_ = self
                 .tallest_unbreakable_block_size_
                 .max(result.TallestUnbreakableBlockSize());
-            token = fragment.GetBreakToken();
             if token.is_null() {
                 break;
             }
@@ -488,7 +475,7 @@ impl ColumnLayoutAlgorithm {
     }
 
     // column_layout_algorithm.cc:432-497, with spanners excluded at admission.
-    pub fn ComputeMinMaxSizes(&mut self) -> MinMaxSizesResult {
+    pub fn Measure(&self) -> MinMaxSizesResult {
         self.CheckSupported();
         let override_size = self.Node().OverrideIntrinsicContentInlineSize();
         if override_size != kIndefiniteSize {
@@ -513,8 +500,10 @@ impl ColumnLayoutAlgorithm {
         let geometry =
             CalculateInitialFragmentGeometry(&space, self.Node(), std::ptr::null(), true);
         let params = LayoutAlgorithmParams::new(self.Node().clone(), &geometry, &space);
-        let algorithm = BlockLayoutAlgorithm::new(&params);
-        let mut result = algorithm.ComputeMinMaxSizes(&MinMaxSizesFloatInput::default());
+        let mut result = self.content.Measure(BlockMeasureParams {
+            params: &params,
+            float_input: &MinMaxSizesFloatInput::default(),
+        });
         if !self.Style().HasAutoColumnWidth() {
             let width = LayoutUnit::from_f32(self.Style().ColumnWidth());
             result.sizes.min_size = result.sizes.min_size.min(width);

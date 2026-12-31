@@ -1,0 +1,13 @@
+[package]
+name = "multicol_layout"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+style_values = { path = "../../../base/style_values" }
+foundation = { path = "../../../base/foundation" }
+layout_base = { path = "../../layout_base", features = ["translation_in_progress"] }
+column_content = { path = "../column_content" }
+browser_tracing = { path = "../../../base/tracing" }
+layout_geometry = { path = "../../layout_geometry" }
+layout_style = { path = "../../layout_style" }

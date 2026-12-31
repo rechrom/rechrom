@@ -102,7 +102,8 @@ pub type BlockAlgorithm =
     dyn for<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>;
 pub type InlineAlgorithm = dyn IInlineFormattingEngine;
 
-pub(super) fn validate_performance_owner(slot: &str, owner: &str, root_trace: Option<&str>) {
+/// Validate both registry entries and nested algorithms owned by a package.
+pub fn validate_performance_owner(slot: &str, owner: &str, root_trace: Option<&str>) {
     assert!(
         super::algorithm_entry::IsLayoutPerformanceOwner(owner),
         "LayoutNG slot {slot} has non-package performance owner {owner:?}"
@@ -110,6 +111,14 @@ pub(super) fn validate_performance_owner(slot: &str, owner: &str, root_trace: Op
     if let Some(name) = root_trace {
         super::algorithm_entry::AssertPackageTraceName(owner, name);
     }
+}
+
+// Kept: the host selects one multicol engine for intrinsic sizing,
+// fragment construction and LayoutBox spanner invalidation.
+pub trait IMulticolLayoutEngine:
+    for<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>
+{
+    fn InvalidateColumnSpanners(&self, container: &mut super::layout_box::LayoutBox);
 }
 
 // Kept: BlockNode::RunSimplifiedLayout reuses the installed block algorithm.
@@ -237,7 +246,7 @@ pub struct LayoutAlgorithmSet {
     pub replaced: Option<Arc<dyn IReplacedLayoutEngine>>,
     pub fieldset: Option<Arc<dyn IFieldsetLayoutEngine>>,
     pub frameset: Option<Arc<BlockAlgorithm>>,
-    pub multicol: Option<Arc<BlockAlgorithm>>,
+    pub multicol: Option<Arc<dyn IMulticolLayoutEngine>>,
     pub paged: Option<Arc<BlockAlgorithm>>,
     pub fragmentation: Option<Arc<dyn IFragmentationEngine>>,
 }
@@ -319,7 +328,7 @@ impl LayoutAlgorithmSet {
                 self.fieldset.as_deref().map(|engine| engine as &BlockAlgorithm),
             ),
             ("frameset", self.frameset.as_deref()),
-            ("multicol", self.multicol.as_deref()),
+            ("multicol", self.multicol.as_deref().map(|e| e as &BlockAlgorithm)),
             ("paged", self.paged.as_deref()),
         ] {
             if let Some(engine) = entry {

@@ -486,11 +486,6 @@ pub trait IOutOfFlowLayoutEngine: Send + Sync {
     fn Run(&self, builder: &mut crate::box_fragment_builder::BoxFragmentBuilder);
 }
 
-// Kept: LayoutBox spanner invalidation, impl in layout_algo_multicol.
-pub trait IColumnSpannerEngine: Send + Sync {
-    fn InvalidateColumnSpanners(&self, container: &mut LayoutBox);
-}
-
 // Kept: LayoutBlock anonymous child and element constructors.
 pub trait IAnonymousLayoutObjectFactory:
     ILayoutObjectFactory + IAnonymousLayoutBlockFactory
@@ -517,7 +512,7 @@ pub struct LayoutObjectFactorySet {
     pub list: Option<Arc<dyn IListLayoutEngine>>,
     pub mathml: Option<Arc<dyn IAnonymousLayoutObjectFactory>>,
     pub svg: Option<Arc<dyn super::svg_layout_engine::ISvgLayoutEngine>>,
-    pub multicol: Option<Arc<dyn IColumnSpannerEngine>>,
+    pub multicol: Option<Arc<dyn super::layout_algorithm_set::IMulticolLayoutEngine>>,
 }
 
 impl LayoutObjectFactorySet {

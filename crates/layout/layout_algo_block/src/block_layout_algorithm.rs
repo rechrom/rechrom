@@ -85,7 +85,8 @@ use layout_style::style::computed_style_constants::{
 };
 use layout_style::style::style_self_alignment_data::StyleSelfAlignmentData;
 
-use crate::block_layout_utils::{AlignBlockContent, CalculateOutOfFlowStaticInlineLevelOffset};
+use crate::block_layout_utils::CalculateOutOfFlowStaticInlineLevelOffset;
+use layout_base::internal::layout_alignment_utils::AlignBlockContent;
 
 // cpp: layoutng_block/block_layout_algorithm.cc:48-94
 fn HasLineEvenIfEmpty(box_: *mut LayoutBox) -> bool {

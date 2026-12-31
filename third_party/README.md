@@ -27,9 +27,11 @@ the source reference for the fallback iterator and shaping alignment.
 This notice records the identified upstream source and preserves its license;
 it does not assign a license to the entire Rechrom repository.
 
-The multi-column algorithm in `crates/layout/layout_algo_multicol` and anonymous-column
-owner accessor corrections in `crates/layout/layout_core/src/fragment` are translated
-from Chromium revision `6c1d401fcca5e1b0030563a90c2f2bba168e0c15`:
+The multi-column algorithm in `crates/layout/multicol/multicol_layout`,
+the anonymous column algorithm in `crates/layout/multicol/column_content`
+and the fragment owner accessors in
+`crates/layout/layout_base/src/layout_fragment_package` are translated
+from Chromium revision `6c1d401fcca5e1b0030563a90c2f2bba168e0c15`.
 
 - https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/third_party/blink/renderer/core/layout/column_layout_algorithm.cc
 - https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/third_party/blink/renderer/core/layout/physical_box_fragment.cc

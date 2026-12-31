@@ -1,6 +1,9 @@
 #![allow(non_snake_case)]
 
-use foundation::{LogicalToLogical, RuntimeEnabledFeatures, WritingDirectionMode};
+use crate::block_break_token::BlockBreakToken;
+use crate::box_fragment_builder::BoxFragmentBuilder;
+use super::fragmentation_utils::{IsBreakInside, ShouldIncludeBlockEndBorderPadding};
+use foundation::{LayoutUnit, LogicalToLogical, RuntimeEnabledFeatures, WritingDirectionMode};
 use layout_geometry::geometry::static_position::{BlockEdge, InlineEdge};
 use layout_style::style::computed_style::ComputedStyle;
 use layout_style::style::computed_style_constants::{
@@ -20,6 +23,58 @@ pub enum BlockContentAlignment {
     kUnsafeCenter,
     kSafeEnd,
     kUnsafeEnd,
+}
+
+// Blink core/layout/block_layout_algorithm_utils.cc:169-236.
+// Both ordinary blocks and multicol containers align their finished children.
+// cpp: layoutng_block/block_layout_utils.h:16-19
+// cpp: layoutng_block/block_layout_utils.cc:17-26
+pub fn ComputeContentAlignmentForBlock(style: &ComputedStyle) -> BlockContentAlignment {
+    if !style.IsDisplayBlockContainer() {
+        return BlockContentAlignment::kStart;
+    }
+    let behave_like_table_cell = style.IsPageMarginBox();
+    ResolveContentAlignment(style, behave_like_table_cell)
+}
+
+// cpp: layoutng_block/block_layout_utils.h:27-32
+// cpp: layoutng_block/block_layout_utils.cc:71-117
+pub fn AlignBlockContent(
+    style: &ComputedStyle,
+    break_token: *const BlockBreakToken,
+    content_block_size: LayoutUnit,
+    builder: &mut BoxFragmentBuilder,
+) {
+    if IsBreakInside(break_token) {
+        return;
+    }
+    let mut free_space = builder.FragmentBlockSize() - content_block_size;
+    if style.AlignContentBlockCenter() {
+        if builder.Node().IsButtonOrInputButton() {
+            free_space = free_space.ClampNegativeToZero();
+        }
+        builder.MoveChildrenInDirection(free_space / 2, true, None);
+        return;
+    }
+    if !ShouldIncludeBlockEndBorderPadding(builder) {
+        return;
+    }
+    let alignment = ComputeContentAlignmentForBlock(style);
+    if matches!(
+        alignment,
+        BlockContentAlignment::kSafeCenter | BlockContentAlignment::kSafeEnd
+    ) {
+        free_space = free_space.ClampNegativeToZero();
+    }
+    match alignment {
+        BlockContentAlignment::kStart | BlockContentAlignment::kBaseline => {}
+        BlockContentAlignment::kSafeCenter | BlockContentAlignment::kUnsafeCenter => {
+            builder.MoveChildrenInDirection(free_space / 2, true, None);
+        }
+        BlockContentAlignment::kSafeEnd | BlockContentAlignment::kUnsafeEnd => {
+            builder.MoveChildrenInDirection(free_space, true, None);
+        }
+    }
 }
 
 // Shared alignment policy is normal layout work. Keep it close to the type it

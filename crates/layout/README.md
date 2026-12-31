@@ -333,6 +333,9 @@ old `layoutng_*` source-package names at the repository boundary.
 - [Form controls](forms/form_controls/src/lib.rs) create and size controls.
   [Fieldset](forms/fieldset_layout/src/lib.rs) measures and lays out the
   legend and anonymous content box. Each can be chosen independently.
+- [Multicol](multicol/multicol_layout/src/lib.rs) sizes and balances columns
+  and rechecks spanner eligibility. Its [column algorithm](multicol/column_content/src/lib.rs)
+  measures anonymous content and produces each column fragment.
 - [Out-of-flow positioning](out_of_flow/src/lib.rs) places absolute and
   fixed descendants on the current fragment builder.
 - [Float placement](floats/float_placement/src/lib.rs) positions floating
@@ -546,7 +549,7 @@ old `layoutng_*` source-package names at the repository boundary.
   sizing keeps its package-qualified `replaced_layout.NaturalSizingInfo`
   sampling entry.
   Multicol break-token state is physically owned by
-  `layout_algo_multicol/src/multicol_break_token_data.rs`, keeping retained
+  `multicol/multicol_layout/src/token.rs`, keeping retained
   algorithm state adjacent to the code that creates and consumes it.
   The shared control classification and sizing types remain in
   `layout_base/src/internal/form_control_types/` and
@@ -1078,7 +1081,8 @@ cannot silently leave the previous algorithm's sizing or reuse code installed.
 | `algorithms.grid`, `objects.grid` | `IGridLayoutEngine` | Grid boxes, sizing, layout, child mutation, track queries, gaps and anchor geometry |
 | `algorithms.flex`, `objects.flex` | `IFlexLayoutEngine` | Flex boxes, intrinsic sizing, layout and stitched row gaps |
 | `algorithms.fieldset`, `objects.fieldset` | `IFieldsetLayoutEngine` | Fieldset creation, legend and content layout, intrinsic widths and scroll metrics |
-| `algorithms.multicol` | `ILayoutAlgorithmEngine<BlockLayoutParams, BlockMeasureParams>` | Layout and intrinsic sizing with block inputs |
+| `algorithms.multicol` | `IMulticolLayoutEngine` | Size and balance columns with the same instance used for spanner invalidation |
+| `MulticolLayoutEngine::new(content)` | `Box<BlockAlgorithm>` | Measure one anonymous column and lay out each balancing or final fragment |
 | `algorithms.table` | `ITableLayoutEngine` | Table objects, layout and measurement, row and section dispatch, borders, caption sizing and cell finalization |
 | `algorithms.replaced` | `IReplacedLayoutEngine` | Replaced layout, measurement and natural dimensions |
 | `algorithms.mathml`, `grid_lanes` | `IMathMLLayoutEngine`, `IGridLanesLayoutEngine` | Optional math metrics and recursive subgrid operations on the corresponding algorithm |
@@ -1220,6 +1224,40 @@ The resident box updates its reference geometry even when the layout
 result came from the cache. When an exclusion needs a contour,
 `ShapeOutsideInfo` calls the same branch's selected engine. See the
 [assembly and cache checks](../../docs/logs/architecture/layout-floats.md).
+
+### Multicol containers
+
+The host selects the engine for the whole container. The default parent
+takes one required child through the same paired `Measure` and `Layout`
+contract used by other block algorithms.
+
+```rust
+use layout::{CreateLayoutRegistry, LayoutEngine, LayoutOptions};
+use layout::registry::{ColumnContentEngine, MulticolLayoutEngine};
+use std::sync::Arc;
+
+let columns = MulticolLayoutEngine::new(Box::new(ColumnContentEngine));
+let registry = CreateLayoutRegistry(LayoutOptions {
+    multicol: Some(Arc::new(columns)),
+    ..Default::default()
+});
+assert!(Arc::ptr_eq(registry.algorithms.multicol.as_ref().unwrap(),
+                    registry.objects.multicol.as_ref().unwrap()));
+let engine = LayoutEngine::new(&registry);
+```
+
+The parent owns column widths, gap distribution, balancing and retries.
+It calls the child's `Measure` for intrinsic widths. Balancing runs
+`Layout` because it needs a fragment's height, shortages and break token.
+Only `column_content` depends on the concrete Block implementation in
+this branch. Both parent and Block use the shared alignment routine in
+`layout_base`. The tree borrows its multicol instance during style changes.
+
+Manual hosts call `layout::registry::RegisterMulticol(&mut registry, engine)`.
+Omitting both slots permits ordinary blocks. A multicol container then
+reports `UnsupportedLayout`. Installing a single slot or unrelated
+instances fails at engine construction. See the
+[execution and size checks](../../docs/logs/architecture/layout-multicol.md).
 
 ### Absolute and fixed positioning
 
@@ -1388,7 +1426,7 @@ The base uses these slots.
 |---|---|---|---|
 | `objects.svg` | `ISvgLayoutEngine` | `layout_algo_svg` | `ISvgLayoutTree`, `ISvgResources`, geometry, text and resource queries. The engine owns the three instances below. |
 | `objects.out_of_flow` | `IOutOfFlowLayoutEngine::Run` | `layout::registry::RegisterOutOfFlow` | the container’s factory set during fragment construction |
-| `objects.multicol` | `IColumnSpannerEngine` | `layout_algo_multicol` | Spanner invalidation on box style changes |
+| `objects.multicol` | `IMulticolLayoutEngine` | `multicol_layout` | Spanner invalidation on box style changes |
 | `LayoutObjectFactorySet::list` | `IListLayoutEngine::ListItemValue` | `layout::registry::RegisterList` | the object’s factory set, including editing after layout |
 | `BreakTokenAlgorithmData::total_row_gap_count_` | `TotalRowGapCountOverride = fn(*const BreakTokenAlgorithmData) -> u32` | the flex/grid data constructors (`NewWithTotalRowGapCount`) | the data value itself (a per-object vptr) |
 

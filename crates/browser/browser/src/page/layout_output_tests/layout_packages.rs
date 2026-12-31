@@ -5,6 +5,8 @@ mod floats;
 mod forms;
 #[cfg(feature = "inline_layout")]
 mod list;
+#[cfg(feature = "inline_layout")]
+mod multicol;
 use super::*;
 use layout::object::LayoutReplaced;
 use layout::registry::{

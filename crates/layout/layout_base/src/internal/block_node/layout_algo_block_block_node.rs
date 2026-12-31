@@ -1165,7 +1165,13 @@ fn SelectAlgorithm<'a>(
         return algorithms.frameset.as_deref();
     }
     if box_.IsMulticolContainer() {
-        return algorithms.multicol.as_deref();
+        // Blink core/layout/block_node.cc:181. A multicol container must
+        // use the selected column engine for both intrinsic sizing and layout.
+        return Some(algorithms.multicol.as_deref().unwrap_or_else(|| {
+            std::panic::panic_any(foundation::UnsupportedLayout::new(
+                "multicol layout module is not installed",
+            ))
+        }));
     }
     if box_.Parent().is_null() && params.node.IsPaginatedRoot() {
         return algorithms.paged.as_deref();

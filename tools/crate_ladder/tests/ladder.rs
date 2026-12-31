@@ -201,7 +201,8 @@ const ENGINES: &[Engine] = &[
             "table_layout",
             "table_row",
             "table_section",
-            "layout_algo_multicol",
+            "multicol_layout",
+            "column_content",
             "float_placement",
             "shape_outside",
             "out_of_flow",
@@ -2796,7 +2797,8 @@ const LAYOUT_PACKAGE_EDGES: &[(&str, &str, &str)] = &[
     ("layout_algo_svg", "layout_algo_svg_text", "core/layout/inline/fragment_items_builder.cc:444-455"),
     // Each column fragmentainer runs BlockLayoutAlgorithm and
     // AlignBlockContent (core/layout/column_layout_algorithm.cc).
-    ("layout_algo_multicol", "layout_algo_block", "third_party/blink/renderer/core/layout/column_layout_algorithm.cc"),
+    ("multicol_layout", "column_content", "core/layout/column_layout_algorithm.cc:432-448,935-948,1628-1642"),
+    ("column_content", "layout_algo_block", "core/layout/column_layout_algorithm.cc:446,944,1638"),
     // Rows and sections walk their children with BlockChildIterator
     // (core/layout/table/table_row_layout_algorithm.cc,
     // table_section_layout_algorithm.cc).
@@ -2912,7 +2914,7 @@ fn layout_three_doors() {
     );
     let layout_engine = engine_packages("Layout");
     let is_algo = |name: &str| name.starts_with("layout_algo_")
-        || matches!(name, "fieldset_layout" | "flex_layout" | "grid_layout" | "replaced_layout" | "table_layout" | "table_row" | "table_section");
+        || matches!(name, "multicol_layout" | "column_content" | "fieldset_layout" | "flex_layout" | "grid_layout" | "replaced_layout" | "table_layout" | "table_row" | "table_section");
     let is_service = |name: &str| {
         LAYOUT_QUERIES.contains(&name) || LAYOUT_OBJECT_SERVICES.contains(&name)
     };
@@ -2936,6 +2938,9 @@ fn layout_three_doors() {
         if from == LAYOUT_FACADE {
             for dep in production_path_deps(dir).1 {
                 if let Some(name) = family.get(&dep) {
+                    if name == "column_content" {
+                        violations.push(format!("layout -> {name}: use the multicol_layout branch exports"));
+                    }
                     if name == "shape_outside" {
                         violations.push(format!("layout -> {name}: use the float_placement branch exports"));
                     }

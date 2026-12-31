@@ -733,7 +733,8 @@ explicitly by topic, never as whole packages or `internal` modules. Outside
 topics (`layout::testing` in tests), and no production manifest depends on
 `layout_base`, a query package or an algorithm package. Inside, the shared roots and
 `layout_base` name only shared roots; an algorithm names `layout_base`, the
-shared roots and the cited algorithm edges (multicol → block,
+shared roots and the cited algorithm edges (
+`multicol_layout` → `column_content` → Block,
 `table_layout` → `table_row` and `table_section`, both children → block,
 SVG → text attributes and text layout). The service edge
 `float_placement` → `shape_outside` belongs to the float branch.
@@ -748,7 +749,8 @@ service or a documented upward facet, marked `// Kept:`. `tools/crate_ladder`
 applied by the base crate `layout_base` (attach, style binding) → invalidation
 (LayoutObject dirty bits and their container-chain walks) → cache reuse
 (LayoutBox::CachedLayoutResult) → algorithms
-(`layout_algo_block`, `_inline`, `flex_layout`, `grid_layout`, `_multicol`,
+(`layout_algo_block`, `_inline`, `flex_layout`, `grid_layout`,
+`multicol_layout`, `column_content`,
 `replaced_layout`, `_svg`, `fieldset_layout`,
 `table_layout`, `table_row`, `table_section`) →
 the resident fragment tree (base modules of `layout_base`;
@@ -791,6 +793,14 @@ internal.
   natural sizing, Measure and Layout. BlockNode passes the intrinsic
   geometry to Measure before its general width cache. Only Layout
   constructs the fragment builder.
+  Under `crates/layout/multicol/`, `LayoutOptions.multicol` accepts
+  one engine for intrinsic sizing, layout and spanner invalidation.
+  The two registry slots share that instance. The default
+  `MulticolLayoutEngine::new(content)` owns one required column
+  algorithm. It measures anonymous content and lays out real column
+  fragments during balancing, retries and continuation. The default
+  `ColumnContentEngine` owns block formatting inside each column.
+  The shared block alignment calculation lives in `layout_base`.
   `LayoutOptions.out_of_flow` accepts an optional positioning service.
   `inline_layout` bundles the default in `out_of_flow`. The container
   lends its instance to `BoxFragmentBuilder` after final sizing and
