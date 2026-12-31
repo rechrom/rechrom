@@ -11,7 +11,7 @@ use crate::{
      {geometry::{Rect, Size}, values::UIResourceId},
     cc::{input::scrollbar::Scrollbar as _, trees::commit_state::CommitState},
      ui_resource::UIBitmap,
-    runtime::paint::{Scrollbar, ScrollbarCanvas},
+    runtime::paint::{IScrollbarRasterEngine, Scrollbar},
 };
 use std::sync::{Arc, RwLock};
 
@@ -35,46 +35,17 @@ pub trait PaintedScrollbarLayerImplTarget: ScrollbarLayerImplTarget {
     fn painted_set_is_overlay_scrollbar(&mut self, is_overlay: bool);
 }
 
-/// Source: cc/layers/painted_scrollbar_layer.cc:322-361 RasterizeScrollbarPart. The
-/// thumb is painted on the main thread through the layer's own scrollbar
-/// adapter, which clears its thumb-repaint flag exactly as Blink's
-/// ScrollbarLayerDelegate::PaintThumb does (scrollbar_layer_delegate.cc:205-216
-/// PaintThumb -> ClearThumbNeedsRepaint); the UIResourceBitmap is allocated
-/// from the painted pixels.
-fn RasterizeScrollbarThumb(scrollbar: &mut Scrollbar, logical_size: Size, pixel_size: Size) -> UIBitmap {
-    let mut canvas = ScrollbarCanvas::new(logical_size, pixel_size);
-    scrollbar.PaintThumb(
-        &mut canvas,
-        &Rect::FromXYWH(0, 0, logical_size.width(), logical_size.height()),
-    );
-    UIBitmap::FromPixels(
-        canvas.pixel_size(),
-        canvas.pixels().to_vec(),
-        canvas.row_bytes(),
-        false,
-    )
-}
-
-/// Source: cc/layers/painted_scrollbar_layer.cc:247-277
-/// UpdateTrackAndButtonsIfNeeded's RasterizeScrollbarPart over the layer's
-/// bounds, painted through the layer's scrollbar adapter
-/// (Scrollbar::PaintTrackAndButtons).
-fn RasterizeScrollbarTrackAndButtons(
-    scrollbar: &mut Scrollbar,
-    logical_size: Size,
-    pixel_size: Size,
+// Source: cc/layers/painted_scrollbar_layer.cc:322-361. The delegate
+// paints the selected part and clears its own invalidation flag.
+fn RasterizeScrollbarPart(
+    engine: &dyn IScrollbarRasterEngine,
+    logical: Size,
+    pixels: Size,
+    paint: impl FnOnce(&mut (dyn crate::runtime::paint::IScrollbarCanvas + 'static), &Rect),
 ) -> UIBitmap {
-    let mut canvas = ScrollbarCanvas::new(logical_size, pixel_size);
-    scrollbar.PaintTrackAndButtons(
-        &mut canvas,
-        &Rect::FromXYWH(0, 0, logical_size.width(), logical_size.height()),
-    );
-    UIBitmap::FromPixels(
-        canvas.pixel_size(),
-        canvas.pixels().to_vec(),
-        canvas.row_bytes(),
-        false,
-    )
+    let mut canvas = engine.CreateCanvas(logical, pixels);
+    paint(&mut *canvas, &Rect::FromXYWH(0, 0, logical.width(), logical.height()));
+    canvas.Finish()
 }
 
 #[derive(Clone, Copy)]
@@ -218,7 +189,10 @@ impl PaintedScrollbarLayer {
             // a full update (ReusePaintedScrollbarSnapshot) or an animation
             // (UpdatePaintedScrollbarAnimation) carries its own flag again.
             let mut painted: Scrollbar = (*scrollbar).clone();
-            let bitmap = RasterizeScrollbarThumb(&mut painted, logical, pixel);
+            let bitmap = RasterizeScrollbarPart(
+                c.Services().ScrollbarRaster(), logical, pixel,
+                |canvas, rect| painted.PaintThumb(canvas, rect),
+            );
             *self
                 .scrollbar_
                 .write()
@@ -258,8 +232,10 @@ impl PaintedScrollbarLayer {
                 || current.TrackAndButtonsNeedRepaint()
             {
                 let mut painted: Scrollbar = (*current).clone();
-                let bitmap =
-                    RasterizeScrollbarTrackAndButtons(&mut painted, layer_size, track_pixel);
+                let bitmap = RasterizeScrollbarPart(
+                    c.Services().ScrollbarRaster(), layer_size, track_pixel,
+                    |canvas, rect| painted.PaintTrackAndButtons(canvas, rect),
+                );
                 *self
                     .scrollbar_
                     .write()

@@ -6,6 +6,10 @@ pub use super::main_host::MainLayerTreeHostEngine;
 pub use super::main_paint::{IMainPaintEngine, MainPaintEngine, MainPaintInit};
 pub use crate::cc::layers::layer::{LayerContext, LayerRef};
 pub use crate::commit::main_effects::MainHostInit;
+pub use crate::commit::runtime::paint::{
+    IPictureRecordingEngine, IScrollbarCanvas, IScrollbarRasterEngine, PictureRecordingEngine,
+    PictureSource, ScrollbarRasterEngine,
+};
 use crate::commit::{
     commit_state::CommitState,
     completion_event::CompletionEvent,

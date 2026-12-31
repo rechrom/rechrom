@@ -1,13 +1,13 @@
 //! The main thread selects a paint backend once. Each attachment gets its
 //! own mapper and diagnostics. Only the cc values travel to ProxyImpl.
 use super::assembly::{
-    CpuPaintRecord, CpuPaintValueServices, MainLayerServices, MainPaintServices, PaintArtifact,
-    PaintConfigurationError, PaintFeatureValues, SkiaPaintDiagnostics,
+    CpuPaintRecord, CpuPaintValueServices, IPictureRecordingEngine, IScrollbarRasterEngine,
+    MainLayerServices, MainPaintServices, PaintArtifact, PaintConfigurationError,
+    PaintFeatureValues, PictureRecordingEngine, ScrollbarRasterEngine, SkiaPaintDiagnostics,
 };
 use crate::{
     runtime::paint::{
-        BindMainPaintServices, NewMainPaintServicesIn, PaintChunkSubset, PropertyTreeState,
-        SkiaPaintPlatform,
+        BindMainPaintServices, PaintChunkSubset, PropertyTreeState, SkiaPaintPlatform,
     },
     third_party::blink::renderer::platform::graphics::compositing::paint_chunks_to_cc_layer,
 };
@@ -21,20 +21,11 @@ pub struct MainPaintInit {
 }
 
 impl MainPaintInit {
-    /// Bind an existing cc value owner without creating a second backend.
-    /// A custom owner supplies its own PaintOpAllocator and document cache.
-    pub fn BindPaintValues(
-        self,
-        values: Arc<dyn CpuPaintValueServices>,
-    ) -> Result<Arc<MainPaintServices>, PaintConfigurationError> {
+    fn Validate(&self) -> Result<(), PaintConfigurationError> {
         if self.features.paint_under_invalidation_checking {
             return Err(PaintConfigurationError::UnderInvalidationRasterBackendRequired);
         }
-        let platform = SkiaPaintPlatform::new(self.diagnostics, values)?;
-        Ok(Arc::new(BindMainPaintServices(MainLayerServices::new(
-            self.features,
-            platform,
-        ))))
+        Ok(())
     }
 }
 
@@ -54,14 +45,69 @@ pub trait IMainPaintEngine {
     ) -> CpuPaintRecord;
 }
 
-pub struct MainPaintEngine;
+pub struct MainPaintEngine {
+    pictures: Arc<dyn IPictureRecordingEngine>,
+    scrollbars: Arc<dyn IScrollbarRasterEngine>,
+}
+
+impl Default for MainPaintEngine {
+    fn default() -> Self {
+        Self::new(
+            Arc::new(PictureRecordingEngine),
+            Arc::new(ScrollbarRasterEngine),
+        )
+    }
+}
+
+impl MainPaintEngine {
+    pub fn new(
+        pictures: Arc<dyn IPictureRecordingEngine>,
+        scrollbars: Arc<dyn IScrollbarRasterEngine>,
+    ) -> Self {
+        Self {
+            pictures,
+            scrollbars,
+        }
+    }
+
+    fn Bind(
+        &self,
+        features: PaintFeatureValues,
+        platform: Arc<SkiaPaintPlatform>,
+    ) -> Arc<MainPaintServices> {
+        Arc::new(BindMainPaintServices(MainLayerServices::new(
+            features,
+            platform,
+            self.pictures.clone(),
+            self.scrollbars.clone(),
+        )))
+    }
+
+    /// Both recording paths and ProxyImpl must share this owner, including
+    /// its PaintOpAllocator and document cache.
+    pub fn BindPaintValues(
+        &self,
+        init: MainPaintInit,
+        values: Arc<dyn CpuPaintValueServices>,
+    ) -> Result<Arc<MainPaintServices>, PaintConfigurationError> {
+        init.Validate()?;
+        let platform = SkiaPaintPlatform::new(init.diagnostics, values)?;
+        Ok(self.Bind(init.features, platform))
+    }
+}
 
 impl IMainPaintEngine for MainPaintEngine {
     fn CreatePaintServices(
         &self,
         init: MainPaintInit,
     ) -> Result<Arc<MainPaintServices>, PaintConfigurationError> {
-        NewMainPaintServicesIn(init.features, init.diagnostics, init.allocator).map(Arc::new)
+        init.Validate()?;
+        let platform = SkiaPaintPlatform::Create(
+            init.diagnostics,
+            init.features.opaque_solid_color_layers_only,
+            init.allocator,
+        )?;
+        Ok(self.Bind(init.features, platform))
     }
 
     fn ConvertPaintArtifactSubsetToRecord(

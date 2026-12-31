@@ -1594,7 +1594,7 @@ mod injection_tests {
             let paint_calls = Rc::new(PaintCalls::default());
             let layerize: Rc<RefCell<dyn crate::ILayerizeEngine>> =
                 Rc::new(RefCell::new(crate::LayerizeEngine::new(
-                    Rc::new(MainPaintEngine),
+                    Rc::new(MainPaintEngine::default()),
                     Box::new(MainLayerTreeHostEngine),
                     Box::new(ObservePaint(paint_calls.clone())),
                 )));

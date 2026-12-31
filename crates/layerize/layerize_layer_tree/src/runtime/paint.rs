@@ -8,7 +8,11 @@ pub use crate::paint::*;
 mod foreign_layer;
 pub use foreign_layer::ForeignLayerRef;
 mod scrollbar;
-pub use scrollbar::{Scrollbar, ScrollbarCanvas};
+pub use scrollbar::{
+    IScrollbarCanvas, IScrollbarRasterEngine, Scrollbar, ScrollbarCanvas, ScrollbarRasterEngine,
+};
+mod picture_recording;
+pub use picture_recording::{IPictureRecordingEngine, PictureRecordingEngine, PictureSource};
 mod services;
 pub use services::{
     PaintConfigurationError, SkPictureRecorder, SkiaPaintDiagnostics,

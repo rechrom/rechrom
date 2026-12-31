@@ -39,15 +39,21 @@ pub struct MainLayerServices {
     pub features: PaintFeatureValues,
     /// Native diagnostics and the external SkPicture recording target.
     platform: Arc<SkiaPaintPlatform>,
+    pictures: Arc<dyn paint::IPictureRecordingEngine>,
+    scrollbars: Arc<dyn paint::IScrollbarRasterEngine>,
 }
 impl MainLayerServices {
     pub fn new(
         features: PaintFeatureValues,
         platform: Arc<SkiaPaintPlatform>,
+        pictures: Arc<dyn paint::IPictureRecordingEngine>,
+        scrollbars: Arc<dyn paint::IScrollbarRasterEngine>,
     ) -> Self {
         Self {
             features,
             platform,
+            pictures,
+            scrollbars,
         }
     }
     pub fn CreatePaintOpBuffer(&self) -> paint::CpuPaintOpBuffer {
@@ -78,7 +84,12 @@ impl MainLayerServices {
         let platform = SkiaPaintPlatform::Create(
             diagnostics, features.opaque_solid_color_layers_only, allocator,
         )?;
-        Ok(MainLayerServices::new(features, platform))
+        Ok(MainLayerServices::new(
+            features,
+            platform,
+            Arc::new(paint::PictureRecordingEngine),
+            Arc::new(paint::ScrollbarRasterEngine),
+        ))
     }
 }
 // Source: cc/layers/layer.cc:79,97-100. AtomicSequenceNumber starts at zero;
@@ -118,8 +129,15 @@ impl MainLayerServices {
     pub fn BeginUpdateLayerTask(&self, id: i32, host: i32) -> paint::PaintTraceScope {
         self.platform.BeginUpdateLayerTask(id, host)
     }
-    pub fn CreatePictureRecorder(&self) -> paint::SkPictureRecorder {
-        self.platform.CreatePictureRecorder()
+    pub fn RecordPicture(
+        &self,
+        size: crate::geometry::Size,
+        source: paint::PictureSource<'_>,
+    ) -> Arc<paint::Picture> {
+        self.pictures.RecordPicture(self.PaintValues(), size, source)
+    }
+    pub fn ScrollbarRaster(&self) -> &dyn paint::IScrollbarRasterEngine {
+        self.scrollbars.as_ref()
     }
 }
 

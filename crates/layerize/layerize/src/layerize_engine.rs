@@ -419,7 +419,7 @@ impl LayerizeEngine {
         init: MainHostInit,
         allocator: memory_allocator::MemoryAllocator,
     ) -> Result<Self, PaintConfigurationError> {
-        let engine = Rc::new(MainPaintEngine);
+        let engine = Rc::new(MainPaintEngine::default());
         let paint = engine.CreatePaintServices(MainPaintInit {
             features,
             diagnostics,

@@ -56,11 +56,10 @@ impl LayerObject for SolidColorLayer {
         if !self.base_.draws_content(c) || self.base_.bounds(c).IsEmpty() {
             return None;
         }
-        let mut recorder = c.Services().CreatePictureRecorder();
-        let bounds = self.base_.bounds(c);
-        recorder.BeginRecording(bounds.width(), bounds.height());
-        recorder.DrawColor(self.base_.background_color(c));
-        Some(recorder.FinishRecordingAsPicture())
+        Some(c.Services().RecordPicture(
+            *self.base_.bounds(c),
+            crate::runtime::paint::PictureSource::SolidColor(self.base_.background_color(c)),
+        ))
     }
     // Source: cc/layers/solid_color_layer.h:30; cc/layers/solid_color_layer.cc:44-46.
     fn IsSolidColorLayerForTesting(&self) -> bool {

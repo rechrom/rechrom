@@ -20,7 +20,7 @@ use crate::{
         skia_region::SkRegion,
         transform::Transform,
     },
-    runtime::paint::ObjectTracker,
+    runtime::paint::{ObjectTracker, PictureSource},
     cc::{
         base::{
             math_util::MathUtil,
@@ -35,7 +35,6 @@ use crate::{
         },
     },
 };
-use compositor_values::color4f::Color4f;
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard, Weak};
 type RecordingRead<'a> = LiveFieldRead<RwLockReadGuard<'a, Option<RecordingSource>>, RecordingSource>;
 type RecordingWrite<'a> =
@@ -386,10 +385,7 @@ impl LayerObject for PictureLayer {
             return None;
         }
         let list = self.Client().write().unwrap().PaintContentsToDisplayList(c);
-        let mut recorder = c.Services().CreatePictureRecorder();
         let size = *self.base_.bounds(c);
-        recorder.BeginRecording(size.width(), size.height());
-        recorder.Clear(Color4f::default());
         let mut scrolls = crate::ScrollOffsetMap::new();
         let trees = c.Host(self.base_.host_id().unwrap()).property_trees();
         for element in list
@@ -406,10 +402,13 @@ impl LayerObject for PictureLayer {
                     .current_scroll_offset(element, trees.state()),
             );
         }
-        list.as_ref()
-            .expect("source display_list->Raster()")
-            .Raster(&mut recorder, Some(&scrolls));
-        Some(recorder.FinishRecordingAsPicture())
+        Some(c.Services().RecordPicture(
+            size,
+            PictureSource::DisplayList {
+                list: list.as_ref().expect("source display_list->Raster()"),
+                scrolls: &scrolls,
+            },
+        ))
     }
     // Source: cc/layers/picture_layer.h:68;
     //         cc/layers/picture_layer.cc:179-181.

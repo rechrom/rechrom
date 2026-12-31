@@ -538,9 +538,6 @@ impl SkiaPaintPlatform {
             || serde_json::json!({"layer":layer,"host":host}),
         )
     }
-    pub fn CreatePictureRecorder(&self) -> SkPictureRecorder {
-        SkPictureRecorder::new(self.values.clone())
-    }
 }
 // The values the raster-invalidation diagnostics backend (layerize's
 // PlatformRasterInvalidationTracking) reads from the same stream.

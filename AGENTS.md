@@ -659,10 +659,15 @@ engine instances from `layerize::host::assembly`. Each attachment asks
 `IMainPaintEngine` for services before creating the main host, then lends
 a layer context to the PaintArtifactCompositor (PAC). The same paint engine
 converts drag and video records. Share one cc paint value owner across
-recording, PAC, the commit lease and ProxyImpl. Only the host owns the stable tree allocation and issues
-protected commit leases. The layerizer attaches the root on the first
-prepared update and waits for commit release before destroying PAC and
-detaching the root. Keep the selected engines across reattachment.
+recording, PAC, the commit lease and ProxyImpl.
+`MainPaintEngine::new(pictures, scrollbars)` selects the picture recorder
+and scrollbar rasterizer. Keep scroll offset resolution on PictureLayer,
+repaint and UI resource decisions on PaintedScrollbarLayer, and theme
+selection and dirty flags on the scrollbar delegate. The host owns the
+stable tree allocation and issues protected commit leases. The layerizer
+attaches the root on the first prepared update and waits for commit
+release before destroying PAC and detaching the root. Keep the selected
+engines across reattachment.
 `LayerizeEngine` has three doors: `Apply(LayerizeMutation) ->
 LifecycleInvalidation` (every outside input), `Update(LayerizeUpdateInput {
 artifact }) -> Result<LayerizeUpdateResult, LayerizeError>` (Blink

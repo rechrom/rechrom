@@ -248,16 +248,19 @@ context for each call.
 
 The layerizer keeps an `Rc<dyn IMainPaintEngine>` on the document thread.
 It calls that engine for setup and for drag-image and video recording.
-To reuse an existing cc backend, implement `CreatePaintServices` with
-`init.BindPaintValues(values.clone())`. The supplied value owner provides
-the allocator and document cache. Forward conversion to
-`MainPaintEngine.ConvertPaintArtifactSubsetToRecord` to keep Blink's
-conversion algorithm with those same services.
+`MainPaintEngine::new` selects picture recording and scrollbar rasterization
+independently. The layers still determine what to record, which offsets to
+use and when to refresh a UI resource. To reuse existing cc values, keep
+the selected `MainPaintEngine` in your implementation and call
+`self.paint.BindPaintValues(init, values.clone())` from `CreatePaintServices`.
+The supplied owner provides the allocator and document cache. Delegate
+standalone record conversion to the same engine.
 
 ```rust
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 use browser::layerization::{
     MainLayerTreeHostEngine, MainPaintEngine, PaintArtifactCompositorEngine,
+    PictureRecordingEngine, ScrollbarRasterEngine,
 };
 let fonts = context.options.fonts.render;
 let raster = browser::NewPageRasterEngine(fonts, context.memory_allocator.child("Raster"));
@@ -329,8 +332,12 @@ let compositor = browser::ImplCompositorEngine::new(
     Rc::new(FrameEngine),
     Box::new(LayerTreeHostEngine),
 );
+let main_paint = MainPaintEngine::new(
+    Arc::new(PictureRecordingEngine),
+    Arc::new(ScrollbarRasterEngine),
+);
 let layerize = browser::LayerizeEngine::new(
-    Rc::new(MainPaintEngine),
+    Rc::new(main_paint),
     Box::new(MainLayerTreeHostEngine),
     Box::new(PaintArtifactCompositorEngine),
 );

@@ -86,7 +86,7 @@ pub struct LayerizeEngine {
 impl Default for LayerizeEngine {
     fn default() -> Self {
         Self::new(
-            Rc::new(MainPaintEngine),
+            Rc::new(MainPaintEngine::default()),
             Box::new(MainLayerTreeHostEngine),
             Box::new(PaintArtifactCompositorEngine),
         )

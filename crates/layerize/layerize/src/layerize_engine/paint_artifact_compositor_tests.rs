@@ -10,7 +10,6 @@
 //! PaintArtifactCompositor::Update directly with default ViewportProperties
 //! and no scroll translation nodes, and reads the root layer's children.
 use super::assembly::*;
-use crate::runtime::paint::NewMainPaintServicesIn;
 use crate::{
     cc::layers::layer::{Layer, LayerContext, LayerRef},
     commit::{
@@ -61,14 +60,13 @@ impl Fixture {
             Arc::new(NoMainTasks),
             params.commit_request_trace,
         );
-        let paint = Arc::new(
-            NewMainPaintServicesIn(
-                params.paint_features,
-                params.paint_diagnostics,
-                Default::default(),
-            )
-            .expect("CPU paint services"),
-        );
+        let paint = MainPaintEngine::default()
+            .CreatePaintServices(MainPaintInit {
+                features: params.paint_features,
+                diagnostics: params.paint_diagnostics,
+                allocator: Default::default(),
+            })
+            .expect("CPU paint services");
         let mut host = MainLayerTreeHostEngine.CreateLayerTreeHost(MainLayerTreeHostInit {
             paint: paint.CcServices().clone(),
             params: MainHostInit {
@@ -171,6 +169,15 @@ impl Fixture {
         f(&layers, &c)
     }
 
+    fn check_recording(&mut self, width: i32, height: i32) {
+        let layer = self.with_layers(|layers, _| layers[0].clone());
+        let picture = layer.GetPicture(&mut self.host.Layers()).expect("drawable layer");
+        assert_eq!(picture.bounds.width(), width);
+        assert_eq!(picture.bounds.height(), height);
+        let record = picture.record.buffer().expect("painted content");
+        assert!(Arc::ptr_eq(record.values(), &self.paint.PaintValues()));
+    }
+
     fn layer_count(&mut self) -> usize {
         self.with_layers(|layers, _| layers.len())
     }
@@ -231,6 +238,7 @@ fn one_chunk_with_an_offset() {
         assert_eq!(layers[0].offset_to_transform_parent(c), Vector2dF::new(50., -50.));
         assert!(layers[0].draws_content(c));
     });
+    f.check_recording(100, 100);
 }
 
 // Source: paint_artifact_compositor_test.cc:343-382 (OneTransform). Blink
@@ -525,6 +533,7 @@ fn solid_color() {
             (0., 0., 0., 1.)
         );
     });
+    f.check_recording(300, 400);
 }
 
 // Source: paint_artifact_compositor_test.cc:5342-5367

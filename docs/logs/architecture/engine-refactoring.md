@@ -262,7 +262,9 @@ context to the new PAC. See the
 | PAC lifecycle | 🟢 Verified | [Presenter test](../../../crates/browser/browser/src/page/synchronous_presenter/present.rs) observes one root request, previous artifact identity, repaint, scroll input and destruction with the root still attached. It checks pixels with and without compositor input. |
 | Commit data | ⚪ Shared by design | The main host still supplies the cc tree used by `LayerContext` and `ProtectedCommitLease`. A custom host must preserve the allocation and wait for release. |
 | Paint services | 🟢 Verified | [RebindPaint](../../../crates/layerize/layerize/src/layerize_engine/assembly_tests.rs) rejects the first initialization, binds an existing value owner on retry and checks pointer identity in ProxyImpl initialization, recording and the commit lease. |
-| Default PAC dependencies | 🟡 Partial | The default PAC still retains most of Skia even when the paint engine comes from the caller. |
+| Layer pictures | 🟢 Separated | The picture layer resolves live offsets. The solid-color layer selects its background. Both send a borrowed source or a color to [IPictureRecordingEngine](../../../crates/layerize/layerize_layer_tree/src/runtime/paint/picture_recording.rs). |
+| Scrollbar rasterization | 🟢 Separated | [PaintedScrollbarLayer](../../../crates/layerize/layerize_layer_tree/src/cc/layers/painted_scrollbar_layer.rs) decides when to rasterize and owns UI resource replacement. The delegate clears its repaint flags and the selected canvas returns the finished bitmap. |
+| Shared Skia code | 🟡 Partial | Both default backends reach Skia. Replacing only one saves much less than replacing both. |
 
 #### First measurement with two engines
 
@@ -290,8 +292,8 @@ a separate browser link.
 #### Second measurement after injecting main paint
 
 [IMainPaintEngine](../../../crates/layerize/layerize/src/layerize_engine/main_paint.rs)
-owns setup and standalone record conversion. `MainPaintInit::BindPaintValues`
-lets an implementation supply the existing cc value owner. Both recorders
+owns setup and standalone record conversion. The current
+`MainPaintEngine::BindPaintValues` lets an implementation supply the existing cc value owner. Both recorders
 and the main layer services obtain that owner from the same platform.
 
 Both sides of this comparison rebuilt the four Layerize crates with the
@@ -318,6 +320,43 @@ bytes. Adding only the default PAC instead brings it to 1,182,502 bytes.
 The default paint engine alone brings it to 1,152,523 bytes. These paths
 share code. Removing either one by itself from the full assembly frees
 only the code the other path can do without.
+
+#### Keep the default host and PAC in the comparison
+
+The third measurement isolates two children of
+[MainPaintEngine](../../../crates/layerize/layerize/src/layerize_engine/main_paint.rs).
+A call from PAC into a cc layer can retain the layer's virtual methods.
+Here, `GetPicture` reached the recording canvas and the scrollbar update
+reached a raster target. That explains why removing the default cc paint
+value owner alone had little effect.
+
+The parent still prepares the input and controls frame order. PAC still
+chooses full update, repaint or reuse. The children implement picture
+recording and drawing into a scaled bitmap. They receive neither a host
+nor a callback that can run the rest of the frame. The scrollbar canvas
+moves its pixel buffer into the UI bitmap on completion.
+
+The table uses the second measurement's toolchain and dependency versions.
+All rows retain the default host, default PAC and Blink record conversion.
+The first five rows share an externally supplied cc value owner. An
+external implementation contributes no bytes to these isolated link
+measurements. All required operations still have a receiver.
+
+| cc values | Picture recording | Scrollbar rasterization | Raw bytes | Brotli 11 |
+| --- | --- | --- | ---: | ---: |
+| Shared, before | Built in | Built in | 2,648,981 | 687,537 |
+| Shared | External | External | 1,481,751 | 399,535 |
+| Shared | Default | External | 2,596,427 | 674,063 |
+| Shared | External | Default | 2,599,868 | 677,322 |
+| Shared | Default | Default | 2,647,727 | 687,625 |
+| Default, before | Built in | Built in | 2,722,982 | 705,506 |
+| Default, after | Default | Default | 2,721,295 | 704,551 |
+
+The map still contains all seven Layerize methods, `UpdateCompositor`,
+`TryFastPathUpdate` and the layer picture entry points. With both children
+external, the map attributes 133,478 code bytes to Skia. With both defaults,
+it attributes 1,182,502. The all-default raw module shrank by 1,687 bytes.
+Report that change separately from the difference between configurations.
 
 ## Measure the base and the system separately
 

@@ -16,6 +16,7 @@ impl ResultTaskRunner for NoMainTasks {
 }
 
 struct RebindPaint {
+    paint: MainPaintEngine,
     reject: Cell<bool>,
     values: Arc<dyn CpuPaintValueServices>,
     records: Cell<u32>,
@@ -27,7 +28,7 @@ impl IMainPaintEngine for RebindPaint {
         mut init: MainPaintInit,
     ) -> Result<Arc<MainPaintServices>, PaintConfigurationError> {
         init.features.paint_under_invalidation_checking = self.reject.replace(false);
-        init.BindPaintValues(self.values.clone())
+        self.paint.BindPaintValues(init, self.values.clone())
     }
 
     fn ConvertPaintArtifactSubsetToRecord(
@@ -38,7 +39,8 @@ impl IMainPaintEngine for RebindPaint {
     ) -> CpuPaintRecord {
         assert!(Arc::ptr_eq(&services.PaintValues(), &self.values));
         self.records.set(self.records.get() + 1);
-        MainPaintEngine.ConvertPaintArtifactSubsetToRecord(services, artifact, state)
+        self.paint
+            .ConvertPaintArtifactSubsetToRecord(services, artifact, state)
     }
 }
 
@@ -46,7 +48,7 @@ impl IMainPaintEngine for RebindPaint {
 fn supplied_paint_values_reach_recording_and_commit_after_retry() {
     use crate::testing::{color, rect, root, TestPaintArtifact};
     let params = crate::host::CreateMainHostParams(&CompositorConfig::default()).unwrap();
-    let values = MainPaintEngine
+    let values = MainPaintEngine::default()
         .CreatePaintServices(MainPaintInit {
             features: params.paint_features,
             diagnostics: params.paint_diagnostics,
@@ -55,6 +57,7 @@ fn supplied_paint_values_reach_recording_and_commit_after_retry() {
         .unwrap()
         .PaintValues();
     let paint = Rc::new(RebindPaint {
+        paint: MainPaintEngine::default(),
         reject: Cell::new(true),
         values,
         records: Cell::new(0),
@@ -133,7 +136,7 @@ impl IMainLayerTreeHostEngine for ColoredHost {
 fn selected_host_survives_rejection_and_reattaches_after_a_commit() {
     let starts = Rc::new(Cell::new(0));
     let mut engine = LayerizeEngine::new(
-        Rc::new(MainPaintEngine),
+        Rc::new(MainPaintEngine::default()),
         Box::new(ColoredHost(starts.clone())),
         Box::new(PaintArtifactCompositorEngine),
     );
@@ -198,7 +201,7 @@ fn selected_host_survives_rejection_and_reattaches_after_a_commit() {
 fn unfinished_image_decode_fails_once_on_shutdown_or_drop() {
     for explicit_shutdown in [false, true] {
         let (mut active, mut threaded) = crate::runtime::main_host_params::CreateThreaded(
-            Rc::new(MainPaintEngine),
+            Rc::new(MainPaintEngine::default()),
             &mut MainLayerTreeHostEngine,
             &mut PaintArtifactCompositorEngine,
             &CompositorConfig::default(),

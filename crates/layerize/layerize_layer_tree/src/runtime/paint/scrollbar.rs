@@ -22,6 +22,36 @@ use skia::{
     },
 };
 use std::sync::Arc;
+use crate::ui_resource::UIBitmap;
+use paint_artifact::ScrollbarArrowButtonPaint;
+
+// Kept: cc/layers/painted_scrollbar_layer.cc:322-361, RasterizeScrollbarPart.
+pub trait IScrollbarRasterEngine: Send + Sync {
+    fn CreateCanvas(&self, logical: Size, pixels: Size) -> Box<dyn IScrollbarCanvas>;
+}
+
+/// A single transparent N32 target. The delegate selects the theme parts
+/// and owns the repaint flags. Only rasterization depends on the backend.
+// Kept: cc/input/scrollbar.h:81-85 and scrollbar_layer_delegate.cc:205-216.
+pub trait IScrollbarCanvas {
+    fn MacThumb(&mut self, orientation: ScrollbarOrientation, left: bool, width: i32);
+    fn Thumb(&mut self, rect: Rect, color: Color4f, rounded: bool);
+    fn TrackAndButtons(
+        &mut self,
+        rect: Rect,
+        color: Color4f,
+        buttons: [&ScrollbarArrowButtonPaint; 2],
+    );
+    fn Finish(self: Box<Self>) -> UIBitmap;
+}
+
+pub struct ScrollbarRasterEngine;
+
+impl IScrollbarRasterEngine for ScrollbarRasterEngine {
+    fn CreateCanvas(&self, logical: Size, pixels: Size) -> Box<dyn IScrollbarCanvas> {
+        Box::new(ScrollbarCanvas::new(logical, pixels))
+    }
+}
 
 /// The retained Blink ScrollbarDisplayItem inputs consumed by cc's native
 /// solid-color scrollbar layer. Geometry remains relative to the layer, as in
@@ -415,9 +445,70 @@ fn DrawMacScrollbarThumb(
     let _ = unsafe { canvas.draw_rrect(&rrect, &Flags(color, true)) };
 }
 
-impl ScrollbarContract<ScrollbarCanvas> for Scrollbar {
-    fn IsSame(&self, other: &dyn ScrollbarContract<ScrollbarCanvas>) -> bool {
-        std::ptr::eq(self as &dyn ScrollbarContract<ScrollbarCanvas>, other)
+impl IScrollbarCanvas for ScrollbarCanvas {
+    fn MacThumb(&mut self, orientation: ScrollbarOrientation, left: bool, width: i32) {
+        let logical_size = self.logical_size;
+        self.Paint(|canvas| DrawMacScrollbarThumb(canvas, logical_size, orientation, left, width));
+    }
+
+    fn Thumb(&mut self, rect: Rect, color: Color4f, rounded: bool) {
+        if rounded {
+            let radius = rect.width().min(rect.height()) as f32 * 0.5;
+            let thumb = SkRRect::MakeRectXY(&SkRectFromRect(rect), radius, radius);
+            self.Paint(|canvas| {
+                let _ = unsafe { canvas.draw_rrect(&thumb, &Flags(color, true)) };
+            });
+        } else {
+            self.Paint(|canvas| DrawRect(canvas, rect, color));
+        }
+    }
+
+    fn TrackAndButtons(
+        &mut self,
+        track_rect: Rect,
+        track_color: Color4f,
+        buttons: [&ScrollbarArrowButtonPaint; 2],
+    ) {
+        self.Paint(|canvas| {
+            // NativeThemeFluent::PaintScrollbarTrack
+            // (native_theme_fluent.cc:327-337): drawIRect of the track.
+            DrawRect(canvas, track_rect, track_color);
+            // ScrollbarTheme::PaintTrackBackgroundAndButtons then paints
+            // each button through ScrollbarThemeAura::PaintButton ->
+            // NativeThemeFluent::PaintArrowButton (native_theme_fluent.cc:
+            // 154-260): a plain non-overlay background rect, then the
+            // Segoe Fluent Icons glyph when the typeface was matched
+            // (lines 235-255), else the NativeThemeBase::PaintArrow
+            // triangle (lines 256-259).
+            for button in buttons {
+                let rect = ButtonRect(button);
+                if rect.IsEmpty() {
+                    continue;
+                }
+                let (background, foreground) = ButtonColors(button);
+                DrawRect(canvas, rect, background);
+                if let Some(glyph) = button.arrow_glyph.as_ref() {
+                    DrawArrowGlyph(canvas, glyph, foreground);
+                } else if let Some(arrow) = button.arrow {
+                    DrawArrowTriangle(
+                        canvas,
+                        arrow.map(|p| (p.x as f32, p.y as f32)),
+                        foreground,
+                    );
+                }
+            }
+        });
+    }
+
+    fn Finish(self: Box<Self>) -> UIBitmap {
+        let row_bytes = self.row_bytes();
+        UIBitmap::FromPixels(self.pixel_size, self.pixels, row_bytes, false)
+    }
+}
+
+impl ScrollbarContract<dyn IScrollbarCanvas> for Scrollbar {
+    fn IsSame(&self, other: &dyn ScrollbarContract<dyn IScrollbarCanvas>) -> bool {
+        std::ptr::eq(self as &dyn ScrollbarContract<dyn IScrollbarCanvas>, other)
     }
     fn Orientation(&self) -> ScrollbarOrientation {
         self.orientation
@@ -486,33 +577,11 @@ impl ScrollbarContract<ScrollbarCanvas> for Scrollbar {
     fn TrackAndButtonsNeedRepaint(&self) -> bool {
         self.track_and_buttons_need_repaint
     }
-    fn PaintThumb(&mut self, canvas: &mut ScrollbarCanvas, rect: &Rect) {
+    fn PaintThumb(&mut self, canvas: &mut (dyn IScrollbarCanvas + 'static), rect: &Rect) {
         if self.uses_macos_painted_scrollbars {
-            let logical_size = canvas.logical_size;
-            let (orientation, left_side_vertical, width) = (
-                self.orientation,
-                self.left_side_vertical,
-                self.painted_thumb_width,
-            );
-            canvas.Paint(|canvas| {
-                DrawMacScrollbarThumb(canvas, logical_size, orientation, left_side_vertical, width)
-            });
+            canvas.MacThumb(self.orientation, self.left_side_vertical, self.painted_thumb_width);
         } else if !self.is_solid_color {
-            // ScrollbarThemeAura::PaintThumb (scrollbar_theme_aura.cc, also
-            // ScrollbarThemeFluent's): the WebThemeEngine thumb part over the
-            // thumb rect. Rechrom's non-mac web theme carries that part as
-            // the theme's thumb color, as the non-composited
-            // ScrollableAreaPainter records it.
-            let (rect, color) = (*rect, self.thumb_color);
-            if self.rounded_thumb {
-                let radius = rect.width().min(rect.height()) as f32 * 0.5;
-                let thumb = SkRRect::MakeRectXY(&SkRectFromRect(rect), radius, radius);
-                canvas.Paint(|canvas| {
-                    let _ = unsafe { canvas.draw_rrect(&thumb, &Flags(color, true)) };
-                });
-            } else {
-                canvas.Paint(|canvas| DrawRect(canvas, rect, color));
-            }
+            canvas.Thumb(*rect, self.thumb_color, self.rounded_thumb);
         }
         // scrollbar_layer_delegate.cc:205-216.
         self.thumb_needs_repaint = false;
@@ -523,39 +592,11 @@ impl ScrollbarContract<ScrollbarCanvas> for Scrollbar {
     // scrollbars uninset). Rechrom's non-mac web theme carries the track part
     // as the theme's track color, as the non-composited ScrollableAreaPainter
     // records it; the macOS theme paints no track here.
-    fn PaintTrackAndButtons(&mut self, canvas: &mut ScrollbarCanvas, rect: &Rect) {
+    fn PaintTrackAndButtons(&mut self, canvas: &mut (dyn IScrollbarCanvas + 'static), rect: &Rect) {
         if !self.uses_macos_painted_scrollbars && !self.overlay {
-            let (track_rect, track_color) = (*rect, self.track_color);
-            let buttons = [self.back_button, self.forward_button];
-            canvas.Paint(|canvas| {
-                // NativeThemeFluent::PaintScrollbarTrack
-                // (native_theme_fluent.cc:327-337): drawIRect of the track.
-                DrawRect(canvas, track_rect, track_color);
-                // ScrollbarTheme::PaintTrackBackgroundAndButtons then paints
-                // each button through ScrollbarThemeAura::PaintButton ->
-                // NativeThemeFluent::PaintArrowButton (native_theme_fluent.cc:
-                // 154-260): a plain non-overlay background rect, then the
-                // Segoe Fluent Icons glyph when the typeface was matched
-                // (lines 235-255), else the NativeThemeBase::PaintArrow
-                // triangle (lines 256-259).
-                for button in buttons {
-                    let rect = ButtonRect(&button);
-                    if rect.IsEmpty() {
-                        continue;
-                    }
-                    let (background, foreground) = ButtonColors(&button);
-                    DrawRect(canvas, rect, background);
-                    if let Some(glyph) = button.arrow_glyph.as_ref() {
-                        DrawArrowGlyph(canvas, glyph, foreground);
-                    } else if let Some(arrow) = button.arrow {
-                        DrawArrowTriangle(
-                            canvas,
-                            arrow.map(|p| (p.x as f32, p.y as f32)),
-                            foreground,
-                        );
-                    }
-                }
-            });
+            canvas.TrackAndButtons(
+                *rect, self.track_color, [&self.back_button, &self.forward_button],
+            );
         }
         self.track_and_buttons_need_repaint = false;
     }
@@ -605,18 +646,17 @@ mod tests {
 
     #[test]
     fn mac_vertical_thumb_matches_native_theme_insets_at_two_x() {
-        let mut canvas = ScrollbarCanvas::new(Size::new(16, 40), Size::new(32, 80));
-        let logical_size = canvas.logical_size;
-        canvas.Paint(|canvas| {
-            DrawMacScrollbarThumb(canvas, logical_size, ScrollbarOrientation::kVertical, false, 12)
-        });
+        let mut canvas = ScrollbarRasterEngine.CreateCanvas(Size::new(16, 40), Size::new(32, 80));
+        canvas.MacThumb(ScrollbarOrientation::kVertical, false, 12);
+        let bitmap = canvas.Finish();
+        let pixels = bitmap.GetPixels();
 
         let row = 40usize;
         let visible_columns = (0..32usize)
-            .filter(|&x| canvas.pixels[(row * 32 + x) * 4 + 3] != 0)
+            .filter(|&x| pixels[(row * 32 + x) * 4 + 3] != 0)
             .collect::<Vec<_>>();
         assert_eq!(visible_columns, (14..28).collect::<Vec<_>>());
-        assert_eq!(canvas.pixels[(row * 32 + 21) * 4 + 3], 128);
-        assert_eq!(canvas.pixels[3], 0);
+        assert_eq!(pixels[(row * 32 + 21) * 4 + 3], 128);
+        assert_eq!(pixels[3], 0);
     }
 }
