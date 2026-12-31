@@ -1155,6 +1155,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "direct_renderer"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "cc_base",
+ "foundation",
+ "gfx",
+ "quad_order",
+ "render_contracts",
+ "viz",
+ "viz_common",
+]
+
+[[package]]
 name = "dispatch"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4135,6 +4149,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "occlusion"
+version = "0.0.1"
+dependencies = [
+ "cc_base",
+ "gfx",
+ "render_contracts",
+ "viz",
+ "viz_common",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4613,7 +4638,7 @@ dependencies = [
  "memory_allocator",
  "paint_input_types",
  "raster",
- "renderer",
+ "render_contracts",
  "serde",
  "style_values",
  "webapi_bindings",
@@ -4912,6 +4937,16 @@ name = "pxfm"
 version = "0.1.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
+
+[[package]]
+name = "quad_order"
+version = "0.0.1"
+dependencies = [
+ "cc_base",
+ "gfx",
+ "render_contracts",
+ "viz",
+]
 
 [[package]]
 name = "quick-error"
@@ -5264,15 +5299,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
+name = "render_contracts"
+version = "0.0.1"
+dependencies = [
+ "cc_base",
+ "gfx",
+ "viz",
+ "viz_common",
+]
+
+[[package]]
 name = "renderer"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
- "cc_base",
- "foundation",
- "gfx",
+ "direct_renderer",
+ "occlusion",
+ "render_contracts",
  "viz",
- "viz_common",
 ]
 
 [[package]]
@@ -5286,7 +5330,7 @@ dependencies = [
  "gfx",
  "paint_artifact",
  "raster",
- "renderer",
+ "render_contracts",
  "skia",
  "viz",
  "viz_common",

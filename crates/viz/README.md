@@ -14,7 +14,8 @@ tracking, surface aggregation, display deadlines and swap scheduling. GPU,
 Skia drawing, overlays, output devices, IPC and OS threads remain injected or
 outside this package.
 
-`VizEngine::Aggregate` returns one opaque `VizOutput`, the sole Viz-to-Renderer
-interface. It owns the source-shaped `AggregatedFrame`, globally remapped CPU
+`VizEngine::Aggregate` returns one opaque `VizOutput`, the sole interface to the
+[display renderer](../renderer/README.md#name-and-upstream-scope).
+The output owns the source-shaped `AggregatedFrame`, globally remapped CPU
 resource leases, root presentation data and draw receipt. Renderer cannot
 address producer Surfaces, submissions, metadata or resource lists.

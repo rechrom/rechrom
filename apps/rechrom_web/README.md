@@ -24,7 +24,7 @@ from the same build together.
 To create a local npm tarball run `npm pack` from the output directory.
 
 The Web build defaults to Rust `opt-level="s"`, ThinLTO and 16 codegen units.
-It keeps `skia`, `renderer_skia` and `renderer` at level 3 for the pixel loops.
+It keeps `skia` and the [renderer packages](../../crates/renderer/README.md) at level 3 for the pixel loops.
 Set `CARGO_PROFILE_RELEASE_OPT_LEVEL` or `CARGO_PROFILE_RELEASE_LTO` to
 override the Web defaults for a build.
 

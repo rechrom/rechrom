@@ -63,7 +63,7 @@ fn exported_engine_pairs_satisfy_their_contracts() {
     check!(IVizEngine, VizEngine);
 
     fn renderer<T: crate::IRendererEngine<renderer_skia::RenderTarget>>() {}
-    renderer::<crate::RendererEngine<renderer_skia::RendererSkiaBackend>>();
+    renderer::<crate::RendererEngine<renderer_skia::RenderTarget>>();
 }
 
 #[derive(Default)]

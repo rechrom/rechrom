@@ -1,5 +1,8 @@
 //! Per-display engines. Construct them on the display sequence so neither
 //! retained renderer backings nor Viz surface state need to cross threads.
+use renderer::{
+    DirectRendererEngine, OcclusionEngine, QuadOrderEngine, RendererEngine, RendererSettings,
+};
 use renderer_skia::RendererSkiaBackend;
 
 pub type DisplayRenderer = Box<dyn renderer::IRendererEngine<renderer_skia::RenderTarget>>;
@@ -15,14 +18,26 @@ impl DisplayEngines {
     pub fn new(fonts: raster::FontRenderSettings) -> Self {
         Self {
             viz: Box::new(viz::adapter::VizEngine::New()),
-            renderer: Box::new(renderer::Renderer::new(
-                RendererSkiaBackend::default().WithFontRenderSettings(fonts),
-            )),
-            create_copy_renderer: || {
-                Box::new(renderer::Renderer::new(RendererSkiaBackend::default()))
-            },
+            renderer: software_renderer(fonts),
+            create_copy_renderer: || software_renderer(Default::default()),
         }
     }
+}
+
+// Both paths use the same assembly. Each copy has its own target lifetime
+// and starts without retained bitmaps or damage from the window.
+fn software_renderer(fonts: raster::FontRenderSettings) -> DisplayRenderer {
+    let settings = RendererSettings {
+        partial_swap_enabled: true,
+        ..Default::default()
+    };
+    let occlusion = OcclusionEngine::new(settings.occlusion_culler_settings.clone());
+    let direct = DirectRendererEngine::new(
+        settings,
+        RendererSkiaBackend::new(fonts),
+        Box::new(QuadOrderEngine),
+    );
+    Box::new(RendererEngine::new(Box::new(occlusion), Box::new(direct)))
 }
 
 /// Owned by one in-process presenter. The instance is supplied before the
@@ -40,3 +55,6 @@ impl SynchronousEngines {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

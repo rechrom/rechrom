@@ -3,140 +3,61 @@
 //! Root identity is supplied by VizOutput::RootDestination: each supplied root
 //! is a host composition plane, rather than assuming only the final pass is root.
 #![allow(non_snake_case)]
-use super::bsp_walk_action::{BspWalkAction, BspWalkActionDrawPolygon, PolygonDrawBackend};
-use super::{
-    bsp_tree::BspTree, draw_polygon::DrawPolygon, render_pass_alpha_type::RenderPassAlphaType,
-};
-use crate::components::viz::common::display::renderer_settings::{
-    DebugRendererSettings, RendererSettings,
-};
+use crate::{IDirectRendererEngine, IQuadOrderEngine, RendererBackend, RendererSettings};
 use cc_base::math_util::MathUtil;
-use gfx::geometry::{PointF, Rect, RectF, Size};
-use viz_common::draw_quad::{QuadMaterial, RenderPassId};
+use gfx::geometry::{Rect, Size};
+use render_contracts::{
+    expanded_rect, shared, RenderPassAlphaType, RenderPassRequirements, RenderUpdate,
+};
 use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet},
     io,
 };
 use viz::{
     adapter::{AggregatedRenderPass, VizOutput},
-    common::quads::aggregated_render_pass::{DrawQuad, SharedQuadState},
+    common::quads::aggregated_render_pass::DrawQuad,
 };
+use viz_common::draw_quad::{QuadMaterial, RenderPassId};
 
-// Source: components/viz/service/display/direct_renderer.h:211-223,276-324.
-#[derive(Clone, Debug)]
-pub struct RenderPassRequirements {
-    pub size: Size,
-    pub generate_mipmap: bool,
-    pub alpha_type: RenderPassAlphaType,
-    pub is_scanout: bool,
-}
-pub trait DirectRendererBackend {
-    /// Embedding adapter: the target's concrete storage belongs to the backend.
-    /// Borrowed targets do not escape Render and require no pixel snapshot.
-    type Target;
-    fn Configure(&mut self, settings: &RendererSettings);
-    fn ValidateTarget(&self, input: &VizOutput, target: &Self::Target) -> io::Result<Size>;
-    /// Bind the host output as SoftwareRenderer's root framebuffer. Non-root
-    /// render passes continue to use backend-owned intermediate backings.
-    fn BindFrameTarget(&mut self, input: &VizOutput, target: Self::Target) -> io::Result<()>;
-    fn ReleaseFrameTarget(
-        &mut self,
-        input: &VizOutput,
-    ) -> io::Result<(crate::RenderUpdate, Self::Target)>;
-    /// Whether this root pass is drawing into the currently bound host output
-    /// instead of a render-pass backing.
-    fn IsRootFrameTarget(&self, _id: RenderPassId) -> bool {
-        false
-    }
-
-    fn CanPartialSwap(&self) -> bool;
-    fn UpdateRenderPassTextures(
-        &mut self,
-        input: &VizOutput,
-        r: &BTreeMap<RenderPassId, RenderPassRequirements>,
-    ) -> io::Result<()>;
-    fn AllocateRenderPassResourceIfNeeded(
-        &mut self,
-        id: RenderPassId,
-        r: &RenderPassRequirements,
-    ) -> io::Result<()>;
-    fn IsRenderPassResourceAllocated(&self, id: RenderPassId) -> bool;
-    fn GetRenderPassBackingPixelSize(&self, id: RenderPassId) -> Size;
-    fn GetRenderPassBackingDrawnRect(&self, id: RenderPassId) -> Rect;
-    fn SetRenderPassBackingDrawnRect(&mut self, id: RenderPassId, rect: Rect);
-    fn BeginDrawingFrame(&mut self, input: &VizOutput) -> io::Result<()>;
-    fn BeginDrawingRenderPass(
-        &mut self,
-        pass: &AggregatedRenderPass,
-        needs_clear: bool,
-        update: Rect,
-        viewport: Size,
-    ) -> io::Result<()>;
-    fn SetScissorTestRect(&mut self, rect: Rect);
-    fn EnsureScissorTestDisabled(&mut self);
-    fn DoDrawQuad(
-        &mut self,
-        input: &VizOutput,
-        pass: &AggregatedRenderPass,
-        index: usize,
-        clip: Option<&[PointF; 4]>,
-    ) -> io::Result<()>;
-    fn FinishDrawingRenderPass(
-        &mut self,
-        input: &VizOutput,
-        pass: &AggregatedRenderPass,
-    ) -> io::Result<()>;
-    fn FinishDrawingFrame(&mut self) -> io::Result<()>;
-    // Rust failure cleanup: invalidate partially drawn backings; C++ has no
-    // fallible draw return path corresponding to this backend error boundary.
-    fn AbortDrawingFrame(&mut self);
-    fn GetCurrentFramebufferDamage(&self, _id: RenderPassId) -> Rect {
-        Rect::default()
-    }
-    fn DidChangeVisibility(&mut self, _visible: bool) {}
-}
 // Source: components/viz/service/display/direct_renderer.h:136-152,351-451.
 // DrawingFrame borrows the canonical aggregate; no pass/quad snapshot is retained.
-pub struct DrawingFrame<'a> {
-    pub input: &'a VizOutput,
-    pub device_viewport_size: Size,
-    pub root_damage_rect: Rect,
-}
-pub struct DirectRenderer<B> {
-    pub backend: B,
-    pub settings: RendererSettings,
-    pub debug_settings: DebugRendererSettings,
-    pub use_partial_swap: bool,
-    pub allow_undamaged_nonroot_render_pass_to_skip: bool,
-    pub rpdq_filter_lookup_optimizations: bool,
-    pub buffer_queue_per_render_pass: bool,
-    pub max_texture_size: i32,
-    pub supports_viewporter: bool,
+pub struct DirectRendererEngine<B> {
+    backend: B,
+    settings: RendererSettings,
+    order: Box<dyn IQuadOrderEngine>,
+    use_partial_swap: bool,
+    allow_undamaged_nonroot_render_pass_to_skip: bool,
+    rpdq_filter_lookup_optimizations: bool,
+    buffer_queue_per_render_pass: bool,
+    max_texture_size: i32,
+    supports_viewporter: bool,
     device_viewport_size: Size,
     last_viewport_resize_time: Option<std::time::Instant>,
     backdrop_filter_output_rects: foundation::IdMap<RenderPassId, Rect>,
     has_pixel_moving_foreground_filters: bool,
-    pub skipped_render_pass_ids: BTreeSet<RenderPassId>,
-    pub last_root_render_pass_scissor_rect: Rect,
+    skipped_render_pass_ids: BTreeSet<RenderPassId>,
+    last_root_render_pass_scissor_rect: Rect,
     visible: bool,
     initialized: bool,
     next_frame_needs_full_frame_redraw: bool,
     reshape_size: Option<Size>,
     output_surface_clip_rect: Option<Rect>,
     enlarge_pass_texture_amount: Size,
-    pub total_pixels_rendered_this_frame: u64,
+    total_pixels_rendered_this_frame: u64,
 }
-impl<B: DirectRendererBackend> DirectRenderer<B> {
+impl<B: RendererBackend> DirectRendererEngine<B> {
     // Source: components/viz/service/display/direct_renderer.cc:86-106.
     pub fn new(
         settings: RendererSettings,
-        debug_settings: DebugRendererSettings,
-        backend: B,
+        mut backend: B,
+        order: Box<dyn IQuadOrderEngine>,
     ) -> Self {
-        Self {
+        // Source: components/viz/service/display/display.cc:531-542.
+        backend.Configure(&settings);
+        let mut engine = Self {
             backend,
             settings,
-            debug_settings,
+            order,
             use_partial_swap: false,
             allow_undamaged_nonroot_render_pass_to_skip: true,
             rpdq_filter_lookup_optimizations: true,
@@ -156,9 +77,12 @@ impl<B: DirectRendererBackend> DirectRenderer<B> {
             output_surface_clip_rect: None,
             enlarge_pass_texture_amount: Size::default(),
             total_pixels_rendered_this_frame: 0,
-        }
+        };
+        engine.Initialize();
+        engine.SetVisible(true);
+        engine
     }
-    pub fn Initialize(&mut self) {
+    fn Initialize(&mut self) {
         self.use_partial_swap = self.settings.partial_swap_enabled && self.backend.CanPartialSwap();
         self.initialized = true;
     }
@@ -166,7 +90,7 @@ impl<B: DirectRendererBackend> DirectRenderer<B> {
     pub fn SetOutputSurfaceClipRect(&mut self, rect: Rect) {
         self.output_surface_clip_rect = Some(rect)
     }
-    pub fn SetVisible(&mut self, visible: bool) {
+    fn SetVisible(&mut self, visible: bool) {
         assert!(self.initialized);
         if self.visible == visible {
             return;
@@ -179,7 +103,7 @@ impl<B: DirectRendererBackend> DirectRenderer<B> {
     }
     // Source: components/viz/service/display/direct_renderer.cc:158-198.
     // CPU backend has no pass bypass (base CanPassBeDrawnDirectly returns nullopt).
-    pub fn DecideRenderPassAllocationsForFrame(
+    fn DecideRenderPassAllocationsForFrame(
         &mut self,
         input: &VizOutput,
         skip_root: bool,
@@ -197,14 +121,21 @@ impl<B: DirectRendererBackend> DirectRenderer<B> {
         }
         self.backend.UpdateRenderPassTextures(input, &requirements)
     }
+}
+
+impl<B: RendererBackend> IDirectRendererEngine<B::Target> for DirectRendererEngine<B> {
+    fn ValidateTarget(&self, input: &VizOutput, target: &B::Target) -> io::Result<Size> {
+        self.backend.ValidateTarget(input, target)
+    }
+
     // Source: components/viz/service/display/direct_renderer.cc:200-217,233-238,263-291,357-376,391-395,410-449,472-489.
     // CPU output is fixed-size; overlay/ink/platform reshape branches are excluded.
-    pub fn DrawFrame(
+    fn DrawFrame(
         &mut self,
         input: &VizOutput,
         viewport: Size,
         target: B::Target,
-    ) -> io::Result<(crate::RenderUpdate, B::Target)> {
+    ) -> io::Result<(RenderUpdate, B::Target)> {
         let result = self.DrawFrameInternal(input, viewport, target);
         self.backdrop_filter_output_rects.clear();
         self.has_pixel_moving_foreground_filters = false;
@@ -214,14 +145,16 @@ impl<B: DirectRendererBackend> DirectRenderer<B> {
         }
         result
     }
+}
+
+impl<B: RendererBackend> DirectRendererEngine<B> {
     fn DrawFrameInternal(
         &mut self,
         input: &VizOutput,
         viewport: Size,
         target: B::Target,
-    ) -> io::Result<(crate::RenderUpdate, B::Target)> {
-        let profile_started = browser_tracing::profile_input()
-            .then(std::time::Instant::now);
+    ) -> io::Result<(RenderUpdate, B::Target)> {
+        let profile_started = browser_tracing::profile_input().then(std::time::Instant::now);
         assert!(self.visible);
         let surface_size = self.CalculateSizeForOutputSurface(viewport);
         let reshape =
@@ -285,17 +218,12 @@ impl<B: DirectRendererBackend> DirectRenderer<B> {
             }
         }
         let allocated_at = profile_started.map(|_| std::time::Instant::now());
-        let frame = DrawingFrame {
-            input,
-            device_viewport_size: viewport,
-            root_damage_rect: Rect::default(),
-        };
         // Preserve aggregate dependency order. Each host root uses the source root
         // branch at its own position; roots are not moved behind later child passes.
         for pass in input.Frame().RenderPasses() {
             let root = input.RootDestination(pass.RenderPassId()).is_some();
             if !root {
-                self.DrawRenderPassAndExecuteCopyRequests(&frame, pass, false, pass.damage_rect)?;
+                self.DrawRenderPassAndExecuteCopyRequests(input, pass, false, pass.damage_rect)?;
                 continue;
             }
             let mut damage = pass.damage_rect;
@@ -322,7 +250,7 @@ impl<B: DirectRendererBackend> DirectRenderer<B> {
                 damage = surface
             }
             if !skip {
-                self.DrawRenderPassAndExecuteCopyRequests(&frame, pass, true, damage)?
+                self.DrawRenderPassAndExecuteCopyRequests(input, pass, true, damage)?
             }
         }
         let passes_at = profile_started.map(|_| std::time::Instant::now());
@@ -346,12 +274,10 @@ impl<B: DirectRendererBackend> DirectRenderer<B> {
                 finished.elapsed().as_secs_f64() * 1000.,
             );
         }
-        self.backdrop_filter_output_rects.clear();
-        self.has_pixel_moving_foreground_filters = false;
         Ok(output)
     }
     // Source: components/viz/service/display/direct_renderer.cc:123-129,517-564.
-    pub fn MoveFromDrawToWindowSpace(pass: &AggregatedRenderPass, r: Rect) -> Rect {
+    fn MoveFromDrawToWindowSpace(pass: &AggregatedRenderPass, r: Rect) -> Rect {
         Rect::FromXYWH(
             r.x().saturating_sub(pass.output_rect.x()),
             r.y().saturating_sub(pass.output_rect.y()),
@@ -359,27 +285,8 @@ impl<B: DirectRendererBackend> DirectRenderer<B> {
             r.height(),
         )
     }
-    pub fn ShouldSkipQuad(
-        &self,
-        input: &VizOutput,
-        pass: &AggregatedRenderPass,
-        quad: &DrawQuad,
-        scissor: Rect,
-    ) -> bool {
-        if scissor.IsEmpty() {
-            return true;
-        }
-        let shared = shared(pass, quad);
-        let mut target = expanded_rect(input, quad);
-        target = MathUtil::MapEnclosingClippedRect(&shared.quad_to_target_transform, target);
-        if let Some(clip) = shared.clip_rect {
-            target.Intersect(clip)
-        }
-        target.Intersect(scissor);
-        target.IsEmpty()
-    }
-    pub fn SetScissorStateForQuad(
-        &mut self,
+    fn SetScissorStateForQuad(
+        backend: &mut B,
         pass: &AggregatedRenderPass,
         quad: &DrawQuad,
         scissor: Rect,
@@ -391,80 +298,32 @@ impl<B: DirectRendererBackend> DirectRenderer<B> {
             if let Some(clip) = clip {
                 r.Intersect(clip)
             }
-            self.backend
-                .SetScissorTestRect(Self::MoveFromDrawToWindowSpace(pass, r));
+            backend.SetScissorTestRect(Self::MoveFromDrawToWindowSpace(pass, r));
             return;
         } else if let Some(clip) = clip {
-            self.backend
-                .SetScissorTestRect(Self::MoveFromDrawToWindowSpace(pass, clip));
+            backend.SetScissorTestRect(Self::MoveFromDrawToWindowSpace(pass, clip));
             return;
         }
-        self.backend.EnsureScissorTestDisabled()
+        backend.EnsureScissorTestDisabled()
     }
-    // Source: components/viz/service/display/direct_renderer.cc:566-584,591-604.
-    fn FlushPolygons(
-        &mut self,
-        input: &VizOutput,
-        pass: &AggregatedRenderPass,
-        list: &mut VecDeque<DrawPolygon>,
-        scissor: Rect,
-        clipped: bool,
-    ) -> io::Result<()> {
-        if list.is_empty() {
-            return Ok(());
-        }
-        let mut tree = BspTree::new(list);
-        let mut adapter = PolygonRenderer {
-            renderer: self,
-            input,
-            pass,
-            result: Ok(()),
-        };
-        let mut action = BspWalkActionDrawPolygon::new(&mut adapter, &scissor, clipped);
-        tree.traverse_with_action_handler(&mut |poly| action.call(poly));
-        adapter.result
-    }
-    // Source: components/viz/service/display/direct_renderer.cc:566-584.
-    fn DoDrawPolygon(
-        &mut self,
-        input: &VizOutput,
-        pass: &AggregatedRenderPass,
-        poly: &DrawPolygon,
-        scissor: Rect,
-        clipped: bool,
-    ) -> io::Result<()> {
-        let index = poly.original_ref;
-        self.SetScissorStateForQuad(pass, &pass.quad_list[index], scissor, clipped);
-        if !poly.is_split {
-            return self.backend.DoDrawQuad(input, pass, index, None);
-        }
-        let mut quads = Vec::new();
-        poly.to_quads_2d(&mut quads);
-        for quad in quads {
-            self.backend
-                .DoDrawQuad(input, pass, index, Some(&[*quad.p1(), *quad.p2(), *quad.p3(), *quad.p4()]))?;
-        }
-        Ok(())
-    }
-
     // Source: components/viz/service/display/direct_renderer.cc:606-622.
     // cc623-702 copy requests cannot enter VizOutput (no copy capability).
     fn DrawRenderPassAndExecuteCopyRequests(
         &mut self,
-        frame: &DrawingFrame<'_>,
+        input: &VizOutput,
         pass: &AggregatedRenderPass,
         root: bool,
         damage: Rect,
     ) -> io::Result<()> {
         for _ in 0..self.settings.slow_down_compositing_scale_factor {
-            self.DrawRenderPass(frame, pass, root, damage)?
+            self.DrawRenderPass(input, pass, root, damage)?
         }
         Ok(())
     }
     // Source: components/viz/service/display/direct_renderer.cc:740-874.
     fn DrawRenderPass(
         &mut self,
-        frame: &DrawingFrame<'_>,
+        input: &VizOutput,
         pass: &AggregatedRenderPass,
         root: bool,
         damage: Rect,
@@ -481,7 +340,7 @@ impl<B: DirectRendererBackend> DirectRenderer<B> {
         let surface = pass.output_rect;
         let mut scissor = surface;
         if self.use_partial_swap {
-            scissor.Intersect(self.ComputeScissorRectForRenderPass(frame.input, pass, root, damage))
+            scissor.Intersect(self.ComputeScissorRectForRenderPass(input, pass, root, damage))
         }
         if root {
             if let Some(clip) = self.output_surface_clip_rect {
@@ -516,9 +375,6 @@ impl<B: DirectRendererBackend> DirectRenderer<B> {
         if root {
             self.last_root_render_pass_scissor_rect = scissor
         }
-        let mut polygons = VecDeque::new();
-        let mut next_polygon_id = 0;
-        let mut last_sorting_context_id = 0;
         if std::env::var_os("RECHROM_DIAG_STACKING").is_some() && root {
             eprintln!("root-quad-list count={}", pass.quad_list.len());
             for (index, quad) in pass.quad_list.iter().enumerate() {
@@ -540,43 +396,33 @@ impl<B: DirectRendererBackend> DirectRenderer<B> {
                 }
             }
         }
-        for index in (0..pass.quad_list.len()).rev() {
-            let quad = &pass.quad_list[index];
-            if self.ShouldSkipQuad(
-                frame.input,
-                pass,
-                quad,
-                if clipped { scissor } else { surface },
-            ) {
-                continue;
-            }
-            let shared = shared(pass, quad);
-            if last_sorting_context_id != shared.sorting_context_id {
-                last_sorting_context_id = shared.sorting_context_id;
-                self.FlushPolygons(frame.input, pass, &mut polygons, scissor, clipped)?
-            }
-            if shared.sorting_context_id != 0 {
-                let poly = DrawPolygon::new(
-                    index,
-                    RectF::from(quad.geometry.visible_rect),
-                    &shared.quad_to_target_transform,
-                    next_polygon_id,
-                );
-                next_polygon_id += 1;
-                let normal = poly.normal;
-                let length_squared = (normal.x as f64) * (normal.x as f64)
-                    + (normal.y as f64) * (normal.y as f64)
-                    + (normal.z as f64) * (normal.z as f64);
-                if length_squared > 0. {
-                    polygons.push_back(poly)
+        // Source: components/viz/service/display/direct_renderer.cc:566-584,805-850.
+        // Apply scissor once per polygon, including when it yields several clips.
+        let backend = &mut self.backend;
+        self.order.DrawQuads(
+            input,
+            pass,
+            if clipped { scissor } else { surface },
+            &mut |index, fragments| {
+                let quad = pass.Quads().get(index).ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidData, "quad index outside render pass")
+                })?;
+                Self::SetScissorStateForQuad(backend, pass, quad, scissor, clipped);
+                let Some(fragments) = fragments else {
+                    return backend.DoDrawQuad(input, pass, index, None);
+                };
+                for quad in fragments {
+                    backend.DoDrawQuad(
+                        input,
+                        pass,
+                        index,
+                        Some(&[*quad.p1(), *quad.p2(), *quad.p3(), *quad.p4()]),
+                    )?;
                 }
-                continue;
-            }
-            self.SetScissorStateForQuad(pass, quad, scissor, clipped);
-            self.backend.DoDrawQuad(frame.input, pass, index, None)?
-        }
-        self.FlushPolygons(frame.input, pass, &mut polygons, scissor, clipped)?;
-        self.backend.FinishDrawingRenderPass(frame.input, pass)?;
+                Ok(())
+            },
+        )?;
+        self.backend.FinishDrawingRenderPass(input, pass)?;
         if !root
             && self
                 .backend
@@ -590,7 +436,7 @@ impl<B: DirectRendererBackend> DirectRenderer<B> {
         Ok(())
     }
     // Source: components/viz/service/display/direct_renderer.cc:876-897.
-    pub fn CanSkipRenderPass(&self, pass: &AggregatedRenderPass, root: bool) -> bool {
+    fn CanSkipRenderPass(&self, pass: &AggregatedRenderPass, root: bool) -> bool {
         if root {
             return false;
         }
@@ -605,7 +451,7 @@ impl<B: DirectRendererBackend> DirectRenderer<B> {
         false
     }
     // Source: components/viz/service/display/direct_renderer.cc:899-958,975-990.
-    pub fn CalculateRenderPassRequirements(
+    fn CalculateRenderPassRequirements(
         &self,
         pass: &AggregatedRenderPass,
         root: bool,
@@ -749,7 +595,7 @@ impl<B: DirectRendererBackend> DirectRenderer<B> {
         }
     }
     // Source: components/viz/service/display/direct_renderer.cc:1176-1202.
-    pub fn CalculateTextureSizeForRenderPass(&self, pass: &AggregatedRenderPass) -> Size {
+    fn CalculateTextureSizeForRenderPass(&self, pass: &AggregatedRenderPass) -> Size {
         let mut width = pass.output_rect.width();
         let mut height = pass.output_rect.height();
         if !self.settings.dont_round_texture_sizes_for_pixel_tests {
@@ -763,7 +609,7 @@ impl<B: DirectRendererBackend> DirectRenderer<B> {
         Size::new(width, height)
     }
     // Source: components/viz/service/display/direct_renderer.cc:1204-1267.
-    pub fn CalculateSizeForOutputSurface(&mut self, requested: Size) -> Size {
+    fn CalculateSizeForOutputSurface(&mut self, requested: Size) -> Size {
         let surface = self.reshape_size.unwrap_or_default();
         if requested == surface
             || !self.supports_viewporter
@@ -813,78 +659,6 @@ impl<B: DirectRendererBackend> DirectRenderer<B> {
         self.enlarge_pass_texture_amount = amount
     }
 }
-// Source: components/viz/service/display/direct_renderer.cc:1279-1285.
-// C++ static geometry helper; no access to the manager or backend storage.
-pub fn ShouldApplyRoundedCorner(quad: &DrawQuad, shared: &SharedQuadState) -> bool {
-    let target = MathUtil::MapClippedRect(
-        &shared.quad_to_target_transform,
-        RectF::from(quad.geometry.visible_rect),
-    );
-    crate::components::viz::common::viz_utils::QuadRoundedCornersBoundsIntersects(shared, target)
-}
-fn shared<'a>(pass: &'a AggregatedRenderPass, quad: &DrawQuad) -> &'a SharedQuadState {
-    pass.TrySharedQuadState(
-        quad.geometry
-            .shared_quad_state
-            .expect("validated shared state"),
-    )
-    .expect("validated shared state")
-}
-fn expanded_rect(input: &VizOutput, quad: &DrawQuad) -> Rect {
-    let QuadMaterial::CompositorRenderPass {
-        render_pass_id,
-        filters_scale,
-        filters_origin,
-        ..
-    } = &quad.material
-    else {
-        return quad.geometry.visible_rect;
-    };
-    let Some(pass) = input
-        .Frame()
-        .RenderPasses()
-        .iter()
-        .find(|p| p.RenderPassId() == *render_pass_id)
-    else {
-        return quad.geometry.visible_rect;
-    };
-    if !pass.filters.HasFilterThatMovesPixels() {
-        return quad.geometry.visible_rect;
-    }
-    let r = quad.geometry.visible_rect;
-    let r = pass.filters.MapRectWithScaleAndOrigin(
-        gfx::Rect::new(
-            gfx::Point::new(r.x(), r.y()),
-            gfx::Size::new(r.width(), r.height()),
-        ),
-        gfx::Vector2dF::new(filters_scale.x(), filters_scale.y()),
-        gfx::PointF::new(filters_origin.x(), filters_origin.y()),
-    );
-    Rect::FromXYWH(r.x(), r.y(), r.width(), r.height())
-}
-
-// Private adapter for the translated BspWalkActionDrawPolygon. It resolves
-// handles against borrowed canonical passes and carries backend failures out of
-// the source visitor's void callback without swallowing them.
-struct PolygonRenderer<'a, B> {
-    renderer: &'a mut DirectRenderer<B>,
-    input: &'a VizOutput,
-    pass: &'a AggregatedRenderPass,
-    result: io::Result<()>,
-}
-impl<B: DirectRendererBackend> PolygonDrawBackend for PolygonRenderer<'_, B> {
-    fn polygon_transform(&self, index: usize) -> &viz::adapter::Transform {
-        &shared(self.pass, &self.pass.quad_list[index]).quad_to_target_transform
-    }
-    fn do_draw_polygon(&mut self, item: &DrawPolygon, scissor: Rect, clipped: bool) {
-        if self.result.is_ok() {
-            self.result = self
-                .renderer
-                .DoDrawPolygon(self.input, self.pass, item, scissor, clipped);
-        }
-    }
-}
-
 fn round_up(value: i32, multiple: i32) -> i32 {
     // CheckedRoundUp's source checked arithmetic rejects overflow.
     value

@@ -275,10 +275,10 @@ const ENGINES: &[Engine] = &[
     Engine {
         name: "Renderer",
         pipeline: true,
-        // renderer_skia is the injected backend; it names `renderer`
-        // one-way (AGENTS.md 1.3).
+        // Only the backend depends on raster. The display assembles it
+        // with the renderer through render_contracts (AGENTS.md 1.3).
         facades: &["renderer", "renderer_skia"],
-        internals: &[],
+        internals: &["render_contracts", "occlusion", "direct_renderer", "quad_order"],
         // Picture playback goes through the raster replay service.
         uses: &["viz", "raster"],
     },
@@ -984,7 +984,11 @@ const CC_PACKAGES_NAMED_BELOW_CC: &[(&str, &[&str])] = &[
     // (surface_aggregator.cc, direct_renderer.cc, draw_polygon.cc,
     // software_renderer.cc) and Region (occlusion_culler.cc).
     ("viz", &["cc_base"]),
-    ("renderer", &["cc_base"]),
+    ("renderer", &[]),
+    ("render_contracts", &["cc_base"]),
+    ("occlusion", &["cc_base"]),
+    ("direct_renderer", &["cc_base"]),
+    ("quad_order", &["cc_base"]),
     ("renderer_skia", &["cc_base"]),
     // The cc/raster interfaces it implements and the cc/paint records it
     // replays.
@@ -1017,6 +1021,100 @@ fn viz_renderer_and_raster_name_no_other_cc_package() {
         }
     }
     assert!(violations.is_empty(), "cc packages named below cc:\n{}", violations.join("\n"));
+}
+
+/// The display selects the backend. Internal packages cannot pick a
+/// grandchild or reach the Skia implementation via the family facade.
+#[test]
+fn renderer_packages_follow_assembly() {
+    let family = normalize(&root().join("crates/renderer"));
+    let packages: &[(&str, &[&str])] = &[
+        (
+            "renderer",
+            &["direct_renderer", "occlusion", "render_contracts"],
+        ),
+        ("occlusion", &["render_contracts"]),
+        (
+            "direct/direct_renderer",
+            &["quad_order", "render_contracts"],
+        ),
+        ("direct/quad_order", &["render_contracts"]),
+        ("renderer_skia", &["render_contracts"]),
+        ("render_contracts", &[]),
+    ];
+    let expected: BTreeMap<_, _> = packages
+        .iter()
+        .map(|&(path, deps)| {
+            let dir = family.join(path);
+            let name = parse_manifest(&dir).name;
+            assert_eq!(dir.file_name().unwrap(), name.as_str());
+            let src = dir.join("src");
+            assert!(src.join("lib.rs").is_file());
+            let mut files = Vec::new();
+            all_rust_files(&src, &mut files);
+            for file in files {
+                assert_eq!(
+                    file.parent(),
+                    Some(src.as_path()),
+                    "nested module in {name}"
+                );
+                let stem = file.file_stem().unwrap().to_str().unwrap();
+                assert!(stem
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'));
+            }
+            (name, (dir, deps))
+        })
+        .collect();
+    let paths: BTreeSet<_> = expected.values().map(|(dir, _)| dir.clone()).collect();
+    let mut manifests = Vec::new();
+    manifests_under(&family, &mut manifests);
+    let found: BTreeSet<_> = manifests
+        .iter()
+        .map(|p| p.parent().unwrap().to_owned())
+        .collect();
+    assert_eq!(found, paths);
+    let members: BTreeSet<_> = workspace_members()
+        .into_iter()
+        .filter(|dir| dir.starts_with(&family))
+        .collect();
+    assert_eq!(members, paths);
+    let names: BTreeSet<_> = expected.keys().map(String::as_str).collect();
+    assert_eq!(
+        engine_packages("Renderer")
+            .into_iter()
+            .collect::<BTreeSet<_>>(),
+        names
+    );
+    for (name, deps) in graph() {
+        let local: BTreeSet<_> = deps
+            .iter()
+            .map(String::as_str)
+            .filter(|dep| names.contains(dep))
+            .collect();
+        if let Some((_, children)) = expected.get(&name) {
+            assert_eq!(
+                local,
+                children.iter().copied().collect(),
+                "dependencies of {name}"
+            );
+            if name != "renderer_skia" {
+                assert!(
+                    !deps.contains("skia") && !deps.contains("raster"),
+                    "{name} selects playback"
+                );
+            }
+        } else if name == "platform" {
+            assert_eq!(local, BTreeSet::from(["render_contracts"]));
+        } else {
+            for dep in local {
+                assert!(
+                    matches!(dep, "renderer" | "renderer_skia"),
+                    "{name} reaches into {dep}"
+                );
+            }
+        }
+    }
 }
 
 /// Page document-side modules: everything in `crates/browser/browser/src/page.rs`

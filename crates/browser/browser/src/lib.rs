@@ -121,7 +121,7 @@ pub mod compositing {
 pub use raster::{execution::engine::IRasterEngine, RasterEngine};
 pub use page::{MainCompositor as CompositorEngine, NewPageRasterEngine};
 pub use viz::adapter::{engine::IVizEngine, VizEngine};
-pub use renderer::{IRendererEngine, Renderer as RendererEngine};
+pub use renderer::{IRendererEngine, RendererEngine};
 use std::cell::RefCell;
 use std::io;
 #[cfg(any(test, feature = "synchronous_presenter"))]

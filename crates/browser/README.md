@@ -267,7 +267,7 @@ The names below refer to the public exports of `browser`.
 | `IImplCompositorEngine` | `ImplCompositorEngine` |
 | `IRasterEngine` | `RasterEngine` |
 | `IVizEngine` | `VizEngine` |
-| `IRendererEngine<T>` | `RendererEngine<B>` for a backend with target `T` |
+| `IRendererEngine<T>` | [`RendererEngine<T>`](../renderer/README.md) with a culler and direct renderer |
 
 For document requests, `BrowserLoader::new` takes the frame attachment,
 initial fetcher, decoder and optional transport. The browser resolves open
@@ -893,7 +893,9 @@ again after shutdown.
 Each window shares its display across Pages. Set `browser_app::Options::display`
 to create a `DisplayEngines` on the display thread. Supply a
 `browser::IVizEngine` and a `browser::IRendererEngine<RenderTarget>`.
-A separate copy renderer keeps thumbnail draws from evicting visible passes.
+The [renderer assembly](../renderer/README.md#assembly) selects a culler
+and a direct renderer. The direct renderer receives a backend and a quad
+walk. A separate copy renderer keeps thumbnail draws from evicting visible passes.
 The host owns the OutputDevice. The default engines use Viz and Skia.
 
 Construct only the instances needed by the binary so the linker can discard

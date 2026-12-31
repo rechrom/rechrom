@@ -5,7 +5,7 @@ use std::{
     ops::{Deref, DerefMut},
 };
 
-pub use renderer::{HostPixelStorage, PixelFormat};
+pub use render_contracts::{HostPixelStorage, PixelFormat};
 
 /// Convert native little-endian N32/BGRA pixels to RGBA bytes for host
 /// readback. Chromium's Skia swizzle is involutive: the same translated

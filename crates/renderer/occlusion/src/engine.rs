@@ -8,7 +8,7 @@
 //! target-space/content-space algorithm.
 #![allow(non_snake_case)]
 
-use crate::components::viz::common::display::renderer_settings::OcclusionCullerSettings;
+use crate::{IOcclusionEngine, OcclusionCullStats, OcclusionCullerSettings};
 // Source: components/viz/service/display/occlusion_culler.cc includes
 // cc/base/math_util.h and cc/base/region.h.
 use cc_base::{math_util::MathUtil, region::Region};
@@ -16,30 +16,19 @@ use gfx::{
     geometry::{Rect, Transform as _},
     transform::PropertyTransform as _,
 };
-use viz_common::draw_quad::QuadMaterial;
 use std::collections::BTreeSet;
 use viz::{
     adapter::AggregatedFrame,
     common::quads::aggregated_render_pass::{DrawQuad, SharedQuadState, Transform},
 };
+use viz_common::draw_quad::QuadMaterial;
 
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct OcclusionCullStats {
-    pub quads_before: usize,
-    pub quads_after: usize,
-    pub fully_culled: usize,
-    pub reduced: usize,
-    pub split: usize,
-    pub opaque_groups: usize,
-}
-
-pub struct OcclusionCuller {
+pub struct OcclusionEngine {
     settings: OcclusionCullerSettings,
     device_scale_factor: f32,
 }
 
-impl OcclusionCuller {
+impl OcclusionEngine {
     pub fn new(settings: OcclusionCullerSettings) -> Self {
         Self {
             settings,
@@ -106,10 +95,9 @@ impl OcclusionCuller {
 
     fn ReduceOccluderComplexity(&self, region: &mut Region) {
         while region.GetRegionComplexity() > self.settings.maximum_occluder_complexity {
-            let Some(smallest) = region
-                .into_iter()
-                .min_by_key(|rect| i64::from(rect.width().max(0)) * i64::from(rect.height().max(0)))
-            else {
+            let Some(smallest) = region.into_iter().min_by_key(|rect| {
+                i64::from(rect.width().max(0)) * i64::from(rect.height().max(0))
+            }) else {
                 break;
             };
             region.Subtract(&smallest);
@@ -144,8 +132,10 @@ impl OcclusionCuller {
         reduced * self.device_scale_factor * self.device_scale_factor
             > self.settings.minimum_fragments_reduced as f32
     }
+}
 
-    pub fn RemoveOverdrawQuads(&mut self, frame: &mut AggregatedFrame) -> OcclusionCullStats {
+impl IOcclusionEngine for OcclusionEngine {
+    fn RemoveOverdrawQuads(&mut self, frame: &mut AggregatedFrame) -> OcclusionCullStats {
         let mut stats = OcclusionCullStats::default();
         stats.quads_before = frame
             .render_pass_list
@@ -279,5 +269,7 @@ impl OcclusionCuller {
 
 fn SharesEdge(a: Rect, b: Rect) -> bool {
     (a.y() == b.y() && a.height() == b.height() && (a.right() == b.x() || b.right() == a.x()))
-        || (a.x() == b.x() && a.width() == b.width() && (a.bottom() == b.y() || b.bottom() == a.y()))
+        || (a.x() == b.x()
+            && a.width() == b.width()
+            && (a.bottom() == b.y() || b.bottom() == a.y()))
 }

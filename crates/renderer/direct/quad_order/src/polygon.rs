@@ -1,7 +1,5 @@
-use gfx::geometry::{
-    CrossProduct, DotProduct3, Point3F, PointF, QuadF, RectF, Vector3dF,
-};
 use cc_base::math_util::MathUtil;
+use gfx::geometry::{CrossProduct, DotProduct3, Point3F, PointF, QuadF, RectF, Vector3dF};
 use viz::common::quads::aggregated_render_pass::Transform;
 
 // Source: components/viz/service/display/draw_polygon.cc:20-34
@@ -61,16 +59,6 @@ impl DrawPolygon {
         polygon.construct_normal();
         polygon
     }
-    // Source: components/viz/service/display/draw_polygon.cc:89-99
-    pub fn create_copy(&self) -> Self {
-        Self {
-            points: self.points.clone(),
-            normal: self.normal,
-            order_index: self.order_index,
-            original_ref: self.original_ref,
-            ..Self::default()
-        }
-    }
     // Source: components/viz/service/display/draw_polygon.cc:101-125
     fn construct_normal(&mut self) {
         let mut normal = Vector3dF::default();
@@ -90,26 +78,9 @@ impl DrawPolygon {
         }
         self.normal = normal;
     }
-    // Source: components/viz/service/display/draw_polygon.cc:127-134
-    pub fn recompute_normal_for_testing(&mut self) {
-        self.construct_normal();
-    }
     // Source: components/viz/service/display/draw_polygon.cc:136-138
     pub fn signed_point_distance(&self, point: Point3F) -> f32 {
         DotProduct3(point - self.points[0], self.normal)
-    }
-    // Source: components/viz/service/display/draw_polygon.cc:140-156
-    pub fn apply_transform_to_normal(&mut self, transform: &Transform) {
-        let inverse = transform.as_source().GetCheckedInverse();
-        // Transpose the canonical inverse matrix, then use its normal vector
-        // mapping, retaining Foundation's float-geometry clamping.
-        let m = inverse.GetColMajor();
-        let transposed = std::array::from_fn(|i| m[(i % 4) * 4 + i / 4]);
-        self.normal = map_vector(&Transform::FromColMajor(&transposed), self.normal);
-        let magnitude = self.normal.Length();
-        if magnitude != 0.0 && magnitude != 1.0 {
-            self.normal.InvScale(magnitude);
-        }
     }
     // Source: components/viz/service/display/draw_polygon.cc:158-161
     fn apply_transform(&mut self, transform: &Transform) {
@@ -117,12 +88,6 @@ impl DrawPolygon {
             let q = transform.as_source().MapPoint3d([p.x, p.y, p.z]);
             *p = Point3F::new(q[0], q[1], q[2]);
         }
-    }
-    // Source: components/viz/service/display/draw_polygon.cc:163-170
-    pub fn transform_to_screen_space(&mut self, transform: &Transform) {
-        self.apply_transform(transform);
-        self.normal = map_vector(transform, self.normal);
-        self.construct_normal();
     }
     // Source: components/viz/service/display/draw_polygon.cc:172-180
     pub fn transform_to_layer_space(&mut self, transform: &Transform) {
@@ -243,20 +208,9 @@ impl DrawPolygon {
             offset = op2;
         }
     }
-    // Source: components/viz/service/display/draw_polygon.h:45-49
-    pub fn points(&self) -> &[Point3F] {
-        &self.points
-    }
-    pub fn normal(&self) -> Vector3dF {
-        self.normal
-    }
-    pub fn original_ref(&self) -> usize {
-        self.original_ref
-    }
-    pub fn order_index(&self) -> i32 {
-        self.order_index
-    }
-    pub fn is_split(&self) -> bool {
-        self.is_split
-    }
 }
+
+// SOURCE_EXCLUDED: draw_polygon.cc:89-99,127-134,140-156,163-170.
+// This walk creates polygons in target space and consumes them once.
+// No copy, testing normal reset or layer-to-screen conversion is needed.
+// draw_polygon.h:45-49 accessors are direct field reads inside the package.

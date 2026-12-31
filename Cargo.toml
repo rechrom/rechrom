@@ -105,6 +105,10 @@ members = [
     "crates/viz/viz",
     "crates/viz/viz_common",
     "crates/renderer/renderer",
+    "crates/renderer/render_contracts",
+    "crates/renderer/occlusion",
+    "crates/renderer/direct/direct_renderer",
+    "crates/renderer/direct/quad_order",
     "crates/renderer/renderer_skia",
     "crates/dom/dom",
     "crates/dom/dom_node",
@@ -245,7 +249,7 @@ strip = "debuginfo"
 
 # Native experiential checks run the workspace's dev artifact. The software
 # renderer and its Skia playback loops are real-time pixel paths: leaving these
-# three packages at opt-level 0 turns a DPR 2 scroll frame into tens of
+# packages at opt-level 0 turns a DPR 2 scroll frame into tens of
 # milliseconds and hides the compositor's actual scheduling behavior.
 # The AV1 decoder's hot loops only keep up with real-time playback when
 # they inline; split into 256 codegen units a 360p clip underflows on two
@@ -260,6 +264,18 @@ codegen-units = 1
 opt-level = 3
 
 [profile.dev.package.renderer]
+opt-level = 3
+
+[profile.dev.package.direct_renderer]
+opt-level = 3
+
+[profile.dev.package.quad_order]
+opt-level = 3
+
+[profile.dev.package.occlusion]
+opt-level = 3
+
+[profile.dev.package.render_contracts]
 opt-level = 3
 
 [profile.dev.package.renderer_skia]

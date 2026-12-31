@@ -201,6 +201,10 @@ fi
 cargo rustc --config profile.release.package.skia.opt-level=3 \
   --config profile.release.package.renderer_skia.opt-level=3 \
   --config profile.release.package.renderer.opt-level=3 \
+  --config profile.release.package.render_contracts.opt-level=3 \
+  --config profile.release.package.direct_renderer.opt-level=3 \
+  --config profile.release.package.quad_order.opt-level=3 \
+  --config profile.release.package.occlusion.opt-level=3 \
   --locked --release --target "$target" --target-dir "$target_dir" -p rechrom_web "${features[@]}" -- \
   "${link[@]}"
 wasm="$target_dir/$target/release/rechrom_web.wasm"

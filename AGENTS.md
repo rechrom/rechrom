@@ -49,7 +49,7 @@ URL / input
                                                   (cc main side: PaintArtifactCompositor, LayerTreeHost, commit)
   -> Compositor  compositor, compositor_*        (cc impl side: layers, tiles, raster scheduling, draw)
   -> Viz         viz                 (surface aggregation, display scheduling)
-  -> Renderer    renderer, renderer_skia
+  -> Renderer    renderer (facade) over occlusion and direct_renderer, with renderer_skia
   -> host render target / display
 ```
 
@@ -70,7 +70,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | `dom/` | `dom`, `dom_node`, `cssom`, `css_parser` |
 | `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |
 | `viz/` | `viz`, `viz_common` |
-| `renderer/` | `renderer`, `renderer_skia` |
+| `renderer/` | `renderer`, `render_contracts`, `occlusion`, `direct_renderer`, `quad_order`, `renderer_skia` |
 | `interaction/` | Interaction packages |
 | `animation/` | core/animation |
 | `text/` | `font_engine`, `text_break`, `web_font_base`, `web_font` |
@@ -248,7 +248,7 @@ document thread and pushes its artifact inside `ProxyMain::BeginMainFrame`; no
 | 6 | Layerize → Compositor | `layerize::commit` (the ProxyMain side is `layerize::host`; commit deferral is `ProxyMain::Start/StopDeferringCommits`): impl → main `BeginMainFrame` with impl deltas as values; main → impl `ReadyToCommit(CommitState)` or `BeginMainFrameAborted`; impl `FinishCommit` pushes dirty main-layer and animation properties through the push-target traits. The impl side takes the ProxyMain → ProxyImpl tasks through one door, `compositor::CompositorEngine::RunMainThreadTask(MainToImplTask)` (`NotifyReadyToCommit`, `BeginMainFrameAborted`, ...), and posts `ImplToMainTask`s on the `to_main` queue it was built with. | `CommitState` moved (cc property trees as a value inside it); main layers stay on main and are borrowed through `ThreadUnsafeCommitState` while main is parked (`ProtectedCommitLease`, `CompletionEvent`); display lists and paint records share their existing `Arc`. `compositor` may use only `layerize_commit` (re-exported to the Page as `layerize::commit`); no Layerize package depends on `compositor`. |
 | 7 | Compositor → Viz | `CompositorEngine::BeginFrame(BeginFrameArgs)` and `Poll()` return a `CompositorOutput` that may carry the moved `compositor::frame::CompositorFrameSubmission` (a `CompositorFrame { metadata, render_pass_list, resource_list }` with its `LocalSurfaceId`), plus frame-scoped raster read leases; Viz returns `FrameSubmission` with returned resources, and the frame's owner feeds acknowledgement, presentation feedback and returned resources back through `Apply(CompositorMutation::{DidReceiveCompositorFrameAck, DidPresentCompositorFrame, ReclaimResources})`. | Frame moved. |
 | 8 | Viz → Renderer | `Aggregate(DeviceRect, &[SurfacePlacement]) -> VizOutput` (an `AggregatedFrame` of `AggregatedRenderPass`es). | Aggregate moved. |
-| 9 | Renderer → display | `HostOutput::Render(&mut VizOutput, B::Target) -> (RenderUpdate, B::Target)`; backend injected through `DirectRendererBackend`. | Borrowed host render target; the host presents. |
+| 9 | Renderer → display | `IRendererEngine<T>::Render(&mut VizOutput, T) -> io::Result<(RenderUpdate, T)>` with injected occlusion and direct renderer. | The host presents the returned target. |
 
 Besides the Proxy tasks, the document thread posts input tasks to the
 compositor thread: requests for the impl input handler (injected scrollbar
@@ -1273,16 +1273,18 @@ until those viz values move below cc_paint, `compositor_tree` and
 and swap acknowledgements; output is a validated aggregate and swap decision.
 Pure state and logic: no Skia, window, IOSurface, GPU or OS dependency.
 
-**Renderer** (`renderer`, `renderer_skia`): `HostOutput::Render` → occlusion
-culling → `DirectRenderer::DrawFrame` (damage, allocation requirements,
-clipping, BSP ordering) → injected backend. `renderer` never reads backend
-pixel maps, never depends on Skia, Raster or a native window, and never drives
-Page, DOM, Style, Layout or Paint backward. `renderer_skia` implements the
-backend with the translated SoftwareRenderer: CPU pass backings, Canvas
-execution, sampling/blending/filters, Picture playback, writing into a
-borrowed CPU target. Its dependency on `renderer` is one-way; Page constructs
-and injects it. No GPU backend exists yet. Native surface allocation and
-swap/present are host responsibilities.
+**[Renderer](crates/renderer/README.md)**. The display supplies one
+`IOcclusionEngine` and one `IDirectRendererEngine<T>` to `RendererEngine::new`.
+Validate the target before culling the borrowed aggregate in place.
+`DirectRendererEngine::new` takes settings, a `RendererBackend` and an
+`IQuadOrderEngine`. It coordinates damage, allocation, clipping, submission
+and error recovery. The quad walk owns sorting contexts and BSP traversal.
+Only `renderer_skia` owns CPU backings, Canvas playback, filters and output
+pixels. The platform and backend depend on `render_contracts` for shared
+values. The management crates never depend on Skia, Raster or native windows
+and never drive Page, DOM, Style, Layout or Paint backward. Each copy uses
+its own renderer. Native surface allocation and presentation stay with the
+host. No GPU playback backend exists yet.
 
 ### 1.4 Side engines
 
