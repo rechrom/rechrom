@@ -10,6 +10,7 @@ pub use webapi_bindings::bootstrap::DOM_GEOMETRY_AVAILABLE as AVAILABLE;
 use std::cell::Cell;
 use std::rc::Rc;
 
+use foundation::paint_rect::PaintRect;
 use javascript::javascript_runtime::{HostObjectId, HostObjectRef, HostResult, HostValue};
 use webapi_bindings::idl::{IDLException, IDLOperation, IDLResult};
 
@@ -361,7 +362,7 @@ pub fn ClientRects(read: Option<&mut ReadElementGeometry>, element: Option<dom::
 
 /// A new DOMRectList of DOMRects over `rects` (DOMRectList(quads),
 /// dom_rect_list.cc), in order.
-pub fn RectList(rects: Vec<foundation::paint_rect::PaintRect>) -> GeometryObject {
+pub fn RectList(rects: Vec<PaintRect>) -> GeometryObject {
     GeometryObject::List(Rc::new(DOMRectListNative {
         rects: rects
             .into_iter()
@@ -375,33 +376,90 @@ pub fn RectList(rects: Vec<foundation::paint_rect::PaintRect>) -> GeometryObject
 /// rect and replaces an empty one), an empty rect without any.
 pub fn BoundingClientRect(read: Option<&mut ReadElementGeometry>, element: Option<dom::Element>) -> GeometryObject {
     let rects = read.zip(element).map(|(read, element)| read(element)).unwrap_or_default();
-    BoundingRect(rects)
+    dom_rect(element_bounds(&rects))
 }
 
-/// The union of `rects`' bounding boxes as a new DOMRect: gfx::RectF::Union
-/// skips an empty rect and replaces an empty one, and when every rect is
-/// empty the first is the result (range.cc:1820-1830 Range::BoundingRect,
-/// the same for Element's), an empty rect without any.
-pub fn BoundingRect(rects: Vec<foundation::paint_rect::PaintRect>) -> GeometryObject {
-    let empty = |r: &(f64, f64, f64, f64)| r.2 <= 0.0 || r.3 <= 0.0;
-    let mut result: Option<(f64, f64, f64, f64)> = None;
-    for rect in rects {
-        let rect = (rect.x, rect.y, rect.width, rect.height);
-        result = Some(match result {
-            None => rect,
-            Some(current) if empty(&rect) => current,
-            Some(current) if empty(&current) => rect,
-            Some((x, y, w, h)) => {
-                let left = x.min(rect.0);
-                let top = y.min(rect.1);
-                let right = (x + w).max(rect.0 + rect.2);
-                let bottom = (y + h).max(rect.1 + rect.3);
-                (left, top, right - left, bottom - top)
-            }
-        });
+// Blink core/dom/element.cc:3443-3454, ui/gfx/geometry/rect_f.cc:134-143.
+// An empty accumulator is replaced even when the next rect is empty.
+fn element_bounds(rects: &[PaintRect]) -> PaintRect {
+    let mut bounds = PaintRect::default();
+    for &rect in rects {
+        if bounds.is_empty() {
+            bounds = rect;
+        } else {
+            bounds.union(rect);
+        }
     }
-    let (x, y, width, height) = result.unwrap_or_default();
-    GeometryObject::Rect(Rc::new(DOMRectNative::new(x, y, width, height, true)))
+    bounds
+}
+
+/// Range::BoundingRect (core/dom/range.cc:1821-1832) explicitly falls
+/// back to the first quad if every rectangle is empty, including carets.
+pub fn BoundingRect(rects: Vec<PaintRect>) -> GeometryObject {
+    let bounds = element_bounds(&rects);
+    if bounds.is_empty() {
+        return dom_rect(rects.first().copied().unwrap_or_default());
+    }
+    dom_rect(bounds)
+}
+
+fn dom_rect(rect: PaintRect) -> GeometryObject {
+    GeometryObject::Rect(Rc::new(DOMRectNative::new(
+        rect.x, rect.y, rect.width, rect.height, true,
+    )))
+}
+
+#[cfg(test)]
+mod client_bounds_tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_element_and_range_use_different_line_boxes() {
+        let first = PaintRect {
+            x: 18.,
+            y: 74.,
+            width: 32.,
+            height: 0.,
+        };
+        let last = PaintRect { y: 92., ..first };
+        assert_eq!(element_bounds(&[first, last]), last);
+        let GeometryObject::Rect(range) = BoundingRect(vec![first, last]) else {
+            panic!("range must yield a DOMRect")
+        };
+        assert_eq!(range.y.get(), first.y);
+        assert_eq!(element_bounds(&[]), PaintRect::default());
+    }
+
+    #[test]
+    fn empty_lines_do_not_enlarge_a_nonempty_union() {
+        let empty = PaintRect {
+            x: 80.,
+            y: 90.,
+            ..Default::default()
+        };
+        let a = PaintRect {
+            x: 10.,
+            y: 20.,
+            width: 30.,
+            height: 10.,
+        };
+        let b = PaintRect {
+            x: 5.,
+            y: 15.,
+            width: 12.,
+            height: 20.,
+        };
+        let bounds = element_bounds(&[empty, a, b, empty]);
+        assert_eq!(
+            bounds,
+            PaintRect {
+                x: 5.,
+                y: 15.,
+                width: 35.,
+                height: 20.
+            }
+        );
+    }
 }
 
 /// Element.scrollTop / scrollLeft (element.cc:2678-2690 and the setters):

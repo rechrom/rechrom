@@ -2753,22 +2753,24 @@ impl<'a> LayoutNode<'a> {
         quads
     }
 
-    /// Element::ClientQuads cc3337-3372 (the SVG branch, then the HTML one), and
-    /// GetBoundingClientRectNoLifecycleUpdate cc3443-3467. This query borrows
-    /// the original object's virtual AbsoluteQuads; it does not walk/copy the
-    /// fragment tree through the legacy CSSOM ClientRects projection.
+    /// Blink core/dom/element.cc:3337-3372. Both CSSOM queries use the
+    /// object's quads. A repeated fragment can have a distinct paint position
+    /// even when it shares the original's offset in the fragmentation context.
+    fn ClientQuads(&self) -> Vec<gfx::QuadF> {
+        if let Some(quads) = layout_fragment_fragment_client_rect_queries::svg_client_quads(self) {
+            quads
+        } else if self.object.IsBoxModelObject() || self.object.IsBR() {
+            self.AbsoluteQuads()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Blink core/dom/element.cc:3443-3467.
     pub fn HTMLBoundingClientRectNoLifecycleUpdate(&self, absolute_zoom: f32) -> gfx::RectF {
         let mut bounds = gfx::RectF::default();
-        if let Some(quads) =
-            layout_fragment_fragment_client_rect_queries::svg_client_quads(self)
-        {
-            for quad in quads {
-                bounds.Union(quad.BoundingBox());
-            }
-        } else if self.object.IsBoxModelObject() || self.object.IsBR() {
-            for quad in self.AbsoluteQuads() {
-                bounds.Union(quad.BoundingBox());
-            }
+        for quad in self.ClientQuads() {
+            bounds.Union(quad.BoundingBox());
         }
         if bounds != gfx::RectF::default() && absolute_zoom != 1.0 {
             bounds.Scale(1.0 / absolute_zoom, 1.0 / absolute_zoom);
@@ -2813,13 +2815,19 @@ impl<'a> LayoutNode<'a> {
         } else {
             1.0
         };
-        self.ClientRects()
-            .into_iter()
-            .map(|rect| LayoutRect {
-                x: rect.x * scale,
-                y: rect.y * scale,
-                width: rect.width * scale,
-                height: rect.height * scale,
+        // Blink core/dom/element.cc:3424-3441, GetClientRectsNoAdjustment.
+        let mut trace = crate::layout_commit::fragment_trace::client_rects();
+        let quads = self.ClientQuads();
+        trace.set("rects", quads.len() as f64);
+        quads.into_iter()
+            .map(|quad| {
+                let rect = quad.BoundingBox();
+                LayoutRect {
+                    x: f64::from(rect.x()) * scale,
+                    y: f64::from(rect.y()) * scale,
+                    width: f64::from(rect.width()) * scale,
+                    height: f64::from(rect.height()) * scale,
+                }
             })
             .collect()
     }
