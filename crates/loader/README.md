@@ -244,6 +244,22 @@ The DocumentEngine never calls the Loader directly (AGENTS.md §1.6).
 
 ### Script requests
 
+[ScriptFetchOptions](../browser/document_resources/src/script_fetch_options.rs)
+captures the document policy, element nonce and parser disposition
+(`script_loader.cc:671–730`). Before an external script reaches the
+selected fetch engine, the document checks the effective directive and
+fallbacks for each policy. A classic script must pass this check even
+when another element already loaded the same URL. An unauthorized client
+gets a failed resource and the ordinary script error event.
+
+Modulepreload fetches a single record. A request for a module tree
+retains the requesting options for its descendants, including work
+that resumes after compilation (`module_tree_linker.cc:444–457`).
+Dynamic import looks up the referring module's options by URL and falls
+back to the document's options when no such module is known.
+The speculative scanner consults the installed policy so that inherited
+policies also stop speculative requests.
+
 The [module map](../browser/document_resources/src/module_resources.rs)
 publishes terminal errors for unfinished modules before cancelling their
 requests. A [resource client](loader_fetch/src/resource_loader.rs) can
@@ -430,6 +446,7 @@ The size probes below supply each replacement as an opaque input instead.
 | FrameLoader → loading engine | 🟢 | The [outer observer](../browser/browser/src/page/layout_output_tests/loader_assembly.rs) stops a borrowed engine and sees the next navigation. |
 | Child initial document | 🟢 | The initial owner records the suppressed finish. The srcdoc observer receives the exact body, sees resource replies and records no transport or host-supplied parsing call. |
 | Module request cancellation | 🟢 | `graph_failure_is_terminal_and_cancellation_releases_pending_operations` checks final release. `identical_get_subresources_share_one_transport_operation` checks the remaining clients. |
+| External script admission | 🟢 | [Fetch regression](../../tools/fetch_regression.mjs) verifies blocked parser and dynamic requests after replacement at the HTTP server. This covers initial admission only. |
 | Loading engine → document load and parsing | 🟢 | The [document observer](../browser/browser/src/page/layout_output_tests/loader_assembly/document.rs) rejects a request, then sees new fetch contexts and parser work on retry and later navigation. |
 | Document loader → navigation parser | 🟢 | [Parser observer](../browser/browser/src/page/layout_output_tests/loader_assembly/document.rs) records the child’s two arenas and rejects one main-frame parser before a successful retry. [Document tests](loader/src/document_loader/loading_tests.rs) cover optional XML, script insertion and synchronous static replacement with no transport. |
 | Module tasks in main and child frames | 🟢 | [Compilation wake tests](../browser/browser/tests/module_compile_wake.rs) drain eight roots on owner wakes. Streaming tests cover deferred sheets, dynamic imports and cancellation. The crate guard excludes concrete pipelines from the browser. |

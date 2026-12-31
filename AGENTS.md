@@ -364,6 +364,12 @@ It also brackets rendering opportunities and runs a bounded script task turn.
 Only the installed pipeline runs module steps. The main Window supplies
 `ModuleTaskClient` for flushing and microtask checkpoints. Child turns use
 the same pipeline call directly. The browser never opens a concrete pipeline.
+Capture the committed document's policy, nonce and parser disposition in
+`document_resources::ScriptFetchOptions`. Consult them before dispatching
+an external script to the selected fetch engine. Keep the requesting
+module tree's options through compilation and descendant loads. A client
+can explicitly withdraw without cancelling other clients of its transfer.
+Cache entries and fetcher control handles are not resource clients.
 After a JavaScript URL executes, the Window checks the source Document and
 intervening navigations. A primitive string goes to the frame's
 `CommitJavaScriptURL`. The loading engine creates a fresh DOM with the
