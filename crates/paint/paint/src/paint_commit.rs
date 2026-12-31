@@ -111,7 +111,8 @@ impl DocumentImageContainerRecords for PaintRecording {
                             downcast_document_paint_record::<DocumentPaintArtifactRecord>(record)
                         })
                         .is_some(),
-                    image_resource::PaintImageContent::Bitmap(_) => false,
+                    image_resource::PaintImageContent::Bitmap(_)
+                    | image_resource::PaintImageContent::Generated(_) => false,
                 })
         })
     }

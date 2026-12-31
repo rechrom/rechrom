@@ -981,6 +981,7 @@ pub struct Image<'a> {
     pub alpha_type: ImageAlphaType,
     pub rgba8: &'a [u8],
     rgba8_owner: Option<&'a std::sync::Arc<image_resource::PixelBuffer>>,
+    pub(crate) generator: Option<&'a image_resource::PaintImageGenerator>,
 }
 impl<'a> Image<'a> {
     pub fn borrowed(id: u64, width: u32, height: u32, rgba8: &'a [u8]) -> Self {
@@ -991,6 +992,7 @@ impl<'a> Image<'a> {
             alpha_type: ImageAlphaType::Unpremultiplied,
             rgba8,
             rgba8_owner: None,
+            generator: None,
         }
     }
     pub fn shared(id: u64, width: u32, height: u32, rgba8: &'a std::sync::Arc<image_resource::PixelBuffer>) -> Self {
@@ -1001,6 +1003,24 @@ impl<'a> Image<'a> {
             alpha_type: ImageAlphaType::Unpremultiplied,
             rgba8,
             rgba8_owner: Some(rgba8),
+            generator: None,
+        }
+    }
+    pub fn generated(
+        id: u64,
+        width: u32,
+        height: u32,
+        alpha_type: ImageAlphaType,
+        generator: &'a image_resource::PaintImageGenerator,
+    ) -> Self {
+        Self {
+            id,
+            width,
+            height,
+            alpha_type,
+            generator: Some(generator),
+            rgba8: &[],
+            rgba8_owner: None,
         }
     }
     pub fn shared_with_alpha_type(
@@ -1017,6 +1037,7 @@ impl<'a> Image<'a> {
             alpha_type,
             rgba8,
             rgba8_owner: Some(rgba8),
+            generator: None,
         }
     }
     #[doc(hidden)]

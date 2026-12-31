@@ -290,7 +290,8 @@ fn DocumentImageVariantPublished(
             image_resource::PaintImageContent::Document(content) => {
                 content.exact_record_for(container).is_some()
             }
-            image_resource::PaintImageContent::Bitmap(_) => false,
+            image_resource::PaintImageContent::Bitmap(_)
+            | image_resource::PaintImageContent::Generated(_) => false,
         })
 }
 

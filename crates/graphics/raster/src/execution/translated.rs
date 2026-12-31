@@ -4358,7 +4358,9 @@ fn raster_image(
     let byte_len = row_bytes
         .checked_mul(resource.height as usize)
         .ok_or_else(|| io::Error::other("translated image byte count overflow"))?;
-    if resource.rgba8.len() != byte_len || width <= 0 || height <= 0 {
+    let generated = resource.generator.map(|g| g.GetPixels()).transpose()?;
+    let rgba8 = generated.as_ref().map_or(resource.rgba8, |p| p.as_slice());
+    if rgba8.len() != byte_len || width <= 0 || height <= 0 {
         return Err(io::Error::other(
             "translated image bytes do not match their dimensions",
         ));
@@ -4368,7 +4370,7 @@ fn raster_image(
     // decoder-produced premultiplied frames in their canonical representation;
     // only straight-alpha producers pass through SkConvertPixels here.
     let pixels = if resource.alpha_type == command::ImageAlphaType::Premultiplied {
-        resource.rgba8.to_vec()
+        rgba8.to_vec()
     } else {
         let source_info = SkImageInfo::MakeWithColorSpace(
             width,
@@ -4391,7 +4393,7 @@ fn raster_image(
                 pixels.as_mut_ptr(),
                 row_bytes,
                 &source_info,
-                resource.rgba8.as_ptr(),
+                rgba8.as_ptr(),
                 row_bytes,
             )
         }
@@ -9766,9 +9768,7 @@ pub fn ImageBitmapRespectingOrientation(
     image: &image_resource::PaintImage,
 ) -> io::Result<image_resource::ImmutableImageBitmap> {
     use image_resource::{ImageOrientation as SourceOrientation, PaintImageAlphaType};
-    let source = image
-        .BitmapPixels()
-        .ok_or_else(|| io::Error::other("bitmap conversion requires bitmap producer"))?;
+    let source = image.AcquireBitmapPixels()?;
     if image.orientation == SourceOrientation::kDefault
         && image.alpha_type == PaintImageAlphaType::Unpremultiplied
     {

@@ -644,8 +644,44 @@ impl std::ops::DerefMut for PixelBuffer {
     }
 }
 
+/// Blink BitmapImage::CreatePaintImage (bitmap_image.cc:146-164) and
+/// DeferredImageDecoder::CreateGenerator (deferred_image_decoder.cc:119-167).
+/// The immutable producer survives a draw. Its decoded still frame lives
+/// only as long as readers hold it, even when the document stays alive.
+pub struct PaintImageGenerator {
+    decode: Box<dyn Fn() -> io::Result<Arc<PixelBuffer>> + Send + Sync>,
+    pixels: std::sync::Mutex<std::sync::Weak<PixelBuffer>>,
+    opaque: bool,
+}
+
+impl PaintImageGenerator {
+    pub fn new(
+        opaque: bool,
+        decode: impl Fn() -> io::Result<Arc<PixelBuffer>> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            decode: Box::new(decode),
+            pixels: Default::default(),
+            opaque,
+        }
+    }
+
+    // image_frame_generator.cc: DecodeAndScale. Serialize only readers of
+    // this producer. Failed decodes are not published and can be retried.
+    pub fn GetPixels(&self) -> io::Result<Arc<PixelBuffer>> {
+        let mut pixels = self.pixels.lock().unwrap();
+        if let Some(frame) = pixels.upgrade() {
+            return Ok(frame);
+        }
+        let frame = (self.decode)()?;
+        *pixels = Arc::downgrade(&frame);
+        Ok(frame)
+    }
+}
+
 #[derive(Clone)]
 pub enum PaintImageContent {
+    Generated(Arc<PaintImageGenerator>),
     Bitmap(Arc<PixelBuffer>),
     Document(Arc<DocumentPaintContent>),
 }
@@ -674,6 +710,7 @@ impl Default for PaintImageContent {
 impl fmt::Debug for PaintImageContent {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Generated(_) => formatter.write_str("Generated"),
             Self::Bitmap(pixels) => formatter
                 .debug_tuple("Bitmap")
                 .field(&format_args!("{} bytes", pixels.len()))
@@ -686,6 +723,7 @@ impl fmt::Debug for PaintImageContent {
 impl PartialEq for PaintImageContent {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
+            (Self::Generated(a), Self::Generated(b)) => Arc::ptr_eq(a, b),
             (Self::Bitmap(a), Self::Bitmap(b)) => Arc::ptr_eq(a, b) || a == b,
             (Self::Document(a), Self::Document(b)) => Arc::ptr_eq(a, b) || a == b,
             _ => false,
@@ -817,7 +855,7 @@ impl PaintImage {
     }
 
     pub fn IsLazyGenerated(&self) -> bool {
-        self.is_lazy_generated || matches!(&self.content, PaintImageContent::Document(_))
+        self.is_lazy_generated || !matches!(&self.content, PaintImageContent::Bitmap(_))
     }
 
     pub fn IsComplete(&self) -> Result<bool, &PaintImageMetadataUnavailable> {
@@ -833,10 +871,29 @@ impl PaintImage {
     pub fn ForceOrientationIfNecessary(&self, requested: bool) -> bool {
         !self.is_cors_same_origin || requested
     }
+    pub fn KnownToBeOpaque(&self) -> bool {
+        match &self.content {
+            PaintImageContent::Generated(generator) => generator.opaque,
+            PaintImageContent::Bitmap(pixels) => pixels.chunks_exact(4).all(|p| p[3] == 255),
+            PaintImageContent::Document(_) => false,
+        }
+    }
+
+    /// Acquire a strong reference for the duration of a pixel read. Metadata
+    /// checks and catalog enumeration must never trigger a decode.
+    pub fn AcquireBitmapPixels(&self) -> io::Result<Arc<PixelBuffer>> {
+        match &self.content {
+            PaintImageContent::Generated(generator) => generator.GetPixels(),
+            PaintImageContent::Bitmap(pixels) => Ok(pixels.clone()),
+            PaintImageContent::Document(_) => Err(io::Error::other("document image has no bitmap")),
+        }
+    }
+
+    /// Only permanently backed bitmaps have a borrowable pixel slice.
     pub fn BitmapPixels(&self) -> Option<&Arc<PixelBuffer>> {
         match &self.content {
             PaintImageContent::Bitmap(pixels) => Some(pixels),
-            PaintImageContent::Document(_) => None,
+            PaintImageContent::Generated(_) | PaintImageContent::Document(_) => None,
         }
     }
 
@@ -861,7 +918,7 @@ impl PaintImage {
     pub fn DocumentNaturalSizing(&self) -> Option<ImageNaturalSizing> {
         match &self.content {
             PaintImageContent::Document(content) => content.natural_sizing(),
-            PaintImageContent::Bitmap(_) => None,
+            PaintImageContent::Bitmap(_) | PaintImageContent::Generated(_) => None,
         }
     }
 }
@@ -924,6 +981,42 @@ mod paint_image_animation_tests {
         drop(image);
         assert_eq!(owner.stats().unwrap().live_bytes, lease.capacity());
         std::thread::spawn(move || drop(lease)).join().unwrap();
+        assert_eq!(owner.stats().unwrap().live_bytes, 0);
+    }
+
+    #[test]
+    fn generated_frame_releases_pixels_while_the_document_survives() {
+        let owner = memory_allocator::MemoryAllocator::new("ImagePixels");
+        let pixels = owner.clone();
+        let calls = Arc::new(AtomicI32::new(0));
+        let decodes = calls.clone();
+        let generator = PaintImageGenerator::new(true, move || {
+            decodes.fetch_add(1, Ordering::Relaxed);
+            Ok(Arc::new(PixelBuffer::new_in(vec![1, 2, 3, 255], &pixels)))
+        });
+        let image = PaintImage {
+            width: 1,
+            height: 1,
+            content: PaintImageContent::Generated(Arc::new(generator)),
+            ..Default::default()
+        };
+        let snapshot = image.clone();
+        assert!(snapshot.KnownToBeOpaque());
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        let first = image.AcquireBitmapPixels().unwrap();
+        let second = snapshot.AcquireBitmapPixels().unwrap();
+        assert!(Arc::ptr_eq(&first, &second));
+        let weak = Arc::downgrade(&first);
+        drop(first);
+        assert_eq!(owner.stats().unwrap().live_bytes, 4);
+        drop(second);
+        assert!(weak.upgrade().is_none());
+        assert_eq!(owner.stats().unwrap().live_bytes, 0);
+        assert_eq!(
+            snapshot.AcquireBitmapPixels().unwrap().as_slice(),
+            &[1, 2, 3, 255]
+        );
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
         assert_eq!(owner.stats().unwrap().live_bytes, 0);
     }
 

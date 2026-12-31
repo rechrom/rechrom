@@ -95,7 +95,7 @@ struct PendingImage {
     resource: ResourceLoader,
     content: Rc<dom::persistent_document::DOMImageResourceContent>,
     decode: Option<loader::fetch::decode::ImageDecodeJob>,
-    is_multipart_response: Option<bool>,
+    response_mime_type: Option<String>,
     is_cors_same_origin: Option<bool>,
     content_dpr: Option<f64>,
     blocks_load: bool,
@@ -1471,7 +1471,7 @@ impl DocumentResourceFetcher {
                         resource,
                         content,
                         decode: None,
-                        is_multipart_response: None,
+                        response_mime_type: None,
                         is_cors_same_origin: None,
                         content_dpr: None,
                         blocks_load: true,
@@ -1504,7 +1504,7 @@ impl DocumentResourceFetcher {
             resource,
             content,
             decode: None,
-            is_multipart_response: None,
+            response_mime_type: None,
             is_cors_same_origin: None,
             content_dpr: None,
             blocks_load,
@@ -1560,7 +1560,7 @@ impl DocumentResourceFetcher {
                 resource,
                 content,
                 decode: None,
-                is_multipart_response: None,
+                response_mime_type: None,
                 is_cors_same_origin: None,
                 content_dpr: None,
                 blocks_load: false,
@@ -1621,18 +1621,7 @@ impl DocumentResourceFetcher {
         let Some(response) = result.response else {
             return Err(io::Error::other(result.error));
         };
-        // Source: platform/graphics/image.h is_multipart_; image.cc:357.
-        // The transport publishes one completed response here; preserve the
-        // actual MIME classification instead of guessing in the compositor.
-        image.is_multipart_response = Some(
-            response
-                .mime_type
-                .split(';')
-                .next()
-                .expect("MIME first component")
-                .trim()
-                .eq_ignore_ascii_case("multipart/x-mixed-replace"),
-        );
+        image.response_mime_type = Some(response.mime_type.clone());
         let encoded_data = self.engine.RetainEncodedImage(response.body);
         image
             .content
@@ -1672,9 +1661,16 @@ impl DocumentResourceFetcher {
         };
         let decoded = ImageResultBoundary(|| -> io::Result<_> {
             let decoded_resource = result?;
-            let is_multipart = image.is_multipart_response.ok_or_else(|| {
+            let mime_type = image.response_mime_type.as_deref().ok_or_else(|| {
                 io::Error::other("image transport did not publish its response classification")
             })?;
+            // Source: platform/graphics/image.h is_multipart_; image.cc:357.
+            let is_multipart = mime_type
+                .split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .eq_ignore_ascii_case("multipart/x-mixed-replace");
             let is_cors_same_origin = image.is_cors_same_origin.ok_or_else(|| {
                 io::Error::other("image transport did not publish its origin provenance")
             })?;
@@ -1721,7 +1717,7 @@ impl DocumentResourceFetcher {
                 }
                 DecodedImageResource::Bitmap {
                     resource_id,
-                    image: bitmap,
+                    image: mut bitmap,
                     encoded_data,
                 } => {
                     // BitmapImage retains a concrete decoder/frame owner for
@@ -1744,6 +1740,9 @@ impl DocumentResourceFetcher {
                         animated,
                         true,
                     );
+                    let content =
+                        self.engine
+                            .BitmapContent(&mut bitmap, &encoded_data, mime_type)?;
                     let animation_frames = (!bitmap.animation_frames.is_empty()).then(|| {
                         Arc::new(
                             bitmap
@@ -1778,15 +1777,9 @@ impl DocumentResourceFetcher {
                             orientation: bitmap.orientation,
                             hot_spot: bitmap.hot_spot,
                             alpha_type: bitmap.alpha_type,
-                            // BitmapImage retains its encoded-data generator
-                            // identity after the first frame is available.
-                            // SoftwareImageDecodeCache uses that producer fact
-                            // to create Chromium's mip-sized decode allocation;
-                            // the decoded RGBA bytes remain the immutable
-                            // candidate when the codec cannot decode to scale.
                             is_lazy_generated: true,
                             encoded_data: Some(encoded_data),
-                            content: PaintImageContent::Bitmap(self.engine.RetainImagePixels(bitmap.rgba8)),
+                            content,
                             animation_frames,
                             ..Default::default()
                         },
@@ -1806,9 +1799,7 @@ impl DocumentResourceFetcher {
                 natural_height: decoded.height as f64 / decoded.resolution_scale,
                 resolution_scale: decoded.resolution_scale,
                 orientation: decoded.orientation,
-                known_to_be_opaque: decoded
-                    .BitmapPixels()
-                    .is_some_and(|pixels| pixels.chunks_exact(4).all(|pixel| pixel[3] == 255)),
+                known_to_be_opaque: decoded.KnownToBeOpaque(),
                 is_cors_same_origin: decoded.is_cors_same_origin,
             };
             self.CommitImage(

@@ -178,7 +178,8 @@ impl CpuPaintImage {
             None
         };
         let document_record = match &image.content {
-            image_resource::PaintImageContent::Bitmap(_) => None,
+            image_resource::PaintImageContent::Bitmap(_)
+            | image_resource::PaintImageContent::Generated(_) => None,
             image_resource::PaintImageContent::Document(content) => {
                 let key = container.or(image.document_container_key.as_ref()).ok_or(
                     CpuPaintImageInputError::DocumentColorSpaceNotPublished(resource),
@@ -225,18 +226,30 @@ impl CpuPaintImage {
 impl PaintImageLease {
     // cc/paint/paint_image.h FrameKey. A playback lease is transient, but
     // its immutable bitmap is shared across tile playbacks of this frame.
-    pub fn BitmapFrameBacking(&self, frame_index: usize) -> Option<(&Arc<image_resource::PixelBuffer>, bool)> {
+    pub fn BitmapFrameIdentity(&self, frame_index: usize) -> Option<(usize, bool)> {
         let input = self.image();
+        // The DrawImage retained by ImageController keeps this identity alive
+        // until UnrefImage. Regenerating a frame must not change its cache key.
+        let identity = match &input.content {
+            image_resource::PaintImageContent::Generated(generator) if frame_index == 0 => {
+                Arc::as_ptr(generator) as usize
+            }
+            _ => Arc::as_ptr(input.BitmapFramePixels(frame_index)?) as usize,
+        };
         Some((
-            input.BitmapFramePixels(frame_index)?,
-            matches!(input.alpha_type, image_resource::PaintImageAlphaType::Premultiplied),
+            identity,
+            matches!(
+                input.alpha_type,
+                image_resource::PaintImageAlphaType::Premultiplied
+            ),
         ))
     }
 
     // Source boundary: cc/paint/paint_image.cc GetSwSkImage. Upload converts
     // straight RGBA once into Skia's native premultiplied N32. A decoder that
     // already published premultiplied pixels only needs native channel order.
-    // OnceLock retains that SkImage-equivalent allocation.
+    // Only concrete bitmaps retain an upload on the record. A generator's
+    // decoded N32 allocation belongs to the active draw/cache references.
     pub fn GetSwSkImage(&self, frame_index: usize) -> std::io::Result<Arc<image_resource::PixelBuffer>> {
         let software_image = self.software_images.get(frame_index).ok_or_else(|| {
             std::io::Error::new(
@@ -248,26 +261,36 @@ impl PaintImageLease {
             return Ok(image.clone());
         }
         let input = self.image();
-        let pixels = input.BitmapFramePixels(frame_index).ok_or_else(|| {
-            std::io::Error::new(
-                std::io::ErrorKind::Unsupported,
-                "software image requires an actual bitmap allocation",
-            )
-        })?;
+        let generated = matches!(
+            input.content,
+            image_resource::PaintImageContent::Generated(_)
+        );
+        let pixels = if generated {
+            input.AcquireBitmapPixels()?
+        } else {
+            input
+                .BitmapFramePixels(frame_index)
+                .cloned()
+                .ok_or_else(|| std::io::Error::other("software image requires a bitmap frame"))?
+        };
         let converted = match input.alpha_type {
             image_resource::PaintImageAlphaType::Unpremultiplied => {
-                skia::raster_target::premultiply_n32_rgba8888(input.width, input.height, pixels)
+                skia::raster_target::premultiply_n32_rgba8888(input.width, input.height, &pixels)
             }
             image_resource::PaintImageAlphaType::Premultiplied => {
                 skia::raster_target::native_n32_from_premultiplied_rgba8888(
                     input.width,
                     input.height,
-                    pixels,
+                    &pixels,
                 )
             }
         }
         .ok_or_else(|| std::io::Error::other("invalid software image bitmap allocation"))?;
-        let _ = software_image.set(Arc::new(pixels.derived(converted)));
+        let converted = Arc::new(pixels.derived(converted));
+        if generated {
+            return Ok(converted);
+        }
+        let _ = software_image.set(converted);
         Ok(software_image
             .get()
             .expect("same immutable image backing")

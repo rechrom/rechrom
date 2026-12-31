@@ -193,6 +193,73 @@ impl ResourceFetcher {
         Arc::new(image_resource::PixelBuffer::new_in(bytes, &self.image_pixels))
     }
 
+    /// Source: platform/graphics/bitmap_image.cc:146-164 and
+    /// deferred_image_decoder.cc:119-167. Keep encoded data and a factory,
+    /// never the document-thread decoder or a strong reference to its pixels.
+    pub fn BitmapContent(
+        &self,
+        image: &mut image_decoders::image_decoder::DecodedImage,
+        encoded: &image_resource::EncodedImageData,
+        mime_type: &str,
+    ) -> io::Result<image_resource::PaintImageContent> {
+        use image_decoders::image_decoder::ImageDecodeInput;
+        use image_resource::{
+            PaintImageAnimationInfo, PaintImageAnimationMetadata, PaintImageContent,
+            PaintImageGenerator, PixelBuffer,
+        };
+
+        let (width, height, alpha, orientation) = (
+            image.width,
+            image.height,
+            image.alpha_type,
+            image.orientation,
+        );
+        let len = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|n| n.checked_mul(4));
+        if len != Some(image.rgba8.len()) || width == 0 || height == 0 {
+            return Err(io::Error::other("invalid decoded image dimensions"));
+        }
+        let still = PaintImageAnimationMetadata::Known(PaintImageAnimationInfo::confirmed_static());
+        let factory = if image.animation == still && image.animation_frames.is_empty() {
+            self.decode.GetImageDecoder()?.borrow().BackgroundFactory()
+        } else {
+            None
+        };
+        let pixels = self.RetainImagePixels(std::mem::take(&mut image.rgba8));
+        let Some(factory) = factory else {
+            // Animation frame dependencies and thread-local codecs need
+            // their concrete backing.
+            return Ok(PaintImageContent::Bitmap(pixels));
+        };
+        let opaque = pixels.chunks_exact(4).all(|pixel| pixel[3] == 255);
+        let owner = self.image_pixels.clone();
+        let encoded = encoded.clone();
+        let mime_type = mime_type.to_owned();
+        let generator = PaintImageGenerator::new(opaque, move || {
+            let frame = factory().Decode(&ImageDecodeInput {
+                bytes: &encoded,
+                mime_type: &mime_type,
+            })?;
+            if (
+                frame.width,
+                frame.height,
+                frame.alpha_type,
+                frame.orientation,
+            ) != (width, height, alpha, orientation)
+                || Some(frame.rgba8.len()) != len
+                || frame.animation != still
+                || !frame.animation_frames.is_empty()
+            {
+                return Err(io::Error::other(
+                    "regenerated bitmap changed frame metadata",
+                ));
+            }
+            Ok(Arc::new(PixelBuffer::new_in(frame.rgba8, &owner)))
+        });
+        Ok(PaintImageContent::Generated(Arc::new(generator)))
+    }
+
     pub fn WithFontAllocator(mut self, owner: MemoryAllocator) -> Self {
         self.decoded_fonts = owner;
         self

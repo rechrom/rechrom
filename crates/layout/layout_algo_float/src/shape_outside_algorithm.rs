@@ -39,6 +39,7 @@ fn PixelSnappedLogicalRect(rect: &LogicalRect) -> gfx::Rect {
 // cpp: layoutng_float/shape_outside_algorithm.cc:50-106
 struct LogicalAlphaScanner<'a> {
     image_: &'a PaintImage,
+    pixels_: Option<&'a [u8]>,
     target_size_: gfx::Size,
     writing_mode_: WritingMode,
     inline_offset_: u32,
@@ -47,9 +48,15 @@ struct LogicalAlphaScanner<'a> {
 
 impl<'a> LogicalAlphaScanner<'a> {
     // cpp: layoutng_float/shape_outside_algorithm.cc:52-55
-    fn new(image: &'a PaintImage, target_size: &gfx::Size, writing_mode: WritingMode) -> Self {
+    fn new(
+        image: &'a PaintImage,
+        pixels: Option<&'a [u8]>,
+        target_size: &gfx::Size,
+        writing_mode: WritingMode,
+    ) -> Self {
         Self {
             image_: image,
+            pixels_: pixels,
             target_size_: *target_size,
             writing_mode_: writing_mode,
             inline_offset_: 0,
@@ -85,7 +92,7 @@ impl<'a> LogicalAlphaScanner<'a> {
         let source_y = (self.image_.height - 1).min(
             ((y as u64 * self.image_.height as u64) / self.target_size_.height() as u64) as u32,
         );
-        self.image_.BitmapPixels().map_or(255, |pixels| {
+        self.pixels_.map_or(255, |pixels| {
             pixels[((source_y as usize * self.image_.width as usize + source_x as usize) * 4) + 3]
         })
     }
@@ -119,7 +126,13 @@ fn ExtractImageIntervals(
         return intervals;
     }
 
-    let mut scanner = LogicalAlphaScanner::new(image, image_physical_size, writing_mode);
+    let pixels = image.AcquireBitmapPixels().ok();
+    let mut scanner = LogicalAlphaScanner::new(
+        image,
+        pixels.as_ref().map(|p| p.as_slice()),
+        image_physical_size,
+        writing_mode,
+    );
     for _ in image_block_start..min_buffer_y {
         scanner.NextLine();
     }

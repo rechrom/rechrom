@@ -849,19 +849,26 @@ pub fn record_resources(
                 .images
                 .iter()
                 .filter_map(|i| {
-                    i.BitmapPixels().map(|pixels| {
-                        let alpha_type = match i.alpha_type {
-                            image_resource::PaintImageAlphaType::Unpremultiplied => {
-                                target::ImageAlphaType::Unpremultiplied
-                            }
-                            image_resource::PaintImageAlphaType::Premultiplied => {
-                                target::ImageAlphaType::Premultiplied
-                            }
-                        };
-                        target::Image::shared_with_alpha_type(
-                            i.id, i.width, i.height, alpha_type, pixels,
-                        )
-                    })
+                    use image_resource::PaintImageContent;
+                    let alpha = match i.alpha_type {
+                        image_resource::PaintImageAlphaType::Unpremultiplied => {
+                            target::ImageAlphaType::Unpremultiplied
+                        }
+                        image_resource::PaintImageAlphaType::Premultiplied => {
+                            target::ImageAlphaType::Premultiplied
+                        }
+                    };
+                    match &i.content {
+                        PaintImageContent::Bitmap(pixels) => {
+                            Some(target::Image::shared_with_alpha_type(
+                                i.id, i.width, i.height, alpha, pixels,
+                            ))
+                        }
+                        PaintImageContent::Generated(generator) => Some(target::Image::generated(
+                            i.id, i.width, i.height, alpha, generator,
+                        )),
+                        PaintImageContent::Document(_) => None,
+                    }
                 })
                 .chain(r.canvases.iter().map(|canvas| {
                     // CanvasRenderingContext publishes premultiplied front-

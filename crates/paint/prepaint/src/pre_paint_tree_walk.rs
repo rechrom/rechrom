@@ -2291,11 +2291,11 @@ fn ResolveFilterImages(
                     .get_or_insert("feImage bitmap resource is missing".into());
                 continue;
             };
-            if let Some(bitmap) = image.BitmapPixels() {
+            if let Ok(bitmap) = image.AcquireBitmapPixels() {
                 *width = image.width;
                 *height = image.height;
                 *orientation = image.orientation;
-                *pixels = Arc::clone(bitmap)
+                *pixels = bitmap
             } else {
                 graph.unsupported.get_or_insert(
                     "feImage document image recording is not raster-resolved".into(),

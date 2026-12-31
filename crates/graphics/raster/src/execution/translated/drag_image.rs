@@ -12,9 +12,7 @@ pub fn ResizeAndOrientDragImage(
     opacity: f32,
     nearest: bool,
 ) -> io::Result<Option<image_resource::ImmutableImageBitmap>> {
-    let pixels = image
-        .BitmapPixels()
-        .ok_or_else(|| io::Error::other("drag image requires a decoded bitmap frame"))?;
+    let pixels = image.AcquireBitmapPixels()?;
     let orientation = if image.ForceOrientationIfNecessary(respect_orientation) {
         image.orientation
     } else {
@@ -23,7 +21,7 @@ pub fn ResizeAndOrientDragImage(
     ResizeAndOrientDragPixels(
         image.width,
         image.height,
-        pixels,
+        &pixels,
         image.alpha_type,
         orientation,
         scale,
@@ -467,16 +465,12 @@ pub fn ScaleCachedDragImage(
     scale: f32,
     nearest: bool,
 ) -> io::Result<Option<image_resource::ImmutableImageBitmap>> {
-    let Some(pixels) = image.BitmapPixels() else {
-        return Err(io::Error::other(
-            "cached bitmap drag requires its source pixels",
-        ));
-    };
+    let pixels = image.AcquireBitmapPixels()?;
     let orientation = image.orientation; // Create uses kRespectImageOrientation.
     let Some(bitmap) = ResizeAndOrientDragPixels(
         image.width,
         image.height,
-        pixels,
+        &pixels,
         image.alpha_type,
         orientation,
         (1., 1.),

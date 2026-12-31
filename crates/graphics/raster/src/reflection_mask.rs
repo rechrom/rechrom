@@ -21,11 +21,12 @@ pub fn CompileReflectionMaskLayers(
                 match layer.image.as_ref() {
                     None => (0, 0, 0, Arc::default(), 1.0, 1.0),
                     Some(image) => match &image.content {
-                        image_resource::PaintImageContent::Bitmap(pixels) => (
+                        image_resource::PaintImageContent::Bitmap(_)
+                        | image_resource::PaintImageContent::Generated(_) => (
                             image.id,
                             image.width,
                             image.height,
-                            Arc::clone(pixels),
+                            image.AcquireBitmapPixels()?,
                             1.0,
                             1.0,
                         ),

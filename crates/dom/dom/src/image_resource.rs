@@ -55,9 +55,7 @@ pub fn AddImageResourceWithContent(
     let natural_height = image.height as f64 / image.resolution_scale;
     let is_document_image = image.IsDocumentImage();
     let maybe_animated = image.MaybeAnimated();
-    let known_to_be_opaque = image
-        .BitmapPixels()
-        .is_some_and(|pixels| pixels.chunks_exact(4).all(|pixel| pixel[3] == 255));
+    let known_to_be_opaque = image.KnownToBeOpaque();
     owner
         .GetDocumentMut()
         .SetImageResourceIsDocument(image.id, is_document_image);
