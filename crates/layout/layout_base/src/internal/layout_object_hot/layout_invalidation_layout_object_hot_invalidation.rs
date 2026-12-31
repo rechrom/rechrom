@@ -2,7 +2,9 @@
 
 use foundation::UnsupportedLayout;
 use layout_style::style::anonymous_style::CreateAnonymousStyleBuilderWithDisplay;
+use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
 use layout_style::style::computed_style_constants::PseudoId;
+use style_values::EDisplay;
 
 use super::super::layout_object::{LayoutObject, OverflowRecalcType};
 
@@ -61,6 +63,29 @@ impl LayoutObject {
         }
     }
 
+    // Creation, style propagation and font binding must all ask the same
+    // object engine how to adjust an anonymous text-combine wrapper.
+    pub(crate) fn AnonymousStyleBuilder(
+        &mut self,
+        parent_style: &ComputedStyle,
+        display: EDisplay,
+    ) -> ComputedStyleBuilder {
+        let mut builder = CreateAnonymousStyleBuilderWithDisplay(
+            parent_style,
+            display,
+            parent_style.AppliedTextDecorationData(),
+        );
+        if self.IsLayoutTextCombine() {
+            let Some(inline) = unsafe { self.FactorySet().as_ref() }.and_then(|f| f.inline.as_deref()) else {
+                std::panic::panic_any(UnsupportedLayout::new(
+                    "inline layout module is not installed",
+                ));
+            };
+            inline.UpdateAnonymousTextCombineStyle(self, &mut builder);
+        }
+        builder
+    }
+
     // cpp: layoutng/internal/layout_object_hot.cc:69-128
     #[inline(never)]
     pub fn PropagateStyleToAnonymousChildren(&mut self) {
@@ -76,21 +101,8 @@ impl LayoutObject {
                 continue;
             }
 
-            let mut new_style_builder = CreateAnonymousStyleBuilderWithDisplay(
-                self.StyleRef(),
-                child_ref.StyleRef().Display(),
-                self.StyleRef().AppliedTextDecorationData(),
-            );
-            if child_ref.IsLayoutTextCombine() {
-                let inline =
-                    unsafe { child_ref.FactorySet().as_ref() }.and_then(|f| f.inline.as_deref());
-                let Some(inline) = inline else {
-                    std::panic::panic_any(UnsupportedLayout::new(
-                        "inline layout module is not installed",
-                    ));
-                };
-                inline.UpdateAnonymousTextCombineStyle(child_ref, &mut new_style_builder);
-            }
+            let display = child_ref.StyleRef().Display();
+            let mut new_style_builder = child_ref.AnonymousStyleBuilder(self.StyleRef(), display);
             self.UpdateAnonymousChildStyle(child, &mut new_style_builder);
             child_ref.SetStyle(new_style_builder.TakeStyle());
             child = child_ref.NextSibling();

@@ -1,5 +1,7 @@
 //! Construction and style changes on the resident inline objects.
-use crate::combine::InsertInlineTextChild;
+use crate::combine::{
+    AdjustStyleForCombinedText, AdjustStyleForTextCombine, InsertInlineTextChild,
+};
 use crate::InlineLayoutEngine;
 use foundation::{MakeGarbageCollected, PhysicalRect, To};
 use layout_base::{
@@ -15,7 +17,6 @@ use layout_base::{
         layout_text::{layout_text_members::layout_text_is_selected, LayoutText},
         layout_text_combine::LayoutTextCombine,
         selection_state::SelectionState,
-        text_combine_style_service::{AdjustStyleForCombinedText, AdjustStyleForTextCombine},
     },
     layout_br::LayoutBR,
     layout_ruby_as_block::LayoutRubyAsBlock,

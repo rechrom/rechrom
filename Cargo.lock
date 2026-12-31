@@ -3080,6 +3080,7 @@ name = "inline_layout"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
+ "font_engine",
  "foundation",
  "inline_formatting",
  "layout_base",

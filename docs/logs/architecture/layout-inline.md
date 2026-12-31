@@ -164,11 +164,9 @@ were pixel-identical to each other, with 565 differing pixels from
 Chromium in the inclusive rectangle (9, 10) to (93, 24). The dark
 glyphs started around x=34 and x=74, versus x=10 and x=50 in Chromium.
 
-The fix addresses font ownership and the debug assertion. The
-24 px displacement remains open. Compare fragment-local text origins,
-the [text paint export](../../../crates/layout/layout_base/src/internal/boundary/layout_boundary/layout_fragment_text_paint_export.rs)
-and the [PrePaint transform](../../../crates/paint/prepaint/paint_properties/src/geometry.rs)
-on this fixture before changing any offset calculation.
+This step fixed the horizontal font and the debug assertion. A
+[subsequent comparison](layout-combined-text.md) traced the 24 px
+displacement to the anonymous wrapper's zero width at font binding.
 
 ## Focused validation
 

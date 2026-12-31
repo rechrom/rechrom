@@ -1190,6 +1190,16 @@ for the default line engine. A custom formatter now implements
 `ILineLayoutEngine` for paragraph callbacks, reuse and scale, and
 `IInlineFormattingEngine` for preparation and editing.
 
+Inline also owns the style of the horizontal wrapper for digits in a
+vertical line. The registered `UpdateAnonymousTextCombineStyle` receives
+the anonymous object and a builder inheriting the vertical style. At
+creation the object has no parent, children or installed style yet.
+Use the builder for the font and writing mode. Layout repeats this call
+on style propagation and after resolving the parent font. The default
+uses that font's metric height for the wrapper width and one em for its
+height before selecting the horizontal font. See the
+[combined text measurements](../../docs/logs/architecture/layout-combined-text.md).
+
 A retained character edit reaches the same formatter through
 `IInlineFormattingEngine::TryUpdateText` before DOM attachment can
 invalidate the prepared paragraph. The callback borrows the text and

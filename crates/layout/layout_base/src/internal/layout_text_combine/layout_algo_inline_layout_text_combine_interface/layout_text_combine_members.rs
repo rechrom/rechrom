@@ -13,12 +13,11 @@ use crate::internal::layout_block_flow::LayoutBlockFlow;
 use crate::internal::layout_object::{LayoutObject, LayoutObjectClass};
 use crate::internal::layout_text::LayoutText;
 use crate::internal::layout_text_combine::LayoutTextCombine;
-use crate::internal::text_combine_style_service::AdjustStyleForTextCombine;
 use crate::internal::used_font::UsedFont;
 use layout_geometry::geometry::logical_rect::LogicalRect;
 use layout_geometry::geometry::physical_rect::PhysicalRectExt;
 use layout_geometry::geometry::writing_mode_converter::WritingModeConverter;
-use layout_style::style::anonymous_style::CreateAnonymousStyleBuilderWithDisplay;
+use layout_style::style::computed_style::ComputedStyle;
 
 // InkOverflow helpers (Chromium core/layout/ink_overflow.cc), base like this file.
 use crate::internal::ink_overflow::{
@@ -41,16 +40,30 @@ pub fn LayoutTextCombineCreateAnonymous(
     let combined = unsafe { &mut *layout_object };
     combined.SetInputOwnerForAnonymous(unsafe { &*text_child });
     let child_style = unsafe { &*text_child }.StyleRef();
-    let mut builder = CreateAnonymousStyleBuilderWithDisplay(
-        child_style,
-        EDisplay::kInlineBlock,
-        child_style.AppliedTextDecorationData(),
-    );
-    unsafe { AdjustStyleForTextCombine(&mut builder) };
+    let mut builder = combined.AnonymousStyleBuilder(child_style, EDisplay::kInlineBlock);
     combined.SetStyle(builder.TakeStyle());
     combined.AddChildDefault(text_child.cast::<LayoutObject>());
     LayoutTextCombine::AssertStyleIsValid(unsafe { &*text_child }.StyleRef());
     layout_object
+}
+
+// Chromium core/layout/layout_text_combine.cc:50-63.
+#[cfg_attr(not(debug_assertions), allow(unused_variables))]
+pub fn LayoutTextCombineAssertStyleIsValid(style: &ComputedStyle) {
+    #[cfg(debug_assertions)]
+    {
+        debug_assert_eq!(style.GetTextDecorationLine(), TextDecorationLine::kNone);
+        debug_assert_eq!(style.GetTextEmphasisMark(), TextEmphasisMark::kNone);
+        debug_assert_eq!(style.GetWritingMode(), foundation::WritingMode::kHorizontalTb);
+        debug_assert_eq!(style.LetterSpacing(), 0.0);
+        debug_assert!(!style.HasAppliedTextDecorations());
+        debug_assert_eq!(style.TextIndent(), &foundation::Length::Fixed(0.0));
+        let font = unsafe { &*style.GetFont() };
+        debug_assert_eq!(
+            font.GetFontDescription().Orientation(),
+            FontOrientation::kHorizontal
+        );
+    }
 }
 
 // cpp: layoutng_inline/layout_text_combine.cc:43-47

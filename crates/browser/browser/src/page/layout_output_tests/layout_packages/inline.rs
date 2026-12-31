@@ -17,6 +17,8 @@ struct Calls {
     measured_scale: std::sync::atomic::AtomicU32,
     scaled_paragraphs: AtomicUsize,
     combined: AtomicUsize,
+    combine_creations: AtomicUsize,
+    combine_widths: std::sync::Mutex<Vec<f64>>,
     reads: AtomicUsize,
     decline_edits: std::sync::atomic::AtomicBool,
     edits: std::sync::Mutex<Vec<(TextDiffRange, bool)>>,
@@ -84,7 +86,26 @@ impl layout::registry::IInlineLayoutObjectEngine for InlineProbe<InlineLayoutEng
         child: &mut LayoutObject,
         builder: &mut layout::registry::ComputedStyleBuilder,
     ) {
-        self.inner.UpdateAnonymousTextCombineStyle(child, builder)
+        let creating = child.Parent().is_null();
+        let height = builder.FontHeight();
+        self.inner.UpdateAnonymousTextCombineStyle(child, builder);
+        if creating {
+            self.calls.combine_creations.fetch_add(1, Relaxed);
+        } else if height > LayoutUnit::default() {
+            assert_eq!(builder.Width().Pixels(), height.ToFloat());
+            let width = height + LayoutUnit::from_signed(self.extra);
+            if self.extra != 0 {
+                let fixed = foundation::Length::Fixed(width.ToFloat());
+                builder.SetMinWidth(&fixed);
+                builder.SetWidth(&fixed);
+                builder.SetMaxWidth(&fixed);
+            }
+            self.calls
+                .combine_widths
+                .lock()
+                .unwrap()
+                .push(width.ToDouble());
+        }
     }
     fn AdjustCombinedTextStyle(&self, builder: &mut layout::registry::ComputedStyleBuilder) {
         self.inner.AdjustCombinedTextStyle(builder)
@@ -318,6 +339,61 @@ fn combined_digits_keep_their_horizontal_font_after_rebinding() {
                 expected,
                 "{mode} {combine}"
             );
+        }
+    });
+}
+
+#[test]
+fn combined_digits_use_the_selected_wrapper_width_after_font_resolution() {
+    fn wrapper(cursor: layout::result::FragmentCursor<'_>) -> Option<(f64, f64)> {
+        if unsafe { cursor.GetLayoutObject().as_ref() }.is_some_and(|o| o.IsLayoutTextCombine()) {
+            return Some((
+                cursor.Offset().left.ToDouble(),
+                cursor.Size().width.ToDouble(),
+            ));
+        }
+        cursor.Children().find_map(wrapper)
+    }
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        for extra in [0, 7] {
+            let calls = Arc::new(Calls::default());
+            let mut page = inline_page(&context, &calls, Level::Inline, extra);
+            for mode in ["vertical-rl", "vertical-lr"] {
+                let created = calls.combine_creations.load(Relaxed);
+                page.ParseDocumentSource(&format!(
+                    r#"<!doctype html><div style="writing-mode:{mode};height:120px;font:20px/36px sans-serif"><span id="digits" style="text-combine-upright:all">42</span></div>"#
+                )).unwrap();
+                page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+                assert!(calls.combine_creations.load(Relaxed) > created);
+                let check = |page: &Page| {
+                    let expected = *calls.combine_widths.lock().unwrap().last().unwrap();
+                    let _lease = page.LeaseLayoutDocument().unwrap();
+                    let layout = page.TryGetLayoutEngine().unwrap();
+                    let query = layout.Query();
+                    let root = query.Output().unwrap().FragmentRoot().unwrap();
+                    let (x, width) = wrapper(root).unwrap();
+                    assert_eq!(width, expected);
+                    if extra == 0 {
+                        assert_eq!(x, 0.);
+                    }
+                    width
+                };
+                let initial = check(&page);
+                page.ApplyDOMMutation(DOMMutation {
+                    mutation_type: DOMMutationType::kSetAttribute,
+                    target_node_id: id(&page.state, "digits"),
+                    name: "style".into(),
+                    value: "text-combine-upright:all;font-size:32px".into(),
+                    ..Default::default()
+                })
+                .unwrap();
+                page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+                assert!(check(&page) > initial);
+                calls.combine_widths.lock().unwrap().clear();
+            }
+            drop(page);
+            assert_eq!(Arc::strong_count(&calls), 1);
         }
     });
 }

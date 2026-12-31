@@ -34,6 +34,7 @@ use self::layout_text_combine_members::{
     LayoutTextCombineResetLayout,
     LayoutTextCombineSetScaleX,
     LayoutTextCombineCreateAnonymous,
+    LayoutTextCombineAssertStyleIsValid,
     LayoutTextCombineApplyScaleXOffset,
     LayoutTextCombineApplyScaleXRect,
     LayoutTextCombineApplyScaleXSize,
@@ -45,6 +46,7 @@ use self::layout_text_combine_members::{
 #[cfg(not(feature = "translation_in_progress"))]
 unsafe extern "Rust" {
     fn LayoutTextCombineNew() -> LayoutTextCombine;
+    fn LayoutTextCombineAssertStyleIsValid(style: &ComputedStyle);
     fn LayoutTextCombineDesiredWidth(this: &LayoutTextCombine) -> f32;
     fn LayoutTextCombineGetTextContent(this: &LayoutTextCombine) -> String;
     fn LayoutTextCombineSetCompressedFont(this: &mut LayoutTextCombine, font: *const Font);
@@ -92,15 +94,6 @@ unsafe extern "Rust" {
     fn LayoutTextCombineUsingSyntheticOblique(this: &LayoutTextCombine) -> bool;
     fn DispatchIsLayoutTextCombine(object: &LayoutObject) -> bool;
 }
-#[cfg(feature = "translation_in_progress")]
-use crate::internal::text_combine_style_service::text_combine_style_members::{
-    LayoutTextCombineAssertStyleIsValid,
-};
-#[cfg(not(feature = "translation_in_progress"))]
-unsafe extern "Rust" {
-    fn LayoutTextCombineAssertStyleIsValid(style: &ComputedStyle);
-}
-
 // cpp: layoutng/internal/layout_text_combine.h:23-115
 #[repr(C)]
 pub struct LayoutTextCombine {

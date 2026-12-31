@@ -895,6 +895,10 @@ internal.
   for intrinsic sizing, line layout, reuse and the matching paragraph context.
   Block lends the paragraph callback through `IInlineContainer`. Preparation
   and line breaking share the UTF-16 range operations in `inline_runs`.
+  `inline_layout` adjusts anonymous combined text during creation, style
+  propagation and font rebinding through `UpdateAnonymousTextCombineStyle`.
+  Derive its width from the resolved vertical parent font before switching
+  to the horizontal font.
   FontEngine dispatches each uncached run through the selected font.
   `LayoutOptions.grid`
   and `LayoutOptions.flex` each accept one engine covering named and

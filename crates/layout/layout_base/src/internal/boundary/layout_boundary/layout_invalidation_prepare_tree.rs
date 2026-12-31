@@ -12,16 +12,22 @@ fn rebind_font(
     style: &StyleComputedStyle,
     parent: *const LayoutObject,
 ) -> *const StyleComputedStyle {
-    let mut builder = ComputedStyleBuilder::from_style(style);
-    let description = style.GetFontDescription();
-    let mut resolved_font_size = f64::from(style.ComputedFontSize());
-    if style.MathDepth() > 0 && !parent.is_null() {
+    rebind_font_builder(ComputedStyleBuilder::from_style(style), parent)
+}
+
+fn rebind_font_builder(
+    mut builder: ComputedStyleBuilder,
+    parent: *const LayoutObject,
+) -> *const StyleComputedStyle {
+    let description = builder.GetFontDescription();
+    let mut resolved_font_size = f64::from(description.ComputedSize());
+    if builder.MathDepth() > 0 && !parent.is_null() {
         let parent_style = unsafe { &*parent }.StyleRef();
         let parent_font = parent_style.GetFont();
         if !parent_font.is_null() {
             let parent_depth = parent_style.MathDepth() as i32;
             let mut scale = 1.0;
-            let math_depth = style.MathDepth() as i32;
+            let math_depth = builder.MathDepth() as i32;
             if math_depth > parent_depth {
                 let mut script_scale = 0.71;
                 let mut script_script_scale = script_scale * script_scale;
@@ -81,7 +87,7 @@ fn rebind_font(
         builder.ComputeFontOrientation(),
     )
     .WithBaseDescription(description);
-    request.specified_size = resolved_font_size / f64::from(style.EffectiveZoom());
+    request.specified_size = resolved_font_size / f64::from(builder.EffectiveZoom());
     let font = unsafe { &mut *CurrentFontResolver() }.Resolve(&request);
     builder.SetFont(Member::from_ptr(font));
     builder.TakeStyle()
@@ -196,7 +202,12 @@ fn rebind_fonts_from_constraint_space(root: &mut LayoutObject, only_dirty: bool)
             let parent = current.Parent();
             if !parent.is_null() {
                 let style = if current.IsLayoutTextCombine() {
-                    rebind_font(current.StyleRef(), parent)
+                    // The platform font becomes available here, after attachment.
+                    // Rebuild the size from the resolved vertical parent before
+                    // resolving the wrapper's horizontal font (style_adjuster.cc:433-452).
+                    let display = current.StyleRef().Display();
+                    let builder = current.AnonymousStyleBuilder(unsafe { &*parent }.StyleRef(), display);
+                    rebind_font_builder(builder, parent)
                 } else {
                     let font = unsafe { &*parent }.StyleRef().GetFont();
                     if font.is_null() || (only_dirty && current.StyleRef().GetFont() == font) {

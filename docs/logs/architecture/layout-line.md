@@ -146,7 +146,7 @@ that merge.
   combined digits matched. The two Rechrom revisions produced identical
   pixels. Both differed from Chromium by 565 pixels within (9, 10) to
   (93, 24). The earlier [24 px displacement](layout-inline.md#additional-vertical-writing-fixture)
-  remains open.
+  was subsequently traced to [wrapper sizing](layout-combined-text.md).
 
 The fixture used the Page WebSocket found through target discovery,
 `Page.navigate`, `Runtime.evaluate`, PNG `Page.captureScreenshot` and
