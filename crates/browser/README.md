@@ -244,11 +244,20 @@ engine for the synchronous presenter.
 use std::{cell::RefCell, rc::Rc};
 let fonts = context.options.fonts.render;
 let raster = browser::NewPageRasterEngine(fonts, context.memory_allocator.child("Raster"));
-use browser::compositing::{DrawEngine, FrameEngine, RenderPassEngine, SchedulerEngine, TreeSyncEngine};
+use browser::compositing::{
+    DrawEngine, FrameEngine, RenderPassEngine, SchedulerEngine, TileAssignmentEngine,
+    TileEngine, TilePriorityEngine, TileTaskEngine, TreeSyncEngine,
+};
+let tiles = TileEngine::new(
+    Box::new(TilePriorityEngine),
+    Box::new(TileAssignmentEngine),
+    Box::new(TileTaskEngine),
+);
 let draw = DrawEngine::new(Box::new(RenderPassEngine));
 let compositor = browser::ImplCompositorEngine::new(
     Rc::new(SchedulerEngine),
     Rc::new(TreeSyncEngine),
+    Rc::new(tiles),
     Rc::new(draw),
     Rc::new(FrameEngine),
 );
@@ -263,14 +272,19 @@ let output = browser::MainCompositor::new(
 let rendering = output.into_rendering(&context.memory_allocator);
 ```
 
-`ImplCompositorEngine::default()` supplies the same five components.
-To customize scheduling, tree synchronization or drawing, pass instances that implement the following contracts
-from `browser::compositing`.
+`ImplCompositorEngine::default()` assembles the same set of implementations.
+To customize scheduling, tree synchronization, tiles or drawing, pass instances
+that implement the following contracts from `browser::compositing`.
 
 | Instance | Called by | Responsibilities |
 |---|---|---|
 | `ISchedulerEngine` | Impl scheduler | Choose a ready action, BeginFrame subscription and deadline mode. |
 | `ITreeSyncEngine` | Impl compositor | Apply a commit to the selected tree and activate the sync tree on a separate scheduler action. |
+| `ITileEngine` | Impl host | Create a manager per attachment, prepare tiles, refill work and check readiness. |
+| `ITileManager` | Impl host and tile engine | Own the resident store, bind frame resources, schedule work, handle commands and drain tasks. |
+| `ITilePriorityEngine` | Host and tile manager | Build raster and eviction queues over the selected trees. |
+| `ITileAssignmentEngine` | Tile manager | Select candidates within the memory and raster task limits. |
+| `ITileTaskEngine` | Tile manager | Schedule raster and decode batches with their completion dependencies. |
 | `IDrawEngine` | Impl compositor | Prepare draw properties, resident tiles and viewport damage. Return the draw result to the scheduler. |
 | `IRenderPassEngine` | `DrawEngine` | Check damage, construct passes and decide how missing tiles affect this draw. |
 | `IFrameEngine` | Frame submission | Assemble metadata and return the owned `CompositorFrame` when the draw produces a frame. |
@@ -280,6 +294,28 @@ Each `ISchedulerEngine` method borrows the live scheduler state through
 queries the engine again after each action. Keep decisions free of side
 effects and delegate to `SchedulerEngine.NextAction(context)` or the
 corresponding subscription and deadline methods to reuse Chromium policy.
+
+Use `TileEngine::default()` for standard tile behavior. An `ITileEngine`
+implementation can delegate `CreateManager(init)` to an existing `TileEngine`
+or move `init.into_store()` into its own `ITileManager`. Keep that store
+across frame sink changes. The host calls `FinishTasksAndCleanUp` on sink
+release and `Destroy` when the host shuts down.
+
+When wrapping the default manager, forward `images()` to borrow its
+`TileImages`. A manager that calls `init.into_store()` can return `None`
+to omit the controller, both trackers and the frame sink's decode cache.
+Explicit decode requests then complete asynchronously with failure. Animated
+images still contribute their own invalidations.
+
+Forward `SetResources(resources, context)` when delegating raster work to
+the default manager. A manager with its own raster path can inspect
+`resources.use_gpu_rasterization()` and bind its own resources. The host
+still binds the resident tile pool and calls the same cleanup methods.
+
+A custom `ITileAssignmentEngine` can adjust the task limit for the current walk and
+pass the borrowed queue and adjusted config to
+`TileAssignmentEngine.AssignTileWork(queue, config)`. Both the initial
+prepare and subsequent refills use that instance.
 
 The same `ITreeSyncEngine` receives `Commit` and `Activate`. During commit,
 `CommitContext::IsActiveTree` identifies a direct commit. During activation,

@@ -149,21 +149,6 @@ impl ClientWorkletCapabilities for ClientWorkletServices {
     ) {
         trackers.0.StopCustomSequence(id);
     }
-    fn ClientTakeImagesToInvalidate(
-        &mut self,
-        tracker: compositor_tile::tile_manager_services::CheckerImageTrackerId,
-    ) -> compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageIdFlatSet {
-        self.capabilities
-            .tile_execution
-            .lock()
-            .expect("tile execution")
-            .images
-            .CheckerImageTracker(tracker)
-            .TakeImagesToInvalidateOnSyncTree()
-            .iter()
-            .copied()
-            .collect()
-    }
     fn ClientHasOngoingWorkletDispatch(&self, painter: &PaintWorkletLayerPainter) -> bool {
         painter.HasOngoingDispatch()
     }

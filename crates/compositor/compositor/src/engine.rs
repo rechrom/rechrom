@@ -33,7 +33,7 @@ pub use compositor_animation::keyframed_animation_curve::{
 pub use compositor_tree::target_property::Type as AnimationTargetProperty;
 use crate::frame::{
     DrawEngine, FrameEngine, IDrawEngine, IFrameEngine, ISchedulerEngine, ITreeSyncEngine,
-    RenderPassEngine, SchedulerEngine, TreeSyncEngine,
+    ITileEngine, RenderPassEngine, SchedulerEngine, TileEngine, TreeSyncEngine,
 };
 use std::{fmt, io, rc::Rc, sync::Arc};
 
@@ -370,6 +370,7 @@ const _: () = {
 /// outputs carry the ProxyImpl -> ProxyMain tasks.
 pub struct CompositorEngine {
     scheduler: Rc<dyn ISchedulerEngine>,
+    tiles: Rc<dyn ITileEngine>,
     engines: ImplEngines,
     assembly: Option<crate::runtime::engine_assembly::EngineAssembly>,
 }
@@ -388,6 +389,7 @@ impl Default for CompositorEngine {
         Self::new(
             Rc::new(SchedulerEngine),
             Rc::new(TreeSyncEngine),
+            Rc::new(TileEngine::default()),
             Rc::new(DrawEngine::new(Box::new(RenderPassEngine))),
             Rc::new(FrameEngine),
         )
@@ -421,11 +423,13 @@ impl CompositorEngine {
     pub fn new(
         scheduler: Rc<dyn ISchedulerEngine>,
         tree_sync: Rc<dyn ITreeSyncEngine>,
+        tiles: Rc<dyn ITileEngine>,
         draw: Rc<dyn IDrawEngine>,
         frame: Rc<dyn IFrameEngine>,
     ) -> Self {
         Self {
             scheduler,
+            tiles,
             engines: ImplEngines { tree_sync, draw, frame },
             assembly: None,
         }
@@ -457,6 +461,7 @@ impl IImplCompositorEngine for CompositorEngine {
             init,
             to_main,
             Rc::clone(&self.scheduler),
+            Rc::clone(&self.tiles),
             self.engines.clone(),
         )?);
         Ok(())

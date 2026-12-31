@@ -184,6 +184,7 @@ impl HostImplFServices for ActivationServices {
         &mut self,
         interface: HostSharedImageInterfaceId,
         is_software: bool,
+        images: &std::sync::Arc<crate::runtime::raster_resources::RasterPoolImages>,
     ) -> Box<RasterBufferProvider> {
         assert!(is_software, "CPU zero-copy requires software shared images");
         assert_eq!(
@@ -195,13 +196,8 @@ impl HostImplFServices for ActivationServices {
                 .id()
                 .0
         );
-        let execution = self
-            .capabilities
-            .tile_execution
-            .lock()
-            .expect("tile execution");
         Box::new(RasterBufferProvider(Box::new(
-            execution.CreateRasterBufferProvider(),
+            super::raster_resources::ExternalRasterBufferProvider::new(images.clone()),
         )))
     }
     fn CreateGpuRasterBufferProvider(

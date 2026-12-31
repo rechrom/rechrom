@@ -13,7 +13,10 @@ use compositor_scheduler::begin_frame::BeginFrameArgs;
 use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplContext;
 use crate::cc::scheduler::scheduler::Scheduler;
 use crate::cc::scheduler::scheduler_settings::SchedulerSettings;
-use crate::cc::trees::layer_tree_host_impl::WithCpuTileManagerContext;
+use crate::cc::trees::layer_tree_host_impl::{
+    tile_engine::TileEvent,
+    WithCpuTileManagerContext,
+};
 use crate::engine::CompositorEmbedderNotification;
 use crate::engine::CompositorError;
 use crate::engine::CompositorInput;
@@ -999,7 +1002,7 @@ impl EngineAssembly {
                 command,
             } => {
                 WithCpuTileManagerContext(host, &mut context, |manager, runtime| {
-                    manager.OnCommand(owner, alive, command, runtime)
+                    TileEvent::Command { owner, alive, command }.Dispatch(manager, runtime)
                 });
             }
             EngineTask::TileTasksFinished {
@@ -1009,13 +1012,7 @@ impl EngineAssembly {
                 all_tiles_done: has_pending_queries,
             } => {
                 WithCpuTileManagerContext(host, &mut context, |manager, runtime| {
-                    manager.OnAllTileTasksFinished(
-                        owner,
-                        alive,
-                        start,
-                        has_pending_queries,
-                        runtime,
-                    )
+                    TileEvent::Completed { owner, alive, start, has_pending_queries }.Dispatch(manager, runtime)
                 });
             }
             EngineTask::PostedClosure(closure) => {
@@ -1394,21 +1391,6 @@ impl EngineAssembly {
             };
             self.scheduler.SetCanDraw(can_draw, &mut self.core);
 
-            // ScheduleTasks deliberately mutates only Chromium's resident task
-            // graph while TileManager/Host borrows are live.  Once this source
-            // turn has ended, hand the graph to the injected raster executor.
-            // The worker posts the original task-set callbacks back through
-            // `commands`; it does not call Host or choose compositor policy.
-            let raster_tasks = {
-                self.core
-                    .services
-                    .tile_execution
-                    .lock()
-                    .expect("independent native tile capabilities")
-                    .task_graph
-                    .clone()
-            };
-            raster_tasks.Kick();
             if budget_exhausted {
                 break;
             }

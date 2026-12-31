@@ -29,39 +29,33 @@
             priority: compositor_scheduler::services::TreePriority,
             queue_type: HostRasterQueueType,
             context: &mut HostImplContext<'_>,
-        ) -> Box<dyn crate::cc::tiles::raster_tile_priority_queue::RasterTilePriorityQueue>
-{
+        ) -> Box<dyn crate::cc::tiles::raster_tile_priority_queue::RasterTilePriorityQueue> {
             context.services.TraceHostImplCEvent(
                 "disabled-by-default-cc.debug",
                 "LayerTreeHostImpl::BuildRasterQueue",
             );
-            self.WithRasterQueueContext(context,|queries| {
-                let active=HostPictureQueueLayers::new(queries.active.as_ref());
-                let pending=HostPictureQueueLayers::new(queries.pending.as_ref().filter(|_|self.pending_tree_fully_painted_));
-                <dyn crate::cc::tiles::raster_tile_priority_queue::RasterTilePriorityQueue>::Create(active,pending,priority,queue_type,queries)
+            self.WithRasterQueueContext(context, |queries| {
+                let mut sources = tile_engine::TilePriorityContext::new(queries);
+                if !self.pending_tree_fully_painted_ {
+                    sources.ExcludePending();
+                }
+                self.tile_engine_.priority().BuildRasterQueue(sources, priority, queue_type)
             })
         }
         // Source: cc/trees/layer_tree_host_impl.cc:1901-1912.
         pub fn BuildEvictionQueue(
             &self,
             context: &mut HostImplContext<'_>,
-        ) -> Box<crate::cc::tiles::eviction_tile_priority_queue::EvictionTilePriorityQueue>
-{
+        ) -> Box<crate::cc::tiles::eviction_tile_priority_queue::EvictionTilePriorityQueue> {
             context.services.TraceHostImplCEvent(
                 "disabled-by-default-cc.debug",
                 "LayerTreeHostImpl::BuildEvictionQueue",
             );
-            let mut queue = Box::new(
-                crate::cc::tiles::eviction_tile_priority_queue::EvictionTilePriorityQueue::new(),
-            );
             self.WithRasterQueueContext(context, |queries| {
-                queue.Build(
-                    HostPictureQueueLayers::new(queries.active.as_ref()),
-                    HostPictureQueueLayers::new(queries.pending.as_ref()),
-                    queries,
-                );
-            });
-            queue
+                self.tile_engine_.priority().BuildEvictionQueue(
+                    tile_engine::TilePriorityContext::new(queries),
+                )
+            })
         }
         // Source: cc/trees/layer_tree_host_impl.cc:1914-1920.
         pub fn CreateTilesWithResourceIterator(

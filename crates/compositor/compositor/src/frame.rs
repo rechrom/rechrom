@@ -4,6 +4,26 @@
 //! viz::BeginFrameArgs of `CompositorEngine::BeginFrame` and the cc time
 //! values they carry.
 
+/// Tile policy and borrowed operations. The host keeps the resident trees,
+/// resource pool, task graph and worker callbacks.
+pub use compositor_trees::cc::trees::layer_tree_host_impl::tile_engine::{
+    EvictionTilePriorityQueue, ITileAssignmentEngine, ITileEngine, ITilePriorityEngine,
+    ITileManager, TileEvent, TileEventResult, TileImages, TileManagerCommand, TileManagerContext,
+    TileManagerId, TileManagerInit, TileResources, TileStore,
+    RasterQueueType, RasterTilePriorityQueue, TileAssignmentConfig, TileAssignmentContext,
+    TileAssignmentEngine, TileAssignmentOutcome, TileAssignmentQueue, TileDrawContext, TileEngine,
+    TilePrepareContext, TilePriorityContext, TilePriorityEngine, TreePriority,
+};
+pub use compositor_tile::{
+    tile_manager_policy::{MemoryUsage as TileMemoryUsage, TileSchedulingStats, TileSchedulingStopReason},
+    tile_priority::{PriorityBin, TilePriority, TileResolution},
+    tile_task_engine::{
+        ITileTaskEngine, ScheduledDecodeTasks, ScheduledRasterTasks, TileDecodeTasks,
+        TileRasterTasks, TileTaskEngine, TileTaskMembership,
+    },
+    TileMemoryLimitPolicy,
+};
+
 pub use compositor_scheduler::{
     scheduler_engine::{ISchedulerEngine, SchedulerContext, SchedulerEngine},
     scheduler_state_machine::{Action as SchedulerAction, BeginImplFrameDeadlineMode, BeginImplFrameState},

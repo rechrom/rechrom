@@ -224,12 +224,6 @@ impl HostImplDServices for HostMetadataServices {
         self.config.checkerboard_mode
     }
 
-    fn TileManagerMemoryStats<'a>(
-        &self,
-        manager: &'a crate::cc::tiles::tile_manager::TileManager,
-    ) -> &'a crate::cc::resources::memory_history::Entry {
-        manager.memory_stats_from_last_assign()
-    }
 
     fn TraceScrollDeltaThisFrame(&self, delta: Vector2dF) {
         self.events.Emit(

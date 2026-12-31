@@ -451,10 +451,9 @@ impl HostImplGServices for HostFrameSinkServices {
     }
     fn UpdateCheckerImageDecodingHints(
         &mut self,
-        manager: &mut crate::cc::tiles::tile_manager::TileManager,
+        id: compositor_tile::tile_manager_services::CheckerImageTrackerId,
         map: BTreeMap<compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageId, HostImageDecodingMode>,
     ) {
-        let id = manager.checker_image_tracker_id();
         self.tile_execution
             .lock()
             .expect("native tile execution")

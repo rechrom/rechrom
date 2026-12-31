@@ -44,7 +44,6 @@ impl ClientHostContext<'_> {
     }
 }
 
-use compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageIdFlatSet;
 use std::{collections::BTreeMap, sync::Arc};
 // External cc/paint job values. Inputs/records retain their actual producer
 // allocations; this is the native worklet dispatch/result payload, not a tree.
@@ -109,10 +108,6 @@ pub trait ClientWorkletCapabilities
         trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers,
         id: usize,
     );
-    fn ClientTakeImagesToInvalidate(
-        &mut self,
-        tracker: compositor_tile::tile_manager_services::CheckerImageTrackerId,
-    ) -> PaintImageIdFlatSet;
     fn ClientHasOngoingWorkletDispatch(&self, painter: &crate::runtime::host_owners::PaintWorkletLayerPainter) -> bool;
     fn ClientNotifyPaintWorkletStateChange(
         &mut self,

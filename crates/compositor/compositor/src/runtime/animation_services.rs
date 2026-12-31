@@ -176,13 +176,6 @@ impl HostImplHServices for AnimationServices {
             format!("category={category} event={event} id={} flow={flow}", id.0),
         )
     }
-    fn TileManagerBasicStateAsValueInto(
-        &self,
-        manager: &crate::cc::tiles::tile_manager::TileManager,
-        value: &mut super::host::TraceValue,
-    ) {
-        manager.BasicStateAsValueInto(value)
-    }
     fn TraceSetHostIdRef(
         &self,
         id: LayerTreeHostId,

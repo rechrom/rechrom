@@ -693,15 +693,26 @@ full and fast-path updates, pending layers, property-tree conversion).
 **Compositor**: cc's impl side, two loops driven by `compositor_scheduler`
 (BeginFrame state machine; commit, activation and draw action selection),
 with `ProxyImpl` receiving the commit.
-`CompositorEngine::new(scheduler, tree_sync, draw, frame)` receives
-`Rc<dyn ISchedulerEngine>`, `Rc<dyn ITreeSyncEngine>`, `Rc<dyn IDrawEngine>`
+`CompositorEngine::new(scheduler, tree_sync, tiles, draw, frame)` receives
+`Rc<dyn ISchedulerEngine>`, `Rc<dyn ITreeSyncEngine>`, `Rc<dyn ITileEngine>`,
+`Rc<dyn IDrawEngine>`
 and `Rc<dyn IFrameEngine>` on the impl sequence. The scheduler engine borrows
 `SchedulerContext` to choose actions, BeginFrame subscription and deadline mode.
 The cc scheduler owns timers, state transitions and action execution.
 The same tree sync instance handles Commit within the protected lease and
 Activate on the scheduler's activation action. LayerTreeHostImpl owns the
-active, pending and recycle slots. `DrawEngine::new` receives
-a boxed `IRenderPassEngine`. The `frame` topic exposes these components
+active, pending and recycle slots. `TileEngine::new` receives boxed
+`ITilePriorityEngine`, `ITileAssignmentEngine` and `ITileTaskEngine` instances.
+The host retains the tile engine across attachments. Each attachment calls
+`ITileEngine::CreateManager` once for its own `Box<dyn ITileManager>`. The
+manager validates posted commands and reports accepted refills to the
+engine. Picture layers borrow `TileStore` for tile identities, twin transfers
+and release. The host clears the store's pool binding after task cleanup.
+The default manager owns its `TileImages` bindings and releases them in
+`Destroy`. A store-only manager returns `None` from `images()`. The default
+manager binds raster resources in `SetResources`. The host dispatches queued
+work after the manager call releases its borrows and the execution lock.
+`DrawEngine::new` receives a boxed `IRenderPassEngine`. The `frame` topic exposes these components
 and their call-scoped contexts. The host owns the trees and submission.
 `Initialize(services, init, to_main)` constructs ProxyImpl from the posted
 `ProxyImplInit`. `Shutdown()` retains the selected engines for reattachment.
@@ -764,8 +775,8 @@ new adapter name or module fails it.
   InputHandler, which reaches LayerTreeHostImpl only through the
   `CompositorDelegateForInput` it defines, with the scrollbar, viewport,
   browser-controls and elasticity helpers) and `compositor_scheduler` (the
-  leaves: they name no other impl package). TileManager lives in
-  `compositor_tile` with the concrete tile classes (no type family); it
+  leaves: they name no other impl package). The default TileManager and
+  shared TileStore live in `compositor_tile`. The default manager
   reaches LayerTreeHostImpl only through its TileManagerClient traits and
   the injected raster, image and diagnostics services in
   `compositor_tile::tile_manager_services`.

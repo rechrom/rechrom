@@ -3,9 +3,9 @@
 This crate is the source-aligned, platform-independent compositor core. Its
 outer boundary is `CompositorEngine` (AGENTS.md 1.3 Compositor).
 
-- `new(scheduler, tree_sync, draw, frame)` selects the impl components. The default engine
-  supplies `SchedulerEngine`, `TreeSyncEngine`, `DrawEngine::new(Box::new(RenderPassEngine))`
-  and `FrameEngine`.
+- `new(scheduler, tree_sync, tiles, draw, frame)` selects the impl components. The default engine
+  supplies `SchedulerEngine`, `TreeSyncEngine`, `TileEngine::default()`,
+  `DrawEngine::new(Box::new(RenderPassEngine))` and `FrameEngine`.
 - `Initialize(services, init, to_main)` constructs ProxyImpl from the posted
   `ProxyImplInit`. `Shutdown()` releases the active host and scheduler.
 - `RunMainThreadTask(MainToImplTask)`: every ProxyMain -> ProxyImpl task
@@ -36,6 +36,49 @@ The same instance handles two independent scheduler actions.
   and `FinishActivation`. A pending tree moves to the recycle slot after
   pushing its properties. The active-only path still processes UI resources.
   ProxyImpl releases any waiting commit after activation returns.
+
+The impl compositor retains the selected `ITileEngine` across host attachments.
+Each attachment calls `CreateManager` once and owns the returned
+`Box<dyn ITileManager>`. The default manager owns its task graph, completion
+fences, notifiers and worker generations. The host binds the frame sink's
+pool before calling `SetResources`. It drains tasks before clearing that
+binding. The default manager retains its `TileImages` across frame sink
+changes and releases the checker tracker, decoded image tracker and image
+controller in `Destroy`. The host creates a per-sink image decode cache only
+for a manager that supplies these bindings.
+
+`TileResources` describes the current sink. The default manager's
+`SetResources` binds its raster buffer provider and any GPU query queue.
+A synchronous sink uses its own runner. Threaded raster creates the worker
+graph on first binding and reuses it across sink changes. Zero-copy providers
+share the same image allocation namespace across those changes. A custom
+manager can accept the sink without constructing any of these resources.
+After each manager call the host releases the execution lock before waking
+workers with queued work.
+
+Picture-layer operations borrow the manager's `TileStore` for the entire
+walk. The store maintains tile identities across twin transfers, handles
+resource release and supplies the host's memory history and trace fields.
+A replacement manager keeps the same store for the lifetime of the host.
+The first tiling or tiling-set lookup in a manager call indexes the active,
+pending and recycle trees together. The index expires with the borrow.
+Calls that only handle signals or bindings skip this traversal.
+
+`ITileEngine` receives the initial prepare, posted refills and the pre-draw
+readiness check. The host borrows its priority engine for raster and
+eviction queues, including checks outside the prepare cycle. After validating
+a posted command's owner and generation, the default manager can return
+`TileEventResult::Refill`. Dispatch re-enters the selected engine after the
+event borrow ends, so a replacement manager sees the refill as well.
+
+- `ITilePriorityEngine` builds queues over borrowed active and pending layers.
+- `ITileAssignmentEngine` selects work under the current memory and task
+  limits. The engine is called once per walk. The per-tile operations use
+  the concrete queue and live tile state.
+- `ITileTaskEngine` inserts raster tasks followed by standalone decode tasks.
+  Each batch carries its dependency counts back to the manager. An empty
+  initial prepare still submits the completion graph. An empty refill
+  finishes directly, preserving the normal out-of-memory handling.
 
 The `frame` topic also exposes `IDrawEngine`, `IRenderPassEngine` and
 `IFrameEngine` and their borrowed contexts. ProxyImpl checks CanDraw and
@@ -123,7 +166,7 @@ facade-owned boundary names.
 | `compositor_tree` (shared) | cc property trees, nodes, ids and their shared update helpers | property-tree update duration |
 | `compositor_trees` | LayerTreeHostImpl (split by Chromium section), LayerTreeImpl, TreeSynchronizer, the draw-property walk of draw_property_utils, OcclusionTracker, ThrottleDecider, the PrepareToDraw / CalculateRenderPasses / GenerateCompositorFrame phases and pending/active synchronization (`tree_sync`: commit into the sync tree, activation, property pushes, impl property-tree, clip and render-target updates); LayerTreeHostImpl implements `compositor_input`'s CompositorDelegateForInput for InputHandler. It implements the tree facets the LayerImpl classes call and re-exports `compositor_layers` at the source-relative paths | nodes synchronized, changed nodes, activation wait, duration |
 | `compositor_layers` | cc/layers on the impl side: LayerImpl, PictureLayerImpl, TileBasedLayerImpl, the scrollbar, solid-color and surface LayerImpls, RenderSurfaceImpl and the DamageTracker it owns, the `CompositorLayer` most-derived dispatch and the boundary-6 push targets, with the per-layer draw_property_utils queries, ImageAnimationController and AnimatedPaintWorkletTracker; a LayerImpl reaches its tree only through the facets marked `Kept: LayerImpl::layer_tree_impl() upward call` | quads appended, tiles updated, raster-scale changes, duration |
-| `compositor_tile` | tilings, tile size/lifecycle/coverage/priority, cc::Occlusion, raster-work selection and the concrete TileManager (raster, image and pixel-cache services injected through `tile_manager_services`) | visible/required tiles, selection queue depth, reuse/drop counts, duration |
+| `compositor_tile` | tilings, tile size/lifecycle/coverage/priority, cc::Occlusion, raster-work selection and the shared TileStore and default TileManager (raster, image and pixel-cache services injected through `tile_manager_services`) | visible/required tiles, selection queue depth, reuse/drop counts, duration |
 | `compositor_raster` | raster capabilities, task graphs, paint-op playback execution and completion | graph nodes/edges, queued/running/completed tasks, pixels/bytes, wait and worker duration |
 | `compositor_draw` | draw and frame values below the LayerImpl classes: AppendQuadsData, DrawMode, DrawProperties, damage reasons, FrameData, frame token/metadata values, SwapPromise/presentation callbacks, the unbounded frame-sink handler and pure draw-property / render-surface policies (the algorithms walking LayerImpl / LayerTreeImpl live in `compositor_layers` and `compositor_trees`, keeping their `compositor.draw` spans) | visited/culled layers, damage area, surfaces/quads, passes/resources, frame bytes, build/submit/presentation duration |
 | `compositor_resource` | resource IDs, budgets, pools, leases, allocation/reuse, export/return and actual reclamation | live/available bytes, allocation/reuse/reclamation/return counts, duration |

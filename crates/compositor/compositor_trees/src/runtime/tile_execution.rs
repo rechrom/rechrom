@@ -3,16 +3,14 @@
 use super::{
     execution::{EngineTask, EngineTaskQueue, ExecutorTaskGraphRunner},
     images::CpuImageServices,
-    raster_resources::{EngineRasterFailure, ExternalRasterBufferProvider, RasterAllocationIds},
+    raster_resources::{EngineRasterFailure, RasterPoolImages},
     services::EventSink,
 };
 use compositor_tile::tile_manager_services::*;
 use compositor_values::task_runner::RepeatingClosure;
 use compositor_values::task_runner::SequencedTaskRunner;
 use crate::cc::tiles::tile_manager::RasterCompletion;
-use crate::cc::tiles::tile_manager::TileManager;
 use crate::cc::tiles::tile_manager::TileManagerCommand;
-use crate::cc::tiles::tile_manager_settings::TileManagerSettings;
 use crate::cc::tiles::tile_priority::TileResolution;
 use crate::CompositorExecutor;
 use crate::CompositorRasterProvider;
@@ -20,16 +18,16 @@ use compositor_raster::raster_task::*;
 use compositor_tile::tile_types::{TileManagerId, TileTraceContext, TileTraceId};
 use std::sync::{
     atomic::{AtomicU64, Ordering},
-    Arc, Weak,
+    Arc, OnceLock, Weak,
 };
 
 pub struct TileExecution {
     pub images: CpuImageServices,
-    pub raster_provider: Arc<dyn CompositorRasterProvider>,
-    pub shared_images: crate::runtime::raster_resources::RasterPoolImages,
-    pub allocations: Arc<RasterAllocationIds>,
-    pub failure: Arc<EngineRasterFailure>,
-    pub task_graph: Arc<ExecutorTaskGraphRunner<RasterCompletion>>,
+    raster_provider: Arc<dyn CompositorRasterProvider>,
+    shared_images: OnceLock<Arc<RasterPoolImages>>,
+    raster: Arc<dyn CompositorExecutor>,
+    raster_worker_limit: usize,
+    task_graph: Option<Arc<ExecutorTaskGraphRunner<RasterCompletion>>>,
     pub diagnostics: Arc<TileDiagnostics>,
     pub origin: Arc<dyn CompositorExecutor>,
     pub commands: EngineTaskQueue,
@@ -49,60 +47,49 @@ impl TileExecution {
             origin: origin.clone(),
             events,
         });
-        let allocations = Arc::new(RasterAllocationIds::new());
-        let failure: Arc<EngineRasterFailure> =
-            Arc::new(EngineRasterFailure(commands.clone()));
         Self {
-            shared_images: crate::runtime::raster_resources::RasterPoolImages::new(
-                raster_provider.clone(),
-                allocations.clone(),
-                failure.clone(),
-            ),
             images,
             config: TileExecutionConfig::default(),
             raster_provider,
-            allocations,
-            failure,
-            task_graph: Arc::new(ExecutorTaskGraphRunner::new(
-                raster,
-                commands.clone(),
-                raster_worker_limit,
-            )),
+            shared_images: OnceLock::new(),
+            raster,
+            raster_worker_limit,
+            task_graph: None,
             diagnostics,
             origin,
             commands,
         }
     }
-    pub fn CreateManager(
-        &mut self,
-        identity: TileManagerId,
-        client: TileManagerClientId,
-        origin: Arc<dyn SequencedTaskRunner>,
-        worker: Arc<dyn SequencedTaskRunner>,
-        limit: usize,
-        running_on_renderer: bool,
-        settings: TileManagerSettings,
-    ) -> TileManager {
-        TileManager::new(
-            identity,
-            client,
-            origin,
-            worker,
-            limit,
-            running_on_renderer,
-            settings,
-            self.diagnostics.clone(),
-            self,
-        )
+
+    // The allocation namespace outlives individual frame sinks, including a
+    // sink replacement while the previous sink still has exported resources.
+    pub(crate) fn SharedImages(&self) -> &Arc<RasterPoolImages> {
+        self.shared_images.get_or_init(|| {
+            Arc::new(RasterPoolImages::new(
+                self.raster_provider.clone(),
+                Arc::new(EngineRasterFailure(self.commands.clone())),
+            ))
+        })
     }
-}
-impl TileExecution {
-    pub fn CreateRasterBufferProvider(&self) -> ExternalRasterBufferProvider {
-        ExternalRasterBufferProvider::new(
-            self.raster_provider.clone(),
-            self.allocations.clone(),
-            self.failure.clone(),
-        )
+
+    // Only a manager using the injected raster executor needs a worker graph.
+    pub(crate) fn TaskGraph(&mut self) -> Arc<ExecutorTaskGraphRunner<RasterCompletion>> {
+        self.task_graph
+            .get_or_insert_with(|| {
+                Arc::new(ExecutorTaskGraphRunner::new(
+                    self.raster.clone(),
+                    self.commands.clone(),
+                    self.raster_worker_limit,
+                ))
+            })
+            .clone()
+    }
+
+    pub(crate) fn PendingRasterWork(&self) -> Option<Arc<ExecutorTaskGraphRunner<RasterCompletion>>> {
+        self.task_graph
+            .as_ref()
+            .filter(|graph| graph.NeedsDrain())
+            .cloned()
     }
 }
 impl TileManagerInitialization for TileExecution {

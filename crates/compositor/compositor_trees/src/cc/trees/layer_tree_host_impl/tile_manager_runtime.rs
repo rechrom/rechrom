@@ -277,9 +277,37 @@
         raster_tile_priority_queue::{PictureLayerTilingSetId, RasterQueueContext},
     };
 
+    // Tiling IDs do not carry a layer ID. Build one index on first lookup
+    // and discard it with the borrow, before tree roles can change.
+    #[derive(Default)]
+    pub(super) struct TilingLocations {
+        tilings: HashMap<PictureLayerTilingId, (LayerTreeId, i32)>,
+        sets: HashMap<PictureLayerTilingSetId, (LayerTreeId, i32)>,
+    }
+
+    impl TilingLocations {
+        fn Build(trees: [Option<&LayerTreeImpl>; 3]) -> Self {
+            let mut result = Self::default();
+            for tree in trees.into_iter().flatten() {
+                for picture in tree.picture_layers() {
+                    let location = (tree.id, picture.base().id());
+                    let set = picture.picture_layer_tiling_set();
+                    result.sets.insert(set.identity(), location);
+                    for index in 0..set.num_tilings() {
+                        result.tilings.insert(set.tiling_at(index).identity(), location);
+                    }
+                }
+            }
+            result
+        }
+    }
+
+    pub(super) type SynchronousRunner = Box<std::sync::Arc<crate::cc::raster::synchronous_task_graph_runner::SynchronousTaskGraphRunner<crate::cc::tiles::tile_manager::RasterCompletion>>>;
+
     /// Native per-call manager context. In particular this object cannot borrow
     /// `tile_manager_` itself: that canonical owner is the source receiver.
     pub struct Runtime<'a> {
+        pub(super) engine: &'a dyn tile_engine::ITileEngine,
         pub owner: LayerTreeHostId,
         pub active: &'a mut Option<Box<LayerTreeImpl>>,
         pub pending: &'a mut Option<Box<LayerTreeImpl>>,
@@ -312,10 +340,9 @@
         pub execution: &'a mut crate::runtime::tile_execution::TileExecution,
         pub raster_provider: &'a mut Option<Box<crate::runtime::host_owners::RasterBufferProvider>>,
         pub raster_queries: &'a mut Option<Box<crate::runtime::host_owners::RasterQueryQueue>>,
+        pub(super) synchronous_runner: Option<&'a mut Option<SynchronousRunner>>,
         pub services: &'a mut crate::runtime::host_services::CpuHostServices,
-        // Tiling IDs, unlike picture clients, do not carry a layer ID.
-        pub tiling_locations: HashMap<PictureLayerTilingId, (LayerTreeId, i32)>,
-        pub tiling_set_locations: HashMap<PictureLayerTilingSetId, (LayerTreeId, i32)>,
+        pub(super) locations: std::cell::OnceCell<TilingLocations>,
     }
     impl Runtime<'_> {
         fn ReadFields(&self) -> TileReadFields<'_> {
@@ -389,10 +416,12 @@
         }
         fn FindTilingIn<'a>(
             trees: [Option<&'a LayerTreeImpl>; 3],
-            locations: &HashMap<PictureLayerTilingId, (LayerTreeId, i32)>,
+            locations: &std::cell::OnceCell<TilingLocations>,
             id: PictureLayerTilingId,
         ) -> &'a PictureLayerTiling {
             let &(tree_id, layer_id) = locations
+                .get_or_init(|| TilingLocations::Build(trees))
+                .tilings
                 .get(&id)
                 .expect("native tiling pointer must belong to a current resident tree");
             trees
@@ -406,10 +435,12 @@
         }
         fn TilingMutableIn<'a>(
             trees: [Option<&'a mut LayerTreeImpl>; 3],
-            locations: &HashMap<PictureLayerTilingId, (LayerTreeId, i32)>,
+            locations: &std::cell::OnceCell<TilingLocations>,
             id: PictureLayerTilingId,
         ) -> &'a mut PictureLayerTiling {
             let &(tree_id, layer_id) = locations
+                .get_or_init(|| TilingLocations::Build(trees.each_ref().map(|tree| tree.as_deref())))
+                .tilings
                 .get(&id)
                 .expect("native mutable tiling pointer must belong to a current resident tree");
             trees
@@ -446,7 +477,7 @@
                     self.pending.as_deref(),
                     self.recycle.as_deref(),
                 ],
-                &self.tiling_locations,
+                &self.locations,
                 id,
             );
             result
@@ -485,15 +516,13 @@
     }
     impl RasterQueueContext for Runtime<'_> {
         fn TilingSetById(&self, id: PictureLayerTilingSetId) -> &PictureLayerTilingSet {
-            let &(tree_id, layer_id) = self
-                .tiling_set_locations
+            let trees = [self.active.as_deref(), self.pending.as_deref(), self.recycle.as_deref()];
+            let &(tree_id, layer_id) = self.locations
+                .get_or_init(|| TilingLocations::Build(trees))
+                .sets
                 .get(&id)
                 .expect("native tiling-set pointer must belong to a current resident tree");
-            [
-                self.active.as_deref(),
-                self.pending.as_deref(),
-                self.recycle.as_deref(),
-            ]
+            trees
             .into_iter()
             .flatten()
             .find(|tree| tree.id == tree_id)
@@ -712,7 +741,7 @@
             Arc::new(RasterFlush)
         }
         fn TestSharedImageInterface(&self) -> &dyn PoolSharedImageInterface {
-            &self.execution.shared_images
+            self.execution.SharedImages().as_ref()
         }
         fn OnceCommand(
             &self,
@@ -934,7 +963,7 @@
                     self.pending.as_deref_mut(),
                     self.recycle.as_deref_mut(),
                 ],
-                &self.tiling_locations,
+                &self.locations,
                 id.tiling,
             )
             .TileByIdMutable(id)
@@ -952,7 +981,7 @@
                     self.pending.as_deref_mut(),
                     self.recycle.as_deref_mut(),
                 ],
-                &self.tiling_locations,
+                &self.locations,
                 id.tiling,
             );
             (tiling.TileByIdMutable(id), pool_ref)
@@ -965,8 +994,8 @@
                 self.pending.as_deref(),
                 self.recycle.as_deref(),
             ];
-            let tile = Self::FindTilingIn(trees, &self.tiling_locations, id.tiling).TileById(id);
-            let source = Self::FindTilingIn(trees, &self.tiling_locations, source)
+            let tile = Self::FindTilingIn(trees, &self.locations, id.tiling).TileById(id);
+            let source = Self::FindTilingIn(trees, &self.locations, source)
                 .raster_source()
                 .as_deref()
                 .expect("source raster source");
@@ -987,7 +1016,7 @@
                     self.pending.as_deref(),
                     self.recycle.as_deref(),
                 ],
-                &self.tiling_locations,
+                &self.locations,
                 source,
             );
             let picture = Self::FindPictureIn(
@@ -1001,7 +1030,7 @@
                         self.pending.as_deref(),
                         self.recycle.as_deref(),
                     ],
-                    &self.tiling_locations,
+                    &self.locations,
                     id.tiling,
                 )
                 .TileById(id),
@@ -1064,7 +1093,7 @@
                     self.pending.as_deref(),
                     self.recycle.as_deref(),
                 ],
-                &self.tiling_locations,
+                &self.locations,
                 id.tiling,
             )
             .TileById(id);
@@ -1095,12 +1124,8 @@
         ) -> Box<dyn RasterTilePriorityQueue> {
             self.CheckClient(client);
             self.WithQueries(|queries| {
-                <dyn RasterTilePriorityQueue>::Create(
-                    HostPictureQueueLayers::new(queries.active.as_ref()),
-                    HostPictureQueueLayers::new(queries.pending.as_ref()),
-                    priority,
-                    kind,
-                    queries,
+                self.engine.priority().BuildRasterQueue(
+                    tile_engine::TilePriorityContext::new(queries), priority, kind,
                 )
             })
         }
@@ -1110,13 +1135,9 @@
         ) -> Box<EvictionTilePriorityQueue> {
             self.CheckClient(client);
             self.WithQueries(|queries| {
-                let mut queue = Box::new(EvictionTilePriorityQueue::new());
-                queue.Build(
-                    HostPictureQueueLayers::new(queries.active.as_ref()),
-                    HostPictureQueueLayers::new(queries.pending.as_ref()),
-                    queries,
-                );
-                queue
+                self.engine.priority().BuildEvictionQueue(
+                    tile_engine::TilePriorityContext::new(queries),
+                )
             })
         }
         fn NotifyReadyToActivate(&mut self, client: TileManagerClientId) {
@@ -1321,7 +1342,7 @@
                     self.pending.as_deref(),
                     self.recycle.as_deref(),
                 ],
-                &self.tiling_locations,
+                &self.locations,
                 id.tiling,
             )
             .TileById(id);

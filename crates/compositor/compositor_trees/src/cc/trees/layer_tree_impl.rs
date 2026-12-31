@@ -3510,8 +3510,8 @@ impl LayerTreeImpl {
     ) -> Option<&'a crate::runtime::host_owners::ClientResourceProvider> {
         c.host.resource_provider()
     }
-    pub fn tile_manager<'a>(&self, c: &'a LayerTreeContext<'_, '_, '_>) -> &'a crate::cc::tiles::tile_manager::TileManager {
-        c.host.tile_manager()
+    pub fn tile_store<'a>(&self, c: &'a LayerTreeContext<'_, '_, '_>) -> &'a compositor_tile::tile_manager::TileStore {
+        c.host.tile_store()
     }
     pub fn image_decode_cache<'a>(
         &self,

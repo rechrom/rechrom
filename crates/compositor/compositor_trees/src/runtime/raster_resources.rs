@@ -26,7 +26,7 @@ use std::{
 
 /// Native allocation identities are independent of Viz's imported-resource
 /// identities. This allocator owns no pool, backing, pixel or exported frame.
-pub struct RasterAllocationIds(AtomicU32);
+struct RasterAllocationIds(AtomicU32);
 impl RasterAllocationIds {
     pub fn new() -> Self {
         Self(AtomicU32::new(1))
@@ -51,18 +51,17 @@ impl EngineRasterFailure {
 /// pixel backend. Neither service nor allocator stores a pool/owner backpointer.
 pub struct RasterPoolImages {
     provider: Arc<dyn CompositorRasterProvider>,
-    ids: Arc<RasterAllocationIds>,
+    ids: RasterAllocationIds,
     failure: Arc<EngineRasterFailure>,
 }
 impl RasterPoolImages {
     pub fn new(
         provider: Arc<dyn CompositorRasterProvider>,
-        ids: Arc<RasterAllocationIds>,
         failure: Arc<EngineRasterFailure>,
     ) -> Self {
         Self {
             provider,
-            ids,
+            ids: RasterAllocationIds::new(),
             failure,
         }
     }
@@ -108,31 +107,21 @@ impl PoolSharedImageInterface for RasterPoolImages {
 }
 
 pub struct ExternalRasterBufferProvider {
-    provider: Arc<dyn CompositorRasterProvider>,
-    images: RasterPoolImages,
-    failure: Arc<EngineRasterFailure>,
+    images: Arc<RasterPoolImages>,
 }
 impl ExternalRasterBufferProvider {
-    pub fn new(
-        provider: Arc<dyn CompositorRasterProvider>,
-        ids: Arc<RasterAllocationIds>,
-        failure: Arc<EngineRasterFailure>,
-    ) -> Self {
-        Self {
-            images: RasterPoolImages::new(provider.clone(), ids, failure.clone()),
-            provider,
-            failure,
-        }
+    pub fn new(images: Arc<RasterPoolImages>) -> Self {
+        Self { images }
     }
 }
 impl RasterBufferProvider for ExternalRasterBufferProvider {
     fn Shutdown(&mut self) {
-        if let Err(error) = self.provider.Shutdown() {
-            self.failure.OnRasterFailure(error);
+        if let Err(error) = self.images.provider.Shutdown() {
+            self.images.failure.OnRasterFailure(error);
         }
     }
     fn NotifyWorkSubmitted(&mut self) {
-        self.provider.NotifyWorkSubmitted();
+        self.images.provider.NotifyWorkSubmitted();
     }
     // Source: cc/raster/zero_copy_raster_buffer_provider.cc:197-201.
     // Playback publishes the raster resource before the worker task completes;
@@ -145,7 +134,7 @@ impl RasterBufferProvider for ExternalRasterBufferProvider {
     }
 
     fn CanPartialRasterIntoProvidedResource(&self) -> bool {
-        self.provider.CanPartialRasterIntoProvidedResource()
+        self.images.provider.CanPartialRasterIntoProvidedResource()
     }
     fn AcquireBufferForRaster(
         &mut self,
@@ -160,7 +149,7 @@ impl RasterBufferProvider for ExternalRasterBufferProvider {
         // calls canonical ResourcePool::OnBackingAllocated on the live pool.
         if resource.WithBacking(|backing| backing.is_none()) {
             resource.InstallSoftwareBacking(
-                &self.images,
+                self.images.as_ref(),
                 "ZeroCopyRasterBufferProviderSoftware",
                 pool,
             );
@@ -179,16 +168,19 @@ impl RasterBufferProvider for ExternalRasterBufferProvider {
                 .expect("source software shared image")
                 .RasterAllocationId()
         });
-        match self.provider.AcquireBufferForRaster(
+        match self.images.provider.AcquireBufferForRaster(
             id,
             *resource.size(),
             resource.format(),
             resource_content_id,
             previous_content_id,
         ) {
-            Ok(buffer) => Some(Box::new(TileRasterBuffer::FromBoxed(buffer, self.failure.clone()))),
+            Ok(buffer) => Some(Box::new(TileRasterBuffer::FromBoxed(
+                buffer,
+                self.images.failure.clone(),
+            ))),
             Err(error) => {
-                self.failure.OnRasterFailure(error);
+                self.images.failure.OnRasterFailure(error);
                 None
             }
         }

@@ -827,9 +827,7 @@
 
         fn record_memory_history(&mut self) {
             self.host.memory_history_.as_deref_mut().unwrap().SaveEntry(
-                self.context
-                    .services
-                    .TileManagerMemoryStats(&self.host.tile_manager_),
+                self.host.tile_manager_.store().memory_stats_from_last_assign(),
             );
         }
 

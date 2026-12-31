@@ -710,6 +710,13 @@ mod injection_tests {
             FrameContext, FrameEngine, IDrawEngine, IFrameEngine, IRenderPassEngine, ITreeSyncEngine,
             BeginImplFrameDeadlineMode, ISchedulerEngine, RenderPassContext, RenderPassEngine,
             SchedulerAction, SchedulerContext, SchedulerEngine, TreeSyncEngine,
+            EvictionTilePriorityQueue, ITileAssignmentEngine, ITileEngine, ITilePriorityEngine,
+            ITileManager, TileEvent, TileEventResult, TileImages, TileManagerContext, TileManagerInit,
+            TileResources, TileStore,
+            ITileTaskEngine, RasterQueueType, RasterTilePriorityQueue, ScheduledDecodeTasks,
+            ScheduledRasterTasks, TileAssignmentConfig, TileAssignmentContext, TileAssignmentEngine,
+            TileAssignmentOutcome, TileDecodeTasks, TileDrawContext, TileEngine, TilePrepareContext,
+            TilePriorityContext, TilePriorityEngine, TileRasterTasks, TileTaskEngine, TreePriority,
         };
         use renderer_skia::RenderTarget;
 
@@ -737,6 +744,117 @@ mod injection_tests {
             ) -> BeginImplFrameDeadlineMode {
                 self.deadlines.set(self.deadlines.get() + 1);
                 SchedulerEngine.CurrentBeginImplFrameDeadlineMode(context)
+            }
+        }
+
+        #[derive(Default)]
+        struct TileCalls {
+            managers: Cell<u32>,
+            bindings: Cell<u32>,
+            schedules: Cell<u32>,
+            destroyed: Cell<u32>,
+            prepares: Cell<u32>,
+            draws: Cell<u32>,
+            queues: Cell<u32>,
+            assignments: Cell<u32>,
+            raster: Cell<u32>,
+            decode: Cell<u32>,
+        }
+
+        struct Manager(Box<dyn ITileManager>, Rc<TileCalls>);
+        impl ITileManager for Manager {
+            fn images(&self) -> Option<&TileImages> {
+                self.0.images()
+            }
+            fn store(&self) -> &TileStore {
+                self.0.store()
+            }
+            fn store_mut(&mut self) -> &mut TileStore {
+                self.0.store_mut()
+            }
+            fn SetResources(&mut self, resources: TileResources, context: TileManagerContext<'_, '_>) {
+                self.1.bindings.set(self.1.bindings.get() + 1);
+                self.0.SetResources(resources, context);
+            }
+            fn Schedule(
+                &mut self,
+                context: TileManagerContext<'_, '_>,
+                refill: bool,
+                assignment: &dyn ITileAssignmentEngine,
+                tasks: &dyn ITileTaskEngine,
+            ) -> bool {
+                self.1.schedules.set(self.1.schedules.get() + 1);
+                self.0.Schedule(context, refill, assignment, tasks)
+            }
+            fn PrepareToDraw(&mut self, context: TileManagerContext<'_, '_>) -> bool {
+                self.0.PrepareToDraw(context)
+            }
+            fn OnEvent(&mut self, event: TileEvent, context: TileManagerContext<'_, '_>) -> TileEventResult {
+                self.0.OnEvent(event, context)
+            }
+            fn FinishTasksAndCleanUp(&mut self, context: TileManagerContext<'_, '_>) {
+                self.0.FinishTasksAndCleanUp(context);
+            }
+            fn Destroy(&mut self, context: TileManagerContext<'_, '_>) {
+                self.1.destroyed.set(self.1.destroyed.get() + 1);
+                self.0.Destroy(context);
+            }
+        }
+
+        struct Tiles(TileEngine, Rc<TileCalls>);
+        impl ITileEngine for Tiles {
+            fn CreateManager(&self, init: TileManagerInit<'_>) -> Box<dyn ITileManager> {
+                self.1.managers.set(self.1.managers.get() + 1);
+                let manager = self.0.CreateManager(init);
+                assert!(manager.images().is_some());
+                Box::new(Manager(manager, self.1.clone()))
+            }
+            fn PrepareTiles(&self, context: TilePrepareContext<'_, '_>) -> bool {
+                self.1.prepares.set(self.1.prepares.get() + 1);
+                self.0.PrepareTiles(context)
+            }
+            fn PrepareToDraw(&self, context: TileDrawContext<'_, '_>) -> bool {
+                self.1.draws.set(self.1.draws.get() + 1);
+                self.0.PrepareToDraw(context)
+            }
+            fn priority(&self) -> &dyn ITilePriorityEngine {
+                self.0.priority()
+            }
+        }
+
+        struct TilePolicy(Rc<TileCalls>);
+        impl ITilePriorityEngine for TilePolicy {
+            fn BuildRasterQueue(
+                &self,
+                context: TilePriorityContext<'_>,
+                priority: TreePriority,
+                kind: RasterQueueType,
+            ) -> Box<dyn RasterTilePriorityQueue> {
+                self.0.queues.set(self.0.queues.get() + 1);
+                TilePriorityEngine.BuildRasterQueue(context, priority, kind)
+            }
+            fn BuildEvictionQueue(&self, context: TilePriorityContext<'_>) -> Box<EvictionTilePriorityQueue> {
+                TilePriorityEngine.BuildEvictionQueue(context)
+            }
+        }
+        impl ITileAssignmentEngine for TilePolicy {
+            fn AssignTileWork(
+                &self,
+                queue: &mut TileAssignmentContext<'_, '_>,
+                config: TileAssignmentConfig,
+            ) -> TileAssignmentOutcome {
+                self.0.assignments.set(self.0.assignments.get() + 1);
+                TileAssignmentEngine.AssignTileWork(queue, config)
+            }
+        }
+        impl ITileTaskEngine for TilePolicy {
+            fn ScheduleRasterTasks(&self, tasks: TileRasterTasks<'_>) -> ScheduledRasterTasks {
+                self.0.raster.set(self.0.raster.get() + 1);
+                TileTaskEngine.ScheduleRasterTasks(tasks)
+            }
+            fn ScheduleDecodeTasks(&self, tasks: TileDecodeTasks<'_>) -> ScheduledDecodeTasks {
+                self.0.decode.set(self.0.decode.get() + 1);
+                TileTaskEngine.ScheduleDecodeTasks(tasks)
             }
         }
 
@@ -816,6 +934,12 @@ mod injection_tests {
             let frames = Rc::new(Cell::new(0));
             let scheduling = Rc::new(Scheduling::default());
             let sync = Rc::new(SyncCalls::default());
+            let tiles = Rc::new(TileCalls::default());
+            let tile_engine = TileEngine::new(
+                Box::new(TilePolicy(tiles.clone())),
+                Box::new(TilePolicy(tiles.clone())),
+                Box::new(TilePolicy(tiles.clone())),
+            );
             let preparations = Rc::new(Cell::new(0));
             let passes = Rc::new(Cell::new(0));
             let generated = Rc::new(Cell::new(0));
@@ -825,6 +949,7 @@ mod injection_tests {
                     native: crate::ImplCompositorEngine::new(
                         scheduling.clone(),
                         sync.clone(),
+                        Rc::new(Tiles(tile_engine, tiles.clone())),
                         Rc::new(Prepare(draw, preparations.clone())),
                         Rc::new(Generate(generated.clone())),
                     ),
@@ -848,9 +973,13 @@ mod injection_tests {
                 let before_subscriptions = scheduling.subscriptions.get();
                 let before_deadlines = scheduling.deadlines.get();
                 let before_commits = sync.commits.get();
+                let before_prepare = tiles.prepares.get();
+                let before_draw = tiles.draws.get();
+                let before_raster = tiles.raster.get();
                 let before_activations = sync.activations.get();
                 page.ParseDocumentSource(&format!(
-                    "<!doctype html><body style='margin:0;background:{color}'>"
+                    "<!doctype html><body style='margin:0;background:{color}'>\
+                     <div style='margin:12px;width:24px;height:24px;border-radius:6px;background:white'></div>"
                 ))
                 .unwrap();
                 page.PaintInto(96, 64, 1., &mut pixels, PixelFormat::Rgba8888, 96)
@@ -863,6 +992,15 @@ mod injection_tests {
                 assert!(scheduling.subscriptions.get() > before_subscriptions);
                 assert!(scheduling.deadlines.get() > before_deadlines);
                 assert!(sync.commits.get() > before_commits);
+                assert_eq!(tiles.managers.get(), 1);
+                assert!(tiles.bindings.get() > 0);
+                assert_eq!(tiles.schedules.get(), tiles.prepares.get());
+                assert!(tiles.prepares.get() > before_prepare);
+                assert!(tiles.draws.get() > before_draw);
+                assert!(tiles.raster.get() > before_raster);
+                assert_eq!(tiles.decode.get(), tiles.raster.get());
+                assert!(tiles.queues.get() >= tiles.assignments.get());
+                assert!(tiles.assignments.get() >= tiles.raster.get());
                 assert!(sync.activations.get() > before_activations);
                 assert!(generated.get() > before_generation);
                 assert!(passes.get() > before_passes);
@@ -874,6 +1012,8 @@ mod injection_tests {
                     page.state.widget.RasterEngine().unwrap()
                 ));
             }
+            drop(page);
+            assert_eq!(tiles.destroyed.get(), 1);
         });
     }
 }

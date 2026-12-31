@@ -43,24 +43,22 @@
             context
                 .services
                 .TraceQueueImageDecode(paint_image, kDefaultFrameIndex);
-            let params = self.GetTargetColorParams(paint_image.0.ContentColorUsage(), context);
-            let image_copy =
-                context
-                    .services
-                    .CreateDrawImageForDecode(image, 1.0, kDefaultFrameIndex, params);
+            let request = self.tile_manager_.images().map(|images| {
+                let params = self.GetTargetColorParams(paint_image.0.ContentColorUsage(), context);
+                let draw = context.services.CreateDrawImageForDecode(image, 1.0, kDefaultFrameIndex, params);
+                (images, draw)
+            });
             let callback = HostImageDecodeCallback {
                 target: self.AsWeakPtr(),
                 request_id,
                 speculative,
             };
             crate::runtime::host_types::QueueResidentImageDecode(
-                &mut self.tile_manager_,
-                &image_copy,
+                request,
                 callback,
                 speculative,
                 context,
             );
-            crate::runtime::host_types::DisallowResidentImageCheckering(&mut self.tile_manager_, paint_image, context);
         }
         // Source: cc/trees/layer_tree_host_impl.cc:4465-4477.
         pub fn ImageDecodeFinished(
@@ -147,7 +145,7 @@
         pub fn ClearCaches(&mut self, context: &mut HostImplContext<'_>) {
             ClearCachesForHost(
                 &self.settings_,
-                &mut self.tile_manager_,
+                self.tile_manager_.checker(),
                 &mut self.image_decode_cache_holder_,
                 &mut self.image_animation_controller_,
                 context,
@@ -447,9 +445,9 @@
             map: std::collections::BTreeMap<PaintImageId, HostImageDecodingMode>,
             context: &mut HostImplContext<'_>,
         ) {
-            context
-                .services
-                .UpdateCheckerImageDecodingHints(&mut self.tile_manager_, map);
+            if let Some(checker) = self.tile_manager_.checker() {
+                context.services.UpdateCheckerImageDecodingHints(checker, map);
+            }
         }
         // Source: cc/trees/layer_tree_host_impl.cc:4844-4862.
         pub fn WillScrollContent(

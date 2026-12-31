@@ -44,12 +44,12 @@ impl ClientLayerTreeHostImpl {
         delegate: HostImplDelegateId,
         task_runner_provider: HostImplTaskRunnerProviderId,
         rendering_stats: HostImplRenderingStatsId,
-        task_graph_runner: HostImplTaskGraphRunnerId,
         mutator_host: Box<crate::runtime::input::MutatorHost>,
         dark_mode_filter: Option<HostImplDarkModeFilterId>,
         id: i32,
         image_worker_task_runner: std::sync::Arc<dyn compositor_values::task_runner::SequencedTaskRunner>,
         scheduling_delegate: HostImplSchedulingDelegateId,
+        tile_engine: std::rc::Rc<dyn super::layer_tree_host_impl::tile_engine::ITileEngine>,
         context: &mut HostImplContext<'_>,
     ) -> Self {
         assert!(!settings.trees_in_viz_in_viz_process);
@@ -60,12 +60,12 @@ impl ClientLayerTreeHostImpl {
                 delegate,
                 task_runner_provider,
                 rendering_stats,
-                task_graph_runner,
                 mutator_host,
                 dark_mode_filter,
                 id,
                 image_worker_task_runner,
                 scheduling_delegate,
+                tile_engine,
                 context,
             ),
         }
@@ -283,7 +283,7 @@ impl ClientLayerTreeHostImpl {
         _source_id: i64,
         context: &mut ClientHostContext<'_>,
     ) {
-        self.base.tile_manager_.set_active_url(url);
+        self.base.tile_manager_.store_mut().set_active_url(url);
         self.base.has_observed_first_scroll_delay_ = false;
         context
             .services
@@ -559,9 +559,10 @@ impl ClientLayerTreeHostImpl {
             }
         }
         let (dirty_worklets, dirty_ids) = self.GatherDirtyPaintWorklets();
-        let mut images_to_invalidate = context
-            .services
-            .ClientTakeImagesToInvalidate(self.base.tile_manager_.checker_image_tracker_id());
+        let mut images_to_invalidate = crate::runtime::host_types::TakeResidentImagesToInvalidate(
+            self.base.tile_manager_.images(),
+            &mut context.Base(),
+        );
         assert!(!self.base.settings_.trees_in_viz_in_viz_process);
         assert!(self.base.image_animation_controller_.is_some());
         let args = self.base.CurrentBeginFrameArgs().clone();
@@ -650,7 +651,11 @@ impl ClientLayerTreeHostImpl {
         self.UpdateSyncTreeAfterCommitOrImplSideInvalidation(context);
         if !self.base.tile_priorities_dirty_ {
             let frame = self.SyncTreeRead().source_frame_number();
-            crate::runtime::host_types::SetResidentTileSyncFrame(&mut self.base.tile_manager_, frame, &mut context.Base());
+            crate::runtime::host_types::SetResidentTileSyncFrame(
+                self.base.tile_manager_.images(),
+                frame,
+                &mut context.Base(),
+            );
         }
         {
             let host = &mut self.base;

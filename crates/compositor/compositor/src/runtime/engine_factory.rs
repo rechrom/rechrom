@@ -84,7 +84,6 @@ pub(crate) struct FactoryCapabilities {
     pub events: Arc<EventSink>,
     pub lifecycle: Arc<HostLifecycle>,
     pub frame_sink: Arc<Mutex<FrameSinkEndpoint>>,
-    pub tile_execution: Arc<Mutex<TileExecution>>,
     pub animations: AnimationHostOwner,
     pub latency_monitors: LatencyMonitorRegistry,
     pub runners: Arc<TaskRunnerServices>,
@@ -117,6 +116,7 @@ pub(crate) fn CreateImpl(
     init: Box<ProxyImplInit>,
     to_main: layerize_commit::proxy::ProxyTaskQueue<crate::engine::ImplToMainTask>,
     scheduler_engine: std::rc::Rc<dyn crate::frame::ISchedulerEngine>,
+    tile_engine: std::rc::Rc<dyn crate::frame::ITileEngine>,
     engines: crate::engine::ImplEngines,
 ) -> Result<super::engine_assembly::EngineAssembly, CompositorError> {
     if init.config.thread {
@@ -193,7 +193,6 @@ pub(crate) fn CreateImpl(
         events: options.events.clone(),
         lifecycle: lifecycle.clone(),
         frame_sink: sink.clone(),
-        tile_execution: tile_execution.clone(),
         animations: impl_animations.clone(),
         latency_monitors,
         runners: runners.clone(),
@@ -222,14 +221,13 @@ pub(crate) fn CreateImpl(
         CpuNoGpuCapabilities { sink: sink_id },
         HostImplTaskRunnerProviderId(owner),
     );
-    let tile_execution_for_g = tile_execution.clone();
     let g = || {
         HostFrameSinkServices::new(
             sink.clone(),
             lifecycle.clone(),
             options.events.clone(),
             resources.clone(),
-            tile_execution_for_g.clone(),
+            tile_execution.clone(),
             runners.clone(),
             commands.clone(),
             options.frame_sink,
@@ -238,7 +236,6 @@ pub(crate) fn CreateImpl(
         )
     };
     let services = CpuHostServices {
-        tile_execution,
         client: Some(Box::new(ClientServices::new(capabilities.clone()))),
         client_worklet: Box::new(ClientWorkletServices::new(capabilities.clone())),
         picture_environment: Box::new(HostPictureEnvironment::new(
@@ -257,7 +254,7 @@ pub(crate) fn CreateImpl(
         picture_tile_services: Box::new(CpuHostPictureTileServices::new(options.events.clone())),
         picture_mutation_services: Box::new(CpuHostPictureMutationServices::new(
             lifecycle.clone(),
-            capabilities.tile_execution.clone(),
+            tile_execution.clone(),
         )),
         picture_registration_services: Box::new(ScrollbarRegistrationServices {
             animations: impl_animations.clone(),
@@ -315,6 +312,7 @@ pub(crate) fn CreateImpl(
             injected.compositor.clone(),
         )),
         resource_returns: Box::new(g()),
+        tile_execution,
         draw: Box::new(capabilities.render.clone()),
         surface: Box::new(capabilities.render.clone()),
     };
@@ -326,18 +324,12 @@ pub(crate) fn CreateImpl(
             commands.clone(),
         ));
     let init = HostInit {
+        tile_engine,
         owner: LayerTreeHostId(owner),
         settings,
         delegate: HostImplDelegateId(owner),
         task_runner_provider: HostImplTaskRunnerProviderId(owner),
         rendering_stats: HostImplRenderingStatsId(owner),
-        task_graph_runner: HostImplTaskGraphRunnerId(Arc::as_ptr(
-            &capabilities
-                .tile_execution
-                .lock()
-                .expect("tile execution")
-                .task_graph,
-        ) as usize as u64),
         mutator_host: Box::new(impl_animations.CreateMutatorHost()),
         dark_mode_filter: None,
         id: owner as i32,

@@ -420,27 +420,28 @@ impl CpuHostServices {
 
     pub fn CreateTileManager(
         &mut self,
+        engine: &dyn crate::cc::trees::layer_tree_host_impl::tile_engine::ITileEngine,
         owner: crate::cc::trees::layer_tree_impl::services::LayerTreeHostId,
         runner: HostImplTaskRunnerId,
         image_worker: std::sync::Arc<dyn compositor_values::task_runner::SequencedTaskRunner>,
         task_limit: usize,
         running_on_renderer: bool,
         settings: crate::cc::tiles::tile_manager_settings::TileManagerSettings,
-    ) -> crate::cc::tiles::tile_manager::TileManager {
-        let origin = self.core.ResolveSequencedTaskRunner(runner);
-        let mut execution = self
-            .tile_execution
-            .lock()
-            .expect("independent native tile capabilities");
-        crate::runtime::host_types::CreateResidentTileManager(
-            &mut execution,
-            owner,
-            origin,
+    ) -> Box<dyn crate::cc::trees::layer_tree_host_impl::tile_engine::ITileManager> {
+        use crate::cc::trees::layer_tree_host_impl::tile_engine::{TileManagerInit, TileStore};
+        engine.CreateManager(TileManagerInit {
+            store: TileStore::new(
+                compositor_tile::tile_types::TileManagerId(owner.0),
+                compositor_tile::tile_manager_services::TileManagerClientId(owner.0),
+            ),
+            core: &*self.core,
+            runner,
             image_worker,
             task_limit,
             running_on_renderer,
             settings,
-        )
+            execution: &self.tile_execution,
+        })
     }
 
     pub fn DefaultGlobalTileState(&self) -> crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority {
@@ -1200,16 +1201,6 @@ impl HostImplHServices for CpuHostServices {
             .TraceRasterSourceIdRef(id, value, name);
     }
 
-    fn TileManagerBasicStateAsValueInto(
-        &self,
-        manager: &crate::cc::tiles::tile_manager::TileManager,
-        value: &mut crate::runtime::host::TraceValue,
-    ) {
-        self.animation
-            .as_ref()
-            .expect("native animation facet is currently lent")
-            .TileManagerBasicStateAsValueInto(manager, value)
-    }
 
     fn TraceSetHostIdRef(
         &self,
@@ -1750,9 +1741,10 @@ impl HostImplFServices for CpuHostServices {
         &mut self,
         interface: HostSharedImageInterfaceId,
         is_software: bool,
+        images: &std::sync::Arc<crate::runtime::raster_resources::RasterPoolImages>,
     ) -> Box<crate::runtime::host_owners::RasterBufferProvider> {
         self.activation
-            .CreateZeroCopyRasterBufferProvider(interface, is_software)
+            .CreateZeroCopyRasterBufferProvider(interface, is_software, images)
     }
 
     fn CreateGpuRasterBufferProvider(
@@ -2311,11 +2303,11 @@ impl HostImplGServices for CpuHostServices {
 
     fn UpdateCheckerImageDecodingHints(
         &mut self,
-        manager: &mut crate::cc::tiles::tile_manager::TileManager,
+        id: compositor_tile::tile_manager_services::CheckerImageTrackerId,
         map: std::collections::BTreeMap<PaintImageId, HostImageDecodingMode>,
     ) {
         self.frame_sink
-            .UpdateCheckerImageDecodingHints(manager, map)
+            .UpdateCheckerImageDecodingHints(id, map)
     }
 
     fn RecordAppliedScrollObservation(
@@ -2600,12 +2592,6 @@ impl HostImplDServices for CpuHostServices {
         self.metadata.NewContentForCheckerboardedScrollsMode()
     }
 
-    fn TileManagerMemoryStats<'a>(
-        &self,
-        manager: &'a crate::cc::tiles::tile_manager::TileManager,
-    ) -> &'a crate::cc::resources::memory_history::Entry {
-        self.metadata.TileManagerMemoryStats(manager)
-    }
 
     fn TraceScrollDeltaThisFrame(&self, delta: Vector2dF) {
         self.metadata.TraceScrollDeltaThisFrame(delta)
@@ -2895,12 +2881,12 @@ impl
 /// constructor. Services are lent only for this call; they do not become host
 /// state or retain a callable owner pointer.
 pub struct HostInit {
+    pub tile_engine: std::rc::Rc<dyn crate::cc::trees::layer_tree_host_impl::tile_engine::ITileEngine>,
     pub owner: LayerTreeHostId,
     pub settings: LayerTreeSettings,
     pub delegate: HostImplDelegateId,
     pub task_runner_provider: HostImplTaskRunnerProviderId,
     pub rendering_stats: HostImplRenderingStatsId,
-    pub task_graph_runner: HostImplTaskGraphRunnerId,
     pub mutator_host: Box<crate::runtime::input::MutatorHost>,
     pub dark_mode_filter: Option<HostImplDarkModeFilterId>,
     pub id: i32,
@@ -2918,12 +2904,12 @@ impl CpuHostServices {
             init.delegate,
             init.task_runner_provider,
             init.rendering_stats,
-            init.task_graph_runner,
             init.mutator_host,
             init.dark_mode_filter,
             init.id,
             init.image_worker_task_runner,
             init.scheduling_delegate,
+            init.tile_engine,
             &mut HostImplContext { services: self },
         )
     }
@@ -3039,12 +3025,6 @@ impl
     ) {
         self.client_worklet.ClientStopCustomSequence(trackers, id)
     }
-    fn ClientTakeImagesToInvalidate(
-        &mut self,
-        tracker: compositor_tile::tile_manager_services::CheckerImageTrackerId,
-    ) -> compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageIdFlatSet {
-        self.client_worklet.ClientTakeImagesToInvalidate(tracker)
-    }
     fn ClientHasOngoingWorkletDispatch(&self, painter: &crate::runtime::host_owners::PaintWorkletLayerPainter) -> bool {
         self.client_worklet.ClientHasOngoingWorkletDispatch(painter)
     }
@@ -3077,12 +3057,12 @@ impl CpuHostServices {
             init.delegate,
             init.task_runner_provider,
             init.rendering_stats,
-            init.task_graph_runner,
             init.mutator_host,
             init.dark_mode_filter,
             init.id,
             init.image_worker_task_runner,
             init.scheduling_delegate,
+            init.tile_engine,
             &mut HostImplContext { services: self },
         )
     }

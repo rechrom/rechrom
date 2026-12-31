@@ -1279,7 +1279,8 @@ fn delayed_image_snapshots_share_pixels_and_match_fresh_page() {
                 .record_for(first.images[0].document_container_key.as_ref().unwrap())
                 .unwrap()
                 .clone(),
-            image_resource::PaintImageContent::Bitmap(_) => unreachable!(),
+            image_resource::PaintImageContent::Bitmap(_)
+            | image_resource::PaintImageContent::Generated(_) => unreachable!("expected SVG document"),
         };
         eprintln!("fixture-resource-record document_record_shared=true source_rgba_bytes=0");
         // A real viewport change forces another ordinary Page lifecycle. This
@@ -1301,7 +1302,8 @@ fn delayed_image_snapshots_share_pixels_and_match_fresh_page() {
             image_resource::PaintImageContent::Document(content) => content
                 .record_for(second.images[0].document_container_key.as_ref().unwrap())
                 .unwrap(),
-            image_resource::PaintImageContent::Bitmap(_) => unreachable!(),
+            image_resource::PaintImageContent::Bitmap(_)
+            | image_resource::PaintImageContent::Generated(_) => unreachable!("expected SVG document"),
         };
         assert!(std::sync::Arc::ptr_eq(&first_record, second_record));
         let current_pixels = crate::paint_artifact_raster::RasterizePaintArtifactTransparent(

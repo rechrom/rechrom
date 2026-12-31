@@ -65,7 +65,6 @@ service_identity!(
     HostImplDelegateId,
     HostImplSchedulingDelegateId,
     HostImplTaskRunnerProviderId,
-    HostImplTaskGraphRunnerId,
     HostImplRenderingStatsId,
     HostImplDarkModeFilterId,
     HostImplFrameSinkId,
@@ -351,11 +350,6 @@ pub trait HostImplHServices {
         id: compositor_tile::prioritized_tile_types::RasterSourceTraceId,
         value: &mut dyn layerize_commit::property_types::PropertyTrace,
         name: &str,
-    );
-    fn TileManagerBasicStateAsValueInto(
-        &self,
-        manager: &crate::cc::tiles::tile_manager::TileManager,
-        value: &mut crate::runtime::host::TraceValue,
     );
     // viz::TracedValue::SetIDRef/Id external trace-format operation only.
     fn TraceSetHostIdRef(
@@ -786,10 +780,6 @@ pub trait HostImplEServices {
 //     id,&self.transform_tree_,&self.cached_data_)
 // }
 
-pub enum HostRasterTaskGraphRunner<'a> {
-    Injected(HostImplTaskGraphRunnerId),
-    Synchronous(&'a std::sync::Arc<crate::cc::raster::synchronous_task_graph_runner::SynchronousTaskGraphRunner<crate::cc::tiles::tile_manager::RasterCompletion>>),
-}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HostSharedImageInterfaceId(pub u64);
 pub trait HostImplFServices {
@@ -856,6 +846,7 @@ pub trait HostImplFServices {
         &mut self,
         interface: HostSharedImageInterfaceId,
         is_software: bool,
+        images: &std::sync::Arc<crate::runtime::raster_resources::RasterPoolImages>,
     ) -> Box<crate::runtime::host_owners::RasterBufferProvider>;
     fn CreateGpuRasterBufferProvider(
         &mut self,
@@ -1475,7 +1466,7 @@ pub mod host_impl_chunk_g {
         );
         fn UpdateCheckerImageDecodingHints(
             &mut self,
-            manager: &mut crate::cc::tiles::tile_manager::TileManager,
+            id: compositor_tile::tile_manager_services::CheckerImageTrackerId,
             map: std::collections::BTreeMap<PaintImageId, HostImageDecodingMode>,
         );
         fn RecordAppliedScrollObservation(
@@ -1701,10 +1692,6 @@ pub mod host_impl_chunk_d {
             >,
         );
         fn NewContentForCheckerboardedScrollsMode(&self) -> HostCheckerboardMode;
-        fn TileManagerMemoryStats<'a>(
-            &self,
-            manager: &'a crate::cc::tiles::tile_manager::TileManager,
-        ) -> &'a crate::cc::resources::memory_history::Entry;
         fn TraceScrollDeltaThisFrame(&self, delta: Vector2dF);
         fn IsNewTrace(&self) -> bool;
         fn TraceFrameViewerSnapshot(&self, id: i32, value: &crate::runtime::host::TraceValue);

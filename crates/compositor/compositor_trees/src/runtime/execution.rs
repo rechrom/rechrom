@@ -178,6 +178,9 @@ impl<C: 'static> ExecutorTaskGraphRunner<C> {
             worker_limit: worker_limit.max(1),
         }
     }
+    pub(crate) fn NeedsDrain(&self) -> bool {
+        self.needs_drain.load(Ordering::Acquire)
+    }
     pub fn Kick(&self) {
         if !self.needs_drain.swap(false, Ordering::AcqRel) {
             return;

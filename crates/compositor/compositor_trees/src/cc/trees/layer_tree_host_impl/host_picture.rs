@@ -38,7 +38,8 @@ pub struct HostPictureFields<'a> {
     pub latency_monitors:
         &'a std::collections::BTreeSet<crate::cc::trees::layer_tree_host_impl::services::HostImplLatencyMonitorId>,
     pub events_metrics: &'a mut crate::runtime::host_owners::EventsMetricsManager,
-    pub tile_manager: &'a mut crate::cc::tiles::tile_manager::TileManager,
+    pub checker: Option<compositor_tile::tile_manager_services::CheckerImageTrackerId>,
+    pub tile_store: &'a mut compositor_tile::tile_manager::TileStore,
     pub image_animation_controller: &'a mut Option<Box<ImageAnimationController>>,
     pub paint_worklet_tracker: &'a mut AnimatedPaintWorkletTracker,
     pub requires_high_res_to_draw: &'a bool,
