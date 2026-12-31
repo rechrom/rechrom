@@ -28,7 +28,7 @@ use prepaint_data::fragment::PrePaintFragmentData;
 /// source expression `1 + (dpr - 1) * coefficient` reduces to DPR.
 /// The device scale is LocalFrame::DevicePixelRatio, a document fact.
 #[inline]
-pub fn ExpansionRatio(resources: Option<&PaintResources>) -> f64 {
+fn DefaultExpansionRatio(resources: Option<&PaintResources>) -> f64 {
     resources
         .map_or(1.0, |resources| resources.device_pixel_ratio)
         .max(f64::MIN_POSITIVE)
@@ -70,7 +70,7 @@ pub fn PixelDistanceToExpand(
     resources: Option<&PaintResources>,
     root_scroller: bool,
 ) -> f64 {
-    let ratio = ExpansionRatio(resources);
+    let ratio = DefaultExpansionRatio(resources);
     LocalPixelDistanceToExpand(
         IsSmallScroller(ContainerRect(fragment), root_scroller, ratio),
         ratio,
@@ -82,17 +82,16 @@ pub fn PixelDistanceToExpand(
 ///
 /// Source: `cull_rect_updater.cc:193-206` and `cull_rect.cc:507-530`.
 #[inline]
-pub fn HasScrolledEnough(
+fn ScrolledPastExpansion(
     fragment: &FragmentPaintData,
-    resources: Option<&PaintResources>,
     current: Offset,
+    ratio: f64,
 ) -> bool {
     let Some(origin) = fragment.paint.LastCullRectUpdateScrollPosition() else {
         return false;
     };
     let container = ContainerRect(fragment);
     let contents = ContentsRect(fragment);
-    let ratio = ExpansionRatio(resources);
     let small = IsSmallScroller(container, fragment.GetLayoutObject().is_some_and(LayoutObject::IsLayoutView), ratio);
     let can_expand = CanExpandForScroll(fragment);
     let old = if can_expand {
@@ -113,7 +112,7 @@ pub fn HasScrolledEnough(
     )
 }
 
-pub use prepaint_data::cull::CullRectDecisionInputs;
+pub use prepaint_data::cull::{CullRectDecisionInputs, FragmentCullRects, RetainedCullRect};
 
 /// Result of Chromium's `ShouldUseInfiniteCullRect` decision. The second bit
 /// is deliberately separate: only canvas subtrees and perspective propagate
@@ -201,11 +200,16 @@ pub struct CullRectUpdater;
 pub trait ICullRectUpdater {
     fn ResetForDocument(&mut self) {}
 
+    /// Use one expansion policy for rebuilt, retained and scroll-only visits.
+    fn ExpansionRatio(&self, resources: Option<&PaintResources>) -> f64 {
+        DefaultExpansionRatio(resources)
+    }
+
     /// Scroll admission uses the same updater as the next fragment walk.
     fn HasScrolledEnough(
         &self, fragment: &FragmentPaintData, resources: Option<&PaintResources>, current: Offset,
     ) -> bool {
-        HasScrolledEnough(fragment, resources, current)
+        ScrolledPastExpansion(fragment, current, self.ExpansionRatio(resources))
     }
 
     fn ShouldUseInfiniteCullRect(
@@ -220,6 +224,81 @@ pub trait ICullRectUpdater {
         root: &PropertyTreeState, from: &PropertyTreeState,
         to: &PropertyTreeState, expansion_ratio: f64,
     ) -> (Option<PaintRect>, bool);
+
+    /// Source: cull_rect_updater.cc:51-90,393-435. The walk owns repaint
+    /// scheduling and saves the original pair for special paint. The updater
+    /// writes mapped layer rectangles through this visit's exclusive borrow.
+    fn SetFragmentCullRects(
+        &self,
+        target: FragmentCullRects<'_>,
+        rect: Option<PaintRect>,
+        contents: Option<PaintRect>,
+    ) {
+        target.Set(RetainedCullRect(rect), RetainedCullRect(contents));
+    }
+
+    /// Source: `cull_rect_updater.cc:558-656` PaintPropertiesChanged: the
+    /// PaintLayer cull-rect bits a property change of `cursor`'s object sets.
+    ///
+    /// `change` is the maximum change of this object's own property nodes
+    /// (PaintPropertyTreeBuilder's `properties_changed_`); Rechrom keeps no
+    /// per-tree split, so an effect-only change also counts, where Chromium
+    /// reads only transform, clip and scroll (cc:589-596). Not translated
+    /// yet: the HasScrolledEnough term (cc:596, still decided by the walk's
+    /// retained scroll state), the scroll-change SetNeedsRepaint (cc:619-622,
+    /// a repaint the walk does not issue today) and the LayoutView
+    /// fixed-position children branch (cc:624-645). Nothing reads the bits
+    /// for scheduling yet; FinishUpdate clears them after the walk.
+    fn PaintPropertiesChanged(
+        &self,
+        cursor: PaintFragmentCursor<'_>,
+        fragment: &FragmentPaintData,
+        change: PaintPropertyChangeType,
+        inputs: CullRectDecisionInputs,
+        previous_paint_result: PaintResult,
+    ) {
+        let layer = cursor.OwnPaintLayer();
+        // cc:573-587: an infinite layer whose stored rects are already
+        // infinite needs no update.
+        if layer.is_some()
+            && self.ShouldUseInfiniteCullRect(fragment, false, inputs, previous_paint_result)
+                .use_infinite
+            && cursor
+                .PrePaintData::<PrePaintFragmentData>()
+                .is_some_and(|stored| {
+                    stored.GetCullRect().IsInfinite() && stored.GetContentsCullRect().IsInfinite()
+                })
+        {
+            return;
+        }
+        // cc:589-607.
+        if change < PaintPropertyChangeType::ChangedOnlySimpleValues {
+            return;
+        }
+        // cc:609-646.
+        if let Some(layer) = layer {
+            layer.SetNeedsCullRectUpdate();
+            return;
+        }
+        // cc:649-655.
+        if cursor.SourceHasChildren() {
+            if let Some(enclosing) = cursor.EnclosingPaintLayer() {
+                enclosing.SetForcesChildrenCullRectUpdate();
+            }
+        }
+    }
+
+    /// Source: `cull_rect_updater.cc:279-280,353-354`: CullRectUpdater::Update
+    /// (run after PrePaintTreeWalk, LocalFrameView::RunPrePaintLifecyclePhase)
+    /// clears each updated layer's bits after its subtree. Rechrom updated the
+    /// cull rects during the walk itself, so this pass follows
+    /// UpdateRecursively's traversal (cc:291-390) over the dirty bits only to
+    /// clear them. `root` is the walk's LayoutView fragment.
+    fn FinishUpdate(&self, root: PaintFragmentCursor<'_>) {
+        if let Some(layer) = root.OwnPaintLayer() {
+            ClearCullRectUpdateRecursively(layer);
+        }
+    }
 }
 
 impl ICullRectUpdater for CullRectUpdater {
@@ -243,19 +322,6 @@ impl ICullRectUpdater for CullRectUpdater {
 }
 
 impl CullRectUpdater {
-    /// Public lifecycle entry used by the browser's retained scroll state.
-    ///
-    /// Keeping this on the updater prevents the browser package from owning a
-    /// second, divergent cull-refresh rule.
-    #[inline]
-    pub fn HasScrolledEnough(
-        fragment: &FragmentPaintData,
-        resources: Option<&PaintResources>,
-        current: Offset,
-    ) -> bool {
-        HasScrolledEnough(fragment, resources, current)
-    }
-
     /// Source: `cull_rect_updater.cc:437-519`.
     ///
     /// Like FragmentData::GetCullRect(), the stored rectangle is in
@@ -298,114 +364,6 @@ impl CullRectUpdater {
     ) -> (Option<PaintRect>, bool) {
         Self::ComputeFragmentCullRect(cull_rect, old_contents_cull, root_state,
             local_state, contents_state, expansion_ratio)
-    }
-
-    /// Source: `cull_rect_updater.cc:51-90` (SetFragmentCullRect,
-    /// SetFragmentContentsCullRect) as `UpdateForSelf` (cc:393-435) applies
-    /// them to each FragmentData of a PaintLayer's object. Returns whether
-    /// the contents cull rect changed (UpdateForSelf's
-    /// `force_update_children`).
-    ///
-    /// The walk computes the rects (PaintPropertyTreeBuilder) and this stores
-    /// them (`None` is infinite) on the occurrence's FragmentData, which
-    /// Paint reads. As in Chromium only PaintLayer objects get cull rects
-    /// here; every other FragmentData keeps its default empty CullRect
-    /// (cull_rect.h). Not repeated here, so behaviour stays the walk's:
-    /// SetLayerNeedsRepaintOnCullRectChange (cc:44-49), raised by the walk's
-    /// CullRectChangeNeedsRepaint against the node's own retained rects, and
-    /// PaintLayerScrollableArea::DidUpdateCullRect (cc:84-86). The
-    /// OverriddenCullRectScope save/restore branch (`g_original_cull_rects`)
-    /// belongs to special painting (special.rs), which does not store.
-    ///
-    /// # Safety
-    /// PrePaint is the single writer of the occurrence's PrePaint state
-    /// (`PaintFragmentCursor::PrePaintDataMut`); no other reference to it may
-    /// be live.
-    pub unsafe fn SetFragmentCullRects(
-        cursor: PaintFragmentCursor<'_>,
-        cull_rect: Option<PaintRect>,
-        contents_cull_rect: Option<PaintRect>,
-    ) -> bool {
-        // Hand-built fixtures have no result state and so no FragmentData.
-        if cursor.PrePaintSlot().is_none() || cursor.OwnPaintLayer().is_none() {
-            return false;
-        }
-        let fragment = unsafe { cursor.PrePaintDataMut::<PrePaintFragmentData>() };
-        // cc:51-65 SetFragmentCullRect.
-        let cull_rect = RetainedCullRect(cull_rect);
-        if cull_rect != fragment.GetCullRect() {
-            fragment.SetCullRect(cull_rect);
-        }
-        // cc:67-90 SetFragmentContentsCullRect.
-        let contents_cull_rect = RetainedCullRect(contents_cull_rect);
-        if contents_cull_rect == fragment.GetContentsCullRect() {
-            return false;
-        }
-        fragment.SetContentsCullRect(contents_cull_rect);
-        true
-    }
-
-    /// Source: `cull_rect_updater.cc:558-656` PaintPropertiesChanged: the
-    /// PaintLayer cull-rect bits a property change of `cursor`'s object sets.
-    ///
-    /// `change` is the maximum change of this object's own property nodes
-    /// (PaintPropertyTreeBuilder's `properties_changed_`); Rechrom keeps no
-    /// per-tree split, so an effect-only change also counts, where Chromium
-    /// reads only transform, clip and scroll (cc:589-596). Not translated
-    /// yet: the HasScrolledEnough term (cc:596, still decided by the walk's
-    /// retained scroll state), the scroll-change SetNeedsRepaint (cc:619-622,
-    /// a repaint the walk does not issue today) and the LayoutView
-    /// fixed-position children branch (cc:624-645). Nothing reads the bits
-    /// for scheduling yet; FinishUpdate clears them after the walk.
-    pub fn PaintPropertiesChanged(
-        updater: &dyn ICullRectUpdater,
-        cursor: PaintFragmentCursor<'_>,
-        fragment: &FragmentPaintData,
-        change: PaintPropertyChangeType,
-        inputs: CullRectDecisionInputs,
-        previous_paint_result: PaintResult,
-    ) {
-        let layer = cursor.OwnPaintLayer();
-        // cc:573-587: an infinite layer whose stored rects are already
-        // infinite needs no update.
-        if layer.is_some()
-            && updater.ShouldUseInfiniteCullRect(fragment, false, inputs, previous_paint_result)
-            .use_infinite
-            && cursor
-                .PrePaintData::<PrePaintFragmentData>()
-                .is_some_and(|stored| {
-                    stored.GetCullRect().IsInfinite() && stored.GetContentsCullRect().IsInfinite()
-                })
-        {
-            return;
-        }
-        // cc:589-607.
-        if change < PaintPropertyChangeType::ChangedOnlySimpleValues {
-            return;
-        }
-        // cc:609-646.
-        if let Some(layer) = layer {
-            layer.SetNeedsCullRectUpdate();
-            return;
-        }
-        // cc:649-655.
-        if cursor.SourceHasChildren() {
-            if let Some(enclosing) = cursor.EnclosingPaintLayer() {
-                enclosing.SetForcesChildrenCullRectUpdate();
-            }
-        }
-    }
-
-    /// Source: `cull_rect_updater.cc:279-280,353-354`: CullRectUpdater::Update
-    /// (run after PrePaintTreeWalk, LocalFrameView::RunPrePaintLifecyclePhase)
-    /// clears each updated layer's bits after its subtree. Rechrom updated the
-    /// cull rects during the walk itself, so this pass follows
-    /// UpdateRecursively's traversal (cc:291-390) over the dirty bits only to
-    /// clear them. `root` is the walk's LayoutView fragment.
-    pub fn FinishUpdate(root: PaintFragmentCursor<'_>) {
-        if let Some(layer) = root.OwnPaintLayer() {
-            ClearCullRectUpdateRecursively(layer);
-        }
     }
 }
 
@@ -525,13 +483,6 @@ pub fn TraceCullChangeRepaint(
             ("scroller", scroller),
         ],
     );
-}
-
-/// Rechrom's retained cull value (`None` is infinite) as FragmentData's
-/// CullRect.
-#[inline]
-pub fn RetainedCullRect(rect: Option<PaintRect>) -> CullRect {
-    rect.map_or_else(CullRect::Infinite, CullRect::FromRect)
 }
 
 /// UpdateRecursively / UpdateForDescendants reduced to their bit clearing.

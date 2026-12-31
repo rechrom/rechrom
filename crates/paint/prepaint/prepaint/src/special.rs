@@ -2,7 +2,8 @@
 //! A synchronous scope over the committed FragmentData owners, reached
 //! through the fragment cursor. Only the cull values changed by special
 //! painting are saved; no source/tree/style copy.
-use crate::cull_rect_updater::{ICullRectUpdater, RetainedCullRect};
+use crate::cull_rect_updater::ICullRectUpdater;
+use prepaint_data::cull::{FragmentCullRects, RetainedCullRect};
 use crate::fragment_data::PrePaintFragmentData;
 use crate::pre_paint_tree_walk::PrePaintTreeWalk;
 use foundation::TrustedIdentityHashMap as HashMap;
@@ -22,22 +23,6 @@ struct OriginalCullRects {
     fragment_data: (CullRect, CullRect),
 }
 
-/// The occurrence's FragmentData for writing when CullRectUpdater stores cull
-/// rects on it: only objects with a PaintLayer (SetFragmentCullRect,
-/// cull_rect_updater.cc:51-90 via UpdateForSelf, cc:393-435). Hand-built
-/// fixtures have no result state.
-///
-/// # Safety
-/// The caller is the single writer of the occurrence's PrePaint state for
-/// the returned borrow (`PaintFragmentCursor::PrePaintDataMut`).
-unsafe fn LayerFragmentDataMut<'a>(
-    cursor: PaintFragmentCursor<'a>,
-) -> Option<&'a mut PrePaintFragmentData> {
-    if cursor.PrePaintSlot().is_none() || cursor.OwnPaintLayer().is_none() {
-        return None;
-    }
-    Some(unsafe { cursor.PrePaintDataMut::<PrePaintFragmentData>() })
-}
 #[derive(Clone)]
 struct ContainerCull {
     state: PropertyTreeState,
@@ -65,10 +50,9 @@ impl Drop for OverriddenCullRectScope<'_> {
             // WithSpecialPaint borrows PrePaint exclusively; the committed
             // walk's source lease keeps every occurrence alive until the
             // scope restores all values.
-            if let Some(data) = unsafe { LayerFragmentDataMut(saved.cursor) } {
-                let (cull_rect, contents_cull_rect) = saved.fragment_data;
-                data.SetCullRect(cull_rect);
-                data.SetContentsCullRect(contents_cull_rect);
+            if let Some(target) = unsafe { FragmentCullRects::ForLayer(saved.cursor) } {
+                // Restore the exact saved pair, independent of the override policy.
+                target.Set(saved.fragment_data.0, saved.fragment_data.1);
             }
         }
     }
@@ -188,17 +172,16 @@ impl OverriddenCullRectScope<'_> {
         // object's FragmentData cull rects are replaced (painters read them
         // there), saving the originals for the scope's destructor. Other
         // objects paint with their paint parent's contents cull rect.
-        if let Some(data) = unsafe { LayerFragmentDataMut(cursor) } {
-            let cull_rect = RetainedCullRect(self_cull);
-            let contents_cull_rect = RetainedCullRect(contents);
-            let original = (data.GetCullRect(), data.GetContentsCullRect());
-            if original != (cull_rect, contents_cull_rect) {
-                data.SetCullRect(cull_rect);
-                data.SetContentsCullRect(contents_cull_rect);
+        // SAFETY: the exclusive special-paint scope has finished reading
+        // this occurrence. Save before calling the updater so Drop can restore it.
+        if let Some(target) = unsafe { FragmentCullRects::ForLayer(cursor) } {
+            let original = target.Get();
+            if original != (RetainedCullRect(self_cull), RetainedCullRect(contents)) {
                 self.original.push(OriginalCullRects {
                     cursor,
                     fragment_data: original,
                 });
+                self.updater.SetFragmentCullRects(target, self_cull, contents);
             }
         }
         // source.cc:349-361,378-382. Starting layer can contain every

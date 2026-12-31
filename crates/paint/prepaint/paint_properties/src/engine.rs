@@ -129,6 +129,43 @@ pub trait IPaintPropertyTreeBuilder {
     /// Clean and rebuilt visits must agree on which objects own property slots.
     fn ObjectTypeMightNeedPaintProperties(&self, fragment: &FragmentPaintData) -> bool;
     fn UpdatePaintProperties(&self, update: PaintPropertyUpdate<'_, '_>) -> ChildTransformContext;
+
+    /// Not Chromium: whether `fragment` makes a background-attachment:fixed
+    /// below (or on) it behave as scroll: a non-root object establishing paint
+    /// state with a CSS transform or will-change: transform (RechromPaintData::
+    /// fixed_background_acts_as_scroll). Root transforms are excluded: Chromium
+    /// keeps the viewport attachment and applies the root transform to it.
+    fn EstablishesFixedBackgroundContainingBlock(
+        &self,
+        fragment: &FragmentPaintData,
+        is_root: bool,
+    ) -> bool {
+        !is_root
+            && fragment.ViewEstablishesPaintState()
+            && SourceStyle(fragment).is_some_and(|style| {
+                HasTransformPayload(fragment, style) || style.HasWillChangeAnyTransformProperty()
+            })
+    }
+
+    /// Source: paint_property_tree_builder.cc UpdateForChildren: the children of
+    /// a flex or grid container are flex or grid items (the PaintLayer
+    /// classification input their builds read).
+    fn ChildrenAreFlexOrGridItems(&self, fragment: &FragmentPaintData) -> bool {
+        fragment.paint.HasSource()
+            && fragment.GetLayoutObject().is_some_and(|object| {
+                matches!(
+                    object.StyleRef().Display(),
+                    style_values::EDisplay::kFlex
+                        | style_values::EDisplay::kWebkitBox
+                        | style_values::EDisplay::kInlineFlex
+                        | style_values::EDisplay::kWebkitInlineBox
+                        | style_values::EDisplay::kGrid
+                        | style_values::EDisplay::kInlineGrid
+                        | style_values::EDisplay::kGridLanes
+                        | style_values::EDisplay::kInlineGridLanes
+                )
+            })
+    }
 }
 
 pub struct PaintPropertyTreeBuilder;
@@ -1883,42 +1920,6 @@ impl PropertyWriter<'_> {
             can_inherit_backface: child_can_inherit_backface,
         }
     }
-}
-
-/// Not Chromium: whether `fragment` makes a background-attachment:fixed
-/// below (or on) it behave as scroll: a non-root object establishing paint
-/// state with a CSS transform or will-change: transform (RechromPaintData::
-/// fixed_background_acts_as_scroll). Root transforms are excluded: Chromium
-/// keeps the viewport attachment and applies the root transform to it.
-pub fn EstablishesFixedBackgroundContainingBlock(
-    fragment: &FragmentPaintData,
-    is_root: bool,
-) -> bool {
-    !is_root
-        && fragment.ViewEstablishesPaintState()
-        && SourceStyle(fragment).is_some_and(|style| {
-            HasTransformPayload(fragment, style) || style.HasWillChangeAnyTransformProperty()
-        })
-}
-
-/// Source: paint_property_tree_builder.cc UpdateForChildren: the children of
-/// a flex or grid container are flex or grid items (the PaintLayer
-/// classification input their builds read).
-pub fn ChildrenAreFlexOrGridItems(fragment: &FragmentPaintData) -> bool {
-    fragment.paint.HasSource()
-        && fragment.GetLayoutObject().is_some_and(|object| {
-            matches!(
-                object.StyleRef().Display(),
-                style_values::EDisplay::kFlex
-                    | style_values::EDisplay::kWebkitBox
-                    | style_values::EDisplay::kInlineFlex
-                    | style_values::EDisplay::kWebkitInlineBox
-                    | style_values::EDisplay::kGrid
-                    | style_values::EDisplay::kInlineGrid
-                    | style_values::EDisplay::kGridLanes
-                    | style_values::EDisplay::kInlineGridLanes
-            )
-        })
 }
 
 #[cfg(test)]

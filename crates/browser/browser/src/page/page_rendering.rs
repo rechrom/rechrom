@@ -21,13 +21,7 @@ pub fn default_page_paint(
     components: crate::StyleComponents,
 ) -> Rc<dyn PagePaint> {
     let paint_allocator = allocator.child("Paint");
-    use paint::registry::pre_paint::{CullRectUpdater, PaintInvalidator, PaintPropertyTreeBuilder};
-    let pre_paint = paint::registry::PrePaintEngine::new(
-        paint_allocator.child("PrePaint"),
-        Box::new(PaintPropertyTreeBuilder),
-        Box::new(PaintInvalidator::default()),
-        Box::new(CullRectUpdater),
-    );
+    let pre_paint = paint::registry::PrePaintEngine::default_in(paint_allocator.child("PrePaint"));
     let paint = paint::PaintEngine::new(
         paint_allocator,
         Box::new(pre_paint),
