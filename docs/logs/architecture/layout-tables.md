@@ -79,6 +79,7 @@ cargo test --locked -p browser --lib -- layout_output_tests:: installed_layout_a
 cargo test --locked -p crate_ladder --test ladder -- layout_three_doors folders_are_groups_or_leaf_crates every_crate_has_a_tier_and_the_table_is_a_ladder dependencies_follow_the_ladder
 cargo test --locked -p table_layout -p table_row -p table_section --doc
 cargo test --locked -p layout_base --features translation_in_progress --test package_contracts
+cargo test --locked -p layout_base --features translation_in_progress --lib -- layout_algorithm_set::tests
 cargo test --locked -p browser_app --features cdp-diagnostics --lib -- layout_package_prefix_owns_stage_and_self_time_statistics
 cargo test --locked -p layout --test dependency_boundary --test source_layout --no-fail-fast
 ```
@@ -102,15 +103,15 @@ table change before the separate SVG trace correction.
 | Composition | Raw bytes | -Oz | Brotli 11 |
 |---|---:|---:|---:|
 | Reference, supplied registry | 1,329,480 | 1,041,706 | 338,988 |
-| Table change, supplied registry | 1,330,437 | 1,042,628 | 339,204 |
+| Table change, supplied registry | 1,330,437 | 1,042,628 | 339,447 |
 | Reference, Block + Inline + PrePaint | 2,786,340 | 2,315,349 | 685,192 |
-| Table change, Block + Inline + PrePaint | 2,787,581 | 2,317,172 | 685,268 |
+| Table change, Block + Inline + PrePaint | 2,787,581 | 2,317,172 | 685,160 |
 | Reference, full | 5,447,662 | 4,503,333 | 1,331,590 |
-| Table change, full | 5,450,482 | 4,505,749 | 1,332,093 |
-| Table omitted | 5,327,192 | 4,412,886 | 1,300,314 |
-| External row, built-in section | 5,444,979 | 4,502,047 | 1,331,040 |
-| Built-in row, external section | 5,445,906 | 4,502,894 | 1,331,136 |
-| External row and section | 5,440,410 | 4,499,090 | 1,329,836 |
+| Table change, full | 5,450,482 | 4,505,749 | 1,332,061 |
+| Table omitted | 5,327,192 | 4,412,886 | 1,299,803 |
+| External row, built-in section | 5,444,979 | 4,502,047 | 1,330,713 |
+| Built-in row, external section | 5,445,906 | 4,502,894 | 1,331,654 |
+| External row and section | 5,440,410 | 4,499,090 | 1,330,100 |
 
 All ten maps retain 14 `ILayoutEngine` methods. The supplied-registry and
 minimal maps contain no concrete table algorithms. The table-omitted map
@@ -121,9 +122,9 @@ independently. Both external children still leave the shared cell machinery
 in place for table measurement.
 
 Compared with the reference, the full composition adds 2,820 raw bytes,
-2,416 optimized bytes and 503 compressed bytes. Within the new revision,
+2,416 optimized bytes and 471 compressed bytes. Within the new revision,
 omitting tables saves 123,290 raw bytes, 92,863 optimized bytes and
-31,779 compressed bytes. Replacing both children saves 2,257 compressed
+32,258 compressed bytes. Replacing both children saves 1,961 compressed
 bytes before the cost of their replacements. Shared code and compression
 make individual differences non-additive. The measurements cover only
 the probe. Browser download size remains unmeasured.
@@ -154,6 +155,12 @@ The trace contained six `table_layout.Measure` spans and twelve each for
 were no row or section measurement spans. This check covers horizontal,
 unfragmented tables. It does not measure release performance or test
 pagination.
+
+The targeted run passed 46 browser tests, four ladder checks, three
+package contracts, three algorithm ownership tests, three package
+examples, one DevTools statistics test and three Layout boundary and
+source checks. The four fixture failures and the pre-existing source
+failure are separate from those 63 passes.
 
 The three packages explicitly select the same `layout_base` feature
 `translation_in_progress` as the Layout facade so that standalone builds
