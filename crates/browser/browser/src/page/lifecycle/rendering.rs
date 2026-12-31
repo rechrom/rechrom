@@ -30,7 +30,7 @@ impl<T: paint::queries::IPaintEngine> PagePaint for RefCell<T> {}
 
 pub(in crate::page) trait FramePaint {
     fn paint(&self) -> &RefCell<dyn paint::queries::IPaintEngine>;
-    fn configure_decode(&self, decode: &mut loader::fetch::decode::DecodeEngine);
+    fn image_bitmap_rasterizer(&self) -> Rc<dyn image_resource::ImageBitmapRasterizer>;
     fn ApplyPaint(&self, mutation: paint::PaintMutation) -> foundation::LifecycleInvalidation;
     fn ResetForDocument(&self);
     fn UpdateFrame(&self, cycle: &mut PageLifecycle<'_>, discover_images: bool) -> io::Result<()>;
@@ -40,10 +40,8 @@ impl<T: paint::queries::IPaintEngine> FramePaint for RefCell<T> {
     fn paint(&self) -> &RefCell<dyn paint::queries::IPaintEngine> {
         self
     }
-    fn configure_decode(&self, decode: &mut loader::fetch::decode::DecodeEngine) {
-        decode.SetImageBitmapRasterizer(Rc::new(
-            crate::image_bitmap_service::RasterImageBitmapService,
-        ));
+    fn image_bitmap_rasterizer(&self) -> Rc<dyn image_resource::ImageBitmapRasterizer> {
+        Rc::new(crate::image_bitmap_service::RasterImageBitmapService)
     }
     fn ApplyPaint(&self, mutation: paint::PaintMutation) -> foundation::LifecycleInvalidation {
         self.borrow_mut().Apply(mutation)

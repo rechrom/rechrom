@@ -202,9 +202,7 @@ impl DocumentResourceFetcher {
             FontFaceSourceInput::Binary(bytes) => {
                 let result = self
                     .engine.Context()
-                    .GetDecodeEngine()
-                    .GetWebFontDecoder()
-                    .Decode(bytes)
+                    .DecodeFont(bytes)
                     .and_then(|bytes| font_engine::embedder::AcceptDecodedWebFontIn(
                         bytes, self.engine.Context().FontAllocator(),
                     ));

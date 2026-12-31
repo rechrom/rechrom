@@ -31,7 +31,7 @@ impl FrameDocument {
                     outlines: None,
                 }))
             });
-        let bitmap_types = fetcher.Context().GetDecodeEngine().BitmapTypes();
+        let bitmap_types = fetcher.Context().BitmapTypes();
         let resources = Rc::new(DocumentResourceFetcher::WithEngine(
             fetcher,
             document.Handle(),

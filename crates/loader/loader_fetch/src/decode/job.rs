@@ -8,14 +8,15 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 /// finishes, so a Document whose fetch context ended (ResourceFetcher::
 /// ClearContext) stops being woken without touching other Documents' slots.
 pub type DecodeWakeSlot = Arc<Mutex<Option<Wake>>>;
-pub(crate) type WakeSlot = DecodeWakeSlot;
 pub struct DecodeJob<T> {
     receiver: completion::Receiver<std::thread::Result<io::Result<T>>>,
 }
 impl<T: Send + 'static> DecodeJob<T> {
-    pub(crate) fn start(
+    /// Submit a decode to the selected executor. Dropping the receiver
+    /// cancels queued work and suppresses its completion wake.
+    pub fn start(
         executor: &dyn Executor,
-        wake: WakeSlot,
+        wake: DecodeWakeSlot,
         name: &'static str,
         work: impl FnOnce() -> io::Result<T> + Send + 'static,
     ) -> Self {
@@ -69,7 +70,11 @@ mod tests {
             Ok(())
         }
 
-        fn execute_after(&self, delay: std::time::Duration, task: executor::Task) -> io::Result<()> {
+        fn execute_after(
+            &self,
+            delay: std::time::Duration,
+            task: executor::Task,
+        ) -> io::Result<()> {
             assert!(delay.is_zero(), "decode work must be queued immediately");
             self.execute(task)
         }
@@ -77,7 +82,7 @@ mod tests {
     #[test]
     fn injected_execution_handles_inline_completion_pending_cancellation_and_failure() {
         let inline = executor::InlineExecutor;
-        let wake: WakeSlot = Default::default();
+        let wake: DecodeWakeSlot = Default::default();
         let mut immediate = DecodeJob::start(&inline, wake.clone(), "inline", || Ok(7));
         assert_eq!(immediate.poll().unwrap().unwrap(), 7);
         let queued = Queued::default();
@@ -111,7 +116,11 @@ mod tests {
                 Err(io::Error::other("rejected"))
             }
 
-            fn execute_after(&self, _: std::time::Duration, task: executor::Task) -> io::Result<()> {
+            fn execute_after(
+                &self,
+                _: std::time::Duration,
+                task: executor::Task,
+            ) -> io::Result<()> {
                 self.execute(task)
             }
         }

@@ -14,6 +14,15 @@ pub trait PageLoader {
     fn transport(self: Rc<Self>) -> Option<Rc<RefCell<dyn loader::network::URLLoader>>> {
         None
     }
+    /// The selected decoder and its document images live on the Page.
+    /// New Documents retain this instance through ResourceFetchContext.
+    fn decoder(
+        &self,
+        services: loader::fetch::decode::DecodeServices,
+    ) -> Rc<dyn loader::fetch::decode::IDecodeEngine> {
+        loader::fetch::decode::default_decode_engine(services)
+    }
+
     /// Called once before the initial Document and frame loader attach.
     /// Later Documents use the selected engine's ForDocument.
     fn fetcher(&self, context: ResourceFetchContext) -> Rc<dyn IResourceFetchEngine> {

@@ -362,7 +362,18 @@ fn navigation_reaches_child_frames() {
         let frames = page.state.FrameTree().FramesInTreeOrder();
         assert_eq!(frames.len(), 2);
         assert_eq!(loader.frames.borrow().len(), 2);
+        // Main and child FrameFetchContexts select image types from the
+        // same Page decoder. A child request reaches its injected codec.
+        assert_eq!(loader.decoders.get(), 1);
+        assert!(loader.bitmap_queries.get() > loader.fetches.created.get());
         let child_log = loader.frames.borrow()[1].clone();
+        let child_engine = frames[1].Loader().Query().Resources();
+        let mut job = child_engine.Context().BeginImageDecode(
+            vec![1].into(), "image/x-loader-observer",
+            &image_resource::ContainerKey::new(1, 1, 1., 1.),
+        ).unwrap();
+        assert_eq!(job.poll().unwrap().err().unwrap().to_string(), "rejected bitmap");
+        drop(child_engine);
         assert_eq!(main.initialized.get(), 0);
         assert_eq!(child_log.initialized.get(), 1);
         assert_eq!(child_log.supplied.get(), 1);

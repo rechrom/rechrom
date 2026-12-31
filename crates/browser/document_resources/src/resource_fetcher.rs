@@ -2229,7 +2229,7 @@ impl DocumentResourceFetcher {
         // This separate pass is solely for the platform still-frame decoder.
         // Normal media loads belong to the player. Poster images have already
         // gone through the image loader, independently of playback support.
-        if self.engine.Context().GetDecodeEngine().HasVideoFrameDecoder() {
+        if self.engine.Context().HasVideoFrameDecoder() {
             self.QueueReferencedVideos()?;
         }
         Ok(selection_changed)

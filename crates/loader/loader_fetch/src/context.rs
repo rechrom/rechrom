@@ -2,7 +2,7 @@
 //! inherits the Page's transport, decoders and image namespace. Admission,
 //! in-flight resources and cache reuse belong to the chosen fetch engine.
 //! Blink resource_fetcher.cc:806-879, 2343-2390 and resource_fetcher.h:184-185.
-use crate::decode::{DecodeEffect, DecodeEngine, DecodedImageResource};
+use crate::decode::{DecodeEffect, DecodedImageResource, IDecodeEngine};
 use crate::{FetcherTaskRunner, RawResourceObserver};
 use image_resource::{ContainerKey, DocumentImageMutation, ImageId};
 use loader_network::{
@@ -25,7 +25,7 @@ pub struct ResourceFetchContext {
     pub(crate) encoded_images: MemoryAllocator,
     pub(crate) image_pixels: MemoryAllocator,
     pub(crate) loader: Rc<RefCell<dyn URLLoader>>,
-    decode: Rc<DecodeEngine>,
+    decode: Rc<dyn IDecodeEngine>,
     document_url: RefCell<String>,
     document_referrer_policy: Rc<Cell<ReferrerPolicy>>,
     pub(crate) active: Cell<bool>,
@@ -60,7 +60,7 @@ pub struct ResourceFetchContext {
 impl ResourceFetchContext {
     pub fn new(
         loader: Rc<RefCell<dyn URLLoader>>,
-        decode: Rc<DecodeEngine>,
+        decode: Rc<dyn IDecodeEngine>,
         document_url: String,
         allocator: MemoryAllocator,
     ) -> Self {
@@ -252,8 +252,28 @@ impl ResourceFetchContext {
 
 // The decoder is shared; each Document owns its published images and wake slot.
 impl ResourceFetchContext {
-    pub fn GetDecodeEngine(&self) -> &DecodeEngine {
-        self.decode.as_ref()
+    pub fn BitmapTypes(&self) -> &'static [&'static str] {
+        self.decode.BitmapTypes()
+    }
+
+    pub fn HasVideoFrameDecoder(&self) -> bool {
+        self.decode.HasVideoFrameDecoder()
+    }
+
+    /// FontFace binary data enters the same decoder as a FontResource.
+    pub fn DecodeFont(&self, bytes: Vec<u8>) -> io::Result<Vec<u8>> {
+        if !self.active.get() {
+            return Err(io::Error::other("resource engine is cancelled"));
+        }
+        self.decode.DecodeFont(bytes)
+    }
+
+    pub(crate) fn DownloadedBitmap(
+        &self,
+        image: DecodedImageResource,
+        size: u32,
+    ) -> io::Result<image_resource::ImmutableImageBitmap> {
+        self.decode.DownloadedBitmap(image, size, &self.image_pixels)
     }
 
     pub(crate) fn AllocateImageId(&self) -> io::Result<ImageId> {
@@ -311,7 +331,7 @@ impl ResourceFetchContext {
         if image.animation != still || !image.animation_frames.is_empty() {
             return Ok(PaintImageContent::Bitmap(pixels));
         }
-        let Some(factory) = self.decode.GetImageDecoder()?.borrow().BackgroundFactory() else {
+        let Some(factory) = self.decode.BitmapFactory() else {
             return Ok(PaintImageContent::Bitmap(pixels));
         };
         let metadata = image_decoders::image_decoder::StaticImageMetadata {
@@ -333,9 +353,7 @@ impl ResourceFetchContext {
     ) -> io::Result<image_resource::PaintImageContent> {
         let factory = self
             .decode
-            .GetImageDecoder()?
-            .borrow()
-            .BackgroundFactory()
+            .BitmapFactory()
             .ok_or_else(|| io::Error::other("deferred image lost its decoder factory"))?;
         Ok(self.GeneratedBitmap(factory, metadata, sizes, encoded, mime_type))
     }
@@ -435,13 +453,15 @@ impl ResourceFetchContext {
     /// whose content was never committed (image_resource_content.cc:414-420).
     pub fn ReleaseDocumentImage(&self, resource_id: ImageId) {
         if self.owned_document_images.borrow_mut().remove(&resource_id) {
-            self.decode.ReleaseDocumentImages([resource_id]);
+            self.decode.ReleaseDocumentImage(resource_id);
         }
     }
 
     pub(crate) fn ReleaseOwnedDocumentImages(&self) {
         let owned = std::mem::take(&mut *self.owned_document_images.borrow_mut());
-        self.decode.ReleaseDocumentImages(owned);
+        for id in owned {
+            self.decode.ReleaseDocumentImage(id);
+        }
     }
 
     pub fn BeginVideoFrameDecode(
@@ -554,6 +574,12 @@ impl ResourceFetchContext {
         &self,
         resource_id: ImageId,
     ) -> Option<Rc<dyn image_resource::ImageBitmapProvider>> {
+        if !self.active.get()
+            || (self.decode.HasDocumentImage(resource_id)
+                && !self.owned_document_images.borrow().contains(&resource_id))
+        {
+            return None;
+        }
         self.decode.ImageBitmapProvider(resource_id)
     }
 
@@ -585,6 +611,9 @@ impl ResourceFetchContext {
     ) -> io::Result<Vec<DecodeEffect>> {
         if !self.active.get() {
             return Err(io::Error::other("resource engine is cancelled"));
+        }
+        if !self.owned_document_images.borrow().contains(&resource_id) {
+            return Err(io::Error::other("document image belongs to another fetch context"));
         }
         self.decode.MutateDocumentImage(resource_id, mutation)
     }

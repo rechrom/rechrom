@@ -1,6 +1,6 @@
 use crate::{IResourceFetchEngine, ResourceFetchContext, ResourceLoader};
 use memory_allocator::MemoryAllocator;
-use crate::decode::DecodeEngine;
+use crate::decode::{DecodeEngine, IDecodeEngine};
 use image_resource::ImageId;
 use std::{
     cell::{Cell, RefCell},
@@ -83,7 +83,7 @@ impl ResourceFetcher {
 
     pub fn WithDecodeEngine(
         loader: Rc<RefCell<dyn URLLoader>>,
-        decode: Rc<DecodeEngine>,
+        decode: Rc<dyn IDecodeEngine>,
         document_url: String,
     ) -> Self {
         Self::WithDecodeEngineIn(loader, decode, document_url, MemoryAllocator::default())
@@ -91,7 +91,7 @@ impl ResourceFetcher {
 
     pub fn WithDecodeEngineIn(
         loader: Rc<RefCell<dyn URLLoader>>,
-        decode: Rc<DecodeEngine>,
+        decode: Rc<dyn IDecodeEngine>,
         document_url: String,
         allocator: MemoryAllocator,
     ) -> Self {

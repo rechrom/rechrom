@@ -11,6 +11,8 @@ use std::rc::Weak;
 
 #[derive(Default)]
 pub(super) struct ObservedLoader {
+    pub decoders: Cell<usize>,
+    pub bitmap_queries: Rc<Cell<usize>>,
     pub frames: RefCell<Vec<Rc<Calls>>>,
     pub fetches: Rc<fetch::Fetches>,
 }
@@ -37,7 +39,33 @@ pub(super) struct Calls {
     frame: RefCell<Weak<crate::FrameLoaderEngine>>,
 }
 
+struct ObservedBitmap(Rc<Cell<usize>>);
+
+impl ImageDecoder for ObservedBitmap {
+    fn SupportedTypes(&self) -> &'static [&'static str] {
+        self.0.set(self.0.get() + 1);
+        &["image/x-loader-observer"]
+    }
+    fn Decode(
+        &mut self,
+        _: &image_decoders::image_decoder::ImageDecodeInput<'_>,
+    ) -> io::Result<image_decoders::image_decoder::DecodedImage> {
+        Err(io::Error::other("rejected bitmap"))
+    }
+}
+
 impl PageLoader for ObservedLoader {
+    fn decoder(
+        &self,
+        mut services: loader::fetch::decode::DecodeServices,
+    ) -> Rc<dyn loader::fetch::decode::IDecodeEngine> {
+        self.decoders.set(self.decoders.get() + 1);
+        services.bitmap_decoder = Some(Rc::new(RefCell::new(ObservedBitmap(
+            self.bitmap_queries.clone(),
+        ))));
+        loader::fetch::decode::default_decode_engine(services)
+    }
+
     fn fetcher(&self, context: ResourceFetchContext) -> Rc<dyn IResourceFetchEngine> {
         fetch::observe(context, self.fetches.clone())
     }

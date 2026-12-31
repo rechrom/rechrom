@@ -58,10 +58,7 @@ impl IResourceFetchEngine for ObservedFetch {
             &self.Context().FetchContextDetachedState(),
             &next.Context().FetchContextDetachedState()
         ));
-        assert!(std::ptr::eq(
-            self.Context().GetDecodeEngine(),
-            next.Context().GetDecodeEngine()
-        ));
+        assert_eq!(next.Context().BitmapTypes(), &["image/x-loader-observer"]);
         assert!(next.Context().IsActive());
         Self::new(next, self.calls.clone())
     }

@@ -154,18 +154,18 @@ impl Page {
         // communicate through their existing typed inputs; Page only owns
         // their lifetime and routing.
         let client = client.unwrap_or_else(|| Rc::new(RefCell::new(NullPageClient::default())));
-        let mut decode_engine = loader::fetch::decode::DecodeEngine::assemble(
-            images, document_images, host.font_services.web_fonts.clone(),
-        );
-        if host.web_api.media.has_video() {
-            decode_engine.SetVideoFrameDecoder(host.media.first_frame.clone());
-        }
-        if let Some(r) = &rendering.paint {
-            r.configure_decode(&mut decode_engine);
-        }
-        if threads.decode {
-            decode_engine.SetExecutor(threads.executor.clone());
-        }
+        let decode_engine = rendering.loader.decoder(loader::fetch::decode::DecodeServices {
+            bitmap_decoder: images,
+            document_image_decoder: document_images,
+            web_fonts: host.font_services.web_fonts.clone(),
+            video_frame_decoder: if host.web_api.media.has_video() {
+                host.media.first_frame.clone()
+            } else {
+                None
+            },
+            bitmap_rasterizer: rendering.paint.as_ref().map(|paint| paint.image_bitmap_rasterizer()),
+            executor: threads.decode.then(|| threads.executor.clone()),
+        });
         if let Some((scripting, _)) = &mut scripting {
             if let Some(signal) = client.borrow().ScriptTerminationSignal() {
                 scripting.runtime.SetTerminationSignal(signal);
@@ -179,7 +179,6 @@ impl Page {
                     .then(|| threads.script_compile_executor.clone()),
             );
         }
-        let decode_engine = Rc::new(decode_engine);
         let resource_engine = rendering.loader.fetcher(
             ResourceFetchContext::new(
                 loader.clone(),
