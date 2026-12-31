@@ -493,12 +493,10 @@
             self.WithActiveTree(context, |tree, c| tree.page_scale_factor_for_scroll(c))
         }
         // Source: cc/trees/layer_tree_host_impl.cc:4982-4986.
-        pub fn BindToInputHandler(&mut self, delegate: Box<crate::cc::input::input_handler::InputHandler>) {
+        pub fn BindToInputHandler(&mut self, mut delegate: Box<BoundInputHandler>) {
+            assert!(self.input_delegate_.is_none(), "one canonical input owner per Host");
+            delegate.SetPrefersReducedMotion(self.prefers_reduced_motion_);
             self.input_delegate_ = Some(delegate);
-            self.input_delegate_
-                .as_mut()
-                .unwrap()
-                .SetPrefersReducedMotion(self.prefers_reduced_motion_);
         }
         // Source: cc/trees/layer_tree_host_impl.cc:4996-4999.
         pub fn SetVisualDeviceViewportSize(&mut self, size: &Size) {

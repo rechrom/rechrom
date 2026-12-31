@@ -623,7 +623,7 @@ pub trait HostImplJServices {
 }
 // Native borrow-only bridges are owned by the translated HostImpl writer:
 // WithActiveTree/WithPendingTree/WithRecycleTree(context, FnOnce(tree,live_context)).
-// WithInputHandler(context, FnOnce(Option<&mut crate::cc::input::input_handler::InputHandler>,live_input_facade)).
+// WithInputHandler(context, FnOnce(Option<&mut BoundInputHandler>,live_input_facade)).
 // WithScrollbarAnimationController(id,context,FnOnce(Option<&mut controller>,client)).
 // WithScrollbarFlashControllers(context,FnOnce(&mut resident controller map,
 //     &mut flashed_scrollbars_, &mut previously_visible_scrollable_elements_,client)).

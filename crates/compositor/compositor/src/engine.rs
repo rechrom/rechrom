@@ -369,6 +369,7 @@ const _: () = {
 /// commits only as `CommitState` values with their protected lease; its
 /// outputs carry the ProxyImpl -> ProxyMain tasks.
 pub struct CompositorEngine {
+    input: Option<Box<dyn crate::input::ICompositorInputEngine>>,
     scheduler: Rc<dyn ISchedulerEngine>,
     tiles: Rc<dyn ITileEngine>,
     engines: ImplEngines,
@@ -389,6 +390,7 @@ impl Default for CompositorEngine {
         Self::new(
             Rc::new(SchedulerEngine),
             Rc::new(TreeSyncEngine),
+            Some(Box::new(crate::input::CompositorInputEngine::default())),
             Rc::new(TileEngine::default()),
             Rc::new(DrawEngine::new(Box::new(RenderPassEngine))),
             Rc::new(FrameEngine),
@@ -423,12 +425,14 @@ impl CompositorEngine {
     pub fn new(
         scheduler: Rc<dyn ISchedulerEngine>,
         tree_sync: Rc<dyn ITreeSyncEngine>,
+        input: Option<Box<dyn crate::input::ICompositorInputEngine>>,
         tiles: Rc<dyn ITileEngine>,
         draw: Rc<dyn IDrawEngine>,
         frame: Rc<dyn IFrameEngine>,
     ) -> Self {
         Self {
             scheduler,
+            input,
             tiles,
             engines: ImplEngines { tree_sync, draw, frame },
             assembly: None,
@@ -462,20 +466,25 @@ impl IImplCompositorEngine for CompositorEngine {
             to_main,
             Rc::clone(&self.scheduler),
             Rc::clone(&self.tiles),
+            self.input.as_deref_mut(),
             self.engines.clone(),
         )?);
         Ok(())
     }
     /// InputHandlerProxy::HitTestTouchEvent on the impl sequence.
     fn NoTouchHandlerAt(&mut self, x: f64, y: f64) -> bool {
-        self.assembly
-            .as_mut()
-            .is_some_and(|a| a.NoTouchHandlerAt(x, y))
+        let (Some(input), Some(assembly)) = (&mut self.input, &mut self.assembly) else {
+            return false;
+        };
+        input.NoTouchHandlerAt(crate::input::CompositorInputContext(assembly), x, y)
     }
     /// ProxyMain::Stop -> DestroyProxyImplOnImplThread.
     fn Shutdown(&mut self) {
         if let Some(mut assembly) = self.assembly.take() {
             assembly.Shutdown();
+            if let Some(input) = self.input.as_mut() {
+                input.Detach();
+            }
         }
     }
     /// The ProxyMain -> ProxyImpl tasks (boundary 6). ProxyMain posts each
@@ -517,7 +526,10 @@ impl IImplCompositorEngine for CompositorEngine {
                         stage: "main-thread compositor mutation reached the impl half",
                     });
                 }
-                self.active()?.Input(input)
+                let assembly = self.assembly.as_mut().ok_or(CompositorError::NotReady {
+                    stage: "impl not initialized",
+                })?;
+                assembly.Input(self.input.as_deref_mut(), input)
             }
             CompositorMutation::DidReceiveCompositorFrameAck => self.active()?.DidReceiveFrameAck(),
             CompositorMutation::DidPresentCompositorFrame {
@@ -535,6 +547,12 @@ impl IImplCompositorEngine for CompositorEngine {
     /// asks the embedding for another turn.
     fn Poll(&mut self) -> Result<CompositorOutput, CompositorError> {
         self.active()?.Poll()
+    }
+}
+
+impl Drop for CompositorEngine {
+    fn drop(&mut self) {
+        self.Shutdown();
     }
 }
 

@@ -131,13 +131,14 @@ pub trait HostPictureRegistrationServices {
         id: compositor_input::input_types::ElementId,
     );
 }
+use compositor_input::scrollbar_controller_boundary::IScrollbarRegistration;
+
 /// Actual owner fields needed by HostImpl's registration source bodies. The
 /// InputHandler controller is split from its simultaneous readonly InputView.
 pub struct HostPictureRegistrationFields<'a> {
     pub owner: crate::cc::trees::layer_tree_host_impl::services::HostImplWeak,
     pub settings: &'a LayerTreeSettings,
-    pub input_controller:
-        Option<&'a mut crate::cc::input::scrollbar_controller::ScrollbarController>,
+    pub input_registration: Option<&'a mut (dyn IScrollbarRegistration + 'static)>,
     pub controllers: &'a mut std::collections::HashMap<
         compositor_input::input_types::ElementId,
         Option<Box<crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationController>>,
@@ -156,8 +157,7 @@ pub struct HostPictureRegistrationFields<'a> {
 pub struct HostPictureRegistrationOwnerFields<'a> {
     pub owner: crate::cc::trees::layer_tree_host_impl::services::HostImplWeak,
     pub settings: &'a LayerTreeSettings,
-    pub input_controller:
-        Option<&'a mut crate::cc::input::scrollbar_controller::ScrollbarController>,
+    pub input_registration: Option<&'a mut (dyn IScrollbarRegistration + 'static)>,
     pub controllers: &'a mut std::collections::HashMap<
         compositor_input::input_types::ElementId,
         Option<Box<crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationController>>,

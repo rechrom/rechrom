@@ -29,6 +29,7 @@ use crate::{
     scroll_utils::{kMinFractionToStepWhenPaging, kPixelsPerLineStep, ScrollUtils},
     scrollbar::ScrollbarOrientation,
     scrollbar_controller::ScrollbarController,
+    scrollbar_controller_boundary::IScrollbarRegistration,
     snap_selection_strategy::{SnapSelectionStrategy, SnapStopAlwaysFilter},
     touch_action::TouchAction,
 };
@@ -450,6 +451,17 @@ impl InputHandler {
             alive: Arc::downgrade(self.weak_factory_.as_ref().unwrap()),
         }
     }
+    // InputHandlerProxy binds the client first, then initializes elasticity
+    // against the same live viewport. The helper stays owned by InputHandler.
+    pub(crate) fn BindToProxy<D: CompositorDelegateForInput>(
+        &mut self,
+        host: &mut D,
+        client: Arc<InputHandlerClient>,
+    ) {
+        self.BindToClient(host, client);
+        let _ = self.CreateScrollElasticityHelper(host);
+    }
+
     // Source: cc/input/input_handler.cc:124-133
     pub fn BindToClient<D: CompositorDelegateForInput>(
         &mut self,
@@ -2149,20 +2161,11 @@ impl InputHandler {
         id: ElementId,
         orientation: ScrollbarOrientation,
     ) {
-        let view = InputHandlerView {
-            pinch_gesture_active_: &self.pinch_gesture_active_,
-            external_pinch_gesture_active_: &self.external_pinch_gesture_active_,
-            last_scroll_update_state_: &self.last_scroll_update_state_,
-            delta_consumed_for_scroll_gesture_: &self.delta_consumed_for_scroll_gesture_,
-            snap_animation_data_map_: &self.snap_animation_data_map_,
-        };
+        let (controller, view) = self.ControllerAndView();
         host.WithScrollbarHost(
             &view,
-            self.last_scroll_update_state_.as_ref(),
-            |scrollbar_host| {
-                self.scrollbar_controller_
-                    .DidRegisterScrollbar(scrollbar_host, id, orientation)
-            },
+            view.last_scroll_update_state_.as_ref(),
+            |scrollbar_host| controller.DidRegisterScrollbar(scrollbar_host, id, orientation),
         );
     }
     // Source: cc/input/input_handler.cc:1472-1475
@@ -2172,47 +2175,12 @@ impl InputHandler {
         id: ElementId,
         orientation: ScrollbarOrientation,
     ) {
-        let view = InputHandlerView {
-            pinch_gesture_active_: &self.pinch_gesture_active_,
-            external_pinch_gesture_active_: &self.external_pinch_gesture_active_,
-            last_scroll_update_state_: &self.last_scroll_update_state_,
-            delta_consumed_for_scroll_gesture_: &self.delta_consumed_for_scroll_gesture_,
-            snap_animation_data_map_: &self.snap_animation_data_map_,
-        };
+        let (controller, view) = self.ControllerAndView();
         host.WithScrollbarHost(
             &view,
-            self.last_scroll_update_state_.as_ref(),
-            |scrollbar_host| {
-                self.scrollbar_controller_
-                    .DidUnregisterScrollbar(scrollbar_host, id, orientation)
-            },
+            view.last_scroll_update_state_.as_ref(),
+            |scrollbar_host| controller.DidUnregisterScrollbar(scrollbar_host, id, orientation),
         );
-    }
-    // Source: cc/input/input_handler.cc:1467-1470.
-    // Narrow registration path invokes the same canonical controller body and
-    // never requires an unrelated viewport or the full CompositorDelegateForInput.
-    pub fn DidRegisterScrollbarWithHost<
-        C: crate::scrollbar_controller_boundary::ScrollbarRegistrationHost + ?Sized,
-    >(
-        &mut self,
-        host: &mut C,
-        id: ElementId,
-        orientation: ScrollbarOrientation,
-    ) {
-        self.scrollbar_controller_
-            .DidRegisterScrollbar(host, id, orientation);
-    }
-    // Source: cc/input/input_handler.cc:1472-1475.
-    pub fn DidUnregisterScrollbarWithHost<
-        C: crate::scrollbar_controller_boundary::ScrollbarRegistrationHost + ?Sized,
-    >(
-        &mut self,
-        host: &mut C,
-        id: ElementId,
-        orientation: ScrollbarOrientation,
-    ) {
-        self.scrollbar_controller_
-            .DidUnregisterScrollbar(host, id, orientation);
     }
     // Source: cc/input/input_handler.cc:1477-1540
     pub fn ScrollOffsetAnimationFinished<D: CompositorDelegateForInput>(
@@ -2331,10 +2299,14 @@ impl InputHandler {
     }
     /// Synchronous borrow projection of the actual controller and the five
     /// readonly source fields. It stores neither a callback nor a view.
-    pub fn WithRegistrationAndView<Output>(
+    pub(crate) fn RegistrationAndView(
         &mut self,
-        callback: impl FnOnce(&mut ScrollbarController, InputHandlerView<'_>) -> Output,
-    ) -> Output {
+    ) -> (&mut (dyn IScrollbarRegistration + 'static), InputHandlerView<'_>) {
+        let (controller, view) = self.ControllerAndView();
+        (controller, view)
+    }
+
+    fn ControllerAndView(&mut self) -> (&mut ScrollbarController, InputHandlerView<'_>) {
         let view = InputHandlerView {
             pinch_gesture_active_: &self.pinch_gesture_active_,
             external_pinch_gesture_active_: &self.external_pinch_gesture_active_,
@@ -2342,7 +2314,7 @@ impl InputHandler {
             delta_consumed_for_scroll_gesture_: &self.delta_consumed_for_scroll_gesture_,
             snap_animation_data_map_: &self.snap_animation_data_map_,
         };
-        callback(&mut self.scrollbar_controller_, view)
+        (&mut self.scrollbar_controller_, view)
     }
     // Source: cc/input/input_handler.cc:1616-1637
     pub fn GetActivelyScrollingType<D: CompositorDelegateForInput>(
@@ -3636,12 +3608,11 @@ impl InputHandler {
         token: crate::scrollbar_controller_boundary::AutoscrollTask,
         host: &mut D,
     ) {
-        self.WithRegistrationAndView(|controller, view| {
-            host.WithScrollbarHost(
-                &view,
-                view.last_scroll_update_state_.as_ref(),
-                |scrollbar_host| controller.RunAutoscrollTask(scrollbar_host, token),
-            )
-        });
+        let (controller, view) = self.ControllerAndView();
+        host.WithScrollbarHost(
+            &view,
+            view.last_scroll_update_state_.as_ref(),
+            |scrollbar_host| controller.RunAutoscrollTask(scrollbar_host, token),
+        );
     }
 }

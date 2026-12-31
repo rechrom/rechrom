@@ -18,7 +18,6 @@ use crate::cc::scheduler::draw_result::DrawResult;
 use crate::cc::trees::client_layer_tree_host_impl::ClientLayerTreeHostImpl;
 use crate::cc::trees::frame_data::FrameData;
 use crate::engine::CompositorError;
-use crate::engine::CompositorInputEffect;
 use crate::performance::CompositorPackage;
 use crate::performance::Span;
 use crate::CompositorFrameSubmission;
@@ -43,8 +42,6 @@ pub(crate) struct EngineCore {
     // an old-active-tree frame drawn immediately before pending-tree
     // activation from the frame produced by the latest commit.
     pub(crate) last_committed_source_frame_number: Option<i32>,
-    // The synchronous InputHandlerProxy results of the current input call.
-    pub(crate) input_effects: Vec<CompositorInputEffect>,
     pub(crate) failure: Option<CompositorError>,
 }
 impl EngineCore {
@@ -54,7 +51,6 @@ impl EngineCore {
         lifecycle: Arc<super::host_lifecycle::HostLifecycle>,
         scheduler_queries: Arc<super::engine_queries::CallScopedSchedulerQueries>,
         frame_sink: Arc<Mutex<FrameSinkEndpoint>>,
-        input_client: std::sync::Arc<super::input_client::QueuedInputHandlerClient>,
         engines: ImplEngines,
     ) -> Result<Self, CompositorError> {
         let mut host = services.CreateClientHost(init);
@@ -62,21 +58,6 @@ impl EngineCore {
         host.BaseMutable().SetRenderFrameObserver(
             Some(Box::new(observer)),
             &mut HostImplContext { services: &mut services },
-        );
-        host.BaseMutable().CreateInputHandler(&mut HostImplContext {
-            services: &mut services,
-        });
-        host.BaseMutable().WithInputHandler(
-            &mut HostImplContext {
-                services: &mut services,
-            },
-            |input, runtime| {
-                let input = input.expect("source bound InputHandler");
-                input.BindToClient(runtime, input_client);
-                // Source: blink::InputHandlerProxy construction calls
-                // UpdateElasticOverscroll immediately after BindToClient.
-                let _ = input.CreateScrollElasticityHelper(runtime);
-            },
         );
         // Frame-sink initialization is performed by the canonical Scheduler
         // creation action, after the actual scheduler query scope exists.
@@ -89,7 +70,6 @@ impl EngineCore {
             scheduler_queries,
             frame_sink,
             last_committed_source_frame_number: None,
-            input_effects: Vec::new(),
             failure: None,
         })
     }

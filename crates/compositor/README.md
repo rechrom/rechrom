@@ -3,8 +3,9 @@
 This crate is the source-aligned, platform-independent compositor core. Its
 outer boundary is `CompositorEngine` (AGENTS.md 1.3 Compositor).
 
-- `new(scheduler, tree_sync, tiles, draw, frame)` selects the impl components. The default engine
-  supplies `SchedulerEngine`, `TreeSyncEngine`, `TileEngine::default()`,
+- `new(scheduler, tree_sync, input, tiles, draw, frame)` selects the impl components.
+  The default engine supplies `SchedulerEngine`, `TreeSyncEngine`,
+  `Some(Box::new(CompositorInputEngine::default()))`, `TileEngine::default()`,
   `DrawEngine::new(Box::new(RenderPassEngine))` and `FrameEngine`.
 - `Initialize(services, init, to_main)` constructs ProxyImpl from the posted
   `ProxyImplInit`. `Shutdown()` releases the active host and scheduler.
@@ -16,6 +17,27 @@ outer boundary is `CompositorEngine` (AGENTS.md 1.3 Compositor).
 - `Apply(CompositorMutation)`: `Input`, `DidReceiveCompositorFrameAck`,
   `DidPresentCompositorFrame`, `ReclaimResources`, `SetNeedsRedraw`.
 - `Poll()`: one owner turn of the work cc posted to its task runner.
+
+The `input` topic exposes `ICompositorInputEngine`. The same boxed engine
+receives `Attach` before scheduler startup and `Detach` after host shutdown.
+The default engine creates cc's input handler and binds it to a fresh
+client on each attachment. The host owns that single box through
+`IInputHandler`. Frame notifications see only `IInputDelegateForCompositor`.
+The handler borrows the live trees through `CompositorDelegateForInput`.
+Picture registration borrows `IScrollbarRegistration` alongside the read-only
+input view, so it cannot drive a gesture or retain the controller.
+
+The engine retains wheel acknowledgements, hit-test continuations
+and gesture state until completion or detach. `Dispatch` borrows the live
+impl sequence and collects ordered effects for the original event and
+any resumed events. It flushes lifecycle notifications before returning.
+Only the scheduler drives drawing.
+
+Passing `None` skips the input proxy, queued client, cc input handler and
+elastic overscroll helper. The impl still processes commits and frames.
+Wheel events return an unclaimed disposition. Scroll and pinch gestures
+return their original dispatch ID with `handled: false`. Touch queries
+conservatively return false when no handler can perform the hit test.
 
 The `frame` topic exposes `ISchedulerEngine`. Each decision borrows a
 read-only `SchedulerContext`. The engine chooses the next action, whether

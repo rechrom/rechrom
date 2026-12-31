@@ -4,6 +4,10 @@
 //! input values they carry.
 
 pub use crate::engine::{CompositorInput, CompositorScrollGesture, ScrollPhase};
+pub use crate::runtime::engine_assembly::input::{
+    CompositorInputContext, CompositorInputEngine, CompositorInputInit, CompositorInputResult,
+    ICompositorInputEngine,
+};
 // cc/input/input_handler.h ScrollInputType.
 pub use compositor_input::input_handler_types::ScrollInputType;
 pub use compositor_input::TouchFlingStep;

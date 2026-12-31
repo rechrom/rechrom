@@ -671,7 +671,24 @@ mod injection_tests {
             );
             assert_eq!(identity, Arc::as_ptr(&services.ui_raster).cast::<()>());
             self.starts.set(self.starts.get() + 1);
-            self.native.Initialize(services, init, to_main)
+            self.native.Initialize(services, init, to_main)?;
+            // A layered compositor can present multiple commits without an
+            // input handler. Even an unexpected gesture must finish its callback.
+            use crate::compositing::{CompositorInput, CompositorInputEffect, ScrollInputType, ScrollPhase};
+            let event = CompositorInput::PinchGesture {
+                dispatch_id: 17,
+                anchor: Default::default(),
+                scale: 1.0,
+                input_type: ScrollInputType::kTouchscreen,
+                phase: ScrollPhase::Begin,
+            };
+            let output = self.native.Apply(compositor::mutation::CompositorMutation::Input(event))?;
+            assert!(matches!(output.input_effects.as_slice(), [
+                CompositorInputEffect::GestureDisposition { dispatch_id: 17, handled: false }
+            ]));
+            assert!(!output.work_pending && output.frame.is_none());
+            assert!(!self.native.NoTouchHandlerAt(0., 0.));
+            Ok(())
         }
         fn Shutdown(&mut self) {
             self.native.Shutdown()
@@ -949,6 +966,7 @@ mod injection_tests {
                     native: crate::ImplCompositorEngine::new(
                         scheduling.clone(),
                         sync.clone(),
+                        None,
                         Rc::new(Tiles(tile_engine, tiles.clone())),
                         Rc::new(Prepare(draw, preparations.clone())),
                         Rc::new(Generate(generated.clone())),

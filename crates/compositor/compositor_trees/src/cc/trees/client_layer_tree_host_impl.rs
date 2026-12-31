@@ -370,10 +370,8 @@ impl ClientLayerTreeHostImpl {
         let monotonic_time = self.base.CurrentBeginFrameArgs().frame_time;
         self.base
             .AnimateLayers(monotonic_time, false, &mut context.Base());
-        self.base.WithInputHandler(&mut context.Base(), |input, runtime| {
-            if let Some(input) = input {
-                input.TickAnimations(runtime, monotonic_time);
-            }
+        self.base.NotifyInputHandler(&mut context.Base(), |input, runtime| {
+            input.TickAnimations(runtime, monotonic_time);
         });
     }
     // Source: cc/trees/client_layer_tree_host_impl.h:64-65.
@@ -500,8 +498,8 @@ impl ClientLayerTreeHostImpl {
             }
             self.AnimatePendingTreeAfterCommit(context);
         }
-        self.base.WithInputHandler(&mut context.Base(),|input,host|{
-            if let Some(input)=input{input.DidImplSideInvalidate(host);}
+        self.base.NotifyInputHandler(&mut context.Base(), |input, host| {
+            input.DidImplSideInvalidate(host);
         });
         self.UpdateSyncTreeAfterCommitOrImplSideInvalidation(context);
     }
@@ -625,8 +623,8 @@ impl ClientLayerTreeHostImpl {
         context
             .services
             .ClientTraceCommitComplete(self.SyncTreeRead().trace_id());
-        self.base.WithInputHandler(&mut context.Base(),|input,host|{
-            if let Some(input)=input{input.DidCommit(host);}
+        self.base.NotifyInputHandler(&mut context.Base(), |input, host| {
+            input.DidCommit(host);
         });
         if self.base.CommitsToActiveTree() {
             self.base.WithActiveTree(&mut context.Base(), |tree, c| {

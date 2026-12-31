@@ -157,6 +157,26 @@ pub struct ScrollbarController {
     cancelable_autoscroll_task_: Option<CancelableAutoscrollTask>,
     task_generation_: u64,
 }
+impl IScrollbarRegistration for ScrollbarController {
+    fn DidRegisterScrollbar(
+        &mut self,
+        host: &mut dyn ScrollbarRegistrationHost,
+        id: ElementId,
+        orientation: ScrollbarOrientation,
+    ) {
+        ScrollbarController::DidRegisterScrollbar(self, host, id, orientation);
+    }
+
+    fn DidUnregisterScrollbar(
+        &mut self,
+        host: &mut dyn ScrollbarRegistrationHost,
+        id: ElementId,
+        orientation: ScrollbarOrientation,
+    ) {
+        ScrollbarController::DidUnregisterScrollbar(self, host, id, orientation);
+    }
+}
+
 impl ScrollbarController {
     // Source: cc/input/scrollbar_controller.cc:27-33
     pub fn new<H: ScrollbarHost + ?Sized>(host: &mut H) -> Self {

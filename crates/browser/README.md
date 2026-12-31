@@ -245,7 +245,7 @@ use std::{cell::RefCell, rc::Rc};
 let fonts = context.options.fonts.render;
 let raster = browser::NewPageRasterEngine(fonts, context.memory_allocator.child("Raster"));
 use browser::compositing::{
-    DrawEngine, FrameEngine, RenderPassEngine, SchedulerEngine, TileAssignmentEngine,
+    CompositorInputEngine, DrawEngine, FrameEngine, RenderPassEngine, SchedulerEngine, TileAssignmentEngine,
     TileEngine, TilePriorityEngine, TileTaskEngine, TreeSyncEngine,
 };
 let tiles = TileEngine::new(
@@ -257,6 +257,7 @@ let draw = DrawEngine::new(Box::new(RenderPassEngine));
 let compositor = browser::ImplCompositorEngine::new(
     Rc::new(SchedulerEngine),
     Rc::new(TreeSyncEngine),
+    Some(Box::new(CompositorInputEngine::default())),
     Rc::new(tiles),
     Rc::new(draw),
     Rc::new(FrameEngine),
@@ -273,13 +274,14 @@ let rendering = output.into_rendering(&context.memory_allocator);
 ```
 
 `ImplCompositorEngine::default()` assembles the same set of implementations.
-To customize scheduling, tree synchronization, tiles or drawing, pass instances
+To customize scheduling, tree synchronization, input, tiles or drawing, pass instances
 that implement the following contracts from `browser::compositing`.
 
 | Instance | Called by | Responsibilities |
 |---|---|---|
 | `ISchedulerEngine` | Impl scheduler | Choose a ready action, BeginFrame subscription and deadline mode. |
 | `ITreeSyncEngine` | Impl compositor | Apply a commit to the selected tree and activate the sync tree on a separate scheduler action. |
+| `ICompositorInputEngine` | Impl input dispatch | Attach to a host, test touch listeners, dispatch events and release per-host state. |
 | `ITileEngine` | Impl host | Create a manager per attachment, prepare tiles, refill work and check readiness. |
 | `ITileManager` | Impl host and tile engine | Own the resident store, bind frame resources, schedule work, handle commands and drain tasks. |
 | `ITilePriorityEngine` | Host and tile manager | Build raster and eviction queues over the selected trees. |
@@ -288,6 +290,13 @@ that implement the following contracts from `browser::compositing`.
 | `IDrawEngine` | Impl compositor | Prepare draw properties, resident tiles and viewport damage. Return the draw result to the scheduler. |
 | `IRenderPassEngine` | `DrawEngine` | Check damage, construct passes and decide how missing tiles affect this draw. |
 | `IFrameEngine` | Frame submission | Assemble metadata and return the owned `CompositorFrame` when the draw produces a frame. |
+
+For a layered display without compositor gestures, pass `None` as the third
+argument. The page can still commit scroll offsets and repaint. Document
+interaction is selected separately. To customize event routing, wrap the
+default input engine and forward `Attach`, `NoTouchHandlerAt`, `Dispatch` and
+`Detach`. Use `CompositorInputResult::Unhandled(event)` to decline an event
+before passing it to the default engine.
 
 Each `ISchedulerEngine` method borrows the live scheduler state through
 `SchedulerContext`. Return `SchedulerAction::NONE` to yield. The scheduler

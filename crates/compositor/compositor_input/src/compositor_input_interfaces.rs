@@ -4,9 +4,8 @@
 // InputHandler (cc/input/input_handler.cc) talks to LayerTreeHostImpl only
 // through this interface; LayerTreeHostImpl is its one implementation
 // (compositor_trees: the HostImplInputFacade borrow split of
-// LayerTreeHostImpl). The reverse direction, InputDelegateForCompositor
-// (compositor_input_interfaces.h:47-123), is InputHandler's own public
-// methods, which LayerTreeHostImpl calls on its bound InputHandler.
+// LayerTreeHostImpl). The reverse direction is the optional bound
+// IInputDelegateForCompositor (compositor_input_interfaces.h:47-123).
 //
 // Rust adaptations, kept one-to-one with the source call sites:
 // - The source's const/virtual split maps to `&self` / `&mut self` as the
@@ -26,6 +25,9 @@
 //   HistogramCounts, feature, ...) are the base:: / features:: services the
 //   source calls statically from input_handler.cc; LayerTreeHostImpl's
 //   injected services supply them.
+
+mod input_delegate_for_compositor;
+pub use input_delegate_for_compositor::{IInputDelegateForCompositor, IInputHandler};
 
 use crate::{
     browser_controls_state::BrowserControlsState,

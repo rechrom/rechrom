@@ -652,10 +652,8 @@
         }
 
         fn input_will_draw(&mut self) {
-            self.host.WithInputHandler(self.context, |input, runtime| {
-                if let Some(input) = input {
-                    input.WillDraw(runtime);
-                }
+            self.host.NotifyInputHandler(self.context, |input, runtime| {
+                input.WillDraw(runtime);
             });
         }
 

@@ -1,38 +1,30 @@
 //! Source: blink/platform/widget/input/input_handler_proxy.cc:61-120,
 //! 883-925,1176-1410. The proxy owns sequence disposition; cc owns scrolling.
 use super::*;
-use super::super::input_client::ScrollUpdateRoute;
-use layerize_commit::geometry::Point;
-use compositor_input::input_handler_types::ScrollInputType;
-use compositor_input::input_types::ElementId;
-use compositor_input::input_types::MainThreadHitTestReasons;
-use compositor_scheduler::TimeDelta;
 use crate::cc::input::input_handler::ScrollBeginThreadState;
 use crate::cc::input::input_handler::ScrollThread;
 use crate::cc::input::input_handler::ScrollVector;
 use crate::cc::input::scroll_state::ScrollState;
 use crate::cc::input::scroll_state_data::ScrollStateData;
 use crate::engine::ScrollPhase;
+use crate::runtime::input_client::ScrollUpdateRoute;
+use compositor_input::input_handler_types::ScrollInputType;
+use compositor_input::input_types::ElementId;
+use compositor_input::input_types::MainThreadHitTestReasons;
+use compositor_scheduler::TimeDelta;
+use layerize_commit::geometry::Point;
 
-impl EngineAssembly {
+impl InputDispatch<'_> {
     pub(super) fn GestureInput(
         &mut self,
         event: CompositorInput,
         hit_test: Option<(ElementId, MainThreadHitTestReasons)>,
-    ) -> Result<CompositorOutput, CompositorError> {
-        if self.waiting_wheel_hit_test.is_some() {
-            self.deferred_wheel_inputs.push_back((event, true));
+    ) -> Result<(), CompositorError> {
+        if self.proxy.waiting_wheel_hit_test.is_some() {
+            self.proxy.deferred_wheel_inputs.push_back((event, true));
             // InputHandlerProxy retains the original callback until the
             // pending main-thread hit test and this deferred dispatch finish.
-            return Ok(CompositorOutput {
-                frame: None,
-                did_not_produce_frame: None,
-                frame_matches_latest_commit: false,
-                input_effects: std::mem::take(&mut self.core.input_effects),
-                needs_begin_frames: self.needs_begin_frames,
-                work_pending: false,
-                main_commit_pending: self.core.HasReadyCommit(),
-            });
+            return Ok(());
         }
         let dispatch_id = match event {
             CompositorInput::ScrollGesture(gesture) => Some(gesture.dispatch_id),
@@ -41,17 +33,19 @@ impl EngineAssembly {
             _ => unreachable!(),
         };
         let query = self
+            .assembly
             .core
             .scheduler_queries
-            .Enter(self.scheduler.IsReadyToActivate());
+            .Enter(self.assembly.scheduler.IsReadyToActivate());
         let host = self
+            .assembly
             .core
             .host
             .as_mut()
             .expect("resident Host")
             .BaseMutable();
         let mut context = HostImplContext {
-            services: &mut self.core.services,
+            services: &mut self.assembly.core.services,
         };
         host.WithInputHandler(&mut context, |handler, runtime| {
             let is_fling = matches!(event, CompositorInput::ScrollGesture(gesture) if gesture.is_inertial && gesture.phase != ScrollPhase::Begin);
@@ -60,17 +54,22 @@ impl EngineAssembly {
         let mut hit_reasons = None;
         let mut transferred = false;
         let mut target_changed = false;
-        let mut active = self.active_scroll_gesture;
-        let mut pinch = self.gesture_pinch_in_progress;
+        let mut active = self.proxy.active_scroll_gesture;
+        let mut pinch = self.proxy.gesture_pinch_in_progress;
         let boundary = matches!(event, CompositorInput::ScrollGesture(gesture) if
             gesture.phase != ScrollPhase::Update
-                || (gesture.fling_step.is_some() && self.input_client.HasQueuedInput()))
-            || matches!(event, CompositorInput::TouchContact { widget_scale: Some(_), .. })
-                && self.input_client.HasQueuedInput()
+                || (gesture.fling_step.is_some() && self.proxy.input_client.HasQueuedInput()))
+            || matches!(
+                event,
+                CompositorInput::TouchContact {
+                    widget_scale: Some(_),
+                    ..
+                }
+            ) && self.proxy.input_client.HasQueuedInput()
             || matches!(event, CompositorInput::PinchGesture { .. });
         // A phase boundary cannot overtake BeginImplFrame-aligned updates.
         if boundary {
-            let pending = self.input_client.TakeQueued();
+            let pending = self.proxy.input_client.TakeQueued();
             host.WithInputHandler(&mut context, |handler, runtime| {
                 let handler = handler.expect("source bound InputHandler");
                 for update in pending {
@@ -84,20 +83,29 @@ impl EngineAssembly {
             });
         }
         let handled = match event {
-            CompositorInput::TouchContact { down, time, widget_scale } => {
+            CompositorInput::TouchContact {
+                down,
+                time,
+                widget_scale,
+            } => {
                 // Raw touch ACKs stay with the touch router. An edge contact
                 // must follow any earlier gesture awaiting a main hit test.
                 let (caught, end) = host.WithInputHandler(&mut context, |handler, runtime| {
                     let handler = handler.expect("source bound InputHandler");
-                    let end = widget_scale.filter(|s| !down && s.is_finite() && *s > 0.)
+                    let end = widget_scale
+                        .filter(|s| !down && s.is_finite() && *s > 0.)
                         .and_then(|scale| handler.HostPanEnd(runtime, scale));
                     (handler.TouchContact(runtime, down, time, widget_scale), end)
                 });
                 if let Some(end) = end {
-                    self.core.input_effects.push(CompositorInputEffect::TouchPanEnded(end));
+                    self.result
+                        .effects
+                        .push(CompositorInputEffect::TouchPanEnded(end));
                 }
                 if caught {
-                    self.core.input_effects.push(CompositorInputEffect::TouchReturnInterrupted { time });
+                    self.result
+                        .effects
+                        .push(CompositorInputEffect::TouchReturnInterrupted { time });
                 }
                 true
             }
@@ -128,16 +136,20 @@ impl EngineAssembly {
                     data.is_beginning = true;
                     data.set_current_native_scrolling_element(gesture.scroll_element_id);
                     data.main_thread_hit_tested_reasons = gesture.main_thread_hit_tested_reasons;
-                    self.input_client.BeginGestureForInput(gesture.input_type);
+                    self.proxy
+                        .input_client
+                        .BeginGestureForInput(gesture.input_type);
                     host.WithInputHandler(&mut context, |handler, runtime| {
                         let handler = handler.expect("source bound InputHandler");
                         if let Some(previous) = active.take() {
                             handler.RecordScrollEnd(runtime, previous);
                             handler.ScrollEnd(runtime, true, None);
-                        } else if self.wheel_gesture_in_progress || self.scrollbar_gesture_active {
+                        } else if self.proxy.wheel_gesture_in_progress
+                            || self.proxy.scrollbar_gesture_active
+                        {
                             handler.RecordScrollEnd(
                                 runtime,
-                                if self.scrollbar_gesture_active {
+                                if self.proxy.scrollbar_gesture_active {
                                     ScrollInputType::kScrollbar
                                 } else {
                                     ScrollInputType::kWheel
@@ -166,7 +178,8 @@ impl EngineAssembly {
                         }
                         if gesture.input_type == ScrollInputType::kTouchscreen {
                             target_changed = handler.ConfigureHostPan(
-                                runtime, gesture.host_pan.then_some(gesture.widget_scale),
+                                runtime,
+                                gesture.host_pan.then_some(gesture.widget_scale),
                             );
                         }
                         if status.thread != ScrollThread::kScrollIgnored {
@@ -206,47 +219,57 @@ impl EngineAssembly {
                     // Never coalesce its interval with a pending finger sample
                     // or run it through the drag predictor a second time.
                     let route = if gesture.fling_step.is_some() {
-                        ScrollUpdateRoute::Dispatch(compositor_input::input_handler::QueuedScrollUpdate {
-                            data,
-                            event_timestamp: gesture.event_timestamp,
-                        })
+                        ScrollUpdateRoute::Dispatch(
+                            compositor_input::input_handler::QueuedScrollUpdate {
+                                data,
+                                event_timestamp: gesture.event_timestamp,
+                            },
+                        )
                     } else if gesture.host_pan {
                         // Several touch deliveries can precede a single host
                         // pulse. An old impl deadline must not draw a prefix
                         // of that batch. Flush before contact changes above.
-                        self.input_client.QueueHostPan(compositor_input::input_handler::QueuedScrollUpdate {
-                            data,
-                            event_timestamp: gesture.event_timestamp,
-                        })
+                        self.proxy.input_client.QueueHostPan(
+                            compositor_input::input_handler::QueuedScrollUpdate {
+                                data,
+                                event_timestamp: gesture.event_timestamp,
+                            },
+                        )
                     } else {
-                        self.input_client.RouteUpdate(data, gesture.event_timestamp, || {
-                            context.services.MonotonicTimeNow()
-                        })
+                        self.proxy
+                            .input_client
+                            .RouteUpdate(data, gesture.event_timestamp, || {
+                                context.services.MonotonicTimeNow()
+                            })
                     };
                     match route {
                         ScrollUpdateRoute::Enqueue => true,
                         ScrollUpdateRoute::EnqueueAndRequestAnimation => {
                             host.WithInputHandler(&mut context, |handler, runtime| {
-                                handler.expect("source bound InputHandler").SetNeedsAnimateInput(runtime)
+                                handler
+                                    .expect("source bound InputHandler")
+                                    .SetNeedsAnimateInput(runtime)
                             });
                             true
                         }
-                        ScrollUpdateRoute::Dispatch(update) => host.WithInputHandler(&mut context, |handler, runtime| {
-                            let handler = handler.expect("source bound InputHandler");
-                            let (result, transfer) = handler.ScrollUpdateWithFlingStep(
-                                runtime,
-                                ScrollState::new(update.data),
-                                TimeDelta::default(),
-                                update.event_timestamp,
-                                gesture.fling_step,
-                            );
-                            transferred = transfer;
-                            if result.hit_snap_constraint {
-                                handler.ScrollEnd(runtime, true, None);
-                                active = None;
-                            }
-                            result.did_scroll
-                        }),
+                        ScrollUpdateRoute::Dispatch(update) => {
+                            host.WithInputHandler(&mut context, |handler, runtime| {
+                                let handler = handler.expect("source bound InputHandler");
+                                let (result, transfer) = handler.ScrollUpdateWithFlingStep(
+                                    runtime,
+                                    ScrollState::new(update.data),
+                                    TimeDelta::default(),
+                                    update.event_timestamp,
+                                    gesture.fling_step,
+                                );
+                                transferred = transfer;
+                                if result.hit_snap_constraint {
+                                    handler.ScrollEnd(runtime, true, None);
+                                    active = None;
+                                }
+                                result.did_scroll
+                            })
+                        }
                     }
                 } else if gesture.phase == ScrollPhase::End && active == Some(gesture.input_type) {
                     host.WithInputHandler(&mut context, |handler, runtime| {
@@ -310,12 +333,12 @@ impl EngineAssembly {
             }
             _ => unreachable!(),
         };
-        self.active_scroll_gesture = active;
-        self.gesture_pinch_in_progress = pinch;
+        self.proxy.active_scroll_gesture = active;
+        self.proxy.gesture_pinch_in_progress = pinch;
         if matches!(event, CompositorInput::ScrollGesture(gesture) if gesture.phase == ScrollPhase::Begin)
         {
-            self.wheel_gesture_in_progress = false;
-            self.scrollbar_gesture_active = false;
+            self.proxy.wheel_gesture_in_progress = false;
+            self.proxy.scrollbar_gesture_active = false;
         }
         drop(query);
         if let Some(reasons) = hit_reasons {
@@ -324,44 +347,31 @@ impl EngineAssembly {
             };
             let request =
                 self.RetainWheelInput(event, PendingWheelStage::MainThreadHitTest(reasons));
-            self.waiting_wheel_hit_test = Some(request);
-            self.core
-                .input_effects
+            self.proxy.waiting_wheel_hit_test = Some(request);
+            self.result
+                .effects
                 .push(CompositorInputEffect::WheelRequiresMainThreadHitTest {
                     request,
                     position: gesture.position,
                 });
         } else if let Some(dispatch_id) = dispatch_id {
-            self.core
-                .input_effects
+            self.result
+                .effects
                 .push(CompositorInputEffect::GestureDisposition {
                     dispatch_id,
                     handled,
                 });
             if target_changed {
-                self.core.input_effects.push(CompositorInputEffect::TouchTargetChanged);
+                self.result
+                    .effects
+                    .push(CompositorInputEffect::TouchTargetChanged);
             }
             if transferred {
-                self.core.input_effects.push(
-                    CompositorInputEffect::TouchFlingTransferred { dispatch_id },
-                );
+                self.result
+                    .effects
+                    .push(CompositorInputEffect::TouchFlingTransferred { dispatch_id });
             }
         }
-        while let Some(effect) = self.lifecycle.Pop() {
-            self.Lifecycle(effect)?;
-        }
-        if let Some(error) = self.core.failure.take() {
-            return Err(error);
-        }
-        let effects = std::mem::take(&mut self.core.input_effects);
-        Ok(CompositorOutput {
-            frame: None,
-            did_not_produce_frame: None,
-            frame_matches_latest_commit: false,
-            input_effects: effects,
-            needs_begin_frames: true,
-            work_pending: true,
-            main_commit_pending: self.core.HasReadyCommit(),
-        })
+        self.FlushLifecycle()
     }
 }

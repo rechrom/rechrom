@@ -594,7 +594,7 @@ pub struct LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.h:1094.
     pub settings_: LayerTreeSettings,
     // Source: cc/trees/layer_tree_host_impl.h:1092.
-    pub input_delegate_: Option<Box<crate::cc::input::input_handler::InputHandler>>,
+    pub input_delegate_: Option<Box<BoundInputHandler>>,
     // Source: cc/trees/layer_tree_host_impl.h:952.
     current_begin_frame_tracker_: BeginFrameTracker,
     // Source: cc/trees/layer_tree_host_impl.h:950.
@@ -1015,12 +1015,12 @@ impl LayerTreeHostImpl {
         TaskRunnerForHost(self.task_runner_provider_, context.services)
     }
     // Source: cc/trees/layer_tree_host_impl.cc:776-786.
-    pub fn GetInputHandler(&self) -> &crate::cc::input::input_handler::InputHandler {
+    pub fn GetInputHandler(&self) -> &BoundInputHandler {
         self.input_delegate_.as_deref().expect(
             "Requested InputHandler when one wasn't bound. Call BindToInputHandler to bind to one",
         )
     }
-    pub fn GetInputHandlerMut(&mut self) -> &mut crate::cc::input::input_handler::InputHandler {
+    pub fn GetInputHandlerMut(&mut self) -> &mut BoundInputHandler {
         self.input_delegate_.as_deref_mut().expect(
             "Requested InputHandler when one wasn't bound. Call BindToInputHandler to bind to one",
         )
@@ -1982,15 +1982,13 @@ impl LayerTreeHostImpl {
         context: &mut HostImplContext<'_>,
     ) -> Box<CompositorCommitData> {
         let mut commit_data = Box::new(CompositorCommitData::default());
-        self.WithInputHandler(context, |input, host| {
-            if let Some(input) = input {
-                input.ProcessCommitDeltas(
-                    host,
-                    &mut commit_data,
-                    main_thread_mutator_host,
-                    next_bmf,
-                );
-            }
+        self.NotifyInputHandler(context, |input, host| {
+            input.ProcessCommitDeltas(
+                host,
+                &mut commit_data,
+                main_thread_mutator_host,
+                next_bmf,
+            );
         });
         self.CollectScrollbarUpdatesForCommit(&mut commit_data);
         if let Some(controller) = self.image_animation_controller_.as_mut() {
@@ -2007,9 +2005,10 @@ impl LayerTreeHostImpl {
         // Source forwarding: LayerTreeImpl::PinchGestureActive immediately
         // queries this owner, so no current-tree alias is required.
         commit_data.is_pinch_gesture_active = self.IsPinchGestureActive();
-        commit_data.is_scroll_active = self.WithInputHandler(context, |input, host| {
-            input.is_some_and(|input| input.IsCurrentlyScrolling(host))
-        });
+        commit_data.is_scroll_active = self.input_delegate_.is_some()
+            && self.WithInputHandler(context, |input, host| {
+                input.is_some_and(|input| input.IsCurrentlyScrolling(host))
+            });
         // Source pointer-to-bool conversion passes whether next BMF is supplied.
         commit_data.top_controls_delta = self
             .active_tree_
@@ -3680,7 +3679,7 @@ impl LayerTreeHostImpl {
         args: &BeginFrameArgs,
         context: &mut HostImplContext<'_>,
     ) -> bool {
-        if !self.settings_.single_thread_proxy_scheduler {
+        if self.input_delegate_.is_some() && !self.settings_.single_thread_proxy_scheduler {
             let waiting = self.WithInputHandler(context, |input, host| {
                 input.is_some_and(|input| {
                     // cc/trees/layer_tree_host_impl.cc:3627-3632. A host
@@ -3742,10 +3741,8 @@ impl LayerTreeHostImpl {
         if self.is_likely_to_require_a_draw_ {
             self.SetNeedsRedraw(true, false, context);
         }
-        self.WithInputHandler(context, |input, host| {
-            if let Some(input) = input {
-                input.WillBeginImplFrame(host, args);
-            }
+        self.NotifyInputHandler(context, |input, host| {
+            input.WillBeginImplFrame(host, args);
         });
         if !self.settings_.trees_in_viz_in_viz_process
             || self
@@ -3842,12 +3839,7 @@ impl LayerTreeHostImpl {
     }
     // Source: cc/trees/layer_tree_host_impl.cc:3766-3771.
     pub fn OnBeginImplFrameDeadline(&mut self, context: &mut HostImplContext<'_>) {
-        if self.input_delegate_.is_none() {
-            return;
-        }
-        self.WithInputHandler(context, |input, host| {
-            input.unwrap().OnBeginImplFrameDeadline(host)
-        });
+        self.NotifyInputHandler(context, |input, host| input.OnBeginImplFrameDeadline(host));
     }
     // Source: cc/trees/layer_tree_host_impl.cc:3773-3778.
     pub fn SynchronouslyInitializeAllTiles(&mut self, context: &mut HostImplContext<'_>) {
@@ -4371,7 +4363,7 @@ pub struct HostImplRuntimeParts<'a> {
     pub recycle_tree_: &'a mut Option<Box<LayerTreeImpl>>,
     pub pending_tree_: &'a mut Option<Box<LayerTreeImpl>>,
     pub active_tree_: &'a mut Option<Box<LayerTreeImpl>>,
-    pub input_delegate_: &'a mut Option<Box<crate::cc::input::input_handler::InputHandler>>,
+    pub input_delegate_: &'a mut Option<Box<BoundInputHandler>>,
 }
 
 impl LayerTreeHostImpl {
@@ -4656,7 +4648,7 @@ pub struct HostImplTreeHostFacade<'a, 'c> {
     pub active_tree_: HostImplTreeSlot<'a>,
     pub pending_tree_: HostImplTreeSlot<'a>,
     pub recycle_tree_: HostImplTreeSlot<'a>,
-    pub input_delegate_: &'a mut Option<Box<crate::cc::input::input_handler::InputHandler>>,
+    pub input_delegate_: &'a mut Option<Box<BoundInputHandler>>,
     pub browser_controls_offset_manager_: HostImplControlsSlot<'a>,
     pub scrollbar_animation_controllers_:
         &'a mut HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
@@ -4869,10 +4861,24 @@ impl LayerTreeHostImpl {
             crate::cc::trees::layer_tree_impl::LayerTreeContext { host: &mut host };
         callback(active, pending, &mut child_context)
     }
+    // A display-only host has no handler. Avoid projecting all three trees,
+    // the viewport and animation state for a notification with no receiver.
+    pub(super) fn NotifyInputHandler(
+        &mut self,
+        context: &mut HostImplContext<'_>,
+        notify: impl FnOnce(&mut InputDelegate, &mut HostImplInputFacade<'_>),
+    ) {
+        if self.input_delegate_.is_some() {
+            self.WithInputHandler(context, |input, host| {
+                notify(input.expect("resident input delegate"), host)
+            });
+        }
+    }
+
     pub fn WithInputHandler<SkRegion>(
         &mut self,
         context: &mut HostImplContext<'_>,
-        callback: impl FnOnce(Option<&mut crate::cc::input::input_handler::InputHandler>, &mut HostImplInputFacade<'_>) -> SkRegion,
+        callback: impl FnOnce(Option<&mut BoundInputHandler>, &mut HostImplInputFacade<'_>) -> SkRegion,
     ) -> SkRegion {
         self.WithInputHandlerAndAnimation(context, None, callback)
     }
@@ -4880,7 +4886,7 @@ impl LayerTreeHostImpl {
         &'a mut self,
         context: &'a mut HostImplContext<'_>,
         selected: Option<&'a mut dyn layerize_commit::mutator_host::ScrollAnimationReentry>,
-        callback: impl FnOnce(Option<&mut crate::cc::input::input_handler::InputHandler>, &mut HostImplInputFacade<'_>) -> SkRegion,
+        callback: impl FnOnce(Option<&mut BoundInputHandler>, &mut HostImplInputFacade<'_>) -> SkRegion,
     ) -> SkRegion {
         let HostImplRuntimeParts {
             core,
@@ -5184,10 +5190,8 @@ impl crate::tree_sync::activation::ActivationSteps
     }
 
     fn notify_input_tree_activated(&mut self) {
-        self.host.WithInputHandler(self.context, |input, host| {
-            if let Some(input) = input {
-                input.DidActivatePendingTree(host);
-            }
+        self.host.NotifyInputHandler(self.context, |input, host| {
+            input.DidActivatePendingTree(host);
         });
     }
 
@@ -5588,21 +5592,15 @@ impl LayerTreeHostImpl {
         let mut did_animate = false;
         // TODO(bokan): This should return did_animate, see the source TODO in
         // ElasticOverscrollController::Animate, crbug.com/551138.
-        self.WithInputHandler(context, |input, runtime| {
-            if let Some(input) = input {
-                input.TickAnimations(runtime, monotonic_time);
-            }
+        self.NotifyInputHandler(context, |input, runtime| {
+            input.TickAnimations(runtime, monotonic_time);
         });
         did_animate |= self.AnimatePageScale(monotonic_time, context);
         did_animate |= self.AnimateLayers(monotonic_time, true, context);
         did_animate |= self.AnimateScrollbars(monotonic_time, context);
         did_animate |= self.AnimateBrowserControls(monotonic_time, context);
         if did_animate {
-            if self.input_delegate_.is_some() {
-                self.WithInputHandler(context, |input, host| {
-                    input.unwrap().RootLayerStateMayHaveChanged(host)
-                });
-            }
+            self.NotifyInputHandler(context, |input, host| input.RootLayerStateMayHaveChanged(host));
             self.SetNeedsRedraw(true, false, context);
         }
     }
@@ -7119,7 +7117,7 @@ impl HostImplTreeHostFacade<'_, '_> {
             ..
         } = self;
         macro_rules! invoke {
-            ($input_controller:expr,$input_view:expr) => {{
+            ($input_registration:expr,$input_view:expr) => {{
                 let fields = crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureFields {
                     owner_id: *core.owner_id_,
                     selected_id: selected,
@@ -7156,7 +7154,7 @@ impl HostImplTreeHostFacade<'_, '_> {
                             alive: Arc::downgrade(core.weak_factory_),
                         },
                         settings: core.settings_,
-                        input_controller: $input_controller,
+                        input_registration: $input_registration,
                         controllers: scrollbar_animation_controllers_,
                         flashed: core.flashed_scrollbars_,
                         previously_visible: core.previously_visible_scrollable_elements_,
@@ -7167,7 +7165,8 @@ impl HostImplTreeHostFacade<'_, '_> {
             }};
         }
         if let Some(input) = input_delegate_.as_deref_mut() {
-            input.WithRegistrationAndView(|controller, view| invoke!(Some(controller), Some(view)))
+            let (controller, view) = input.RegistrationAndView();
+            invoke!(Some(controller), Some(view))
         } else {
             invoke!(None, None)
         }
@@ -8112,7 +8111,7 @@ fn RemoveUnregisteredScrollbarStateAfterQueryForHost(
 }
 // Source: cc/trees/layer_tree_host_impl.cc:5410-5416.
 fn NotifyRegisteredScrollbarForHost(
-    input: Option<&mut crate::cc::input::input_handler::InputHandler>,
+    input: Option<&mut BoundInputHandler>,
     mutator: &mut crate::runtime::input::MutatorHost,
     owner: HostImplWeak,
     element: ElementId,
@@ -8125,12 +8124,13 @@ fn NotifyRegisteredScrollbarForHost(
             mutator,
             context,
         };
-        input.DidRegisterScrollbarWithHost(&mut client, element, orientation);
+        let (registration, _) = input.RegistrationAndView();
+        registration.DidRegisterScrollbar(&mut client, element, orientation);
     }
 }
 // Source: cc/trees/layer_tree_host_impl.cc:5427-5430.
 fn NotifyUnregisteredScrollbarForHost(
-    input: Option<&mut crate::cc::input::input_handler::InputHandler>,
+    input: Option<&mut BoundInputHandler>,
     mutator: &mut crate::runtime::input::MutatorHost,
     owner: HostImplWeak,
     element: ElementId,
@@ -8143,7 +8143,8 @@ fn NotifyUnregisteredScrollbarForHost(
             mutator,
             context,
         };
-        input.DidUnregisterScrollbarWithHost(&mut client, element, orientation);
+        let (registration, _) = input.RegistrationAndView();
+        registration.DidUnregisterScrollbar(&mut client, element, orientation);
     }
 }
 
@@ -8355,6 +8356,11 @@ impl HostImplTreeSlot<'_> {
 mod input_host;
 
 mod compositor_delegate_for_input;
+
+// One owned handler, lent against a fresh HostImplInputFacade for each call.
+use compositor_input::compositor_input_interfaces::{IInputDelegateForCompositor, IInputHandler};
+pub type BoundInputHandler = dyn for<'a> IInputHandler<HostImplInputFacade<'a>>;
+type InputDelegate = dyn for<'a> IInputDelegateForCompositor<HostImplInputFacade<'a>>;
 
 // Source: cc/trees/layer_tree_impl.cc:1849-1958,1960-1985,2750-2752,
 // 2788-2790,2826-2828,3043-3045. This temporary draw host holds only the
@@ -8812,7 +8818,7 @@ impl compositor_input::scrollbar_controller_boundary::ScrollbarRegistrationHost
 impl HostPictureRegistration<'_> {
     // Source: cc/trees/layer_tree_host_impl.cc:5410-5416.
     pub fn DidRegisterScrollbarLayer(&mut self, id: ElementId, orientation: ScrollbarOrientation) {
-        if let Some(input) = self.0.input_controller.as_deref_mut() {
+        if let Some(input) = self.0.input_registration.as_deref_mut() {
             let mut effects = HostPictureRegistrationEffects {
                 owner: self.0.owner.clone(),
                 mutator: self.0.mutator,
@@ -8837,7 +8843,7 @@ impl HostPictureRegistration<'_> {
             self.0.accumulated,
             id,
         );
-        if let Some(input) = self.0.input_controller.as_deref_mut() {
+        if let Some(input) = self.0.input_registration.as_deref_mut() {
             let mut effects = HostPictureRegistrationEffects {
                 owner: self.0.owner.clone(),
                 mutator: self.0.mutator,
@@ -9629,7 +9635,7 @@ pub fn WithHostLayerContextParts(fields:crate::cc::trees::layer_tree_host_impl::
                 crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureRegistrationFields {
                     owner: registration.owner.clone(),
                     settings: registration.settings,
-                    input_controller: registration.input_controller.as_deref_mut(),
+                    input_registration: registration.input_registration.as_deref_mut(),
                     controllers: registration.controllers,
                     flashed: registration.flashed,
                     previously_visible: registration.previously_visible,
@@ -10231,10 +10237,8 @@ impl LayerTreeHostImpl {
         assert!(owner
             .alive
             .ptr_eq(&std::sync::Arc::downgrade(&self.weak_factory_)));
-        self.WithInputHandler(context, |input, host| {
-            if let Some(input) = input {
-                input.RunAutoscrollTask(task, host);
-            }
+        self.NotifyInputHandler(context, |input, host| {
+            input.RunAutoscrollTask(task, host);
         });
     }
     /// Source: cc/trees/image_animation_controller.cc:612-616. Borrow only
@@ -10497,26 +10501,6 @@ impl LayerTreeHostImpl {
             };
             client.ClientHandleRemovedScrollAnimatingElements(owner, active, &mut target);
         });
-    }
-}
-
-// Source: cc/input/input_handler.cc:101-107; cc/trees/layer_tree_host_impl.cc:4982-4986.
-// The actual canonical InputHandler is constructed against the live field
-// facade, then moved once into the native delegate slot after that borrow ends.
-impl LayerTreeHostImpl {
-    pub fn CreateInputHandler(
-        &mut self,
-        c: &mut HostImplContext<'_>,
-    ) -> compositor_input::input_handler::InputHandlerWeak {
-        assert!(
-            self.input_delegate_.is_none(),
-            "one canonical input owner per Host"
-        );
-        let (input, weak) = self.WithInputRuntime(c, |host| {
-            crate::cc::input::input_handler::InputHandler::CreateUnbound(host)
-        });
-        self.BindToInputHandler(input);
-        weak
     }
 }
 

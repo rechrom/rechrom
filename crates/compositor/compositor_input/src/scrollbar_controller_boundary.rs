@@ -76,6 +76,24 @@ impl PartialEq for AutoscrollTask {
     }
 }
 impl Eq for AutoscrollTask {}
+// Kept: cc::InputDelegateForCompositor's two scrollbar notifications
+// (cc/input/input_handler.cc:1467-1475). Host picture registration needs
+// them while the same handler's scroll state is borrowed for tree reads.
+pub trait IScrollbarRegistration {
+    fn DidRegisterScrollbar(
+        &mut self,
+        host: &mut dyn ScrollbarRegistrationHost,
+        id: ElementId,
+        orientation: ScrollbarOrientation,
+    );
+    fn DidUnregisterScrollbar(
+        &mut self,
+        host: &mut dyn ScrollbarRegistrationHost,
+        id: ElementId,
+        orientation: ScrollbarOrientation,
+    );
+}
+
 /// Registration only schedules the canonical autoscroll continuation or aborts
 /// its native animation. It cannot query viewport/tree/input state.
 /// Source callers: cc/input/scrollbar_controller.cc:147-158,482-506.

@@ -117,6 +117,7 @@ pub(crate) fn CreateImpl(
     to_main: layerize_commit::proxy::ProxyTaskQueue<crate::engine::ImplToMainTask>,
     scheduler_engine: std::rc::Rc<dyn crate::frame::ISchedulerEngine>,
     tile_engine: std::rc::Rc<dyn crate::frame::ITileEngine>,
+    input: Option<&mut (dyn crate::input::ICompositorInputEngine + 'static)>,
     engines: crate::engine::ImplEngines,
 ) -> Result<super::engine_assembly::EngineAssembly, CompositorError> {
     if init.config.thread {
@@ -336,17 +337,21 @@ pub(crate) fn CreateImpl(
         image_worker_task_runner,
         scheduling_delegate: HostImplSchedulingDelegateId(owner),
     };
-    let input_client = Arc::new(super::input_client::QueuedInputHandlerClient::default());
     let mut core = EngineCore::new(
         services,
         init,
         lifecycle,
         queries,
         sink,
-        input_client.clone(),
         engines,
     )?;
     core.proxy_impl = super::proxy_impl::ProxyImpl::new(to_main);
+    if let Some(input) = input {
+        input.Attach(crate::input::CompositorInputInit {
+            host: core.host.as_mut().expect("new impl host").BaseMutable(),
+            services: &mut core.services,
+        });
+    }
     let assembly = super::engine_assembly::EngineAssembly::new(
         core,
         scheduler_engine,
@@ -358,7 +363,6 @@ pub(crate) fn CreateImpl(
         scheduler_effects,
         capabilities.resource_effects.clone(),
         capabilities.latency_monitors.clone(),
-        input_client,
     )?;
     Ok(assembly)
 }

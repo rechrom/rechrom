@@ -36,8 +36,14 @@ pub use layout::{lifecycle::ILayoutEngine, LayoutEngine};
 pub use paint::{queries::IPaintEngine, PaintEngine};
 pub use layerize::host::{ILayerizeEngine, LayerizeEngine};
 pub use compositor::{output::IImplCompositorEngine, CompositorEngine as ImplCompositorEngine};
-/// Scheduling, tree synchronization, tile and drawing components for an externally assembled ImplCompositorEngine.
+/// Input, scheduling, tree synchronization, tile and drawing components for ImplCompositorEngine.
 pub mod compositing {
+    pub use compositor::input::{
+        CompositorInput, CompositorInputContext, CompositorInputEngine, CompositorInputInit,
+        CompositorInputResult, CompositorScrollGesture, ICompositorInputEngine, ScrollInputType,
+        ScrollPhase,
+    };
+    pub use compositor::output::{CompositorError, CompositorInputEffect};
     pub use compositor::frame::{
         ActivationContext, BeginImplFrameDeadlineMode, BeginImplFrameState, CommitContext,
         CompositorFrame, CompositorFrameMetadata,
