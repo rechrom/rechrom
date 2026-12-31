@@ -212,7 +212,10 @@ pub use network_transport::{
 };
 
 #[derive(Clone, Debug)]
-pub struct NetworkTransport(pub(super) Arc<dyn Factory>);
+pub struct NetworkTransport {
+    factory: Arc<dyn Factory>,
+    websocket: Option<Arc<dyn crate::websocket::WebSocketTransport>>,
+}
 
 pub(super) trait Factory: std::fmt::Debug + Send + Sync {
     fn client(&self, options: HTTPTransportOptions) -> io::Result<Arc<dyn Client>>;
@@ -227,15 +230,30 @@ pub(super) trait Factory: std::fmt::Debug + Send + Sync {
 }
 
 impl NetworkTransport {
+    pub(super) fn new(backend: Arc<dyn Factory>) -> Self {
+        Self { factory: backend, websocket: None }
+    }
+
+    /// Override just the message transport. HTTP policy and the choice of
+    /// HTTP backend stay intact. Without this explicit opt-in, the native
+    /// backend uses its own framing and HTTP-only embedders reject sockets.
+    pub fn with_websocket(mut self, transport: Arc<dyn crate::websocket::WebSocketTransport>) -> Self {
+        self.websocket = Some(transport);
+        self
+    }
+
     pub(super) fn credentials(&self) -> bool {
-        self.0.credentials()
+        self.factory.credentials()
     }
     pub(crate) fn websocket(
         &self,
         r: crate::websocket::WebSocketRequest,
         options: &HTTPTransportOptions,
     ) -> io::Result<crate::websocket::WebSocketChannel> {
-        self.0.websocket(r, options)
+        match &self.websocket {
+            Some(transport) => transport.connect(r).map(crate::websocket::WebSocketChannel),
+            None => self.factory.websocket(r, options),
+        }
     }
 }
 
@@ -257,8 +275,8 @@ impl HTTPRequestTransport {
                 "invalid HTTP limits",
             ));
         }
-        let backend = options.backend.clone();
-        backend.0.client(options).map(Self)
+        let backend = options.backend.factory.clone();
+        backend.client(options).map(Self)
     }
     pub fn Start(
         &mut self,

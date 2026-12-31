@@ -665,7 +665,7 @@ impl HTTPRequestOperation for HTTPRequest {
 struct Pooled(Arc<dyn HTTPPoolProvider>);
 impl super::NetworkTransport {
     pub fn pooled(provider: Arc<dyn HTTPPoolProvider>) -> Self {
-        Self(Arc::new(Pooled(provider)))
+        Self::new(Arc::new(Pooled(provider)))
     }
 }
 impl super::transport::Factory for Pooled {

@@ -91,6 +91,13 @@ pub enum WebSocketEvent {
 #[cfg(not(target_family = "wasm"))]
 pub(crate) mod native;
 
+/// Message-level host service (services/network/websocket.cc). The provider
+/// owns RFC 6455 framing and TLS. It must isolate guest connections from
+/// any ambient credentials of the embedder.
+pub trait WebSocketTransport: std::fmt::Debug + Send + Sync {
+    fn connect(&self, request: WebSocketRequest) -> io::Result<Box<dyn WebSocketConnection>>;
+}
+
 pub trait WebSocketConnection: Send + Sync {
     fn Send(&self, message: WebSocketSend);
     fn Poll(&self) -> Option<WebSocketEvent>;
@@ -98,7 +105,7 @@ pub trait WebSocketConnection: Send + Sync {
     fn SetWakeCallback(&self, callback: URLWakeCallback);
 }
 
-pub struct WebSocketChannel(Box<dyn WebSocketConnection>);
+pub struct WebSocketChannel(pub(crate) Box<dyn WebSocketConnection>);
 impl WebSocketChannel {
     pub fn Send(&self, message: WebSocketSend) {
         self.0.Send(message)

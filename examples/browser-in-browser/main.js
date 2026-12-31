@@ -18,6 +18,7 @@ try {
   const browser = await createBrowser({
     canvas: document.querySelector('canvas'),
     transport,
+    webSocketTransport: transport?.webSocketTransport,
     url: transport?.url ?? new URL('./welcome.html', location.href).href,
     onFirstFrame() { if (!failed) status.hidden = true; },
     onTitle(title) { document.title = title || 'Rechrom'; },

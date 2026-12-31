@@ -30,6 +30,7 @@ struct Browser {
     window: CanvasWindow,
     messages: mpsc::Receiver<UserEvent>,
     fetch: Fetch,
+    sockets: platform_web::WebSockets,
     #[cfg(feature = "memory-panel")]
     memory_panel: Option<(u32, browser_app::MountedPage)>,
 }
@@ -125,11 +126,19 @@ impl Browser {
         let fetch = Fetch::new(allocator.child("Fetch"));
         let output_allocator = allocator.child("Canvas");
         let wire = Arc::new(fetch.clone());
-        let http = match transport.as_str() {
+        let sockets = platform_web::WebSockets::default();
+        let (transport, enable_sockets) = match transport.strip_suffix("+ws") {
+            Some(http) => (http, true),
+            None => (transport.as_str(), false),
+        };
+        let mut http = match transport {
             "fetch" => platform::NetworkTransport::same_origin(origin, wire)?,
             "http" => platform::NetworkTransport::http(wire),
             _ => return Err(io::ErrorKind::InvalidInput.into()),
         };
+        if enable_sockets {
+            http = http.with_websocket(Arc::new(sockets.clone()));
+        }
         let mut context_options = platform_web::options(http, cores, navigator, pointers, maximum_pages);
         // The standard Web build keeps the selected IDL families, including
         // HTML media. The full preset additionally installs guest services.
@@ -250,6 +259,7 @@ impl Browser {
             window,
             messages,
             fetch,
+            sockets,
             #[cfg(feature = "memory-panel")]
             memory_panel: None,
         })
@@ -497,6 +507,10 @@ pub extern "C" fn ime(editor: u32, sequence: u32, kind: u8, start: usize, end: u
         _ => return,
     };
     dispatch(|b| b.window.ime(editor, sequence, command))
+}
+#[no_mangle]
+pub extern "C" fn socket_event(id: u32, kind: u32, code: u32) {
+    dispatch(|b| INPUT.with_borrow(|data| b.sockets.receive(id, kind, code, data)))
 }
 #[no_mangle]
 pub extern "C" fn resource(id: u32, kind: u32) {

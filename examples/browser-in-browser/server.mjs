@@ -13,6 +13,7 @@ const { values } = parseArgs({ options: {
   port: { type: 'string', default: '8080' },
   url: { type: 'string' },
   'allow-origin': { type: 'string', multiple: true, default: [] },
+  'allow-socket': { type: 'string', multiple: true, default: [] },
   diagnostics: { type: 'boolean', default: false },
   'public-origin': { type: 'string' },
 } });
@@ -75,7 +76,15 @@ if (values.diagnostics) {
   subscribe('rechrom.relay.exchange', report);
   subscribe('rechrom.relay.rejection', report);
 }
-const relay = createRelay({ url, origins });
+const sockets = new Set(values['allow-socket']);
+for (const value of sockets) {
+  const entry = allowed(value, true);
+  if (publicOrigin || !origins.has(value) ||
+      (entry.protocol !== 'https:' && entry.hostname !== '127.0.0.1'))
+    throw new Error('Sockets require a local server and an approved HTTPS or loopback origin');
+}
+const installSockets = sockets.size && (await import('./websocket-relay.mjs')).installSockets;
+const relay = createRelay({ url, origins, sockets: Boolean(sockets.size) });
 // The static server keeps the default Fetch transport at the same URL.
 const home = readFileSync(resolve(site, 'index.html'), 'utf8')
   .replace('data-transport="fetch"', 'data-transport="proxy"');
@@ -112,6 +121,7 @@ server.maxConnections = 1024;
 const address = await listen(server, Number(values.port));
 const origin = publicOrigin ?? address;
 const host = new URL(origin).host;
+if (installSockets) installSockets(server, relay, origin, sockets);
 console.log(`Rechrom Web demo listening at ${address}\nOpen ${origin}/`);
 function stop() {
   server.close();

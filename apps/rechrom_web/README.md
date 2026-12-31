@@ -1093,6 +1093,36 @@ The Rust entry point uses `NetworkTransport::http` with the injected adapter.
 The [Node relay example](../../examples/browser-in-browser/README.md#node-relay)
 implements the JS interface without adding a server dependency to this package.
 
+### Optional WebSocket transport
+
+HTTP and WebSocket are independent capabilities of a browser instance.
+A Rust embedder can use `NetworkTransport::http(http).with_websocket(ws)`
+where the providers are `Arc<dyn HTTPTransport>` and
+`Arc<dyn WebSocketTransport>`. Omitting the override preserves the selected
+backend's behavior. Native networking runs its own WebSocket handshake and
+framing. The Web host provides complete messages. Web pages in both cases
+use the same DOM WebSocket implementation.
+
+With the Web SDK, pass `webSocketTransport` to `createBrowser` alongside
+the usual HTTP `transport`. The socket adapter may also be used with the
+default HTTP loader. Its `connect({ url, origin, protocols }, events)`
+method returns a connection synchronously. The request contains the guest
+page's serialized origin, the WebSocket URL and the requested subprotocols.
+
+- The connection implements `send(stringOrUint8Array)`, `close(code, reason)`
+  and `dispose()`. Code 1005 indicates that the peer should receive no
+  status code. Disposal releases any pending connection and listeners.
+- Call `events.open(protocol, extensions)` after a successful handshake,
+  `events.message(textOrBytes)` once per complete message and
+  `events.consumed(byteCount)` when queued output drains. Count UTF-8 bytes
+  for text. Report a terminal result with `events.close(clean, code, reason)`
+  or `events.error()`. The host bridge ignores events after disposal.
+- An adapter controls network access. Restrict destinations, validate the
+  initiating origin and keep the embedding browser's credentials isolated.
+  A browser's built-in WebSocket chooses its own Origin and cookies. The
+  [local example](../../examples/browser-in-browser/README.md#optional-websocket-relay)
+  uses a dedicated loopback adapter and anonymous upstream sockets.
+
 ## Host boundary
 
 Each instance shares one WebAssembly memory among its own workers. One worker

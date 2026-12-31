@@ -186,8 +186,33 @@ The process defaults to 512 sessions, 32 outstanding exchanges per session
 and 192 overall, including work queued by the agents. Saturation returns
 429 or 503. Each protocol has up to 128 sockets with 64 per origin and 8
 idle sockets per origin. Requests have a 45-second absolute deadline,
-8 MiB upload limit and 32 KiB encoded metadata limit. This example supports
-HTTP(S), with no CONNECT, protocol upgrades or WebSocket tunneling.
+8 MiB upload limit and 32 KiB encoded metadata limit. The HTTP exchange endpoint rejects
+CONNECT and protocol upgrades.
+
+### Optional WebSocket relay
+
+Install the example's pinned `ws` dependency with
+`npm ci --ignore-scripts --prefix examples/browser-in-browser`. Enable a
+specific socket origin separately from HTTP. A public teaching sheet
+linked by [its author](https://bbs.wps.cn/topic/101686) is one example.
+
+```sh
+node examples/browser-in-browser/kdocs-check.mjs --allow-socket https://www.kdocs.cn
+```
+
+Paste the public sheet URL in the guest address bar once the browser is
+ready. A viewing link can expire or change permissions. Only the local
+server accepts `--allow-socket`. The named HTTPS origin must already be
+allowed for HTTP. Loopback fixtures may use HTTP on 127.0.0.1. Each socket
+requires a live browser lease and a matching guest page origin. Sessions
+share the existing request cap. The relay limits each message to 8 MiB,
+does not follow redirects or forward any cookies, and closes sockets on
+lease expiry. It provides no raw TCP tunnel.
+
+For local tests, run `node --test examples/browser-in-browser/*.test.mjs`
+and `python3 apps/rechrom_web/tests/websocket.py`. The Python test needs
+aiohttp, Playwright, Chromium and a built standard example. Set `CHROMIUM`
+to the host executable if needed.
 
 ### Hosting
 
@@ -227,4 +252,5 @@ shared document, paste its HTTPS link into the guest address bar. Other
 document hosts and regional CDNs may require explicit HTTPS origins via
 `--allow-origin`. Never enable arbitrary destinations or allow local desktop
 bridge ports. The service can require verification or refuse a request.
-The relay does not support WebSockets, so collaborative editing is unverified.
+The optional socket relay has been tested for anonymous viewing. Access to
+private sheets and collaborative editing remain unverified.

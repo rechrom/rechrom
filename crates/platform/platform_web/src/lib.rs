@@ -8,6 +8,8 @@ mod clock;
 mod script_runtime;
 pub use script_runtime::WebScriptRuntimeProvider;
 mod fetch;
+mod sockets;
+pub use sockets::WebSockets;
 mod fonts;
 pub use fonts::WebFontProvider;
 mod images;

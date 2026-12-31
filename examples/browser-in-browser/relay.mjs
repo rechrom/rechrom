@@ -114,7 +114,7 @@ function forwardHead(upstream, res, method) {
 }
 
 export function createRelay({ url, origins, ttlMs = 90_000, requestMs = 45_000,
-  maxSessions = 512, maxInFlight = 192, perSession = 32, now = () => performance.now() }) {
+  sockets = false, maxSessions = 512, maxInFlight = 192, perSession = 32, now = () => performance.now() }) {
   const pool = { keepAlive: true, maxSockets: 64, maxTotalSockets: 128,
     maxFreeSockets: 8, scheduling: 'lifo', timeout: 15_000 };
   // Custom pools otherwise ignore Node's opt-in --use-env-proxy setting.
@@ -216,7 +216,7 @@ export function createRelay({ url, origins, ttlMs = 90_000, requestMs = 45_000,
       const token = randomBytes(32).toString('base64url');
       sessions.set(token, { until: now() + ttlMs, pending: new Set() });
       res.writeHead(201, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-      return res.end(JSON.stringify({ url, token, ttlMs }));
+      return res.end(JSON.stringify({ url, token, ttlMs, ...(sockets && { sockets: true }) }));
     }
     const token = req.headers['x-rechrom-session'];
     const session = sessions.get(token);
@@ -236,7 +236,19 @@ export function createRelay({ url, origins, ttlMs = 90_000, requestMs = 45_000,
     reject(res, 404, 'unknown-route');
   }
 
-  return { handle, destroy() {
+  // Socket leases count against the same limits and expire with the page.
+  function admitSocket(token, cancel, secure) {
+    const session = sessions.get(token);
+    if (!sockets || !session || session.until <= now() ||
+        session.pending.size >= perSession || active >= maxInFlight) return;
+    session.pending.add(cancel);
+    active++;
+    return { agent: agents[secure ? 'https:' : 'http:'], release() {
+      if (session.pending.delete(cancel)) active--;
+    } };
+  }
+
+  return { handle, admitSocket, destroy() {
     clearInterval(reap);
     for (const token of sessions.keys()) close(token);
     for (const agent of Object.values(agents)) agent.destroy();

@@ -12,7 +12,7 @@ while (( $# )); do
   esac
   shift
 done
-for entry in _initialize wasi_thread_start input start memory_stats pump frame presented redraw resize focus timer mouse touch wheel key ime resource navigate send_browser_message; do
+for entry in _initialize wasi_thread_start input start memory_stats pump frame presented redraw resize focus timer mouse touch wheel key ime resource socket_event navigate send_browser_message; do
   args+=("--export=$entry")
 done
 args+=(--export-if-defined=scroll_trace_start --export-if-defined=scroll_trace_stop)
