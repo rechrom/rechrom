@@ -300,6 +300,20 @@ fn composed_window_bootstrap_url_globals_and_tasks() {
         if(!objectURL.startsWith('blob:https://www.example.test/'))throw Error('blob origin');
         var otherObjectURL = URL.createObjectURL(new Blob(['other']));
         if(objectURL===otherObjectURL)throw Error('blob URL identity');
+        var bytesPassed = false;
+        (async () => {
+            const blob = new Blob([new Uint8Array([0, 255])]);
+            const data = await blob.bytes();
+            data[0] = 9;
+            const response = new Response(blob);
+            const request = new Request(location.href, {method: 'POST', body: blob});
+            const empty = new Response();
+            const a = await response.bytes(), b = await request.bytes();
+            const again = await response.bytes().catch(e => e.name);
+            bytesPassed = data instanceof Uint8Array && a instanceof Uint8Array && b instanceof Uint8Array &&
+                a.length === 2 && a[0] === 0 && b[1] === 255 && response.bodyUsed && request.bodyUsed &&
+                again === 'TypeError' && (await empty.bytes()).length === 0 && !empty.bodyUsed;
+        })();
         var blobPassed=false, revokePassed=false, blobMethodPassed=false;
         fetch(objectURL).then(response=>{if(response.status!==200||response.headers.get('content-length')!=='7'||response.headers.get('content-type')!=='application/octet-stream')throw Error('blob headers');return response.arrayBuffer()}).then(buffer=>{var bytes=new Uint8Array(buffer);blobPassed=bytes.length===7&&bytes[0]===104&&bytes[5]===0&&bytes[6]===255;});
         fetch(otherObjectURL,{method:'POST'}).catch(error=>{blobMethodPassed=error instanceof TypeError;});
@@ -340,7 +354,7 @@ fn composed_window_bootstrap_url_globals_and_tasks() {
     assert_script(
         &mut runtime,
         &realm,
-        "blobPassed && revokePassed && blobMethodPassed",
+        "blobPassed && revokePassed && blobMethodPassed && bytesPassed",
     );
     let mut errors = Vec::new();
     // Explicitly pump separate host turns to complete this finite fixture.

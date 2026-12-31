@@ -17,7 +17,7 @@
 
 use crate::blob::{self, Blob, RejectPromise};
 use crate::dom_url::URLSearchParams;
-use crate::promise::{Completed, Rejected, Resolved, ScriptJSON, UTF8Decode};
+use crate::promise::{Completed, Rejected, ResolveBytes, Resolved, ScriptJSON, UTF8Decode};
 use crate::streams::ReadableStream;
 use crate::wrapper_store::{FetchBindingsHost, NativeFromValue};
 use interaction::fileapi::{
@@ -241,6 +241,14 @@ impl BodyConsumer<'_> {
     pub fn ArrayBuffer(&mut self, body: &Body) -> IDLResult<HostValue> {
         match self.Consume(body) {
             Ok(bytes) => Resolved(self.runtime, HostValue::Bytes(bytes.unwrap_or_else(|| Arc::from([])))),
+            Err(error) => self.Reject(error),
+        }
+    }
+    /// Body::bytes (core/fetch/body.cc:294-305) uses the same loader and
+    /// consumption checks as arrayBuffer. A null body stays undisturbed.
+    pub fn Bytes(&mut self, body: &Body) -> IDLResult<HostValue> {
+        match self.Consume(body) {
+            Ok(bytes) => ResolveBytes(self.runtime, bytes.as_deref().unwrap_or_default()),
             Err(error) => self.Reject(error),
         }
     }

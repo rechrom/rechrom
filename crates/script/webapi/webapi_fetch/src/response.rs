@@ -314,6 +314,12 @@ impl ResponseImpl for ResponseBinding<'_> {
             Err(error) => RejectPromise(self.runtime, self.exception, error),
         }
     }
+    fn bytes(&mut self) -> IDLResult<HostValue> {
+        match self.Response() {
+            Ok(response) => self.Consumer().Bytes(&response.body),
+            Err(error) => RejectPromise(self.runtime, self.exception, error),
+        }
+    }
     fn blob(&mut self) -> IDLResult<HostValue> {
         match self.Response() {
             Ok(response) => {
