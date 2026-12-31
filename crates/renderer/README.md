@@ -27,6 +27,7 @@ IRendererEngine<T> = RendererEngine<T>
    ├─ IQuadOrderEngine = QuadOrderEngine
    └─ RendererBackend<Target = T> = SoftwareRenderer
       ├─ IPicturePlaybackEngine = PicturePlaybackEngine
+      │  └─ IDisplayListEngine = DisplayListEngine (Raster)
       ├─ IRenderPassFilterEngine = RenderPassFilterEngine
       └─ IVideoSamplingEngine = VideoSamplingEngine
 ```
@@ -69,7 +70,7 @@ fn display(fonts: raster::FontRenderSettings) -> Box<dyn IRendererEngine<RenderT
     };
     let culler = OcclusionEngine::new(settings.occlusion_culler_settings.clone());
     let backend = SoftwareRenderer::new(
-        Box::new(PicturePlaybackEngine::new(fonts)),
+        Box::new(PicturePlaybackEngine::new(fonts, Box::new(raster::DisplayListEngine))),
         Box::new(RenderPassFilterEngine::default()),
         Box::new(VideoSamplingEngine),
     );
@@ -88,9 +89,10 @@ renderer type parameter changes from the backend to its target. Replace
 `renderer_skia::RendererSkiaBackend` with `software_renderer::SoftwareRenderer`
 and import target and surface types from `software_renderer`. Existing
 `DirectRendererEngine::new` callers insert a planner before the quad walk.
-Move the font settings from `SoftwareRenderer::new` to
-`PicturePlaybackEngine::new` and supply the selected filter engine before
-the video sampler. The visible display uses the raster service's font
+Pass the font settings and a boxed `raster::IDisplayListEngine` to
+`PicturePlaybackEngine::new`. It lends that receiver to the outer list and
+its scrolling children. Supply the selected filter engine before the video
+sampler. The visible display uses the raster service's font
 settings. Each copy uses `SoftwareRenderer::default()`, which supplies
 default fonts and fresh services through the same constructor.
 

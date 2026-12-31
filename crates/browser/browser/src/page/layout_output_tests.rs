@@ -65,7 +65,7 @@ fn state(html: &str) -> Fixture {
 fn main_document(state: &PageState) -> Rc<FrameDocument> {
     state.MainFrame().CurrentDocument().expect("the main frame has a current Document")
 }
-fn id(state: &PageState, name: &str) -> u64 {
+pub(super) fn id(state: &PageState, name: &str) -> u64 {
     let current_main = main_document(&state);
     let owner = current_main.document.borrow();
     let document = owner.GetDocument();
@@ -128,7 +128,7 @@ fn preview_paints_without_installing_input_on_document_replacement() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
         assert!(context.script.is_none());
-        let rendering = PageRendering::default_in(&context.memory_allocator, None);
+        let rendering = PageRendering::default_in(&context.memory_allocator, context.options.fonts.render, None);
         let mut config = PageConfig::new(&context, 320., 200., rendering);
         config.scripts = ScriptConfig::Enabled;
         assert!(matches!(Page::new(config), Err(e) if e.kind() == io::ErrorKind::InvalidInput));
@@ -149,7 +149,7 @@ fn preview_paints_without_installing_input_on_document_replacement() {
             engines,
             Box::new(BrowserLoader::default()),
             Some(default_page_paint(&context.memory_allocator, components)),
-            Some(Box::new(MainCompositor::default())),
+            Some(Box::new(default_page_compositor(&context.memory_allocator, context.options.fonts.render))),
             None,
         );
         let mut preview = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
@@ -162,6 +162,7 @@ fn preview_paints_without_installing_input_on_document_replacement() {
         let identity = std::ptr::from_ref(engine.as_ref()).cast::<()>();
         let rendering = PageRendering::default_in(
             &context.memory_allocator,
+            context.options.fonts.render,
             Some(InteractionModule::new(engine)),
         );
         let mut reference = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
@@ -273,11 +274,11 @@ fn page_rendering_keeps_standalone_parsing_independent_and_checks_dependencies()
         assert_eq!(doc.borrow().GetDocument().Title(), "standalone");
 
         let context = crate::BrowserContext::with_script_provider(None);
-        let mut without_style = PageRendering::default_in(&context.memory_allocator, None);
+        let mut without_style = PageRendering::default_in(&context.memory_allocator, context.options.fonts.render, None);
         without_style.initial.style = None;
-        let mut without_layout = PageRendering::default_in(&context.memory_allocator, None);
+        let mut without_layout = PageRendering::default_in(&context.memory_allocator, context.options.fonts.render, None);
         without_layout.initial.layout = None;
-        let mut without_paint = PageRendering::default_in(&context.memory_allocator, None);
+        let mut without_paint = PageRendering::default_in(&context.memory_allocator, context.options.fonts.render, None);
         without_paint.paint = None;
         for rendering in [without_style, without_layout, without_paint] {
             let config = PageConfig::new(&context, 320., 200., rendering);
@@ -483,7 +484,7 @@ fn page_keeps_the_selected_xhr_across_windows() {
         let allocator = context.memory_allocator.child("Page");
         let rendering = PageRendering {
             loader: Box::new(loader),
-            ..PageRendering::default_in(&allocator, Some(crate::InteractionModule::default()))
+            ..PageRendering::default_in(&allocator, context.options.fonts.render, Some(crate::InteractionModule::default()))
         };
         let mut config = PageConfig::new(&context, 320., 200., rendering);
         config.allocator = Some(allocator);
@@ -534,7 +535,7 @@ fn committed_pipeline_drives_scripts_after_navigation() {
         let allocator = context.memory_allocator.child("Page");
         let rendering = PageRendering {
             loader: loader.install(),
-            ..PageRendering::default_in(&allocator, Some(crate::InteractionModule::default()))
+            ..PageRendering::default_in(&allocator, context.options.fonts.render, Some(crate::InteractionModule::default()))
         };
         let mut config = PageConfig::new(&context, 320., 200., rendering);
         config.allocator = Some(allocator);
@@ -1096,6 +1097,12 @@ fn snapshot_keeps_selected_layout_and_painters_across_documents() {
             PaintRect, PaintResult,
         };
         use std::sync::atomic::{AtomicUsize, Ordering};
+        use paint::registry::pre_paint::{CullRect, PrePaintFragmentData};
+        const DRAG_RECT: PaintRect = PaintRect { x: 1., y: 1., width: 11., height: 8. };
+        fn cull_pair(cursor: PaintFragmentCursor<'_>) -> (CullRect, CullRect) {
+            let data = cursor.PrePaintData::<PrePaintFragmentData>().unwrap();
+            (data.GetCullRect(), data.GetContentsCullRect())
+        }
         struct CountingLayerPainter(Rc<Cell<usize>>);
         impl IPaintLayerPainter for CountingLayerPainter {
             fn Paint(
@@ -1105,7 +1112,10 @@ fn snapshot_keeps_selected_layout_and_painters_across_documents() {
                 frames: &dyn LocalFrameRoots,
                 flags: PaintFlags,
             ) -> PaintResult {
-                assert_eq!(flags, PaintFlag::kNoFlag);
+                if flags != PaintFlag::kNoFlag {
+                    assert_eq!(flags, PaintFlag::kSelectionDragImageOnly | PaintFlag::kOmitCompositingInfo);
+                    assert_eq!(cull_pair(root).0, CullRect::FromRect(DRAG_RECT));
+                }
                 self.0.set(self.0.get() + 1);
                 PaintLayerPainter.Paint(root, context, frames, flags)
             }
@@ -1284,6 +1294,7 @@ fn snapshot_keeps_selected_layout_and_painters_across_documents() {
             page.PaintInto(96, 64, 1., &mut pixels, PixelFormat::Rgba8888, 96)
                 .unwrap();
             assert_eq!(pixels[0], expected);
+            pre_paint::assert_dispatched(&probes);
             // A cell change propagates through row and section, stopping at the table.
             assert_eq!(probes[5].propagation.take(), [true, true, false]);
             assert_eq!(probes[3].ancestor_clients.take(), 1);
@@ -1305,6 +1316,22 @@ fn snapshot_keeps_selected_layout_and_painters_across_documents() {
             assert_eq!(probes[2].scroll_checks.get(), checks + 1);
             assert_eq!(roots.get(), before_roots + 1);
             assert!(calls.load(Ordering::Relaxed) > boxes);
+
+            // Special paint uses the same updater without expansion. On return
+            // both layer rects must match the committed document again.
+            let _lease = page.LeaseLayoutDocument().unwrap();
+            let root_culls = || cull_pair(doc.Layout().borrow().GetLayoutResult().unwrap().PaintCursor());
+            let original = root_culls();
+            assert_ne!(original.0, CullRect::FromRect(DRAG_RECT));
+            let editing = doc.editing.PaintState(doc.document.borrow().GetDocument());
+            paint.borrow_mut().RecordSelectionDragImage(
+                DRAG_RECT,
+                editing,
+                &PagePaintLifecycle(page.state.DocumentLifecycle()),
+            ).expect("selection drag recording");
+            probes[2].assert_culling(0.0);
+            assert_eq!(roots.get(), before_roots + 2);
+            assert_eq!(root_culls(), original);
             for (index, probe) in probes.iter().enumerate() {
                 assert!(probe.updates.get() > before[index], "PrePaint component {index} skipped");
                 if color == "blue" {
@@ -1313,6 +1340,28 @@ fn snapshot_keeps_selected_layout_and_painters_across_documents() {
             }
         }
         assert_eq!(frames.get(), 2);
+
+        // Scroll the second document. Each rebuilt node classifies once.
+        // Additional calls must come from parents reusing their property slots.
+        let checks = probes[2].scroll_checks.get();
+        page.state.MainFrame().SetScrollOffset(ScrollMutation {
+            target_node_id: id(&page.state, "scroller"),
+            offset: Offset { x: 0., y: 8. },
+            scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
+        });
+        let frame_time = std::time::Instant::now();
+        let interval = std::time::Duration::from_millis(16);
+        page.UpdateRendering(foundation::begin_frame::BeginFrameArgs {
+            source_id: 1,
+            sequence_number: 1,
+            frame_time,
+            deadline: frame_time + interval,
+            interval,
+        }).unwrap();
+        assert!(probes[2].scroll_checks.get() > checks);
+        let stats = paint.borrow().GetPrePaintUpdateStats();
+        assert!(stats.clean_visits > 0, "{stats:?}");
+        probes[0].assert_classified_beyond(stats.computed_nodes);
     });
 }
 
@@ -1332,6 +1381,7 @@ fn scriptless_page_dispatches_registered_input_on_frame_or_task() {
         let context = crate::BrowserContext::default();
         let rendering = PageRendering::default_in(
             &context.memory_allocator,
+            context.options.fonts.render,
             Some(InteractionModule::default()),
         );
         let config = PageConfig::new(&context, 320., 200., rendering);

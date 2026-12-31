@@ -134,11 +134,17 @@ impl FrameDocument {
             let Some(frame) = doc.CurrentFrame() else {
                 return;
             };
-            let Some(result) = doc.Layout()
-                .borrow_mut()
-                .Resources()
-                .UpdateHTMLImageResource(node, update)
-            else {
+            // ImageLoader runs outside LayoutEngine::Update. LayoutVideo::
+            // ImageChanged reads the live element to select poster or player
+            // dimensions (core/layout/layout_video.cc:56-105).
+            let result = {
+                let _document_lease = LeaseLayoutDocument(&doc.document);
+                doc.Layout()
+                    .borrow_mut()
+                    .Resources()
+                    .UpdateHTMLImageResource(node, update)
+            };
+            let Some(result) = result else {
                 return;
             };
             frame.ApplyInvalidation(foundation::LifecycleInvalidation {

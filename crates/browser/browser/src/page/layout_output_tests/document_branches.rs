@@ -186,6 +186,7 @@ fn selected_mutations_recover_from_a_window_exception_without_a_parser() {
         let context = crate::BrowserContext::default();
         let mut rendering = PageRendering::default_in(
             &context.memory_allocator,
+            context.options.fonts.render,
             Some(crate::InteractionModule::default()),
         );
         let calls = Rc::new(RefCell::new(Vec::new()));

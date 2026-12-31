@@ -240,7 +240,7 @@ fn merged_and_bypassed_video_share_one_sampler_and_lease() {
         }
     }
 
-    let raster = raster::RasterEngine::new(93, 0, Default::default());
+    let raster = raster::RasterEngine::new(93, Default::default(), Default::default());
     let resource = raster
         .CreateImmutableVideoTransferableResource(&VideoFrameResource {
             width: 2,

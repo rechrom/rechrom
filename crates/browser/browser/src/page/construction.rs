@@ -38,6 +38,7 @@ impl Page {
         let scripting = scripting.map(|environment| (environment, &WindowBindings::SCRIPTED));
         let rendering = PageRendering::default_in(
             &host.memory_allocator,
+            host.font_services.render,
             Some(InteractionModule::default()),
         );
         Self::Assemble(loader, images, document_images, host, scripting, client, threads, rendering)
@@ -169,7 +170,6 @@ impl PageState {
         let compositor_raster_executor = Arc::new(PageCompositorExecutor::new(
             compositor_executors.1.clone(),
         ));
-        let raster_allocator = memory_allocator.child("Raster");
         // The host's initial values: the Page's environment (one Arc every
         // frame's Layout holds) and the main LocalFrameView's widget size.
         let frame_environment = Arc::new(layout::values::FrameEnvironment {
@@ -242,8 +242,6 @@ impl PageState {
                 compositor_executor.clone(),
                 compositor_raster_executor.clone(),
                 font_services.settings.LcdTextEnabled(),
-                font_services.render,
-                raster_allocator,
                 rendering.compositor,
             ),
             compositor_executor,
@@ -396,6 +394,7 @@ impl PageState {
         }
         let rendering = PageRendering::default_in(
             &host.memory_allocator,
+            host.font_services.render,
             Some(InteractionModule::default()),
         );
         Self::WithEngines(

@@ -34,7 +34,10 @@ fn with_cell_policy(cells: Box<dyn ICellInvalidationEngine>) -> PrePaintEngine {
 }
 ```
 
-Both parents use the same constructors for their default assemblies.
+Page and standalone Paint select the standard walk with
+`PrePaintEngine::default_in(owner)`. It calls `PrePaintEngine::new` with the
+default builder, invalidator and updater. `PaintInvalidator::default` in turn
+uses `PaintInvalidator::new` to supply its three policies.
 `ResetForDocument` runs on the six selected children before the walk drops
 the old leases. An engine releases references into the previous document
 during reset. Its instance stays in its parent's slot.
@@ -48,8 +51,8 @@ a flat `src/`. Indentation follows the constructor that receives the instance.
 | Engine | Package and implementation | What the caller receives |
 | --- | --- | --- |
 | `IPrePaintEngine` | [prepaint](prepaint/src/walk.rs) | Walked occurrences, retained state and property nodes |
-| ├─ `IPaintPropertyTreeBuilder` | [paint_properties](paint_properties/src/engine.rs) | Updated transform, clip, effect and scroll slots and the child transform context |
-| ├─ `ICullRectUpdater` | [culling](culling/src/engine.rs) | Coverage, mapping and the decision to refresh after scrolling |
+| ├─ `IPaintPropertyTreeBuilder` | [paint_properties](paint_properties/src/engine.rs) | Property slots, child transform context, fixed backgrounds and flex/grid item classification |
+| ├─ `ICullRectUpdater` | [culling](culling/src/engine.rs) | Expansion, mapping, layer cull writes, dirty flags and scroll admission |
 | └─ `IPaintInvalidator` | [invalidation](invalidation/invalidation/src/engine.rs) | Ordered invalidation, pending clients and table propagation |
 | 　 ├─ `IObjectInvalidationEngine` | [object_invalidation](invalidation/object_invalidation/src/engine.rs) | Object reason and changes to display item clients |
 | 　 ├─ `IBoxInvalidationEngine` | [box_invalidation](invalidation/box_invalidation/src/engine.rs) | Geometry comparisons, view background state and a refined reason |
@@ -69,13 +72,27 @@ and stops at the table. The parent routes ancestor client changes through
 the supplied object engine. Blocks use the same box calculation. The
 selection and drag caret inputs remain with their existing document owners.
 
+Both rebuilt and retained visits ask the selected property builder whether a
+fixed background scrolls with its containing block and whether children are
+flex or grid items. The walk reports property changes to the selected
+updater, lends it [the two layer cull slots](prepaint_data/src/cull.rs) and
+calls `FinishUpdate` after traversal. The walk retains the source lease and
+schedules repaints.
+
 [Paint's scroll admission](../paint/src/paint_engine.rs) queries
 `IPrePaintEngine::HasScrolledEnough`. The default walk delegates to its
 selected updater, including when no new walk has started. A custom
-`ICullRectUpdater` can inherit the default hysteresis or override it.
+`ICullRectUpdater` can inherit the default hysteresis or override it. Its
+`ExpansionRatio` applies to ordinary mapping, direct transforms and default
+scroll admission. [Special paint](prepaint/src/special.rs) maps with zero
+expansion through the same updater. The scope saves the original rectangles
+before each override and restores them on drop.
 
 [The browser snapshot fixture](../../browser/browser/src/page/layout_output_tests/pre_paint.rs)
 decorates all six instances. The [caller](../../browser/browser/src/page/layout_output_tests.rs)
-checks their use across two documents, table propagation, scroll admission
-and the resulting pixels. [The package checks](../../../tools/crate_ladder/tests/ladder.rs)
+checks dispatch across two documents, table propagation, scroll admission,
+a custom expansion ratio, drag-image cull restoration and the resulting
+pixels. It then scrolls the second document. The builder must classify
+more nodes than it rebuilds because the walk also needs a child context
+from retained parents. [The package checks](../../../tools/crate_ladder/tests/ladder.rs)
 guard the direct dependency edges.

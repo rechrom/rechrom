@@ -59,6 +59,7 @@ impl std::fmt::Debug for GradientStop {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LinearGradientData {
+    pub prefixed: bool,
     pub start: [f64; 2],
     pub end: [f64; 2],
     pub angle_degrees: Option<f64>,
@@ -286,6 +287,7 @@ mod tests {
 
     fn linear(color: StyleColor) -> *mut CSSGradientValue {
         MakeGarbageCollected(CSSGradientValue::FromResolved(LinearGradientData {
+            prefixed: false,
             start: [0.0, 0.0],
             end: [1.0, 0.0],
             angle_degrees: None,

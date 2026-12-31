@@ -1,0 +1,10 @@
+[package]
+name = "image_scaler"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+raster_contracts = { path = "../raster_contracts" }
+gfx = { path = "../../../base/gfx" }
+skia = { path = "../../../base/skia" }

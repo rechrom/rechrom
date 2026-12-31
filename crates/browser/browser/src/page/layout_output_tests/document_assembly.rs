@@ -207,8 +207,11 @@ fn install(rendering: &mut PageRendering, calls: &Rc<Calls>) {
 fn scripted_page(calls: &Rc<Calls>) -> Page {
     let context = crate::BrowserContext::default();
     let allocator = context.memory_allocator.child("Page");
-    let mut rendering =
-        PageRendering::default_in(&allocator, Some(crate::InteractionModule::default()));
+    let mut rendering = PageRendering::default_in(
+        &allocator,
+        context.options.fonts.render,
+        Some(crate::InteractionModule::default()),
+    );
     install(&mut rendering, calls);
     let mut config = PageConfig::new(&context, 320., 200., rendering);
     config.allocator = Some(allocator);

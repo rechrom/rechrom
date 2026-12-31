@@ -480,7 +480,11 @@ const ENGINES: &[Engine] = &[
         name: "raster",
         pipeline: false,
         facades: &["raster"],
-        internals: &[],
+        internals: &[
+            "raster_contracts", "image_scaler", "paint_replay", "ui_surface",
+            "raster_source", "opaque_raster", "display_list", "paint_canvas",
+            "drag_replay", "link_drag", "record_drag", "image_drag",
+        ],
         // Canvas2D playback and canvas snapshot images replay the canvas
         // engine's records and frames.
         uses: &["canvas"],
@@ -1027,6 +1031,18 @@ const CC_PACKAGES_NAMED_BELOW_CC: &[(&str, &[&str])] = &[
     // The cc/raster interfaces it implements and the cc/paint records it
     // replays.
     ("raster", &["cc_raster", "cc_paint"]),
+    ("raster_contracts", &["cc_raster", "cc_paint"]),
+    ("paint_replay", &[]),
+    ("paint_canvas", &["cc_paint"]),
+    ("drag_replay", &[]),
+    ("link_drag", &[]),
+    ("record_drag", &[]),
+    ("image_drag", &[]),
+    ("display_list", &[]),
+    ("raster_source", &[]),
+    ("opaque_raster", &[]),
+    ("image_scaler", &[]),
+    ("ui_surface", &["cc_raster"]),
 ];
 
 #[test]
@@ -1228,6 +1244,48 @@ fn viz_packages_follow_assembly() {
             .filter(|dep| packages.contains(dep)).collect();
         assert_eq!(actual, children, "direct Viz dependencies of {owner}");
     }
+}
+
+/// The facade assembles the services. A replacement needs only the contracts,
+/// and no leaf may select a sibling or reach back into the allocation owner.
+#[test]
+fn raster_components_are_independent() {
+    let family = root().join("crates/graphics/raster");
+    let mut manifests = Vec::new();
+    manifests_under(&family, &mut manifests);
+    let packages: BTreeSet<_> = engine_packages("raster").into_iter().collect();
+    let graph = graph();
+    let mut found = BTreeSet::new();
+    for manifest in manifests {
+        let dir = manifest.parent().unwrap();
+        let name = parse_manifest(dir).name;
+        assert_eq!(dir.file_name().unwrap(), name.as_str());
+        let deps = &graph[&name];
+        let local: BTreeSet<_> = deps.iter().map(String::as_str)
+            .filter(|dep| packages.contains(dep)).collect();
+        let expected = match name.as_str() {
+            "raster" => BTreeSet::from([
+                "raster_contracts", "paint_replay", "drag_replay", "paint_canvas",
+                "image_scaler", "ui_surface",
+            ]),
+            "paint_replay" => BTreeSet::from([
+                "raster_contracts", "raster_source", "display_list", "paint_canvas",
+            ]),
+            "drag_replay" => BTreeSet::from([
+                "raster_contracts", "link_drag", "record_drag", "image_drag", "paint_canvas",
+            ]),
+            "link_drag" | "record_drag" | "image_drag" => BTreeSet::from(["raster_contracts", "paint_canvas"]),
+            "raster_source" => BTreeSet::from(["raster_contracts", "opaque_raster"]),
+            "raster_contracts" => BTreeSet::new(),
+            _ => BTreeSet::from(["raster_contracts"]),
+        };
+        assert_eq!(local, expected, "direct dependencies of {name}");
+        if !matches!(name.as_str(), "paint_canvas" | "link_drag" | "image_scaler" | "ui_surface") {
+            assert!(!deps.contains("skia"), "{name} must not select Skia directly");
+        }
+        found.insert(name);
+    }
+    assert_eq!(found.iter().map(String::as_str).collect::<BTreeSet<_>>(), packages);
 }
 
 /// Page document-side modules: everything in `crates/browser/browser/src/page.rs`

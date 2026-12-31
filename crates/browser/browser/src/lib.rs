@@ -132,7 +132,19 @@ pub mod compositing {
         TileTaskEngine, TileTaskMembership, TreePriority,
     };
 }
-pub use raster::{execution::engine::IRasterEngine, RasterEngine};
+pub use raster::{default_raster_components, IRasterEngine, RasterComponents, RasterEngine};
+pub mod raster_engines {
+    pub use raster::{
+        default_drag_replay, ContentDisplayItemList, CpuPaintCanvas, DisplayListEngine,
+        DocumentPaintRecord, DragImageSource, DragRecord, DragReplayEngine, DragSnapshots,
+        DragTarget, DragText, FontRenderSettings, IDisplayListEngine, IDragReplayEngine,
+        IImageDragEngine, IImageScaler, ILinkDragEngine, IOpaqueRasterEngine, IRasterSourceEngine,
+        IRecordDragEngine, ITilePlaybackEngine, IUiSurfaceEngine, ImageDragEngine,
+        ImageScalerEngine, LinkDragEngine, OpaqueRasterEngine, OpaqueRasterRects,
+        PaintReplayEngine, RasterCanvas, RasterPlayback, RasterPlaybackParams, RasterSourceEngine,
+        RecordDragEngine, ReplayFonts, SourcePlayback, TileTarget, UiSurfaceEngine,
+    };
+}
 pub use page::{MainCompositor as CompositorEngine, NewPageRasterEngine};
 pub use viz::{embedder as viz_engines, IVizEngine, VizEngine};
 pub use renderer::{IRendererEngine, RendererEngine};
@@ -168,7 +180,7 @@ mod display_engines;
 pub use display_engines::{DisplayEngines, DisplayRenderer, SynchronousEngines};
 pub mod page;
 pub use page::{
-    default_page_paint, parse_html, BrowserLoader, DocumentEngines, MainCompositor, CompositorHost,
+    default_page_compositor, default_page_paint, parse_html, BrowserLoader, DocumentEngines, MainCompositor, CompositorHost,
     FrameTarget, WebFrameWidget,
     InteractionModule, Page, PageConfig, PageLayout, PageLoader, ICompositorEngine,
     PagePaint, PagePreferences, PageRendering, PageStyle, ScriptConfig,

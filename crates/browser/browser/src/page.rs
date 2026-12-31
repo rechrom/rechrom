@@ -45,7 +45,7 @@ pub use widget::{
 use lifecycle::rendering;
 pub use rendering::{PageLayout, PagePaint};
 mod page_rendering;
-pub use page_rendering::{default_page_paint, BrowserLoader, PageLoader, PageRendering};
+pub use page_rendering::{default_page_compositor, default_page_paint, BrowserLoader, PageLoader, PageRendering};
 pub use lifecycle::assembly::{parse_html, PageStyle};
 pub(crate) use local_frame_window::WindowBindings;
 /// A script runtime or agent travels with the Window operations selected by
@@ -1528,7 +1528,7 @@ pub(crate) mod compositor_input;
 pub use compositor_input::{
     CanonicalFlingWheelInput, CompositorWheelResult, GestureCompositorInput,
     GestureCompositorInputWithDispatchId, InputWidgetScale, ScaleGestureForRenderer,
-    NewPageRasterEngine, CompositorServices, NewCompositorServices, NewCompositorServicesIn, NewWindowFrameSink, NewWindowFrameSinkIn, PageCompositorFrame,
+    NewPageRasterEngine, CompositorServices, PageCompositorFrame,
     ImplInput, PresentationFeedbackDetails, WheelCompositorInput, FindScrollTargetRequest,
 };
 

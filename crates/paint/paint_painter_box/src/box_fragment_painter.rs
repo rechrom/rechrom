@@ -4862,9 +4862,19 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         // resource query, not merely the presence of a retained resource id.
         // A failed, evicted or malformed frame therefore takes Chromium's
         // missing-image placeholder branch as well.
-        let Some((id, image)) = fragment
-            .DocumentStyleResources()
-            .image_resource_id
+        // core/paint/video_painter.cc:78-105. VideoPainter delegates its
+        // poster to ImagePainter with the current LayoutVideo resource.
+        // A replacement poster may complete without rebuilding the fragment.
+        let image_resource_id = if replaced_content.is_video {
+            self.node
+                .SourceCursor()
+                .and_then(|cursor| cursor.GetLayoutVideo())
+                .and_then(|video| video.ImageResource().Metadata())
+                .map(|image| image.id)
+        } else {
+            fragment.DocumentStyleResources().image_resource_id
+        };
+        let Some((id, image)) = image_resource_id
             .and_then(|id| FindAvailableReplacedImage(self.node, id).map(|image| (id, image)))
         else {
             if !fragment.paint.ReplacedIsImage() {

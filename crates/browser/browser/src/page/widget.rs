@@ -710,12 +710,10 @@ impl WebFrameWidget {
         compositor_executor: Arc<PageCompositorExecutor>,
         compositor_raster_executor: Arc<PageCompositorExecutor>,
         lcd_enabled: bool,
-        font_render: raster::FontRenderSettings,
-        raster_allocator: crate::MemoryAllocator,
         mut output: Option<Box<dyn ICompositorEngine>>,
     ) -> Self {
         if let Some(compositor) = output.as_mut() {
-            compositor.Attach(lcd_enabled, font_render, raster_allocator);
+            compositor.Attach(lcd_enabled);
         }
         Self {
             needs_begin_main_frame: Cell::new(output.is_some()),
@@ -2005,7 +2003,10 @@ impl WebFrameWidget {
 fn external_widget_publishes_the_input_router_scale() {
     let executor = Arc::new(PageCompositorExecutor::new(Arc::new(executor::InlineExecutor)));
     let widget = WebFrameWidget::new(
-        executor.clone(), executor, false, Default::default(), Default::default(), Some(Box::new(MainCompositor::default())),
+        executor.clone(),
+        executor,
+        false,
+        Some(Box::new(default_page_compositor(&Default::default(), Default::default()))),
     );
     let layers = widget.Layers().unwrap();
     layers.external.set(true);

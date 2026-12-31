@@ -1586,6 +1586,50 @@ mod injection_tests {
             }
         }
 
+        use crate::raster_engines as raster;
+        use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+        struct ObservedDrag<T>(T, Arc<AtomicUsize>);
+        impl raster::ILinkDragEngine for ObservedDrag<raster::LinkDragEngine> {
+            fn Draw(
+                &self,
+                target: raster::DragTarget<'_>,
+                size: (i32, i32),
+                scale: f32,
+                text: &raster::DragText,
+            ) -> std::io::Result<()> {
+                self.0.Draw(target, size, scale, text)?;
+                self.1.fetch_add(1, Relaxed);
+                Ok(())
+            }
+        }
+        impl raster::IRecordDragEngine for ObservedDrag<raster::RecordDragEngine> {
+            fn Draw(
+                &self,
+                target: raster::DragTarget<'_>,
+                record: &raster::DragRecord,
+                offset: (f64, f64),
+                scale: f32,
+                snapshots: &raster::DragSnapshots,
+            ) -> std::io::Result<()> {
+                self.0.Draw(target, record, offset, scale, snapshots)?;
+                self.1.fetch_add(1, Relaxed);
+                Ok(())
+            }
+        }
+        struct Lists(Arc<AtomicUsize>);
+        impl raster::IDisplayListEngine for Lists {
+            fn Raster(
+                &self,
+                list: &raster::ContentDisplayItemList,
+                canvas: &mut dyn raster::CpuPaintCanvas,
+                params: &mut raster::RasterPlaybackParams<'_>,
+                repeat: i32,
+            ) -> std::io::Result<()> {
+                raster::DisplayListEngine.Raster(list, canvas, params, repeat)?;
+                self.0.fetch_add(1, Relaxed);
+                Ok(())
+            }
+        }
         for with_input in [false, true] {
             let context = crate::BrowserContext::with_script_provider(None);
             let mut display = crate::DisplayEngines::new(context.options.fonts.render);
@@ -1598,7 +1642,28 @@ mod injection_tests {
                     Box::new(MainLayerTreeHostEngine),
                     Box::new(ObservePaint(paint_calls.clone())),
                 )));
-            let raster = crate::NewPageRasterEngine(context.options.fonts.render, Default::default());
+            let playback = Arc::new(AtomicUsize::new(0));
+            let fonts = raster::ReplayFonts::new(context.options.fonts.render);
+            let replay = Arc::new(raster::PaintReplayEngine::new(
+                64 * 1024 * 1024,
+                fonts.clone(),
+                Box::new(raster::RasterSourceEngine::default()),
+                Box::new(Lists(playback.clone())),
+            ));
+            let links = Arc::new(AtomicUsize::new(0));
+            let records = Arc::new(AtomicUsize::new(0));
+            let components = crate::RasterComponents {
+                playback: replay,
+                drag: Arc::new(raster::DragReplayEngine::new(
+                    Box::new(ObservedDrag(raster::LinkDragEngine::new(fonts.clone()), links.clone())),
+                    Box::new(ObservedDrag(raster::RecordDragEngine::new(fonts), records.clone())),
+                    Arc::new(raster::ImageDragEngine),
+                )),
+                scaler: Arc::new(raster::ImageScalerEngine),
+                surfaces: Box::new(raster::UiSurfaceEngine),
+            };
+            let playback_count = || playback.load(Relaxed);
+            let raster = crate::NewPageRasterEngine(components, Default::default());
             let starts = Rc::new(Cell::new(0));
             let frames = Rc::new(Cell::new(0));
             let scheduling = Rc::new(Scheduling::default());
@@ -1718,6 +1783,7 @@ mod injection_tests {
                 let before_prepare = tiles.prepares.get();
                 let before_draw = tiles.draws.get();
                 let before_raster = tiles.raster.get();
+                let before_playback = playback_count();
                 let before_activations = sync.activations.get();
                 page.ParseDocumentSource(&format!(
                     "<!doctype html><body style='margin:0;background:{color}'>\
@@ -1769,6 +1835,7 @@ mod injection_tests {
                 assert!(tiles.prepares.get() > before_prepare);
                 assert!(tiles.draws.get() > before_draw);
                 assert!(tiles.raster.get() > before_raster);
+                assert!(playback_count() > before_playback);
                 assert_eq!(tiles.decode.get(), tiles.raster.get());
                 assert!(tiles.queues.get() >= tiles.assignments.get());
                 assert!(tiles.assignments.get() >= tiles.raster.get());
@@ -1799,6 +1866,7 @@ mod injection_tests {
                 doc.Node(doc.Node(doc.BodyElement().unwrap()).Children()[0]).Id()
             };
             let before = tiles.reuse_checks.get();
+            let before_playback = playback_count();
             let before_paint = paint_calls.updates.get();
             assert_eq!(pixels[24 * 96 + 24], 0xffffffff);
             page.ApplyDOMMutation(dom::dom_mutation::DOMMutation {
@@ -1815,6 +1883,7 @@ mod injection_tests {
             assert_eq!(pixels[0], 0xffff0000);
             assert!(tiles.invalidations.get() > 0);
             assert!(tiles.reuse_checks.get() > before);
+            assert!(playback_count() > before_playback);
             assert!(paint_calls.updates.get() > before_paint);
             let offsets = paint_calls.offsets.get();
             layerize.borrow_mut().Apply(
@@ -1824,8 +1893,30 @@ mod injection_tests {
                 },
             );
             assert_eq!(paint_calls.offsets.get(), offsets + 1);
+
+            // The same widget supplies both drag receivers after navigation and repaint.
+            use interaction::embedder::frame::{DragImageRequest, DragImageResult};
+            let host = crate::page::frame_view_host::FrameViewHost::Binding(page.state.MainFrame()).unwrap();
+            let drag_image = |request| match host.host.PaintDragImage(host.frame, request).unwrap() {
+                DragImageResult::Image(Some(image)) => image,
+                result => panic!("missing drag image: {result:?}"),
+            };
+            let link = drag_image(DragImageRequest::Link {
+                url: "https://example.test/".into(),
+                label: "Example".encode_utf16().collect(),
+            });
+            assert!(link.rgba8.chunks_exact(4).any(|p| p == [140, 140, 140, 255]));
+            assert_eq!((links.load(Relaxed), records.load(Relaxed)), (1, 0));
+            let node = drag_image(DragImageRequest::Node(square));
+            assert_eq!((links.load(Relaxed), records.load(Relaxed)), (1, 1));
+            let center = node.row_bytes * (node.height as usize / 2) + (node.width as usize / 2) * 4;
+            assert_eq!(&node.rgba8[center..center + 4], &[0, 255, 0, 255]);
             assert!(!paint_calls.destroyed.get());
             drop(page);
+            drop(raster);
+            assert_eq!(Arc::strong_count(&playback), 1);
+            assert_eq!(Arc::strong_count(&links), 1);
+            assert_eq!(Arc::strong_count(&records), 1);
             assert!(paint_calls.destroyed.get());
             assert_eq!(paint_calls.root_requests.get(), 1);
             assert_eq!(tiles.destroyed.get(), tiles.managers.get());

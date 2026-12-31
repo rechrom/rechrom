@@ -240,27 +240,6 @@ pub fn PresentationFeedbackDetails(
     Some((frame_token, details))
 }
 
-/// The impl half's injected services (`IImplCompositorEngine::Initialize`) for an
-/// embedding: the impl task runner and raster worker executors, and a
-/// RasterEngine as raster and UI resource provider. Returns the clock
-/// mapping of the impl task runner.
-pub fn NewCompositorServices(
-    compositor: Arc<dyn executor::Executor>,
-    raster: Arc<dyn executor::Executor>,
-    font_render: raster::FontRenderSettings,
-) -> (compositor::CompositorServices, PageCompositorClockMapping) {
-    NewCompositorServicesIn(compositor, raster, font_render, Default::default())
-}
-
-pub fn NewCompositorServicesIn(
-    compositor: Arc<dyn executor::Executor>,
-    raster: Arc<dyn executor::Executor>,
-    font_render: raster::FontRenderSettings,
-    allocator: crate::MemoryAllocator,
-) -> (compositor::CompositorServices, PageCompositorClockMapping) {
-    CompositorServices(compositor, raster, NewPageRasterEngine(font_render, allocator))
-}
-
 /// Share the same command buffer between tile work and UI resource uploads.
 pub fn CompositorServices(
     compositor: Arc<dyn executor::Executor>,
@@ -279,29 +258,14 @@ pub fn CompositorServices(
     )
 }
 
-/// Separate UI allocator for the window producer. No Page raster state crosses
-/// the producer boundary, even if their resource ids coincide.
-pub fn NewWindowFrameSink(font_render: raster::FontRenderSettings) -> compositor::slim::FrameSink {
-    NewWindowFrameSinkIn(font_render, Default::default())
-}
-
-pub fn NewWindowFrameSinkIn(
-    font_render: raster::FontRenderSettings,
-    allocator: crate::MemoryAllocator,
-) -> compositor::slim::FrameSink {
-    compositor::slim::FrameSink::new(NewPageRasterEngine(font_render, allocator))
-}
-
 /// A Page's RasterEngine (one command-buffer identity per engine).
-pub fn NewPageRasterEngine(font_render: raster::FontRenderSettings, allocator: crate::MemoryAllocator) -> Arc<dyn IRasterEngine> {
+pub fn NewPageRasterEngine(
+    components: raster::RasterComponents,
+    allocator: crate::MemoryAllocator,
+) -> Arc<dyn IRasterEngine> {
     static NEXT_COMMAND_BUFFER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let command_buffer = NEXT_COMMAND_BUFFER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    Arc::new(raster::RasterEngine::new_in(
-        command_buffer,
-        64 * 1024 * 1024,
-        font_render,
-        allocator,
-    ))
+    Arc::new(raster::RasterEngine::new(command_buffer, allocator, components))
 }
 
 pub(super) fn CompositorServicesFor(

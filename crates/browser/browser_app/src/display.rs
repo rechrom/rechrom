@@ -1475,7 +1475,10 @@ mod tests {
                     },
                 }],
             );
-            let mut sink = browser::page::NewWindowFrameSink(Default::default());
+            let mut sink = compositor::slim::FrameSink::new(browser::NewPageRasterEngine(
+                Default::default(),
+                Default::default(),
+            ));
             let send = tx.clone();
             display
                 .Prepare(SubmittedFrame {

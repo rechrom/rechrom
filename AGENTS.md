@@ -75,7 +75,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | `animation/` | `animation`, `document_timeline`, `web_animations`, `animation_data`, `css/{css_animations,transitions,compositor_planning,playback}` |
 | `text/` | `font_engine`, `text_break`, `web_font_base`, `web_font` |
 | `script/` | `javascript`, `script_runner`, `quickjs`, `quickjs_tools`, `wasm_engine`, `webapi/*` |
-| `graphics/` | `raster`, `canvas/*`, `gpu/*` |
+| `graphics/` | `raster/*` (`raster`, `raster_contracts`, `replay/*`, `drag/*`, `image_scaler`, `ui_surface`), `canvas/*`, `gpu/*` |
 | `media/` | `webaudio` (Blink modules/webaudio + platform/audio), `media` (Chromium media/ playback + Blink platform/media WebMediaPlayerImpl) |
 | `platform/` | `platform` (host contracts), `platform_system` (system defaults), `platform_desktop` (shared window backend), `platform_linux`, `platform_macos`, `platform_windows`, `platform_ios`, `platform_android` (native providers), `platform_web` (web canvas host) |
 | `browser/` | the assembly: `browser`, `browser_app`, `browser_inspection`, `url_formatter`, `document`, `document_contracts`, `document_mutations`, `document_animation`, `animation_events`, `document_scroll`, `scroll_events`, `document_resources`, `document_image`, `event_loop` |
@@ -1332,7 +1332,8 @@ owns sorting contexts and BSP traversal. The platform and backend share
 `SoftwareRenderer::new` takes an `IPicturePlaybackEngine`, an
 `IRenderPassFilterEngine` and an `IVideoSamplingEngine`. The backend owns
 the output target, pass backings, draw queue and Canvas state. The display
-gives Picture playback the same font settings as Raster. The filter engine
+gives Picture playback the same font settings as Raster and a separate
+`IDisplayListEngine` for the outer and nested scrolling lists. The filter engine
 retains backdrop pixels until eviction, visibility loss or abort. Both
 ordinary and bypassed video draws lend the original lease to the sampler.
 The management crates never depend on Skia, Raster or native windows
@@ -1620,8 +1621,22 @@ host. No GPU playback backend exists yet.
   `webapi_html::html_media_element`.
 - **`raster`**: input is raster work selected by Compositor (moved, records
   shared by `Arc`); output is raster resources and typed completions. Owns the
-  backend-neutral raster-command vocabulary, Skia replay and tile pixel
-  resources. Replay uses CoreText on Apple, DirectWrite on Windows, a
+  raster-command vocabulary, replay and tile pixel resources.
+  [RasterEngine](crates/graphics/raster/README.md) accepts tile playback,
+  drag replay, decode scaling and UI surface instances in `RasterComponents`.
+  The Page supplies its live Raster instance before widget attachment.
+  Tile and drag receivers share a Page's `ReplayFonts` through `paint_canvas`.
+  `DragReplayEngine` selects `ILinkDragEngine` for shaped labels and
+  `IRecordDragEngine` for frame records, then applies opacity and exports
+  straight RGBA. Its `IImageDragEngine` draws bitmaps and SVG records.
+  DataTransfer can retain that receiver independently of the Page.
+  `PaintReplayEngine` owns the tile shader cache.
+  Its `IRasterSourceEngine` prepares the borrowed canvas and selects
+  opaque clear bands through `IOpaqueRasterEngine`. Its `IDisplayListEngine`
+  handles top-level and nested scrolling lists. The decode cache retains
+  only the selected scaler. RasterEngine owns write
+  admission, partial replay selection, publication and sync tokens. Its
+  children borrow unpublished pixels or return images. Replay uses CoreText on Apple, DirectWrite on Windows, a
   Canvas-backed SkTypeface for Web host fonts and Fontations elsewhere.
   On Windows it also uses Fontations for the CBDT/CBLC, COLRv1, sbix,
   CFF2 and avar2 faces Blink's WebFontTypefaceFactory sends to Fontations.

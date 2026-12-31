@@ -22,7 +22,10 @@ impl DisplayEngines {
         Self {
             viz: Box::new(viz::VizEngine::default()),
             renderer: display_renderer(SoftwareRenderer::new(
-                Box::new(PicturePlaybackEngine::new(fonts)),
+                Box::new(PicturePlaybackEngine::new(
+                    fonts,
+                    Box::new(raster::DisplayListEngine),
+                )),
                 Box::new(RenderPassFilterEngine::default()),
                 Box::new(VideoSamplingEngine),
             )),
@@ -64,5 +67,7 @@ impl SynchronousEngines {
     }
 }
 
+#[cfg(test)]
+mod picture_tests;
 #[cfg(test)]
 mod tests;

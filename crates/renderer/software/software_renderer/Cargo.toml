@@ -20,7 +20,7 @@ pass_filters = { path = "../pass_filters" }
 picture_playback = { path = "../picture_playback" }
 software_contracts = { path = "../software_contracts" }
 viz = { path = "../../../viz/viz" }
-raster = { path = "../../../graphics/raster" }
+raster = { path = "../../../graphics/raster/raster" }
 
 [features]
 default = []

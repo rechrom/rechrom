@@ -88,7 +88,6 @@ pub mod testing {
     pub use crate::performance::PaintPerformanceSnapshot;
     pub use paint_artifact::geometry_mapper;
     pub use prepaint::pre_paint_tree_walk::PrePaintUpdateStats;
-    pub use prepaint::CullRectUpdater;
 }
 
 /// Painter families for embedders that supply a restricted document vocabulary.

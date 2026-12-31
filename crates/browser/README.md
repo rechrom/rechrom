@@ -125,7 +125,7 @@ fn open(
 ) -> std::io::Result<browser::Page> {
     let allocator = context.memory_allocator.child("Page");
     let rendering = browser::PageRendering::default_in(
-        &allocator, Some(browser::InteractionModule::default()),
+        &allocator, context.options.fonts.render, Some(browser::InteractionModule::default()),
     );
     let config = browser::PageConfig {
         platform: Some(platform),
@@ -150,7 +150,7 @@ it. A mixed host can use its existing context with the same preview config.
 
 ```rust
 let context = browser::BrowserContext::with_script_provider(None);
-let rendering = browser::PageRendering::default_in(&context.memory_allocator, None);
+let rendering = browser::PageRendering::default_in(&context.memory_allocator, context.options.fonts.render, None);
 let mut page = browser::Page::new(browser::PageConfig::new(&context, 800.0, 600.0, rendering))?;
 page.Navigate(url)?;
 ```
@@ -220,7 +220,7 @@ exercise frame attachment, input, reentrant dispatch and detach.
 ```rust
 use browser::{BrowserLoader, DecodeServices, DocumentEngines,
               FrameAttachmentEngine, InteractionEngine, InteractionModule,
-              MainCompositor, PageRendering, page_decode_engine, page_resource_fetch_engine};
+              default_page_compositor, PageRendering, page_decode_engine, page_resource_fetch_engine};
 
 let components = browser::StyleComponents::default();
 let rendering = PageRendering::new(
@@ -232,7 +232,7 @@ let rendering = PageRendering::new(
         None,
     )),
     Some(browser::default_page_paint(&allocator, components)),
-    Some(Box::new(MainCompositor::default())),
+    Some(Box::new(default_page_compositor(&allocator, context.options.fonts.render))),
     Some(InteractionModule::new(Box::new(InteractionEngine::default()))),
 );
 ```
@@ -610,12 +610,13 @@ isolated document.
 fn rendering(
     allocator: &browser::MemoryAllocator,
     components: browser::StyleComponents,
+    fonts: browser::raster_engines::FontRenderSettings,
 ) -> browser::PageRendering {
     browser::PageRendering::new(
         browser::DocumentEngines::default_in(allocator, components.clone()),
         Box::new(browser::BrowserLoader::default()),
         Some(browser::default_page_paint(allocator, components)),
-        Some(Box::new(browser::MainCompositor::default())),
+        Some(Box::new(browser::default_page_compositor(allocator, fonts))),
         None,
     )
 }
@@ -876,11 +877,35 @@ or implement `SnapshotFrameBuilder` directly. Layered outputs expose their
 protocol. Attach and shut down this host with its owning output.
 
 `MainCompositor::new(layerize, raster, presentation)` accepts live instances.
+For standard rendering, `PageRendering::default_in(allocator, fonts, interaction)`
+uses `default_page_compositor` to create the raster service in the Page's
+allocation domain. Both paths give `CompositorHost::new` a live Raster
+instance. Widget attachment sets the LCD flag and preserves this instance.
+An external impl runner supplies its own instance to `page::CompositorServices`.
+The window supplies a separate one to `compositor::slim::FrameSink::new`.
+
 The widget attaches its queue and task runner to the supplied layerizer
 when the viewport becomes available. ProxyMain drives the same instance
 through `LayerTreeCommit` and releases borrows before calling the client.
 Tile raster, UI resources, drag images and video share a single raster
-engine for the synchronous presenter.
+engine for the synchronous presenter. [Raster assembly](../graphics/raster/README.md)
+selects tile playback, drag replay, image scaling and UI surfaces. Supply
+those instances to `NewPageRasterEngine` to keep the browser's unique
+command-buffer identity when replacing a service. The `raster_engines`
+module exposes the nested choices. Build `RasterSourceEngine` with an
+`IOpaqueRasterEngine`, then pass it and an `IDisplayListEngine` to
+`PaintReplayEngine::new`. Build `DragReplayEngine` separately with an
+`ILinkDragEngine`, an `IRecordDragEngine` and an `Arc<dyn IImageDragEngine>`.
+A Window can retain the image receiver and a live image resource for
+DataTransfer without keeping the Page or the other receivers alive.
+Pass clones of the same `ReplayFonts` to share the Page's typefaces
+without retaining a tile source or shader cache in the drag receivers.
+
+For a display, `software_renderer::PicturePlaybackEngine::new(fonts, lists)`
+takes a separate `Box<dyn browser::raster_engines::IDisplayListEngine>`.
+The visible display and each copy renderer own their pass state and lists.
+The [Picture test](browser/src/display_engines/picture_tests.rs) verifies
+nested calls, recovery from a rejected draw, pixels and copy isolation.
 
 `LayerizeEngine::new` takes three engines. The example selects the same
 implementations as `LayerizeEngine::default()`. Each widget attachment gets
@@ -905,7 +930,10 @@ use browser::layerization::{
     PictureRecordingEngine, ScrollbarRasterEngine,
 };
 let fonts = context.options.fonts.render;
-let raster = browser::NewPageRasterEngine(fonts, context.memory_allocator.child("Raster"));
+let raster = browser::NewPageRasterEngine(
+    browser::default_raster_components(fonts),
+    context.memory_allocator.child("Raster"),
+);
 use browser::compositing::{
     assembly::LayerTreeHostEngine, BrowserControlsEngine, CompositorAnimationEngine, CompositorHitTestingEngine,
     CompositorInputEngine, DrawEngine, FrameEngine,
@@ -1165,7 +1193,7 @@ can retain all those dependencies.
 A live Page requires a loader. Layout requires style, paint requires layout,
 and a compositor requires paint. Interaction requires an output that supports input,
 and scripted Windows require interaction. Invalid combinations return
-`InvalidInput`. `PageRendering::default_in(&allocator, None)` creates a preview with
+`InvalidInput`. `PageRendering::default_in(&allocator, fonts, None)` creates a preview with
 the standard visual engines.
 
 ```rust
@@ -1511,18 +1539,22 @@ subtrees within the walk. A retained frame skips the walk and keeps its
 subsequence index. The context borrows the painter families. Custom painters
 should keep document-local state in the recording. PrePaint receives
 `ResetForDocument` to release the previous document's leases and caches.
-The default `PrePaintEngine` accepts three instances from
+Page and standalone Paint use `PrePaintEngine::default_in` for the default
+selection. `PrePaintEngine::new` accepts three instances from
 `paint::registry::pre_paint`. An `IPaintPropertyTreeBuilder` updates the
-current object's property slots through a borrowed `PaintPropertyUpdate`.
+current object's property slots through a borrowed `PaintPropertyUpdate`
+and classifies fixed backgrounds and flex or grid children.
 An `IPaintInvalidator` compares geometry and manages delayed invalidations.
 [PaintInvalidator::new](../paint/prepaint/README.md#select-the-engines)
 accepts the selected object, box and table cell engines. It keeps those
 three instances across documents.
 An `ICullRectUpdater` decides infinite coverage and maps rects between
 property spaces, including for clean visits, direct transforms and drag images.
-Scroll admission checks the same updater's `HasScrolledEnough` decision.
-The walk owns the Layout leases, property store, sidecar writes and visit
-order. It resets all three instances before dropping the old document.
+Scroll admission uses the same updater's `HasScrolledEnough` decision.
+The walk owns the Layout leases, property store and visit order. It lends
+the updater a `FragmentCullRects` to write the two layer rectangles and
+restores the saved pair after special paint. It resets all three instances
+before dropping the old document.
 Isolated SVG image documents have their own assembly.
 
 ### Frame submission
@@ -1944,7 +1976,7 @@ samples pointer capabilities and system colors. Audio output and video decoder
 factories belong to the context and reach each Window through its Page.
 Each Page and worker calls `fonts.create_provider` on its own sequence.
 Pass the context's `fonts` to `CreateWorkerCanvasServicesWithFonts` and
-`fonts.render` to `NewCompositorServices` and the window renderer. The
+`fonts.render` to `default_raster_components` and the window renderer. The
 standalone constructors use `platform::ContextOptions::default()`. This
 keeps bundled and document fonts, a fine hover pointer and silent media
 defaults without querying the OS. To opt into native services use

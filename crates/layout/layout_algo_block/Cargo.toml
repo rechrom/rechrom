@@ -14,7 +14,7 @@ layout_style = { path = "../layout_style" }
 
 [dev-dependencies]
 paint = { path = "../../paint/paint" }
-raster = { path = "../../graphics/raster" }
+raster = { path = "../../graphics/raster/raster" }
 
 [features]
 default = []
