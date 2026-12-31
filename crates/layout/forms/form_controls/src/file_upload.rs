@@ -9,7 +9,7 @@ use layout_base::internal::layout_input::LiveNode;
 use layout_base::internal::layout_input_node::MinMaxSizesFloatInput;
 use layout_base::internal::length_utils::SizeType;
 
-use crate::control_intrinsic_size::ElementLayoutBox;
+use crate::sizing::ElementLayoutBox;
 
 // cpp: layoutng_forms/file_upload_intrinsic_size.h:9-9
 // cpp: layoutng_forms/file_upload_intrinsic_size.cc:36-69

@@ -31,8 +31,8 @@ use layout_geometry::geometry::logical_offset::LogicalOffset;
 use layout_geometry::geometry::logical_size::LogicalSize;
 use layout_style::style::computed_style::ComputedStyle;
 
-use crate::fieldset_break_token_data::FieldsetBreakTokenData;
-use crate::layout_fieldset::BlockNodeGetFieldsetContent;
+use crate::break_token::FieldsetBreakTokenData;
+use crate::object::BlockNodeGetFieldsetContent;
 use layout_base::internal::length_utils::{
     CalculateChildPercentageSize, CalculateMinMaxSizesIgnoringChildren, ClampIntrinsicBlockSize,
     ComputeBlockSizeForFragment, ComputeBorders, ComputeMarginsFor, ComputeMarginsForInlineSize,
@@ -628,8 +628,8 @@ impl FieldsetLayoutAlgorithm {
 
 // cpp: layoutng_forms/fieldset_layout_algorithm.h:18-26
 impl LayoutAlgorithmImplementation for FieldsetLayoutAlgorithm {
-    const LAYOUT_TRACE_NAME: &'static str = "layout_algo_forms.FieldsetLayout";
-    const MEASURE_TRACE_NAME: &'static str = "layout_algo_forms.FieldsetMeasure";
+    const LAYOUT_TRACE_NAME: &'static str = concat!(env!("CARGO_PKG_NAME"), ".Layout");
+    const MEASURE_TRACE_NAME: &'static str = concat!(env!("CARGO_PKG_NAME"), ".Measure");
 
     fn new(params: &LayoutAlgorithmParams) -> Self {
         FieldsetLayoutAlgorithm::new(params)

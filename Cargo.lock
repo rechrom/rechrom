@@ -1557,6 +1557,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "28dea519a9695b9977216879a3ebfddf92f1c08c05d984f8996aecd6ecdc811d"
 
 [[package]]
+name = "fieldset_layout"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "layout_base",
+ "layout_geometry",
+ "layout_style",
+ "style_values",
+]
+
+[[package]]
 name = "fileapi"
 version = "0.0.1"
 dependencies = [
@@ -1682,6 +1693,20 @@ name = "foreign-types-shared"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
+
+[[package]]
+name = "form_controls"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "font_engine",
+ "foundation",
+ "gfx",
+ "layout_base",
+ "layout_geometry",
+ "layout_style",
+ "style_values",
+]
 
 [[package]]
 name = "form_urlencoded"
@@ -3121,7 +3146,9 @@ dependencies = [
 name = "layout"
 version = "0.0.1"
 dependencies = [
+ "fieldset_layout",
  "flex_layout",
+ "form_controls",
  "foundation",
  "gfx",
  "grid_layout",
@@ -3130,7 +3157,6 @@ dependencies = [
  "intersection_observer",
  "layout_algo_block",
  "layout_algo_float",
- "layout_algo_forms",
  "layout_algo_inline",
  "layout_algo_list",
  "layout_algo_multicol",
@@ -3167,20 +3193,6 @@ name = "layout_algo_float"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
- "foundation",
- "gfx",
- "layout_base",
- "layout_geometry",
- "layout_style",
- "style_values",
-]
-
-[[package]]
-name = "layout_algo_forms"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
- "font_engine",
  "foundation",
  "gfx",
  "layout_base",

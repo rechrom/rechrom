@@ -115,7 +115,7 @@ pub trait IListLayoutEngine: ILayoutObjectFactory {
 }
 
 // Kept: the package constructing a control supplies LayoutBox intrinsic sizes.
-pub trait IFormLayoutEngine: ILayoutObjectFactory + IInnerEditorLayout + IFieldsetLayout {
+pub trait IFormLayoutEngine: ILayoutObjectFactory + IInnerEditorLayout {
     fn PerformanceOwner(&self) -> &'static str;
     fn IntrinsicInlineSize(&self, control: &LayoutBox) -> foundation::LayoutUnit;
     fn IntrinsicBlockSize(
@@ -294,7 +294,7 @@ pub trait IGridLayoutEngine:
     ) -> Option<Vec<foundation::LayoutUnit>>;
 }
 
-// Kept: LayoutTextControlInnerEditor, impl in layout_algo_forms.
+// Kept: LayoutTextControlInnerEditor, impl in form_controls.
 pub trait IInnerEditorLayout: Send + Sync {
     fn RemoveInnerEditorChild(&self, editor: &mut LayoutBlockFlow, child: &mut LayoutObject);
     fn InnerEditorAllowsInlineChildren(&self, editor: &LayoutBlockFlow) -> bool;
@@ -314,8 +314,11 @@ pub trait IInnerEditorLayout: Send + Sync {
     );
 }
 
-// Kept: LayoutFieldset, impl in layout_algo_forms.
-pub trait IFieldsetLayout: Send + Sync {
+// Kept: the fieldset algorithm operates on the box created by this factory.
+pub trait IFieldsetLayoutEngine:
+    ILayoutObjectFactory
+    + for<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>
+{
     fn FieldsetAddChild(
         &self,
         fieldset: &mut LayoutBlockFlow,
@@ -329,7 +332,7 @@ pub trait IFieldsetLayout: Send + Sync {
         child: *const LayoutObject,
         builder: &mut ComputedStyleBuilder,
     );
-    fn FieldsetContentLayoutBox(&self, fieldset: &mut LayoutBlockFlow) -> *mut LayoutBox;
+    fn FieldsetContentLayoutBox(&self, fieldset: &LayoutBlockFlow) -> *mut LayoutBox;
     fn FieldsetScrollWidth(&self, fieldset: &LayoutBlockFlow) -> foundation::LayoutUnit;
     fn FieldsetScrollHeight(&self, fieldset: &LayoutBlockFlow) -> foundation::LayoutUnit;
 }
@@ -487,6 +490,7 @@ pub struct LayoutObjectFactorySet {
     pub table: Option<Arc<dyn ITableLayoutObjectEngine>>,
     pub custom: Option<Arc<dyn ICustomLayoutObjectEngine>>,
     pub forms: Option<Arc<dyn IFormLayoutEngine>>,
+    pub fieldset: Option<Arc<dyn IFieldsetLayoutEngine>>,
     pub frameset: Option<LayoutObjectFactory>,
     pub list: Option<Arc<dyn IListLayoutEngine>>,
     pub mathml: Option<Arc<dyn IAnonymousLayoutObjectFactory>>,
@@ -540,6 +544,11 @@ impl LayoutObjectFactorySet {
             .as_deref()
             .expect("table layout module is not installed")
     }
+    pub(crate) fn Fieldset(&self) -> &dyn IFieldsetLayoutEngine {
+        self.fieldset
+            .as_deref()
+            .expect("fieldset layout module is not installed")
+    }
     pub(crate) fn Forms(&self) -> &dyn IFormLayoutEngine {
         self.forms
             .as_deref()
@@ -562,7 +571,7 @@ impl LayoutObjectFactorySet {
             ("svg", self.svg.as_ref().map(|e| e.PerformanceOwner())),
         ] {
             if let Some(owner) = owner {
-                super::layout_algorithm_set::validate_algorithm(slot, owner, None);
+                super::layout_algorithm_set::validate_performance_owner(slot, owner, None);
             }
         }
     }

@@ -34,6 +34,10 @@ impl LayoutRegistry {
         }
 
         assert!(
+            paired(self.algorithms.fieldset.as_deref(), self.objects.fieldset.as_deref()),
+            "fieldset algorithms and objects must share the same engine"
+        );
+        assert!(
             paired(self.algorithms.flex.as_deref(), self.objects.flex.as_deref()),
             "flex algorithms and objects must share the same engine"
         );

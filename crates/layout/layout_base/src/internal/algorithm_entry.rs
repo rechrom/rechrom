@@ -44,15 +44,16 @@ pub fn MeasureAlgorithm<A: LayoutAlgorithmImplementation>(
     A::new(params).compute_min_max_sizes(input)
 }
 
-pub(super) fn IsAlgorithmPackage(package: &str) -> bool {
+// Both layout algorithms and object services report their owning package.
+pub(super) fn IsLayoutPerformanceOwner(package: &str) -> bool {
     package.starts_with("layout_algo_")
-        || matches!(package, "flex_layout" | "grid_layout" | "replaced_layout" | "table_layout" | "table_row" | "table_section")
+        || matches!(package, "fieldset_layout" | "form_controls" | "flex_layout" | "grid_layout" | "replaced_layout" | "table_layout" | "table_row" | "table_section")
 }
 
 // cpp: layoutng/internal/algorithm_entry.h:22-27
 pub(super) fn AssertPackageTraceName(package: &str, name: &str) {
     assert!(
-        IsAlgorithmPackage(package)
+        IsLayoutPerformanceOwner(package)
             && name
                 .strip_prefix(package)
                 .is_some_and(|suffix| suffix.starts_with('.')),

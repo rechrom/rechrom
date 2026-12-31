@@ -330,6 +330,9 @@ old `layoutng_*` source-package names at the repository boundary.
   Query packages depend only on the base and shared roots.
 - [Grid](grid_layout/src/lib.rs) and [Flex](flex_layout/src/lib.rs) each
   supply a single engine for their native boxes, measurement and layout.
+- [Form controls](forms/form_controls/src/lib.rs) create and size controls.
+  [Fieldset](forms/fieldset_layout/src/lib.rs) measures and lays out the
+  legend and anonymous content box. Each can be chosen independently.
 - [Replaced](replaced_layout/src/lib.rs) supplies the algorithm, box creation
   and resource handling for images and media.
 - [Table](table/table_layout/src/lib.rs) supplies the table algorithm and its
@@ -541,12 +544,12 @@ old `layoutng_*` source-package names at the repository boundary.
   Multicol break-token state is physically owned by
   `layout_algo_multicol/src/multicol_break_token_data.rs`, keeping retained
   algorithm state adjacent to the code that creates and consumes it.
-  Form-control classification, fixed-size policy, and HTML form-node metadata
-  are physically owned by `layout_base/src/internal/form_control_types/layout_algo_forms_form_control_types.rs`,
-  `form_control_sizing_service.rs`, and `form_node_metadata_interface.rs`.
-  Construction still enters through the traced `layout_algo_forms.CreateMetadata`
-  callback, so metadata cost and later intrinsic sizing remain attributable to
-  the forms package while legacy core paths stay re-export-only.
+  The shared control classification and sizing types remain in
+  `layout_base/src/internal/form_control_types/` and
+  `layout_base/src/internal/form_control_sizing_service/`. Control creation
+  and sizing use the `form_controls.CreateObject`, `IntrinsicInlineSize`
+  and `IntrinsicBlockSize` spans. Fieldsets use `fieldset_layout.Measure`
+  and `fieldset_layout.Layout`.
   Generated list-marker child lookup is owned by
   `layout_base/src/internal/layout_node_metadata/layout_algo_list_marker_lookup.rs`, keeping its sibling scan
   visible as list-algorithm work. Root-level counter and list-item population
@@ -1071,12 +1074,14 @@ cannot silently leave the previous algorithm's sizing or reuse code installed.
 | `algorithms.inline` | `IInlineFormattingEngine` | Inline layout, intrinsic sizing, input preparation and lazy offset mapping |
 | `algorithms.grid`, `objects.grid` | `IGridLayoutEngine` | Grid boxes, sizing, layout, child mutation, track queries, gaps and anchor geometry |
 | `algorithms.flex`, `objects.flex` | `IFlexLayoutEngine` | Flex boxes, intrinsic sizing, layout and stitched row gaps |
-| `algorithms.fieldset`, `multicol` | `ILayoutAlgorithmEngine<BlockLayoutParams, BlockMeasureParams>` | Layout and intrinsic sizing with block inputs |
+| `algorithms.fieldset`, `objects.fieldset` | `IFieldsetLayoutEngine` | Fieldset creation, legend and content layout, intrinsic widths and scroll metrics |
+| `algorithms.multicol` | `ILayoutAlgorithmEngine<BlockLayoutParams, BlockMeasureParams>` | Layout and intrinsic sizing with block inputs |
 | `algorithms.table` | `ITableLayoutEngine` | Table objects, layout and measurement, row and section dispatch, borders, caption sizing and cell finalization |
 | `algorithms.replaced` | `IReplacedLayoutEngine` | Replaced layout, measurement and natural dimensions |
 | `algorithms.mathml`, `grid_lanes` | `IMathMLLayoutEngine`, `IGridLanesLayoutEngine` | Optional math metrics and recursive subgrid operations on the corresponding algorithm |
 | `algorithms.fragmentation` | `IFragmentationEngine` | Optional repeated roots and empty fragmentainers |
-| `objects.list`, `forms` | `IListLayoutEngine`, `IFormLayoutEngine` | Construct the native objects and provide marker, ordinal and control metrics |
+| `objects.forms` | `IFormLayoutEngine` | Text control construction, editor operations and intrinsic control sizes |
+| `objects.list` | `IListLayoutEngine` | List objects, markers and ordinals |
 | `objects.svg` | `ISvgLayoutEngine` | Construct SVG objects, lay out SVG roots and text, lend geometry and resolve resources |
 | `algorithms.float` | `IFloatLayoutEngine` | Float sizing, placement, shape creation and updates |
 | `algorithms.out_of_flow` | `IOutOfFlowLayoutEngine` | Process positioned descendants on the current fragment builder |
@@ -1152,6 +1157,31 @@ The same `InlineLayoutEngine` instance supplies `objects.inline` and
 `algorithms.inline`. Its `IInlineLayoutObjectEngine` constructs inline boxes,
 text, breaks and block ruby, and owns text-combine and selection behavior.
 Ink overflow borrows an `InlineCursor` for the duration of the call.
+
+### Form controls and fieldsets
+
+Choose the control service and fieldset algorithm independently.
+
+```rust
+use layout::{CreateLayoutRegistry, LayoutEngine, LayoutOptions};
+use layout::registry::{FieldsetLayoutEngine, FormLayoutEngine};
+use std::sync::Arc;
+
+let registry = CreateLayoutRegistry(LayoutOptions {
+    forms: Some(Arc::new(FormLayoutEngine)),
+    fieldset: Some(Arc::new(FieldsetLayoutEngine)),
+    ..Default::default()
+});
+let engine = LayoutEngine::new(&registry);
+```
+
+`RegisterForms` installs control construction, inner editor operations and
+intrinsic control sizes. `RegisterFieldset` installs a single instance for
+the fieldset object and both algorithm entries. The fieldset retains its
+legend and creates the anonymous content box. A fieldset containing ordinary
+blocks can run with `forms: None`. An input inside that fieldset needs the
+control service too. A page with controls and no fieldsets can select
+`fieldset: None`. See the [assembly checks](../../docs/logs/architecture/layout-forms.md).
 
 ### Replaced elements
 
@@ -1254,18 +1284,15 @@ constraint builder and baseline tabulator in
 keeps its own distribution, fragment generation and concrete object types
 private. See the [table verification notes](../../docs/logs/architecture/layout-tables.md).
 
-### Other algorithm packages
+### Other layout packages
 
-The block, out-of-flow, float, forms and list packages have no
-link-time coupling with base either (R7a). Members of
-base-declared types whose bodies are those packages' algorithms are extension
-traits in the package (`UnpositionedListMarkerAlgorithms`,
-`BlockNodeFormsAlgorithms` and `InlineContainingBlockUtilsAlgorithms`).
+Block, out-of-flow, float and list packages use the same link-time
+boundary (R7a). Packages extend base types through local traits such as
+`UnpositionedListMarkerAlgorithms` and `InlineContainingBlockUtilsAlgorithms`.
 The float package provides `CurrentShapeImage`. The base uses these slots.
 
 | slot | signature | filled by | read through |
 |---|---|---|---|
-| `objects.forms` | `IFormLayoutEngine` | `layout_algo_forms` | Intrinsic metrics, `IInnerEditorLayout` and `IFieldsetLayout` |
 | `objects.svg` | `ISvgLayoutEngine` | `layout_algo_svg` | `ISvgLayoutTree`, `ISvgResources`, geometry, text and resource queries. The engine owns the three instances below. |
 | `objects.multicol` | `IColumnSpannerEngine` | `layout_algo_multicol` | Spanner invalidation on box style changes |
 | `LayoutObjectFactorySet::list` | `IListLayoutEngine::ListItemValue` | `layout_algo_list::registration::Register` | the object’s factory set, including editing after layout |

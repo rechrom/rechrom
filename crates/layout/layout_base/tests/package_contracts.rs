@@ -26,7 +26,7 @@ fn manifest_section_value<'a>(contents: &'a str, section: &str, key: &str) -> Op
 
 fn is_performance_owner(name: &str) -> bool {
     name.starts_with("layout_algo_")
-        || matches!(name, "flex_layout" | "grid_layout" | "replaced_layout" | "table_layout" | "table_row" | "table_section")
+        || matches!(name, "fieldset_layout" | "form_controls" | "flex_layout" | "grid_layout" | "replaced_layout" | "table_layout" | "table_row" | "table_section")
 }
 
 fn rust_sources(directory: &Path, output: &mut Vec<PathBuf>) {

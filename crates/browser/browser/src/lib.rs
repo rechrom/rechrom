@@ -202,7 +202,7 @@ pub fn CreateLayoutRegistry() -> LayoutRegistry {
 
 #[cfg(test)]
 #[test]
-fn installed_layout_algorithms_keep_their_performance_owner() {
+fn installed_layout_packages_keep_their_performance_owner() {
     let registry = CreateLayoutRegistry();
     let algorithms = &registry.algorithms;
     let objects = &registry.objects;
@@ -214,11 +214,11 @@ fn installed_layout_algorithms_keep_their_performance_owner() {
         (algorithms.table.as_deref().map(|e| e.Row().PerformanceOwner()), "table_row"),
         (algorithms.table.as_deref().map(|e| e.Section().PerformanceOwner()), "table_section"),
         (algorithms.replaced.as_deref().map(|e| e.PerformanceOwner()), "replaced_layout"),
-        (algorithms.fieldset.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_forms"),
+        (algorithms.fieldset.as_deref().map(|e| e.PerformanceOwner()), "fieldset_layout"),
         (algorithms.multicol.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_multicol"),
         (algorithms.float.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_float"),
         (objects.list.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_list"),
-        (objects.forms.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_forms"),
+        (objects.forms.as_deref().map(|e| e.PerformanceOwner()), "form_controls"),
     ];
     if foundation::WEB_MODULES.svg.is_some() {
         assert_eq!(objects.svg.as_ref().unwrap().PerformanceOwner(), "layout_algo_svg");

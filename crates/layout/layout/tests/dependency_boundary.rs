@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 const INTERNAL: &[&str] = &[
     "layout_base",
     "layout_algo_",
+    "fieldset_layout",
+    "form_controls",
     "flex_layout",
     "grid_layout",
     "replaced_layout",

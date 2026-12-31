@@ -19,7 +19,7 @@ use super::column_spanner_path::ColumnSpannerPath;
 use super::constraint_space::ConstraintSpace;
 use super::exclusions::exclusion_space::ExclusionSpace;
 use super::inline_node::InlineNode;
-use super::layout_object_factory_set::{IFlexLayoutEngine, IGridLayoutEngine, IReplacedLayoutObjectFactory};
+use super::layout_object_factory_set::{IFieldsetLayoutEngine, IFlexLayoutEngine, IGridLayoutEngine, IReplacedLayoutObjectFactory};
 use super::layout_algorithm::LayoutAlgorithmParams;
 use super::layout_block_flow::LayoutBlockFlow;
 use super::layout_box::LayoutBox;
@@ -108,10 +108,10 @@ pub type BlockAlgorithm =
     dyn for<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>;
 pub type InlineAlgorithm = dyn IInlineFormattingEngine;
 
-pub(super) fn validate_algorithm(slot: &str, owner: &str, root_trace: Option<&str>) {
+pub(super) fn validate_performance_owner(slot: &str, owner: &str, root_trace: Option<&str>) {
     assert!(
-        super::algorithm_entry::IsAlgorithmPackage(owner),
-        "LayoutNG algorithm slot {slot} has non-package performance owner {owner:?}"
+        super::algorithm_entry::IsLayoutPerformanceOwner(owner),
+        "LayoutNG slot {slot} has non-package performance owner {owner:?}"
     );
     if let Some(name) = root_trace {
         super::algorithm_entry::AssertPackageTraceName(owner, name);
@@ -273,7 +273,7 @@ pub struct LayoutAlgorithmSet {
     pub grid: Option<Arc<dyn IGridLayoutEngine>>,
     pub grid_lanes: Option<Arc<dyn IGridLanesLayoutEngine>>,
     pub replaced: Option<Arc<dyn IReplacedLayoutEngine>>,
-    pub fieldset: Option<Arc<BlockAlgorithm>>,
+    pub fieldset: Option<Arc<dyn IFieldsetLayoutEngine>>,
     pub frameset: Option<Arc<BlockAlgorithm>>,
     pub multicol: Option<Arc<BlockAlgorithm>>,
     pub paged: Option<Arc<BlockAlgorithm>>,
@@ -354,27 +354,30 @@ impl LayoutAlgorithmSet {
                     .as_deref()
                     .map(|engine| engine as &BlockAlgorithm),
             ),
-            ("fieldset", self.fieldset.as_deref()),
+            (
+                "fieldset",
+                self.fieldset.as_deref().map(|engine| engine as &BlockAlgorithm),
+            ),
             ("frameset", self.frameset.as_deref()),
             ("multicol", self.multicol.as_deref()),
             ("paged", self.paged.as_deref()),
         ] {
             if let Some(engine) = entry {
-                validate_algorithm(slot, engine.PerformanceOwner(), engine.RootTraceName());
+                validate_performance_owner(slot, engine.PerformanceOwner(), engine.RootTraceName());
             }
         }
         if let Some(engine) = &self.inline {
-            validate_algorithm("inline", engine.PerformanceOwner(), engine.RootTraceName());
+            validate_performance_owner("inline", engine.PerformanceOwner(), engine.RootTraceName());
         }
         if let Some(engine) = &self.float {
-            validate_algorithm("float", engine.PerformanceOwner(), None);
+            validate_performance_owner("float", engine.PerformanceOwner(), None);
         }
         if let Some(engine) = &self.out_of_flow {
-            validate_algorithm("out_of_flow", engine.PerformanceOwner(), None);
+            validate_performance_owner("out_of_flow", engine.PerformanceOwner(), None);
         }
 
         if let Some(engine) = &self.fragmentation {
-            validate_algorithm("fragmentation", engine.PerformanceOwner(), None);
+            validate_performance_owner("fragmentation", engine.PerformanceOwner(), None);
         }
     }
 }

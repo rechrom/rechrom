@@ -41,10 +41,11 @@ pub(super) fn collect_layout_tree_facts(
         let current = unsafe { &*object };
         facts.object_count += 1;
         facts.has_floating_object |= current.IsFloating();
-        // HTMLFormControlElement::IsFormControlElement on the object's node.
+        // HTMLFieldSetElement is a DOM form control but owns its own box
+        // and algorithm. Only other controls need the control metrics service.
         facts.has_form_control |= current
             .GetNode()
-            .is_some_and(|node| node.IsFormControlElement());
+            .is_some_and(|node| node.IsFormControlElement() && !node.IsHTMLElement("fieldset"));
         facts.contains_annotations |= current.IsInlineRubyText()
             || current.StyleRef().GetTextEmphasisMark() != TextEmphasisMark::kNone;
         object = current.NextInPreOrder(root);

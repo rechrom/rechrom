@@ -10,9 +10,9 @@ use layout_base::internal::layout_object::LayoutObjectFromNode;
 use layout_style::style::appearance::AppearanceValue;
 use layout_style::style::computed_style::ComputedStyle;
 
-use crate::control_theme_size::ThemePartIntrinsicSize;
-use crate::file_upload_intrinsic_size::FileUploadControlIntrinsicInlineSize;
-use crate::layout_text_control::{GetAvgCharWidth, HasValidAvgCharWidth, ScrollbarThickness};
+use crate::theme::ThemePartIntrinsicSize;
+use crate::file_upload::FileUploadControlIntrinsicInlineSize;
+use crate::metrics::{GetAvgCharWidth, HasValidAvgCharWidth, ScrollbarThickness};
 
 // Element::GetLayoutBox (element.cc): the element's LayoutObject when it is
 // a LayoutBox, else null.
@@ -43,7 +43,7 @@ fn ApplyControlFixedSize(style: &ComputedStyle, node: Option<LiveNode<'_>>) -> b
 // cpp: layoutng_forms/control_intrinsic_size.h:34-34
 // cpp: layoutng_forms/control_intrinsic_size.cc:38-64
 pub fn ControlIntrinsicInlineSize(box_: &LayoutBox) -> LayoutUnit {
-    let _trace = browser_tracing::span("layout", "layout_algo_forms.IntrinsicInlineSize");
+    let _trace = browser_tracing::span("layout", concat!(env!("CARGO_PKG_NAME"), ".IntrinsicInlineSize"));
     let appearance = box_.StyleRef().EffectiveAppearance();
     if appearance == AppearanceValue::kCheckbox || appearance == AppearanceValue::kRadio {
         return ThemePartIntrinsicSize(box_.StyleRef(), box_.ControlThemeForLayout(), appearance)
@@ -87,7 +87,7 @@ pub fn ControlIntrinsicInlineSize(box_: &LayoutBox) -> LayoutUnit {
 // cpp: layoutng_forms/control_intrinsic_size.h:35-35
 // cpp: layoutng_forms/control_intrinsic_size.cc:66-83
 pub fn ControlIntrinsicBlockSize(box_: &LayoutBox, children_have_geometry: bool) -> LayoutUnit {
-    let _trace = browser_tracing::span("layout", "layout_algo_forms.IntrinsicBlockSize");
+    let _trace = browser_tracing::span("layout", concat!(env!("CARGO_PKG_NAME"), ".IntrinsicBlockSize"));
     let appearance = box_.StyleRef().EffectiveAppearance();
     if appearance == AppearanceValue::kCheckbox || appearance == AppearanceValue::kRadio {
         return ThemePartIntrinsicSize(box_.StyleRef(), box_.ControlThemeForLayout(), appearance)

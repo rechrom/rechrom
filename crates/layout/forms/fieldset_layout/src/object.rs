@@ -324,8 +324,8 @@ pub fn FieldsetUpdateAnonymousChildStyle(
         .UpdateAnonymousChildStyle(child, builder);
 }
 
-pub fn FieldsetContentLayoutBox(flow: &mut LayoutBlockFlow) -> *mut LayoutBox {
-    unsafe { &mut *(flow as *mut LayoutBlockFlow).cast::<LayoutFieldset>() }.ContentLayoutBox()
+pub fn FieldsetContentLayoutBox(flow: &LayoutBlockFlow) -> *mut LayoutBox {
+    unsafe { &*(flow as *const LayoutBlockFlow).cast::<LayoutFieldset>() }.ContentLayoutBox()
 }
 
 pub fn FieldsetScrollWidth(flow: &LayoutBlockFlow) -> LayoutUnit {

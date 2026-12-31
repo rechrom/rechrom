@@ -102,7 +102,7 @@ pub mod registry {
         layout_object_factory_set::{
             AnonymousLayoutBlockFactory, IAnonymousLayoutBlockFactory, ILayoutObjectFactory,
             IAnonymousLayoutObjectFactory, IColumnSpannerEngine, ICustomLayoutObjectEngine,
-            IFieldsetLayout, IFlexLayoutEngine, IGridLayoutEngine, IInnerEditorLayout,
+            IFieldsetLayoutEngine, IFlexLayoutEngine, IGridLayoutEngine, IInnerEditorLayout,
             IInlineLayoutObjectEngine, ISvgLayoutTree, ITableLayoutObjectEngine,
             TextFragmentSelectionFacts,
             IFormLayoutEngine, IListLayoutEngine, IReplacedLayoutObjectFactory, ReplacedImageResourceFacts,
@@ -146,7 +146,8 @@ pub mod registry {
     pub use grid_layout::{Register as RegisterGrid, GridLayoutEngine};
     pub use table_layout::{Register as RegisterTable, TableLayoutEngine, TableRowEngine, TableSectionEngine};
     pub use layout_algo_float::registration::Register as RegisterFloat;
-    pub use layout_algo_forms::registration::Register as RegisterForms;
+    pub use form_controls::{FormLayoutEngine, Register as RegisterForms};
+    pub use fieldset_layout::{FieldsetLayoutEngine, Register as RegisterFieldset};
     pub use replaced_layout::{Register as RegisterReplaced, ReplacedLayoutEngine};
     pub use layout_algo_list::registration::Register as RegisterList;
 
@@ -547,6 +548,10 @@ pub struct LayoutOptions {
     pub flex: Option<std::sync::Arc<dyn registry::IFlexLayoutEngine>>,
     /// One instance creates grid boxes, measures them and lays them out.
     pub grid: Option<std::sync::Arc<dyn registry::IGridLayoutEngine>>,
+    /// Text controls, their inner editors and intrinsic control sizes.
+    pub forms: Option<std::sync::Arc<dyn registry::IFormLayoutEngine>>,
+    /// Fieldset boxes, legend placement, measurement and layout.
+    pub fieldset: Option<std::sync::Arc<dyn registry::IFieldsetLayoutEngine>>,
     /// One instance creates replaced boxes and owns their resource updates and sizing.
     pub replaced: Option<std::sync::Arc<dyn registry::IReplacedLayoutEngine>>,
     /// One table instance supplies the object factory, sizing, row and section algorithms.
@@ -567,6 +572,8 @@ impl Default for LayoutOptions {
             paint: Some(std::sync::Arc::new(registry::LayoutPaintEngine::default())),
             flex: Some(std::sync::Arc::new(registry::FlexLayoutEngine)),
             grid: Some(std::sync::Arc::new(registry::GridLayoutEngine)),
+            forms: Some(std::sync::Arc::new(registry::FormLayoutEngine)),
+            fieldset: Some(std::sync::Arc::new(registry::FieldsetLayoutEngine)),
             replaced: Some(std::sync::Arc::new(registry::ReplacedLayoutEngine)),
             table: Some(std::sync::Arc::new(registry::TableLayoutEngine::default())),
             svg: None,
@@ -589,7 +596,7 @@ impl Default for LayoutOptions {
 /// 4. the optional `IGridLayoutEngine` instance
 /// 5. the optional `ITableLayoutEngine` instance
 /// 6. `layout_algo_float::registration::Register`
-/// 7. `layout_algo_forms::registration::Register`
+/// 7. the optional `IFormLayoutEngine` and `IFieldsetLayoutEngine` instances
 /// 8. the optional `IReplacedLayoutEngine` instance
 /// 9. `layout_algo_list::registration::Register`
 /// 10. the embedding's optional `ISvgLayoutEngine` instance
@@ -621,7 +628,12 @@ pub fn CreateLayoutRegistry(options: LayoutOptions) -> LayoutRegistry {
         registry::RegisterTable(&mut registry, table);
     }
     registry::RegisterFloat(&mut registry);
-    registry::RegisterForms(&mut registry);
+    if let Some(forms) = options.forms {
+        registry::RegisterForms(&mut registry, forms);
+    }
+    if let Some(fieldset) = options.fieldset {
+        registry::RegisterFieldset(&mut registry, fieldset);
+    }
     if let Some(replaced) = options.replaced {
         registry::RegisterReplaced(&mut registry, replaced);
     }
