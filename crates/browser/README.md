@@ -302,6 +302,21 @@ scroll engine owns each document's queues. An unchanged main-thread offset
 queues nothing. A compositor acknowledgement still reaches the paint
 update queue. Draining events leaves that batch intact.
 
+After clamping or scroll anchoring, Layout reports the moved scrollers
+through `ILayoutEngine::Scroll().TakeScrollEventTargets()`. The frame
+releases that borrow before calling `IDocumentEngine::DidLayoutScroll`.
+This replaces `ILayoutEngine::EnqueueScrollEvents` and the separate
+`PersistentDocument` scroll queue. The document rejects missing nodes and
+non-elements, retires paint work for the original scrollers and queues
+events for the next Window dispatch.
+
+Both `IDocumentScrollEngine::EventTarget` and `IScrollEventEngine::EventTarget`
+now receive the borrowed `&DOMNode` and the document node ID. A policy can
+return a different target or `None` to suppress a notification. Neither
+choice changes the paint update. Unchanged offsets skip target selection.
+The [layout clamp test](browser/src/page/layout_output_tests/document_assembly.rs)
+checks the event seen by script across two commits.
+
 The markup parser receives the destination document when DOM needs a
 fragment or a detached DOMParser document. Navigation parsing belongs to
 Loader. A streaming stylesheet reaches `IDocumentEngine::AppendStyleSheetTo`
@@ -314,10 +329,11 @@ service release.
 
 The size probe exports `create`, `ready` and `destroy` for an
 `Rc<dyn IDocumentEngine>`, plus WASI startup and shared memory. It takes
-a live DOM handle and any external services from the caller. The baseline
-uses the old document source with the same shared dependencies.
-Its interface had 20 methods. Every current link retains all 21, including
-`AppendStyleSheetTo` for the parser's existing borrow.
+a live DOM handle and any external services from the caller. The first
+two measurements used the same shared dependencies. The current builds
+include the DOM and Layout changes that removed the second scroll queue.
+The link maps retain all 22 document methods, including `AppendStyleSheetTo`
+for the parser's existing borrow and `DidLayoutScroll` for layout changes.
 
 Replacing just one leaf removes its default implementation and keeps its
 parent in the link map. Supplying all three services removes all six
@@ -327,17 +343,19 @@ scroll markers and lifecycle invalidation.
 | Document composition | Raw bytes | Optimized bytes | Brotli bytes |
 | --- | ---: | ---: | ---: |
 | Defaults at `ce9b5fa8b` | 3,851,067 | 2,771,191 | 754,687 |
-| Current defaults | 3,856,021 | 2,775,163 | 756,484 |
-| External markup parser only | 3,173,114 | 2,240,697 | 617,670 |
-| External CSS event delegate only | 3,855,803 | 2,774,960 | 756,467 |
-| External scroll event policy only | 3,855,535 | 2,774,739 | 756,087 |
-| Built-in mutations and parser only | 3,786,456 | 2,724,787 | 745,362 |
-| Built-in animation only | 628,159 | 406,505 | 99,839 |
-| Built-in scroll only | 533,484 | 307,884 | 70,686 |
-| All services external | 525,848 | 303,726 | 70,108 |
+| Defaults at `adb93b952` | 3,856,021 | 2,775,163 | 756,484 |
+| Current defaults | 3,856,477 | 2,776,047 | 756,196 |
+| External markup parser only | 3,173,636 | 2,241,276 | 617,064 |
+| External CSS event delegate only | 3,856,323 | 2,775,908 | 756,309 |
+| External scroll event policy only | 3,856,291 | 2,775,538 | 756,795 |
+| Built-in mutations and parser only | 3,787,009 | 2,725,220 | 745,659 |
+| Built-in animation only | 628,819 | 407,077 | 100,307 |
+| Built-in scroll only | 534,032 | 308,243 | 70,640 |
+| All services external | 526,664 | 303,832 | 70,069 |
 
-With all defaults, the changes were +4,954 raw bytes,
-+3,972 optimized bytes and +1,797 Brotli bytes.
+With all defaults, the scroll change measured +456 raw bytes,
++884 optimized bytes and -288 Brotli bytes relative to `adb93b952`.
+The cumulative changes from `ce9b5fa8b` were +5,410, +4,856 and +1,509 bytes.
 These are individual links. Compression can vary with symbol placement.
 
 Rust 1.98.0 targeted `wasm32-wasip1-threads` with the WASI reactor,
@@ -349,9 +367,10 @@ dependencies used opt-level 0. Binaryen 134 ran
 11 on the optimized output. Sizes exclude the caller and external services.
 
 Separate Wasm execution probes ran two document replacements each in
-Node 24.22.3 with the default parser and a parser returning a distinct
-error. Both checked arena identity, the mutation result, scroll event
-coalescing and release. Full browser size and performance remain unmeasured.
+Node 24.22.3 with the defaults, an injected parser returning a distinct
+error, and a scroll policy redirecting viewport events to the scroller.
+Each checked arena identity, the mutation result, post-layout event
+targeting, coalescing and release. Full browser size and performance remain unmeasured.
 
 #### Instance lifetimes
 

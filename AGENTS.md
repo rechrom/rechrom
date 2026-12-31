@@ -361,7 +361,11 @@ parser's mutable Document borrow. Never reborrow the swapped-out facade.
 asking `animation_events` to create each record. The scroll engine shares
 its selected `scroll_events` policy across documents. Keep both queues
 in `DocumentScrollEngine` and preserve the original scroller for paint
-even when the event targets the Document.
+even when the event targets the Document. Layout reports clamping and
+anchoring through `Scroll().TakeScrollEventTargets()`. Release the Layout
+borrow before calling `IDocumentEngine::DidLayoutScroll`. The document
+retires published paint work and uses its selected event policy. Only the
+document scroll service queues targets for dispatch by the Window.
 
 `browser::PageLoader` exposes `loader::IPageLoaderEngine`. Its contract
 lives in `page_contracts`. `BrowserLoader::new` accepts the frame

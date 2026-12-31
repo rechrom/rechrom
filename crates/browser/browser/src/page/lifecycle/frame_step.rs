@@ -629,18 +629,8 @@ impl PageState {
         // the layout which moved the areas returned.
         doc.UpdateCompositorScrollOffsets();
         let moved = doc.Layout().borrow().Scroll().TakeScrollEventTargets();
-        for node_id in moved {
-            let is_element = {
-                let owner = doc.document.borrow();
-                let document = owner.GetDocument();
-                document.FindNodeById(node_id).is_some_and(|index| {
-                    document.Node(index).Type() == DOMNodeType::kElement
-                })
-            };
-            if is_element {
-                doc.document.DropPendingScrollUpdate(node_id);
-                doc.document.EnqueueScrollEventForScroller(node_id);
-            }
+        if !moved.is_empty() {
+            doc.document.DidLayoutScroll(&moved);
         }
     }
 

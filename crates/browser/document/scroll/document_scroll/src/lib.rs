@@ -3,7 +3,7 @@
 #![allow(non_snake_case)]
 
 use document_contracts::{PendingScrollUpdate, PendingScrollUpdates};
-use dom::DOM;
+use dom::persistent_document::DOMNode;
 use layout::values::Offset;
 pub use scroll_events::{IScrollEventEngine, ScrollEventEngine};
 use std::{cell::RefCell, rc::Rc};
@@ -12,7 +12,7 @@ use std::{cell::RefCell, rc::Rc};
 pub trait IDocumentScrollEngine {
     /// Keep the selection but never inherit another document's pending work.
     fn for_document(&self) -> Box<dyn IDocumentScrollEngine>;
-    fn EventTarget(&self, owner: &Rc<RefCell<DOM>>, node_id: u64) -> Option<u64>;
+    fn EventTarget(&self, scroller: &DOMNode, document_id: u64) -> Option<u64>;
     fn QueueUpdate(&self, node_id: u64, before: Offset, compositor_owned: bool);
     fn PendingUpdateCount(&self) -> usize;
     fn TakeUpdates(&self) -> PendingScrollUpdates;
@@ -49,8 +49,8 @@ impl IDocumentScrollEngine for DocumentScrollEngine {
         Box::new(Self::new(self.events.clone()))
     }
 
-    fn EventTarget(&self, owner: &Rc<RefCell<DOM>>, node_id: u64) -> Option<u64> {
-        self.events.EventTarget(owner, node_id)
+    fn EventTarget(&self, scroller: &DOMNode, document_id: u64) -> Option<u64> {
+        self.events.EventTarget(scroller, document_id)
     }
 
     /// Retain the first origin per scroller. The latest source controls the

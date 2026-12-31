@@ -32,12 +32,17 @@ impl DocumentEngine {
         if !offset.x.is_finite() || !offset.y.is_finite() {
             dom::error::invalid_argument("invalid scroll mutation");
         }
-        let Some(event_target) = self.ScrollEventTarget(target_node_id) else {
-            dom::error::invalid_argument("invalid scroll mutation");
+        let event_target = {
+            let owner = self.dom.borrow();
+            let tree = owner.GetDocument();
+            let Some(index) = tree.FindNodeById(target_node_id) else {
+                dom::error::invalid_argument("invalid scroll mutation");
+            };
+            if before == offset {
+                return false;
+            }
+            self.SelectScrollTarget(tree, index)
         };
-        if before == offset {
-            return false;
-        }
         browser_tracing::instant(
             "input",
             "ScrollApplied",
@@ -51,7 +56,9 @@ impl DocumentEngine {
                 ("delta_y", offset.y - before.y),
             ],
         );
-        self.EnqueueScrollEventForNode(event_target);
+        if let Some(target) = event_target {
+            self.EnqueueScrollEventForNode(target);
+        }
         true
     }
 }

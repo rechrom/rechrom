@@ -117,9 +117,6 @@ impl ILayoutEngine for Traced<layout::LayoutEngine> {
     fn GetLayoutResult(&self) -> Option<LayoutPaintOutput<'_>> {
         self.0.GetLayoutResult()
     }
-    fn EnqueueScrollEvents(&self, document: &LayoutDocument) -> Vec<u64> {
-        self.0.EnqueueScrollEvents(document)
-    }
     fn TakeDetachedElements(&mut self) -> Vec<u64> {
         self.0.TakeDetachedElements()
     }

@@ -15,6 +15,8 @@ struct Calls {
     turns: RefCell<Vec<bool>>,
     events: Cell<usize>,
     redirect: Cell<Option<u64>>,
+    suppress: Cell<bool>,
+    resolved: RefCell<Vec<u64>>,
     enqueued: RefCell<Vec<u64>>,
 }
 
@@ -92,9 +94,17 @@ impl ICSSAnimationEventEngine for Events {
 }
 
 impl IScrollEventEngine for Calls {
-    fn EventTarget(&self, owner: &Rc<RefCell<DOM>>, node_id: u64) -> Option<u64> {
+    fn EventTarget(
+        &self,
+        scroller: &dom::persistent_document::DOMNode,
+        document_id: u64,
+    ) -> Option<u64> {
+        self.resolved.borrow_mut().push(scroller.Id());
+        if self.suppress.get() {
+            return None;
+        }
         ScrollEventEngine
-            .EventTarget(owner, node_id)
+            .EventTarget(scroller, document_id)
             .map(|target| self.redirect.get().unwrap_or(target))
     }
 
@@ -119,19 +129,23 @@ fn install(rendering: &mut PageRendering, calls: &Rc<Calls>) {
     ));
 }
 
+fn scripted_page(calls: &Rc<Calls>) -> Page {
+    let context = crate::BrowserContext::default();
+    let allocator = context.memory_allocator.child("Page");
+    let mut rendering =
+        PageRendering::default_in(&allocator, Some(crate::InteractionModule::default()));
+    install(&mut rendering, calls);
+    let mut config = PageConfig::new(&context, 320., 200., rendering);
+    config.allocator = Some(allocator);
+    config.scripts = crate::ScriptConfig::Enabled;
+    Page::new(config).unwrap()
+}
+
 #[test]
 fn script_and_parser_borrows_follow_the_selected_document_across_commits() {
     crate::test_thread::run(|| {
         let calls = Rc::new(Calls::default());
-        let context = crate::BrowserContext::default();
-        let allocator = context.memory_allocator.child("Page");
-        let mut rendering =
-            PageRendering::default_in(&allocator, Some(crate::InteractionModule::default()));
-        install(&mut rendering, &calls);
-        let mut config = PageConfig::new(&context, 320., 200., rendering);
-        config.allocator = Some(allocator);
-        config.scripts = crate::ScriptConfig::Enabled;
-        let mut page = Page::new(config).unwrap();
+        let mut page = scripted_page(&calls);
         for _ in 0..2 {
             page.ParseDocumentSource("<style>span{width:17px}</style><div id=target></div>")
                 .unwrap();
@@ -251,6 +265,7 @@ fn frame_scroll_and_animation_use_separate_document_state() {
                 tree.Node(tree.Root()).Id()
             };
             calls.enqueued.borrow_mut().clear();
+            calls.resolved.borrow_mut().clear();
             calls.redirect.set(Some(root));
             for _ in 0..2 {
                 frame.SetScrollOffset(ScrollMutation {
@@ -260,6 +275,7 @@ fn frame_scroll_and_animation_use_separate_document_state() {
                         layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
                 });
             }
+            assert_eq!(&*calls.resolved.borrow(), &[node_id]);
             assert_eq!(&*calls.enqueued.borrow(), &[root]);
             owner.document.EnqueueScrollEventForScroller(node_id);
             assert_eq!(owner.document.TakePendingScrollEvents(), [root]);
@@ -267,6 +283,7 @@ fn frame_scroll_and_animation_use_separate_document_state() {
             owner.document.DidCompositorScroll(node_id, offset, offset);
             assert!(!owner.document.HasPendingScrollEvents());
             assert_eq!(&*calls.enqueued.borrow(), &[root, root]);
+            assert_eq!(&*calls.resolved.borrow(), &[node_id, node_id]);
             let batch = owner.document.TakePendingScrollUpdates();
             assert!(batch.compositor_owned);
             assert_eq!(batch.updates.len(), 1);
@@ -313,6 +330,79 @@ fn frame_scroll_and_animation_use_separate_document_state() {
                     dom::persistent_document::AnimationFrameEventDetail::Animation { pseudo_element, .. }
                         if pseudo_element == "::before"));
             }
+        }
+        drop(page);
+        assert_eq!(Rc::strong_count(&calls), 1);
+    });
+}
+
+#[test]
+fn layout_clamps_use_the_selected_scroll_policy_and_dispatch_in_the_window() {
+    crate::test_thread::run(|| {
+        let calls = Rc::new(Calls::default());
+        let mut page = scripted_page(&calls);
+        for _ in 0..2 {
+            page.ParseDocumentSource(
+                "<!doctype html><div id=s style='height:20px;overflow:auto'><div id=inner style='height:160px'></div></div>"
+            ).unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Layout).unwrap();
+            let doc = page.MainDocument();
+            let node_id = id(&page.state, "s");
+            let root = doc.document.borrow().GetDocument().RootHandle().Id();
+            let eval = |page: &mut Page, script| {
+                let result = page.Evaluate(script, "layout-scroll").unwrap();
+                assert!(result.Succeeded(), "{:?}", result.exception);
+            };
+            eval(
+                &mut page,
+                r#"
+                window.received = [];
+                document.addEventListener('scroll', () => received.push('document'));
+                document.getElementById('s').addEventListener('scroll', () => received.push('scroller'));
+            "#,
+            );
+            // The event policy can suppress a notification without losing the
+            // dirty scroller. Layout will publish its final offset below.
+            calls.resolved.borrow_mut().clear();
+            calls.enqueued.borrow_mut().clear();
+            calls.suppress.set(true);
+            page.state.MainFrame().SetScrollOffset(ScrollMutation {
+                target_node_id: node_id,
+                offset: Offset { x: 0., y: 60. },
+                scroll_type:
+                    layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
+            });
+            assert_eq!(&*calls.resolved.borrow(), &[node_id]);
+            assert!(!doc.document.HasPendingScrollEvents());
+            assert_eq!(doc.document.PendingScrollUpdateCount(), 1);
+            // A missing node and a non-element must not reach the delegate.
+            doc.document.DidLayoutScroll(&[u64::MAX, root]);
+            assert_eq!(&*calls.resolved.borrow(), &[node_id]);
+            assert_eq!(doc.document.PendingScrollUpdateCount(), 1);
+
+            calls.suppress.set(false);
+            calls.redirect.set(Some(root));
+            eval(
+                &mut page,
+                r#"
+                document.getElementById('inner').style.height = '8px';
+                if (document.getElementById('s').scrollTop !== 0) throw Error('expected a clamp');
+                if (received.length) throw Error('event dispatched during layout');
+            "#,
+            );
+            assert_eq!(&*calls.resolved.borrow(), &[node_id, node_id]);
+            assert_eq!(&*calls.enqueued.borrow(), &[root]);
+            assert!(!doc.document.HasPendingScrollUpdates());
+            let window = page.state.MainFrame().DomWindow().unwrap();
+            assert!(window.DispatchScrollEvents());
+            assert!(!window.DispatchScrollEvents());
+            eval(
+                &mut page,
+                r#"
+                if (received.join(',') !== 'document') throw Error('wrong target ' + received);
+            "#,
+            );
+            calls.redirect.set(None);
         }
         drop(page);
         assert_eq!(Rc::strong_count(&calls), 1);

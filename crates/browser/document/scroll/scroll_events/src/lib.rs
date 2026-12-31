@@ -1,12 +1,13 @@
 //! Resolve a scroller to its event target and admit one event per frame.
 //! The caller owns the queue and decides when to drain it.
 #![allow(non_snake_case)]
-use dom::DOM;
-use std::{cell::RefCell, rc::Rc};
+use dom::persistent_document::DOMNode;
 
 // Kept: embedders can replace event targeting without owning paint updates.
 pub trait IScrollEventEngine {
-    fn EventTarget(&self, owner: &Rc<RefCell<DOM>>, node_id: u64) -> Option<u64>;
+    /// The document has already resolved the scroller. None suppresses
+    /// only the event. The scroller still receives its paint update.
+    fn EventTarget(&self, scroller: &DOMNode, document_id: u64) -> Option<u64>;
     fn Enqueue(&self, targets: &mut Vec<u64>, node_id: u64);
 }
 
@@ -14,8 +15,15 @@ pub trait IScrollEventEngine {
 pub struct ScrollEventEngine;
 
 impl IScrollEventEngine for ScrollEventEngine {
-    fn EventTarget(&self, owner: &Rc<RefCell<DOM>>, node_id: u64) -> Option<u64> {
-        dom::document_mutation::ScrollEventTarget(owner, node_id)
+    fn EventTarget(&self, scroller: &DOMNode, document_id: u64) -> Option<u64> {
+        // The LayoutView's scroller fires at the Document.
+        Some(
+            if scroller.IsHTMLElement("html") || scroller.IsHTMLElement("body") {
+                document_id
+            } else {
+                scroller.Id()
+            },
+        )
     }
 
     /// Document::EnqueueScrollEventForNode (document.cc:6609-6618)

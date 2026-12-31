@@ -92,27 +92,6 @@ pub fn AppendStyleSheetTo(
     }
 }
 
-/// The node a scroll event for `target_node_id`'s ScrollableArea fires at
-/// (PaintLayerScrollableArea::EnqueueScrollEventIfNeeded ->
-/// Document::EnqueueScrollEventForNode, core/dom/document.cc): the Document
-/// for the viewport scroller, whose area the LayoutView owns, otherwise the
-/// scroller itself. None for a node that is not in the document. The offset
-/// itself lives only on Layout's PaintLayerScrollableArea
-/// (paint_layer_scrollable_area.h `scroll_offset_`); the Document records
-/// none.
-pub fn ScrollEventTarget(owner: &Rc<RefCell<DOM>>, target_node_id: u64) -> Option<u64> {
-    let owner = owner.borrow();
-    let tree = owner.GetDocument();
-    let target = tree.FindNodeById(target_node_id)?;
-    Some(
-        if tree.Node(target).IsHTMLElement("html") || tree.Node(target).IsHTMLElement("body") {
-            tree.Node(tree.Root()).Id()
-        } else {
-            target_node_id
-        },
-    )
-}
-
 pub fn ApplyDOMMutation(
     owner: &Rc<RefCell<DOM>>,
     mutation: &DOMMutation,

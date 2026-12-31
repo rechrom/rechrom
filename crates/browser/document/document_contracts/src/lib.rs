@@ -74,6 +74,9 @@ pub trait IDocumentEngine: 'static {
     ) -> LifecycleInvalidation;
     fn ScrollEventTarget(&self, target_node_id: u64) -> Option<u64>;
     fn EnqueueScrollEventForScroller(&self, target_node_id: u64);
+    /// Layout already published these offsets during clamping or anchoring.
+    /// Retire the corresponding paint work before delivering scroll events.
+    fn DidLayoutScroll(&self, scrollers: &[u64]);
     fn SetScrollOffset(
         &self,
         target_node_id: u64,

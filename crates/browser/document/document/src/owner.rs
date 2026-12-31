@@ -55,6 +55,12 @@ impl DocumentEngine {
         Self { dom, components }
     }
 
+    pub(crate) fn SelectScrollTarget(&self, tree: &Document, index: usize) -> Option<u64> {
+        self.components
+            .scroll
+            .EventTarget(tree.Node(index), tree.Node(tree.Root()).Id())
+    }
+
     pub fn Handle(&self) -> Rc<RefCell<DOM>> {
         self.dom.clone()
     }
@@ -183,9 +189,10 @@ impl IDocumentEngine for DocumentEngine {
     }
 
     fn ScrollEventTarget(&self, target_node_id: u64) -> Option<u64> {
-        self.components
-            .scroll
-            .EventTarget(&self.dom, target_node_id)
+        let owner = self.dom.borrow();
+        let tree = owner.GetDocument();
+        let index = tree.FindNodeById(target_node_id)?;
+        self.SelectScrollTarget(tree, index)
     }
 
     /// PaintLayerScrollableArea::EnqueueScrollEventIfNeeded
@@ -195,6 +202,29 @@ impl IDocumentEngine for DocumentEngine {
     fn EnqueueScrollEventForScroller(&self, target_node_id: u64) {
         if let Some(event_target) = self.ScrollEventTarget(target_node_id) {
             self.EnqueueScrollEventForNode(event_target);
+        }
+    }
+
+    /// LocalFrameView::EnqueueScrollEvents (local_frame_view.cc:3126-3135).
+    /// Layout supplies the surviving areas whose offsets still differ.
+    fn DidLayoutScroll(&self, scrollers: &[u64]) {
+        for &id in scrollers {
+            let target = {
+                let owner = self.dom.borrow();
+                let tree = owner.GetDocument();
+                let Some(index) = tree.FindNodeById(id) else {
+                    continue;
+                };
+                let node = tree.Node(index);
+                if node.Type() != dom::persistent_document::DOMNodeType::kElement {
+                    continue;
+                }
+                self.SelectScrollTarget(tree, index)
+            };
+            self.DropPendingScrollUpdate(id);
+            if let Some(target) = target {
+                self.EnqueueScrollEventForNode(target);
+            }
         }
     }
 

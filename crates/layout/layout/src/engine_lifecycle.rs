@@ -37,7 +37,6 @@ pub trait ILayoutEngine: 'static {
     ) -> LifecycleInvalidation;
     fn Update(&mut self, document: &LayoutDocument, until: Until) -> LayoutUpdateResult;
     fn GetLayoutResult(&self) -> Option<LayoutPaintOutput<'_>>;
-    fn EnqueueScrollEvents(&self, document: &LayoutDocument) -> Vec<u64>;
     fn TakeDetachedElements(&mut self) -> Vec<u64>;
     fn Query(&self) -> LayoutQuery<'_>;
     fn Scroll(&self) -> ScrollView<'_>;
@@ -69,10 +68,6 @@ impl ILayoutEngine for NativeLayoutEngine {
     #[inline]
     fn GetLayoutResult(&self) -> Option<LayoutPaintOutput<'_>> {
         NativeLayoutEngine::GetLayoutResult(self)
-    }
-    #[inline]
-    fn EnqueueScrollEvents(&self, document: &LayoutDocument) -> Vec<u64> {
-        NativeLayoutEngine::EnqueueScrollEvents(self, document)
     }
     #[inline]
     fn TakeDetachedElements(&mut self) -> Vec<u64> {
