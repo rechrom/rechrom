@@ -61,11 +61,18 @@ button.addEventListener('click', async function (e) {
   button.textContent = 'click ' + n;
   paint(n === 1 ? '#51449c' : '#934816');
 });
-Promise.resolve().then(() => order.push(1));
+// Synchronous dispatch re-enters the Wasm host from a JS stack. A
+// checkpoint here would suspend JS frames or run the promise too early.
+window.addEventListener('probe', () => {
+  order.push(0);
+  Promise.resolve().then(() => order.push(1));
+});
+window.dispatchEvent(new Event('probe'));
+if (order.join() !== '0') throw new Error('nested microtask checkpoint');
 queueMicrotask(() => order.push(2));
 (async () => { await 0; order.push(3); })();
 setTimeout(() => requestAnimationFrame(() => {
-  if (order.join() !== '1,2,3') throw new Error('microtask order ' + order);
+  if (order.join() !== '0,1,2,3') throw new Error('microtask order ' + order);
   paint('#173a30');
 }), 1);
 </script>"""
