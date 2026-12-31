@@ -27,7 +27,9 @@ body { margin:0 }
 <p><font size="-1px" id=small>Date</font></center>
 <span id=sample>Wiim 123</span>
 <div id=lines>News<br>Second line<br>Third line</div>
-<video id=poster width=90 height=66 preload=none poster="/poster.png"></video>
+<video id=poster width=90 height=66 preload=none poster="/poster.png">
+  <track id=captions kind=captions label=English srclang=en>
+</video>
 <div id=spectrum></div>
 <script>
 function report() {
@@ -35,6 +37,18 @@ function report() {
   const sample = byId('sample');
   const width = sample.getBoundingClientRect().width;
   sample.style.fontFamily = 'system-ui, sans-serif';
+  const video = byId('poster');
+  const element = byId('captions');
+  const list = video.textTracks;
+  const track = element.track;
+  const tracks = [list.length, list[0] === track, list.getTrackById('captions') === track,
+                  track.kind, track.label, track.language, track.mode, track.cues === null];
+  track.mode = 'hidden';
+  tracks.push(track.mode, track.cues.length, track.cues === track.cues);
+  element.remove();
+  tracks.push(list.length, list[0] === undefined, list.getTrackById('captions') === null);
+  video.appendChild(element);
+  tracks.push(list[0] === track);
   const result = [
     byId('large').parentElement.parentElement.tagName,
     getComputedStyle(byId('large')).fontSize,
@@ -43,7 +57,7 @@ function report() {
     byId('lines').getBoundingClientRect().height,
     byId('poster').offsetWidth, byId('poster').offsetHeight,
     getComputedStyle(byId('poster')).aspectRatio,
-    getComputedStyle(byId('spectrum')).backgroundImage
+    getComputedStyle(byId('spectrum')).backgroundImage, tracks
   ];
   fetch('/result?' + encodeURIComponent(JSON.stringify(result)));
 }

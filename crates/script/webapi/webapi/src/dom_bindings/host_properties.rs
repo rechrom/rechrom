@@ -175,6 +175,16 @@ impl DOMJavaScriptBindings {
             return result;
         }
         if self.document.borrow().GetDocument().FindNodeById(receiver).is_none() {
+            // TextTrackList and TextTrackCueList expose only supported
+            // array indices here. Ordinary names use the IDL prototype.
+            if matches!(self.TrackInterface(receiver), Some("TextTrackList" | "TextTrackCueList")) {
+                if let Ok(index) = member.parse::<u32>() {
+                    if member == index.to_string() {
+                        return self.TrackIndex(receiver, index as usize).unwrap_or_else(Self::unhandled);
+                    }
+                }
+                return Self::unhandled();
+            }
             // Attributes of the generated Range interfaces.
             if let Some(result) =
                 self.DispatchGeneratedRange(receiver, IDLOperation::Get, member, &[])
@@ -436,12 +446,12 @@ impl DOMJavaScriptBindings {
         (self.native_record_classes.borrow().contains_key(&id)
             && !self.native_store.IsInputIndexedObject(id)
             && !self.IsGeometryList(id)
+            && self.TrackInterface(id) != Some("TextTrackList")
             && !self.IsTokenList(id)
             && !self.IsNamedNodeMap(id))
             || self.canvas_contexts.iter().any(|c| c.interface(id).is_some())
             || self.UsesOrdinaryNodeProperties(id)
             || self.css_wrappers.borrow().UsesOrdinaryProperties(id)
-            || self.IsTextTrackList(id)
     }
 }
 

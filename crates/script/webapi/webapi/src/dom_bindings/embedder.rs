@@ -282,7 +282,7 @@ impl DOMJavaScriptBindings {
             element_internals: Default::default(),
             dom_implementations: Default::default(),
             attr_nodes: Default::default(),
-            text_track_lists: html_media.then(Default::default),
+            text_tracks: html_media.then(Default::default),
             selection_object: Rc::new(dom_objects::SelectionOwner),
             _mutation_observer_host: mutation_observer_host,
             task_attribution_tracker: Default::default(),
