@@ -53,12 +53,15 @@ impl BoundEvent {
     /// it out of a shadow tree), or the running listener's target.
     pub fn Target(&self) -> Option<HostObjectId> {
         if self.Finished() {
-            self.native
-                .borrow()
-                .BaseEvent()
-                .target()
-                .as_ref()
-                .and_then(ToV8Identity)
+            // EventTarget::DispatchEventInternal (event_target.cc:873-883)
+            // clears currentTarget, retaining target. Generic EventTargets
+            // have no Node id, so use the wrapper bound by the dispatch.
+            // A cleared or retargeted native target still takes precedence.
+            let target = self.native.borrow().BaseEvent().target()?;
+            match target.Kind() {
+                EventTargetKind::Other => Some(self.target),
+                EventTargetKind::Node | EventTargetKind::Window => ToV8Identity(&target),
+            }
         } else {
             Some(self.target)
         }
@@ -73,7 +76,7 @@ impl BoundEvent {
         let base = owner.BaseEvent();
         let mut targets = Vec::new();
         if finished {
-            targets.extend(base.target().as_ref().and_then(ToV8Identity));
+            targets.extend(self.Target());
         } else {
             if base.HasEventPath() {
                 let path = base.GetEventPath();

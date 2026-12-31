@@ -161,6 +161,20 @@ fn screen_inherits_event_target_in_the_window_namespace() {
         display.removeEventListener('change', changed);
         screen.dispatchEvent(new Event('change'));
         if (display !== screen || changes !== 1) throw Error('Screen EventTarget');
+        const target = new EventTarget();
+        const event = new Event('change', {bubbles:true});
+        const original = Object.getOwnPropertyDescriptor(Event.prototype, 'bubbles');
+        try {
+            Object.defineProperty(Event.prototype, 'bubbles', {get: () => 17});
+            if (event.bubbles !== 17) throw Error('Event prototype shadowed');
+        } finally {
+            Object.defineProperty(Event.prototype, 'bubbles', original);
+        }
+        if (!event.bubbles || event.target !== null) throw Error('initial event state');
+        target.dispatchEvent(event);
+        if (event.target !== target || event.currentTarget !== null) throw Error('final target');
+        display.dispatchEvent(event);
+        if (event.target !== display || event.currentTarget !== null) throw Error('redispatch');
         screen.width === 1024 && screen.height === 768
     "#);
 }

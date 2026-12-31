@@ -1412,7 +1412,7 @@ impl DOMJavaScriptBindings {
         // Blink installs regular IDL attributes/methods on interface prototypes.
         // The wrapper's existing Reflect path must select the own/inherited
         // descriptor and carry the actual ECMAScript receiver. Only genuine
-        // exotic records, collections, bound events and globals use projection.
+        // exotic records, collections and globals use projection after bootstrap.
         if matches!(call.operation, HostOperation::kGet | HostOperation::kSet)
             && self.UsesOrdinaryNodeProperties(call.receiver)
         {
