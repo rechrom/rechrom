@@ -1089,14 +1089,6 @@ destruction, including when another document has installed a nested scope.
 Anonymous block construction uses the parent’s set. The dispatch path
 borrows engine instances without cloning an `Arc` per node or virtual call.
 
-`CreateLayoutRegistry` installs `LayoutPaintEngine`. A selective registry
-starts without it. Geometry consumers read `Query().Output()` directly from
-the root LayoutBox. To provide fragment inputs to PrePaint, install
-`registry.paint = Some(std::sync::Arc::new(layout::registry::LayoutPaintEngine))`
-before constructing the engine. LayoutClean needs no paint lease. Publishing a
-clean result later borrows the same physical fragments. Each document owns
-its own caches, scroll index and retained leases.
-
 The full registry installs all four query engines. A selective registry can
 install them independently. `LayoutRead` lends the current tree and completed
 geometry. `LayoutWrite` lends exclusive access for mutations and scroll sources.
@@ -1161,7 +1153,7 @@ function. Slots base dispatches to:
 | `objects.grid` | `IGridLayoutObjectEngine` | `layout_algo_grid` | Grid and anonymous grid creation, mutation, track sizes, gaps and anchors |
 | `objects.flex` | `IFlexLayoutObjectEngine` | `layout_algo_flex` | Flex and anonymous flex creation, stitched row gaps |
 | `objects.forms` | `IFormLayoutEngine` | `layout_algo_forms` | Intrinsic metrics, `IInnerEditorLayout` and `IFieldsetLayout` |
-| `objects.svg` | `ISvgLayoutEngine` | `layout_algo_svg` | `ISvgLayoutTree`, `ISvgResources`, geometry, text and resource queries. The engine retains the supplied native path factory. |
+| `objects.svg` | `ISvgLayoutEngine` | `layout_algo_svg` | `ISvgLayoutTree`, `ISvgResources`, geometry, text and resource queries. The engine owns the three instances below. |
 | `objects.multicol` | `IColumnSpannerEngine` | `layout_algo_multicol` | Spanner invalidation on box style changes |
 | `LayoutObjectFactorySet::list` | `IListLayoutEngine::ListItemValue` | `layout_algo_list::registration::Register` | the object’s factory set, including editing after layout |
 | `BreakTokenAlgorithmData::total_row_gap_count_` | `TotalRowGapCountOverride = fn(*const BreakTokenAlgorithmData) -> u32` | the flex/grid data constructors (`NewWithTotalRowGapCount`) | the data value itself (a per-object vptr) |
@@ -1170,6 +1162,88 @@ function. Slots base dispatches to:
 an engine with only a subset of its required overrides is a type error.
 The optional `grid_lanes` and `mathml` slots require both named and anonymous
 construction, and `custom` requires custom child construction as well.
+
+### PrePaint publication
+
+`CreateLayoutRegistry` moves `LayoutOptions.paint` into the document registry.
+`LayoutOptions::default()` includes the standard producer, whereas a bare
+`LayoutRegistry::default()` leaves it absent. Set `paint: None` to read
+geometry through `Query().Output()` without retaining paint data.
+A Page that records paint needs this producer as well as its Paint engine.
+
+```rust
+use layout::registry::{
+    LayoutPaintEngine, LayoutPublicationEngine, RetainedPaintEngine,
+    ScrollPaintPropertyEngine,
+};
+use std::sync::Arc;
+
+let paint = LayoutPaintEngine::new(
+    Box::new(LayoutPublicationEngine),
+    Box::new(RetainedPaintEngine),
+    Box::new(ScrollPaintPropertyEngine),
+);
+let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
+    paint: Some(Arc::new(paint)),
+    svg: None,
+    geometry: Default::default(),
+});
+let layout = layout::LayoutEngine::new(&registry);
+```
+
+Use `LayoutPaintEngine::default()` for the same three built-ins.
+The owner and children are modules under
+[`layout_base/src/layout_engine/paint`](layout_base/src/layout_engine/paint.rs).
+They share private source objects and the document's fragment data.
+
+| Selected implementation | Work during an update | State retained by the document |
+|---|---|---|
+| `ILayoutPublicationEngine` | Build resources and update descendant layer flags before commit | LayoutResult leases, pinned sidecars and the boundary cache |
+| `IRetainedPaintEngine` | Admit paint-only style changes, refresh bound occurrences and rebind animation styles | Pending source and ink changes, object styles and physical fragments |
+| `IScrollPaintPropertyEngine` | Refresh an indexed set or walk the tree, then commit cull origins when requested | Active and spare scroll directories and scroll offsets |
+
+A rejected retained update leaves its IDs pending for the caller's fallback.
+A scroll index miss runs the selected full walk with sticky constraints
+reused. A mixed update with the same root result recomputes constraints.
+A new root uses the same publication path as the first frame. The next
+scroll can build its directory lazily. A coverage-only cull update skips
+the property walk when no scroll IDs remain.
+
+See the [document tests](../browser/browser/src/page/layout_output_tests/layout_paint.rs)
+and [link measurements](../../docs/logs/architecture/layout-paint.md).
+
+### SVG assembly
+
+`CreateLayoutRegistry` moves `LayoutOptions.svg` into `objects.svg`.
+A selective registry can set that slot directly. The default browser
+assembles the following branch when SVG is enabled. The Layout facade
+exports the contracts and implementations through `layout::registry`.
+
+| Slot | Interface | Implementation and owner |
+|---|---|---|
+| `objects.svg` | `ISvgLayoutEngine` | [SvgLayoutEngine](svg/layout_algo_svg/src/engine.rs) constructs SVG objects and dispatches their layout, geometry and resource operations |
+| ├─ `paths` | `ISvgShapePathEngine` | The browser supplies [CreateSvgShapePath](../paint/paint_skia/src/svg_shape_path.rs). LayoutSVGShape keeps the native path until its geometry changes |
+| ├─ `attributes` | `ISvgTextAttributesEngine` | [SvgTextAttributesEngine](svg/layout_algo_svg_text_attributes/src/lib.rs) resolves character positions, textLength and textPath ranges |
+| └─ `text` | `ISvgTextLayoutEngine` | [SvgTextLayoutEngine](svg/layout_algo_svg_text/src/lib.rs) positions characters, maps paths and writes back physical fragment geometry |
+
+The two text phases run at different points. InlineNode collects attributes
+directly for zero or one character. Longer runs use FindSvgTextChunks and
+consume the returned IFC offsets to map anchored chunks to DOM text
+(`core/layout/inline/inline_node.cc:1126-1214`). Both move the attribute
+buffers into the same InlineNode's heap data. After conversion to physical
+coordinates, FragmentItemsBuilder lends the node, writing mode and text
+alongside a disjoint mutable slice of items. It returns the selected engine's
+size after constructing FragmentItems (`fragment_items_builder.cc:444-455`).
+The path mapper reads the live textPath node. Font and scale queries use
+the item's own SVG object. Per-pass buffers stay local to each call.
+
+The [Page test](../browser/browser/src/page/layout_output_tests/layout_svg.rs)
+changes the resolved x coordinate, checks the character allocation and
+native path identities, and exercises clean updates, mutation, document
+replacement and release. See the [assembly example](../browser/README.md#assembling-svg-layout)
+and [Wasm link measurements](../../docs/logs/architecture/layout-svg.md).
+
+#### Writing modes and trace ownership
 
 The public Layout/Paint writing mode is explicitly named
 `LayoutPaintWritingMode` at the foundation boundary. It intentionally differs

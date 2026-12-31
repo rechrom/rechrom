@@ -3039,15 +3039,16 @@ impl LayoutObject {
         self.is_style_generated_
     }
 
-    /// Node::SetLayoutObject(nullptr) (node.cc DetachLayoutTree) when the
-    /// node still names this object. Needs the lease; without one the DOM
-    /// slot is left for the next attachment to overwrite, and
-    /// `LayoutObjectFromNode` rejects it.
-    fn UnbindDOMNodeLayoutObject(&self) {
+    /// Node::DetachLayoutTree (core/dom/node.cc:1981-1984) clears the slot
+    /// after Destroy. A tree dropped outside a document lease cannot reach
+    /// that slot. Clear the reverse binding so LayoutObjectFromNode rejects
+    /// the old address even while the destroyed object awaits collection.
+    fn UnbindDOMNodeLayoutObject(&mut self) {
         let Some(node) = self
             .node_
             .and_then(crate::layout_engine::document_lease::LeasedNode)
         else {
+            self.ClearNode();
             return;
         };
         let slot = node.LayoutObjectSlot();

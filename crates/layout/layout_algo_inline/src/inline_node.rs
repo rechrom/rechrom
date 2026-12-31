@@ -49,9 +49,7 @@ use layout_base::internal::length_utils::{ComputeMarginsFor, ComputeMinAndMaxCon
 use layout_base::internal::min_max_sizes::{MinMaxSizes, MinMaxSizesResult};
 use layout_base::internal::style_variant::StyleVariant;
 use layout_base::internal::svg_inline_node_data::SvgTextChunkOffsets;
-use layout_base::internal::svg_text_attributes_request::{
-    SvgTextAttributesBuildRequest, SvgTextAttributesBuildResult,
-};
+use layout_base::internal::svg_text_attributes_request::SvgTextAttributesBuildRequest;
 use layout_base::internal::text_item_type::TextItemType;
 use layout_style::style::computed_style::ComputedStyle;
 use layout_style::style::computed_style_constants::EVerticalAlign;
@@ -469,7 +467,7 @@ fn collect_inlines_internal<MappingMode: InlineItemsMappingMode>(
     builder.ExitBlock();
 }
 
-// cpp: layoutng_inline/inline_node.cc:1148-1186
+// cpp: core/layout/inline/inline_node.cc:1126-1159
 pub fn InlineNodeCollectInlines(
     this: &InlineNode,
     data: *mut InlineNodeData,
@@ -511,14 +509,13 @@ pub fn InlineNodeCollectInlines(
         let svg = unsafe { &*block }.RequireSvgLayout();
         let text = builder.ToString();
         let request = SvgTextAttributesBuildRequest::new(this, &text, &data_ref.items);
-        let mut result = SvgTextAttributesBuildResult::default();
-        svg.BuildTextAttributes(&request, &mut result);
-        data_ref.svg_node_data_ = Member::from_ptr(result.data);
+        let result = svg.BuildTextAttributes(&request);
+        data_ref.svg_node_data_ = Member::from_ptr(MakeGarbageCollected(result.data));
     }
     builder.DidFinishCollectInlines(data_ref);
 }
 
-// cpp: layoutng_inline/inline_node.cc:1189-1236
+// cpp: core/layout/inline/inline_node.cc:1166-1214
 pub fn InlineNodeFindSvgTextChunks(
     this: &InlineNode,
     block: &mut LayoutBlockFlow,
@@ -546,9 +543,8 @@ pub fn InlineNodeFindSvgTextChunks(
         items: &items,
         include_ifc_offsets: true,
     };
-    let mut result = SvgTextAttributesBuildResult::default();
-    svg.BuildTextAttributes(&request, &mut result);
-    data.svg_node_data_ = Member::from_ptr(result.data);
+    let result = svg.BuildTextAttributes(&request);
+    data.svg_node_data_ = Member::from_ptr(MakeGarbageCollected(result.data));
 
     let mapping_builder = items_builder.GetOffsetMappingBuilder();
     assert!(mapping_builder.SetDestinationString(&ifc_text_content));

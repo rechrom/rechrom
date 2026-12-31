@@ -163,9 +163,15 @@ at the lowest common dependency of their consumers.
 
 Use lowercase `snake_case` for directory names, Cargo package names,
 Rust module names and `.rs` file stems. Separate words with underscores.
-Match the package directory to its Cargo name. Choose concise names that
-describe what the code owns. For example, put `FrameAttachmentEngine`
-in `frame_attachment_engine.rs`. Keep Rust types in `UpperCamelCase`.
+Match the package directory to its Cargo name. Keep Rust types in
+`UpperCamelCase`.
+
+Prefer a **single word** for a Rust filename when the package or directory
+already makes its meaning clear. For example, `loader_frame/src/navigation.rs`
+reads well in context. This is a preference. Use a descriptive compound
+such as `frame_attachment_engine.rs` when shortening it would obscure the
+owner or make two modules hard to tell apart. Keep the words lowercase
+and join them with underscores.
 
 Prefer one crate root (`src/lib.rs` for a library or `src/main.rs` for a
 binary) and a few sibling `.rs` files directly in `src/`. Keep the engine

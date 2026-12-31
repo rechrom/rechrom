@@ -1,5 +1,4 @@
 use super::{
-    fragment_item_with_offset_fwd::FragmentItemWithOffsetList,
     inline_node::InlineNode,
     layout_object::LayoutObject,
     layout_object_factory_set::ILayoutObjectFactory,
@@ -11,7 +10,7 @@ use super::{
     layout_input::{SvgImagePaintData, SvgShapeData},
     layout_object_builder::LayoutObjectTree,
 };
-use crate::fragment_items_builder::FragmentItemsBuilder;
+use crate::fragment_items_builder::FragmentItemWithOffset;
 use font_engine::description::Font;
 use foundation::{
     blink_geometry::transforms::affine_transform::AffineTransform,
@@ -135,13 +134,34 @@ pub trait ISvgLayoutEngine:
     fn BuildTextAttributes(
         &self,
         request: &SvgTextAttributesBuildRequest<'_>,
-        result: &mut SvgTextAttributesBuildResult,
-    );
-    // The builder owns items. Keep the C++ aliasing boundary explicit.
+    ) -> SvgTextAttributesBuildResult;
     fn LayoutText(
         &self,
-        node: *const InlineNode,
-        builder: *const FragmentItemsBuilder,
-        items: *mut FragmentItemWithOffsetList,
+        input: SvgTextLayoutInput<'_>,
+        items: &mut [FragmentItemWithOffset],
     ) -> PhysicalSize;
+}
+
+/// The read-only part of FragmentItemsBuilder needed by SVG text layout.
+/// The caller lends the disjoint physical items separately for writeback.
+pub struct SvgTextLayoutInput<'a> {
+    pub node: &'a InlineNode,
+    pub writing_mode: foundation::WritingMode,
+    pub text: &'a foundation::String,
+    pub(crate) first_line_text: &'a foundation::String,
+}
+
+impl SvgTextLayoutInput<'_> {
+    // cpp: layoutng_fragment_tree/fragment_items_builder.h:65-73
+    pub fn TextContent(&self, first_line: bool) -> &foundation::String {
+        if first_line && !self.first_line_text.IsNull() {
+            self.first_line_text
+        } else {
+            self.text
+        }
+    }
+
+    pub fn TextContentLengthMax(&self) -> u32 {
+        self.text.length().max(self.TextContent(true).length()) as u32
+    }
 }

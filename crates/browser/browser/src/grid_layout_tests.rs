@@ -228,6 +228,7 @@ fn run_matrix(smoke: bool) {
                     result = node.Layout(&grid_space, token, std::ptr::null(), std::ptr::null());
                 }
                 let fragments = PublishLayoutResult(
+                    &layout::registry::LayoutPublicationEngine,
                     unsafe { &mut *grid.cast() },
                     unsafe { &*result },
                     layout_state,

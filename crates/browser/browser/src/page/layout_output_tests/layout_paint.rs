@@ -1,0 +1,355 @@
+//! Drive the selected publication, retained restyle and scroll engines through
+//! a Page and its document's Layout doors.
+use super::*;
+use dom::DOMLayoutMutations;
+use layout::lifecycle::{ScrollLayoutFallback, ScrollLayoutResult, Until};
+use layout::mutation::LayoutMutation;
+use layout::registry::{
+    ComputedStyle, ILayoutPublicationEngine, IRetainedPaintEngine, IScrollPaintPropertyEngine,
+    LayoutObject, LayoutObjectTree, LayoutPaintEngine, LayoutPublication, LayoutPublicationEngine,
+    PaintInputUpdate, RetainedPaintEngine, RetainedPaintInputs, ScrollPaintPropertyEngine,
+    ScrollPaintUpdate,
+};
+use layout::result::{LayoutResultHandle, PaintResources};
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
+
+#[derive(Default)]
+struct Calls {
+    events: Vec<&'static str>,
+    reject_style: bool,
+    miss_index: bool,
+}
+
+#[derive(Clone, Default)]
+struct Probe(Arc<Mutex<Calls>>);
+
+impl Probe {
+    fn events(&self) -> Vec<&'static str> {
+        std::mem::take(&mut self.0.lock().unwrap().events)
+    }
+
+    fn page(&self, context: &crate::BrowserContext) -> Page {
+        let paint = LayoutPaintEngine::new(
+            Box::new(self.clone()),
+            Box::new(self.clone()),
+            Box::new(self.clone()),
+        );
+        let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
+            paint: Some(Arc::new(paint)),
+            svg: None,
+            geometry: Default::default(),
+        });
+        let rendering = PageRendering {
+            layout: Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry)))),
+            ..styled_engines()
+        };
+        Page::new(PageConfig::new(context, 320., 200., rendering)).unwrap()
+    }
+}
+
+impl ILayoutPublicationEngine for Probe {
+    fn BuildResources(&self, input: LayoutPublication<'_>) -> PaintResources {
+        assert!(!input.IsDocumentImage());
+        self.0.lock().unwrap().events.push("resources");
+        input.ResourcesWithBackground(layout::values::BaseBackgroundFacts {
+            color: foundation::PaintColor {
+                red: 0.25,
+                green: 0.,
+                blue: 0.,
+                alpha: 1.,
+            },
+            paints_opaque: true,
+            clear: true,
+        })
+    }
+
+    fn UpdateDescendantDependentFlags(&self, root: &LayoutObject) {
+        self.0.lock().unwrap().events.push("layers");
+        LayoutPublicationEngine.UpdateDescendantDependentFlags(root)
+    }
+}
+
+impl IRetainedPaintEngine for Probe {
+    fn UpdateStyle(
+        &self,
+        tree: &mut LayoutObjectTree,
+        node_id: u64,
+        style: &ComputedStyle,
+        resources: &layout::values::StyleResourceBindings<'_>,
+    ) -> Option<PaintInputUpdate> {
+        self.0.lock().unwrap().events.push("bind");
+        RetainedPaintEngine.UpdateStyle(tree, node_id, style, resources)
+    }
+
+    fn Refresh(&self, inputs: RetainedPaintInputs<'_>) -> bool {
+        assert!(!inputs.changed.is_empty());
+        let mut calls = self.0.lock().unwrap();
+        calls.events.push("style");
+        if std::mem::take(&mut calls.reject_style) {
+            return false;
+        }
+        drop(calls);
+        RetainedPaintEngine.Refresh(inputs)
+    }
+
+    fn UpdateAnimatedStyle(
+        &self,
+        fragments: &LayoutResultHandle,
+        node_id: u64,
+        style: &ComputedStyle,
+    ) -> Option<f32> {
+        self.0.lock().unwrap().events.push("animation");
+        RetainedPaintEngine.UpdateAnimatedStyle(fragments, node_id, style)
+    }
+}
+
+impl IScrollPaintPropertyEngine for Probe {
+    fn RefreshIndexed(&self, update: ScrollPaintUpdate<'_>) -> bool {
+        assert_eq!(update.changed.len(), 1);
+        let mut calls = self.0.lock().unwrap();
+        calls.events.push("index");
+        if std::mem::take(&mut calls.miss_index) {
+            return false;
+        }
+        drop(calls);
+        ScrollPaintPropertyEngine.RefreshIndexed(update)
+    }
+
+    fn RefreshAll(&self, update: ScrollPaintUpdate<'_>, reuse_sticky_constraints: bool) {
+        self.0
+            .lock()
+            .unwrap()
+            .events
+            .push(if reuse_sticky_constraints {
+                "walk"
+            } else {
+                "mixed"
+            });
+        // Exercise a changed LayoutResult on the next mixed update.
+        if !reuse_sticky_constraints {
+            update.root.SetNeedsLayout(c"mixed scroll fixture".as_ptr());
+        }
+        ScrollPaintPropertyEngine.RefreshAll(update, reuse_sticky_constraints)
+    }
+
+    fn CommitCullOrigins(&self, fragments: &LayoutResultHandle, changed: &HashSet<u64>) -> usize {
+        self.0.lock().unwrap().events.push(if changed.is_empty() {
+            "coverage"
+        } else {
+            "cull"
+        });
+        ScrollPaintPropertyEngine.CommitCullOrigins(fragments, changed)
+    }
+}
+
+fn current(page: &Page) -> LayoutResultHandle {
+    let _lease = page.LeaseLayoutDocument().unwrap();
+    let engine = page.TryGetLayoutEngine().unwrap();
+    let output = engine.GetLayoutResult().unwrap();
+    assert_eq!(
+        output
+            .DocumentResources()
+            .unwrap()
+            .base_background_color
+            .red,
+        0.25
+    );
+    output.Handle().clone()
+}
+
+#[test]
+fn publication_and_restyle_follow_the_document_engine() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let probe = Probe::default();
+        let mut page = probe.page(&context);
+        for _ in 0..2 {
+            page.ParseDocumentSource(
+                "<!doctype html><div id=b style='height:20px;background:red;opacity:.3'></div>",
+            )
+            .unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            assert_eq!(probe.events(), ["resources", "layers"]);
+            let node = id(&page.state, "b");
+            let first = current(&page);
+            for (reject, opacity) in [(false, ".4"), (true, ".5")] {
+                probe.0.lock().unwrap().reject_style = reject;
+                page.state.ApplyDOMMutation(
+                    &DOMMutation {
+                        mutation_type: DOMMutationType::kSetAttribute,
+                        target_node_id: node,
+                        name: "style".into(),
+                        value: format!("height:20px;background:blue;opacity:{opacity}"),
+                        ..Default::default()
+                    },
+                    &mut |_, _| {},
+                );
+                page.UpdateStyle().unwrap();
+                let frame = main_document(&page.state);
+                {
+                    let mut heap = foundation::LayoutHeapScope::new();
+                    heap.DeferCollection();
+                    let owner = frame.document.borrow();
+                    let mut layout = frame.Layout().borrow_mut();
+                    {
+                        let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
+                        // A cursor binds this object's sidecar lazily on the first visit.
+                        assert!(layout
+                            .GetLayoutResult()
+                            .unwrap()
+                            .NodePaintCursor(node)
+                            .is_some());
+                    }
+                    assert!(owner.EmitPaintInputs(
+                        node,
+                        &frame.interaction_state.borrow(),
+                        |doc, mutation| { !layout.Apply(doc, mutation).is_empty() }
+                    ));
+                    assert!(
+                        layout
+                            .Update(owner.GetDocument(), Until::Settled(LayoutUpdateKind::Paint))
+                            .updated
+                    );
+                }
+                if reject {
+                    assert_eq!(probe.events(), ["bind", "style", "resources", "layers"]);
+                    current(&page);
+                } else {
+                    assert_eq!(probe.events(), ["bind", "style"]);
+                    assert!(first.PtrEq(&current(&page)));
+                }
+            }
+            let frame = main_document(&page.state);
+            let owner = frame.document.borrow();
+            let mut layout = frame.Layout().borrow_mut();
+            let retained = layout.GetLayoutResult().unwrap().Handle().clone();
+            let _heap = foundation::LayoutHeapScope::new();
+            assert!(owner.UpdateAnimatedPaintInputs(&mut *layout, &[node]));
+            assert_eq!(probe.events(), ["animation"]);
+            assert!(retained.PtrEq(layout.GetLayoutResult().unwrap().Handle()));
+        }
+        drop(page);
+        assert_eq!(Arc::strong_count(&probe.0), 1);
+    });
+}
+
+#[test]
+fn scroll_dispatches_miss_rebuild_coverage_and_mixed_input_in_order() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let probe = Probe::default();
+        let mut page = probe.page(&context);
+        page.ParseDocumentSource(
+            "<!doctype html><div id=s style='width:80px;height:20px;overflow:hidden'>
+             <div id=sticky style='position:sticky;top:0;height:10px'></div>
+             <div style='height:200px'></div></div>",
+        )
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        let first = current(&page);
+        assert_eq!(probe.events(), ["resources", "layers"]);
+        let scroller = id(&page.state, "s");
+        let sticky = id(&page.state, "sticky");
+        let frame = main_document(&page.state);
+        let owner = frame.document.borrow();
+        let doc = owner.GetDocument();
+        let scroll = |offset: Option<f64>, offset_only, refresh_cull_rect| {
+            let mut heap = foundation::LayoutHeapScope::new();
+            heap.DeferCollection();
+            let mut layout = frame.Layout().borrow_mut();
+            if let Some(y) = offset {
+                layout.Apply(doc, LayoutMutation::ScrollOffset {
+                    node_id: scroller,
+                    offset: Offset { x: 0., y },
+                    scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
+                });
+                if offset_only {
+                    // Geometry queries can run before the next PrePaint pass.
+                    let _lease = layout::lifecycle::DocumentLease::new(doc);
+                    let output = layout.GetLayoutResult().unwrap();
+                    let cursor = output.NodePaintCursor(sticky).unwrap();
+                    assert_eq!(cursor.paint.StickyOffset().y, y);
+                }
+            }
+            layout
+                .Update(
+                    doc,
+                    Until::Scroll {
+                        offset_only,
+                        refresh_cull_rect,
+                    },
+                )
+                .scroll
+                .unwrap()
+        };
+        probe.0.lock().unwrap().miss_index = true;
+        assert_eq!(
+            scroll(Some(10.), true, false),
+            ScrollLayoutResult::Retained()
+        );
+        assert_eq!(probe.events(), ["index", "walk"]);
+        assert_eq!(
+            scroll(Some(20.), true, false),
+            ScrollLayoutResult::Retained()
+        );
+        assert_eq!(probe.events(), ["index"]);
+        let culled = ScrollLayoutResult::Refreshed(ScrollLayoutFallback::CullRectRefresh);
+        assert_eq!(scroll(None, true, true), culled);
+        assert_eq!(probe.events(), ["coverage"]);
+        probe.0.lock().unwrap().miss_index = true;
+        assert_eq!(scroll(Some(30.), true, true), culled);
+        assert_eq!(probe.events(), ["index", "walk", "cull"]);
+        assert!(first.PtrEq(frame.Layout().borrow().GetLayoutResult().unwrap().Handle()));
+        assert_eq!(
+            scroll(Some(40.), false, false),
+            ScrollLayoutResult::Refreshed(ScrollLayoutFallback::MixedInput)
+        );
+        assert_eq!(probe.events(), ["mixed"]);
+        assert_eq!(
+            scroll(Some(50.), false, false),
+            ScrollLayoutResult::Refreshed(ScrollLayoutFallback::MixedInput)
+        );
+        assert_eq!(probe.events(), ["resources", "layers"]);
+        assert!(!first.PtrEq(frame.Layout().borrow().GetLayoutResult().unwrap().Handle()));
+        assert_eq!(
+            scroll(Some(60.), true, false),
+            ScrollLayoutResult::Retained()
+        );
+        assert_eq!(probe.events(), ["index"]);
+    });
+}
+
+#[test]
+fn omitting_publication_keeps_layout_clean_geometry_across_documents() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
+            paint: None,
+            svg: None,
+            geometry: Default::default(),
+        });
+        assert!(registry.paint.is_none());
+        let rendering = PageRendering {
+            layout: Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry)))),
+            ..styled_engines()
+        };
+        let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
+        for width in [37, 58] {
+            page.ParseDocumentSource(&format!(
+                "<!doctype html><div id=target style='width:{width}px;height:20px'></div>"
+            ))
+            .unwrap();
+            let target = id(&page.state, "target");
+            page.UpdateLayout(LayoutUpdateKind::Layout).unwrap();
+            assert_eq!(geometry(&page.state, target)[0].width, width as f64);
+            let frame = main_document(&page.state);
+            let owner = frame.document.borrow();
+            let mut layout = frame.Layout().borrow_mut();
+            let publish = Until::PaintInputs(layout::lifecycle::PrePaintInputUpdate::Document);
+            assert!(!layout.Update(owner.GetDocument(), publish).updated);
+            assert!(layout.GetLayoutResult().is_none());
+            assert!(layout.Query().Output().is_some());
+        }
+    });
+}

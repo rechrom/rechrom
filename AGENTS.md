@@ -718,9 +718,9 @@ explicitly by topic, never as whole packages or `internal` modules. Outside
 topics (`layout::testing` in tests), and no production manifest depends on
 `layout_base` or an algorithm package. Inside, the shared roots and
 `layout_base` name only shared roots; an algorithm names `layout_base`, the
-shared roots and another algorithm only where Chromium calls across
-(multicol → block, table → block); none names the facade,
-and there is no adapter layer (`*Backend`, `*Adapter`, `*Collaborators`,
+shared roots and the cited algorithm edges (multicol → block, table → block,
+SVG → text attributes and text layout). No internal package names the facade.
+There is no adapter layer (`*Backend`, `*Adapter`, `*Collaborators`,
 `Production*`, `adapter` modules). A trait stays only for a Blink virtual
 class or template parameter with several implementations, an embedder
 service or a documented upward facet, marked `// Kept:`. `tools/crate_ladder`
@@ -753,10 +753,15 @@ internal.
   Paint data stays attached to those owners.
 - Synchronous geometry queries read the same resident fragments and must not
   materialize or cache a parallel document-wide tree.
-- Algorithm packages stay separate crates. Each exposes one
-  registration function taking the mutable registry. SVG also receives the
-  native path factory that its engine retains. The embedding registers each
-  selected package once in a fixed order, and `LayoutEngine::new` takes the
+- Algorithm packages stay separate crates. Most register their slots
+  through one function taking the mutable registry. `LayoutOptions.svg`
+  accepts a live `Arc<dyn ISvgLayoutEngine>`. Under `crates/layout/svg/`,
+  `layout_algo_svg` exposes `SvgLayoutEngine::new(paths, attributes, text)`
+  and the two text packages through the Layout facade. The embedding
+  supplies the native path service. Only the SVG parent depends on the
+  two child packages. InlineNode and FragmentItemsBuilder borrow the
+  installed SVG engine from the owning object. The embedding registers
+  each selected package once in a fixed order. `LayoutEngine::new` takes the
   registry. The engine freezes it once and shares the same registry with
   the resident tree and successor documents. Borrow the installed engines
   for each dispatch. Per-node algorithm state belongs to each invocation.

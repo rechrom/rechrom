@@ -28,7 +28,7 @@ layout_algo_table = { path = "../layout_algo_table" }
 layout_algo_float = { path = "../layout_algo_float" }
 layout_algo_forms = { path = "../layout_algo_forms" }
 layout_algo_replaced = { path = "../layout_algo_replaced" }
-layout_algo_svg = { path = "../layout_algo_svg" }
+layout_algo_svg = { path = "../svg/layout_algo_svg" }
 layout_algo_list = { path = "../layout_algo_list" }
 # Inline formatting (registration behind `inline_layout`). Base has no
 # link-time references into it (R5 part 2): it calls inline only through the

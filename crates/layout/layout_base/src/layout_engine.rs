@@ -12,7 +12,7 @@ use layout_style::style::computed_style::ComputedStyle as StyleComputedStyle;
 
 use crate::internal::block_node::BlockNode;
 use crate::internal::boundary::layout_boundary::{
-    EnsureBoundaryStyleIndices, RefreshCompatibleNodeInputCache, RefreshCompatiblePaintCache, ScrollPaintPropertyIndex,
+    RefreshCompatibleNodeInputCache, RefreshCompatiblePaintCache,
 };
 use crate::internal::layout_algorithm_set::LayoutAlgorithmSet;
 use crate::internal::layout_block_flow::LayoutBlockFlow;
@@ -87,10 +87,6 @@ pub enum LayoutEngineError {
     RuntimeError(&'static str),
 }
 
-mod layout_fragment_prepaint_input_update;
-use layout_fragment_prepaint_input_update::{
-    UpdateFragmentPaintStyle, VisitMutablePaintInputs,
-};
 mod layout_query_engines;
 pub use layout_query_engines::{
     LayoutRead, LayoutWrite,
@@ -99,10 +95,15 @@ pub use layout_query_engines::{
     ILayoutScrollEngine, LayoutScrollEngine,
     ILayoutIntersectionEngine, LayoutIntersectionEngine,
 };
-mod layout_fragment_engine_paint_update;
-pub use layout_fragment_engine_paint_update::{ILayoutPaintEngine, LayoutPaintEngine, LayoutPaintPass};
+mod paint;
+pub use paint::{
+    ILayoutPaintEngine, LayoutPaintEngine, LayoutPaintPass,
+    ILayoutPublicationEngine, LayoutPublicationEngine, LayoutPublication,
+    IRetainedPaintEngine, RetainedPaintEngine, RetainedPaintInputs,
+    IScrollPaintPropertyEngine, ScrollPaintPropertyEngine, ScrollPaintUpdate,
+    PublishLayoutResult,
+};
 mod layout_fragment_layout_paint_output;
-mod layout_fragment_retained_scroll_refresh;
 mod layout_fragment_sticky_layout_commit;
 mod layout_invalidation_constraint_equivalence;
 use layout_invalidation_constraint_equivalence::{SameImageCatalogGeometry, SameShapeImageCatalog};
@@ -597,15 +598,7 @@ pub struct LayoutEngine {
     // through a shared `Rc` (no per-pass copy); a door writes through
     // `Rc::make_mut`, which never copies outside a pass.
     frame_state_: Rc<FrameLayoutState>,
-    scroll_paint_index_: Option<ScrollPaintPropertyIndex>,
-    // A Paint publication defers its scroll directory until a scroll asks for
-    // it from the publication's fragment cursor, valid for that result until
-    // the next publication or invalidating mutation.
-    pub(crate) scroll_paint_index_replay_pending_: bool,
-    // Chromium retains FragmentData/property directories across lifecycle
-    // updates. A stale directory is never queried, but its allocation storage
-    // can seed the replacement built after the next successful layout.
-    scroll_paint_index_spare_: Option<ScrollPaintPropertyIndex>,
+    scroll_paint_cache_: paint::ScrollPaintCache,
     pending_scroll_ids_: HashSet<u64>,
     // PaintLayerScrollableArea::UpdateScrollOffset's SetNeedsPaintProperty-
     // Update marks (paint_layer_scrollable_area.cc:427-453): scrollers whose
@@ -686,23 +679,6 @@ pub struct SettledLayoutUpdate {
 
 impl LayoutEngine {
 
-    fn CachedScrollIndexObjects(
-        &mut self,
-    ) -> Option<(Arc<Vec<*mut LayoutObject>>, Arc<Vec<*mut LayoutObject>>)> {
-        // An index built before an object left the tree names destroyed
-        // objects: drop it so the scroll index walks the live tree instead.
-        if let Some(tree) = self.tree_.as_mut() {
-            self.boundary_cache_.ValidateTopology(tree.RootMut());
-        }
-        EnsureBoundaryStyleIndices(&mut self.boundary_cache_);
-        (!self.boundary_cache_.source_objects.is_empty()).then(|| {
-            (
-                Arc::clone(&self.boundary_cache_.source_objects),
-                Arc::clone(&self.boundary_cache_.sticky_objects),
-            )
-        })
-    }
-
     // cpp: layoutng/layout_engine.h:21-23
     /// Successor documents share the immutable package instances, never
     /// the resident tree, layout caches or published results.
@@ -741,9 +717,7 @@ impl LayoutEngine {
                     outlines: None,
                 })
             }),
-            scroll_paint_index_: None,
-            scroll_paint_index_replay_pending_: false,
-            scroll_paint_index_spare_: None,
+            scroll_paint_cache_: Default::default(),
             pending_scroll_ids_: HashSet::new(),
             scrolled_ids_: HashSet::new(),
             pending_paint_ids_: HashSet::new(),
@@ -806,12 +780,9 @@ impl LayoutEngine {
         self.targeted_font_objects_ = None;
         self.pending_paint_ids_.clear();
         self.pending_inline_ink_ids_.clear();
-        if let Some(index) = self.scroll_paint_index_.take() {
-            self.scroll_paint_index_spare_ = Some(index);
-        }
+        self.scroll_paint_cache_.Invalidate();
         self.pending_scroll_ids_.clear();
         self.scrolled_ids_.clear();
-        self.scroll_paint_index_replay_pending_ = false;
         self.pending_subtree_layout_id_ = None;
     }
 
@@ -1295,33 +1266,6 @@ impl LayoutEngine {
             }
         }
         true
-    }
-
-    /// Build the deferred scroll directory of the current Paint publication
-    /// from its fragment cursor. Publications no longer pay for it every
-    /// frame; only a scroll that needs the targeted refresh does.
-    pub(crate) fn EnsureScrollPaintIndex(&mut self, fragments: &LayoutResultHandle) {
-        if !self.scroll_paint_index_replay_pending_ || self.scroll_paint_index_.is_some() {
-            return;
-        }
-        self.scroll_paint_index_replay_pending_ = false;
-        if self.tree_.is_none() {
-            return;
-        }
-        let root = self.RootPointer();
-        let reuse = self.scroll_paint_index_spare_.take();
-        let cached_objects = self.CachedScrollIndexObjects();
-        let _pass = crate::internal::layout_pass_scope::LayoutPassScope::new(
-            &self.registry_.algorithms,
-            &self.registry_.objects,
-        );
-        let index = ScrollPaintPropertyIndex::new(
-            unsafe { &mut *root },
-            fragments,
-            cached_objects,
-            reuse,
-        );
-        self.scroll_paint_index_ = Some(index);
     }
 
     /// The paint-input step of the Layout lifecycle that needs no relayout

@@ -2,7 +2,10 @@ use super::*;
 mod engine_lifecycle;
 mod loader_assembly;
 mod layout_geometry;
+#[cfg(feature = "inline_layout")]
+mod layout_svg;
 mod layout_packages;
+mod layout_paint;
 mod pre_paint;
 mod interaction_components;
 use crate::page::{Page, WebViewClient, WebLocalFrameClient, PageState};
@@ -1056,7 +1059,7 @@ fn snapshot_keeps_selected_layout_and_painters_across_documents() {
         let context = crate::BrowserContext::with_script_provider(None);
         let frames = Rc::new(Cell::new(0));
         let mut layout = layout::LayoutRegistry {
-            paint: Some(Arc::new(layout::registry::LayoutPaintEngine)),
+            paint: Some(Arc::new(layout::registry::LayoutPaintEngine::default())),
             ..Default::default()
         };
         layout::registry::RegisterBlock(&mut layout);

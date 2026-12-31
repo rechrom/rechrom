@@ -170,21 +170,6 @@ impl FragmentItemsBuilder {
         self.items_.len() as u32
     }
 
-    // cpp: layoutng_fragment_tree/fragment_items_builder.h:65-73
-    pub fn TextContent(&self, first_line: bool) -> &String {
-        if first_line && !self.first_line_text_content_.IsNull() {
-            &self.first_line_text_content_
-        } else {
-            &self.text_content_
-        }
-    }
-
-    pub fn TextContentLengthMax(&self) -> u32 {
-        self.TextContent(false)
-            .length()
-            .max(self.TextContent(true).length()) as u32
-    }
-
     // cpp: layoutng_fragment_tree/fragment_items_builder.h:96
     // cpp: layoutng_fragment_tree/fragment_items_builder.cc:37-48
     pub fn ReleaseCurrentLogicalLineContainer(&mut self) {
@@ -476,10 +461,16 @@ impl FragmentItemsBuilder {
         let mut new_size = None;
         if self.node_.IsSvgText() {
             let svg = unsafe { &*self.node_.GetLayoutBlockFlow() }.RequireSvgLayout();
-            let node = &self.node_ as *const InlineNode;
-            let items = &mut self.items_ as *mut Vec<FragmentItemWithOffset>;
-            let builder = self as *mut FragmentItemsBuilder;
-            new_size = Some(svg.LayoutText(node, builder, items));
+            // core/layout/inline/fragment_items_builder.cc:444-455.
+            // Borrow the text and physical items separately. No shared
+            // reference to the builder aliases the writable item slice.
+            let input = crate::internal::svg_layout_engine::SvgTextLayoutInput {
+                node: &self.node_,
+                writing_mode: self.GetWritingMode(),
+                text: &self.text_content_,
+                first_line_text: &self.first_line_text_content_,
+            };
+            new_size = Some(svg.LayoutText(input, &mut self.items_));
         }
         unsafe { std::ptr::write(data, FragmentItems::from_builder(self)) };
         new_size

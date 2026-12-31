@@ -219,11 +219,8 @@ impl LayoutEngine {
             LayoutMutation::ScrollOffset { .. } | LayoutMutation::PaintStyle { .. }
         ) && !paint_only_set_style
         {
-            if let Some(index) = self.scroll_paint_index_.take() {
-                self.scroll_paint_index_spare_ = Some(index);
-            }
+            self.scroll_paint_cache_.Invalidate();
             self.pending_scroll_ids_.clear();
-            self.scroll_paint_index_replay_pending_ = false;
         }
         // A TreeUpdate transaction clears this per operation: every operation
         // but ReattachLayoutTree clears it first, and a transaction that runs
@@ -497,11 +494,8 @@ impl LayoutEngine {
     fn frame_input_needs_layout(&mut self) -> bool {
         self.pending_paint_ids_.clear();
         self.pending_inline_ink_ids_.clear();
-        if let Some(index) = self.scroll_paint_index_.take() {
-            self.scroll_paint_index_spare_ = Some(index);
-        }
+        self.scroll_paint_cache_.Invalidate();
         self.pending_scroll_ids_.clear();
-        self.scroll_paint_index_replay_pending_ = false;
         self.pending_subtree_layout_id_ = None;
         retain_invalidated_layout_result(self);
         true
@@ -951,9 +945,7 @@ impl LayoutTreeUpdate<'_> {
                 .detached_document_elements_
                 .extend(tree.TakeDetachedElements());
         }
-        engine.scroll_paint_index_ = None;
-        engine.scroll_paint_index_spare_ = None;
-        engine.scroll_paint_index_replay_pending_ = false;
+        engine.scroll_paint_cache_ = Default::default();
         engine.boundary_cache_.Clear();
         engine.tree_facts_ = None;
         engine.tree_relations_dirty_ = true;
