@@ -81,7 +81,7 @@ impl RasterBackendTarget {
 /// This trait is deliberately package-private. Compositor injects and observes
 /// `RasterEngine` through `CompositorRasterProvider`; it never selects a Skia
 /// implementation or receives a Canvas.
-pub(super) trait RasterBackend: Send + Sync {
+pub(super) trait RasterBackend: cc_raster::raster_buffer_provider::IImageScaler {
     fn RasterLinkDragImage(
         &self,
         size: (i32, i32),

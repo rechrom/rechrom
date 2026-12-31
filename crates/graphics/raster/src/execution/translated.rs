@@ -6,6 +6,7 @@
 
 use super::{backend::*, *};
 mod drag_image;
+mod image_scaler;
 pub use drag_image::{ResizeAndOrientDragImage, ResizeDragImageBitmap, ScaleCachedDragImage};
 mod canvas_2d;
 use crate::convert::{record_resources, ToSkia};

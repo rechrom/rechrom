@@ -7,6 +7,7 @@
 /// One cache per image-capable frame sink. Raster workers hold independent
 /// references to the same cache until their playback tasks finish.
 pub mod image_decode {
+    pub use cc_raster::raster_buffer_provider::IImageScaler;
     pub use compositor_resource::resource_types::SharedImageFormat;
     pub use layerize_commit::geometry::{Size, SizeF, Vector2dF};
     pub use crate::cc::raster::tile_task::TileTaskRef;
@@ -24,6 +25,7 @@ pub mod image_decode {
 
     pub struct ImageDecodeCacheInit<'a> {
         pub caps: &'a RasterCapabilities,
+        pub scaler: Arc<dyn IImageScaler>,
         pub budget_bytes: usize,
         pub failure: Arc<EngineRasterFailure>,
         pub values: Arc<dyn CpuPaintValueServices>,
@@ -316,8 +318,9 @@ pub use passes::{
     RenderPassPruningContext, RenderPassPruningEngine, SurfacePassContext, SurfacePassEngine,
 };
 pub use compositor_trees::cc::trees::layer_tree_host_impl::{
-    DrawContext, DrawEngine, FrameContext, FrameEngine, IDrawEngine, IFrameEngine,
-    IRenderPassEngine, RenderPassContentResult, RenderPassContext, RenderPassEngine,
+    DrawContext, DrawEngine, FrameContext, FrameEngine, FrameSubmissionContext, IDrawEngine,
+    IFrameEngine, IRenderPassEngine, RenderPassContentResult, RenderPassContext, RenderPassEngine,
+    SubmitInfo,
 };
 pub use compositor_values::draw_result::DrawResult;
 pub use compositor_trees::runtime::metadata::SelectionBound;

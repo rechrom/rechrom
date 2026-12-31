@@ -3,7 +3,7 @@
 //! the entry immediately. A raster lease can outlive that entry.
 use super::{paint::*, resources::RasterColorSpace};
 use crate::frame::image_decode::{
-    IImageDecodeCache, IImageDecodeCacheEngine, ImageDecodeCache, ImageDecodeCacheInit,
+    IImageDecodeCache, IImageDecodeCacheEngine, IImageScaler, ImageDecodeCache, ImageDecodeCacheInit,
     ImageDecodeResult, ImageTaskResult,
 };
 use layerize_commit::geometry::Size;
@@ -30,6 +30,7 @@ impl IImageDecodeCacheEngine for ImageDecodeCacheEngine {
         assert!(init.caps.tile_format.is_single_plane());
         Arc::new(SoftwareImages {
             budget: init.budget_bytes,
+            scaler: init.scaler,
             failure: init.failure,
             values: init.values,
             next_request: AtomicU64::new(1),
@@ -39,6 +40,7 @@ impl IImageDecodeCacheEngine for ImageDecodeCacheEngine {
 }
 
 struct SoftwareImages {
+    scaler: Arc<dyn IImageScaler>,
     budget: usize,
     failure: Arc<EngineRasterFailure>,
     values: Arc<dyn CpuPaintValueServices>,
@@ -161,25 +163,6 @@ fn RasterPlanFor(
         scale_adjustment: MipMapUtil::GetScaleAdjustmentForSize(source_rect.size(), target_size),
         src_rect_offset: Vector2dF::new(-source_rect.x() as f32, -source_rect.y() as f32),
     }
-}
-
-// A Chromium mip target rounds each axis up, while Skia's generated mip chain
-// halves each axis.  Only request a mip when both axes land on the same exact
-// power-of-two level.  Otherwise mip-nearest can select a smaller allocation
-// (for example 247 -> 123) and then enlarge it to Chromium's 124px target.
-fn IsExactMipScale(source_size: Size, target_size: Size) -> bool {
-    if source_size.width() <= 0
-        || source_size.height() <= 0
-        || target_size.width() <= 0
-        || target_size.height() <= 0
-        || source_size.width() % target_size.width() != 0
-        || source_size.height() % target_size.height() != 0
-    {
-        return false;
-    }
-    let width_scale = source_size.width() / target_size.width();
-    let height_scale = source_size.height() / target_size.height();
-    width_scale == height_scale && width_scale > 1 && (width_scale as u32).is_power_of_two()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -338,76 +321,25 @@ impl ActiveDecodes {
 
 // Source: cc/tiles/software_image_decode_cache_utils.cc:189-263.
 fn GenerateScaledImage(
+    scaler: &dyn IImageScaler,
     source: &image_resource::PixelBuffer,
     source_size: Size,
     source_rect: layerize_commit::geometry::Rect,
     target_size: Size,
 ) -> io::Result<Arc<image_resource::PixelBuffer>> {
-    use skia::{
-        include::core::{
-            SkAlphaType::SkAlphaType,
-            SkSamplingOptions::{SkFilterMode, SkMipmapMode, SkSamplingOptions},
-        },
-        src::core::{SkImageInfo::SkImageInfo, SkPixmap::SkPixmap, SkRect::SkIRect},
-    };
-
-    let source_row_bytes = source_size.width() as usize * 4;
-    let source_len = source_row_bytes
-        .checked_mul(source_size.height() as usize)
-        .ok_or_else(|| io::Error::other("software image source allocation overflow"))?;
-    if source.len() != source_len {
-        return Err(io::Error::other(
-            "software image source allocation does not match its dimensions",
-        ));
+    if target_size.width() <= 0 || target_size.height() <= 0 {
+        return Err(io::Error::other("empty scaled image"));
     }
-    let source_info = SkImageInfo::Make(
-        source_size.width(),
-        source_size.height(),
-        skia::include::core::SkColorType::kN32_SkColorType,
-        SkAlphaType::kPremul_SkAlphaType,
-    );
-    let source_pixmap = SkPixmap::new(&source_info, source.as_ptr(), source_row_bytes);
-    let mut source_subset = SkPixmap::default();
-    if !source_pixmap.extractSubset(
-        &mut source_subset,
-        &SkIRect::make_xywh(
-            source_rect.x(),
-            source_rect.y(),
-            source_rect.width(),
-            source_rect.height(),
-        ),
-    ) {
-        return Err(io::Error::other("software image source subset is empty"));
-    }
-
-    let target_row_bytes = target_size.width() as usize * 4;
-    let target_len = target_row_bytes
+    let target_len = (target_size.width() as usize)
         .checked_mul(target_size.height() as usize)
-        .ok_or_else(|| io::Error::other("software image target allocation overflow"))?;
+        .and_then(|area| area.checked_mul(4))
+        .filter(|&len| len <= isize::MAX as usize)
+        .ok_or_else(|| io::Error::other("invalid scaled image dimensions"))?;
     let mut target = source.derived(vec![0; target_len]);
-    let target_info = SkImageInfo::Make(
-        target_size.width(),
-        target_size.height(),
-        skia::include::core::SkColorType::kN32_SkColorType,
-        SkAlphaType::kPremul_SkAlphaType,
-    );
-    let target_pixmap = SkPixmap::new(&target_info, target.as_mut_ptr(), target_row_bytes);
-    // Source PaintFlags::FilterQualityToSkSamplingOptions(kMedium). Chromium's
-    // rounded-up cache dimensions can sit between generated mip levels; use
-    // the bilinear component directly for that case instead of selecting a
-    // smaller mip and scaling it back up.
-    let sampling = if IsExactMipScale(source_rect.size(), target_size) {
-        SkSamplingOptions::with_filter_mipmap(SkFilterMode::kLinear, SkMipmapMode::kNearest)
-    } else {
-        SkSamplingOptions::with_filter(SkFilterMode::kLinear)
-    };
-    if !unsafe { source_subset.scalePixels(&target_pixmap, &sampling) }
-        .map_err(|error| io::Error::other(format!("software image scaling failed: {error}")))?
-    {
-        return Err(io::Error::other("software image scaling was rejected"));
-    }
+    scaler.ScaleImage(source, source_size, source_rect, &mut target, target_size)?;
     Ok(Arc::new(target))
 }
+
 impl IImageDecodeCache for SoftwareImages {
     // Source: software_image_decode_cache.cc:647-655.
     // Only referenced entries exist. Clearing them here would unbalance
@@ -545,7 +477,7 @@ impl SoftwareImages {
             if let Some((size, pixels)) = candidate {
                 let rect =
                     layerize_commit::geometry::Rect::FromXYWH(0, 0, size.width(), size.height());
-                return GenerateScaledImage(&pixels, size, rect, target_size);
+                return GenerateScaledImage(&*self.scaler, &pixels, size, rect, target_size);
             }
             if source_rect.size() == paint.size()
                 && paint.GetSupportedDecodeSize(target_size) == target_size
@@ -556,7 +488,7 @@ impl SoftwareImages {
                 }
             }
             let pixels = paint.GetSwSkImage(image.frame_index)?;
-            GenerateScaledImage(&pixels, paint.size(), source_rect, target_size)
+            GenerateScaledImage(&*self.scaler, &pixels, paint.size(), source_rect, target_size)
         };
         let pixels = match slot {
             Some(slot) => slot.pixels(decode)?,
@@ -732,38 +664,29 @@ mod tests {
     }
 
     #[test]
-    fn scale_fixture_uses_premultiplied_medium_quality_pixels() {
-        let mut source = Vec::new();
-        for y in 0..4 {
-            for x in 0..4 {
-                source.extend_from_slice(match (x < 2, y < 2) {
-                    (true, true) => &[255, 0, 0, 255],
-                    (false, true) => &[0, 255, 0, 255],
-                    (true, false) => &[0, 0, 255, 255],
-                    (false, false) => &[0, 0, 0, 0],
-                });
+    fn scale_lends_source_and_returns_only_a_completed_allocation() {
+        struct Scaler<'a>(&'a [u8]);
+        impl IImageScaler for Scaler<'_> {
+            fn ScaleImage(
+                &self,
+                src: &[u8],
+                size: Size,
+                rect: Rect,
+                dst: &mut [u8],
+                target: Size,
+            ) -> io::Result<()> {
+                assert!(std::ptr::eq(src, self.0));
+                assert_eq!(size, Size::new(4, 2));
+                assert_eq!(rect, Rect::FromXYWH(2, 0, 2, 2));
+                assert_eq!(target, Size::new(1, 1));
+                dst.copy_from_slice(&[1, 2, 3, 255]);
+                Ok(())
             }
         }
-        let source = Arc::new(image_resource::PixelBuffer::from(source));
-        let image = GenerateScaledImage(
-            &source,
-            Size::new(4, 4),
-            Rect::FromXYWH(0, 0, 4, 4),
-            Size::new(2, 2),
-        )
-        .unwrap();
-        assert_eq!(
-            image.as_slice(),
-            &[255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 0, 0, 0, 0]
-        );
-    }
-
-    #[test]
-    fn exact_mip_scale_rejects_rounded_up_axes() {
-        assert!(IsExactMipScale(Size::new(160, 56), Size::new(80, 28)));
-        assert!(IsExactMipScale(Size::new(234, 60), Size::new(117, 30)));
-        assert!(IsExactMipScale(Size::new(160, 64), Size::new(40, 16)));
-        assert!(!IsExactMipScale(Size::new(247, 64), Size::new(124, 32)));
-        assert!(!IsExactMipScale(Size::new(247, 64), Size::new(62, 16)));
+        let src = image_resource::PixelBuffer::from(vec![0; 32]);
+        let result = GenerateScaledImage(
+            &Scaler(&src), &src, Size::new(4, 2), Rect::FromXYWH(2, 0, 2, 2), Size::new(1, 1),
+        ).unwrap();
+        assert_eq!(result.as_slice(), &[1, 2, 3, 255]);
     }
 }

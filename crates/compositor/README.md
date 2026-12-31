@@ -108,8 +108,10 @@ viewport first and delivers the usual completion notification.
 The tenth argument supplies `IImageDecodeCacheEngine`. The host calls
 `CreateCache` when it binds a frame sink to a manager with image bindings.
 The engine borrows raster capabilities and receives the decoded image budget,
-the failure reporter and the shared paint values. The default software
-engine selects the requested image frame and mip level during playback.
+the failure reporter, shared paint values and the raster provider’s image scaler.
+The software cache selects frames and mip sizes, owns the destination allocation
+and shares the provider’s `IImageScaler` across workers. The scaler borrows
+the source and destination only during resampling.
 The host, image controller and playback tasks share one
 `Arc<dyn IImageDecodeCache>`. A task can retain a pixel lease after the
 cache drops its entry. A store-only manager skips cache creation.
@@ -281,10 +283,12 @@ event borrow ends, so a replacement manager sees the refill as well.
 The `frame` topic also exposes `IDrawEngine`, `IRenderPassEngine` and
 `IFrameEngine` and their borrowed contexts. ProxyImpl checks CanDraw and
 enters PrepareToDraw for both ordinary and forced draws. The selected pass
-engine writes into that same FrameData. DrawLayers handles no-damage
-cleanup before calling the frame engine. The scheduler receives SubmitInfo
-only after submission. The host still runs DidDrawAllLayers and animation
-updates on aborted draws. Component dispatch is outside layer and quad loops.
+engine writes into that same FrameData. `IFrameEngine::DrawLayers` receives
+a `FrameSubmissionContext` for each admitted draw. Its `Submit` method handles
+no-damage cleanup or calls the same engine’s `GenerateCompositorFrame` and
+submits the result. The scheduler receives SubmitInfo only after submission.
+The host still runs DidDrawAllLayers and animation updates on aborted draws.
+Component dispatch is outside layer and quad loops.
 
 `RenderPassEngine::new` receives three engines. The empty-tree and
 no-damage paths return before all three. `ISurfacePassEngine` builds

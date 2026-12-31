@@ -1,11 +1,17 @@
 //! LayerTreeHostImpl::GenerateCompositorFrame (cc/trees/layer_tree_host_impl.cc:2396-3491).
-use super::FrameContext;
+use super::{FrameContext, FrameSubmissionContext, SubmitInfo};
 use viz_common::{CompositorFrame, CompositorFrameMetadata};
 
-/// Called only for a damaged frame. The caller owns submission, acknowledgements
-/// and resource return. Finish consumes this call's borrow and moves the passes.
-// Kept: cc::LayerTreeHostImpl::GenerateCompositorFrame, selected per impl compositor.
+/// The host lends a prepared frame for one draw and forwards the returned
+/// submit info to the scheduler. Acknowledgements and resource return stay on the host.
+// Kept: cc::LayerTreeHostImpl::DrawLayers and GenerateCompositorFrame.
 pub trait IFrameEngine {
+    /// Submit even when undamaged so swap promises and change tracking are settled.
+    fn DrawLayers(&self, context: FrameSubmissionContext<'_, '_>) -> Option<SubmitInfo> {
+        context.Submit()
+    }
+
+    /// Called only for damage. Finish moves the prepared passes into the frame.
     fn GenerateCompositorFrame(&self, context: FrameContext<'_, '_>) -> CompositorFrame;
 }
 

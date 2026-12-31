@@ -742,7 +742,8 @@ mod injection_tests {
             DrawPropertiesEngine, IDamageTrackingEngine, IDrawPropertiesEngine,
             IOcclusionEngine, IRenderSurfaceEngine, InitialRenderSurfaces, OcclusionContext,
             OcclusionEngine, RenderSurfaceContext, RenderSurfaceEngine, TreeDrawEngines,
-            FrameContext, FrameEngine, IDrawEngine, IFrameEngine, IRenderPassEngine, ITreeSyncEngine,
+            FrameContext, FrameEngine, FrameSubmissionContext, SubmitInfo,
+            IDrawEngine, IFrameEngine, IRenderPassEngine, ITreeSyncEngine,
             BeginImplFrameDeadlineMode, ISchedulerEngine, RenderPassContext, RenderPassEngine,
             passes, IQuadEngine, IRenderPassPruningEngine, ISurfacePassEngine, QuadContext,
             QuadEngine, RenderPassPruningContext, RenderPassPruningEngine, SurfacePassContext,
@@ -1391,10 +1392,23 @@ mod injection_tests {
             }
         }
 
-        struct Generate(Rc<Cell<u32>>);
+        struct Generate {
+            draws: Rc<Cell<u32>>,
+            generated: Rc<Cell<u32>>,
+        }
         impl IFrameEngine for Generate {
+            fn DrawLayers(&self, context: FrameSubmissionContext<'_, '_>) -> Option<SubmitInfo> {
+                self.draws.set(self.draws.get() + 1);
+                let damaged = context.has_damage();
+                let before = self.generated.get();
+                let result = context.Submit();
+                assert_eq!(self.generated.get() - before, u32::from(damaged));
+                assert_eq!(result.is_some(), damaged);
+                result
+            }
+
             fn GenerateCompositorFrame(&self, context: FrameContext<'_, '_>) -> CompositorFrame {
-                self.0.set(self.0.get() + 1);
+                self.generated.set(self.generated.get() + 1);
                 let frame = FrameEngine.GenerateCompositorFrame(context);
                 assert!(!frame.render_pass_list.is_empty());
                 frame
@@ -1453,6 +1467,7 @@ mod injection_tests {
             );
             let preparations = Rc::new(Cell::new(0));
             let passes = Rc::new(Cell::new(0));
+            let frame_draws = Rc::new(Cell::new(0));
             let generated = Rc::new(Cell::new(0));
             let calls = Rc::new(DrawCalls::default());
             let properties = DrawPropertiesEngine::new(Box::new(SurfacePolicy(calls.clone())));
@@ -1493,7 +1508,10 @@ mod injection_tests {
                         tiles.clone(),
                         Rc::new(Tiles(tile_engine, tiles.clone())),
                         Rc::new(Prepare(draw, preparations.clone())),
-                        Rc::new(Generate(generated.clone())),
+                        Rc::new(Generate {
+                            draws: frame_draws.clone(),
+                            generated: generated.clone(),
+                        }),
                     ),
                     raster: raster.clone(),
                     starts: starts.clone(),
@@ -1582,7 +1600,8 @@ mod injection_tests {
                 assert_eq!(calls.occlusion.get(), calls.properties.get());
                 assert!(calls.damage.get() > before_damage);
                 assert_eq!(passes.get(), preparations.get());
-                assert!(generated.get() <= passes.get());
+                assert!(generated.get() <= frame_draws.get());
+                assert!(frame_draws.get() <= passes.get());
                 assert!(layerize.borrow().Query().HasResidentPaintArtifact());
                 assert!(Arc::ptr_eq(
                     &raster,

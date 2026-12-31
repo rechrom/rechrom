@@ -8433,7 +8433,7 @@ fn SetFullViewportDamageForViewport(
 mod elasticity;
 
 mod generate_frame;
-pub use generate_frame::{FrameContext, FrameEngine, IFrameEngine};
+pub use generate_frame::{FrameContext, FrameEngine, FrameSubmissionContext, IFrameEngine, SubmitInfo};
 pub(crate) use generate_frame::HostUnboundedResourceReturn;
 
 // Source owner split for PictureLayerImpl's synchronous per-call environment.

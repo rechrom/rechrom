@@ -1112,6 +1112,66 @@
         }
     }
 
+    pub use crate::cc::scheduler::scheduler::SubmitInfo;
+
+    /// One admitted draw. The host owns the sink, trees and scheduler feedback.
+    /// The selected engine receives the same frame for submission and generation.
+    pub struct FrameSubmissionContext<'a, 'services> {
+        engine: &'a dyn IFrameEngine,
+        host: &'a mut LayerTreeHostImpl,
+        frame: &'a mut FrameData,
+        context: &'a mut HostImplContext<'services>,
+    }
+
+    impl FrameSubmissionContext<'_, '_> {
+        pub fn has_damage(&self) -> bool {
+            !self.frame.has_no_damage
+        }
+
+        /// Consume this draw once, including the no-damage cleanup path.
+        pub fn Submit(self) -> Option<SubmitInfo> {
+            if let Some(tree) = self.host.active_tree_.as_deref() {
+                let offset = ViewportTotalScrollOffsetForTree(tree);
+                let mut trace = crate::performance::Span(
+                    crate::performance::CompositorPackage::Frame,
+                    "Compositor.Frame.ActiveViewport",
+                );
+                trace.set("scroll_x", offset.x() as f64);
+                trace.set("scroll_y", offset.y() as f64);
+                if let Some(node) = tree.InnerViewportScrollNode() {
+                    let property_trees = tree.property_trees();
+                    let elastic = property_trees.scroll_tree().GetElasticOverscroll(node);
+                    let drawn = property_trees
+                        .transform_tree()
+                        .GetDrawnElasticOverscroll(node.element_id);
+                    trace.set("elastic_x", elastic.x() as f64);
+                    trace.set("elastic_y", elastic.y() as f64);
+                    trace.set("drawn_elastic_x", drawn.x() as f64);
+                    trace.set("drawn_elastic_y", drawn.y() as f64);
+                    if let Some(transform) = tree.OverscrollElasticityTransformNode() {
+                        trace.set(
+                            "elastic_transform_pending_update",
+                            transform.needs_local_transform_update as u8 as f64,
+                        );
+                    }
+                }
+                if let Some(node) = tree.CurrentlyScrollingNode() {
+                    let trees = tree.property_trees();
+                    let offset = trees
+                        .scroll_tree()
+                        .current_scroll_offset(node.element_id, trees.state());
+                    trace.set("active_element", node.element_id.GetInternalValue() as f64);
+                    trace.set("active_scroll_x", offset.x() as f64);
+                    trace.set("active_scroll_y", offset.y() as f64);
+                }
+            }
+            draw_submission::SubmitDrawnFrame(
+                &mut FrameDrawSubmissionWork::new(self.engine, self.host, self.frame, self.context),
+            )
+            .0
+        }
+    }
+
     struct FrameDrawSubmissionWork<'a, 'services> {
         engine: &'a dyn IFrameEngine,
         host: &'a mut LayerTreeHostImpl,
@@ -1699,48 +1759,10 @@
             engine: &dyn IFrameEngine,
             frame: &mut FrameData,
             context: &mut HostImplContext<'_>,
-        ) -> Option<crate::cc::metrics::submit_info::SubmitInfo<crate::runtime::input::EventMetricsSet>> {
+        ) -> Option<SubmitInfo> {
             debug_assert!(self.CanDraw(context));
             debug_assert_eq!(frame.has_no_damage, frame.render_passes.is_empty());
-            if let Some(tree) = self.active_tree_.as_deref() {
-                let offset = ViewportTotalScrollOffsetForTree(tree);
-                let mut trace = crate::performance::Span(
-                    crate::performance::CompositorPackage::Frame,
-                    "Compositor.Frame.ActiveViewport",
-                );
-                trace.set("scroll_x", offset.x() as f64);
-                trace.set("scroll_y", offset.y() as f64);
-                if let Some(node) = tree.InnerViewportScrollNode() {
-                    let property_trees = tree.property_trees();
-                    let elastic = property_trees.scroll_tree().GetElasticOverscroll(node);
-                    let drawn = property_trees
-                        .transform_tree()
-                        .GetDrawnElasticOverscroll(node.element_id);
-                    trace.set("elastic_x", elastic.x() as f64);
-                    trace.set("elastic_y", elastic.y() as f64);
-                    trace.set("drawn_elastic_x", drawn.x() as f64);
-                    trace.set("drawn_elastic_y", drawn.y() as f64);
-                    if let Some(transform) = tree.OverscrollElasticityTransformNode() {
-                        trace.set(
-                            "elastic_transform_pending_update",
-                            transform.needs_local_transform_update as u8 as f64,
-                        );
-                    }
-                }
-                if let Some(node) = tree.CurrentlyScrollingNode() {
-                    let trees = tree.property_trees();
-                    let offset = trees
-                        .scroll_tree()
-                        .current_scroll_offset(node.element_id, trees.state());
-                    trace.set("active_element", node.element_id.GetInternalValue() as f64);
-                    trace.set("active_scroll_x", offset.x() as f64);
-                    trace.set("active_scroll_y", offset.y() as f64);
-                }
-            }
-            draw_submission::SubmitDrawnFrame(
-                &mut FrameDrawSubmissionWork::new(engine, self, frame, context),
-            )
-            .0
+            engine.DrawLayers(FrameSubmissionContext { engine, host: self, frame, context })
         }
         // Source: cc/trees/layer_tree_host_impl.cc:3347-3361 (native local closure).
         fn PopulateFrameResources(

@@ -1039,6 +1039,10 @@ impl RasterEngine {
 /// the same allocation/cache owners; it does not clone pixel storage.
 /// Canonical cc code continues to choose tasks, resources and completion order.
 impl cc_raster::raster_buffer_provider::CompositorRasterProvider for RasterEngine {
+    fn ImageScaler(&self) -> Arc<dyn cc_raster::raster_buffer_provider::IImageScaler> {
+        self.0.backend.clone()
+    }
+
     fn CreateSharedImage(
         &self,
         resource: ResourceId,

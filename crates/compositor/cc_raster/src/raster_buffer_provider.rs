@@ -41,11 +41,28 @@ pub trait RasterBuffer: Send {
 /// The tile raster buffer the injected raster service returns.
 pub type TileRasterBufferValue = dyn RasterBuffer;
 
+/// Resample a decoded image for one cache miss. Both buffers are tightly packed
+/// premultiplied N32 pixels. The caller owns the destination and selects the mip
+/// dimensions. Implementations must finish writing before returning.
+// Kept: cc/tiles/software_image_decode_cache_utils.cc, GenerateScaledImage.
+pub trait IImageScaler: Send + Sync {
+    fn ScaleImage(
+        &self,
+        source: &[u8],
+        source_size: Size,
+        source_rect: Rect,
+        target: &mut [u8],
+        target_size: Size,
+    ) -> io::Result<()>;
+}
+
 /// The compositor's injected pixel capability (the production
 /// cc::RasterBufferProvider together with the shared-image allocation the
 /// ResourcePool asks for).
 // Kept: cc::RasterBufferProvider virtual, impl in raster
 pub trait CompositorRasterProvider: Send + Sync {
+    /// The decode cache may outlive its frame sink. Share only the pixel service.
+    fn ImageScaler(&self) -> std::sync::Arc<dyn IImageScaler>;
     fn CreateSharedImage(
         &self,
         // Preferred allocation id supplied by the tile resource owner. The

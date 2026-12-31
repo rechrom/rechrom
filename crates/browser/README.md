@@ -377,7 +377,7 @@ that implement the following contracts from `browser::compositing`.
 | `ISurfacePassEngine` | `RenderPassEngine` | Emit surface and capture passes and collect known transition resources. |
 | `IQuadEngine` | `RenderPassEngine` | Traverse layers and surfaces, append quads and report dependencies and missing tiles. |
 | `IRenderPassPruningEngine` | `RenderPassEngine` | Remove invalid references and unreachable passes while preserving the root, copy requests and transition dependencies. |
-| `IFrameEngine` | Frame submission | Assemble metadata and return the owned `CompositorFrame` when the draw produces a frame. |
+| `IFrameEngine` | Frame submission | Handle admitted draws and generate the owned `CompositorFrame` on damage. |
 
 For a layered display without compositor gestures, pass `None` as the third
 argument. The page can still commit scroll offsets and repaint. Document
@@ -447,10 +447,13 @@ tree to synchronize. An implementation that observes either stage can pass
 the context directly to `TreeSyncEngine.Commit(context)` or
 `TreeSyncEngine.Activate(context)` to run the standard sequence.
 
-The drawing contexts borrow the active host and frame for one call. Call
-`FrameContext::Finish` once to export resources and move the prepared
-passes into the frame. The host keeps ownership of submission and resource
-return. The same components survive shutdown and reinitialization.
+The drawing contexts borrow the active host and frame for one call.
+`IFrameEngine::DrawLayers` delegates to `FrameSubmissionContext::Submit`
+by default, including draws without damage. On damage the same instance
+receives `GenerateCompositorFrame`. Call `FrameContext::Finish` once to
+export resources and move the prepared passes into the frame. The host
+keeps ownership of the frame sink, acknowledgements and resource return.
+The same components survive shutdown and reinitialization.
 
 Pass `None` for an externally driven window. Set
 `browser_app::Options::compositor` to choose the layerizer, impl and

@@ -165,6 +165,7 @@ impl HostImplFServices for ActivationServices {
         assert!(filter.is_none(), "no dark-mode filter injected into this native assembly");
         self.image_decode.CreateCache(ImageDecodeCacheInit {
             caps,
+            scaler: self.raster.ImageScaler(),
             budget_bytes,
             failure: Arc::clone(&self.failure),
             values: Arc::clone(&self.values),
