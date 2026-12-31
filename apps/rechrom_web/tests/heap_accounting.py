@@ -21,6 +21,14 @@ def check(browser, url):
             canvas, url: 'about:blank', mainThreadPolicy: 'shared',
             onError: e => errors.push(String(e)), onTitle: t => document.title = t,
             transport: { async start({url}) {
+                if (url.endsWith('/busy')) {
+                    const html = '<!doctype html><title>Busy</title><script src="/block.js"></script>';
+                    return new Response(html, {headers: {'content-type': 'text/html'}});
+                }
+                if (url.endsWith('/block.js')) {
+                    window.sentScript = true;
+                    return new Response(window.busyScript, {headers: {'content-type': 'text/javascript'}});
+                }
                 if (url.endsWith('/tile.svg')) {
                     const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">' +
                         '<rect width="100" height="100" fill="#0a5ac8"/></svg>';
@@ -200,6 +208,23 @@ def check(browser, url):
             const p = last.owners.find(p => p.id === mounted.id);
             return p && p.fragments > 0 && p.fragments <= mounted.fragments;
         }""", arg=mounted)
+        # A Stop task cannot run behind an infinite script or an unbounded
+        # checkpoint. Both must release the Page on the shared renderer and
+        # allow the next tab to execute on that same thread.
+        for script in ("for (;;) {}", "function again(){Promise.resolve().then(again)} again()"):
+            page.locator("canvas").focus()
+            page.keyboard.press("Control+t")
+            page.wait_for_function("document.title.endsWith('about:home')")
+            page.evaluate("""script => {
+                window.sentScript = false;
+                window.busyScript = script;
+                app.navigate('https://fixture.test/busy');
+            }""", script)
+            page.wait_for_function("sentScript && last.pages.length === 3")
+            # Give the external script a turn to enter the loop.
+            page.wait_for_timeout(500)
+            page.keyboard.press("Control+w")
+            page.wait_for_function("ids => String(ids) === String(last.pages)", arg=before["pages"])
         assert not page.evaluate("errors")
     finally:
         page.evaluate("clearInterval(poll); app.dispose()")

@@ -620,6 +620,7 @@ impl VisualPropertiesThrottle {
 }
 
 pub(crate) struct Handle {
+    terminate_script: Arc<AtomicBool>,
     pub selection: crate::touch_selection::TouchSelectionController,
     subscription: Arc<FrameSubscription>,
     pub document: Document,
@@ -790,7 +791,10 @@ impl Drop for Handle {
     fn drop(&mut self) {
         self.routes.lock().unwrap().remove(&self.document);
         self.visible.store(false, Ordering::Release);
-        // Closing never joins a Page running script or tearing down caches.
+        // Stop is queued on the document sequence and cannot itself preempt
+        // script. Signal only this Page's VM, even on a shared renderer.
+        // The owner still performs all teardown after the turn unwinds.
+        self.terminate_script.store(true, Ordering::Release);
         self.send(Command::Stop);
         // Stop the producer before its consumer. An in-flight document turn
         // may still commit after this handle is dropped during navigation.
@@ -854,7 +858,9 @@ pub(crate) fn spawn(renderer: &RendererRuntime, params: Params) -> io::Result<Ha
     let visible = Arc::new(AtomicBool::new(false));
     let main_sender = doc_sender.clone();
     let failure = Arc::new(Mutex::new(None));
+    let terminate_script = Arc::new(AtomicBool::new(false));
     let reporter = ErrorReporter {
+        terminate_script: terminate_script.clone(),
         document,
         url: Arc::new(Mutex::new(params.url.clone())),
         events: params.events.clone(),
@@ -969,6 +975,7 @@ pub(crate) fn spawn(renderer: &RendererRuntime, params: Params) -> io::Result<Ha
         })?;
     source.request_begin_frame();
     Ok(Handle {
+        terminate_script,
         selection: Default::default(),
         subscription,
         document,
@@ -989,6 +996,7 @@ pub(crate) fn spawn(renderer: &RendererRuntime, params: Params) -> io::Result<Ha
 // publish its status, leave other producers and the window event loop alive.
 #[derive(Clone)]
 struct ErrorReporter {
+    terminate_script: Arc<AtomicBool>,
     document: Document,
     url: Arc<Mutex<String>>,
     events: Arc<dyn Fn(Document, Event) + Send + Sync>,
@@ -1073,6 +1081,7 @@ impl ErrorReporter {
         drop(failure);
         self.visible.store(false, Ordering::Release);
         self.routes.lock().unwrap().remove(&self.document);
+        self.terminate_script.store(true, Ordering::Release);
         let _ = self.document_sender.send(Command::Stop);
         let _ = self.impl_sender.send(ImplCommand::Stop);
         self.emit(event);
@@ -2925,6 +2934,9 @@ fn loading_wake_callback(wake: TaskRunner<Command>) -> loader::network::URLWakeC
 }
 
 impl WebViewClient for Client {
+    fn ScriptTerminationSignal(&self) -> Option<Arc<AtomicBool>> {
+        Some(self.reporter.terminate_script.clone())
+    }
     fn DidDispatchClick(&mut self, source_document: u128, target_node_id: u64) {
         if self.controls {
             let _ = self.document_sender.send(Command::ClickActivated {
@@ -3287,6 +3299,11 @@ impl WebLocalFrameClient for Client {
         &mut self,
         error: &javascript::javascript_runtime::JavaScriptException,
     ) {
+        // An interrupt while unwinding a closed Page is not a script error
+        // for the next document or its inspector.
+        if self.reporter.terminate_script.load(Ordering::Acquire) {
+            return;
+        }
         #[cfg(feature = "cdp")]
         self.inspector.report_exception(&error.message, &error.source_name, error.line.saturating_sub(1), error.column.saturating_sub(1), &error.stack);
         let mut event = self.reporter.event(

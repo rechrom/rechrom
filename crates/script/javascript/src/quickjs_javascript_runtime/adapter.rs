@@ -9,7 +9,7 @@ use std::{
     ffi::{c_char, c_void, CStr, CString},
     fmt, ptr,
     rc::{Rc, Weak},
-    sync::OnceLock,
+    sync::{atomic::{AtomicBool, Ordering}, Arc, OnceLock},
 };
 
 // Process-local, trusted browser bootstrap bytecode only. QuickJS bytecode is
@@ -627,7 +627,17 @@ struct CallbackState {
 // A Window Agent owns one heap/job queue and multiple independent Contexts.
 // Values may cross those Contexts by identity; unrelated Agents stay isolated.
 pub(super) mod heap;
+
+// Like V8 Isolate::TerminateExecution (Blink worker_thread.cc:551-568),
+// request termination from outside the blocked sequence. QuickJS polls at
+// calls and back edges, and unwinds with an uncatchable interruption.
+unsafe fn interrupt_on_close(_: *mut JSRuntime, opaque: *mut c_void) -> i32 {
+    // AgentOwner keeps this Arc allocation alive through JS_FreeRuntime.
+    unsafe { &*opaque.cast::<AtomicBool>() }.load(Ordering::Acquire) as i32
+}
+
 struct AgentOwner {
+    termination: Option<Arc<AtomicBool>>,
     host_functions: MemoryAllocator,
     host_graph: MemoryAllocator,
     module_sources: MemoryAllocator,
@@ -1284,6 +1294,13 @@ impl Context {
         Self::with_allocator(bytes, Default::default())
     }
     pub(super) fn with_allocator(bytes: usize, allocator: memory_allocator::MemoryAllocator) -> Self {
+        Self::with_agent_options(bytes, allocator, None)
+    }
+    pub(super) fn with_agent_options(
+        bytes: usize,
+        allocator: MemoryAllocator,
+        termination: Option<Arc<AtomicBool>>,
+    ) -> Self {
         assert!(
             bytes > 0,
             "the maximum stack size must retain overflow protection"
@@ -1346,6 +1363,7 @@ impl Context {
             JS_SetGlobalObjectExoticMethods(rt, ptr::addr_of!(GLOBAL_OBJECT_EXOTIC));
             let slot = Rc::new(RefCell::new(None));
             let agent = Rc::new(AgentOwner {
+                termination,
                 host_graph: heap.as_ref().map(|a| a.child("HostGraph")).unwrap_or_default(),
                 host_functions: heap.as_ref().map(|a| a.child("HostFunctions")).unwrap_or_default(),
                 module_sources: heap.as_ref().map(|a| a.child("ModuleLoader")).unwrap_or_default(),
@@ -1353,6 +1371,9 @@ impl Context {
                 rt,
                 task_tracker: dom_values::task_attribution::TaskAttributionTracker::new(slot),
             });
+            if let Some(signal) = &agent.termination {
+                JS_SetInterruptHandler(rt, Some(interrupt_on_close), Arc::as_ptr(signal).cast_mut().cast());
+            }
             Self::in_agent(agent)
         }
     }
@@ -2739,7 +2760,10 @@ impl Context {
         let mut over_16ms = 0usize;
         let mut errors = Vec::new();
         unsafe {
-            loop {
+            // A self-reposting Promise chain can keep the checkpoint alive
+            // even when each job finishes before the next VM poll.
+            let termination = self.owner.agent.termination.as_ref();
+            while !termination.is_some_and(|signal| signal.load(Ordering::Acquire)) {
                 let mut ctx = ptr::null_mut();
                 let job_started = profile.then(std::time::Instant::now);
                 // Use the same opt-in boundary accounting as callbacks. The

@@ -167,6 +167,9 @@ impl Page {
             decode_engine.SetExecutor(threads.executor.clone());
         }
         if let Some((scripting, _)) = &mut scripting {
+            if let Some(signal) = client.borrow().ScriptTerminationSignal() {
+                scripting.runtime.SetTerminationSignal(signal);
+            }
             // Source: third_party/blink/renderer/bindings/core/v8/
             // script_streamer.cc:1104-1109. Streaming compilation is posted
             // to Chromium's worker pool independently of resource decoding.

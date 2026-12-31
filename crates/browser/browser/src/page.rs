@@ -527,6 +527,9 @@ pub use chrome_state::{PageChromeMouseOver, PageChromeState};
 /// widget, window, cursor, drag, popup-window, form-control chrome and
 /// presentation notifications that belong to the Page rather than to one frame.
 pub trait WebViewClient {
+    /// One-way shutdown signal for the Page's script agent. Hiding a Page
+    /// or suspending its frames must not set this flag.
+    fn ScriptTerminationSignal(&self) -> Option<Arc<std::sync::atomic::AtomicBool>> { None }
     /// Completion of the source trusted primary click, after cancellation and
     /// default handlers. This is a semantic notification, never raw input.
     /// Rechrom host notification; Blink's nearest page-level hook is

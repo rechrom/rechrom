@@ -6,6 +6,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use memory_allocator::MemoryAllocator;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::javascript_runtime::*;
 use crate::serialized_script_value::script_value_serializer::{
@@ -322,6 +323,7 @@ pub struct QuickJsJavaScriptRuntime {
     memory_allocator: memory_allocator::MemoryAllocator,
     realms: Rc<RefCell<Vec<JavaScriptRealm>>>,
     stack_budget: usize,
+    termination: Option<Arc<std::sync::atomic::AtomicBool>>,
     compilation_executor: Option<std::sync::Arc<dyn executor::Executor>>,
     module_worker: Option<module_worker::Worker>,
     module_worker_unavailable: bool,
@@ -374,6 +376,7 @@ impl QuickJsJavaScriptRuntime {
             realms: Default::default(),
             memory_allocator: Default::default(),
             stack_budget: bytes,
+            termination: None,
             compilation_executor: Some(executor::inline()),
             module_worker: None,
             module_worker_unavailable: false,
@@ -2378,7 +2381,11 @@ impl JavaScriptRuntime for QuickJsJavaScriptRuntime {
     }
     fn CreateRealm(&mut self, host: Rc<RefCell<dyn JavaScriptHostBindings>>) -> JavaScriptRealm {
         create_realm(
-            Context::with_allocator(self.stack_budget, self.memory_allocator.child("QuickJS")),
+            Context::with_agent_options(
+                self.stack_budget,
+                self.memory_allocator.child("QuickJS"),
+                self.termination.clone(),
+            ),
             host,
             &self.realms,
             None,
@@ -2677,6 +2684,9 @@ impl JavaScriptRuntime for QuickJsJavaScriptRuntime {
             }
         };
         JavaScriptModuleCompilationPoll::Ready(compiled)
+    }
+    fn SetTerminationSignal(&mut self, signal: Arc<std::sync::atomic::AtomicBool>) {
+        self.termination = Some(signal);
     }
     fn SetCompilationExecutor(&mut self, executor: Option<std::sync::Arc<dyn executor::Executor>>) {
         assert!(

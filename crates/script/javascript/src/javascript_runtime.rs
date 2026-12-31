@@ -1749,6 +1749,9 @@ pub trait JavaScriptRuntime {
         .exception
         .unwrap()))
     }
+    /// Installed before creating realms. The embedder may request permanent
+    /// execution termination from another thread when this Page closes.
+    fn SetTerminationSignal(&mut self, _signal: Arc<std::sync::atomic::AtomicBool>) {}
     /// Configure compile-only execution before submitting scripts. None keeps
     /// compilation on the realm owner; the injected executor may also be inline.
     fn SetCompilationExecutor(
