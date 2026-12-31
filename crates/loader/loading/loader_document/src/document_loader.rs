@@ -1,12 +1,16 @@
 #![allow(non_snake_case)]
 use dom::Document;
+use loader_document_base::{
+    DocumentLoadBudget, DocumentLoadProgress, DocumentLoaderNavigationState, DocumentLoaderStatus,
+    InitialScrollState, StaticDocumentCommit,
+};
 use html_parser::html_parser::{HTMLParserResult, HTMLParserStatus, ParserSynchronizationPolicy};
 use html_parser::{
     document_parser::{DocumentParser, DocumentParserEngine, IDocumentParserEngine, ScriptableDocumentParser},
     HTMLParserHost,
 };
 use loader_fetch::IResourceFetchEngine;
-use std::{cell::RefCell, io, rc::Rc, time::Duration};
+use std::{io, rc::Rc, time::Duration};
 // Bound unread decoded input while scripts block the tree builder. The stream
 // can continue delivery and preload discovery without unbounded parser storage.
 const MAX_BUFFERED_INPUT_CHARACTERS: usize = 1024 * 1024;
@@ -18,64 +22,10 @@ const MAX_BUFFERED_INPUT_CHARACTERS: usize = 1024 * 1024;
 const PARSER_TIME_BUDGET: Duration = Duration::from_millis(10);
 
 use loader_network::{
-    RequestDestination, URLLoadEvent, URLLoader, URLRequest, URLResponseHead, URLStreamOperation,
+    RequestDestination, URLLoadEvent, URLRequest, URLResponseHead, URLStreamOperation,
     URLWakeCallback,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DocumentLoaderStatus {
-    kIdle,
-    kLoading,
-    kResponseReady,
-    kParsing,
-    kFinished,
-    kFailed,
-    kCancelled,
-}
-#[derive(Clone, Copy, Debug)]
-pub struct DocumentLoadBudget {
-    pub body_bytes: usize,
-    pub parser_tokens: usize,
-}
-impl Default for DocumentLoadBudget {
-    fn default() -> Self {
-        Self {
-            body_bytes: 16 * 1024,
-            parser_tokens: 4096,
-        }
-    }
-}
-// The existing standalone parser adapters specify a token budget only.
-impl From<usize> for DocumentLoadBudget {
-    fn from(parser_tokens: usize) -> Self {
-        Self {
-            parser_tokens,
-            ..Self::default()
-        }
-    }
-}
-pub struct DocumentLoadProgress {
-    pub body_finished: bool,
-    pub made_progress: bool,
-    /// Appending speculative input while paused makes loading progress but
-    /// does not change DOM or invalidate the rendering lifecycle.
-    pub parser_made_progress: bool,
-    /// The parser still has buffered tokens, or the byte budget was exhausted
-    /// while the stream remained readable. The embedder can run another
-    /// parser task before spending a rendering opportunity on the partial DOM.
-    pub immediate_work_pending: bool,
-    pub parser: HTMLParserResult,
-}
-/// One main-document byte stream and its resident parser. Page owns the DOM,
-/// navigation commit, JavaScript environment, lifecycle events and rendering.
-/// No method waits for IO or retains a borrow of the document between calls.
-/// Original DocumentLoader::InitialScrollState (document_loader.h:337-345).
-/// Page retains only an alias to this loader-owned state for synchronous edits.
-#[derive(Default)]
-pub struct InitialScrollState {
-    pub was_scrolled_by_user: std::cell::Cell<bool>,
-    pub did_restore_from_history: std::cell::Cell<bool>,
-}
 /// A resident HTML body has no response endpoint. Only a JavaScript
 /// replacement forces synchronous parsing and preserves the old policies.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -84,10 +34,13 @@ enum StaticResponseKind {
     JavaScriptURL,
 }
 
+/// One main-document byte stream and its resident parser. Page owns the DOM,
+/// navigation commit, JavaScript environment, lifecycle events and rendering.
+/// No method waits for IO or retains a borrow of the document between calls.
 pub struct DocumentLoader {
-    document_policy: crate::document_loader::document_policy::DocumentPolicyLoader,
+    document_policy: crate::document_policy::DocumentPolicyLoader,
     static_response: Option<StaticResponseKind>,
-    navigation_state: Rc<crate::document_loader::DocumentLoaderNavigationState>,
+    navigation_state: Rc<DocumentLoaderNavigationState>,
     resources: Rc<dyn IResourceFetchEngine>,
     stream: Option<Box<dyn URLStreamOperation>>,
     response: Option<URLResponseHead>,
@@ -102,7 +55,7 @@ pub struct DocumentLoader {
     wake: Option<URLWakeCallback>,
     preload_scripting: Option<bool>,
     diagnostic_scripting: Option<bool>,
-    diagnostic: Option<crate::document_loader::diagnostic_read_ahead::DiagnosticReadAhead>,
+    diagnostic: Option<crate::diagnostic_read_ahead::DiagnosticReadAhead>,
 }
 impl DocumentLoader {
     /// FrameLoader::Init cc:251-306: the initial empty Document uses the same
@@ -152,11 +105,6 @@ impl DocumentLoader {
         self.navigation_state.SetSentDidFinishLoad();
         Ok(())
     }
-    pub fn new(loader: Rc<RefCell<dyn URLLoader>>) -> Self {
-        let resources = crate::fetch::resource_fetch_engine_with_transport(loader, String::new());
-        Self::WithResourceEngine(resources)
-    }
-
     pub fn WithResourceEngine(resources: Rc<dyn IResourceFetchEngine>) -> Self {
         Self::WithParserEngine(resources, Rc::new(DocumentParserEngine::default()))
     }
@@ -165,7 +113,7 @@ impl DocumentLoader {
         resources: Rc<dyn IResourceFetchEngine>,
         parser_engine: Rc<dyn IDocumentParserEngine>,
     ) -> Self {
-        let navigation = crate::document_loader::DocumentLoaderNavigationState::new(
+        let navigation = DocumentLoaderNavigationState::new(
             Rc::new(InitialScrollState::default()),
         );
         Self::WithNavigation(resources, parser_engine, navigation)
@@ -176,7 +124,7 @@ impl DocumentLoader {
     fn WithNavigation(
         resources: Rc<dyn IResourceFetchEngine>,
         parser_engine: Rc<dyn IDocumentParserEngine>,
-        navigation_state: Rc<crate::document_loader::DocumentLoaderNavigationState>,
+        navigation_state: Rc<DocumentLoaderNavigationState>,
     ) -> Self {
         Self {
             document_policy: Default::default(),
@@ -218,7 +166,7 @@ impl DocumentLoader {
     /// starts a fresh loader. No URLRequest, transport, or old parser is reused.
     pub fn ForStaticDocumentCommit(
         resources: Rc<dyn IResourceFetchEngine>,
-        commit: &crate::document_loader::StaticDocumentCommit,
+        commit: &StaticDocumentCommit,
     ) -> Self {
         Self::WithStaticResponse(resources, Rc::new(DocumentParserEngine::default()), commit)
     }
@@ -226,7 +174,7 @@ impl DocumentLoader {
     pub(super) fn WithStaticResponse(
         resources: Rc<dyn IResourceFetchEngine>,
         parser_engine: Rc<dyn IDocumentParserEngine>,
-        commit: &crate::document_loader::StaticDocumentCommit,
+        commit: &StaticDocumentCommit,
     ) -> Self {
         let mut loader = Self::WithNavigation(resources, parser_engine, commit.NavigationState());
         loader.requested_url = loader.navigation_state.URL();
@@ -250,7 +198,7 @@ impl DocumentLoader {
         mut head: URLResponseHead,
         bytes: std::sync::Arc<[u8]>,
     ) {
-        use crate::document_loader::navigation::StaticDataNavigationBodyLoader;
+        use crate::static_body::StaticDataNavigationBodyLoader;
         head.mime_type = "text/html".into();
         head.text_encoding = "UTF-8".into();
         self.static_response = Some(kind);
@@ -258,7 +206,7 @@ impl DocumentLoader {
         self.stream = Some(Box::new(StaticDataNavigationBodyLoader::new(bytes)));
         self.status = DocumentLoaderStatus::kResponseReady;
     }
-    pub fn NavigationState(&self) -> Rc<crate::document_loader::DocumentLoaderNavigationState> {
+    pub fn NavigationState(&self) -> Rc<DocumentLoaderNavigationState> {
         self.navigation_state.clone()
     }
     pub fn BindRequiredDocumentPolicy(
@@ -610,7 +558,7 @@ impl DocumentLoader {
                 .response
                 .as_ref()
                 .map_or("utf-8", |head| head.text_encoding.as_str());
-            self.diagnostic = Some(crate::document_loader::diagnostic_read_ahead::DiagnosticReadAhead::new(
+            self.diagnostic = Some(crate::diagnostic_read_ahead::DiagnosticReadAhead::new(
                 encoding, scripting,
             )?);
         }

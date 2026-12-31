@@ -3151,19 +3151,18 @@ version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "dom",
- "fileapi",
  "font_engine",
- "foundation",
- "getrandom 0.4.3",
  "html_parser",
  "image_decoders",
  "image_resource",
  "loader_decode",
  "loader_decode_base",
+ "loader_document",
+ "loader_document_base",
+ "loader_engine",
  "loader_fetch",
  "loader_network",
  "navigation_history",
- "url",
  "weborigin",
 ]
 
@@ -3189,6 +3188,47 @@ dependencies = [
  "image_resource",
  "memory_allocator",
  "web_font",
+]
+
+[[package]]
+name = "loader_document"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "dom",
+ "html_parser",
+ "loader_document_base",
+ "loader_fetch",
+ "loader_network",
+ "navigation_history",
+ "url",
+]
+
+[[package]]
+name = "loader_document_base"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "fileapi",
+ "foundation",
+ "getrandom 0.4.3",
+ "html_parser",
+ "loader_fetch",
+ "loader_network",
+ "navigation_history",
+ "url",
+ "weborigin",
+]
+
+[[package]]
+name = "loader_engine"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "dom",
+ "loader_document_base",
+ "loader_fetch",
+ "loader_network",
 ]
 
 [[package]]

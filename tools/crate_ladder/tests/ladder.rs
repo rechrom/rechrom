@@ -273,23 +273,23 @@ const ENGINES: &[Engine] = &[
         uses: &[],
     },
     Engine {
+        // Standalone fragment and SVG parsing also serve callers outside
+        // Loader. DocumentLoader can consume this lower facade, never the reverse.
+        name: "Loader parsing",
+        pipeline: false,
+        facades: &["html_parser"],
+        internals: &[],
+        uses: &["dom"],
+    },
+    Engine {
         name: "Loader",
         pipeline: false,
-        facades: &[
-            // core/html/parser and core/xml: the parser `loader` feeds;
-            // fragment and SVG-document parsing are its outside entry points.
-            "html_parser",
-            // core/loader (FrameLoader, DocumentLoader): navigation, commit
-            // and parser feeding. Its document-side resource clients are the
-            // assembly crate `document_resources`. The parser's script runner
-            // is injected through `loader::ScriptHost`
-            // (html_parser_script_runner.cc runs a parser-blocking script
-            // mid-parse); `script_runner` implements it.
-            "loader",
+        facades: &["loader"],
+        internals: &[
+            "loader_engine", "loader_document", "loader_document_base",
+            "loader_fetch", "loader_network", "loader_decode_base", "loader_decode",
         ],
-        internals: &["loader_fetch", "loader_network", "loader_decode_base", "loader_decode"],
-        // The HTML parser builds into the DOM owner (boundary 1).
-        uses: &["dom"],
+        uses: &["dom", "html_parser"],
     },
     Engine {
         name: "interaction",
@@ -3142,6 +3142,9 @@ fn loader_three_doors() {
     let loader_root = normalize(&root().join("crates/loader"));
     let packages = [
         ("loader", "loader"),
+        ("loading/loader_document_base", "loader_document_base"),
+        ("loading/loader_document", "loader_document"),
+        ("loading/loader_engine", "loader_engine"),
         ("html_parser", "html_parser"),
         ("image_decoders", "image_decoders"),
         ("loader_fetch", "loader_fetch"),
@@ -3170,6 +3173,12 @@ fn loader_three_doors() {
             let allowed = if inside {
                 match from.as_str() {
                     "loader" => true,
+                    "loader_engine" => matches!(to.as_str(),
+                        "loader_document_base" | "loader_fetch" | "loader_network"),
+                    "loader_document" => matches!(to.as_str(),
+                        "loader_document_base" | "html_parser" | "loader_fetch" | "loader_network"),
+                    "loader_document_base" => matches!(to.as_str(),
+                        "html_parser" | "loader_fetch" | "loader_network"),
                     "loader_fetch" => matches!(to.as_str(), "loader_decode_base" | "image_decoders" | "loader_network"),
                     "loader_decode" => matches!(to.as_str(), "loader_decode_base" | "image_decoders"),
                     "loader_decode_base" => to == "image_decoders",

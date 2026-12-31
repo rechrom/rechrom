@@ -14,14 +14,14 @@
 //! a child's `ProvisionalNavigation` carries its owner, and each frame's
 //! client wraps its own embedder binding.
 use crate::document_loader::{
-    DocumentLoadBudget, DocumentLoaderNavigationState, DocumentLoaderStatus, InitialScrollState,
+    DocumentLoadBudget, DocumentLoaderNavigationState, InitialScrollState,
 };
-use crate::navigation_document::ChildFrameOwner;
+use crate::ChildFrameOwner;
 use crate::{
     LoaderCommitReason, LoaderCommitRequest, LoaderCommittedDocument, LoaderDocumentLifecycleState,
     LoaderDocumentOwners, LoaderDocumentServices,
     LoaderDocumentWindowInstallation, LoaderEffect, LoaderMutation,
-    LoaderResourceCompletionScope, LoaderResourceReport, LoaderStatus, LoaderUpdate,
+    LoaderResourceCompletionScope, LoaderResourceReport, LoaderUpdate,
     ModuleTaskClient,
 };
 use dom::document_base_url::DocumentURLValue;
@@ -154,13 +154,13 @@ pub struct FrameLoader {
 }
 
 mod assembly;
-pub use assembly::{default_loader_engine, loader_engine_with_document, ILoaderEngine};
+pub use assembly::{default_loader_engine, loader_engine_with_document, FrameLoaderQueries, ILoaderEngine};
 
 /// The borrowed read view of a FrameLoader's DocumentLoader. Not available
 /// while the frame's own parser runs a script; the cached owners
 /// (`GetDocumentLoader`, `LifecycleState`, `InitialScrollState`) are.
 mod loading;
-pub use loading::{FrameLoaderQueries, FrameLoaderQuery, IFrameLoaderEngine};
+pub use loading::{FrameLoaderQuery, IFrameLoaderEngine};
 
 impl FrameLoader {
     /// FrameLoader::Init (frame_loader.cc): the frame's loader over its

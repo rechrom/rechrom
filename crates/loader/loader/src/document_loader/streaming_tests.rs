@@ -68,7 +68,7 @@ fn setup() -> (
         polls: polls.clone(),
         dropped: dropped.clone(),
     }));
-    let mut loader = DocumentLoader::new(backend);
+    let mut loader = standalone(backend);
     loader
         .StartLoading(&URLRequest {
             url: "https://stream.test/".into(),

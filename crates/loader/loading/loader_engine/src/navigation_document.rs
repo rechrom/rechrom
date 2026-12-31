@@ -5,7 +5,7 @@
 //!
 //! The Document crosses as its shared `Rc<RefCell<DOM>>` owner (boundary 1);
 //! the host wraps that same owner in its document engine.
-use crate::document_loader::{
+use loader_document_base::{
     StaticDocumentWindowChoice, StaticDocumentWindowDisposition, StaticDocumentWindowReuseFacts,
 };
 use dom::frame_owner_loading::FrameOwnerPolicy;

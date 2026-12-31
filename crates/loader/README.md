@@ -14,7 +14,10 @@ A page load follows network → fetch → DocumentLoader → parser → DOM.
 
 | Package | Chromium | Holds |
 |---|---|---|
-| `loader` (facade) | core/loader | FrameLoader/DocumentLoader, navigation, commit, `IFrameLoaderEngine` → `ILoaderEngine` → `IDocumentLoaderEngine`, topics `loader::fetch` and `loader::network` |
+| `loader` (facade) | core/loader | FrameLoader, default assembly, client calls, topics `loader::fetch`, `loader::network` and `loader::document_loader` |
+| [`loading/loader_engine`](loading/loader_engine/src/lib.rs) | core/loader | ILoaderEngine orders navigation, commit, script turns, resource updates and completion |
+| [`loading/loader_document_base`](loading/loader_document_base/src/lib.rs) | DocumentLoader and HistoryItem | IDocumentLoaderEngine, DocumentParserDriver, retained navigation, history, load timing, initial scroll and static commit policy |
+| [`loading/loader_document`](loading/loader_document/src/document_loader.rs) | DocumentLoader and StaticDataNavigationBodyLoader | Main response, document policy, body stream, parser selection and feeding |
 | `html_parser` | core/html/parser, core/xml | HTMLDocumentParser, tokenizer, tree builder, preload scanner, fragment and SVG-document parsing |
 | `loader_fetch` | platform/loader/fetch | ResourceFetcher, resources, document admission and XHR transport |
 | [`decode/loader_decode_base`](decode/loader_decode_base/src/lib.rs) | platform/loader/fetch, FontResource | IDecodeEngine, decode jobs, cancellation and completion wake |
@@ -53,7 +56,7 @@ PageRendering.loader: Rc<dyn PageLoader>
 ```
 
 [FrameLoader::new](loader/src/frame_loader.rs) takes a fresh
-[loading engine](loader/src/frame_loader/assembly.rs), the initial DOM and
+[loading engine](loading/loader_engine/src/assembly.rs), the initial DOM and
 the frame client. `FrameLoader::Init` uses this constructor with
 `default_loader_engine(fetcher)`. The frame binds the initial DOM once.
 Before publishing a child frame's loader, the browser sends its required
@@ -63,11 +66,23 @@ or script. Its own navigation state records the suppressed finish event
 (Blink `frame_loader.cc:251–306`). The main frame starts with the
 browser's initial about:blank DOM.
 
-For a custom [document engine](loader/src/document_loader/assembly.rs),
+For a custom [document engine](loading/loader_document_base/src/assembly.rs),
 pass the instance to `loader_engine_with_document`. The default uses
 `default_document_loader_engine(fetcher)`. The first fetch context comes
 from the selected document engine, so the parent and the stream see the
 same requests. Both engines survive navigation.
+
+[Frame assembly](loader/src/frame_loader/assembly.rs) pairs the workflow
+with the [default document loader](loading/loader_document/src/assembly.rs).
+An embedder can supply a document engine through the same
+`loader_engine_with_document` constructor. The [navigation owner](loading/loader_document_base/src/navigation.rs)
+runs history transitions and supplies the live timing and scroll records
+to both packages. Neither sibling can import the other. Run
+`cargo tree --locked -p loader_engine -e normal,dev` to check that the
+default document implementation stays outside the workflow's dependencies.
+Standalone parsing starts with `DocumentLoader::WithResourceEngine`.
+Use `loader::fetch::resource_fetch_engine_with_transport` to assemble its
+initial resources from a URL loader.
 
 `PrepareForDocumentNavigation` saves the current history item, retires
 the old parser and script pipeline, and supplies a fresh fetch context to
@@ -95,7 +110,7 @@ takes priority (Blink `script_controller.cc:270–301`).
 
 `IFrameLoaderEngine::CommitJavaScriptURL` sends the source node, UTF-16
 result and Window credentialless state through `LoaderMutation`. The
-[loading engine](loader/src/static_document_commit.rs) verifies that
+[loading engine](loading/loader_engine/src/static_document_commit.rs) verifies that
 source, prepares the new arena with its inherited origin, policies,
 token and fallback base URL, then replaces the document loader and
 fetch context. The selected document loader consumes the static UTF-8
@@ -350,7 +365,7 @@ resource clients listed below.
 | `ModuleResources` | `ModuleScriptLoader` / `ModuleMap` (core/loader/modulescript) | compiles module records with `javascript` |
 | `ResolveCSSStyleSheetURLs` | stylesheet base URL rebasing | rewrites `cssom::CSSStyleSheet` declarations |
 
-They drive the Loader's request side (`loader::fetch::ResourceFetcher`,
+They drive the Loader's request side (`loader::fetch::IResourceFetchEngine`,
 `document_loader::ResourceLoader`, `document_loader::font_resource`) and
 hand finished resources to Page through `DocumentResourceFetcherClient`; no
 Loader package names them. `script_runner` holds them for the committed
@@ -456,6 +471,7 @@ The size probes below supply each replacement as an opaque input instead.
 | Module request cancellation | 🟢 | `graph_failure_is_terminal_and_cancellation_releases_pending_operations` checks final release. `identical_get_subresources_share_one_transport_operation` checks the remaining clients. |
 | External script admission | 🟢 | [Fetch regression](../../tools/fetch_regression.mjs) verifies blocked parser and dynamic requests after replacement at the HTTP server. This covers initial admission only. |
 | Loading engine → document load and parsing | 🟢 | The [document observer](../browser/browser/src/page/layout_output_tests/loader_assembly/document.rs) rejects a request, then sees new fetch contexts and parser work on retry and later navigation. |
+| Loading and document packages | 🟢 | `loader_three_doors` checks nested package paths, workspace membership, default selection and both sibling edges. [Assembly tests](loader/src/tests.rs) apply mutations through the selected instance and observe owner replacement and release after a rejected commit. |
 | Document loader → navigation parser | 🟢 | [Parser observer](../browser/browser/src/page/layout_output_tests/loader_assembly/document.rs) records the child’s two arenas and rejects one main-frame parser before a successful retry. [Document tests](loader/src/document_loader/loading_tests.rs) cover optional XML, script insertion and synchronous static replacement with no transport. |
 | Module tasks in main and child frames | 🟢 | [Compilation wake tests](../browser/browser/tests/module_compile_wake.rs) drain eight roots on owner wakes. Streaming tests cover deferred sheets, dynamic imports and cancellation. The crate guard excludes concrete pipelines from the browser. |
 | ScriptHost and script pipeline | 🟢 | [Script runner](../script/script_runner/src/document_pipeline.rs) builds and runs its pipeline without downcasting. The reused iframe and compilation wake tests cover the live path. `document_commit_rejects_a_foreign_or_retired_script_window` exercises both invalid identities before wake or parser setup. |
@@ -611,3 +627,24 @@ navigation state directly recovers 410 bytes in the same probe.
 Bounded local response handling adds 171 compressed bytes. Distinguishing
 clients from cache references adds another 231. The module map and script
 scheduler live in the embedding and are outside this frame probe.
+
+### Loading and decoder packages
+
+The pre-split and default probes take the same transport, configured
+decoder, DOM, frame client and optional initial policy. The external probe
+accepts a document engine that already owns its fetch context. It calls
+`loader_engine_with_document` and `FrameLoader::new`. All three export
+create, advance, stop and destroy and retain the same 34 frame methods.
+These are isolated Wasm links using the settings above.
+
+| Composition | Raw bytes | Binaryen -Oz | Brotli 11 |
+|---|---:|---:|---:|
+| Before both package changes, `3d01569c` | 2,450,400 | 2,052,574 | 650,923 |
+| Default loading and decoding packages | 2,453,427 | 2,053,570 | 651,366 |
+| Externally supplied document engine | 1,015,519 | 867,264 | 303,851 |
+
+The default probe grew by 443 compressed bytes. The external link keeps
+`loader_engine` and `loader_document_base`. Its map omits the default
+document loader, HTML parser state, resource fetcher and decoder. The
+external engine supplies those responsibilities outside the probe, so
+the difference cannot predict a product size saving.

@@ -128,7 +128,7 @@ fn main_document_redirect_encoding_and_one_shot_headers_precede_parsing() {
         }),
         1,
     );
-    let mut loader = DocumentLoader::new(backend.clone());
+    let mut loader = standalone(backend.clone());
     loader
         .StartLoading(&URLRequest {
             url: "https://test/page".into(),
@@ -158,7 +158,7 @@ fn main_document_redirect_encoding_and_one_shot_headers_precede_parsing() {
 #[test]
 fn document_failures_and_cancelled_loads_do_not_enter_parsing() {
     let (backend, drops) = backend(Err(io::Error::other("response failed")), 0);
-    let mut loader = DocumentLoader::new(backend);
+    let mut loader = standalone(backend);
     loader
         .StartLoading(&URLRequest {
             url: "https://test/page".into(),
@@ -176,7 +176,7 @@ fn document_failures_and_cancelled_loads_do_not_enter_parsing() {
         .BeginParsing(DOM::new().GetDocumentMut(), &mut Host)
         .is_err());
     let (backend, drops) = self::backend(Ok(URLResponse::default()), 10);
-    let mut loader = DocumentLoader::new(backend);
+    let mut loader = standalone(backend);
     loader
         .StartLoading(&URLRequest {
             url: "https://test/page".into(),

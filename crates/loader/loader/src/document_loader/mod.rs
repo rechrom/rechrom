@@ -6,31 +6,23 @@
 //! crate `document_resources`; Page owns script execution, render readiness,
 //! layout and frame scheduling.
 
-mod assembly;
-pub use assembly::{
-    default_document_loader_engine, document_loader_with_parser, DocumentParserDriver,
-    IDocumentLoaderEngine,
+pub use loader_document::{
+    default_document_loader_engine, document_loader_with_parser, DocumentLoader,
 };
-mod diagnostic_read_ahead;
-mod document_loader;
-mod document_policy;
-mod navigation;
-pub use navigation::{
-    DocumentLoaderNavigationState, HistoryCommitType, SameDocumentCommit,
-    SameDocumentCommitNotification, SameDocumentCommitStage, SameDocumentNavigationFacts,
-    SameDocumentNavigationParams, SameDocumentNavigationType, StaticDocumentCommit,
-    StaticDocumentWindowChoice, StaticDocumentWindowDisposition, StaticDocumentWindowReuseFacts,
-    UserNavigationInvolvement,
+pub use loader_document_base::{
+    document_load_timing, DocumentLoadBudget, DocumentLoadProgress, DocumentLoadTiming,
+    DocumentLoaderNavigationState, DocumentLoaderStatus, DocumentParserDriver, HistoryCommitType,
+    IDocumentLoaderEngine, InitialScrollState, SameDocumentCommit, SameDocumentCommitNotification,
+    SameDocumentCommitStage, SameDocumentNavigationFacts, SameDocumentNavigationParams,
+    SameDocumentNavigationType, StaticDocumentCommit, StaticDocumentWindowChoice,
+    StaticDocumentWindowDisposition, StaticDocumentWindowReuseFacts, UserNavigationInvolvement,
 };
+
 mod import_map;
 mod resource_loader;
 mod text_decode;
 mod url_reference;
 
-pub use document_loader::{
-    DocumentLoadBudget, DocumentLoadProgress, DocumentLoader, DocumentLoaderStatus,
-    InitialScrollState,
-};
 pub use resource_loader::{
     AwaitResource, LoadResponse, RequireResponse, ResourceLoadResult, ResourceLoadStatus,
     ResourceLoader, StartResource,
@@ -45,6 +37,16 @@ pub fn ParseImportMap(
 }
 pub fn ResolveModuleReference(base: &[u8], reference: &[u8]) -> Vec<u8> {
     import_map::ResolveReferenceBytes(base, reference)
+}
+
+#[cfg(test)]
+fn standalone(
+    loader: std::rc::Rc<std::cell::RefCell<dyn loader_network::URLLoader>>,
+) -> DocumentLoader {
+    DocumentLoader::WithResourceEngine(crate::fetch::resource_fetch_engine_with_transport(
+        loader,
+        String::new(),
+    ))
 }
 
 #[cfg(test)]
@@ -66,6 +68,3 @@ pub use loader_network::fetch_policy::{
 };
 
 pub mod font_resource;
-
-pub mod document_load_timing;
-pub use document_load_timing::DocumentLoadTiming;

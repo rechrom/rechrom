@@ -2,25 +2,6 @@
 //! lends the main Window task client for a turn and retains no loader borrow.
 use super::*;
 
-/// Shared status view for the duration of one loader read.
-pub trait FrameLoaderQueries: 'static {
-    fn DocumentOwners(&self) -> LoaderDocumentOwners;
-    fn HasResourceCompletionAllowance(&self) -> bool;
-    fn IsLoading(&self) -> bool;
-    fn Status(&self) -> LoaderStatus;
-    fn BodyProgress(&self) -> f64;
-    fn LoaderStatus(&self) -> DocumentLoaderStatus;
-    fn HasCommittedDocument(&self) -> bool;
-    /// Document::CheckCompleted after a JavaScript URL task. The initial
-    /// empty Document has no live parser pipeline to advance.
-    fn InitialDocumentNeedsLoadEvent(&self) -> bool;
-    fn LoadingFailure(&self) -> Option<&str>;
-    fn CurrentURL(&self) -> &str;
-    fn ImageDownloadResult(&self, id: &crate::ImageDownloadId) -> crate::ImageDownloadResult;
-    fn Resources(&self) -> Rc<dyn IResourceFetchEngine>;
-    fn HasPendingRenderBlockingStyleSheets(&self) -> bool;
-}
-
 pub type FrameLoaderQuery<'a> = Ref<'a, dyn FrameLoaderQueries>;
 
 pub trait IFrameLoaderEngine: 'static {

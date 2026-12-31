@@ -66,7 +66,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | Folder | Packages |
 |---|---|
 | `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values`, `display_values` and `dom_values`, `browser_tracing`, `memory_allocator`, `executor`, `skia`, `icu`, `image_resource`, `navigation_history`, `record_log` (the checksummed append log under the profile's IndexedDB and cookie files), `liburlpattern` (third_party/liburlpattern, under URLPattern) |
-| `loader/` | `loader`, `html_parser`, `loader_fetch`, `loader_network`, `loader_decode_base`, `loader_decode`, `image_decoders` |
+| `loader/` | `loader`, `loader_engine`, `loader_document_base`, `loader_document`, `html_parser`, `loader_fetch`, `loader_network`, `loader_decode_base`, `loader_decode`, `image_decoders` |
 | `dom/` | `dom`, `dom_node`, `cssom`, `css_parser` |
 | `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |
 | `viz/` | `viz`, `viz_common` |
@@ -288,8 +288,8 @@ a trace category named after it, so profiles identify the stage before
 lower-level investigation. A facade may aggregate those values but must not
 collapse them into one opaque timer.
 
-**Loader** (`crates/loader/`, seven packages). A page
-load reads as one line: network → fetch → DocumentLoader → parser → DOM, with
+**Loader** (`crates/loader/`, ten packages). A page load follows
+network → fetch → DocumentLoader → parser → DOM, with
 `<script>` going to `script_runner` and `<link>`/`<img>` to the resource
 clients.
 
@@ -301,10 +301,13 @@ loader_fetch     platform/loader/fetch: IResourceFetchEngine and its context,
 decode/
   loader_decode_base  IDecodeEngine, job submission, polling and completion wake
   loader_decode       default bitmap, video, font and document image services
-loader           core/loader: FrameLoader/DocumentLoader, navigation, commit;
-                 IFrameLoaderEngine → ILoaderEngine → IDocumentLoaderEngine
-                 IDocumentParserEngine selects a resident ScriptableDocumentParser
-                 DocumentParserDriver lends the navigation parser to script
+loader           FrameLoader and default assembly for a LocalFrame
+loading/
+  loader_engine         ILoaderEngine, commit, script turns and completion
+  loader_document_base  IDocumentLoaderEngine, DocumentParserDriver, navigation,
+                        history, timing, scroll and static commit policy
+  loader_document       response stream, policy, IDocumentParserEngine and
+                        one resident ScriptableDocumentParser per document
 html_parser      core/html/parser + core/xml: the real parser, building into
                  the live DOM
 image_decoders   platform/image-decoders: codecs only
@@ -335,6 +338,10 @@ the child's initial empty document before publication, then replaces its
 document-specific state on navigation. `loader_engine_with_document`
 accepts the selected `Box<dyn IDocumentLoaderEngine>` with its initial
 fetch context. The default is `default_document_loader_engine(fetcher)`.
+The frame assembly in `loader` selects the default. Keep `loader_engine`
+independent of `loader_document`. Both depend on `loader_document_base`
+for navigation transitions, the retained owners and the parser driver.
+Only the document implementation owns response bytes and parser lifetime.
 The loading engine orders detach, replacement, policy and history transfer.
 `document_loader_with_parser` supplies a frame's `IDocumentParserEngine`.
 Carry the same engine across navigation and static commits. Each document

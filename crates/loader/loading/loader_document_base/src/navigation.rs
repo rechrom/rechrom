@@ -2,7 +2,7 @@
 //! Chromium document_loader.cc:1038-1272,1284-1364; history_item.cc:147-269.
 //! Each stage is consumed synchronously; script stages release all DOM/loader
 //! borrows. Page routes stages and never decides history identity or load type.
-use crate::document_loader::InitialScrollState;
+use crate::InitialScrollState;
 use dom::persistent_document::SecurityOrigin;
 use navigation_history::{
     FrameLoadType, HistoryItemOwner, ReferrerPolicy, RequestorOrigin, SerializedScriptValue,
@@ -160,7 +160,7 @@ pub struct DocumentLoaderNavigationState {
     has_text_fragment_token: Cell<bool>,
     text_fragment_token_had_trusted_initiator: Cell<bool>,
     initial_scroll_state: Rc<InitialScrollState>,
-    load_timing: Rc<crate::document_loader::DocumentLoadTiming>,
+    load_timing: Rc<crate::DocumentLoadTiming>,
     renderer_content_settings: Cell<RendererContentSettings>,
 }
 impl DocumentLoaderNavigationState {
@@ -192,13 +192,13 @@ impl DocumentLoaderNavigationState {
             has_text_fragment_token: Cell::new(false),
             text_fragment_token_had_trusted_initiator: Cell::new(false),
             initial_scroll_state,
-            load_timing: crate::document_loader::DocumentLoadTiming::new(Rc::new(
+            load_timing: crate::DocumentLoadTiming::new(Rc::new(
                 std::time::Instant::now,
             )),
             renderer_content_settings: Cell::new(RendererContentSettings::default()),
         })
     }
-    pub fn LoadTiming(&self) -> Rc<crate::document_loader::DocumentLoadTiming> {
+    pub fn LoadTiming(&self) -> Rc<crate::DocumentLoadTiming> {
         self.load_timing.clone()
     }
 
@@ -247,7 +247,7 @@ impl DocumentLoaderNavigationState {
         self.initiator_state_token
             .set(dom::navigation_tokens::CreateNavigationToken());
     }
-    pub(crate) fn CommitDocumentPolicy(&self, policy: Rc<dom::document_policy::DocumentPolicy>) {
+    pub fn CommitDocumentPolicy(&self, policy: Rc<dom::document_policy::DocumentPolicy>) {
         // DocumentLoader.cc3174: snapshot from this committed enforce owner.
         self.navigation_scroll_allowed.set(Some(
             !policy.IsFeatureEnabled(dom::document_policy::DocumentPolicyFeature::ForceLoadAtTop),
@@ -323,7 +323,7 @@ impl DocumentLoaderNavigationState {
     pub fn ConsumeTextFragmentToken(&self) -> bool {
         self.has_text_fragment_token.replace(false)
     }
-    pub(crate) fn SetRequest(&self, request: &loader_network::URLRequest) {
+    pub fn SetRequest(&self, request: &loader_network::URLRequest) {
         self.SetProvisional();
         *self.url.borrow_mut() = request.url.clone();
         *self.cross_document_navigation.borrow_mut() = request.navigation.clone();
@@ -387,7 +387,7 @@ impl DocumentLoaderNavigationState {
     /// Not translated: the Timing-Allow-Origin check list
     /// (AppendToNavigationTimingAllowCheckList; Rechrom keeps the legacy
     /// behaviour of never exposing cross-origin redirect timing).
-    pub(crate) fn HandleRedirect(&self, redirect: &loader_network::RedirectInfo) {
+    pub fn HandleRedirect(&self, redirect: &loader_network::RedirectInfo) {
         *self.url.borrow_mut() = redirect.new_url.clone();
         if *self.http_method.borrow() != redirect.new_method {
             *self.http_body.borrow_mut() = None;
@@ -400,12 +400,12 @@ impl DocumentLoaderNavigationState {
     }
     /// DocumentLoader::GetReferrer (document_loader.h): the committed
     /// navigation's referrer, or the response's request referrer.
-    pub(crate) fn Referrer(&self) -> String {
+    pub fn Referrer(&self) -> String {
         self.referrer.borrow().clone()
     }
     /// Loader commit installs one HistoryItem before parser/script exposure.
     /// Response and original Document origin are already committed here.
-    pub(crate) fn InitializeForDocument(
+    pub fn InitializeForDocument(
         &self,
         document: &dom::Document,
         response: Option<&loader_network::URLResponseHead>,
@@ -899,7 +899,6 @@ impl SameDocumentCommit {
 }
 
 mod static_document_commit;
-pub(crate) use static_document_commit::StaticDataNavigationBodyLoader;
 pub use static_document_commit::{
     StaticDocumentCommit, StaticDocumentWindowChoice, StaticDocumentWindowDisposition,
     StaticDocumentWindowReuseFacts,

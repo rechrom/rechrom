@@ -3,7 +3,7 @@
 //! 3044–3045,3144–3192,3401–3417,3519–3523). The static response has its
 //! own loader and arena. The ordinary commit and parser drive the rest.
 use super::*;
-use crate::document_loader::{
+use loader_document_base::{
     DocumentLoaderNavigationState, InitialScrollState, StaticDocumentCommit,
     StaticDocumentWindowReuseFacts,
 };
@@ -89,7 +89,7 @@ impl LoaderEngine {
                 .WindowDisposition(Some(facts))
                 .ok_or_else(|| io::Error::other("missing static Window reuse facts"))?;
             if window_choice.Disposition()
-                == crate::document_loader::StaticDocumentWindowDisposition::ReuseInitialWindow
+                == loader_document_base::StaticDocumentWindowDisposition::ReuseInitialWindow
             {
                 next.ReuseWindowExecutionContext(old);
             }
