@@ -1,0 +1,18 @@
+[package]
+name = "html"
+description = "Build an HTML document incrementally and scan for preload candidates"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+tokenizer = { path = "../tokenizer" }
+browser_tracing = { path = "../../../../../base/tracing" }
+dom = { path = "../../../../../dom/dom" }
+dom_values = { path = "../../../../../base/dom_values" }
+foundation = { path = "../../../../../base/foundation" }
+parser_contracts = { path = "../parser_contracts" }
+memory_allocator = { path = "../../../../../base/memory_allocator" }
+
+# Standalone DOM tests use the layout object destructor.
+[dev-dependencies]
+layout = { path = "../../../../../layout/layout" }

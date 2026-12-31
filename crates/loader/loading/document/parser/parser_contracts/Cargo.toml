@@ -1,0 +1,9 @@
+[package]
+name = "parser_contracts"
+description = "Define document parsing, script handoff and preload scanning interfaces"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+dom = { path = "../../../../../dom/dom" }
+foundation = { path = "../../../../../base/foundation" }

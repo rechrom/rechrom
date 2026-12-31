@@ -1,9 +1,0 @@
-[package]
-name = "loader_net_filename"
-version = "0.0.1"
-edition = "2021"
-
-[dependencies]
-icu = { path = "../../../base/icu" }
-base64 = "0.22"
-url = "2.5.8"

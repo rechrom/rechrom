@@ -5,48 +5,33 @@ use syn::{FnArg, ImplItem, Item, Type, Visibility};
 
 pub(super) const PACKAGES: &[(&str, &str)] = &[
     ("loader", "loader"),
-    ("page/loader_page_base", "loader_page_base"),
-    ("page/loader_page", "loader_page"),
-    ("frame/loader_frame_base", "loader_frame_base"),
-    ("frame/loader_frame", "loader_frame"),
-    ("loading/loader_engine_base", "loader_engine_base"),
+    ("page", "page"),
+    ("page_contracts", "page_contracts"),
+    ("frame", "frame"),
+    ("frame_contracts", "frame_contracts"),
+    ("loading/load_loop", "load_loop"),
+    ("loading/loader_contracts", "loader_contracts"),
+    ("loading/document/document_loader", "document_loader"),
+    ("loading/document/document_state", "document_state"),
     (
-        "loading/document/loader_document_base",
-        "loader_document_base",
+        "loading/document/parser/parser_contracts",
+        "parser_contracts",
     ),
-    ("loading/document/loader_document", "loader_document"),
-    ("loading/loader_engine", "loader_engine"),
+    ("loading/document/parser/document_parser", "document_parser"),
     ("loading/document/parser/html_parser", "html_parser"),
-    (
-        "loading/document/parser/loader_document_parser",
-        "loader_document_parser",
-    ),
-    (
-        "loading/document/parser/loader_html_tokenizer",
-        "loader_html_tokenizer",
-    ),
-    (
-        "loading/document/parser/loader_parser_base",
-        "loader_parser_base",
-    ),
-    (
-        "loading/document/parser/loader_html_parser",
-        "loader_html_parser",
-    ),
-    (
-        "loading/document/parser/loader_xml_parser",
-        "loader_xml_parser",
-    ),
+    ("loading/document/parser/html", "html"),
+    ("loading/document/parser/tokenizer", "tokenizer"),
+    ("loading/document/parser/xml_parser", "xml_parser"),
+    ("fetch/fetcher", "fetcher"),
+    ("fetch/resources", "resources"),
+    ("decode/decoder", "decoder"),
+    ("decode/decode_jobs", "decode_jobs"),
+    ("decode/image_codec", "image_codec"),
     ("image_decoders", "image_decoders"),
-    ("decode/image_decoder_base", "image_decoder_base"),
-    ("fetch/loader_fetch_base", "loader_fetch_base"),
-    ("fetch/loader_fetch", "loader_fetch"),
-    ("network/loader_network_base", "loader_network_base"),
-    ("network/loader_network", "loader_network"),
-    ("network/loader_cookies", "loader_cookies"),
-    ("network/loader_net_filename", "loader_net_filename"),
-    ("decode/loader_decode_base", "loader_decode_base"),
-    ("decode/loader_decode", "loader_decode"),
+    ("network/url_loader", "url_loader"),
+    ("network/transport", "transport"),
+    ("network/cookies", "cookies"),
+    ("network/filename", "filename"),
 ];
 
 #[test]
@@ -67,21 +52,10 @@ fn loader_packages_match_rust_layout() {
                 "expected lowercase snake_case in {}",
                 file.display()
             );
-            // Check the packages deliberately flattened here. File count and
-            // single-word stems are preferences, not architecture boundaries.
-            if matches!(
-                package,
-                "loader"
-                    | "loader_page"
-                    | "loader_frame"
-                    | "loader_html_parser"
-                    | "loader_html_tokenizer"
-                    | "loader_document_parser"
-                    | "loader_fetch"
-                    | "loader_network_base"
-                    | "loader_cookies"
-                    | "loader_net_filename"
-            ) {
+            // Navigation commits and AVIF tests share private state with
+            // their parent modules. Transport still groups protocol modules.
+            // Single-word stems and file counts remain design preferences.
+            if !matches!(package, "document_state" | "image_decoders" | "transport") {
                 assert_eq!(
                     file.parent(),
                     Some(src.as_path()),

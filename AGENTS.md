@@ -66,7 +66,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | Folder | Packages |
 |---|---|
 | `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values`, `display_values` and `dom_values`, `browser_tracing`, `memory_allocator`, `executor`, `skia`, `icu`, `image_resource`, `navigation_history`, `record_log` (the checksummed append log under the profile's IndexedDB and cookie files), `liburlpattern` (third_party/liburlpattern, under URLPattern) |
-| `loader/` | `loader`, `loader_page_base`, `loader_page`, `loader_frame_base`, `loader_frame`, `loader_engine_base`, `loader_engine`, `loader_document_base`, `loader_document`, `loader_parser_base`, `loader_document_parser`, `html_parser`, `loader_html_parser`, `loader_html_tokenizer`, `loader_xml_parser`, `loader_fetch_base`, `loader_fetch`, `loader_network_base`, `loader_network`, `loader_cookies`, `loader_net_filename`, `loader_decode_base`, `loader_decode`, `image_decoder_base`, `image_decoders` |
+| `loader/` | `loader`, `page_contracts`, `page`, `frame_contracts`, `frame`, `loader_contracts`, `load_loop`, `document_state`, `document_loader`, `parser_contracts`, `document_parser`, `html_parser`, `html`, `tokenizer`, `xml_parser`, `resources`, `fetcher`, `url_loader`, `transport`, `cookies`, `filename`, `decode_jobs`, `decoder`, `image_codec`, `image_decoders` |
 | `dom/` | `dom`, `dom_node`, `cssom`, `css_parser` |
 | `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |
 | `viz/` | `viz`, `viz_common` |
@@ -240,7 +240,7 @@ document thread and pushes its artifact inside `ProxyMain::BeginMainFrame`; no
 
 | # | Boundary | Interface | How data crosses |
 |---|---|---|---|
-| 1 | Loader → DOM | `loader_network` request/response bytes feed `loader`'s `HTMLDocumentParser` (`html_parser`); edits are `dom::DOMMutation`; navigation lifecycle is `loader::LoaderMutation` → `LoaderEffect`, with the installed pipeline implementing `loader::ScriptHost` for parser-blocking script. | The parser builds into the Page's shared `Rc<RefCell<DOM>>` owner. |
+| 1 | Loader → DOM | `transport` request/response bytes feed `loader`'s `HTMLDocumentParser` (`html_parser`); edits are `dom::DOMMutation`; navigation lifecycle is `loader::LoaderMutation` → `LoaderEffect`, with the installed pipeline implementing `loader::ScriptHost` for parser-blocking script. | The parser builds into the Page's shared `Rc<RefCell<DOM>>` owner. |
 | 2 | DOM → Style | Doors on `style::StyleEngine`: `Apply(&mut DOM, StyleMutation) -> LifecycleInvalidation` for every outside input (media values, font metrics, theme, interaction and page-focus state, ...; Blink `StyleEngine::MediaQueryAffectingValueChanged` and friends), each sent once by the writer of its fact (the frame's media facts as a typed value, never a copied constraint snapshot), and `Update(&mut DOM) -> Result<StyleUpdateResult, DocumentStyleError>` for the lifecycle (Blink `Document::UpdateStyleAndLayoutTree`); `UpdateForElement` resolves one script-queried element (`Element::EnsureComputedStyle`); `StyleForScrollbarPart` / `StyleForScrollCorner` resolve one uncached custom scrollbar part for the requests Layout lists (`LayoutQuery::PendingCustomScrollbarStyleRequests`, answered with `LayoutMutation::CustomScrollbarStyles`; Blink CustomScrollbar::GetScrollbarPseudoElementStyle); `Query()` is the borrowed read view. | Style reads the live DOM, its sheets and the media values `Apply` stored, and stores each `ComputedStyle` owner on its element. |
 | 3 | Style → Layout | Doors on `layout::LayoutEngine`: `Apply(LayoutMutation<'_>) -> LifecycleInvalidation` for every outside input (each variant cites its Blink call; the frame environment arrives as typed mutations from each fact's writer, `SetLayoutSize` from LocalFrameView::SetLayoutSizeInternal and `SetFrameEnvironment` for device scale, zoom, theme and settings; Layout keeps them in its own `FrameLayoutState`, which no other engine names, never as a whole-space snapshot diffed on each layout; `ConstraintSpace` is the LayoutNG algorithm input only, named nowhere outside `crates/layout`, which `tools/crate_ladder` (`constraint_space_is_layout_internal`) enforces), `Update(Until) -> LayoutUpdateResult` for the layout lifecycle (Blink `LocalFrameView::UpdateLayout`; `Until` names the provisional, layout-clean, pre-paint, paint-input and retained-scroll targets), `GetLayoutResult()`, which lends the resident root fragment as a borrowed `LayoutPaintOutput<'_>` (boundary 4), and `Query()`, the borrowed `layout::queries::LayoutQuery` read view; `LayoutEngine::new` takes the registry `CreateLayoutRegistry` builds; the `LayoutMutation::TreeUpdate(&mut dyn FnMut(&mut LayoutTreeUpdate))` variant lends Layout's tree builder for one synchronous attach transaction. Side commands (form controls, selection, scroll, pointer, event registry) are `LayoutMutation` family variants; engine queries are borrowed `layout::queries` views; the facade topics are `layout::{registry, mutation, lifecycle, result, queries, values, object}`. | DOM's `LayoutTreeBuilder` attaches layout objects in place, sharing the same `ComputedStyle` owner. |
 | 4 | Layout → Paint | Two doors on `PaintEngine`: `Apply(PaintMutation) -> LifecycleInvalidation` for every outside input (resources, viewport, cc layers, deferred property updates, scroll offsets) and `Update(PaintUpdateInput { layout, dom, frames, editing, lifecycle, document }, Until) -> PaintUpdateResult` for the lifecycle (Blink `LocalFrameView::UpdateLifecyclePhases(target)`); Paint chooses how PrePaint starts from its own state. `Update` leases `dom` (and each child frame's `dom`) as Layout's `DocumentLease` for the call, so LayoutObjects read their nodes (Blink `LayoutObject::GetNode`); synchronous readers over `Query()` / `GetLayoutResult()` hold a `layout::lifecycle::DocumentLease` / `HeldDocumentLease` over the Document they borrow. `layout` is the borrowed root fragment `LayoutEngine::GetLayoutResult()` lends (`LayoutPaintOutput<'_>`, Blink `LayoutView::GetPhysicalFragment(0)`), walked with `PaintFragmentCursor`; nothing is taken out of Layout and returned. Paint writes FragmentData through that shared borrow (sequence-confined sidecar cells) and validates the painted clients in its own commit. | Paint walks the resident fragments and their attached Paint sidecars in place. |
@@ -294,42 +294,38 @@ network → fetch → DocumentLoader → parser → DOM, with
 clients.
 
 ```text
-network/
-  loader_network_base  URLLoader, request and response values, stream contracts
-                       and fetch security policy
-  loader_network       default dispatcher, HTTP, WebSocket, XHR, MIME
-  loader_cookies       cookie validation, storage and access
-  loader_net_filename  Content-Disposition and suggested filenames
-fetch/
-  loader_fetch_base   IResourceFetchEngine, document context, transfer
-                      handles, loader membership and timing
-  loader_fetch        ResourceFetcher, cache, raw quota and cancellation
-decode/
-  image_decoder_base  ImageDecoder, bitmap data and video frame validation
-  loader_decode_base  IDecodeEngine, job submission, polling and completion wake
-  loader_decode       default bitmap, video, font and document image services
-page/
-  loader_page_base   IPageLoaderEngine, PageLoadServices and PageLoading
-  loader_page        BrowserLoader and initial fetch and decode selection
-frame/
-  loader_frame_base  IFrameAttachmentEngine, IFrameLoaderEngine and LocalFrameClient
-  loader_frame       FrameAttachmentEngine, FrameLoader and navigation
-loader               public exports and standalone assembly
+loader            public exports and standalone assembly
+page              BrowserLoader and initial fetch and decode selection
+page_contracts    IPageLoaderEngine, PageLoadServices and PageLoading
+frame             FrameAttachmentEngine, FrameLoader and navigation
+frame_contracts   IFrameAttachmentEngine, IFrameLoaderEngine and LocalFrameClient
 loading/
-  loader_engine_base    ILoaderEngine, FrameLoaderQueries and host commands
-  loader_engine         LoaderEngine, commit, script turns and completion
+  loader_contracts    ILoaderEngine, FrameLoaderQueries and host commands
+  load_loop           LoaderEngine, commit, script turns and completion
   document/
-    loader_document_base  IDocumentLoaderEngine, DocumentParserDriver, navigation,
-                          history, timing, scroll and static commit policy
-    loader_document       response stream, document policy and parser lifetime
+    document_state    IDocumentLoaderEngine, DocumentParserDriver, navigation,
+                      history, timing, scroll and static commit policy
+    document_loader   response stream, document policy and parser lifetime
     parser/
-      loader_parser_base  parser contracts, script borrows and scanner protocols
-      html_parser             DOM and fragment entry points
-      loader_document_parser  DocumentParserEngine selects HTML or XML
-      loader_html_parser      HTMLParserEngine, tree builder and scanners
-      loader_html_tokenizer   character streams, entities and tokens
-      loader_xml_parser   XMLParserEngine, XML reader and SVG documents
-image_decoders   platform/image-decoders: codecs only
+      parser_contracts  parser contracts, script borrows and scanner protocols
+      html_parser       public DOM and fragment entry points
+      document_parser   DocumentParserEngine selects HTML or XML
+      html              HTMLParserEngine, tree builder and scanners
+      tokenizer         character streams, entities and tokens
+      xml_parser        XMLParserEngine, XML reader and SVG documents
+fetch/
+  resources       IResourceFetchEngine, context, transfers, membership and timing
+  fetcher         ResourceFetcher, cache, raw quota and cancellation
+decode/
+  image_codec     ImageDecoder, bitmap data and video frame validation
+  decode_jobs     IDecodeEngine, job submission, polling and completion wake
+  decoder         default bitmap, video, font and document image services
+network/
+  url_loader      URLLoader, requests, responses, streams and fetch security policy
+  transport       default dispatcher, HTTP, WebSocket, XHR, MIME
+  cookies         cookie validation, storage and access
+  filename        Content-Disposition and suggested filenames
+image_decoders    platform/image-decoders: codecs only
 ```
 
 `PageRendering::new` accepts the initial `DocumentEngines`, a boxed
@@ -339,9 +335,9 @@ style and layout group in `page/document_engines.rs`. The application and
 `PageRendering::default_in` use the same constructor.
 
 `browser::PageLoader` exposes `loader::IPageLoaderEngine`. Its contract
-lives in `loader_page_base`. `BrowserLoader::new` accepts the frame
+lives in `page_contracts`. `BrowserLoader::new` accepts the frame
 attachment engine, initial fetcher, decoder and optional transport.
-Keep Page defaults in `loader_page`. The context resolves a missing
+Keep Page defaults in `page`. The context resolves a missing
 transport with the selected bitmap formats. `PageLoader::start` consumes
 the selection and binds services before publishing the first fetcher.
 Reject reuse of a fetcher that already has a document. Each later
@@ -350,14 +346,14 @@ Keep the stream, commit, parser, script and resource clients on that same
 instance. The context owns URL and policy, memory accounts and the decode
 wake slot. Page-wide services and image IDs survive document replacement.
 Only the loader family names the default ResourceFetcher and DecodeEngine.
-The loading loop and both document packages depend on `loader_fetch_base`.
-The facade and `loader_page` select `loader_fetch`. Only the facade selects
-`loader_network`. Both
+The loading loop and both document packages depend on `resources`.
+The facade and `page` select `fetcher`. Only the facade selects
+`transport`. Both
 Fetch packages and the document and loading engines use
-`loader_network_base` for URL operations. Keep the default scheme dispatcher
+`url_loader` for URL operations. Keep the default scheme dispatcher
 and HTTP runtime out of those packages. A cache or loader-set handle
 must not count as a client of a shared transfer. Keep the two fetch
-packages independent of `loader_decode`. They use `loader_decode_base`.
+packages independent of `decoder`. They use `decode_jobs`.
 The standalone transport constructor lives in `loader::fetch`, where both
 defaults are available.
 `BrowserLoader` shares its selected decoder with each fetch context.
@@ -366,14 +362,14 @@ codec instances, raster service and the optional executor in
 `DecodeServices`. Use the context's typed operations. It guards ownership
 of live document images, lends the per-document wake slot and validates
 both binary and downloaded fonts through the same `web_font_base` checks.
-The Fetch and decode contracts may depend on `image_decoder_base` and
+The Fetch and decode contracts may depend on `image_codec` and
 `web_font_base`. Keep bitmap codecs and the WOFF implementation out of their
 dependency trees. `image_decoders` and `web_font` expose the existing public
 names to embedders.
 
 `IFrameAttachmentEngine::attach` supplies one `IFrameLoaderEngine` per LocalFrame.
-Keep frame contracts in `loader_frame_base`, loading contracts in
-`loader_engine_base` and both free of concrete loading engines.
+Keep frame contracts in `frame_contracts`, loading contracts in
+`loader_contracts` and both free of concrete loading engines.
 `FrameLoader::new` accepts a `Box<dyn ILoaderEngine>` for the life of that
 frame. `FrameLoader::Init` selects `default_loader_engine(fetcher)` through
 the same constructor. The frame owns provisional navigation, client effect
@@ -382,14 +378,14 @@ the child's initial empty document before publication, then replaces its
 document-specific state on navigation. `loader_engine_with_document`
 accepts the selected `Box<dyn IDocumentLoaderEngine>` with its initial
 fetch context. The default is `default_document_loader_engine(fetcher)`.
-The frame assembly in `loader_frame` selects the default. Keep `loader_engine`
-independent of `loader_document`. Both depend on `loader_document_base`
+The frame assembly in `frame` selects the default. Keep `load_loop`
+independent of `document_loader`. Both depend on `document_state`
 for navigation transitions, the retained owners and the parser driver.
 Only the document implementation owns response bytes and parser lifetime.
 The loading engine orders detach, replacement, policy and history transfer.
 `document_loader_with_parser` supplies a frame's `IDocumentParserEngine`.
 The frame assembly chooses the default parser. Both document packages use
-`loader_parser_base` for script turns, parser results and host notifications.
+`parser_contracts` for script turns, parser results and host notifications.
 Keep the tokenizer, XML reader and diagnostic scanner out of their dependency
 trees. Ask the installed parser for its scanning capabilities.
 Carry the same engine across navigation and static commits. Each document

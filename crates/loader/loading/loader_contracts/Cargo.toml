@@ -1,0 +1,11 @@
+[package]
+name = "loader_contracts"
+description = "Define the commands, effects and host services of a frame loading loop"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+dom = { path = "../../../dom/dom" }
+document_state = { path = "../document/document_state" }
+resources = { path = "../../fetch/resources" }
+url_loader = { path = "../../network/url_loader" }

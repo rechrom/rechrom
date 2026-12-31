@@ -7,7 +7,7 @@ use std::{
     io,
     rc::Rc,
 };
-use loader_network::{RequestDestination, URLLoadOperation, URLLoader, URLRequest, URLResponse};
+use transport::{RequestDestination, URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
 struct Operation {
     pending: usize,

@@ -1,0 +1,13 @@
+[package]
+name = "document_parser"
+description = "Choose the installed HTML or XML parser for a document MIME type"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+parser_contracts = { path = "../parser_contracts" }
+html = { path = "../html" }
+xml_parser = { path = "../xml_parser" }
+
+[dev-dependencies]
+layout = { path = "../../../../../layout/layout" }

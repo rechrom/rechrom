@@ -1,0 +1,12 @@
+//! The default document engine owns the response stream, policy loader
+//! and parser. Document replacement retains the selected parser engine.
+#![allow(non_snake_case, non_camel_case_types)]
+
+mod assembly;
+mod diagnostics;
+mod loader;
+mod policy;
+mod static_body;
+
+pub use assembly::document_loader_with_parser;
+pub use loader::DocumentLoader;

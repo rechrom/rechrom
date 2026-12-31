@@ -1,0 +1,19 @@
+[package]
+name = "frame"
+description = "Attach a loader to each local frame and drive its navigations"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+frame_contracts = { path = "../frame_contracts" }
+load_loop = { path = "../loading/load_loop" }
+loader_contracts = { path = "../loading/loader_contracts" }
+document_loader = { path = "../loading/document/document_loader" }
+document_state = { path = "../loading/document/document_state" }
+document_parser = { path = "../loading/document/parser/document_parser" }
+resources = { path = "../fetch/resources" }
+url_loader = { path = "../network/url_loader" }
+dom = { path = "../../dom/dom" }
+weborigin = { path = "../../base/weborigin" }
+navigation_history = { path = "../../base/navigation_history" }
+browser_tracing = { path = "../../base/tracing" }

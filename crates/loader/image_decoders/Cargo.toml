@@ -1,10 +1,11 @@
 [package]
 name = "image_decoders"
+description = "Provide bitmap codecs, image encoding and icon frame selection"
 version = "0.0.1"
 edition = "2021"
 
 [dependencies]
-image_decoder_base = { path = "../decode/image_decoder_base" }
+image_codec = { path = "../decode/image_codec" }
 gfx = { path = "../../base/gfx" }
 image_resource = { path = "../../base/image_resource" }
 zune-jpeg = { version = "0.5.15", features = ["source_compat"] }

@@ -1,0 +1,8 @@
+[package]
+name = "image_codec"
+description = "Define bitmap and video decoding inputs, output frames and codec interfaces"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+image_resource = { path = "../../../base/image_resource" }

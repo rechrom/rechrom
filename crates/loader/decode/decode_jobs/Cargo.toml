@@ -1,0 +1,13 @@
+[package]
+name = "decode_jobs"
+description = "Submit, cancel and observe decode jobs through the page decoder interface"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+browser_tracing = { path = "../../../base/tracing" }
+executor = { path = "../../../base/executor" }
+image_codec = { path = "../image_codec" }
+image_resource = { path = "../../../base/image_resource" }
+memory_allocator = { path = "../../../base/memory_allocator" }
+web_font_base = { path = "../../../text/web_font_base" }

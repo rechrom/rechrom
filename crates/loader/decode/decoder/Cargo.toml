@@ -1,0 +1,13 @@
+[package]
+name = "decoder"
+description = "Decode image, video and font resources with selected codecs"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+decode_jobs = { path = "../decode_jobs" }
+executor = { path = "../../../base/executor" }
+image_codec = { path = "../image_codec" }
+image_resource = { path = "../../../base/image_resource" }
+memory_allocator = { path = "../../../base/memory_allocator" }
+web_font = { path = "../../../text/web_font" }

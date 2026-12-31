@@ -1,0 +1,12 @@
+[package]
+name = "page_contracts"
+description = "Define how an embedder starts page loading and supplies shared services"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+memory_allocator = { path = "../../base/memory_allocator" }
+frame_contracts = { path = "../frame_contracts" }
+resources = { path = "../fetch/resources" }
+decode_jobs = { path = "../decode/decode_jobs" }
+url_loader = { path = "../network/url_loader" }

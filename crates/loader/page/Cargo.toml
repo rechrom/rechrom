@@ -1,0 +1,14 @@
+[package]
+name = "page"
+description = "Bind shared loading services and supply a frame factory for one page"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+page_contracts = { path = "../page_contracts" }
+frame = { path = "../frame" }
+resources = { path = "../fetch/resources" }
+fetcher = { path = "../fetch/fetcher" }
+decode_jobs = { path = "../decode/decode_jobs" }
+decoder = { path = "../decode/decoder" }
+url_loader = { path = "../network/url_loader" }

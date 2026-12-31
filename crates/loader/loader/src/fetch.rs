@@ -1,13 +1,13 @@
 //! Page and standalone assembly for platform/loader/fetch.
 use std::rc::Rc;
 
-pub use crate::fetch_context::{
+pub use crate::context::{
     DocumentRequestOrigin, FetchClientSettings, FetchContext, FrameFetchSecurity,
     FrameFetchSecurityForChildFrame, RawResourceFetchOptions,
 };
-pub use loader_fetch::{default_resource_fetch_engine, ResourceFetcher};
-pub use loader_network::xhr_transport;
-pub use loader_fetch_base::{
+pub use fetcher::{default_resource_fetch_engine, ResourceFetcher};
+pub use transport::xhr_transport;
+pub use resources::{
     AwaitResource, DecodedImageResource,
     DecodedVideoFrame, FetcherTaskRunner, IResourceFetchEngine, ImageDownloads, RawResource,
     RawResourceObserver, RegisterEmbeddedImage, RequireResponse, ResourceCancellationClient,
@@ -17,9 +17,9 @@ pub use loader_fetch_base::{
 };
 
 pub mod decode {
-    pub use loader_decode::WebFontEngine;
-    pub use loader_decode::{default_decode_engine, DecodeEngine, DecodeMutation};
-    pub use loader_decode_base::{
+    pub use decoder::WebFontEngine;
+    pub use decoder::{default_decode_engine, DecodeEngine, DecodeMutation};
+    pub use decode_jobs::{
         BitmapDecoderFactory, DecodeEffect, DecodeJob, DecodeServices, DecodeWakeSlot,
         DecodedImageResource, DecodedVideoFrame, FontDecodeServices, IDecodeEngine, IWebFontEngine,
         ImageDecodeJob, VideoDecodeJob, Wake,
@@ -28,7 +28,7 @@ pub mod decode {
 
 /// Standalone parsing has no Page to supply decoders or a fetch context.
 pub fn resource_fetch_engine_with_transport(
-    loader: Rc<std::cell::RefCell<dyn loader_network::URLLoader>>,
+    loader: Rc<std::cell::RefCell<dyn transport::URLLoader>>,
     document_url: String,
 ) -> Rc<dyn IResourceFetchEngine> {
     default_resource_fetch_engine(ResourceFetchContext::new(

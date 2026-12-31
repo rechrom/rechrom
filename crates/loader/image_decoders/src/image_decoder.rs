@@ -1,4 +1,4 @@
-pub use image_decoder_base::{
+pub use image_codec::{
     DecodedImage, DecodedImageFrame, ImageDecodeInput, ImageDecoder, StaticImageMetadata,
 };
 

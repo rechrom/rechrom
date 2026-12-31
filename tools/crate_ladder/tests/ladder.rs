@@ -69,7 +69,7 @@ const ROOTS: &[(&str, Root)] = &[
     // depends on it, so it is a platform root (a Platform root may not
     // name a Value root).
     ("text_break", Root::Platform),
-    ("image_decoder_base", Root::Platform),
+    ("image_codec", Root::Platform),
     ("image_decoders", Root::Platform),
     ("image_resource", Root::Platform),
     ("web_font_base", Root::Platform),
@@ -295,12 +295,12 @@ const ENGINES: &[Engine] = &[
         // Fragment and SVG parsing are public even for standalone callers.
         facades: &["loader", "html_parser"],
         internals: &[
-            "loader_parser_base", "loader_document_parser", "loader_html_parser",
-            "loader_html_tokenizer", "loader_xml_parser",
-            "loader_cookies", "loader_net_filename",
-            "loader_page_base", "loader_page", "loader_frame_base", "loader_frame", "loader_engine_base", "loader_engine",
-            "loader_document", "loader_document_base",
-            "loader_fetch_base", "loader_fetch", "loader_network_base", "loader_network", "loader_decode_base", "loader_decode",
+            "parser_contracts", "document_parser", "html",
+            "tokenizer", "xml_parser",
+            "cookies", "filename",
+            "page_contracts", "page", "frame_contracts", "frame", "loader_contracts", "load_loop",
+            "document_loader", "document_state",
+            "resources", "fetcher", "url_loader", "transport", "decode_jobs", "decoder",
         ],
         uses: &["dom"],
     },
@@ -821,11 +821,11 @@ fn runtime_consumers_use_injected_platform_services() {
 fn network_providers_depend_on_kernel_contracts() {
     let graph = graph();
     assert!(graph["network_transport"].is_empty());
-    for name in ["loader_network", "platform_http", "platform_web"] {
+    for name in ["transport", "platform_http", "platform_web"] {
         assert!(graph[name].contains("network_transport"), "{name} bypasses the transport contract");
     }
     assert!(graph["platform_system"].contains("platform_http"));
-    assert!(!graph["loader_network"].contains("platform_http"));
+    assert!(!graph["transport"].contains("platform_http"));
     assert!(!graph["platform_web"].contains("platform_http"));
     assert_eq!(graph["platform_http"].len(), 1);
 }
@@ -3272,7 +3272,7 @@ fn loader_three_doors() {
             found.insert(dir, from.clone());
         }
         // Only DecodeEngine's standalone constructors select the WOFF codec.
-        if (inside || from == "web_font_base") && from != "loader_decode"
+        if (inside || from == "web_font_base") && from != "decoder"
             && deps.contains(&web_font) {
             violations.push(format!("{from} -> web_font"));
         }
@@ -3281,40 +3281,40 @@ fn loader_three_doors() {
             let allowed = if inside {
                 match from.as_str() {
                     "loader" => matches!(to.as_str(),
-                        "loader_page" | "loader_frame" | "loader_engine" | "loader_engine_base" |
-                        "loader_document" | "loader_document_base" | "loader_decode" | "loader_decode_base" |
-                        "loader_fetch" | "loader_fetch_base" | "loader_network" | "html_parser" | "image_decoder_base"),
+                        "page" | "frame" | "load_loop" | "loader_contracts" |
+                        "document_loader" | "document_state" | "decoder" | "decode_jobs" |
+                        "fetcher" | "resources" | "transport" | "html_parser" | "image_codec"),
                     "html_parser" => matches!(to.as_str(),
-                        "loader_document_parser" | "loader_parser_base" | "loader_html_parser" | "loader_xml_parser"),
-                    "loader_document_parser" => matches!(to.as_str(),
-                        "loader_parser_base" | "loader_html_parser" | "loader_xml_parser"),
-                    "loader_html_parser" => matches!(to.as_str(), "loader_html_tokenizer" | "loader_parser_base"),
-                    "loader_xml_parser" => to == "loader_parser_base",
-                    "loader_page" => matches!(to.as_str(),
-                        "loader_page_base" | "loader_frame" | "loader_fetch" | "loader_fetch_base" |
-                        "loader_decode" | "loader_decode_base" | "loader_network_base"),
-                    "loader_frame" => matches!(to.as_str(),
-                        "loader_frame_base" | "loader_engine" | "loader_engine_base" | "loader_document" |
-                        "loader_document_base" | "loader_document_parser" | "loader_fetch_base" | "loader_network_base"),
-                    "loader_page_base" => matches!(to.as_str(),
-                        "loader_frame_base" | "loader_fetch_base" | "loader_decode_base" | "loader_network_base"),
-                    "loader_frame_base" => matches!(to.as_str(),
-                        "loader_engine_base" | "loader_document_base" | "loader_fetch_base" | "loader_network_base"),
-                    "loader_engine" => matches!(to.as_str(),
-                        "loader_engine_base" | "loader_document_base" | "loader_fetch_base" | "loader_network_base"),
-                    "loader_engine_base" => matches!(to.as_str(),
-                        "loader_document_base" | "loader_fetch_base" | "loader_network_base"),
-                    "loader_document" => matches!(to.as_str(),
-                        "loader_document_base" | "loader_parser_base" | "loader_fetch_base" | "loader_network_base"),
-                    "loader_document_base" => matches!(to.as_str(),
-                        "loader_parser_base" | "loader_fetch_base" | "loader_network_base"),
-                    "loader_fetch" => matches!(to.as_str(),
-                        "loader_fetch_base" | "loader_decode_base" | "image_decoder_base" | "loader_network_base"),
-                    "loader_fetch_base" => matches!(to.as_str(), "loader_decode_base" | "image_decoder_base" | "loader_network_base"),
-                    "loader_network" => matches!(to.as_str(),
-                        "loader_network_base" | "loader_cookies" | "loader_net_filename"),
-                    "loader_decode" => matches!(to.as_str(), "loader_decode_base" | "image_decoder_base"),
-                    "loader_decode_base" | "image_decoders" => to == "image_decoder_base",
+                        "document_parser" | "parser_contracts" | "html" | "xml_parser"),
+                    "document_parser" => matches!(to.as_str(),
+                        "parser_contracts" | "html" | "xml_parser"),
+                    "html" => matches!(to.as_str(), "tokenizer" | "parser_contracts"),
+                    "xml_parser" => to == "parser_contracts",
+                    "page" => matches!(to.as_str(),
+                        "page_contracts" | "frame" | "fetcher" | "resources" |
+                        "decoder" | "decode_jobs" | "url_loader"),
+                    "frame" => matches!(to.as_str(),
+                        "frame_contracts" | "load_loop" | "loader_contracts" | "document_loader" |
+                        "document_state" | "document_parser" | "resources" | "url_loader"),
+                    "page_contracts" => matches!(to.as_str(),
+                        "frame_contracts" | "resources" | "decode_jobs" | "url_loader"),
+                    "frame_contracts" => matches!(to.as_str(),
+                        "loader_contracts" | "document_state" | "resources" | "url_loader"),
+                    "load_loop" => matches!(to.as_str(),
+                        "loader_contracts" | "document_state" | "resources" | "url_loader"),
+                    "loader_contracts" => matches!(to.as_str(),
+                        "document_state" | "resources" | "url_loader"),
+                    "document_loader" => matches!(to.as_str(),
+                        "document_state" | "parser_contracts" | "resources" | "url_loader"),
+                    "document_state" => matches!(to.as_str(),
+                        "parser_contracts" | "resources" | "url_loader"),
+                    "fetcher" => matches!(to.as_str(),
+                        "resources" | "decode_jobs" | "image_codec" | "url_loader"),
+                    "resources" => matches!(to.as_str(), "decode_jobs" | "image_codec" | "url_loader"),
+                    "transport" => matches!(to.as_str(),
+                        "url_loader" | "cookies" | "filename"),
+                    "decoder" => matches!(to.as_str(), "decode_jobs" | "image_codec"),
+                    "decode_jobs" | "image_decoders" => to == "image_codec",
                     _ => false,
                 }
             } else {

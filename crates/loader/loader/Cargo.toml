@@ -1,5 +1,6 @@
 [package]
 name = "loader"
+description = "Assemble page and frame loading with selectable document, fetch and decode engines"
 version = "0.0.1"
 edition = "2021"
 
@@ -8,19 +9,19 @@ edition = "2021"
 # Script execution and the parser's script/style host are injected through
 # `ScriptHost`; the assembly-side implementation is `script_loading`.
 [dependencies]
-loader_page = { path = "../page/loader_page" }
-loader_frame = { path = "../frame/loader_frame" }
-loader_engine_base = { path = "../loading/loader_engine_base" }
-loader_document_base = { path = "../loading/document/loader_document_base" }
-loader_document = { path = "../loading/document/loader_document" }
-loader_engine = { path = "../loading/loader_engine" }
-loader_decode_base = { path = "../decode/loader_decode_base" }
-loader_decode = { path = "../decode/loader_decode" }
+page = { path = "../page" }
+frame = { path = "../frame" }
+loader_contracts = { path = "../loading/loader_contracts" }
+document_state = { path = "../loading/document/document_state" }
+document_loader = { path = "../loading/document/document_loader" }
+load_loop = { path = "../loading/load_loop" }
+decode_jobs = { path = "../decode/decode_jobs" }
+decoder = { path = "../decode/decoder" }
 weborigin = { path = "../../base/weborigin" }
 dom = { path = "../../dom/dom" }
-loader_fetch_base = { path = "../fetch/loader_fetch_base" }
-loader_fetch = { path = "../fetch/loader_fetch" }
-loader_network = { path = "../network/loader_network" }
+resources = { path = "../fetch/resources" }
+fetcher = { path = "../fetch/fetcher" }
+transport = { path = "../network/transport" }
 html_parser = { path = "../loading/document/parser/html_parser" }
 font_engine = { path = "../../text/font_engine" }
 
@@ -29,5 +30,5 @@ test_support = []
 
 [dev-dependencies]
 navigation_history = { path = "../../base/navigation_history" }
-image_decoder_base = { path = "../decode/image_decoder_base" }
+image_codec = { path = "../decode/image_codec" }
 image_resource = { path = "../../base/image_resource" }

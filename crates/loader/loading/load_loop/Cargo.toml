@@ -1,0 +1,13 @@
+[package]
+name = "load_loop"
+description = "Coordinate document commits, script execution and resource completion for a frame"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+loader_contracts = { path = "../loader_contracts" }
+browser_tracing = { path = "../../../base/tracing" }
+dom = { path = "../../../dom/dom" }
+document_state = { path = "../document/document_state" }
+resources = { path = "../../fetch/resources" }
+url_loader = { path = "../../network/url_loader" }

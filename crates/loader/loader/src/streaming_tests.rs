@@ -8,7 +8,7 @@ use std::{
     io,
     rc::Rc,
 };
-use loader_network::{
+use transport::{
     URLLoadEvent, URLLoadOperation, URLLoader, URLRequest, URLResponseHead, URLStreamOperation,
 };
 struct Host;

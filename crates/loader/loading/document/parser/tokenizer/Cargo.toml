@@ -1,0 +1,10 @@
+[package]
+name = "tokenizer"
+description = "Turn segmented HTML input into tokens for parsers and scanners"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+dom_values = { path = "../../../../../base/dom_values" }
+foundation = { path = "../../../../../base/foundation" }
+memory_allocator = { path = "../../../../../base/memory_allocator" }

@@ -1,0 +1,17 @@
+[package]
+name = "document_state"
+description = "Share document loading, history, timing and commit state across navigation callbacks"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+dom = { path = "../../../../dom/dom" }
+parser_contracts = { path = "../parser/parser_contracts" }
+resources = { path = "../../../fetch/resources" }
+url_loader = { path = "../../../network/url_loader" }
+navigation_history = { path = "../../../../base/navigation_history" }
+fileapi = { path = "../../../../script/webapi/fileapi" }
+foundation = { path = "../../../../base/foundation" }
+getrandom = "0.4"
+url = "2"
+weborigin = { path = "../../../../base/weborigin" }
