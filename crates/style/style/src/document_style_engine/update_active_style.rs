@@ -11,36 +11,15 @@ use super::*;
 /// owners (committed by the caller once recalc finished) and the RuleSet,
 /// feature and environment changes InvalidateStyle and RecalcStyle read.
 pub(super) struct ActiveStyleUpdate {
+    pub(super) invalidation: InvalidationChanges,
     pub(super) active_sheets: Arc<Vec<(Rc<CSSStyleSheet>, CascadeOrigin)>>,
     pub(super) active_sheet_scopes: Arc<Vec<Option<usize>>>,
-    pub(super) ua_unchanged: bool,
     pub(super) revision: u64,
     pub(super) compatibility_mode: CompatibilityMode,
     pub(super) resource_changed: bool,
-    pub(super) viewport_only_environment_change: bool,
-    pub(super) old_rule_sets: Option<Vec<Option<Rc<crate::rule_set::RuleSet>>>>,
     pub(super) function_registry_owner: FunctionRegistryOwner,
-    pub(super) font_features_changed: bool,
-    pub(super) registry_changed: bool,
-    pub(super) conservative_scope_invalidation: bool,
-    /// Elements whose subtree may have changed @scope activation (an
-    /// attribute or pseudo-state change while every scope selector is free
-    /// of structural features); InvalidateStyle recalcs these subtrees.
-    pub(super) scope_subtree_roots: Vec<usize>,
-    pub(super) environment_changed: bool,
-    pub(super) all_dirty: bool,
-    pub(super) sheet_changes: Vec<usize>,
-    pub(super) media_rule_sets_changed: bool,
-    pub(super) rule_sets_changed: bool,
-    pub(super) changed_tree_scopes: HashSet<usize>,
-    pub(super) document_sheets_changed: bool,
-    pub(super) rule_set_invalidation_context_unchanged: bool,
-    pub(super) signature_non_rule_context_unchanged: bool,
-    pub(super) signature_context_unchanged: bool,
-    pub(super) ordinary_signature_complete: bool,
     pub(super) rule_sets_built: usize,
     pub(super) sheet_dependencies: Vec<SelectorDependencies>,
-    pub(super) dependencies: SelectorDependencies,
 }
 
 impl DocumentStyleEngine {
@@ -91,7 +70,7 @@ impl DocumentStyleEngine {
         // Retain exact source snapshots: removals and source-order/layer changes
         // are observable even when the DOM and declaration text are unchanged.
         let (active_sheets, active_sheet_scopes, ua_unchanged) =
-            self.ActiveStyleSheetsForRequest(document_owner, ua);
+            self.ActiveStyleSheetsForRequest(document_owner, ua)?;
         // StyleEngine::UpdateViewportStyle and PropagateStyleToViewport run
         // after the recalc (UpdateForStyleRequest -> UpdateViewportStyle),
         // once the document element's and body's styles are current.
@@ -100,19 +79,15 @@ impl DocumentStyleEngine {
         // Preserve old RuleSet identities across synchronization/pruning for
         // Blink's active-sheet comparison below.
         let viewport_only_environment_change = self
-            .translated_rule_set_environment
-            .as_ref()
+            .rule_set_cache
+            .Environment()
             .is_some_and(|previous| MediaDiffersOnlyByViewport(previous, media));
         let old_rule_sets = (!Arc::ptr_eq(&self.active_sheets, &active_sheets)
             || viewport_only_environment_change)
             .then(|| {
                 self.active_sheets
                     .iter()
-                    .map(|(sheet, _)| {
-                        self.translated_rule_sets
-                            .get(&(sheet.Identity(), sheet.Revision()))
-                            .cloned()
-                    })
+                    .map(|(sheet, _)| self.rule_set_cache.ActiveRules().RuleSetForSheet(sheet).cloned())
                     .collect::<Vec<_>>()
             });
         // cpp: StyleEngine::UpdateActiveStyle (style_engine.cc:829-836) skips
@@ -129,10 +104,10 @@ impl DocumentStyleEngine {
                         && Arc::ptr_eq(scopes, &active_sheet_scopes)
                         && *mode == compatibility_mode
                 })
-                && self.translated_rule_set_environment.as_ref() == Some(media);
+                && self.rule_set_cache.Environment() == Some(media);
         let retained_viewport_environment = if sheets_synchronized {
             // An unchanged environment is never a viewport-only change, which
-            // is the only case SynchronizeTranslatedRuleSets reports as retained.
+            // is the only case FinishActiveStyleSheets reports as retained.
             false
         } else {
             self.SynchronizeTypedSheets(document, &active_sheets);
@@ -140,10 +115,11 @@ impl DocumentStyleEngine {
             // consume these retained RuleSets below. Rebuild only when the sheet
             // revision or media environment changes; advanced recalc contexts
             // remain explicit compatibility-collector fallbacks.
-            let retained = self.SynchronizeTranslatedRuleSets(
+            let retained = self.FinishActiveStyleSheets(
+                document,
                 &active_sheets,
                 media,
-                document.StyleSheetAllocators(),
+                viewport_only_environment_change,
             );
             self.synchronized_style_sheets = Some((
                 active_sheets.clone(),
@@ -193,11 +169,7 @@ impl DocumentStyleEngine {
                 let function_registry: FunctionRegistryOwner = std::array::from_fn(|_| {
                     let rule_sets = active_sheets
                         .iter()
-                        .filter_map(|(sheet, _)| {
-                            self.translated_rule_sets
-                                .get(&(sheet.Identity(), sheet.Revision()))
-                                .cloned()
-                        })
+                        .filter_map(|(sheet, _)| self.rule_set_cache.ActiveRules().RuleSetForSheet(sheet).cloned())
                         .collect::<Vec<_>>();
                     Rc::new(crate::parsed_style_sheet::ScopedFunctionRuleMap::FromRuleSets(
                         &rule_sets,
@@ -356,15 +328,15 @@ impl DocumentStyleEngine {
             || environment_variables.is_some()
             || resource_changed
         {
-            self.matched_properties_cache.borrow_mut().Clear();
+            self.resolver_state.InvalidateMatchedPropertiesCache();
         } else if viewport_only_environment_change {
-            self.matched_properties_cache.borrow_mut().ClearViewportDependent();
+            self.resolver_state.InvalidateMatchedPropertiesCacheForViewportUnits();
         }
         // cpp: matched_properties_cache.cc:392-431. Blink performs this from
         // the Oilpan weak callback. Sheet RuleSet owners are released only
         // when the active sheets change; other dead entries (replaced inline
         // declarations) are bounded by the cache limit and rejected by Find.
-        self.matched_properties_cache.borrow_mut().CleanAtWeakProcessingPoint(
+        self.resolver_state.CleanAtWeakProcessingPoint(
             !Arc::ptr_eq(&self.active_sheets, &active_sheets)
                 || !sheets_synchronized
                 || document.StyleState().all_dirty,
@@ -448,7 +420,7 @@ impl DocumentStyleEngine {
                         let key = (sheet.Identity(), sheet.Revision());
                         self.typed_sheets
                             .get(&key)
-                            .zip(self.translated_rule_sets.get(&key))
+                            .zip(self.rule_set_cache.ActiveRules().RuleSetForSheet(sheet))
                             .is_some_and(|(typed, rule_set)| {
                                 OrdinaryMatchedRuleSignaturesAreComplete(typed, rule_set)
                                     && rule_set
@@ -467,7 +439,7 @@ impl DocumentStyleEngine {
             environment_variables.is_none() && ordinary_sheets_complete;
         let quirks = document.GetCompatibilityMode() == CompatibilityMode::kQuirks;
         // This compatibility counter counts dependency scans, not computed style
-        // RuleSet compilation. The latter is owned by translated_rule_sets.
+        // RuleSet compilation. The sheet synchronizer counts physical builds.
         let mut rule_sets_built = 0;
         let mut dependency_trace =
             browser_tracing::span("style_rules", "StyleEngine.SelectorDependencies");
@@ -548,33 +520,37 @@ impl DocumentStyleEngine {
         }
         Ok((
             ActiveStyleUpdate {
+                invalidation: InvalidationChanges {
+                    rules: RuleSetChanges {
+                        ua_unchanged,
+                        old_rule_sets,
+                        sheet_changes,
+                        media_rule_sets_changed,
+                        rule_sets_changed,
+                        changed_tree_scopes,
+                        document_sheets_changed,
+                        rule_set_invalidation_context_unchanged,
+                        signature_non_rule_context_unchanged,
+                    },
+                    viewport_only_environment_change,
+                    font_features_changed,
+                    registry_changed,
+                    conservative_scope_invalidation,
+                    scope_subtree_roots,
+                    environment_changed,
+                    all_dirty,
+                    signature_context_unchanged,
+                    ordinary_signature_complete,
+                    dependencies,
+                },
                 active_sheets,
                 active_sheet_scopes,
-                ua_unchanged,
                 revision,
                 compatibility_mode,
                 resource_changed,
-                viewport_only_environment_change,
-                old_rule_sets,
                 function_registry_owner,
-                font_features_changed,
-                registry_changed,
-                conservative_scope_invalidation,
-                scope_subtree_roots,
-                environment_changed,
-                all_dirty,
-                sheet_changes,
-                media_rule_sets_changed,
-                rule_sets_changed,
-                changed_tree_scopes,
-                document_sheets_changed,
-                rule_set_invalidation_context_unchanged,
-                signature_non_rule_context_unchanged,
-                signature_context_unchanged,
-                ordinary_signature_complete,
                 rule_sets_built,
                 sheet_dependencies,
-                dependencies,
             },
             invalidation_trace,
             global_invalidation,

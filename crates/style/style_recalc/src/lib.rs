@@ -11,6 +11,7 @@
 //! Trace category names `style_walk`, `style_diff` and `style_commit` recorded
 //! by that recalc outlive their former crates so traces stay comparable.
 
-pub mod dirty_path_visit_set;
+pub mod engine;
+pub mod traversal;
 pub mod style_difference;
 pub mod style_recalc_change;

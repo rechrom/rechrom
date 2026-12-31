@@ -10,7 +10,7 @@ use dom::Document;
 use foundation::AtomicString;
 
 // cpp: third_party/blink/renderer/core/dom/node.h:405-407 IsElementNode
-pub(crate) fn IsElementNode(document: &Document, node: usize) -> bool {
+pub fn IsElementNode(document: &Document, node: usize) -> bool {
     document.Node(node).Type() == DOMNodeType::kElement
 }
 
@@ -21,7 +21,7 @@ pub(crate) fn IsDocumentNode(document: &Document, node: usize) -> bool {
 
 // cpp: third_party/blink/renderer/core/dom/node.h:1450-1454
 // Node::ParentOrShadowHostNode: a ShadowRoot's parent slot holds its host.
-pub(crate) fn ParentOrShadowHostNode(document: &Document, node: usize) -> Option<usize> {
+pub fn ParentOrShadowHostNode(document: &Document, node: usize) -> Option<usize> {
     document
         .Node(node)
         .Parent()
@@ -30,7 +30,7 @@ pub(crate) fn ParentOrShadowHostNode(document: &Document, node: usize) -> Option
 
 // cpp: third_party/blink/renderer/core/dom/element_traversal.h:718-725
 // ElementTraversal::NextSibling(const Node&)
-pub(crate) fn NextElementSibling(document: &Document, node: usize) -> Option<usize> {
+pub fn NextElementSibling(document: &Document, node: usize) -> Option<usize> {
     let mut next = document.Node(node).NextSibling();
     while let Some(sibling) = next {
         if IsElementNode(document, sibling) {
@@ -43,7 +43,7 @@ pub(crate) fn NextElementSibling(document: &Document, node: usize) -> Option<usi
 
 // cpp: third_party/blink/renderer/core/dom/element_traversal.h:96-98, 348-356
 // ElementTraversal::FirstChild(const ContainerNode&)
-pub(crate) fn FirstElementChild(document: &Document, node: usize) -> Option<usize> {
+pub fn FirstElementChild(document: &Document, node: usize) -> Option<usize> {
     document
         .Node(node)
         .Children()
@@ -121,7 +121,7 @@ pub(crate) fn HasPart(document: &Document, element: usize) -> bool {
 
 // cpp: third_party/blink/renderer/core/dom/element.h:984-986 Element::GetComputedStyle
 // / Node::GetComputedStyle != nullptr.
-pub(crate) fn HasComputedStyle(document: &Document, element: usize) -> bool {
+pub fn HasComputedStyle(document: &Document, element: usize) -> bool {
     document
         .ResolvedStyleFor(element)
         .is_some_and(|style| !style.computed_style_owner.Get().is_null())

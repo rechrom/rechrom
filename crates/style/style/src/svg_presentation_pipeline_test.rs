@@ -66,7 +66,7 @@ fn svg_hints_survive_production_inheritance_cascade_and_mutation() {
         viewport_height: 600.0,
         ..Default::default()
     };
-    let mut engine = StyleEngine::new(&owner);
+    let mut engine = StyleEngine::new(&owner, Default::default());
     engine.UpdateWith(&mut owner, &media, &ua).unwrap();
     assert!(computed_style(&owner, "inherited").FillPaint().IsNone());
     assert!(computed_style(&owner, "inherited")
@@ -167,7 +167,7 @@ fn svg_geometry_hints_reach_computed_style_cascade_without_overriding_css_auto_o
         em_size: 16.,
         ..Default::default()
     };
-    let mut engine = crate::StyleEngine::new(&owner);
+    let mut engine = crate::StyleEngine::new(&owner, Default::default());
     engine.UpdateWith(&mut owner, &media, &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),

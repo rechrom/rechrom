@@ -54,7 +54,7 @@ fn production_inherited_variable_maps_share_backing_until_override() {
         .map(|i| format!("--v{i}:{}px;", i + 1))
         .collect::<std::string::String>();
     let mut owner = html_parser::html_parser::ParseHTML(&format!("<!doctype html><main id=root style='{declarations}'><div id=a style='width:var(--v0)'><span id=b style='width:var(--v0)'></span></div><div id=override style='--v0:9px;width:var(--v0)'><span id=c style='width:var(--v0)'></span></div><div id=sibling style='width:var(--v0)'></div></main>"));
-    let mut engine = DocumentStyleEngine::new(&owner);
+    let mut engine = DocumentStyleEngine::new(&owner, Default::default());
     update(&mut engine, &mut owner);
     assert!(
         engine
@@ -156,7 +156,7 @@ fn production_registered_noninherited_reset_preserves_cow_and_values() {
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
         "@property --local{syntax:'<length>';inherits:false;initial-value:7px}",
     ));
-    let mut engine = DocumentStyleEngine::new(&owner);
+    let mut engine = DocumentStyleEngine::new(&owner, Default::default());
     update(&mut engine, &mut owner);
     assert_eq!(width(&owner, "a"), 7.);
     assert_eq!(width(&owner, "b"), 7.);

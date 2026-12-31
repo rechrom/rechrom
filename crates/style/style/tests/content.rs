@@ -39,7 +39,7 @@ fn content_string_attr_important_and_mutation_use_computed_style_data() {
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS(
         "#target{content:'origin'} #target::before{content:'wrong'} #target::before{content:attr(DATA-LABEL) ' \\41' !important} #target::before{content:'later'} #target::after{content:none}"));
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::new(&owner);
+    let mut engine = StyleEngine::new(&owner, Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -85,7 +85,7 @@ fn content_inherit_is_chromium_noop_and_revert_layer_uses_normal_cascade() {
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS(
         "@layer base, override; #target{content:'origin'} #target::after{content:'earlier';content:inherit !important} @layer base{#target::before{content:'base'}} @layer override{#target::before{content:'override';content:revert-layer}}"));
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::new(&owner);
+    let mut engine = StyleEngine::new(&owner, Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),

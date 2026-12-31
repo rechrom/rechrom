@@ -29,7 +29,7 @@ fn objects_body() {
         .AppendStyleSheet(style::ParseCSS(include_str!(
             "../../../../artifacts/cpp-reference/table-source-tree.css"
         )));
-    let mut style_engine = style::StyleEngine::new(&owner);
+    let mut style_engine = style::StyleEngine::new(&owner, Default::default());
     style_engine
         .UpdateWith(
             &mut owner,

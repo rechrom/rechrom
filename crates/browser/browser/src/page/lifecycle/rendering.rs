@@ -28,26 +28,47 @@ pub trait PagePaint: FramePaint {
 
 impl<T: paint::queries::IPaintEngine> PagePaint for RefCell<T> {}
 
-pub(in crate::page) trait FramePaint {
-    fn paint(&self) -> &RefCell<dyn paint::queries::IPaintEngine>;
-    fn image_bitmap_rasterizer(&self) -> Rc<dyn image_resource::ImageBitmapRasterizer>;
-    fn ApplyPaint(&self, mutation: paint::PaintMutation) -> foundation::LifecycleInvalidation;
-    fn ResetForDocument(&self);
-    fn UpdateFrame(&self, cycle: &mut PageLifecycle<'_>, discover_images: bool) -> io::Result<()>;
+/// Keep the decoder's selection with the page-level paint services.
+/// The host environment is available only when the Page is assembled.
+struct PaintWithDocumentImages<T> {
+    paint: RefCell<T>,
+    style: crate::StyleComponents,
 }
 
-impl<T: paint::queries::IPaintEngine> FramePaint for RefCell<T> {
-    fn paint(&self) -> &RefCell<dyn paint::queries::IPaintEngine> {
-        self
+impl dyn PagePaint {
+    /// Select the algorithms for isolated image documents independently
+    /// of the style engine bound to the initial frame.
+    pub fn with_document_image_style<T: paint::queries::IPaintEngine>(
+        paint: T,
+        style: crate::StyleComponents,
+    ) -> Rc<Self> {
+        Rc::new(PaintWithDocumentImages {
+            paint: RefCell::new(paint),
+            style,
+        })
     }
+}
+
+impl<T: paint::queries::IPaintEngine> PagePaint for PaintWithDocumentImages<T> {
+    fn document_images(
+        &self,
+        host: &crate::PageHostEnvironment,
+    ) -> Option<Rc<RefCell<dyn DocumentImageDecoder>>> {
+        foundation::SVG_DOCUMENTS?;
+        Some(crate::document_image_decoder_with_style(host, self.style.clone()))
+    }
+}
+
+pub(in crate::page) trait FramePaint {
+    fn paint(&self) -> &RefCell<dyn paint::queries::IPaintEngine>;
     fn image_bitmap_rasterizer(&self) -> Rc<dyn image_resource::ImageBitmapRasterizer> {
         Rc::new(crate::image_bitmap_service::RasterImageBitmapService)
     }
     fn ApplyPaint(&self, mutation: paint::PaintMutation) -> foundation::LifecycleInvalidation {
-        self.borrow_mut().Apply(mutation)
+        self.paint().borrow_mut().Apply(mutation)
     }
     fn ResetForDocument(&self) {
-        self.borrow_mut().ResetForDocument();
+        self.paint().borrow_mut().ResetForDocument();
     }
     fn UpdateFrame(&self, cycle: &mut PageLifecycle<'_>, discover_images: bool) -> io::Result<()> {
         cycle.RunRenderingLifecycle()?;
@@ -56,6 +77,18 @@ impl<T: paint::queries::IPaintEngine> FramePaint for RefCell<T> {
             cycle.StartVisibleDeferredImages()?;
         }
         Ok(())
+    }
+}
+
+impl<T: paint::queries::IPaintEngine> FramePaint for RefCell<T> {
+    fn paint(&self) -> &RefCell<dyn paint::queries::IPaintEngine> {
+        self
+    }
+}
+
+impl<T: paint::queries::IPaintEngine> FramePaint for PaintWithDocumentImages<T> {
+    fn paint(&self) -> &RefCell<dyn paint::queries::IPaintEngine> {
+        &self.paint
     }
 }
 

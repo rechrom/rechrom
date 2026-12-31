@@ -163,10 +163,23 @@ const ENGINES: &[Engine] = &[
         internals: &[
             "style_model",
             "style_parser",
+            "style_computed_declaration",
             "style_sheets",
+            "style_active_sheets",
+            "style_rule_set_sync",
+            "style_sheet_engine",
             "style_invalidation",
+            "style_invalidation_engine",
+            "style_invalidation_traversal",
+            "style_rule_set_invalidation",
             "style_recalc",
+            "style_variables",
             "style_match",
+            "style_computed",
+            "style_control_appearance",
+            "style_adjuster",
+            "style_builder",
+            "style_cascade",
             "style_resolve",
         ],
         // StyleResolver::ApplyAnimatedStyle -> CSSAnimations::CalculateAnimationUpdate
@@ -437,8 +450,9 @@ const ENGINES: &[Engine] = &[
         pipeline: false,
         facades: &["document_image"],
         internals: &[],
-        // The isolated SVG Style/Layout/Paint lifecycle.
-        uses: &["dom", "cssom", "html_parser", "style", "layout", "paint"],
+        // SVGImage::ServiceAnimations (svg_image.cc:733-773) services the
+        // isolated document's animations before its style and layout update.
+        uses: &["dom", "animation", "html_parser", "style", "layout", "paint"],
     },
     Engine {
         name: "raster",
@@ -1532,7 +1546,7 @@ const STYLE_TOPICS: &[&str] =
 /// entry in the commit that removes its last outside use; do not add one.
 const STYLE_OUTSIDE_ALLOWANCES: &[&str] = &[
     // CSSOM sheet and declaration projections (webapi_css, browser,
-    // document_resources, document_image).
+    // document_resources).
     "CSSInlineDeclarationMutation",            // TODO(style-three-doors): remove
     "CSSOMPropertyID",                         // TODO(style-three-doors): remove
     "CSSStyleSheetImportRequest",              // TODO(style-three-doors): remove
@@ -1546,7 +1560,6 @@ const STYLE_OUTSIDE_ALLOWANCES: &[&str] = &[
     "GetInlineCSSDeclarationWithContext",      // TODO(style-three-doors): remove
     "GetInlineCSSPropertyPriority",            // TODO(style-three-doors): remove
     "GetInlineCSSText",                        // TODO(style-three-doors): remove
-    "ParseCSS",                                // TODO(style-three-doors): remove
     "ParseCSSDeclarationList",                 // TODO(style-three-doors): remove
     "ParseCSSWithBase",                        // TODO(style-three-doors): remove
     "SetInlineCSSDeclaration",                // TODO(style-three-doors): remove
@@ -1568,6 +1581,7 @@ const STYLE_OUTSIDE_ALLOWANCES: &[&str] = &[
 
 /// Facade items outside test code still names besides `style::testing`.
 const STYLE_OUTSIDE_TEST_ALLOWANCES: &[&str] = &[
+    "ParseCSS",              // TODO(style-three-doors): move test fixtures to style::testing
     "*",                     // TODO(style-three-doors): remove (browser incremental_style_tests.rs)
     "document_style_engine", // TODO(style-three-doors): remove (browser page.rs tests)
     "resolver",              // TODO(style-three-doors): remove (browser page/lifecycle/style_step.rs tests)
@@ -1597,17 +1611,30 @@ const STYLE_INTERNAL_ALLOWED: &[(&str, &str, &str)] = &[
 
 /// The internal Style packages, lowest first. A package names only Style
 /// packages before it, so none names the `style` facade (last) and the
-/// order stays one-way. `style_invalidation` (InvalidationSet,
-/// StyleInvalidator) sits below `style_sheets` because RuleSet's
+/// order stays one-way. `style_invalidation` (InvalidationSet and pending
+/// batches) sits below `style_sheets` because RuleSet's
 /// RuleFeatureSet builds invalidation sets (core/css/rule_feature_set.cc).
 const STYLE_ORDER: &[&str] = &[
     "style_model",
     "style_parser",
+    "style_computed_declaration",
     "style_invalidation",
     "style_sheets",
+    "style_active_sheets",
+    "style_rule_set_sync",
+    "style_sheet_engine",
+    "style_variables",
     "style_match",
+    "style_computed",
+    "style_control_appearance",
+    "style_adjuster",
+    "style_builder",
+    "style_cascade",
     "style_resolve",
     "style_recalc",
+    "style_invalidation_traversal",
+    "style_rule_set_invalidation",
+    "style_invalidation_engine",
     "style",
 ];
 
@@ -1690,20 +1717,26 @@ fn manifest_path_deps(manifest: &Path) -> (String, Vec<PathBuf>) {
 ///     for a Blink virtual class or an embedder service), and no new
 ///     `dead_code` allowance in the facade;
 /// (c) the Style packages follow `STYLE_ORDER` one way and none names the
-///     facade.
+///     facade. Production resolution must use the matcher supplied
+///     by the document, including when collecting shadow rules. Only
+///     the sheet layer builds the document's rule indexes.
 #[test]
 fn style_three_doors() {
     let style_root = normalize(&root().join("crates/style"));
-    let facade_dir = style_root.join("style");
     let mut violations = Vec::new();
 
-    // (c) Every Style package is in STYLE_ORDER and names only earlier ones.
-    let mut on_disk: Vec<String> = std::fs::read_dir(&style_root)
-        .expect("read crates/style")
-        .flatten()
-        .filter(|entry| entry.path().join("Cargo.toml").exists())
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+    // (c) Assembly subtrees can group packages at any depth. Use each
+    // manifest's package name, including for renamed path dependencies.
+    let mut style_manifests = Vec::new();
+    manifests_under(&style_root, &mut style_manifests);
+    let packages: BTreeMap<PathBuf, String> = style_manifests
+        .iter()
+        .map(|manifest| (normalize(manifest.parent().unwrap()), manifest_path_deps(manifest).0))
         .collect();
+    let facade_dir = packages.iter().find(|(_, name)| *name == "style").expect("style facade").0.clone();
+    let resolver_dir = packages.iter().find(|(_, name)| *name == "style_resolve").expect("style resolver").0;
+    let collector = packages.iter().find(|(_, name)| *name == "style_match").expect("style matcher").0.join("src/element_rule_collector.rs");
+    let mut on_disk: Vec<_> = packages.values().cloned().collect();
     on_disk.sort();
     let mut listed: Vec<String> = STYLE_ORDER.iter().map(|name| name.to_string()).collect();
     listed.sort();
@@ -1712,11 +1745,45 @@ fn style_three_doors() {
     for name in STYLE_ORDER {
         assert!(style_engine.contains(name), "{name} is not a Style package in ENGINES");
     }
-    for (rank, name) in STYLE_ORDER.iter().enumerate() {
-        let (_, deps) = manifest_path_deps(&style_root.join(name).join("Cargo.toml"));
-        for dep in deps.iter().filter(|dep| dep.parent() == Some(style_root.as_path())) {
-            let to = dep.file_name().unwrap().to_string_lossy().into_owned();
-            match STYLE_ORDER.iter().position(|other| *other == to) {
+    for manifest in &style_manifests {
+        let (name, deps) = manifest_path_deps(manifest);
+        let rank = STYLE_ORDER.iter().position(|other| *other == name).unwrap();
+        for to in deps.iter().filter_map(|dep| packages.get(dep)) {
+            // Only the local composition root selects a collector or
+            // synchronizer. Other Style crates borrow the assembled service.
+            if matches!(to.as_str(), "style_active_sheets" | "style_rule_set_sync")
+                && name != "style_sheet_engine"
+            {
+                violations.push(format!("{name} -> {to}: enter the sheet branch through style_sheet_engine"));
+            }
+            if matches!(to.as_str(), "style_invalidation_traversal" | "style_rule_set_invalidation")
+                && name != "style_invalidation_engine"
+            {
+                violations.push(format!("{name} -> {to}: enter the invalidation branch through style_invalidation_engine"));
+            }
+            if to == "style_control_appearance" && name != "style_adjuster" {
+                violations.push(format!("{name} -> {to}: select control appearance through style_adjuster"));
+            }
+            if to == "style_adjuster" && name != "style_resolve" {
+                violations.push(format!("{name} -> {to}: select adjustment through style_resolve"));
+            }
+            // The document selects sibling engines. Borrow rule indexes,
+            // matching evidence and recalc marks from the lower packages.
+            if matches!(to.as_str(),
+                "style_sheet_engine" | "style_invalidation_engine" | "style_recalc" | "style_resolve"
+            ) && name != "style" {
+                violations.push(format!("{name} -> {to}: only the document assembles this Style branch"));
+            }
+            if to == "style_computed_declaration" && name != "style" {
+                violations.push(format!("{name} -> {to}: read computed declarations through style"));
+            }
+            if to == "style_cascade" && name != "style_resolve" {
+                violations.push(format!("{name} -> {to}: select the cascade through style_resolve"));
+            }
+            if to == "style_builder" && !matches!(name.as_str(), "style_cascade" | "style_resolve") {
+                violations.push(format!("{name} -> {to}: shared property application belongs to the resolution branch"));
+            }
+            match STYLE_ORDER.iter().position(|other| *other == to.as_str()) {
                 Some(to_rank) if to_rank < rank => {}
                 _ => violations.push(format!("{name} -> {to}: Style packages name only packages below them")),
             }
@@ -1737,9 +1804,8 @@ fn style_three_doors() {
             continue;
         }
         let (from, deps) = manifest_path_deps(&manifest);
-        for dep in deps.iter().filter(|dep| dep.parent() == Some(style_root.as_path()) && **dep != facade_dir) {
-            let to = dep.file_name().unwrap().to_string_lossy().into_owned();
-            match STYLE_INTERNAL_ALLOWED.iter().find(|(f, t, _)| *f == from && *t == to) {
+        for to in deps.iter().filter_map(|dep| packages.get(dep)).filter(|name| *name != "style") {
+            match STYLE_INTERNAL_ALLOWED.iter().find(|(f, t, _)| *f == from && *t == to.as_str()) {
                 Some(entry) => {
                     used_allowances.insert((entry.0, entry.1));
                 }
@@ -1752,7 +1818,12 @@ fn style_three_doors() {
         let mut files = Vec::new();
         crate_rust_files(&dir, &mut files);
         for file in files {
-            check_facade_names(&file, "style", &style_item_allowed, &mut found);
+            // The isolated SVG document uses the same Style update as a
+            // frame. No legacy parser or selector access in its decoder.
+            check_facade_names(&file, "style", &|name, in_test| {
+                style_item_allowed(name, in_test)
+                    && (from != "document_image" || in_test || !STYLE_OUTSIDE_ALLOWANCES.contains(&name))
+            }, &mut found);
         }
     }
     for (from, to, _) in STYLE_INTERNAL_ALLOWED {
@@ -1776,6 +1847,7 @@ fn style_three_doors() {
     for file in files {
         let text = std::fs::read_to_string(&file).expect("read Rust source");
         let in_facade = file.starts_with(&facade_dir);
+        let in_resolver = file.starts_with(resolver_dir);
         let relative = file.strip_prefix(&facade_dir).ok().map(|path| path.to_string_lossy().replace('\\', "/"));
         for (number, line) in text.lines().enumerate() {
             let code = line.split("//").next().unwrap_or("");
@@ -1791,6 +1863,32 @@ fn style_three_doors() {
             }
             let tokens: Vec<&str> =
                 code.split(|c: char| !is_ident_char(c)).filter(|token| !token.is_empty()).collect();
+            if (in_resolver || file == collector) && tokens.contains(&"StyleRuleMatchingEngine") && !declared_under_cfg_test(&file) {
+                violations.push(format!(
+                    "{}:{}: borrow the document's IStyleRuleMatchingEngine instead of selecting a default",
+                    file.display(),
+                    number + 1
+                ));
+            }
+            // The standalone cascade entry points select the built-in
+            // implementation. Resolution must use the selected instance,
+            // including when computing one value or retrying a pass.
+            if in_resolver && tokens.iter().any(|name| matches!(
+                *name, "StyleCascade" | "ApplyMatchResult" | "ApplyMatchResultWithFilter"
+            )) && !declared_under_cfg_test(&file) {
+                violations.push(format!(
+                    "{}:{}: apply declarations through the selected IStyleCascadeEngine",
+                    file.display(),
+                    number + 1
+                ));
+            }
+            if in_facade && tokens.contains(&"BuildRuleSetIn") && !declared_under_cfg_test(&file) {
+                violations.push(format!(
+                    "{}:{}: build document rule indexes through the selected sheet synchronizer",
+                    file.display(),
+                    number + 1
+                ));
+            }
             for (index, token) in tokens.iter().enumerate() {
                 let upper_after = |prefix: &str| {
                     token.strip_prefix(prefix).and_then(|rest| rest.chars().next()).is_some_and(char::is_uppercase)

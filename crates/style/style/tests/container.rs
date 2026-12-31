@@ -75,7 +75,7 @@ fn container_relative_units_use_nearest_axis_and_small_viewport_fallback() {
     ));
     let outer = node(&owner, "outer");
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::new(&owner);
+    let mut engine = StyleEngine::new(&owner, Default::default());
     engine
         .SetContainerState(&mut owner, outer, Some(state(400.0)))
         .unwrap();
@@ -120,7 +120,7 @@ fn computed_ancestor_style_queries_match_and_invalidate_without_layout() {
     owner.GetDocumentMut().AppendStyleSheet(sheet);
     let outer = node(&owner, "outer");
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::new(&owner);
+    let mut engine = StyleEngine::new(&owner, Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -169,7 +169,7 @@ fn container_size_snapshot_changes_recompute_matches() {
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS("#outer{container-type:inline-size;container-name:card}#target{width:1px}@container card (width > 300px){#target{width:55px}}"));
     let outer = node(&owner, "outer");
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::new(&owner);
+    let mut engine = StyleEngine::new(&owner, Default::default());
     engine
         .SetContainerState(&mut owner, outer, Some(state(400.0)))
         .unwrap();
@@ -199,7 +199,7 @@ fn scroll_state_snapshots_and_computed_font_units_use_the_selected_owner() {
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS("html{font-size:10px}#outer{container-type:scroll-state;font-size:20px;--gap:2rem}#target{width:1px}@container scroll-state(snapped:x){#target{width:71px}}@container style(19px < --gap < 21px){#target{height:63px}}"));
     let outer = node(&owner, "outer");
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::new(&owner);
+    let mut engine = StyleEngine::new(&owner, Default::default());
     let mut snapshot = state(400.0);
     snapshot.snapped = ContainerSnapped::kX as u32;
     engine

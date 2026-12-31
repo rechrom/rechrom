@@ -4,6 +4,8 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+style_values = { path = "../../base/style_values" }
+style_variables = { path = "../style_variables" }
 memory_allocator = { path = "../../base/memory_allocator" }
 dom_values = { path = "../../base/dom_values" }
 browser_tracing = { path = "../../base/tracing" }
@@ -18,3 +20,6 @@ layout_style = { path = "../../layout/layout_style" }
 style_model = { path = "../style_model" }
 style_parser = { path = "../style_parser" }
 style_sheets = { path = "../style_sheets" }
+
+[dev-dependencies]
+html_parser = { path = "../../loader/loading/document/parser/html_parser" }

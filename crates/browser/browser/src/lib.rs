@@ -37,11 +37,23 @@ pub use font_engine::embedder::{
     TextMeasurementEngine, Utf16Glyph, Utf16Run,
 };
 
-pub use style::{queries::IStyleEngine, StyleEngine};
+pub use style::{queries::IStyleEngine, DocumentStyleError, StyleEngine};
 pub use style::embedder::{
+    ActiveStyleSheetCandidate, ActiveStyleSheetsContext, ActiveStyleSheetsEngine,
+    IActiveStyleSheetsEngine, IRuleSetSynchronizationEngine, IStyleSheetEngine,
+    PreparedStyleSheets, RuleSetSynchronizationContext, RuleSetSynchronizationEngine,
+    RuleSetUpdateResult, StyleSheetEngine, StyleSheetError, StyleSheetRequest,
     IInvalidationTraversalEngine, InvalidationTraversalContext, InvalidationTraversalEngine,
     IRuleSetInvalidationEngine, RuleSetInvalidationContext, RuleSetInvalidationEngine,
     IStyleInvalidationEngine, StyleComponents, StyleInvalidationContext, StyleInvalidationEngine,
+    IStyleRecalcEngine, RecalcChildrenContext, RecalcTraversal, StyleRecalcContext, StyleRecalcEngine,
+    IStyleResolverEngine, StyleResolution, StyleResolutionFailure, StyleResolutionResult,
+    ComputedStyleHandle, StyleResolveRequest, StyleResolverEngine, StyleValueRequest, ViewportStyleRequest,
+    CSSValueRef, CascadeEffects, CascadeFallback, CascadeTarget, IStyleCascadeEngine, InlineStyleContext,
+    CascadeOrigin, CascadePriority, StyleCascadeContext, StyleCascadeEngine,
+    IStyleAdjusterEngine, StyleAdjusterEngine, StyleAdjustmentContext, UncacheableStyleContext,
+    ControlAppearanceContext, ControlAppearanceEngine, IControlAppearanceEngine,
+    IStyleRuleMatchingEngine, RuleMatchPurpose, RuleMatchingContext, StyleRuleMatchingEngine,
 };
 pub use layout::{lifecycle::ILayoutEngine, LayoutEngine};
 pub use paint::{queries::IPaintEngine, PaintEngine};
@@ -228,8 +240,15 @@ pub(crate) fn document_image_decoder(
     host: &PageHostEnvironment,
 ) -> Option<std::rc::Rc<RefCell<dyn image_resource::DocumentImageDecoder>>> {
     svg?;
-    let decoder = CreateSVGImageDecoderWithEnvironment(&CreateLayoutRegistry(), host);
-    Some(std::rc::Rc::new(RefCell::new(decoder)))
+    Some(document_image_decoder_with_style(host, StyleComponents::default()))
+}
+
+fn document_image_decoder_with_style(
+    host: &PageHostEnvironment,
+    components: StyleComponents,
+) -> std::rc::Rc<RefCell<dyn image_resource::DocumentImageDecoder>> {
+    let decoder = CreateSVGImageDecoderWithStyle(&CreateLayoutRegistry(), host, components);
+    std::rc::Rc::new(RefCell::new(decoder))
 }
 
 /// Assemble an isolated SVG document with the browser's retained UA rules.
@@ -248,6 +267,16 @@ pub fn CreateSVGImageDecoderWithEnvironment(
     registry: &LayoutRegistry,
     host: &PageHostEnvironment,
 ) -> document_image::SVGImageDecoder {
+    CreateSVGImageDecoderWithStyle(registry, host, StyleComponents::default())
+}
+
+/// Each resource gets a fresh document and caches. Only the selected
+/// algorithms are shared across isolated SVG image documents.
+pub fn CreateSVGImageDecoderWithStyle(
+    registry: &LayoutRegistry,
+    host: &PageHostEnvironment,
+    components: StyleComponents,
+) -> document_image::SVGImageDecoder {
     // The isolated image Page shares the host's FontCache when it has one;
     // otherwise it builds one over the platform catalog.
     let environment = if host.environment.font_engine.is_some() {
@@ -262,7 +291,9 @@ pub fn CreateSVGImageDecoderWithEnvironment(
     fn StaticDataFetcher(url: &str) -> std::io::Result<(Vec<u8>, String)> {
         loader::network::DecodeStaticDataURL(url, 64 * 1024 * 1024)
     }
-    document_image::SVGImageDecoder::new(registry, &environment, StaticDataFetcher, host.web_api.images.clone())
+    document_image::SVGImageDecoder::with_style(
+        registry, &environment, StaticDataFetcher, host.web_api.images.clone(), components,
+    )
 }
 
 /// Browser-process platform-font backend service. Chromium's

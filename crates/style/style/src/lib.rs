@@ -61,7 +61,6 @@ mod typography_features;
 pub mod properties;
 pub use style_model::property_bitsets;
 pub mod resolver;
-mod rule_set_invalidation;
 pub use style_sheets::responsive_image;
 pub mod rule_set;
 pub use style_match::scrollbar_style;
@@ -102,14 +101,47 @@ pub use vision_deficiency::{CreateVisionDeficiencyFilterUrl, VisionDeficiency};
 pub mod document_style_engine;
 /// Instances and scoped inputs for assembling the built-in StyleEngine.
 pub mod embedder {
-    pub use crate::document_style_engine::invalidation_traversal::{
+    pub use style_parser::css_value::ValueRef as CSSValueRef;
+    pub use style_match::selector_checker::{
+        IStyleRuleMatchingEngine, RuleMatchPurpose, RuleMatchingContext, StyleRuleMatchingEngine,
+    };
+    pub use style_match::cascade_origin::CascadeOrigin;
+    pub use style_resolve::cascade_priority::CascadePriority;
+    pub use style_resolve::style_adjuster::appearance::{
+        ControlAppearanceContext, ControlAppearanceEngine, IControlAppearanceEngine,
+    };
+    pub use style_resolve::style_adjuster::engine::{
+        IStyleAdjusterEngine, StyleAdjusterEngine, StyleAdjustmentContext, UncacheableStyleContext,
+    };
+    pub use style_resolve::style_cascade::{
+        engine::{
+            CascadeEffects, CascadeTarget, IStyleCascadeEngine, InlineStyleContext,
+            StyleCascadeContext, StyleCascadeEngine,
+        },
+        CascadeFallback,
+    };
+    pub use style_resolve::style_resolver::{
+        engine::{
+            IStyleResolverEngine, StyleResolution, StyleResolutionResult, StyleResolveRequest,
+            StyleResolverEngine, StyleValueRequest,
+        },
+        ComputedStyleHandle, StyleResolutionFailure, ViewportStyleRequest,
+    };
+    pub use style_recalc::engine::{
+        IStyleRecalcEngine, RecalcChildrenContext, RecalcTraversal, StyleRecalcContext,
+        StyleRecalcEngine,
+    };
+    pub use style_sheet_engine::{
+        ActiveStyleSheetCandidate, ActiveStyleSheetsContext, ActiveStyleSheetsEngine,
+        IActiveStyleSheetsEngine, IRuleSetSynchronizationEngine, IStyleSheetEngine,
+        PreparedStyleSheets, RuleSetSynchronizationContext, RuleSetSynchronizationEngine,
+        RuleSetUpdateResult, StyleSheetEngine, StyleSheetError, StyleSheetRequest,
+    };
+    pub use crate::document_style_engine::assembly::StyleComponents;
+    pub use style_invalidation_engine::{
+        IStyleInvalidationEngine, StyleInvalidationContext, StyleInvalidationEngine,
         IInvalidationTraversalEngine, InvalidationTraversalContext, InvalidationTraversalEngine,
-    };
-    pub use crate::document_style_engine::rule_set_changes::{
         IRuleSetInvalidationEngine, RuleSetInvalidationContext, RuleSetInvalidationEngine,
-    };
-    pub use crate::document_style_engine::assembly::{
-        IStyleInvalidationEngine, StyleComponents, StyleInvalidationContext, StyleInvalidationEngine,
     };
 }
 pub use document_style_engine::{DocumentStyleEngine as StyleEngine, DocumentStyleError};
@@ -154,7 +186,7 @@ pub use style_parser::css_basic_shape_values;
 pub use style_parser::css_ray_value;
 mod render_delay_features;
 
-pub mod css_computed_style_declaration;
+pub use style_computed_declaration::css_computed_style_declaration;
 pub mod editing_style;
 
 mod document_style_error;

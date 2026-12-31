@@ -3,10 +3,9 @@
 //! Rechrom glue: the facade wrapper that supplies the document's initial style.
 //!
 //! StyleCascade, StyleResolverState and the operations they perform live in
-//! `style_resolve`. This file supplies the two facts that belong to the
-//! document engine above it: the document's initial style, which is the root
-//! element's parent (style_resolver.cc:1796-1802), and the computed-value
-//! serialization of StyleResolver::ComputeValue.
+//! `style_cascade`, exposed by `style_resolve`. The document owns the initial
+//! style used as the root element's parent (style_resolver.cc:1796-1802)
+//! and the computed-value serialization of StyleResolver::ComputeValue.
 #![allow(non_snake_case)]
 
 use style_parser::css_value::ValueRef;
@@ -14,23 +13,24 @@ use crate::{
     css_property_name::CSSPropertyName,
     css_value::CSSValuePayload,
     css_values,
-    resolver::{
-        cascade_filter::CascadeFilter,
-        cascade_origin::CascadeOrigin,
-        match_result::{MatchedPropertiesData, TreeScope},
-    },
+};
+#[cfg(test)]
+use crate::resolver::{
+    cascade_filter::CascadeFilter, cascade_origin::CascadeOrigin, match_result::MatchedPropertiesData,
 };
 use layout_style::style::computed_style::ComputedStyle;
 use std::rc::Rc;
-use style_parser::css_property_value_set::CSSPropertyValueSetRuleHandle;
+use style_resolve::style_resolver::engine::{IStyleResolverEngine, StyleValueRequest};
 use style_resolve::style_resolver_state::{
     ComputedStyleHandle, ElementResolveContext, StyleRequest, StyleResolverState,
 };
 
+#[cfg(test)]
+use style_resolve::style_cascade::{
+    ActiveInterpolationsMap, CascadeFallback, DocumentScope, StyleCascadeOutput,
+};
 pub(crate) use style_resolve::style_cascade::{
-    ActiveInterpolationsMap, ApplyInlineProperties, CascadeFallback, DocumentScope,
-    ParseAnimationInterpolations, ParseTransitionInterpolations, StyleCascade,
-    StyleCascadeInputs, StyleCascadeOutput,
+    ParseAnimationInterpolations, ParseTransitionInterpolations, StyleCascadeInputs,
 };
 pub(crate) use style_resolve::style_resolver_state::SupportsBaseAppearance;
 
@@ -39,13 +39,15 @@ fn StyleRef(handle: &ComputedStyleHandle) -> &ComputedStyle {
 }
 
 /// Applies an already-collected Blink `MatchResult` through StyleCascade.
-pub(crate) fn ApplyMatchResult(
+#[cfg(test)]
+fn ApplyMatchResult(
     inputs: StyleCascadeInputs<'_>,
 ) -> Result<StyleCascadeOutput, Vec<CascadeFallback>> {
     ApplyMatchResultWithFilter(inputs, CascadeFilter::new())
 }
 
-pub(crate) fn ApplyMatchResultWithFilter(
+#[cfg(test)]
+fn ApplyMatchResultWithFilter(
     mut inputs: StyleCascadeInputs<'_>,
     filter: CascadeFilter,
 ) -> Result<StyleCascadeOutput, Vec<CascadeFallback>> {
@@ -65,6 +67,7 @@ pub(crate) fn ApplyMatchResultWithFilter(
 /// clones the already-computed style and applies exactly one declaration with
 /// the existing cascade/substitution owners. It never rematches the element.
 pub(crate) fn ComputeSerializationValue(
+    resolver: &dyn IStyleResolverEngine,
     inputs: StyleCascadeInputs<'_>,
     name: &CSSPropertyName,
     value: ValueRef,
@@ -89,37 +92,9 @@ pub(crate) fn ComputeSerializationValue(
     );
     state.CreateNewClonedStyle(StyleRef(&inputs.base));
     state.StyleBuilderMut().SetIsEnsuredInDisplayNone();
-    let scope: Rc<dyn TreeScope> = Rc::new(DocumentScope);
-    let value = if name.IsCustomProperty()
-        && matches!(value.Payload(), CSSValuePayload::kUnparsedDeclarationClass(unparsed) if unparsed.data.NeedsVariableResolution())
-    {
-        StyleCascade::ResolveSubstitutionsForState(
-            &state,
-            value.clone(),
-            Some(scope.clone()),
-            None,
-        )
-        .unwrap_or(value)
-    } else {
-        value
-    };
-    let mut set =
-        crate::css_property_value_set::MutableCSSPropertyValueSet::new(state.GetParserMode());
-    set.SetPropertyName(name, value, false);
-    let set = CSSPropertyValueSetRuleHandle::FromMutable(set.IntoShared());
-    {
-        let mut cascade = StyleCascade::new(&state);
-        cascade
-            .MutableMatchResult()
-            .BeginAddingAuthorRulesForTreeScope(scope);
-        let mut data = MatchedPropertiesData::default();
-        data.origin = CascadeOrigin::kAuthor;
-        cascade
-            .MutableMatchResult()
-            .AddMatchedProperties(set, None, data);
-        cascade.Apply(CascadeFilter::new());
-    }
-    let fallbacks = state.take_fallbacks();
+    let applied = resolver.ComputeValue(StyleValueRequest::new(&state, name, value));
+    let mut fallbacks = state.take_fallbacks();
+    fallbacks.extend(applied.err());
     if !fallbacks.is_empty() {
         return Err(SerializationValueError::Cascade {
             property: name.Id(),

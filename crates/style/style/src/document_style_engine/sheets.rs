@@ -179,114 +179,9 @@ pub(super) fn MediaDiffersOnlyByViewport(
     normalized == *current
 }
 
-use crate::active_style_sheets::SheetQueryMetadata;
+use style_sheets::active_style_sheets::LayerOrderChanged;
 
-pub(super) type RetainedRuleSet =
-    Rc<crate::rule_set::RuleSet>;
-
-pub(super) fn RuleSetDifference(
-    old: &RetainedRuleSet,
-    new: &RetainedRuleSet,
-) -> RetainedRuleSet {
-    use crate::rule_set::{RuleSet, StyleRuleIdentitySet};
-
-    let old_identities = old
-        .AllRuleData()
-        .map(|data| Rc::as_ptr(data.Rule()) as usize)
-        .collect::<foundation::TrustedIdentityHashSet<_>>();
-    let new_identities = new
-        .AllRuleData()
-        .map(|data| Rc::as_ptr(data.Rule()) as usize)
-        .collect::<foundation::TrustedIdentityHashSet<_>>();
-    let old_only = old
-        .AllRuleData()
-        .filter(|data| !new_identities.contains(&(Rc::as_ptr(data.Rule()) as usize)))
-        .map(|data| data.Rule().clone())
-        .collect::<StyleRuleIdentitySet>();
-    let new_only = new
-        .AllRuleData()
-        .filter(|data| !old_identities.contains(&(Rc::as_ptr(data.Rule()) as usize)))
-        .map(|data| data.Rule().clone())
-        .collect::<StyleRuleIdentitySet>();
-    let mut difference = RuleSet::new();
-    difference.AddFilteredRulesFromOtherSet(old, &old_only);
-    difference.AddFilteredRulesFromOtherSet(new, &new_only);
-    // cpp: RuleSetDiff::CreateDiffRuleset. RuleMap's insertion indices are
-    // bucket numbers until compaction; both the invalidation inventory and
-    // ElementRuleCollector require contiguous, indexed selector buckets.
-    difference.CompactRulesIfNeeded();
-    Rc::new(difference)
-}
-
-fn LayerOrderChanged(
-    old: &[(Rc<CSSStyleSheet>, CascadeOrigin)],
-    new: &[(Rc<CSSStyleSheet>, CascadeOrigin)],
-) -> bool {
-    fn layers(
-        sheets: &[(Rc<CSSStyleSheet>, CascadeOrigin)],
-    ) -> impl Iterator<Item = (&CascadeOrigin, &std::string::String)> {
-        sheets.iter().flat_map(|(s, o)| s.layer_order.iter().map(move |n| (o, n)))
-    }
-    layers(old).ne(layers(new))
-}
-
-pub(super) fn ChangedRuleSetSheetIdentities(
-    old: &[(Rc<CSSStyleSheet>, CascadeOrigin)],
-    new: &[(Rc<CSSStyleSheet>, CascadeOrigin)],
-    old_rules: &[Option<RetainedRuleSet>],
-    current_rules: &TrustedIdentityHashMap<(u64, u64), RetainedRuleSet>,
-) -> Option<HashSet<(u64, u64)>> {
-    use crate::active_style_sheets::{ActiveStyleSheet, ChangedRuleSets, CompareActiveStyleSheets};
-    // Layer reordering retains the existing full invalidation boundary.
-    if LayerOrderChanged(old, new) {
-        return None;
-    }
-    if old_rules.len() != old.len() {
-        return None;
-    }
-    let mut owners = HashMap::<(u64, u64, u8), (&CSSStyleSheet, Rc<SheetQueryMetadata>)>::new();
-    let mut old_entries = Vec::with_capacity(old.len());
-    let mut new_entries = Vec::with_capacity(new.len());
-    // The two lists share an owner only for equal sheets at the same origin.
-    // Borrow the input sheets and retain each RuleSet just once per entry.
-    for (sheets, entries, previous) in [
-        (old, &mut old_entries, true),
-        (new, &mut new_entries, false),
-    ] {
-        for (index, (sheet, origin)) in sheets.iter().enumerate() {
-            let id = (sheet.Identity(), sheet.Revision());
-            let rules = if previous {
-                old_rules.get(index)?.as_ref()?
-            } else {
-                current_rules.get(&id)?
-            };
-            let key = (id.0, id.1, *origin as u8);
-            let owner = match owners.get(&key) {
-                Some((old, owner)) if *old == sheet.as_ref() => owner.clone(),
-                _ => {
-                    let metadata = Rc::new(SheetQueryMetadata {
-                        queries: sheet.HasMediaQueries(),
-                        unit_flags: rules.Features().media_query_result_flags.unit_flags,
-                    });
-                    owners.insert(key, (sheet, metadata.clone()));
-                    metadata
-                }
-            };
-            entries.push(ActiveStyleSheet::new(owner, Some(rules.clone())));
-        }
-    }
-    let mut changed = ChangedRuleSets::default();
-    CompareActiveStyleSheets(&old_entries, &new_entries, &mut changed);
-    let mut identities = HashSet::new();
-    for (sheets, entries) in [(old, old_entries), (new, new_entries)] {
-        for ((sheet, _), entry) in sheets.iter().zip(entries) {
-            if entry.rule_set.as_ref().is_some_and(|rules| changed.Contains(rules)) {
-                identities.insert((sheet.Identity(), sheet.Revision()));
-            }
-        }
-    }
-    Some(identities)
-}
+pub(super) type RetainedRuleSet = Rc<crate::rule_set::RuleSet>;
 
 pub(super) fn InlineSheetContentsKey(source: &str) -> u64 {
     use std::hash::{Hash, Hasher};
@@ -433,166 +328,6 @@ impl DocumentStyleEngine {
         (parsed, false)
     }
 
-    pub(super) fn SynchronizeTranslatedRuleSets(
-        &mut self,
-        sheets: &[(Rc<CSSStyleSheet>, CascadeOrigin)],
-        media: &MediaValuesCachedData,
-        owners: &cssom::StyleSheetAllocators,
-    ) -> bool {
-        self.InvalidateSynchronizedStyleSheets();
-        let environment_changed = self.translated_rule_set_environment.as_ref() != Some(media);
-        let viewport_only_change = self
-            .translated_rule_set_environment
-            .as_ref()
-            .is_some_and(|previous| MediaDiffersOnlyByViewport(previous, media));
-        let evaluator =
-            crate::parsed_style_sheet::CachedMediaQueryEvaluator::FromCachedData(media);
-        let forced_colors_evaluator =
-            crate::parsed_style_sheet::CachedMediaQueryEvaluator::ForMediaType(
-                "ua-forced-colors",
-                media,
-            );
-        let owner_media_unchanged = viewport_only_change
-            && self
-                .translated_rule_set_environment
-                .as_ref()
-                .is_some_and(|previous| {
-                    let previous_evaluator = crate::parsed_style_sheet::
-                        CachedMediaQueryEvaluator::FromCachedData(previous);
-                    sheets.iter().all(|(sheet, _)| {
-                        sheet.owner_media_conditions.iter().all(|condition| {
-                            let queries = self
-                                .media_query_cache
-                                .entry(condition.clone())
-                                .or_insert_with(|| Rc::new(ParseMediaQuerySet(condition)))
-                                .clone();
-                            previous_evaluator.EvalSet(queries.as_ref())
-                                == evaluator.EvalSet(queries.as_ref())
-                        })
-                    })
-                });
-        let retained_viewport_environment = viewport_only_change
-            && owner_media_unchanged
-            && sheets.iter().all(|(sheet, _)| {
-                let key = (sheet.Identity(), sheet.Revision());
-                let Some(rules) = self.translated_rule_sets.get(&key) else {
-                    return false;
-                };
-                let medium = if sheet.UserAgentStyleSheetRole()
-                    == Some(CSSUserAgentStyleSheetRole::kForcedColors)
-                {
-                    &forced_colors_evaluator
-                } else {
-                    &evaluator
-                };
-                !rules.DidMediaQueryResultsChange(medium)
-            })
-            && self
-                .translated_forced_media_rule_sets
-                .values()
-                .all(|rules| !rules.DidMediaQueryResultsChange(&forced_colors_evaluator));
-        if environment_changed && !retained_viewport_environment {
-            if viewport_only_change && owner_media_unchanged {
-                // cpp: StyleSheetContents::EnsureRuleSet. A viewport change
-                // rebuilds only RuleSets whose cached media-query result
-                // changed. Other sheets retain both RuleSet and routing
-                // identity, so ApplyRuleSetChanges can invalidate against the
-                // exact old/new pair instead of treating the document as new.
-                let changed = sheets
-                    .iter()
-                    .filter_map(|(sheet, _)| {
-                        let key = (sheet.Identity(), sheet.Revision());
-                        let rules = self.translated_rule_sets.get(&key)?;
-                        let medium = if sheet.UserAgentStyleSheetRole()
-                            == Some(CSSUserAgentStyleSheetRole::kForcedColors)
-                        {
-                            &forced_colors_evaluator
-                        } else {
-                            &evaluator
-                        };
-                        rules.DidMediaQueryResultsChange(medium).then_some(key)
-                    })
-                    .collect::<Vec<_>>();
-                for key in changed {
-                    self.translated_rule_sets.remove(&key);
-                }
-                // Entries for the rebuilt sheets are environment-specific.
-                // Retained translated RuleSets above remain authoritative;
-                // lazily repopulate the shared lookup from this environment.
-                self.shared_rule_sets.clear();
-            } else {
-                self.translated_rule_sets.clear();
-                self.shared_rule_sets.clear();
-            }
-        }
-        if environment_changed {
-            self.translated_rule_set_environment = Some(media.clone());
-        }
-        let active_keys = sheets
-            .iter()
-            .map(|(sheet, _)| (sheet.Identity(), sheet.Revision()))
-            .filter(|(identity, _)| *identity != 0)
-            .collect::<HashSet<_>>();
-        self.translated_rule_sets
-            .retain(|key, _| active_keys.contains(key));
-        self.shared_rule_sets.retain(|_, (contents, rules)| {
-            contents.strong_count() != 0 && rules.strong_count() != 0
-        });
-        self.translated_forced_media_rule_sets
-            .retain(|key, _| active_keys.contains(key));
-        for (sheet, _) in sheets.iter().filter(|(sheet, _)| {
-            sheet.UserAgentStyleSheetRole() == Some(CSSUserAgentStyleSheetRole::kMediaControls)
-        }) {
-            let key = (sheet.Identity(), sheet.Revision());
-            let changed = self
-                .translated_forced_media_rule_sets
-                .get(&key)
-                .is_none_or(|rules| rules.DidMediaQueryResultsChange(&forced_colors_evaluator));
-            if changed {
-                if let Some(typed) = self.typed_sheets.get(&key) {
-                    self.translated_forced_media_rule_sets
-                        .insert(key, Rc::new(typed.BuildRuleSetIn(&forced_colors_evaluator, owners)));
-                    self.translated_rule_shadow_stats.rule_sets_built += 1;
-                }
-            }
-        }
-        for (sheet, _) in sheets {
-            let key = (sheet.Identity(), sheet.Revision());
-            if key.0 == 0 || self.translated_rule_sets.contains_key(&key) {
-                continue;
-            }
-            // A directly edited CSSOM clone intentionally drops its typed
-            // provenance. Do not build a RuleSet from stale source. The
-            // required typed resolver rejects that update.
-            let Some(typed) = self.typed_sheets.get(&key) else {
-                continue;
-            };
-            let contents_key = (
-                Rc::as_ptr(typed) as usize,
-                sheet.UserAgentStyleSheetRole() == Some(CSSUserAgentStyleSheetRole::kForcedColors),
-            );
-            if let Some(rules) = self.shared_rule_sets.get(&contents_key)
-                .and_then(|(_, rules)| rules.upgrade())
-            {
-                self.translated_rule_sets.insert(key, rules);
-                continue;
-            }
-            let medium = if sheet.UserAgentStyleSheetRole()
-                == Some(CSSUserAgentStyleSheetRole::kForcedColors)
-            {
-                &forced_colors_evaluator
-            } else {
-                &evaluator
-            };
-            let rule_set = Rc::new(typed.BuildRuleSetIn(medium, owners));
-            self.shared_rule_sets
-                .insert(contents_key, (Rc::downgrade(typed), Rc::downgrade(&rule_set)));
-            self.translated_rule_sets.insert(key, rule_set);
-            self.translated_rule_shadow_stats.rule_sets_built += 1;
-        }
-        retained_viewport_environment
-    }
-
     // cpp: ScopedStyleResolver::AddFontFeatureValuesRules, CSSFontSelector::
     // GetFontData, and StyleEngine::ApplyRuleSetChanges. At the pinned source
     // revision these aliases are document-author scoped; shadow/user-sheet
@@ -629,10 +364,7 @@ impl DocumentStyleEngine {
             // A CSSOM projection without authoritative backing cannot provide
             // feature-value rules. SynchronizeTypedSheets deliberately refuses
             // stale source; retain that boundary instead of reparsing it here.
-            if let Some(rules) = self
-                .translated_rule_sets
-                .get(&(sheet.Identity(), sheet.Revision()))
-            {
+            if let Some(rules) = self.rule_set_cache.ActiveRules().RuleSetForSheet(sheet) {
                 active.push(crate::active_style_sheets::ActiveStyleSheet::new(
                     Rc::new(()),
                     Some(rules.clone()),
@@ -770,7 +502,7 @@ impl DocumentStyleEngine {
             }
             let key = (sheet.Identity(), sheet.Revision());
             let typed = self.typed_sheets.get(&key)?;
-            let rule_set = self.translated_rule_sets.get(&key).cloned()?;
+            let rule_set = self.rule_set_cache.ActiveRules().RuleSetForSheet(sheet).cloned()?;
             let expected_mode = ExpectedSheetParserMode(document, origin)?;
             if typed.contents.ParserContext().Mode() != expected_mode {
                 return None;
@@ -791,7 +523,7 @@ impl DocumentStyleEngine {
                 && sheet.UserAgentStyleSheetRole()
                     == Some(CSSUserAgentStyleSheetRole::kMediaControls)
             {
-                let forced = self.translated_forced_media_rule_sets.get(&key)?.clone();
+                let forced = self.rule_set_cache.ForcedMediaRuleSetForSheet(sheet)?.clone();
                 let mut forced_input = input.clone();
                 forced_input.rule_set = forced;
                 if forced_media_controls_user_agent
@@ -851,113 +583,6 @@ impl DocumentStyleEngine {
             forced_media_controls_user_agent,
             author: Rc::new(author),
         })
-    }
-
-    // cpp: StyleEngine::UpdateActiveStyle. Both normal recalc and an uncached
-    // scrollbar request must observe the same current stylesheet owners.
-    // Keep the previous published sheet baseline until normal invalidation.
-    pub(super) fn ActiveStyleSheetsForRequest(
-        &mut self,
-        document_owner: &mut Document,
-        ua: UserAgentStyleSheetInput<'_>,
-    ) -> (
-        Arc<Vec<(Rc<CSSStyleSheet>, CascadeOrigin)>>,
-        Arc<Vec<Option<usize>>>,
-        bool,
-    ) {
-        let mut trace = browser_tracing::span("style_rules", "StyleEngine.UpdateActiveStyle");
-        let state = document_owner.StyleState();
-        if state.all_dirty
-            || !state.dirty_style_elements.is_empty()
-            || !state.inserted_style_subtrees.is_empty()
-        {
-            self.SynchronizeStyleSheets(document_owner);
-        }
-        let document = &*document_owner;
-        let revision = document.StyleState().sheet_revision;
-        let mut previous_ua = self
-            .active_sheets
-            .iter()
-            .filter(|(_, origin)| *origin == CascadeOrigin::kUserAgent)
-            .map(|(sheet, _)| sheet);
-        let mut shared_checks = 0;
-        let mut value_comparisons = 0;
-        let ua_unchanged = (0..ua.len()).all(|index| {
-            let Some(previous) = previous_ua.next() else {
-                return false;
-            };
-            if let Some(shared) = ua.shared(index) {
-                shared_checks += 1;
-                Rc::ptr_eq(previous, shared)
-            } else {
-                value_comparisons += 1;
-                previous.as_ref() == ua.sheet(index)
-            }
-        }) && previous_ua.next().is_none();
-        trace.set("ua_shared_owner_checks", shared_checks as f64);
-        trace.set("ua_value_comparisons", value_comparisons as f64);
-        // cpp: StyleEngine::UpdateActiveStyleSheets / NeedsActiveStyleSheetUpdate.
-        // The DOM version includes owner connectivity, order and adoption. Reuse
-        // both retained outputs when none of those inputs changed.
-        if self.sheet_revision == Some(revision) && ua_unchanged {
-            (
-                self.active_sheets.clone(),
-                self.active_sheet_scopes.clone(),
-                ua_unchanged,
-            )
-        } else {
-            let active_scope_sheets = document.ActiveStyleSheetsWithTreeScopes();
-            // ActiveStyleSheets holds stylesheet owners in Blink, not copies
-            // of their rule/declaration projections. Reuse immutable snapshots
-            // across list changes while retaining value checks for directly
-            // edited CSSOM projections and owner metadata.
-            let mut trace =
-                browser_tracing::span("style_rules", "StyleEngine.SnapshotActiveSheets");
-            let previous = self
-                .active_sheets
-                .iter()
-                .map(|(sheet, origin)| ((sheet.Identity(), sheet.Revision(), *origin as u8), sheet))
-                .collect::<HashMap<_, _>>();
-            let mut reused = 0;
-            let mut copied = 0;
-            let mut retain = |sheet: &CSSStyleSheet, origin: CascadeOrigin| {
-                let key = (sheet.Identity(), sheet.Revision(), origin as u8);
-                if let Some(previous) = previous.get(&key).filter(|previous| {
-                    previous.HasCurrentSource() == sheet.HasCurrentSource()
-                        && previous.as_ref() == sheet
-                }) {
-                    reused += 1;
-                    (*previous).clone()
-                } else {
-                    copied += 1;
-                    Rc::new(sheet.clone())
-                }
-            };
-            let mut sheets = Vec::with_capacity(ua.len() + active_scope_sheets.len());
-            let mut shared_ua = 0;
-            for index in 0..ua.len() {
-                let sheet = if let Some(shared) = ua.shared(index) {
-                    shared_ua += 1;
-                    shared.clone()
-                } else {
-                    retain(ua.sheet(index), CascadeOrigin::kUserAgent)
-                };
-                sheets.push((sheet, CascadeOrigin::kUserAgent));
-            }
-            for (_, sheet) in &active_scope_sheets {
-                sheets.push((
-                    retain(sheet, CascadeOrigin::kAuthor),
-                    CascadeOrigin::kAuthor,
-                ));
-            }
-            trace.set("reused", reused as f64);
-            trace.set("copied", copied as f64);
-            trace.set("shared_ua", shared_ua as f64);
-            let scopes = std::iter::repeat_n(None, ua.len())
-                .chain(active_scope_sheets.iter().map(|(scope, _)| Some(*scope)))
-                .collect::<Vec<_>>();
-            (Arc::new(sheets), Arc::new(scopes), ua_unchanged)
-        }
     }
 
     // cpp: HTMLStyleElement::ProcessStyleSheet; StyleEngine::UpdateActiveStyleSheets.
@@ -1077,5 +702,53 @@ impl DocumentStyleEngine {
         for sheet in sheets {
             document_owner.AppendStyleSheet(sheet)
         }
+    }
+}
+
+impl DocumentStyleEngine {
+    pub(super) fn ActiveStyleSheetsForRequest(
+        &mut self,
+        document_owner: &mut Document,
+        ua: UserAgentStyleSheetInput<'_>,
+    ) -> Result<(SheetList, ScopeList, bool), DocumentStyleError> {
+        let state = document_owner.StyleState();
+        if state.all_dirty
+            || !state.dirty_style_elements.is_empty()
+            || !state.inserted_style_subtrees.is_empty()
+        {
+            self.SynchronizeStyleSheets(document_owner);
+        }
+        let document = &*document_owner;
+        let request = StyleSheetRequest::new(
+            document,
+            ua,
+            &self.active_sheets,
+            &self.active_sheet_scopes,
+            self.sheet_revision,
+        );
+        let prepared = self.style_sheets.PrepareActiveStyleSheets(request)?;
+        prepared.IntoParts(document).map_err(Into::into)
+    }
+
+    // SynchronizeTypedSheets already invalidated derived owners. Commit the
+    // new medium only after the selected sheet engine completes both passes.
+    pub(super) fn FinishActiveStyleSheets(
+        &mut self,
+        document: &Document,
+        sheets: &[(Rc<CSSStyleSheet>, CascadeOrigin)],
+        media: &MediaValuesCachedData,
+        viewport_only: bool,
+    ) -> bool {
+        let request = self.rule_set_cache.BeginSynchronization(
+            document,
+            sheets,
+            media,
+            viewport_only,
+            &mut self.media_query_cache,
+            &self.typed_sheets,
+        );
+        let result = self.style_sheets.FinishActiveStyleSheets(request);
+        self.translated_rule_shadow_stats.rule_sets_built += result.RuleSetsBuilt();
+        RuleSetCache::CommitSynchronization(result)
     }
 }

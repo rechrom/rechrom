@@ -30,7 +30,7 @@ fn computed_style<'a>(owner: &'a dom::DOM, id: &str) -> &'a ComputedStyle {
     }
 }
 fn update(owner: &mut dom::DOM) {
-    let mut engine = StyleEngine::new(owner);
+    let mut engine = StyleEngine::new(owner, Default::default());
     engine
         .UpdateWith(owner, &MediaValuesCachedData::default(), &[])
         .unwrap();
@@ -56,7 +56,7 @@ fn br_clear_presentation_hint_uses_the_normal_cascade_and_updates_in_place() {
                 .is_some_and(|attribute| attribute.value == "all")
         })
         .unwrap();
-    let mut engine = StyleEngine::new(&owner);
+    let mut engine = StyleEngine::new(&owner, Default::default());
     engine
         .UpdateWith(&mut owner, &MediaValuesCachedData::default(), &[])
         .unwrap();
@@ -290,7 +290,7 @@ fn invalid_layout_grammar_and_unavailable_math_are_typed() {
 fn invalid_declarations_preserve_valid_computed_style_values() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner=html_parser::html_parser::ParseHTML("<div id=x style='aspect-ratio:4/3;aspect-ratio:2 / -1;column-count:3;column-count:0;column-width:8px;column-width:-1px;contain:paint;contain:paint paint;contain-intrinsic-width:auto 10px;contain-intrinsic-width:auto;orphans:3;orphans:0'></div>");
-    let mut engine = StyleEngine::new(&mut owner);
+    let mut engine = StyleEngine::new(&mut owner, Default::default());
     engine
         .UpdateWith(&mut owner, &MediaValuesCachedData::default(), &[])
         .unwrap();

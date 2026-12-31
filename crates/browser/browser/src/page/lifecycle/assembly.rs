@@ -32,10 +32,20 @@ impl PageRendering {
 impl MainCompositor {
     /// Assemble the standard document engines around this output instance.
     pub fn into_rendering(self, allocator: &crate::MemoryAllocator) -> PageRendering {
+        self.into_rendering_with_style(allocator, crate::StyleComponents::default())
+    }
+
+    /// Bind the supplied services to the initial document and the SVG
+    /// image decoder. Later frames inherit them through PageStyle::for_document.
+    pub fn into_rendering_with_style(
+        self,
+        allocator: &crate::MemoryAllocator,
+        components: crate::StyleComponents,
+    ) -> PageRendering {
         let document = Rc::new(DocumentEngine::FromDOM(
             DOM::new_in(allocator.child("DOM")).WithoutEditingMutationQueue(),
         ));
-        let style = style::StyleEngine::new(&document.borrow());
+        let style = style::StyleEngine::new(&document.borrow(), components.clone());
         let layout =
             layout::LayoutEngine::new_in(&crate::CreateLayoutRegistry(), allocator.child("Layout"));
         let paint_allocator = allocator.child("Paint");
@@ -57,7 +67,7 @@ impl MainCompositor {
             loader: Rc::new(BrowserLoader::default()),
             style: Some(Rc::new(RefCell::new(style))),
             layout: Some(Rc::new(RefCell::new(layout))),
-            paint: Some(Rc::new(RefCell::new(paint))),
+            paint: Some(<dyn PagePaint>::with_document_image_style(paint, components)),
             compositor: Some(Box::new(self)),
         }
     }

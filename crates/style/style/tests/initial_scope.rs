@@ -59,7 +59,7 @@ fn initial_letter_computed_style_drop_raise_omitted_integer_and_math() {
         "<i id=a></i><i id=b></i><i id=c></i><i id=d></i><i id=e></i><i id=f></i>",
     );
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS("#a{initial-letter:3.9}#b{initial-letter:drop 3.9}#c{initial-letter:3.9 raise}#d{initial-letter:2.5 7}#e{initial-letter:calc(2 + .5) calc(1.6)}#f{initial-letter:1e30 drop}"));
-    let mut engine = StyleEngine::new(&owner);
+    let mut engine = StyleEngine::new(&owner, Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -91,7 +91,7 @@ fn marker_modes_are_stable_and_scope_owns_computed_style_scoped_names() {
         "<div id=p><i id=c></i></div><i id=t></i><i id=l></i><i id=a></i>",
     );
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS("#p{scroll-marker-group:before;trigger-scope:--MiXeD,--\\41,--MiXeD}#c{scroll-marker-group:inherit;trigger-scope:inherit}#t{scroll-marker-group:after tabs}#l{scroll-marker-group:before links}#a{trigger-scope:all}"));
-    let mut engine = StyleEngine::new(&owner);
+    let mut engine = StyleEngine::new(&owner, Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -130,7 +130,7 @@ fn css_wide_resets_and_explicit_inheritance_reach_computed_style_fields() {
         "<div id=p><i id=c></i><i id=i></i><i id=u></i><i id=n></i></div>",
     );
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS("#p{initial-letter:4 drop;scroll-marker-group:after tabs;trigger-scope:--a}#c{initial-letter:inherit;scroll-marker-group:inherit;trigger-scope:inherit}#i{initial-letter:2;initial-letter:initial;scroll-marker-group:before;scroll-marker-group:initial;trigger-scope:all;trigger-scope:initial}#u{initial-letter:unset;scroll-marker-group:unset;trigger-scope:unset}#n{initial-letter:normal;scroll-marker-group:none;trigger-scope:none}"));
-    let mut engine = StyleEngine::new(&owner);
+    let mut engine = StyleEngine::new(&owner, Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),

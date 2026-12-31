@@ -1,4 +1,3 @@
 //! Container-query selection and evaluation (container_query_evaluator.cc)
-//! live in `style_resolve::container_query_evaluator`, below the
-//! StyleResolver and ElementRuleCollector that read them.
-pub(crate) use style_resolve::container_query_evaluator::*;
+//! share the rule collection layer with ElementRuleCollector.
+pub(crate) use style_match::container_query_evaluator::*;

@@ -36,12 +36,10 @@ impl MarkupSanitizationHost for BrowserMarkupSanitizationHost {
         // ordinary shaping without I/O.
         let environment = Arc::new(FrameEnvironment {
             font_queries: None,
-            font_engine: Some(fonts.clone()),
+            font_engine: Some(fonts),
             ..environment
         });
-        // StyleEngine::StyleEngine creates the Document's CSSFontSelector
-        // over the staging FontCache.
-        let style = style::StyleEngine::WithFontEngine(document, fonts);
+        let style = style::StyleEngine::new(document, Default::default());
         Box::new(StagingLifecycle {
             style: RefCell::new(style),
             layout: LayoutEngine::new(&crate::CreateLayoutRegistry()),
@@ -113,6 +111,14 @@ impl MarkupSanitizationLifecycle for StagingLifecycle {
                 style::media_queries::web_preferences::PointerDeviceSettings::default(),
             );
             let mut style = self.style.borrow_mut();
+            // First mutable access to this staging document. Attach its own
+            // FontCache before the first style query, as in the Page lifecycle.
+            if let Some(fonts) = &self.environment.font_engine {
+                let _ = style.Apply(
+                    document,
+                    style::mutation::StyleMutation::AttachFontEngine(fonts.clone()),
+                );
+            }
             // LayoutTheme's metrics and the frame's MediaValues; the staging
             // document runs no script (MediaValues::CalculateScripting).
             let _ = style.Apply(

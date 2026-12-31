@@ -371,11 +371,7 @@ impl KeyframesRules {
                 CascadeOrigin::kAuthor => scopes.get(sheet_index).copied().flatten(),
                 _ => None,
             };
-            let Some(rules) = engine
-                .translated_rule_sets
-                .get(&(sheet.Identity(), sheet.Revision()))
-                .cloned()
-            else {
+            let Some(rules) = engine.rule_set_cache.ActiveRules().RuleSetForSheet(sheet).cloned() else {
                 continue;
             };
             if rules.KeyframesRules().is_empty() {
@@ -758,7 +754,7 @@ fn CalculateTransitionUpdate(
     transition_data: Option<&CSSTransitionData>,
 ) -> ElementCSSTransitionUpdate {
     use crate::css_property_names::{RegisteredPropertyName, ResolveCSSPropertyID};
-    use crate::properties::longhand_dispatch::ResolvePhysical;
+    use style_model::properties::css_direction_aware_resolver::ResolvePhysical;
     let writing_direction = after.GetWritingDirection();
     let animated = document.AnimationStyles(node_id);
     let mut properties = Vec::new();

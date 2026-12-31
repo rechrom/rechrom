@@ -4,6 +4,41 @@
 //! ElementRuleCollector, StyleCascade).
 #![allow(non_snake_case)]
 use super::*;
+use style_resolve::style_resolver::{
+    engine::StyleResolutionResult, BaseStyleInputs, RuleMatchingInputs, StyleResolverInputs,
+};
+
+impl ResolverRuleSets {
+    /// Bind the same active UA and author owners for every StyleRequest,
+    /// including uncached parts. Each caller supplies its own parent and
+    /// live collaborators and consumes the builder before committing it.
+    pub(super) fn ResolveStyle<'a>(
+        &self,
+        engine: &dyn IStyleResolverEngine,
+        matching: &'a dyn IStyleRuleMatchingEngine,
+        state: &'a style_resolve::style_resolver::DocumentResolverState,
+        document: &'a Document,
+        element_index: usize,
+        media: &'a MediaValuesCachedData,
+        parent: Option<Persistent<ComputedStyle>>,
+        collaborators: StyleResolverInputs<'a>,
+    ) -> StyleResolutionResult {
+        let inputs = BaseStyleInputs {
+            matching: RuleMatchingInputs {
+                document,
+                element_index,
+                media,
+                html_user_agent_rules: self.html_user_agent.clone(),
+                svg_user_agent_rules: self.svg_user_agent.clone(),
+                mathml_user_agent_rules: self.mathml_user_agent.clone(),
+                author_rule_sets: self.author.clone(),
+            },
+            parent,
+            collaborators,
+        };
+        state.Resolve(inputs, engine, matching)
+    }
+}
 
 /// The retained parsed MediaQuerySet of an owner media condition (Blink
 /// keeps it on the owner's MediaQuerySet). Looked up by borrow first: a
@@ -140,7 +175,7 @@ pub(super) fn ConsumeMatchedRuleCollection(
     sheets: &[(&CSSStyleSheet, CascadeOrigin)],
     rule_sets_consulted: usize,
     _tree_scope_root: Option<usize>,
-    collection: style_resolve::element_rule_collector::RuleMatchCollection,
+    collection: style_match::element_rule_collector::RuleMatchCollection,
     direct_rules: &mut Vec<MatchedRule>,
     serialization_declarations: &mut Vec<
         crate::serialization_style_query::SerializationDeclaration,
@@ -600,66 +635,6 @@ pub(super) fn ResolveSVGMarkerLengths(
     Ok(updates)
 }
 
-pub(super) fn ApplyTextControlInnerEditorCustomStyle(
-    document: &Document,
-    element: usize,
-    builder: &mut ComputedStyleBuilder,
-) {
-    let Some(host) = document.TextControlInnerEditorHost(element) else {
-        return;
-    };
-    let host_node = document.Node(host);
-    let read_only = host_node.FindAttribute("disabled").is_some()
-        || host_node.FindAttribute("readonly").is_some();
-    builder.SetUserSelect(EUserSelect::kText);
-    builder.SetUserModify(if read_only {
-        EUserModify::kReadOnly
-    } else {
-        EUserModify::kReadWritePlaintextOnly
-    });
-    builder.SetDisplay(EDisplay::kBlock);
-    builder.SetShouldIgnoreOverflowPropertyForInlineBlockBaseline();
-    if !host_node.IsElement("textarea", DOMNamespace::kHTML) {
-        builder.SetHasLineIfEmpty(true);
-        builder.SetWhiteSpace(EWhiteSpace::kPre);
-        builder.SetOverflowWrap(EOverflowWrap::kNormal);
-        builder.SetOverflowX(EOverflow::kScroll);
-        builder.SetOverflowY(EOverflow::kScroll);
-        builder.SetScrollbarWidth(EScrollbarWidth::kNone);
-        builder.SetDisplay(EDisplay::kFlowRoot);
-    }
-    // cpp: TextControlInnerEditorElement::CustomStyleForLayoutObject. The
-    // custom style installs user-modify after normal resolver adjustment, so
-    // Chromium explicitly reapplies its editing-only white-space adjustment.
-    style_resolve::style_adjuster::AdjustStyleForEditingValues(builder);
-    builder.SetOpacity(if document.TextControlInnerEditorIsVisible(element) {
-        1.0
-    } else {
-        0.0
-    });
-}
-
-// cpp: text_control_inner_elements.cc:50-71 EditingViewPortElement::
-// CustomStyleForLayoutObject: the text field's editing view port (inheriting
-// from its shadow host, see the recalc parent) fills the decoration
-// container's free inline space and is never editable itself. The host's
-// applied text decorations reach it through that inherited parent.
-pub(super) fn ApplyEditingViewPortCustomStyle(
-    document: &Document,
-    element: usize,
-    builder: &mut ComputedStyleBuilder,
-) {
-    if document.TextControlEditingViewportHost(element).is_none() {
-        return;
-    }
-    builder.SetFlexGrow(1.0);
-    builder.SetMinWidth(&foundation::Length::Fixed(0.0));
-    builder.SetMinHeight(&foundation::Length::Fixed(0.0));
-    builder.SetDisplay(EDisplay::kBlock);
-    builder.SetDirection(foundation::TextDirection::kLtr);
-    builder.SetUserModify(EUserModify::kReadOnly);
-}
-
 /// The slot of CollectRules' per-origin RuleSet input lists for `origin`:
 /// StyleResolver::MatchUARules, MatchUserRules and MatchAuthorRules
 /// (style_resolver.cc:715-879) each match one origin's sheets.
@@ -809,22 +784,22 @@ impl DocumentStyleEngine {
                 };
             self.translated_rule_shadow_stats.elements_probed += 1;
             let pseudo_request = match pseudo {
-                None => style_resolve::element_rule_collector::StyleRequest::Element(),
+                None => style_match::element_rule_collector::StyleRequest::Element(),
                 Some(PseudoStyleKind::BeforeMarker) => {
-                    style_resolve::element_rule_collector::StyleRequest::NestedPseudo(
+                    style_match::element_rule_collector::StyleRequest::NestedPseudo(
                         PseudoId::kPseudoIdBefore,
                         PseudoId::kPseudoIdMarker,
                     )
                 }
                 Some(PseudoStyleKind::AfterMarker) => {
-                    style_resolve::element_rule_collector::StyleRequest::NestedPseudo(
+                    style_match::element_rule_collector::StyleRequest::NestedPseudo(
                         PseudoId::kPseudoIdAfter,
                         PseudoId::kPseudoIdMarker,
                     )
                 }
                 // PseudoElement::CustomStyleForLayoutObject requests
                 // GetPseudoIdForStyling (pseudo_element.cc:380-397).
-                Some(pseudo) => style_resolve::element_rule_collector::StyleRequest::Pseudo(
+                Some(pseudo) => style_match::element_rule_collector::StyleRequest::Pseudo(
                     pseudo.StylingId(),
                     None,
                 ),
@@ -854,7 +829,7 @@ impl DocumentStyleEngine {
                 let Some(expected_mode) = expected_mode else {
                     continue;
                 };
-                let Some(rule_set) = self.translated_rule_sets.get(&key) else {
+                let Some(rule_set) = self.rule_set_cache.ActiveRules().RuleSetForSheet(sheet) else {
                     continue;
                 };
                 if typed.contents.ParserContext().Mode() != expected_mode {
@@ -877,7 +852,7 @@ impl DocumentStyleEngine {
                 let Some(slot) = CollectRulesOriginSlot(origin) else {
                     continue;
                 };
-                origin_inputs[slot].push(style_resolve::element_rule_collector::RuleSetInput {
+                origin_inputs[slot].push(style_match::element_rule_collector::RuleSetInput {
                     sheet_index,
                     rule_set: rule_set.clone(),
                     implicit_scope_trigger: ImplicitScopeTriggerForRuleSet(
@@ -912,7 +887,8 @@ impl DocumentStyleEngine {
                 let inputs = &origin_inputs[CollectRulesOriginSlot(origin)
                     .expect("UA, user and author origins have input lists")];
                 let collection =
-                    style_resolve::element_rule_collector::CollectRuleMatchesIntoWithPurpose(
+                    style_match::element_rule_collector::CollectRuleMatchesInto(
+                        self.matching.as_ref(),
                         inputs,
                         document,
                         index,
@@ -952,7 +928,7 @@ impl DocumentStyleEngine {
                 // exportparts map is applied before entering the next outer
                 // TreeScope; absent maps terminate exposure.
                 let part_rule_scopes = pseudo.is_none().then(|| {
-                    style_resolve::element_rule_collector::PartRuleScopes(document, index)
+                    style_match::element_rule_collector::PartRuleScopes(document, index)
                 });
                 let current_part_names = part_rule_scopes
                     .as_ref()
@@ -961,13 +937,13 @@ impl DocumentStyleEngine {
 
                 let mut collect_scope = |
                     scope_root: usize,
-                    pass: style_resolve::element_rule_collector::ShadowRulePass,
+                    pass: style_match::element_rule_collector::ShadowRulePass,
                 | {
                     let scope_sheets = scoped_sheets
                         .get(&scope_root)
                         .map_or(&[][..], Vec::as_slice);
                     let mut inputs =
-                        Vec::<style_resolve::element_rule_collector::RuleSetInput>::new();
+                        Vec::<style_match::element_rule_collector::RuleSetInput>::new();
                     for (sheet_index, &(sheet, origin)) in scope_sheets.iter().enumerate() {
                         if origin != CascadeOrigin::kAuthor
                             || !sheet.owner_media_conditions.iter().all(|condition| {
@@ -984,14 +960,14 @@ impl DocumentStyleEngine {
                         let key = (sheet.Identity(), sheet.Revision());
                         let (Some(typed), Some(rule_set)) = (
                             self.typed_sheets.get(&key),
-                            self.translated_rule_sets.get(&key),
+                            self.rule_set_cache.ActiveRules().RuleSetForSheet(sheet),
                         ) else {
                             continue;
                         };
                         if typed.contents.ParserContext().Mode() != DocumentParserMode(document) {
                             continue;
                         }
-                        inputs.push(style_resolve::element_rule_collector::RuleSetInput {
+                        inputs.push(style_match::element_rule_collector::RuleSetInput {
                             sheet_index,
                             rule_set: rule_set.clone(),
                             implicit_scope_trigger: ImplicitScopeTriggerForRuleSet(
@@ -1003,7 +979,8 @@ impl DocumentStyleEngine {
                         });
                     }
                     let collection =
-                        style_resolve::element_rule_collector::CollectShadowRuleMatchesIntoWithPurpose(
+                        style_match::element_rule_collector::CollectShadowRuleMatchesInto(
+                            self.matching.as_ref(),
                             &inputs,
                             document,
                             shadow_matching_index,
@@ -1012,14 +989,14 @@ impl DocumentStyleEngine {
                             &pass,
                             Some(&container_runtime),
                             &mut cascade_result,
-                    for_serialization,
+                            for_serialization,
                             Some(&self.rule_set_input_preparations),
                         );
                     ConsumeMatchedRuleCollection(
                         &mut self.translated_rule_shadow_stats,
                         scope_sheets,
                         inputs.len(),
-                        Some(if matches!(pass, style_resolve::element_rule_collector::ShadowRulePass::ElementScope(_)) {
+                        Some(if matches!(pass, style_match::element_rule_collector::ShadowRulePass::ElementScope(_)) {
                             document.TreeScopeRoot(shadow_matching_index)
                         } else {
                             scope_root
@@ -1035,7 +1012,7 @@ impl DocumentStyleEngine {
                     if let Some(shadow_root) = document.ShadowRoot(index) {
                         collect_scope(
                             shadow_root,
-                            style_resolve::element_rule_collector::ShadowRulePass::Host,
+                            style_match::element_rule_collector::ShadowRulePass::Host,
                         );
                     }
                 }
@@ -1057,7 +1034,7 @@ impl DocumentStyleEngine {
                 for scope_root in slot_scopes.into_iter().rev() {
                     collect_scope(
                         scope_root,
-                        style_resolve::element_rule_collector::ShadowRulePass::Slotted,
+                        style_match::element_rule_collector::ShadowRulePass::Slotted,
                     );
                 }
 
@@ -1066,7 +1043,7 @@ impl DocumentStyleEngine {
                         .TreeScopeRoot(document.CorrespondingSVGElement(index).unwrap_or(index));
                     collect_scope(
                         element_scope,
-                        style_resolve::element_rule_collector::ShadowRulePass::ElementScope(
+                        style_match::element_rule_collector::ShadowRulePass::ElementScope(
                             document
                                 .IsInShadowTree(index)
                                 .then(|| current_part_names.clone())
@@ -1077,7 +1054,7 @@ impl DocumentStyleEngine {
                     for (scope_root, names) in part_rule_scopes.into_iter().flatten() {
                         collect_scope(
                             scope_root,
-                            style_resolve::element_rule_collector::ShadowRulePass::Part(names),
+                            style_match::element_rule_collector::ShadowRulePass::Part(names),
                         );
                     }
                 }
@@ -1086,7 +1063,8 @@ impl DocumentStyleEngine {
                     let inputs = &origin_inputs[CollectRulesOriginSlot(CascadeOrigin::kAuthor)
                         .expect("author origin has an input list")];
                     let collection =
-                        style_resolve::element_rule_collector::CollectRuleMatchesIntoWithPurpose(
+                        style_match::element_rule_collector::CollectRuleMatchesInto(
+                            self.matching.as_ref(),
                             inputs,
                             document,
                             index,
@@ -1095,7 +1073,7 @@ impl DocumentStyleEngine {
                             &pseudo_request,
                             Some(&container_runtime),
                             &mut cascade_result,
-                    for_serialization,
+                            for_serialization,
                             Some(&self.rule_set_input_preparations),
                         );
                     ConsumeMatchedRuleCollection(
@@ -1201,11 +1179,9 @@ impl DocumentStyleEngine {
         collaborators.root_style = root;
         collaborators.rule_collections = Some(rule_collections.clone());
         collaborators.resolver_batch = Some(resolver_batch.clone());
-        collaborators.declarations = Some(self.declarations.clone());
         collaborators.vtt_style_sheets = Some(self.vtt_style_sheets.clone());
         collaborators.property_registry = Some(&self.property_registry);
         collaborators.font_metrics = self.font_selector.Resolver();
-        collaborators.matched_properties_cache = Some(self.matched_properties_cache.clone());
         collaborators.selectors = Some(self.selectors.clone());
         collaborators.selector_backend = Some(
             self.selectors
@@ -1215,21 +1191,15 @@ impl DocumentStyleEngine {
         collaborators.interaction = self.selectors.borrow().interaction;
         collaborators.color_scheme_settings = self.color_scheme_settings;
         collaborators.system_colors = self.system_colors;
-        let output =crate::resolver::style_resolver::StyleResolver::ResolveStyleBuilderForElement(
-            crate::resolver::style_resolver::BaseStyleInputs {
-                matching:
-                    crate::resolver::style_resolver::RuleMatchingInputs {
-                        document,
-                        element_index: pseudo,
-                        media,
-                        html_user_agent_rules: rule_sets.html_user_agent.clone(),
-                        svg_user_agent_rules: rule_sets.svg_user_agent.clone(),
-                        mathml_user_agent_rules: rule_sets.mathml_user_agent.clone(),
-                        author_rule_sets: rule_sets.author.clone(),
-                    },
-                parent: Some(parent),
-                collaborators,
-            },
+        let output = rule_sets.ResolveStyle(
+            self.resolver.as_ref(),
+            self.matching.as_ref(),
+            &self.resolver_state,
+            document,
+            pseudo,
+            media,
+            Some(parent),
+            collaborators,
         )
         .map_err(|_| DocumentStyleError::Unsupported("overscroll pseudo style resolver"))?;
         self.text_link_colors.Merge(&output.metrics);
@@ -1383,7 +1353,6 @@ impl DocumentStyleEngine {
             );
         collaborators.rule_collections = Some(rule_collections.clone());
         collaborators.resolver_batch = Some(resolver_batch.clone());
-        collaborators.declarations = Some(self.declarations.clone());
         collaborators.vtt_style_sheets = Some(self.vtt_style_sheets.clone());
         collaborators.html_quirks_user_agent_rules = rule_sets.html_quirks_user_agent.clone();
         collaborators.forced_colors_user_agent_rules = rule_sets.forced_colors_user_agent.clone();
@@ -1464,7 +1433,6 @@ impl DocumentStyleEngine {
         drop(interpolation_trace);
         collaborators.animations = animation_interpolations.as_ref();
         collaborators.transitions = transition_interpolations.as_ref();
-        collaborators.matched_properties_cache = Some(self.matched_properties_cache.clone());
         collaborators.selectors = Some(self.selectors.clone());
         collaborators.selector_backend = Some(selector_backend);
         collaborators.interaction = self.selectors.borrow().interaction;
@@ -1474,21 +1442,15 @@ impl DocumentStyleEngine {
         // output, so the parent span's remaining self time is attributable.
         let resolver_trace =
             browser_tracing::span("style_resolve", "StyleEngine.PseudoStyleResolver");
-        let resolved = crate::resolver::style_resolver::StyleResolver::ResolveStyleBuilderForElement(
-            crate::resolver::style_resolver::BaseStyleInputs {
-                matching:
-                    crate::resolver::style_resolver::RuleMatchingInputs {
-                        document,
-                        element_index: index,
-                        media,
-                        html_user_agent_rules: rule_sets.html_user_agent.clone(),
-                        svg_user_agent_rules: rule_sets.svg_user_agent.clone(),
-                        mathml_user_agent_rules: rule_sets.mathml_user_agent.clone(),
-                        author_rule_sets: rule_sets.author.clone(),
-                    },
-                parent: Some(parent_handle),
-                collaborators,
-            },
+        let resolved = rule_sets.ResolveStyle(
+            self.resolver.as_ref(),
+            self.matching.as_ref(),
+            &self.resolver_state,
+            document,
+            index,
+            media,
+            Some(parent_handle),
+            collaborators,
         );
         drop(resolver_trace);
         let result = match resolved {
@@ -1914,7 +1876,6 @@ impl DocumentStyleEngine {
                 crate::resolver::style_resolver::StyleResolverInputs::ordinary(root_font_size);
             collaborators.rule_collections = Some(rule_collections);
             collaborators.resolver_batch = Some(resolver_batch);
-            collaborators.declarations = Some(self.declarations.clone());
             collaborators.vtt_style_sheets = Some(self.vtt_style_sheets.clone());
             collaborators.html_quirks_user_agent_rules = rule_sets.html_quirks_user_agent.clone();
             collaborators.forced_colors_user_agent_rules = rule_sets.forced_colors_user_agent.clone();
@@ -1943,24 +1904,18 @@ impl DocumentStyleEngine {
             collaborators.property_registry = Some(&self.property_registry);
             collaborators.function_registry = function_registry.first().map(Rc::as_ref);
             collaborators.font_metrics = self.font_selector.Resolver();
-            collaborators.matched_properties_cache = Some(self.matched_properties_cache.clone());
             collaborators.selectors = Some(self.selectors.clone());
             collaborators.selector_backend = Some(selector_backend);
             collaborators.interaction = self.selectors.borrow().interaction;
-            let output = crate::resolver::style_resolver::StyleResolver::ResolveStyleBuilderForElement(
-                crate::resolver::style_resolver::BaseStyleInputs {
-                    matching: crate::resolver::style_resolver::RuleMatchingInputs {
-                        document,
-                        element_index: element,
-                        media,
-                        html_user_agent_rules: rule_sets.html_user_agent.clone(),
-                        svg_user_agent_rules: rule_sets.svg_user_agent.clone(),
-                        mathml_user_agent_rules: rule_sets.mathml_user_agent.clone(),
-                        author_rule_sets: rule_sets.author.clone(),
-                    },
-                    parent: Some(source_style),
-                    collaborators,
-                },
+            let output = rule_sets.ResolveStyle(
+                self.resolver.as_ref(),
+                self.matching.as_ref(),
+                &self.resolver_state,
+                document,
+                element,
+                media,
+                Some(source_style),
+                collaborators,
             )
             .map_err(|_| DocumentStyleError::Unsupported("scrollbar-part-style-resolution"))?;
             self.text_link_colors.Merge(&output.metrics);

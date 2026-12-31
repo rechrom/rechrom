@@ -64,7 +64,7 @@ fn shared_selector_owner_reuses_handles_after_growth_mutation_and_interaction() 
          main:has(> .item:hover){padding-right:3px}\
          .item:first-child{margin-left:4px}\
          main:has(> .changed){padding-left:3px}\
-         </style><main id=root><div id=first class=item></div>\
+         </style><main id=root><div id=first class=item tabindex=0></div>\
          <div id=second class=item></div></main>\
          <aside id=unrelated><p>stable</p><p>stable</p><p>stable</p></aside>",
     );
@@ -73,7 +73,7 @@ fn shared_selector_owner_reuses_handles_after_growth_mutation_and_interaction() 
     let second = node(&owner, "second");
     let first_id = owner.GetDocument().ElementHandle(first).unwrap();
     let second_id = owner.GetDocument().ElementHandle(second).unwrap();
-    let mut engine = DocumentStyleEngine::new(&owner);
+    let mut engine = DocumentStyleEngine::new(&owner, Default::default());
     update(&mut engine, &mut owner);
     assert!(
         engine
@@ -112,6 +112,9 @@ fn shared_selector_owner_reuses_handles_after_growth_mutation_and_interaction() 
 
     // A fresh backend must see both changed interaction and cached-id input.
     attribute(&mut owner, first, "id", "marked");
+    // No FocusController in this fixture. Element::SetFocused (element.cc:8615)
+    // stores the DOM focus flag before publishing the interaction snapshot.
+    owner.GetDocumentMut().StoreElementFocused(first, true);
     engine
         .SetUserInteractionState(
             &mut owner,
@@ -127,6 +130,7 @@ fn shared_selector_owner_reuses_handles_after_growth_mutation_and_interaction() 
     assert_eq!(style(&owner, first).Height().Pixels(), 9.0);
     assert_eq!(style(&owner, second).Height().Pixels(), 7.0);
 
+    owner.GetDocumentMut().StoreElementFocused(first, false);
     owner.GetDocumentMut().Remove(first);
     owner.GetDocumentMut().AppendChild(root, first);
     engine
@@ -183,12 +187,39 @@ fn shared_selector_sessions_refresh_scope_and_shadow_tree_state() {
     let target = node(&owner, "target");
     let outside = node(&owner, "outside");
     let host = node(&owner, "host");
-    let mut engine = DocumentStyleEngine::new(&owner);
+    struct RetrySheets(Cell<bool>);
+    impl IActiveStyleSheetsEngine for RetrySheets {
+        fn CollectActiveStyleSheets(
+            &self,
+            context: &mut ActiveStyleSheetsContext<'_>,
+        ) -> Result<(), StyleSheetError> {
+            ActiveStyleSheetsEngine.CollectActiveStyleSheets(context)?;
+            if self.0.replace(false) {
+                return Err(StyleSheetError::Unsupported("reject pending sheets"));
+            }
+            Ok(())
+        }
+    }
+    let collection = Rc::new(RetrySheets(Cell::new(false)));
+    let mut engine = DocumentStyleEngine::new(
+        &owner,
+        StyleComponents {
+            style_sheets: Rc::new(StyleSheetEngine::new(
+                collection.clone(),
+                Rc::new(RuleSetSynchronizationEngine),
+            )),
+            ..Default::default()
+        },
+    );
     update(&mut engine, &mut owner);
     assert_eq!(style(&owner, target).Width().Pixels(), 9.0);
+    let first_sheets = engine.active_sheets.clone();
+    let first_scopes = engine.active_sheet_scopes.clone();
 
     attribute(&mut owner, root, "class", "inactive");
     update(&mut engine, &mut owner);
+    assert!(Arc::ptr_eq(&first_sheets, &engine.active_sheets));
+    assert!(Arc::ptr_eq(&first_scopes, &engine.active_sheet_scopes));
     assert_eq!(style(&owner, target).Width().Pixels(), 1.0);
     attribute(&mut owner, root, "class", "active");
     update(&mut engine, &mut owner);
@@ -226,11 +257,36 @@ fn shared_selector_sessions_refresh_scope_and_shadow_tree_state() {
     );
     assert_eq!(owner.GetDocument().TreeScopeRoot(target), shadow);
     assert_eq!(style(&owner, target).Width().Pixels(), 27.0);
+    assert!(Rc::ptr_eq(&first_sheets[0].0, &engine.active_sheets[0].0));
+    let committed = engine.active_sheets.clone();
+    let scopes = engine.active_sheet_scopes.clone();
+    let revision = engine.sheet_revision;
+    let old_shadow_sheet = &committed[1].0;
+    let old_rules = Rc::downgrade(engine.rule_set_cache.ActiveRules().RuleSetForSheet(old_shadow_sheet).unwrap());
     owner
         .GetDocumentMut()
         .SetTextContent(shadow_style, ".item{width:31px}".into());
+    // A failed collection must leave the old scope list and rule baseline
+    // available for the next attempt, even after CSSOM has been synchronized.
+    collection.0.set(true);
+    assert!(matches!(
+        engine.UpdateWith(&mut owner, &media(), &[]),
+        Err(DocumentStyleError::Unsupported("reject pending sheets"))
+    ));
+    assert!(Arc::ptr_eq(&committed, &engine.active_sheets));
+    assert!(Arc::ptr_eq(&scopes, &engine.active_sheet_scopes));
+    assert_eq!(engine.sheet_revision, revision);
+    assert!(Rc::ptr_eq(
+        &old_rules.upgrade().unwrap(),
+        engine.rule_set_cache.ActiveRules().RuleSetForSheet(old_shadow_sheet).unwrap(),
+    ));
+    assert_eq!(style(&owner, target).Width().Pixels(), 27.0);
     update(&mut engine, &mut owner);
+    assert!(!Arc::ptr_eq(&committed, &engine.active_sheets));
+    assert!(Rc::ptr_eq(&committed[0].0, &engine.active_sheets[0].0));
+    assert!(!Rc::ptr_eq(&committed[1].0, &engine.active_sheets[1].0));
     assert_eq!(style(&owner, target).Width().Pixels(), 31.0);
+    assert!(old_rules.upgrade().is_none(), "stale shadow rules survived the diff");
     owner.GetDocumentMut().AppendChild(root, target);
     update(&mut engine, &mut owner);
     assert_eq!(style(&owner, target).Width().Pixels(), 9.0);
@@ -293,7 +349,7 @@ fn canonical_candidate_signatures_preserve_cascade_and_diagnostic_fallbacks() {
     let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><style>#target{width:20px}.hit{width:10px}.never .hit{height:5px}</style><main id=root><div id=target class=hit></div></main>");
     let target = node(&owner, "target");
     let root = node(&owner, "root");
-    let mut engine = DocumentStyleEngine::new(&owner);
+    let mut engine = DocumentStyleEngine::new(&owner, Default::default());
     update(&mut engine, &mut owner);
     assert!(engine.matches[&target].complete);
     assert_eq!(style(&owner, target).Width().Pixels(), 20.);
@@ -334,7 +390,7 @@ fn canonical_candidate_signatures_preserve_cascade_and_diagnostic_fallbacks() {
         ));
         let rules = node(&changing, "rules");
         let empty = node(&changing, "empty");
-        let mut changing_engine = DocumentStyleEngine::new(&changing);
+        let mut changing_engine = DocumentStyleEngine::new(&changing, Default::default());
         update(&mut changing_engine, &mut changing);
         assert!(!changing_engine.matches[&empty].complete, "{global}");
         assert!(changing_engine.matches[&empty].values.is_empty());

@@ -1,0 +1,12 @@
+[package]
+name = "style_rule_set_sync"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+cssom = { path = "../../../dom/cssom" }
+dom = { package = "dom_node", path = "../../../dom/dom_node" }
+foundation = { path = "../../../base/foundation" }
+style_model = { path = "../../style_model" }
+style_parser = { path = "../../style_parser" }
+style_sheets = { path = "../../style_sheets" }

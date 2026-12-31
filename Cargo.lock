@@ -1091,7 +1091,7 @@ dependencies = [
 name = "document_image"
 version = "0.0.1"
 dependencies = [
- "cssom",
+ "animation",
  "dom",
  "foundation",
  "gfx",
@@ -5588,16 +5588,119 @@ dependencies = [
  "layout_style",
  "layout_style_paint",
  "paint_input_types",
+ "style_computed_declaration",
  "style_invalidation",
+ "style_invalidation_engine",
  "style_match",
  "style_model",
  "style_parser",
  "style_recalc",
  "style_resolve",
+ "style_sheet_engine",
  "style_sheets",
  "style_values",
+ "style_variables",
  "url",
  "weborigin",
+]
+
+[[package]]
+name = "style_active_sheets"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "cssom",
+ "dom_node",
+ "style_model",
+]
+
+[[package]]
+name = "style_adjuster"
+version = "0.0.1"
+dependencies = [
+ "dom_node",
+ "font_engine",
+ "foundation",
+ "layout_style",
+ "style_computed",
+ "style_control_appearance",
+ "style_model",
+ "style_values",
+]
+
+[[package]]
+name = "style_builder"
+version = "0.0.1"
+dependencies = [
+ "dom_node",
+ "font_engine",
+ "foundation",
+ "gfx",
+ "layout_style",
+ "style_computed",
+ "style_model",
+ "style_parser",
+ "style_values",
+ "text_break",
+ "url",
+]
+
+[[package]]
+name = "style_cascade"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "cssom",
+ "dom_node",
+ "font_engine",
+ "foundation",
+ "gfx",
+ "layout_style",
+ "layout_style_paint",
+ "paint_input_types",
+ "style_builder",
+ "style_computed",
+ "style_match",
+ "style_model",
+ "style_parser",
+ "style_sheets",
+ "style_values",
+ "style_variables",
+]
+
+[[package]]
+name = "style_computed"
+version = "0.0.1"
+dependencies = [
+ "dom_node",
+ "font_engine",
+ "foundation",
+ "layout_style",
+ "style_values",
+]
+
+[[package]]
+name = "style_computed_declaration"
+version = "0.0.1"
+dependencies = [
+ "font_engine",
+ "foundation",
+ "gfx",
+ "layout_style",
+ "style_model",
+ "style_parser",
+ "style_values",
+]
+
+[[package]]
+name = "style_control_appearance"
+version = "0.0.1"
+dependencies = [
+ "dom_node",
+ "foundation",
+ "layout_style",
+ "style_computed",
+ "style_values",
 ]
 
 [[package]]
@@ -5613,6 +5716,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "style_invalidation_engine"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "cssom",
+ "dom_node",
+ "foundation",
+ "layout_style",
+ "style_invalidation",
+ "style_invalidation_traversal",
+ "style_match",
+ "style_model",
+ "style_parser",
+ "style_rule_set_invalidation",
+ "style_sheets",
+]
+
+[[package]]
+name = "style_invalidation_traversal"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "dom_node",
+ "foundation",
+ "layout_style",
+ "style_invalidation",
+]
+
+[[package]]
 name = "style_match"
 version = "0.0.1"
 dependencies = [
@@ -5621,11 +5753,14 @@ dependencies = [
  "dom_node",
  "dom_values",
  "foundation",
+ "html_parser",
  "layout_style",
  "memory_allocator",
  "style_model",
  "style_parser",
  "style_sheets",
+ "style_values",
+ "style_variables",
 ]
 
 [[package]]
@@ -5659,7 +5794,9 @@ dependencies = [
 name = "style_recalc"
 version = "0.0.1"
 dependencies = [
+ "dom_node",
  "layout_style",
+ "style_invalidation",
 ]
 
 [[package]]
@@ -5671,19 +5808,59 @@ dependencies = [
  "dom_node",
  "font_engine",
  "foundation",
- "gfx",
  "html_parser",
  "layout_style",
  "layout_style_paint",
  "memory_allocator",
- "paint_input_types",
+ "style_adjuster",
+ "style_builder",
+ "style_cascade",
+ "style_computed",
  "style_match",
  "style_model",
  "style_parser",
  "style_sheets",
  "style_values",
+ "style_variables",
  "text_break",
- "url",
+]
+
+[[package]]
+name = "style_rule_set_invalidation"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "cssom",
+ "dom_node",
+ "foundation",
+ "html_parser",
+ "layout_style",
+ "style_invalidation",
+ "style_match",
+ "style_model",
+ "style_parser",
+ "style_sheets",
+]
+
+[[package]]
+name = "style_rule_set_sync"
+version = "0.0.1"
+dependencies = [
+ "cssom",
+ "dom_node",
+ "foundation",
+ "style_model",
+ "style_parser",
+ "style_sheets",
+]
+
+[[package]]
+name = "style_sheet_engine"
+version = "0.0.1"
+dependencies = [
+ "dom_node",
+ "style_active_sheets",
+ "style_rule_set_sync",
 ]
 
 [[package]]
@@ -5710,6 +5887,19 @@ version = "0.0.1"
 dependencies = [
  "foundation",
  "gfx",
+]
+
+[[package]]
+name = "style_variables"
+version = "0.0.1"
+dependencies = [
+ "dom_node",
+ "foundation",
+ "layout_style",
+ "style_model",
+ "style_parser",
+ "style_sheets",
+ "style_values",
 ]
 
 [[package]]
