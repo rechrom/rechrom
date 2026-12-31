@@ -24,6 +24,7 @@ mod queries;
 mod scroll;
 
 use layout_base::box_fragment_builder::BoxFragmentBuilder;
+use layout_base::internal::layout_object_factory_set::ColumnBalancing;
 pub use layout_base::internal::layout_object_factory_set::IOutOfFlowLayoutEngine;
 use positioning::OutOfFlowLayoutPart;
 
@@ -32,6 +33,41 @@ pub struct OutOfFlowLayoutEngine;
 impl IOutOfFlowLayoutEngine for OutOfFlowLayoutEngine {
     fn PerformanceOwner(&self) -> &'static str {
         "out_of_flow"
+    }
+
+    fn HandleFragmentation(
+        &self,
+        builder: &mut BoxFragmentBuilder,
+        balancing: Option<&mut ColumnBalancing>,
+    ) {
+        let _trace = browser_tracing::span("layout", "out_of_flow.HandleFragmentation");
+        let Some(trial) = balancing else {
+            OutOfFlowLayoutPart::new(builder).HandleFragmentation();
+            return;
+        };
+
+        // Keep tentative descendants out of the builder until the multicol
+        // parent accepts the line. The part borrows both lists for this call.
+        let mut info = positioning::ColumnBalancingInfo::default();
+        for column in trial.columns.iter() {
+            builder.PropagateOOFFragmentainerDescendants(
+                column,
+                column.offset,
+                Default::default(),
+                trial.containing_block_adjustment,
+                std::ptr::null(),
+                std::ptr::null(),
+                &mut info.out_of_flow_fragmentainer_descendants,
+            );
+        }
+        let mut part = OutOfFlowLayoutPart::new(builder);
+        part.SetColumnBalancingInfo(&mut info, &mut trial.columns);
+        part.HandleFragmentation();
+        trial.additional_columns = info.num_new_columns;
+        trial.has_violating_break = info.has_violating_break;
+        trial.minimal_space_shortage = (info.minimal_space_shortage
+            > foundation::LayoutUnit::default())
+        .then_some(info.minimal_space_shortage);
     }
 
     // Blink core/layout/box_fragment_builder.cc:660-671

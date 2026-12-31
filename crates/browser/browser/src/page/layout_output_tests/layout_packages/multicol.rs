@@ -209,3 +209,71 @@ fn positioned_child_can_start_beyond_the_last_column() {
         assert_eq!(Arc::strong_count(&engine), 1);
     });
 }
+
+#[test]
+fn positioned_content_contributes_to_balancing_before_a_spanner() {
+    use layout::registry::{ColumnBalancing, IOutOfFlowLayoutEngine, OutOfFlowLayoutEngine};
+
+    #[derive(Default)]
+    struct Positioning {
+        trials: AtomicUsize,
+        committed: AtomicUsize,
+    }
+
+    impl IOutOfFlowLayoutEngine for Positioning {
+        fn PerformanceOwner(&self) -> &'static str {
+            OutOfFlowLayoutEngine.PerformanceOwner()
+        }
+        fn Run(&self, builder: &mut BoxFragmentBuilder) {
+            OutOfFlowLayoutEngine.Run(builder);
+        }
+        fn HandleFragmentation(
+            &self,
+            builder: &mut BoxFragmentBuilder,
+            balancing: Option<&mut ColumnBalancing>,
+        ) {
+            if let Some(trial) = balancing {
+                let published = builder.Children().len();
+                self.trials.fetch_add(1, Relaxed);
+                OutOfFlowLayoutEngine.HandleFragmentation(builder, Some(trial));
+                assert_eq!(builder.Children().len(), published);
+            } else {
+                self.committed.fetch_add(1, Relaxed);
+                OutOfFlowLayoutEngine.HandleFragmentation(builder, None);
+            }
+        }
+    }
+
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let service = Arc::new(Positioning::default());
+        let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
+            out_of_flow: Some(service.clone()),
+            ..Default::default()
+        });
+        let mut rendering = styled_engines();
+        rendering.initial.layout =
+            Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
+        drop(registry);
+        let mut page = Page::new(PageConfig::new(&context, 480., 300., rendering)).unwrap();
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>
+            body{margin:0}
+            #cols{width:220px;column-count:2;column-gap:20px}
+            #a{position:relative;height:20px} #b,#c{height:20px}
+            #abs{position:absolute;top:45px;left:5px;width:8px;height:6px}
+            #s{column-span:all;height:10px}
+            </style><div id=cols><div id=a><div id=abs></div></div><div id=b></div><div id=s></div><div id=c></div></div>"#,
+        ).unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        let rect = |name| geometry(&page.state, id(&page.state, name))[0];
+        let target = rect("abs");
+        assert_eq!((target.x, target.y), (125., 19.5));
+        assert_eq!(rect("s").y, 25.5);
+        assert_eq!(rect("c").y, 35.5);
+        assert!(service.trials.load(Relaxed) > 0);
+        assert!(service.committed.load(Relaxed) > 0);
+        drop(page);
+        assert_eq!(Arc::strong_count(&service), 1);
+    });
+}

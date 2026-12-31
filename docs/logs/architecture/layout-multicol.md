@@ -97,8 +97,9 @@ The test changes `overflow` to alter the formatting context on the
 resident box. A change from `display:flow-root` to `display:block`
 reattaches the box at `ComputedStyle::NeedsReattachLayoutTree`, so it
 cannot by itself establish delivery of the old box's style callback.
-The existing multicol integration suite covers that reattachment and
-the explicit error for an admitted spanner.
+The multicol integration suite now checks reattachment in both
+directions and verifies the [spanner geometry](layout-spanners.md).
+The historical omission matrix below predates that change.
 
 A separate Page host tested each cell below in a fresh process. It
 navigated twice and repeated the clean update on each successful path.
@@ -226,12 +227,8 @@ spanner work but drops the entire `column_content` library.
 
 ## Remaining work
 
-The existing limits on nested fragmentation, actual spanner layout,
-wrapped rows, gap decorations and column pseudo-elements remain.
+The existing limits on nested fragmentation, wrapped rows, gap
+decorations and column pseudo-elements remain.
 The private multicol break-token type is still unused, as reported by
-the compiler. The next direct construction to examine is
-[Block registration](../../../crates/layout/layout_algo_block/src/registration.rs).
-The facade always chooses this instance. Its ordinary, intrinsic and
-simplified paths need to share one host choice. Table rows and sections
-and the default column algorithm also use Block formatting primitives.
-Preserve their specific fragment types when changing that boundary.
+the compiler. The [Block package](layout-block.md) now shares one
+selection for ordinary layout, sizing and simplified layout.

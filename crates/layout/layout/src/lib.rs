@@ -103,7 +103,7 @@ pub mod registry {
             AnonymousLayoutBlockFactory, IAnonymousLayoutBlockFactory, ILayoutObjectFactory,
             IAnonymousLayoutObjectFactory, ICustomLayoutObjectEngine,
             IFieldsetLayoutEngine, IFlexLayoutEngine, IGridLayoutEngine, IInnerEditorLayout,
-            IInlineLayoutObjectEngine, IOutOfFlowLayoutEngine, ISvgLayoutTree, ITableLayoutObjectEngine,
+            ColumnBalancing, IInlineLayoutObjectEngine, IOutOfFlowLayoutEngine, ISvgLayoutTree, ITableLayoutObjectEngine,
             TextFragmentSelectionFacts,
             IFormLayoutEngine, IListLayoutEngine, IReplacedLayoutObjectFactory, ReplacedImageResourceFacts,
             LayoutObjectCreation, LayoutObjectFactory, LayoutObjectFactorySet,

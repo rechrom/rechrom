@@ -58,7 +58,9 @@ References are relative to
    `FragmentationContextChild`. On omission the check looks for positioned
    descendants or fragmented work. Anchor metadata alone does not require
    positioning.
-4. The service has a `Run` entry. The child's formatting algorithm owns
+4. The service uses `Run` for final sizing and
+   [`HandleFragmentation`](layout-spanners.md) during column layout.
+   The child's formatting algorithm owns
    the `Measure` and `Layout` pair. `absolute_utils.cc:650,829` and
    `out_of_flow_layout_part.cc:2819–2820` correspond to
    [absolute.rs](../../../crates/layout/out_of_flow/src/absolute.rs) and

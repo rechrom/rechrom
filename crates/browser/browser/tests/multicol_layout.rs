@@ -1,5 +1,4 @@
-//! UA button alignment must survive the canonical cascade and subsequent
-//! author/style mutations. Check both ComputedStyle and published geometry.
+//! Multicol geometry and fragmentation across layout and live style changes.
 mod support;
 use support::test_thread;
 
@@ -343,11 +342,6 @@ fn untranslated_column_branches_fail_explicitly() {
             ("column-wrap:wrap", ITEMS, "column wrapping"),
             (
                 "",
-                "<div style='column-span:all'>spanner</div>",
-                "column spanners",
-            ),
-            (
-                "",
                 "<div style='column-count:2'>nested</div>",
                 "nested fragmentation",
             ),
@@ -408,21 +402,65 @@ fn ordinary_list_content_keeps_ids_across_fragmentainers() {
 fn formatting_context_change_rechecks_real_spanner_candidates() {
     test_thread::run(|| {
         let _heap = foundation::LayoutHeapScope::new();
-        let mut page=fixture("", "<div id=fc style='display:flow-root'><div style='column-span:all;height:40px'></div></div>");
-        assert!(page.CurrentFrame().is_some());
-        let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            page.Evaluate(
-                "document.getElementById('fc').style.display='block'",
-                "test:spanner-admission",
-            )
-        }));
-        let payload = match failure {
-            Err(value) => value,
-            Ok(_) => panic!("real spanner silently accepted"),
-        };
-        let error = payload
-            .downcast_ref::<foundation::UnsupportedLayout>()
-            .expect("typed capability error");
-        assert!(error.to_string().contains("column spanners"), "{error}");
+        let mut page = fixture(
+            "",
+            "<div id=fc style='display:flow-root'><div id=span style='column-span:all;height:40px'></div></div>",
+        );
+        assert_eq!(item(&page, "span").1.width, 100.);
+        for (display, width, height) in [("block", 220., 40.), ("flow-root", 100., 20.)] {
+            assert!(page
+                .Evaluate(
+                    &format!("document.getElementById('fc').style.display='{display}'"),
+                    "test:spanner-admission",
+                )
+                .unwrap()
+                .Succeeded());
+            page.RunTask().unwrap();
+            assert_eq!(item(&page, "span").1.width, width);
+            assert_eq!(item(&page, "columns").1.height, height);
+        }
+    });
+}
+
+#[test]
+fn spanners_balance_the_preceding_line_and_resume_after_collapsed_margins() {
+    test_thread::run(|| {
+        let _heap = foundation::LayoutHeapScope::new();
+        let page = fixture(
+            "height:100px;column-fill:auto",
+            "<div class=item id=a></div><div class=item id=b></div>\
+             <div id=s style='column-span:all;height:10px;margin:4px 0 7px'></div>\
+             <div id=t style='column-span:all;width:80px;height:10px;margin:5px auto 3px'></div>\
+             <div class=item id=c></div><div class=item id=d></div>",
+        );
+        for (id, x, y, width) in [
+            ("a", 0., 0., 100.),
+            ("b", 120., 0., 100.),
+            ("s", 0., 24., 220.),
+            ("t", 70., 41., 80.),
+            ("c", 0., 54., 100.),
+            ("d", 0., 74., 100.),
+        ] {
+            let (offset, size) = item(&page, id);
+            assert_eq!(offset, Offset { x, y }, "{id}");
+            assert_eq!(size.width, width, "{id}");
+        }
+    });
+}
+
+#[test]
+fn leading_spanner_contributes_once_to_intrinsic_width() {
+    test_thread::run(|| {
+        let _heap = foundation::LayoutHeapScope::new();
+        let page = fixture(
+            "width:max-content",
+            "<div style='column-span:all;width:170px;height:10px'></div>\
+             <div class=item id=a style='width:40px'></div>\
+             <div class=item id=b style='width:40px'></div>",
+        );
+        assert_eq!(item(&page, "columns").1.width, 170.);
+        assert_eq!(item(&page, "columns").1.height, 30.);
+        assert_eq!(item(&page, "a").0, Offset { x: 0., y: 10. });
+        assert_eq!(item(&page, "b").0, Offset { x: 95., y: 10. });
     });
 }

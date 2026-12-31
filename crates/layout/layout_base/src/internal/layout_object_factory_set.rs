@@ -481,11 +481,31 @@ pub trait ICustomLayoutObjectEngine: ILayoutObjectFactory {
     fn CreateCustomChild(&self, child: &mut LayoutBox);
 }
 
-// Kept: embedder service for Blink OutOfFlowLayoutPart::Run.
-// The builder has its final size and anchor data. Child sizing and layout
+/// Trial fragments for one line and the feedback used to stretch it.
+/// The positioning service may add trial columns here. Only the multicol
+/// engine commits the accepted line to the real builder.
+/// Blink column_layout_algorithm.cc:1086-1131.
+#[derive(Default)]
+pub struct ColumnBalancing {
+    pub columns: crate::logical_fragment_link::LogicalFragmentLinkVector,
+    pub containing_block_adjustment: foundation::LayoutUnit,
+    pub additional_columns: u32,
+    pub minimal_space_shortage: Option<foundation::LayoutUnit>,
+    pub has_violating_break: bool,
+}
+
+// Kept: embedder service for Blink OutOfFlowLayoutPart.
+// Run receives the final size and anchor data. Child sizing and layout
 // still dispatch through the child's own algorithm.
 pub trait IOutOfFlowLayoutEngine: Send + Sync {
     fn PerformanceOwner(&self) -> &'static str;
+    /// Some supplies a trial column line. None finishes real descendants
+    /// before a spanner. Neither call requires the container's final size.
+    fn HandleFragmentation(
+        &self,
+        builder: &mut crate::box_fragment_builder::BoxFragmentBuilder,
+        balancing: Option<&mut ColumnBalancing>,
+    );
     fn Run(&self, builder: &mut crate::box_fragment_builder::BoxFragmentBuilder);
 }
 

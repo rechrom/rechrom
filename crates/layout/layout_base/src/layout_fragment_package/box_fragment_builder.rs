@@ -1433,6 +1433,29 @@ impl BoxFragmentBuilder {
         self.SetPageNameIfNeeded(page_name);
     }
 
+    // Blink column_layout_algorithm.cc:638-644,1086-1131. Leave ordinary
+    // candidates and size propagation for the final Run.
+    pub fn HandleColumnFragmentation(
+        &mut self,
+        balancing: Option<&mut crate::internal::layout_object_factory_set::ColumnBalancing>,
+    ) {
+        if balancing.is_none()
+            && !self.HasOutOfFlowFragmentainerDescendants()
+            && !self.HasMulticolsWithPendingOOFs()
+        {
+            return;
+        }
+        let container = unsafe { self.GetLayoutObject().as_ref() }
+            .expect("fragmented positioning requires a container");
+        if let Some(engine) = container.ObjectEngines().out_of_flow.as_deref() {
+            engine.HandleFragmentation(self, balancing);
+        } else {
+            std::panic::panic_any(crate::UnsupportedLayout::new(
+                "out-of-flow descendants require the out-of-flow package",
+            ));
+        }
+    }
+
     // cpp: layoutng_fragment_tree/box_fragment_builder.h:807-808
     // cpp: layoutng_fragment_tree/box_fragment_builder.cc:662-682
     pub fn HandleOofsAndSpecialDescendants(&mut self) {

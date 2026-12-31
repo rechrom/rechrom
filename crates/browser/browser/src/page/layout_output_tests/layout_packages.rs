@@ -340,6 +340,13 @@ fn out_of_flow_engine_receives_positioned_candidates() {
         fn PerformanceOwner(&self) -> &'static str {
             OutOfFlowLayoutEngine.PerformanceOwner()
         }
+        fn HandleFragmentation(
+            &self,
+            builder: &mut BoxFragmentBuilder,
+            balancing: Option<&mut layout::registry::ColumnBalancing>,
+        ) {
+            OutOfFlowLayoutEngine.HandleFragmentation(builder, balancing);
+        }
         fn Run(&self, builder: &mut BoxFragmentBuilder) {
             self.calls.fetch_add(1, Relaxed);
             let first = builder.Children().len();

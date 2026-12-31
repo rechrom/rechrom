@@ -4,48 +4,61 @@
 //
 // Source: Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15,
 // third_party/blink/renderer/core/layout/column_layout_algorithm.{cc,h}.
-// This translation admits a single, non-nested line of columns. Unsupported
+// This translation admits non-nested column lines separated by spanners. Unsupported
 // source branches are rejected explicitly, never replaced by ordinary blocks.
-use foundation::{kIndefiniteSize, HeapVector, LayoutUnit, Member, To, Traceable, UnsupportedLayout, Visitor};
-use style_values::{EColumnFill, EColumnWrap};
-use foundation::{Length, MinimumValueForLength};
+use foundation::{
+    kIndefiniteSize, HeapVector, LayoutUnit, Member, To, Traceable, UnsupportedLayout, Visitor,
+};
+use foundation::{IsParallelWritingMode, Length, MarginStrut, MinimumValueForLength};
 use layout_base::{
     block_break_token::BlockBreakToken,
     box_fragment_builder::BoxFragmentBuilder,
     internal::{
-        layout_algorithm_set::{BlockAlgorithm, BlockLayoutParams, BlockMeasureParams},
-        layout_alignment_utils::AlignBlockContent,
         block_node::BlockNode,
         break_appeal::{kBreakAppealPerfect, BreakAppeal},
+        column_spanner_path::ColumnSpannerPath,
         constraint_space::{AutoSizeBehavior, ConstraintSpace, FragmentationType},
         constraint_space_builder::ConstraintSpaceBuilder,
+        constraint_space_builder_style::MinMaxConstraintSpaceBuilder,
         fragmentation_utils::{
-            BlockSizeForFragmentation, CreateConstraintSpaceForFragmentainer,
-            CreateConstraintSpaceForFragmentainerDefault, UpdateMinimalSpaceShortage,
+            BlockSizeForFragmentation, ClampedToValidFragmentainerCapacity,
+            CreateConstraintSpaceForFragmentainer, CreateConstraintSpaceForFragmentainerDefault,
+            UpdateMinimalSpaceShortage,
         },
         layout_algorithm::{LayoutAlgorithm, LayoutAlgorithmParams},
+        layout_algorithm_set::{BlockAlgorithm, BlockLayoutParams, BlockMeasureParams},
+        layout_alignment_utils::AlignBlockContent,
         layout_input_node::MinMaxSizesFloatInput,
-        layout_object::LayoutObject,
+        layout_object_factory_set::ColumnBalancing,
         length_utils::{
             CalculateInitialFragmentGeometry, ClampIntrinsicBlockSize, ComputeBlockSizeForFragment,
+            ComputeMarginsForInlineSize, ComputeMinAndMaxContentContribution,
             ResolveColumnGapForMulticol, ResolveInitialMaxBlockLength,
-            ResolveInitialMinBlockLength, ResolveMainBlockLength, ResolveUsedColumnCount,
-            ShrinkLogicalSize,
+            ResolveInitialMinBlockLength, ResolveInlineAutoMargins, ResolveMainBlockLength,
+            ResolveUsedColumnCount, ShrinkLogicalSize,
         },
         min_max_sizes::{MinMaxSizes, MinMaxSizesResult},
-        space_utils::SetTextBoxTrimOnChildSpaceBuilder,
+        oof_positioned_node::FragmentedOofData,
+        space_utils::{
+            SetOrthogonalFallbackInlineSizeIfNeeded, SetTextBoxTrimOnChildSpaceBuilder,
+            SetTextBoxTrimOnChildSpaceBuilderWithKnownContent,
+            ShouldBlockContainerChildStretchAutoInlineSize,
+        },
     },
     layout_result::{EStatus, LayoutResult},
     logical_box_fragment::LogicalBoxFragment,
     logical_fragment::LogicalFragment,
+    logical_fragment_link::LogicalFragmentLink,
     physical_box_fragment::PhysicalBoxFragment,
 };
 use layout_geometry::geometry::{
-    layout_unit_diffuser::LayoutUnitDiffuser, logical_offset::LogicalOffset,
+    layout_unit_diffuser::LayoutUnitDiffuser,
+    logical_offset::LogicalOffset,
     logical_size::{LogicalSize, ToLogicalSize},
 };
-use layout_style::style::computed_style::ComputedStyle;
+use layout_style::style::{computed_style::ComputedStyle, computed_style_constants::EMarginTrim};
 use std::ops::{Deref, DerefMut};
+use style_values::{EBreakBetween, EColumnFill, EColumnWrap};
 
 fn unsupported(reason: &'static str) -> ! {
     std::panic::panic_any(UnsupportedLayout::new(reason))
@@ -93,6 +106,14 @@ pub(super) fn CreateEmptyColumn(
     layout(&params)
 }
 
+// A line can be empty before a leading spanner. Its fragment still
+// carries the path and token needed to start the next part.
+struct ColumnLine {
+    height: Option<LayoutUnit>,
+    spanner: Option<BlockNode>,
+    continuation: *const BlockBreakToken,
+}
+
 pub(super) struct ColumnLayoutAlgorithm<'a> {
     content: &'a BlockAlgorithm,
     base: LayoutAlgorithm<BlockNode, BoxFragmentBuilder, BlockBreakToken>,
@@ -128,10 +149,8 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
         }
     }
 
-    // The remaining upstream branches need a part walker, spanner layout,
-    // outer fragmentation and gap accumulator collaborators (fragmented OOF
-    // descendants run through OutOfFlowLayoutPart, see LayoutColumn).
-    // Keep admission in the algorithm owner and use canonical ComputedStyle.
+    // Outer fragmentation, wrapped rows and decoration geometry need
+    // additional state beyond the current sequence of column lines.
     fn CheckSupported(&self) {
         if self.GetConstraintSpace().HasBlockFragmentation() || !self.GetBreakToken().is_null() {
             unsupported("multicol: nested fragmentation is not translated");
@@ -160,21 +179,9 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
         {
             unsupported("multicol: container list-marker placement is not translated");
         }
-        fn CheckChildren(object: &LayoutObject) {
-            let mut child = object.SlowFirstChild();
-            while !child.is_null() {
-                let node = unsafe { &*child };
-                if node.IsColumnSpanAll() {
-                    unsupported("multicol: column spanners are not translated");
-                }
-                CheckChildren(node);
-                child = node.NextSibling();
-            }
-        }
-        CheckChildren(unsafe { &*self.Node().GetLayoutBox() });
     }
 
-    // column_layout_algorithm.cc:265-429, non-nested, no-spanner branch.
+    // column_layout_algorithm.cc:265-429, non-nested branch.
     pub fn Layout(&mut self) -> *const LayoutResult {
         self.CheckSupported();
         let border_box = *self.container_builder_.InitialBorderBoxSize();
@@ -191,10 +198,9 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
                 self.remaining_content_block_size_.ClampNegativeToZero();
         }
         self.container_builder_.SetIsBlockFragmentationContextRoot();
-        let line_offset = self.BorderScrollbarPadding().block_start;
-        let column_height = self.LayoutLine(line_offset);
+        let end = self.LayoutChildren();
         self.container_builder_.SetHasSeenAllChildren();
-        let unconstrained = line_offset + column_height + self.BorderScrollbarPadding().block_end;
+        let unconstrained = end + self.BorderScrollbarPadding().block_end;
         let intrinsic = ClampIntrinsicBlockSize(
             self.GetConstraintSpace(),
             self.Node(),
@@ -227,6 +233,159 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
         self.container_builder_.ToBoxFragment()
     }
 
+    // column_layout_algorithm.cc:550-704. In the non-nested case each
+    // column line ends either at a spanner or at the end of the container.
+    // Always lay out the first line, even before a leading spanner, so
+    // the column algorithm can produce the token for following content.
+    fn LayoutChildren(&mut self) -> LayoutUnit {
+        let mut offset = self.BorderScrollbarPadding().block_start;
+        let mut margins = MarginStrut::default();
+        let trim = self.Style().MarginTrim();
+        margins.trim_leading_margins =
+            trim & EMarginTrim::kMarginTrimBlockStart.value() as u32 != 0;
+        let mut next_column = std::ptr::null();
+        loop {
+            let line_offset = offset + margins.Sum();
+            let line = self.LayoutLine(next_column, line_offset);
+            if let Some(height) = line.height {
+                offset = line_offset + height;
+                margins = MarginStrut::default();
+                self.container_builder_
+                    .SetPreviousBreakAfter(EBreakBetween::kAuto);
+            }
+            let Some(mut spanner) = line.spanner else {
+                break;
+            };
+            if self.Node().FirstChild().GetLayoutBox() != spanner.GetLayoutBox() {
+                self.container_builder_.ClearShouldTextBoxTrimNodeStart();
+                margins.trim_leading_margins = false;
+            }
+            next_column = line.continuation;
+            loop {
+                // Positioned content can append a column and replace the
+                // token used to resume after this group of spanners.
+                self.container_builder_.HandleColumnFragmentation(None);
+                if let Some(last) = self.container_builder_.Children().last() {
+                    if last.IsColumnBox() && !last.GetBreakToken().is_null() {
+                        next_column = To::<BlockBreakToken>(last.GetBreakToken());
+                    }
+                }
+                offset = self.LayoutSpanner(&spanner, offset, &mut margins);
+                let sibling = spanner.NextSibling();
+                if sibling.IsNull() || !sibling.IsColumnSpanAll() {
+                    break;
+                }
+                spanner = BlockNode::from(sibling);
+            }
+            if next_column.is_null() {
+                break;
+            }
+        }
+        if trim & EMarginTrim::kMarginTrimBlockEnd.value() as u32 == 0 {
+            offset += margins.Sum();
+        }
+        offset
+    }
+
+    // column_layout_algorithm.cc:1333-1445. Spanners use their own node
+    // algorithms in the multicol content box. Only adjacent margins collapse.
+    fn LayoutSpanner(
+        &mut self,
+        spanner: &BlockNode,
+        offset: LayoutUnit,
+        strut: &mut MarginStrut,
+    ) -> LayoutUnit {
+        let direction = self.GetConstraintSpace().GetWritingDirection();
+        let available = self.ChildAvailableSize().inline_size;
+        let mut margins = ComputeMarginsForInlineSize(spanner.Style(), available, direction);
+        strut.Append(&margins.block_start, false);
+        let block_offset = offset + strut.Sum();
+        let space = self.CreateConstraintSpaceForSpanner(spanner);
+        let result = spanner.Layout(&space, std::ptr::null(), std::ptr::null(), std::ptr::null());
+        let result = unsafe { result.as_ref() }.expect("spanner must return a layout result");
+        assert_eq!(result.Status(), EStatus::kSuccess);
+        let fragment =
+            unsafe { &*To::<PhysicalBoxFragment>(result.GetPhysicalFragment() as *const _) };
+        let logical = LogicalFragment::new(direction, fragment);
+        ResolveInlineAutoMargins(
+            spanner.Style(),
+            self.Style(),
+            available,
+            logical.InlineSize(),
+            &mut margins,
+        );
+        let position = LogicalOffset {
+            inline_offset: self.BorderScrollbarPadding().inline_start + margins.inline_start,
+            block_offset,
+        };
+        self.container_builder_
+            .AddResult(result, position, None, None, std::ptr::null());
+        self.PropagateBaselineFromChild(fragment, block_offset);
+        *strut = MarginStrut::default();
+        strut.Append(&margins.block_end, false);
+        block_offset + logical.BlockSize()
+    }
+
+    // column_layout_algorithm.cc:1864-1894, without outer fragmentation.
+    fn CreateConstraintSpaceForSpanner(&self, spanner: &BlockNode) -> ConstraintSpace {
+        let parent = self.GetConstraintSpace();
+        let direction = spanner.Style().GetWritingDirection();
+        let mut builder = ConstraintSpaceBuilder::new(parent, direction, true);
+        if !IsParallelWritingMode(parent.GetWritingMode(), direction.GetWritingMode()) {
+            SetOrthogonalFallbackInlineSizeIfNeeded(
+                self.Style(),
+                spanner.base.clone(),
+                &mut builder,
+            );
+        } else if ShouldBlockContainerChildStretchAutoInlineSize(spanner) {
+            builder.SetInlineAutoBehavior(AutoSizeBehavior::kStretchImplicit);
+        }
+        builder.SetAvailableSize(*self.ChildAvailableSize());
+        builder.SetPercentageResolutionSize(*self.ChildAvailableSize());
+        builder.SetBaselineAlgorithmType(parent.GetBaselineAlgorithmType());
+        if self.container_builder_.ShouldTextBoxTrim() {
+            SetTextBoxTrimOnChildSpaceBuilderWithKnownContent(
+                &self.container_builder_,
+                spanner.NextSibling().is_non_null(),
+                &mut builder,
+            );
+        }
+        builder.ToConstraintSpace()
+    }
+
+    // column_layout_algorithm.cc:522-548. A descendant can span only in
+    // this formatting context. Its width participates once, after the
+    // ordinary column widths and gaps have been combined.
+    fn ComputeSpannersMinMaxSizes(&self, parent: &BlockNode) -> MinMaxSizes {
+        let mut sizes = MinMaxSizes::default();
+        let mut child = parent.FirstChild();
+        while child.is_non_null() {
+            if child.IsBlock() {
+                let node = BlockNode::from(child.clone());
+                if node.IsColumnSpanAll() {
+                    let mut builder = MinMaxConstraintSpaceBuilder::new(
+                        self.GetConstraintSpace(),
+                        self.Style(),
+                        &child,
+                        true,
+                    );
+                    builder.SetAvailableBlockSize(self.ChildAvailableSize().block_size);
+                    let size = ComputeMinAndMaxContentContribution(
+                        self.Style(),
+                        &node,
+                        &builder.ToConstraintSpace(),
+                        MinMaxSizesFloatInput::default(),
+                    );
+                    sizes.Encompass(&size.sizes);
+                } else if !node.CreatesNewFormattingContext() {
+                    sizes.Encompass(&self.ComputeSpannersMinMaxSizes(&node));
+                }
+            }
+            child = child.NextSibling();
+        }
+        sizes
+    }
+
     fn ColumnInlineSize(&self) -> LayoutUnit {
         self.combined_column_inline_size_ / self.used_column_count_
     }
@@ -237,19 +396,28 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
         }
     }
 
-    // column_layout_algorithm.cc:798-1331, one line with inline overflow.
-    fn LayoutLine(&mut self, line_offset: LayoutUnit) -> LayoutUnit {
-        let balance = self.Style().GetColumnFill() == EColumnFill::kBalance;
+    // column_layout_algorithm.cc:798-1331. Retries always start at the
+    // incoming token, even after a later column discovered a spanner.
+    fn LayoutLine(&mut self, start: *const BlockBreakToken, line_offset: LayoutUnit) -> ColumnLine {
+        let mut balance = self.Style().GetColumnFill() == EColumnFill::kBalance;
+        let consumed = line_offset - self.BorderScrollbarPadding().block_start;
         let mut size = LogicalSize {
             inline_size: self.ColumnInlineSize(),
             block_size: self.remaining_content_block_size_,
         };
+        if size.block_size != kIndefiniteSize {
+            size.block_size = (size.block_size - consumed).ClampNegativeToZero();
+        }
+        let mut path = std::ptr::null();
         if balance || size.block_size == kIndefiniteSize {
-            size.block_size = self.ResolveColumnAutoBlockSize(size, balance);
+            size.block_size =
+                self.ResolveColumnAutoBlockSize(size, balance, start, consumed, &mut path);
         }
         let columns = loop {
             let mut columns = HeapVector::<ResultWithOffset>::default();
-            let mut token: *const BlockBreakToken = std::ptr::null();
+            let mut token = start;
+            let mut found_spanner = false;
+            let mut has_fragmented_oofs = false;
             let mut violating_break = false;
             let mut forced_break_count = 0;
             let mut shortage = kIndefiniteSize;
@@ -274,12 +442,17 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
                 );
                 let mut params = LayoutAlgorithmParams::new(self.Node().clone(), &geometry, &space);
                 params.break_token = token;
+                params.column_spanner_path = path;
                 // Blink column_layout_algorithm.cc:935-948. Every retry and
                 // continuation receives the same engine and its own token.
                 let result_ref = self.LayoutColumn(&params);
                 let column = unsafe {
                     &*To::<PhysicalBoxFragment>(result_ref.GetPhysicalFragment() as *const _)
                 };
+                if balance && !has_fragmented_oofs {
+                    has_fragmented_oofs =
+                        FragmentedOofData::HasOutOfFlowPositionedFragmentainerDescendants(column);
+                }
                 columns.push(ResultWithOffset {
                     result: Member::from_ptr(result_ref as *const LayoutResult as *mut _),
                     offset: LogicalOffset {
@@ -288,6 +461,10 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
                     },
                 });
                 UpdateMinimalSpaceShortage(result_ref.MinimalSpaceShortage(), &mut shortage);
+                if !result_ref.GetColumnSpannerPath().is_null() {
+                    found_spanner = true;
+                    break;
+                }
                 violating_break |= result_ref.GetBreakAppeal() != kBreakAppealPerfect;
                 inline_offset += diffuser.Next();
                 if columns.len() % self.used_column_count_ as usize == 0 {
@@ -304,8 +481,35 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
                     break;
                 }
             }
+            if !balance && found_spanner {
+                // Even column-fill:auto balances the line before a spanner.
+                balance = true;
+                path = std::ptr::null();
+                size.block_size =
+                    self.ResolveColumnAutoBlockSize(size, balance, start, consumed, &mut path);
+                continue;
+            }
+            let mut count = columns.len();
+            if has_fragmented_oofs {
+                let mut trial = ColumnBalancing {
+                    containing_block_adjustment: -self.TotalColumnBlockSize(),
+                    ..Default::default()
+                };
+                for entry in columns.iter() {
+                    let result = unsafe { &*entry.result.Get() };
+                    trial.columns.push(LogicalFragmentLink::new(
+                        result.GetPhysicalFragment(),
+                        entry.offset,
+                    ));
+                }
+                self.container_builder_
+                    .HandleColumnFragmentation(Some(&mut trial));
+                count += trial.additional_columns as usize;
+                violating_break |= trial.has_violating_break;
+                UpdateMinimalSpaceShortage(trial.minimal_space_shortage, &mut shortage);
+            }
             if !balance
-                || (!violating_break && columns.len() <= self.used_column_count_ as usize)
+                || (!violating_break && count <= self.used_column_count_ as usize)
                 || self.used_column_count_ <= forced_break_count + 1
             {
                 break columns;
@@ -314,7 +518,7 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
             if shortage > LayoutUnit::default() {
                 new_size += shortage;
             }
-            new_size = self.ConstrainColumnBlockSize(new_size);
+            new_size = self.ConstrainColumnBlockSize(new_size, consumed);
             if new_size <= size.block_size {
                 break columns;
             }
@@ -330,7 +534,38 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
                 .AddChild(column, offset, None, false, None, std::ptr::null());
             self.PropagateBaselineFromChild(column, offset.block_offset);
         }
-        size.block_size
+        let last = unsafe { &*columns.last().expect("column line").result.Get() };
+        let fragment =
+            unsafe { &*To::<PhysicalBoxFragment>(last.GetPhysicalFragment() as *const _) };
+        let empty = size.block_size == LayoutUnit::default()
+            && columns.len() == 1
+            && (fragment.Children().is_empty() || last.IsEmptySpannerParent());
+        let spanner = unsafe { last.GetColumnSpannerPath().as_ref() }.map(|mut path| {
+            // column_layout_algorithm.cc:224-229. The leaf is the actual
+            // spanner, even when several ordinary blocks enclose it.
+            while let Some(child) = unsafe { path.Child().as_ref() } {
+                path = child;
+            }
+            path.GetBlockNode()
+        });
+        ColumnLine {
+            height: (!empty).then_some(size.block_size),
+            spanner,
+            continuation: fragment.GetBreakToken(),
+        }
+    }
+
+    // column_layout_algorithm.cc:1905-1917. Offsets on a trial line are
+    // relative to its first column, excluding all previous lines.
+    fn TotalColumnBlockSize(&self) -> LayoutUnit {
+        let mut total = LayoutUnit::default();
+        for child in self.container_builder_.Children().iter() {
+            if child.IsFragmentainerBox() {
+                let size = ToLogicalSize(child.Size(), self.Style().GetWritingMode());
+                total += ClampedToValidFragmentainerCapacity(size.block_size);
+            }
+        }
+        total
     }
 
     fn LayoutColumn(&self, params: &LayoutAlgorithmParams) -> &LayoutResult {
@@ -343,14 +578,10 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
             EStatus::kSuccess,
             "column block algorithm must not abort"
         );
-        if !result.GetColumnSpannerPath().is_null() {
-            unsupported("multicol: column spanners are not translated");
-        }
-        assert!(result.GetPhysicalFragment().IsColumnBox(), "expected a column fragment");
-        // FragmentBuilder::AddChild propagates fragmentainer descendants from
-        // each column into the multicol builder. HandleOofsAndSpecialDescendants
-        // then runs the translated OutOfFlowLayoutPart after the final multicol
-        // size is known, matching the source's deferred fragmented-OOF path.
+        assert!(
+            result.GetPhysicalFragment().IsColumnBox(),
+            "expected a column fragment"
+        );
         result
     }
 
@@ -381,17 +612,25 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
     // column_layout_algorithm.cc:1531-1730. First measure forced-break content
     // runs without soft breaks, distribute implicit breaks, then let LayoutLine
     // stretch by the block algorithm's actual minimum shortage.
-    fn ResolveColumnAutoBlockSize(&mut self, size: LogicalSize, balance: bool) -> LayoutUnit {
+    fn ResolveColumnAutoBlockSize(
+        &mut self,
+        size: LogicalSize,
+        balance: bool,
+        start: *const BlockBreakToken,
+        consumed: LayoutUnit,
+        path: &mut *const ColumnSpannerPath,
+    ) -> LayoutUnit {
         let space = self.CreateConstraintSpaceForBalancing(size);
         let geometry =
             CalculateInitialFragmentGeometry(&space, self.Node(), self.GetBreakToken(), false);
-        let mut token = std::ptr::null();
+        let mut token = start;
         let mut runs = Vec::new();
         let mut tallest_content = LayoutUnit::default();
         self.tallest_unbreakable_block_size_ = LayoutUnit::default();
         loop {
             let mut params = LayoutAlgorithmParams::new(self.Node().clone(), &geometry, &space);
             params.break_token = token;
+            params.column_spanner_path = *path;
             // Blink column_layout_algorithm.cc:1628-1642. Balancing needs
             // a real fragment, including break data and unbreakable heights.
             let result = self.LayoutColumn(&params);
@@ -407,16 +646,27 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
                 breaks: 0,
             });
             tallest_content = tallest_content.max(height);
+            let spanner = result.GetColumnSpannerPath();
             token = fragment.GetBreakToken();
             self.tallest_unbreakable_block_size_ = self
                 .tallest_unbreakable_block_size_
                 .max(result.TallestUnbreakableBlockSize());
+            if !spanner.is_null() {
+                // A forced break before first discovering the path may
+                // have admitted a parallel flow. Retry with the path known.
+                let retry = path.is_null() && runs.len() > 1;
+                *path = spanner;
+                if retry {
+                    return self.ResolveColumnAutoBlockSize(size, balance, start, consumed, path);
+                }
+                break;
+            }
             if token.is_null() {
                 break;
             }
         }
         if self.tallest_unbreakable_block_size_ >= tallest_content {
-            return self.ConstrainColumnBlockSize(self.tallest_unbreakable_block_size_);
+            return self.ConstrainColumnBlockSize(self.tallest_unbreakable_block_size_, consumed);
         }
         if balance {
             for _ in runs.len()..self.used_column_count_ as usize {
@@ -430,11 +680,14 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
                 runs[tallest].breaks += 1;
             }
         }
-        self.ConstrainColumnBlockSize(runs.iter().map(ContentRun::ColumnBlockSize).max().unwrap())
+        self.ConstrainColumnBlockSize(
+            runs.iter().map(ContentRun::ColumnBlockSize).max().unwrap(),
+            consumed,
+        )
     }
 
     // column_layout_algorithm.cc:1735-1820, unconstrained outer context.
-    fn ConstrainColumnBlockSize(&self, size: LayoutUnit) -> LayoutUnit {
+    fn ConstrainColumnBlockSize(&self, size: LayoutUnit, consumed: LayoutUnit) -> LayoutUnit {
         let extra = self.BorderScrollbarPadding().BlockSum();
         let size = size.max(self.tallest_unbreakable_block_size_) + extra;
         let space = self.GetConstraintSpace();
@@ -470,9 +723,12 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
             style.LogicalMinHeight(),
             kIndefiniteSize,
         ));
+        if max != LayoutUnit::Max() {
+            max -= consumed;
+        }
         let mut size = (size.min(max) - extra).ClampNegativeToZero();
         if self.remaining_content_block_size_ > LayoutUnit::default() {
-            size = size.min(self.remaining_content_block_size_);
+            size = size.min((self.remaining_content_block_size_ - consumed).ClampNegativeToZero());
         }
         size
     }
@@ -501,7 +757,7 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
         builder.ToConstraintSpace()
     }
 
-    // column_layout_algorithm.cc:432-497, with spanners excluded at admission.
+    // column_layout_algorithm.cc:432-497.
     pub fn Measure(&self) -> MinMaxSizesResult {
         self.CheckSupported();
         let override_size = self.Node().OverrideIntrinsicContentInlineSize();
@@ -542,6 +798,11 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
             result.sizes.min_size = result.sizes.min_size * count + extra;
         }
         result.sizes.max_size = result.sizes.max_size * count + extra;
+        if !self.Node().ShouldApplyInlineSizeContainment() {
+            result
+                .sizes
+                .Encompass(&self.ComputeSpannersMinMaxSizes(self.Node()));
+        }
         result.sizes += self.BorderScrollbarPadding().InlineSum();
         result
     }

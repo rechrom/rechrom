@@ -1387,6 +1387,12 @@ Only `column_content` depends on the concrete Block implementation in
 this branch. Both parent and Block use the shared alignment routine in
 `layout_base`. The tree borrows its multicol instance during style changes.
 
+Spanners contribute once to intrinsic width after the ordinary column
+widths and gaps have been combined. When the column algorithm reports a
+spanner path, the parent balances that line, lays out consecutive
+spanners through their own nodes and resumes the column algorithm at
+the returned token. See [column spanners](../../docs/logs/architecture/layout-spanners.md).
+
 An absolutely positioned descendant can start beyond the last column
 built for in-flow content. The positioning pass calls
 `IMulticolLayoutEngine::CreateEmptyColumn` on the same instance. The
@@ -1426,7 +1432,14 @@ service)`. Both normal and simplified layout reach
 `BoxFragmentBuilder::HandleOofsAndSpecialDescendants`. The builder borrows
 the container's service to process candidates after size-dependent data
 has propagated. Each child uses its own measurement and layout algorithm.
-The service runs before scroll-marker handling. An omitted service allows
+During multicol layout the same instance also receives
+`HandleFragmentation(builder, Some(trial))` for a provisional column
+line with positioned descendants. It reports additional columns, space
+shortage and break quality through `ColumnBalancing`. With `None`, it
+processes actual fragmented descendants before a spanner. The final
+`Run` takes place after sizing, before scroll-marker handling.
+
+An omitted service allows
 in-flow layout and reports `UnsupportedLayout` on pending positioning work.
 See the [execution checks](../../docs/logs/architecture/layout-oof.md).
 

@@ -1736,7 +1736,7 @@ impl OutOfFlowLayoutPart {
     }
 
     // cpp: layoutng_out_of_flow/out_of_flow_layout_part.cc:583-656
-    fn HandleFragmentation(&mut self) {
+    pub(super) fn HandleFragmentation(&mut self) {
         debug_assert!(!RuntimeEnabledFeatures::FragmentedOofInCbEnabled());
         if DisableLayoutSideEffectsScope::IsDisabled() {
             return;

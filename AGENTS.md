@@ -936,6 +936,11 @@ internal.
   fragments during balancing, retries and continuation. The default
   `ColumnContentEngine` owns block formatting inside each column.
   The shared block alignment calculation lives in `layout_base`.
+  The multicol parent measures spanners separately after combining the
+  regular column widths. It follows the path and token returned by column
+  layout, lays out each spanner through its own node, then resumes flow.
+  The positioning service handles trial columns before the parent accepts
+  a line and finalizes fragmented descendants before the next spanner.
   For positioned content beyond the last column, the installed multicol
   engine prepares the next column and lends its layout inputs to the
   positioning pass. Only extra pages and repeated roots require the
