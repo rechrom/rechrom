@@ -380,6 +380,13 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
         const start = top * width + x;
         if (w === width) {
           words.set(src.subarray(start, start + w * count));
+        } else if (w <= 32) {
+          // Scrollbars and small animations often damage just a few columns.
+          // Copy up to 128 bytes inline to avoid a temporary view per row.
+          for (let row = 0, offset = start, dest = x; row < count;
+               row++, offset += width, dest += width) {
+            for (let col = 0; col < w; col++) words[dest + col] = src[offset + col];
+          }
         } else {
           for (let row = 0, offset = start; row < count; row++, offset += width)
             words.set(src.subarray(offset, offset + w), row * width + x);
