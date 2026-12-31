@@ -23,9 +23,10 @@ in `target/web/`. The default build also writes `intl.js`. Deploy the files
 from the same build together.
 To create a local npm tarball run `npm pack` from the output directory.
 
-The Web build sets Rust optimization level 3 for `skia`, `renderer_skia`
-and `renderer`. Other crates default to level 1. This keeps the pixel loops
-optimized while limiting the size of the rest of the engine.
+The Web build defaults to Rust `opt-level="s"`, ThinLTO and 16 codegen units.
+It keeps `skia`, `renderer_skia` and `renderer` at level 3 for the pixel loops.
+Set `CARGO_PROFILE_RELEASE_OPT_LEVEL` or `CARGO_PROFILE_RELEASE_LTO` to
+override the Web defaults for a build.
 
 The default build strips function names, shortens relocated instructions
 and runs `wasm-opt -Oz`. It caches the optimized module beside Cargo's
@@ -48,6 +49,23 @@ without requiring Binaryen. All modes package the module as `rechrom.wasm`.
 
 - `--compact` keeps the compact link step and skips `wasm-opt`.
 - `--with-names` keeps function names for stack traces and skips `wasm-opt`.
+
+### Tracking Wasm function counts
+
+Compare the same feature set and Binaryen version on both revisions.
+Run this after each build, before the next build replaces the output.
+
+```sh
+wasm-opt target/web/rechrom.wasm -q --metrics | grep -F '[funcs]'
+```
+
+`[funcs]` counts defined function bodies and excludes imports. Check
+`--compact` to see what reaches the linker output and the deployed build
+to see what survives optimization. To trace a change back to Rust, use
+`--with-names` and inspect `wasm-opt target/web/rechrom.wasm -q --print-function-map`.
+The map also lists imports. WebKit retains per-function metadata while
+the module is live. Measure RSS separately since function bodies and
+their metadata vary in size.
 
 ## Independent Memory panel
 
