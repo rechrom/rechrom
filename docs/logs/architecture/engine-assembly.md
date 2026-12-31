@@ -1,0 +1,286 @@
+# How do small engines compose into a replaceable system?
+
+**Give each level a small base that does real work.** To its parent, the
+subsystem is one `IXxxEngine`. Inside, `XxxEngine` owns the decisions that
+coordinate its children and accepts their instances through interfaces.
+Apply the same design inside a child when it has independent choices of
+its own. Stop at a cohesive concrete algorithm.
+
+At `675f8f86`, Rechrom can replace a single quad walk, the entire render
+pass calculation, or the draw engine that uses it. The compositor base
+still assembles a host and starts scheduling. Its isolated Wasm probe
+was 112,174 bytes. The full default probe shrank by only 6,664 bytes.
+**Replaceability and shipped size need separate evidence.**
+
+## How to run a refactor
+
+1. **Trace one real operation.** Start at the caller. Follow initialization,
+   a normal update, a fast path and shutdown. Find who creates, mutates,
+   borrows and finally releases each resident object. Compare those points
+   with the [pinned Chromium revision](../../../AGENTS.md#4-build). Record
+   file and line references for the behavior being moved.
+2. **Publish the first status table.** Group rows by owner. Mark the first
+   hard-coded dependency that prevents replacing a whole subsystem as P0.
+   Prioritize the next row by measured cost or an actual coupling problem.
+3. **Cut one boundary through to execution.** Change construction, stored
+   state, normal and incremental calls, error handling and teardown together.
+   Check for bypasses in callbacks, retries, caches and default constructors.
+   Keep the default composition working throughout.
+4. **Prove the replacement.** Inject an observable implementation through
+   the public constructor. Drive it from the real parent. Check results,
+   ordering, identity and release. Update the affected rows with evidence.
+5. **Measure and hand off.** Compare equivalent builds and list the unresolved
+   edges. Refresh the full table before a handoff or when asked for the big
+   picture. Pick the next cut from the remaining red and yellow rows.
+
+Use the [data-flow rules](../../../AGENTS.md#16-data-flow-rules) and
+[crate boundaries](../../../AGENTS.md#17-crate-boundary-rules) throughout.
+Batch checks at the end of a coherent change. Updating the table does not
+require a build.
+
+## Where a base ends
+
+| Decision | Owner | A useful review question |
+| --- | --- | --- |
+| Select implementations | Embedding or parent assembly | Can a caller supply a different instance through one constructor? |
+| Order work, enforce invariants, handle early exits | Local base | What must still happen with every child replaced? |
+| Implement an algorithm and maintain its cache | Child engine | Can it change without editing its parent or siblings? |
+| Share identity across phases | Original state owner | Does the next phase see the same tree, record or lease? |
+| Report results | Narrow return value, task or upstream delegate | Can the receiver act without reaching back into the sender? |
+
+Name a replaceable engine interface `IXxxEngine` and its default
+implementation `XxxEngine`. Keep a child's dependencies in its own
+constructor. A caller that accepts `IDrawEngine` never needs a separate
+quad parameter just because one implementation uses quads.
+
+Use `new(...)` for the chosen **instances**. Let `Default` assemble the
+normal set through the same path. Keep a required child replaceable. Use
+`Option` only where absence has defined behavior. For example, a compositor
+without input still draws and returns an unhandled gesture disposition.
+Replacing a required viewport and omitting input are different operations.
+
+Borrow a phase context for synchronous work. Move a unique owner or a
+commit lease when responsibility changes. Share the existing `Rc` on one
+sequence or a thread-safe `Arc` where identity must survive the call. Copy
+small independent values or a snapshot when the protocol requires it.
+Keep a borrow out of a reentrant client call. Never clone the whole tree
+to make a trait signature convenient.
+
+Keep sibling coordination in their nearest common base. A leaf should
+not need a Page, its parent's concrete host or a registry of unrelated
+services. Keep ordinary data types and local helpers concrete. For a
+single-implementation trait, check the repository's allowed boundaries
+and cite the upstream contract. A new trait per private function would
+make the system harder to change.
+
+## Worked example — replace the quad walk
+
+**Verified at `675f8f86`.** Each arrow points from a parent to a selected
+child. The diagram shows the draw branch only. Indentation denotes
+composition, not time.
+
+```text
+CompositorEngine
+  -> IDrawEngine = DrawEngine
+       -> TreeDrawEngines (shared by the trees)
+       -> IRenderPassEngine = RenderPassEngine
+            -> ISurfacePassEngine       = SurfacePassEngine
+            -> IQuadEngine              = QuadEngine or CountedQuads
+            -> IRenderPassPruningEngine = RenderPassPruningEngine
+```
+
+[DrawEngine](../../../crates/compositor/compositor_trees/src/cc/trees/layer_tree_host_impl/prepare_to_draw/draw_preparation.rs)
+prepares the frame. Its child
+[RenderPassEngine](../../../crates/compositor/compositor_trees/src/cc/trees/layer_tree_host_impl/prepare_to_draw/render_pass_pipeline.rs)
+is itself a base. It handles an empty tree, checks damage, coordinates
+pass construction and decides how missing tiles affect the draw result.
+The quad engine only appends quads for this walk. A no-damage frame can
+finish before the quad engine runs.
+
+This Rust example uses the public compositor interfaces. Only the test
+wrapper knows about the counter. The caller keeps a handle to the same
+counter and supplies the returned draw instance in the
+[normal compositor constructor](../../../crates/browser/README.md).
+
+```rust
+use compositor::frame::{
+    passes, DrawEngine, IDrawEngine, IQuadEngine, QuadContext, QuadEngine, RenderPassEngine,
+    RenderPassPruningEngine, SurfacePassEngine, TreeDrawEngines,
+};
+use std::{cell::Cell, rc::Rc};
+
+struct CountedQuads {
+    calls: Rc<Cell<u32>>,
+    inner: Box<dyn IQuadEngine>,
+}
+
+impl IQuadEngine for CountedQuads {
+    fn AppendRenderPassQuads(
+        &self,
+        input: &mut QuadContext<'_, '_>,
+        options: passes::QuadOptions,
+    ) -> passes::QuadResult {
+        self.calls.set(self.calls.get() + 1);
+        self.inner.AppendRenderPassQuads(input, options)
+    }
+}
+
+fn assemble_draw(quads: Box<dyn IQuadEngine>) -> Rc<dyn IDrawEngine> {
+    let passes = RenderPassEngine::new(
+        Box::new(SurfacePassEngine),
+        quads,
+        Box::new(RenderPassPruningEngine),
+    );
+    Rc::new(DrawEngine::new(
+        Rc::new(TreeDrawEngines::default()),
+        Box::new(passes),
+    ))
+}
+
+fn observed_draw(calls: Rc<Cell<u32>>) -> Rc<dyn IDrawEngine> {
+    assemble_draw(Box::new(CountedQuads {
+        calls,
+        inner: Box::new(QuadEngine),
+    }))
+}
+```
+
+Use `assemble_draw(Box::new(QuadEngine))` for the normal walk. For the
+test, pass `observed_draw(calls.clone())`, paint a nonempty damaged frame
+and assert the counter advanced **and** the pixels match. Change the
+document and repaint retained content. A constructor count alone would
+miss a fast path that silently creates its own default engine.
+
+The [integration test](../../../crates/browser/browser/src/page/synchronous_presenter/present.rs)
+`synchronous_display_uses_supplied_renderer_across_commits` goes further.
+Its `PassStage` checks surface, quad and pruning order. Its `ObservedHost`
+rejects the first attachment. The test then exercises a successful start,
+duplicate start, repeated shutdown and reattachment with and without
+input. It checks manager destruction, reuse across commits and pixels.
+
+## What real assembly looks like
+
+**Verified.** [CompositorEngine::Initialize](../../../crates/compositor/compositor/src/engine.rs)
+owns the order below. The arrows denote execution order on the impl
+sequence. The [assembly interfaces](../../../crates/compositor/compositor/src/frame/assembly.rs)
+separate the selected host engine, a prepared host and the running proxy.
+
+```text
+Initialize -> attach mutator -> create host with selected engines
+  failure -> recover exclusive engines -> detach mutator -> ready to retry
+  success -> bind optional input -> derive settings -> start scheduler
+          -> publish active proxy
+
+Shutdown  -> stop scheduling -> release frame sink -> tear down reporting
+          -> destroy host before scheduler -> recover engines for reuse
+```
+
+Chromium's [ProxyImpl constructor and destructor](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/cc/trees/proxy_impl.cc#L141-L182)
+establish the host and scheduler order. Rechrom binds its optional input
+instance before scheduler startup. The base enables
+`main_frame_before_commit_enabled` on the host's settings. The
+[default proxy](../../../crates/compositor/compositor/src/runtime/engine_assembly.rs)
+and [host](../../../crates/compositor/compositor/src/runtime/engine_core.rs)
+coordinate shutdown while the scheduler can still serve host callbacks.
+
+A useful test is to remove every default implementation from the assembly
+site. Can the remaining base still attach supplied instances, decide when
+work may start, route it and recover from failure? A wrapper that forwards
+`Initialize` to an already assembled system leaves that work elsewhere.
+
+## Keep a traffic-light table
+
+Show the table **before editing, after each meaningful cut and at handoff**.
+Keep row names stable. During a long refactor show changed rows frequently,
+then roll them back into the full table. Give every yellow or red row a
+specific next check. Reopen a green row when a bypass appears.
+
+- 🟢 **Verified** — the stated contract works through the real caller, with
+  a test or trace that can distinguish the injected implementation.
+- 🟡 **Partial** — a seam exists, but some paths still bypass it or evidence
+  is missing. Name the gap.
+- 🔴 **Coupled** — a concrete dependency prevents the stated replacement.
+- ⚪ **Shared by design** — data, protocol or a local helper has no independent
+  replacement requirement. Explain why it stays.
+
+### Example review at `675f8f86`
+
+The status applies to one responsibility at a time. A green parent can
+have red children. Record size separately as measured bytes or *unmeasured*.
+A counting wrapper delegates to the default and therefore keeps its code
+linked. Use a separate substitution to test whether the default drops out.
+
+The Layerize rows below describe **proposed cuts**. The names of proposed
+interfaces do not imply that those interfaces already exist.
+
+| Parent / responsibility | Status | Evidence or remaining dependency | Next action |
+| --- | --- | --- | --- |
+| Compositor / host attachment | 🟢 Verified | `ObservedHost` checks rejection and instance identity on retry | Retain the restart regression test |
+| Draw / render passes / quads | 🟢 Verified | `PassStage` observes ordered calls and the test checks pixels | Preserve early exits |
+| Layerize / overall assembly | 🟡 Partial | [ILayerizeEngine](../../../crates/layerize/layerize/src/layerize_engine/lifecycle.rs) exists, but [CreateThreaded](../../../crates/layerize/layerize/src/runtime/main_host_params.rs) selects the concrete internals | Trace startup through the first commit |
+| Layerize / main host | 🔴 Coupled | [WithPaintServices](../../../crates/layerize/layerize/src/layerize_engine.rs) constructs `LayerTreeHost` directly | P0 — inject the main host and verify the commit lease |
+| Layerize / PaintArtifactCompositor (PAC) | 🔴 Coupled | The same owner stores a concrete PAC | P0 — replace PAC across full update, repaint and destruction |
+| Layerize / paint artifact | ⚪ Shared by design | The previous artifact shares identity with the producer's immutable record | Preserve identity on a frame without repaint |
+
+**Open.** Can the main host and PAC be replaced independently? Try one
+replacement at a time while keeping the other default. Keep the host
+stable through the protected commit. On shutdown, wait for commit release,
+destroy PAC while the host is available, then detach the root. Check that
+pending image callbacks complete once. These are stronger checks than
+counting new interfaces.
+
+## Measure the base and the system separately
+
+**Observed.** Controlled impl-compositor probes compared `25a715d5` and
+`675f8f86` with the same dependencies. Values are bytes for one linked
+module per case. The target was `wasm32-wasip1-threads`, Rust 1.98.0,
+`opt-level=1`, LTO off, 16 codegen units, panic abort and tail calls enabled.
+The last two columns use `wasm-opt -Oz --strip-debug --strip-producers`,
+then Brotli quality 11 on that optimized module.
+
+| Composition | Earlier raw | Current raw | Raw change | Current -Oz | Current Brotli |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Inject host and 10 required engines | unavailable | 112,174 | — | 79,687 | 27,719 |
+| Default host, inject 10 required engines | 1,367,470 | 1,361,318 | −6,152 | 1,117,787 | 318,055 |
+| Default host and 10 required defaults | 2,572,746 | 2,566,580 | −6,166 | 2,167,398 | 618,224 |
+| All defaults | 2,961,302 | 2,954,638 | −6,664 | 2,518,020 | 720,619 |
+
+The first three cases omit six optional engines. Selecting the default
+host added **1,249,144 raw bytes** to the current injection probe. This
+difference includes transitive dependencies. It measures the cost of a
+choice within one revision. The comparable all-default result across
+revisions saved **6,664 raw bytes** and **173 Brotli bytes**. Neither
+measurement establishes the size of the shipped browser.
+
+For the next engine, repeat the following comparison.
+
+1. Hold the toolchain, target, exports, compiler flags and workload fixed.
+   Link the base against externally supplied instances. Keep the production
+   constructor and callable interface alive. Check the link map for missing
+   methods and unexpectedly retained defaults.
+2. Add one implementation at a time, then link the smallest working
+   configuration and all defaults. Compare like for like across revisions.
+   Count shared libraries only by their incremental contribution. Individual
+   deltas can overlap.
+3. Verify execution separately. Here the probe exported `create`, `poll`
+   and `destroy` plus runtime entry points. The link map retained all eight
+   `IImplCompositorEngine` methods through the trait object. A separate Wasm
+   run supplied the default host and exercised two attachment cycles.
+   The smallest link alone cannot prove that initialization runs.
+4. Report raw, optimized and compressed bytes, the tests actually run and
+   any unmeasured cases. If a green row saves no bytes, inspect remaining
+   references from defaults, callback tables, destructors and shared code
+   before adding a build flag.
+
+## Brief for the next agent
+
+```text
+Work on <engine> at <revision>. Trace <operation> in Rechrom and Chromium.
+Show the ownership tree and a traffic-light table before editing.
+Choose one coupled boundary. Preserve the local base's real assembly,
+default behavior, object identity and teardown order. Inject instances.
+Prove replacement through the real caller, including a second update.
+Refresh the table after each cut. Link each green claim to evidence.
+Compare the base, smallest working composition and all defaults in bytes.
+End with the full table, open risks and the next boundary worth changing.
+```
