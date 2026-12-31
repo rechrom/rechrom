@@ -2,7 +2,7 @@
 
 use foundation::StableSort;
 use style_values::style_constants::EPositionTryOrder;
-use foundation::{kIndefiniteSize, ClearCollectionScope, DynamicTo, GCedHeapHashSet, HeapHashMap, HeapVector, IsParallelWritingMode, LayoutUnit, Member, PhysicalSize, RuntimeEnabledFeatures, TextDirection, To, Visitor, WritingDirectionMode, WritingMode};
+use foundation::{kIndefiniteSize, ClearCollectionScope, HeapHashMap, HeapVector, IsParallelWritingMode, LayoutUnit, Member, PhysicalSize, RuntimeEnabledFeatures, TextDirection, To, Visitor, WritingDirectionMode, WritingMode};
 use style_values::{EPosition};
 use layout_base::block_break_token::BlockBreakToken;
 use layout_base::box_fragment_builder::BoxFragmentBuilder;
@@ -42,7 +42,6 @@ use layout_base::internal::oof_positioned_node::{
     LogicalOofNodeForFragmentation, LogicalOofPositionedNode, MulticolWithPendingOofs,
     OofContainingBlock, OofInlineContainer,
 };
-use layout_base::internal::pagination_utils::{GetPageArea, GetPageBorderBox};
 use layout_base::internal::paint_layer::LayerPositionVisibility;
 use layout_base::internal::scroll_layout_scope::FreezeScrollbarsRootScope;
 use layout_base::layout_result::EStatus;
@@ -65,13 +64,13 @@ use layout_style::style::computed_style_constants::{ItemPosition, PositionVisibi
 use layout_style::style::position_try_fallbacks::PositionTryFallbacks;
 use layout_style::style::style_position_anchor::Type as StylePositionAnchorType;
 
-use crate::absolute_utils::{
+use crate::absolute::{
     ComputeAlignment, ComputeAnchorCenterPosition, ComputeIMCBForPositionFallback,
     ComputeInsetModifiedContainingBlock, ComputeOofBlockDimensions, ComputeOofInlineDimensions,
     ComputeOutOfFlowInsets,
 };
 use crate::anchor_evaluator_impl::AnchorEvaluatorImpl;
-use crate::simplified_oof_layout_algorithm::SimplifiedOofLayoutAlgorithm;
+use crate::fragmentainer::SimplifiedOofLayoutAlgorithm;
 
 // cpp: layoutng_out_of_flow/out_of_flow_layout_part.cc:183-315
 // Chromium's `element_` (DynamicTo<Element>(object.GetNode())) feeds only the
@@ -279,7 +278,7 @@ fn SortNonOverflowingCandidates(
         | EPositionTryOrder::kMostInlineSize => unreachable!("physical try order expected"),
     });
 }
-use crate::oof_dimensions::LogicalOofDimensions;
+use crate::dimensions::LogicalOofDimensions;
 
 // cpp: layoutng_out_of_flow/out_of_flow_layout_part.cc:55-63
 fn BoxInlineSize(box_: &LayoutBox) -> LayoutUnit {
@@ -746,19 +745,8 @@ impl OutOfFlowLayoutPart {
 
     // cpp: layoutng_out_of_flow/out_of_flow_layout_part.cc:3034-3043
     fn GetChildFragment(&self, index: usize) -> &PhysicalBoxFragment {
-        debug_assert!(!RuntimeEnabledFeatures::FragmentedOofInCbEnabled());
         let link = &self.FragmentationContextChildren()[index];
-        let fragment = link.get();
-        debug_assert!(!fragment.is_null() && unsafe { &*fragment }.IsBox());
-        let box_fragment = unsafe { &*fragment.cast::<PhysicalBoxFragment>() };
-        if !unsafe { &*self.container_builder_ }
-            .Node()
-            .IsPaginatedRoot()
-        {
-            return box_fragment;
-        }
-        debug_assert_eq!(box_fragment.GetBoxType(), BoxType::kPageContainer);
-        GetPageArea(GetPageBorderBox(box_fragment))
+        unsafe { &*self.container_builder_ }.FragmentationContextChild(link)
     }
 
     // cpp: layoutng_out_of_flow/out_of_flow_layout_part.cc:3045-3055
@@ -2703,7 +2691,7 @@ impl OutOfFlowLayoutPart {
                 );
             }
         }
-        crate::inline_containing_block_utils::ComputeInlineContainerGeometryProvider(
+        crate::inline_geometry::ComputeInlineContainerGeometryProvider(
             &mut inline_container_fragments,
             self.container_builder_,
         );
@@ -2781,7 +2769,7 @@ impl OutOfFlowLayoutPart {
                 BoxTotalBlockSize(containing_box),
             );
             let physical_size = ToPhysicalSize(size, containing_box.StyleRef().GetWritingMode());
-            crate::inline_containing_block_utils::ComputeInlineContainerGeometryForFragmentainerProvider(
+            crate::inline_geometry::ComputeInlineContainerGeometryForFragmentainerProvider(
                 containing_block,
                 physical_size,
                 &mut info.map,
@@ -2926,7 +2914,7 @@ impl OutOfFlowLayoutPart {
         {
             let _trace = browser_tracing::span(
                 "layout",
-                "layout_algo_out_of_flow.ComputeInlineContainingBlocks",
+                "out_of_flow.ComputeInlineContainingBlocks",
             );
             self.ComputeInlineContainingBlocks(candidates);
         }
@@ -2955,12 +2943,12 @@ impl OutOfFlowLayoutPart {
                         && RuntimeEnabledFeatures::FragmentedOofInCbEnabled();
                 let node_info = {
                     let _trace =
-                        browser_tracing::span("layout", "layout_algo_out_of_flow.SetupNodeInfo");
+                        browser_tracing::span("layout", "out_of_flow.SetupNodeInfo");
                     self.SetupNodeInfo(candidate)
                 };
                 let offset_info = {
                     let _trace =
-                        browser_tracing::span("layout", "layout_algo_out_of_flow.CalculateOffset");
+                        browser_tracing::span("layout", "out_of_flow.CalculateOffset");
                     self.CalculateOffset(&node_info, is_inside_fragmentation_context)
                 };
                 let mut node_to_layout = NodeToLayout {
@@ -2992,12 +2980,12 @@ impl OutOfFlowLayoutPart {
                 }
                 let result = {
                     let _trace =
-                        browser_tracing::span("layout", "layout_algo_out_of_flow.LayoutOOFNode");
+                        browser_tracing::span("layout", "out_of_flow.LayoutOOFNode");
                     self.LayoutOOFNode(&mut node_to_layout, std::ptr::null(), false)
                 };
                 let result = unsafe { &*result };
                 let add_result_trace =
-                    browser_tracing::span("layout", "layout_algo_out_of_flow.AddResult");
+                    browser_tracing::span("layout", "out_of_flow.AddResult");
                 let physical_margins = node_to_layout
                     .offset_info
                     .node_dimensions

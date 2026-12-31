@@ -13,6 +13,7 @@ const INTERNAL: &[&str] = &[
     "list_markers",
     "float_placement",
     "shape_outside",
+    "out_of_flow",
     "flex_layout",
     "grid_layout",
     "replaced_layout",

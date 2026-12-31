@@ -70,7 +70,7 @@ pub mod registry {
         exclusions::exclusion_space::ExclusionSpace,
         layout_algorithm_set::{
             BlockAlgorithm, BlockLayoutParams, BlockMeasureParams,
-            ILayoutAlgorithmEngine, IOutOfFlowLayoutEngine,
+            ILayoutAlgorithmEngine,
             IInlineContainer, InlineChildLayoutContext, ParagraphScale,
             IBlockLayoutEngine, IInlineFormattingEngine, ITableLayoutEngine, IReplacedLayoutEngine,
             IGridLanesLayoutEngine, IMathMLLayoutEngine, IFragmentationEngine,
@@ -103,7 +103,7 @@ pub mod registry {
             AnonymousLayoutBlockFactory, IAnonymousLayoutBlockFactory, ILayoutObjectFactory,
             IAnonymousLayoutObjectFactory, IColumnSpannerEngine, ICustomLayoutObjectEngine,
             IFieldsetLayoutEngine, IFlexLayoutEngine, IGridLayoutEngine, IInnerEditorLayout,
-            IInlineLayoutObjectEngine, ISvgLayoutTree, ITableLayoutObjectEngine,
+            IInlineLayoutObjectEngine, IOutOfFlowLayoutEngine, ISvgLayoutTree, ITableLayoutObjectEngine,
             TextFragmentSelectionFacts,
             IFormLayoutEngine, IListLayoutEngine, IReplacedLayoutObjectFactory, ReplacedImageResourceFacts,
             LayoutObjectCreation, LayoutObjectFactory, LayoutObjectFactorySet,
@@ -158,7 +158,15 @@ pub mod registry {
     pub use layout_algo_inline::registration::Register as RegisterInline;
 
     #[cfg(feature = "inline_layout")]
-    pub use layout_algo_out_of_flow::registration::Register as RegisterOutOfFlow;
+    pub use out_of_flow::OutOfFlowLayoutEngine;
+
+    /// Install a positioning service independently of the bundled Inline engine.
+    pub fn RegisterOutOfFlow(
+        registry: &mut LayoutRegistry,
+        engine: std::sync::Arc<dyn IOutOfFlowLayoutEngine>,
+    ) {
+        registry.objects.out_of_flow = Some(engine);
+    }
 }
 
 /// The `Apply` inputs: boundary-3 mutations and the family commands they carry.
@@ -551,6 +559,8 @@ pub struct LayoutOptions {
     pub flex: Option<std::sync::Arc<dyn registry::IFlexLayoutEngine>>,
     /// One instance creates grid boxes, measures them and lays them out.
     pub grid: Option<std::sync::Arc<dyn registry::IGridLayoutEngine>>,
+    /// Absolute and fixed positioning. None rejects pending positioning work.
+    pub out_of_flow: Option<std::sync::Arc<dyn registry::IOutOfFlowLayoutEngine>>,
     /// Float placement and its optional CSS shape-outside engine.
     pub floats: Option<std::sync::Arc<dyn registry::IFloatPlacementEngine>>,
     /// List items, their markers and the ordinals read by editing.
@@ -579,6 +589,10 @@ impl Default for LayoutOptions {
             paint: Some(std::sync::Arc::new(registry::LayoutPaintEngine::default())),
             flex: Some(std::sync::Arc::new(registry::FlexLayoutEngine)),
             grid: Some(std::sync::Arc::new(registry::GridLayoutEngine)),
+            #[cfg(feature = "inline_layout")]
+            out_of_flow: Some(std::sync::Arc::new(registry::OutOfFlowLayoutEngine)),
+            #[cfg(not(feature = "inline_layout"))]
+            out_of_flow: None,
             floats: Some(std::sync::Arc::new(registry::FloatPlacementEngine::default())),
             list: Some(std::sync::Arc::new(registry::ListLayoutEngine)),
             forms: Some(std::sync::Arc::new(registry::FormLayoutEngine)),
@@ -610,9 +624,8 @@ impl Default for LayoutOptions {
 /// 9. the optional `IListLayoutEngine` instance
 /// 10. the embedding's optional `ISvgLayoutEngine` instance
 /// 11. the embedding's geometry services
-/// 12. only with feature `inline_layout`: `layout_algo_inline`'s
-///     `registration::Register` (the `layout_algo_inline` crate), then
-///     `layout_algo_out_of_flow::registration::Register`
+/// 12. only with feature `inline_layout`: `layout_algo_inline::registration::Register`
+/// 13. the optional `IOutOfFlowLayoutEngine` instance
 ///
 /// Layout owns its environment, constraint and tree preparation, and result
 /// leases. The selected paint engine supplies the PrePaint work.
@@ -654,9 +667,9 @@ pub fn CreateLayoutRegistry(options: LayoutOptions) -> LayoutRegistry {
     registry.objects.svg = options.svg;
     registry.geometry = options.geometry;
     #[cfg(feature = "inline_layout")]
-    {
-        registry::RegisterInline(&mut registry);
-        registry::RegisterOutOfFlow(&mut registry);
+    registry::RegisterInline(&mut registry);
+    if let Some(engine) = options.out_of_flow {
+        registry::RegisterOutOfFlow(&mut registry, engine);
     }
     registry
 }

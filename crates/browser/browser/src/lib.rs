@@ -231,8 +231,8 @@ fn installed_layout_packages_keep_their_performance_owner() {
     }
     #[cfg(feature = "inline_layout")]
     for (actual, expected) in [
+        (objects.out_of_flow.as_deref().map(|e| e.PerformanceOwner()), "out_of_flow"),
         (algorithms.inline.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_inline"),
-        (algorithms.out_of_flow.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_out_of_flow"),
     ] {
         assert_eq!(actual, Some(expected));
     }

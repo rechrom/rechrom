@@ -71,7 +71,9 @@ impl SimplifiedOofLayoutAlgorithm {
     }
 
     // cpp: layoutng_out_of_flow/simplified_oof_layout_algorithm.h:33-35
-    pub fn ComputeMinMaxSizes(&self, _: &MinMaxSizesFloatInput) -> MinMaxSizesResult {
+    // Blink core/layout/simplified_oof_layout_algorithm.h:32-35.
+    // This fragmentainer is already sized when we append positioned results.
+    pub fn Measure(&self, _: &MinMaxSizesFloatInput) -> MinMaxSizesResult {
         unreachable!("SimplifiedOofLayoutAlgorithm::ComputeMinMaxSizes is NOTREACHED")
     }
 

@@ -45,7 +45,7 @@ members = [
     "crates/base/icu",
     "crates/layout/layout_algo_inline",
     "crates/layout/list_markers",
-    "crates/layout/layout_algo_out_of_flow",
+    "crates/layout/out_of_flow",
     "crates/dom/cssom",
     "crates/style/style_model",
     "crates/style/style_parser",

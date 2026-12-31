@@ -194,13 +194,6 @@ pub trait IFragmentationEngine: Send + Sync {
     fn FinishRepeatableRoot(&self, node: &BlockNode);
 }
 
-// cpp: layoutng/internal/layout_algorithm_set.h:119-123
-// Kept: OutOfFlowLayoutPart::Run, implemented in layout_algo_out_of_flow.
-pub trait IOutOfFlowLayoutEngine: Send + Sync {
-    fn PerformanceOwner(&self) -> &'static str;
-    fn Run(&self, builder: &mut BoxFragmentBuilder);
-}
-
 // Kept: LayoutReplaced::GetNaturalDimensions during intrinsic sizing.
 pub trait IReplacedLayoutEngine:
     IReplacedLayoutObjectFactory
@@ -247,7 +240,6 @@ pub struct LayoutAlgorithmSet {
     pub multicol: Option<Arc<BlockAlgorithm>>,
     pub paged: Option<Arc<BlockAlgorithm>>,
     pub fragmentation: Option<Arc<dyn IFragmentationEngine>>,
-    pub out_of_flow: Option<Arc<dyn IOutOfFlowLayoutEngine>>,
 }
 
 impl LayoutAlgorithmSet {
@@ -336,9 +328,6 @@ impl LayoutAlgorithmSet {
         }
         if let Some(engine) = &self.inline {
             validate_performance_owner("inline", engine.PerformanceOwner(), engine.RootTraceName());
-        }
-        if let Some(engine) = &self.out_of_flow {
-            validate_performance_owner("out_of_flow", engine.PerformanceOwner(), None);
         }
 
         if let Some(engine) = &self.fragmentation {

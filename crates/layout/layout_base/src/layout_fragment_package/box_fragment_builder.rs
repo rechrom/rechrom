@@ -20,11 +20,11 @@ use crate::internal::inline_node::InlineNode;
 use crate::internal::layout_input_node::LayoutInputNode;
 
 use crate::internal::layout_object::LayoutObject;
-use crate::internal::layout_pass_scope::LayoutPassScope;
 use crate::internal::length_utils::CalculateChildAvailableSize;
 use crate::internal::length_utils::ComputeMarginsForInlineSize;
 use crate::internal::mathml_paint_info::MathMLPaintInfo;
 use crate::internal::oof_positioned_node::{LogicalOofNodeForFragmentation, OofInlineContainer};
+use crate::internal::pagination_utils::{GetPageArea, GetPageBorderBox};
 use crate::internal::relative_utils::ComputeRelativeOffsetForBoxFragment;
 use crate::internal::table_fragment_data::{TableFragmentData, TableGridGeometry};
 use layout_geometry::geometry::box_sides::{LineLogicalBoxSides, LogicalBoxSides};
@@ -1438,14 +1438,17 @@ impl BoxFragmentBuilder {
     pub fn HandleOofsAndSpecialDescendants(&mut self) {
         self.has_final_size_ = true;
         self.PropagateSizeDependentData();
-        let out_of_flow = unsafe { LayoutPassScope::Algorithms().as_ref() }
-            .and_then(|set| set.out_of_flow.as_deref());
-        if let Some(engine) = out_of_flow {
+        // Blink core/layout/box_fragment_builder.cc:660-671. The container
+        // and its frozen registry outlive this builder, including on reuse.
+        let container = unsafe { self.GetLayoutObject().as_ref() }
+            .expect("out-of-flow processing requires a container");
+        if let Some(engine) = container.ObjectEngines().out_of_flow.as_deref() {
             engine.Run(self);
         } else if self.HasOutOfFlowPositionedCandidates()
             || self.HasOutOfFlowPositionedDescendants()
             || self.HasOutOfFlowFragmentainerDescendants()
             || self.HasMulticolsWithPendingOOFs()
+            || self.HasPendingRootPositioning()
         {
             std::panic::panic_any(crate::UnsupportedLayout::new(
                 "out-of-flow descendants require the out-of-flow package",
@@ -1454,6 +1457,55 @@ impl BoxFragmentBuilder {
         if !self.Style().ScrollMarkerGroupNone() && !self.GetConstraintSpace().IsAnonymous() {
             self.Node().HandleScrollMarkerGroup();
         }
+    }
+
+    // Blink core/layout/out_of_flow_layout_part.cc:689-705,3187-3197.
+    // Page containers wrap the page area at which propagation stopped.
+    // Both the installed service and the omission check need that area.
+    pub fn FragmentationContextChild<'a>(
+        &self,
+        link: &'a LogicalFragmentLink,
+    ) -> &'a PhysicalBoxFragment {
+        debug_assert!(!RuntimeEnabledFeatures::FragmentedOofInCbEnabled());
+        debug_assert!(link.IsBox());
+        let child = unsafe { To::<PhysicalBoxFragment>(link.get()).as_ref() }
+            .expect("fragmentation context child must be a box");
+        if self.Node().IsPaginatedRoot() {
+            GetPageArea(GetPageBorderBox(child))
+        } else {
+            child
+        }
+    }
+
+    // Blink core/layout/out_of_flow_layout_part.cc:615-672. A paginated
+    // root can import candidates from pages. Top-layer children are picked
+    // up separately after the ordinary candidate list has been drained.
+    fn HasPendingRootPositioning(&self) -> bool {
+        if !RuntimeEnabledFeatures::FragmentedOofInCbEnabled()
+            && self.IsPaginatedRoot()
+            && self.Children().iter().any(|child| {
+                let area = self.FragmentationContextChild(child);
+                area.HasOutOfFlowPositionedDescendants()
+                    || unsafe { area.GetFragmentedOofData().as_ref() }
+                        .is_some_and(|data| data.NeedsOOFPositionedInfoPropagation())
+            })
+        {
+            return true;
+        }
+        if !self.IsRoot() || self.Node().ChildLayoutBlockedByDisplayLock() {
+            return false;
+        }
+        let mut child = self.Node().FirstChild();
+        while !child.IsNull() {
+            if child.IsBlock() {
+                let block = BlockNode::from(child.clone());
+                if block.IsInTopOrViewTransitionLayer() && block.IsOutOfFlowPositioned() {
+                    return true;
+                }
+            }
+            child = child.NextSibling();
+        }
+        false
     }
 
     // cpp: layoutng_fragment_tree/box_fragment_builder.h:813-816

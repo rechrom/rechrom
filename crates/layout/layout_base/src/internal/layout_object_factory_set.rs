@@ -478,6 +478,14 @@ pub trait ICustomLayoutObjectEngine: ILayoutObjectFactory {
     fn CreateCustomChild(&self, child: &mut LayoutBox);
 }
 
+// Kept: embedder service for Blink OutOfFlowLayoutPart::Run.
+// The builder has its final size and anchor data. Child sizing and layout
+// still dispatch through the child's own algorithm.
+pub trait IOutOfFlowLayoutEngine: Send + Sync {
+    fn PerformanceOwner(&self) -> &'static str;
+    fn Run(&self, builder: &mut crate::box_fragment_builder::BoxFragmentBuilder);
+}
+
 // Kept: LayoutBox spanner invalidation, impl in layout_algo_multicol.
 pub trait IColumnSpannerEngine: Send + Sync {
     fn InvalidateColumnSpanners(&self, container: &mut LayoutBox);
@@ -504,6 +512,7 @@ pub struct LayoutObjectFactorySet {
     pub forms: Option<Arc<dyn IFormLayoutEngine>>,
     pub fieldset: Option<Arc<dyn IFieldsetLayoutEngine>>,
     pub frameset: Option<LayoutObjectFactory>,
+    pub out_of_flow: Option<Arc<dyn IOutOfFlowLayoutEngine>>,
     pub floats: Option<Arc<dyn super::floats::IFloatPlacementEngine>>,
     pub list: Option<Arc<dyn IListLayoutEngine>>,
     pub mathml: Option<Arc<dyn IAnonymousLayoutObjectFactory>>,
@@ -581,6 +590,7 @@ impl LayoutObjectFactorySet {
     }
     pub fn validate_performance_owners(&self) {
         for (slot, owner) in [
+            ("out_of_flow", self.out_of_flow.as_ref().map(|e| e.PerformanceOwner())),
             ("floats", self.floats.as_ref().map(|e| e.PerformanceOwner())),
             ("shape_outside", self.floats.as_ref().and_then(|e| e.ShapeOutside()).map(|e| e.PerformanceOwner())),
             ("list", self.list.as_ref().map(|e| e.PerformanceOwner())),

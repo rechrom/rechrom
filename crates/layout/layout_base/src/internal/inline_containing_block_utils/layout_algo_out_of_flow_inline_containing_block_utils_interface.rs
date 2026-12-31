@@ -28,7 +28,7 @@ pub type InlineContainingBlockMap =
 // The static members ComputeInlineContainerGeometry(ForFragmentainer) are
 // out-of-flow algorithms (layoutng_out_of_flow/inline_containing_block_utils.cc)
 // that only the out-of-flow package calls, as the `*Provider` functions of
-// `layout_algo_out_of_flow::inline_containing_block_utils`.
+// `out_of_flow::inline_geometry`.
 pub struct InlineContainingBlockUtils {
     _private: (),
 }

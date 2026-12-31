@@ -749,7 +749,7 @@ applied by the base crate `layout_base` (attach, style binding) → invalidation
 (LayoutObject dirty bits and their container-chain walks) → cache reuse
 (LayoutBox::CachedLayoutResult) → algorithms
 (`layout_algo_block`, `_inline`, `flex_layout`, `grid_layout`, `_multicol`,
-`_out_of_flow`, `replaced_layout`, `_svg`, `fieldset_layout`,
+`replaced_layout`, `_svg`, `fieldset_layout`,
 `table_layout`, `table_row`, `table_section`) →
 the resident fragment tree (base modules of `layout_base`;
 published to Paint and Interaction through `layout::result`) →
@@ -791,6 +791,11 @@ internal.
   natural sizing, Measure and Layout. BlockNode passes the intrinsic
   geometry to Measure before its general width cache. Only Layout
   constructs the fragment builder.
+  `LayoutOptions.out_of_flow` accepts an optional positioning service.
+  `inline_layout` bundles the default in `out_of_flow`. The container
+  lends its instance to `BoxFragmentBuilder` after final sizing and
+  anchor propagation, including on simplified layout. A missing service
+  rejects pending descendants. Child algorithms keep Measure and Layout.
   Under `crates/layout/floats/`, `LayoutOptions.floats` selects
   `FloatPlacementEngine::new(shapes)` in `float_placement`. The
   optional child in `shape_outside` computes exclusion contours.

@@ -3172,7 +3172,6 @@ dependencies = [
  "layout_algo_block",
  "layout_algo_inline",
  "layout_algo_multicol",
- "layout_algo_out_of_flow",
  "layout_algo_svg",
  "layout_base",
  "layout_geometry",
@@ -3180,6 +3179,7 @@ dependencies = [
  "layout_style_paint",
  "list_markers",
  "memory_allocator",
+ "out_of_flow",
  "paint_input_types",
  "replaced_layout",
  "scroll_snap",
@@ -3223,18 +3223,6 @@ version = "0.0.1"
 dependencies = [
  "foundation",
  "layout_algo_block",
- "layout_base",
- "layout_geometry",
- "layout_style",
- "style_values",
-]
-
-[[package]]
-name = "layout_algo_out_of_flow"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
- "foundation",
  "layout_base",
  "layout_geometry",
  "layout_style",
@@ -4083,6 +4071,18 @@ checksum = "5df339f526ea9a60e371768d50efc2f2508c7203290731565d1f7a6f71d21747"
 dependencies = [
  "libc",
  "libredox",
+]
+
+[[package]]
+name = "out_of_flow"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "foundation",
+ "layout_base",
+ "layout_geometry",
+ "layout_style",
+ "style_values",
 ]
 
 [[package]]

@@ -1,6 +1,6 @@
 #![allow(non_snake_case, non_camel_case_types)]
 
-use crate::oof_dimensions::LogicalOofDimensions;
+use crate::dimensions::LogicalOofDimensions;
 use foundation::{kIndefiniteSize, IsParallelWritingMode, LayoutUnit, LogicalToLogical, PhysicalSize, PhysicalToLogical, RuntimeEnabledFeatures, WritingDirectionMode};
 use style_values::{EOverflow};
 use foundation::{CalcSizeKeywordBehavior, Length, MinimumValueForLength};

@@ -36,16 +36,15 @@ list_markers = { path = "../list_markers" }
 # link-time references into it (R5 part 2): it calls inline only through the
 # registry slots `registration::Register` fills.
 layout_algo_inline = { path = "../layout_algo_inline", optional = true }
-layout_algo_out_of_flow = { path = "../layout_algo_out_of_flow", optional = true }
+out_of_flow = { path = "../out_of_flow", optional = true }
 
 [features]
 default = ["inline_layout"]
-# The browser's full algorithm set: inline formatting
-# and out-of-flow positioning. Without it the base crate keeps the source
-# capability errors for those slots.
+# Bundle Inline and the default positioning service. The host may
+# supply its own positioning service regardless of this feature.
 inline_layout = [
     "dep:layout_algo_inline",
-    "dep:layout_algo_out_of_flow",
+    "dep:out_of_flow",
 ]
 
 [lib]

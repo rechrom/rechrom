@@ -9,8 +9,8 @@ use style_values::css::css_anchor_query_enums::{
 };
 use style_values::style::anchor_specifier_value::AnchorSpecifierValue;
 use foundation::{
-    DynamicTo, GCedHeapHashSet, LayoutUnit, MakeGarbageCollected, Member, PhysicalOffset,
-    PhysicalRect, To, WritingDirectionMode,
+    DynamicTo, LayoutUnit, MakeGarbageCollected, PhysicalOffset,
+    PhysicalRect, WritingDirectionMode,
 };
 use layout_base::internal::anchor_map::{AnchorMap, PhysicalAnchorReference};
 use layout_base::internal::anchor_scope::ToAnchorScopedName;
@@ -30,8 +30,8 @@ use layout_style::style::position_area::{PositionAreaOffsets, PositionAreaRegion
 use layout_style::style::style_position_anchor::Type as StylePositionAnchorType;
 
 use crate::anchor_evaluator::{AnchorEvaluatorMode, AnchorScope};
-use crate::anchor_query_calculations::{ResolveAnchorSizeValue, ResolveAnchorValue};
-use crate::anchor_scroll_services::ComputeAnchorScrollOffsets;
+use crate::queries::{ResolveAnchorSizeValue, ResolveAnchorValue};
+use crate::scroll::ComputeAnchorScrollOffsets;
 
 // base::AutoReset<bool> resets even if evaluation exits by unwinding. The
 // pointer remains valid because each guard is scoped inside a &mut self call.

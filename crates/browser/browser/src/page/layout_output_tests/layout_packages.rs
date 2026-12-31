@@ -449,47 +449,87 @@ fn inline_uses_the_same_package_contract_for_measurement_and_layout() {
 #[cfg(feature = "inline_layout")]
 #[test]
 fn out_of_flow_engine_receives_positioned_candidates() {
-    use layout::registry::{BoxFragmentBuilder, IOutOfFlowLayoutEngine};
+    use layout::registry::{BoxFragmentBuilder, IOutOfFlowLayoutEngine, OutOfFlowLayoutEngine};
+    use std::sync::atomic::Ordering::Relaxed;
 
-    struct Specialized {
-        positioned: Arc<dyn IOutOfFlowLayoutEngine>,
-        positioned_calls: AtomicUsize,
+    #[derive(Default)]
+    struct ShiftPositioned {
+        calls: AtomicUsize,
+        shifted: AtomicUsize,
     }
 
-    impl IOutOfFlowLayoutEngine for Specialized {
+    impl IOutOfFlowLayoutEngine for ShiftPositioned {
         fn PerformanceOwner(&self) -> &'static str {
-            self.positioned.PerformanceOwner()
+            OutOfFlowLayoutEngine.PerformanceOwner()
         }
         fn Run(&self, builder: &mut BoxFragmentBuilder) {
-            if builder.HasOutOfFlowPositionedCandidates() {
-                self.positioned_calls.fetch_add(1, Ordering::Relaxed);
+            self.calls.fetch_add(1, Relaxed);
+            let first = builder.Children().len();
+            OutOfFlowLayoutEngine.Run(builder);
+            // Only the positioned fragments appended by this container move.
+            for index in first..builder.Children().len() {
+                let mut offset = builder.Children()[index].offset;
+                offset.inline_offset += LayoutUnit::from_signed(3);
+                builder.SetChildOffset(index, offset);
+                self.shifted.fetch_add(1, Relaxed);
             }
-            self.positioned.Run(builder)
         }
     }
 
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
-        let mut registry = crate::CreateLayoutRegistry();
-        let algorithms = &mut registry.algorithms;
-        let probe = Arc::new(Specialized {
-            positioned: algorithms.out_of_flow.take().unwrap(),
-            positioned_calls: AtomicUsize::new(0),
+        let probe = Arc::new(ShiftPositioned::default());
+        let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
+            out_of_flow: Some(probe.clone()),
+            ..Default::default()
         });
-        algorithms.out_of_flow = Some(probe.clone());
         let mut rendering = styled_engines();
         rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
+        drop(registry);
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
-        page.ParseDocumentSource(
-            r#"<!doctype html><div style="position:relative;width:160px">
-            <div style="float:left;width:24px;height:12px"></div>
-            <span style="display:inline-block;width:20px;height:10px"></span>
-            <div style="position:absolute;top:0;left:0;width:10px;height:8px"></div>
-        </div>"#,
-        )
-        .unwrap();
-        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
-        assert!(probe.positioned_calls.load(Ordering::Relaxed) > 0);
+        let x = |page: &Page, name| geometry(&page.state, id(&page.state, name))[0].x;
+        for left in [10, 24] {
+            let before = probe.shifted.load(Relaxed);
+            page.ParseDocumentSource(&format!(r#"<!doctype html><style>
+                body{{margin:0}}
+                #box{{position:relative;width:160px;height:80px}}
+                #abs,#nested,#fixed{{position:absolute;top:0;width:16px;height:12px}}
+                #abs{{left:{left}px}}
+                #nested{{left:4px}}
+                #fixed{{position:fixed;left:60px}}
+                </style><div id="box"><div id="abs"><div id="nested"></div></div><div id="fixed"></div></div>"#)).unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            assert!(probe.shifted.load(Relaxed) >= before + 3);
+            assert_eq!(x(&page, "box"), 0.);
+            assert_eq!(x(&page, "abs"), f64::from(left + 3));
+            // The nested child inherits the parent's shift and adds its own.
+            assert_eq!(x(&page, "nested"), f64::from(left + 3 + 4 + 3));
+            assert_eq!(x(&page, "fixed"), 63.);
+            let clean = probe.calls.load(Relaxed);
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            assert_eq!(probe.calls.load(Relaxed), clean);
+
+            for (name, inset) in [("nested", 8), ("fixed", 90), ("abs", 36)] {
+                let before = probe.shifted.load(Relaxed);
+                page.ApplyDOMMutation(DOMMutation {
+                    mutation_type: DOMMutationType::kSetAttribute,
+                    target_node_id: id(&page.state, name),
+                    name: "style".into(),
+                    value: format!("left:{inset}px").into(),
+                    ..Default::default()
+                })
+                .unwrap();
+                page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+                assert!(probe.shifted.load(Relaxed) > before, "{name}");
+                let parent = if name == "abs" { 36 } else { left };
+                assert_eq!(x(&page, "abs"), f64::from(parent + 3));
+                assert_eq!(x(&page, "nested"), f64::from(parent + 3 + 8 + 3));
+                assert_eq!(x(&page, "fixed"), if name == "nested" { 63. } else { 93. });
+            }
+            assert_eq!(Arc::strong_count(&probe), 2);
+        }
+        drop(page);
+        assert_eq!(Arc::strong_count(&probe), 1);
     });
 }
 

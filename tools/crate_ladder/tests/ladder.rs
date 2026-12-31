@@ -204,7 +204,7 @@ const ENGINES: &[Engine] = &[
             "layout_algo_multicol",
             "float_placement",
             "shape_outside",
-            "layout_algo_out_of_flow",
+            "out_of_flow",
             "replaced_layout",
             "layout_algo_svg",
             "layout_algo_svg_text",
@@ -2781,7 +2781,7 @@ const LAYOUT_QUERIES: &[&str] = &["intersection_geometry"];
 
 /// Object construction, editor updates and intrinsic sizing use object
 /// contracts. The parent formatting contexts own Measure and Layout.
-const LAYOUT_OBJECT_SERVICES: &[&str] = &["form_controls", "list_markers", "float_placement", "shape_outside"];
+const LAYOUT_OBJECT_SERVICES: &[&str] = &["form_controls", "list_markers", "float_placement", "shape_outside", "out_of_flow"];
 
 /// The value roots under `crates/layout` any engine may name.
 const LAYOUT_SHARED_ROOTS: &[&str] = &["layout_geometry", "layout_style", "layout_style_paint", "paint_input_types"];

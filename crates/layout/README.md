@@ -333,6 +333,8 @@ old `layoutng_*` source-package names at the repository boundary.
 - [Form controls](forms/form_controls/src/lib.rs) create and size controls.
   [Fieldset](forms/fieldset_layout/src/lib.rs) measures and lays out the
   legend and anonymous content box. Each can be chosen independently.
+- [Out-of-flow positioning](out_of_flow/src/lib.rs) places absolute and
+  fixed descendants on the current fragment builder.
 - [Float placement](floats/float_placement/src/lib.rs) positions floating
   boxes for Block and Inline. Its optional [shape engine](floats/shape_outside/src/lib.rs)
   computes CSS exclusion contours.
@@ -1086,7 +1088,7 @@ cannot silently leave the previous algorithm's sizing or reuse code installed.
 | `objects.svg` | `ISvgLayoutEngine` | Construct SVG objects, lay out SVG roots and text, lend geometry and resolve resources |
 | `objects.floats` | `IFloatPlacementEngine` | Compute a margin-box width, place the float and add its exclusion |
 | `objects.floats` → `ShapeOutside()` | `IShapeOutsideEngine` | Update reference geometry and compute a contour on demand |
-| `algorithms.out_of_flow` | `IOutOfFlowLayoutEngine` | Process positioned descendants on the current fragment builder |
+| `objects.out_of_flow` | `IOutOfFlowLayoutEngine` | Process positioned descendants on the current fragment builder |
 | `paint` | `ILayoutPaintEngine` | Publish and refresh PrePaint inputs on the resident result |
 | `pointer` | `ILayoutPointerEngine` | Mouse coordinates, drag images, scrollbar interaction and resizing |
 | `selection` | `ILayoutSelectionEngine` | Commit selections, invalidate style and paint, resolve bounds and hard wraps |
@@ -1098,7 +1100,7 @@ cannot silently leave the previous algorithm's sizing or reuse code installed.
 
 A host can replace individual instances on a registry before construction.
 For selective linking, start with `LayoutRegistry::default()` and call only
-the required package registrations from `layout::registry`. Each family
+the required package registrations from `layout::registry`. Each family with a concrete subtype
 installs one object engine in `LayoutObjectFactorySet`. Its trait requires
 the constructor and the operations that depend on the concrete subtype.
 For example, replacing `objects.grid` replaces both constructors, child
@@ -1218,6 +1220,35 @@ The resident box updates its reference geometry even when the layout
 result came from the cache. When an exclusion needs a contour,
 `ShapeOutsideInfo` calls the same branch's selected engine. See the
 [assembly and cache checks](../../docs/logs/architecture/layout-floats.md).
+
+### Absolute and fixed positioning
+
+The `inline_layout` feature bundles `OutOfFlowLayoutEngine`. Hosts may
+supply their own `IOutOfFlowLayoutEngine` through the registry with or
+without that feature. A bare registry has no positioning service.
+
+```rust
+use layout::{CreateLayoutRegistry, LayoutEngine, LayoutOptions};
+use layout::registry::{IOutOfFlowLayoutEngine, OutOfFlowLayoutEngine};
+use std::sync::Arc;
+
+let service: Arc<dyn IOutOfFlowLayoutEngine> = Arc::new(OutOfFlowLayoutEngine);
+let registry = CreateLayoutRegistry(LayoutOptions {
+    out_of_flow: Some(service.clone()),
+    ..Default::default()
+});
+assert!(Arc::ptr_eq(registry.objects.out_of_flow.as_ref().unwrap(), &service));
+let engine = LayoutEngine::new(&registry);
+```
+
+For manual assembly call `layout::registry::RegisterOutOfFlow(&mut registry,
+service)`. Both normal and simplified layout reach
+`BoxFragmentBuilder::HandleOofsAndSpecialDescendants`. The builder borrows
+the container's service to process candidates after size-dependent data
+has propagated. Each child uses its own measurement and layout algorithm.
+The service runs before scroll-marker handling. An omitted service allows
+in-flow layout and reports `UnsupportedLayout` on pending positioning work.
+See the [execution checks](../../docs/logs/architecture/layout-oof.md).
 
 ### List items and markers
 
@@ -1356,6 +1387,7 @@ The base uses these slots.
 | slot | signature | filled by | read through |
 |---|---|---|---|
 | `objects.svg` | `ISvgLayoutEngine` | `layout_algo_svg` | `ISvgLayoutTree`, `ISvgResources`, geometry, text and resource queries. The engine owns the three instances below. |
+| `objects.out_of_flow` | `IOutOfFlowLayoutEngine::Run` | `layout::registry::RegisterOutOfFlow` | the container’s factory set during fragment construction |
 | `objects.multicol` | `IColumnSpannerEngine` | `layout_algo_multicol` | Spanner invalidation on box style changes |
 | `LayoutObjectFactorySet::list` | `IListLayoutEngine::ListItemValue` | `layout::registry::RegisterList` | the object’s factory set, including editing after layout |
 | `BreakTokenAlgorithmData::total_row_gap_count_` | `TotalRowGapCountOverride = fn(*const BreakTokenAlgorithmData) -> u32` | the flex/grid data constructors (`NewWithTotalRowGapCount`) | the data value itself (a per-object vptr) |
