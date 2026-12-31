@@ -1240,13 +1240,13 @@ impl SoftwareRenderer {
                 }
             }
         }
-        // RasterFromPixmapCopy owns an immutable copy of the pass. Construct
-        // it only for the SkCanvas fallback: the direct N32 path above reads
-        // the live pass backing synchronously and needs no snapshot.
+        // SoftwareRenderer::DrawRenderPassQuad (software_renderer.cc:537-590).
+        // An unfiltered image shader must clamp at the drawn content edge.
+        // The direct N32 blit above already reads only the requested rows.
         let image = if let Some((filtered, _)) = &filter_image {
             filtered.image()?
         } else if let Some(backing) = backing {
-            backing.image()?
+            backing.image_for_size(source_size)?
         } else {
             return Ok(());
         };

@@ -80,6 +80,12 @@ fresh video sampler through the same constructor.
 
 ## A frame through the display
 
+The compositor's [`IRenderPassEngine`](../compositor/compositor/src/frame.rs)
+builds passes for submission. Viz aggregates them. On the display side
+`DirectRendererEngine` keeps backing requirements, damage and draw
+decisions together. The backend owns the pixels and identifies passes
+that can be drawn directly by their consumers.
+
 1. The [window](../browser/browser_app/src/display.rs) and
    [synchronous presenter](../browser/browser/src/page/synchronous_presenter/present.rs)
    submit a target to their resident renderer. The direct renderer validates
@@ -124,6 +130,9 @@ and [draw](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2
 steps, DirectRenderer excludes that child from both backing requirements
 and pass traversal. When a later opacity change requires a backing again,
 the missing allocation forces a redraw even for an unchanged video frame.
+For unfiltered child passes, the image shader clamps to the drawn size
+and uses the allocated row stride. This keeps bilinear taps out of the
+padding at the right and bottom edges of a scaled pass.
 
 Chromium's [software texture draw](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/components/viz/service/display/software_renderer.cc#L440-L492)
 borrows an image from a software resource provider. Rechrom also supports
@@ -153,13 +162,13 @@ compresses the optimized module. All sizes are bytes.
 | --- | ---: | ---: | ---: |
 | Renderer with external culler and direct renderer | 248,109 | 197,547 | 71,833 |
 | Add occlusion only | 334,712 | 265,151 | 94,894 |
-| Direct renderer and software backend, external culler and order | 3,451,940 | 2,729,296 | 797,402 |
-| Direct renderer, software backend and order, external culler | 3,469,884 | 2,744,347 | 802,356 |
+| Direct renderer and software backend, external culler and order | 3,452,016 | 2,729,392 | 797,245 |
+| Direct renderer, software backend and order, external culler | 3,469,960 | 2,744,443 | 802,828 |
 | Defaults at `ce9b5fa8b` | 3,491,316 | 2,760,739 | 808,474 |
 | Defaults at `b8e1aea24` | 3,492,583 | 2,761,612 | 807,907 |
-| All except the externally supplied video sampler | 3,457,360 | 2,729,966 | 802,002 |
-| Current defaults | 3,494,920 | 2,763,674 | 809,235 |
-| Change with defaults from `ce9b5fa8b` | +3,604 | +2,935 | +761 |
+| All except the externally supplied video sampler | 3,457,436 | 2,730,074 | 801,722 |
+| Current defaults | 3,494,996 | 2,763,753 | 809,641 |
+| Change with defaults from `ce9b5fa8b` | +3,680 | +3,014 | +1,167 |
 
 The base link map keeps `Render` and excludes `OcclusionEngine`,
 `DirectRendererEngine`, `QuadOrderEngine` and `SoftwareRenderer`.

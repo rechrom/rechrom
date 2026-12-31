@@ -364,7 +364,11 @@ fn merged_and_bypassed_video_share_one_sampler_and_lease() {
     let (update, faded) = display.renderer.Render(&mut input, result).unwrap();
     assert_eq!(calls.get(), 4);
     assert_eq!(update.passes, 2);
-    assert!(faded.pixels.iter().all(|&p| p & 0xff != 0));
+    // A uniform source must stay uniform at the right and bottom edges.
+    // Bilinear filtering there must never reach allocation padding.
+    let first = faded.pixels[0];
+    assert!((127..=128).contains(&(first & 0xff)));
+    assert!(faded.pixels.iter().all(|&pixel| pixel == first));
     display.viz.DidDraw(input);
     drop(display);
     assert_eq!(Rc::strong_count(&calls), 1);

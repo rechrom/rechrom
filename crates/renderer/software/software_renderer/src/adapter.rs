@@ -75,6 +75,13 @@ impl PassBacking {
     }
 
     pub(crate) fn image(&self) -> io::Result<Arc<dyn SkImage>> {
+        self.image_for_size(self.rect.size())
+    }
+
+    // Source: components/viz/service/display/skia_renderer.cc:326-362.
+    // Clamp the shader to valid texels even when the pass allocation is
+    // rounded up or reused. The pixels still use the allocation's stride.
+    pub(crate) fn image_for_size(&self, size: Size) -> io::Result<Arc<dyn SkImage>> {
         // SkImages::RasterFromData (SkImage_RasterFactories.cpp). Keep the
         // pass alive for immutable readers. Arc::make_mut on the next draw
         // preserves the snapshot only if a reader still holds it.
@@ -82,18 +89,18 @@ impl PassBacking {
             // Each SkData owns exactly one strong reference from into_raw.
             unsafe { drop(Arc::from_raw(context.cast::<Vec<u32>>())) };
         }
-        let (width, height) = (self.rect.width(), self.rect.height());
-        if width <= 0 || height <= 0 {
-            return Err(io::Error::other("translated image has empty dimensions"));
+        if size.IsEmpty() || size.width() > self.rect.width() || size.height() > self.rect.height()
+        {
+            return Err(io::Error::other("invalid render-pass image bounds"));
         }
-        let info = image_info(width, height, Self::FORMAT)?;
+        let info = image_info(size.width(), size.height(), Self::FORMAT)?;
         let bytes = bytemuck::cast_slice::<u32, u8>(self.pixels());
         let context = Arc::into_raw(self.pixels.clone()).cast_mut().cast();
         // The Vec cannot move its allocation or be modified while SkData
         // holds this reference. The release proc can run on any thread.
         let data =
             unsafe { SkData::MakeWithProc(bytes.as_ptr(), bytes.len(), Some(release), context) };
-        unsafe { RasterFromData(&info, Some(data), width as usize * 4) }
+        unsafe { RasterFromData(&info, Some(data), self.rect.width() as usize * 4) }
             .ok_or_else(|| io::Error::other("translated immutable image allocation failed"))
     }
 }
