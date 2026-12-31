@@ -10,18 +10,18 @@
 <p align="center">
   <a href="apps/rechrom_desktop/Cargo.toml"><img alt="Rechrom version" src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Frechrom%2Frechrom%2Fmain%2Fapps%2Frechrom_desktop%2FCargo.toml&amp;query=%24.package.version&amp;label=version&amp;logo=github&amp;color=15919d"></a>
   <a href="rust-toolchain.toml"><img alt="Rust toolchain" src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Frechrom%2Frechrom%2Fmain%2Frust-toolchain.toml&amp;query=%24.toolchain.channel&amp;label=Rust&amp;logo=rust&amp;color=d26432"></a>
-  <a href="https://rechrom-web.bluejackrabbit256.chatgpt.site/"><img alt="Live WebAssembly demo" src="https://img.shields.io/badge/WebAssembly-live_demo-654ff0?logo=webassembly&amp;logoColor=white"></a>
+  <a href="https://rechrom.dev/"><img alt="Live WebAssembly demo" src="https://img.shields.io/badge/WebAssembly-live_demo-654ff0?logo=webassembly&amp;logoColor=white"></a>
   <a href="https://rechrom.dev/"><img alt="Website" src="https://img.shields.io/badge/website-rechrom.dev-1478c4"></a>
 </p>
 
 <p align="center">
-  <a href="https://rechrom-web.bluejackrabbit256.chatgpt.site/">
+  <a href="https://rechrom.dev/">
     <img src="assets/readme/rechrom-web-ios.png" width="856" alt="Rechrom Web displaying rechrom.dev with Google Search and Vite in background tabs, alongside the iOS tab switcher">
   </a>
 </p>
 
 <p align="center">
-  <strong><a href="https://rechrom-web.bluejackrabbit256.chatgpt.site/">Try Rechrom Web</a></strong>
+  <strong><a href="https://rechrom.dev/">Try Rechrom Web</a></strong>
   &nbsp; · &nbsp;
   <a href="apps/rechrom_ios/README.md">iOS guide</a><br>
   Rechrom Web renders the tabs, address bar, and page on a single canvas.
@@ -33,7 +33,7 @@ Rechrom targets a **1:1 visual match with Chromium**.
 
 | Browser | Package | Size |
 | --- | --- | ---: |
-| [Rechrom Web](https://rechrom-web.bluejackrabbit256.chatgpt.site/) | Wasm download | **8.4 MB** |
+| [Rechrom Web](https://rechrom.dev/) | Wasm download | **8.4 MB** |
 | [Rechrom native](https://rechrom.dev/#performance) | Core engine (estimate) | **~10 MB** |
 | [Google Chrome](https://dl.google.com/linux/chrome/deb/dists/stable/main/binary-amd64/Packages) | Linux x64 installer | 152 MB |
 
