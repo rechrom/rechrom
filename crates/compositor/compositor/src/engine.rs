@@ -31,6 +31,9 @@ pub use compositor_animation::keyframed_animation_curve::{
     TimingFunction as AnimationTimingFunction,
 };
 pub use compositor_tree::target_property::Type as AnimationTargetProperty;
+use crate::frame::assembly::{
+    HostEngines, ILayerTreeHostEngine, IProxyImpl, LayerTreeHostEngine, LayerTreeHostInit, MutatorHost,
+};
 use crate::frame::{
     DrawEngine, FrameEngine, IDrawEngine, IFrameEngine, ISchedulerEngine, ITreeSyncEngine,
     ITileEngine, RenderPassEngine, SchedulerEngine, TileEngine, TreeSyncEngine,
@@ -369,9 +372,10 @@ const _: () = {
 /// commits only as `CommitState` values with their protected lease; its
 /// outputs carry the ProxyImpl -> ProxyMain tasks.
 pub struct CompositorEngine {
-    animations: layerize_commit::mutator_host::MutatorHost,
+    host: Box<dyn ILayerTreeHostEngine>,
+    animations: MutatorHost,
     // Moved to the host between Initialize and Shutdown.
-    host_engines: Option<compositor_trees::host_engines::HostEngines>,
+    host_engines: Option<HostEngines>,
     input: Option<Box<dyn crate::input::ICompositorInputEngine>>,
     scheduler: Rc<dyn ISchedulerEngine>,
     image_decode: Rc<dyn crate::frame::IImageDecodeCacheEngine>,
@@ -380,12 +384,11 @@ pub struct CompositorEngine {
     buffers: Rc<dyn crate::frame::IRasterBufferProviderEngine>,
     tiles: Rc<dyn ITileEngine>,
     engines: ImplEngines,
-    assembly: Option<crate::runtime::engine_assembly::EngineAssembly>,
+    proxy: Option<Box<dyn IProxyImpl>>,
 }
 
 /// The same sequence-local instances are retained across host reattachment.
 /// Only Initialize clones the handles. Every scheduled action borrows them.
-#[derive(Clone)]
 pub(crate) struct ImplEngines {
     pub(crate) tree_sync: Rc<dyn ITreeSyncEngine>,
     pub(crate) draw: Rc<dyn IDrawEngine>,
@@ -414,6 +417,7 @@ impl Default for CompositorEngine {
                 Box::new(RenderPassEngine::default()),
             )),
             Rc::new(FrameEngine),
+            Box::new(LayerTreeHostEngine),
         )
     }
 }
@@ -459,12 +463,14 @@ impl CompositorEngine {
         tiles: Rc<dyn ITileEngine>,
         draw: Rc<dyn IDrawEngine>,
         frame: Rc<dyn IFrameEngine>,
+        host: Box<dyn ILayerTreeHostEngine>,
     ) -> Self {
         Self {
+            host,
             scheduler,
             input,
-            animations: layerize_commit::mutator_host::MutatorHost::new(animations),
-            host_engines: Some(compositor_trees::host_engines::HostEngines {
+            animations: MutatorHost::new(animations),
+            host_engines: Some(HostEngines {
                 draw: draw.tree_engines(),
                 images: image_animations,
                 scrollbars,
@@ -478,14 +484,12 @@ impl CompositorEngine {
             buffers,
             tiles,
             engines: ImplEngines { tree_sync, draw, frame },
-            assembly: None,
+            proxy: None,
         }
     }
 
-    fn active(
-        &mut self,
-    ) -> Result<&mut crate::runtime::engine_assembly::EngineAssembly, CompositorError> {
-        self.assembly.as_mut().ok_or(CompositorError::NotReady {
+    fn active(&mut self) -> Result<&mut (dyn IProxyImpl + 'static), CompositorError> {
+        self.proxy.as_deref_mut().ok_or(CompositorError::NotReady {
             stage: "impl not initialized",
         })
     }
@@ -498,41 +502,67 @@ impl IImplCompositorEngine for CompositorEngine {
         init: Box<ProxyImplInit>,
         to_main: layerize_commit::proxy::ProxyTaskQueue<ImplToMainTask>,
     ) -> Result<(), CompositorError> {
-        if self.assembly.is_some() {
+        if self.proxy.is_some() {
             return Err(CompositorError::NotReady {
                 stage: "impl already initialized",
             });
         }
-        let assembly = crate::runtime::engine_factory::CreateImpl(
+        if init.config.thread {
+            return Err(CompositorError::UnsupportedExecutionConfiguration {
+                reason: "CompositorConfig::thread is not a supported mode",
+            });
+        }
+        // ProxyMain creates one ProxyImpl per start. Bind the impl mutator
+        // before the host, and input before the scheduler can issue actions.
+        // Source: cc/trees/proxy_main.cc:80-89, cc/trees/proxy_impl.cc:123-155.
+        let ProxyImplInit { config, owner, animation_init, paint_values } = *init;
+        self.animations.Attach(animation_init);
+        let init = LayerTreeHostInit {
+            config,
+            owner,
             services,
-            init,
             to_main,
-            Rc::clone(&self.scheduler),
-            Rc::clone(&self.image_decode),
-            Rc::clone(&self.pools),
-            Rc::clone(&self.shared_images),
-            Rc::clone(&self.buffers),
-            Rc::clone(&self.tiles),
-            self.input.as_deref_mut(),
-            &mut self.animations,
-            &mut self.host_engines,
-            self.engines.clone(),
-        )?;
-        self.assembly = Some(assembly);
+            paint_values,
+            animations: self.animations.clone(),
+            host_engines: self.host_engines.take().expect("detached host engines"),
+            image_decode: Rc::clone(&self.image_decode),
+            pools: Rc::clone(&self.pools),
+            shared_images: Rc::clone(&self.shared_images),
+            buffers: Rc::clone(&self.buffers),
+            tiles: Rc::clone(&self.tiles),
+            tree_sync: Rc::clone(&self.engines.tree_sync),
+            draw: Rc::clone(&self.engines.draw),
+            frame: Rc::clone(&self.engines.frame),
+        };
+        let mut host = match self.host.CreateLayerTreeHostImpl(init) {
+            Ok(host) => host,
+            Err((error, engines)) => {
+                self.host_engines = Some(engines);
+                self.animations.Detach();
+                return Err(error);
+            }
+        };
+        if let Some(input) = self.input.as_deref_mut() {
+            host.BindInput(input);
+        }
+        // ProxyImpl permits a new BeginMainFrame while a prior commit is pending.
+        // Source: cc/trees/proxy_impl.cc:143-152.
+        let mut settings = host.ToSchedulerSettings();
+        settings.main_frame_before_commit_enabled = true;
+        self.proxy = Some(host.CreateScheduler(Rc::clone(&self.scheduler), &settings));
         Ok(())
     }
     /// InputHandlerProxy::HitTestTouchEvent on the impl sequence.
     fn NoTouchHandlerAt(&mut self, x: f64, y: f64) -> bool {
-        let (Some(input), Some(assembly)) = (&mut self.input, &mut self.assembly) else {
+        let (Some(input), Some(proxy)) = (&mut self.input, &mut self.proxy) else {
             return false;
         };
-        input.NoTouchHandlerAt(crate::input::CompositorInputContext(assembly), x, y)
+        proxy.NoTouchHandlerAt(&mut **input, x, y)
     }
     /// ProxyMain::Stop -> DestroyProxyImplOnImplThread.
     fn Shutdown(&mut self) {
-        if let Some(mut assembly) = self.assembly.take() {
-            self.host_engines = assembly.Shutdown();
-            drop(assembly);
+        if let Some(proxy) = self.proxy.take() {
+            self.host_engines = Some(proxy.Shutdown());
             self.animations.Detach();
             if let Some(input) = self.input.as_mut() {
                 input.Detach();
@@ -554,45 +584,48 @@ impl IImplCompositorEngine for CompositorEngine {
         &mut self,
         task: MainToImplTask,
     ) -> Result<CompositorOutput, CompositorError> {
-        self.active()?.RunMainThreadTask(task)
+        let proxy = self.active()?;
+        proxy.RunMainThreadTask(task);
+        proxy.Poll()
     }
     /// viz::BeginFrameObserver::OnBeginFrame on the impl Scheduler:
     /// Scheduler::OnBeginFrameDerivedImpl (cc/scheduler/scheduler.cc:450-531).
     fn BeginFrame(&mut self, args: BeginFrameArgs) -> Result<CompositorOutput, CompositorError> {
-        self.active()?.BeginFrame(args)
+        let proxy = self.active()?;
+        proxy.BeginFrame(args);
+        proxy.Poll()
     }
     /// The current active tree has no draw scheduled for this frame.
     /// A later main-thread commit may still produce a submission.
     fn HasLateDeadline(&self, id: BeginFrameId) -> bool {
-        self.assembly
+        self.proxy
             .as_ref()
             .is_some_and(|a| a.HasLateDeadline(id))
     }
     /// Every other outside input (see `CompositorMutation`; each variant
     /// cites its Chromium call).
     fn Apply(&mut self, mutation: CompositorMutation) -> Result<CompositorOutput, CompositorError> {
+        if matches!(&mutation, CompositorMutation::Input(input) if mutation_is_main_input(input)) {
+            return Err(CompositorError::NotReady {
+                stage: "main-thread compositor mutation reached the impl half",
+            });
+        }
+        let proxy = self.proxy.as_deref_mut().ok_or(CompositorError::NotReady {
+            stage: "impl not initialized",
+        })?;
         match mutation {
-            CompositorMutation::Input(input) => {
-                if mutation_is_main_input(&input) {
-                    return Err(CompositorError::NotReady {
-                        stage: "main-thread compositor mutation reached the impl half",
-                    });
-                }
-                let assembly = self.assembly.as_mut().ok_or(CompositorError::NotReady {
-                    stage: "impl not initialized",
-                })?;
-                assembly.Input(self.input.as_deref_mut(), input)
-            }
-            CompositorMutation::DidReceiveCompositorFrameAck => self.active()?.DidReceiveFrameAck(),
+            CompositorMutation::Input(input) => return proxy.Input(self.input.as_deref_mut(), input),
+            CompositorMutation::DidReceiveCompositorFrameAck => proxy.DidReceiveFrameAck(),
             CompositorMutation::DidPresentCompositorFrame {
                 frame_token,
                 details,
-            } => self.active()?.DidPresentFrame(frame_token, details),
+            } => proxy.DidPresentFrame(frame_token, details),
             CompositorMutation::ReclaimResources(resources) => {
-                self.active()?.ReclaimResources(resources)
+                proxy.ReclaimResources(resources)
             }
-            CompositorMutation::SetNeedsRedraw => self.active()?.RequestRedraw(),
+            CompositorMutation::SetNeedsRedraw => proxy.RequestRedraw(),
         }
+        proxy.Poll()
     }
     /// One owner-sequence turn of the work cc posted to its injected impl
     /// task runner (`CompositorExecutor`); `CompositorOutput::work_pending`

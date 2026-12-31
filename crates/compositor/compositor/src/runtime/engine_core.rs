@@ -52,6 +52,7 @@ impl EngineCore {
         scheduler_queries: Arc<super::engine_queries::CallScopedSchedulerQueries>,
         frame_sink: Arc<Mutex<FrameSinkEndpoint>>,
         engines: ImplEngines,
+        to_main: crate::frame::assembly::ImplToMainQueue,
     ) -> Self {
         let mut host = services.CreateClientHost(init);
         let observer = frame_sink.lock().expect("native frame sink").observer.clone();
@@ -62,7 +63,7 @@ impl EngineCore {
         // Frame-sink initialization is performed by the canonical Scheduler
         // creation action, after the actual scheduler query scope exists.
         Self {
-            proxy_impl: super::proxy_impl::ProxyImpl::new(Default::default()),
+            proxy_impl: super::proxy_impl::ProxyImpl::new(to_main),
             host: Some(host),
             engines,
             services,
@@ -248,7 +249,10 @@ impl EngineCore {
     }
 }
 impl EngineCore {
-    pub(crate) fn Shutdown(&mut self) -> Option<compositor_trees::host_engines::HostEngines> {
+    pub(crate) fn Shutdown(
+        &mut self,
+        scheduler: Option<&mut Scheduler>,
+    ) -> Option<compositor_trees::host_engines::HostEngines> {
         // A commit ProxyImpl still holds is dropped with it: its lease
         // signals the main thread's protected sequence as abandoned
         // (ProxyMain::Stop destroys ProxyImpl before the main host).
@@ -258,6 +262,12 @@ impl EngineCore {
                 .ReleaseLayerTreeFrameSink(&mut HostImplContext {
                     services: &mut self.services,
                 });
+            // The reporting controller belongs to the host. Drop the
+            // scheduler's reference after releasing the sink and before
+            // destroying the host (cc/trees/proxy_impl.cc:166-177).
+            if let Some(scheduler) = scheduler {
+                scheduler.TearDown();
+            }
             return Some(host.Destroy(&mut HostImplContext {
                 services: &mut self.services,
             }));
@@ -485,6 +495,7 @@ use crate::cc::scheduler::scheduler::Scheduler;
 
 impl Drop for EngineCore {
     fn drop(&mut self) {
-        drop(self.Shutdown());
+        // Also covers a host abandoned before scheduler construction.
+        drop(self.Shutdown(None));
     }
 }

@@ -25,6 +25,19 @@ use crate::performance::CompositorPackage;
 use crate::performance::Span;
 use layerize_commit::proxy::ImplToMain;
 use std::sync::Arc;
+use crate::frame::assembly::{HostEngines, IProxyImpl};
+use crate::input::{CompositorInput, CompositorInputContext, CompositorInputResult, ICompositorInputEngine};
+use crate::cc::base::delayed_unique_notifier::DelayedUniqueNotifier;
+
+/// Declared after the scheduler so cancellation also follows scheduler
+/// destruction on the implicit drop path (cc/trees/proxy_impl.cc:175-182).
+struct SmoothnessNotifier(Arc<DelayedUniqueNotifier>);
+
+impl Drop for SmoothnessNotifier {
+    fn drop(&mut self) {
+        self.0.Shutdown();
+    }
+}
 
 pub(crate) struct EngineAssembly {
     core: EngineCore,
@@ -39,15 +52,14 @@ pub(crate) struct EngineAssembly {
     deferred: Option<HostLifecycleEffect>,
     resource_effects: ResourceEffects,
     latency_monitors: super::latency_info_swap_promise_monitor::LatencyMonitorRegistry,
-    smoothness_priority_expiration_notifier:
-        Arc<crate::cc::base::delayed_unique_notifier::DelayedUniqueNotifier>,
+    smoothness_priority_expiration_notifier: SmoothnessNotifier,
     shut_down: bool,
 }
 impl EngineAssembly {
     pub(crate) fn new(
         mut core: EngineCore,
         scheduler_engine: std::rc::Rc<dyn crate::frame::ISchedulerEngine>,
-        settings: SchedulerSettings,
+        settings: &SchedulerSettings,
         scheduler_host: Arc<EngineSchedulerHost>,
         timing: Arc<TimingHistory>,
         commands: EngineTaskQueue,
@@ -71,12 +83,14 @@ impl EngineAssembly {
         let scheduler = Scheduler::new(
             &mut core,
             scheduler_engine,
-            &settings,
+            settings,
             id,
             scheduler_host,
             timing,
             reporting,
         );
+        // Source: cc/trees/proxy_impl.cc:154.
+        debug_assert_eq!(scheduler.visible(), core.host.as_ref().unwrap().Base().visible());
         // Source: cc/trees/proxy_impl.cc:61-63,131-135. This notifier owns
         // only its runner and command payload, never the Engine/Host receiver.
         let runner = core
@@ -94,7 +108,7 @@ impl EngineAssembly {
             );
         let delivery = commands.clone();
         let smoothness_priority_expiration_notifier =
-            crate::cc::base::delayed_unique_notifier::DelayedUniqueNotifier::new(
+            DelayedUniqueNotifier::new(
                 task_runner,
                 Arc::new(move || delivery.Push(EngineTask::RenewTreePriority)),
                 compositor_scheduler::TimeDelta::Milliseconds(250),
@@ -110,103 +124,11 @@ impl EngineAssembly {
             deferred: None,
             resource_effects,
             latency_monitors,
-            smoothness_priority_expiration_notifier,
+            smoothness_priority_expiration_notifier: SmoothnessNotifier(
+                smoothness_priority_expiration_notifier,
+            ),
             shut_down: false,
         }
-    }
-    pub(crate) fn HasLateDeadline(&self, id: compositor_scheduler::begin_frame::BeginFrameId) -> bool {
-        self.scheduler.HasLateDeadline(id)
-    }
-
-    pub(crate) fn BeginFrame(
-        &mut self,
-        args: BeginFrameArgs,
-    ) -> Result<CompositorOutput, CompositorError> {
-        let mut trace = Span(
-            CompositorPackage::Scheduler,
-            "Compositor.Scheduler.BeginFrame",
-        );
-        trace.set("sequence", args.frame_id.sequence_number as f64);
-        self.scheduler.OnBeginFrame(&args, &mut self.core);
-        self.Poll()
-    }
-
-    /// ProxyMain -> ProxyImpl tasks, including NotifyReadyToCommit
-    /// (proxy_impl.cc:425-493) and BeginMainFrameAborted (proxy_impl.cc:306-323).
-    pub(crate) fn RunMainThreadTask(
-        &mut self,
-        task: layerize_commit::proxy::MainToImpl,
-    ) -> Result<CompositorOutput, CompositorError> {
-        self.core.RunMainThreadTask(task, &mut self.scheduler);
-        self.Poll()
-    }
-
-    /// Requests a new compositor submission from the resident active tree.
-    /// This is ProxyImpl::SetNeedsRedrawOnImplThread: no main-tree state is
-    /// copied or rebuilt, and the normal Scheduler/BeginFrame path still owns
-    /// the draw opportunity.
-    pub(crate) fn RequestRedraw(&mut self) -> Result<CompositorOutput, CompositorError> {
-        // SetNeedsRedraw schedules a draw, while viewport damage makes that
-        // draw produce a CompositorFrame even when every layer pixel is
-        // retained. Chromium pairs these in embedder-driven full redraws.
-        self.core.SetFullViewportDamage();
-        self.scheduler.SetNeedsRedraw(&mut self.core);
-        self.Poll()
-    }
-    pub(crate) fn DidReceiveFrameAck(&mut self) -> Result<CompositorOutput, CompositorError> {
-        {
-            let _query = self
-                .core
-                .scheduler_queries
-                .Enter(self.scheduler.IsReadyToActivate());
-            self.core
-                .host
-                .as_mut()
-                .unwrap()
-                .BaseMutable()
-                .DidReceiveCompositorFrameAck(&mut HostImplContext {
-                    services: &mut self.core.services,
-                });
-        }
-        self.Poll()
-    }
-    pub(crate) fn DidPresentFrame(
-        &mut self,
-        token: u32,
-        details: super::metadata::FrameTimingDetails,
-    ) -> Result<CompositorOutput, CompositorError> {
-        {
-            let _query = self
-                .core
-                .scheduler_queries
-                .Enter(self.scheduler.IsReadyToActivate());
-            self.core
-                .host
-                .as_mut()
-                .unwrap()
-                .BaseMutable()
-                .DidPresentCompositorFrame(
-                    token,
-                    &details,
-                    &mut HostImplContext {
-                        services: &mut self.core.services,
-                    },
-                );
-        }
-        self.Poll()
-    }
-    pub(crate) fn ReclaimResources(
-        &mut self,
-        resources: Vec<RasterReturnedResource>,
-    ) -> Result<CompositorOutput, CompositorError> {
-        {
-            let _query = self
-                .core
-                .scheduler_queries
-                .Enter(self.scheduler.IsReadyToActivate());
-            self.core.ReclaimResources(resources);
-        }
-        self.Poll()
     }
     fn Task(&mut self, task: EngineTask) -> Result<(), CompositorError> {
         if matches!(&task, EngineTask::RenewTreePriority) {
@@ -389,11 +311,11 @@ impl EngineAssembly {
                 .BaseMutable()
                 .IsCurrentScrollMainRepainted(&mut context);
             if (non_scroll || precise) && !avoid {
-                self.smoothness_priority_expiration_notifier.Schedule();
+                self.smoothness_priority_expiration_notifier.0.Schedule();
             }
             let mut priority = TreePriority::SAME_PRIORITY_FOR_BOTH_TREES;
             if self
-                .smoothness_priority_expiration_notifier
+                .smoothness_priority_expiration_notifier.0
                 .HasPendingNotification()
             {
                 priority = TreePriority::SMOOTHNESS_TAKES_PRIORITY;
@@ -612,7 +534,121 @@ impl EngineAssembly {
             }
         }
     }
-    pub(crate) fn Poll(&mut self) -> Result<CompositorOutput, CompositorError> {
+}
+
+impl IProxyImpl for EngineAssembly {
+    fn NoTouchHandlerAt(&mut self, input: &mut dyn ICompositorInputEngine, x: f64, y: f64) -> bool {
+        input.NoTouchHandlerAt(CompositorInputContext(self), x, y)
+    }
+
+    fn Input(
+        &mut self,
+        engine: Option<&mut (dyn ICompositorInputEngine + 'static)>,
+        event: CompositorInput,
+    ) -> Result<CompositorOutput, CompositorError> {
+        let result = match engine {
+            Some(engine) => engine.Dispatch(event, CompositorInputContext(self))?,
+            None => CompositorInputResult::Unhandled(event),
+        };
+        Ok(CompositorOutput {
+            frame: None,
+            did_not_produce_frame: None,
+            frame_matches_latest_commit: false,
+            input_effects: result.effects,
+            needs_begin_frames: self.needs_begin_frames || result.work_pending,
+            work_pending: result.work_pending,
+            main_commit_pending: self.core.HasReadyCommit(),
+        })
+    }
+
+    fn HasLateDeadline(&self, id: compositor_scheduler::begin_frame::BeginFrameId) -> bool {
+        self.scheduler.HasLateDeadline(id)
+    }
+
+    fn BeginFrame(
+        &mut self,
+        args: BeginFrameArgs,
+    ) {
+        let mut trace = Span(
+            CompositorPackage::Scheduler,
+            "Compositor.Scheduler.BeginFrame",
+        );
+        trace.set("sequence", args.frame_id.sequence_number as f64);
+        self.scheduler.OnBeginFrame(&args, &mut self.core);
+    }
+
+    /// ProxyMain -> ProxyImpl tasks, including NotifyReadyToCommit
+    /// (proxy_impl.cc:425-493) and BeginMainFrameAborted (proxy_impl.cc:306-323).
+    fn RunMainThreadTask(
+        &mut self,
+        task: layerize_commit::proxy::MainToImpl,
+    ) {
+        self.core.RunMainThreadTask(task, &mut self.scheduler);
+    }
+
+    /// Requests a new compositor submission from the resident active tree.
+    /// This is ProxyImpl::SetNeedsRedrawOnImplThread: no main-tree state is
+    /// copied or rebuilt, and the normal Scheduler/BeginFrame path still owns
+    /// the draw opportunity.
+    fn RequestRedraw(&mut self) {
+        // SetNeedsRedraw schedules a draw, while viewport damage makes that
+        // draw produce a CompositorFrame even when every layer pixel is
+        // retained. Chromium pairs these in embedder-driven full redraws.
+        self.core.SetFullViewportDamage();
+        self.scheduler.SetNeedsRedraw(&mut self.core);
+    }
+    fn DidReceiveFrameAck(&mut self) {
+        let _query = self
+            .core
+            .scheduler_queries
+            .Enter(self.scheduler.IsReadyToActivate());
+        self.core
+            .host
+            .as_mut()
+            .unwrap()
+            .BaseMutable()
+            .DidReceiveCompositorFrameAck(&mut HostImplContext {
+                services: &mut self.core.services,
+            });
+    }
+    fn DidPresentFrame(
+        &mut self,
+        token: u32,
+        details: super::metadata::FrameTimingDetails,
+    ) {
+        let _query = self
+            .core
+            .scheduler_queries
+            .Enter(self.scheduler.IsReadyToActivate());
+        self.core
+            .host
+            .as_mut()
+            .unwrap()
+            .BaseMutable()
+            .DidPresentCompositorFrame(
+                token,
+                &details,
+                &mut HostImplContext {
+                    services: &mut self.core.services,
+                },
+            );
+    }
+    fn ReclaimResources(
+        &mut self,
+        resources: Vec<RasterReturnedResource>,
+    ) {
+        let _query = self
+            .core
+            .scheduler_queries
+            .Enter(self.scheduler.IsReadyToActivate());
+        self.core.ReclaimResources(resources);
+    }
+
+    fn Shutdown(mut self: Box<Self>) -> HostEngines {
+        self.Close().expect("attached host engines")
+    }
+
+    fn Poll(&mut self) -> Result<CompositorOutput, CompositorError> {
         let mut poll_trace = Span(
             CompositorPackage::Scheduler,
             "Compositor.Scheduler.OwnerTurn",
@@ -753,24 +789,22 @@ impl EngineAssembly {
     }
 }
 impl EngineAssembly {
-    /// Teardown in the former drop order: scheduler stop, then the main
-    /// half (PAC destruction, root detach; only when lent by
-    /// CompositorEngine::Shutdown) and the impl host. Runs once.
-    pub(crate) fn Shutdown(&mut self) -> Option<compositor_trees::host_engines::HostEngines> {
+    // Source: cc/trees/proxy_impl.cc:157-182. Stop scheduled actions
+    // before releasing the sink. The scheduler must outlive host callbacks.
+    fn Close(&mut self) -> Option<HostEngines> {
         if std::mem::replace(&mut self.shut_down, true) {
             return None;
         }
-        self.smoothness_priority_expiration_notifier.Shutdown();
         self.scheduler.Stop();
         // Teardown may query the same scheduler through source Picture hooks.
         // Keep that query valid only for this synchronous destruction call.
         let queries = self.core.scheduler_queries.clone();
         let _query = queries.Enter(self.scheduler.IsReadyToActivate());
-        self.core.Shutdown()
+        self.core.Shutdown(Some(&mut self.scheduler))
     }
 }
 impl Drop for EngineAssembly {
     fn drop(&mut self) {
-        drop(self.Shutdown());
+        drop(self.Close());
     }
 }

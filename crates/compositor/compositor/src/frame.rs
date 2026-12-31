@@ -4,6 +4,8 @@
 //! viz::BeginFrameArgs of `CompositorEngine::BeginFrame` and the cc time
 //! values they carry.
 
+pub mod assembly;
+
 /// One cache per image-capable frame sink. Raster workers hold independent
 /// references to the same cache until their playback tasks finish.
 pub mod image_decode {

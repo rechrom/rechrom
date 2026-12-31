@@ -245,7 +245,7 @@ use std::{cell::RefCell, rc::Rc};
 let fonts = context.options.fonts.render;
 let raster = browser::NewPageRasterEngine(fonts, context.memory_allocator.child("Raster"));
 use browser::compositing::{
-    BrowserControlsEngine, CompositorAnimationEngine, CompositorHitTestingEngine,
+    assembly::LayerTreeHostEngine, BrowserControlsEngine, CompositorAnimationEngine, CompositorHitTestingEngine,
     CompositorInputEngine, DrawEngine, FrameEngine,
     ImageAnimationEngine, ImageDecodeCacheEngine, PageScaleAnimationEngine, RenderPassEngine,
     RasterBufferProviderEngine, ResourcePoolEngine, SchedulerEngine, ScrollbarAnimationEngine,
@@ -310,6 +310,7 @@ let compositor = browser::ImplCompositorEngine::new(
     Rc::new(tiles),
     Rc::new(draw),
     Rc::new(FrameEngine),
+    Box::new(LayerTreeHostEngine),
 );
 let output = browser::MainCompositor::new(
     Rc::new(RefCell::new(browser::LayerizeEngine::default())),
@@ -328,6 +329,9 @@ that implement the following contracts from `browser::compositing`.
 
 | Instance | Called by | Responsibilities |
 |---|---|---|
+| `assembly::ILayerTreeHostEngine` | Impl compositor | Create a host from the selected engines and per-attachment services. |
+| `assembly::ILayerTreeHostImpl` | Impl compositor | Bind optional input and start the scheduler for that host. |
+| `assembly::IProxyImpl` | Impl compositor | Process tasks, frames, input and feedback, then return host engines on shutdown. |
 | `ISchedulerEngine` | Impl scheduler | Choose a ready action, BeginFrame subscription and deadline mode. |
 | `ITreeSyncEngine` | Impl compositor | Apply a commit to the selected tree and activate the sync tree on a separate scheduler action. |
 | `ICompositorInputEngine` | Impl input dispatch | Attach to a host, test touch listeners, dispatch events and release per-host state. |

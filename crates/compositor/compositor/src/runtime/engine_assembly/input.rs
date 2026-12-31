@@ -3,7 +3,7 @@
 mod gesture;
 
 use super::{
-    CompositorError, CompositorOutput, CompositorPackage, EngineAssembly, HostImplContext, Span,
+    CompositorError, CompositorPackage, EngineAssembly, HostImplContext, Span,
 };
 use crate::engine::{CompositorInput, CompositorInputEffect};
 use crate::runtime::input_client::QueuedInputHandlerClient;
@@ -95,28 +95,6 @@ pub trait ICompositorInputEngine {
         context: CompositorInputContext<'_>,
     ) -> Result<CompositorInputResult, CompositorError>;
     fn Detach(&mut self);
-}
-
-impl EngineAssembly {
-    pub(crate) fn Input(
-        &mut self,
-        engine: Option<&mut (dyn ICompositorInputEngine + 'static)>,
-        event: CompositorInput,
-    ) -> Result<CompositorOutput, CompositorError> {
-        let result = match engine {
-            Some(engine) => engine.Dispatch(event, CompositorInputContext(self))?,
-            None => CompositorInputResult::Unhandled(event),
-        };
-        Ok(CompositorOutput {
-            frame: None,
-            did_not_produce_frame: None,
-            frame_matches_latest_commit: false,
-            input_effects: result.effects,
-            needs_begin_frames: self.needs_begin_frames || result.work_pending,
-            work_pending: result.work_pending,
-            main_commit_pending: self.core.HasReadyCommit(),
-        })
-    }
 }
 
 pub struct CompositorInputEngine {

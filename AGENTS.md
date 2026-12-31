@@ -693,7 +693,7 @@ full and fast-path updates, pending layers, property-tree conversion).
 **Compositor**: cc's impl side, two loops driven by `compositor_scheduler`
 (BeginFrame state machine; commit, activation and draw action selection),
 with `ProxyImpl` receiving the commit.
-`CompositorEngine::new(scheduler, tree_sync, input, animations, image_animations, scrollbars, controls, viewport, page_scale, image_decode, pools, shared_images, buffers, tiles, draw, frame)` receives
+`CompositorEngine::new(scheduler, tree_sync, input, animations, image_animations, scrollbars, controls, viewport, page_scale, image_decode, pools, shared_images, buffers, tiles, draw, frame, host)` receives
 `Rc<dyn ISchedulerEngine>`, `Rc<dyn ITreeSyncEngine>`,
 `Option<Box<dyn ICompositorInputEngine>>`, `Option<Box<dyn ICompositorAnimationEngine>>`,
 `Option<Box<dyn IImageAnimationEngine>>`, `Option<Box<dyn IScrollbarAnimationEngine>>`,
@@ -701,7 +701,10 @@ with `ProxyImpl` receiving the commit.
 `Option<Box<dyn IPageScaleAnimationEngine>>`, `Rc<dyn IImageDecodeCacheEngine>`,
 `Rc<dyn IResourcePoolEngine>`, `Rc<dyn ISharedImageEngine>`,
 `Rc<dyn IRasterBufferProviderEngine>`, `Rc<dyn ITileEngine>`,
-`Rc<dyn IDrawEngine>` and `Rc<dyn IFrameEngine>` on the impl sequence.
+`Rc<dyn IDrawEngine>`, `Rc<dyn IFrameEngine>` and
+`Box<dyn frame::assembly::ILayerTreeHostEngine>` on the impl sequence.
+`Initialize` creates the host, derives scheduler settings and starts the
+scheduler before publishing the active proxy (cc/trees/proxy_impl.cc:141-155).
 The input engine attaches before scheduler startup and detaches after host
 shutdown. The default instance owns the input proxy and its pending events.
 `CompositorInputEngine::new` takes an `Rc<dyn ICompositorHitTestingEngine>`.
@@ -893,7 +896,7 @@ new adapter name or module fails it.
   Paint and Compositor.
 - Active/pending layer and tile state stay private. Raster execution and pixel
   caches are injected services (`CompositorServices`, passed to
-  `CompositorEngine::new` with the `ProxyImplInit` values and the `to_main`
+  `IImplCompositorEngine::Initialize` with the `ProxyImplInit` values and the `to_main`
   queue); the compositor owns their task selection, completion accounting and
   teardown policy. Viz/Renderer never take its layer or tile owners. It owns
   frame scheduling and compositor scrolling, not raster playback, surface
@@ -912,7 +915,7 @@ new adapter name or module fails it.
   `layerize::host::MainHostParams` values (settings,
   shared with the impl through `GenerateLayerTreeSettings`, paint feature state, main
   `AnimationHost` instance, identity), and `ProxyMain::Start` posts the
-  `ProxyImplInit` from which the impl owner calls `CompositorEngine::new`.
+  `ProxyImplInit` passed to `IImplCompositorEngine::Initialize`.
 - `CompositorOutput` carries no main-thread effects. Impl → main
   notifications are ProxyImpl → ProxyMain tasks; only the synchronous
   InputHandlerProxy results of an input call (wheel/gesture disposition,

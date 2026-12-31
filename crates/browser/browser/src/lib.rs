@@ -38,6 +38,7 @@ pub use layerize::host::{ILayerizeEngine, LayerizeEngine};
 pub use compositor::{output::IImplCompositorEngine, CompositorEngine as ImplCompositorEngine};
 /// Input, animation, scheduling, tree synchronization, tile and drawing components for ImplCompositorEngine.
 pub mod compositing {
+    pub use compositor::frame::assembly;
     pub use compositor::input::{
         hit_testing, CompositorHitTestContext, CompositorHitTestingEngine,
         ICompositorHitTestingEngine, LayerHitTest,

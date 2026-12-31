@@ -672,6 +672,25 @@ mod injection_tests {
             );
             assert_eq!(identity, Arc::as_ptr(&services.ui_raster).cast::<()>());
             self.starts.set(self.starts.get() + 1);
+            // Start the same impl again after a rejected host and a complete
+            // stop. Only the final attachment may publish to the real main queue.
+            let main = layerize::commit::animation_host::AnimationHostOwner::CreateMainInstance(false);
+            let start = || Box::new(compositor::ProxyImplInit::new(
+                init.config.clone(), init.owner, &main, init.paint_values.clone(),
+            ));
+            assert!(matches!(
+                self.native.Initialize(services.clone(), start(), Default::default()),
+                Err(CompositorError::NotReady { stage: "rejected host" })
+            ));
+            assert!(self.native.Poll().is_err());
+            self.native.Initialize(services.clone(), start(), Default::default())?;
+            assert!(matches!(
+                self.native.Initialize(services.clone(), start(), Default::default()),
+                Err(CompositorError::NotReady { stage: "impl already initialized" })
+            ));
+            self.native.Shutdown();
+            self.native.Shutdown();
+            assert!(self.native.Poll().is_err());
             self.native.Initialize(services, init, to_main)?;
             if self.with_input {
                 return Ok(());
@@ -1426,6 +1445,63 @@ mod injection_tests {
                 self.0.Render(input, target)
             }
         }
+        use crate::compositing::assembly::{
+            HostEngines, ILayerTreeHostEngine, ILayerTreeHostImpl, IProxyImpl,
+            LayerTreeHostEngine, LayerTreeHostInit, SchedulerSettings,
+        };
+
+        struct ObservedHost {
+            with_input: bool,
+            scheduler: Rc<dyn ISchedulerEngine>,
+            tree: Option<Rc<TreeDrawEngines>>,
+        }
+        impl ILayerTreeHostEngine for ObservedHost {
+            fn CreateLayerTreeHostImpl(
+                &mut self,
+                init: LayerTreeHostInit,
+            ) -> Result<Box<dyn ILayerTreeHostImpl>, (CompositorError, HostEngines)> {
+                let Some(tree) = &self.tree else {
+                    self.tree = Some(init.host_engines.draw.clone());
+                    return Err((CompositorError::NotReady { stage: "rejected host" }, init.host_engines));
+                };
+                assert!(Rc::ptr_eq(tree, &init.host_engines.draw));
+                Ok(Box::new(ObservedBinding {
+                    host: LayerTreeHostEngine.CreateLayerTreeHostImpl(init)?,
+                    scheduler: self.scheduler.clone(),
+                    with_input: self.with_input,
+                    bound: false,
+                }))
+            }
+        }
+        struct ObservedBinding {
+            host: Box<dyn ILayerTreeHostImpl>,
+            scheduler: Rc<dyn ISchedulerEngine>,
+            with_input: bool,
+            bound: bool,
+        }
+        impl ILayerTreeHostImpl for ObservedBinding {
+            fn BindInput(&mut self, input: &mut dyn ICompositorInputEngine) {
+                assert!(!self.bound);
+                self.host.BindInput(input);
+                self.bound = true;
+            }
+
+            fn ToSchedulerSettings(&self) -> SchedulerSettings {
+                assert_eq!(self.bound, self.with_input);
+                self.host.ToSchedulerSettings()
+            }
+
+            fn CreateScheduler(
+                self: Box<Self>,
+                engine: Rc<dyn ISchedulerEngine>,
+                settings: &SchedulerSettings,
+            ) -> Box<dyn IProxyImpl> {
+                assert!(settings.main_frame_before_commit_enabled);
+                assert!(Rc::ptr_eq(&self.scheduler, &engine));
+                self.host.CreateScheduler(engine, settings)
+            }
+        }
+
         for with_input in [false, true] {
             let context = crate::BrowserContext::with_script_provider(None);
             let mut display = crate::DisplayEngines::new(context.options.fonts.render);
@@ -1512,6 +1588,11 @@ mod injection_tests {
                             draws: frame_draws.clone(),
                             generated: generated.clone(),
                         }),
+                        Box::new(ObservedHost {
+                            with_input,
+                            scheduler: scheduling.clone(),
+                            tree: None,
+                        }),
                     ),
                     raster: raster.clone(),
                     starts: starts.clone(),
@@ -1557,8 +1638,12 @@ mod injection_tests {
                 assert!(scheduling.subscriptions.get() > before_subscriptions);
                 assert!(scheduling.deadlines.get() > before_deadlines);
                 assert!(sync.commits.get() > before_commits);
-                assert_eq!(tiles.managers.get(), 1);
-                assert_eq!(tiles.stores.get(), 1);
+                // The rejected host created no manager. The first successful
+                // attachment released its manager before this one went live.
+                // Further commits must reuse the second host's manager.
+                assert_eq!(tiles.managers.get(), 2);
+                assert_eq!(tiles.destroyed.get(), 1);
+                assert_eq!(tiles.stores.get(), tiles.managers.get());
                 assert!(tiles.sets.get() > 0);
                 assert!(tiles.tilings.get() > 0);
                 assert!(tiles.scales.get() > 0);
@@ -1573,7 +1658,7 @@ mod injection_tests {
                 assert!(tiles.local_occlusion_checks.get() >= tiles.occlusion_checks.get());
                 assert!(tiles.geometry.get() > 0);
                 assert!(tiles.live_rects.get() >= tiles.geometry.get());
-                assert_eq!(tiles.controllers.get(), 1);
+                assert_eq!(tiles.controllers.get(), tiles.managers.get());
                 assert!(tiles.requests.borrow().as_ref().unwrap().upgrade().is_some());
                 assert!(tiles.inserted.get() > 0);
                 assert!(tiles.lookups.get() > 0);
@@ -1632,7 +1717,7 @@ mod injection_tests {
             assert!(tiles.invalidations.get() > 0);
             assert!(tiles.reuse_checks.get() > before);
             drop(page);
-            assert_eq!(tiles.destroyed.get(), 1);
+            assert_eq!(tiles.destroyed.get(), tiles.managers.get());
             assert!(tiles.shared_images.borrow().as_ref().unwrap().upgrade().is_none());
             assert!(tiles.requests.borrow().as_ref().unwrap().upgrade().is_none());
             assert_eq!(tiles.removed.get(), tiles.inserted.get());

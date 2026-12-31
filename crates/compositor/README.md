@@ -3,7 +3,7 @@
 This crate is the source-aligned, platform-independent compositor core. Its
 outer boundary is `CompositorEngine` (AGENTS.md 1.3 Compositor).
 
-- `new(scheduler, tree_sync, input, animations, image_animations, scrollbars, controls, viewport, page_scale, image_decode, pools, shared_images, buffers, tiles, draw, frame)` selects the impl components.
+- `new(scheduler, tree_sync, input, animations, image_animations, scrollbars, controls, viewport, page_scale, image_decode, pools, shared_images, buffers, tiles, draw, frame, host)` selects the impl components.
   The default engine supplies `SchedulerEngine`, `TreeSyncEngine`,
   `Some(Box::new(CompositorInputEngine::default()))`,
   `Some(Box::new(CompositorAnimationEngine::default()))`,
@@ -15,9 +15,21 @@ outer boundary is `CompositorEngine` (AGENTS.md 1.3 Compositor).
   `Rc::new(ImageDecodeCacheEngine)`, `Rc::new(ResourcePoolEngine)`,
   `Rc::new(SharedImageEngine)`, `Rc::new(RasterBufferProviderEngine)`,
   `Rc::new(TileEngine::default())`,
-  `DrawEngine::new(Rc::new(TreeDrawEngines::default()), Box::new(RenderPassEngine::default()))` and `FrameEngine`.
-- `Initialize(services, init, to_main)` constructs ProxyImpl from the posted
-  `ProxyImplInit`. `Shutdown()` releases the active host and scheduler.
+  `DrawEngine::new(Rc::new(TreeDrawEngines::default()), Box::new(RenderPassEngine::default()))`, `FrameEngine` and
+  `Box::new(frame::assembly::LayerTreeHostEngine)`.
+- `Initialize(services, init, to_main)` consumes the posted `ProxyImplInit`.
+  It attaches the mutator and passes the selected components to
+  `ILayerTreeHostEngine::CreateLayerTreeHostImpl` (see
+  `cc/trees/layer_tree_host.cc:668-714`). Rechrom binds optional input
+  here so the first scheduler action sees the selected handler. The base
+  obtains `ToSchedulerSettings()` from that host, enables
+  `main_frame_before_commit_enabled` and calls `CreateScheduler` once.
+  Only then can tasks reach the active `IProxyImpl`. A rejected attachment
+  returns the exclusive engines.
+- `Shutdown()` consumes the active proxy and recovers the engines for reuse.
+  The default proxy stops scheduling, releases the frame sink, tears down
+  reporting and destroys the host before the scheduler. See
+  `cc/trees/proxy_main.cc:80-96` and `cc/trees/proxy_impl.cc:141-182`.
 - `RunMainThreadTask(MainToImplTask)`: every ProxyMain -> ProxyImpl task
   (boundary 6), including `NotifyReadyToCommit` and
   `BeginMainFrameAborted`; ProxyImpl -> ProxyMain tasks go out as

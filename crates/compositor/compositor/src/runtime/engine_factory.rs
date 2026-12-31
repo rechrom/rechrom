@@ -49,7 +49,11 @@ use crate::cc::metrics::compositor_timing_history::UMACategory;
 use crate::cc::trees::layer_tree_settings::LayerTreeSettings;
 use crate::engine::CompositorConfig;
 use crate::engine::CompositorError;
-use crate::engine::CompositorServices;
+use crate::frame::assembly::{
+    HostEngines, ILayerTreeHostEngine, ILayerTreeHostImpl, IProxyImpl, LayerTreeHostInit,
+};
+use crate::cc::scheduler::scheduler_settings::SchedulerSettings;
+use super::scheduler_services::TimingHistory;
 use std::sync::{Arc, Mutex};
 
 /// Explicit capabilities feature/configuration values. These are ownerless process
@@ -105,41 +109,84 @@ impl compositor_tile::tile_manager::CheckerImageClient for CheckerDelivery {
     }
 }
 
-/// The ProxyImpl construction values are shared cc values (proxy_main.cc:80-89).
-pub use layerize_commit::proxy::ProxyImplInit;
+/// Default LayerTreeHost::CreateLayerTreeHostImpl for the software compositor.
+pub struct LayerTreeHostEngine;
 
-/// ProxyImpl construction on the impl thread (proxy_main.cc:80-89 ->
-/// proxy_impl.cc:65-137): LayerTreeHostImpl, Scheduler and their services.
-pub(crate) fn CreateImpl(
-    injected: CompositorServices,
-    init: Box<ProxyImplInit>,
-    to_main: layerize_commit::proxy::ProxyTaskQueue<crate::engine::ImplToMainTask>,
-    scheduler_engine: std::rc::Rc<dyn crate::frame::ISchedulerEngine>,
-    image_decode: std::rc::Rc<dyn crate::frame::IImageDecodeCacheEngine>,
-    pools: std::rc::Rc<dyn crate::frame::IResourcePoolEngine>,
-    shared_images: std::rc::Rc<dyn crate::frame::ISharedImageEngine>,
-    buffers: std::rc::Rc<dyn crate::frame::IRasterBufferProviderEngine>,
-    tile_engine: std::rc::Rc<dyn crate::frame::ITileEngine>,
-    input: Option<&mut (dyn crate::input::ICompositorInputEngine + 'static)>,
-    animations: &mut MutatorHost,
-    host_engines: &mut Option<compositor_trees::host_engines::HostEngines>,
-    engines: crate::engine::ImplEngines,
-) -> Result<super::engine_assembly::EngineAssembly, CompositorError> {
-    if init.config.thread {
-        return Err(CompositorError::UnsupportedExecutionConfiguration {
-            reason: "CompositorConfig::thread is not a supported mode",
+impl ILayerTreeHostEngine for LayerTreeHostEngine {
+    fn CreateLayerTreeHostImpl(
+        &mut self,
+        init: LayerTreeHostInit,
+    ) -> Result<Box<dyn ILayerTreeHostImpl>, (CompositorError, HostEngines)> {
+        Ok(Box::new(CreateLayerTreeHostImpl(init)))
+    }
+}
+
+// cc/trees/proxy_impl.cc:141-152. Keep the services and the host together
+// until the facade has attached input and supplies the scheduler policy.
+struct PendingScheduler {
+    core: EngineCore,
+    scheduler_host: Arc<EngineSchedulerHost>,
+    timing: Arc<TimingHistory>,
+    commands: EngineTaskQueue,
+    lifecycle: HostLifecycleEffects,
+    scheduler_effects: SchedulerEffects,
+    resource_effects: ResourceEffects,
+    latency_monitors: LatencyMonitorRegistry,
+}
+
+impl ILayerTreeHostImpl for PendingScheduler {
+    fn BindInput(&mut self, input: &mut dyn crate::input::ICompositorInputEngine) {
+        input.Attach(crate::input::CompositorInputInit {
+            host: self.core.host.as_mut().expect("new impl host").BaseMutable(),
+            services: &mut self.core.services,
         });
     }
-    let ProxyImplInit {
+
+    fn ToSchedulerSettings(&self) -> SchedulerSettings {
+        let host = self.core.host.as_ref().expect("new impl host");
+        host.Base().settings().ToSchedulerSettings(self.core.services.SettingsFeatures())
+    }
+
+    fn CreateScheduler(
+        self: Box<Self>,
+        engine: std::rc::Rc<dyn crate::frame::ISchedulerEngine>,
+        settings: &SchedulerSettings,
+    ) -> Box<dyn IProxyImpl> {
+        Box::new(super::engine_assembly::EngineAssembly::new(
+            self.core,
+            engine,
+            settings,
+            self.scheduler_host,
+            self.timing,
+            self.commands,
+            self.lifecycle,
+            self.scheduler_effects,
+            self.resource_effects,
+            self.latency_monitors,
+        ))
+    }
+}
+
+fn CreateLayerTreeHostImpl(init: LayerTreeHostInit) -> PendingScheduler {
+    let LayerTreeHostInit {
         config,
         owner,
-        animation_init,
+        services: injected,
+        to_main,
         paint_values,
-    } = *init;
-    animations.Attach(animation_init);
-    let impl_animations = animations.clone();
+        animations: impl_animations,
+        host_engines,
+        image_decode,
+        pools,
+        shared_images,
+        buffers,
+        tiles: tile_engine,
+        tree_sync,
+        draw,
+        frame,
+    } = init;
     let mut options = FactoryOptions::cpu_default(&config);
-    if host_engines.as_ref().expect("detached host engines").scrollbars.is_none() {
+    if host_engines.scrollbars.is_none() {
         options.settings.scrollbar_animator = layerize_commit::layer_tree_settings::ScrollbarAnimator::NO_ANIMATOR;
         options.settings.scrollbar_flash_after_any_scroll_update = false;
         options.settings.scrollbar_flash_once_after_scroll_update = false;
@@ -328,7 +375,6 @@ pub(crate) fn CreateImpl(
         surface: Box::new(capabilities.render.clone()),
     };
     let settings = options.settings;
-    let scheduler_settings = settings.ToSchedulerSettings(options.picture.as_ref());
     let image_worker_task_runner: std::sync::Arc<dyn compositor_values::task_runner::SequencedTaskRunner> =
         Arc::new(super::execution::EngineSequencedTaskRunner::new(
             injected.compositor.clone(),
@@ -336,7 +382,7 @@ pub(crate) fn CreateImpl(
         ));
     let init = HostInit {
         tile_engine,
-        host_engines: host_engines.take().expect("detached host engines"),
+        host_engines,
         owner: LayerTreeHostId(owner),
         settings,
         delegate: HostImplDelegateId(owner),
@@ -348,34 +394,25 @@ pub(crate) fn CreateImpl(
         image_worker_task_runner,
         scheduling_delegate: HostImplSchedulingDelegateId(owner),
     };
-    let mut core = EngineCore::new(
+    let core = EngineCore::new(
         services,
         init,
         lifecycle,
         queries,
         sink,
-        engines,
+        crate::engine::ImplEngines { tree_sync, draw, frame },
+        to_main,
     );
-    core.proxy_impl = super::proxy_impl::ProxyImpl::new(to_main);
-    if let Some(input) = input {
-        input.Attach(crate::input::CompositorInputInit {
-            host: core.host.as_mut().expect("new impl host").BaseMutable(),
-            services: &mut core.services,
-        });
-    }
-    let assembly = super::engine_assembly::EngineAssembly::new(
+    PendingScheduler {
         core,
-        scheduler_engine,
-        scheduler_settings,
         scheduler_host,
         timing,
         commands,
-        lifecycle_effects,
+        lifecycle: lifecycle_effects,
         scheduler_effects,
-        capabilities.resource_effects.clone(),
-        capabilities.latency_monitors.clone(),
-    );
-    Ok(assembly)
+        resource_effects: capabilities.resource_effects.clone(),
+        latency_monitors: capabilities.latency_monitors.clone(),
+    }
 }
 
 /// Default capability construction is admitted only after the capabilities Paint
