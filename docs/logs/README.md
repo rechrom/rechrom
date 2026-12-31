@@ -9,7 +9,7 @@ even when the root cause is open.
 
 | Area | Question | Finding |
 | --- | --- | --- |
-| Architecture | [How do small engines compose into a replaceable system?](architecture/engine-assembly.md) | Each base coordinates injected children. A nested compositor example, traffic-light table and Wasm comparison show how to verify replacement and measure size separately. |
+| Architecture | [How do we refactor an engine into replaceable subsystems?](architecture/engine-refactoring.md) | Each base coordinates injected children. A nested compositor example, traffic-light table and Wasm comparison show how to verify replacement and measure size separately. |
 | iOS | [How can Rechrom keep scrolling smooth and responsive at 120 Hz?](ios/scrolling.md) | Delayed drawable reuse disrupted cadence. A bounded wait brought 342 matched drag images into the current UIKit update. Visible latency remains open. |
 
 ## Where to write

@@ -1,4 +1,4 @@
-# How do small engines compose into a replaceable system?
+# How do we refactor an engine into replaceable subsystems?
 
 **Give each level a small base that does real work.** To its parent, the
 subsystem is one `IXxxEngine`. Inside, `XxxEngine` owns the decisions that
