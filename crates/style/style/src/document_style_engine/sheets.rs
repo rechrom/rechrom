@@ -536,8 +536,9 @@ impl DocumentStyleEngine {
             .collect::<HashSet<_>>();
         self.translated_rule_sets
             .retain(|key, _| active_keys.contains(key));
-        self.shared_rule_sets
-            .retain(|_, (contents, _)| contents.strong_count() != 0);
+        self.shared_rule_sets.retain(|_, (contents, rules)| {
+            contents.strong_count() != 0 && rules.strong_count() != 0
+        });
         self.translated_forced_media_rule_sets
             .retain(|key, _| active_keys.contains(key));
         for (sheet, _) in sheets.iter().filter(|(sheet, _)| {
@@ -571,8 +572,10 @@ impl DocumentStyleEngine {
                 Rc::as_ptr(typed) as usize,
                 sheet.UserAgentStyleSheetRole() == Some(CSSUserAgentStyleSheetRole::kForcedColors),
             );
-            if let Some((_, rules)) = self.shared_rule_sets.get(&contents_key) {
-                self.translated_rule_sets.insert(key, rules.clone());
+            if let Some(rules) = self.shared_rule_sets.get(&contents_key)
+                .and_then(|(_, rules)| rules.upgrade())
+            {
+                self.translated_rule_sets.insert(key, rules);
                 continue;
             }
             let medium = if sheet.UserAgentStyleSheetRole()
@@ -584,7 +587,7 @@ impl DocumentStyleEngine {
             };
             let rule_set = Rc::new(typed.BuildRuleSetIn(medium, owners));
             self.shared_rule_sets
-                .insert(contents_key, (Rc::downgrade(typed), rule_set.clone()));
+                .insert(contents_key, (Rc::downgrade(typed), Rc::downgrade(&rule_set)));
             self.translated_rule_sets.insert(key, rule_set);
             self.translated_rule_shadow_stats.rule_sets_built += 1;
         }

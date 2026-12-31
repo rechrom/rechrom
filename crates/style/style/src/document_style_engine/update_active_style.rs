@@ -472,7 +472,7 @@ impl DocumentStyleEngine {
             environment_variables.is_none() && ordinary_sheets_complete;
         let quirks = document.GetCompatibilityMode() == CompatibilityMode::kQuirks;
         // This compatibility counter counts dependency scans, not computed style
-        // RuleSet compilation. The latter is owned by shared_rule_sets above.
+        // RuleSet compilation. The latter is owned by translated_rule_sets.
         let mut rule_sets_built = 0;
         let mut dependency_trace =
             browser_tracing::span("style_rules", "StyleEngine.SelectorDependencies");

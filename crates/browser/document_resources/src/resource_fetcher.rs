@@ -113,7 +113,7 @@ struct PendingVideo {
 //      third_party/blink/renderer/core/loader/resource/css_style_sheet_resource.h
 struct PendingStyleSheet {
     owner_node_id: u64,
-    signature: String,
+    signature: Rc<str>,
     url: String,
     resource: Option<ResourceLoader>,
     base: String,
@@ -260,7 +260,6 @@ pub struct DocumentResourceFetcher {
     font_queries: RefCell<Option<font_engine::system::FontQueryCollector>>,
     base_url: RefCell<Rc<dom::document_base_url::DocumentURLValue>>,
     image_request_urls: RefCell<RequestMap<String, Rc<ImageResourceRequestFacts>>>,
-    style_sheet_signatures: RefCell<RequestMap<u64, String>>,
     pending_style_sheets: RefCell<RequestList<PendingStyleSheet>>,
     pending_svg_resource_documents: RefCell<RequestList<svg_resource_document::PendingSVGResourceDocument>>,
     loaded_image_sources: RefCell<RequestSet<String>>,
@@ -421,7 +420,6 @@ impl DocumentResourceFetcher {
             font_queries: RefCell::new(None),
             base_url: RefCell::new(base_url),
             image_request_urls: RefCell::new(HashMap::new_in(requests.clone())),
-            style_sheet_signatures: RefCell::new(HashMap::new_in(requests.clone())),
             pending_style_sheets: RefCell::new(Vec::new_in(requests.clone())),
             pending_svg_resource_documents: RefCell::new(Vec::new_in(requests.clone())),
             loaded_image_sources: RefCell::new(HashSet::new_in(requests.clone())),
@@ -831,7 +829,7 @@ impl DocumentResourceFetcher {
             .borrow_mut()
             .push(PendingStyleSheet {
                 owner_node_id: sheet.owner_node_id,
-                signature: String::new(),
+                signature: Rc::from(""),
                 url: base.to_owned(),
                 resource: None,
                 base: base.to_owned(),
@@ -873,9 +871,14 @@ impl DocumentResourceFetcher {
                 .iter()
                 .find(|current| current.owner_node_id == sheet.owner_node_id)
                 .map(|current| (current.Identity(), current.Revision()));
-            if current.is_some_and(|current| current != committed.committed) {
+            if current != Some(committed.committed) {
                 return Ok(());
             }
+        }
+        // cpp: core/html/link_style.cc:52-63. A parser-owned response
+        // can arrive after the owner has left the connected document.
+        if Self::RemovedStyleSheetOwner(d, sheet.owner_node_id) {
+            return Ok(());
         }
         sheet.loading = false;
         let detached = d
@@ -908,6 +911,15 @@ impl DocumentResourceFetcher {
         Ok(())
     }
 
+    fn RemovedStyleSheetOwner(document: &Document, owner: u64) -> bool {
+        owner != 0 && document.FindNodeById(owner).is_some_and(|index| {
+            let node = document.Node(index);
+            node.OwnerDocumentNode() == Some(document.RootHandle())
+                && (node.IsHTMLElement("link") || node.IsStyleElement())
+                && !document.IsConnectedToDocument(index)
+        })
+    }
+
     /// StyleElement::ProcessStyleSheet / CreateSheet and
     /// LinkStyle::NotifyFinished create the owner's CSSStyleSheet at once,
     /// so `element.sheet` and `document.styleSheets` see it, while its
@@ -922,7 +934,7 @@ impl DocumentResourceFetcher {
         sheet: &CSSStyleSheet,
         base: &str,
     ) -> io::Result<()> {
-        if sheet.owner_node_id == 0 {
+        if sheet.owner_node_id == 0 || Self::RemovedStyleSheetOwner(d, sheet.owner_node_id) {
             return Ok(());
         }
         let mut loading = sheet.clone();
@@ -964,7 +976,7 @@ impl DocumentResourceFetcher {
     fn QueueStyleSheetCandidates(&self, candidate: Option<u64>) -> io::Result<usize> {
         struct Request {
             owner_node_id: u64,
-            signature: String,
+            signature: Rc<str>,
             href: String,
             referrer_policy: Option<ReferrerPolicy>,
             alternate: bool,
@@ -973,10 +985,9 @@ impl DocumentResourceFetcher {
         }
 
         let mut requests = Vec::new();
-        let mut metadata_updates = Vec::new();
         {
-            let owner = self.document.borrow();
-            let document = owner.GetDocument();
+            let mut owner = self.document.borrow_mut();
+            let document = owner.GetDocumentMut();
             let candidates = if let Some(id) = candidate {
                 let Some(node) = document.FindNodeById(id) else {
                     return Ok(0);
@@ -993,6 +1004,7 @@ impl DocumentResourceFetcher {
                 if !node.IsHTMLElement("link") {
                     continue;
                 }
+                let id = node.Id();
                 let attr = |name| node.FindAttribute(name).map_or("", |a| a.value.as_str());
                 let disabled = node.FindAttribute("disabled").is_some();
                 let disposition =
@@ -1006,44 +1018,31 @@ impl DocumentResourceFetcher {
                     attr("title"),
                     attr("media")
                 );
-                let existing = document
-                    .StyleSheets(None)
-                    .iter()
-                    .find(|sheet| sheet.owner_node_id == node.Id());
-                if self.style_sheet_signatures.borrow().get(&node.Id()) == Some(&signature) {
+                let previous = document.StyleState().link_style_requests.get(&id);
+                if previous.map(Rc::as_ref) == Some(signature.as_str()) {
                     continue;
                 }
                 if !disposition.is_style_sheet || disabled || attr("href").is_empty() {
-                    if let Some(sheet) = existing {
-                        if !sheet.disabled {
-                            let mut sheet = sheet.clone();
-                            sheet.disabled = true;
-                            metadata_updates.push(sheet);
-                        }
-                    }
-                    self.style_sheet_signatures
-                        .borrow_mut()
-                        .insert(node.Id(), signature);
+                    // LinkStyle::SetDisabledState / Process (link_style.cc:
+                    // 245-257,376-393). Release a completed sheet before a
+                    // subsequent enable starts parsing its replacement.
+                    document.ClearLinkStyleSheet(id);
+                    document.StyleStateMut().link_style_requests.insert(id, signature.into());
                     continue;
                 }
                 // Parser-owned links have already completed before Page's
                 // ordinary discovery pass. Seed their signature without
                 // issuing a second request; ResourceFetcher coalescing alone
                 // would not avoid a second CSS parse and owner replacement.
-                if existing.is_some()
-                    && !self
-                        .style_sheet_signatures
-                        .borrow()
-                        .contains_key(&node.Id())
+                if previous.is_none()
+                    && document.StyleSheets(None).iter().any(|sheet| sheet.owner_node_id == id)
                 {
-                    self.style_sheet_signatures
-                        .borrow_mut()
-                        .insert(node.Id(), signature);
+                    document.StyleStateMut().link_style_requests.insert(id, signature.into());
                     continue;
                 }
                 requests.push(Request {
                     owner_node_id: node.Id(),
-                    signature,
+                    signature: signature.into(),
                     href: attr("href").to_owned(),
                     referrer_policy: ReferrerPolicy::FromString(attr("referrerpolicy")),
                     alternate: disposition.alternate,
@@ -1052,14 +1051,20 @@ impl DocumentResourceFetcher {
                 });
             }
         }
-        for sheet in metadata_updates {
-            self.CommitStyleSheet(self.document.borrow_mut().GetDocumentMut(), sheet);
-        }
         let current_url = self.engine.DocumentURL();
         let base_url = self.base_url.borrow().clone();
         let mut queued = 0;
         for request in requests {
-            let url = ResolveUrl(&base_url, &request.href)?;
+            // LinkStyle::LoadStylesheetIfNeeded (link_style.cc:259-265)
+            // ignores invalid hrefs. They also supersede any pending request.
+            let Ok(url) = ResolveUrl(&base_url, &request.href) else {
+                let mut owner = self.document.borrow_mut();
+                let document = owner.GetDocumentMut();
+                document.ClearLinkStyleSheet(request.owner_node_id);
+                document.StyleStateMut().link_style_requests
+                    .insert(request.owner_node_id, request.signature);
+                continue;
+            };
             let resource = self.engine.Start(URLRequest {
                 url: url.clone(),
                 referrer: current_url.clone(),
@@ -1067,9 +1072,8 @@ impl DocumentResourceFetcher {
                 destination: RequestDestination::kStyleSheet,
                 ..Default::default()
             });
-            self.style_sheet_signatures
-                .borrow_mut()
-                .insert(request.owner_node_id, request.signature.clone());
+            self.document.borrow_mut().GetDocumentMut().StyleStateMut()
+                .link_style_requests.insert(request.owner_node_id, request.signature.clone());
             self.pending_style_sheets
                 .borrow_mut()
                 .push(PendingStyleSheet {
@@ -1188,6 +1192,27 @@ impl DocumentResourceFetcher {
                 .borrow_mut()
                 .pop()
                 .expect("stylesheet count changed during poll");
+            // LinkStyle::OwnerRemoved invalidates the old load, including
+            // pending @imports. Reconnecting the same URL gets a new owner
+            // request even if its attribute signature is byte-for-byte equal.
+            let current = {
+                let owner = self.document.borrow();
+                let document = owner.GetDocument();
+                if pending.signature.is_empty() {
+                    !Self::RemovedStyleSheetOwner(document, pending.owner_node_id)
+                } else {
+                    document.StyleState().link_style_requests.get(&pending.owner_node_id)
+                        .is_some_and(|request| Rc::ptr_eq(request, &pending.signature))
+                }
+            };
+            if !current {
+                if let Some(sheet) = &pending.sheet {
+                    self.loading_style_sheets.borrow_mut().retain(|&id, entry| {
+                        id != pending.owner_node_id || entry.parsed_identity != sheet.Identity()
+                    });
+                }
+                continue;
+            }
             if completed >= max_completions {
                 self.pending_style_sheets.borrow_mut().insert(0, pending);
                 continue;
@@ -1248,23 +1273,15 @@ impl DocumentResourceFetcher {
                     Err(error) => {
                         // A changed href may retry. Do not pin the failed signature as
                         // a successful LinkStyle state.
-                        if self
-                            .style_sheet_signatures
-                            .borrow()
-                            .get(&pending.owner_node_id)
-                            == Some(&pending.signature)
-                        {
-                            self.style_sheet_signatures
-                                .borrow_mut()
-                                .remove(&pending.owner_node_id);
-                        }
+                        self.document.borrow_mut().GetDocumentMut().StyleStateMut()
+                            .link_style_requests.remove(&pending.owner_node_id);
                         client
                             .Host()
                             .DidFailResource(&pending.url, &error.to_string());
                         if client.HasJavaScript() {
                             client.DispatchStyleSheetEvent(
                                 pending.owner_node_id,
-                                pending.signature,
+                                pending.signature.to_string(),
                                 false,
                             );
                         }
@@ -1321,7 +1338,7 @@ impl DocumentResourceFetcher {
                         if client.HasJavaScript() {
                             client.DispatchStyleSheetEvent(
                                 pending.owner_node_id,
-                                pending.signature,
+                                pending.signature.to_string(),
                                 loaded,
                             );
                         }

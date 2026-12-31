@@ -15,9 +15,8 @@ use css_parser::css_tokenizer::CSSTokenizer;
 #[cfg(test)]
 use foundation::{InitStringStatics, String as BlinkString};
 
-/// Shared by a Document's parser, CSSOM and style engine. Cloning a
-/// projection allocates through the same owners, while the typed backing
-/// and immutable source remain shared. No per-sheet nodes are needed.
+/// Shared by a Document's parser, CSSOM and style engine. A private
+/// projection made on mutation retains the original allocation owners.
 #[derive(Clone, Default)]
 pub struct StyleSheetAllocators {
     pub parsed: MemoryAllocator,
@@ -213,15 +212,25 @@ pub enum CSSUserAgentStyleSheetRole {
     kMathML,
 }
 
-// cpp: cssom/css_style_sheet.h:33-41
+/// The immutable projection shared by the resource, CSSOM and active
+/// sheet snapshots. Owner state and live CSSOM edits stay on the wrapper.
+/// cpp: core/css/css_style_sheet.cc:234-249 (WillMutateRules).
 #[derive(Clone)]
-pub struct CSSStyleSheet {
+pub struct CSSStyleSheetContents {
     pub rules: Vec<CSSStyleRule, MemoryAllocator>,
     pub font_faces: FontFaceRules<CSSFontFaceRule>,
     pub keyframes: Vec<CSSKeyframesRule>,
     pub scopes: Vec<crate::CSSScopeRule>,
     pub property_rules: Vec<crate::CSSPropertyRule>,
     pub layer_order: Vec<String>,
+    source_text: Option<Rc<AllocatedString>>,
+    parsed_backing: Option<Rc<dyn Any>>,
+    resolved_base: Option<String>,
+}
+
+#[derive(Clone)]
+pub struct CSSStyleSheet {
+    contents: Rc<CSSStyleSheetContents>,
     pub owner_node_id: u64,
     /// Link-owned sheet state. Inline and constructed sheets retain the
     /// defaults. The owner document keeps inactive alternate sheets in CSSOM,
@@ -249,15 +258,43 @@ pub struct CSSStyleSheet {
 struct CSSStyleSheetProvenance {
     identity: u64,
     revision: u64,
-    source_text: Option<Rc<AllocatedString>>,
     source_is_current: bool,
-    parsed_backing: Option<Rc<dyn Any>>,
     user_agent_role: Option<CSSUserAgentStyleSheetRole>,
     // CSSOM rule edits applied in place to a private StyleSheetContents
     // (StyleSheetContents::CopyOnWrite + WrapperInsertRule), shared by the
     // clones of this owner until StyleEngine commits them
     // (CSSOM::CommitLiveEdits).
     live_edits: style_values::css_module_storage!(CSSOMEditing, Option<Rc<dyn Any>>),
+}
+
+impl std::ops::Deref for CSSStyleSheet {
+    type Target = CSSStyleSheetContents;
+
+    fn deref(&self) -> &Self::Target {
+        &self.contents
+    }
+}
+
+impl std::ops::DerefMut for CSSStyleSheet {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        let contents = Rc::make_mut(&mut self.contents);
+        contents.resolved_base = None;
+        contents
+    }
+}
+
+/// A resource can reuse live contents without keeping a removed owner's
+/// rules alive. Never put link metadata or a wrapper's edits in the cache.
+pub struct CachedStyleSheet(std::rc::Weak<CSSStyleSheetContents>);
+
+impl CachedStyleSheet {
+    pub fn Restore(&self) -> Option<CSSStyleSheet> {
+        let contents = self.0.upgrade()?;
+        let mut sheet = CSSStyleSheet::FromContents(contents);
+        sheet.InitializeIdentity();
+        sheet.provenance.source_is_current = true;
+        Some(sheet)
+    }
 }
 
 static NEXT_STYLE_SHEET_IDENTITY: AtomicU64 = AtomicU64::new(1);
@@ -295,19 +332,20 @@ impl PartialEq for CSSStyleSheet {
         if std::ptr::eq(self, other) {
             return true;
         }
-        self.rules == other.rules
-            && self.font_faces == other.font_faces
-            && self.keyframes == other.keyframes
-            && self.scopes == other.scopes
-            && self.property_rules == other.property_rules
-            && self.layer_order == other.layer_order
+        (Rc::ptr_eq(&self.contents, &other.contents)
+            || (self.rules == other.rules
+                && self.font_faces == other.font_faces
+                && self.keyframes == other.keyframes
+                && self.scopes == other.scopes
+                && self.property_rules == other.property_rules
+                && self.layer_order == other.layer_order
+                && self.SourceText() == other.SourceText()))
             && self.owner_node_id == other.owner_node_id
             && self.disabled == other.disabled
             && self.alternate == other.alternate
             && self.title == other.title
             && self.owner_media_conditions == other.owner_media_conditions
             && self.loading == other.loading
-            && self.SourceText() == other.SourceText()
             && self.provenance.user_agent_role == other.provenance.user_agent_role
             && match (self.LiveEditOwner(), other.LiveEditOwner()) {
                 (None, None) => true,
@@ -327,13 +365,22 @@ impl Default for CSSStyleSheet {
 
 impl CSSStyleSheet {
     pub fn new_in(owner: MemoryAllocator) -> Self {
-        Self {
+        Self::FromContents(Rc::new(CSSStyleSheetContents {
             rules: Vec::new_in(owner),
             font_faces: Default::default(),
             keyframes: Vec::new(),
             scopes: Vec::new(),
             property_rules: Vec::new(),
             layer_order: Vec::new(),
+            source_text: None,
+            parsed_backing: None,
+            resolved_base: None,
+        }))
+    }
+
+    fn FromContents(contents: Rc<CSSStyleSheetContents>) -> Self {
+        Self {
+            contents,
             owner_node_id: 0,
             disabled: false,
             alternate: false,
@@ -344,9 +391,19 @@ impl CSSStyleSheet {
         }
     }
 
-    /// Attach the typed result which produced this CSSOM projection. CSSOM
-    /// deliberately erases its type so the dependency remains Style -> CSSOM.
-    pub fn AttachParsedBacking<T: Any>(&mut self, source_text: &str, parsed: Rc<T>) {
+    pub fn CacheContents(&self) -> CachedStyleSheet {
+        CachedStyleSheet(Rc::downgrade(&self.contents))
+    }
+
+    pub fn URLsResolvedFor(&self, base: &str) -> bool {
+        self.contents.resolved_base.as_deref() == Some(base)
+    }
+
+    pub fn DidResolveURLs(&mut self, base: &str) {
+        Rc::make_mut(&mut self.contents).resolved_base = Some(base.to_owned());
+    }
+
+    fn InitializeIdentity(&mut self) {
         if self.provenance.identity == 0 {
             self.provenance.identity = NEXT_STYLE_SHEET_IDENTITY.fetch_add(1, Ordering::Relaxed);
             assert_ne!(self.provenance.identity, 0, "stylesheet identity exhausted");
@@ -354,11 +411,18 @@ impl CSSStyleSheet {
         if self.provenance.revision == 0 {
             self.provenance.revision = 1;
         }
-        self.provenance.source_text = Some(Rc::new(AllocatedString::copy_in(
-            source_text, self.rules.allocator(),
+    }
+
+    /// Attach the typed result which produced this CSSOM projection. CSSOM
+    /// deliberately erases its type so the dependency remains Style -> CSSOM.
+    pub fn AttachParsedBacking<T: Any>(&mut self, source_text: &str, parsed: Rc<T>) {
+        self.InitializeIdentity();
+        let contents = Rc::make_mut(&mut self.contents);
+        contents.source_text = Some(Rc::new(AllocatedString::copy_in(
+            source_text, contents.rules.allocator(),
         )));
+        contents.parsed_backing = Some(parsed);
         self.provenance.source_is_current = true;
-        self.provenance.parsed_backing = Some(parsed);
     }
 
     pub fn Identity(&self) -> u64 {
@@ -370,7 +434,7 @@ impl CSSStyleSheet {
     }
 
     pub fn SourceText(&self) -> &str {
-        self.provenance.source_text.as_deref().map_or("", |text| &**text)
+        self.contents.source_text.as_deref().map_or("", |text| &**text)
     }
 
     pub fn HasCurrentSource(&self) -> bool {
@@ -378,7 +442,7 @@ impl CSSStyleSheet {
     }
 
     pub fn ParsedBacking<T: Any>(&self) -> Option<Rc<T>> {
-        self.provenance
+        self.contents
             .parsed_backing
             .as_ref()
             .cloned()
@@ -436,7 +500,7 @@ impl CSSStyleSheet {
             // A caller edited a cloned CSSOM projection directly. Never expose
             // the old typed owner under the new revision; StyleEngine can
             // recover once from exact source when one is available.
-            self.provenance.parsed_backing = None;
+            Rc::make_mut(&mut self.contents).parsed_backing = None;
             self.provenance.source_is_current = false;
         }
     }
@@ -537,6 +601,7 @@ fn AppendNestedSheet(
     if !outer_layer.is_empty() {
         AppendUnique(&mut destination.layer_order, outer_layer.to_owned());
     }
+    let nested = Rc::unwrap_or_clone(nested.contents);
     for layer in nested.layer_order {
         AppendUnique(
             &mut destination.layer_order,
@@ -875,10 +940,11 @@ pub fn ParseCSS(input: &str) -> CSSStyleSheet {
         let declaration_text = Range(&tokenizer, body_start, body_end);
         let declarations = ParseDeclarations(&declaration_text);
         if !selector_text.is_empty() {
-            sheet.rules.push(CSSStyleRule {
+            let rules = &mut sheet.rules;
+            rules.push(CSSStyleRule {
                 selector_text: selector_text.as_str().into(),
                 declaration_text: declaration_text.as_str().into(),
-                declarations: sheet.rules.allocator().adopt_vec(declarations.into_iter()
+                declarations: rules.allocator().adopt_vec(declarations.into_iter()
                     .map(|item| CSSDeclaration {
                         property: item.property.as_str().into(),
                         value: item.value.as_str().into(),

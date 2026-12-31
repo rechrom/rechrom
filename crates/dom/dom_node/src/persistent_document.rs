@@ -7204,14 +7204,18 @@ impl PersistentDocument {
         self.StyleSheetConnectivityChanged(child);
         let mut detached = vec![child];
         while let Some(node) = detached.pop() {
-            // StyleElement::RemovedFrom (style_element.cc:125-141).
-            // Reconnection processes the text again, without CSSOM edits.
-            if opaque_range_insertion_point_connected && self.arena[node].IsStyleElement()
-                && !self.StatePreservingAtomicMoveInProgress()
-            {
+            // cpp: core/css/style_element.cc:125-141 and
+            // core/html/link_style.cc:401-409. A normal reinsertion creates
+            // a new sheet. An atomic move preserves the existing owner.
+            if opaque_range_insertion_point_connected && !self.StatePreservingAtomicMoveInProgress() {
                 let id = self.arena[node].id;
-                self.cssom.ClearWrappedOwnerNode(id);
-                self.style_state.parsed_style_elements.remove(&id);
+                if self.arena[node].IsStyleElement() {
+                    self.cssom.ClearOwnerNode(id);
+                    self.style_state.parsed_style_elements.remove(&id);
+                } else if self.arena[node].IsHTMLElement("link") {
+                    self.cssom.ClearOwnerNode(id);
+                    self.style_state.link_style_requests.remove(&id);
+                }
             }
             if opaque_range_insertion_point_connected
                 && foundation::RuntimeEnabledFeatures::OpaqueRangeEnabled()
@@ -11113,6 +11117,16 @@ impl PersistentDocument {
         }
     }
 
+    /// LinkStyle::SetDisabledState / ClearSheet (link_style.cc:216-257).
+    /// This owner remains connected, so the sheet change needs its own
+    /// notification even though the DOM tree order did not change.
+    pub fn ClearLinkStyleSheet(&mut self, owner: u64) {
+        if self.cssom.HasStyleSheetForOwner(owner) {
+            self.cssom.ClearOwnerNode(owner);
+            self.style_state.sheet_revision += 1;
+        }
+    }
+
     pub fn NeedsStyleSheetParsing(&self, node_id: u64) -> bool {
         !self.style_state.parsed_style_elements.contains(&node_id)
             || self.style_state.dirty_style_elements.contains(&node_id)
@@ -11239,7 +11253,7 @@ impl PersistentDocument {
 
     /// StyleSheetCollection::UpdateStyleSheetList (style_sheet_collection.cc:
     /// 134-152). The list uses candidate tree order within one TreeScope.
-    /// Keep the catalog position as the stable wrapper key across reorders.
+    /// Positions are valid only until the next collection change.
     pub fn StyleSheetListPositions(&self, scope: usize) -> Vec<usize> {
         let sheets = self.cssom.GetStyleSheets(None);
         let mut positions = sheets.iter().enumerate().filter_map(|(position, sheet)| {
@@ -11250,9 +11264,16 @@ impl PersistentDocument {
         positions
     }
 
-    pub fn DidWrapStyleSheet(&mut self, position: usize) {
-        let owner = self.cssom.GetStyleSheets(None)[position].owner_node_id;
-        self.cssom.DidWrapStyleSheet(owner);
+    pub fn WrapStyleSheet(&mut self, position: usize) -> usize {
+        self.cssom.WrapStyleSheet(position)
+    }
+
+    pub fn WrappedStyleSheet(&self, key: usize) -> Option<&CSSStyleSheet> {
+        self.cssom.WrappedStyleSheet(key)
+    }
+
+    pub fn WrappedStyleSheetMut(&mut self, key: usize) -> Option<&mut CSSStyleSheet> {
+        self.cssom.WrappedStyleSheetMut(key)
     }
 
     fn StyleSheetOrder(&self, scope: usize, sheet: &CSSStyleSheet) -> Option<Vec<usize>> {

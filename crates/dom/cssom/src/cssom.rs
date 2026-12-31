@@ -25,6 +25,13 @@ pub enum CSSOMAdoptionError {
     InvalidTreeScope,
 }
 
+// The public StyleSheetList is live. A JS reference instead names one
+// CSSStyleSheet, including after LinkStyle::ClearSheet has detached it.
+enum WrappedSheet {
+    Attached(usize),
+    Detached(Box<CSSStyleSheet>),
+}
+
 /// The document-owned, authoritative stylesheet collection. The owner key is
 /// supplied by DOM without making CSSOM depend on DOM or the layout assembly.
 /// This ownership follows Document::style_engine_ and
@@ -32,9 +39,8 @@ pub enum CSSOMAdoptionError {
 pub struct CSSOM<Owner: Eq + Hash = ()> {
     style_sheets: Vec<CSSStyleSheet>,
     style_sheet_owners: HashSet<u64>,
-    // A CSSStyleSheet wrapper can outlive the association with its owner.
-    // Unobserved replacements can reuse their catalog slot.
-    wrapped_owners: HashSet<u64>,
+    wrapped_owners: HashMap<u64, usize>,
+    wrappers: Vec<WrappedSheet>,
     detached_style_sheets: HashMap<Owner, Vec<CSSStyleSheet>>,
     // cpp: tree_scope.h:182-190; css_style_sheet.h:200-203,321.
     // Constructed sheets belong to their constructor Document (this CSSOM
@@ -53,7 +59,8 @@ impl<Owner: Eq + Hash> Default for CSSOM<Owner> {
         Self {
             style_sheets: Vec::new(),
             style_sheet_owners: HashSet::new(),
-            wrapped_owners: HashSet::new(),
+            wrapped_owners: HashMap::new(),
+            wrappers: Vec::new(),
             detached_style_sheets: HashMap::new(),
             constructed_style_sheets: HashMap::new(),
             adopted_style_sheet_ids: HashMap::new(),
@@ -64,21 +71,61 @@ impl<Owner: Eq + Hash> Default for CSSOM<Owner> {
 }
 
 impl<Owner: Eq + Hash> CSSOM<Owner> {
-    pub fn DidWrapStyleSheet(&mut self, owner: u64) {
-        self.wrapped_owners.insert(owner);
+    /// The wrapper key is independent of the position in the live collection.
+    pub fn WrapStyleSheet(&mut self, position: usize) -> usize {
+        let owner = self.style_sheets[position].owner_node_id;
+        debug_assert_ne!(owner, 0);
+        *self.wrapped_owners.entry(owner).or_insert_with(|| {
+            let key = self.wrappers.len();
+            self.wrappers.push(WrappedSheet::Attached(position));
+            key
+        })
     }
 
-    /// StyleElement::ClearSheet (style_element.cc:170-187). Keep the
-    /// old sheet and its rules reachable by its existing wrapper, but
-    /// no longer use its slot for the owner's next sheet.
+    pub fn WrappedStyleSheet(&self, key: usize) -> Option<&CSSStyleSheet> {
+        match self.wrappers.get(key)? {
+            WrappedSheet::Attached(position) => self.style_sheets.get(*position),
+            WrappedSheet::Detached(sheet) => Some(sheet),
+        }
+    }
+
+    pub fn WrappedStyleSheetMut(&mut self, key: usize) -> Option<&mut CSSStyleSheet> {
+        match self.wrappers.get_mut(key)? {
+            WrappedSheet::Attached(position) => self.style_sheets.get_mut(*position),
+            WrappedSheet::Detached(sheet) => Some(sheet),
+        }
+    }
+
+    /// StyleElement::ClearSheet (style_element.cc:170-187). A new sheet
+    /// for the same element must not replace an already exposed object.
     pub fn ClearWrappedOwnerNode(&mut self, owner: u64) {
-        if self.wrapped_owners.remove(&owner) {
-            if let Some(sheet) = self.style_sheets.iter_mut().find(|s| s.owner_node_id == owner) {
-                sheet.owner_node_id = 0;
-                self.style_sheet_owners.remove(&owner);
-                self.generation += 1;
+        if self.wrapped_owners.contains_key(&owner) {
+            self.ClearOwnerNode(owner);
+        }
+    }
+
+    /// cpp: core/html/link_style.cc:171-175,401-409 and
+    /// core/css/css_style_sheet.cc:414-422. Release the collection's
+    /// reference. Only an exposed wrapper still needs the detached sheet.
+    pub fn ClearOwnerNode(&mut self, owner: u64) {
+        if !self.style_sheet_owners.remove(&owner) {
+            return;
+        }
+        let position = self.style_sheets.iter().position(|s| s.owner_node_id == owner)
+            .expect("registered stylesheet owner");
+        let mut sheet = self.style_sheets.remove(position);
+        if let Some(key) = self.wrapped_owners.remove(&owner) {
+            sheet.owner_node_id = 0;
+            self.wrappers[key] = WrappedSheet::Detached(Box::new(sheet));
+        }
+        if !self.wrapped_owners.is_empty() {
+            for (i, next) in self.style_sheets.iter().enumerate().skip(position) {
+                if let Some(&key) = self.wrapped_owners.get(&next.owner_node_id) {
+                    self.wrappers[key] = WrappedSheet::Attached(i);
+                }
             }
         }
+        self.generation += 1;
     }
 
     pub fn Generation(&self) -> u64 {
@@ -345,6 +392,40 @@ impl<Owner: Eq + Hash> CSSOM<Owner> {
 mod tests {
     use super::*;
     use std::rc::Rc;
+
+    #[test]
+    fn removing_an_owner_releases_contents_without_retargeting_wrappers() {
+        let mut catalog = CSSOM::<u64>::default();
+        let add = |catalog: &mut CSSOM<u64>, owner, source| {
+            let mut sheet = crate::ParseCSS(source);
+            sheet.owner_node_id = owner;
+            sheet.AttachParsedBacking(source, Rc::new(()));
+            let cached = sheet.CacheContents();
+            catalog.ApplyMutation(
+                CSSOMMutation::AddStyleSheet { sheet, detached_owner: None },
+                |_| {},
+            );
+            cached
+        };
+        let first = add(&mut catalog, 1, ".first { color: red }");
+        let second = add(&mut catalog, 2, ".second { color: blue }");
+        let key = catalog.WrapStyleSheet(1);
+        catalog.ClearOwnerNode(1);
+        assert!(first.Restore().is_none());
+        assert_eq!(catalog.WrapStyleSheet(0), key);
+        let old = catalog.WrappedStyleSheet(key).unwrap();
+        let mut copy = second.Restore().unwrap();
+        assert!(std::ptr::eq(&old.rules[0], &copy.rules[0]));
+        copy.rules.clear();
+        assert_eq!(old.rules.len(), 1);
+        catalog.ClearOwnerNode(2);
+        assert!(catalog.GetStyleSheets(None).is_empty());
+        add(&mut catalog, 2, ".new { color: black }");
+        assert_ne!(catalog.WrapStyleSheet(0), key);
+        let detached = catalog.WrappedStyleSheet(key).unwrap();
+        assert_eq!(detached.owner_node_id, 0);
+        assert_eq!(detached.rules[0].selector_text, ".second");
+    }
 
     #[test]
     fn replacement_noop_and_owner_scopes_preserve_source_order() {

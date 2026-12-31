@@ -153,7 +153,7 @@ struct ParserResources {
     // already coalesces the bytes; retain the corresponding parsed projection
     // by that transfer identity so distinct <link> owners share contents while
     // keeping their owner/media metadata independent.
-    parsed_styles: HashMap<u64, (Rc<cssom::CSSStyleSheet>, String)>,
+    parsed_styles: HashMap<u64, (cssom::css_style_sheet::CachedStyleSheet, String)>,
     page: Option<Rc<document_resources::DocumentResourceFetcher>>,
     dynamic: Option<std::rc::Weak<DynamicScriptTasks>>,
     modules: Rc<document_resources::ModuleResources>,
@@ -645,7 +645,7 @@ fn PollParserStyleSheets(
                     .borrow()
                     .parsed_styles
                     .get(&resource_identity)
-                    .cloned();
+                    .and_then(|(cached, base)| cached.Restore().map(|sheet| (sheet, base.clone())));
                 let loaded = if let Some((sheet, base)) = cached {
                     browser_tracing::instant_with_text(
                         "loading",
@@ -653,7 +653,7 @@ fn PollParserStyleSheets(
                         &url,
                         &[("owner_node", owner_node as f64)],
                     );
-                    Ok((sheet.as_ref().clone(), base))
+                    Ok((sheet, base))
                 } else {
                     RequireResponse(resource.TakeResult()).and_then(|response| {
                         let base = if response.final_url.is_empty() {
@@ -665,11 +665,16 @@ fn PollParserStyleSheets(
                         trace.set("owner_node", owner_node as f64);
                         trace.set("bytes", response.body.len() as f64);
                         let css = DecodeText(&response)?;
-                        let sheet = resources.borrow().ParseStyleSheet(&css, &base);
-                        resources
-                            .borrow_mut()
-                            .parsed_styles
-                            .insert(resource_identity, (Rc::new(sheet.clone()), base.clone()));
+                        let mut sheet = resources.borrow().ParseStyleSheet(&css, &base);
+                        // cpp: core/loader/resource/css_style_sheet_resource.cc:227-263.
+                        // The cache is document-local and keyed by the coalesced
+                        // transfer. Do not share mutable in-flight @import clients.
+                        ResolveCSSStyleSheetURLs(&mut sheet, &base)?;
+                        if style::CSSStyleSheetImportRequests(&sheet).is_empty() {
+                            resources.borrow_mut().parsed_styles.insert(
+                                resource_identity, (sheet.CacheContents(), base.clone()),
+                            );
+                        }
                         Ok((sheet, base))
                     })
                 };

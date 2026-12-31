@@ -157,23 +157,19 @@ impl CSSArea<'_> {
     /// owner node is `element` (Document::StyleSheets order), null without
     /// one.
     pub fn OwnedStyleSheet(&self, element: u64) -> HostResult {
-        let position = {
+        let key = {
             let mut owner = self.document.borrow_mut();
             let document = owner.GetDocumentMut();
-            let root = document.Root();
-            let position = document.StyleSheetsForNode(root).iter().position(|sheet| {
+            let position = document.StyleSheets(None).iter().position(|sheet| {
                 sheet.owner_node_id == element && document.StyleSheetTreeScope(sheet).is_some()
             });
-            if let Some(position) = position {
-                document.DidWrapStyleSheet(position);
-            }
-            position.map(|position| (root, position))
-        };
-        let Some((scope, position)) = position else {
-            return value(HostValue::Null(Default::default()));
+            let Some(position) = position else {
+                return value(HostValue::Null(Default::default()));
+            };
+            document.WrapStyleSheet(position)
         };
         let id = self.WrapperId(CSSWrapperKey::StyleSheet(
-            crate::style_sheet::StyleSheetRef::TreeScope { scope, position },
+            crate::style_sheet::StyleSheetRef::TreeScope(key),
         ));
         value(HostValue::Object(HostObjectRef { id }))
     }

@@ -117,22 +117,18 @@ impl RulePath {
 /// entry, a constructed sheet, or a sheet an @import rule loaded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StyleSheetRef {
-    /// `styleSheets[position]` of the Document or ShadowRoot node `scope`
-    /// (Document::StyleSheetsForNode).
-    TreeScope { scope: usize, position: usize },
+    /// Stable Document wrapper key, independent of live list order.
+    TreeScope(usize),
     /// A constructed sheet (`new CSSStyleSheet()`), by identity.
     Constructed(u64),
-    /// CSSImportRule::styleSheet: the sheet of `styleSheets[position]` of
-    /// `scope` reached through the top-level @import rules at `imports`
-    /// (one index per nested sheet).
-    Imported { scope: usize, position: usize, imports: RulePath },
+    /// The sheet reached from an exposed owner through nested @import rules.
+    Imported { key: usize, imports: RulePath },
 }
 
 impl StyleSheetRef {
-    /// The Document-owned sheet whose source holds this sheet's rules.
     fn Root(self) -> Self {
         match self {
-            Self::Imported { scope, position, .. } => Self::TreeScope { scope, position },
+            Self::Imported { key, .. } => Self::TreeScope(key),
             sheet => sheet,
         }
     }
@@ -150,47 +146,23 @@ impl StyleSheetRef {
 
     /// The sheet the top-level @import rule `index` of this sheet loaded.
     pub fn ImportedBy(self, index: usize) -> Option<Self> {
-        match self {
-            Self::TreeScope { scope, position } => Some(Self::Imported {
-                scope,
-                position,
-                imports: RulePath::ROOT.Child(index)?,
-            }),
-            Self::Imported {
-                scope,
-                position,
-                imports,
-            } => Some(Self::Imported {
-                scope,
-                position,
-                imports: imports.Child(index)?,
-            }),
-            // A constructed sheet holds no @import rule.
-            Self::Constructed(_) => None,
-        }
+        let Self::TreeScope(key) = self.Root() else {
+            return None;
+        };
+        Some(Self::Imported { key, imports: self.Imports().Child(index)? })
     }
 
-    /// The sheet that holds this imported sheet's @import rule, and that
-    /// rule's index (CSSStyleSheet::ownerRule's parentStyleSheet).
+    /// The owner and rule index of an imported stylesheet.
     pub fn ImportOwner(self) -> Option<(Self, usize)> {
-        let Self::Imported {
-            scope,
-            position,
-            imports,
-        } = self
-        else {
+        let Self::Imported { key, imports } = self else {
             return None;
         };
         let index = imports.Last()?;
         let parent = imports.Parent()?;
         let owner = if parent.IsRoot() {
-            Self::TreeScope { scope, position }
+            Self::TreeScope(key)
         } else {
-            Self::Imported {
-                scope,
-                position,
-                imports: parent,
-            }
+            Self::Imported { key, imports: parent }
         };
         Some((owner, index))
     }
@@ -472,9 +444,7 @@ pub fn ResolveStyleSheet(
     sheet: StyleSheetRef,
 ) -> Option<&cssom::CSSStyleSheet> {
     match sheet.Root() {
-        StyleSheetRef::TreeScope { scope, position } => {
-            document.StyleSheetsForNode(scope).get(position)
-        }
+        StyleSheetRef::TreeScope(key) => document.WrappedStyleSheet(key),
         StyleSheetRef::Constructed(identity) => document.ConstructedStyleSheet(identity),
         StyleSheetRef::Imported { .. } => None,
     }
@@ -585,9 +555,7 @@ fn ResolveStyleSheetMut(
     sheet: StyleSheetRef,
 ) -> Option<&mut cssom::CSSStyleSheet> {
     match sheet.Root() {
-        StyleSheetRef::TreeScope { scope, position } => {
-            document.StyleSheetsForNodeMut(scope).get_mut(position)
-        }
+        StyleSheetRef::TreeScope(key) => document.WrappedStyleSheetMut(key),
         StyleSheetRef::Constructed(identity) => document.ConstructedStyleSheetMut(identity),
         StyleSheetRef::Imported { .. } => None,
     }
@@ -657,7 +625,7 @@ fn CommitRuleMutation(
         StyleSheetRef::Constructed(identity) => {
             ReplaceConstructed(document_owner, identity, mutated, doors)
         }
-        StyleSheetRef::TreeScope { .. } => {
+        StyleSheetRef::TreeScope(_) => {
             if mutated.owner_node_id != 0 {
                 if let Some(emit) = doors.emit_style_sheet.as_deref_mut() {
                     emit(mutated);
@@ -1027,11 +995,8 @@ impl StyleSheetListImpl for StyleSheetListBinding<'_, '_> {
         let document = owner.GetDocumentMut();
         let positions = document.StyleSheetListPositions(self.scope);
         Ok(positions.get(index as usize).map(|&position| {
-            document.DidWrapStyleSheet(position);
-            self.services.wrappers.StyleSheet(StyleSheetRef::TreeScope {
-                scope: document.Root(),
-                position,
-            })
+            let key = document.WrapStyleSheet(position);
+            self.services.wrappers.StyleSheet(StyleSheetRef::TreeScope(key))
         }))
     }
     // style_sheet_list.cc:44-49 StyleSheetList::length.

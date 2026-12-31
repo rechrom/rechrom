@@ -242,6 +242,30 @@ fn dynamic_link_stylesheet_uses_stylesheet_resource_and_enters_document_cssom() 
         )]
     );
     assert_eq!(drops.get(), 1);
+    drop(owner);
+
+    // Removing and reinserting the same link must restart discovery. A
+    // pending response for an old attachment must not restore a removed sheet.
+    let link = {
+        let mut owner = document.borrow_mut();
+        let tree = owner.GetDocumentMut();
+        let link = tree.FindNodeById(owner_node_id).unwrap();
+        tree.Remove(link);
+        assert!(tree.StyleSheets(None).is_empty());
+        tree.AppendChild(tree.Root(), link);
+        link
+    };
+    let fetcher = Rc::new(fetcher);
+    let discovery = ConnectedResourceDiscovery::new(document.clone());
+    discovery.SetResources(fetcher.clone());
+    discovery.PrepareSubtree(link, true).unwrap();
+    assert!(fetcher.HasPendingStyleSheets());
+    assert_eq!(fetcher.QueueReferencedStyleSheets().unwrap(), 0);
+    document.borrow_mut().GetDocumentMut().Remove(link);
+    fetcher.LoadPendingStyleSheets(&mut client);
+    assert!(!fetcher.HasPendingStyleSheets());
+    assert_eq!(client.style_sheet_events.len(), 1);
+    assert!(document.borrow().GetDocument().StyleSheets(None).is_empty());
 }
 
 #[test]

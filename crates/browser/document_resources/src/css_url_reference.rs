@@ -12,6 +12,11 @@ pub fn ResolveCSSStyleSheetURLs(
     sheet: &mut cssom::CSSStyleSheet,
     base_url: &str,
 ) -> io::Result<()> {
+    // Resolve once before sharing the resource. Taking &mut rules on a
+    // subsequent commit would unnecessarily detach the entire projection.
+    if sheet.URLsResolvedFor(base_url) {
+        return Ok(());
+    }
     fn resolve_block(
         text: &mut String,
         declarations: &mut [cssom::CSSDeclaration],
@@ -48,6 +53,7 @@ pub fn ResolveCSSStyleSheetURLs(
             )?;
         }
     }
+    sheet.DidResolveURLs(base_url);
     Ok(())
 }
 

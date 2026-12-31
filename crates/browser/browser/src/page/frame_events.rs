@@ -241,15 +241,16 @@ impl FrameDocument {
         if !self.HasEventWindow() {
             return;
         }
-        let is_link = {
+        let request = {
             let owner = self.document.borrow();
             let tree = owner.GetDocument();
-            tree.FindNodeById(id)
-                .is_some_and(|i| tree.Node(i).IsHTMLElement("link"))
+            if !tree.FindNodeById(id).is_some_and(|i| tree.Node(i).IsHTMLElement("link")) {
+                return;
+            }
+            // Removing and reconnecting the same element may leave every
+            // attribute unchanged. The new load still has a different owner.
+            tree.StyleState().link_style_requests.get(&id).cloned()
         };
-        if !is_link {
-            return;
-        }
         let active = FrameEventTasks::Register(&self.events.style_sheet, id);
         self.PostEventTask(move |turn| {
             if !active.replace(false) {
@@ -264,7 +265,13 @@ impl FrameDocument {
                         node.FindAttribute(name)
                             .map_or("", |attribute| attribute.value.as_str())
                     };
-                    node.IsHTMLElement("link")
+                    let same_request = match (request.as_ref(), tree.StyleState().link_style_requests.get(&id)) {
+                        (Some(queued), Some(current)) => Rc::ptr_eq(queued, current),
+                        (None, None) => true, // Failed loads clear the signature before posting.
+                        _ => false,
+                    };
+                    same_request && tree.IsConnectedToDocument(i)
+                        && node.IsHTMLElement("link")
                         && format!(
                             "{}\u{0}{}\u{0}{}\u{0}{}\u{0}{}\u{0}{}",
                             attr("href"),

@@ -54,7 +54,7 @@ impl ConnectedResourceDiscovery {
         image_request: bool,
     ) -> io::Result<ConnectedResourceEffects> {
         self.ProcessRenderBlockingMutations();
-        {
+        let link = {
             let owner = self.document.borrow();
             let tree = owner.GetDocument();
             // HTMLStyleElement::InsertedInto (html_style_element.cc:71-81)
@@ -62,11 +62,19 @@ impl ConnectedResourceDiscovery {
             if !tree.IsConnectedToDocument(node) {
                 return Ok(ConnectedResourceEffects::default());
             }
-        }
+            let element = tree.Node(node);
+            element.IsHTMLElement("link").then(|| element.Id())
+        };
 
         let resources = self.resources.borrow().clone();
         let mut style_sheet_changed = false;
         if let Some(resources) = &resources {
+            // HTMLLinkElement::InsertedInto -> LinkStyle::Process
+            // (link_style.cc:327-357). Start the request at connection, even
+            // if script forces a style flush before the next rendering tick.
+            if let Some(id) = link {
+                resources.QueueStyleSheetForNode(id)?;
+            }
             // HTMLImageElement::ParseAttribute / SelectSourceURL
             // (html_image_element.cc:339-342,1076-1081). Fragment parsing
             // supplies initial attributes together at subtree connection.

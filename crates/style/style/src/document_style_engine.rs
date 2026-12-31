@@ -254,11 +254,14 @@ pub struct DocumentStyleEngine {
     // different shadow roots share immutable parsed contents, not CSSOM owners.
     inline_sheet_contents:
         HashMap<u64, std::rc::Weak<crate::parsed_style_sheet::ParsedStyleSheet>>,
+    // StyleSheetContents::EnsureRuleSet / ClearRuleSet
+    // (style_sheet_contents.cc:878-944). The sharing index must not keep
+    // rules alive after the last sheet and invalidation snapshot release them.
     shared_rule_sets: HashMap<
         (usize, bool),
         (
             std::rc::Weak<crate::parsed_style_sheet::ParsedStyleSheet>,
-            Rc<crate::rule_set::RuleSet>,
+            std::rc::Weak<crate::rule_set::RuleSet>,
         ),
     >,
     typed_sheet_source_parses: usize,
