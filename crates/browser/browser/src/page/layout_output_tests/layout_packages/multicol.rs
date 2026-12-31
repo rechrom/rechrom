@@ -277,3 +277,52 @@ fn positioned_content_contributes_to_balancing_before_a_spanner() {
         assert_eq!(Arc::strong_count(&service), 1);
     });
 }
+
+#[test]
+fn wrapped_rows_resume_the_injected_column_algorithm() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let calls = Arc::new(ColumnCalls::default());
+        let engine = Arc::new(MulticolLayoutEngine::new(Box::new(WiderColumn(
+            calls.clone(),
+        ))));
+        let mut page = multicol_page(&context, engine);
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>
+            body{margin:0}
+            #cols{column-count:2;column-height:20px;column-gap:12px;row-gap:9px;column-fill:auto;width:max-content}
+            #cols>div{width:48px;height:20px}
+            </style><div id=cols><div></div><div></div><div></div><div id=d></div></div>"#,
+        )
+        .unwrap();
+        let cols = id(&page.state, "cols");
+        let child = id(&page.state, "d");
+        let check = |page: &mut Page, height, x, y| {
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            let container = geometry(&page.state, cols)[0];
+            let last = geometry(&page.state, child)[0];
+            assert_eq!((container.width, container.height), (114., height));
+            assert_eq!((last.x, last.y), (x, y));
+        };
+        check(&mut page, 49., 63., 29.);
+        assert!(calls.measures.load(Relaxed) > 0);
+        assert!(calls.continuations.load(Relaxed) >= 3);
+        let layouts = calls.layouts.load(Relaxed);
+        check(&mut page, 49., 63., 29.);
+        assert_eq!(calls.layouts.load(Relaxed), layouts);
+        for (wrap, height, x, y) in [("nowrap", 20., 189., 0.), ("wrap", 49., 63., 29.)] {
+            page.ApplyDOMMutation(DOMMutation {
+                mutation_type: DOMMutationType::kSetAttribute,
+                target_node_id: cols,
+                name: "style".into(),
+                value: format!("column-wrap:{wrap}").into(),
+                ..Default::default()
+            })
+            .unwrap();
+            check(&mut page, height, x, y);
+        }
+        assert!(calls.layouts.load(Relaxed) > layouts);
+        drop(page);
+        assert_eq!(Arc::strong_count(&calls), 1);
+    });
+}

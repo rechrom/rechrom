@@ -339,7 +339,6 @@ fn untranslated_column_branches_fail_explicitly() {
     test_thread::run(|| {
         for (css, children, reason) in [
             ("column-rule:1px solid red", ITEMS, "gap decorations"),
-            ("column-wrap:wrap", ITEMS, "column wrapping"),
             (
                 "",
                 "<div style='column-count:2'>nested</div>",
@@ -462,5 +461,72 @@ fn leading_spanner_contributes_once_to_intrinsic_width() {
         assert_eq!(item(&page, "columns").1.height, 30.);
         assert_eq!(item(&page, "a").0, Offset { x: 0., y: 10. });
         assert_eq!(item(&page, "b").0, Offset { x: 95., y: 10. });
+    });
+}
+
+#[test]
+fn wrapped_columns_resolve_row_gaps_against_the_container() {
+    test_thread::run(|| {
+        let _heap = foundation::LayoutHeapScope::new();
+        let page = fixture(
+            "column-wrap:wrap;height:20px;column-fill:auto;row-gap:25%",
+            ITEMS,
+        );
+        assert_eq!(item(&page, "columns").1.height, 20.);
+        assert_eq!(item(&page, "c").0, Offset { x: 0., y: 25. });
+        assert_eq!(item(&page, "d").0, Offset { x: 120., y: 25. });
+    });
+}
+
+#[test]
+fn spanner_that_cannot_fit_starts_in_the_next_row() {
+    test_thread::run(|| {
+        let _heap = foundation::LayoutHeapScope::new();
+        let page = fixture(
+            "column-height:40px;column-fill:auto;row-gap:8px",
+            "<div class=item></div><div class=item></div><div class=item></div>\
+             <div id=s style='column-span:all;height:18px'></div>\
+             <div class=item id=a></div><div class=item></div><div class=item></div>",
+        );
+        assert_eq!(item(&page, "s").0, Offset { x: 0., y: 48. });
+        assert_eq!(item(&page, "a").0, Offset { x: 0., y: 66. });
+        assert_eq!(item(&page, "columns").1.height, 136.);
+    });
+}
+
+#[test]
+fn positioned_content_uses_an_existing_row_before_appending_columns() {
+    test_thread::run(|| {
+        let _heap = foundation::LayoutHeapScope::new();
+        let mut page = fixture(
+            "width:210px;column-gap:10px;column-height:60px;row-gap:8px;column-fill:auto",
+            "<div id=cb style='position:relative;height:20px'>\
+             <div id=abs style='position:absolute;top:145px;left:4px;width:12px;height:10px'></div>\
+             </div>",
+        );
+        // Blink out_of_flow_layout_part.cc:3086-3092. Extra columns
+        // overflow inline in the last row established by normal flow.
+        assert_eq!(item(&page, "columns").1.height, 60.);
+        assert_eq!(item(&page, "abs").0, Offset { x: 224., y: 25. });
+        assert!(page
+            .Evaluate(
+                "document.getElementById('cb').style.height='170px'",
+                "test:columns"
+            )
+            .unwrap()
+            .Succeeded());
+        page.RunTask().unwrap();
+        assert_eq!(item(&page, "columns").1.height, 128.);
+        assert_eq!(item(&page, "abs").0, Offset { x: 4., y: 93. });
+        assert!(page
+            .Evaluate(
+                "document.getElementById('abs').style.top='255px'",
+                "test:columns"
+            )
+            .unwrap()
+            .Succeeded());
+        page.RunTask().unwrap();
+        assert_eq!(item(&page, "columns").1.height, 128.);
+        assert_eq!(item(&page, "abs").0, Offset { x: 224., y: 83. });
     });
 }

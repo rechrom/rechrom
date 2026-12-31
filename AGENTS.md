@@ -936,6 +936,9 @@ internal.
   fragments during balancing, retries and continuation. The default
   `ColumnContentEngine` owns block formatting inside each column.
   The shared block alignment calculation lives in `layout_base`.
+  The private `multicol_layout/src/geometry.rs` resolves column widths,
+  wrapping, row capacity and gap offsets once per Layout call. Wrapped
+  lines restart inline progression with the outgoing column token.
   The multicol parent measures spanners separately after combining the
   regular column widths. It follows the path and token returned by column
   layout, lays out each spanner through its own node, then resumes flow.

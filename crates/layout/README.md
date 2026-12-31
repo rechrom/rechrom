@@ -1387,6 +1387,13 @@ Only `column_content` depends on the concrete Block implementation in
 this branch. Both parent and Block use the shared alignment routine in
 `layout_base`. The tree borrows its multicol instance during style changes.
 
+A specified `column-height` enables row wrapping under `column-wrap:auto`.
+Explicit `wrap` and `nowrap` override that choice. Each line resumes the
+same column algorithm with the preceding break token. Its inline origin
+resets at the new row. The private [column geometry](multicol/multicol_layout/src/geometry.rs)
+uses the container's available block size for percentage gaps and keeps
+the final row's reserved height. See [wrapped columns](../../docs/logs/architecture/layout-column-rows.md).
+
 Spanners contribute once to intrinsic width after the ordinary column
 widths and gaps have been combined. When the column algorithm reports a
 spanner path, the parent balances that line, lays out consecutive
