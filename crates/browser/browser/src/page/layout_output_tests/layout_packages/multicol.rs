@@ -326,3 +326,88 @@ fn wrapped_rows_resume_the_injected_column_algorithm() {
         assert_eq!(Arc::strong_count(&calls), 1);
     });
 }
+
+#[test]
+fn nested_columns_resume_the_same_injected_algorithm_in_the_next_outer_column() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let calls = Arc::new(ColumnCalls::default());
+        let engine = Arc::new(MulticolLayoutEngine::new(Box::new(WiderColumn(
+            calls.clone(),
+        ))));
+        let mut page = multicol_page(&context, engine);
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>
+            body{margin:0}
+            #outer,#inner{column-count:2;column-fill:auto}
+            #outer{height:40px;width:max-content;column-gap:20px}
+            #inner{column-gap:8px}
+            #inner>div{height:20px;width:48px}
+            </style><div id=outer><div id=inner><div></div><div></div><div></div><div></div><div></div><div id=f></div></div></div>"#,
+        )
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        let rects = |name| geometry(&page.state, id(&page.state, name));
+        // The injected child adds 3 px in both contexts. The inner
+        // max-content width is 2 * (48 + 3) + 8 and the outer 2 * (110 + 3) + 20.
+        assert_eq!(rects("outer")[0].width, 246.);
+        let inner = rects("inner");
+        assert_eq!(inner.len(), 2);
+        assert_eq!((inner[0].width, inner[1].x), (113., 133.));
+        assert_eq!((rects("f")[0].x, rects("f")[0].y), (133., 20.));
+        assert!(calls.measures.load(Relaxed) >= 2);
+        assert!(calls.continuations.load(Relaxed) >= 3);
+        let layouts = calls.layouts.load(Relaxed);
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(calls.layouts.load(Relaxed), layouts);
+        drop(page);
+        assert_eq!(Arc::strong_count(&calls), 1);
+    });
+}
+
+#[test]
+fn three_column_contexts_keep_separate_row_progress_after_a_height_change() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = multicol_page(&context, Arc::new(MulticolLayoutEngine::default()));
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>
+            body{margin:0}
+            #outer,#middle,#inner{column-count:2;column-fill:auto;column-gap:8px}
+            #outer{width:420px;height:22px;column-gap:20px}
+            #inner>div{height:30px}
+            </style><div id=outer><div id=middle><div id=inner><div></div><div></div><div></div><div></div><div></div><div id=f></div></div></div></div>"#,
+        )
+        .unwrap();
+        let inner = id(&page.state, "inner");
+        let last = id(&page.state, "f");
+        let fragments = |page: &mut Page| {
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            geometry(&page.state, last)
+                .iter()
+                .map(|r| (r.x, r.y, r.height))
+                .collect::<Vec<_>>()
+        };
+        let auto = [(324., 18., 4.), (376., 0., 22.), (440., 0., 4.)];
+        let fixed = [
+            (324., 18., 4.),
+            (376., 0., 22.),
+            (440., 0., 2.),
+            (492., 0., 2.),
+        ];
+        assert_eq!(fragments(&mut page), auto);
+        // Four 22 px fragments leave 2 px of the 90 px row. The last
+        // 4 px of the child now need both columns of the inner fragment.
+        for (height, expected) in [("90px", fixed.as_slice()), ("auto", auto.as_slice())] {
+            page.ApplyDOMMutation(DOMMutation {
+                mutation_type: DOMMutationType::kSetAttribute,
+                target_node_id: inner,
+                name: "style".into(),
+                value: format!("column-height:{height};row-gap:4px").into(),
+                ..Default::default()
+            })
+            .unwrap();
+            assert_eq!(fragments(&mut page), expected);
+        }
+    });
+}

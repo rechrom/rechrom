@@ -4,7 +4,9 @@
 //
 // Source: Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15,
 // third_party/blink/renderer/core/layout/column_layout_algorithm.{cc,h}.
+use crate::token::MulticolBreakTokenData;
 use foundation::{kIndefiniteSize, LayoutUnit, MinimumValueForLength};
+use layout_base::block_break_token::BlockBreakToken;
 use layout_base::internal::length_utils::{ResolveRowGapLength, ResolveUsedColumnCount};
 use layout_geometry::geometry::logical_size::LogicalSize;
 use layout_style::style::computed_style::ComputedStyle;
@@ -17,6 +19,9 @@ pub(super) struct ColumnGeometry {
     pub inline_stride: LayoutUnit,
     pub percentage_size: LogicalSize,
     pub wrap: bool,
+    pub outer_space: Option<LayoutUnit>,
+    pub consumed: LayoutUnit,
+    row_progress: LayoutUnit,
     block_start: LayoutUnit,
     content_height: LayoutUnit,
     column_height: Option<LayoutUnit>,
@@ -30,6 +35,8 @@ impl ColumnGeometry {
         available: LogicalSize,
         content_height: LayoutUnit,
         block_start: LayoutUnit,
+        outer_space: Option<LayoutUnit>,
+        previous: Option<&BlockBreakToken>,
     ) -> Self {
         let count = ResolveUsedColumnCount(style, available.inline_size);
         let gaps = CombinedColumnGapSize(style, available.inline_size, count - 1);
@@ -45,7 +52,16 @@ impl ColumnGeometry {
         let row_gap = ResolveRowGapLength(style, available.block_size).unwrap_or_else(|| {
             LayoutUnit::from_signed(style.GetFontDescription().ComputedPixelSize())
         });
+        let consumed = previous
+            .map(BlockBreakToken::ConsumedBlockSize)
+            .unwrap_or_default();
+        let row_progress = previous
+            .map(MulticolBreakTokenData::RowProgress)
+            .unwrap_or_default();
         Self {
+            outer_space,
+            consumed,
+            row_progress,
             count,
             inline_stride: combined_width
                 + CombinedColumnGapSize(style, available.inline_size, count),
@@ -54,6 +70,8 @@ impl ColumnGeometry {
             block_start,
             content_height: if content_height == kIndefiniteSize {
                 kIndefiniteSize
+            } else if outer_space.is_some() {
+                (content_height - consumed).ClampNegativeToZero()
             } else {
                 content_height.ClampNegativeToZero()
             },
@@ -70,14 +88,14 @@ impl ColumnGeometry {
         })
     }
 
-    // column_layout_algorithm.cc:1919-1941. No progress from an outer
-    // fragmentainer needs to be added in a non-nested container.
+    // column_layout_algorithm.cc:1919-1941. Only the unfinished row's
+    // progress carries over, excluding earlier rows and any gaps.
     fn OffsetInCurrentRow(&self, offset: LayoutUnit, height: LayoutUnit) -> LayoutUnit {
         let stride = height + self.row_gap;
         if stride == LayoutUnit::default() {
             return LayoutUnit::default();
         }
-        (offset - self.block_start) % stride
+        (offset + self.row_progress - self.block_start) % stride
     }
 
     pub fn RemainingRowHeight(&self, offset: LayoutUnit) -> Option<LayoutUnit> {
@@ -106,6 +124,27 @@ impl ColumnGeometry {
             return offset + self.row_gap;
         }
         offset
+    }
+
+    // column_layout_algorithm.cc:738-745,762-773. A following row
+    // must fit in full. The first row can span outer fragmentainers.
+    pub fn FitsNextRow(&self, offset: LayoutUnit) -> bool {
+        match (self.outer_space, self.RowHeight()) {
+            (Some(space), Some(height)) => height <= space - offset,
+            _ => true,
+        }
+    }
+
+    pub fn SplitRowProgress(&self, offset: LayoutUnit) -> Option<LayoutUnit> {
+        let height = self.RowHeight()?;
+        let consumed = self.OffsetInCurrentRow(offset, height) + (self.outer_space? - offset);
+        (consumed < height).then_some(consumed)
+    }
+
+    // column_layout_algorithm.cc:1822-1841. An inner container whose
+    // definite size fits here can overflow in the inline direction.
+    pub fn AllowsInlineOverflow(&self, height: LayoutUnit, available: Option<LayoutUnit>) -> bool {
+        !self.wrap && available.is_none_or(|space| height != kIndefiniteSize && height <= space)
     }
 
     // column_layout_algorithm.cc:803-818,1795-1817.
@@ -155,9 +194,12 @@ impl ColumnGeometry {
     pub fn EndOffset(&self, offset: LayoutUnit) -> LayoutUnit {
         let end = offset.max(self.block_start);
         if let Some(height) = self.column_height {
-            let progress = self.OffsetInCurrentRow(end, height);
-            if progress > LayoutUnit::default() {
-                return end + height - progress;
+            let mut remaining = height - self.OffsetInCurrentRow(end, height);
+            if let Some(space) = self.outer_space {
+                remaining = remaining.min(space - end).ClampNegativeToZero();
+            }
+            if remaining < height {
+                return end + remaining;
             }
         }
         end

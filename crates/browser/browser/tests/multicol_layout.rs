@@ -341,12 +341,9 @@ fn untranslated_column_branches_fail_explicitly() {
             ("column-rule:1px solid red", ITEMS, "gap decorations"),
             (
                 "",
-                "<div style='column-count:2'>nested</div>",
-                "nested fragmentation",
+                "<div style='column-count:2'><div style='column-span:all;height:10px'></div></div>",
+                "nested spanners",
             ),
-            // Out-of-flow descendants are no longer an untranslated branch:
-            // ColumnLayoutAlgorithm propagates fragmentainer descendants and
-            // runs the translated OutOfFlowLayoutPart (CheckColumnResult).
         ] {
             let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let _heap = foundation::LayoutHeapScope::new();
@@ -528,5 +525,86 @@ fn positioned_content_uses_an_existing_row_before_appending_columns() {
         page.RunTask().unwrap();
         assert_eq!(item(&page, "columns").1.height, 128.);
         assert_eq!(item(&page, "abs").0, Offset { x: 224., y: 83. });
+    });
+}
+
+fn nested_columns(outer: &str, inner: &str) -> Page {
+    fixture(
+        &format!("width:420px;{outer}"),
+        &format!(
+            "<div id=inner style='column-count:2;column-gap:8px;{inner}'>\
+             {ITEMS}<div class=item id=e></div><div class=item id=f></div></div>\
+             <div id=after style='height:6px'></div>"
+        ),
+    )
+}
+
+#[test]
+fn nested_columns_continue_outside_unless_their_definite_height_fits() {
+    test_thread::run(|| {
+        let _heap = foundation::LayoutHeapScope::new();
+        for (height, last_x, last_y, after_x, after_y) in [
+            ("auto", 220., 20., 440., 0.),
+            ("40px", 208., 20., 220., 0.),
+            ("65px", 220., 20., 220., 25.),
+        ] {
+            let page = nested_columns(
+                "height:40px;column-fill:auto",
+                &format!("column-fill:auto;height:{height}"),
+            );
+            let last = item(&page, "f").0;
+            assert_eq!((last.x, last.y), (last_x, last_y), "{height}");
+            let after = item(&page, "after").0;
+            assert_eq!((after.x, after.y), (after_x, after_y), "{height}");
+        }
+    });
+}
+
+#[test]
+fn nested_balancing_keeps_the_outer_height_and_the_last_line_distinct() {
+    test_thread::run(|| {
+        let _heap = foundation::LayoutHeapScope::new();
+        let page = nested_columns("column-fill:balance", "column-fill:balance");
+        assert_eq!(item(&page, "columns").1.height, 33.);
+        assert_eq!(item(&page, "f").0, Offset { x: 324., y: 7. });
+        assert_eq!(item(&page, "after").0, Offset { x: 220., y: 27. });
+    });
+}
+
+#[test]
+fn split_inner_row_remembers_the_consumed_height_in_the_next_outer_column() {
+    test_thread::run(|| {
+        let _heap = foundation::LayoutHeapScope::new();
+        let page = nested_columns(
+            "height:40px;column-fill:auto",
+            "column-fill:auto;column-height:50px;row-gap:4px",
+        );
+        // The second outer column has only 10 px left of the first row.
+        // The two halves of e occupy both inner columns. The next row
+        // cannot fit here and f must start in the third outer column.
+        let (offset, size) = item(&page, "e");
+        assert_eq!(offset, Offset { x: 220., y: 0. });
+        assert_eq!(size.height, 10.);
+        assert_eq!(item(&page, "f").0, Offset { x: 440., y: 0. });
+    });
+}
+
+#[test]
+fn nested_fixed_height_continues_without_repeating_completed_content() {
+    test_thread::run(|| {
+        let _heap = foundation::LayoutHeapScope::new();
+        let page = fixture(
+            "width:420px;height:40px;column-fill:auto",
+            "<div style='column-count:2;column-fill:auto;height:95px'><div class=item></div></div>\
+             <div id=after style='height:6px'></div>",
+        );
+        let columns = children(column_fragments(&page));
+        assert_eq!(columns.len(), 3);
+        for (i, height) in [40., 40., 15.].into_iter().enumerate() {
+            let inner = children(columns[i])[0];
+            assert_eq!(inner.ViewSize().height, height);
+            assert_eq!(inner.Children().count(), usize::from(i == 0));
+        }
+        assert_eq!(item(&page, "after").0, Offset { x: 440., y: 15. });
     });
 }

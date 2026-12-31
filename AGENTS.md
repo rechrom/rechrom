@@ -939,6 +939,10 @@ internal.
   The private `multicol_layout/src/geometry.rs` resolves column widths,
   wrapping, row capacity and gap offsets once per Layout call. Wrapped
   lines restart inline progression with the outgoing column token.
+  In a nested multicol the container's break token carries the inner
+  column token. Only an unfinished row contributes private progress
+  data. The same document selection handles both levels. Nested spanners
+  still require a separate sequence of descendant tokens.
   The multicol parent measures spanners separately after combining the
   regular column widths. It follows the path and token returned by column
   layout, lays out each spanner through its own node, then resumes flow.

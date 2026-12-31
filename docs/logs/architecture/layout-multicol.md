@@ -228,8 +228,8 @@ spanner work but drops the entire `column_content` library.
 ## Remaining work
 
 [Wrapped rows](layout-column-rows.md) now resume the same column algorithm.
-Nested fragmentation, gap decorations and column pseudo-elements remain
-outside the supported branch.
-The private multicol break-token type is still unused, as reported by
-the compiler. The [Block package](layout-block.md) now shares one
-selection for ordinary layout, sizing and simplified layout.
+[Nested columns](layout-nested-columns.md) use the private multicol
+break-token data for rows split across outer columns. Nested spanners,
+gap decorations and column pseudo-elements remain outside the supported
+branch. The [Block package](layout-block.md) now shares one selection
+for ordinary layout, sizing and simplified layout.

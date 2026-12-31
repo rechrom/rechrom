@@ -1394,6 +1394,15 @@ resets at the new row. The private [column geometry](multicol/multicol_layout/sr
 uses the container's available block size for percentage gaps and keeps
 the final row's reserved height. See [wrapped columns](../../docs/logs/architecture/layout-column-rows.md).
 
+An inner multicol uses the same registered engine. During outer balancing
+it reports its tallest unbreakable content, then the space shortage on
+constrained retries. When the line reaches the outer boundary, the
+container's break token carries the inner column token. An unfinished
+row also stores its progress in [private token data](multicol/multicol_layout/src/token.rs).
+A definite inner height that fits in the current outer column permits
+inline overflow unless wrapping is enabled. See
+[nested columns](../../docs/logs/architecture/layout-nested-columns.md).
+
 Spanners contribute once to intrinsic width after the ordinary column
 widths and gaps have been combined. When the column algorithm reports a
 spanner path, the parent balances that line, lays out consecutive
