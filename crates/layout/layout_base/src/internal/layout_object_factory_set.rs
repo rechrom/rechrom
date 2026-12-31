@@ -504,6 +504,7 @@ pub struct LayoutObjectFactorySet {
     pub forms: Option<Arc<dyn IFormLayoutEngine>>,
     pub fieldset: Option<Arc<dyn IFieldsetLayoutEngine>>,
     pub frameset: Option<LayoutObjectFactory>,
+    pub floats: Option<Arc<dyn super::floats::IFloatPlacementEngine>>,
     pub list: Option<Arc<dyn IListLayoutEngine>>,
     pub mathml: Option<Arc<dyn IAnonymousLayoutObjectFactory>>,
     pub svg: Option<Arc<dyn super::svg_layout_engine::ISvgLayoutEngine>>,
@@ -580,6 +581,8 @@ impl LayoutObjectFactorySet {
     }
     pub fn validate_performance_owners(&self) {
         for (slot, owner) in [
+            ("floats", self.floats.as_ref().map(|e| e.PerformanceOwner())),
+            ("shape_outside", self.floats.as_ref().and_then(|e| e.ShapeOutside()).map(|e| e.PerformanceOwner())),
             ("list", self.list.as_ref().map(|e| e.PerformanceOwner())),
             ("forms", self.forms.as_ref().map(|e| e.PerformanceOwner())),
             ("svg", self.svg.as_ref().map(|e| e.PerformanceOwner())),

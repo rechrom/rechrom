@@ -970,12 +970,13 @@ impl BlockNode {
         if layout_result.Status() != EStatus::kSuccess {
             return;
         }
-        use super::super::layout_algorithm_set::FloatShapeUpdate;
-        LayoutPassScope::WithFloat(|engine| engine.UpdateShapeOutside(FloatShapeUpdate {
+        // core/layout/block_node.cc:468,663,1536-1554. This also runs
+        // on a cache hit with a new percentage resolution size.
+        box_.RequireShapeOutside().Update(super::super::floats::FloatShapeUpdate {
             node: self,
             result: layout_result,
             space: constraint_space,
-        }));
+        });
     }
 
     // cpp: layoutng/internal/block_node.cc:968-1018

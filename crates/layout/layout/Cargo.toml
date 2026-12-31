@@ -26,7 +26,7 @@ layout_algo_multicol = { path = "../layout_algo_multicol" }
 flex_layout = { path = "../flex_layout" }
 grid_layout = { path = "../grid_layout" }
 table_layout = { path = "../table/table_layout" }
-layout_algo_float = { path = "../layout_algo_float" }
+float_placement = { path = "../floats/float_placement" }
 form_controls = { path = "../forms/form_controls" }
 fieldset_layout = { path = "../forms/fieldset_layout" }
 replaced_layout = { path = "../replaced_layout" }

@@ -14,7 +14,6 @@ use layout_geometry::geometry::logical_size::{LogicalSize, ToPhysicalSize};
 use layout_style::style::computed_style_constants::ShapeBox;
 
 use crate::internal::layout_box::LayoutBox;
-use crate::internal::layout_pass_scope::LayoutPassScope;
 use crate::internal::shapes::shape::Shape;
 
 type ShapeOutsideInfoMapHolder = DisallowNewWrapper<ShapeOutsideInfoMap>;
@@ -182,14 +181,15 @@ impl ShapeOutsideInfo {
                 }
             }
             let _reset = ResetComputingFlag(&self.is_computing_shape_);
-            let shape = LayoutPassScope::WithFloat(|engine| {
-                engine.CreateShape(
-                    unsafe { &*self.layout_box_.Get() },
-                    self.reference_box_logical_size_,
-                    self.percentage_resolution_inline_size_,
-                )
-            });
-            unsafe { *self.shape_.get() = shape };
+            // core/layout/shapes/shape_outside_info.cc:194-236. This
+            // cached shape belongs to the float's own document.
+            let layout_box = unsafe { &*self.layout_box_.Get() };
+            let shape = layout_box.RequireShapeOutside().Create(
+                layout_box,
+                self.reference_box_logical_size_,
+                self.percentage_resolution_inline_size_,
+            );
+            unsafe { *self.shape_.get() = Some(shape) };
         }
         unsafe {
             (&*self.shape_.get())

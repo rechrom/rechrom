@@ -1818,9 +1818,7 @@ impl BlockLayoutAlgorithm {
                 self.abort_when_bfc_block_offset_updated_ = true;
             }
         }
-        let positioned_float = LayoutPassScope::WithFloat(|engine| {
-            engine.Position(&mut unpositioned_float, self.base.container_builder_.GetExclusionSpace())
-        });
+        let positioned_float = unpositioned_float.Position(self.base.container_builder_.GetExclusionSpace());
         if positioned_float.minimum_space_shortage > LayoutUnit::default() {
             self.base
                 .container_builder_

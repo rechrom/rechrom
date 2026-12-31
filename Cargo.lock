@@ -1626,6 +1626,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "float_placement"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "foundation",
+ "layout_base",
+ "layout_geometry",
+ "layout_style",
+ "shape_outside",
+ "style_values",
+]
+
+[[package]]
 name = "fnv"
 version = "1.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3148,6 +3161,7 @@ version = "0.0.1"
 dependencies = [
  "fieldset_layout",
  "flex_layout",
+ "float_placement",
  "form_controls",
  "foundation",
  "gfx",
@@ -3156,7 +3170,6 @@ dependencies = [
  "intersection_geometry",
  "intersection_observer",
  "layout_algo_block",
- "layout_algo_float",
  "layout_algo_inline",
  "layout_algo_multicol",
  "layout_algo_out_of_flow",
@@ -3185,19 +3198,6 @@ dependencies = [
  "layout_style",
  "paint",
  "raster",
- "style_values",
-]
-
-[[package]]
-name = "layout_algo_float"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
- "foundation",
- "gfx",
- "layout_base",
- "layout_geometry",
- "layout_style",
  "style_values",
 ]
 
@@ -5615,6 +5615,17 @@ dependencies = [
  "cfg-if",
  "cpufeatures",
  "digest",
+]
+
+[[package]]
+name = "shape_outside"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "foundation",
+ "gfx",
+ "layout_base",
+ "layout_geometry",
 ]
 
 [[package]]

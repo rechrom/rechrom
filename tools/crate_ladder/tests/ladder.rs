@@ -202,7 +202,8 @@ const ENGINES: &[Engine] = &[
             "table_row",
             "table_section",
             "layout_algo_multicol",
-            "layout_algo_float",
+            "float_placement",
+            "shape_outside",
             "layout_algo_out_of_flow",
             "replaced_layout",
             "layout_algo_svg",
@@ -2780,15 +2781,15 @@ const LAYOUT_QUERIES: &[&str] = &["intersection_geometry"];
 
 /// Object construction, editor updates and intrinsic sizing use object
 /// contracts. The parent formatting contexts own Measure and Layout.
-const LAYOUT_OBJECT_SERVICES: &[&str] = &["form_controls", "list_markers"];
+const LAYOUT_OBJECT_SERVICES: &[&str] = &["form_controls", "list_markers", "float_placement", "shape_outside"];
 
 /// The value roots under `crates/layout` any engine may name.
 const LAYOUT_SHARED_ROOTS: &[&str] = &["layout_geometry", "layout_style", "layout_style_paint", "paint_input_types"];
 
-/// Production edges between algorithm packages: (from, to, citation), each
-/// where Chromium calls across the two core/layout directories. Any other
-/// algorithm-to-algorithm production edge fails, and so does a stale entry.
-const LAYOUT_ALGO_EDGES: &[(&str, &str, &str)] = &[
+/// Each production edge names the owning package, the child it assembles
+/// and the Chromium call site. Extra edges and stale entries both fail.
+const LAYOUT_PACKAGE_EDGES: &[(&str, &str, &str)] = &[
+    ("float_placement", "shape_outside", "core/layout/floats_utils.cc:118-166 and shapes/shape_outside_info.cc:194-236"),
     // Only the SVG branch assembles the algorithms used during inline
     // collection and conversion to physical fragment items.
     ("layout_algo_svg", "layout_algo_svg_text_attributes", "core/layout/inline/inline_node.cc:1126-1214"),
@@ -2888,9 +2889,9 @@ fn declared_under_cfg_test(file: &Path) -> bool {
 /// (c) every package under `crates/layout` is the facade, `layout_base`, a
 ///     Layout algorithm, an object or query service, or a shared value root.
 ///     The shared roots name only each other,
-///     `layout_base` names only the shared roots, an algorithm names
-///     `layout_base`, the shared roots and only the `LAYOUT_ALGO_EDGES`
-///     algorithms. Object and query services can name base and shared roots.
+///     `layout_base` names only the shared roots. Algorithms and services
+///     may name `layout_base`, shared roots and the specific children in
+///     `LAYOUT_PACKAGE_EDGES`.
 ///     Only the facade assembles them. Other dependencies of algorithms
 ///     and services must be ladder roots.
 #[test]
@@ -2935,6 +2936,9 @@ fn layout_three_doors() {
         if from == LAYOUT_FACADE {
             for dep in production_path_deps(dir).1 {
                 if let Some(name) = family.get(&dep) {
+                    if name == "shape_outside" {
+                        violations.push(format!("layout -> {name}: use the float_placement branch exports"));
+                    }
                     if matches!(name.as_str(), "table_row" | "table_section") {
                         violations.push(format!("layout -> {name}: use the table_layout branch exports"));
                     }
@@ -2961,12 +2965,10 @@ fn layout_three_doors() {
                 false
             } else if LAYOUT_SHARED_ROOTS.contains(&from) || from == LAYOUT_BASE {
                 LAYOUT_SHARED_ROOTS.contains(&to)
-            } else if is_service(from) {
-                to == LAYOUT_BASE || LAYOUT_SHARED_ROOTS.contains(&to)
-            } else if is_algo(from) {
+            } else if is_service(from) || is_algo(from) {
                 if to == LAYOUT_BASE || LAYOUT_SHARED_ROOTS.contains(&to) {
                     true
-                } else if let Some(entry) = LAYOUT_ALGO_EDGES.iter().find(|(f, t, _)| *f == from && *t == to) {
+                } else if let Some(entry) = LAYOUT_PACKAGE_EDGES.iter().find(|(f, t, _)| *f == from && *t == to) {
                     used_edges.insert((entry.0, entry.1));
                     true
                 } else {
@@ -2977,16 +2979,16 @@ fn layout_three_doors() {
             };
             if !ok {
                 violations.push(format!(
-                    "{from} -> {to}: shared roots and layout_base name only shared roots; an algorithm names \
-                     layout_base, shared roots and LAYOUT_ALGO_EDGES. Services name only layout_base and shared roots. No internal package names the \
+                    "{from} -> {to}: shared roots and layout_base name only shared roots; algorithms and services name \
+                     layout_base, shared roots and LAYOUT_PACKAGE_EDGES. No internal package names the \
                      facade"
                 ));
             }
         }
     }
-    for (from, to, _) in LAYOUT_ALGO_EDGES {
+    for (from, to, _) in LAYOUT_PACKAGE_EDGES {
         if !used_edges.contains(&(*from, *to)) {
-            violations.push(format!("stale LAYOUT_ALGO_EDGES entry {from} -> {to}: remove it"));
+            violations.push(format!("stale LAYOUT_PACKAGE_EDGES entry {from} -> {to}: remove it"));
         }
     }
 

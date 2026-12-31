@@ -333,6 +333,9 @@ old `layoutng_*` source-package names at the repository boundary.
 - [Form controls](forms/form_controls/src/lib.rs) create and size controls.
   [Fieldset](forms/fieldset_layout/src/lib.rs) measures and lays out the
   legend and anonymous content box. Each can be chosen independently.
+- [Float placement](floats/float_placement/src/lib.rs) positions floating
+  boxes for Block and Inline. Its optional [shape engine](floats/shape_outside/src/lib.rs)
+  computes CSS exclusion contours.
 - [List markers](list_markers/src/lib.rs) supplies item and marker objects,
   symbol geometry and editing ordinals to the host's Block and Inline engines.
 - [Replaced](replaced_layout/src/lib.rs) supplies the algorithm, box creation
@@ -482,12 +485,11 @@ old `layoutng_*` source-package names at the repository boundary.
   its cell, column, row, section and grouped-child records in
   `table/table_layout/src/data.rs`. `TableNode`
   remains a shared input to sizing, flex and table layout.
-  `shape-outside` contour, radius, inset, and reference-box validation is owned
-  by `layout_base/src/internal/boundary/input/layout_invalidation_input/layout_algo_float_shape_style_projection.rs`; author-sized shape
-  projection has a float-algorithm sampling frame rather than core input self time.
-  ShapeOutsideInfo weak-map admission, cached geometry, writing-mode projection,
-  and float-factory dispatch live in `shape_outside_info.rs`; map misses
-  and shape cache misses retain separate float sampling frames.
+  `layout_base/src/style_projection.rs` reads the computed shape.
+  `floats/shape_outside/src/geometry.rs` resolves the contour against
+  the reference box. `ShapeOutsideInfo` owns the cached shape.
+  A contour, shape margin or image threshold change invalidates the
+  cached value and marks the floating box's containing block for layout.
   The complete exclusion-space implementation—including shelf maintenance,
   opportunity enumeration, derived-geometry cache rebuild, exclusion insertion,
   incremental update, and space merge—is physically owned by
@@ -963,7 +965,7 @@ old `layoutng_*` source-package names at the repository boundary.
   Layout's borrowed, zero-initialized A8 rows. The browser registers
   `paint_skia::shape_coverage::ShapeCoverageEngine`, which invokes the
   Skia path scan converter directly. Logical axes, exclusion intervals
-  and shape margins stay with the float algorithm.
+  and shape margins stay with `shape_outside`.
   CSS motion-path geometry (Blink core/style/computed_style.cc
   CalculatePointAndTangentOnBasicShape / OnPath) lives in
   `internal/transform_utils/motion_path.rs`. Layout resolves the reference
@@ -1082,7 +1084,8 @@ cannot silently leave the previous algorithm's sizing or reuse code installed.
 | `objects.forms` | `IFormLayoutEngine` | Text control construction, editor operations and intrinsic control sizes |
 | `objects.list` | `IListLayoutEngine` | List objects, markers and ordinals |
 | `objects.svg` | `ISvgLayoutEngine` | Construct SVG objects, lay out SVG roots and text, lend geometry and resolve resources |
-| `algorithms.float` | `IFloatLayoutEngine` | Float sizing, placement, shape creation and updates |
+| `objects.floats` | `IFloatPlacementEngine` | Compute a margin-box width, place the float and add its exclusion |
+| `objects.floats` → `ShapeOutside()` | `IShapeOutsideEngine` | Update reference geometry and compute a contour on demand |
 | `algorithms.out_of_flow` | `IOutOfFlowLayoutEngine` | Process positioned descendants on the current fragment builder |
 | `paint` | `ILayoutPaintEngine` | Publish and refresh PrePaint inputs on the resident result |
 | `pointer` | `ILayoutPointerEngine` | Mouse coordinates, drag images, scrollbar interaction and resizing |
@@ -1181,6 +1184,40 @@ legend and creates the anonymous content box. A fieldset containing ordinary
 blocks can run with `forms: None`. An input inside that fieldset needs the
 control service too. A page with controls and no fieldsets can select
 `fieldset: None`. See the [assembly checks](../../docs/logs/architecture/layout-forms.md).
+
+### Float placement and contours
+
+Select the two services together through the float branch.
+
+```rust
+use layout::{CreateLayoutRegistry, LayoutEngine, LayoutOptions};
+use layout::registry::{FloatPlacementEngine, ShapeOutsideEngine};
+use std::sync::Arc;
+
+let floats = FloatPlacementEngine::new(Some(Box::new(ShapeOutsideEngine)));
+let registry = CreateLayoutRegistry(LayoutOptions {
+    floats: Some(Arc::new(floats)),
+    ..Default::default()
+});
+let engine = LayoutEngine::new(&registry);
+```
+
+`FloatPlacementEngine::new(None)` supports ordinary rectangular floats.
+Hosts without floats can set `floats: None`. An absent capability reports
+`UnsupportedLayout` when needed. The default installs both services.
+Only `float_placement` depends on the concrete `shape_outside` package.
+
+The line breaker can ask for the float's margin-box width. This calls
+the child's actual layout and saves its result on `UnpositionedFloat`.
+Placement reuses that result where fragmentation allows it. The child
+formatting algorithm retains its own Measure and Layout operations.
+The width query has its own `float_placement.MarginBoxInlineSize` trace.
+
+Block and Inline borrow the service from the float's construction table.
+The resident box updates its reference geometry even when the layout
+result came from the cache. When an exclusion needs a contour,
+`ShapeOutsideInfo` calls the same branch's selected engine. See the
+[assembly and cache checks](../../docs/logs/architecture/layout-floats.md).
 
 ### List items and markers
 
@@ -1313,7 +1350,8 @@ private. See the [table verification notes](../../docs/logs/architecture/layout-
 Block, out-of-flow, float and list packages use the same link-time
 boundary (R7a). Packages extend base types through local traits such as
 `UnpositionedListMarkerAlgorithms` and `InlineContainingBlockUtilsAlgorithms`.
-The float package provides `CurrentShapeImage`. The base uses these slots.
+The shape package keeps `CurrentShapeImage` private to its image module.
+The base uses these slots.
 
 | slot | signature | filled by | read through |
 |---|---|---|---|
@@ -1421,10 +1459,10 @@ prefix, and its sampling frames are `layout_algo_inline::*` crate symbols.
 Chromium hyphenation, text-transform, and phrase-break provider adapters are
 physically owned by `layout_base/src/internal/boundary/layout_boundary/layout_algo_inline_text_input_environment.rs`;
 their validation calls retain sampling frames without per-word trace events.
-Chromium shape-image lookup and bitmap validation are likewise owned by
-`layout_base/src/internal/boundary/layout_boundary/layout_algo_float_shape_image_environment.rs`; its resolver trait,
-TLS scope, and current-resolver contract are colocated in
-`shape_image_services.rs` rather than generic core.
+Shape images use a resolver scoped to the frame's image inputs in
+`layout_base/src/internal/shapes/shape_image_services/`.
+`floats/shape_outside/src/image.rs` resolves the current bitmap.
+The placement and contour services come from the object's registry.
 
 - `paint_input_types` (shared root, not an internal package) holds the plain
   paint values Layout publishes, including the resolved SVG filter geometry

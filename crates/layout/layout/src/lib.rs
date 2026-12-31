@@ -69,8 +69,8 @@ pub mod registry {
         layout_algorithm::LayoutAlgorithmParams,
         exclusions::exclusion_space::ExclusionSpace,
         layout_algorithm_set::{
-            BlockAlgorithm, BlockLayoutParams, BlockMeasureParams, FloatShapeUpdate,
-            IFloatLayoutEngine, ILayoutAlgorithmEngine, IOutOfFlowLayoutEngine,
+            BlockAlgorithm, BlockLayoutParams, BlockMeasureParams,
+            ILayoutAlgorithmEngine, IOutOfFlowLayoutEngine,
             IInlineContainer, InlineChildLayoutContext, ParagraphScale,
             IBlockLayoutEngine, IInlineFormattingEngine, ITableLayoutEngine, IReplacedLayoutEngine,
             IGridLanesLayoutEngine, IMathMLLayoutEngine, IFragmentationEngine,
@@ -145,7 +145,10 @@ pub mod registry {
     pub use flex_layout::{Register as RegisterFlex, FlexLayoutEngine};
     pub use grid_layout::{Register as RegisterGrid, GridLayoutEngine};
     pub use table_layout::{Register as RegisterTable, TableLayoutEngine, TableRowEngine, TableSectionEngine};
-    pub use layout_algo_float::registration::Register as RegisterFloat;
+    pub use float_placement::{
+        FloatPlacementEngine, FloatShapeUpdate, IFloatPlacementEngine, IShapeOutsideEngine,
+        Register as RegisterFloat, ShapeOutsideEngine,
+    };
     pub use form_controls::{FormLayoutEngine, Register as RegisterForms};
     pub use fieldset_layout::{FieldsetLayoutEngine, Register as RegisterFieldset};
     pub use replaced_layout::{Register as RegisterReplaced, ReplacedLayoutEngine};
@@ -548,6 +551,8 @@ pub struct LayoutOptions {
     pub flex: Option<std::sync::Arc<dyn registry::IFlexLayoutEngine>>,
     /// One instance creates grid boxes, measures them and lays them out.
     pub grid: Option<std::sync::Arc<dyn registry::IGridLayoutEngine>>,
+    /// Float placement and its optional CSS shape-outside engine.
+    pub floats: Option<std::sync::Arc<dyn registry::IFloatPlacementEngine>>,
     /// List items, their markers and the ordinals read by editing.
     pub list: Option<std::sync::Arc<dyn registry::IListLayoutEngine>>,
     /// Text controls, their inner editors and intrinsic control sizes.
@@ -574,6 +579,7 @@ impl Default for LayoutOptions {
             paint: Some(std::sync::Arc::new(registry::LayoutPaintEngine::default())),
             flex: Some(std::sync::Arc::new(registry::FlexLayoutEngine)),
             grid: Some(std::sync::Arc::new(registry::GridLayoutEngine)),
+            floats: Some(std::sync::Arc::new(registry::FloatPlacementEngine::default())),
             list: Some(std::sync::Arc::new(registry::ListLayoutEngine)),
             forms: Some(std::sync::Arc::new(registry::FormLayoutEngine)),
             fieldset: Some(std::sync::Arc::new(registry::FieldsetLayoutEngine)),
@@ -598,7 +604,7 @@ impl Default for LayoutOptions {
 /// 3. the optional `IFlexLayoutEngine` instance
 /// 4. the optional `IGridLayoutEngine` instance
 /// 5. the optional `ITableLayoutEngine` instance
-/// 6. `layout_algo_float::registration::Register`
+/// 6. the optional `IFloatPlacementEngine` and its selected shape engine
 /// 7. the optional `IFormLayoutEngine` and `IFieldsetLayoutEngine` instances
 /// 8. the optional `IReplacedLayoutEngine` instance
 /// 9. the optional `IListLayoutEngine` instance
@@ -630,7 +636,9 @@ pub fn CreateLayoutRegistry(options: LayoutOptions) -> LayoutRegistry {
     if let Some(table) = options.table {
         registry::RegisterTable(&mut registry, table);
     }
-    registry::RegisterFloat(&mut registry);
+    if let Some(floats) = options.floats {
+        registry::RegisterFloat(&mut registry, floats);
+    }
     if let Some(forms) = options.forms {
         registry::RegisterForms(&mut registry, forms);
     }

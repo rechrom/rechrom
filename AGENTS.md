@@ -735,7 +735,9 @@ topics (`layout::testing` in tests), and no production manifest depends on
 `layout_base` name only shared roots; an algorithm names `layout_base`, the
 shared roots and the cited algorithm edges (multicol → block,
 `table_layout` → `table_row` and `table_section`, both children → block,
-SVG → text attributes and text layout). A query package such as `intersection_geometry` reads
+SVG → text attributes and text layout). The service edge
+`float_placement` → `shape_outside` belongs to the float branch.
+The facade assembles that branch through `float_placement`. A query package such as `intersection_geometry` reads
 `layout_base` and shared roots. Only the facade selects its implementation.
 No internal package names the facade.
 There is no adapter layer (`*Backend`, `*Adapter`, `*Collaborators`,
@@ -747,7 +749,7 @@ applied by the base crate `layout_base` (attach, style binding) → invalidation
 (LayoutObject dirty bits and their container-chain walks) → cache reuse
 (LayoutBox::CachedLayoutResult) → algorithms
 (`layout_algo_block`, `_inline`, `flex_layout`, `grid_layout`, `_multicol`,
-`_float`, `_out_of_flow`, `replaced_layout`, `_svg`, `fieldset_layout`,
+`_out_of_flow`, `replaced_layout`, `_svg`, `fieldset_layout`,
 `table_layout`, `table_row`, `table_section`) →
 the resident fragment tree (base modules of `layout_base`;
 published to Paint and Interaction through `layout::result`) →
@@ -789,6 +791,13 @@ internal.
   natural sizing, Measure and Layout. BlockNode passes the intrinsic
   geometry to Measure before its general width cache. Only Layout
   constructs the fragment builder.
+  Under `crates/layout/floats/`, `LayoutOptions.floats` selects
+  `FloatPlacementEngine::new(shapes)` in `float_placement`. The
+  optional child in `shape_outside` computes exclusion contours.
+  Block and Inline borrow placement from the float's object table.
+  Width queries can lay out a child and reuse that result for placement.
+  The float owns its shape cache. Style or reference geometry changes
+  invalidate that cache and affected lines.
   Under `crates/layout/forms/`, `form_controls` supplies the optional
   `LayoutOptions.forms` object, editor and intrinsic sizing service.
   `fieldset_layout` supplies `LayoutOptions.fieldset`. One instance

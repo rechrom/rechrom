@@ -10,7 +10,7 @@ use crate::internal::layout_input::PaintImage;
 // cpp: layoutng/internal/boundary/layout_boundary.cc:113-134
 // The only ShapeImageResolver is the Layout environment's, so the class is
 // concrete. It validates bitmap inputs at the algorithm boundary, keeping
-// shape-image failures and lookup samples under `layout_algo_float`.
+// shape-image failures and lookup samples under `shape_outside`.
 pub struct ShapeImageResolver {
     images_: Vec<PaintImage>,
 }
@@ -113,4 +113,4 @@ pub fn CurrentShapeImageResolver() -> Option<ResolverPtr> {
 
 // cpp: layoutng/internal/shapes/shape_image_services.h:35-35
 // CurrentShapeImage() is defined in layoutng_float/shape_image_services.cc and
-// only the float package calls it: `layout_algo_float::shape_image_services`.
+// only the shape package calls it: `shape_outside::image`.

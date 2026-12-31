@@ -1,5 +1,7 @@
 //! A host can supply one stateful package for construction, sizing and layout.
 #[cfg(feature = "inline_layout")]
+mod floats;
+#[cfg(feature = "inline_layout")]
 mod forms;
 #[cfg(feature = "inline_layout")]
 mod list;
@@ -446,46 +448,12 @@ fn inline_uses_the_same_package_contract_for_measurement_and_layout() {
 
 #[cfg(feature = "inline_layout")]
 #[test]
-fn specialized_layout_engines_receive_their_own_inputs() {
-    use layout::registry::{
-        BoxFragmentBuilder, ExclusionSpace, FloatShapeUpdate, IFloatLayoutEngine,
-        IOutOfFlowLayoutEngine, LayoutBox, LayoutUnit, LogicalSize, PositionedFloat, Shape,
-        UnpositionedFloat,
-    };
+fn out_of_flow_engine_receives_positioned_candidates() {
+    use layout::registry::{BoxFragmentBuilder, IOutOfFlowLayoutEngine};
 
     struct Specialized {
-        float: Arc<dyn IFloatLayoutEngine>,
         positioned: Arc<dyn IOutOfFlowLayoutEngine>,
-        float_calls: AtomicUsize,
         positioned_calls: AtomicUsize,
-    }
-
-    impl IFloatLayoutEngine for Specialized {
-        fn PerformanceOwner(&self) -> &'static str {
-            self.float.PerformanceOwner()
-        }
-        fn MarginBoxInlineSize(&self, float: *mut UnpositionedFloat) -> LayoutUnit {
-            self.float.MarginBoxInlineSize(float)
-        }
-        fn Position(
-            &self,
-            float: *mut UnpositionedFloat,
-            space: *mut ExclusionSpace,
-        ) -> PositionedFloat {
-            self.float_calls.fetch_add(1, Ordering::Relaxed);
-            self.float.Position(float, space)
-        }
-        fn CreateShape(
-            &self,
-            layout_box: &LayoutBox,
-            size: LogicalSize,
-            basis: LayoutUnit,
-        ) -> Option<Box<dyn Shape>> {
-            self.float.CreateShape(layout_box, size, basis)
-        }
-        fn UpdateShapeOutside(&self, update: FloatShapeUpdate<'_>) {
-            self.float.UpdateShapeOutside(update)
-        }
     }
 
     impl IOutOfFlowLayoutEngine for Specialized {
@@ -505,12 +473,9 @@ fn specialized_layout_engines_receive_their_own_inputs() {
         let mut registry = crate::CreateLayoutRegistry();
         let algorithms = &mut registry.algorithms;
         let probe = Arc::new(Specialized {
-            float: algorithms.float.take().unwrap(),
             positioned: algorithms.out_of_flow.take().unwrap(),
-            float_calls: AtomicUsize::new(0),
             positioned_calls: AtomicUsize::new(0),
         });
-        algorithms.float = Some(probe.clone());
         algorithms.out_of_flow = Some(probe.clone());
         let mut rendering = styled_engines();
         rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
@@ -524,7 +489,6 @@ fn specialized_layout_engines_receive_their_own_inputs() {
         )
         .unwrap();
         page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
-        assert!(probe.float_calls.load(Ordering::Relaxed) > 0);
         assert!(probe.positioned_calls.load(Ordering::Relaxed) > 0);
     });
 }

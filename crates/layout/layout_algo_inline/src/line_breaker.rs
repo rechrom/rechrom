@@ -48,7 +48,6 @@ use layout_base::internal::inline_item_text_index::InlineItemTextIndex;
 use layout_base::internal::inline_node::InlineNode;
 use layout_base::internal::layout_block_flow::LayoutBlockFlow;
 use layout_base::internal::layout_input_node::MinMaxSizesFloatInput;
-use layout_base::internal::layout_pass_scope::LayoutPassScope;
 use layout_base::internal::layout_text_combine::LayoutTextCombine;
 use layout_base::internal::length_utils::{
     ComputeBordersForInline, ComputeLineBorders, ComputeLineMarginsForSelf,
@@ -4271,9 +4270,7 @@ impl LineBreaker {
             return false;
         }
 
-        let inline_margin_size = LayoutPassScope::WithFloat(|engine| {
-            engine.MarginBoxInlineSize(unpositioned_float as *mut UnpositionedFloat)
-        });
+        let inline_margin_size = unpositioned_float.MarginBoxInlineSize();
         let constraint_space = unsafe { &*self.constraint_space_ };
         let used_size = self.position_
             + inline_margin_size
@@ -4375,9 +4372,7 @@ impl LineBreaker {
         unsafe { &mut *item_result }
             .exclusion_space_before_position_float
             .CopyFrom(unsafe { &*self.exclusion_space_ });
-        let positioned_float = LayoutPassScope::WithFloat(|engine| {
-            engine.Position(&mut unpositioned_float, self.exclusion_space_)
-        });
+        let positioned_float = unpositioned_float.Position(unsafe { &mut *self.exclusion_space_ });
         unsafe { &mut *item_result }
             .positioned_float
             .Assign(positioned_float);

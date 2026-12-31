@@ -88,6 +88,7 @@ pub mod internal {
             pub use layout_algo_float_shape_exclusions::*;
         }
     }
+    pub mod floats;
     pub mod form_control_sizing_service;
     pub mod form_control_types {
         mod layout_algo_forms_form_control_types;

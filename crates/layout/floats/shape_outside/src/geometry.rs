@@ -12,15 +12,15 @@ use layout_base::internal::layout_input::{
 use layout_base::internal::layout_replaced::LayoutReplaced;
 use layout_base::internal::length_utils::ComputePhysicalMarginsForSpace;
 use layout_base::internal::shapes::shape::{LineSegment, Shape, ShapeBase};
-use crate::shape_image_services::CurrentShapeImage;
+use crate::image::CurrentShapeImage;
 use layout_base::layout_result::LayoutResult;
 use layout_geometry::geometry::logical_rect::LogicalRect;
 use layout_geometry::geometry::logical_size::{LogicalSize, ToLogicalSize, ToPhysicalSize};
 use layout_geometry::geometry::writing_mode_converter::WritingModeConverter;
 
-use crate::ellipse_shape::EllipseShape;
-use crate::inset_shape::InsetShape;
-use crate::raster_shape::{RasterShape, RasterShapeIntervals};
+use crate::ellipse::EllipseShape;
+use crate::inset::InsetShape;
+use crate::raster::{RasterShape, RasterShapeIntervals};
 
 // cpp: layoutng_float/shape_outside_algorithm.cc:41-48
 fn PixelSnappedLogicalRect(rect: &LogicalRect) -> gfx::Rect {
@@ -637,12 +637,12 @@ fn CreatePathShape(
 
 // cpp: layoutng_float/shape_outside_algorithm.h:12-14
 // cpp: layoutng_float/shape_outside_algorithm.cc:433-520
-pub fn CreateShapeOutside(
+pub(super) fn CreateShapeOutside(
     box_: &LayoutBox,
     reference_size: LogicalSize,
     percentage_resolution: LayoutUnit,
-) -> Option<Box<dyn Shape>> {
-    let _trace = browser_tracing::span("layout", "layout_algo_float.CreateShapeOutside");
+) -> Box<dyn Shape> {
+    let _trace = browser_tracing::span("layout", "shape_outside.Create");
     let geometry = InputGeometry(box_);
     let writing_mode = unsafe { &*box_.ContainingBlock() }
         .StyleRef()
@@ -659,9 +659,7 @@ pub fn CreateShapeOutside(
         percentage_resolution.ToFloat(),
     );
 
-    // C++ unique_ptr<Shape> is null until a case allocates the source-owned
-    // concrete shape. The Rust option retains the callback's nullable boundary.
-    let shape: Box<dyn Shape> = match geometry.kind {
+    match geometry.kind {
         ShapeOutsideKind::kCompiledPath => {
             CreatePathShape(box_, width, height, writing_mode, margin)
         }
@@ -765,18 +763,17 @@ pub fn CreateShapeOutside(
             margin,
             box_.StyleRef().ShapeImageThreshold(),
         ),
-    };
-    Some(shape)
+    }
 }
 
 // cpp: layoutng_float/shape_outside_algorithm.h:15-18
 // cpp: layoutng_float/shape_outside_algorithm.cc:522-541
-pub fn UpdateShapeOutsideInfo(
+pub(super) fn UpdateShapeOutsideInfo(
     node: &BlockNode,
     layout_result: &LayoutResult,
     constraint_space: &ConstraintSpace,
 ) {
-    let _trace = browser_tracing::span("layout", "layout_algo_float.UpdateShapeOutside");
+    let _trace = browser_tracing::span("layout", "shape_outside.Update");
     let box_ = node.GetLayoutBox();
     let box_size = layout_result.GetPhysicalFragment().Size();
     let shape_outside = unsafe { &mut *(&*box_).GetShapeOutsideInfo() };

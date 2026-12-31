@@ -6,7 +6,6 @@ use crate::offset_mapping::OffsetMapping;
 use crate::physical_box_fragment::PhysicalBoxFragment;
 use foundation::{LayoutUnit, WritingMode};
 use layout_geometry::geometry::box_strut::BoxStrut;
-use layout_geometry::geometry::logical_size::LogicalSize;
 use layout_style::style::computed_style::ComputedStyle;
 use layout_style::style::natural_sizing_info::PhysicalNaturalSizingInfo;
 use std::sync::Arc;
@@ -17,18 +16,13 @@ use super::algorithm_forward::{
 use super::block_node::BlockNode;
 use super::column_spanner_path::ColumnSpannerPath;
 use super::constraint_space::ConstraintSpace;
-use super::exclusions::exclusion_space::ExclusionSpace;
 use super::inline_node::InlineNode;
 use super::layout_object_factory_set::{IFieldsetLayoutEngine, IFlexLayoutEngine, IGridLayoutEngine, IReplacedLayoutObjectFactory};
 use super::layout_algorithm::LayoutAlgorithmParams;
 use super::layout_block_flow::LayoutBlockFlow;
-use super::layout_box::LayoutBox;
 use super::layout_input_node::{LayoutInputNode, MinMaxSizesFloatInput};
 use super::min_max_sizes::MinMaxSizesResult;
-use super::positioned_float::PositionedFloat;
-use super::shapes::shape::Shape;
 use super::table_node::TableNode;
-use super::unpositioned_float::UnpositionedFloat;
 
 // cpp: layoutng/internal/layout_algorithm_set.h:53-60
 /// One package instance owns layout and intrinsic sizing for a node kind.
@@ -207,31 +201,6 @@ pub trait IOutOfFlowLayoutEngine: Send + Sync {
     fn Run(&self, builder: &mut BoxFragmentBuilder);
 }
 
-pub struct FloatShapeUpdate<'a> {
-    pub node: &'a BlockNode,
-    pub result: &'a LayoutResult,
-    pub space: &'a ConstraintSpace,
-}
-
-// cpp: layoutng/internal/layout_algorithm_set.h:125-137
-// Kept: float positioning and shape-outside operations in layout_algo_float.
-pub trait IFloatLayoutEngine: Send + Sync {
-    fn PerformanceOwner(&self) -> &'static str;
-    fn MarginBoxInlineSize(&self, float: *mut UnpositionedFloat) -> LayoutUnit;
-    fn Position(
-        &self,
-        float: *mut UnpositionedFloat,
-        space: *mut ExclusionSpace,
-    ) -> PositionedFloat;
-    fn CreateShape(
-        &self,
-        layout_box: &LayoutBox,
-        size: LogicalSize,
-        basis: LayoutUnit,
-    ) -> Option<Box<dyn Shape>>;
-    fn UpdateShapeOutside(&self, update: FloatShapeUpdate<'_>);
-}
-
 // Kept: LayoutReplaced::GetNaturalDimensions during intrinsic sizing.
 pub trait IReplacedLayoutEngine:
     IReplacedLayoutObjectFactory
@@ -279,7 +248,6 @@ pub struct LayoutAlgorithmSet {
     pub paged: Option<Arc<BlockAlgorithm>>,
     pub fragmentation: Option<Arc<dyn IFragmentationEngine>>,
     pub out_of_flow: Option<Arc<dyn IOutOfFlowLayoutEngine>>,
-    pub float: Option<Arc<dyn IFloatLayoutEngine>>,
 }
 
 impl LayoutAlgorithmSet {
@@ -368,9 +336,6 @@ impl LayoutAlgorithmSet {
         }
         if let Some(engine) = &self.inline {
             validate_performance_owner("inline", engine.PerformanceOwner(), engine.RootTraceName());
-        }
-        if let Some(engine) = &self.float {
-            validate_performance_owner("float", engine.PerformanceOwner(), None);
         }
         if let Some(engine) = &self.out_of_flow {
             validate_performance_owner("out_of_flow", engine.PerformanceOwner(), None);

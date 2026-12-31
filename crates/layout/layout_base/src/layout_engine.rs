@@ -1642,7 +1642,7 @@ impl LayoutEngine {
             unsafe { &*root_box }.GetLayoutResult(0)
         };
         let missing_forms = self.registry_.objects.forms.is_none();
-        let missing_float = self.registry_.algorithms.float.is_none();
+        let missing_float = self.registry_.objects.floats.is_none();
 
         // These facts change with LayoutObject topology or style ownership,
         // both of which invalidate tree_facts_ at the mutation boundary. A

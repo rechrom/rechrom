@@ -32,7 +32,6 @@ use layout_base::internal::layout_algorithm::LayoutAlgorithm;
 use layout_base::internal::layout_box::LayoutBox;
 use layout_base::internal::layout_input_node::MinMaxSizesFloatInput;
 use layout_base::internal::layout_object::LayoutObject;
-use layout_base::internal::layout_pass_scope::LayoutPassScope;
 use layout_base::internal::length_utils::{
     ComputeLineBorders, ComputeLineMarginsForSelf, ComputeLinePadding, LineOffsetForTextAlign,
 };
@@ -1898,9 +1897,7 @@ impl InlineLayoutAlgorithm {
             space.FragmentainerOffset(),
             is_hidden_for_paint,
         );
-        let positioned_float = LayoutPassScope::WithFloat(|engine| {
-            engine.Position(&mut unpositioned_float, exclusion_space)
-        });
+        let positioned_float = unpositioned_float.Position(unsafe { &mut *exclusion_space });
         if positioned_float.minimum_space_shortage != LayoutUnit::default() {
             self.base_
                 .container_builder_

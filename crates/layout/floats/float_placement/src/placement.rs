@@ -201,12 +201,10 @@ fn LayoutFloatWithoutFragmentation(unpositioned_float: &mut UnpositionedFloat) {
 
 // cpp: layoutng_float/float_layout_algorithm.h:16-17
 // cpp: layoutng_float/float_layout_algorithm.cc:193-210
-pub fn ComputeMarginBoxInlineSizeForUnpositionedFloat(
-    unpositioned_float: *mut UnpositionedFloat,
+pub(super) fn ComputeMarginBoxInlineSizeForUnpositionedFloat(
+    unpositioned_float: &mut UnpositionedFloat<'_>,
 ) -> LayoutUnit {
-    let _trace = browser_tracing::span("layout", "layout_algo_float.Measure");
-    debug_assert!(!unpositioned_float.is_null());
-    let unpositioned_float = unsafe { &mut *unpositioned_float };
+    let _trace = browser_tracing::span("layout", "float_placement.MarginBoxInlineSize");
     LayoutFloatWithoutFragmentation(unpositioned_float);
     debug_assert!(!unpositioned_float.layout_result.is_null());
     let fragment = unsafe { &*unpositioned_float.layout_result }.GetPhysicalFragment();
@@ -219,14 +217,11 @@ pub fn ComputeMarginBoxInlineSizeForUnpositionedFloat(
 
 // cpp: layoutng_float/float_layout_algorithm.h:19-20
 // cpp: layoutng_float/float_layout_algorithm.cc:212-475
-pub fn PositionFloat(
-    unpositioned_float: *mut UnpositionedFloat,
-    exclusion_space: *mut ExclusionSpace,
+pub(super) fn PositionFloat(
+    unpositioned_float: &mut UnpositionedFloat<'_>,
+    exclusion_space: &mut ExclusionSpace,
 ) -> PositionedFloat {
-    let _trace = browser_tracing::span("layout", "layout_algo_float.Position");
-    debug_assert!(!unpositioned_float.is_null());
-    let unpositioned_float = unsafe { &mut *unpositioned_float };
-    let exclusion_space = unsafe { &mut *exclusion_space };
+    let _trace = browser_tracing::span("layout", "float_placement.Position");
     let parent_space = unpositioned_float.parent_space;
     let node: BlockNode = unpositioned_float.node.clone();
     let is_same_writing_mode = node.Style().GetWritingMode() == parent_space.GetWritingMode();

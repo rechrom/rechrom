@@ -216,7 +216,8 @@ fn installed_layout_packages_keep_their_performance_owner() {
         (algorithms.replaced.as_deref().map(|e| e.PerformanceOwner()), "replaced_layout"),
         (algorithms.fieldset.as_deref().map(|e| e.PerformanceOwner()), "fieldset_layout"),
         (algorithms.multicol.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_multicol"),
-        (algorithms.float.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_float"),
+        (objects.floats.as_deref().map(|e| e.PerformanceOwner()), "float_placement"),
+        (objects.floats.as_deref().and_then(|e| e.ShapeOutside()).map(|e| e.PerformanceOwner()), "shape_outside"),
         (objects.list.as_deref().map(|e| e.PerformanceOwner()), "list_markers"),
         (objects.forms.as_deref().map(|e| e.PerformanceOwner()), "form_controls"),
     ];
