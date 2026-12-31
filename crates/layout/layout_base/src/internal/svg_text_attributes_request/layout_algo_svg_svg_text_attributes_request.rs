@@ -22,17 +22,10 @@ impl<'a> SvgTextAttributesBuildRequest<'a> {
     }
 }
 
-// cpp: layoutng/internal/svg_text_attributes_request.h:19-22
+/// Move the resolved attributes into the collecting InlineNode's heap.
+/// Offsets are temporary and only used to map anchored chunks to DOM text.
+#[derive(Default)]
 pub struct SvgTextAttributesBuildResult {
-    pub data: *mut SvgInlineNodeData,
+    pub data: SvgInlineNodeData,
     pub ifc_text_content_offsets: Vector<u32>,
-}
-
-impl Default for SvgTextAttributesBuildResult {
-    fn default() -> Self {
-        Self {
-            data: std::ptr::null_mut(),
-            ifc_text_content_offsets: Vector::default(),
-        }
-    }
 }

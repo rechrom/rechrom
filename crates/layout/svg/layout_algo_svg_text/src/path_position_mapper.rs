@@ -1,12 +1,5 @@
-#![allow(non_snake_case)]
-
-use std::ops::{Deref, DerefMut};
-
-use foundation::{ DowncastFrom, Traceable, Visitor};
-use layout_base::internal::layout_inline::LayoutInline;
 use layout_base::internal::layout_input::SvgTextPathData;
-use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass};
-use layout_style::style::computed_style::ComputedStyle;
+use layout_base::internal::layout_object::LayoutObject;
 
 // cpp: layoutng_svg/layout_svg_text_path.h:17-20
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -32,6 +25,26 @@ pub enum PositionType {
 }
 
 impl PathPositionMapper {
+    // cpp: layoutng_svg/layout_svg_text_path.cc:78-89
+    pub fn FromTextPath(object: &LayoutObject) -> Option<Self> {
+        // To<SVGTextPathElement>(*GetNode()): its target path, startOffset
+        // and side.
+        debug_assert!(object.IsSVGTextPath());
+        let node = object.GetNode();
+        debug_assert!(node.is_some_and(|node| node.IsElementNode()));
+        let node = node?;
+        if !(node.IsSVGElement() && node.LocalName() == "textPath") {
+            return None;
+        }
+        let geometry = node.SVGTextPathLayoutPath()?;
+        let mapper = PathPositionMapper::new(&SvgTextPathData {
+            points: geometry.points,
+            start_offset: geometry.start_offset,
+            reverse_direction: geometry.reverse_direction,
+        });
+        (mapper.length() > 0.0).then_some(mapper)
+    }
+
     // cpp: layoutng_svg/layout_svg_text_path.cc:15-35
     pub fn new(path: &SvgTextPathData) -> Self {
         let mut mapper = Self {
@@ -113,89 +126,6 @@ impl PathPositionMapper {
             out.tangent_in_degrees += 180.0;
         }
         PositionType::kOnPath
-    }
-}
-
-// cpp: layoutng_svg/layout_svg_text_path.h:42-53
-#[repr(C)]
-pub struct LayoutSVGTextPath {
-    inline: LayoutInline,
-}
-
-impl LayoutSVGTextPath {
-    // cpp: layoutng_svg/layout_svg_text_path.cc:73-76
-    pub fn new(element: Option<layout_base::internal::layout_object_factory_set::DOMNode>) -> Self {
-        let mut inline = LayoutInline::new(element);
-        inline.SetRuntimeClass(LayoutObjectClass::SvgTextPath);
-        inline.SetAlwaysCreateLineBoxes(true);
-        Self { inline }
-    }
-
-    // cpp: layoutng_svg/layout_svg_text_path.cc:78-89
-    pub fn LayoutPath(&self) -> Option<PathPositionMapper> {
-        // To<SVGTextPathElement>(*GetNode()): its target path, startOffset
-        // and side.
-        let node = self.inline.ModelObjectForInline().GetNode();
-        debug_assert!(node.is_some_and(|node| node.IsElementNode()));
-        let node = node?;
-        if !(node.IsSVGElement() && node.LocalName() == "textPath") {
-            return None;
-        }
-        let geometry = node.SVGTextPathLayoutPath()?;
-        let mapper = PathPositionMapper::new(&SvgTextPathData {
-            points: geometry.points,
-            start_offset: geometry.start_offset,
-            reverse_direction: geometry.reverse_direction,
-        });
-        (mapper.length() > 0.0).then_some(mapper)
-    }
-
-    // cpp: layoutng_svg/layout_svg_text_path.cc:91-96
-    pub fn IsChildAllowed(&self, child: *mut LayoutObject, _style: &ComputedStyle) -> bool {
-        assert!(!child.is_null());
-        let child = unsafe { &*child };
-        if child.IsText() {
-            return child.IsSVGInlineText();
-        }
-        child.IsSVGInline() && !child.IsSVGTextPath()
-    }
-
-    // cpp: layoutng_svg/layout_svg_text_path.h:49-52
-    pub fn IsSVG(&self) -> bool {
-        true
-    }
-    pub fn IsSVGInline(&self) -> bool {
-        true
-    }
-    pub fn IsSVGTextPath(&self) -> bool {
-        true
-    }
-    pub fn GetName(&self) -> &'static str {
-        "LayoutSVGTextPath"
-    }
-}
-
-impl Deref for LayoutSVGTextPath {
-    type Target = LayoutInline;
-    fn deref(&self) -> &Self::Target {
-        &self.inline
-    }
-}
-impl DerefMut for LayoutSVGTextPath {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.inline
-    }
-}
-const _: () = assert!(std::mem::offset_of!(LayoutSVGTextPath, inline) == 0);
-impl Traceable for LayoutSVGTextPath {
-    fn Trace(&self, visitor: &mut Visitor<'_>) {
-        self.inline.Trace(visitor);
-    }
-}
-impl DowncastFrom<LayoutObject> for LayoutSVGTextPath {
-    // cpp: layoutng_svg/layout_svg_text_path.h:55-60
-    fn AllowFrom(object: &LayoutObject) -> bool {
-        object.IsSVGTextPath()
     }
 }
 

@@ -42,7 +42,7 @@ well.
 
 The nested SVG viewport producer, SVG-container traversal, viewport length
 resolution, viewBox transforms and paint geometry integration in
-`crates/layout/layout_algo_svg`, `crates/dom`, `crates/layout/layoutng`,
+`crates/layout/svg/layout_algo_svg`, `crates/dom`, `crates/layout/layoutng`,
 `crates/layout/layout_assembly`, `crates/layout/layout_core/src/fragment` and `crates/paint`
 reference Chromium revision `6c1d401fcca5e1b0030563a90c2f2bba168e0c15`.
 `NOTICE.chromium-svg` retains the original copyright and license notices,

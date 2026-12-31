@@ -188,6 +188,8 @@ const ENGINES: &[Engine] = &[
             "layout_algo_out_of_flow",
             "layout_algo_replaced",
             "layout_algo_svg",
+            "layout_algo_svg_text",
+            "layout_algo_svg_text_attributes",
             "layout_algo_forms",
             "layout_algo_list",
         ],
@@ -2667,6 +2669,10 @@ const LAYOUT_SHARED_ROOTS: &[&str] = &["layout_geometry", "layout_style", "layou
 /// where Chromium calls across the two core/layout directories. Any other
 /// algorithm-to-algorithm production edge fails, and so does a stale entry.
 const LAYOUT_ALGO_EDGES: &[(&str, &str, &str)] = &[
+    // Only the SVG branch assembles the algorithms used during inline
+    // collection and conversion to physical fragment items.
+    ("layout_algo_svg", "layout_algo_svg_text_attributes", "core/layout/inline/inline_node.cc:1126-1214"),
+    ("layout_algo_svg", "layout_algo_svg_text", "core/layout/inline/fragment_items_builder.cc:444-455"),
     // Each column fragmentainer runs BlockLayoutAlgorithm and
     // AlignBlockContent (core/layout/column_layout_algorithm.cc).
     ("layout_algo_multicol", "layout_algo_block", "third_party/blink/renderer/core/layout/column_layout_algorithm.cc"),
@@ -2799,6 +2805,13 @@ fn layout_three_doors() {
     for (dir, from) in &family {
         let from = from.as_str();
         if from == LAYOUT_FACADE {
+            for dep in production_path_deps(dir).1 {
+                if let Some(name) = family.get(&dep) {
+                    if matches!(name.as_str(), "layout_algo_svg_text" | "layout_algo_svg_text_attributes") {
+                        violations.push(format!("layout -> {name}: use the layout_algo_svg branch exports"));
+                    }
+                }
+            }
             continue;
         }
         for dep in production_path_deps(dir).1 {

@@ -1,6 +1,8 @@
 use super::*;
 mod engine_lifecycle;
 mod layout_geometry;
+#[cfg(feature = "inline_layout")]
+mod layout_svg;
 mod layout_packages;
 mod pre_paint;
 mod interaction_components;

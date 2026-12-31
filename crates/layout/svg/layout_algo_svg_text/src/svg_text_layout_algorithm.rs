@@ -1,16 +1,14 @@
 #![allow(non_snake_case)]
 
-use crate::layout_svg_inline_text::LayoutSVGInlineText;
-use crate::layout_svg_text_path::{
-    LayoutSVGTextPath, PathPositionMapper, PointAndTangent, PositionType,
-};
+use crate::path_position_mapper::{PathPositionMapper, PointAndTangent, PositionType};
 use style_values::style_constants::ETextAnchor;
 use foundation::{
      IsHorizontalWritingMode, LayoutUnit, MakeGarbageCollected, PhysicalDirection,
-    PhysicalRect, PhysicalSize, StringView, TextDirection, To, WritingDirectionMode, WritingMode,
+    PhysicalRect, PhysicalSize, StringView, TextDirection, WritingDirectionMode, WritingMode,
 };
 use layout_base::fragment_item::{ItemType, TextFragmentRareData};
-use layout_base::fragment_items_builder::{FragmentItemsBuilder, ItemWithOffsetList};
+use layout_base::fragment_items_builder::FragmentItemWithOffset;
+use layout_base::internal::svg_layout_engine::SvgTextLayoutInput;
 use layout_base::internal::inline_node::InlineNode;
 use layout_base::internal::resolved_text_layout_attributes_iterator::ResolvedTextLayoutAttributesIterator;
 use layout_base::internal::svg_inline_node_data::SvgTextContentRange;
@@ -71,8 +69,8 @@ impl Default for SvgPerCharacterInfo {
 }
 
 // cpp: layoutng_svg/svg_text_layout_algorithm.h:21-30,64-106
-pub struct SvgTextLayoutAlgorithm {
-    inline_node: InlineNode,
+pub struct SvgTextLayoutAlgorithm<'a> {
+    inline_node: &'a InlineNode,
     addressable_count: usize,
     horizontal: bool,
     inline_direction: PhysicalDirection,
@@ -80,9 +78,9 @@ pub struct SvgTextLayoutAlgorithm {
     css_positions: Vec<gfx::PointF>,
 }
 
-impl SvgTextLayoutAlgorithm {
+impl<'a> SvgTextLayoutAlgorithm<'a> {
     // cpp: layoutng_svg/svg_text_layout_algorithm.cc:25-35
-    pub fn new(node: InlineNode, writing_mode: WritingMode) -> Self {
+    pub fn new(node: &'a InlineNode, writing_mode: WritingMode) -> Self {
         assert!(node.IsSvgText());
         Self {
             inline_node: node,
@@ -98,13 +96,13 @@ impl SvgTextLayoutAlgorithm {
     // cpp: layoutng_svg/svg_text_layout_algorithm.cc:36-89
     pub fn Layout(
         &mut self,
-        builder: &FragmentItemsBuilder,
-        items: &mut ItemWithOffsetList,
+        input: &SvgTextLayoutInput<'_>,
+        items: &mut [FragmentItemWithOffset],
     ) -> PhysicalSize {
-        if !self.Setup(builder.TextContentLengthMax()) {
+        if !self.Setup(input.TextContentLengthMax()) {
             return PhysicalSize::default();
         }
-        self.SetFlags(builder, items);
+        self.SetFlags(input, items);
         if self.addressable_count == 0 {
             return PhysicalSize::default();
         }
@@ -138,7 +136,7 @@ impl SvgTextLayoutAlgorithm {
     }
 
     // cpp: layoutng_svg/svg_text_layout_algorithm.cc:113-192
-    fn SetFlags(&mut self, builder: &FragmentItemsBuilder, items: &ItemWithOffsetList) {
+    fn SetFlags(&mut self, input: &SvgTextLayoutInput<'_>, items: &[FragmentItemWithOffset]) {
         let mut indexes: Vec<usize> = items
             .iter()
             .enumerate()
@@ -187,7 +185,7 @@ impl SvgTextLayoutAlgorithm {
             };
             self.result.push(info.clone());
 
-            let text = builder.TextContent(item.UsesFirstLineStyle());
+            let text = input.TextContent(item.UsesFirstLineStyle());
             let view =
                 StringView::from_blink_string_range(text, item.StartOffset(), item.TextLength());
             let mut character_offset = view.NextCodePointOffset(0);
@@ -204,7 +202,7 @@ impl SvgTextLayoutAlgorithm {
     }
 
     // cpp: layoutng_svg/svg_text_layout_algorithm.cc:193-237
-    fn AdjustPositionsDxDy(&mut self, items: &ItemWithOffsetList) {
+    fn AdjustPositionsDxDy(&mut self, items: &[FragmentItemWithOffset]) {
         let mut shift = gfx::PointF::default();
         let mut iterator =
             ResolvedTextLayoutAttributesIterator::new(self.inline_node.SvgCharacterDataList());
@@ -233,7 +231,7 @@ impl SvgTextLayoutAlgorithm {
     }
 
     // cpp: layoutng_svg/svg_text_layout_algorithm.cc:238-259
-    fn ApplyTextLengthAttribute(&mut self, items: &ItemWithOffsetList) {
+    fn ApplyTextLengthAttribute(&mut self, items: &[FragmentItemWithOffset]) {
         let mut resolved_descendants = Vec::new();
         let ranges: Vec<_> = self
             .inline_node
@@ -249,7 +247,7 @@ impl SvgTextLayoutAlgorithm {
     // cpp: layoutng_svg/svg_text_layout_algorithm.cc:260-424
     fn ResolveTextLength(
         &mut self,
-        items: &ItemWithOffsetList,
+        items: &[FragmentItemWithOffset],
         range: &SvgTextContentRange,
         resolved_descendants: &mut Vec<usize>,
     ) {
@@ -370,7 +368,7 @@ impl SvgTextLayoutAlgorithm {
     }
 
     // cpp: layoutng_svg/svg_text_layout_algorithm.cc:425-498
-    fn AdjustPositionsXY(&mut self, items: &ItemWithOffsetList) {
+    fn AdjustPositionsXY(&mut self, items: &[FragmentItemWithOffset]) {
         let mut shift = gfx::PointF::default();
         let mut iterator =
             ResolvedTextLayoutAttributesIterator::new(self.inline_node.SvgCharacterDataList());
@@ -414,7 +412,7 @@ impl SvgTextLayoutAlgorithm {
     }
 
     // cpp: layoutng_svg/svg_text_layout_algorithm.cc:499-603
-    fn ApplyAnchoring(&mut self, items: &ItemWithOffsetList) {
+    fn ApplyAnchoring(&mut self, items: &[FragmentItemWithOffset]) {
         assert!(!self.result.is_empty());
         assert!(self.result[0].anchored_chunk);
         let mut first = 0usize;
@@ -489,7 +487,7 @@ impl SvgTextLayoutAlgorithm {
     }
 
     // cpp: layoutng_svg/svg_text_layout_algorithm.cc:604-817
-    fn PositionOnPath(&mut self, items: &ItemWithOffsetList) {
+    fn PositionOnPath(&mut self, items: &[FragmentItemWithOffset]) {
         let ranges: Vec<_> = self
             .inline_node
             .SvgTextPathRangeList()
@@ -512,8 +510,8 @@ impl SvgTextLayoutAlgorithm {
                 && index <= ranges[range_index].end_index as usize;
             if is_in_range {
                 if !in_path || in_path_index != range_index {
-                    let object = To::<LayoutSVGTextPath>(ranges[range_index].layout_object.Get());
-                    path_mapper = unsafe { &*object }.LayoutPath();
+                    let object = ranges[range_index].layout_object.Get();
+                    path_mapper = PathPositionMapper::FromTextPath(unsafe { &*object });
                 }
                 in_path = true;
                 in_path_index = range_index;
@@ -642,16 +640,14 @@ impl SvgTextLayoutAlgorithm {
     }
 
     // cpp: layoutng_svg/svg_text_layout_algorithm.cc:818-885
-    fn WriteBackToFragmentItems(&self, items: &mut ItemWithOffsetList) -> PhysicalSize {
+    fn WriteBackToFragmentItems(&self, items: &mut [FragmentItemWithOffset]) -> PhysicalSize {
         let mut visual_rect = gfx::RectF::default();
         for info in &self.result {
             if info.middle {
                 continue;
             }
             let item = &mut items[info.item_index].item;
-            let layout_object = To::<LayoutSVGInlineText>(item.GetLayoutObject());
-            let layout_object = unsafe { &*layout_object };
-            let font_data = layout_object.ScaledFont().PrimaryFont();
+            let font_data = item.ScaledFont().PrimaryFont();
             let (ascent, descent) = if font_data.is_null() {
                 (0.0, 0.0)
             } else {
@@ -680,7 +676,7 @@ impl SvgTextLayoutAlgorithm {
                 gfx::PointF::new(ClampToFloat(x), ClampToFloat(y)),
                 gfx::SizeF::new(ClampToFloat(width), ClampToFloat(height)),
             );
-            let scale = layout_object.ScalingFactor();
+            let scale = item.SvgScalingFactor();
             assert_ne!(scale, 0.0);
             let mut unscaled_rect = scaled_rect;
             unscaled_rect.Scale(1.0 / scale, 1.0 / scale);
@@ -739,12 +735,9 @@ impl SvgTextLayoutAlgorithm {
     fn IsVerticalDownward(&self) -> bool {
         self.inline_direction == PhysicalDirection::kDown
     }
-    fn IsVerticalUpward(&self) -> bool {
-        self.inline_direction == PhysicalDirection::kUp
-    }
 
     // cpp: layoutng_svg/svg_text_layout_algorithm.cc:886-891
-    fn ScalingFactorAt(&self, items: &ItemWithOffsetList, index: usize) -> f32 {
+    fn ScalingFactorAt(&self, items: &[FragmentItemWithOffset], index: usize) -> f32 {
         items[self.result[index].item_index].item.SvgScalingFactor()
     }
 

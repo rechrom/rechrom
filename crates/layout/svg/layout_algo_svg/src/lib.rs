@@ -1,6 +1,10 @@
 #![allow(non_snake_case, non_camel_case_types)]
 
-pub mod registration;
+mod engine;
+pub use engine::{ISvgShapePathEngine, SvgLayoutEngine};
+pub use layout_algo_svg_text::{ISvgTextLayoutEngine, SvgTextLayoutEngine};
+pub use layout_algo_svg_text_attributes::{ISvgTextAttributesEngine, SvgTextAttributesEngine};
+
 pub mod block_style;
 pub mod layout_svg_foreign_object;
 pub mod layout_svg_group;
@@ -16,8 +20,6 @@ pub mod layout_svg_text_path;
 pub mod layout_svg_tspan;
 pub mod subtree_content_transform_scope;
 pub mod svg_length_functions;
-pub mod svg_text_layout_algorithm;
-pub mod svg_text_layout_attributes_builder;
 pub mod svg_text_scale;
 
 pub mod layout_svg_viewport_container;

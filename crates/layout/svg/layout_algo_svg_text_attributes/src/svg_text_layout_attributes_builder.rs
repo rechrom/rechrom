@@ -1,7 +1,7 @@
 #![allow(non_snake_case)]
 
 use foundation::{
-    HeapVector, MakeGarbageCollected, Member, String as BlinkString, StringView, To,
+    HeapVector, Member, String as BlinkString, StringView, To,
 };
 use layout_base::internal::inline_item::{InlineItemType, InlineItems};
 use layout_base::internal::inline_node::InlineNode;
@@ -229,22 +229,21 @@ impl SvgTextLayoutAttributesBuilder {
         debug_assert_eq!(self.resolved.len(), self.ifc_text_content_offsets.len());
     }
 
-    // cpp: layoutng_svg/svg_text_layout_attributes_builder.cc:144-150
-    pub fn CreateSvgInlineNodeData(&mut self) -> *mut SvgInlineNodeData {
-        let mut result = SvgInlineNodeData::default();
-        result.character_data_list = std::mem::take(&mut self.resolved);
-        result.text_length_range_list = std::mem::take(&mut self.text_length_range_list);
-        result.text_path_range_list = std::mem::take(&mut self.text_path_range_list);
-        MakeGarbageCollected(result)
-    }
-
-    // cpp: layoutng_svg/svg_text_layout_attributes_builder.cc:152-155
-    pub fn IfcTextContentOffsetAt(&self, index: usize) -> u32 {
-        self.ifc_text_content_offsets[index]
-    }
-
-    // cpp: layoutng_svg/svg_text_layout_attributes_builder.h:44-46
-    pub fn ResolvedCharacterCount(&self) -> usize {
-        self.ifc_text_content_offsets.len()
+    // core/layout/svg/svg_text_layout_attributes_builder.cc:404-417.
+    // Consume the per-pass buffers. Only FindSvgTextChunks needs the offsets.
+    pub fn Finish(self, include_ifc_offsets: bool) -> super::SvgTextAttributesBuildResult {
+        super::SvgTextAttributesBuildResult {
+            data: SvgInlineNodeData {
+                character_data_list: self.resolved,
+                text_length_range_list: self.text_length_range_list,
+                text_path_range_list: self.text_path_range_list,
+                ..Default::default()
+            },
+            ifc_text_content_offsets: if include_ifc_offsets {
+                self.ifc_text_content_offsets
+            } else {
+                Vec::new()
+            },
+        }
     }
 }
