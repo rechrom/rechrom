@@ -69,6 +69,17 @@ fn IsWindowSupplementMember(member: &str) -> bool {
         || member.starts_with("__abort")
 }
 
+// The Screen singleton's inherited operations take listeners and
+// Event wrappers from the Window store (screen.h:48-52). Keep those
+// arguments in that namespace, as for the other native EventTargets.
+fn IsScreenEventTargetCall(call: &HostCall<'_>) -> bool {
+    call.receiver == 0
+        && call.binding.is_some()
+        && matches!(call.arguments.first().map(Unretained),
+            Some(HostValue::Object(object)) if object.id == SCREEN)
+        && BindingMemberRef::Of(call).is_some_and(|binding| binding.interface.name == "EventTarget")
+}
+
 /// Whether a Window-global host call runs in the Window's own bindings
 /// (its supplement members; `new EventTarget()`, whose generic target
 /// belongs to the Window like `__eventTargetCreate`'s; and a generated
@@ -78,6 +89,9 @@ pub fn IsWindowSupplementCall(
     window_namespace: &WeakJavaScriptHostObjectNamespace,
     constructors: &[&str],
 ) -> bool {
+    if IsScreenEventTargetCall(call) {
+        return true;
+    }
     let Some(member) = WindowMember(call) else {
         return false;
     };
@@ -110,6 +124,7 @@ pub fn IsWindowSupplementCall(
 /// names as its receiver.
 pub fn WindowObjectReceiver(call: &HostCall<'_>) -> Option<HostObjectId> {
     if call.operation != HostOperation::kCall
+        || IsScreenEventTargetCall(call)
         || !(call.member == "__domAttributeGetter" || call.binding.is_some())
     {
         return None;
@@ -136,11 +151,19 @@ pub fn DispatchWindowObject(objects: &WindowObjects<'_>, call: &HostCall<'_>) ->
             _ => None,
         }
     }
+    // Screen inherits EventTarget (screen.idl). Let the events area
+    // validate its stored native target and dispatch inherited members.
+    if IsScreenEventTargetCall(call) {
+        return None;
+    }
     if call.binding.is_none() && call.member == "__domHasInterface" {
         let [candidate, HostValue::String(interface), ..] = call.arguments else {
             return None;
         };
         let receiver = object(Some(candidate))?;
+        if receiver == SCREEN && interface == "EventTarget" {
+            return None;
+        }
         return Some(WindowOperation {
             result: value(HostValue::Boolean(generated::Implements(interface, receiver))),
             navigation: None,

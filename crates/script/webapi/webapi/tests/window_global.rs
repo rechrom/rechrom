@@ -132,6 +132,40 @@ fn bound_window_does_not_own_the_runtime_realm() {
 }
 
 #[test]
+fn screen_inherits_event_target_in_the_window_namespace() {
+    use webapi::web_api_engine::{WebApiEngine, WebApiMutation};
+    let engine = WebApiEngine::new(
+        Rc::new(RefCell::new(html_parser::html_parser::ParseHTML("<!doctype html>"))),
+        Default::default(),
+        Box::new(MockTransport(Rc::new(RefCell::new(Vec::new())))),
+        "test".into(),
+        Rc::new(|_| {}),
+    );
+    engine.ApplyMutation(WebApiMutation::SetViewport {
+        width: 1024.0,
+        height: 768.0,
+        scale: 2.0,
+    });
+    let mut runtime = QuickJsJavaScriptRuntime::new();
+    let realm = runtime.CreateRealm(engine.WindowBindings().clone());
+    let errors = engine.InstallWindowRealm(&mut runtime, &realm).unwrap();
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_script(&mut runtime, &realm, r#"
+        const display = screen;
+        let changes = 0;
+        function changed(event) {
+            if (event.target === display && event.currentTarget === display && this === display) ++changes;
+        }
+        display.addEventListener('change', changed);
+        screen.dispatchEvent(new Event('change'));
+        display.removeEventListener('change', changed);
+        screen.dispatchEvent(new Event('change'));
+        if (display !== screen || changes !== 1) throw Error('Screen EventTarget');
+        screen.width === 1024 && screen.height === 768
+    "#);
+}
+
+#[test]
 fn composed_window_bootstrap_url_globals_and_tasks() {
     let owner = Rc::new(RefCell::new(html_parser::html_parser::ParseHTML(
         "<!doctype html><div></div>",

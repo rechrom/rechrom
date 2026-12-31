@@ -132,6 +132,7 @@ impl WindowJavaScriptBindings {
         });
         let mut scope = WindowGlobalScope::new(user_agent, performance_timing);
         scope.crypto = features.crypto.clone();
+        scope.screen_wrapper = Some(dom.borrow().ScreenWrapperSource());
         if scope.crypto.is_some() {
             globals.push(window_global::WEB_CRYPTO_NATIVE.into());
         }

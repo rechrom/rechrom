@@ -49,7 +49,7 @@ use crate::timers::{Timer, WindowTimers};
 use crate::viewport::WindowViewport;
 use crate::window_calls;
 use crate::window_objects::{
-    CRYPTO, LOCATION, NAVIGATOR, PERFORMANCE_NAVIGATION, PERFORMANCE_TIMING, SCREEN,
+    CRYPTO, LOCATION, NAVIGATOR, PERFORMANCE_NAVIGATION, PERFORMANCE_TIMING,
 };
 
 /// The realm global's own fixed properties (`GlobalNames`), besides the
@@ -137,6 +137,8 @@ pub struct WindowGlobalScope {
     pub document_id: HostObjectId,
     /// `window.performance` (DOMWindowPerformance::performance).
     pub performance_wrapper: Option<WrapperSource>,
+    /// LocalDOMWindow::screen (a Window-owned EventTarget).
+    pub screen_wrapper: Option<WrapperSource>,
     /// `window.getSelection()` (the Document's DOMSelection).
     pub selection_wrapper: Option<WrapperSource>,
     /// `window.visualViewport`, `screen.orientation`, `navigator.connection`
@@ -172,6 +174,7 @@ impl WindowGlobalScope {
             document: None,
             document_id: 0,
             performance_wrapper: None,
+            screen_wrapper: None,
             selection_wrapper: None,
             supplement_wrapper: None,
             script_supplement_wrapper: None,
@@ -472,7 +475,14 @@ impl WindowGlobalScope {
                     // 1211-1283) and GlobalCrypto::crypto: the Window's one
                     // object of each.
                     "navigator" => return Some(object(NAVIGATOR)),
-                    "screen" => return Some(object(SCREEN)),
+                    "screen" => {
+                        return Some(
+                            self.screen_wrapper
+                                .as_ref()
+                                .and_then(|wrapper| wrapper())
+                                .map_or_else(unhandled, value),
+                        );
+                    }
                     "crypto" => return Some(object(CRYPTO)),
                     // DOMWindowPerformance::performance: the Window store's
                     // Performance wrapper (unanswered until the store's
