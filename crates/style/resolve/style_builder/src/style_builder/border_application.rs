@@ -188,7 +188,7 @@ pub(super) fn Apply(
             }
             return ApplyInherit(id, b, parent.unwrap());
         }
-        let color = super::color_ui_application::ConvertStyleColorValue(id, v)?;
+        let color = super::color_ui_application::ConvertStyleColorValue(id, b, v)?;
         return ApplyConvertedColor(id, b, &color);
     }
     if initial {

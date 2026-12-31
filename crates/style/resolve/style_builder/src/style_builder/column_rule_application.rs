@@ -63,7 +63,7 @@ pub(super) fn Apply(
                     List(
                         entries
                             .iter()
-                            .map(|v| color_ui_application::ConvertStyleColorValue(id, v))
+                            .map(|v| color_ui_application::ConvertStyleColorValue(id, b, v))
                             .collect::<std::result::Result<Vec<StyleColor>, _>>()?,
                     )
                 }

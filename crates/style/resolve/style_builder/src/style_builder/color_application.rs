@@ -62,7 +62,8 @@ pub(super) fn Apply(
         if let Some(p) = p {
             return ApplyInherit(id, b, p);
         }
-        return ApplyConvertedColor(id, b, &color_ui_application::ConvertStyleColorValue(id, v)?);
+        let color = color_ui_application::ConvertStyleColorValue(id, b, v)?;
+        return ApplyConvertedColor(id, b, &color);
     }
     if matches!(id, kColor | kInternalVisitedColor) {
         let visited = id == kInternalVisitedColor;
@@ -93,7 +94,7 @@ pub(super) fn Apply(
                 document_text_color.unwrap_or_else(|| b.InitialColorForColorScheme().GetColor()),
             )
         } else {
-            color_ui_application::ConvertStyleColorValue(id, v)?
+            color_ui_application::ConvertStyleColorValue(id, b, v)?
         };
         // cpp: longhands_custom.cc:2396-2430 Color / 4879-4911 InternalVisitedColor::ApplyValue.
         // In the color property, currentColor inside an unresolved function
@@ -105,7 +106,7 @@ pub(super) fn Apply(
                 .unwrap_or_else(|| b.InitialColorForColorScheme().GetColor());
             color = StyleColor::from_color(color.Resolve(
                 inherited,
-                layout_style::style::color_scheme::mojom::blink::ColorScheme::kLight,
+                b.UsedColorScheme(),
                 None,
             ));
         }
@@ -137,7 +138,7 @@ pub(super) fn Apply(
                 let values = list
                     .values
                     .iter()
-                    .map(|v| color_ui_application::ConvertStyleColorValue(id, v))
+                    .map(|v| color_ui_application::ConvertStyleColorValue(id, b, v))
                     .collect::<std::result::Result<Vec<_>, _>>()?;
                 let mut colors = GapDataList::default();
                 for color in values {
@@ -146,7 +147,7 @@ pub(super) fn Apply(
                 colors
             }
         } else {
-            GapDataList::from_value(&color_ui_application::ConvertStyleColorValue(id, v)?)
+            GapDataList::from_value(&color_ui_application::ConvertStyleColorValue(id, b, v)?)
         };
         b.SetInternalVisitedColumnRuleColor(&colors);
     } else {
@@ -185,7 +186,7 @@ pub(super) fn Apply(
                 _ => StyleColor::CurrentColor(),
             }
         } else {
-            color_ui_application::ConvertStyleColorValue(id, v)?
+            color_ui_application::ConvertStyleColorValue(id, b, v)?
         };
         match id {
             kBackgroundColor => b.SetBackgroundColor(&color),

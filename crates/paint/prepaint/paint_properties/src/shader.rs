@@ -789,6 +789,72 @@ fn StopFromSemantic(offset: f64, value: foundation::Color) -> PaintColorStop {
     }
 }
 
+// Gradient::CreateShaderInternal (gradient.cc:305-317) and
+// Color::GetColorInterpolationSpace (color.cc:1253-1262). Untagged
+// paint stops already carry sRGB. A CSS stop in a modern space, or
+// with a missing component, selects Oklab unless explicitly overridden.
+fn ResolveGradientStopColors(shader: &mut PaintShader) {
+    use foundation::Color as Semantic;
+    use PaintColorInterpolationSpace as Space;
+
+    if shader.color_interpolation_space == Space::kNone {
+        let modern = shader.stops.iter().any(|stop| {
+            stop.missing_components != 0
+                || (stop.source_color_space != Space::kNone
+                    && !Semantic::IsLegacyColorSpace(FoundationSpace(stop.source_color_space)))
+        });
+        shader.color_interpolation_space = if modern { Space::kOklab } else { Space::kSRGB };
+    }
+    let space = FoundationSpace(shader.color_interpolation_space);
+    // Only conversion to a polar space can introduce a missing hue.
+    let polar = Semantic::ColorSpaceHasHue(space);
+    if !polar && shader.stops.iter().all(|stop| stop.missing_components == 0) {
+        return;
+    }
+
+    // Gradient::FillSkiaStops / ResolveStopColorWithMissingParams
+    // (gradient.cc:96-124,156-201). Resolve each side from the original
+    // adjacent color. An interior stop can have two colors at one offset.
+    let stops = &shader.stops;
+    let mut resolved = Vec::with_capacity(stops.len());
+    for (i, stop) in stops.iter().enumerate() {
+        if !polar && stop.missing_components == 0 {
+            resolved.push(*stop);
+            continue;
+        }
+        let color = SemanticColor(stop).ConvertToColorSpace(space);
+        if !(color.Param0IsNone() || color.Param1IsNone() || color.Param2IsNone() || color.AlphaIsNone()) {
+            resolved.push(if stop.missing_components == 0 {
+                *stop
+            } else {
+                StopFromSemantic(stop.offset, color)
+            });
+            continue;
+        }
+
+        let mut fill = |neighbor: Semantic| {
+            let color = Semantic::FromColorSpace(
+                space,
+                Some(if color.Param0IsNone() { neighbor.Param0() } else { color.Param0() }),
+                Some(if color.Param1IsNone() { neighbor.Param1() } else { color.Param1() }),
+                Some(if color.Param2IsNone() { neighbor.Param2() } else { color.Param2() }),
+                Some(if color.AlphaIsNone() { neighbor.Alpha() } else { color.Alpha() }),
+            );
+            resolved.push(StopFromSemantic(stop.offset, color));
+        };
+        if stops.len() == 1 {
+            fill(Semantic::FromColorSpace(space, None, None, None, Some(1.0)));
+        }
+        if i > 0 {
+            fill(SemanticColor(&stops[i - 1]).ConvertToColorSpace(space));
+        }
+        if let Some(right) = stops.get(i + 1) {
+            fill(SemanticColor(right).ConvertToColorSpace(space));
+        }
+    }
+    shader.stops = resolved;
+}
+
 fn InterpolateStop(
     left: &PaintColorStop,
     right: &PaintColorStop,
@@ -1580,6 +1646,7 @@ fn ResolvePaintShaderInner(
         }
         PaintShaderKind::kPattern => {}
     }
+    ResolveGradientStopColors(&mut output);
     let mut previous = f64::NEG_INFINITY;
     for stop in &output.stops {
         if stop.is_hint || stop.offset < previous || !(0.0..=1.0).contains(&stop.offset) {
@@ -1604,6 +1671,25 @@ mod tests {
             blue,
             alpha: 1.0,
         }
+    }
+
+    #[test]
+    fn missing_components_resolve_independently_on_each_side_of_a_stop() {
+        let stop = |offset, red| StopFromSemantic(offset, foundation::Color::FromColorSpace(
+            foundation::ColorSpace::kSRGB, red, Some(0.0), Some(0.0), Some(1.0),
+        ));
+        let mut shader = PaintShader {
+            color_interpolation_space: PaintColorInterpolationSpace::kSRGB,
+            stops: vec![stop(0., Some(1.)), stop(0.5, None), stop(1., Some(0.))],
+            ..Default::default()
+        };
+        ResolveGradientStopColors(&mut shader);
+        assert_eq!(shader.stops.len(), 4);
+        assert_eq!(shader.stops[1].offset, 0.5);
+        assert_eq!(shader.stops[2].offset, 0.5);
+        assert_eq!(shader.stops[1].color.red, 1.);
+        assert_eq!(shader.stops[2].color.red, 0.);
+        assert!(shader.stops.iter().all(|stop| stop.missing_components == 0));
     }
 
     #[test]

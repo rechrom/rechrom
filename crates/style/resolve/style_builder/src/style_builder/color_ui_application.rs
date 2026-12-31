@@ -9,7 +9,7 @@ use layout_style::css::{
     style_caret_color::StyleCaretColor,
     style_color::{UnresolvedColorFunction, UnresolvedColorMix},
 };
-use layout_style::style::color_scheme::mojom::blink::PreferredColorScheme;
+use layout_style::style::color_scheme::mojom::blink::{ColorScheme, PreferredColorScheme};
 use CSSPropertyID::*;
 /// Real page/style-engine settings. The defaults are Chromium's initial page
 /// flags and force-dark setting; media supplies the preferred scheme separately.
@@ -32,13 +32,42 @@ pub(super) fn IsColorUIProperty(id: CSSPropertyID) -> bool {
             | kInternalVisitedBorderLeftColor
     )
 }
-// cpp: style_builder_converter.cc:3054-3070 ConvertStyleColor;
-// ResolveColorValueImpl literal/current/named branches. Context-dependent
-// link/system/provider/advanced colors (including visited link colors) cannot
-// pass this boundary without their real source collaborators.
+// style_builder_converter.cc:3012-3019,3026-3069. Resolve light-dark()
+// at every nesting level using the element's computed color scheme. Only
+// the outer color function converts a legacy result to sRGB.
+fn ResolveLightDark(mut value: &Value, scheme: ColorScheme) -> &Value {
+    while let CSSValuePayload::kLightDarkValuePairClass(pair) = value.Payload() {
+        let pair = pair.AsValuePair();
+        value = if scheme == ColorScheme::kLight {
+            pair.first.as_ref()
+        } else {
+            pair.second.as_ref()
+        };
+    }
+    value
+}
+
 pub(super) fn ConvertStyleColorValue(
     id: CSSPropertyID,
+    b: &ComputedStyleBuilder,
     value: &Value,
+) -> std::result::Result<StyleColor, LonghandApplicationError> {
+    let scheme = b.UsedColorScheme();
+    let value = ResolveLightDark(value, scheme);
+    let result = ResolveColorValueImpl(id, value, scheme)?;
+    if value.IsColorMixValue() && result.IsAbsoluteColor() {
+        let color = result.GetColor();
+        if Color::IsLegacyColorSpace(color.GetColorSpace()) {
+            return Ok(StyleColor::from_color(color.ConvertToColorSpace(foundation::ColorSpace::kSRGB)));
+        }
+    }
+    Ok(result)
+}
+
+fn ResolveColorValueImpl(
+    id: CSSPropertyID,
+    value: &Value,
+    scheme: ColorScheme,
 ) -> std::result::Result<StyleColor, LonghandApplicationError> {
     match value.Payload() {
         CSSValuePayload::kColorClass(color) => Ok(StyleColor::from_color(color.0)),
@@ -49,20 +78,27 @@ pub(super) fn ConvertStyleColorValue(
             .map(StyleColor::from_color)
             .ok_or(LonghandApplicationError::Unsupported(id)),
         CSSValuePayload::kColorMixClass(mix) => {
-            let first = ConvertStyleColorValue(id, &mix.color1)?;
-            let second = ConvertStyleColorValue(id, &mix.color2)?;
+            // style_builder_converter.cc:2927-2951. Resolve absolute operands
+            // once at computed-value time. Preserve currentColor dependencies.
+            let first = ResolveColorValueImpl(id, ResolveLightDark(&mix.color1, scheme), scheme)?;
+            let second = ResolveColorValueImpl(id, ResolveLightDark(&mix.color2, scheme), scheme)?;
             let (amount, alpha) = mix
                 .NormalizePercentages()
                 .ok_or(LonghandApplicationError::InvalidValue(id))?;
-            let unresolved = UnresolvedColorFunction::ColorMix(UnresolvedColorMix::new(
+            let unresolved = UnresolvedColorMix::new(
                 mix.color_interpolation_space,
                 mix.hue_interpolation_method,
                 &first,
                 &second,
                 amount,
                 alpha,
-            ));
-            Ok(StyleColor::from_function(MakeGarbageCollected(unresolved)))
+            );
+            if first.IsAbsoluteColor() && second.IsAbsoluteColor() {
+                return Ok(StyleColor::from_color(unresolved.Resolve(&Color::default())));
+            }
+            Ok(StyleColor::from_function(MakeGarbageCollected(
+                UnresolvedColorFunction::ColorMix(unresolved),
+            )))
         }
         _ => Err(LonghandApplicationError::Unsupported(id)),
     }
@@ -70,18 +106,20 @@ pub(super) fn ConvertStyleColorValue(
 // cpp: style_builder_converter.cc:3072-3082.
 fn AutoColor(
     id: CSSPropertyID,
+    b: &ComputedStyleBuilder,
     v: &Value,
 ) -> std::result::Result<StyleAutoColor, LonghandApplicationError> {
     if matches!(v.Payload(), CSSValuePayload::kIdentifierClass(i) if i.0 == CSSValueID::kAuto) {
         Ok(StyleAutoColor::AutoColor())
     } else {
-        Ok(StyleAutoColor::new(ConvertStyleColorValue(id, v)?))
+        Ok(StyleAutoColor::new(ConvertStyleColorValue(id, b, v)?))
     }
 }
 // cpp: style_builder_converter.cc:3084-3096. The stable single value sets the
 // caret fill; its separate text color stays AutoColor.
 fn CaretColor(
     id: CSSPropertyID,
+    b: &ComputedStyleBuilder,
     v: &Value,
 ) -> std::result::Result<StyleCaretColor, LonghandApplicationError> {
     if let CSSValuePayload::kValueListClass(list) = v.Payload() {
@@ -89,12 +127,12 @@ fn CaretColor(
             return Err(LonghandApplicationError::InvalidValue(id));
         }
         return Ok(StyleCaretColor::new(
-            AutoColor(id, &list.values[0])?,
-            AutoColor(id, &list.values[1])?,
+            AutoColor(id, b, &list.values[0])?,
+            AutoColor(id, b, &list.values[1])?,
         ));
     }
     Ok(StyleCaretColor::new(
-        AutoColor(id, v)?,
+        AutoColor(id, b, v)?,
         StyleAutoColor::AutoColor(),
     ))
 }
@@ -152,7 +190,7 @@ pub(super) fn Apply(
             } else if inherited {
                 parent.unwrap().AccentColor().clone()
             } else {
-                AutoColor(id, v)?
+                AutoColor(id, b, v)?
             };
             b.SetAccentColorOwned(color);
         }
@@ -162,7 +200,7 @@ pub(super) fn Apply(
             } else if inherited {
                 parent.unwrap().CaretColor().clone()
             } else {
-                CaretColor(id, v)?
+                CaretColor(id, b, v)?
             };
             if id == kCaretColor {
                 b.SetCaretColorOwned(color);
@@ -214,7 +252,7 @@ pub(super) fn Apply(
                 }
                 .clone()
             } else {
-                ConvertStyleColorValue(id, v)?
+                ConvertStyleColorValue(id, b, v)?
             };
             match id {
                 kInternalVisitedOutlineColor => b.SetInternalVisitedOutlineColorOwned(color),

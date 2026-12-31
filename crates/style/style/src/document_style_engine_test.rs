@@ -2070,7 +2070,8 @@ fn light_dark_color_uses_each_elements_computed_color_scheme() {
     let mut owner =
         html_parser::html_parser::ParseHTML("<!doctype html><div id=light></div><div id=dark></div>");
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
-        "#light { color-scheme: light; color: light-dark(rgb(17, 34, 51), rgb(221, 238, 255)); background:light-dark(#eee,#222) } \
+        "div { outline-color: color-mix(in oklch, light-dark(oklch(60% .24 240), oklch(60% .22 4)) 50%, transparent) } \
+         #light { color-scheme: light; color: light-dark(rgb(17, 34, 51), rgb(221, 238, 255)); background:light-dark(#eee,#222) } \
          #dark { color-scheme: dark; color: light-dark(rgb(17, 34, 51), rgb(221, 238, 255)); background:light-dark(#eee,#222) }",
     ));
     let light = node(&owner, "light");
@@ -2089,6 +2090,14 @@ fn light_dark_color_uses_each_elements_computed_color_scheme() {
             .computed_style_owner
             .Get()
     };
+    for (index, hue) in [(light, 240.0), (dark, 4.0)] {
+        let outline = style(index).OutlineColor();
+        assert!(outline.IsAbsoluteColor());
+        let color = outline.GetColor();
+        assert_eq!(color.GetColorSpace(), foundation::ColorSpace::kOklch);
+        assert!((color.Param2() - hue).abs() < 0.001, "{color:?}");
+        assert_eq!(color.Alpha(), 0.5);
+    }
     assert_eq!(
         style(light).GetCurrentColor(None),
         Color::FromRGB(17, 34, 51)
@@ -2202,6 +2211,11 @@ fn color_mix_retains_current_color_and_normalized_alpha_through_computed_style_s
     );
     let text = style(text).GetCurrentColor(None);
     for color in [background, text] {
+        // css_parsing_utils.cc:2067,2215-2301. An omitted interpolation
+        // method gives Oklab coordinates. Compare the original RGB values
+        // only after converting back to the source space.
+        assert_eq!(color.GetColorSpace(), foundation::ColorSpace::kOklab);
+        let color = color.ConvertToColorSpace(foundation::ColorSpace::kSRGBLegacy);
         assert!((color.Param0() - 40.0).abs() < 0.02, "{color:?}");
         assert!((color.Param1() - 80.0).abs() < 0.02, "{color:?}");
         assert!((color.Param2() - 120.0).abs() < 0.02, "{color:?}");

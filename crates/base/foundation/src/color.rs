@@ -312,7 +312,7 @@ impl Color {
         let xyz_d50 = self.ToXYZD50();
         let channels = match space {
             ColorSpace::kSRGB | ColorSpace::kSRGBLegacy => {
-                let (r, g, b) = xyz_d50_to_srgb(xyz_d50);
+                let (r, g, b) = self.ToSRGB();
                 if space == ColorSpace::kSRGBLegacy {
                     [r * 255.0, g * 255.0, b * 255.0]
                 } else {
@@ -342,16 +342,29 @@ impl Color {
             ColorSpace::kOklab => xyz_d50_to_oklab(xyz_d50),
             ColorSpace::kOklch => lab_to_lch(xyz_d50_to_oklab(xyz_d50)),
             ColorSpace::kHSL => {
-                let (r, g, b) = xyz_d50_to_srgb(xyz_d50);
+                let (r, g, b) = self.ToSRGB();
                 srgb_to_hsl(r, g, b)
             }
             ColorSpace::kHWB => {
-                let (r, g, b) = xyz_d50_to_srgb(xyz_d50);
+                let (r, g, b) = self.ToSRGB();
                 srgb_to_hwb(r, g, b)
             }
             _ => panic!("unsupported interpolation color space {space:?}"),
         };
-        let none_flags = analogous_missing_components(self.color_space_, self.none_flags_, space);
+        // blink/renderer/platform/graphics/color.cc:67,747-807,830-836.
+        // Converting an achromatic color (including transparent black) to
+        // polar coordinates leaves hue missing. Interpolation then takes
+        // the other endpoint's hue, including in a nested color-mix().
+        const ACHROMATIC_CHROMA_THRESHOLD: f32 = 0.02;
+        let mut none_flags = analogous_missing_components(self.color_space_, self.none_flags_, space);
+        match space {
+            ColorSpace::kLch | ColorSpace::kOklch if channels[1] <= ACHROMATIC_CHROMA_THRESHOLD => {
+                none_flags |= 4;
+            }
+            ColorSpace::kHSL if channels[1] == 0.0 => none_flags |= 1,
+            ColorSpace::kHWB if channels[1] + channels[2] >= 1.0 => none_flags |= 1,
+            _ => {}
+        }
         Self::FromColorSpace(
             space,
             (none_flags & 1 == 0).then_some(channels[0]),
@@ -429,12 +442,15 @@ impl Color {
                     / alpha;
             }
         }
+        // color.cc:541-570. Components omitted at both endpoints stay
+        // missing for any subsequent interpolation.
+        let missing = left.none_flags_ & right.none_flags_;
         Self::FromColorSpace(
             space,
-            Some(channels[0]),
-            Some(channels[1]),
-            Some(channels[2]),
-            Some(alpha),
+            (missing & 1 == 0).then_some(channels[0]),
+            (missing & 2 == 0).then_some(channels[1]),
+            (missing & 4 == 0).then_some(channels[2]),
+            (missing & 8 == 0).then_some(alpha),
         )
     }
 

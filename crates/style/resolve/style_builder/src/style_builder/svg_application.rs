@@ -119,10 +119,12 @@ pub(super) fn ConvertLength(
 // fallback in CSSValue; a real document StyleSVGResource adapter must bind them.
 fn ConvertPaint(
     id: CSSPropertyID,
+    b: &ComputedStyleBuilder,
     v: &Value,
 ) -> std::result::Result<SVGPaint, LonghandApplicationError> {
     fn ConvertFallback(
         id: CSSPropertyID,
+        b: &ComputedStyleBuilder,
         v: &Value,
     ) -> std::result::Result<(SVGPaintType, Option<StyleColor>), LonghandApplicationError> {
         match v.Payload() {
@@ -134,7 +136,7 @@ fn ConvertPaint(
             // system colors included).
             _ => Ok((
                 SVGPaintType::kUriColor,
-                Some(color_ui_application::ConvertStyleColorValue(id, v)?),
+                Some(color_ui_application::ConvertStyleColorValue(id, b, v)?),
             )),
         }
     }
@@ -152,7 +154,7 @@ fn ConvertPaint(
             let CSSValuePayload::kURIClass(uri) = list.values[0].Payload() else {
                 return Err(LonghandApplicationError::InvalidValue(id));
             };
-            let (paint_type, color) = ConvertFallback(id, &list.values[1])?;
+            let (paint_type, color) = ConvertFallback(id, b, &list.values[1])?;
             paint.paint_type = paint_type;
             paint.url = foundation::AtomicString::from_str(&uri.url);
             if let Some(color) = color {
@@ -171,7 +173,7 @@ fn ConvertPaint(
         // style_builder_converter.cc ConvertSVGPaint: any other value is
         // ConvertStyleColor(state, *local_value) with type kColor.
         _ => {
-            paint.color = color_ui_application::ConvertStyleColorValue(id, v)?;
+            paint.color = color_ui_application::ConvertStyleColorValue(id, b, v)?;
             paint.paint_type = SVGPaintType::kColor;
         }
     }
@@ -265,7 +267,7 @@ pub(super) fn Apply(
         } else if inherit {
             parent.unwrap().StopColor().clone()
         } else {
-            color_ui_application::ConvertStyleColorValue(id, v)?
+            color_ui_application::ConvertStyleColorValue(id, b, v)?
         };
         b.SetStopColorOwned(color);
     } else if matches!(
@@ -325,7 +327,7 @@ pub(super) fn Apply(
                 parent.unwrap().StrokePaint().clone()
             }
         } else {
-            ConvertPaint(id, v)?
+            ConvertPaint(id, b, v)?
         };
         match id {
             kFill => b.SetFillPaintOwned(paint),

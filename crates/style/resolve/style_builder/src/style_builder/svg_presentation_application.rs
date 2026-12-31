@@ -139,7 +139,7 @@ pub(super) fn Apply(
             } else if inherit {
                 parent.unwrap().TextStrokeColor().clone()
             } else {
-                color_ui_application::ConvertStyleColorValue(id, v)?
+                color_ui_application::ConvertStyleColorValue(id, b, v)?
             };
             b.SetTextStrokeColor(&color);
         }

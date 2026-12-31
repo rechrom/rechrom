@@ -564,7 +564,7 @@ fn ResolveGradientStops(
         .map(|(position, stop)| {
             let is_hint = stop.color.is_none();
             let color = if let Some(value) = &stop.color {
-                ConvertColorForUsedScheme(id, b, value)?
+                color_ui_application::ConvertStyleColorValue(id, b, value)?
             } else {
                 layout_style::css::style_color::StyleColor::from_color(Color::kTransparent)
             };
@@ -576,25 +576,6 @@ fn ResolveGradientStops(
             })
         })
         .collect()
-}
-
-fn ConvertColorForUsedScheme(
-    id: CSSPropertyID,
-    b: &ComputedStyleBuilder,
-    value: &Value,
-) -> std::result::Result<StyleColor, LonghandApplicationError> {
-    let mut value = value;
-    while let CSSValuePayload::kLightDarkValuePairClass(pair) = value.Payload() {
-        let pair = pair.AsValuePair();
-        value = if b.UsedColorScheme()
-            == layout_style::style::color_scheme::mojom::blink::ColorScheme::kLight
-        {
-            pair.first.as_ref()
-        } else {
-            pair.second.as_ref()
-        };
-    }
-    color_ui_application::ConvertStyleColorValue(id, value)
 }
 
 fn ResolveLinearGradient(
@@ -1299,7 +1280,7 @@ fn ConvertShadow(
     };
     let color = match value.color.as_deref() {
         None => StyleColor::CurrentColor(),
-        Some(value) => ConvertColorForUsedScheme(id, b, value)?,
+        Some(value) => color_ui_application::ConvertStyleColorValue(id, b, value)?,
     };
     Ok(ShadowData::new(offset, blur, spread, style, color, 1.0))
 }
@@ -1603,7 +1584,7 @@ use style_values::{EBorderStyle, EOverflow};
             } else if inherit {
                 parent.unwrap().OutlineColor().clone()
             } else {
-                color_ui_application::ConvertStyleColorValue(id, v)?
+                color_ui_application::ConvertStyleColorValue(id, b, v)?
             };
             b.SetOutlineColor(&color);
         }
