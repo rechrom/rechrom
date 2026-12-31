@@ -7,7 +7,7 @@ use crate::{
     TextTrackResourceClient,
 };
 use image_resource::ImageId;
-use loader_network::{URLRequest, URLStreamOperation, URLWakeCallback};
+use loader_network_base::{URLRequest, URLStreamOperation, URLWakeCallback};
 use std::{
     io,
     rc::{Rc, Weak},

@@ -103,7 +103,7 @@ impl ResourceFetcher {
                     if load.fetch.keepalive && !load.fetch.failed.swap(true, Ordering::AcqRel) {
                         load.fetch.metrics.Record(
                             load.fetch.context,
-                            loader_network::FetchKeepaliveRequestState::Failed,
+                            loader_network_base::FetchKeepaliveRequestState::Failed,
                             self.context
                                 .FetchContextDetachedState()
                                 .load(Ordering::Acquire),

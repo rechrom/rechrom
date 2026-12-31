@@ -2,7 +2,7 @@
 //! parser is paused; it never creates requests, DOM nodes, or load blockers.
 use loader_parser_base::DiagnosticScanner;
 use std::{collections::VecDeque, io};
-use loader_network::{URLLoadEvent, URLStreamOperation};
+use loader_network_base::{URLLoadEvent, URLStreamOperation};
 
 const LIMIT: usize = 1024 * 1024;
 const TURN: usize = 16 * 1024;

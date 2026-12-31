@@ -20,7 +20,7 @@ const MAX_BUFFERED_INPUT_CHARACTERS: usize = 1024 * 1024;
 // (GetTimedBudget, html_document_parser.cc:217-230).
 const PARSER_TIME_BUDGET: Duration = Duration::from_millis(10);
 
-use loader_network::{
+use loader_network_base::{
     RequestDestination, URLLoadEvent, URLRequest, URLResponseHead, URLStreamOperation,
     URLWakeCallback,
 };

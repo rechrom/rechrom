@@ -8,7 +8,7 @@ use loader_document_base::{
     DocumentParserDriver, IDocumentLoaderEngine, StaticDocumentCommit,
 };
 use loader_fetch_base::IResourceFetchEngine;
-use loader_network::{URLRequest, URLResponseHead, URLWakeCallback};
+use loader_network_base::{URLRequest, URLResponseHead, URLWakeCallback};
 use loader_parser_base::{DocumentParser, HTMLParserHost, IDocumentParserEngine};
 use std::{io, rc::Rc};
 

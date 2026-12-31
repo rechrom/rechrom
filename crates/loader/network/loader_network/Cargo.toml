@@ -4,30 +4,31 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
-weborigin = { path = "../../base/weborigin" }
-navigation_history = { path = "../../base/navigation_history" }
-fileapi = { path = "../../script/webapi/fileapi" }
-foundation = { path = "../../base/foundation" }
-browser_tracing = { path = "../../base/tracing" }
+loader_network_base = { path = "../loader_network_base" }
+weborigin = { path = "../../../base/weborigin" }
+navigation_history = { path = "../../../base/navigation_history" }
+fileapi = { path = "../../../script/webapi/fileapi" }
+foundation = { path = "../../../base/foundation" }
+browser_tracing = { path = "../../../base/tracing" }
 # The persistent cookie store's checksummed record log.
-record_log = { path = "../../base/record_log" }
+record_log = { path = "../../../base/record_log" }
 base64 = "0.22"
 bytes = "1"
 brotli = "8"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 percent-encoding = "2"
 url = "2.5.8"
-icu = { path = "../../base/icu" }
+icu = { path = "../../../base/icu" }
 
 http = "1"
-network_transport = { path = "../../base/network_transport" }
+network_transport = { path = "../../../base/network_transport" }
 tokio = { version = "1", features = ["sync", "macros"] }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "time", "io-util"] }
 
 [dev-dependencies]
-platform_http = { path = "../../platform/platform_http" }
+platform_http = { path = "../../../platform/platform_http" }
 h2 = "0.4.19"
 hyper-util = { version = "0.1.21", features = ["client", "client-legacy", "client-proxy", "http1", "http2", "tokio"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "custom-provider"] }

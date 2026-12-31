@@ -27,7 +27,7 @@ pub struct URLResponseHead {
     pub referrer_policy: Option<crate::ReferrerPolicy>,
     pub content_security_policy: Vec<String>,
     pub content_security_policy_report_only: Vec<String>,
-    pub response_address_space: crate::http_transport::IPAddressSpace,
+    pub response_address_space: crate::IPAddressSpace,
     pub permissions_policy: String,
     pub feature_policy: String,
     pub document_policy: String,
@@ -84,14 +84,14 @@ impl URLResponse {
 
 /// Compatibility for application-defined complete-response loaders and
 /// already resident data:/memory: input. HTTP and file: override this adapter.
-pub(crate) struct BufferedURLStream {
+pub struct BufferedURLStream {
     operation: Option<Box<dyn URLLoadOperation>>,
     response: Option<URLResponse>,
     offset: usize,
     finished: bool,
 }
 impl BufferedURLStream {
-    pub(crate) fn new(operation: Box<dyn URLLoadOperation>) -> Self {
+    pub fn new(operation: Box<dyn URLLoadOperation>) -> Self {
         Self {
             operation: Some(operation),
             response: None,
@@ -174,5 +174,79 @@ mod tests {
         );
         assert_eq!(head.content_security_policy, policies);
         assert!(matches!(stream.Poll(1).unwrap(), Some(URLLoadEvent::Data(data)) if data == [42]));
+    }
+}
+
+#[cfg(test)]
+mod supplied_loader {
+    use super::*;
+    use crate::{URLLoader, URLRequest};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Supplied(Arc<AtomicUsize>);
+    impl URLLoader for Supplied {
+        fn Load(&mut self, request: &URLRequest) -> io::Result<Box<dyn URLLoadOperation>> {
+            assert_eq!(request.url, "memory:document");
+            Ok(Box::new(Transfer {
+                releases: self.0.clone(),
+                pending: true,
+            }))
+        }
+    }
+
+    struct Transfer {
+        releases: Arc<AtomicUsize>,
+        pending: bool,
+    }
+    impl Drop for Transfer {
+        fn drop(&mut self) {
+            self.releases.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+    impl URLLoadOperation for Transfer {
+        fn Poll(&mut self) -> io::Result<Option<URLResponse>> {
+            if std::mem::take(&mut self.pending) {
+                return Ok(None);
+            }
+            Ok(Some(URLResponse {
+                final_url: "memory:document".into(),
+                body: vec![1, 2, 3],
+                ..Default::default()
+            }))
+        }
+        fn SetWakeCallback(&mut self, callback: URLWakeCallback) {
+            callback();
+        }
+    }
+
+    #[test]
+    fn supplied_loader_stream_preserves_wake_bounds_eof_and_cancellation() {
+        let releases = Arc::new(AtomicUsize::new(0));
+        let mut loader: Box<dyn URLLoader> = Box::new(Supplied(releases.clone()));
+        let request = URLRequest {
+            url: "memory:document".into(),
+            ..Default::default()
+        };
+        let mut cancelled = loader.LoadStream(&request).unwrap();
+        assert!(cancelled.Poll(2).unwrap().is_none());
+        drop(cancelled);
+        assert_eq!(releases.load(Ordering::SeqCst), 1);
+
+        let mut stream = loader.LoadStream(&request).unwrap();
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let count = wakes.clone();
+        stream.SetWakeCallback(Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        assert_eq!(wakes.load(Ordering::SeqCst), 1);
+        assert!(stream.Poll(2).unwrap().is_none());
+        assert!(matches!(stream.Poll(2).unwrap(), Some(URLLoadEvent::Response(head)) if head.final_url == request.url));
+        assert_eq!(releases.load(Ordering::SeqCst), 2);
+        assert!(matches!(stream.Poll(2).unwrap(), Some(URLLoadEvent::Data(data)) if data == [1, 2]));
+        assert!(matches!(stream.Poll(2).unwrap(), Some(URLLoadEvent::Data(data)) if data == [3]));
+        assert!(matches!(stream.Poll(2).unwrap(), Some(URLLoadEvent::Finished)));
+        assert!(stream.Poll(2).unwrap().is_none());
+        drop(stream);
+        assert_eq!(releases.load(Ordering::SeqCst), 2);
     }
 }

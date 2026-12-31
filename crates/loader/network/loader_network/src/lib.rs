@@ -6,11 +6,12 @@
 
 pub mod cookies;
 pub mod cors;
-pub mod fetch_policy;
+pub use loader_network_base::fetch_policy;
 pub mod net_filename;
 pub mod http_transport;
 /// services/network/websocket.cc over net/websockets: the WebSocket client.
 pub mod websocket;
+pub mod xhr_transport;
 
 mod data;
 mod default_url_loader;
@@ -21,18 +22,16 @@ mod metadata;
 mod ready;
 mod network_utils;
 mod sec_header_helpers;
-mod url_loader;
 
 pub use data::{BuildDataURLResponse, DataURLResponse, DecodeStaticDataURL};
 pub use default_url_loader::{DefaultURLLoader, DefaultURLLoaderOptions};
 pub use crate::http_transport::{IsSameOrigin, ReferrerPolicy};
-pub use url_loader::{
+pub use loader_network_base::{
     RequestDefer, RequestDestination, ResourceLoadPriority, ScriptType, URLLoadOperation,
     URLLoader, URLRequest, URLResponse,
 };
 
-mod stream;
-pub use stream::{URLLoadEvent, URLResponseHead, URLStreamOperation, URLWakeCallback};
+pub use loader_network_base::{URLLoadEvent, URLResponseHead, URLStreamOperation, URLWakeCallback};
 
 mod file_stream;
 

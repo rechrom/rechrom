@@ -6,7 +6,8 @@ use foundation::StableSort;
 use crate::FetchCredentialsMode;
 use http::header::HeaderMap;
 pub(crate) use preflight_cache::PreflightResult;
-pub use preflight_cache::{PreflightCache, PreflightCacheMode};
+pub use preflight_cache::PreflightCache;
+pub use loader_network_base::PreflightCacheMode;
 
 /// FetchUtils::IsForbiddenMethod (CONNECT, TRACE, TRACK).
 pub fn IsForbiddenMethod(method: &str) -> bool {

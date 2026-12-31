@@ -3199,7 +3199,7 @@ dependencies = [
  "dom",
  "loader_document_base",
  "loader_fetch_base",
- "loader_network",
+ "loader_network_base",
  "loader_parser_base",
  "navigation_history",
  "url",
@@ -3214,7 +3214,7 @@ dependencies = [
  "foundation",
  "getrandom 0.4.3",
  "loader_fetch_base",
- "loader_network",
+ "loader_network_base",
  "loader_parser_base",
  "navigation_history",
  "url",
@@ -3229,7 +3229,7 @@ dependencies = [
  "dom",
  "loader_document_base",
  "loader_fetch_base",
- "loader_network",
+ "loader_network_base",
 ]
 
 [[package]]
@@ -3242,9 +3242,8 @@ dependencies = [
  "image_resource",
  "loader_decode_base",
  "loader_fetch_base",
- "loader_network",
+ "loader_network_base",
  "memory_allocator",
- "platform_http",
  "weborigin",
 ]
 
@@ -3258,7 +3257,7 @@ dependencies = [
  "image_decoders",
  "image_resource",
  "loader_decode_base",
- "loader_network",
+ "loader_network_base",
  "memory_allocator",
  "web_font",
  "weborigin",
@@ -3292,6 +3291,7 @@ dependencies = [
  "http",
  "hyper-util",
  "icu",
+ "loader_network_base",
  "navigation_history",
  "network_transport",
  "percent-encoding",
@@ -3304,6 +3304,18 @@ dependencies = [
  "url",
  "weborigin",
  "webpki-roots",
+]
+
+[[package]]
+name = "loader_network_base"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "fileapi",
+ "navigation_history",
+ "network_transport",
+ "url",
+ "weborigin",
 ]
 
 [[package]]

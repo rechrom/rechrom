@@ -91,7 +91,7 @@ impl URLLoader for DefaultURLLoader {
                 self.options.max_response_bytes,
             )?));
         }
-        Ok(Box::new(crate::stream::BufferedURLStream::new(
+        Ok(Box::new(loader_network_base::BufferedURLStream::new(
             self.Load(request)?,
         )))
     }

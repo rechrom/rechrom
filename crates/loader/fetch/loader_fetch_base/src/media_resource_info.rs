@@ -4,7 +4,7 @@
 #![allow(non_snake_case)]
 use image_resource::media_timing::{ImageResourceInfo, RequestPriority, ResourceLoadTimings};
 use std::{cell::Cell, sync::Arc, time::Instant};
-use loader_network::{RequestDestination, URLRequest, URLResponse};
+use loader_network_base::{RequestDestination, URLRequest, URLResponse};
 pub struct MediaResourceInfo {
     request: Arc<URLRequest>,
     base_priority: RequestPriority,
@@ -21,8 +21,8 @@ impl MediaResourceInfo {
             | RequestDestination::kStyleSheet
             | RequestDestination::kFont => RequestPriority::VeryHigh,
             RequestDestination::kScript
-                if request.script_type == loader_network::ScriptType::Module
-                    || request.defer == loader_network::RequestDefer::None =>
+                if request.script_type == loader_network_base::ScriptType::Module
+                    || request.defer == loader_network_base::RequestDefer::None =>
             {
                 RequestPriority::High
             }
@@ -48,11 +48,11 @@ impl MediaResourceInfo {
         self.expected_content_length
             .set(response.expected_content_length);
     }
-    pub(crate) fn SetPriority(&self, priority: loader_network::ResourceLoadPriority) {
+    pub(crate) fn SetPriority(&self, priority: loader_network_base::ResourceLoadPriority) {
         self.priority.set(match priority {
-            loader_network::ResourceLoadPriority::Normal => self.base_priority,
-            loader_network::ResourceLoadPriority::High => RequestPriority::High,
-            loader_network::ResourceLoadPriority::VeryHigh => RequestPriority::VeryHigh,
+            loader_network_base::ResourceLoadPriority::Normal => self.base_priority,
+            loader_network_base::ResourceLoadPriority::High => RequestPriority::High,
+            loader_network_base::ResourceLoadPriority::VeryHigh => RequestPriority::VeryHigh,
         });
     }
 }

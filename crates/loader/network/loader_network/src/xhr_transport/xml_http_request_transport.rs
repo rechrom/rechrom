@@ -1,7 +1,7 @@
 use std::io;
 
 // The script transport passes the network service's request unchanged.
-pub use loader_network::http_transport::HTTPRequestData as XMLHttpRequestData;
+pub use crate::http_transport::HTTPRequestData as XMLHttpRequestData;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FetchResponseType {
@@ -72,7 +72,7 @@ pub trait XMLHttpRequestOperation {
     /// :591), never by polling. An operation that can return `Ok(None)` from
     /// `Poll` must call it; the default suits operations that are complete
     /// from their first `Poll`.
-    fn SetWakeCallback(&mut self, _callback: loader_network::URLWakeCallback) {}
+    fn SetWakeCallback(&mut self, _callback: crate::URLWakeCallback) {}
 }
 pub trait XMLHttpRequestTransport {
     fn Start(
@@ -84,7 +84,7 @@ pub trait XMLHttpRequestTransport {
     /// (NetworkContext::GetRestrictedCookieManager, bound by
     /// Document::SetCookieManager for core/loader/cookie_jar.cc). `None`: a
     /// context without a cookie store, whose documents see cookies disabled.
-    fn RestrictedCookieManager(&self) -> Option<loader_network::cookies::RestrictedCookieManager> {
+    fn RestrictedCookieManager(&self) -> Option<crate::cookies::RestrictedCookieManager> {
         None
     }
     /// A load whose body is delivered as it arrives (EventSource's
@@ -103,8 +103,8 @@ pub trait XMLHttpRequestTransport {
     /// transport's URLLoaderFactory (its cookie store and user agent).
     fn StartWebSocket(
         &mut self,
-        _request: loader_network::websocket::WebSocketRequest,
-    ) -> io::Result<loader_network::websocket::WebSocketChannel> {
+        _request: crate::websocket::WebSocketRequest,
+    ) -> io::Result<crate::websocket::WebSocketChannel> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "WebSockets are not supported",
@@ -139,7 +139,7 @@ pub trait XMLHttpStreamOperation {
     fn Poll(&mut self, max_bytes: usize) -> io::Result<Option<XMLHttpStreamEvent>>;
     /// The client receiver's task runner (as
     /// [`XMLHttpRequestOperation::SetWakeCallback`]).
-    fn SetWakeCallback(&mut self, callback: loader_network::URLWakeCallback);
+    fn SetWakeCallback(&mut self, callback: crate::URLWakeCallback);
 }
 
 /// One Page's transport service shared by each of its windows: every
@@ -164,11 +164,11 @@ impl XMLHttpRequestTransport for SharedXMLHttpRequestTransport {
     }
     fn StartWebSocket(
         &mut self,
-        request: loader_network::websocket::WebSocketRequest,
-    ) -> io::Result<loader_network::websocket::WebSocketChannel> {
+        request: crate::websocket::WebSocketRequest,
+    ) -> io::Result<crate::websocket::WebSocketChannel> {
         self.0.borrow_mut().StartWebSocket(request)
     }
-    fn RestrictedCookieManager(&self) -> Option<loader_network::cookies::RestrictedCookieManager> {
+    fn RestrictedCookieManager(&self) -> Option<crate::cookies::RestrictedCookieManager> {
         self.0.borrow().RestrictedCookieManager()
     }
 }

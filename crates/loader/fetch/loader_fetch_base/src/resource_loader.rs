@@ -12,7 +12,7 @@ use std::{
     io,
     rc::{Rc, Weak},
 };
-use loader_network::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
+use loader_network_base::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResourceLoadStatus {
@@ -549,7 +549,7 @@ impl ResourceLoader {
         true
     }
 
-    pub(crate) fn SetScheduling(&mut self, request: &loader_network::URLRequest) {
+    pub(crate) fn SetScheduling(&mut self, request: &loader_network_base::URLRequest) {
         if let Some(operation) = self.shared.borrow_mut().operation.as_mut() {
             operation.SetScheduling(request.destination, request.defer, request.script_type);
         }
@@ -564,7 +564,7 @@ impl ResourceLoader {
             .as_ref()
             .map(|info| info.clone() as Rc<dyn image_resource::media_timing::ImageResourceInfo>)
     }
-    pub fn SetPriority(&mut self, priority: loader_network::ResourceLoadPriority) {
+    pub fn SetPriority(&mut self, priority: loader_network_base::ResourceLoadPriority) {
         let mut shared = self.shared.borrow_mut();
         if let Some(info) = &shared.media_info {
             info.SetPriority(priority);
@@ -574,7 +574,7 @@ impl ResourceLoader {
         }
     }
 
-    pub fn SetWakeCallback(&mut self, callback: loader_network::URLWakeCallback) {
+    pub fn SetWakeCallback(&mut self, callback: loader_network_base::URLWakeCallback) {
         if self.cancelled {
             return;
         }
@@ -609,8 +609,8 @@ impl ResourceLoader {
 /// ImageResource (image_resource.h:105) and RawResource (raw_resource.h:109:
 /// fetch, XHR, beacons and TextTrackLoader's text track fetch) return true.
 /// Documents and media are not Resources: their owners judge the status.
-fn ShouldIgnoreHTTPStatusCodeErrors(destination: loader_network::RequestDestination) -> bool {
-    use loader_network::RequestDestination;
+fn ShouldIgnoreHTTPStatusCodeErrors(destination: loader_network_base::RequestDestination) -> bool {
+    use loader_network_base::RequestDestination;
     match destination {
         RequestDestination::kScript | RequestDestination::kStyleSheet | RequestDestination::kFont => {
             false

@@ -1,6 +1,6 @@
 //! Own each admitted TextTrackResource until a terminal turn or cancellation.
 use crate::{ResourceFetcher, TextTrackResource, TextTrackResourceClient};
-use loader_network::URLRequest;
+use loader_network_base::URLRequest;
 use std::rc::{Rc, Weak};
 
 impl ResourceFetcher {

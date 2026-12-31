@@ -5,7 +5,7 @@
 use loader_decode_base::{DecodeEffect, DecodedImageResource, IDecodeEngine};
 use crate::{FetcherTaskRunner, RawResourceObserver};
 use image_resource::{ContainerKey, DocumentImageMutation, ImageId};
-use loader_network::{
+use loader_network_base::{
     FetchKeepaliveMetrics, ReferrerPolicy, URLLoader, URLRequest, URLWakeCallback,
 };
 use memory_allocator::MemoryAllocator;
@@ -46,7 +46,7 @@ pub struct ResourceFetchContext {
             >,
         >,
     >,
-    raw_metrics: Arc<loader_network::FetchKeepaliveMetrics>,
+    raw_metrics: Arc<loader_network_base::FetchKeepaliveMetrics>,
     pub(crate) raw_observer: RefCell<Option<Rc<dyn crate::raw_resource::RawResourceObserver>>>,
     /// The FetchContext's resource timing slot (Context().AddResourceTiming).
     pub(crate) resource_timing: Rc<crate::resource_timing::ResourceTimingReporter>,
@@ -179,7 +179,7 @@ impl ResourceFetchContext {
     pub fn SetRawResourceObserver(&self, observer: Option<std::rc::Rc<dyn RawResourceObserver>>) {
         *self.raw_observer.borrow_mut() = observer;
     }
-    pub fn RawResourceMetrics(&self) -> loader_network::FetchKeepaliveMetricsSnapshot {
+    pub fn RawResourceMetrics(&self) -> loader_network_base::FetchKeepaliveMetricsSnapshot {
         self.raw_metrics.Snapshot()
     }
     pub fn RawResourceMetricsOwner(&self) -> Arc<FetchKeepaliveMetrics> {
@@ -188,7 +188,7 @@ impl ResourceFetchContext {
     /// The resource owner supplies the document origin; URL loading owns the
     /// parsed origin comparison used by image CORS provenance.
     pub fn IsSameOriginWithDocument(&self, url: &str) -> bool {
-        loader_network::IsSameOrigin(&self.document_url.borrow(), url)
+        loader_network_base::IsSameOrigin(&self.document_url.borrow(), url)
     }
 
     pub fn SetDocumentURL(&self, url: String) {

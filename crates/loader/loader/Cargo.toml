@@ -19,7 +19,7 @@ browser_tracing = { path = "../../base/tracing" }
 dom = { path = "../../dom/dom" }
 loader_fetch_base = { path = "../fetch/loader_fetch_base" }
 loader_fetch = { path = "../fetch/loader_fetch" }
-loader_network = { path = "../loader_network" }
+loader_network = { path = "../network/loader_network" }
 html_parser = { path = "../loading/document/parser/html_parser" }
 font_engine = { path = "../../text/font_engine" }
 

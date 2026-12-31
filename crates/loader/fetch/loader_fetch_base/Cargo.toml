@@ -12,5 +12,5 @@ executor = { path = "../../../base/executor" }
 web_font = { path = "../../../text/web_font" }
 foundation = { path = "../../../base/foundation" }
 browser_tracing = { path = "../../../base/tracing" }
-loader_network = { path = "../../loader_network" }
+loader_network_base = { path = "../../network/loader_network_base" }
 image_resource = { path = "../../../base/image_resource" }

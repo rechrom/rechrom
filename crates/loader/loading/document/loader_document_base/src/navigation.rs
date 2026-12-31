@@ -323,7 +323,7 @@ impl DocumentLoaderNavigationState {
     pub fn ConsumeTextFragmentToken(&self) -> bool {
         self.has_text_fragment_token.replace(false)
     }
-    pub fn SetRequest(&self, request: &loader_network::URLRequest) {
+    pub fn SetRequest(&self, request: &loader_network_base::URLRequest) {
         self.SetProvisional();
         *self.url.borrow_mut() = request.url.clone();
         *self.cross_document_navigation.borrow_mut() = request.navigation.clone();
@@ -387,7 +387,7 @@ impl DocumentLoaderNavigationState {
     /// Not translated: the Timing-Allow-Origin check list
     /// (AppendToNavigationTimingAllowCheckList; Rechrom keeps the legacy
     /// behaviour of never exposing cross-origin redirect timing).
-    pub fn HandleRedirect(&self, redirect: &loader_network::RedirectInfo) {
+    pub fn HandleRedirect(&self, redirect: &loader_network_base::RedirectInfo) {
         *self.url.borrow_mut() = redirect.new_url.clone();
         if *self.http_method.borrow() != redirect.new_method {
             *self.http_body.borrow_mut() = None;
@@ -408,7 +408,7 @@ impl DocumentLoaderNavigationState {
     pub fn InitializeForDocument(
         &self,
         document: &dom::Document,
-        response: Option<&loader_network::URLResponseHead>,
+        response: Option<&loader_network_base::URLResponseHead>,
     ) -> std::io::Result<()> {
         self.SetCommitted();
         if self.cross_document_navigation.borrow().is_some() {

@@ -1,4 +1,4 @@
-use loader_network::ReferrerPolicy as NetworkReferrerPolicy;
+use loader_network_base::ReferrerPolicy as NetworkReferrerPolicy;
 use navigation_history::ReferrerPolicy;
 
 /// network::mojom::ReferrerPolicy for a Blink network::mojom::ReferrerPolicy

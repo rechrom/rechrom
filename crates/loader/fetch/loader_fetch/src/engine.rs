@@ -8,7 +8,7 @@ use std::{
     io,
     rc::Rc,
 };
-use loader_network::{ReferrerPolicy, URLLoader, URLRequest, URLStreamOperation, URLWakeCallback};
+use loader_network_base::{ReferrerPolicy, URLLoader, URLRequest, URLStreamOperation, URLWakeCallback};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct ResourceRequestKey {
@@ -20,9 +20,9 @@ struct ResourceRequestKey {
     body: Vec<u8>,
     headers: Vec<(String, String)>,
     fetch_identity: Option<(
-        loader_network::FetchMode,
-        loader_network::FetchCredentialsMode,
-        loader_network::FetchOrigin,
+        loader_network_base::FetchMode,
+        loader_network_base::FetchCredentialsMode,
+        loader_network_base::FetchOrigin,
     )>,
 }
 
@@ -114,7 +114,7 @@ impl ResourceFetcher {
                 {
                     load.fetch.metrics.Record(
                         load.fetch.context,
-                        loader_network::FetchKeepaliveRequestState::Failed,
+                        loader_network_base::FetchKeepaliveRequestState::Failed,
                         false,
                     );
                 }
@@ -169,11 +169,11 @@ impl IResourceFetchEngine for ResourceFetcher {
                 || !matches!(
                     (request.destination, fetch.context),
                     (
-                        loader_network::RequestDestination::kImage,
+                        loader_network_base::RequestDestination::kImage,
                         weborigin::content_security_policy::CSPRequestContext::Image
                             | weborigin::content_security_policy::CSPRequestContext::ImageSet
                     ) | (
-                        loader_network::RequestDestination::kFont,
+                        loader_network_base::RequestDestination::kFont,
                         weborigin::content_security_policy::CSPRequestContext::Font
                     )
                 )
@@ -207,8 +207,8 @@ impl IResourceFetchEngine for ResourceFetcher {
                 .fetch
                 .as_ref()
                 .filter(|fetch| {
-                    fetch.mode == loader_network::FetchMode::NoCors
-                        && fetch.credentials == loader_network::FetchCredentialsMode::Include
+                    fetch.mode == loader_network_base::FetchMode::NoCors
+                        && fetch.credentials == loader_network_base::FetchCredentialsMode::Include
                 })
                 .map(|_| ResourceRequestKey {
                     fetch_identity: None,
@@ -388,7 +388,7 @@ mod tests {
     use loader_fetch_base::DecodedImageResource;
     mod decoder;
     use decoder::BitmapDecoder;
-    use loader_network::{URLLoadOperation, URLResponse};
+    use loader_network_base::{URLLoadOperation, URLResponse};
 
     struct Pending;
     impl URLLoadOperation for Pending {
@@ -504,7 +504,7 @@ mod tests {
         );
         let request = URLRequest {
             url: "https://example.test/shared.css".into(),
-            destination: loader_network::RequestDestination::kStyleSheet,
+            destination: loader_network_base::RequestDestination::kStyleSheet,
             ..Default::default()
         };
         let mut first = engine.Start(request.clone());
@@ -531,7 +531,7 @@ mod tests {
         );
         let request = URLRequest {
             url: "https://other.test/image.png".into(),
-            destination: loader_network::RequestDestination::kImage,
+            destination: loader_network_base::RequestDestination::kImage,
             ..Default::default()
         };
         let mut first = engine.Start(request.clone());
@@ -569,7 +569,7 @@ mod tests {
         );
         let request = URLRequest {
             url: "https://example.test/image.png".into(),
-            destination: loader_network::RequestDestination::kImage,
+            destination: loader_network_base::RequestDestination::kImage,
             ..Default::default()
         };
         let mut preload = engine.StartWithLoadEventPolicy(
@@ -624,7 +624,7 @@ mod tests {
         ));
         let first = engine.Start(URLRequest {
             url: "https://example.test/style.css".into(),
-            destination: loader_network::RequestDestination::kStyleSheet,
+            destination: loader_network_base::RequestDestination::kStyleSheet,
             ..Default::default()
         });
         let client = Rc::new(OnCancel {

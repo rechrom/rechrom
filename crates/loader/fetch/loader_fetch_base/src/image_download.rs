@@ -4,7 +4,7 @@
 use loader_decode_base::ImageDecodeJob;
 use crate::{ IResourceFetchEngine, ResourceLoadEventPolicy, ResourceLoader};
 use image_resource::{ContainerKey, ImmutableImageBitmap};
-use loader_network::{RequestDestination, URLRequest};
+use loader_network_base::{RequestDestination, URLRequest};
 use std::{
     io,
     rc::{Rc, Weak},

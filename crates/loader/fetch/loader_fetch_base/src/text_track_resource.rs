@@ -9,7 +9,7 @@ use std::{
     rc::{Rc, Weak},
     sync::Arc,
 };
-use loader_network::{URLLoadEvent, URLRequest, URLStreamOperation, URLWakeCallback};
+use loader_network_base::{URLLoadEvent, URLRequest, URLStreamOperation, URLWakeCallback};
 pub trait TextTrackResourceClient {
     fn DataReceived(&self, resource_id: u64, data: &[u8]);
     fn NotifyFinished(&self, resource_id: u64, error: bool);

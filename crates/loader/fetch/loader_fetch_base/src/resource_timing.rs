@@ -14,7 +14,7 @@ use std::{
     time::Instant,
 };
 
-use loader_network::{RequestDestination, URLRequest};
+use loader_network_base::{RequestDestination, URLRequest};
 
 /// mojom::blink::ResourceTimingInfo's members this embedding reports: the
 /// entry name (the request's initial URL), the fetch start and the response

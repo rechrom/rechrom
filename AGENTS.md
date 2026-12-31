@@ -66,7 +66,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | Folder | Packages |
 |---|---|
 | `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values`, `display_values` and `dom_values`, `browser_tracing`, `memory_allocator`, `executor`, `skia`, `icu`, `image_resource`, `navigation_history`, `record_log` (the checksummed append log under the profile's IndexedDB and cookie files), `liburlpattern` (third_party/liburlpattern, under URLPattern) |
-| `loader/` | `loader`, `loader_engine`, `loader_document_base`, `loader_document`, `loader_parser_base`, `html_parser`, `loader_html_parser`, `loader_xml_parser`, `loader_fetch_base`, `loader_fetch`, `loader_network`, `loader_decode_base`, `loader_decode`, `image_decoders` |
+| `loader/` | `loader`, `loader_engine`, `loader_document_base`, `loader_document`, `loader_parser_base`, `html_parser`, `loader_html_parser`, `loader_xml_parser`, `loader_fetch_base`, `loader_fetch`, `loader_network_base`, `loader_network`, `loader_decode_base`, `loader_decode`, `image_decoders` |
 | `dom/` | `dom`, `dom_node`, `cssom`, `css_parser` |
 | `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |
 | `viz/` | `viz`, `viz_common` |
@@ -288,18 +288,20 @@ a trace category named after it, so profiles identify the stage before
 lower-level investigation. A facade may aggregate those values but must not
 collapse them into one opaque timer.
 
-**Loader** (`crates/loader/`, fourteen packages). A page load follows
+**Loader** (`crates/loader/`, fifteen packages). A page load follows
 network → fetch → DocumentLoader → parser → DOM, with
 `<script>` going to `script_runner` and `<link>`/`<img>` to the resource
 clients.
 
 ```text
-loader_network   services/network + net: URLLoader, HTTP, fetch security
-                 policy (mixed content, Local Network Access), MIME
+network/
+  loader_network_base  URLLoader, request and response values, stream contracts
+                       and fetch security policy
+  loader_network       default dispatcher, HTTP, WebSocket, cookies, XHR, MIME
 fetch/
   loader_fetch_base   IResourceFetchEngine, document context, transfer
                       handles, loader membership and timing
-  loader_fetch        ResourceFetcher, cache, raw quota, cancellation and XHR
+  loader_fetch        ResourceFetcher, cache, raw quota and cancellation
 decode/
   loader_decode_base  IDecodeEngine, job submission, polling and completion wake
   loader_decode       default bitmap, video, font and document image services
@@ -326,7 +328,10 @@ instance. The context owns URL and policy, memory accounts and the decode
 wake slot. Page-wide services and image IDs survive document replacement.
 Only the loader family names the default ResourceFetcher and DecodeEngine.
 The loading loop and both document packages depend on `loader_fetch_base`.
-Only the Loader facade selects `loader_fetch`. A cache or loader-set handle
+Only the Loader facade selects `loader_fetch` and `loader_network`. Both
+Fetch packages and the document and loading engines use
+`loader_network_base` for URL operations. Keep the default scheme dispatcher
+and HTTP runtime out of those packages. A cache or loader-set handle
 must not count as a client of a shared transfer. Keep the two fetch
 packages independent of `loader_decode`. They use `loader_decode_base`.
 The standalone transport constructor lives in `loader::fetch`, where both

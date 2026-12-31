@@ -38,8 +38,7 @@ pub use transport::*;
 #[cfg(not(target_family = "wasm"))]
 mod http_stream;
 
-mod fetch_request;
-pub use fetch_request::{
+pub use loader_network_base::{
     FetchCredentialsMode, FetchKeepaliveMetrics, FetchKeepaliveMetricsSnapshot,
     FetchKeepaliveRequestState, FetchMode, FetchOrigin, FetchRedirectMode, NetworkFetchOptions,
 };

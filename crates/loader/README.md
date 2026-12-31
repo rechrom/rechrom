@@ -26,14 +26,15 @@ of the default, and injection means a selected instance reaches execution.
 | `│     │     └─ IXMLParserEngine` | ✅ | ✅ | ✅ |
 | `│     └─ LoaderDocumentPipeline` | ✅ | ✅ | ✅ |
 | `├─ IResourceFetchEngine` | ✅ | ✅ | ✅ |
-| `├─ URLLoader` | ✅ | ❌ | ✅ |
+| `├─ URLLoader` | ✅ | ✅ | ✅ |
 | `└─ IDecodeEngine` | ✅ | ✅ | ✅ |
 | `   ├─ ImageDecoder` | ✅ | ✅ | ✅ |
 | `   ├─ DocumentImageDecoder` | ✅ | ✅ | ✅ |
 | `   └─ IWebFontEngine` | ✅ | ✅ | ✅ |
 
 The Page owns assembly in `browser`. The frame contract still lives with
-FrameLoader in `loader`. URLLoader still shares a package with its default.
+FrameLoader in `loader`. Fetch and document packages depend on the URL
+contracts. The facade supplies the default dispatcher to the embedding.
 The parser assembly owns both child instances. Its caller can install
 either child independently.
 
@@ -62,6 +63,7 @@ checks](#assembly-checks) cover which installed instances receive calls.
 | `IHTMLParserEngine` | `loader_parser_base` | `loader_html_parser` | `loader_html_parser::HTMLParserEngine` |
 | `IXMLParserEngine` | `loader_parser_base` | `loader_xml_parser` | `loader_xml_parser::XMLParserEngine` |
 | `IResourceFetchEngine` | `loader_fetch_base::assembly` | `loader_fetch::engine` | `loader_fetch::engine::ResourceFetcher::WithDecodeEngine` |
+| `URLLoader` | `loader_network_base::url_loader` | `loader_network::default_url_loader` | `loader_network::default_url_loader::DefaultURLLoader::new` |
 | `IDecodeEngine` | `loader_decode_base::assembly` | `loader_decode` | `loader_decode::DecodeEngine::WithServices` |
 
 ## Packages
@@ -79,10 +81,11 @@ A page load follows network → fetch → DocumentLoader → parser → DOM.
 | [`loading/document/parser/loader_html_parser`](loading/document/parser/loader_html_parser/src/lib.rs) | core/html/parser | HTMLDocumentParser, tokenizer, tree builder and scanners |
 | [`loading/document/parser/loader_xml_parser`](loading/document/parser/loader_xml_parser/src/lib.rs) | core/xml | XMLDocumentParser and SVG documents |
 | [`fetch/loader_fetch_base`](fetch/loader_fetch_base/src/assembly.rs) | platform/loader/fetch | IResourceFetchEngine, document context, shared transfer handles, membership and timing |
-| [`fetch/loader_fetch`](fetch/loader_fetch/src/engine.rs) | ResourceFetcher | Cache reuse, raw quota, cancellation, polling and XHR transport |
+| [`fetch/loader_fetch`](fetch/loader_fetch/src/engine.rs) | ResourceFetcher | Cache reuse, raw quota, cancellation and polling |
 | [`decode/loader_decode_base`](decode/loader_decode_base/src/lib.rs) | platform/loader/fetch, FontResource | IDecodeEngine, decode jobs, cancellation and completion wake |
 | [`decode/loader_decode`](decode/loader_decode/src/lib.rs) | platform/graphics, SVGImage, video, fonts | DecodeEngine, codec selection and resident document images |
-| `loader_network` | services/network, net | URLLoader (http, file, data, memory), HTTP transport, fetch security policy (mixed content, Local Network Access), MIME and content disposition |
+| [`network/loader_network_base`](network/loader_network_base/src/url_loader.rs) | services/network/public | URLLoader, request and response values, operation and stream contracts, fetch policy |
+| [`network/loader_network`](network/loader_network/src/default_url_loader.rs) | services/network, net | DefaultURLLoader for HTTP, file, data and memory, HTTP transport, XHR, cookies and WebSocket |
 | `image_decoders` | platform/image-decoders | codecs only |
 
 Outside `crates/loader`, code names `loader`, `html_parser` (fragment and
@@ -236,6 +239,21 @@ resumption. The loader bounds input and task time, delivers speculative
 requests and suspends scanning at policy boundaries. Only the HTML parser
 provides a preload scanner (`html_document_parser.cc:1643–1683`).
 
+### Selecting the URL loader
+
+The Page passes one `Rc<RefCell<dyn URLLoader>>` into each fetch context.
+The transport and decoder instances survive `ResourceFetchContext::ForDocument`.
+Both Fetch packages, the loading loop and both document packages build
+against `loader_network_base`. This package owns transfer values and the
+buffered adapter for a host implementing only `Load`. A supplied streaming
+loader can override `LoadStream`. The native keepalive operation is optional
+and reports `Unsupported` when absent.
+
+`loader_network` supplies the default dispatcher and HTTP, file, data and
+memory implementations. The XHR adapter uses that same network runtime and
+remains available from `loader::fetch::xhr_transport`. No Fetch package
+depends on the default URL loader.
+
 ### Selecting the document fetcher
 
 The [fetch contract](fetch/loader_fetch_base/src/assembly.rs) follows Blink
@@ -372,7 +390,7 @@ clients. A subsequent request skips the cancelled cache entry.
 `webapi_fetch` owns the JavaScript objects, promises and XHR events.
 At send time `loader::fetch::FetchClientSettings` captures the initiator
 and its policy independently of the referrer. The script transport in
-`loader_fetch::xhr_transport` passes that request through and filters the
+[`loader::fetch::xhr_transport`](network/loader_network/src/xhr_transport/mod.rs) passes that request through and filters the
 response visible to script. `loader_network` assigns Origin, applies
 credentials, runs CORS preflight and checks access at each HTTP hop.
 
@@ -559,6 +577,7 @@ The size probes below supply each replacement as an opaque input instead.
 | HTML and XML packages | 🟢 | [Parser assembly](loading/document/parser/html_parser/src/document_parser.rs) selects the provided children by MIME. [Link maps](#isolated-html-and-xml-links) isolate the two implementations. |
 | XML instance | 🟢 | [Document tests](loader/src/document_loader/loading_tests.rs) reject SVG without XML and retry a rejected creation on the same selected instance with a new document. |
 | Page decoder and document images | 🟢 | The [Page observer](../browser/browser/src/page/layout_output_tests/loader_assembly.rs) selects a codec once and sees its error in the child. [Assembly tests](loader/src/fetch/tests.rs) cover cross-document isolation, rejected fonts and detach. The [video test](decode/loader_decode/src/lib.rs) checks the supplied provider. |
+| URL loader contract and default | 🟢 | The [supplied loader test](network/loader_network_base/src/stream.rs) covers cancellation, wake delivery, bounded chunks and one EOF. [Default loader tests](network/loader_network/tests/url_loader.rs) use the same contracts across schemes. |
 | Fetch contract and default | 🟢 | `loader_three_doors` keeps the default out of the document packages and loading engine. [Fetcher tests](fetch/loader_fetch/src/engine.rs) cover preload promotion, last-client withdrawal, retry and a reentrant POST during cancellation. |
 | Fetch → independent decoder | 🟢 | [Fetch tests](fetch/loader_fetch/src/engine.rs) use a [separate decoder](fetch/loader_fetch/src/engine/tests/decoder.rs) for ids 1, 9 and 10 through cancellation and document replacement. Its last reference dies with the second fetcher. `loader_three_doors` rejects a direct dependency on the default decoder in either production or tests. |
 | DOM, history, scroll, lifecycle and resource IDs | ⚪ | These are live owner aliases or identity values. Consumers must see the same state within a document. |
@@ -630,6 +649,25 @@ by the caller and their sizes are excluded.
 The default uses the same probe and dependencies as the previous
 [HTML and XML default](#isolated-html-and-xml-links). Splitting Fetch
 adds 468 raw bytes and removes 105 optimized and 279 compressed bytes.
+
+### URL loader package links
+
+The frame probe keeps the same fetch, decode and parser engines. The
+first row supplies the URL transport at the frame boundary, as in the
+previous default fetch probe. The second constructs `DefaultURLLoader`
+with the standard options. These are isolated links. The default HTTP
+backend in this Wasm configuration is offline.
+
+| URL transport | Raw | Optimized | Brotli |
+|---|---:|---:|---:|
+| Supplied | 2,452,889 | 2,053,296 | 651,207 |
+| Built-in dispatcher | 2,553,170 | 2,133,568 | 675,467 |
+
+All 34 frame methods remain. The supplied link omits `DefaultURLLoader`,
+`HTTPURLLoad`, `MemoryURLs` and `DecodeDataURL`. Some shared generic code
+is still emitted from the network library. The size of the supplied
+implementation is excluded. The supplied probe grows by 51 compressed
+bytes over the preceding default fetch link.
 
 ### Isolated script task and pipeline links
 

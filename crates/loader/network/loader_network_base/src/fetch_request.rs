@@ -63,7 +63,7 @@ impl FetchOrigin {
     }
     pub fn IsSameOrigin(&self, url: &str) -> bool {
         matches!(self, Self::Tuple { .. })
-            && crate::http_transport::IsSameOrigin(&self.Serialize(), url)
+            && crate::IsSameOrigin(&self.Serialize(), url)
     }
 }
 /// FetchUtils::FetchKeepAliveRequestState, fetch_utils.h:32-37.
@@ -149,7 +149,7 @@ pub struct NetworkFetchOptions {
     pub upgrade_if_insecure: bool,
     pub requestor_origin: FetchOrigin,
     pub storage_key: Option<Arc<weborigin::security::StorageKey>>,
-    pub preflight_cache_mode: crate::cors::PreflightCacheMode,
+    pub preflight_cache_mode: PreflightCacheMode,
     pub world: CSPWorld,
     pub context: CSPRequestContext,
     pub policy: Arc<dyn CSPRequestPolicy>,
@@ -163,7 +163,7 @@ pub struct NetworkFetchOptions {
     pub mixed_content_effects: Arc<Mutex<Vec<crate::fetch_policy::RawMixedContentEffect>>>,
     pub local_network_access_effects:
         Arc<Mutex<Vec<crate::fetch_policy::RawLocalNetworkAccessEffect>>>,
-    pub policy_effect_wake: Option<crate::http_transport::HTTPWakeCallback>,
+    pub policy_effect_wake: Option<crate::URLWakeCallback>,
 }
 impl NetworkFetchOptions {
     /// Run the same CSP check for local URL loaders and HTTP hops.
@@ -209,7 +209,7 @@ impl NetworkFetchOptions {
 
     /// These clients use the script transport. Other resources have already
     /// passed the document fetcher's initial policy checks.
-    pub(crate) fn IsScriptRequest(&self) -> bool {
+    pub fn IsScriptRequest(&self) -> bool {
         matches!(
             self.context,
             CSPRequestContext::Fetch
@@ -232,5 +232,23 @@ impl std::fmt::Debug for NetworkFetchOptions {
             .field("world", &self.world)
             .field("context", &self.context)
             .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PreflightCacheMode {
+    #[default]
+    Default,
+    Refresh,
+    NoStore,
+}
+
+impl PreflightCacheMode {
+    pub fn FromRequestCache(cache: &str) -> Self {
+        match cache {
+            "no-store" => Self::NoStore,
+            "reload" | "no-cache" => Self::Refresh,
+            _ => Self::Default,
+        }
     }
 }

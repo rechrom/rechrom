@@ -1,9 +1,9 @@
 use crate::xhr_transport::xml_http_request_transport::*;
-pub use loader_network::http_transport::HTTPStreamEvent;
-use loader_network::http_transport::{
+pub use crate::http_transport::HTTPStreamEvent;
+use crate::http_transport::{
     HTTPRequestOperation, HTTPRequestTransport, HTTPTransportOptions, StartHTTPRequest,
 };
-use loader_network::{cors, FetchCredentialsMode, FetchMode, FetchOrigin, FetchRedirectMode};
+use crate::{cors, FetchCredentialsMode, FetchMode, FetchOrigin, FetchRedirectMode};
 use std::io;
 use weborigin::content_security_policy::CSPRequestContext;
 
@@ -11,8 +11,8 @@ use weborigin::content_security_policy::CSPRequestContext;
 // ResponseFilter applies the script-visible CORS projection. The observer
 // borrows each chunk, and never owns a network operation.
 pub enum TransferEvent<'a> {
-    Response(&'a loader_network::http_transport::HTTPResponseData),
-    Stream(&'a loader_network::http_transport::HTTPStreamEvent),
+    Response(&'a crate::http_transport::HTTPResponseData),
+    Stream(&'a crate::http_transport::HTTPStreamEvent),
     Failed(&'a io::Error),
     Canceled,
 }
@@ -163,7 +163,7 @@ impl XMLHttpRequestOperation for Operation {
     }
     /// The HTTP request's completion wake (HTTPRequestOperation::
     /// SetWakeCallback replays it when the request is already ready).
-    fn SetWakeCallback(&mut self, callback: loader_network::URLWakeCallback) {
+    fn SetWakeCallback(&mut self, callback: crate::URLWakeCallback) {
         self.request.SetWakeCallback(callback);
     }
 }
@@ -186,12 +186,12 @@ pub fn StartHTTPXMLHttpRequest(
 /// XMLHttpStreamOperation.
 struct StreamOperation {
     callback: Option<TransferCallback>,
-    stream: Box<dyn loader_network::http_transport::HTTPStreamOperation>,
+    stream: Box<dyn crate::http_transport::HTTPStreamOperation>,
 }
 
 impl XMLHttpStreamOperation for StreamOperation {
     fn Poll(&mut self, max_bytes: usize) -> io::Result<Option<XMLHttpStreamEvent>> {
-        use loader_network::http_transport::HTTPStreamEvent;
+        use crate::http_transport::HTTPStreamEvent;
         let result = report(&mut self.callback, self.stream.Poll(max_bytes))?;
         if let (Some(callback), Some(event)) = (&mut self.callback, &result) {
             callback(TransferEvent::Stream(event));
@@ -213,7 +213,7 @@ impl XMLHttpStreamOperation for StreamOperation {
             HTTPStreamEvent::Finished(..) => XMLHttpStreamEvent::Finished,
         }))
     }
-    fn SetWakeCallback(&mut self, callback: loader_network::URLWakeCallback) {
+    fn SetWakeCallback(&mut self, callback: crate::URLWakeCallback) {
         self.stream.SetWakeCallback(callback);
     }
 }
@@ -226,7 +226,7 @@ struct Transport {
     options: HTTPTransportOptions,
     /// The options' cookie store, shared with every transport built from
     /// the same options.
-    cookie_store: Option<std::sync::Arc<loader_network::cookies::CookieMonster>>,
+    cookie_store: Option<std::sync::Arc<crate::cookies::CookieMonster>>,
 }
 // cpp: xhr_transport/http_xml_http_request.cc:39-59
 impl XMLHttpRequestTransport for Transport {
@@ -242,10 +242,10 @@ impl XMLHttpRequestTransport for Transport {
             filter: ResponseFilter::ForScript(request),
         }))
     }
-    fn RestrictedCookieManager(&self) -> Option<loader_network::cookies::RestrictedCookieManager> {
+    fn RestrictedCookieManager(&self) -> Option<crate::cookies::RestrictedCookieManager> {
         self.cookie_store
             .clone()
-            .map(loader_network::cookies::RestrictedCookieManager::new)
+            .map(crate::cookies::RestrictedCookieManager::new)
     }
     fn StartStream(
         &mut self,
@@ -259,9 +259,9 @@ impl XMLHttpRequestTransport for Transport {
     }
     fn StartWebSocket(
         &mut self,
-        request: loader_network::websocket::WebSocketRequest,
-    ) -> io::Result<loader_network::websocket::WebSocketChannel> {
-        loader_network::websocket::StartWebSocket(request, &self.options)
+        request: crate::websocket::WebSocketRequest,
+    ) -> io::Result<crate::websocket::WebSocketChannel> {
+        crate::websocket::StartWebSocket(request, &self.options)
     }
 }
 
@@ -321,7 +321,7 @@ mod tests {
             socket.write_all(b"HTTP/1.1 201 Created\r\nContent-Type: application/octet-stream\r\nContent-Length: 3\r\nConnection: close\r\n\r\n\0\xffx").unwrap();
         });
         let options = HTTPTransportOptions {
-            backend: loader_network::http_transport::NetworkTransport::pooled(
+            backend: crate::http_transport::NetworkTransport::pooled(
                 std::sync::Arc::new(platform_http::Sockets),
             ),
             timeout_ms: 3000,

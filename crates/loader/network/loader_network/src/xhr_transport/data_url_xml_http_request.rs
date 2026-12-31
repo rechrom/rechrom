@@ -23,7 +23,7 @@ pub fn IsDataURL(url: &str) -> bool {
 /// body; the URL list is the request URL alone (a data: load never
 /// redirects).
 pub fn DataURLXMLHttpResponse(request: &XMLHttpRequestData) -> io::Result<XMLHttpResponseData> {
-    let response = loader_network::BuildDataURLResponse(
+    let response = crate::BuildDataURLResponse(
         &request.url,
         &request.method,
         MAX_DATA_URL_RESPONSE_BYTES,

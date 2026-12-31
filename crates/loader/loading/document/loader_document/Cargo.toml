@@ -9,6 +9,6 @@ dom = { path = "../../../../dom/dom" }
 loader_parser_base = { path = "../parser/loader_parser_base" }
 loader_document_base = { path = "../loader_document_base" }
 loader_fetch_base = { path = "../../../fetch/loader_fetch_base" }
-loader_network = { path = "../../../loader_network" }
+loader_network_base = { path = "../../../network/loader_network_base" }
 navigation_history = { path = "../../../../base/navigation_history" }
 url = "2"

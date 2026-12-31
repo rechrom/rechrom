@@ -6,7 +6,7 @@ use weborigin::content_security_policy::{
     CSPCheckHeaderType, CSPRedirectStatus, CSPReportingDisposition, CSPRequest,
 };
 use std::sync::Arc;
-use loader_network::{FetchKeepaliveRequestState, FetchMode, URLRequest};
+use loader_network_base::{FetchKeepaliveRequestState, FetchMode, URLRequest};
 
 /// Source Resource object identity/status, not a URL callback or image client.
 pub struct RawResource {
@@ -108,7 +108,7 @@ impl ResourceFetchContext {
                             wake();
                         }
                     }
-                }) as loader_network::URLWakeCallback
+                }) as loader_network_base::URLWakeCallback
             });
         }
         let Some(fetch) = request.fetch.as_ref() else {
@@ -151,7 +151,7 @@ impl ResourceFetchContext {
         if kind == RawRequestKind::TextTrack
             && (fetch.keepalive
                 || !matches!(fetch.mode, FetchMode::SameOrigin | FetchMode::Cors)
-                || request.destination != loader_network::RequestDestination::kTrack
+                || request.destination != loader_network_base::RequestDestination::kTrack
                 || fetch.context != weborigin::content_security_policy::CSPRequestContext::Track)
         {
             return Err(RawResource::FailedWithRequest(
@@ -162,7 +162,7 @@ impl ResourceFetchContext {
         let prepared = fetch.policy.PrepareRequestURL(&request.url);
         request.url = prepared.url;
         request.upgrade_if_insecure |= prepared.upgrade_if_insecure;
-        let mixed = loader_network::fetch_policy::CheckRawMixedContent(
+        let mixed = loader_network_base::fetch_policy::CheckRawMixedContent(
             fetch.security.as_ref(),
             fetch.policy.as_ref(),
             &request.url,

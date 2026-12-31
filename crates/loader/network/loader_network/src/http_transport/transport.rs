@@ -28,28 +28,7 @@ pub enum HTTPRequestPriority {
     VeryHigh = 2,
 }
 
-/// One redirect the network service followed inside a request:
-/// net::RedirectInfo (net/url_request/redirect_info.h, computed by
-/// RedirectInfo::ComputeRedirectInfo) with the redirect response's request
-/// URL. A navigation's commit carries the chain (CommitNavigationParams::
-/// redirects, WebNavigationParams::RedirectInfo) and its DocumentLoader
-/// replays it in DocumentLoader::HandleRedirect (document_loader.cc:
-/// 1571-1608, 2147-2149); a fetch() response's URL list ends with each
-/// `new_url` (FetchManager::Loader's url_list_).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RedirectInfo {
-    /// Arrival of the redirect response, before following the new URL.
-    pub headers_end: Option<Instant>,
-    /// The redirect response's status code (301, 302, 303, 307 or 308).
-    pub status_code: i64,
-    /// The redirect response's CurrentRequestUrl(): the URL redirected from.
-    pub url_before_redirect: String,
-    pub new_url: String,
-    /// RedirectInfo::new_method (redirect_info.cc ComputeMethod).
-    pub new_method: String,
-    /// RedirectInfo::new_referrer after the redirect's referrer policy.
-    pub new_referrer: String,
-}
+pub use loader_network_base::RedirectInfo;
 
 // cpp: http_transport/http_request.h:20-25
 #[derive(Clone, Debug, Default)]

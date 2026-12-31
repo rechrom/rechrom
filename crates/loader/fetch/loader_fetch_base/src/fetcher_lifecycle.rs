@@ -4,7 +4,7 @@
 use crate::{
     resource_loader::SharedResourceLoad, ResourceFetchContext, ResourceLoadHandle, ResourceLoader,
 };
-use loader_network::URLRequest;
+use loader_network_base::URLRequest;
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -22,7 +22,7 @@ pub enum ResourceLoadEventPolicy {
 }
 impl ResourceLoadEventPolicy {
     pub(crate) fn BlocksLoad(self, request: &URLRequest) -> bool {
-        use loader_network::RequestDestination as D;
+        use loader_network_base::RequestDestination as D;
         // Resource::IsLoadEventBlockingResourceType cc1365-1390. Main
         // document bytes use DocumentLoader, not a subresource loader set.
         self == Self::Regular
@@ -35,7 +35,7 @@ pub trait FetcherCancellableTask {
     fn Cancel(&self);
 }
 pub trait FetcherWakeTask: FetcherCancellableTask {
-    fn WakeCallback(&self) -> loader_network::URLWakeCallback;
+    fn WakeCallback(&self) -> loader_network_base::URLWakeCallback;
 }
 pub trait FetcherTaskRunner {
     /// Register a reusable Page resource task. Its Send+Sync wake merely

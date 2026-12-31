@@ -9,24 +9,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use weborigin::security::StorageKey;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum PreflightCacheMode {
-    #[default]
-    Default,
-    Refresh,
-    NoStore,
-}
-
-impl PreflightCacheMode {
-    pub fn FromRequestCache(cache: &str) -> Self {
-        match cache {
-            "no-store" => Self::NoStore,
-            "reload" | "no-cache" => Self::Refresh,
-            _ => Self::Default,
-        }
-    }
-}
-
 #[derive(Debug)]
 pub(crate) struct PreflightResult {
     credentials: bool,

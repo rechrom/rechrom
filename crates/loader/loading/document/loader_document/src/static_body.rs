@@ -16,8 +16,8 @@ impl StaticDataNavigationBodyLoader {
         }
     }
 }
-impl loader_network::URLStreamOperation for StaticDataNavigationBodyLoader {
-    fn Poll(&mut self, max_bytes: usize) -> std::io::Result<Option<loader_network::URLLoadEvent>> {
+impl loader_network_base::URLStreamOperation for StaticDataNavigationBodyLoader {
+    fn Poll(&mut self, max_bytes: usize) -> std::io::Result<Option<loader_network_base::URLLoadEvent>> {
         if max_bytes == 0 {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
@@ -28,11 +28,11 @@ impl loader_network::URLStreamOperation for StaticDataNavigationBodyLoader {
             let end = self.offset.saturating_add(max_bytes).min(self.bytes.len());
             let data = self.bytes[self.offset..end].to_vec();
             self.offset = end;
-            return Ok(Some(loader_network::URLLoadEvent::Data(data)));
+            return Ok(Some(loader_network_base::URLLoadEvent::Data(data)));
         }
         if !self.finished {
             self.finished = true;
-            return Ok(Some(loader_network::URLLoadEvent::Finished));
+            return Ok(Some(loader_network_base::URLLoadEvent::Finished));
         }
         Ok(None)
     }

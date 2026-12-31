@@ -1,12 +1,12 @@
 //! ResourceFetcher::StartLoad and HandleLoaderFinish. Chromium
 //! resource_fetcher.cc:2755-2828, 2582-2612 and 2683-2687.
 use crate::{RawResource, ResourceFetcher, ResourceLoadStatus, ResourceLoader};
-use loader_network::{FetchKeepaliveRequestState, URLRequest};
+use loader_network_base::{FetchKeepaliveRequestState, URLRequest};
 
 pub(crate) struct RawLoad {
     pub(crate) loader: ResourceLoader,
     pub(crate) bytes: u32,
-    pub(crate) fetch: loader_network::NetworkFetchOptions,
+    pub(crate) fetch: loader_network_base::NetworkFetchOptions,
 }
 
 impl ResourceFetcher {

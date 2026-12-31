@@ -27,7 +27,8 @@ pub(super) const PACKAGES: &[(&str, &str)] = &[
     ("image_decoders", "image_decoders"),
     ("fetch/loader_fetch_base", "loader_fetch_base"),
     ("fetch/loader_fetch", "loader_fetch"),
-    ("loader_network", "loader_network"),
+    ("network/loader_network_base", "loader_network_base"),
+    ("network/loader_network", "loader_network"),
     ("decode/loader_decode_base", "loader_decode_base"),
     ("decode/loader_decode", "loader_decode"),
 ];
@@ -79,6 +80,10 @@ fn items(module: &str) -> Vec<Item> {
     syn::parse_file(&source).unwrap().items
 }
 
+fn is_loader_contract(name: &str) -> bool {
+    name == "URLLoader" || (name.starts_with('I') && name.ends_with("Engine"))
+}
+
 // The README supplies module paths. Check each against the actual declarations,
 // including new engine traits which have not yet been added to the map.
 #[test]
@@ -96,16 +101,15 @@ fn loader_assembly_matches_modules() {
         all_rust_files(&dir.join(package).join("src"), &mut files);
         for file in files {
             let source = fs::read_to_string(&file).unwrap();
-            if !source.contains("trait") || !source.contains("Engine") {
+            if !source.contains("trait")
+                || !(source.contains("Engine") || source.contains("URLLoader"))
+            {
                 continue;
             }
             for item in syn::parse_file(&source).unwrap().items {
                 let Item::Trait(t) = item else { continue };
                 let name = t.ident.to_string();
-                if matches!(t.vis, Visibility::Public(_))
-                    && name.starts_with('I')
-                    && name.ends_with("Engine")
-                {
+                if matches!(t.vis, Visibility::Public(_)) && is_loader_contract(&name) {
                     assert!(
                         contracts.insert(name.clone(), file.clone()).is_none(),
                         "duplicate {name}"
@@ -119,7 +123,7 @@ fn loader_assembly_matches_modules() {
         .iter()
         .filter_map(|line| line.split_whitespace().last())
     {
-        if name.starts_with('I') && name.ends_with("Engine") && name != "IWebFontEngine" {
+        if is_loader_contract(name) && name != "IWebFontEngine" {
             assert!(
                 contracts.contains_key(name),
                 "missing Loader contract {name}"
@@ -186,6 +190,7 @@ fn check_binding(interface: &str, implementation: &str, entry: &str) {
                 "String",
             ],
         ),
+        "URLLoader" => ("DefaultURLLoader", &["DefaultURLLoaderOptions"]),
         "IDecodeEngine" => ("DecodeEngine", &["DecodeServices"]),
         _ => panic!("register the constructor for {interface}"),
     };

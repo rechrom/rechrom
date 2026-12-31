@@ -26,7 +26,7 @@ use std::{
     io,
     rc::Rc,
 };
-use loader_network::{URLRequest, URLResponseHead, URLWakeCallback};
+use loader_network_base::{URLRequest, URLResponseHead, URLWakeCallback};
 
 /// Stable services supplied by the embedding document. The Loader keeps the
 /// document owner (the parser builds into it, load completion reads it) and

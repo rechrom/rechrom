@@ -6,7 +6,6 @@ mod engine;
 mod fetcher_lifecycle;
 mod raw_resource;
 mod text_track_resource;
-pub mod xhr_transport;
 
 pub use engine::ResourceFetcher;
 use loader_fetch_base::{
