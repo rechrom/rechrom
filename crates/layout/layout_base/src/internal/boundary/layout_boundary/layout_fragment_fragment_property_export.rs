@@ -223,6 +223,7 @@ pub(super) fn ExportProperties(
     object: *const LayoutObject,
     fragment_data: *mut FragmentData,
     effective_style: *const StyleComputedStyle,
+    variant: crate::internal::style_variant::StyleVariant,
 ) -> PaintProperties {
     let mut output = PaintProperties::default();
     if object.is_null() {
@@ -244,6 +245,7 @@ pub(super) fn ExportProperties(
         // cpp: core/paint/text_combine_painter.cc:35-48
         let parent = text_combine.Parent();
         let parent_style = unsafe { &*parent }.StyleRef();
+        output.BindStyleVariant(None);
         output.BindSourceStyle(parent_style);
         output.writing_mode = PublicWritingMode(parent_style.GetWritingMode());
     }
@@ -267,6 +269,7 @@ pub(super) fn ExportProperties(
     // MaskLayers) when they need them. Chromium likewise resolves the
     // ::selection painting style and the SVG decorating-ancestor style
     // (text_painter.cc:743-787) while painting.
+    output.BindStyleVariant(Some(variant));
     output.BindSourceStyle(layout_style);
     output.border = style_facts.border;
     output.padding = style_facts.padding;

@@ -11,6 +11,7 @@
 #![allow(non_snake_case)]
 
 use super::*;
+use crate::internal::style_variant::StyleVariant;
 
 /// Store a payload field only when its value changes. The payload is shared
 /// copy-on-write with the previous publication, so an identical store would
@@ -69,6 +70,7 @@ pub(super) fn ReadyPrePaintInvalidation(object: *const LayoutObject) -> PrePaint
 fn RetainedProjectionIsCurrent(
     object: *const LayoutObject,
     effective_style: *const StyleComputedStyle,
+    variant: StyleVariant,
     invalidation: PrePaintInvalidation,
     output: &FragmentPaintData,
 ) -> bool {
@@ -80,8 +82,8 @@ fn RetainedProjectionIsCurrent(
     } else {
         effective_style
     };
-    let bound_to_expected = output.paint.IsSourceStyle(expected)
-        || (output.paint.IsSourceStyle(std::ptr::null())
+    let bound_to_expected = output.paint.IsSourceStyle(expected, variant)
+        || (output.paint.IsSourceStyle(std::ptr::null(), variant)
             && !foundation::IsManagedLayoutAddress(expected));
     bound_to_expected && !invalidation.own() && !invalidation.descendants()
 }
@@ -93,17 +95,20 @@ fn InitializeProperties(
     object: *const LayoutObject,
     fragment_data: *mut crate::fragment_data::FragmentData,
     effective_style: *const StyleComputedStyle,
+    variant: StyleVariant,
     retained: bool,
     output: &mut FragmentPaintData,
 ) -> bool {
     // The single readiness step of this binding; binding the properties
     // below reads no dirty bit.
     let invalidation = ReadyPrePaintInvalidation(object);
-    if retained && RetainedProjectionIsCurrent(object, effective_style, invalidation, output) {
+    if retained
+        && RetainedProjectionIsCurrent(object, effective_style, variant, invalidation, output)
+    {
         output.pre_paint_invalidation = invalidation;
         return true;
     }
-    let properties = ExportProperties(object, fragment_data, effective_style);
+    let properties = ExportProperties(object, fragment_data, effective_style, variant);
     // The binding recorded this slot's resident owner; a fresh payload keeps it.
     let resident_owner = output.resident_owner;
     *output = FragmentPaintData::new_in(properties, allocator);
@@ -214,7 +219,8 @@ pub(crate) fn InitializePhysicalFragmentPaintData(
     display_item_fragment: Option<u32>,
 ) {
     let object = fragment.GetLayoutObject();
-    let effective_style = if fragment.UsesFirstLineStyle() {
+    let variant = fragment.GetStyleVariant();
+    let effective_style = if variant != StyleVariant::kStandard {
         fragment.Style() as *const StyleComputedStyle
     } else {
         std::ptr::null()
@@ -229,6 +235,7 @@ pub(crate) fn InitializePhysicalFragmentPaintData(
         object,
         fragment_data,
         effective_style,
+        variant,
         retained,
         output,
     );
@@ -273,7 +280,8 @@ pub(crate) fn InitializeInlineItemPaintData(
 ) {
     let item = &items.Items()[index];
     let object = item.GetLayoutObject();
-    let effective_style = if item.UsesFirstLineStyle() {
+    let variant = item.GetStyleVariant();
+    let effective_style = if variant != StyleVariant::kStandard {
         if item.Type() == ItemType::kLine && !object.is_null() {
             unsafe { &*object }.FirstLineStyleRef() as *const StyleComputedStyle
         } else {
@@ -287,6 +295,7 @@ pub(crate) fn InitializeInlineItemPaintData(
         object,
         std::ptr::null_mut(),
         effective_style,
+        variant,
         retained,
         output,
     );

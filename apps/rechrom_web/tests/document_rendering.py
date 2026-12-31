@@ -92,6 +92,29 @@ window.addEventListener('load', () => {
   image.src = '/preload.png';
 });
 </script>"""
+# Border and mask images must use the current style even when the same
+# physical fragments survive every frame. Keep unrelated layout changes out.
+REPAINT = """<!doctype html>
+<style>
+body { margin:0 }
+div { position:absolute; top:24px; box-sizing:border-box; width:160px; height:100px }
+#box { left:24px; border:12px solid red }
+#mask { left:208px; background:blue }
+.a #box { border-image:linear-gradient(red, red) 8; background:red }
+.b #box { border-image:linear-gradient(lime, lime) 8; background:blue }
+.a #mask { -webkit-mask-box-image:linear-gradient(90deg, black 50%, transparent 50%) 0 fill }
+.b #mask { -webkit-mask-box-image:linear-gradient(90deg, transparent 50%, black 50%) 0 fill }
+</style>
+<body class=a><div id=box></div><div id=mask></div>
+<script>
+let frame = 0;
+function repaint() {
+  document.body.className = ++frame % 2 ? 'a' : 'b';
+  if (frame < 20) requestAnimationFrame(repaint);
+  else requestAnimationFrame(() => fetch('/repainted'));
+}
+requestAnimationFrame(repaint);
+</script>"""
 BLUE = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGPkijrBwMDAxMDAwMDAAAANfAEwmu8nswAAAABJRU5ErkJggg=="
 
 
@@ -104,6 +127,8 @@ def check(browser, host):
         requests.append(url)
         if url == ORIGIN + "/":
             route.fulfill(content_type="text/html", body=PAGE)
+        elif url == ORIGIN + "/repaint":
+            route.fulfill(content_type="text/html", body=REPAINT)
         elif url.endswith(".png"):
             route.fulfill(content_type="image/png", body=base64.b64decode(BLUE))
         else:
@@ -120,6 +145,8 @@ def check(browser, host):
                     requests.push(url);
                     if (url === 'https://render.test/')
                         return new Response(window.html, {headers:{'Content-Type':'text/html'}});
+                    if (url === 'https://render.test/repaint')
+                        return new Response(window.repaint, {headers:{'Content-Type':'text/html'}});
                     if (url.endsWith('/poster.png'))
                         await new Promise(resolve => window.deliverPoster = resolve);
                     if (url.endsWith('.png'))
@@ -134,6 +161,7 @@ def check(browser, host):
             """))
             page.add_init_script(f"""
                 window.html = {json.dumps(PAGE)};
+                window.repaint = {json.dumps(REPAINT)};
                 window.png = Uint8Array.from(atob({json.dumps(BLUE)}), c => c.charCodeAt(0));
             """)
             page.goto(host)
@@ -172,7 +200,19 @@ def check(browser, host):
         else:
             with page.expect_request("**/badge.png"):
                 page.mouse.click(100, 30)
-        return metrics
+        if host:
+            page.evaluate("instance.navigate('https://render.test/repaint')")
+            page.wait_for_function("requests.includes('https://render.test/repainted')")
+            # The new fill confirms the guest has presented the final frame.
+            page.wait_for_function("""() => document.querySelector('canvas').getContext('2d')
+                .getImageData(50, 136, 1, 1).data.slice(0, 3).join() === '0,0,255'""")
+        else:
+            with page.expect_request("**/repainted"):
+                page.goto(ORIGIN + "/repaint")
+        # Chromium captures both surfaces at device scale 1. Skip the Web
+        # build's 86px toolbar to compare the complete painted boxes.
+        clip = dict(x=24, y=24 + (86 if host else 0), width=344, height=100)
+        return metrics, page.screenshot(clip=clip)
     finally:
         page.close()
 
@@ -180,8 +220,10 @@ def check(browser, host):
 if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM"))
-        reference = check(browser, None)
-        actual = check(browser, sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8080/")
+        reference, expected_boxes = check(browser, None)
+        host = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8080/"
+        actual, boxes = check(browser, host)
         assert actual == reference, (actual, reference)
+        assert boxes == expected_boxes, "Retained border or mask image differs from Chromium"
         print("Image requests and presentation match Chromium", actual)
         browser.close()
