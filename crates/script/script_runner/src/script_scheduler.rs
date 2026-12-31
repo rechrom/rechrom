@@ -161,6 +161,7 @@ struct ParserResources {
     scripting: bool,
     preloads: document_resources::preload::Preloads,
     preload_csp_seen: bool,
+    script_preloads: Vec<(ClassicPendingScript, String)>,
     // HTMLImageElement::InsertedInto schedules ImageLoader::UpdateFromElement.
     // The parser temporarily owns the Document arena, so retain only element
     // identities here and attach the authoritative loaders as soon as that
@@ -169,6 +170,29 @@ struct ParserResources {
 }
 
 impl ParserResources {
+    fn StartScriptPreload(&mut self, document: &Document, element: usize) {
+        if !self.scripting || self.preload_csp_seen {
+            return;
+        }
+        let Some((resource, url)) = document_resources::preload::StartParserScriptPreload(
+            document,
+            element,
+            &self.resources,
+            &*self.render_blocking_media_matches,
+        ) else {
+            return;
+        };
+        if resource.Status() != loader::document_loader::ResourceLoadStatus::kLoading
+            || self.script_preloads.iter().any(|(pending, _)| {
+                pending.resource.Identity() == resource.Identity()
+            })
+        {
+            return;
+        }
+        let encoding = document.EncodingName();
+        self.script_preloads.push((ClassicPendingScript { resource, encoding }, url));
+    }
+
     fn ParseStyleSheet(&self, css: &str, base: &str) -> cssom::CSSStyleSheet {
         style::mutation::ParseCSSWithBaseIn(css, base, &self.style_sheet_allocators)
     }
@@ -384,6 +408,9 @@ impl HTMLParserHost for ParserHost {
                     page.SetBaseURL(change.value);
                 }
             }
+        }
+        if phase == ParserElementPhase::kInserted && document.Node(element).IsHTMLElement("link") {
+            self.0.borrow_mut().StartScriptPreload(document, element);
         }
         // Source snapshots the style text at children-finished, before later
         // scripts can mutate/remove it while preceding CSS is still pending.
@@ -818,6 +845,7 @@ impl ScriptScheduler {
                 scripting: true,
                 preloads: Default::default(),
                 preload_csp_seen: false,
+                script_preloads: Vec::new(),
                 parser_image_loaders: Vec::new(),
             })),
             script_resources: HashMap::new(),
@@ -1173,7 +1201,9 @@ impl ScriptScheduler {
             ));
         }
         let pending = self.script_resources.remove(&script.node_id).unwrap();
-        pending.TakeSource(|| ResolveUrl(&self.resources.borrow().base_url, &descriptor.src))
+        pending.ConsumeSource(&self.started_scripts, || {
+            ResolveUrl(&self.resources.borrow().base_url, &descriptor.src)
+        })
     }
     // cpp: browser/browser.cc:1321-1354
     pub fn FinishStyleSheets(
@@ -1639,6 +1669,13 @@ impl ScriptScheduler {
             client.DidReportScriptError(&error);
         }
         self.ReportHostErrors(client);
+        if kind == LifecycleEventType::kLoad {
+            // Drop only speculative compiler ownership, never an adopted
+            // PendingScript. The fetcher's ordinary response cache remains.
+            self.resources.borrow_mut().script_preloads.clear();
+            self.started_scripts.borrow_mut().preloads.clear();
+            runtime.ClearUnusedClassicPreloads(realm);
+        }
         client.DidDispatchLifecycleEvent(kind.EventTypeName());
     }
     pub fn BeginDocumentLoader(
@@ -1671,6 +1708,7 @@ impl ScriptScheduler {
             self.PumpModules(runtime, realm, 16);
         }
         self.resources.borrow_mut().preloads.Poll();
+        self.PollScriptPreloads(runtime, realm);
         PollParserStyleSheets(&self.resources, &self.document, None, client)?;
         let mut arena = ParserArena::Take(self.document.clone());
         let mut host = ParserHost(self.resources.clone());
@@ -1745,6 +1783,24 @@ impl ScriptScheduler {
         PollParserStyleSheets(&self.resources, &self.document, None, client)?;
         Ok(progress)
     }
+    // ScriptResource::ResponseBodyReceived (script_resource.cc:463-491).
+    // Our worker accepts complete decoded sources. Start it at resource
+    // completion, without creating a script element, blocker or execution task.
+    fn PollScriptPreloads(&self, runtime: &mut dyn JavaScriptRuntime, realm: &JavaScriptRealm) {
+        let ready = {
+            let mut resources = self.resources.borrow_mut();
+            resources.script_preloads.extract_if(.., |(pending, _)| pending.resource.Poll())
+                .collect::<Vec<_>>()
+        };
+        for (pending, url) in ready {
+            let key = (pending.resource.Identity(), pending.encoding);
+            if let Ok((source, name)) = pending.TakeSource(|| Ok(url)) {
+                runtime.PreloadClassicScript(realm, &source, &name);
+                self.started_scripts.borrow_mut().preloads.insert(key, (source, name));
+            }
+        }
+    }
+
     pub fn PumpModules(
         &self,
         runtime: &mut dyn JavaScriptRuntime,
@@ -1797,6 +1853,7 @@ impl ScriptScheduler {
         realm: &JavaScriptRealm,
         client: &mut dyn ScriptLoadClient,
     ) -> io::Result<bool> {
+        self.PollScriptPreloads(runtime, realm);
         let parser_detached = self
             .document
             .borrow()
@@ -2149,6 +2206,7 @@ impl ParserResourceDiscovery {
                 scripting: false,
                 preloads: Default::default(),
                 preload_csp_seen: false,
+                script_preloads: Vec::new(),
                 parser_image_loaders: Vec::new(),
             })),
             import_map: HashMap::new(),

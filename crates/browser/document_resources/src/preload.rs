@@ -30,6 +30,65 @@ pub fn AcceptedBase(document_url: &str, spelling: &str) -> Option<String> {
     (!matches!(parsed.scheme(), "data" | "javascript")).then_some(resolved)
 }
 
+/// LinkLoader::LoadLink and PreloadHelper::PreloadIfNeeded
+/// (link_loader.cc:111-143, preload_helper.cc:420-555,1101-1124).
+/// The connected element has the actual base URL, media environment and
+/// policy. This does not enable speculative scanning past a CSP boundary.
+pub fn StartParserScriptPreload(
+    document: &dom::Document,
+    node: usize,
+    engine: &ResourceFetcher,
+    media_matches: &dyn Fn(&str) -> bool,
+) -> Option<(ResourceLoader, String)> {
+    let link = document.Node(node);
+    let attr = |name| link.FindAttribute(name).map_or("", |a| a.value.as_str());
+    if !attr("as").eq_ignore_ascii_case("script")
+        || !attr("rel").split_ascii_whitespace().any(|r| r.eq_ignore_ascii_case("preload"))
+        || attr("rel").split_ascii_whitespace().any(|r| r.eq_ignore_ascii_case("expect"))
+        || link.FindAttribute("crossorigin").is_some()
+        || !attr("integrity").is_empty()
+        || (!attr("media").is_empty() && !media_matches(attr("media")))
+    {
+        return None;
+    }
+    let mime = Trim(attr("type").split(';').next().unwrap_or("")).to_ascii_lowercase();
+    if !matches!(mime.as_str(), "" | "text/javascript" | "application/javascript"
+        | "text/ecmascript" | "application/ecmascript") {
+        return None;
+    }
+    let href = Trim(attr("href"));
+    if href.is_empty() || href.starts_with('#') {
+        return None;
+    }
+    let url = document.BaseURL().CompleteURL(href)?;
+    // The classic consumer currently has only a default-mode request.
+    // Leave other origins, integrity and credentials modes to that consumer.
+    if !matches!(url.scheme(), "http" | "https")
+        || !document.SecurityContext().CanRequest(url.as_str())
+    {
+        return None;
+    }
+    let nonce = attr("nonce");
+    // ContentSecurityPolicy::IsNonceableElement (content_security_policy.cc:
+    // 225-262). Do not accept a nonce from ambiguous markup.
+    if !nonce.is_empty() && link.Attributes().iter().any(|a| {
+        [&a.local_name, &a.value].iter().any(|s| s.contains('<'))
+    }) {
+        return None;
+    }
+    if !document.ContentSecurityPolicy().AllowsScriptPreload(&url, nonce) {
+        return None;
+    }
+    let url = url.to_string();
+    let resource = engine.StartWithLoadEventPolicy(URLRequest {
+        url: url.clone(),
+        destination: RequestDestination::kScript,
+        referrer_policy: ReferrerPolicy::FromString(attr("referrerpolicy")),
+        ..Default::default()
+    }, loader::fetch::ResourceLoadEventPolicy::LinkPreload);
+    Some((resource, url))
+}
+
 impl Preloads {
     pub fn Poll(&mut self) {
         self.pending.retain_mut(|load| !load.Poll());

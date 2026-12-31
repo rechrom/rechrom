@@ -1703,6 +1703,15 @@ pub trait JavaScriptRuntime {
     ) -> bool {
         self.PrepareClassicScript(realm, source, source_name)
     }
+    /// Speculative compilation owns no execution or readiness task. The
+    /// ordinary external script request must claim the exact source later.
+    fn PreloadClassicScript(
+        &mut self,
+        _realm: &JavaScriptRealm,
+        _source: &Arc<String>,
+        _source_name: &str,
+    ) {}
+    fn ClearUnusedClassicPreloads(&mut self, _realm: &JavaScriptRealm) {}
     /// Trusted embedder initialization only; page-provided source uses Evaluate.
     fn EvaluateBootstrap(
         &mut self,

@@ -30,6 +30,18 @@ impl ClassicPendingScript {
         tree.EncodingName()
     }
 
+    pub fn ConsumeSource(
+        self,
+        started: &crate::dynamic_scripts::StartedScripts,
+        fallback_url: impl FnOnce() -> io::Result<String>,
+    ) -> io::Result<ClassicSource> {
+        let key = (self.resource.Identity(), self.encoding);
+        if let Some(source) = started.borrow_mut().preloads.remove(&key) {
+            return Ok(source);
+        }
+        self.TakeSource(fallback_url)
+    }
+
     // platform/loader/fetch/resource.cc:658-660 and
     // core/loader/resource/script_resource.cc:548-552. The response can
     // override the fetch encoding, and the resource decoder handles BOMs.

@@ -1,0 +1,85 @@
+"""A parser pause must not delay link preloads or let them execute early."""
+
+import argparse
+import os
+
+from playwright.sync_api import sync_playwright
+
+
+HTML = """<!doctype html><title>Before</title><base href="/assets/">
+<link rel="preload" as="script" href="first.js" nonce="YWJj">
+<link rel="preload" as="script" href="first.js" nonce="YWJj">
+<link rel="preload" as="script" href="unused.js" nonce="YWJj">
+<link rel="preload" as="script" href="dynamic.js" nonce="YWJj">
+<link rel="preload" as="script" href="denied.js" nonce="wrong">
+<link rel="preload" as="script" href="print.js" media="print" nonce="YWJj">
+<script nonce="YWJj" src="gate.js"></script>
+<script nonce="YWJj" src="first.js"></script>
+<script nonce="YWJj">
+  const script = document.createElement('script');
+  script.src = 'dynamic.js';
+  script.setAttribute('nonce', 'YWJj');
+  document.head.appendChild(script);
+</script>"""
+
+
+def check(browser, url):
+    page = browser.new_page()
+    page.route(url, lambda route: route.fulfill(
+        headers={"Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp"},
+        content_type="text/html", body="<canvas></canvas>",
+    ))
+    page.goto(url)
+    page.evaluate("""async html => {
+        const {createBrowser} = await import('/rechrom/rechrom.js');
+        window.requests = [];
+        window.errors = [];
+        window.app = await createBrowser({
+            canvas: document.querySelector('canvas'),
+            url: 'https://fixture.test/start', mainThreadPolicy: 'shared',
+            onError: error => errors.push(String(error)),
+            transport: {async start({url}) {
+                const {pathname, search} = new URL(url);
+                if (pathname === '/start') return new Response(html, {headers: {
+                    'Content-Type': 'text/html',
+                    'Content-Security-Policy': "script-src 'nonce-YWJj' 'strict-dynamic'"
+                }});
+                if (pathname === '/report') {
+                    window.result = decodeURIComponent(search.slice(1));
+                    return new Response('ok');
+                }
+                if (!pathname.endsWith('.js')) return new Response('', {status: 404});
+                requests.push(pathname);
+                if (pathname === '/assets/gate.js') {
+                    await new Promise(done => { window.release = done; });
+                }
+                const name = pathname.split('/').pop().slice(0, -3);
+                let source = "document.title += ' " + name + "';";
+                if (name === 'dynamic') source += "fetch('/report?' + encodeURIComponent(document.title));";
+                return new Response(source, {headers: {'Content-Type': 'text/javascript'}});
+            }}
+        });
+    }""", HTML)
+    try:
+        expected = sorted(f"/assets/{name}.js" for name in ["gate", "first", "dynamic", "unused"])
+        page.wait_for_function("window.release && requests.length >= 4", timeout=15000)
+        assert sorted(page.evaluate("requests")) == expected
+        page.evaluate("window.release()")
+        page.wait_for_function("window.result || errors.length", timeout=15000)
+        assert not page.evaluate("errors")
+        assert page.evaluate("result") == "Before gate first dynamic"
+        assert sorted(page.evaluate("requests")) == expected
+    finally:
+        page.evaluate("app.dispose()")
+        page.close()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("url", nargs="?", default="http://127.0.0.1:8080/")
+    parser.add_argument("--chromium", default=os.environ.get("CHROMIUM"))
+    args = parser.parse_args()
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=args.chromium)
+        check(browser, args.url)
+        browser.close()

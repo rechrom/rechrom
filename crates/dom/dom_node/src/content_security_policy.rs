@@ -191,6 +191,28 @@ impl DocumentContentSecurityPolicy {
             .main
             .is_empty()
     }
+    /// Admission for a parser-inserted classic script link, not permission
+    /// to execute. CSPDirectiveListAllowFromSource (csp_directive_list.cc:
+    /// 1086-1154,697-726) checks the nonce before the URL allowlist.
+    pub fn AllowsScriptPreload(&self, url: &Url, nonce: &str) -> bool {
+        let policies = self.compiled.read().expect("Document CSP owner");
+        policies.main.iter().all(|policy| {
+            if policy.disposition == CSPHeaderType::ReportOnly {
+                return true;
+            }
+            let Some((_, list)) = policy.script_src_elem.as_ref()
+                .or(policy.script_src.as_ref())
+                .or(policy.default_src.as_ref())
+            else {
+                return true;
+            };
+            (!nonce.is_empty() && list.nonces.iter().any(|n| n == nonce))
+                || (!list.allow_dynamic && list_allows(
+                    list, policy.self_source.as_ref(), url, CSPRedirectStatus::NoRedirect,
+                ).0)
+        })
+    }
+
     pub fn BindReportContext(&self, status_code: Option<u16>, referrer: Option<String>) {
         let mut state = self.compiled.write().expect("Document CSP owner");
         state.status_code = status_code;
@@ -1397,6 +1419,21 @@ mod tests {
         );
         owner
     }
+    #[test]
+    fn script_preload_checks_every_enforced_element_policy() {
+        let url = Url::parse("https://example.test/app.js").unwrap();
+        let owner = install(
+            &["script-src 'none'; script-src-elem 'nonce-YWJj' 'strict-dynamic' 'self'", "default-src 'self'"],
+            &["script-src 'none'"],
+        );
+        assert!(owner.AllowsScriptPreload(&url, "YWJj"));
+        assert!(!owner.AllowsScriptPreload(&url, ""));
+        assert!(!owner.AllowsScriptPreload(&url, "wrong"));
+        let other = Url::parse("https://elsewhere.test/app.js").unwrap();
+        assert!(!owner.AllowsScriptPreload(&other, "YWJj"));
+        assert!(!install(&["script-src 'none'"], &[]).AllowsScriptPreload(&url, ""));
+    }
+
     fn request(url: &str) -> CSPRequest<'_> {
         CSPRequest {
             url,

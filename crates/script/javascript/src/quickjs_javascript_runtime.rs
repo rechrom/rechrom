@@ -315,6 +315,7 @@ impl Drop for QuickJsRealm {
 }
 
 struct PreparedClassicScript {
+    preload_only: bool,
     realm: JavaScriptRealm,
     worker: module_worker::Job,
     outcome: Option<module_worker::Outcome>,
@@ -374,6 +375,7 @@ impl QuickJsJavaScriptRuntime {
         realm: &JavaScriptRealm,
         source: &str,
         name: &str,
+        preload_only: bool,
         share: impl FnOnce() -> Arc<String>,
     ) -> bool {
         if !self.realms.borrow().contains(realm)
@@ -387,6 +389,7 @@ impl QuickJsJavaScriptRuntime {
             .iter_mut()
             .find(|job| job.matches(realm, source, name))
         {
+            job.preload_only &= preload_only;
             if job.outcome.is_none() {
                 job.outcome = job.worker.poll();
             }
@@ -412,6 +415,7 @@ impl QuickJsJavaScriptRuntime {
                     module_worker::CodeCacheSource::ForScript(self.code_cache.as_ref(), name),
                 );
         self.prepared_classic_scripts.push(PreparedClassicScript {
+            preload_only,
             realm: realm.clone(),
             worker,
             outcome: None,
@@ -2466,7 +2470,7 @@ impl JavaScriptRuntime for QuickJsJavaScriptRuntime {
     }
 
     fn PrepareClassicScript(&mut self, realm: &JavaScriptRealm, source: &str, name: &str) -> bool {
-        self.prepare_classic_script(realm, source, name, || Arc::new(source.to_owned()))
+        self.prepare_classic_script(realm, source, name, false, || Arc::new(source.to_owned()))
     }
     fn PrepareSharedClassicScript(
         &mut self,
@@ -2474,7 +2478,14 @@ impl JavaScriptRuntime for QuickJsJavaScriptRuntime {
         source: &Arc<String>,
         name: &str,
     ) -> bool {
-        self.prepare_classic_script(realm, source, name, || source.clone())
+        self.prepare_classic_script(realm, source, name, false, || source.clone())
+    }
+    fn PreloadClassicScript(&mut self, realm: &JavaScriptRealm, source: &Arc<String>, name: &str) {
+        self.prepare_classic_script(realm, source, name, true, || source.clone());
+    }
+    fn ClearUnusedClassicPreloads(&mut self, realm: &JavaScriptRealm) {
+        self.prepared_classic_scripts
+            .retain(|job| !job.preload_only || &job.realm != realm);
     }
     fn Evaluate(&mut self, realm: &JavaScriptRealm, source: &str, name: &str) -> JavaScriptResult {
         let mut trace = browser_tracing::timeline::evaluate(name);
@@ -2491,7 +2502,7 @@ impl JavaScriptRuntime for QuickJsJavaScriptRuntime {
         let prepared = self
             .prepared_classic_scripts
             .iter()
-            .position(|job| job.matches(realm, source, name))
+            .position(|job| !job.preload_only && job.matches(realm, source, name))
             .map(|index| self.prepared_classic_scripts.swap_remove(index));
         let compiled = prepared.and_then(|job| job.outcome);
         trace.set(
@@ -6326,6 +6337,22 @@ mod background_module_tests {
             HostResult::default()
         }
     }
+    #[test]
+    fn script_preload_is_adopted_once_without_early_execution() {
+        let mut runtime = QuickJsJavaScriptRuntime::new();
+        let realm = runtime.CreateRealm(Rc::new(RefCell::new(EmptyHost)));
+        let source = Arc::new("globalThis.runs = (globalThis.runs || 0) + 1;".to_owned());
+        runtime.PreloadClassicScript(&realm, &source, "used.js");
+        runtime.PreloadClassicScript(&realm, &source, "unused.js");
+        assert!(runtime.PrepareSharedClassicScript(&realm, &source, "used.js"));
+        runtime.ClearUnusedClassicPreloads(&realm);
+        assert_eq!(runtime.prepared_classic_scripts.len(), 1);
+        assert!(runtime.Evaluate(&realm, "if ('runs' in globalThis) throw 1", "before.js").Succeeded());
+        assert!(runtime.Evaluate(&realm, &source, "used.js").Succeeded());
+        assert!(runtime.Evaluate(&realm, "if (runs !== 1) throw 1", "after.js").Succeeded());
+        assert!(runtime.prepared_classic_scripts.is_empty());
+    }
+
     #[test]
     fn external_classic_preparation_shares_text_and_distinguishes_replaced_sources() {
         let mut runtime = QuickJsJavaScriptRuntime::new();

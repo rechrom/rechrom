@@ -24,6 +24,9 @@ use webapi::realm_global::WindowJavaScriptBindings;
 pub struct StartedScriptRegistry {
     prepared: HashSet<u64>,
     executed: HashSet<u64>,
+    // Both parser and dynamically inserted classic scripts consume the
+    // Document's preload by the fetcher's full request identity and encoding.
+    pub(crate) preloads: HashMap<(u64, &'static str), ClassicSource>,
 }
 impl StartedScriptRegistry {
     pub fn contains(&self, id: &u64) -> bool {
@@ -397,7 +400,7 @@ impl DynamicScriptTasks {
                 "script is not ready",
             ));
         }
-        pending.TakeSource(|| ResolveUrl(&self.base_url.borrow(), &src))
+        pending.ConsumeSource(&self.started, || ResolveUrl(&self.base_url.borrow(), &src))
     }
     // cpp: browser/browser.cc:1615-1643
     /// Returns the event PendingScript::ExecuteScriptBlockInternal
