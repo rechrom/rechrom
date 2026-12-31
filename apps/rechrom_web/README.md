@@ -958,6 +958,16 @@ names in `src: local(...)`. For system fonts Canvas exposes individual
 rendered characters without the underlying font tables. Contextual shaping,
 ligatures, variation sequences and color emoji may differ from native text.
 
+SVG patterns and clips use file-backed outlines when the complete text run
+is available. For missing system glyphs, the Web outline provider uses the
+worker's Canvas alpha masks and converts covered spans to glyph-local paths.
+This preserves advances, including spaces, without embedding system fonts.
+The sampled paths can show steps at high zoom. For a mixed run the fallback
+uses system fonts for the entire run.
+
+Run `python3 apps/rechrom_web/tests/svg_pattern_text.py URL` against the
+standard static example to check repeated tiles and text placement.
+
 ### Pointer input
 
 The canvas forwards mouse and wheel input separately from touch contacts.

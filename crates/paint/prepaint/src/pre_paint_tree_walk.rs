@@ -3078,12 +3078,13 @@ pub fn ResolveSvgClipText(
         },
         &resources.fonts,
     )?;
+    // svg_text_layout_attributes_builder.cc:321-382. Only rotate repeats
+    // its final value. Exhausted positioning lists leave the pen alone.
     let resolve = |values: &[paint_input_types::paint_input::SvgClipLength],
                    index: usize,
                    basis: f64| {
         values
             .get(index)
-            .or_else(|| values.last())
             .map(|value| value.value + value.percentage * basis)
     };
     if let Some(x) = resolve(&text.x, 0, geometry_size.0) {
@@ -3144,14 +3145,15 @@ pub fn ResolveSvgClipText(
     }) - anchor;
     let mut result = Vec::new();
     for (index, glyph) in glyphs.into_iter().enumerate() {
-        if let Some(x) = resolve(&text.x, index, geometry_size.0) {
-            cursor.x = x;
-            advance_cursor = x - anchor;
-        }
-        if let Some(y) = resolve(&text.y, index, geometry_size.1) {
-            cursor.y = y;
-        }
+        // The initial position and delta were applied before anchoring.
         if index > 0 {
+            if let Some(x) = resolve(&text.x, index, geometry_size.0) {
+                cursor.x = x;
+                advance_cursor = x - anchor;
+            }
+            if let Some(y) = resolve(&text.y, index, geometry_size.1) {
+                cursor.y = y;
+            }
             advance_cursor += resolve(&text.dx, index, geometry_size.0).unwrap_or(0.0);
             cursor.y += resolve(&text.dy, index, geometry_size.1).unwrap_or(0.0);
         }
