@@ -449,11 +449,45 @@ pub(crate) unsafe fn js_function_bind(
     );
     func_obj
 }
+// V8 src/objects/js-function.cc:1449-1468. Use one native function
+// source format across browser realms, without changing the standalone
+// QuickJS intrinsic or interpreting text from user-defined functions.
+pub unsafe fn JS_InstallBrowserFunctionToString(ctx: *mut JSContext) -> i32 {
+    let method = JS_NewCFunction(ctx, Some(js_browser_function_to_string), c"toString".as_ptr(), 0);
+    if JS_IsException(method) != 0 {
+        return -1;
+    }
+    JS_DefinePropertyValue(
+        ctx,
+        (*ctx).function_proto,
+        crate::quickjs_atom::JS_ATOM_toString,
+        method,
+        JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE | JS_PROP_THROW,
+    )
+}
+
+unsafe fn js_browser_function_to_string(
+    ctx: *mut JSContext,
+    this_val: JSValueConst,
+    _argc: i32,
+    _argv: *mut JSValueConst,
+) -> JSValue {
+    function_source(ctx, this_val, c"() { [native code] }".as_ptr())
+}
+
 pub(crate) unsafe fn js_function_toString(
     ctx: *mut JSContext,
     this_val: JSValueConst,
     _argc: i32,
     _argv: *mut JSValueConst,
+) -> JSValue {
+    function_source(ctx, this_val, c"() {\n    [native code]\n}".as_ptr())
+}
+
+unsafe fn function_source(
+    ctx: *mut JSContext,
+    this_val: JSValueConst,
+    native_body: *const core::ffi::c_char,
 ) -> JSValue {
     if check_function(ctx, this_val) != 0 {
         return JS_EXCEPTION;
@@ -477,7 +511,7 @@ pub(crate) unsafe fn js_function_toString(
     if JS_IsUndefined(name) != 0 {
         name = JS_AtomToString(ctx, JS_ATOM_empty_string);
     }
-    JS_ConcatString3(ctx, pref, name, c"() {\n    [native code]\n}".as_ptr())
+    JS_ConcatString3(ctx, pref, name, native_body)
 }
 pub(crate) unsafe fn js_function_hasInstance(
     ctx: *mut JSContext,

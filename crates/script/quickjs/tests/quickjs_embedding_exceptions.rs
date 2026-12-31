@@ -29,6 +29,22 @@ unsafe fn text(ctx: *mut JSContext, v: JSValue) -> String {
     text
 }
 #[test]
+fn browser_native_source_format_is_opt_in() {
+    unsafe {
+        fixture(|ctx| {
+            let source = "Function.prototype.toString.call(Array.prototype.sort)";
+            let original = eval(ctx, source);
+            assert_eq!(text(ctx, original), "function sort() {\n    [native code]\n}");
+            JS_FreeValue(ctx, original);
+            assert!(JS_InstallBrowserFunctionToString(ctx) > 0);
+            let browser = eval(ctx, source);
+            assert_eq!(text(ctx, browser), "function sort() { [native code] }");
+            JS_FreeValue(ctx, browser);
+        });
+    }
+}
+
+#[test]
 fn browser_caller_tracks_active_functions_and_respects_realm_boundaries() {
     unsafe {
         fixture(|ctx| {

@@ -4881,7 +4881,8 @@ mod tests {
             );
             let visible = runtime.Evaluate(
                 &realm,
-                r#"next.toString().includes("[native code]") &&
+                r#"Object.prototype.toString.toString() === "function toString() { [native code] }" &&
+                    next.toString().includes("[native code]") &&
                     (function page() { return 7 }).toString() === "function page() { return 7 }""#,
                 "test:bootstrap-source-visibility",
             );
