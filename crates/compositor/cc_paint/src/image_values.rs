@@ -250,7 +250,36 @@ impl PaintImageLease {
     // already published premultiplied pixels only needs native channel order.
     // Only concrete bitmaps retain an upload on the record. A generator's
     // decoded N32 allocation belongs to the active draw/cache references.
-    pub fn GetSwSkImage(&self, frame_index: usize) -> std::io::Result<Arc<image_resource::PixelBuffer>> {
+    pub fn GetSwSkImage(
+        &self,
+        frame_index: usize,
+    ) -> std::io::Result<Arc<image_resource::PixelBuffer>> {
+        self.Decode(self.size(), frame_index)
+    }
+
+    // cc/paint/paint_image.cc:261-277. Concrete bitmaps only supply their
+    // original frame, even when the producer retained encoded bytes.
+    pub fn GetSupportedDecodeSize(&self, requested: crate::geometry::Size) -> crate::geometry::Size {
+        let image_resource::PaintImageContent::Generated(generator) = &self.image().content else {
+            return self.size();
+        };
+        let size = generator.GetSupportedDecodeSize(image_resource::IntrinsicSize {
+            width: requested.width() as u32,
+            height: requested.height() as u32,
+        });
+        crate::geometry::Size::new(size.width as i32, size.height as i32)
+    }
+
+    // cc/paint/paint_image.cc:279-302. Decode into the requested dimensions
+    // without modifying the image's natural size or full-size upload.
+    pub fn Decode(
+        &self,
+        size: crate::geometry::Size,
+        frame_index: usize,
+    ) -> std::io::Result<Arc<image_resource::PixelBuffer>> {
+        if size.width() <= 0 || size.height() <= 0 || self.GetSupportedDecodeSize(size) != size {
+            return Err(std::io::ErrorKind::Unsupported.into());
+        }
         let software_image = self.software_images.get(frame_index).ok_or_else(|| {
             std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
@@ -261,33 +290,32 @@ impl PaintImageLease {
             return Ok(image.clone());
         }
         let input = self.image();
-        let generated = matches!(
-            input.content,
-            image_resource::PaintImageContent::Generated(_)
-        );
-        let pixels = if generated {
-            input.AcquireBitmapPixels()?
-        } else {
-            input
+        let width = size.width() as u32;
+        let height = size.height() as u32;
+        let pixels = match &input.content {
+            image_resource::PaintImageContent::Generated(generator) => {
+                generator.GetPixelsForSize(image_resource::IntrinsicSize { width, height })?
+            }
+            _ => input
                 .BitmapFramePixels(frame_index)
                 .cloned()
-                .ok_or_else(|| std::io::Error::other("software image requires a bitmap frame"))?
+                .ok_or_else(|| std::io::Error::other("software image requires a bitmap frame"))?,
         };
         let converted = match input.alpha_type {
             image_resource::PaintImageAlphaType::Unpremultiplied => {
-                skia::raster_target::premultiply_n32_rgba8888(input.width, input.height, &pixels)
+                skia::raster_target::premultiply_n32_rgba8888(width, height, &pixels)
             }
             image_resource::PaintImageAlphaType::Premultiplied => {
                 skia::raster_target::native_n32_from_premultiplied_rgba8888(
-                    input.width,
-                    input.height,
+                    width,
+                    height,
                     &pixels,
                 )
             }
         }
         .ok_or_else(|| std::io::Error::other("invalid software image bitmap allocation"))?;
         let converted = Arc::new(pixels.derived(converted));
-        if generated {
+        if matches!(input.content, image_resource::PaintImageContent::Generated(_)) {
             return Ok(converted);
         }
         let _ = software_image.set(converted);

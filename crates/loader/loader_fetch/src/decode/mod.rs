@@ -10,7 +10,7 @@ mod job;
 pub use job::{DecodeJob, DecodeWakeSlot, Wake};
 pub use web_font::{IWebFontEngine, WebFontEngine};
 
-use image_decoders::image_decoder::{DecodedImage, ImageDecodeInput, ImageDecoder};
+use image_decoders::image_decoder::{DecodedImage, ImageDecodeInput, ImageDecoder, StaticImageMetadata};
 use image_resource::{
     ContainerKey, DocumentImage, DocumentImageDecoder, DocumentImageEffect, DocumentImageFrame,
     DocumentImageMutation, ImageId, IntrinsicSize,
@@ -18,6 +18,13 @@ use image_resource::{
 use std::{cell::RefCell, collections::BTreeMap, io, rc::Rc, sync::Arc, time::Instant};
 
 pub enum DecodedImageResource {
+    DeferredBitmap {
+        resource_id: ImageId,
+        metadata: StaticImageMetadata,
+        supported_sizes: Vec<IntrinsicSize>,
+        encoded_data: image_resource::EncodedImageData,
+        mime_type: String,
+    },
     Bitmap {
         resource_id: ImageId,
         image: DecodedImage,
@@ -78,9 +85,7 @@ pub type BitmapDecoderFactory = Arc<dyn Fn() -> Box<dyn ImageDecoder> + Send + S
 pub enum ImageDecodeJob {
     Ready(Option<io::Result<DecodedImageResource>>),
     Bitmap {
-        resource_id: ImageId,
-        encoded_data: Option<image_resource::EncodedImageData>,
-        job: DecodeJob<DecodedImage>,
+        job: DecodeJob<DecodedImageResource>,
     },
 }
 
@@ -103,20 +108,7 @@ impl ImageDecodeJob {
     pub fn poll(&mut self) -> Option<io::Result<DecodedImageResource>> {
         match self {
             Self::Ready(result) => result.take(),
-            Self::Bitmap {
-                resource_id,
-                encoded_data,
-                job,
-            } => job.poll().map(|result| {
-                let encoded_data = encoded_data
-                    .take()
-                    .expect("completed bitmap decode retains its encoded producer data");
-                result.map(|image| DecodedImageResource::Bitmap {
-                    resource_id: *resource_id,
-                    image,
-                    encoded_data,
-                })
-            }),
+            Self::Bitmap { job } => job.poll(),
         }
     }
 }
@@ -209,20 +201,35 @@ impl DecodeEngine {
         use image_resource::{DocumentImageBitmapFrame, PaintImage, PaintImageContent};
         let service = self.bitmap_rasterizer.as_ref()
             .ok_or_else(|| io::Error::other("missing image bitmap service"))?;
-        match image {
-            DecodedImageResource::Document { frame, .. } => service.Document(
-                &DocumentImageBitmapFrame { frame, width: size, height: size },
-            ),
-            DecodedImageResource::Bitmap { resource_id, image, .. } => service.Bitmap(&PaintImage {
-                id: resource_id,
-                width: image.width,
-                height: image.height,
-                orientation: image.orientation,
-                alpha_type: image.alpha_type,
-                content: PaintImageContent::Bitmap(Arc::new(image_resource::PixelBuffer::new_in(image.rgba8, pixels))),
-                ..Default::default()
-            }),
-        }
+        let (resource_id, image) = match image {
+            DecodedImageResource::Document { frame, .. } => {
+                return service.Document(&DocumentImageBitmapFrame {
+                    frame, width: size, height: size,
+                });
+            }
+            // An explicit image download needs a detached pixel bitmap.
+            DecodedImageResource::DeferredBitmap {
+                resource_id, encoded_data, mime_type, ..
+            } => {
+                let image = self.GetImageDecoder()?.borrow_mut().Decode(&ImageDecodeInput {
+                    bytes: &encoded_data,
+                    mime_type: &mime_type,
+                })?;
+                (resource_id, image)
+            }
+            DecodedImageResource::Bitmap { resource_id, image, .. } => (resource_id, image),
+        };
+        service.Bitmap(&PaintImage {
+            id: resource_id,
+            width: image.width,
+            height: image.height,
+            orientation: image.orientation,
+            alpha_type: image.alpha_type,
+            content: PaintImageContent::Bitmap(Arc::new(image_resource::PixelBuffer::new_in(
+                image.rgba8, pixels,
+            ))),
+            ..Default::default()
+        })
     }
     pub fn ImageBitmapProvider(
         &self,
@@ -283,23 +290,31 @@ impl DecodeEngine {
                 }
                 let factory = factory.clone();
                 let mime_type = mime_type.to_owned();
-                let decode_bytes = bytes.clone();
-                let job = DecodeJob::start(
-                    executor.as_ref(),
-                    wake,
-                    "BitmapDecode",
-                    move || {
-                        factory().Decode(&ImageDecodeInput {
-                            bytes: &decode_bytes,
-                            mime_type: &mime_type,
-                        })
-                    },
-                );
-                return ImageDecodeJob::Bitmap {
-                    resource_id,
-                    encoded_data: Some(bytes),
-                    job,
-                };
+                let job = DecodeJob::start(executor.as_ref(), wake, "BitmapDecode", move || {
+                    // Blink deferred_image_decoder.cc:212-233,338-355,411-467.
+                    // Read the header on the same decoder that reports its
+                    // supported sizes. The encoded bytes survive until draw.
+                    let mut decoder = factory();
+                    let input = ImageDecodeInput {
+                        bytes: &bytes,
+                        mime_type: &mime_type,
+                    };
+                    if let Some(metadata) = decoder.DecodeSize(&input)? {
+                        return Ok(DecodedImageResource::DeferredBitmap {
+                            resource_id,
+                            metadata,
+                            supported_sizes: decoder.GetSupportedDecodeSizes().to_vec(),
+                            encoded_data: bytes,
+                            mime_type,
+                        });
+                    }
+                    Ok(DecodedImageResource::Bitmap {
+                        resource_id,
+                        image: decoder.Decode(&input)?,
+                        encoded_data: bytes,
+                    })
+                });
+                return ImageDecodeJob::Bitmap { job };
             }
         }
         ImageDecodeJob::Ready(Some(self.DecodeImage(

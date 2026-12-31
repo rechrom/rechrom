@@ -123,13 +123,13 @@ function imageImports() {
   const { call, state, discard } = codecChannel('images');
   return {
     supports(ptr, length) {
-      return call('supports', { type: read(ptr, length) });
+      return call('supports', { type: read(ptr, length) }) ? state[1] : 0;
     },
-    decode(mime, mimeLen, ptr, length, header, headerLen, out) {
+    decode(mime, mimeLen, ptr, length, header, headerLen, out, desiredWidth, desiredHeight) {
       return call('decode', {
         type: read(mime, mimeLen), bytes: new Uint8Array(memory.buffer, ptr, length),
         header: headerLen ? new Uint8Array(memory.buffer, header, headerLen) : null,
-        info: new Uint32Array(memory.buffer, out, 5),
+        info: new Uint32Array(memory.buffer, out, 5), desiredWidth, desiredHeight,
       });
     },
     copy_rgba(index, ptr, length) {

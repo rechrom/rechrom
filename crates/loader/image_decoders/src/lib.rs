@@ -5,6 +5,7 @@ pub mod decoder_admission;
 mod ico_image_decoder;
 pub use ico_image_decoder::{IconFrame, SelectIconFrame};
 pub mod image_decoder;
+pub mod jpeg_image_decoder;
 pub use image_decoder::ImageProvider;
 pub use skia_image_decoder::DefaultImageProvider;
 pub mod skia_image_decoder;

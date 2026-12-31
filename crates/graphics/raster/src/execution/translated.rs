@@ -4429,6 +4429,24 @@ fn raster_image(
         .map(Some)
 }
 
+fn orientation_transform(orientation: ImageOrientation, w: f32, h: f32) -> SkM44 {
+    use command::ImageOrientation as O;
+    // ImageOrientation::TransformFromDefault, image_orientation.cc:35-60.
+    let (a, b, c, d, tx, ty) = match orientation {
+        O::kDefault => (1., 0., 0., 1., 0., 0.),
+        O::kFlipHorizontal => (-1., 0., 0., 1., w, 0.),
+        O::kRotate180 => (-1., 0., 0., -1., w, h),
+        O::kFlipVertical => (1., 0., 0., -1., 0., h),
+        O::kTranspose => (0., 1., 1., 0., 0., 0.),
+        O::kRotate90 => (0., 1., -1., 0., w, 0.),
+        O::kTransverse => (0., -1., -1., 0., w, h),
+        O::kRotate270 => (0., -1., 1., 0., 0., h),
+    };
+    SkM44::ColMajor(&[
+        a, b, 0., 0., c, d, 0., 0., 0., 0., 1., 0., tx, ty, 0., 1.,
+    ])
+}
+
 /// Source: SkCanvas image-orientation receiver and
 /// `LayoutngCanvasDrawImageRect`. Resource bytes stay in encoded storage order;
 /// source rectangles address the returned oriented coordinate space.
@@ -4588,6 +4606,58 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
     fn fail(&mut self, message: impl Into<String>) {
         self.error
             .get_or_insert_with(|| io::Error::new(io::ErrorKind::Unsupported, message.into()));
+    }
+
+    // Blink bitmap_image.cc:342-366. For a whole image the orientation
+    // belongs on the canvas. Request a mip in encoded pixel order, keeping
+    // the original source coordinates for the legacy cropped-image path.
+    fn draw_oriented_provider_image(
+        &mut self,
+        command: &mut DrawCommand,
+        record: &PaintRecord,
+        provider: &mut dyn cc_paint::CpuImageProvider,
+    ) -> io::Result<bool> {
+        let Some(image) = record.resources().and_then(|r| {
+            r.images.iter().find(|image| image.id == command.resource_id)
+        }) else {
+            return Ok(false);
+        };
+        let src = command.source_rect;
+        let dst = command.rect;
+        let orientation = command.image_orientation;
+        let (w, h) = if orientation.uses_width_as_height() {
+            (image.height, image.width)
+        } else {
+            (image.width, image.height)
+        };
+        if !matches!(image.content, image_resource::PaintImageContent::Generated(_))
+            || src.x != 0.
+            || src.y != 0.
+            || src.width != f64::from(w)
+            || src.height != f64::from(h)
+        {
+            return Ok(false);
+        }
+        self.target.save();
+        self.target.translate(dst.x as f32, dst.y as f32);
+        self.target.concat44(&orientation_transform(
+            orientation, dst.width as f32, dst.height as f32,
+        ));
+        command.rect.x = 0.;
+        command.rect.y = 0.;
+        if orientation.uses_width_as_height() {
+            command.rect.width = dst.height;
+            command.rect.height = dst.width;
+            command.source_rect.width = src.height;
+            command.source_rect.height = src.width;
+        }
+        let draw = self.draw_provider_image_rect(command, record, provider);
+        command.rect = dst;
+        command.source_rect = src;
+        self.target.restore().map_err(|error| {
+            raster_error("oriented image restore failed", error)
+        })?;
+        draw
     }
 
     // Source: cc/paint/paint_op.cc:1448-1505. The provider owns all decode and
@@ -4953,12 +5023,16 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
                     .as_deref()
                     .and_then(|params| params.save_layer_alpha_should_preserve_lcd_text)
                     == Some(true);
-            if command.image_orientation == ImageOrientation::kDefault {
+            let oriented = command.image_orientation != ImageOrientation::kDefault;
+            if !oriented || command.r#type == CommandKind::kDrawImageRect {
                 let provider_result = record.zip(params).and_then(|(record, params)| {
                     params
                         .image_provider
                         .as_deref_mut()
                         .and_then(|provider| match command.r#type {
+                            CommandKind::kDrawImageRect if oriented => {
+                                Some(self.draw_oriented_provider_image(&mut command, record, provider))
+                            }
                             CommandKind::kDrawImageRect => {
                                 Some(self.draw_provider_image_rect(&command, record, provider))
                             }

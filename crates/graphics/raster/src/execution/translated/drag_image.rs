@@ -142,20 +142,7 @@ fn ResizeAndOrientDragPixels(
             None,
         )
         .map_err(|e| raster_error("drag-image target failed", e))?;
-        // ImageOrientation::TransformFromDefault, image_orientation.cc:35-60.
-        let (a, b, c, d, tx, ty) = match orientation {
-            O::kDefault => (1., 0., 0., 1., 0., 0.),
-            O::kFlipHorizontal => (-1., 0., 0., 1., w as f32, 0.),
-            O::kRotate180 => (-1., 0., 0., -1., w as f32, h as f32),
-            O::kFlipVertical => (1., 0., 0., -1., 0., h as f32),
-            O::kTranspose => (0., 1., 1., 0., 0., 0.),
-            O::kRotate90 => (0., 1., -1., 0., w as f32, 0.),
-            O::kTransverse => (0., -1., -1., 0., w as f32, h as f32),
-            O::kRotate270 => (0., -1., 1., 0., 0., h as f32),
-        };
-        target.concat44(&SkM44::ColMajor(&[
-            a, b, 0., 0., c, d, 0., 0., 0., 0., 1., 0., tx, ty, 0., 1.,
-        ]));
+        target.concat44(&orientation_transform(orientation.to_skia(), w as f32, h as f32));
         target.scale(scale.0, scale.1);
         let mut paint = SkPaint::default();
         paint.setAlpha((opacity * 255.) as u32);

@@ -1715,6 +1715,51 @@ impl DocumentResourceFetcher {
                     };
                     (resource_id, paint_image, true)
                 }
+                // Blink bitmap_image.cc:146-166,230-253. A complete static
+                // response can publish a generator before its first pixel read.
+                DecodedImageResource::DeferredBitmap {
+                    resource_id,
+                    metadata,
+                    supported_sizes,
+                    encoded_data,
+                    ..
+                } => {
+                    let content = self.engine.DeferredBitmapContent(
+                        &metadata,
+                        supported_sizes,
+                        &encoded_data,
+                        mime_type,
+                    )?;
+                    image.content.SetDecodedMediaFacts(
+                        metadata.filename_extension,
+                        encoded_data.len() as u64,
+                        false,
+                        true,
+                    );
+                    let paint_image = PaintImage {
+                        id: resource_id,
+                        paint_image_id: image_resource::PaintImageId::allocate(),
+                        compositor_metadata: Ok(image_resource::PaintImageMetadata {
+                            animation: image_resource::PaintImageAnimationMetadata::Known(
+                                image_resource::PaintImageAnimationInfo::confirmed_static(),
+                            ),
+                            completion_state: image_resource::PaintImageCompletionState::Done,
+                            is_multipart,
+                        }),
+                        revision: 1,
+                        width: metadata.size.width,
+                        height: metadata.size.height,
+                        content_dpr: image.content_dpr,
+                        is_cors_same_origin,
+                        orientation: metadata.orientation,
+                        alpha_type: metadata.alpha_type,
+                        is_lazy_generated: true,
+                        encoded_data: Some(encoded_data),
+                        content,
+                        ..Default::default()
+                    };
+                    (resource_id, paint_image, false)
+                }
                 DecodedImageResource::Bitmap {
                     resource_id,
                     image: mut bitmap,

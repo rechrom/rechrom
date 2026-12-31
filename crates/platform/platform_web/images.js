@@ -64,17 +64,29 @@ self.onmessage = ({ data: port }) => {
     frame = decoder = undefined;
   }
 
-  async function decode({ type, bytes, header, info }) {
+  async function decode({ type, bytes, header, info, desiredWidth, desiredHeight }) {
     // Both Blob and ImageDecoder require an unshared BufferSource.
     const data = bytes.slice();
     if (backends.get(type) === 'canvas') {
-      frame = await createImageBitmap(header ? iconBlob(data, header) : new Blob([data], { type }));
+      const blob = header ? iconBlob(data, header) : new Blob([data], { type });
+      // Canvas hosts can resize before copying into Wasm even when the
+      // host decoder itself needs a full-resolution temporary bitmap.
+      frame = desiredWidth && desiredHeight
+        ? await createImageBitmap(blob, {
+            resizeWidth: desiredWidth, resizeHeight: desiredHeight, resizeQuality: 'medium',
+          })
+        : await createImageBitmap(blob);
       // The ImageBitmap itself is a single static, oriented snapshot.
       // Publish its timeline even if the original container was animated.
       info.set([frame.width, frame.height, 1, 1, 0]);
       return;
     }
-    decoder = new ImageDecoder({ type, data, transfer: [data.buffer] });
+    const init = { type, data, transfer: [data.buffer] };
+    if (desiredWidth && desiredHeight) {
+      init.desiredWidth = desiredWidth;
+      init.desiredHeight = desiredHeight;
+    }
+    decoder = new ImageDecoder(init);
     await decoder.tracks.ready;
     const track = decoder.tracks.selectedTrack;
     if (!track || !track.frameCount) throw new Error('No image track');
@@ -117,7 +129,9 @@ self.onmessage = ({ data: port }) => {
       if (op === 'supports') {
         const type = aliases[request.type] ?? request.type;
         if (!backends.has(type)) backends.set(type, await backend(type));
-        ok = !!backends.get(type);
+        const selected = backends.get(type);
+        state[1] = selected === 'codec' ? 2 : selected === 'canvas' ? 1 : 0;
+        ok = !!selected;
       } else {
         if (op === 'decode') await decode(request);
         else await copy(request);

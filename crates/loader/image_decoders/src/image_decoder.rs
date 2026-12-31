@@ -1,5 +1,6 @@
 #![allow(non_snake_case)]
 
+use image_resource::IntrinsicSize;
 use std::io;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -13,6 +14,16 @@ pub struct DecodedImageFrame {
 pub struct ImageDecodeInput<'a> {
     pub bytes: &'a [u8],
     pub mime_type: &'a str,
+}
+
+/// Blink deferred_image_decoder.cc:338-355. A known static bitmap can
+/// publish its natural dimensions without materializing a pixel buffer.
+pub struct StaticImageMetadata {
+    pub filename_extension: Option<&'static str>,
+    pub size: IntrinsicSize,
+    pub orientation: image_resource::ImageOrientation,
+    pub alpha_type: image_resource::PaintImageAlphaType,
+    pub opaque: bool,
 }
 
 // cpp: image_decoder/image_decoder.h:19-23
@@ -62,5 +73,31 @@ pub trait ImageDecoder {
     ) -> Option<std::sync::Arc<dyn Fn() -> Box<dyn ImageDecoder> + Send + Sync>> {
         None
     }
+
+    /// Blink image_decoder.cc:533-553. None keeps the regular frame path
+    /// for codecs that cannot determine static metadata from headers alone.
+    fn DecodeSize(
+        &mut self,
+        _input: &ImageDecodeInput<'_>,
+    ) -> io::Result<Option<StaticImageMetadata>> {
+        Ok(None)
+    }
+
+    /// Supported sizes for the header read by DecodeSize, in encoded
+    /// pixel order and smallest first. Empty means original size only.
+    fn GetSupportedDecodeSizes(&self) -> &[IntrinsicSize] {
+        &[]
+    }
+
+    /// Blink image_decoder_wrapper.cc:292-311. Only called for a reduced
+    /// size advertised for this image. A host may decline the exact size.
+    fn DecodeToSize(
+        &mut self,
+        _input: &ImageDecodeInput<'_>,
+        _desired_size: IntrinsicSize,
+    ) -> io::Result<DecodedImage> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
     fn Decode(&mut self, input: &ImageDecodeInput<'_>) -> io::Result<DecodedImage>;
 }

@@ -4,12 +4,15 @@
 
 use image_decoders::{
     decoder_admission::{ImageCodec, SniffImageCodec},
-    image_decoder::{DecodedImage, DecodedImageFrame, ImageDecodeInput, ImageDecoder},
+    image_decoder::{
+        DecodedImage, DecodedImageFrame, ImageDecodeInput, ImageDecoder, StaticImageMetadata,
+    },
     skia_image_decoder::BITMAP_TYPES,
     ImageProvider, SelectIconFrame,
 };
 use image_resource::{
-    ImageOrientation, PaintImageAnimationInfo, PaintImageAnimationMetadata, PaintImageAnimationType,
+    ImageOrientation, IntrinsicSize, PaintImageAnimationInfo, PaintImageAnimationMetadata,
+    PaintImageAnimationType,
 };
 use std::{
     cell::RefCell,
@@ -21,7 +24,8 @@ use std::{
 
 #[link(wasm_import_module = "images")]
 extern "C" {
-    fn supports(mime: *const u8, len: usize) -> bool;
+    // 0 = unavailable, 1 = Canvas, 2 = WebCodecs.
+    fn supports(mime: *const u8, len: usize) -> u32;
     fn decode(
         mime: *const u8,
         mime_len: usize,
@@ -30,6 +34,8 @@ extern "C" {
         icon_header: *const u8,
         icon_len: usize,
         info: *mut u32,
+        desired_width: u32,
+        desired_height: u32,
     ) -> bool;
     // Frame duration in microseconds, negative on failure.
     fn copy_rgba(index: usize, pixels: *mut u8, len: usize) -> f64;
@@ -37,11 +43,19 @@ extern "C" {
 }
 
 pub struct WebImageProvider;
-struct WebImageDecoder;
+#[derive(Default)]
+struct WebImageDecoder {
+    supported_sizes: Vec<IntrinsicSize>,
+}
+
+struct ImageBackends {
+    types: Vec<&'static str>,
+    jpeg_webcodecs: bool,
+}
 
 impl ImageProvider for WebImageProvider {
     fn create_decoder(&self) -> Rc<RefCell<dyn ImageDecoder>> {
-        Rc::new(RefCell::new(WebImageDecoder))
+        Rc::new(RefCell::new(WebImageDecoder::default()))
     }
 }
 
@@ -68,6 +82,27 @@ fn pixels(len: usize) -> io::Result<Vec<u8>> {
 }
 
 impl WebImageDecoder {
+    fn backends() -> &'static ImageBackends {
+        static BACKENDS: OnceLock<ImageBackends> = OnceLock::new();
+        BACKENDS.get_or_init(|| {
+            let mut types = Vec::new();
+            let mut jpeg_webcodecs = false;
+            for &mime in BITMAP_TYPES {
+                let backend = unsafe { supports(mime.as_ptr(), mime.len()) };
+                if backend != 0 {
+                    types.push(mime);
+                }
+                if mime == ImageCodec::Jpeg.MimeType() {
+                    jpeg_webcodecs = backend == 2;
+                }
+            }
+            ImageBackends {
+                types,
+                jpeg_webcodecs,
+            }
+        })
+    }
+
     fn codec(&self, bytes: &[u8]) -> Option<ImageCodec> {
         SniffImageCodec(bytes, true).filter(|c| self.SupportedTypes().contains(&c.MimeType()))
     }
@@ -75,14 +110,7 @@ impl WebImageDecoder {
 
 impl ImageDecoder for WebImageDecoder {
     fn SupportedTypes(&self) -> &'static [&'static str] {
-        static TYPES: OnceLock<Vec<&'static str>> = OnceLock::new();
-        TYPES.get_or_init(|| {
-            BITMAP_TYPES
-                .iter()
-                .copied()
-                .filter(|mime| unsafe { supports(mime.as_ptr(), mime.len()) })
-                .collect()
-        })
+        &Self::backends().types
     }
 
     fn CanDecode(&self, bytes: &[u8]) -> bool {
@@ -90,35 +118,115 @@ impl ImageDecoder for WebImageDecoder {
     }
 
     fn BackgroundFactory(&self) -> Option<Arc<dyn Fn() -> Box<dyn ImageDecoder> + Send + Sync>> {
-        Some(Arc::new(|| Box::new(WebImageDecoder)))
+        Some(Arc::new(|| Box::new(WebImageDecoder::default())))
+    }
+
+    fn DecodeSize(
+        &mut self,
+        input: &ImageDecodeInput<'_>,
+    ) -> io::Result<Option<StaticImageMetadata>> {
+        self.supported_sizes.clear();
+        if self.codec(input.bytes) != Some(ImageCodec::Jpeg) {
+            return Ok(None);
+        }
+        if input.bytes.len() > 64 * 1024 * 1024 {
+            return Err(invalid());
+        }
+        let Some((mut metadata, sizes)) =
+            image_decoders::jpeg_image_decoder::DecodeSize(input.bytes)
+        else {
+            return Ok(None);
+        };
+        let size = metadata.size;
+        if !(1..=32768).contains(&size.width)
+            || !(1..=32768).contains(&size.height)
+            || size.width * size.height > 64 * 1024 * 1024
+        {
+            return Err(invalid());
+        }
+        // createImageBitmap materializes an oriented snapshot. WebCodecs
+        // supplies unrotated storage and a separate orientation instead.
+        if !Self::backends().jpeg_webcodecs {
+            if metadata.orientation.uses_width_as_height() {
+                std::mem::swap(&mut metadata.size.width, &mut metadata.size.height);
+            }
+            metadata.orientation = ImageOrientation::kDefault;
+        }
+        self.supported_sizes = sizes;
+        if metadata.size != size {
+            for size in &mut self.supported_sizes {
+                std::mem::swap(&mut size.width, &mut size.height);
+            }
+        }
+        Ok(Some(metadata))
+    }
+
+    fn GetSupportedDecodeSizes(&self) -> &[IntrinsicSize] {
+        &self.supported_sizes
+    }
+
+    fn DecodeToSize(
+        &mut self,
+        input: &ImageDecodeInput<'_>,
+        desired_size: IntrinsicSize,
+    ) -> io::Result<DecodedImage> {
+        self.decode_image(input, Some(desired_size))
     }
 
     fn Decode(&mut self, input: &ImageDecodeInput<'_>) -> io::Result<DecodedImage> {
+        self.decode_image(input, None)
+    }
+}
+
+impl WebImageDecoder {
+    fn decode_image(
+        &self,
+        input: &ImageDecodeInput<'_>,
+        desired_size: Option<IntrinsicSize>,
+    ) -> io::Result<DecodedImage> {
         let bytes = input.bytes;
         let codec = self.codec(bytes).ok_or_else(invalid)?;
+        let desired = desired_size.unwrap_or_default();
+        if desired_size.is_some()
+            && (codec != ImageCodec::Jpeg || desired.width == 0 || desired.height == 0)
+        {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
         let mime = codec.MimeType();
         let icon = (codec == ImageCodec::Icon)
             .then(|| SelectIconFrame(bytes))
             .transpose()?;
         let header = icon.as_ref().map_or(&[][..], |frame| &frame.header[..]);
         let mut info = [0u32; 5];
-        if bytes.len() > 64 * 1024 * 1024
-            || !unsafe {
-                decode(
-                    mime.as_ptr(),
-                    mime.len(),
-                    bytes.as_ptr(),
-                    bytes.len(),
-                    header.as_ptr(),
-                    header.len(),
-                    info.as_mut_ptr(),
-                )
-            }
-        {
+        if bytes.len() > 64 * 1024 * 1024 {
             return Err(invalid());
+        }
+        if !unsafe {
+            decode(
+                mime.as_ptr(),
+                mime.len(),
+                bytes.as_ptr(),
+                bytes.len(),
+                header.as_ptr(),
+                header.len(),
+                info.as_mut_ptr(),
+                desired.width,
+                desired.height,
+            )
+        } {
+            return Err(if desired_size.is_some() {
+                io::ErrorKind::Unsupported.into()
+            } else {
+                invalid()
+            });
         }
         let _pending = PendingImage;
         let [width, height, orientation, count, loops] = info;
+        // The host may ignore the size hint. Discard the frame before
+        // allocating Wasm pixels and let cc scale the original candidate.
+        if desired_size.is_some() && (width, height, count) != (desired.width, desired.height, 1) {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
         if !(1..=32768).contains(&width)
             || !(1..=32768).contains(&height)
             || icon

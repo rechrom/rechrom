@@ -202,18 +202,8 @@ impl ResourceFetcher {
         encoded: &image_resource::EncodedImageData,
         mime_type: &str,
     ) -> io::Result<image_resource::PaintImageContent> {
-        use image_decoders::image_decoder::ImageDecodeInput;
-        use image_resource::{
-            PaintImageAnimationInfo, PaintImageAnimationMetadata, PaintImageContent,
-            PaintImageGenerator, PixelBuffer,
-        };
-
-        let (width, height, alpha, orientation) = (
-            image.width,
-            image.height,
-            image.alpha_type,
-            image.orientation,
-        );
+        use image_resource::{PaintImageAnimationInfo, PaintImageAnimationMetadata, PaintImageContent};
+        let (width, height) = (image.width, image.height);
         let len = (width as usize)
             .checked_mul(height as usize)
             .and_then(|n| n.checked_mul(4));
@@ -221,33 +211,77 @@ impl ResourceFetcher {
             return Err(io::Error::other("invalid decoded image dimensions"));
         }
         let still = PaintImageAnimationMetadata::Known(PaintImageAnimationInfo::confirmed_static());
-        let factory = if image.animation == still && image.animation_frames.is_empty() {
-            self.decode.GetImageDecoder()?.borrow().BackgroundFactory()
-        } else {
-            None
-        };
         let pixels = self.RetainImagePixels(std::mem::take(&mut image.rgba8));
-        let Some(factory) = factory else {
-            // Animation frame dependencies and thread-local codecs need
-            // their concrete backing.
+        if image.animation != still || !image.animation_frames.is_empty() {
+            return Ok(PaintImageContent::Bitmap(pixels));
+        }
+        let Some(factory) = self.decode.GetImageDecoder()?.borrow().BackgroundFactory() else {
             return Ok(PaintImageContent::Bitmap(pixels));
         };
-        let opaque = pixels.chunks_exact(4).all(|pixel| pixel[3] == 255);
+        let metadata = image_decoders::image_decoder::StaticImageMetadata {
+            filename_extension: image.filename_extension,
+            size: image_resource::IntrinsicSize { width, height },
+            orientation: image.orientation,
+            alpha_type: image.alpha_type,
+            opaque: pixels.chunks_exact(4).all(|pixel| pixel[3] == 255),
+        };
+        Ok(self.GeneratedBitmap(factory, &metadata, Vec::new(), encoded, mime_type))
+    }
+
+    pub fn DeferredBitmapContent(
+        &self,
+        metadata: &image_decoders::image_decoder::StaticImageMetadata,
+        sizes: Vec<image_resource::IntrinsicSize>,
+        encoded: &image_resource::EncodedImageData,
+        mime_type: &str,
+    ) -> io::Result<image_resource::PaintImageContent> {
+        let factory = self.decode.GetImageDecoder()?.borrow().BackgroundFactory()
+            .ok_or_else(|| io::Error::other("deferred image lost its decoder factory"))?;
+        Ok(self.GeneratedBitmap(factory, metadata, sizes, encoded, mime_type))
+    }
+
+    // Blink deferred_image_decoder.cc:119-167,338-355. The generator holds
+    // encoded data and metadata. A local decoder supplies each raster size.
+    fn GeneratedBitmap(
+        &self,
+        factory: crate::decode::BitmapDecoderFactory,
+        metadata: &image_decoders::image_decoder::StaticImageMetadata,
+        sizes: Vec<image_resource::IntrinsicSize>,
+        encoded: &image_resource::EncodedImageData,
+        mime_type: &str,
+    ) -> image_resource::PaintImageContent {
+        use image_decoders::image_decoder::ImageDecodeInput;
+        use image_resource::{
+            PaintImageAnimationInfo, PaintImageAnimationMetadata, PaintImageContent,
+            PaintImageGenerator, PixelBuffer,
+        };
+        let full_size = metadata.size;
+        let alpha = metadata.alpha_type;
+        let orientation = metadata.orientation;
+        let still = PaintImageAnimationMetadata::Known(PaintImageAnimationInfo::confirmed_static());
         let owner = self.image_pixels.clone();
         let encoded = encoded.clone();
         let mime_type = mime_type.to_owned();
-        let generator = PaintImageGenerator::new(opaque, move || {
-            let frame = factory().Decode(&ImageDecodeInput {
+        let decode = move |size: image_resource::IntrinsicSize| {
+            let input = ImageDecodeInput {
                 bytes: &encoded,
                 mime_type: &mime_type,
-            })?;
+            };
+            let frame = if size == full_size {
+                factory().Decode(&input)?
+            } else {
+                factory().DecodeToSize(&input, size)?
+            };
+            let expected_len = (size.width as usize)
+                .checked_mul(size.height as usize)
+                .and_then(|n| n.checked_mul(4));
             if (
                 frame.width,
                 frame.height,
                 frame.alpha_type,
                 frame.orientation,
-            ) != (width, height, alpha, orientation)
-                || Some(frame.rgba8.len()) != len
+            ) != (size.width, size.height, alpha, orientation)
+                || Some(frame.rgba8.len()) != expected_len
                 || frame.animation != still
                 || !frame.animation_frames.is_empty()
             {
@@ -256,8 +290,9 @@ impl ResourceFetcher {
                 ));
             }
             Ok(Arc::new(PixelBuffer::new_in(frame.rgba8, &owner)))
-        });
-        Ok(PaintImageContent::Generated(Arc::new(generator)))
+        };
+        let generator = PaintImageGenerator::new(metadata.opaque, full_size, sizes, decode);
+        PaintImageContent::Generated(Arc::new(generator))
     }
 
     pub fn WithFontAllocator(mut self, owner: MemoryAllocator) -> Self {

@@ -291,6 +291,34 @@ struct ActiveDecodes {
 }
 
 impl ActiveDecodes {
+    // cc/tiles/software_image_decode_cache.cc:499-536. All scaled keys here
+    // are mips. Probe larger levels in order, preserving the exact frame and
+    // clipped source rect. Never wait on a codec while holding the cache lock.
+    fn FindCachedCandidate(
+        &self,
+        key: DecodeKey,
+    ) -> Option<(Size, Arc<image_resource::PixelBuffer>)> {
+        use compositor_tile::mipmap_util::MipMapUtil;
+        let source = Size::new(key.source_width, key.source_height);
+        let target = Size::new(key.target_width, key.target_height);
+        for level in (0..MipMapUtil::GetLevelForSize(source, target)).rev() {
+            let size = MipMapUtil::GetSizeForLevel(source, level);
+            let candidate = DecodeKey {
+                target_width: size.width(),
+                target_height: size.height(),
+                ..key
+            };
+            if let Some(entry) = self.entries.get(&candidate) {
+                if let Ok(pixels) = entry.slot.0.try_lock() {
+                    if let Some(pixels) = pixels.as_ref() {
+                        return Some((size, pixels.clone()));
+                    }
+                }
+            }
+        }
+        None
+    }
+
     // cc/tiles/software_image_decode_cache.cc:216-249. Only the first
     // request for this key needs working-set space. Over-budget draws
     // decode at raster and own their pixels directly.
@@ -378,11 +406,6 @@ fn GenerateScaledImage(
     let target_len = target_row_bytes
         .checked_mul(target_size.height() as usize)
         .ok_or_else(|| io::Error::other("software image target allocation overflow"))?;
-    // SoftwareImageDecodeCache::DecodeImageIfNecessary first asks the lazy
-    // PaintImageGenerator for a codec-supported reduced decode, which
-    // JPEGImageDecoder answers with libjpeg-turbo's N/8 scaled IDCT. That
-    // decoder is not translated, so every image takes the
-    // GenerateCacheEntryFromCandidate full-decode-and-scale path below.
     let mut target = source.derived(vec![0; target_len]);
     let target_info = SkImageInfo::Make(
         target_size.width(),
@@ -483,6 +506,12 @@ impl ImageDecodeCacheBackend for SoftwareImages {
         }
         match self.Decode(image) {
             Ok(lease) => CpuScopedRasterResult::Decoded(Box::new(lease)),
+            // cc/tiles/software_image_decode_cache.cc:363-366,474-479.
+            // A valid header can still be followed by invalid encoded data.
+            // Skip that image without turning it into a tile engine failure.
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+                CpuScopedRasterResult::Unavailable
+            }
             Err(error) => {
                 self.failure.OnRasterFailure(error);
                 CpuScopedRasterResult::Unavailable
@@ -500,26 +529,48 @@ impl SoftwareImages {
         } else {
             SoftwareRasterPlan::Original
         };
-        let slot = if use_cache {
-            let key = DecodeKey::ForDraw(image, plan)
-                .ok_or_else(|| io::Error::other("missing bitmap frame"))?;
-            let decodes = self.decodes.lock().unwrap();
-            decodes.entries.get(&key).map(|entry| entry.slot.clone())
+        let key = if use_cache {
+            Some(
+                DecodeKey::ForDraw(image, plan)
+                    .ok_or_else(|| io::Error::other("missing bitmap frame"))?,
+            )
         } else {
             None
         };
-        // cc/tiles/software_image_decode_cache.cc:451-470. The unscaled
-        // candidate is scoped to the operation, even if a scaled tile lives on.
+        let slot = key.and_then(|key| {
+            let decodes = self.decodes.lock().unwrap();
+            decodes.entries.get(&key).map(|entry| entry.slot.clone())
+        });
+        // cc/tiles/software_image_decode_cache.cc:388-470. Prefer a live
+        // candidate. Only a whole-image draw may decode directly to a mip.
         let decode = || {
-            let pixels = paint.GetSwSkImage(image.frame_index)?;
-            match plan {
-                SoftwareRasterPlan::Original => Ok(pixels),
-                SoftwareRasterPlan::SubrectAndScale {
-                    source_rect,
-                    target_size,
-                    ..
-                } => GenerateScaledImage(&pixels, paint.size(), source_rect, target_size),
+            let SoftwareRasterPlan::SubrectAndScale {
+                source_rect,
+                target_size,
+                ..
+            } = plan else {
+                return paint.GetSwSkImage(image.frame_index);
+            };
+            let candidate = self
+                .decodes
+                .lock()
+                .unwrap()
+                .FindCachedCandidate(key.expect("scaled image has a cache key"));
+            if let Some((size, pixels)) = candidate {
+                let rect =
+                    layerize_commit::geometry::Rect::FromXYWH(0, 0, size.width(), size.height());
+                return GenerateScaledImage(&pixels, size, rect, target_size);
             }
+            if source_rect.size() == paint.size()
+                && paint.GetSupportedDecodeSize(target_size) == target_size
+            {
+                match paint.Decode(target_size, image.frame_index) {
+                    Err(e) if e.kind() == io::ErrorKind::Unsupported => {}
+                    result => return result,
+                }
+            }
+            let pixels = paint.GetSwSkImage(image.frame_index)?;
+            GenerateScaledImage(&pixels, paint.size(), source_rect, target_size)
         };
         let pixels = match slot {
             Some(slot) => slot.pixels(decode)?,
@@ -700,6 +751,44 @@ mod tests {
         assert!(weak.upgrade().is_none());
         assert!(cache.Ref(other, 4));
         cache.Unref(other);
+    }
+
+    #[test]
+    fn scale_candidate_requires_a_live_matching_source_and_frame() {
+        let key = DecodeKey {
+            stable_id: image_resource::PaintImageId::allocate(),
+            frame_index: 0,
+            source_allocation: 1,
+            bitmap_width: 8,
+            bitmap_height: 8,
+            premultiplied: false,
+            source_x: 0,
+            source_y: 0,
+            source_width: 8,
+            source_height: 8,
+            target_width: 2,
+            target_height: 2,
+        };
+        let mut cache = ActiveDecodes::default();
+        for side in [8, 4] {
+            let larger = DecodeKey { target_width: side, target_height: side, ..key };
+            assert!(cache.Ref(larger, 512));
+            cache.entries[&larger].slot.pixels(|| {
+                Ok(Arc::new(vec![0; larger.locked_bytes()].into()))
+            }).unwrap();
+        }
+        assert_eq!(cache.FindCachedCandidate(key).unwrap().0, Size::new(4, 4));
+        for other in [
+            DecodeKey { frame_index: 1, ..key },
+            DecodeKey { source_x: 1, ..key },
+            DecodeKey { source_allocation: 2, ..key },
+        ] {
+            assert!(cache.FindCachedCandidate(other).is_none());
+        }
+        for side in [4, 8] {
+            cache.Unref(DecodeKey { target_width: side, target_height: side, ..key });
+        }
+        assert!(cache.FindCachedCandidate(key).is_none());
     }
 
     #[test]

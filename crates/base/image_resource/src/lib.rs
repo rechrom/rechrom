@@ -649,7 +649,9 @@ impl std::ops::DerefMut for PixelBuffer {
 /// The immutable producer survives a draw. Its decoded still frame lives
 /// only as long as readers hold it, even when the document stays alive.
 pub struct PaintImageGenerator {
-    decode: Box<dyn Fn() -> io::Result<Arc<PixelBuffer>> + Send + Sync>,
+    full_size: IntrinsicSize,
+    supported_sizes: Box<[IntrinsicSize]>,
+    decode: Box<dyn Fn(IntrinsicSize) -> io::Result<Arc<PixelBuffer>> + Send + Sync>,
     pixels: std::sync::Mutex<std::sync::Weak<PixelBuffer>>,
     opaque: bool,
 }
@@ -657,13 +659,44 @@ pub struct PaintImageGenerator {
 impl PaintImageGenerator {
     pub fn new(
         opaque: bool,
-        decode: impl Fn() -> io::Result<Arc<PixelBuffer>> + Send + Sync + 'static,
+        full_size: IntrinsicSize,
+        supported_sizes: Vec<IntrinsicSize>,
+        decode: impl Fn(IntrinsicSize) -> io::Result<Arc<PixelBuffer>> + Send + Sync + 'static,
     ) -> Self {
         Self {
+            full_size,
+            supported_sizes: supported_sizes.into_boxed_slice(),
             decode: Box::new(decode),
             pixels: Default::default(),
             opaque,
         }
+    }
+
+    // Blink image_frame_generator.cc:318-327. Both axes must fit.
+    pub fn GetSupportedDecodeSize(&self, requested: IntrinsicSize) -> IntrinsicSize {
+        self.supported_sizes
+            .iter()
+            .copied()
+            .find(|s| s.width >= requested.width && s.height >= requested.height)
+            .unwrap_or(self.full_size)
+    }
+
+    // Blink decoding_image_generator.cc:162-164. The compositor's per-size
+    // DecodeSlot shares the reduced result. Never publish it as the original
+    // frame seen by Canvas, layout, or another mip.
+    pub fn GetPixelsForSize(&self, size: IntrinsicSize) -> io::Result<Arc<PixelBuffer>> {
+        if size == self.full_size {
+            return self.GetPixels();
+        }
+        if size.width == 0
+            || size.height == 0
+            || size.width > self.full_size.width
+            || size.height > self.full_size.height
+            || self.GetSupportedDecodeSize(size) != size
+        {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
+        (self.decode)(size)
     }
 
     // image_frame_generator.cc: DecodeAndScale. Serialize only readers of
@@ -673,7 +706,7 @@ impl PaintImageGenerator {
         if let Some(frame) = pixels.upgrade() {
             return Ok(frame);
         }
-        let frame = (self.decode)()?;
+        let frame = (self.decode)(self.full_size)?;
         *pixels = Arc::downgrade(&frame);
         Ok(frame)
     }
@@ -990,7 +1023,8 @@ mod paint_image_animation_tests {
         let pixels = owner.clone();
         let calls = Arc::new(AtomicI32::new(0));
         let decodes = calls.clone();
-        let generator = PaintImageGenerator::new(true, move || {
+        let size = IntrinsicSize { width: 1, height: 1 };
+        let generator = PaintImageGenerator::new(true, size, Vec::new(), move |_| {
             decodes.fetch_add(1, Ordering::Relaxed);
             Ok(Arc::new(PixelBuffer::new_in(vec![1, 2, 3, 255], &pixels)))
         });
@@ -1018,6 +1052,27 @@ mod paint_image_animation_tests {
         );
         assert_eq!(calls.load(Ordering::Relaxed), 2);
         assert_eq!(owner.stats().unwrap().live_bytes, 0);
+    }
+
+    #[test]
+    fn reduced_decode_cannot_replace_a_live_original() {
+        let size = |width, height| IntrinsicSize { width, height };
+        let full = size(16, 8);
+        let half = size(8, 4);
+        let generator = PaintImageGenerator::new(
+            true,
+            full,
+            vec![size(4, 2), half],
+            |s| Ok(Arc::new(vec![0; (s.width * s.height * 4) as usize].into())),
+        );
+        assert_eq!(generator.GetSupportedDecodeSize(size(4, 3)), half);
+        assert_eq!(generator.GetSupportedDecodeSize(size(9, 4)), full);
+        assert!(generator.GetPixelsForSize(size(4, 3)).is_err());
+        let original = generator.GetPixels().unwrap();
+        let reduced = generator.GetPixelsForSize(half).unwrap();
+        assert_eq!(reduced.len(), 8 * 4 * 4);
+        assert_eq!(original.len(), 16 * 8 * 4);
+        assert!(Arc::ptr_eq(&generator.GetPixels().unwrap(), &original));
     }
 
     #[test]
