@@ -553,7 +553,12 @@ pub fn ComputeGeneratedImageShader(
                     x: gradient.end[0],
                     y: gradient.end[1],
                 },
-                linear_angle: gradient.angle_degrees,
+                // core/css/css_gradient_value.cc:1287-1292. Preserve the
+                // authored angle for CSSOM and convert polar to bearing
+                // degrees only for EndPointsFromAngle.
+                linear_angle: gradient.angle_degrees.map(|degrees| {
+                    if gradient.prefixed { 90.0 - degrees } else { degrees }
+                }),
                 linear_corner: gradient.corner,
                 stops: stops(&gradient.stops),
                 unit_coordinates: true,
@@ -1454,6 +1459,7 @@ mod tests {
         let initial = unsafe { &*ComputedStyle::GetInitialStyleSingleton() };
         let mut builder = ComputedStyleBuilder::from_style(initial);
         let data = LinearGradientData {
+            prefixed: false,
             start: [0.0, 0.0],
             end: [1.0, 1.0],
             angle_degrees: None,
@@ -1506,6 +1512,7 @@ mod tests {
         let initial = unsafe { &*ComputedStyle::GetInitialStyleSingleton() };
         let mut builder = ComputedStyleBuilder::from_style(initial);
         let data = LinearGradientData {
+            prefixed: false,
             start: [0.0, 0.0],
             end: [0.0, 1.0],
             angle_degrees: Some(75.0),

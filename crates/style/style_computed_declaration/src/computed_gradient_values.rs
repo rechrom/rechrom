@@ -43,6 +43,7 @@ pub(crate) fn ValueForGeneratedImage(image: &StyleImage, style: &ComputedStyle) 
         // css_gradient_value.cc:1510-1545, 1567-1578.
         (CSSValuePayload::kLinearGradientClass(source), GeneratedGradientData::Linear(data)) => {
             CSSValuePayload::kLinearGradientClass(CSSLinearGradientValue {
+                prefixed: source.prefixed,
                 angle: source
                     .angle
                     .as_ref()

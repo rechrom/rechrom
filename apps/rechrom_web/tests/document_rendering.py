@@ -17,6 +17,8 @@ body { margin:0 }
 #sample { font:20px ui-sans-serif, system-ui, sans-serif }
 #lines { font:16px Helvetica, sans-serif }
 #poster { position:absolute; left:500px; top:100px }
+#spectrum { position:absolute; left:500px; top:200px; width:120px; height:50px;
+  background:-webkit-linear-gradient(0deg, red 30%, blue 70%) }
 </style>
 <div id=tile></div>
 <div id=menu><img loading=lazy width=32 height=32 src="/badge.png"></div>
@@ -26,6 +28,7 @@ body { margin:0 }
 <span id=sample>Wiim 123</span>
 <div id=lines>News<br>Second line<br>Third line</div>
 <video id=poster width=90 height=66 preload=none poster="/poster.png"></video>
+<div id=spectrum></div>
 <script>
 function report() {
   const byId = id => document.getElementById(id);
@@ -39,7 +42,8 @@ function report() {
     width === sample.getBoundingClientRect().width,
     byId('lines').getBoundingClientRect().height,
     byId('poster').offsetWidth, byId('poster').offsetHeight,
-    getComputedStyle(byId('poster')).aspectRatio
+    getComputedStyle(byId('poster')).aspectRatio,
+    getComputedStyle(byId('spectrum')).backgroundImage
   ];
   fetch('/result?' + encodeURIComponent(JSON.stringify(result)));
 }
@@ -113,6 +117,12 @@ def check(browser, host):
         if host:
             page.wait_for_function("""() => document.querySelector('canvas').getContext('2d')
                 .getImageData(545, 219, 1, 1).data.slice(0, 3).join() === '10,90,200'""")
+            # Prefixed angles start on the positive x axis.
+            assert page.evaluate("""() => {
+                const ctx = document.querySelector('canvas').getContext('2d');
+                const pixel = x => ctx.getImageData(x, 311, 1, 1).data.slice(0, 3).join();
+                return pixel(515) === '255,0,0' && pixel(605) === '0,0,255';
+            }""")
             assert not page.evaluate("requests.includes('https://render.test/badge.png')")
             page.mouse.click(100, 105)
             page.wait_for_function("requests.includes('https://render.test/badge.png')")
