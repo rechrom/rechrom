@@ -855,6 +855,13 @@ fn RecordMaskContent(
     let Some(object) = (unsafe { LayoutObjectFromNode(element.node).as_ref() }) else {
         return Ok(());
     };
+    // PaintResourceSubtree dispatches to the child's Paint. A hidden
+    // container (including a paint server) paints nothing here, but remains
+    // available to a sibling's ChildPaintServer. core/paint/svg_object_painter.cc:93-102,
+    // core/layout/svg/layout_svg_hidden_container.h:51-52.
+    if object.IsSVGHiddenContainer() {
+        return Ok(());
+    }
     ValidateMaskContent(element)?;
     // LayoutSVGResourceMasker::CreatePaintRecord (layout_svg_resource_masker.cc:47-73)
     // records in SVG user space. The client's transform or MaskToContentTransform

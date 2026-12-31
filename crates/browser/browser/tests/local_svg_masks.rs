@@ -125,6 +125,28 @@ fn local_mask_pixels_and_hidden_definition() {
         assert_eq!(px(&p, 115, 15), [0, 128, 0, 255]);
     });
 }
+#[test]
+fn mask_child_gradient_supplies_paint_without_drawing_its_definition() {
+    test_thread::run(|| {
+        let _h = foundation::LayoutHeapScope::new();
+        let (page, _) = fixture(r##"<svg width="140" height="80">
+            <mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="80" height="80">
+                <radialGradient id="fade">
+                    <stop offset=".25" stop-color="white"/>
+                    <stop offset=".75" stop-color="black"/>
+                </radialGradient>
+                <g>
+                    <rect width="80" height="80" fill="url(#fade)"/>
+                    <defs><rect width="80" height="80" fill="white"/></defs>
+                </g>
+            </mask>
+            <rect width="80" height="80" fill="red" mask="url(#m)"/>
+        </svg>"##);
+        let p = pixels(&page);
+        assert_eq!(px(&p, 40, 40), [255, 0, 0, 255]);
+        assert_eq!(px(&p, 4, 40), [255; 4]);
+    });
+}
 fn id(page: &Page, name: &str) -> u64 {
     let owner = page.Document();
     let d = owner.GetDocument();
