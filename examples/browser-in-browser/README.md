@@ -222,8 +222,9 @@ diagnostics as the other manual checks. It does not enter credentials,
 accept agreements or request SMS codes. Use a test account and enter any
 codes only in the WPS page. Leave the terminal open while using the demo.
 
-The origin list is for the sign-in flow. Document hosts, verification
-resources and regional CDNs may require further explicit HTTPS origins via
+The origin list covers sign-in and common WebOffice viewer hosts. To check a
+shared document, paste its HTTPS link into the guest address bar. Other
+document hosts and regional CDNs may require explicit HTTPS origins via
 `--allow-origin`. Never enable arbitrary destinations or allow local desktop
 bridge ports. The service can require verification or refuse a request.
 The relay does not support WebSockets, so collaborative editing is unverified.
