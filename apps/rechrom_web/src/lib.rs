@@ -400,8 +400,14 @@ pub extern "C" fn mouse(
     buttons: u16,
     count: i32,
     flags: u8,
+    screen_x: f64,
+    screen_y: f64,
+    time: f64,
+    now: f64,
 ) {
-    dispatch(|b| b.send(b.window.mouse(kind, x, y, button, buttons, count, flags)))
+    dispatch(|b| b.send(b.window.mouse(
+        kind, x, y, button, buttons, count, flags, screen_x, screen_y, time, now,
+    )))
 }
 #[no_mangle]
 pub extern "C" fn touch(

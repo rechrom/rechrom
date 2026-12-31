@@ -988,6 +988,11 @@ standard static example to check repeated tiles and text placement.
 ### Pointer input
 
 The canvas forwards mouse and wheel input separately from touch contacts.
+Mouse packets include canvas coordinates for hit testing, screen coordinates
+for `movementX` and `movementY`, and the host event timestamp. Both immediate
+button events and frame-aligned moves use that same clock. When updating
+the SDK, keep `rechrom.js`, `worker.js` and `rechrom.wasm` from the same build.
+
 Rechrom recognizes gestures and dispatches compatibility mouse events for
 taps. Each touch packet includes active contacts, their canvas coordinates,
 contact radii, pressure and the host event timestamp. When the host exposes

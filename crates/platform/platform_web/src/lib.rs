@@ -209,6 +209,10 @@ impl CanvasWindow {
         buttons: u16,
         count: i32,
         flags: u8,
+        screen_x: f64,
+        screen_y: f64,
+        time: f64,
+        now: f64,
     ) -> WindowEvent<T> {
         let r#type = match kind {
             1 => MouseEventType::kDown,
@@ -229,6 +233,8 @@ impl CanvasWindow {
             buttons,
             click_count: count,
             position: Offset { x, y },
+            screen_position: Some(Offset { x: screen_x, y: screen_y }),
+            timestamp: Some(self.clock.at(time, now)),
             modifiers: self.modifiers(flags),
             target_node_id: None,
         }))

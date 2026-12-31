@@ -587,7 +587,8 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
           ui.postMessage({ type: 'touch', args, request });
         }
       } else {
-        post('mouse', [kind, e.offsetX, e.offsetY, e.button, e.buttons, e.detail || 1, flags(e)]);
+        post('mouse', [kind, e.offsetX, e.offsetY, e.button, e.buttons, e.detail || 1, flags(e),
+          e.screenX, e.screenY, (timeOrigin + e.timeStamp) / 1000]);
       }
     });
   }

@@ -386,13 +386,13 @@ self.onmessage = async ({ data: msg }) => {
         api.touch(...msg.args, msg.data?.byteLength ?? 0,
           nowMs() / 1000, msg.request ?? 0);
         break;
-      case 'wheel':
-        api.wheel(...msg.args, nowMs() / 1000);
+      case 'mouse': case 'wheel':
+        api[msg.type](...msg.args, nowMs() / 1000);
         break;
       case 'memory_close':
         api.memory_close?.(...msg.args);
         break;
-      case 'presented': case 'redraw': case 'mouse': case 'focus': case 'resize':
+      case 'presented': case 'redraw': case 'focus': case 'resize':
         api[msg.type](...msg.args);
         break;
     }
