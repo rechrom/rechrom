@@ -290,7 +290,6 @@ pub struct NodeBinding<'a> {
     pub(crate) catch_dom_exception: bool,
 }
 
-const HTML_NAMESPACE: &str = "http://www.w3.org/1999/xhtml";
 const XML_NAMESPACE: &str = "http://www.w3.org/XML/1998/namespace";
 const XMLNS_NAMESPACE: &str = "http://www.w3.org/2000/xmlns/";
 
@@ -597,6 +596,25 @@ impl<'a> NodeBinding<'a> {
         name: DOMString,
         options: Option<HostValue>,
     ) -> IDLResult<HostObjectRef> {
+        // document.cc:734-740,1415-1424,1499-1517,1563-1608. Validate
+        // before allocating a node. The NS overload first validates the
+        // prefix and local name, then checks the entire name with options.
+        let name_text = match name {
+            DOMString::Text(text) => text,
+            DOMString::Units(units) => String::from_utf16_lossy(&units),
+        };
+        if let Some(uri) = &namespace {
+            let uri = uri.as_ref().map(DOMString::ToText);
+            crate::dom_parsing::CreateQualifiedName(uri.as_deref().unwrap_or_default(), &name_text)?;
+        }
+        if (namespace.is_none() || options.is_some())
+            && !crate::dom_parsing::IsValidElementLocalName(&name_text)
+        {
+            return Err(IDLException::DOM(
+                "InvalidCharacterError",
+                format!("The tag name provided ('{name_text}') is not a valid name."),
+            ));
+        }
         let is = match options {
             Some(HostValue::Record(fields)) => fields.into_iter().find_map(|(key, value)| {
                 (key == "is").then_some(value)
@@ -612,13 +630,6 @@ impl<'a> NodeBinding<'a> {
             }
             None => "createElement",
         };
-        let name_text = name.ToText();
-        if name_text.is_empty() {
-            return Err(IDLException::DOM(
-                "InvalidCharacterError",
-                "The tag name provided ('') is not a valid name.",
-            ));
-        }
         arguments.push(HostValue::String(name_text));
         if let Some(is) = is {
             arguments.push(is);
@@ -782,14 +793,7 @@ impl NodeImpl for NodeBinding<'_> {
     }
 
     fn nodeName(&self) -> IDLResult<DOMString> {
-        let node = self.Node();
-        Ok(Text(if node.IsCDATASection() {
-            "#cdata-section".into()
-        } else if node.Type() == DOMNodeType::kDocumentFragment {
-            "#document-fragment".into()
-        } else {
-            crate::node::NodeName(node.Type(), node.Name(), node.Namespace())
-        }))
+        Ok(Text(crate::node::NodeName(self.document, self.index)))
     }
 
     // node.cc Node::baseURI: GetDocument().BaseURL().GetString(), the
@@ -1387,18 +1391,11 @@ impl ElementImpl for NodeBinding<'_> {
         Ok(false)
     }
     fn namespaceURI(&self) -> IDLResult<Option<DOMString>> {
-        Ok(match self.Node().Namespace() {
-            DOMNamespace::kHTML => Some(Text(HTML_NAMESPACE)),
-            DOMNamespace::kSVG => Some(Text("http://www.w3.org/2000/svg")),
-            DOMNamespace::kMathML => Some(Text("http://www.w3.org/1998/Math/MathML")),
-            DOMNamespace::kNone => None,
-        })
+        Ok(crate::element::NullableName(self.Node().TagQName().NamespaceURI()).map(Text))
     }
 
-    // The arena keeps elements' prefixes only on attributes; parsed and
-    // created elements carry their local name.
     fn prefix(&self) -> IDLResult<Option<DOMString>> {
-        Ok(None)
+        Ok(crate::element::NullableName(self.Node().TagQName().Prefix()).map(Text))
     }
 
     fn localName(&self) -> IDLResult<DOMString> {
@@ -1406,12 +1403,7 @@ impl ElementImpl for NodeBinding<'_> {
     }
 
     fn tagName(&self) -> IDLResult<DOMString> {
-        let node = self.Node();
-        Ok(Text(if node.Namespace() == DOMNamespace::kHTML {
-            node.Name().to_ascii_uppercase()
-        } else {
-            node.Name().to_owned()
-        }))
+        Ok(Text(crate::node::NodeName(self.document, self.index)))
     }
 
     // aria_attributes.idl: [Reflect=aria_*] DOMString? attributes (Blink

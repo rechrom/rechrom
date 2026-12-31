@@ -235,7 +235,7 @@ impl DOMJavaScriptBindings {
             return result;
         }
         // Element, Node and CharacterData attributes (Blink core/dom).
-        if let Some(result) = webapi_dom::element::GetElementAttribute(node, member) {
+        if let Some(result) = webapi_dom::element::GetElementAttribute(document, index, member) {
             return result;
         }
         if let Some(result) = webapi_dom::node::GetNodeAttribute(document, index, node, member) {

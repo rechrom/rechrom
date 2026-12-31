@@ -198,7 +198,7 @@ pub fn CreateNode(
                 if let Some(HostValue::String(ns)) = arguments.first() {
                     mutation.namespace_uri = ns.clone();
                 }
-                if let Some((prefix, local_name)) = name.split_once(':') {
+                if let Some((prefix, local_name)) = crate::dom_parsing::SplitQualifiedName(name) {
                     mutation.prefix = prefix.into();
                     mutation.name = local_name.into();
                 }

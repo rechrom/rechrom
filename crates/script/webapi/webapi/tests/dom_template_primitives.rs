@@ -51,6 +51,35 @@ fn run(script: &str) {
     assert!(result.Succeeded(), "{:?}", result.exception);
 }
 #[test]
+fn element_factories_validate_names_before_creating_nodes() {
+    run(r#"
+        const equal = (actual, expected, message) => check(actual === expected, message);
+        for (const [create, name] of [
+            [() => document.createElement("<iframe name='child'>"), 'InvalidCharacterError'],
+            [() => document.createElement('bad tag', {}), 'InvalidCharacterError'],
+            [() => document.createElementNS('urn:test', 'p:1bad'), 'InvalidCharacterError'],
+            [() => document.createElementNS(null, 'p:valid'), 'NamespaceError'],
+        ]) {
+            let caught;
+            try { create(); } catch (error) { caught = error; }
+            check(caught instanceof DOMException, 'invalid element must throw a DOMException');
+            equal(caught.name, name, 'element creation exception');
+        }
+        equal(document.createElement('A=B').localName, 'a=b', 'HTML name');
+        const el = document.createElementNS('urn:test', 'p:Valid:ignored');
+        equal(el.localName, 'Valid', 'local name');
+        equal(el.prefix, 'p', 'prefix');
+        equal(el.namespaceURI, 'urn:test', 'custom namespace');
+        equal(el.tagName, 'p:Valid', 'qualified name');
+        equal(el.nodeName, el.tagName, 'node name');
+        const xhtml = 'http://www.w3.org/1999/xhtml';
+        equal(document.createElementNS(xhtml, 'p:Abc').tagName, 'P:ABC', 'HTML tag name');
+        const xml = document.implementation.createDocument(xhtml, 'p:Abc', null);
+        equal(xml.documentElement.tagName, 'p:Abc', 'XML tag name');
+    "#);
+}
+
+#[test]
 fn element_has_attributes_uses_live_source_list() {
     run(r#"
         const e=document.createElement('div');
