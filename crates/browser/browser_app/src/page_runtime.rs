@@ -3196,14 +3196,18 @@ impl WebLocalFrameClient for Client {
         (self.events)(self.document, Event::HistoryNavigation(delta));
     }
     fn DidCommit(&mut self, url: &str) {
-        #[cfg(feature = "cdp")]
-        self.agents.document_updated(&self.inspector);
         if !url.starts_with("data:") {
             *self.reporter.url.lock().unwrap() = url.into();
         }
     }
     #[cfg(feature = "cdp")]
     fn DidInstallFrame(&mut self, id: u64, parent: Option<u64>, url: &str, name: &[u16], mime: String, navigation: Option<std::time::Instant>) {
+        // DidCreateNewDocument also runs for a JavaScript URL replacement
+        // (render_frame_impl.cc:4201–4219). Retire the old document's node
+        // and Runtime handles before publishing the new execution context.
+        if parent.is_none() {
+            self.agents.document_updated(&self.inspector);
+        }
         if self.controls || self.document.0 == crate::mount::MOUNTED { return }
         self.inspector.frame_committed(crate::inspection::FrameInfo {
             id, parent, url: url.into(), name: String::from_utf16_lossy(name), mime,

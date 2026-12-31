@@ -329,6 +329,19 @@ try {
     ["/worker.js", "classic"], [local, "classic"], [source, "classic", true],
   ]), [origin, "blocked", "blocked"]);
   assert.deepEqual(methods("/local"), []);
+  // A javascript: replacement inherits the response policy but installs
+  // a new Document. The old root must leave the inspector's node table.
+  await browser.send("DOM.enable");
+  const oldRoot = (await browser.send("DOM.getDocument", { depth: 0 })).root;
+  await browser.run(`location.href = "javascript:'<title>Replaced</title>'"`);
+  await waitFor("document.title === 'Replaced'");
+  await assert.rejects(
+    browser.send("DOM.describeNode", { nodeId: oldRoot.nodeId, depth: 0 }),
+    /Unknown nodeId|Could not find node with given id/i);
+  await browser.run(`fetch("/replacement-blocked").then(
+    () => globalThis.after = "loaded", e => globalThis.after = e.name)`);
+  assert.equal(await waitFor("globalThis.after"), "TypeError");
+  assert.deepEqual(methods("/replacement-blocked"), []);
   await browser.navigate(origin + "/no-worker");
   await waitFor("document.title === 'No worker'");
   assert.deepEqual(await inPage(workerChecks, [["/excluded.js", "classic"]]), ["failed"]);

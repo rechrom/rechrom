@@ -159,20 +159,18 @@ impl loader::LocalFrameClient for LocalFrameClientImpl {
         }
         // A replacement notifies local observers (render_frame_impl.cc:
         // 4201–4219) without dispatching a second browser navigation.
-        if commit.reason.IsReplacement() {
-            frame.ScheduleVisualUpdate();
-            return;
+        if !commit.reason.IsReplacement() {
+            // LocalFrameClient::DispatchDidCommitLoad.
+            use browser_tracing::timeline as tl;
+            tl::instant(tl::DETAIL, "FrameCommittedInBrowser", &|| {
+                let mut data = frame.TraceFrameData(url);
+                if let Some(generation) = self.web_client.borrow().DocumentGeneration() {
+                    data["documentGeneration"] = generation.into();
+                }
+                tl::json!({"data":data})
+            });
+            self.web_client.borrow_mut().DidCommit(url);
         }
-        // LocalFrameClient::DispatchDidCommitLoad.
-        use browser_tracing::timeline as tl;
-        tl::instant(tl::DETAIL, "FrameCommittedInBrowser", &|| {
-            let mut data = frame.TraceFrameData(url);
-            if let Some(generation) = self.web_client.borrow().DocumentGeneration() {
-                data["documentGeneration"] = generation.into();
-            }
-            tl::json!({"data":data})
-        });
-        self.web_client.borrow_mut().DidCommit(url);
         #[cfg(feature = "inspector")]
         if let Some(tree) = frame.Tree() {
             tree.main_frame.Client().WebClient().borrow_mut().DidInstallFrame(
