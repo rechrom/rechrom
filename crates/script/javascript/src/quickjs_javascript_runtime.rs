@@ -4879,6 +4879,16 @@ mod tests {
                 result.value.Implementation::<Value>().unwrap().as_boolean(),
                 Some(true)
             );
+            let visible = runtime.Evaluate(
+                &realm,
+                r#"next.toString().includes("[native code]") &&
+                    (function page() { return 7 }).toString() === "function page() { return 7 }""#,
+                "test:bootstrap-source-visibility",
+            );
+            assert_eq!(
+                visible.value.Implementation::<Value>().unwrap().as_boolean(),
+                Some(true)
+            );
             for source in ["globalThis.answer=41", "globalThis.answer=42"] {
                 assert!(runtime
                     .EvaluateBootstrap(&realm, source, "browser:window-webidl")

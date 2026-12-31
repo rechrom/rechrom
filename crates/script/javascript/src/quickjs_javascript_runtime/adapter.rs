@@ -2202,9 +2202,7 @@ impl Context {
     /// qjsc.c output_object_code / quickjs-libc.c js_std_eval_binary contract.
     /// Compilation may be reused; every realm still executes the entire script.
     pub fn eval_bootstrap_named(&mut self, source: &str, name: &str) -> JsResult<Value> {
-        if !matches!(name, "browser:dom-webidl" | "browser:window-webidl")
-            || source.len() > 256 * 1024
-        {
+        if !matches!(name, "browser:dom-webidl" | "browser:window-webidl") {
             return self.eval_named(source, SourceType::Script, name);
         }
         let profile = browser_tracing::profile_input();
@@ -2235,6 +2233,14 @@ impl Context {
                 let mut code = source.as_bytes().to_vec();
                 code.push(0);
                 let filename = CString::new(name).expect("static bootstrap name");
+                // V8 js-function.cc:1449-1468. Platform bindings do not
+                // expose their implementation as author JavaScript. Keep
+                // debug locations but omit the generated WebIDL source.
+                // Restore the runtime flags before any code can execute,
+                // including on a compile error.
+                let rt = JS_GetRuntime(self.owner.ctx);
+                let saved = JS_GetStripInfo(rt);
+                JS_SetStripInfo(rt, saved | JS_STRIP_SOURCE);
                 let raw = JS_Eval(
                     self.owner.ctx,
                     code.as_ptr().cast(),
@@ -2242,30 +2248,33 @@ impl Context {
                     filename.as_ptr(),
                     JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY,
                 );
+                JS_SetStripInfo(rt, saved);
                 if JS_IsException(raw) != 0 {
                     return Err(self.take_exception());
                 }
-                let mut length = 0;
-                let buffer =
-                    JS_WriteObject(self.owner.ctx, &mut length, raw, JS_WRITE_OBJ_BYTECODE);
-                if !buffer.is_null() {
-                    if length <= 1024 * 1024 {
-                        let bytes = Rc::new(std::slice::from_raw_parts(buffer, length).to_vec());
-                        BOOTSTRAP_BYTECODE.with(|cache| {
-                            let mut cache = cache.borrow_mut();
-                            cache.retain(|entry| entry.name != name);
-                            cache.push(BootstrapBytecode {
-                                name: name.into(),
-                                source: source.into(),
-                                bytes,
+                if source.len() <= 256 * 1024 {
+                    let mut length = 0;
+                    let buffer =
+                        JS_WriteObject(self.owner.ctx, &mut length, raw, JS_WRITE_OBJ_BYTECODE);
+                    if !buffer.is_null() {
+                        if length <= 1024 * 1024 {
+                            let bytes = Rc::new(std::slice::from_raw_parts(buffer, length).to_vec());
+                            BOOTSTRAP_BYTECODE.with(|cache| {
+                                let mut cache = cache.borrow_mut();
+                                cache.retain(|entry| entry.name != name);
+                                cache.push(BootstrapBytecode {
+                                    name: name.into(),
+                                    source: source.into(),
+                                    bytes,
+                                });
                             });
-                        });
+                        }
+                        js_free(self.owner.ctx, buffer.cast());
+                    } else {
+                        // Caching is optional; an unsupported serialized feature
+                        // must not turn a valid bootstrap into a page error.
+                        JS_FreeValue(self.owner.ctx, JS_GetException(self.owner.ctx));
                     }
-                    js_free(self.owner.ctx, buffer.cast());
-                } else {
-                    // Caching is optional; an unsupported serialized feature
-                    // must not turn a valid bootstrap into a page error.
-                    JS_FreeValue(self.owner.ctx, JS_GetException(self.owner.ctx));
                 }
                 raw
             }
