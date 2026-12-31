@@ -896,6 +896,11 @@ to create a `DisplayEngines` on the display thread. Supply a
 A separate copy renderer keeps thumbnail draws from evicting visible passes.
 The host owns the OutputDevice. The default engines use Viz and Skia.
 
+Use [Viz assembly](../viz/README.md#select-the-engines) to replace a whole
+Surface or aggregation engine, or only its damage tracker or frame resolver.
+The window owns the scheduler. Set `browser_app::Options::display_scheduler`
+to supply a live instance before the presentation thread starts.
+
 Construct only the instances needed by the binary so the linker can discard
 unused implementations. A struct update that eagerly constructs a full browser
 can retain all those dependencies.

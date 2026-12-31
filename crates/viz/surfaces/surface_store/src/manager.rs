@@ -6,21 +6,21 @@
 #![allow(non_snake_case)]
 
 use super::{
+    allocation::{AllocationGroupEffect, SurfaceAllocationGroup},
+    reference::SurfaceReference,
     surface::Surface,
-    surface_allocation_group::{AllocationGroupEffect, SurfaceAllocationGroup},
-    surface_reference::SurfaceReference,
-};
-use crate::common::surfaces::{
-    frame_sink_id::FrameSinkId,
-    local_surface_id::{EmbedToken, LocalSurfaceId},
-    surface_id::SurfaceId,
-    surface_info::SurfaceInfo,
-    surface_range::SurfaceRange,
 };
 use base_containers::{FlatMap, FlatSet};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     time::Instant,
+};
+use surface_data::{
+    frame_sink_id::FrameSinkId,
+    local_surface_id::{EmbedToken, LocalSurfaceId},
+    surface_id::SurfaceId,
+    surface_info::SurfaceInfo,
+    surface_range::SurfaceRange,
 };
 
 // Source: components/viz/service/surfaces/surface_manager.h:247-263
@@ -555,7 +555,10 @@ impl SurfaceManager {
         for dependency in dependencies {
             let token = dependency.local_surface_id().embed_token();
             if let Some(group) = self.embed_token_to_allocation_group_.get_mut(&token) {
-                if group.UnregisterBlockedEmbedder(embedder, activated).is_some() {
+                if group
+                    .UnregisterBlockedEmbedder(embedder, activated)
+                    .is_some()
+                {
                     self.allocation_groups_need_garbage_collection_ = true;
                 }
             }
@@ -587,7 +590,12 @@ impl SurfaceManager {
         for child in self.references_.get(&id).cloned().unwrap_or_default() {
             self.RemoveSurfaceReferenceImpl(SurfaceReference::new(id, child));
         }
-        for parent in self.reverse_references_.get(&id).cloned().unwrap_or_default() {
+        for parent in self
+            .reverse_references_
+            .get(&id)
+            .cloned()
+            .unwrap_or_default()
+        {
             self.RemoveSurfaceReferenceImpl(SurfaceReference::new(parent, id));
         }
         for child in surface.referenced_allocation_groups() {

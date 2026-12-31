@@ -1380,12 +1380,56 @@ mod tests {
 
     #[test]
     fn tab_preview_survives_eviction_and_reactivation() {
+        use browser::viz_engines::{
+            AggregationRequest, CoreSurfaceId, ISurfaceAggregationEngine, SurfaceAggregationEngine,
+            SurfaceEngine, VizError, VizOutput,
+        };
         use compositor::slim::{Layer, LayerTree};
         use viz::adapter::{Color4f, DeviceRect};
+
+        // Exercise the host's selection on the real thumbnail path. The first
+        // refusal must reach the caller. Eviction then retries with the same
+        // instance and still renders both halves of the original Surface.
+        struct CopyProbe {
+            inner: SurfaceAggregationEngine,
+            reject: std::cell::Cell<bool>,
+        }
+
+        impl ISurfaceAggregationEngine for CopyProbe {
+            fn Aggregate(&mut self, request: AggregationRequest<'_>) -> Result<VizOutput, VizError> {
+                self.inner.Aggregate(request)
+            }
+
+            fn AggregateForCopy(&self, request: AggregationRequest<'_>) -> Result<VizOutput, VizError> {
+                if self.reject.replace(false) {
+                    return Err(VizError::InvalidPlacement);
+                }
+                self.inner.AggregateForCopy(request)
+            }
+
+            fn OnSurfaceDestroyed(&mut self, id: CoreSurfaceId) {
+                self.inner.OnSurfaceDestroyed(id);
+            }
+        }
+
         let mut display = Display::New(
             DisplayTarget::Offscreen(Default::default()),
             output(),
-            crate::presentation_runtime::Config { max_saved_frames: 1, ..Default::default() },
+            crate::presentation_runtime::Config {
+                max_saved_frames: 1,
+                display: Some(|fonts| {
+                    let mut engines = browser::DisplayEngines::new(fonts);
+                    engines.viz = Box::new(browser::VizEngine::new(
+                        Box::new(SurfaceEngine::default()),
+                        Box::new(CopyProbe {
+                            inner: SurfaceAggregationEngine::default(),
+                            reject: std::cell::Cell::new(true),
+                        }),
+                    ));
+                    engines
+                }),
+                ..Default::default()
+            },
             Default::default(),
             Default::default(),
         );
@@ -1455,6 +1499,11 @@ mod tests {
         };
         submit(&mut display);
         let original = display.pages[&doc].surface;
+        let failure = display.CopyTabSurface(original, 300, 200).err().expect("copy refused");
+        assert_eq!(
+            failure.get_ref().and_then(|err| err.downcast_ref::<VizError>()),
+            Some(&VizError::InvalidPlacement),
+        );
         root.active_document = None;
         root.background_documents.push(doc);
         update(&mut display, &root);

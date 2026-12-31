@@ -5,16 +5,12 @@
 // pending and active frame lifecycle and emits resources/effects explicitly.
 #![allow(non_snake_case)]
 
-use crate::common::{
-    quads::frame_deadline::FrameDeadline,
-    surfaces::{surface_id::SurfaceId, surface_info::SurfaceInfo, surface_range::SurfaceRange},
-};
-use crate::service::surfaces::surface_dependency_deadline::SurfaceDependencyDeadline;
-use base_containers::{FlatMap, FlatSet};
-use gfx::geometry::Rect;
+use crate::{deadline::SurfaceDependencyDeadline, frame_deadline::FrameDeadline};
+use base_containers::FlatSet;
 use std::collections::VecDeque;
 use std::time::Instant;
-use viz_common::draw_quad::RenderPassId;
+pub use surface_data::FrameData;
+use surface_data::{CoreSurfaceId as SurfaceId, SurfaceInfo, SurfaceRange};
 use viz_common::returned_resource::RasterReturnedResource;
 use viz_common::{CompositorFrame, TransferableResource};
 
@@ -61,33 +57,6 @@ impl PresentationHelper {
     }
     pub fn completed(&self) -> bool {
         self.completed
-    }
-}
-
-// Source: components/viz/service/surfaces/surface.h:340-359
-// Source: components/viz/service/surfaces/surface.cc:476-492
-pub struct FrameData {
-    pub frame: CompositorFrame,
-    pub frame_index: u32,
-    pub submission: u64,
-    pub producer_token: u32,
-    pub damage_start_token: Option<u32>,
-    pub damage_continuous: bool,
-    pub pending_damage: FlatMap<RenderPassId, Rect>,
-    pub activation_dependencies: FlatSet<SurfaceId>,
-    pub referenced_surfaces: Vec<SurfaceRange>,
-    pub acknowledged: bool,
-    pub frame_drawn: bool,
-    pub will_be_notified_of_presentation: bool,
-}
-impl FrameData {
-    pub fn SendAckIfNeeded(&mut self) -> bool {
-        if self.acknowledged {
-            false
-        } else {
-            self.acknowledged = true;
-            true
-        }
     }
 }
 

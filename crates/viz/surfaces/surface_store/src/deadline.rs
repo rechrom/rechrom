@@ -2,7 +2,7 @@
 // Source: components/viz/service/surfaces/surface_dependency_deadline.cc:1-48
 #![allow(non_snake_case)]
 
-use crate::common::quads::frame_deadline::FrameDeadline;
+use crate::frame_deadline::FrameDeadline;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, Default)]

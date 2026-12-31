@@ -2,7 +2,7 @@
 // Source: components/viz/service/surfaces/surface_reference.cc:1-34
 #![allow(non_snake_case)]
 
-use crate::common::surfaces::surface_id::SurfaceId;
+use surface_data::surface_id::SurfaceId;
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SurfaceReference {

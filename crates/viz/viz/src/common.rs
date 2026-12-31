@@ -1,12 +1,9 @@
+//! Source names for the shared Surface and render pass values.
 pub mod surfaces {
-    pub mod frame_sink_id;
-    pub mod local_surface_id;
-    pub mod surface_id;
-    pub mod surface_info;
-    pub mod surface_range;
+    pub use surface_data::{frame_sink_id, local_surface_id, surface_id, surface_info, surface_range};
 }
 
 pub mod quads {
-    pub mod aggregated_render_pass;
-    pub mod frame_deadline;
+    pub use aggregator::pass as aggregated_render_pass;
+    pub use surface_store::frame_deadline;
 }

@@ -1,31 +1,20 @@
 #![allow(non_snake_case)]
 
 use crate::{
-    adapter::{
-        CoreRangeFromRuntime, DeviceRect, DisplayResource, DisplayRootFrame, DrawReceipt,
-        RootPresentation, SurfaceId, SurfacePlacement, VizError, VizOutput,
-    },
-    common::{
-        quads::aggregated_render_pass::AggregatedRenderPass as OwnedAggregatedRenderPass,
-        surfaces::{
-            frame_sink_id::FrameSinkId, local_surface_id::LocalSurfaceId,
-            surface_id::SurfaceId as CoreSurfaceId, surface_range::SurfaceRange,
-        },
-    },
-    service::{
-        display::{
-            aggregated_frame::AggregatedFrame,
-            display_damage_tracker::{DisplayDamageTracker, UnionRect},
-            resolved_frame_data::{FrameValidationError, ResolvedFrameData},
-        },
-        surfaces::surface_manager::SurfaceManager,
-    },
+    output::DrawReceipt, pass::AggregatedRenderPass as OwnedAggregatedRenderPass, AggregatedFrame,
+    AggregationRequest, DeviceRect, DisplayResource, DisplayRootFrame, DisplayRootSolidColorQuad,
+    RootPresentation, SharedQuadState, SurfacePlacement, VizOutput,
 };
 use base_containers::{FlatMap, FlatSet};
 use cc_base::math_util::MathUtil;
+use frame_resolution::{IFrameResolutionEngine, ResolvedFrameData};
 use gfx::color4f::Color4f;
 use gfx::geometry::{Rect, RectF, ToEnclosingRect};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, rc::Rc};
+use surface_data::{
+    CoreRangeFromRuntime, CoreSurfaceId, FrameData, FrameSinkId, FrameValidationError,
+    LocalSurfaceId, SurfaceId, SurfaceRange, SurfaceSource, VizError,
+};
 use viz_common::draw_quad::{QuadMaterial, RenderPassId, SharedQuadStateHandle};
 use viz_common::{CompositorRenderPass, ResourceId};
 
@@ -53,6 +42,16 @@ struct ResolvedFrameRecord {
     root_pass_id: RenderPassId,
     valid: bool,
     pass_ids: FlatMap<RenderPassId, u64>,
+}
+
+// Source: components/viz/service/display/surface_aggregator.cc:690-745.
+// GetResolvedFrame checks WasUsedInAggregation before UpdateForAggregation.
+// Cache even rejected frames for this walk. Recursion may grow the index,
+// so callers hold a shared handle to the borrowed result, never a frame copy.
+struct AggregationFrames<'a> {
+    surfaces: &'a dyn SurfaceSource,
+    resolver: &'a dyn IFrameResolutionEngine,
+    resolved: FlatMap<CoreSurfaceId, Option<Rc<ResolvedFrameData<'a>>>>,
 }
 
 #[derive(Default)]
@@ -144,20 +143,18 @@ impl SurfaceAggregator {
 
     pub fn GetLatestFrameData<'a>(
         &self,
-        manager: &'a SurfaceManager,
+        surfaces: &'a dyn SurfaceSource,
+        resolver: &dyn IFrameResolutionEngine,
         surface_id: CoreSurfaceId,
     ) -> Result<Option<ResolvedFrameData<'a>>, FrameValidationError> {
-        let Some(frame) = manager
-            .GetSurfaceForId(surface_id)
-            .and_then(|surface| surface.active_frame())
-        else {
+        let Some(frame) = surfaces.ActiveFrame(surface_id) else {
             return Ok(None);
         };
-        Ok(self.ResolveFrame(surface_id, frame))
+        Ok(self.ResolveFrame(resolver, surface_id, frame))
     }
 
     // Source: components/viz/service/display/surface_aggregator.cc:671-740
-    // (GetResolvedFrame) with resolved_frame_data.cc:167-275
+    // (GetResolvedFrame) with resolved_frame_data.cc:153-275
     // (UpdateForAggregation). A frame that fails validation (duplicate render
     // pass ids, a missing resource or render pass, ...) is marked invalid and
     // resolves to nullptr: the surface aggregates as if it had no frame
@@ -165,11 +162,12 @@ impl SurfaceAggregator {
     // frame for an invalid root, cc:2164). It never fails the display.
     fn ResolveFrame<'a>(
         &self,
+        resolver: &dyn IFrameResolutionEngine,
         surface_id: CoreSurfaceId,
-        frame: &'a crate::service::surfaces::surface::FrameData,
+        frame: &'a FrameData,
     ) -> Option<ResolvedFrameData<'a>> {
         let previous = self.resolved_frames_.get(&surface_id);
-        match ResolvedFrameData::new_with_previous(
+        match resolver.Resolve(
             surface_id,
             frame,
             previous.map_or(0, |record| record.frame_index),
@@ -193,17 +191,28 @@ impl SurfaceAggregator {
         }
     }
 
+    fn ResolveOnce<'a>(
+        &self,
+        frames: &mut AggregationFrames<'a>,
+        id: CoreSurfaceId,
+        frame: &'a FrameData,
+    ) -> Option<Rc<ResolvedFrameData<'a>>> {
+        let resolver = frames.resolver;
+        frames
+            .resolved
+            .get_or_insert_with(id, || self.ResolveFrame(resolver, id, frame).map(Rc::new))
+            .clone()
+    }
+
     fn GetResolvedSurfaceForRange(
         &mut self,
-        manager: &SurfaceManager,
+        surfaces: &dyn SurfaceSource,
         range: &SurfaceRange,
     ) -> Option<CoreSurfaceId> {
         if let Some(resolved) = self.resolved_surface_ranges_.get(range) {
             return *resolved;
         }
-        let resolved = manager
-            .GetLatestInFlightSurface(range)
-            .map(|surface| surface.surface_id());
+        let resolved = surfaces.LatestInFlight(range);
         self.resolved_surface_ranges_
             .insert(range.clone(), resolved);
         resolved
@@ -213,8 +222,7 @@ impl SurfaceAggregator {
     // root content and as SurfaceRange metadata for referenced descendants.
     fn HandleSurfacePlacement(
         &mut self,
-        manager: &SurfaceManager,
-        damage: &DisplayDamageTracker,
+        frames: &mut AggregationFrames<'_>,
         public_id: SurfaceId,
         core_id: CoreSurfaceId,
         destination: Rect,
@@ -227,28 +235,27 @@ impl SurfaceAggregator {
         copied_surfaces: &mut FlatMap<CoreSurfaceId, Option<usize>>,
         copy_stack: &mut FlatSet<CoreSurfaceId>,
     ) -> Result<(), VizError> {
-        let surface = manager
-            .GetSurfaceForId(core_id)
+        let surfaces = frames.surfaces;
+        let frame = surfaces
+            .ActiveFrame(core_id)
             .ok_or(VizError::InvalidSurface)?;
-        let frame = surface.active_frame().ok_or(VizError::InvalidSurface)?;
         // An invalid frame draws nothing for this placement
         // (surface_aggregator.cc:2164-2167).
-        let Some(resolved) = self.ResolveFrame(core_id, frame) else {
+        let Some(resolved) = self.ResolveOnce(frames, core_id, frame) else {
             return Ok(());
         };
 
-        let surface_damage = self.PrewalkSurface(manager, damage, core_id, false, result)?;
+        let surface_damage = self.PrewalkSurface(frames, core_id, false, result)?;
         let source_rect = resolved.root_pass().render_pass().output_rect;
         let destination_damage = MapRectToDestination(source_rect, destination, surface_damage);
         result.root_damage.Union(destination_damage);
         self.AddSurfaceDamageToDamageList(destination_damage, result);
         self.CopyPassesOwned(
-            manager,
+            frames,
             destination,
             frame,
             core_id,
             &resolved,
-            damage,
             passes,
             resources,
             roots,
@@ -268,20 +275,20 @@ impl SurfaceAggregator {
     // Source: components/viz/service/display/surface_aggregator.h:241-340
     fn PrewalkRenderPass(
         &mut self,
-        manager: &SurfaceManager,
-        damage_tracker: &DisplayDamageTracker,
+        frames: &mut AggregationFrames<'_>,
         surface_id: CoreSurfaceId,
         resolved: &ResolvedFrameData<'_>,
         pass: &CompositorRenderPass,
         force_full_damage: bool,
         result: &mut PrewalkResult,
     ) -> Result<Rect, VizError> {
+        let surfaces = frames.surfaces;
         // ValidateAndIndexPasses only admits edges to earlier passes. The
         // separate surface recursion guard still covers cross-surface cycles.
         let mut damage = if force_full_damage {
             pass.output_rect
         } else {
-            damage_tracker.Damage(surface_id, pass.id, pass.damage_rect)
+            surfaces.Damage(surface_id, pass.id, pass.damage_rect)
         };
 
         for quad in &pass.quad_list {
@@ -292,8 +299,7 @@ impl SurfaceAggregator {
                         .expect("validated child render pass")
                         .render_pass();
                     let damage = self.PrewalkRenderPass(
-                        manager,
-                        damage_tracker,
+                        frames,
                         surface_id,
                         resolved,
                         child,
@@ -305,14 +311,12 @@ impl SurfaceAggregator {
                 QuadMaterial::Surface { surface_range, .. } => {
                     let range = CoreRangeFromRuntime(surface_range);
                     self.AddDamageRanges(std::slice::from_ref(&range));
-                    if let Some(child_id) = self.GetResolvedSurfaceForRange(manager, &range) {
-                        let child_root = manager
-                            .GetSurfaceForId(child_id)
-                            .and_then(|surface| surface.active_frame())
+                    if let Some(child_id) = self.GetResolvedSurfaceForRange(surfaces, &range) {
+                        let child_root = surfaces
+                            .ActiveFrame(child_id)
                             .and_then(|child| child.frame.render_pass_list.last())
                             .map(|root| root.output_rect);
-                        let child_damage =
-                            self.PrewalkSurface(manager, damage_tracker, child_id, false, result)?;
+                        let child_damage = self.PrewalkSurface(frames, child_id, false, result)?;
                         if child_id != range.end() {
                             // A fallback may introduce stretch/gutter, so Chromium
                             // conservatively damages the full SurfaceDrawQuad.
@@ -355,7 +359,10 @@ impl SurfaceAggregator {
                 // new frame (surface_aggregator.cc:997-1118,1694-1700).
                 child_damage.Intersect(pass.output_rect);
                 if !child_damage.IsEmpty() {
-                    result.pass_damage.entry((surface_id, pass.id)).or_default()
+                    result
+                        .pass_damage
+                        .entry((surface_id, pass.id))
+                        .or_default()
                         .Union(child_damage);
                     damage.Union(child_damage);
                 }
@@ -367,12 +374,11 @@ impl SurfaceAggregator {
 
     fn CopyPassesOwned(
         &mut self,
-        manager: &SurfaceManager,
+        frames: &mut AggregationFrames<'_>,
         destination: Rect,
-        frame: &crate::service::surfaces::surface::FrameData,
+        frame: &FrameData,
         surface_id: CoreSurfaceId,
         resolved: &ResolvedFrameData<'_>,
-        damage: &DisplayDamageTracker,
         passes: &mut Vec<OwnedAggregatedRenderPass>,
         resources: &mut BTreeMap<u32, DisplayResource>,
         roots: &mut Vec<RootPresentation>,
@@ -383,6 +389,7 @@ impl SurfaceAggregator {
         copy_stack: &mut FlatSet<CoreSurfaceId>,
         prewalk_damage: &BTreeMap<(CoreSurfaceId, RenderPassId), Rect>,
     ) -> Result<(), VizError> {
+        let surfaces = frames.surfaces;
         if !copy_stack.insert(surface_id) {
             return Ok(());
         }
@@ -421,8 +428,7 @@ impl SurfaceAggregator {
                 id
             });
         }
-        let state = damage.State(surface_id);
-        let damage_continuous = state.is_none_or(|value| value.continuous);
+        let damage_continuous = surfaces.IsDamageContinuous(surface_id);
         let mut remapped_resources = BTreeMap::new();
         for resource in &frame.frame.resource_list {
             let display_id = *self
@@ -456,7 +462,7 @@ impl SurfaceAggregator {
                 let mut value = if self.full_damage_.contains(&surface_id) {
                     pass.output_rect
                 } else {
-                    damage.Damage(surface_id, pass.id, pass.damage_rect)
+                    surfaces.Damage(surface_id, pass.id, pass.damage_rect)
                 };
                 if let Some(contributing) = prewalk_damage.get(&(surface_id, pass.id)) {
                     value.Union(*contributing);
@@ -479,28 +485,26 @@ impl SurfaceAggregator {
                 };
                 let range = CoreRangeFromRuntime(surface_range);
                 let child_root =
-                    if let Some(child_id) = self.GetResolvedSurfaceForRange(manager, &range) {
+                    if let Some(child_id) = self.GetResolvedSurfaceForRange(surfaces, &range) {
                         if copy_stack.contains(&child_id) {
                             nested_roots.insert(quad_index, None);
                             continue;
                         }
-                        let child_surface = manager.GetSurfaceForId(child_id);
-                        let child_frame = child_surface.and_then(|surface| surface.active_frame());
+                        let child_frame = surfaces.ActiveFrame(child_id);
                         // An invalid child frame is a missing surface
                         // (GetResolvedFrame returns nullptr, cc:671-740).
                         let child = child_frame.and_then(|child_frame| {
-                            self.ResolveFrame(child_id, child_frame)
+                            self.ResolveOnce(frames, child_id, child_frame)
                                 .map(|resolved| (child_frame, resolved))
                         });
                         if let Some((child_frame, child_resolved)) = child {
                             let first_pass = passes.len();
                             self.CopyPassesOwned(
-                                manager,
+                                frames,
                                 Rect::default(),
                                 child_frame,
                                 child_id,
                                 &child_resolved,
-                                damage,
                                 passes,
                                 resources,
                                 roots,
@@ -514,9 +518,14 @@ impl SurfaceAggregator {
                             // surface_aggregator.cc:914-966. Defer moving the
                             // root until all references and copy requests are
                             // known. Child passes precede their consumers.
-                            if passes.len() > first_pass && quad.geometry.shared_quad_state
-                                .and_then(|id| source.TrySharedQuadState(id))
-                                .is_some_and(|state| CanPotentiallyMergePass(state.opacity, *allow_merge))
+                            if passes.len() > first_pass
+                                && quad
+                                    .geometry
+                                    .shared_quad_state
+                                    .and_then(|id| source.TrySharedQuadState(id))
+                                    .is_some_and(|state| {
+                                        CanPotentiallyMergePass(state.opacity, *allow_merge)
+                                    })
                             {
                                 copied_surfaces.insert(child_id, Some(passes.len() - 1));
                             }
@@ -590,7 +599,8 @@ impl SurfaceAggregator {
             // consults the contributing-content flag even for a pass with
             // nonempty damage. A previously drawn embedder still has to
             // refresh its backing when a child changes.
-            let contributing = prewalk_damage.get(&(surface_id, source.id))
+            let contributing = prewalk_damage
+                .get(&(surface_id, source.id))
                 .is_some_and(|rect| !rect.IsEmpty());
             let remapped_ids = self
                 .resolved_frames_
@@ -605,7 +615,8 @@ impl SurfaceAggregator {
                 frame.frame.metadata.content_color_usage,
                 source.has_transparent_background,
                 source.cache_render_pass,
-                full_frame_damage || contributing
+                full_frame_damage
+                    || contributing
                     || (!frame.frame_drawn && source.has_damage_from_contributing_content),
                 source.generate_mipmap,
             );
@@ -655,68 +666,65 @@ impl SurfaceAggregator {
                         ..
                     } => {
                         let color = *default_background_color;
-                        quad.material = if let Some(Some(child_root)) =
-                            nested_roots.get(&quad_index)
-                        {
-                            // Chromium keeps the RPDQ in the child root pass's
-                            // content space and scales its copied SQS into the
-                            // SurfaceDrawQuad destination. Keeping the parent
-                            // destination geometry here loses the source rect
-                            // and makes software sampling depend on DPR.
-                            // Source: surface_aggregator.cc:1060-1134.
-                            let inverse_x = 1.0 / child_root.extra_content_scale_x;
-                            let inverse_y = 1.0 / child_root.extra_content_scale_y;
-                            if let Some(state) = quad.geometry.shared_quad_state {
-                                if let Some(mut shared) =
-                                    copy.shared_quad_state_list.get(state.Index()).cloned()
-                                {
-                                    shared.quad_to_target_transform.transform_mut().Scale(
-                                        child_root.extra_content_scale_x,
-                                        child_root.extra_content_scale_y,
-                                    );
-                                    shared.quad_layer_rect = ScaleToEnclosingRect2d(
-                                        shared.quad_layer_rect,
-                                        inverse_x,
-                                        inverse_y,
-                                    );
-                                    shared.visible_quad_layer_rect = ScaleToEnclosingRect2d(
-                                        shared.visible_quad_layer_rect,
-                                        inverse_x,
-                                        inverse_y,
-                                    );
-                                    let state_index = copy.shared_quad_state_list.len();
-                                    copy.shared_quad_state_list.push(shared);
-                                    quad.geometry.shared_quad_state =
-                                        Some(SharedQuadStateHandle::FromIndex(state_index));
+                        quad.material =
+                            if let Some(Some(child_root)) = nested_roots.get(&quad_index) {
+                                // Chromium keeps the RPDQ in the child root pass's
+                                // content space and scales its copied SQS into the
+                                // SurfaceDrawQuad destination. Keeping the parent
+                                // destination geometry here loses the source rect
+                                // and makes software sampling depend on DPR.
+                                // Source: surface_aggregator.cc:1060-1134.
+                                let inverse_x = 1.0 / child_root.extra_content_scale_x;
+                                let inverse_y = 1.0 / child_root.extra_content_scale_y;
+                                if let Some(state) = quad.geometry.shared_quad_state {
+                                    if let Some(mut shared) =
+                                        copy.shared_quad_state_list.get(state.Index()).cloned()
+                                    {
+                                        shared.quad_to_target_transform.transform_mut().Scale(
+                                            child_root.extra_content_scale_x,
+                                            child_root.extra_content_scale_y,
+                                        );
+                                        shared.quad_layer_rect = ScaleToEnclosingRect2d(
+                                            shared.quad_layer_rect,
+                                            inverse_x,
+                                            inverse_y,
+                                        );
+                                        shared.visible_quad_layer_rect = ScaleToEnclosingRect2d(
+                                            shared.visible_quad_layer_rect,
+                                            inverse_x,
+                                            inverse_y,
+                                        );
+                                        let state_index = copy.shared_quad_state_list.len();
+                                        copy.shared_quad_state_list.push(shared);
+                                        quad.geometry.shared_quad_state =
+                                            Some(SharedQuadStateHandle::FromIndex(state_index));
+                                    }
                                 }
-                            }
-                            quad.geometry.rect = child_root.output_rect;
-                            quad.geometry.visible_rect = ScaleToEnclosingRect2d(
-                                quad.geometry.visible_rect,
-                                inverse_x,
-                                inverse_y,
-                            );
-                            quad.geometry.visible_rect.Intersect(child_root.output_rect);
-                            QuadMaterial::CompositorRenderPass {
-                                render_pass_id: RenderPassId::from(child_root.pass_id),
-                                mask_resource_id: ResourceId::default(),
-                                mask_uv_rect: Default::default(),
-                                mask_texture_size: Default::default(),
-                                filters_scale: gfx::geometry::Vector2dF::new(
-                                    1.0, 1.0,
-                                ),
-                                filters_origin: Default::default(),
-                                force_anti_aliasing_off: false,
-                                backdrop_filter_quality: 1.0,
-                                intersects_damage_under: drawable.Intersects(damage_under),
-                            }
-                        } else {
-                            // Source surface_aggregator.cc:1118-1139.
-                            QuadMaterial::SolidColor {
-                                color,
-                                force_anti_aliasing_off: false,
-                            }
-                        };
+                                quad.geometry.rect = child_root.output_rect;
+                                quad.geometry.visible_rect = ScaleToEnclosingRect2d(
+                                    quad.geometry.visible_rect,
+                                    inverse_x,
+                                    inverse_y,
+                                );
+                                quad.geometry.visible_rect.Intersect(child_root.output_rect);
+                                QuadMaterial::CompositorRenderPass {
+                                    render_pass_id: RenderPassId::from(child_root.pass_id),
+                                    mask_resource_id: ResourceId::default(),
+                                    mask_uv_rect: Default::default(),
+                                    mask_texture_size: Default::default(),
+                                    filters_scale: gfx::geometry::Vector2dF::new(1.0, 1.0),
+                                    filters_origin: Default::default(),
+                                    force_anti_aliasing_off: false,
+                                    backdrop_filter_quality: 1.0,
+                                    intersects_damage_under: drawable.Intersects(damage_under),
+                                }
+                            } else {
+                                // Source surface_aggregator.cc:1118-1139.
+                                QuadMaterial::SolidColor {
+                                    color,
+                                    force_anti_aliasing_off: false,
+                                }
+                            };
                         damage_under.Union(drawable);
                     }
                     _ => {}
@@ -739,7 +747,10 @@ impl SurfaceAggregator {
         Ok(())
     }
 
+    // Source: components/viz/service/display/surface_aggregator.cc:1661-1667.
     fn ProcessAddedAndRemovedSurfaces(&mut self) {
+        self.resolved_frames_
+            .retain(|id, _| self.contained_surfaces_.contains(id));
         self.added_surfaces_ = self
             .contained_surfaces_
             .difference(&self.previous_contained_surfaces_)
@@ -778,15 +789,19 @@ impl SurfaceAggregator {
                 // Replacing back to front preserves the source quad indices.
                 for pos in (0..parent.quad_list.len()).rev() {
                     let quad = &parent.quad_list[pos];
-                    let QuadMaterial::CompositorRenderPass { render_pass_id, .. } = &quad.material else {
+                    let QuadMaterial::CompositorRenderPass { render_pass_id, .. } = &quad.material
+                    else {
                         continue;
                     };
                     let Some(&child_index) = candidates.get(&render_pass_id.0) else {
                         continue;
                     };
                     let child = &mut children[child_index];
-                    let Some(state) = quad.geometry.shared_quad_state
-                        .and_then(|id| parent.shared_quad_state_list.get(id.Index())) else {
+                    let Some(state) = quad
+                        .geometry
+                        .shared_quad_state
+                        .and_then(|id| parent.shared_quad_state_list.get(id.Index()))
+                    else {
                         continue;
                     };
                     let transform = state.quad_to_target_transform.as_source();
@@ -809,7 +824,14 @@ impl SurfaceAggregator {
                         clip.Intersect(bounds);
                     }
                     merged.insert(child.id);
-                    Self::MoveQuadsToPass(parent, pos..pos + 1, std::mem::take(child), dx, dy, clip);
+                    Self::MoveQuadsToPass(
+                        parent,
+                        pos..pos + 1,
+                        std::mem::take(child),
+                        dx,
+                        dy,
+                        clip,
+                    );
                 }
             }
             passes.retain(|pass| pass.id != 0);
@@ -834,7 +856,8 @@ impl SurfaceAggregator {
             && pass.backdrop_filters.IsEmpty()
             && pass.backdrop_filter_bounds.is_none()
             && pass.quad_list.iter().all(|quad| {
-                quad.geometry.shared_quad_state
+                quad.geometry
+                    .shared_quad_state
                     .is_some_and(|state| state.Index() < pass.shared_quad_state_list.len())
             })
     }
@@ -852,9 +875,16 @@ impl SurfaceAggregator {
     ) {
         let base = dest.shared_quad_state_list.len();
         for mut state in pass.shared_quad_state_list {
-            state.quad_to_target_transform.transform_mut().PostTranslate(dx as f32, dy as f32);
+            state
+                .quad_to_target_transform
+                .transform_mut()
+                .PostTranslate(dx as f32, dy as f32);
             if !state.mask_filter_info.IsEmpty() {
-                state.mask_filter_info.rounded_corner_bounds.rect.Offset(dx as f32, dy as f32);
+                state
+                    .mask_filter_info
+                    .rounded_corner_bounds
+                    .rect
+                    .Offset(dx as f32, dy as f32);
             }
             let translated = state.clip_rect.map(|mut rect| {
                 rect.Offset(dx, dy);
@@ -864,8 +894,12 @@ impl SurfaceAggregator {
             dest.shared_quad_state_list.push(state);
         }
         for quad in &mut pass.quad_list {
-            let state = quad.geometry.shared_quad_state.expect("validated surface quad state");
-            quad.geometry.shared_quad_state = Some(SharedQuadStateHandle::FromIndex(base + state.Index()));
+            let state = quad
+                .geometry
+                .shared_quad_state
+                .expect("validated surface quad state");
+            quad.geometry.shared_quad_state =
+                Some(SharedQuadStateHandle::FromIndex(base + state.Index()));
         }
         dest.quad_list.splice(replace, pass.quad_list);
     }
@@ -888,7 +922,7 @@ impl SurfaceAggregator {
         output_damage_rects: &[Rect],
         color_usage: viz_common::surfaces::ContentColorUsage,
         background_color: Color4f,
-        solid_color_quads: &[crate::adapter::DisplayRootSolidColorQuad],
+        solid_color_quads: &[DisplayRootSolidColorQuad],
     ) {
         if self.prevent_merging_surfaces_to_root_pass_ || has_copy_requests || roots.is_empty() {
             return;
@@ -987,8 +1021,7 @@ impl SurfaceAggregator {
                 let source = pass.output_rect;
                 let scale_x = destination.width() as f32 / source.width() as f32;
                 let scale_y = destination.height() as f32 / source.height() as f32;
-                let mut state =
-                    crate::common::quads::aggregated_render_pass::SharedQuadState::default();
+                let mut state = SharedQuadState::default();
                 state
                     .quad_to_target_transform
                     .transform_mut()
@@ -1023,9 +1056,7 @@ impl SurfaceAggregator {
                             mask_resource_id: ResourceId::default(),
                             mask_uv_rect: Default::default(),
                             mask_texture_size: Default::default(),
-                            filters_scale: gfx::geometry::Vector2dF::new(
-                                1.0, 1.0,
-                            ),
+                            filters_scale: gfx::geometry::Vector2dF::new(1.0, 1.0),
                             filters_origin: Default::default(),
                             force_anti_aliasing_off: false,
                             backdrop_filter_quality: 1.0,
@@ -1053,8 +1084,7 @@ impl SurfaceAggregator {
             if visible.IsEmpty() {
                 continue;
             }
-            let mut state =
-                crate::common::quads::aggregated_render_pass::SharedQuadState::default();
+            let mut state = SharedQuadState::default();
             state.quad_layer_rect = backdrop.destination;
             state.visible_quad_layer_rect = visible;
             state.clip_rect = Some(output_rect);
@@ -1082,8 +1112,7 @@ impl SurfaceAggregator {
         // child SurfaceDrawQuads. Its metadata supplies the root background
         // that Chromium exposes through fallback gutters. Keep the solid quad
         // last because aggregated quad lists are front-to-back.
-        let mut background_state =
-            crate::common::quads::aggregated_render_pass::SharedQuadState::default();
+        let mut background_state = SharedQuadState::default();
         background_state.quad_layer_rect = output_rect;
         background_state.visible_quad_layer_rect = output_rect;
         background_state.clip_rect = Some(output_rect);
@@ -1168,9 +1197,12 @@ impl SurfaceAggregator {
             || self.previous_contained_surfaces_.contains(&id)
     }
 
+    // Source: components/viz/service/display/surface_aggregator.cc:655-663.
+    // Keep the old placement until the next display damages its exposed pixels.
     pub fn OnSurfaceDestroyed(&mut self, id: CoreSurfaceId) {
         assert!(!self.is_inside_aggregate_);
         self.resolved_frames_.remove(&id);
+        self.resource_ids_.retain(|(owner, _), _| *owner != id);
         self.full_damage_.remove(&id);
     }
 }
@@ -1221,7 +1253,8 @@ fn MapRectToDestination(source: Rect, destination: Rect, mut damage: Rect) -> Re
     let left = destination.x() + scale_floor(relative_left, destination.width(), source.width());
     let top = destination.y() + scale_floor(relative_top, destination.height(), source.height());
     let right = destination.x() + scale_ceil(relative_right, destination.width(), source.width());
-    let bottom = destination.y() + scale_ceil(relative_bottom, destination.height(), source.height());
+    let bottom =
+        destination.y() + scale_ceil(relative_bottom, destination.height(), source.height());
     let mut mapped = Rect::FromBounds(left, top, right, bottom);
     mapped.Intersect(destination);
     mapped
@@ -1234,14 +1267,15 @@ fn RenderPassNeedsFullDamage(pass: &CompositorRenderPass, merge_state_changed: b
 
 fn SetRenderPassDamageRect(
     pass: &CompositorRenderPass,
-    frame_damage: Rect,
+    mut frame_damage: Rect,
     added_damage: Rect,
     force_full: bool,
 ) -> Rect {
     let mut damage = if force_full {
         pass.output_rect
     } else {
-        UnionRect(frame_damage, added_damage)
+        frame_damage.Union(added_damage);
+        frame_damage
     };
     damage.Intersect(pass.output_rect);
     damage
@@ -1290,12 +1324,7 @@ impl SurfaceAggregator {
 
 // Source: components/viz/service/display/surface_aggregator.cc:574-660
 impl SurfaceAggregator {
-    fn ResolveFrameRecord(
-        &mut self,
-        id: CoreSurfaceId,
-        frame: &crate::service::surfaces::surface::FrameData,
-        valid: bool,
-    ) {
+    fn ResolveFrameRecord(&mut self, id: CoreSurfaceId, frame: &FrameData, valid: bool) {
         let root_pass_id = frame
             .frame
             .render_pass_list
@@ -1311,13 +1340,10 @@ impl SurfaceAggregator {
 
     pub fn ForceReleaseResourcesIfNeeded(
         &mut self,
-        manager: &SurfaceManager,
+        surfaces: &dyn SurfaceSource,
         id: CoreSurfaceId,
     ) -> bool {
-        let Some(surface) = manager.GetSurfaceForId(id) else {
-            return false;
-        };
-        let Some(frame) = surface.active_frame() else {
+        let Some(frame) = surfaces.ActiveFrame(id) else {
             return false;
         };
         if frame.frame.resource_list.is_empty() {
@@ -1350,28 +1376,24 @@ impl SurfaceAggregator {
 impl SurfaceAggregator {
     fn PrewalkSurface(
         &mut self,
-        manager: &SurfaceManager,
-        damage_tracker: &DisplayDamageTracker,
+        frames: &mut AggregationFrames<'_>,
         surface_id: CoreSurfaceId,
         will_draw: bool,
         result: &mut PrewalkResult,
     ) -> Result<Rect, VizError> {
+        let surfaces = frames.surfaces;
         if !result.referenced_surfaces.insert(surface_id) {
             return Ok(Rect::default());
         }
         self.CheckFrameSinksChanged(surface_id, result);
 
-        let Some(surface) = manager.GetSurfaceForId(surface_id) else {
-            result.referenced_surfaces.remove(&surface_id);
-            return Ok(Rect::default());
-        };
-        let Some(frame) = surface.active_frame() else {
+        let Some(frame) = surfaces.ActiveFrame(surface_id) else {
             result.referenced_surfaces.remove(&surface_id);
             return Ok(Rect::default());
         };
         // surface_aggregator.cc:1988-1992: the surface stays referenced, but an
         // invalid frame contributes no damage.
-        let Some(resolved) = self.ResolveFrame(surface_id, frame) else {
+        let Some(resolved) = self.ResolveOnce(frames, surface_id, frame) else {
             return Ok(Rect::default());
         };
 
@@ -1381,9 +1403,7 @@ impl SurfaceAggregator {
         // until DidDraw, so an index gap remains incremental while that chain
         // is continuous. Fall back to Chromium's full-damage behavior if any
         // producer frame in the chain was lost.
-        let damage_continuous = damage_tracker
-            .State(surface_id)
-            .is_none_or(|state| state.continuous);
+        let damage_continuous = surfaces.IsDamageContinuous(surface_id);
         let force_full = self.full_damage_.contains(&surface_id)
             || match self.resolved_frames_.get(&surface_id) {
                 None => true,
@@ -1392,15 +1412,8 @@ impl SurfaceAggregator {
                 Some(_) => !damage_continuous,
             };
         let root = resolved.root_pass().render_pass();
-        let mut surface_damage = self.PrewalkRenderPass(
-            manager,
-            damage_tracker,
-            surface_id,
-            &resolved,
-            root,
-            force_full,
-            result,
-        )?;
+        let mut surface_damage =
+            self.PrewalkRenderPass(frames, surface_id, &resolved, root, force_full, result)?;
         surface_damage = SetRenderPassDamageRect(
             root,
             surface_damage,
@@ -1418,21 +1431,21 @@ impl SurfaceAggregator {
 
         // Source: components/viz/service/display/surface_aggregator.cc:997-1118
         for range in &frame.referenced_surfaces {
-            let Some(child_id) = self.GetResolvedSurfaceForRange(manager, range) else {
+            let Some(child_id) = self.GetResolvedSurfaceForRange(surfaces, range) else {
                 continue;
             };
             if result.contained_surfaces.contains(&child_id) {
                 continue;
             }
             result.undrawn_surfaces.insert(child_id);
-            self.PrewalkSurface(manager, damage_tracker, child_id, false, result)?;
+            self.PrewalkSurface(frames, child_id, false, result)?;
         }
-        for child_id in surface.active_referenced_surfaces() {
+        for child_id in surfaces.ActiveReferences(surface_id) {
             if result.contained_surfaces.contains(child_id) {
                 continue;
             }
             result.undrawn_surfaces.insert(*child_id);
-            self.PrewalkSurface(manager, damage_tracker, *child_id, false, result)?;
+            self.PrewalkSurface(frames, *child_id, false, result)?;
         }
 
         self.ResolveFrameRecord(surface_id, frame, resolved.is_valid());
@@ -1480,13 +1493,16 @@ impl SurfaceAggregator {
 impl SurfaceAggregator {
     pub fn Aggregate(
         &mut self,
-        manager: &SurfaceManager,
-        damage: &DisplayDamageTracker,
-        ids: &FlatMap<SurfaceId, CoreSurfaceId>,
-        output_rect: DeviceRect,
-        placements: &[SurfacePlacement],
-        display_root: Option<&DisplayRootFrame>,
+        resolver: &dyn IFrameResolutionEngine,
+        request: AggregationRequest<'_>,
     ) -> Result<VizOutput, VizError> {
+        let AggregationRequest {
+            surfaces,
+            ids,
+            output: output_rect,
+            placements,
+            display_root,
+        } = request;
         assert!(
             !self.is_inside_aggregate_,
             "nested SurfaceAggregator::Aggregate"
@@ -1496,18 +1512,23 @@ impl SurfaceAggregator {
         self.contained_surfaces_.clear();
         self.contained_frame_sinks_.clear();
 
-        let result =
-            self.AggregateImpl(manager, damage, ids, output_rect, placements, display_root);
+        let mut frames = AggregationFrames {
+            surfaces,
+            resolver,
+            resolved: FlatMap::new(),
+        };
+        let result = self.AggregateImpl(&mut frames, ids, output_rect, placements, display_root);
         match &result {
             Ok(output) => {
                 self.previous_output_rect_ = output.output_rect;
                 self.previous_display_root_ = display_root.cloned();
-                self.root_damage_rect_ = output
-                    .frame
-                    .SurfaceDamageRects()
-                    .iter()
-                    .copied()
-                    .fold(Rect::default(), UnionRect);
+                self.root_damage_rect_ = output.frame.SurfaceDamageRects().iter().copied().fold(
+                    Rect::default(),
+                    |mut total, rect| {
+                        total.Union(rect);
+                        total
+                    },
+                );
                 self.ProcessAddedAndRemovedSurfaces();
                 std::mem::swap(
                     &mut self.previous_contained_surfaces_,
@@ -1531,13 +1552,13 @@ impl SurfaceAggregator {
 
     fn AggregateImpl(
         &mut self,
-        manager: &SurfaceManager,
-        damage: &DisplayDamageTracker,
+        frames: &mut AggregationFrames<'_>,
         ids: &FlatMap<SurfaceId, CoreSurfaceId>,
         output_rect: DeviceRect,
         placements: &[SurfacePlacement],
         display_root: Option<&DisplayRootFrame>,
     ) -> Result<VizOutput, VizError> {
+        let surfaces = frames.surfaces;
         // Added, removed, and moved root Surfaces expose pixels that were
         // covered by the previous aggregate. Chromium forces damage for these
         // presentation changes so a retained output buffer redraws the root
@@ -1587,14 +1608,10 @@ impl SurfaceAggregator {
                 .get(&placement.surface_id)
                 .ok_or(VizError::InvalidSurface)?;
             self.root_surface_id_.get_or_insert(core);
-            let source = manager
-                .GetSurfaceForId(core)
-                .and_then(|surface| surface.active_frame())
-                .ok_or(VizError::InvalidSurface)?;
+            let source = surfaces.ActiveFrame(core).ok_or(VizError::InvalidSurface)?;
             display_background_color.get_or_insert(source.frame.metadata.root_background_color);
             self.HandleSurfacePlacement(
-                manager,
-                damage,
+                frames,
                 placement.surface_id,
                 core,
                 placement.destination,
@@ -1617,8 +1634,9 @@ impl SurfaceAggregator {
             if let Some(index) = root_index {
                 merge_candidates.insert(passes[index].id, index);
             }
-            let Some(source) = manager.GetSurfaceForId(core)
-                .and_then(|surface| surface.active_frame()) else { continue };
+            let Some(source) = surfaces.ActiveFrame(core) else {
+                continue;
+            };
             frame
                 .latency_info
                 .extend(source.frame.metadata.latency_info.iter().cloned());

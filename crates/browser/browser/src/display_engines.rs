@@ -14,7 +14,7 @@ pub struct DisplayEngines {
 impl DisplayEngines {
     pub fn new(fonts: raster::FontRenderSettings) -> Self {
         Self {
-            viz: Box::new(viz::adapter::VizEngine::New()),
+            viz: Box::new(viz::VizEngine::default()),
             renderer: Box::new(renderer::Renderer::new(
                 RendererSkiaBackend::default().WithFontRenderSettings(fonts),
             )),

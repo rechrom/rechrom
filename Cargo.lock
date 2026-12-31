@@ -68,6 +68,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "aggregator"
+version = "0.0.1"
+dependencies = [
+ "base_containers",
+ "cc_base",
+ "frame_resolution",
+ "gfx",
+ "surface_data",
+ "viz_common",
+]
+
+[[package]]
 name = "ahash"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1171,6 +1183,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "display_damage"
+version = "0.0.1"
+dependencies = [
+ "base_containers",
+ "gfx",
+ "surface_data",
+ "viz_common",
+]
+
+[[package]]
+name = "display_scheduler"
+version = "0.0.1"
+
+[[package]]
 name = "display_values"
 version = "0.0.1"
 
@@ -1752,6 +1778,16 @@ dependencies = [
  "navigation_history",
  "resources",
  "url_loader",
+]
+
+[[package]]
+name = "frame_resolution"
+version = "0.0.1"
+dependencies = [
+ "base_containers",
+ "gfx",
+ "surface_data",
+ "viz_common",
 ]
 
 [[package]]
@@ -6075,6 +6111,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
+name = "surface_data"
+version = "0.0.1"
+dependencies = [
+ "base_containers",
+ "gfx",
+ "viz_common",
+]
+
+[[package]]
+name = "surface_store"
+version = "0.0.1"
+dependencies = [
+ "base_containers",
+ "display_damage",
+ "gfx",
+ "surface_data",
+ "viz_common",
+]
+
+[[package]]
 name = "symphonia"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6645,9 +6701,12 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 name = "viz"
 version = "0.0.1"
 dependencies = [
+ "aggregator",
  "base_containers",
- "cc_base",
+ "display_scheduler",
  "gfx",
+ "surface_data",
+ "surface_store",
  "viz_common",
 ]
 

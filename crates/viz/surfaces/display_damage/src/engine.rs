@@ -2,10 +2,10 @@
 // Source: components/viz/service/display/display_damage_tracker.cc:1-30
 #![allow(non_snake_case)]
 
-use crate::common::surfaces::surface_id::SurfaceId;
 use base_containers::{FlatMap, FlatSet};
 use gfx::geometry::Rect;
 use std::time::Instant;
+use surface_data::CoreSurfaceId as SurfaceId;
 use viz_common::begin_frame::{BeginFrameAck, BeginFrameArgs};
 use viz_common::{draw_quad::RenderPassId, CompositorFrame};
 
@@ -31,9 +31,26 @@ pub struct SurfaceBeginFrameState {
     pub last_ack: BeginFrameAck,
 }
 
+/// Update against the previous active submission before queueing its successor.
+// Kept: DisplayDamageTracker embedder service, impl in display_damage.
+pub trait IDisplayDamageEngine {
+    fn SetNewRootSurface(&mut self, id: SurfaceId);
+    fn SetRootFrameMissing(&mut self, missing: bool);
+    fn UpdateFrame(
+        &mut self,
+        id: SurfaceId,
+        frame: &CompositorFrame,
+        previous: Option<&CompositorFrame>,
+    ) -> SurfaceDamageState;
+    fn Damage(&self, id: SurfaceId, pass: RenderPassId, fallback: Rect) -> Rect;
+    fn IsDamageContinuous(&self, id: SurfaceId) -> bool;
+    fn DidFinishFrame(&mut self, id: SurfaceId);
+    fn OnSurfaceMarkedForDestruction(&mut self, id: SurfaceId);
+}
+
 // Source: components/viz/service/display/display_damage_tracker.h:30-66
 // Source: components/viz/service/display/display_damage_tracker.cc:31-88
-pub struct DisplayDamageTracker {
+pub struct DisplayDamageEngine {
     begin_frame_source_id_: Option<u64>,
     root_surface_id_: Option<SurfaceId>,
     root_frame_missing_: bool,
@@ -44,7 +61,7 @@ pub struct DisplayDamageTracker {
     surfaces_to_ack_on_next_draw_: Vec<SurfaceId>,
     states_: FlatMap<SurfaceId, SurfaceDamageState>,
 }
-impl Default for DisplayDamageTracker {
+impl Default for DisplayDamageEngine {
     fn default() -> Self {
         Self {
             begin_frame_source_id_: None,
@@ -59,17 +76,9 @@ impl Default for DisplayDamageTracker {
         }
     }
 }
-impl DisplayDamageTracker {
+impl DisplayDamageEngine {
     pub fn SetDisplayBeginFrameSourceId(&mut self, id: u64) {
         self.begin_frame_source_id_ = Some(id);
-    }
-    pub fn SetRootFrameMissing(&mut self, missing: bool) {
-        self.root_frame_missing_ = missing;
-    }
-    pub fn SetNewRootSurface(&mut self, id: SurfaceId) {
-        self.root_surface_id_ = Some(id);
-        self.root_frame_missing_ = true;
-        self.SetRootSurfaceDamaged();
     }
     pub fn SetRootSurfaceDamaged(&mut self) {
         if let Some(id) = self.root_surface_id_ {
@@ -197,14 +206,30 @@ impl DisplayDamageTracker {
 
     // Source: components/viz/service/display/display_damage_tracker.h:138-159
     // Source: components/viz/service/display/display_damage_tracker.cc:243-314
-    pub fn OnSurfaceMarkedForDestruction(&mut self, id: SurfaceId) {
-        self.surface_states_.remove(&id);
-        self.states_.remove(&id);
-    }
 
     /// CPU pass damage accumulation used by the current Engine adapter. This is
     /// the resolved-frame damage state consumed by SurfaceAggregator.
-    pub fn UpdateFrame(
+    pub fn State(&self, id: SurfaceId) -> Option<&SurfaceDamageState> {
+        self.states_.get(&id)
+    }
+}
+
+pub fn UnionRect(lhs: Rect, rhs: Rect) -> Rect {
+    let mut result = lhs;
+    result.Union(rhs);
+    result
+}
+
+impl IDisplayDamageEngine for DisplayDamageEngine {
+    fn SetNewRootSurface(&mut self, id: SurfaceId) {
+        self.root_surface_id_ = Some(id);
+        self.root_frame_missing_ = true;
+        self.SetRootSurfaceDamaged();
+    }
+    fn SetRootFrameMissing(&mut self, missing: bool) {
+        self.root_frame_missing_ = missing;
+    }
+    fn UpdateFrame(
         &mut self,
         id: SurfaceId,
         frame: &CompositorFrame,
@@ -258,17 +283,14 @@ impl DisplayDamageTracker {
         }
         state
     }
-    pub fn Damage(&self, id: SurfaceId, pass: RenderPassId, fallback: Rect) -> Rect {
+    fn Damage(&self, id: SurfaceId, pass: RenderPassId, fallback: Rect) -> Rect {
         self.states_
             .get(&id)
             .and_then(|state| state.pass_damage.get(&pass))
             .copied()
             .unwrap_or(fallback)
     }
-    pub fn State(&self, id: SurfaceId) -> Option<&SurfaceDamageState> {
-        self.states_.get(&id)
-    }
-    pub fn DidFinishFrame(&mut self, id: SurfaceId) {
+    fn DidFinishFrame(&mut self, id: SurfaceId) {
         if let Some(state) = self.states_.get_mut(&id) {
             state.damage_start_token = None;
             state.continuous = true;
@@ -278,10 +300,11 @@ impl DisplayDamageTracker {
         }
         self.DidFinishDisplayFrame();
     }
-}
-
-pub fn UnionRect(lhs: Rect, rhs: Rect) -> Rect {
-    let mut result = lhs;
-    result.Union(rhs);
-    result
+    fn OnSurfaceMarkedForDestruction(&mut self, id: SurfaceId) {
+        self.surface_states_.remove(&id);
+        self.states_.remove(&id);
+    }
+    fn IsDamageContinuous(&self, id: SurfaceId) -> bool {
+        self.State(id).is_none_or(|state| state.continuous)
+    }
 }

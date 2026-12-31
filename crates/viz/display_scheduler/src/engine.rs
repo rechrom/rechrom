@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::display_scheduler_base::DisplaySchedulerDrawResult;
+use super::client::DisplaySchedulerDrawResult;
 
 // Source: components/viz/common/frame_sinks/begin_frame_args.cc:50-65
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -111,6 +111,25 @@ enum BeginFrameDeadlineMode {
     kRegular,
     kLate,
     kNone,
+}
+
+/// One scheduler per window. The owner posts deadlines and enqueues the
+/// returned payload. The scheduler owns pending frames and swap throttling.
+// Kept: DisplayScheduler embedder service, impl in display_scheduler.
+pub trait IDisplaySchedulerEngine<T> {
+    fn SetVisible(&mut self, visible: bool);
+    fn OnBeginFrameContinuation(&mut self, payload: T, timing: FrameTiming) -> Option<T>;
+    fn OnPendingSurfacesChanged(&mut self, has_pending: bool);
+    fn SetDamageDueToInteraction(&mut self, interaction: bool);
+    fn OnDisplayDamaged(&mut self, frame_id: BeginFrameId, now: Instant) -> Option<T>;
+    fn InsideBeginFrameDeadlineInterval(&self) -> bool;
+    fn NextDeadline(&self) -> Option<Instant>;
+    fn TakeIfDrawDue(&mut self, now: Instant) -> Option<T>;
+    fn ShouldDraw(&self) -> bool;
+    fn CanDrawAndSwap(&self) -> bool;
+    fn DidSwapBuffers(&mut self) -> u32;
+    fn DidReceiveSwapBuffersAck(&mut self);
+    fn DidPrepareFrame(&mut self);
 }
 
 pub struct DisplayScheduler<T> {
@@ -575,6 +594,50 @@ impl<T: Copy> DisplayScheduler<T> {
     }
 }
 
+impl<T: Copy> IDisplaySchedulerEngine<T> for DisplayScheduler<T> {
+    fn SetVisible(&mut self, visible: bool) {
+        DisplayScheduler::SetVisible(self, visible)
+    }
+    fn OnBeginFrameContinuation(&mut self, payload: T, timing: FrameTiming) -> Option<T> {
+        DisplayScheduler::OnBeginFrameContinuation(self, payload, timing)
+    }
+    fn OnPendingSurfacesChanged(&mut self, has_pending: bool) {
+        DisplayScheduler::OnPendingSurfacesChanged(self, has_pending)
+    }
+    fn SetDamageDueToInteraction(&mut self, interaction: bool) {
+        DisplayScheduler::SetDamageDueToInteraction(self, interaction)
+    }
+    fn OnDisplayDamaged(&mut self, frame_id: BeginFrameId, now: Instant) -> Option<T> {
+        DisplayScheduler::OnDisplayDamaged(self, frame_id, now)
+    }
+    fn InsideBeginFrameDeadlineInterval(&self) -> bool {
+        DisplayScheduler::InsideBeginFrameDeadlineInterval(self)
+    }
+    fn NextDeadline(&self) -> Option<Instant> {
+        DisplayScheduler::NextDeadline(self)
+    }
+    fn TakeIfDrawDue(&mut self, now: Instant) -> Option<T> {
+        DisplayScheduler::TakeIfDrawDue(self, now)
+    }
+    fn ShouldDraw(&self) -> bool {
+        DisplayScheduler::ShouldDraw(self)
+    }
+    fn CanDrawAndSwap(&self) -> bool {
+        DisplayScheduler::CanDrawAndSwap(self)
+    }
+    fn DidSwapBuffers(&mut self) -> u32 {
+        DisplayScheduler::DidSwapBuffers(self)
+    }
+    fn DidReceiveSwapBuffersAck(&mut self) {
+        DisplayScheduler::DidReceiveSwapBuffersAck(self)
+    }
+    fn DidPrepareFrame(&mut self) {
+        if let Some(pending) = self.PendingFrame() {
+            self.MarkPrepared(pending, true);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -635,7 +698,10 @@ mod tests {
         let frame_time = Instant::now();
         let interval = Duration::from_micros(16_667);
         let timing = FrameTiming {
-            frame_id: BeginFrameId { source_id: 1, sequence_number: 42 },
+            frame_id: BeginFrameId {
+                source_id: 1,
+                sequence_number: 42,
+            },
             frame_time,
             interval,
             source_deadline: frame_time + interval,

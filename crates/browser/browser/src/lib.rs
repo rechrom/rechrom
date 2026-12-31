@@ -120,7 +120,7 @@ pub mod compositing {
 }
 pub use raster::{execution::engine::IRasterEngine, RasterEngine};
 pub use page::{MainCompositor as CompositorEngine, NewPageRasterEngine};
-pub use viz::adapter::{engine::IVizEngine, VizEngine};
+pub use viz::{embedder as viz_engines, IVizEngine, VizEngine};
 pub use renderer::{IRendererEngine, Renderer as RendererEngine};
 use std::cell::RefCell;
 use std::io;

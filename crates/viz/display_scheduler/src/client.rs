@@ -2,7 +2,7 @@
 // Source: components/viz/service/display/display_scheduler_base.cc:1-42
 #![allow(non_snake_case)]
 
-use super::frame_deadline_decider::PossibleDeadline;
+use super::deadline::PossibleDeadline;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug)]

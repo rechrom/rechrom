@@ -5,11 +5,11 @@
 // releasing the allocation-group borrow.
 #![allow(non_snake_case)]
 
-use crate::common::surfaces::{
+use base_containers::{FlatMap, FlatSet};
+use surface_data::{
     frame_sink_id::FrameSinkId, local_surface_id::EmbedToken, surface_id::SurfaceId,
     surface_range::SurfaceRange,
 };
-use base_containers::{FlatMap, FlatSet};
 
 // Source: components/viz/service/surfaces/surface_allocation_group.h:31-40
 // Source: components/viz/service/surfaces/surface_allocation_group.cc:17-29

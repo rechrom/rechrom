@@ -1,0 +1,10 @@
+[package]
+name = "display_damage"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+base_containers = { path = "../../../base/containers" }
+gfx = { path = "../../../base/gfx" }
+surface_data = { path = "../../surface_data" }
+viz_common = { path = "../../viz_common" }

@@ -267,7 +267,10 @@ const ENGINES: &[Engine] = &[
         name: "Viz",
         pipeline: true,
         facades: &["viz"],
-        internals: &[],
+        internals: &[
+            "surface_data", "display_damage", "surface_store",
+            "frame_resolution", "aggregator", "display_scheduler",
+        ],
         // Frames arrive as moved viz_common values; Viz names no cc package
         // (components/viz/service depends on components/viz/common).
         uses: &[],
@@ -983,7 +986,13 @@ const CC_PACKAGES_NAMED_BELOW_CC: &[(&str, &[&str])] = &[
     // components/viz/service/BUILD.gn depends on //cc/base: MathUtil
     // (surface_aggregator.cc, direct_renderer.cc, draw_polygon.cc,
     // software_renderer.cc) and Region (occlusion_culler.cc).
-    ("viz", &["cc_base"]),
+    ("viz", &[]),
+    ("surface_data", &[]),
+    ("display_damage", &[]),
+    ("surface_store", &[]),
+    ("frame_resolution", &[]),
+    ("aggregator", &["cc_base"]),
+    ("display_scheduler", &[]),
     ("renderer", &["cc_base"]),
     ("renderer_skia", &["cc_base"]),
     // The cc/raster interfaces it implements and the cc/paint records it
@@ -1017,6 +1026,27 @@ fn viz_renderer_and_raster_name_no_other_cc_package() {
         }
     }
     assert!(violations.is_empty(), "cc packages named below cc:\n{}", violations.join("\n"));
+}
+
+/// Only direct parents select Viz services. The two branches share live
+/// frame contracts. A copy must not introduce a second resolver dependency.
+#[test]
+fn viz_packages_follow_assembly() {
+    let graph = graph();
+    let packages = engine_packages("Viz");
+    for (owner, children) in [
+        ("viz", &["aggregator", "display_scheduler", "surface_data", "surface_store"][..]),
+        ("surface_store", &["display_damage", "surface_data"]),
+        ("display_damage", &["surface_data"]),
+        ("aggregator", &["frame_resolution", "surface_data"]),
+        ("frame_resolution", &["surface_data"]),
+        ("surface_data", &[]),
+        ("display_scheduler", &[]),
+    ] {
+        let actual: Vec<_> = graph[owner].iter().map(String::as_str)
+            .filter(|dep| packages.contains(dep)).collect();
+        assert_eq!(actual, children, "direct Viz dependencies of {owner}");
+    }
 }
 
 /// Page document-side modules: everything in `crates/browser/browser/src/page.rs`

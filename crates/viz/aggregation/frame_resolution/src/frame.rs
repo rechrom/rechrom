@@ -4,33 +4,13 @@
 // identity resource mapping in the CPU path. Offset lookups enter as values.
 #![allow(non_snake_case)]
 
-use crate::{common::surfaces::surface_id::SurfaceId, service::surfaces::surface::FrameData};
 use base_containers::FlatMap;
 use gfx::geometry::{Rect, Vector2dF};
+use std::collections::{BTreeSet, HashMap};
+use surface_data::{CoreSurfaceId as SurfaceId, FrameData, FrameValidationError};
 use viz_common::draw_quad::{QuadMaterial, RenderPassId};
 use viz_common::offset_tag::OffsetTag;
 use viz_common::{CompositorFrame, CompositorRenderPass, ResourceId};
-use std::{
-    collections::{BTreeSet, HashMap},
-    error::Error,
-    fmt,
-};
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FrameValidationError {
-    MissingRenderPass,
-    DuplicateRenderPass,
-    DuplicateResource,
-    MissingSharedQuadState,
-    MissingResource,
-    InvalidRenderPassOrder,
-}
-impl fmt::Display for FrameValidationError {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(out, "{self:?}")
-    }
-}
-impl Error for FrameValidationError {}
 
 // Source: components/viz/service/display/resolved_frame_data.h:36-68
 // Source: components/viz/service/display/resolved_frame_data.cc:54-61
@@ -224,7 +204,7 @@ impl<'a> ResolvedFrameData<'a> {
         self.pass_index(id).map(|index| &self.passes_[index])
     }
 
-    pub(super) fn pass_index(&self, id: RenderPassId) -> Option<usize> {
+    pub fn pass_index(&self, id: RenderPassId) -> Option<usize> {
         self.pass_map_.get(&id).copied()
     }
 
@@ -447,7 +427,8 @@ fn ValidateAndIndexPasses(
     let mut resources = HashMap::with_capacity(frame.resource_list.len());
     for resource in &frame.resource_list {
         if let Some(previous) = resources.insert(resource.id, resource) {
-            if previous.shared_image.RasterAllocationId() != resource.shared_image.RasterAllocationId()
+            if previous.shared_image.RasterAllocationId()
+                != resource.shared_image.RasterAllocationId()
                 || previous.sync_token != resource.sync_token
                 || previous.synchronization_type != resource.synchronization_type
                 || previous.source != resource.source

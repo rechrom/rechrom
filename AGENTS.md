@@ -69,7 +69,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | `loader/` | `loader`, `page_contracts`, `page`, `frame_contracts`, `frame`, `loader_contracts`, `load_loop`, `document_state`, `document_loader`, `parser_contracts`, `document_parser`, `html_parser`, `html`, `html_scanner`, `tokenizer`, `html_input`, `html_tokens`, `xml_parser`, `resources`, `resource_load`, `document_fetch`, `fetcher`, `url_loader`, `data_url`, `file_url`, `cors`, `http_client`, `http_exchange`, `xhr_contracts`, `xhr`, `transport`, `websocket`, `native_websocket`, `cookies`, `filename`, `decode_jobs`, `decoder`, `image_codec`, `avif_decoder`, `image_decoders` |
 | `dom/` | `dom`, `dom_node`, `cssom`, `css_parser` |
 | `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |
-| `viz/` | `viz`, `viz_common` |
+| `viz/` | `viz`, `surface_store`, `display_damage`, `aggregator`, `frame_resolution`, `display_scheduler`, `surface_data`, `viz_common` |
 | `renderer/` | `renderer`, `renderer_skia` |
 | `interaction/` | Interaction packages |
 | `animation/` | core/animation |
@@ -1255,8 +1255,13 @@ new adapter name or module fails it.
   activation gate commits without blocking impl input/display or impl-only
   tile coverage.
 
-**Viz** (`viz`): surface manager → aggregator (`Aggregate`) → display
-scheduling. The frame values are the value root `viz_common`
+**[Viz](crates/viz/README.md)** (`viz`) accepts a Surface engine and an
+aggregation engine. Only `surface_store` selects `display_damage`. Only
+`aggregator` selects `frame_resolution`. Both branches borrow live
+frame data through `surface_data`. A copy uses the same selected resolver
+with isolated aggregation history. The window presentation sequence
+owns its `display_scheduler` instance independently of the display thread.
+The frame values are the value root `viz_common`
 (components/viz/common: quads, render passes, frame metadata, surface ids,
 transferable/returned resources and shared-image values, CopyOutputRequest,
 LatencyInfo); cc fills them, Viz and the renderer read them. The ui/gfx

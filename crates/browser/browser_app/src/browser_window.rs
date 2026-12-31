@@ -548,6 +548,7 @@ pub(crate) struct BrowserWindowParams {
     pub frame_source: begin_frame_source::OrderedBeginFrameSource,
     pub display: crate::engine::DisplayProperties,
     pub config: crate::presentation_runtime::Config,
+    pub scheduler: crate::WindowScheduler,
 }
 
 /// The single owner of window shutdown. DevTools can clone the command
@@ -599,6 +600,7 @@ impl BrowserWindow {
             frame_source,
             display,
             config,
+            scheduler,
         } = params;
         if !viewport.valid() {
             return Err(io::Error::other("invalid window viewport"));
@@ -641,6 +643,7 @@ impl BrowserWindow {
             context.options.fonts.render,
             context.memory_allocator.child("WindowRaster"),
             config,
+            scheduler,
             target,
             output.clone(),
             frame_source.GetFrameSource(2)?,

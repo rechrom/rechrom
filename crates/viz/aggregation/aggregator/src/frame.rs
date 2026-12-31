@@ -2,7 +2,7 @@
 // Source: components/viz/service/display/aggregated_frame.cc:1-46
 #![allow(non_snake_case)]
 
-use crate::common::quads::aggregated_render_pass::{
+use crate::pass::{
     AggregatedRenderPass, AggregatedRenderPassList,
 };
 use gfx::geometry::Rect;

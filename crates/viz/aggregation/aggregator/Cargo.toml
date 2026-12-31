@@ -1,0 +1,12 @@
+[package]
+name = "aggregator"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+base_containers = { path = "../../../base/containers" }
+cc_base = { path = "../../../compositor/cc_base" }
+frame_resolution = { path = "../frame_resolution" }
+gfx = { path = "../../../base/gfx" }
+surface_data = { path = "../../surface_data" }
+viz_common = { path = "../../viz_common" }
