@@ -43,8 +43,10 @@ pub use app::run_with_cdp;
 pub use browser_window::analyze_snapshot;
 #[cfg(all(feature = "cdp", not(target_arch = "wasm32")))]
 pub use browser_window::CDPBackend;
-#[cfg(feature = "cdp")]
+#[cfg(all(feature = "cdp", not(target_arch = "wasm32")))]
 use browser_window::InspectionHost;
+#[cfg(all(feature = "cdp", target_arch = "wasm32"))]
+pub use browser_window::InspectionHost;
 #[cfg(feature = "cdp")]
 pub use browser_window::{CdpChannel, CdpEndpoint, CdpError, CdpEvent, CdpTarget, TargetInfo};
 #[cfg(feature = "cdp")]
