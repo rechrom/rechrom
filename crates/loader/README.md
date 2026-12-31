@@ -36,7 +36,7 @@ PageRendering.loader: Rc<dyn PageLoader>
   transport() → URLLoader shared by the Page's fetch contexts
   fetcher(ResourceFetchContext) → Rc<dyn IResourceFetchEngine>
   attach() per LocalFrame → Rc<dyn IFrameLoaderEngine> = FrameLoader
-    ├── LocalFrameClient → lends ScriptHost during Update
+    ├── LocalFrameClient → supplies parser services at commit
     ├── provisional navigation, parent load delay, published owner handles
     └── Box<dyn ILoaderEngine> = LoaderEngine
           ├── Box<dyn IDocumentLoaderEngine> = DocumentLoader
@@ -45,7 +45,7 @@ PageRendering.loader: Rc<dyn PageLoader>
           ├── Rc<dyn IResourceFetchEngine> shared with the document loader
           │     ├── requests, cache and loader membership
           │     └── ResourceFetchContext → URL, policy, timing and decoding
-          ├── LoaderDocumentPipeline → HTML, resource discovery or scripts
+          ├── LoaderDocumentPipeline + ScriptHost → HTML, resources or scripts
           └── Rc<RefCell<DOM>> shared with the installed DocumentEngine
 ```
 
@@ -117,7 +117,7 @@ terminal. The track client binds before it finishes a blocked request
    Apply(LoaderMutation) ──────────────►│   LoaderEngine   │───► CommitNavigation
      Open, DocumentCommitted, Stop      │                  │     UpdateDocumentResources
      BeginTaskTurn, DownloadImage       │                  │     ImageDownloadStarted
-   Update(ScriptHost, LoaderUpdate) ───►│                  │     LoadFinished, LoadFailed
+   Update(LoaderUpdate) ───────────────►│                  │     LoadFinished, LoadFailed
      Advance, ParseSuppliedDocument     │                  │
    Query() ◄────────────────────────────│                  │
      FrameLoaderQueries                 └───┬─────┬────┬───┘
@@ -194,14 +194,20 @@ Why the pieces sit where they do:
   Document crosses as its shared `Rc<RefCell<DOM>>` owner (boundary 1); the frame
   passes that same owner to `IDocumentEngine::for_document`
   when it handles `LoaderEffect::CommitNavigation`.
-- **Scripts run through an injected `ScriptHost`.** A parser-blocking
-  `<script>` must run synchronously in the middle of parsing
-  (`HTMLParserScriptRunner`), so it cannot be a deferred effect. The host
-  also creates the document's parser pipeline (`ScriptHost::
-  CreateDocumentPipeline`): the script runner and the parser's resource host
-  compile and run scripts and parse style sheets, which the Loader must not
-  name. The Loader owns that pipeline as an opaque `LoaderDocumentPipeline`
-  and decides when it begins, pumps, polls, spends task budget and completes.
+- **The committed document selects its parser pipeline.** Its
+  `LoaderParserServices` value is consumed once. The resulting
+  `LoaderDocumentPipeline` implements `ScriptHost` so a blocking script
+  runs synchronously inside a pump. A scriptless parser reports progress
+  to its frame client. A script-enabled parser borrows the current client,
+  executor and bindings of the installed Window. The loader controls
+  parser order, completion and task budgets.
+
+The Window connection is weak. Both normal and static commits check
+that the parser services name the same current Window as the installation.
+Reusing a global still replaces the Window record. The old record can
+remain alive after retirement and cannot start another parser step
+(Blink `document_loader.cc:3044–3045,3179–3192` and
+`html_parser_script_runner.cc:146–158,249–269`).
 
 ## Document resource clients
 
@@ -224,13 +230,13 @@ document inside its `ParserServices` and stays in the assembly tier.
 
 `loader` is a Loader engine package too: it names only Loader packages,
 `dom` and value or base roots (`navigation_history`, `browser_tracing`).
-Everything it used to name from other engines moved behind `ScriptHost`:
+The parser services and pipeline keep these dependencies on the script side.
 
 | Former dependency | Use in `loader` | Chromium | Where it is now |
 |---|---|---|---|
-| `script_runner` | owned `ScriptScheduler` / `ParserResourceDiscovery` directly, re-exported its modules | `HTMLDocumentParser` → `HTMLParserScriptRunner`, `Document::GetScriptRunner` | `script_runner::DocumentPipeline`, created by `ScriptHost::CreateDocumentPipeline`; Page names `script_runner` itself |
-| `javascript` | `ScriptExecutorHandle` (`WithRuntimeAndRealm` around each parser step, `SetModuleCompilationWake`), `JavaScriptException` | `ScriptController`, `ClassicScript::RunScript` | `LoaderScriptExecutor`; the runtime calls live in `script_runner::LoaderScriptHost` |
-| `webapi` | `DOMJavaScriptBindings` in `LoaderScriptServices` | `LocalDOMWindow` bindings | `script_runner::LoaderScriptServices` inside `ParserServices` |
+| `script_runner` | owned `ScriptScheduler` / `ParserResourceDiscovery` directly, re-exported its modules | `HTMLDocumentParser` → `HTMLParserScriptRunner`, `Document::GetScriptRunner` | The private pipeline in `script_runner`, created by `LoaderParserServices::CreateDocumentPipeline` |
+| `javascript` | `ScriptExecutorHandle` (`WithRuntimeAndRealm` around each parser step, `SetModuleCompilationWake`), `JavaScriptException` | `ScriptController`, `ClassicScript::RunScript` | `LoaderScriptExecutor` carries compilation wakes. The pipeline enters the selected Window’s realm. |
+| `webapi` | `DOMJavaScriptBindings` in `LoaderScriptServices` | `LocalDOMWindow` bindings | `ParserClient::Window` obtains bindings from `ScriptLoadingHost` |
 | `document_resources` | `DocumentResourceFetcher` in `LoaderDocumentServices` | `LinkStyle`, `ImageLoader`, `FontFace` | `script_runner::ParserServices::resources` |
 | `document` | `DocumentEngine` for the bound and the created Document | `DocumentLoader::InstallNewDocument` creates a `Document` | the shared `Rc<RefCell<DOM>>` owner (`NavigationDocument::document`, `LoaderMutation::BindDocument`, `CreateChildFrameDocument`) |
 
@@ -257,12 +263,12 @@ client. Both replies resume the same engine in the same task.
 | `CommitNavigation(LoaderCommitRequest)` | install Document/Window, publish URL, build `LoaderDocumentServices` (DOM owner plus `ParserServices`) | `DocumentCommitted(LoaderCommittedDocument)` |
 | `UpdateDocumentResources { allowance, .. }` | deliver sheet, image and font completions | `DocumentResourcesUpdated(LoaderResourceReport)` |
 
-On the next `Advance` after `DocumentCommitted`, the Loader asks the host to
-create the parser pipeline (`ScriptHost::CreateDocumentPipeline`, which also
-installs the dynamic-script hooks) and then begins parsing. Each pump and
-completion poll (`ScriptHost::PumpDocument`, `PollDocumentCompletion`) runs
-inside the host's script client, so parser-blocking, deferred, async and
-module scripts and `DOMContentLoaded` keep Chromium's order.
+On the next `Advance` after `DocumentCommitted`, the Loader consumes
+the parser services, installs the resulting pipeline and begins parsing.
+Creation connects dynamic-script hooks to the same Window. Each pump
+and completion poll borrows its script client for that call, keeping
+parser-blocking, deferred, async and module scripts and `DOMContentLoaded`
+in Chromium's order.
 
 `LoadFinished` and `LoadFailed` are notifications only. The Loader itself
 runs the load event through `ScriptHost::DispatchLoadEvent` and marks the
@@ -304,9 +310,8 @@ that matches Chromium's data flow rather than reaching around a boundary:
   `load` through the DOM bindings (`webapi::dom_bindings`), as
   `ScriptRunner`, `HTMLParserScriptRunner` and `Document` do in Chromium.
 
-That is why `script_runner` is the assembly-side `ScriptHost`
-implementation rather than a Loader package: moving it into the Loader would
-make the Loader name the script and style engines. `interaction` is only a
+The assembly-side `script_runner` implements `ScriptHost`. This keeps the
+Loader independent of the script and style engines. `interaction` is only a
 dev-dependency (the focus listener test builds a Blink focus Event).
 
 ## Assembly checks
@@ -322,7 +327,7 @@ The size probes below supply each replacement as an opaque input instead.
 | Child initial document | 🟢 | The initial owner records the suppressed finish. The srcdoc call supplies the exact body and starts no network load. |
 | Loading engine → document load and parsing | 🟢 | The [document observer](../browser/browser/src/page/layout_output_tests/loader_assembly/document.rs) rejects a request, then sees new fetch contexts and parser work on retry and later navigation. |
 | Module tasks in main and child frames | 🟢 | [Compilation wake tests](../browser/browser/tests/module_compile_wake.rs) drain eight roots on owner wakes. Streaming tests cover deferred sheets, dynamic imports and cancellation. The crate guard excludes concrete pipelines from the browser. |
-| ScriptHost and script pipeline | 🟡 | [Script runner](../script/script_runner/src/document_pipeline.rs) still downcasts its pipeline, services and executor. Trace module tasks and executor replacement on a reused Window. |
+| ScriptHost and script pipeline | 🟢 | [Script runner](../script/script_runner/src/document_pipeline.rs) builds and runs its pipeline without downcasting. The reused iframe and compilation wake tests cover the live path. `document_commit_rejects_a_foreign_or_retired_script_window` exercises both invalid identities before wake or parser setup. |
 | Resource context and transport | 🟢 | The [fetch observer](../browser/browser/src/page/layout_output_tests/loader_assembly/fetch.rs) rejects a stream and follows two requests through external CSS, computed style and detach. Child frames retain the selected engine and share only the Page services. |
 | Raw requests and text tracks | 🟢 | [Resource client tests](../browser/document_resources/src/loading_tests.rs) cover shared handle identity, streamed and blocked tracks, cancellation and a reentrant 64 KiB ping with a native keepalive test transport. |
 | DOM, history, scroll, lifecycle and resource IDs | ⚪ | These are live owner aliases or identity values. Consumers must see the same state within a document. |

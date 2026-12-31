@@ -44,7 +44,7 @@ pub(crate) struct WindowBindings {
     pub(super) initialize_navigation: fn(
         &LocalDOMWindow, Rc<loader::document_loader::DocumentLoaderNavigationState>,
     ),
-    pub(super) with_script_host: fn(&LocalDOMWindow, &mut dyn FnMut(&mut dyn loader::ScriptHost)),
+    pub(super) parser_client: fn(&LocalDOMWindow) -> script_runner::ParserClient,
 }
 
 impl WindowBindings {
@@ -71,9 +71,7 @@ impl WindowBindings {
             )
         },
         initialize_navigation: LocalDOMWindow::InitializeNavigation,
-        with_script_host: |window, run| {
-            run(&mut LoaderScriptHost(&mut script_runner::local_dom_window::WindowScriptLoadingHost(window)))
-        },
+        parser_client: LocalDOMWindow::LoaderServices,
     };
 }
 

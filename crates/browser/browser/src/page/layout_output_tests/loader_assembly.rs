@@ -5,7 +5,7 @@ mod fetch;
 use super::*;
 use loader::{
     FrameLoaderQueries, IFrameLoaderEngine, ILoaderEngine, LoaderEffect,
-    LoaderMutation, LoaderResourceCompletionScope, LoaderUpdate, ModuleTaskClient, ScriptHost,
+    LoaderMutation, LoaderResourceCompletionScope, LoaderUpdate, ModuleTaskClient,
 };
 use std::rc::Weak;
 
@@ -104,7 +104,6 @@ impl ILoaderEngine for ObservedEngine {
 
     fn Update(
         &mut self,
-        host: &mut dyn ScriptHost,
         update: LoaderUpdate<'_>,
     ) -> io::Result<Vec<LoaderEffect>> {
         let calls = &self.calls;
@@ -127,7 +126,7 @@ impl ILoaderEngine for ObservedEngine {
             }
             _ => {}
         }
-        self.inner.Update(host, update)
+        self.inner.Update(update)
     }
 
     fn Query(&self) -> &dyn FrameLoaderQueries {

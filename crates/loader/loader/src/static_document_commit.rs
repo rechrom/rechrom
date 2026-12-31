@@ -128,7 +128,6 @@ impl LoaderEngine {
     pub fn CommitStaticDocument(
         &mut self,
         prepared: PreparedStaticDocumentCommit,
-        host: &mut dyn ScriptHost,
         commit: &StaticDocumentCommit,
         installation: StaticDocumentInstallation,
     ) -> io::Result<StaticDocumentCommitResult> {
@@ -163,11 +162,7 @@ impl LoaderEngine {
                 ));
             }
         }
-        if script_executor.is_some() != services.parser.HasScripts() {
-            return Err(io::Error::other(
-                "new Window script executor and bindings must belong to the same installation",
-            ));
-        }
+        services.ValidateWindow(script_executor.as_ref())?;
         self.script_executor = script_executor;
         self.document_initialized = true;
         if let Some(callback) = self.wake_callback.clone() {
@@ -180,7 +175,7 @@ impl LoaderEngine {
         let document = services.document.borrow().GetDocument().RootHandle();
         // The host initializes window navigation from `result.owners.navigation`
         // (InitializeWindowNavigation) before StartStaticDocumentResponse.
-        self.InstallParserState(host, services, &self.current_url.clone())?;
+        self.InstallParserState(services, &self.current_url.clone())?;
         Ok(StaticDocumentCommitResult {
             owners: self.DocumentOwners(),
             document,
@@ -202,7 +197,6 @@ impl LoaderEngine {
     /// external parser-blocking script is the only parser wait boundary.
     pub(crate) fn StartStaticDocumentResponse(
         &mut self,
-        host: &mut dyn ScriptHost,
     ) -> io::Result<Vec<LoaderEffect>> {
         if self.document_started
             || !self.loader.ForcesSynchronousParsing()
@@ -218,7 +212,7 @@ impl LoaderEngine {
             .BeginDocument(&mut *self.loader)?;
         self.document_started = true;
         let mut effects = vec![LoaderEffect::DocumentStarted];
-        effects.extend(self.Advance(host)?);
+        effects.extend(self.Advance()?);
         Ok(effects)
     }
 }

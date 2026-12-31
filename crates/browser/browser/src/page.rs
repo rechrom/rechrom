@@ -91,7 +91,7 @@ use layout::{
     result::{FragmentKind, PaintResources},
 };
 pub use loader::LoaderStatus;
-use script_runner::{script_scheduler::ScriptLoadClient, LoaderScriptHost};
+use script_runner::script_scheduler::ScriptLoadClient;
 pub use paint::artifact::{CaretGeometry, PaintArtifact, PaintRect as CaretRect};
 use crate::IRasterEngine;
 use renderer::RenderUpdate;

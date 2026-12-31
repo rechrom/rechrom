@@ -22,7 +22,7 @@ use crate::{
     LoaderDocumentOwners, LoaderDocumentServices,
     LoaderDocumentWindowInstallation, LoaderEffect, LoaderMutation,
     LoaderResourceCompletionScope, LoaderResourceReport, LoaderStatus, LoaderUpdate,
-    ModuleTaskClient, ScriptHost,
+    ModuleTaskClient,
 };
 use dom::document_base_url::DocumentURLValue;
 use dom::frame_owner_loading::{FrameOwnerNavigation, FrameOwnerNavigationReason};
@@ -49,10 +49,6 @@ use std::{
 // Kept: core/frame/local_frame_client.h, Blink's virtual LocalFrameClient
 // (implemented by the embedding's LocalFrameClientImpl).
 pub trait LocalFrameClient {
-    /// Lend the frame's `ScriptHost` (its LocalDOMWindow) for one
-    /// `ILoaderEngine::Update` call: a parser-blocking script runs mid-parse
-    /// in it.
-    fn WithScriptHost(&self, run: &mut dyn FnMut(&mut dyn ScriptHost));
     /// document_loader.cc CommitNavigation → InitializeWindow /
     /// InstallNewDocument: retire the previous Document, install the
     /// Document this commit created (`commit.document`) and its new or reused
@@ -554,19 +550,10 @@ impl FrameLoader {
         effects
     }
 
-    /// `ILoaderEngine::Update` with the client's `ScriptHost` lent for the
-    /// call. The engine stays borrowed only inside it.
+    /// The selected pipeline borrows its client only inside a parser step.
+    /// Release the engine before routing the effects back to the frame.
     fn Update(&self, update: LoaderUpdate<'_>) -> io::Result<Vec<LoaderEffect>> {
-        let mut update = Some(update);
-        let mut result = None;
-        self.client.WithScriptHost(&mut |host| {
-            result = Some(
-                self.engine
-                    .borrow_mut()
-                    .Update(host, update.take().expect("one Update per lent ScriptHost")),
-            );
-        });
-        result.expect("the frame client lends its ScriptHost")
+        self.engine.borrow_mut().Update(update)
     }
 
     /// Route one batch of engine effects. A commit or resource request is

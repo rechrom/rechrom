@@ -34,7 +34,4 @@ pub mod window_proxy;
 pub mod script_execution;
 pub mod script_scheduler;
 
-pub use document_pipeline::{
-    DocumentPipeline, LoaderExecutor, LoaderScriptExecutor, LoaderScriptHost, LoaderScriptServices,
-    ParserServices, ScriptLoadingHost,
-};
+pub use document_pipeline::{ParserClient, ParserServices, ScriptLoadingHost};

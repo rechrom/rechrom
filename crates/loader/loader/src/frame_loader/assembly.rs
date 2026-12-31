@@ -11,7 +11,6 @@ pub trait ILoaderEngine: 'static {
     fn Apply(&mut self, mutation: LoaderMutation) -> io::Result<Vec<LoaderEffect>>;
     fn Update(
         &mut self,
-        host: &mut dyn ScriptHost,
         update: LoaderUpdate<'_>,
     ) -> io::Result<Vec<LoaderEffect>>;
     fn Query(&self) -> &dyn FrameLoaderQueries;
@@ -45,10 +44,9 @@ impl ILoaderEngine for LoaderEngine {
 
     fn Update(
         &mut self,
-        host: &mut dyn ScriptHost,
         update: LoaderUpdate<'_>,
     ) -> io::Result<Vec<LoaderEffect>> {
-        LoaderEngine::Update(self, host, update)
+        LoaderEngine::Update(self, update)
     }
 
     fn Query(&self) -> &dyn FrameLoaderQueries {

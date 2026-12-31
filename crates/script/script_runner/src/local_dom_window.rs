@@ -225,9 +225,9 @@ impl LocalDOMWindow {
 
     /// The parser services the Loader's script pipeline uses for this
     /// Window's Document.
-    pub fn LoaderServices(&self) -> crate::LoaderScriptServices {
-        crate::LoaderScriptServices {
-            bindings: self.web_api.DOMBindings().clone(),
+    pub fn LoaderServices(&self) -> crate::ParserClient {
+        crate::ParserClient::Window {
+            window: self.self_.clone(),
             // Listener exceptions are reported through the runtime at the
             // listener boundary (JSBasedEventListener::Invoke).
             pending_host_errors: None,
@@ -812,21 +812,31 @@ impl LocalDOMWindow {
     }
 }
 
-/// `ScriptLoadingHost` over a Window: the Loader's script pipeline for the
-/// Window's Document runs its client, dynamic-script hooks and load event
-/// here (the parser's HTMLParserScriptRunnerHost is the Document's Window).
-pub struct WindowScriptLoadingHost<'w>(pub &'w LocalDOMWindow);
+impl loader::LoaderScriptExecutor for LocalDOMWindow {
+    fn IsCurrent(&self) -> bool {
+        LocalDOMWindow::IsCurrent(self)
+    }
 
-impl crate::document_pipeline::ScriptLoadingHost for WindowScriptLoadingHost<'_> {
-    fn WithScriptLoadClient(&mut self, callback: &mut dyn FnMut(&mut dyn ScriptLoadClient)) {
-        let client = self.0.ScriptLoadClient();
-        callback(&mut *client.borrow_mut());
+    fn SetModuleCompilationWake(&self, wake: Option<loader::network::URLWakeCallback>) {
+        self.executor.SetModuleCompilationWake(wake);
     }
-    fn InstallDynamicScriptHooks(&mut self, dynamic: &Rc<DynamicScriptTasks>) {
-        self.0.InstallDynamicScriptHooks(dynamic);
+}
+
+impl crate::document_pipeline::ScriptLoadingHost for LocalDOMWindow {
+    fn ScriptLoadClient(&self) -> Rc<RefCell<dyn ScriptLoadClient>> {
+        LocalDOMWindow::ScriptLoadClient(self)
     }
-    fn DispatchLoadEvent(&mut self, scheduler: &mut ScriptScheduler, executor: &dyn ScriptExecutor) {
-        self.0.DispatchLoadEvent(scheduler, executor);
+    fn Executor(&self) -> &dyn ScriptExecutor {
+        &*self.executor
+    }
+    fn Bindings(&self) -> Rc<RefCell<webapi::dom_bindings::DOMJavaScriptBindings>> {
+        self.web_api.DOMBindings().clone()
+    }
+    fn InstallDynamicScriptHooks(&self, dynamic: &Rc<DynamicScriptTasks>) {
+        LocalDOMWindow::InstallDynamicScriptHooks(self, dynamic);
+    }
+    fn DispatchLoadEvent(&self, scheduler: &mut ScriptScheduler) {
+        LocalDOMWindow::DispatchLoadEvent(self, scheduler, &*self.executor);
     }
 }
 

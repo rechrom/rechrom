@@ -17,12 +17,7 @@ use super::*;
 use dom::frame_owner_loading::FrameOwnerNavigation;
 use loader::{LoaderCommitRequest, LoaderDocumentServices, LoaderResourceReport};
 use navigation_history::{FrameLoadType, HistoryItemOwner, SessionHistoryState};
-use script_runner::{
-    dynamic_scripts::DynamicScriptTasks,
-    script_scheduler::ScriptScheduler,
-    LoaderScriptServices, ParserServices, ScriptLoadingHost,
-};
-use javascript::script_engine::ScriptExecutor;
+use script_runner::{ParserClient, ParserServices};
 
 /// core/exported/local_frame_client_impl.h.
 pub(crate) struct LocalFrameClientImpl {
@@ -72,33 +67,7 @@ impl LocalFrameClientImpl {
     }
 }
 
-/// `ScriptLoadingHost` of a frame whose Document has no Window (a
-/// scriptless Page): the parser reports to the frame's script client; no
-/// script-inserted script or Window load event exists.
-struct ScriptlessLoadingHost(Rc<RefCell<dyn ScriptLoadClient>>);
-impl ScriptLoadingHost for ScriptlessLoadingHost {
-    fn WithScriptLoadClient(&mut self, callback: &mut dyn FnMut(&mut dyn ScriptLoadClient)) {
-        callback(&mut *self.0.borrow_mut());
-    }
-    fn InstallDynamicScriptHooks(&mut self, _: &Rc<DynamicScriptTasks>) {}
-    fn DispatchLoadEvent(&mut self, _: &mut ScriptScheduler, _: &dyn ScriptExecutor) {}
-}
-
 impl loader::LocalFrameClient for LocalFrameClientImpl {
-    fn WithScriptHost(&self, run: &mut dyn FnMut(&mut dyn loader::ScriptHost)) {
-        let Some(frame) = self.Frame() else {
-            return;
-        };
-        // The parser's HTMLParserScriptRunnerHost is the Document's Window.
-        if let Some(doc) = frame.CurrentDocument() {
-            if let Some(window) = doc.Window() {
-                let bindings = doc.window_bindings.get().expect("a Window has an attached Document");
-                return (bindings.with_script_host)(&window, run);
-            }
-        }
-        run(&mut LoaderScriptHost(&mut ScriptlessLoadingHost(frame.ScriptLoadClient())));
-    }
-
     fn InstallNewDocument(
         &self,
         commit: &LoaderCommitRequest,
@@ -997,8 +966,7 @@ impl LocalFrame {
             runtime.SetWindow(window.clone());
         }
         Ok(Some(loader::LoaderDocumentWindowInstallation {
-            script_executor: window
-                .map(|window| script_runner::LoaderScriptExecutor(window.executor.clone())),
+            script_executor: window.map(|window| Rc::downgrade(&window) as loader::ScriptExecutor),
         }))
     }
     /// The committed Document's parser services (DocumentLoader::
@@ -1033,13 +1001,21 @@ impl LocalFrame {
         if runtime.style.is_none() {
             return LoaderDocumentServices {
                 document: runtime.document.Handle(),
-                parser: Box::new(script_runner::document_pipeline::HTMLParserServices),
+                parser: Box::new(script_runner::document_pipeline::HTMLParserServices(
+                    self.ScriptLoadClient(),
+                )),
             };
         }
         FrameDocumentServices(
             runtime.document.Handle(),
             runtime.Resources().expect("a committed Document has its fetcher"),
-            runtime.Window().map(|window| window.LoaderServices()),
+            match runtime.Window() {
+                Some(window) => {
+                    let bindings = runtime.window_bindings.get().expect("a Window has an attached Document");
+                    (bindings.parser_client)(&window)
+                }
+                None => ParserClient::Frame(self.ScriptLoadClient()),
+            },
             Rc::downgrade(self),
         )
     }
@@ -1053,14 +1029,14 @@ impl LocalFrame {
 fn FrameDocumentServices(
     document: Rc<RefCell<DOM>>,
     resources: Rc<DocumentResourceFetcher>,
-    scripts: Option<LoaderScriptServices>,
+    client: ParserClient,
     frame: Weak<LocalFrame>,
 ) -> LoaderDocumentServices {
     LoaderDocumentServices {
         document,
         parser: Box::new(ParserServices {
             resources,
-            scripts,
+            client,
             render_blocking_media_matches: Rc::new(move |condition| {
                 let Some(values) = frame.upgrade().and_then(|frame| frame.MediaValues()) else {
                     return false;
