@@ -289,6 +289,82 @@ can select a different recorder through the family exports without
 importing a leaf crate. At each level ask who needs to know how the
 children work together. That owner is the local composition root.
 
+### Worked example with Style
+
+**Label the directories, then follow the constructors.** At `7379ea7ba`,
+[Style](../../../crates/style/README.md) has 13 engine packages and eight
+shared packages. The tree marks grouping directories with 📁 and Cargo
+packages with 📦. Each package has its own `Cargo.toml` and an entry in
+the [workspace](../../../Cargo.toml). The right column identifies the
+engine interface or shared capability.
+
+```text
+📁 crates/style/
+├── 📦 style/                        IStyleEngine
+├── 📁 sheets/
+│   ├── 📦 sheet_update/             IStyleSheetEngine
+│   ├── 📦 active_sheets/            IActiveStyleSheetsEngine
+│   └── 📦 rule_sync/                IRuleSetSynchronizationEngine
+├── 📁 invalidation/
+│   ├── 📦 invalidator/              IStyleInvalidationEngine
+│   ├── 📦 traversal/                IInvalidationTraversalEngine
+│   └── 📦 rule_changes/             IRuleSetInvalidationEngine
+├── 📦 recalc/                       IStyleRecalcEngine
+├── 📦 matching/                     IStyleRuleMatchingEngine
+├── 📁 resolve/
+│   ├── 📦 resolver/                 IStyleResolverEngine
+│   ├── 📦 cascade/                  IStyleCascadeEngine
+│   ├── 📁 adjustment/
+│   │   ├── 📦 adjuster/             IStyleAdjusterEngine
+│   │   └── 📦 appearance/           IControlAppearanceEngine
+│   ├── 📦 style_builder/            Shared property application
+│   └── 📦 style_computed/           Shared computed style operations
+├── 📦 style_model/                  Shared CSS values
+├── 📦 style_parser/                 Shared CSS parsing
+├── 📦 style_sheets/                 Shared rule indexes
+├── 📦 style_invalidation/           Shared invalidation data
+├── 📦 style_variables/              Shared custom properties
+└── 📦 style_computed_declaration/   Shared computed property reads
+```
+
+**Which package owns the branch?** The two packages in `adjustment/` are
+siblings on disk. Only [`adjuster`](../../../crates/style/resolve/adjustment/adjuster/Cargo.toml)
+depends directly on `appearance`. To change how a checkbox looks, assemble
+the branch from the leaf up through the [Style exports](../../../crates/style/style/src/lib.rs).
+
+| Assembly step | Decision the base keeps |
+| --- | --- |
+| [`StyleAdjusterEngine::new(appearance)`](../../../crates/style/resolve/adjustment/adjuster/src/engine.rs) | Skip the appearance call when there is no concrete element or its appearance is `none`. Otherwise lend the leaf the current builder. |
+| [`StyleResolverEngine::new(cascade, adjuster)`](../../../crates/style/resolve/resolver/src/engine.rs) | Decide which work a cache hit can skip. Run uncacheable adjustment on the current element even on a hit. |
+| [`StyleEngine::new(owner, components)`](../../../crates/style/style/src/engine.rs) | Accept the assembled resolver in `components.resolver`. Reuse the selected services across documents and give each document fresh state. |
+
+**Which dependencies need a slot?** The resolver depends on `matching`,
+but the [document](../../../crates/style/style/src/engine/assembly.rs)
+selects one matcher for resolution, invalidation and rule queries. Each
+[resolution request](../../../crates/style/style/src/engine/resolve.rs)
+borrows it. Giving the resolver a second matcher would let two paths
+disagree about the same rule.
+
+**Where does the split stop?** Inside [`adjuster/src/`](../../../crates/style/resolve/adjustment/adjuster/src/),
+`lib.rs` exports the API, `engine.rs` coordinates the two passes and
+`rules.rs` holds concrete adjustment rules. Only the appearance algorithm
+has its own constructor slot.
+
+The same distinction explains two paths named `recalc`. The
+[`recalc` package](../../../crates/style/recalc/src/engine.rs) lets the
+caller choose which elements need work. The private
+[`style/src/engine/recalc.rs`](../../../crates/style/style/src/engine/recalc.rs)
+walks the document and commits each result in order. Keep that work with
+the owner of the live state.
+
+**Check the two claims separately.** [`style_three_doors`](../../../tools/crate_ladder/tests/ladder.rs)
+checks the package list and rejects a direct dependency from `resolver`
+to `appearance`. The [browser test](../../../crates/browser/browser/src/page/layout_output_tests/engine_lifecycle.rs)
+`injected_engines_drive_updates_after_navigation` supplies `FixtureAppearance`.
+In two successive documents it checks the checkbox's committed width
+(23 px) and effective appearance (`none`). It also verifies that the
+selected engines receive detach notifications for the previous document.
+
 ### Revise the package list when the design changes
 
 1. Record the current and proposed **directory, crate, owning interface,
@@ -505,6 +581,8 @@ path alone gives no evidence that a package or file moved.
 Show the package dependencies behind each changed branch. Distinguish
 the package that selects a concrete child from the engine that receives
 and calls it. Include the capability each package gives its caller.
+Label grouping directories, engine packages, shared packages and private
+modules as in the [Style example](#worked-example-with-style).
 
 Use one row per responsibility, indented by ownership. Track runtime
 injection, package ownership and real execution independently. Give each
