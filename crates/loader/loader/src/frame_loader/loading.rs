@@ -1,5 +1,5 @@
 //! Per-frame navigation, task turns and loader observations. The caller
-//! lends the script pump for one turn and retains no loader borrow.
+//! lends the main Window task client for a turn and retains no loader borrow.
 use super::*;
 
 /// Shared status view for the duration of one loader read.
@@ -37,11 +37,7 @@ pub trait IFrameLoaderEngine: 'static {
         token_budget: usize,
     ) -> io::Result<()>;
     fn AdoptDocument(&self) -> io::Result<()>;
-    fn RunTaskTurn(
-        &self,
-        milliseconds: f64,
-        pump: &mut dyn FnMut(&mut dyn LoaderDocumentPipeline, usize) -> io::Result<usize>,
-    ) -> io::Result<()>;
+    fn RunTaskTurn(&self, milliseconds: f64) -> io::Result<()>;
     fn RegisterEmbeddedImage(&self) -> io::Result<u64>;
     fn DownloadImage(
         &self,
@@ -54,7 +50,7 @@ pub trait IFrameLoaderEngine: 'static {
     fn RunScriptTaskTurn(
         &self,
         milliseconds: f64,
-        pump: &mut dyn FnMut(&mut dyn LoaderDocumentPipeline, usize) -> io::Result<usize>,
+        client: Option<&dyn ModuleTaskClient>,
     ) -> io::Result<bool>;
     fn StopAllLoaders(&self);
     fn DidBeginRendering(&self);
@@ -118,12 +114,8 @@ impl IFrameLoaderEngine for FrameLoader {
         FrameLoader::AdoptDocument(self)
     }
     #[inline]
-    fn RunTaskTurn(
-        &self,
-        milliseconds: f64,
-        pump: &mut dyn FnMut(&mut dyn LoaderDocumentPipeline, usize) -> io::Result<usize>,
-    ) -> io::Result<()> {
-        FrameLoader::RunTaskTurn(self, milliseconds, pump)
+    fn RunTaskTurn(&self, milliseconds: f64) -> io::Result<()> {
+        FrameLoader::RunTaskTurn(self, milliseconds)
     }
     #[inline]
     fn RegisterEmbeddedImage(&self) -> io::Result<u64> {
@@ -153,9 +145,9 @@ impl IFrameLoaderEngine for FrameLoader {
     fn RunScriptTaskTurn(
         &self,
         milliseconds: f64,
-        pump: &mut dyn FnMut(&mut dyn LoaderDocumentPipeline, usize) -> io::Result<usize>,
+        client: Option<&dyn ModuleTaskClient>,
     ) -> io::Result<bool> {
-        FrameLoader::RunScriptTaskTurn(self, milliseconds, pump)
+        FrameLoader::RunScriptTaskTurn(self, milliseconds, client)
     }
     #[inline]
     fn StopAllLoaders(&self) {

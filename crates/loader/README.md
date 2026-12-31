@@ -242,6 +242,13 @@ error. The child frame's `RunTaskTurn` also starts its provisional navigation.
 Both paths finish a stop deferred by a reentrant script in `EndTaskTurn`.
 After load, late resources can still progress on the frame's own tasks.
 
+For module tasks, the loading engine checks script availability and budget.
+It asks the installed pipeline to advance up to one step for an untimed turn
+or 16 for a timed turn. A main Window lends only a `ModuleTaskClient` to
+flush before the step and checkpoint microtasks after progress. A child
+runs its pipeline directly. The pipeline uses its own scheduler and executor
+(Blink `script_runner.cc:206–272` and `module_script_loader.cc:290–401`).
+
 `FrameLoader::RouteEffects` releases the engine borrow before calling the
 client. Both replies resume the same engine in the same task.
 
@@ -314,6 +321,7 @@ The size probes below supply each replacement as an opaque input instead.
 | FrameLoader → loading engine | 🟢 | The [outer observer](../browser/browser/src/page/layout_output_tests/loader_assembly.rs) stops a borrowed engine and sees the next navigation. |
 | Child initial document | 🟢 | The initial owner records the suppressed finish. The srcdoc call supplies the exact body and starts no network load. |
 | Loading engine → document load and parsing | 🟢 | The [document observer](../browser/browser/src/page/layout_output_tests/loader_assembly/document.rs) rejects a request, then sees new fetch contexts and parser work on retry and later navigation. |
+| Module tasks in main and child frames | 🟢 | [Compilation wake tests](../browser/browser/tests/module_compile_wake.rs) drain eight roots on owner wakes. Streaming tests cover deferred sheets, dynamic imports and cancellation. The crate guard excludes concrete pipelines from the browser. |
 | ScriptHost and script pipeline | 🟡 | [Script runner](../script/script_runner/src/document_pipeline.rs) still downcasts its pipeline, services and executor. Trace module tasks and executor replacement on a reused Window. |
 | Resource context and transport | 🟢 | The [fetch observer](../browser/browser/src/page/layout_output_tests/loader_assembly/fetch.rs) rejects a stream and follows two requests through external CSS, computed style and detach. Child frames retain the selected engine and share only the Page services. |
 | Raw requests and text tracks | 🟢 | [Resource client tests](../browser/document_resources/src/loading_tests.rs) cover shared handle identity, streamed and blocked tracks, cancellation and a reentrant 64 KiB ping with a native keepalive test transport. |

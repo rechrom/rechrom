@@ -17,12 +17,12 @@ pub trait ILoaderEngine: 'static {
     fn Query(&self) -> &dyn FrameLoaderQueries;
     fn BeginRenderingOpportunity(&mut self) -> LoaderResourceCompletionScope;
     fn EndRenderingOpportunity(&mut self, scope: LoaderResourceCompletionScope);
-    /// Run the borrowed pump at most once, only for a script-enabled pipeline
+    /// Advance the module graph at most once, only for a script-enabled pipeline
     /// with budget remaining in this turn.
     fn RunScriptTaskTurn(
         &mut self,
         milliseconds: f64,
-        pump: &mut dyn FnMut(&mut dyn LoaderDocumentPipeline, usize) -> io::Result<usize>,
+        client: Option<&dyn ModuleTaskClient>,
     ) -> io::Result<bool>;
 }
 
@@ -66,8 +66,8 @@ impl ILoaderEngine for LoaderEngine {
     fn RunScriptTaskTurn(
         &mut self,
         milliseconds: f64,
-        pump: &mut dyn FnMut(&mut dyn LoaderDocumentPipeline, usize) -> io::Result<usize>,
+        client: Option<&dyn ModuleTaskClient>,
     ) -> io::Result<bool> {
-        LoaderEngine::RunScriptTaskTurn(self, milliseconds, pump)
+        LoaderEngine::RunScriptTaskTurn(self, milliseconds, client)
     }
 }

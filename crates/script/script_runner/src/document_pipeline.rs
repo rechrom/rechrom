@@ -114,38 +114,6 @@ impl DocumentPipeline {
             Self::Resource(_) | Self::HTML(_) => None,
         }
     }
-
-    /// The script schedule and the executor it runs against, for a
-    /// script-enabled document (`LoaderEngine::RunScriptTaskTurn`).
-    pub fn SchedulerMut(
-        &mut self,
-    ) -> Option<(&mut script_scheduler::ScriptScheduler, &dyn ScriptExecutor)> {
-        match self {
-            Self::Script {
-                scheduler,
-                executor,
-            } => Some((scheduler, &**executor)),
-            Self::Resource(_) | Self::HTML(_) => None,
-        }
-    }
-
-    /// One module-script task step of `LoaderEngine::RunScriptTaskTurn` for a
-    /// Window without host-owned task flushing (a child frame's Window):
-    /// ScriptRunner's module fetch/compile progress in the executor's realm.
-    /// Returns how many module steps progressed.
-    pub fn PumpModuleScripts(
-        pipeline: &mut dyn loader::LoaderDocumentPipeline,
-        limit: usize,
-    ) -> std::io::Result<usize> {
-        let (scheduler, executor) = Self::Of(pipeline)
-            .SchedulerMut()
-            .expect("RunScriptTaskTurn runs a script pipeline");
-        let mut progressed = 0;
-        executor.WithRuntimeAndRealm(&mut |runtime, realm| {
-            progressed = scheduler.PumpModules(runtime, realm, limit);
-        });
-        Ok(progressed)
-    }
 }
 
 impl loader::LoaderDocumentPipeline for DocumentPipeline {
@@ -155,6 +123,17 @@ impl loader::LoaderDocumentPipeline for DocumentPipeline {
 
     fn RunsScripts(&self) -> bool {
         matches!(self, Self::Script { .. })
+    }
+
+    fn PumpModuleScripts(&mut self, limit: usize) -> io::Result<usize> {
+        let Self::Script { scheduler, executor } = self else {
+            return Err(io::Error::other("module turn requires a script pipeline"));
+        };
+        let mut progressed = 0;
+        executor.WithRuntimeAndRealm(&mut |runtime, realm| {
+            progressed = scheduler.PumpModules(runtime, realm, limit);
+        });
+        Ok(progressed)
     }
 
     fn BeginDocument(&mut self, loader: &mut dyn DocumentParserDriver) -> io::Result<()> {

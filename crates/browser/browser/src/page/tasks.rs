@@ -285,14 +285,7 @@ impl PageScheduler<'_> {
         // (its fetch() and XMLHttpRequest completions included).
         let main_window = self.frames.main_frame.DomWindow();
         let module_turn_open = match (&main_window, ran_popup_task) {
-            (Some(window), false) => {
-                main_loader.RunScriptTaskTurn(milliseconds, &mut |pipeline, limit| {
-                    let (scheduler, executor) = script_runner::DocumentPipeline::Of(pipeline)
-                        .SchedulerMut()
-                        .expect("RunScriptTaskTurn runs a script pipeline");
-                    Ok(window.PumpModuleTasks(scheduler, executor, limit))
-                })?
-            }
+            (Some(window), false) => main_loader.RunScriptTaskTurn(milliseconds, Some(&**window))?,
             _ => false,
         };
         // Document::ExecuteJavaScriptUrls, the main frame's kNetworking

@@ -776,9 +776,7 @@ impl FrameTree {
             let navigating = loader.HasProvisionalNavigation() || loader.IsLoading();
             let active = navigating || loader.Query().HasCommittedDocument();
             if active {
-                let result = loader.RunTaskTurn(milliseconds, &mut |pipeline, limit| {
-                    script_runner::DocumentPipeline::PumpModuleScripts(pipeline, limit)
-                });
+                let result = loader.RunTaskTurn(milliseconds);
                 if let Err(error) = result {
                     // A child frame's failed load is that frame's, never the
                     // Page's: DocumentLoader::LoadFailed / FrameLoader::

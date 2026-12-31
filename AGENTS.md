@@ -340,6 +340,9 @@ for every outside input (each variant cites its Blink call),
 `Update(&mut dyn ScriptHost, LoaderUpdate)` for the lifecycle steps that
 may run script, and `Query()`, the borrowed `FrameLoaderQueries` read view.
 It also brackets rendering opportunities and runs a bounded script task turn.
+Only the installed pipeline runs module steps. The main Window supplies
+`ModuleTaskClient` for flushing and microtask checkpoints. Child turns use
+the same pipeline call directly. The browser never opens a concrete pipeline.
 Static-document commit preparation stays on the default loading engine and
 uses the selected document engine for the replacement body. Loader packages
 never mutate Layout, Paint, tiles, Renderer or native windows.

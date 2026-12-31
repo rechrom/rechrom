@@ -103,14 +103,6 @@ pub struct LoaderDocumentWindowInstallation {
     pub script_executor: Option<ScriptExecutor>,
 }
 
-/// The parsing pipeline for one opened document: HTMLDocumentParser's host
-/// side (html_parser_script_runner.cc, core/script/script_runner.cc and the
-/// parser's resource discovery). The embedding's `ScriptHost` creates it per
-/// committed document; LoaderEngine retains it and drives it.
-///
-/// A script-disabled document has a pipeline without a script schedule: its
-/// task budget is always available, it has no dynamic scripts and dispatches
-/// no script-visible load event.
 /// The script executor the committed Window selected (opaque to the Loader).
 pub trait LoaderScriptExecutor {
     /// Route module compilation completions to the navigation's wake
@@ -130,6 +122,22 @@ pub trait LoaderParserServices {
 }
 pub type ParserServices = Box<dyn LoaderParserServices>;
 
+/// The main Window's task queue around a module step. The loader owns
+/// admission and the pipeline owns its executor (script_runner.cc:206–272,
+/// module_script_loader.cc:290–401). Child turns run the step directly.
+pub trait ModuleTaskClient {
+    fn FlushTasks(&self);
+    fn PerformMicrotaskCheckpoint(&self);
+}
+
+/// The parsing pipeline for one opened document: HTMLDocumentParser's host
+/// side (html_parser_script_runner.cc, core/script/script_runner.cc and the
+/// parser's resource discovery). The embedding's `ScriptHost` creates it per
+/// committed document; LoaderEngine retains it and drives it.
+///
+/// A script-disabled document has a pipeline without a script schedule: its
+/// task budget is always available, it has no dynamic scripts and dispatches
+/// no script-visible load event.
 pub trait LoaderDocumentPipeline {
     /// The host downcasts its own pipeline in `ScriptHost` calls.
     fn AsAnyMut(&mut self) -> &mut dyn std::any::Any;
@@ -141,6 +149,8 @@ pub trait LoaderDocumentPipeline {
     fn BeginTaskTurn(&mut self, nonblocking: bool);
     fn HasTaskBudget(&self) -> bool;
     fn ConsumeTaskBudget(&mut self);
+    /// Advance up to `limit` module steps in the committed Window's realm.
+    fn PumpModuleScripts(&mut self, limit: usize) -> io::Result<usize>;
     fn HasPendingDynamicScripts(&self) -> bool;
     fn StopModuleLoading(&self);
     fn HasPendingRenderBlockingStyleSheets(&self) -> bool;
@@ -1217,14 +1227,12 @@ impl LoaderEngine {
         }
     }
 
-    /// Admit loading-related script work for this host task. The caller only
-    /// supplies the concrete runtime bridge over the script-running pipeline;
-    /// LoaderEngine owns ordering, limits and whether ordinary host tasks may
-    /// run afterward.
+    /// Admit one module turn. The Window only flushes when work is admitted
+    /// and checkpoints only when the module graph actually progressed.
     pub fn RunScriptTaskTurn(
         &mut self,
         milliseconds: f64,
-        pump: impl FnOnce(&mut dyn LoaderDocumentPipeline, usize) -> io::Result<usize>,
+        client: Option<&dyn ModuleTaskClient>,
     ) -> io::Result<bool> {
         let Some(pipeline) = self.pipeline.as_mut() else {
             return Ok(true);
@@ -1235,10 +1243,19 @@ impl LoaderEngine {
         if !pipeline.HasTaskBudget() {
             return Ok(false);
         }
-        let progressed = pump(pipeline.as_mut(), if milliseconds > 0.0 { 16 } else { 1 })?;
-        if progressed != 0 && !(milliseconds > 0.0) {
-            pipeline.ConsumeTaskBudget();
-            return Ok(false);
+        if let Some(window) = client {
+            window.FlushTasks();
+        }
+        let timed_turn = milliseconds > 0.0;
+        let progressed = pipeline.PumpModuleScripts(if timed_turn { 16 } else { 1 })?;
+        if progressed != 0 {
+            if let Some(window) = client {
+                window.PerformMicrotaskCheckpoint();
+            }
+            if !timed_turn {
+                pipeline.ConsumeTaskBudget();
+                return Ok(false);
+            }
         }
         Ok(true)
     }

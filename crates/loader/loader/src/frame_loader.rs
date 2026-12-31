@@ -19,9 +19,10 @@ use crate::document_loader::{
 use crate::navigation_document::ChildFrameOwner;
 use crate::{
     LoaderCommitRequest, LoaderCommittedDocument, LoaderDocumentLifecycleState,
-    LoaderDocumentOwners, LoaderDocumentPipeline, LoaderDocumentServices,
+    LoaderDocumentOwners, LoaderDocumentServices,
     LoaderDocumentWindowInstallation, LoaderEffect, LoaderMutation,
-    LoaderResourceCompletionScope, LoaderResourceReport, LoaderStatus, LoaderUpdate, ScriptHost,
+    LoaderResourceCompletionScope, LoaderResourceReport, LoaderStatus, LoaderUpdate,
+    ModuleTaskClient, ScriptHost,
 };
 use dom::document_base_url::DocumentURLValue;
 use dom::frame_owner_loading::{FrameOwnerNavigation, FrameOwnerNavigationReason};
@@ -292,13 +293,9 @@ impl FrameLoader {
     /// One host task turn of this frame's loader: a pending stop, the
     /// provisional navigation's start (as the browser's commit is a new
     /// task), the turn's admission budget, the navigation step, the
-    /// loader-owned module script work (`pump` runs the document pipeline's
-    /// module steps in the frame's realm) and the end of the turn.
-    pub fn RunTaskTurn(
-        &self,
-        milliseconds: f64,
-        pump: &mut dyn FnMut(&mut dyn LoaderDocumentPipeline, usize) -> io::Result<usize>,
-    ) -> io::Result<()> {
+    /// module steps in the pipeline's own realm and the end of the turn.
+    /// A child frame has no separate Window task flush around those steps.
+    pub fn RunTaskTurn(&self, milliseconds: f64) -> io::Result<()> {
         let _trace = browser_tracing::span("loader", "FrameLoader.RunTaskTurn");
         self.ApplyDeferredStop();
         let provisional = self.provisional.borrow_mut().take();
@@ -307,7 +304,7 @@ impl FrameLoader {
         }
         self.BeginTaskTurn(milliseconds);
         let result = self.Advance().and_then(|()| {
-            self.RunScriptTaskTurn(milliseconds, pump).map(|_| ())
+            self.RunScriptTaskTurn(milliseconds, None).map(|_| ())
         });
         self.EndTaskTurn();
         result
@@ -368,12 +365,12 @@ impl FrameLoader {
     pub fn RunScriptTaskTurn(
         &self,
         milliseconds: f64,
-        pump: &mut dyn FnMut(&mut dyn LoaderDocumentPipeline, usize) -> io::Result<usize>,
+        client: Option<&dyn ModuleTaskClient>,
     ) -> io::Result<bool> {
         if self.stop_requested.get() {
             return Ok(false);
         }
-        self.engine.borrow_mut().RunScriptTaskTurn(milliseconds, pump)
+        self.engine.borrow_mut().RunScriptTaskTurn(milliseconds, client)
     }
 
     /// FrameLoader::StopAllLoaders (frame_loader.cc): drop the provisional

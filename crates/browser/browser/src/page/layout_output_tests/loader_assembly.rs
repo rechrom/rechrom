@@ -4,8 +4,8 @@ mod document;
 mod fetch;
 use super::*;
 use loader::{
-    FrameLoaderQueries, IFrameLoaderEngine, ILoaderEngine, LoaderDocumentPipeline, LoaderEffect,
-    LoaderMutation, LoaderResourceCompletionScope, LoaderUpdate, ScriptHost,
+    FrameLoaderQueries, IFrameLoaderEngine, ILoaderEngine, LoaderEffect,
+    LoaderMutation, LoaderResourceCompletionScope, LoaderUpdate, ModuleTaskClient, ScriptHost,
 };
 use std::rc::Weak;
 
@@ -145,8 +145,8 @@ impl ILoaderEngine for ObservedEngine {
     fn RunScriptTaskTurn(
         &mut self,
         milliseconds: f64,
-        pump: &mut dyn FnMut(&mut dyn LoaderDocumentPipeline, usize) -> io::Result<usize>,
+        client: Option<&dyn ModuleTaskClient>,
     ) -> io::Result<bool> {
-        self.inner.RunScriptTaskTurn(milliseconds, pump)
+        self.inner.RunScriptTaskTurn(milliseconds, client)
     }
 }

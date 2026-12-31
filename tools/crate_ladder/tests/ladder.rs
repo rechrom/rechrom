@@ -3739,6 +3739,13 @@ fn browser_page_owns_no_loader_or_script() {
         let text = std::fs::read_to_string(&path).expect("read source");
         let code: Vec<&str> = text.lines().map(strip_rust_line_comment).collect();
         let code = blank_rust_strings(&code.join("\n"));
+        // The browser schedules a turn. Only the script implementation
+        // knows which pipeline and executor run that turn.
+        if path.starts_with(root().join("crates/browser"))
+            && names_identifier(&code, "DocumentPipeline")
+        {
+            offenders.push(format!("{}: names the concrete script pipeline", path.display()));
+        }
         for implementation in ["LoaderEngine", "ResourceFetcher"] {
             if names_identifier(&code, implementation) {
                 offenders.push(format!("{}: names {implementation} outside crates/loader", path.display()));

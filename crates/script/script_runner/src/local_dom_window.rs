@@ -147,6 +147,17 @@ pub enum EvaluationMode {
     Inspector { await_promise: bool },
 }
 
+impl loader::ModuleTaskClient for LocalDOMWindow {
+    fn FlushTasks(&self) {
+        LocalDOMWindow::FlushTasks(self);
+    }
+
+    fn PerformMicrotaskCheckpoint(&self) {
+        // Resume host-deferred import() promises after a completed module step.
+        LocalDOMWindow::PerformMicrotaskCheckpoint(self);
+    }
+}
+
 impl LocalDOMWindow {
     /// LocalDOMWindow::GetFrame: the frame while this Window is its current
     /// Window.
@@ -700,26 +711,6 @@ impl LocalDOMWindow {
     pub fn FinishInputTask(&self) {
         self.ScheduleCustomElementBackupReactions();
         self.FlushTasks();
-    }
-
-    /// ScriptRunner's module fetch/compile progress in this Window's realm.
-    /// A completed module step is a JavaScript task: its microtask
-    /// checkpoint resumes host-deferred import() promises.
-    pub fn PumpModuleTasks(
-        &self,
-        scheduler: &mut ScriptScheduler,
-        executor: &dyn ScriptExecutor,
-        limit: usize,
-    ) -> usize {
-        self.FlushTasks();
-        let mut progressed = 0;
-        executor.WithRuntimeAndRealm(&mut |runtime, realm| {
-            progressed = scheduler.PumpModules(runtime, realm, limit);
-        });
-        if progressed != 0 {
-            self.PerformMicrotaskCheckpoint();
-        }
-        progressed
     }
 
     /// Connect script-inserted `<script>` preparation to this Window
