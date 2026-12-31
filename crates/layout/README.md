@@ -328,6 +328,8 @@ old `layoutng_*` source-package names at the repository boundary.
   [scroll thresholds](intersection_geometry/src/scroll.rs).
   Its contract and call scopes live in `layout_base/src/layout_engine/queries.rs`.
   Query packages depend only on the base and shared roots.
+- [Grid](grid_layout/src/lib.rs) and [Flex](flex_layout/src/lib.rs) each
+  supply a single engine for their native boxes, measurement and layout.
 - [Table](table/table_layout/src/lib.rs) supplies the table algorithm and its
   objects. Its [row](table/table_row/src/lib.rs) and
   [section](table/table_section/src/lib.rs) algorithms are independent packages.
@@ -460,9 +462,9 @@ old `layoutng_*` source-package names at the repository boundary.
   implemented by `grid_track_list_input.rs`; public value-type methods
   inline into package-qualified Grid sampling functions, and the shared
   `layout_input.rs` retains only the input schema and owner-module loader.
-  `layout_algo_grid` owns the grid tree, subtree cursors, track and baseline
-  storage, item groups and gap aggregation. `grid_track_collection.rs` and
-  its `types` module live beside the sizing algorithms. The Grid Lanes
+  `grid_layout` owns the grid tree, subtree cursors, track and baseline
+  storage, item groups and gap aggregation. `tracks.rs` and
+  `track_data.rs` live beside `track_sizing.rs`. The Grid Lanes
   registry forwards opaque request and item pointers. Only the algorithms
   interpret them. Constraint-space reuse checks pointer identity first and
   delegates structural equality to the producer for distinct subtrees.
@@ -504,7 +506,7 @@ old `layoutng_*` source-package names at the repository boundary.
   tiny accessors inlineable while exclusion search and placement stay visible in
   float-qualified frames.
   Flex diagnostic line/item geometry is physically owned by
-  `layout_algo_flex/src/devtools_flex_info.rs`; exporting diagnostic data
+  `flex_layout/src/devtools.rs`; exporting diagnostic data
   no longer makes flex-specific state appear as generic core ownership.
   SVG path commands, shape transforms, and textPath point validation are owned
   by `layout_base/src/internal/layout_node_metadata/layout_algo_svg_metadata_validation.rs`; ordinary element
@@ -1065,7 +1067,9 @@ cannot silently leave the previous algorithm's sizing or reuse code installed.
 |---|---|---|
 | `algorithms.block` | `IBlockLayoutEngine` | Block layout, intrinsic sizing and simplified layout on the previous result |
 | `algorithms.inline` | `IInlineFormattingEngine` | Inline layout, intrinsic sizing, input preparation and lazy offset mapping |
-| `algorithms.flex`, `grid`, `fieldset`, `multicol` | `ILayoutAlgorithmEngine<BlockLayoutParams, BlockMeasureParams>` | Layout and intrinsic sizing with block inputs |
+| `algorithms.grid`, `objects.grid` | `IGridLayoutEngine` | Grid boxes, sizing, layout, child mutation, track queries, gaps and anchor geometry |
+| `algorithms.flex`, `objects.flex` | `IFlexLayoutEngine` | Flex boxes, intrinsic sizing, layout and stitched row gaps |
+| `algorithms.fieldset`, `multicol` | `ILayoutAlgorithmEngine<BlockLayoutParams, BlockMeasureParams>` | Layout and intrinsic sizing with block inputs |
 | `algorithms.table` | `ITableLayoutEngine` | Table objects, layout and measurement, row and section dispatch, borders, caption sizing and cell finalization |
 | `algorithms.replaced` | `IReplacedLayoutEngine` | Replaced layout, measurement and natural dimensions |
 | `algorithms.mathml`, `grid_lanes` | `IMathMLLayoutEngine`, `IGridLanesLayoutEngine` | Optional math metrics and recursive subgrid operations on the corresponding algorithm |
@@ -1154,6 +1158,39 @@ overflow behavior and image and video updates. A replacement factory implements
 all of these object operations together so each downcast matches its constructor.
 The retained tree borrows the factory for each resource update.
 
+### Grid and Flex
+
+A host supplies each family through its own `LayoutOptions` field. The
+default is a stateless engine whose `Measure` and `Layout` entries construct
+fresh per-node algorithm state. A replacement implements the same pair plus
+the constructors and operations for its concrete boxes.
+
+```rust
+use layout::{CreateLayoutRegistry, LayoutEngine, LayoutOptions};
+use layout::registry::{FlexLayoutEngine, GridLayoutEngine};
+use std::sync::Arc;
+
+let registry = CreateLayoutRegistry(LayoutOptions {
+    grid: Some(Arc::new(GridLayoutEngine)),
+    flex: Some(Arc::new(FlexLayoutEngine)),
+    ..Default::default()
+});
+let engine = LayoutEngine::new(&registry);
+```
+
+For selective assembly use `RegisterGrid(&mut registry, grid)` or
+`RegisterFlex(&mut registry, flex)` from `layout::registry`. The two
+views of each family share a single allocation. `LayoutEngine::new` rejects
+a missing half or two different instances. Passing `None` in the options
+leaves both views empty and preserves the existing missing-module error
+if the document later needs that family.
+
+A Grid inside Flex still enters through `BlockNode`. The Grid implementation
+owns auto-placement and track distribution. A subgrid borrows its sizing
+subtree inside that operation. After the pass, computed track sizes go
+through the factory retained by the grid's own tree. Grid Lanes remains a
+separate optional capability. See the [assembly and verification notes](../../docs/logs/architecture/layout-grid-flex.md).
+
 ### Table algorithms
 
 An embedding can select how table sections and rows produce fragments.
@@ -1195,18 +1232,15 @@ private. See the [table verification notes](../../docs/logs/architecture/layout-
 
 ### Other algorithm packages
 
-The grid, flex, block, out-of-flow, float, forms and list packages have no
+The block, out-of-flow, float, forms and list packages have no
 link-time coupling with base either (R7a). Members of
 base-declared types whose bodies are those packages' algorithms are extension
 traits in the package (`UnpositionedListMarkerAlgorithms`,
-`BlockNodeFormsAlgorithms`, `InlineContainingBlockUtilsAlgorithms`,
-`layout_algo_grid::algorithms`); `CurrentShapeImage` is a plain float
-function. Slots base dispatches to:
+`BlockNodeFormsAlgorithms` and `InlineContainingBlockUtilsAlgorithms`).
+The float package provides `CurrentShapeImage`. The base uses these slots.
 
 | slot | signature | filled by | read through |
 |---|---|---|---|
-| `objects.grid` | `IGridLayoutObjectEngine` | `layout_algo_grid` | Grid and anonymous grid creation, mutation, track sizes, gaps and anchors |
-| `objects.flex` | `IFlexLayoutObjectEngine` | `layout_algo_flex` | Flex and anonymous flex creation, stitched row gaps |
 | `objects.forms` | `IFormLayoutEngine` | `layout_algo_forms` | Intrinsic metrics, `IInnerEditorLayout` and `IFieldsetLayout` |
 | `objects.svg` | `ISvgLayoutEngine` | `layout_algo_svg` | `ISvgLayoutTree`, `ISvgResources`, geometry, text and resource queries. The engine owns the three instances below. |
 | `objects.multicol` | `IColumnSpannerEngine` | `layout_algo_multicol` | Spanner invalidation on box style changes |
@@ -1346,8 +1380,8 @@ TLS scope, and current-resolver contract are colocated in
   time is not charged to the outer block, flex, or grid algorithm.
   The generic source layout/measure trampolines are also kept out of line and
   monomorphized with the concrete algorithm type; demangled sampling symbols
-  therefore include `layout_algo_block`, `layout_algo_flex`,
-  `layout_algo_grid`, `table_layout`, `table_row`, `table_section`, or the corresponding package even
+  therefore include `layout_algo_block`, `flex_layout`,
+  `grid_layout`, `table_layout`, `table_row`, `table_section`, or the corresponding package even
   though the shared trampoline implementation lives at the assembly boundary.
   Assembly contracts allow core `#[inline(never)]` frames only for the generic
   algorithm trampolines and an explicit, reviewed list of shared boundaries

@@ -196,8 +196,8 @@ const ENGINES: &[Engine] = &[
             "intersection_geometry",
             "layout_algo_block",
             "layout_algo_inline",
-            "layout_algo_flex",
-            "layout_algo_grid",
+            "flex_layout",
+            "grid_layout",
             "table_layout",
             "table_row",
             "table_section",
@@ -2894,7 +2894,7 @@ fn layout_three_doors() {
     );
     let layout_engine = engine_packages("Layout");
     let is_algo = |name: &str| name.starts_with("layout_algo_")
-        || matches!(name, "table_layout" | "table_row" | "table_section");
+        || matches!(name, "flex_layout" | "grid_layout" | "table_layout" | "table_row" | "table_section");
     let is_query = |name: &str| LAYOUT_QUERIES.contains(&name);
     let is_internal = |name: &str| name == LAYOUT_BASE || is_algo(name) || is_query(name);
 

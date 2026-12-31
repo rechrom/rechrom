@@ -1,8 +1,10 @@
 //! A host can supply one stateful package for construction, sizing and layout.
 use super::*;
 use layout::registry::{
-    ComputedStyle, ILayoutAlgorithmEngine, ILayoutObjectFactory, LayoutObject,
-    LayoutObjectCreation, LayoutResult, MinMaxSizesResult,
+    ComputedStyle, FlexLayoutEngine, GridLayoutEngine, IAnonymousLayoutBlockFactory,
+    IFlexLayoutEngine, IGridLayoutEngine, ILayoutAlgorithmEngine, ILayoutObjectFactory,
+    LayoutAlgorithmData, LayoutBox, LayoutObject, LayoutObjectCreation, LayoutResult, LayoutUnit,
+    LogicalRect, MinMaxSizesResult, PhysicalBoxFragment, StyleChangeContext, StyleDifference,
 };
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
@@ -16,7 +18,7 @@ struct PackageProbe<A: ?Sized, F: ?Sized> {
     creates: AtomicUsize,
     measures: AtomicUsize,
     layouts: AtomicUsize,
-    mappings: AtomicUsize,
+    reads: AtomicUsize,
 }
 
 impl<A: ?Sized, F: ?Sized> PackageProbe<A, F> {
@@ -27,7 +29,7 @@ impl<A: ?Sized, F: ?Sized> PackageProbe<A, F> {
             creates: AtomicUsize::new(0),
             measures: AtomicUsize::new(0),
             layouts: AtomicUsize::new(0),
-            mappings: AtomicUsize::new(0),
+            reads: AtomicUsize::new(0),
         }
     }
 }
@@ -64,23 +66,78 @@ impl<L, M, A: ?Sized + ILayoutAlgorithmEngine<L, M>, F: ?Sized + Send + Sync>
     }
 }
 
-type FlexProbe =
-    PackageProbe<layout::registry::BlockAlgorithm, dyn layout::registry::IFlexLayoutObjectEngine>;
-impl layout::registry::IAnonymousLayoutBlockFactory for FlexProbe {
+impl<E> PackageProbe<E, E> {
+    fn observe(engine: E) -> Arc<Self> {
+        let engine = Arc::new(engine);
+        Arc::new(Self::new(engine.clone(), engine))
+    }
+
+    fn counts(&self) -> [usize; 3] {
+        [&self.creates, &self.measures, &self.layouts].map(|count| count.load(Ordering::Relaxed))
+    }
+}
+
+impl<E: IAnonymousLayoutBlockFactory> IAnonymousLayoutBlockFactory for PackageProbe<E, E> {
     fn CreateAnonymous(&self) -> *mut layout::registry::LayoutBlock {
         self.factory.CreateAnonymous()
     }
 }
-impl layout::registry::IFlexLayoutObjectEngine for FlexProbe {
+
+impl IFlexLayoutEngine for PackageProbe<FlexLayoutEngine, FlexLayoutEngine> {
     fn StitchedRowGapIndex(
         &self,
         object: *const LayoutObject,
-        fragment: &layout::registry::PhysicalBoxFragment,
+        fragment: &PhysicalBoxFragment,
         gap: usize,
         line: Option<usize>,
     ) -> usize {
-        self.factory
-            .StitchedRowGapIndex(object, fragment, gap, line)
+        self.factory.StitchedRowGapIndex(object, fragment, gap, line)
+    }
+}
+
+impl IGridLayoutEngine for PackageProbe<GridLayoutEngine, GridLayoutEngine> {
+    fn AddChild(&self, object: *mut LayoutObject, child: *mut LayoutObject, before: *mut LayoutObject) {
+        self.factory.AddChild(object, child, before);
+    }
+    fn RemoveChild(&self, object: *mut LayoutObject, child: *mut LayoutObject) {
+        self.factory.RemoveChild(object, child);
+    }
+    fn StyleDidChange(
+        &self,
+        object: *mut LayoutObject,
+        difference: StyleDifference,
+        old_style: *const ComputedStyle,
+        new_style: &ComputedStyle,
+        context: &StyleChangeContext,
+    ) {
+        self.factory.StyleDidChange(object, difference, old_style, new_style, context);
+    }
+    fn StitchedRowGapIndex(
+        &self,
+        object: *const LayoutObject,
+        fragment: &PhysicalBoxFragment,
+        gap: usize,
+        line: Option<usize>,
+    ) -> usize {
+        self.factory.StitchedRowGapIndex(object, fragment, gap, line)
+    }
+    fn AdjustAnchorContainingBlock(
+        &self,
+        object: &LayoutBox,
+        data: LayoutAlgorithmData,
+        style: &ComputedStyle,
+        padding: &LogicalRect,
+        query: &LayoutBox,
+    ) -> LogicalRect {
+        self.factory.AdjustAnchorContainingBlock(object, data, style, padding, query)
+    }
+    fn TrackSizesForComputedStyle(
+        &self,
+        object: *const LayoutObject,
+        columns: bool,
+    ) -> Option<Vec<LayoutUnit>> {
+        self.reads.fetch_add(1, Ordering::Relaxed);
+        self.factory.TrackSizesForComputedStyle(object, columns)
     }
 }
 #[cfg(feature = "inline_layout")]
@@ -177,46 +234,67 @@ impl layout::registry::IInlineFormattingEngine for InlineProbe {
         &self,
         block: *mut layout::registry::LayoutBlockFlow,
     ) -> *const layout::registry::OffsetMapping {
-        self.mappings.fetch_add(1, Ordering::Relaxed);
+        self.reads.fetch_add(1, Ordering::Relaxed);
         self.algorithm.GetOffsetMapping(block)
     }
 }
 
 #[test]
-fn injected_flex_package_is_shared_across_document_replacement() {
+fn injected_grid_and_flex_engines_follow_the_page_across_documents() {
+    use layout::result::LayoutMetric;
+
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
-        let mut registry = crate::CreateLayoutRegistry();
-        let probe = Arc::new(PackageProbe::new(
-            registry.algorithms.flex.take().unwrap(),
-            registry.objects.flex.take().unwrap(),
-        ));
-        registry.algorithms.flex = Some(probe.clone());
-        registry.objects.flex = Some(probe.clone());
-        let layout = layout::LayoutEngine::new(&registry);
-        drop(registry);
+        let flex = PackageProbe::observe(FlexLayoutEngine);
+        let grid = PackageProbe::observe(GridLayoutEngine);
+        let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
+            flex: Some(flex.clone()),
+            grid: Some(grid.clone()),
+            ..Default::default()
+        });
         let mut rendering = styled_engines();
-        rendering.initial.layout = Some(Rc::new(RefCell::new(layout)));
+        rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
+        drop(registry);
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
-        for width in [40, 75] {
-            let created = probe.creates.load(Ordering::Relaxed);
-            let measured = probe.measures.load(Ordering::Relaxed);
-            let laid_out = probe.layouts.load(Ordering::Relaxed);
+        for width in [40., 75.] {
+            let before = [flex.counts(), grid.counts()];
             page.ParseDocumentSource(&format!(
-                r#"<!doctype html><div style="display:flex;width:max-content">
-                    <div style="width:{width}px;height:10px"></div>
+                r#"<!doctype html><div id="flex" style="display:flex;width:max-content">
+                    <div id="grid" style="display:grid;width:max-content;grid-template-columns:auto 13px;gap:4px">
+                        <div style="width:{width}px;height:10px"></div><div></div>
+                    </div>
                 </div>"#
             ))
             .unwrap();
             page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
-            assert!(probe.creates.load(Ordering::Relaxed) > created);
-            assert!(probe.measures.load(Ordering::Relaxed) > measured);
-            assert!(probe.layouts.load(Ordering::Relaxed) > laid_out);
-            // Only the two frozen slots and this test own the package.
-            assert_eq!(Arc::strong_count(&probe), 3);
+            let after = [flex.counts(), grid.counts()];
+            for (old, new) in before.into_iter().zip(after) {
+                assert!(old.into_iter().zip(new).all(|(a, b)| b > a), "{old:?} -> {new:?}");
+            }
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            assert_eq!([flex.counts(), grid.counts()], after);
+
+            // Used track sizes come from this document's grid object after the pass has ended.
+            let _lease = page.LeaseLayoutDocument().unwrap();
+            let engine = page.TryGetLayoutEngine().unwrap();
+            let query = engine.Query();
+            let output = query.Output().unwrap();
+            let container = output.Node(id(&page.state, "flex")).unwrap();
+            assert_eq!(container.Metric(LayoutMetric::OffsetWidth), Some(width + 17.));
+            let child = output.Node(id(&page.state, "grid")).unwrap();
+            let reads = grid.reads.load(Ordering::Relaxed);
+            for (index, size) in [width, 13.].into_iter().enumerate() {
+                let metric = LayoutMetric::GridTrackSize { columns: true, index };
+                assert_eq!(child.Metric(metric), Some(size));
+            }
+            assert_eq!(grid.reads.load(Ordering::Relaxed), reads + 2);
+            // Only the two frozen slots and this test own each engine.
+            assert_eq!(Arc::strong_count(&flex), 3);
+            assert_eq!(Arc::strong_count(&grid), 3);
         }
         drop(page);
-        assert_eq!(Arc::strong_count(&probe), 1);
+        assert_eq!(Arc::strong_count(&flex), 1);
+        assert_eq!(Arc::strong_count(&grid), 1);
     });
 }
 
@@ -361,8 +439,8 @@ fn editing_uses_the_document_inline_engine_after_another_page_ran_layout() {
         };
         let (first, a) = create();
         let (_second, b) = create();
-        let before = a.mappings.load(Ordering::Relaxed);
-        let other = b.mappings.load(Ordering::Relaxed);
+        let before = a.reads.load(Ordering::Relaxed);
+        let other = b.reads.load(Ordering::Relaxed);
         let main = main_document(&first.state);
         let text = {
             let owner = main.document.borrow();
@@ -381,8 +459,8 @@ fn editing_uses_the_document_inline_engine_after_another_page_ran_layout() {
         let query = layout.Query();
         let node = query.Output().unwrap().Node(text).unwrap();
         assert!(node.EditingFindMapping().is_some());
-        assert!(a.mappings.load(Ordering::Relaxed) > before);
-        assert_eq!(b.mappings.load(Ordering::Relaxed), other);
+        assert!(a.reads.load(Ordering::Relaxed) > before);
+        assert_eq!(b.reads.load(Ordering::Relaxed), other);
     });
 }
 

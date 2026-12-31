@@ -1129,7 +1129,7 @@ fn SelectAlgorithm<'a>(
 ) -> Option<&'a BlockAlgorithm> {
     let box_ = unsafe { &*params.node.GetLayoutBox() };
     if box_.IsFlexibleBox() {
-        return algorithms.flex.as_deref();
+        return algorithms.flex.as_deref().map(|engine| engine as &BlockAlgorithm);
     }
     if box_.IsTable() {
         return algorithms.table.as_deref().map(|engine| engine as &BlockAlgorithm);
@@ -1147,7 +1147,7 @@ fn SelectAlgorithm<'a>(
         return algorithms.mathml.as_deref().map(|engine| engine as &BlockAlgorithm);
     }
     if box_.IsLayoutGrid() {
-        return algorithms.grid.as_deref();
+        return algorithms.grid.as_deref().map(|engine| engine as &BlockAlgorithm);
     }
     if box_.IsLayoutGridLanes() {
         return algorithms.grid_lanes.as_deref().map(|engine| engine as &BlockAlgorithm);

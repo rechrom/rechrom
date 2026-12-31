@@ -19,6 +19,7 @@ use super::column_spanner_path::ColumnSpannerPath;
 use super::constraint_space::ConstraintSpace;
 use super::exclusions::exclusion_space::ExclusionSpace;
 use super::inline_node::InlineNode;
+use super::layout_object_factory_set::{IFlexLayoutEngine, IGridLayoutEngine};
 use super::layout_algorithm::LayoutAlgorithmParams;
 use super::layout_block_flow::LayoutBlockFlow;
 use super::layout_box::LayoutBox;
@@ -264,11 +265,11 @@ pub trait IGridLanesLayoutEngine:
 pub struct LayoutAlgorithmSet {
     pub block: Option<Arc<dyn IBlockLayoutEngine>>,
     pub inline: Option<Arc<InlineAlgorithm>>,
-    pub flex: Option<Arc<BlockAlgorithm>>,
+    pub flex: Option<Arc<dyn IFlexLayoutEngine>>,
     pub table: Option<Arc<dyn ITableLayoutEngine>>,
     pub custom: Option<Arc<BlockAlgorithm>>,
     pub mathml: Option<Arc<dyn IMathMLLayoutEngine>>,
-    pub grid: Option<Arc<BlockAlgorithm>>,
+    pub grid: Option<Arc<dyn IGridLayoutEngine>>,
     pub grid_lanes: Option<Arc<dyn IGridLanesLayoutEngine>>,
     pub replaced: Option<Arc<dyn IReplacedLayoutEngine>>,
     pub fieldset: Option<Arc<BlockAlgorithm>>,
@@ -317,7 +318,10 @@ impl LayoutAlgorithmSet {
                     .as_deref()
                     .map(|engine| engine as &BlockAlgorithm),
             ),
-            ("flex", self.flex.as_deref()),
+            (
+                "flex",
+                self.flex.as_deref().map(|engine| engine as &BlockAlgorithm),
+            ),
             (
                 "table",
                 self.table
@@ -333,7 +337,10 @@ impl LayoutAlgorithmSet {
                     .as_deref()
                     .map(|engine| engine as &BlockAlgorithm),
             ),
-            ("grid", self.grid.as_deref()),
+            (
+                "grid",
+                self.grid.as_deref().map(|engine| engine as &BlockAlgorithm),
+            ),
             (
                 "grid_lanes",
                 self.grid_lanes

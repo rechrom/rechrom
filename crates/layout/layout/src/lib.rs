@@ -102,7 +102,7 @@ pub mod registry {
         layout_object_factory_set::{
             AnonymousLayoutBlockFactory, IAnonymousLayoutBlockFactory, ILayoutObjectFactory,
             IAnonymousLayoutObjectFactory, IColumnSpannerEngine, ICustomLayoutObjectEngine,
-            IFieldsetLayout, IFlexLayoutObjectEngine, IGridLayoutObjectEngine, IInnerEditorLayout,
+            IFieldsetLayout, IFlexLayoutEngine, IGridLayoutEngine, IInnerEditorLayout,
             IInlineLayoutObjectEngine, ISvgLayoutTree, ITableLayoutObjectEngine,
             TextFragmentSelectionFacts,
             IFormLayoutEngine, IListLayoutEngine, IReplacedLayoutObjectFactory, ReplacedImageResourceFacts,
@@ -126,6 +126,7 @@ pub mod registry {
     pub use layout_style::style::style_difference::StyleDifference;
     pub use layout_style::style::natural_sizing_info::PhysicalNaturalSizingInfo;
     pub use layout_base::box_fragment_builder::BoxFragmentBuilder;
+    pub use layout_geometry::geometry::logical_rect::LogicalRect;
     pub use layout_geometry::geometry::logical_size::LogicalSize;
     pub use foundation::LayoutUnit;
     pub use layout_base::algorithm_data::{
@@ -141,8 +142,8 @@ pub mod registry {
     pub use layout_base::layout_registry::LayoutRegistry;
     pub use layout_algo_block::registration::Register as RegisterBlock;
     pub use layout_algo_multicol::registration::Register as RegisterMulticol;
-    pub use layout_algo_flex::registration::Register as RegisterFlex;
-    pub use layout_algo_grid::registration::Register as RegisterGrid;
+    pub use flex_layout::{Register as RegisterFlex, FlexLayoutEngine};
+    pub use grid_layout::{Register as RegisterGrid, GridLayoutEngine};
     pub use table_layout::{Register as RegisterTable, TableLayoutEngine, TableRowEngine, TableSectionEngine};
     pub use layout_algo_float::registration::Register as RegisterFloat;
     pub use layout_algo_forms::registration::Register as RegisterForms;
@@ -491,7 +492,7 @@ pub mod object {
 /// [`LayoutEngine`], the topic modules and the [`queries`] views.
 #[doc(hidden)]
 pub mod testing {
-    pub use layout_algo_grid::layout_grid::LayoutGrid;
+    pub use grid_layout::LayoutGrid;
     // The base boundary steps of one layout pass, for fixtures that lay out
     // a subtree by hand.
     pub use layout_base::internal::boundary::input::PrepareConstraints;
@@ -542,6 +543,10 @@ pub struct LayoutOptions {
     pub intersection: Option<std::sync::Arc<dyn registry::ILayoutIntersectionEngine>>,
     /// None leaves only geometry. The default includes PrePaint publication.
     pub paint: Option<std::sync::Arc<dyn registry::ILayoutPaintEngine>>,
+    /// One instance creates flex boxes, measures them and lays them out.
+    pub flex: Option<std::sync::Arc<dyn registry::IFlexLayoutEngine>>,
+    /// One instance creates grid boxes, measures them and lays them out.
+    pub grid: Option<std::sync::Arc<dyn registry::IGridLayoutEngine>>,
     /// One table instance supplies the object factory, sizing, row and section algorithms.
     pub table: Option<std::sync::Arc<dyn registry::ITableLayoutEngine>>,
     /// An assembled SVG engine. None leaves the SVG object slot absent.
@@ -558,6 +563,8 @@ impl Default for LayoutOptions {
             scroll: Some(std::sync::Arc::new(registry::LayoutScrollEngine)),
             intersection: Some(std::sync::Arc::new(registry::LayoutIntersectionEngine)),
             paint: Some(std::sync::Arc::new(registry::LayoutPaintEngine::default())),
+            flex: Some(std::sync::Arc::new(registry::FlexLayoutEngine)),
+            grid: Some(std::sync::Arc::new(registry::GridLayoutEngine)),
             table: Some(std::sync::Arc::new(registry::TableLayoutEngine::default())),
             svg: None,
             geometry: Default::default(),
@@ -575,8 +582,8 @@ impl Default for LayoutOptions {
 ///
 /// 1. `layout_algo_block::registration::Register`
 /// 2. `layout_algo_multicol::registration::Register`
-/// 3. `layout_algo_flex::registration::Register`
-/// 4. `layout_algo_grid::registration::Register`
+/// 3. the optional `IFlexLayoutEngine` instance
+/// 4. the optional `IGridLayoutEngine` instance
 /// 5. the optional `ITableLayoutEngine` instance
 /// 6. `layout_algo_float::registration::Register`
 /// 7. `layout_algo_forms::registration::Register`
@@ -601,8 +608,12 @@ pub fn CreateLayoutRegistry(options: LayoutOptions) -> LayoutRegistry {
     };
     registry::RegisterBlock(&mut registry);
     registry::RegisterMulticol(&mut registry);
-    registry::RegisterFlex(&mut registry);
-    registry::RegisterGrid(&mut registry);
+    if let Some(flex) = options.flex {
+        registry::RegisterFlex(&mut registry, flex);
+    }
+    if let Some(grid) = options.grid {
+        registry::RegisterGrid(&mut registry, grid);
+    }
     if let Some(table) = options.table {
         registry::RegisterTable(&mut registry, table);
     }

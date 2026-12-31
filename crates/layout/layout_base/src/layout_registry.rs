@@ -22,17 +22,29 @@ pub struct LayoutRegistry {
 // the undefined link-time declaration is gone.
 
 impl LayoutRegistry {
-    // The concrete table object casts used during sizing must agree with
-    // the factory that constructed those objects, even for hand-built registries.
-    pub(crate) fn validate_table(&self) {
-        match (&self.algorithms.table, &self.objects.table) {
-            (None, None) => {}
-            (Some(table), Some(objects)) if std::ptr::addr_eq(
-                std::sync::Arc::as_ptr(table),
-                std::sync::Arc::as_ptr(objects),
-            ) => {}
-            _ => panic!("table algorithms and objects must share the same engine"),
+    // Concrete object casts during layout must agree with the factory that
+    // created the box, including in registries assembled by hand.
+    pub(crate) fn validate_object_engines(&self) {
+        fn paired<A: ?Sized, O: ?Sized>(algorithm: Option<&A>, objects: Option<&O>) -> bool {
+            match (algorithm, objects) {
+                (None, None) => true,
+                (Some(a), Some(o)) => std::ptr::addr_eq(a, o),
+                _ => false,
+            }
         }
+
+        assert!(
+            paired(self.algorithms.flex.as_deref(), self.objects.flex.as_deref()),
+            "flex algorithms and objects must share the same engine"
+        );
+        assert!(
+            paired(self.algorithms.grid.as_deref(), self.objects.grid.as_deref()),
+            "grid algorithms and objects must share the same engine"
+        );
+        assert!(
+            paired(self.algorithms.table.as_deref(), self.objects.table.as_deref()),
+            "table algorithms and objects must share the same engine"
+        );
     }
 
     /// Restore the document-wide boundary indices after a targeted subtree

@@ -23,8 +23,8 @@ layout_style = { path = "../layout_style" }
 layout_style_paint = { path = "../layout_style_paint" }
 layout_algo_block = { path = "../layout_algo_block", features = ["block_only_host"] }
 layout_algo_multicol = { path = "../layout_algo_multicol" }
-layout_algo_flex = { path = "../layout_algo_flex" }
-layout_algo_grid = { path = "../layout_algo_grid" }
+flex_layout = { path = "../flex_layout" }
+grid_layout = { path = "../grid_layout" }
 table_layout = { path = "../table/table_layout" }
 layout_algo_float = { path = "../layout_algo_float" }
 layout_algo_forms = { path = "../layout_algo_forms" }

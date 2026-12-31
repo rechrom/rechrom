@@ -46,7 +46,7 @@ pub fn MeasureAlgorithm<A: LayoutAlgorithmImplementation>(
 
 pub(super) fn IsAlgorithmPackage(package: &str) -> bool {
     package.starts_with("layout_algo_")
-        || matches!(package, "table_layout" | "table_row" | "table_section")
+        || matches!(package, "flex_layout" | "grid_layout" | "table_layout" | "table_row" | "table_section")
 }
 
 // cpp: layoutng/internal/algorithm_entry.h:22-27
@@ -151,7 +151,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "must be owned by package")]
     fn generic_trace_name_is_rejected() {
-        AssertPackageTraceName("layout_algo_grid", "LayoutEngine.Layout");
+        AssertPackageTraceName("grid_layout", "LayoutEngine.Layout");
     }
 
     #[test]

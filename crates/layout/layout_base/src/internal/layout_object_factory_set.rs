@@ -2,6 +2,7 @@ use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
 use layout_style::style::style_difference::StyleDifference;
 use std::sync::Arc;
 
+use super::layout_algorithm_set::{BlockLayoutParams, BlockMeasureParams, ILayoutAlgorithmEngine};
 use super::layout_block::LayoutBlock;
 use super::layout_block_flow::LayoutBlockFlow;
 use super::layout_box::LayoutBox;
@@ -240,8 +241,12 @@ pub trait ITableLayoutObjectEngine: ILayoutObjectFactory {
     );
 }
 
-// Kept: LayoutFlexibleBox, impl in layout_algo_flex.
-pub trait IFlexLayoutObjectEngine: ILayoutObjectFactory + IAnonymousLayoutBlockFactory {
+// Kept: LayoutFlexibleBox, impl in flex_layout.
+pub trait IFlexLayoutEngine:
+    ILayoutObjectFactory
+    + IAnonymousLayoutBlockFactory
+    + for<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>
+{
     fn StitchedRowGapIndex(
         &self,
         o: *const LayoutObject,
@@ -251,8 +256,12 @@ pub trait IFlexLayoutObjectEngine: ILayoutObjectFactory + IAnonymousLayoutBlockF
     ) -> usize;
 }
 
-// Kept: LayoutGrid, impl in layout_algo_grid.
-pub trait IGridLayoutObjectEngine: ILayoutObjectFactory + IAnonymousLayoutBlockFactory {
+// Kept: LayoutGrid, impl in grid_layout.
+pub trait IGridLayoutEngine:
+    ILayoutObjectFactory
+    + IAnonymousLayoutBlockFactory
+    + for<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>
+{
     fn AddChild(&self, o: *mut LayoutObject, child: *mut LayoutObject, before: *mut LayoutObject);
     fn RemoveChild(&self, o: *mut LayoutObject, child: *mut LayoutObject);
     fn StyleDidChange(
@@ -472,8 +481,8 @@ impl<T: ILayoutObjectFactory + IAnonymousLayoutBlockFactory> IAnonymousLayoutObj
 pub struct LayoutObjectFactorySet {
     pub inline: Option<Arc<dyn IInlineLayoutObjectEngine>>,
     pub replaced: Option<Arc<dyn IReplacedLayoutObjectFactory>>,
-    pub flex: Option<Arc<dyn IFlexLayoutObjectEngine>>,
-    pub grid: Option<Arc<dyn IGridLayoutObjectEngine>>,
+    pub flex: Option<Arc<dyn IFlexLayoutEngine>>,
+    pub grid: Option<Arc<dyn IGridLayoutEngine>>,
     pub grid_lanes: Option<Arc<dyn IAnonymousLayoutObjectFactory>>,
     pub table: Option<Arc<dyn ITableLayoutObjectEngine>>,
     pub custom: Option<Arc<dyn ICustomLayoutObjectEngine>>,
@@ -516,12 +525,12 @@ impl LayoutObjectFactorySet {
             .as_deref()
             .expect("frameset layout module is not installed")
     }
-    pub(crate) fn Flex(&self) -> &dyn IFlexLayoutObjectEngine {
+    pub(crate) fn Flex(&self) -> &dyn IFlexLayoutEngine {
         self.flex
             .as_deref()
             .expect("flex layout module is not installed")
     }
-    pub(crate) fn Grid(&self) -> &dyn IGridLayoutObjectEngine {
+    pub(crate) fn Grid(&self) -> &dyn IGridLayoutEngine {
         self.grid
             .as_deref()
             .expect("grid layout module is not installed")
