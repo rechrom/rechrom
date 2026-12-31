@@ -30,7 +30,7 @@ use dom::load_event_delay_count::LoadEventDelayLease;
 use dom::persistent_document::{PersistentDocument, SecurityOrigin};
 use dom::public_url_manager::PublicURLManager;
 use dom::DOM;
-use loader_fetch::IResourceFetchEngine;
+use loader_fetch_base::IResourceFetchEngine;
 use loader_network::{RequestDestination, URLRequest, URLWakeCallback};
 use navigation_history::{FrameLoadType, HistoryItemOwner, HistoryItemSnapshot, SessionHistoryState};
 use std::{

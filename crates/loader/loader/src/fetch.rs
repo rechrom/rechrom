@@ -5,11 +5,12 @@ pub use crate::fetch_context::{
     DocumentRequestOrigin, FetchClientSettings, FetchContext, FrameFetchSecurity,
     FrameFetchSecurityForChildFrame, RawResourceFetchOptions,
 };
-pub use loader_fetch::{
-    default_resource_fetch_engine, xhr_transport, AwaitResource, DecodedImageResource,
+pub use loader_fetch::{default_resource_fetch_engine, xhr_transport, ResourceFetcher};
+pub use loader_fetch_base::{
+    AwaitResource, DecodedImageResource,
     DecodedVideoFrame, FetcherTaskRunner, IResourceFetchEngine, ImageDownloads, RawResource,
     RawResourceObserver, RegisterEmbeddedImage, RequireResponse, ResourceCancellationClient,
-    ResourceFetchContext, ResourceFetcher, ResourceLoadEventPolicy, ResourceLoadStatus,
+    ResourceFetchContext, ResourceLoadEventPolicy, ResourceLoadStatus,
     ResourceLoader, ResourceMemoryDiagnostics, ResourceTimingContext, ResourceTimingInfo,
     TextTrackResource, TextTrackResourceClient,
 };

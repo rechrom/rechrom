@@ -8,7 +8,7 @@ use loader_parser_base::{
     DocumentParser, HTMLParserHost, HTMLParserResult, HTMLParserStatus, IDocumentParserEngine,
     ParserElementEvent, ParserSynchronizationPolicy, ScriptableDocumentParser, SelectedParser,
 };
-use loader_fetch::IResourceFetchEngine;
+use loader_fetch_base::IResourceFetchEngine;
 use std::{io, rc::Rc, time::Duration};
 // Bound unread decoded input while scripts block the tree builder. The stream
 // can continue delivery and preload discovery without unbounded parser storage.

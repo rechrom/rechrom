@@ -285,7 +285,7 @@ pub fn CreateObservedHTTPTransport(
     }))
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     use super::*;
     use std::io::{Read, Write};
@@ -321,6 +321,9 @@ mod tests {
             socket.write_all(b"HTTP/1.1 201 Created\r\nContent-Type: application/octet-stream\r\nContent-Length: 3\r\nConnection: close\r\n\r\n\0\xffx").unwrap();
         });
         let options = HTTPTransportOptions {
+            backend: loader_network::http_transport::NetworkTransport::pooled(
+                std::sync::Arc::new(platform_http::Sockets),
+            ),
             timeout_ms: 3000,
             max_retries: 0,
             ..Default::default()

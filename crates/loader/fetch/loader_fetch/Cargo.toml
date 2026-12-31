@@ -1,0 +1,20 @@
+[package]
+name = "loader_fetch"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+loader_fetch_base = { path = "../loader_fetch_base" }
+loader_decode_base = { path = "../../decode/loader_decode_base" }
+loader_network = { path = "../../loader_network" }
+browser_tracing = { path = "../../../base/tracing" }
+foundation = { path = "../../../base/foundation" }
+memory_allocator = { path = "../../../base/memory_allocator" }
+weborigin = { path = "../../../base/weborigin" }
+
+[dev-dependencies]
+image_decoders = { path = "../../image_decoders" }
+image_resource = { path = "../../../base/image_resource" }
+
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+platform_http = { path = "../../../platform/platform_http" }

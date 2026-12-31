@@ -7,7 +7,7 @@ use loader_document_base::{
     DocumentLoadBudget, DocumentLoadProgress, DocumentLoaderNavigationState, DocumentLoaderStatus,
     DocumentParserDriver, IDocumentLoaderEngine, StaticDocumentCommit,
 };
-use loader_fetch::IResourceFetchEngine;
+use loader_fetch_base::IResourceFetchEngine;
 use loader_network::{URLRequest, URLResponseHead, URLWakeCallback};
 use loader_parser_base::{DocumentParser, HTMLParserHost, IDocumentParserEngine};
 use std::{io, rc::Rc};

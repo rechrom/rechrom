@@ -25,7 +25,7 @@ of the default, and injection means a selected instance reaches execution.
 | `│     │     ├─ IHTMLParserEngine` | ✅ | ✅ | ✅ |
 | `│     │     └─ IXMLParserEngine` | ✅ | ✅ | ✅ |
 | `│     └─ LoaderDocumentPipeline` | ✅ | ✅ | ✅ |
-| `├─ IResourceFetchEngine` | ✅ | ❌ | ✅ |
+| `├─ IResourceFetchEngine` | ✅ | ✅ | ✅ |
 | `├─ URLLoader` | ✅ | ❌ | ✅ |
 | `└─ IDecodeEngine` | ✅ | ✅ | ✅ |
 | `   ├─ ImageDecoder` | ✅ | ✅ | ✅ |
@@ -33,9 +33,9 @@ of the default, and injection means a selected instance reaches execution.
 | `   └─ IWebFontEngine` | ✅ | ✅ | ✅ |
 
 The Page owns assembly in `browser`. The frame contract still lives with
-FrameLoader in `loader`. Fetch and URL contracts still share packages
-with their defaults. The parser assembly owns both child instances. Its
-caller can install either child independently.
+FrameLoader in `loader`. URLLoader still shares a package with its default.
+The parser assembly owns both child instances. Its caller can install
+either child independently.
 
 ```rust
 use html_parser::document_parser::{DocumentParserEngine, HTMLParserEngine, XMLParserEngine};
@@ -61,7 +61,7 @@ checks](#assembly-checks) cover which installed instances receive calls.
 | `IDocumentParserEngine` | `loader_parser_base` | `html_parser::document_parser` | `html_parser::document_parser::DocumentParserEngine::new` |
 | `IHTMLParserEngine` | `loader_parser_base` | `loader_html_parser` | `loader_html_parser::HTMLParserEngine` |
 | `IXMLParserEngine` | `loader_parser_base` | `loader_xml_parser` | `loader_xml_parser::XMLParserEngine` |
-| `IResourceFetchEngine` | `loader_fetch::assembly` | `loader_fetch::engine` | `loader_fetch::engine::ResourceFetcher::WithDecodeEngine` |
+| `IResourceFetchEngine` | `loader_fetch_base::assembly` | `loader_fetch::engine` | `loader_fetch::engine::ResourceFetcher::WithDecodeEngine` |
 | `IDecodeEngine` | `loader_decode_base::assembly` | `loader_decode` | `loader_decode::DecodeEngine::WithServices` |
 
 ## Packages
@@ -78,7 +78,8 @@ A page load follows network → fetch → DocumentLoader → parser → DOM.
 | [`loading/document/parser/html_parser`](loading/document/parser/html_parser/src/document_parser.rs) | Document::CreateParser | HTML/XML selection, fragment and standalone DOM entry points |
 | [`loading/document/parser/loader_html_parser`](loading/document/parser/loader_html_parser/src/lib.rs) | core/html/parser | HTMLDocumentParser, tokenizer, tree builder and scanners |
 | [`loading/document/parser/loader_xml_parser`](loading/document/parser/loader_xml_parser/src/lib.rs) | core/xml | XMLDocumentParser and SVG documents |
-| `loader_fetch` | platform/loader/fetch | ResourceFetcher, resources, document admission and XHR transport |
+| [`fetch/loader_fetch_base`](fetch/loader_fetch_base/src/assembly.rs) | platform/loader/fetch | IResourceFetchEngine, document context, shared transfer handles, membership and timing |
+| [`fetch/loader_fetch`](fetch/loader_fetch/src/engine.rs) | ResourceFetcher | Cache reuse, raw quota, cancellation, polling and XHR transport |
 | [`decode/loader_decode_base`](decode/loader_decode_base/src/lib.rs) | platform/loader/fetch, FontResource | IDecodeEngine, decode jobs, cancellation and completion wake |
 | [`decode/loader_decode`](decode/loader_decode/src/lib.rs) | platform/graphics, SVGImage, video, fonts | DecodeEngine, codec selection and resident document images |
 | `loader_network` | services/network, net | URLLoader (http, file, data, memory), HTTP transport, fetch security policy (mixed content, Local Network Access), MIME and content disposition |
@@ -237,19 +238,27 @@ provides a preload scanner (`html_document_parser.cc:1643–1683`).
 
 ### Selecting the document fetcher
 
-The [fetch contract](loader_fetch/src/assembly.rs) follows Blink
+The [fetch contract](fetch/loader_fetch_base/src/assembly.rs) follows Blink
 `resource_fetcher.cc:806–879,1354–1450,2343–2390,3172–3201`. The Page passes
 its transport, decode service and allocators in a
-[ResourceFetchContext](loader_fetch/src/context.rs). The selected engine
+[ResourceFetchContext](fetch/loader_fetch_base/src/context.rs). The selected engine
 creates each successor through `ForDocument` for navigations and child frames.
 The same instance starts the document stream, crosses the commit and
 serves stylesheets, scripts, fonts, images, media and raw requests.
 Standalone clients can use `resource_fetch_engine_with_transport`.
 
+The loading loop and both document packages use only `loader_fetch_base`.
+The family facade selects `loader_fetch` for default assembly. Both packages
+share the original transfer through a [ResourceLoadHandle](fetch/loader_fetch_base/src/resource_loader.rs).
+A cache entry or a cancellation snapshot holds a transfer without adding a
+client. Reuse creates a fresh client and can promote a link preload to a
+blocking request. The final client can still cancel the transfer. An old
+client can evict only its own transfer, even when the URL is retried.
+
 The context retains the Page's image ID sequence, immutable platform
 images, decoders and network service. Each Document starts with its own
 policy, timing reporter, detach flag and decode wake slot. The
-[default engine](loader_fetch/src/engine.rs) owns request deduplication
+[default engine](fetch/loader_fetch/src/engine.rs) owns request deduplication
 and the lists of in-flight loads. On shutdown the document calls
 `StopFetching`, then `ClearFetchContext` on a cloned handle. The latter
 marks the context detached before repeating cancellation, so a request
@@ -354,7 +363,7 @@ policies also stop speculative requests.
 
 The [module map](../browser/document_resources/src/module_resources.rs)
 publishes terminal errors for unfinished modules before cancelling their
-requests. A [resource client](loader_fetch/src/resource_loader.rs) can
+requests. A [resource client](fetch/loader_fetch_base/src/resource_loader.rs) can
 withdraw while other clients read the same transfer. On explicit
 cancellation the last client releases the operation and its blocking
 membership. Cache entries and fetcher control handles do not count as
@@ -550,7 +559,8 @@ The size probes below supply each replacement as an opaque input instead.
 | HTML and XML packages | 🟢 | [Parser assembly](loading/document/parser/html_parser/src/document_parser.rs) selects the provided children by MIME. [Link maps](#isolated-html-and-xml-links) isolate the two implementations. |
 | XML instance | 🟢 | [Document tests](loader/src/document_loader/loading_tests.rs) reject SVG without XML and retry a rejected creation on the same selected instance with a new document. |
 | Page decoder and document images | 🟢 | The [Page observer](../browser/browser/src/page/layout_output_tests/loader_assembly.rs) selects a codec once and sees its error in the child. [Assembly tests](loader/src/fetch/tests.rs) cover cross-document isolation, rejected fonts and detach. The [video test](decode/loader_decode/src/lib.rs) checks the supplied provider. |
-| Fetch → independent decoder | 🟢 | [Fetch tests](loader_fetch/src/engine.rs) use a [separate decoder](loader_fetch/src/engine/tests/decoder.rs) for ids 1, 9 and 10 through cancellation and document replacement. Its last reference dies with the second fetcher. `loader_three_doors` rejects a direct dependency on the default decoder in either production or tests. |
+| Fetch contract and default | 🟢 | `loader_three_doors` keeps the default out of the document packages and loading engine. [Fetcher tests](fetch/loader_fetch/src/engine.rs) cover preload promotion, last-client withdrawal, retry and a reentrant POST during cancellation. |
+| Fetch → independent decoder | 🟢 | [Fetch tests](fetch/loader_fetch/src/engine.rs) use a [separate decoder](fetch/loader_fetch/src/engine/tests/decoder.rs) for ids 1, 9 and 10 through cancellation and document replacement. Its last reference dies with the second fetcher. `loader_three_doors` rejects a direct dependency on the default decoder in either production or tests. |
 | DOM, history, scroll, lifecycle and resource IDs | ⚪ | These are live owner aliases or identity values. Consumers must see the same state within a document. |
 
 ### Isolated frame links
@@ -603,6 +613,23 @@ this baseline. All three maps contain the 33 frame methods, the default
 document loader and the HTML parser. The external row has no symbols
 for the default `ResourceFetcher` and excludes the supplied engine.
 These results precede the public raw and text-track handle changes.
+
+### Fetch package links
+
+These two frame links keep the default document loader, HTML and XML
+parsers and all 34 frame methods. With an external fetch engine, the
+map retains `loader_fetch_base` and drops `loader_fetch`, `ResourceFetcher`
+and the default decoder. The external engine and its decoder are supplied
+by the caller and their sizes are excluded.
+
+| Fetch configuration | Raw | Optimized | Brotli |
+|---|---:|---:|---:|
+| Default | 2,451,470 | 2,053,253 | 651,156 |
+| External fetch engine | 2,326,312 | 1,959,124 | 624,556 |
+
+The default uses the same probe and dependencies as the previous
+[HTML and XML default](#isolated-html-and-xml-links). Splitting Fetch
+adds 468 raw bytes and removes 105 optimized and 279 compressed bytes.
 
 ### Isolated script task and pipeline links
 

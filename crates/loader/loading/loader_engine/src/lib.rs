@@ -19,8 +19,8 @@ use loader_document_base::{
     IDocumentLoaderEngine,
 };
 use dom::DOM;
-use loader_fetch::IResourceFetchEngine;
-pub use loader_fetch::{ImageDownloadId, ImageDownloadResult};
+use loader_fetch_base::IResourceFetchEngine;
+pub use loader_fetch_base::{ImageDownloadId, ImageDownloadResult};
 use std::{
     cell::{Cell, RefCell},
     io,
@@ -366,7 +366,7 @@ impl LoaderDocumentLifecycle {
 /// One frame's selected engine. A navigation replaces the document loader,
 /// resource context, lifecycle and parser pipeline together.
 pub struct LoaderEngine {
-    image_downloads: loader_fetch::ImageDownloads,
+    image_downloads: loader_fetch_base::ImageDownloads,
     resources: Rc<dyn IResourceFetchEngine>,
     loader: Box<dyn IDocumentLoaderEngine>,
     current_url: String,
@@ -549,7 +549,7 @@ impl LoaderEngine {
     fn ApplyOne(&mut self, mutation: LoaderMutation) -> io::Result<LoaderEffect> {
         match mutation {
             LoaderMutation::RegisterEmbeddedImage => {
-                let id = loader_fetch::RegisterEmbeddedImage(self.resources.as_ref())?;
+                let id = loader_fetch_base::RegisterEmbeddedImage(self.resources.as_ref())?;
                 Ok(LoaderEffect::EmbeddedImageRegistered(id))
             }
             LoaderMutation::DownloadImage { request, preferred_size } => {

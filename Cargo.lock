@@ -3161,6 +3161,7 @@ dependencies = [
  "loader_document_base",
  "loader_engine",
  "loader_fetch",
+ "loader_fetch_base",
  "loader_network",
  "navigation_history",
  "weborigin",
@@ -3197,7 +3198,7 @@ dependencies = [
  "browser_tracing",
  "dom",
  "loader_document_base",
- "loader_fetch",
+ "loader_fetch_base",
  "loader_network",
  "loader_parser_base",
  "navigation_history",
@@ -3212,7 +3213,7 @@ dependencies = [
  "fileapi",
  "foundation",
  "getrandom 0.4.3",
- "loader_fetch",
+ "loader_fetch_base",
  "loader_network",
  "loader_parser_base",
  "navigation_history",
@@ -3227,12 +3228,28 @@ dependencies = [
  "browser_tracing",
  "dom",
  "loader_document_base",
- "loader_fetch",
+ "loader_fetch_base",
  "loader_network",
 ]
 
 [[package]]
 name = "loader_fetch"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "foundation",
+ "image_decoders",
+ "image_resource",
+ "loader_decode_base",
+ "loader_fetch_base",
+ "loader_network",
+ "memory_allocator",
+ "platform_http",
+ "weborigin",
+]
+
+[[package]]
+name = "loader_fetch_base"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",

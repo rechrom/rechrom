@@ -1,7 +1,7 @@
 use crate::{IResourceFetchEngine, ResourceFetchContext, ResourceLoader};
 use memory_allocator::MemoryAllocator;
 use loader_decode_base::IDecodeEngine;
-use image_resource::ImageId;
+use loader_fetch_base::{FetcherLoaderSets, LoaderSet, ResourceLoadHandle, ResourceMemoryDiagnostics};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -51,29 +51,13 @@ impl From<&URLRequest> for ResourceRequestKey {
 /// an admission, completion or cancellation callback.
 pub struct ResourceFetcher {
     pub(crate) context: ResourceFetchContext,
-    pub(crate) fetcher_loaders: Rc<crate::fetcher_lifecycle::FetcherLoaderSets>,
+    pub(crate) fetcher_loaders: Rc<FetcherLoaderSets>,
     pub(crate) is_in_request_resource: Rc<Cell<bool>>,
     pub(crate) raw_loads: RefCell<HashMap<u64, crate::raw_resource::RawLoad>>,
     pub(crate) text_track_resources:
-        RefCell<HashMap<u64, Rc<crate::text_track_resource::TextTrackResource>>>,
+        RefCell<HashMap<u64, Rc<crate::TextTrackResource>>>,
     pub(crate) raw_inflight_bytes: Cell<u32>,
-    loads: RefCell<
-        HashMap<ResourceRequestKey, Rc<RefCell<crate::resource_loader::SharedResourceLoad>>>,
-    >,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct ResourceMemoryDiagnostics {
-    pub cached_loads: usize,
-    pub loading: usize,
-    pub encoded_response_capacity: usize,
-    pub raw_loading: usize,
-    pub keepalive_inflight_bytes: u32,
-}
-/// Loader-internal admission of an already decoded bitmap. The ID comes
-/// from the receiving document's allocator, just like BeginImageDecode.
-pub fn RegisterEmbeddedImage(fetcher: &dyn IResourceFetchEngine) -> io::Result<ImageId> {
-    fetcher.Context().AllocateImageId()
+    loads: RefCell<HashMap<ResourceRequestKey, ResourceLoadHandle>>,
 }
 
 impl ResourceFetcher {
@@ -107,7 +91,7 @@ impl ResourceFetcher {
     }
 
     fn DetachRawResources(&self) {
-        self.context.raw_observer.borrow_mut().take();
+        self.context.SetRawResourceObserver(None);
         for load in self.raw_loads.borrow_mut().values_mut() {
             if load.fetch.keepalive {
                 let was_loading = load.loader.Status() == crate::ResourceLoadStatus::kLoading;
@@ -120,7 +104,7 @@ impl ResourceFetcher {
                         &error.to_string(),
                         &[],
                     );
-                    ResourceLoader::CancelShared(&load.loader.Shared());
+                    load.loader.Handle().Cancel();
                 }
                 if was_loading
                     && !load
@@ -138,7 +122,7 @@ impl ResourceFetcher {
                     .context_detached
                     .store(true, std::sync::atomic::Ordering::Release);
             } else {
-                ResourceLoader::CancelShared(&load.loader.Shared());
+                load.loader.Handle().Cancel();
             }
         }
         self.raw_loads.borrow_mut().clear();
@@ -156,7 +140,7 @@ impl IResourceFetchEngine for ResourceFetcher {
             ..Default::default()
         };
         for load in loads.values() {
-            let (loading, capacity) = load.borrow().MemoryUsage();
+            let (loading, capacity) = load.MemoryUsage();
             usage.loading += usize::from(loading);
             usage.encoded_response_capacity =
                 usage.encoded_response_capacity.saturating_add(capacity);
@@ -199,7 +183,7 @@ impl IResourceFetchEngine for ResourceFetcher {
             );
         }
 
-        if !self.context.active.get() {
+        if !self.context.IsActive() {
             return ResourceLoader::Failed("resource engine is cancelled");
         }
         let request = self.context.NormalizeRequest(request);
@@ -236,13 +220,9 @@ impl IResourceFetchEngine for ResourceFetcher {
             // A cancelled operation is terminal for its existing clients.
             // A new request for this URL must start a fresh transfer.
             if let Some(shared) = reused.filter(|shared| {
-                ResourceLoader::ForFetcher(shared.clone()).Status() != crate::ResourceLoadStatus::kCancelled
+                shared.Status() != crate::ResourceLoadStatus::kCancelled
             }) {
-                let mut resource = ResourceLoader::FromShared(shared);
-                resource.SetScheduling(&request);
-                if policy.BlocksLoad(&request) {
-                    resource.PromoteToBlocking();
-                }
+                let mut resource = shared.Reuse(&request, policy);
                 browser_tracing::instant_with_text(
                     "resource",
                     "ResourceRequestReused",
@@ -252,51 +232,16 @@ impl IResourceFetchEngine for ResourceFetcher {
                         ("status", resource.Status() as u8 as f64),
                     ],
                 );
-                if let Some(callback) = self.context.wake_callback.borrow().clone() {
+                if let Some(callback) = self.context.WakeCallback() {
                     resource.SetWakeCallback(callback);
                 }
                 return resource;
             }
-            let mut resource = ResourceLoader::PrepareIn(&request, self.context.response_bodies.clone());
-            // ResourceFetcher::RequestResource's StorePerformanceTimingInitiatorInformation.
-            resource.StorePerformanceTimingInitiatorInformation(&self.context.resource_timing, &request);
-            if policy == crate::ResourceLoadEventPolicy::LinkPreload {
-                resource.MarkLinkPreload();
-            }
-            self.fetcher_loaders.Add(
-                &resource,
-                if policy.BlocksLoad(&request) {
-                    crate::fetcher_lifecycle::LoaderSet::Blocking
-                } else {
-                    crate::fetcher_lifecycle::LoaderSet::NonBlocking
-                },
-            );
-            resource.StartPrepared(&mut *self.context.loader.borrow_mut(), &request);
-            if let Some(callback) = self.context.wake_callback.borrow().clone() {
-                resource.SetWakeCallback(callback);
-            }
-            self.loads.borrow_mut().insert(key, resource.Shared());
+            let resource = self.fetcher_loaders.Start(&self.context, &request, policy);
+            self.loads.borrow_mut().insert(key, resource.Handle());
             return resource;
         }
-        let mut resource = ResourceLoader::PrepareIn(&request, self.context.response_bodies.clone());
-        // ResourceFetcher::RequestResource's StorePerformanceTimingInitiatorInformation.
-        resource.StorePerformanceTimingInitiatorInformation(&self.context.resource_timing, &request);
-        if policy == crate::ResourceLoadEventPolicy::LinkPreload {
-            resource.MarkLinkPreload();
-        }
-        self.fetcher_loaders.Add(
-            &resource,
-            if policy.BlocksLoad(&request) {
-                crate::fetcher_lifecycle::LoaderSet::Blocking
-            } else {
-                crate::fetcher_lifecycle::LoaderSet::NonBlocking
-            },
-        );
-        resource.StartPrepared(&mut *self.context.loader.borrow_mut(), &request);
-        if let Some(callback) = self.context.wake_callback.borrow().clone() {
-            resource.SetWakeCallback(callback);
-        }
-        resource
+        self.fetcher_loaders.Start(&self.context, &request, policy)
     }
 
     /// MemoryCache::ResourceForURL(...)->IsLoaded() equivalent for a request
@@ -310,7 +255,7 @@ impl IResourceFetchEngine for ResourceFetcher {
             let mut loads = self.loads.borrow_mut();
             if loads
                 .get(&key)
-                .is_some_and(|cached| Rc::ptr_eq(cached, &resource.Shared()))
+                .is_some_and(|cached| cached.Matches(resource))
             {
                 loads.remove(&key);
             }
@@ -331,8 +276,8 @@ impl IResourceFetchEngine for ResourceFetcher {
         let request = self.context.NormalizeRequest(request);
         let key = ResourceRequestKey::from(&request);
         self.loads.borrow().get(&key).is_some_and(|shared| {
-            ResourceLoader::ForFetcher(shared.clone()).Status()
-                == crate::resource_loader::ResourceLoadStatus::kComplete
+            shared.Status()
+                == crate::ResourceLoadStatus::kComplete
         })
     }
 
@@ -344,12 +289,12 @@ impl IResourceFetchEngine for ResourceFetcher {
             ));
         }
 
-        if !self.context.active.get() {
+        if !self.context.IsActive() {
             return Err(io::Error::other("resource engine is cancelled"));
         }
         let request = self.context.NormalizeRequest(request);
-        let mut stream = self.context.loader.borrow_mut().LoadStream(&request)?;
-        if let Some(callback) = self.context.wake_callback.borrow().clone() {
+        let mut stream = self.context.Transport().borrow_mut().LoadStream(&request)?;
+        if let Some(callback) = self.context.WakeCallback() {
             stream.SetWakeCallback(callback);
         }
         Ok(stream)
@@ -359,7 +304,7 @@ impl IResourceFetchEngine for ResourceFetcher {
         self.context.SetWakeCallback(callback.clone());
         let loads = self.loads.borrow().values().cloned().collect::<Vec<_>>();
         for shared in loads {
-            ResourceLoader::ForFetcher(shared).SetWakeCallback(callback.clone());
+            shared.ForFetcher().SetWakeCallback(callback.clone());
         }
         for load in self.raw_loads.borrow_mut().values_mut() {
             load.loader.SetWakeCallback(callback.clone());
@@ -372,7 +317,7 @@ impl IResourceFetchEngine for ResourceFetcher {
     fn Cancel(&self) {
         self.context.Detach();
         for shared in self.loads.borrow().values() {
-            ResourceLoader::CancelShared(shared);
+            shared.Cancel();
         }
         self.loads.borrow_mut().clear();
         self.DetachRawResources();
@@ -380,11 +325,11 @@ impl IResourceFetchEngine for ResourceFetcher {
         // synchronous client-delivery path. Include uncached POST/other
         // loaders in the original native membership sets as well as cache.
         for set in [
-            crate::fetcher_lifecycle::LoaderSet::NonBlocking,
-            crate::fetcher_lifecycle::LoaderSet::Blocking,
+            LoaderSet::NonBlocking,
+            LoaderSet::Blocking,
         ] {
             for shared in self.fetcher_loaders.Snapshot(set) {
-                ResourceLoader::CancelShared(&shared);
+                shared.Cancel();
             }
         }
         self.CancelTextTrackResources();
@@ -440,7 +385,7 @@ impl Drop for ResourceFetcher {
 mod tests {
     use super::*;
     use image_resource::ContainerKey;
-    use crate::DecodedImageResource;
+    use loader_fetch_base::DecodedImageResource;
     mod decoder;
     use decoder::BitmapDecoder;
     use loader_network::{URLLoadOperation, URLResponse};
@@ -504,7 +449,10 @@ mod tests {
         let ptr = data.as_ptr();
         let bytes = engine.Context().RetainEncodedImage(data);
         assert_eq!(bytes.as_ptr(), ptr);
-        let live = || engine.Context().encoded_images.stats().unwrap().live_bytes;
+        let live = || {
+            engine.Context().allocator().stats().unwrap().children.into_iter()
+                .find(|owner| owner.name == "EncodedImages").unwrap().live_bytes
+        };
         let retained = live();
         assert!(retained >= 256);
         let first = engine.Context()
@@ -608,5 +556,92 @@ mod tests {
         let _stream = engine.StartStream(explicit_omit).unwrap();
         assert_eq!(requests.borrow().last().unwrap().referrer, "");
         assert!(requests.borrow().last().unwrap().headers.is_empty());
+    }
+
+    #[test]
+    fn cache_and_loader_set_do_not_keep_the_last_client_alive() {
+        use crate::{ResourceLoadEventPolicy, ResourceLoadStatus};
+        let requests = Rc::new(RefCell::new(Vec::new()));
+        let engine = ResourceFetcher::WithDecodeEngine(
+            Rc::new(RefCell::new(Loader(requests.clone()))),
+            Rc::new(BitmapDecoder::default()),
+            "https://example.test/page".into(),
+        );
+        let request = URLRequest {
+            url: "https://example.test/image.png".into(),
+            destination: loader_network::RequestDestination::kImage,
+            ..Default::default()
+        };
+        let mut preload = engine.StartWithLoadEventPolicy(
+            request.clone(),
+            ResourceLoadEventPolicy::LinkPreload,
+        );
+        assert_eq!(engine.BlockingRequestCount(), 0);
+        let mut client = engine.Start(request.clone());
+        assert_eq!(client.Identity(), preload.Identity());
+        assert_eq!(engine.BlockingRequestCount(), 1);
+        preload.Cancel();
+        assert_eq!(client.Status(), ResourceLoadStatus::kLoading);
+        assert_eq!(requests.borrow().len(), 1);
+        client.Cancel();
+        assert_eq!(engine.BlockingRequestCount(), 0);
+        assert_eq!(engine.MemoryDiagnostics().loading, 0);
+
+        let retry = engine.Start(request.clone());
+        assert_ne!(retry.Identity(), client.Identity());
+        engine.RemoveImageFromMemoryCache(&client);
+        assert_eq!(engine.Start(request).Identity(), retry.Identity());
+        assert_eq!(requests.borrow().len(), 2);
+        engine.StopFetching().unwrap();
+        assert_eq!(retry.Status(), ResourceLoadStatus::kCancelled);
+    }
+
+    #[test]
+    fn detach_retires_the_uncached_request_started_by_a_cancellation_client() {
+        use crate::ResourceLoadStatus;
+        use loader_fetch_base::ResourceCancellationClient;
+
+        struct OnCancel {
+            engine: std::rc::Weak<dyn IResourceFetchEngine>,
+            next: RefCell<Option<ResourceLoader>>,
+        }
+
+        impl ResourceCancellationClient for OnCancel {
+            fn ResourceCancelled(&self, _: u64, request: &URLRequest) {
+                let engine = self.engine.upgrade().unwrap();
+                assert_eq!(engine.BlockingRequestCount(), 0);
+                let mut post = request.clone();
+                post.method = "POST".into();
+                *self.next.borrow_mut() = Some(engine.Start(post));
+            }
+        }
+
+        let requests = Rc::new(RefCell::new(Vec::new()));
+        let engine: Rc<dyn IResourceFetchEngine> = Rc::new(ResourceFetcher::WithDecodeEngine(
+            Rc::new(RefCell::new(Loader(requests.clone()))),
+            Rc::new(BitmapDecoder::default()),
+            "https://example.test/page".into(),
+        ));
+        let first = engine.Start(URLRequest {
+            url: "https://example.test/style.css".into(),
+            destination: loader_network::RequestDestination::kStyleSheet,
+            ..Default::default()
+        });
+        let client = Rc::new(OnCancel {
+            engine: Rc::downgrade(&engine),
+            next: RefCell::new(None),
+        });
+        let observer: Rc<dyn ResourceCancellationClient> = client.clone();
+        first.RegisterCancellationClient(&observer);
+        engine.StopFetching().unwrap();
+        assert_eq!(first.Status(), ResourceLoadStatus::kCancelled);
+        let next = client.next.borrow_mut().take().unwrap();
+        assert_eq!(next.Status(), ResourceLoadStatus::kLoading);
+        assert_eq!(engine.BlockingRequestCount(), 1);
+        assert_eq!(requests.borrow().len(), 2);
+        engine.clone().ClearFetchContext().unwrap();
+        assert_eq!(next.Status(), ResourceLoadStatus::kCancelled);
+        assert_eq!(engine.BlockingRequestCount(), 0);
+        assert!(!engine.Context().IsActive());
     }
 }

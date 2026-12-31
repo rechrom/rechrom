@@ -19,7 +19,7 @@ pub use loader_document_base::{
 /// Frame assembly selects the built-in HTML and optional XML parser once.
 /// The implementation receives the same explicit parser argument as an embedder.
 pub fn default_document_loader_engine(
-    resources: std::rc::Rc<dyn loader_fetch::IResourceFetchEngine>,
+    resources: std::rc::Rc<dyn loader_fetch_base::IResourceFetchEngine>,
 ) -> Box<dyn IDocumentLoaderEngine> {
     document_loader_with_parser(
         resources,

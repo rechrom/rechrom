@@ -1,7 +1,7 @@
 use super::*;
 use document_loader::DocumentLoadBudget;
 use dom::DOM;
-use loader_fetch::IResourceFetchEngine;
+use loader_fetch_base::IResourceFetchEngine;
 use loader_network::{URLLoadOperation, URLLoader, URLResponse};
 use loader_network::{URLRequest, URLWakeCallback};
 use std::io;

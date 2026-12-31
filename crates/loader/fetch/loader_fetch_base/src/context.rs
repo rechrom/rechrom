@@ -22,15 +22,15 @@ pub struct ResourceFetchContext {
     allocator: MemoryAllocator,
     decoded_fonts: MemoryAllocator,
     pub(crate) response_bodies: MemoryAllocator,
-    pub(crate) encoded_images: MemoryAllocator,
-    pub(crate) image_pixels: MemoryAllocator,
+    encoded_images: MemoryAllocator,
+    image_pixels: MemoryAllocator,
     pub(crate) loader: Rc<RefCell<dyn URLLoader>>,
     decode: Rc<dyn IDecodeEngine>,
     document_url: RefCell<String>,
     document_referrer_policy: Rc<Cell<ReferrerPolicy>>,
     pub(crate) active: Cell<bool>,
-    pub(crate) context_detached: Arc<std::sync::atomic::AtomicBool>,
-    pub(crate) fetcher_task_runner: RefCell<Option<Rc<dyn crate::FetcherTaskRunner>>>,
+    context_detached: Arc<std::sync::atomic::AtomicBool>,
+    fetcher_task_runner: RefCell<Option<Rc<dyn crate::FetcherTaskRunner>>>,
     pub(crate) wake_callback: RefCell<Option<URLWakeCallback>>,
     /// This fetcher's decode completion wake. The decode service is shared
     /// with every Document of the Page, but each Blink ResourceFetcher posts
@@ -46,7 +46,7 @@ pub struct ResourceFetchContext {
             >,
         >,
     >,
-    pub(crate) raw_metrics: Arc<loader_network::FetchKeepaliveMetrics>,
+    raw_metrics: Arc<loader_network::FetchKeepaliveMetrics>,
     pub(crate) raw_observer: RefCell<Option<Rc<dyn crate::raw_resource::RawResourceObserver>>>,
     /// The FetchContext's resource timing slot (Context().AddResourceTiming).
     pub(crate) resource_timing: Rc<crate::resource_timing::ResourceTimingReporter>,
@@ -169,6 +169,12 @@ impl ResourceFetchContext {
     }
     pub fn BindFetcherTaskRunner(&self, runner: Rc<dyn FetcherTaskRunner>) {
         *self.fetcher_task_runner.borrow_mut() = Some(runner);
+    }
+    pub fn FetcherTaskRunner(&self) -> Option<Rc<dyn FetcherTaskRunner>> {
+        self.fetcher_task_runner.borrow().clone()
+    }
+    pub fn RawResourceObserver(&self) -> Option<Rc<dyn RawResourceObserver>> {
+        self.raw_observer.borrow().clone()
     }
     pub fn SetRawResourceObserver(&self, observer: Option<std::rc::Rc<dyn RawResourceObserver>>) {
         *self.raw_observer.borrow_mut() = observer;
@@ -457,7 +463,7 @@ impl ResourceFetchContext {
         }
     }
 
-    pub(crate) fn ReleaseOwnedDocumentImages(&self) {
+    pub fn ReleaseOwnedDocumentImages(&self) {
         let owned = std::mem::take(&mut *self.owned_document_images.borrow_mut());
         for id in owned {
             self.decode.ReleaseDocumentImage(id);

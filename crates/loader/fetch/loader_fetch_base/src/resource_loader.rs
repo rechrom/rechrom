@@ -65,14 +65,45 @@ pub struct ResourceLoader {
     took_result: bool,
 }
 
-impl SharedResourceLoad {
-    pub(crate) fn MemoryUsage(&self) -> (bool, usize) {
-        (
-            self.status == ResourceLoadStatus::kLoading,
-            self.body.capacity(),
-        )
+/// A cache or membership reference to the original transfer. Retaining it
+/// never adds a client or keeps the last client's request alive.
+#[derive(Clone)]
+pub struct ResourceLoadHandle(pub(crate) Rc<RefCell<SharedResourceLoad>>);
+
+impl ResourceLoadHandle {
+    pub fn MemoryUsage(&self) -> (bool, usize) {
+        let load = self.0.borrow();
+        (load.status == ResourceLoadStatus::kLoading, load.body.capacity())
+    }
+
+    pub fn Status(&self) -> ResourceLoadStatus {
+        self.0.borrow().status
+    }
+
+    pub fn Matches(&self, resource: &ResourceLoader) -> bool {
+        Rc::ptr_eq(&self.0, &resource.shared)
+    }
+
+    pub fn Cancel(&self) {
+        ResourceLoader::CancelShared(&self.0);
+    }
+
+    pub fn ForFetcher(self) -> ResourceLoader {
+        ResourceLoader::ForFetcher(self.0)
+    }
+
+    /// Attach a new consumer only after the engine has decided to reuse
+    /// this request. A regular fetch can promote an earlier link preload.
+    pub fn Reuse(self, request: &URLRequest, policy: crate::ResourceLoadEventPolicy) -> ResourceLoader {
+        let mut resource = ResourceLoader::FromShared(self.0);
+        resource.SetScheduling(request);
+        if policy.BlocksLoad(request) {
+            resource.PromoteToBlocking();
+        }
+        resource
     }
 }
+
 impl ResourceLoader {
     pub(crate) fn Prepare(request: &URLRequest) -> Self {
         Self::PrepareIn(request, MemoryAllocator::default())
@@ -132,7 +163,7 @@ impl ResourceLoader {
             self.RemoveFetcherMembership();
         }
     }
-    pub(crate) fn DetachForKeepalive(&mut self) -> io::Result<()> {
+    pub fn DetachForKeepalive(&mut self) -> io::Result<()> {
         let operation = {
             let mut shared = self.shared.borrow_mut();
             if shared.status != ResourceLoadStatus::kLoading {
@@ -202,6 +233,10 @@ impl ResourceLoader {
         }
     }
 
+    pub fn Handle(&self) -> ResourceLoadHandle {
+        ResourceLoadHandle(self.Shared())
+    }
+
     pub(crate) fn Shared(&self) -> Rc<RefCell<SharedResourceLoad>> {
         self.shared.clone()
     }
@@ -209,7 +244,7 @@ impl ResourceLoader {
     /// Stable identity of the underlying byte transfer. Independent handles
     /// returned for a coalesced request retain the same identity, allowing a
     /// format owner to share derived immutable data without keying it by URL.
-    pub(crate) fn Request(&self) -> Option<std::sync::Arc<URLRequest>> {
+    pub fn Request(&self) -> Option<std::sync::Arc<URLRequest>> {
         self.shared.borrow().request.clone()
     }
     /// The original transport's typed access-check result survives its string

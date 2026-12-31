@@ -2,7 +2,7 @@
 //! Chromium platform/loader/fetch/resource.{h,cc}, font_resource.{h,cc};
 //! PendingLinkPreload.cc:18-76. CSSFontFace and preload use this SAME resource.
 use crate::document_loader::ResourceLoader;
-use loader_fetch::IResourceFetchEngine;
+use loader_fetch_base::IResourceFetchEngine;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,

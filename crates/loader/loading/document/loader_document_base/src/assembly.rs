@@ -5,7 +5,7 @@ use super::{
     StaticDocumentCommit,
 };
 use dom::{document_policy::DocumentPolicyFeatureState, Document};
-use loader_fetch::IResourceFetchEngine;
+use loader_fetch_base::IResourceFetchEngine;
 use loader_network::{URLRequest, URLResponseHead, URLWakeCallback};
 use loader_parser_base::{DocumentParser, HTMLParserHost};
 use std::{io, rc::Rc};

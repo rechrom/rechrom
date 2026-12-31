@@ -1,6 +1,6 @@
 //! FrameLoader selects the built-in document engine only for default assembly.
 use crate::default_document_loader_engine;
-use loader_fetch::IResourceFetchEngine;
+use loader_fetch_base::IResourceFetchEngine;
 use std::rc::Rc;
 
 pub use loader_engine::{loader_engine_with_document, FrameLoaderQueries, ILoaderEngine};

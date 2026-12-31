@@ -7,5 +7,5 @@ edition = "2021"
 browser_tracing = { path = "../../../base/tracing" }
 dom = { path = "../../../dom/dom" }
 loader_document_base = { path = "../document/loader_document_base" }
-loader_fetch = { path = "../../loader_fetch" }
+loader_fetch_base = { path = "../../fetch/loader_fetch_base" }
 loader_network = { path = "../../loader_network" }

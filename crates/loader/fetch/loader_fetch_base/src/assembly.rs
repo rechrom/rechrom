@@ -3,9 +3,10 @@
 //! instance through commit. A new navigation selects a fresh document
 //! context through that same instance, even when the old one has detached.
 use crate::{
-    RawResource, ResourceFetchContext, ResourceFetcher, ResourceLoadEventPolicy, ResourceLoader,
-    ResourceMemoryDiagnostics, TextTrackResource, TextTrackResourceClient,
+    RawResource, ResourceFetchContext, ResourceLoadEventPolicy, ResourceLoader, TextTrackResource,
+    TextTrackResourceClient,
 };
+use image_resource::ImageId;
 use loader_network::{URLRequest, URLStreamOperation, URLWakeCallback};
 use std::{
     io,
@@ -56,8 +57,16 @@ pub trait IResourceFetchEngine: 'static {
     fn Cancel(&self);
 }
 
-pub fn default_resource_fetch_engine(
-    context: ResourceFetchContext,
-) -> Rc<dyn IResourceFetchEngine> {
-    Rc::new(ResourceFetcher::WithContext(context))
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ResourceMemoryDiagnostics {
+    pub cached_loads: usize,
+    pub loading: usize,
+    pub encoded_response_capacity: usize,
+    pub raw_loading: usize,
+    pub keepalive_inflight_bytes: u32,
+}
+/// Loader-internal admission of an already decoded bitmap. The ID comes
+/// from the receiving document's allocator, just like BeginImageDecode.
+pub fn RegisterEmbeddedImage(fetcher: &dyn IResourceFetchEngine) -> io::Result<ImageId> {
+    fetcher.Context().AllocateImageId()
 }
