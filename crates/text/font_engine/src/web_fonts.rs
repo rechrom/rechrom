@@ -1,6 +1,6 @@
 //! CSS face activation is pure font selection; the resource owner completes
 //! the emitted rule IDs. Blink: CSSFontSelectorBase/CSSSegmentedFontFace.
-use crate::resolver::{EqualFamilyName, FontWeightRank};
+use crate::resolver::{FontWeightRank, SegmentedFacesByFamily};
 use crate::{FontDescription, FontUnicodeRange};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -16,10 +16,26 @@ pub struct WebFontFace {
 
 #[derive(Default)]
 pub(crate) struct WebFontRegistry {
-    pub faces: Vec<WebFontFace>,
+    faces: Vec<WebFontFace>,
+    segmented_faces: SegmentedFacesByFamily,
     pub requests: Vec<u64>,
 }
 impl WebFontRegistry {
+    pub fn IsEmpty(&self) -> bool {
+        self.faces.is_empty()
+    }
+
+    pub fn SetFaces(&mut self, faces: Vec<WebFontFace>) -> bool {
+        if self.faces == faces {
+            return false;
+        }
+        self.segmented_faces = SegmentedFacesByFamily::new(
+            faces.iter().map(|face| face.family.as_str()),
+        );
+        self.faces = faces;
+        true
+    }
+
     pub fn WillUse(
         &mut self,
         description: &FontDescription,
@@ -33,14 +49,10 @@ impl WebFontRegistry {
         while !family.is_null() {
             let entry = unsafe { &*family };
             let name = entry.FamilyName().Utf8();
-            let candidates: Vec<_> = self
-                .faces
-                .iter()
-                .filter(|face| EqualFamilyName(&face.family, &name))
-                .collect();
+            let candidates = self.segmented_faces.Find(&name).iter().map(|&i| &self.faces[i]);
             // FontSelectionAlgorithm picks a style/weight group before
             // CSSSegmentedFontFace matches the text's unicode ranges.
-            let best = candidates.iter().min_by(|a, b| {
+            let best = candidates.clone().min_by(|a, b| {
                 (a.italic != italic, FontWeightRank(a.weight, weight))
                     .partial_cmp(&(b.italic != italic, FontWeightRank(b.weight, weight)))
                     .unwrap_or(std::cmp::Ordering::Equal)
@@ -49,7 +61,7 @@ impl WebFontRegistry {
                 for character in char::decode_utf16(text.iter().copied()) {
                     let character = character.unwrap_or(char::REPLACEMENT_CHARACTER) as u32;
                     // Later declarations override overlapping unicode ranges.
-                    if let Some(face) = candidates.iter().rev().find(|face| {
+                    if let Some(face) = candidates.clone().rev().find(|face| {
                         face.weight == best.weight
                             && face.italic == best.italic
                             && !face.failed

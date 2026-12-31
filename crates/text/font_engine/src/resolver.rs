@@ -5,10 +5,11 @@
 //! are opened when a request actually selects them.
 
 use std::cell::{OnceCell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::engine::components::{FontComponents, IFontMatchingEngine};
+use crate::engine::components::FontComponents;
 use crate::system_fonts::{FontPresentation, FontQueryCollector, SystemFontQuery};
 use crate::{
     Font, FontBackend, IFontRasterEngine, FontDescription, FontFallbackMetadata, FontFallbackRole,
@@ -193,14 +194,14 @@ impl<'a> FontRequest<'a> {
     }
 }
 
-// CSS family matching uses Unicode default case folding, like the Style-owned
-// feature-values registry. Keep the common ASCII case allocation-free.
 /// The user's preferred standard font (`-webkit-standard`, Settings'
 /// standard font family). Style expresses the standard setting as the
 /// generic serif family (style_builder.rs SetInitialStandardFontFamily), and
 /// the font host resolves it to the platform default.
 pub(crate) const STANDARD_FONT_FAMILY: &str = "serif";
 
+// CSS family matching uses Unicode default case folding, like the Style-owned
+// feature-values registry. Keep the common ASCII comparison allocation-free.
 pub fn EqualFamilyName(left: &str, right: &str) -> bool {
     if left.is_ascii() && right.is_ascii() {
         return left.eq_ignore_ascii_case(right);
@@ -208,6 +209,35 @@ pub fn EqualFamilyName(left: &str, right: &str) -> bool {
     // String's char* constructor is Latin-1; the host boundary here is UTF-8.
     foundation::String::FromUtf8(left.as_bytes()).FoldCase()
         == foundation::String::FromUtf8(right.as_bytes()).FoldCase()
+}
+
+/// FontFaceCache::SegmentedFacesByFamily (core/css/font_face_cache.h:141-171,
+/// font_face_cache.cc:55-64,194-214). Both catalog owners replace their
+/// whole list on registration. Keep indices in declaration order within
+/// each family so selection and unicode-range precedence stay with the owner.
+#[derive(Default)]
+pub(crate) struct SegmentedFacesByFamily(HashMap<String, Vec<usize>>);
+
+impl SegmentedFacesByFamily {
+    fn Key(family: &str) -> String {
+        if family.is_ascii() {
+            family.to_ascii_lowercase()
+        } else {
+            foundation::String::FromUtf8(family.as_bytes()).FoldCase().Utf8()
+        }
+    }
+
+    pub(crate) fn new<'a>(families: impl Iterator<Item = &'a str>) -> Self {
+        let mut result = Self::default();
+        for (index, family) in families.enumerate() {
+            result.0.entry(Self::Key(family)).or_default().push(index);
+        }
+        result
+    }
+
+    pub(crate) fn Find(&self, family: &str) -> &[usize] {
+        self.0.get(&Self::Key(family)).map_or(&[], Vec::as_slice)
+    }
 }
 
 // cpp: layoutng/internal/boundary/layout_boundary.cc:153-175
@@ -435,6 +465,7 @@ struct InputFontEntry {
 
 struct FontCatalog {
     faces: Vec<InputFontFace>,
+    segmented_faces: SegmentedFacesByFamily,
     components: FontComponents,
     /// The FontEngine's FontPlatformDataCache, shared by every catalog it
     /// builds until FontCache::Invalidate.
@@ -482,6 +513,7 @@ impl ResolvedFontSource {
         Rc::new(Self {
             catalog: Rc::new(FontCatalog {
                 faces: Vec::new(),
+                segmented_faces: Default::default(),
                 components: Default::default(),
                 platform_data: Rc::default(),
             }),
@@ -771,6 +803,9 @@ impl FontResolver {
         Self {
             catalog: Rc::new(FontCatalog {
                 faces: faces_,
+                segmented_faces: SegmentedFacesByFamily::new(
+                    faces.iter().map(|face| face.family.as_str()),
+                ),
                 components,
                 platform_data,
             }),
@@ -907,8 +942,8 @@ impl FontResolver {
         }
         if let Some(queries) = self.queries.borrow().as_ref() {
             for family in request.families {
-                if self.catalog.faces.iter().any(|face| {
-                    EqualFamilyName(&face.family, family) && queries.FaceId(&face.source).is_none()
+                if self.catalog.segmented_faces.Find(family).iter().any(|&index| {
+                    queries.FaceId(&self.catalog.faces[index].source).is_none()
                 }) {
                     continue;
                 }
@@ -936,8 +971,7 @@ impl FontResolver {
             return unsafe { &mut *font };
         }
         let order = OrderFontFaces(
-            self.catalog.components.matching.as_deref(),
-            &self.catalog.faces,
+            &self.catalog,
             request,
             self.queries.borrow().as_ref(),
             &description.LocaleOrDefault().Ascii(),
@@ -1188,18 +1222,26 @@ fn FamilyQuery(family: &str, request: &FontRequest<'_>, locale: &str) -> SystemF
 }
 
 fn OrderFontFaces(
-    matcher: Option<&dyn IFontMatchingEngine>,
-    faces: &[InputFontFace],
+    catalog: &FontCatalog,
     request: &FontRequest<'_>,
     queries: Option<&FontQueryCollector>,
     locale: &str,
 ) -> FontFaceOrder {
+    let matcher = catalog.components.matching.as_deref();
+    let faces = &catalog.faces;
     let mut order = Vec::with_capacity(faces.len());
     let mut selected = vec![false; faces.len()];
     let append_best_face = |family: &str,
                             requested_family: Option<&str>,
                             order: &mut Vec<FontFaceSelection>,
-                            selected: &mut [bool]| loop {
+                            selected: &mut [bool]| {
+        if family.is_empty() {
+            return;
+        }
+        let indices = catalog.segmented_faces.Find(family);
+        if indices.is_empty() {
+            return;
+        }
         let query = FamilyQuery(family, request, locale);
         let host_rank = |face: &InputFontFace| {
             let Some(queries) = queries else {
@@ -1214,29 +1256,31 @@ fn OrderFontFaces(
                 (2, 0)
             }
         };
-        let mut best: Option<usize> = None;
-        for (index, face) in faces.iter().enumerate() {
-            if !selected[index] && !face.family.is_empty() && EqualFamilyName(family, &face.family)
-            {
-                if best.is_none_or(|previous| {
-                    let previous_face = &faces[previous];
-                    host_rank(face)
-                        .cmp(&host_rank(previous_face))
-                        .then_with(|| matcher.map_or(std::cmp::Ordering::Equal, |matcher| {
-                            matcher.Compare(request, &face.source, &previous_face.source)
-                        }))
-                        .is_lt()
-                }) {
-                    best = Some(index);
+        loop {
+            let mut best: Option<usize> = None;
+            for &index in indices {
+                if !selected[index] {
+                    let face = &faces[index];
+                    if best.is_none_or(|previous| {
+                        let previous_face = &faces[previous];
+                        host_rank(face)
+                            .cmp(&host_rank(previous_face))
+                            .then_with(|| matcher.map_or(std::cmp::Ordering::Equal, |matcher| {
+                                matcher.Compare(request, &face.source, &previous_face.source)
+                            }))
+                            .is_lt()
+                    }) {
+                        best = Some(index);
+                    }
                 }
             }
+            let Some(best) = best else { break };
+            selected[best] = true;
+            order.push(FontFaceSelection {
+                face_index: best,
+                requested_family: requested_family.map(|name| AtomicString::FromUtf8(name.as_bytes())),
+            });
         }
-        let Some(best) = best else { break };
-        selected[best] = true;
-        order.push(FontFaceSelection {
-            face_index: best,
-            requested_family: requested_family.map(|name| AtomicString::FromUtf8(name.as_bytes())),
-        });
     };
     for family in request.families {
         append_best_face(family, Some(family), &mut order, &mut selected);
