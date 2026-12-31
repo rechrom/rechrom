@@ -8,8 +8,8 @@
 //! submits its root picture directly to a synchronous raster sink. For
 //! layered output, LayerTreeView holds cc's main half on the document thread.
 //! `ILayerizeEngine::Initialize` connects it to the proxy queues. The widget
-//! maintains the parent LocalSurfaceId allocator and surface parameters from
-//! VisualProperties. The impl half (`IImplCompositorEngine`) is
+//! passes VisualProperties to the main compositor, which manages
+//! the parent LocalSurfaceId and surface parameters. The impl half (`IImplCompositorEngine`) is
 //! an independent instance on the compositor thread, owned by the
 //! embedding's impl runner, or, for the test presenter, on this thread
 //! (`synchronous_presenter`). The halves are connected only by the Proxy
@@ -33,13 +33,13 @@ use super::synchronous_presenter::SynchronousPresenter;
 
 mod presentation;
 use presentation::WidgetPresentation;
-pub use page_output::{
+pub use main_compositor::{
     MainFrameResult, MainToImplQueue, ImplToMainQueue, MainCompositor, ICompositorEngine,
     FrameTarget, CompositorHost, SnapshotCompositor, SnapshotFrame, SnapshotFrameBuilder,
 };
-pub(crate) use page_output::{ImplToMainTask, BeginMainFrameState};
-pub(super) use page_output::{InitialCompositorViewport, FrameSink, LayerTreeView};
-use page_output::{LayerTreeViewDelegate, NoLayers};
+pub(crate) use main_compositor::{ImplToMainTask, BeginMainFrameState};
+pub(super) use main_compositor::{InitialCompositorViewport, FrameSink, LayerTreeView};
+use main_compositor::{LayerTreeViewDelegate, NoLayers};
 
 type PaintArtifactPush = (Arc<paint::artifact::PaintArtifact>, u32, u32, f64);
 
@@ -888,16 +888,9 @@ impl WebFrameWidget {
         self.Compositor()?.PublishVideoFrame(self, node_id, video)
     }
 
-    /// The test presenter's PaintInto fast path forgets the presented
-    /// artifact: the next Render commits again.
     pub(super) fn InvalidatePreparedArtifact(&self) {
-        // A presenter call in progress records its own presented artifact
-        // when it finishes.
-        let Some(output) = self.presentation.as_deref() else { return };
-        if let Ok(mut presenter) = output.presenter.try_borrow_mut() {
-            if let Some(presenter) = presenter.as_mut() {
-                presenter.InvalidatePresented();
-            }
+        if let Some(compositor) = &self.compositor {
+            compositor.InvalidatePreparedArtifact();
         }
     }
 
@@ -1219,6 +1212,12 @@ impl Page {
                 && !compositor_input_blocking_task_runner.IsInProcess(),
             "the embedding posts to its compositor thread"
         );
+        if to_impl.IsInProcess() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "external compositor requires a posting queue",
+            ));
+        }
         *widget.input_blocking_task_runner.borrow_mut() = Some(compositor_input_blocking_task_runner);
         // WidgetInputHandlerManager posts each main-thread acknowledgement
         // from the event's callback (DidHandleInputEventSentToMain,
@@ -1234,18 +1233,15 @@ impl Page {
             widget.PostCompositorTask(task);
         }
         let viewport = InitialCompositorViewport(width, height, scale, state.page_visible.get())?;
-        let init = layers.layer_tree.Initialize(
+        layers.layer_tree.StartExternal(
             &CompositorConfigWith(
                 viewport, &state.settings, !state.should_paint_base_background_color.get(),
             ),
+            viewport,
             to_impl,
             widget.MainTaskRunner(),
             std::rc::Rc::allocator(&state),
-        )?;
-        layers.layer_tree.Start(Some(init));
-        layers.layer_tree.SetViewport(viewport)?;
-        layers.layer_tree.SetVisible(viewport.visible);
-        Ok(())
+        )
     }
 
     /// ProxyMain::SetNeedsAnimate (Blink's ChromeClient::ScheduleAnimation
@@ -1417,9 +1413,9 @@ fn external_widget_publishes_the_input_router_scale() {
             let layers = widget.Layers().unwrap();
             // Drive only the main half. No synchronous presenter owns this tree.
             let viewport = InitialCompositorViewport(192, 128, scale, true).unwrap();
-            let _init = layers.layer_tree.Initialize(
+            let (_init, _queue) = layers.layer_tree.StartInProcess(
                 &CompositorConfigWith(viewport, &page.state.settings, false),
-                MainToImplQueue::default(),
+                viewport.visible,
                 widget.MainTaskRunner(),
                 Rc::allocator(&page.state),
             ).unwrap();

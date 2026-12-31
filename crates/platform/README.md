@@ -50,12 +50,12 @@ HTTP helpers also take explicit options.
 ## Choosing the window controls
 
 `browser_app::layout::BrowserLayout` describes the window in logical units.
-`browser_app` provides [layout presets](../browser/browser_app/src/layout.rs).
+`browser_app` provides [layout presets](../browser/browser_window/src/layout.rs).
 `BrowserLayout::DESKTOP` includes a tab strip. Android and iOS use
 `BrowserLayout::MOBILE` for the floating bottom controls and tab previews.
 `BrowserLayout::MOBILE_TOP` reserves a compact top row for hosts such as
 Scroll Probe. All presets use the same
-[BrowserView](../browser/browser_app/src/views/mod.rs) and the same
+[BrowserView](../browser/browser_window/src/controller/views/mod.rs) and the same
 navigation, editing, tab and menu components.
 
 A host can change the order and size of the controls when constructing its

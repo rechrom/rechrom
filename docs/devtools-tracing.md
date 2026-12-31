@@ -14,7 +14,7 @@
 
 [四个面板的实现清单](devtools-panels.md)逐项列出内核采集位置、CDP 命令与事件、同页实测及界面验收条件。
 
-- 内核保留具体采集点。`devtools/backend` 的 `CDPBackend` 维护协议、会话和各域 agent，`devtools/client` 提供前端文档，`browser_app` 按连接注入引擎操作。第 2.4 节列出依赖方向与裁剪开关。
+- 内核保留具体采集点。`devtools/backend` 的 `CDPBackend` 维护协议、会话和各域 agent，`devtools/client` 提供前端文档，`browser_window` 按连接注入引擎操作。第 2.4 节列出依赖方向与裁剪开关。
 - Rust 提供 `Application::mount`、`Application::set_page` 和 `Application::get_cdp`。窗口和 headless 宿主可持有 `CdpEndpoint`。浏览器库默认关闭调试，桌面默认编入两个可选模块，只有显式指定 `--devtools-port` 才监听。
 - F12 把独立工具页挂到右侧 `<web-contents id="sidebar" page="…">`。工具页的 PageId、被检查标签的 CDP targetId 和诊断截图的 target_id 各有独立用途。
 - 旧 HTTP 控制接口、远程网页和 macOS WebKit 工具窗口均已移除。外部连接使用目标发现与 WebSocket。JS 和 Python 自动化工具已切换。
@@ -146,7 +146,7 @@ cdp.send(r#"{"id":1,"method":"Tracing.start","params":{"transferMode":"ReportEve
 **Agent 与现有引擎的分工**
 
 - `CDPBackend` 解析消息、校验参数、维护会话。内置页和外部客户端共用同一套命令。各域不单独启动线程。目标按域保留有限事件，订阅者共享事件数据、独立读取。Runtime 和 Log 各回放最近 100 条，其余域只接收订阅后的事件，读取过慢可能丢失旧事件。
-- `browser_app` 通过原有页面队列把 `DocumentCommand` 交给后端的 `DocumentAgent`。DOM 节点和脚本对象留在文档线程，完整导航使旧句柄失效。`DOM.getDocument` 自动开启 DOM 通知，默认深度 1，每次最多 4096 个节点、48 层。按需展开的 `DOM.setChildNodes` 只发给请求方。
+- `browser_window` 通过页面队列把 `DocumentCommand` 交给后端的 `DocumentAgent`。DOM 节点和脚本对象留在文档线程，完整导航使旧句柄失效。`DOM.getDocument` 自动开启 DOM 通知，默认深度 1，每次最多 4096 个节点、48 层。按需展开的 `DOM.setChildNodes` 只发给请求方。
 - CSS 复用样式引擎的匹配规则收集、内联声明和 CSSOM 计算值查询。DOM 和 CSS 查询都不向被检查页面注入脚本。Console 才会把用户表达式交给 `Runtime.evaluate`。
 - Network 在页面 URLLoader 和脚本 Fetch、XHR 传输层观察请求。两条入口共用一个采集实现。按 requestId 关联请求、响应、分块和终止事件，复用 timeline 的请求 ID。两者均未启用时跳过请求记录。订阅期内受限保存正文，具体上限见[面板清单](devtools-panels.md#network)。
 - `browser_app/cdp` 按需启用浏览器、脚本和样式模块的 `inspector` 特性。关闭后不编入对象检查器、CDP 代理和样式规则引用。Tracing 沿用已有录制器。
@@ -205,7 +205,7 @@ devtools/
 └── backend/     devtools_backend · CDPBackend、会话与各域 agent
 
 引擎与页面 URLLoader ──────────→ browser_tracing
-browser_app [cdp] ──────────→ devtools_backend + 引擎适配
+browser_app [cdp] ──────────→ browser_window [cdp] → devtools_backend + 引擎适配
 browser_app [devtools-ui] ──→ devtools_client + get_cdp + 页面挂载
 rechrom_app [devtools-remote] → get_cdp + 宿主网络适配器
 ```
@@ -213,10 +213,10 @@ rechrom_app [devtools-remote] → get_cdp + 宿主网络适配器
 - **前端**由 `devtools_client::document()` 构造可挂载的完整文档，不依赖其他 Rust 包。两个子包之间没有 Cargo 依赖。宿主负责把工具页面的消息桥接到同一个本地通道。
 - **采集点**跟随引擎的生命周期。任务、脚本执行、样式、布局、绘制、合成和资源加载在实际发生处写入 `browser_tracing`。它只保存事件值。页面 URLLoader 通过可选的 `ResourceObserver` 同步通知 Network，关闭 CDP 后仍能单独采集资源时间线。
 - **协议和 agent** 由 `devtools/backend` 维护。直接依赖只有 `serde`、`serde_json` 和 `base64`。每个目标持有一个 `Inspector`。每次连接用 `CDPBackend::attach` 建立独立会话，管理订阅、命令分发和录制归属。可独立嵌入，示例见 `devtools/backend/README.md`。
-- **引擎接入** 由 `browser_app` 在连接时组装。导航、输入和截图沿用已有的窗口命令。文档线程上的 [DocumentAgent](../devtools/backend/src/agents/document.rs) 在执行命令时借用 [页面适配器](../crates/browser/browser_app/src/devtools_host/document.rs) 提供的 DOM、样式、脚本和性能接口。节点编号、脚本对象、待完成的 Promise 和性能订阅由后端管理。引擎句柄始终留在所属线程。
-- **录制接入** 由 `browser_app::devtools_host::tracing` 实现 `devtools_backend::TraceBackend`。它把录制、缓冲区用量和事件读取接到 `browser_tracing`。Tracing agent 负责协议参数、分批回传和断开清理。嵌入库单开 `browser_app/cdp` 就能录制，桌面的 `rechrom_app/cdp` 额外启用 `browser_app/cdp-diagnostics`，保留 Rechrom 专用报告。
+- **引擎接入** 由 `browser_window` 在连接时组装。导航、输入和截图沿用已有的窗口命令。文档线程上的 [DocumentAgent](../devtools/backend/src/agents/document.rs) 在执行命令时借用 [页面适配器](../crates/browser/browser_window/src/controller/devtools_host/document.rs) 提供的 DOM、样式、脚本和性能接口。节点编号、脚本对象、待完成的 Promise 和性能订阅由后端管理。引擎句柄始终留在所属线程。
+- **录制接入** 由 `browser_window::devtools_host::tracing` 实现 `devtools_backend::TraceBackend`。它把录制、缓冲区用量和事件读取接到 `browser_tracing`。Tracing agent 负责协议参数、分批回传和断开清理。嵌入库单开 `browser_app/cdp` 就能录制，桌面的 `rechrom_app/cdp` 额外启用 `browser_app/cdp-diagnostics`，保留 Rechrom 专用报告。
 
-以 `Runtime.evaluate` 为例，后端校验 `expression`，把 `runtime::Command::Evaluate` 放入 `DocumentCommand::Runtime` 并发送到页面队列。[Runtime agent](../devtools/backend/src/agents/runtime/evaluation.rs) 通过 [脚本适配器](../crates/browser/browser_app/src/devtools_host/runtime.rs) 调用当前脚本引擎，按会话绑定对象并生成 CDP 回复。等待 Promise 时，页面任务结束后再检查结果，其他命令仍可执行。
+以 `Runtime.evaluate` 为例，后端校验 `expression`，把 `runtime::Command::Evaluate` 放入 `DocumentCommand::Runtime` 并发送到页面队列。[Runtime agent](../devtools/backend/src/agents/runtime/evaluation.rs) 通过 [脚本适配器](../crates/browser/browser_window/src/controller/devtools_host/runtime.rs) 调用当前脚本引擎，按会话绑定对象并生成 CDP 回复。等待 Promise 时，页面任务结束后再检查结果，其他命令仍可执行。
 
 接入其他宿主时可以只注入该宿主支持的操作。下面的连接固定到一个目标，调用方持有该目标的 `Inspector`，可在初始化时传入自己的录制器。
 

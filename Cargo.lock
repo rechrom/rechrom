@@ -376,9 +376,9 @@ dependencies = [
  "layout",
  "layout_style",
  "loader",
+ "main_compositor",
  "memory_allocator",
  "navigation_history",
- "page_output",
  "paint",
  "paint_skia",
  "platform",
@@ -408,38 +408,18 @@ dependencies = [
 name = "browser_app"
 version = "0.0.1"
 dependencies = [
- "base_containers",
  "browser",
- "browser_inspection",
- "browser_tracing",
- "bytemuck",
- "compositor",
- "devtools_backend",
+ "browser_profile",
+ "browser_renderer",
+ "browser_window",
  "devtools_client",
- "document_image",
- "dom",
- "event_loop",
  "executor",
  "foundation",
  "gfx",
- "image_decoders",
- "image_resource",
- "interaction",
  "javascript",
- "layout",
  "loader",
- "navigation_history",
- "paint",
  "platform",
- "png",
- "renderer",
  "serde_json",
- "software_renderer",
- "url",
- "viz",
- "webapi_bindings",
- "webidl_codegen",
- "weborigin",
 ]
 
 [[package]]
@@ -452,6 +432,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "browser_profile"
+version = "0.0.1"
+dependencies = [
+ "browser",
+ "loader",
+ "platform",
+ "weborigin",
+]
+
+[[package]]
+name = "browser_renderer"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "executor",
+ "platform",
+]
+
+[[package]]
 name = "browser_tracing"
 version = "0.0.1"
 dependencies = [
@@ -459,6 +458,43 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "browser_window"
+version = "0.0.1"
+dependencies = [
+ "base_containers",
+ "browser",
+ "browser_inspection",
+ "browser_renderer",
+ "browser_tracing",
+ "bytemuck",
+ "compositor",
+ "devtools_backend",
+ "devtools_client",
+ "dom",
+ "event_loop",
+ "executor",
+ "foundation",
+ "gfx",
+ "image_decoders",
+ "image_resource",
+ "interaction",
+ "javascript",
+ "layout",
+ "loader",
+ "navigation_history",
+ "platform",
+ "png",
+ "renderer",
+ "serde_json",
+ "software_renderer",
+ "url",
+ "viz",
+ "web_contents",
+ "webapi_bindings",
+ "webidl_codegen",
 ]
 
 [[package]]
@@ -1284,6 +1320,9 @@ dependencies = [
 [[package]]
 name = "display_scheduler"
 version = "0.0.1"
+dependencies = [
+ "viz_common",
+]
 
 [[package]]
 name = "display_values"
@@ -3785,6 +3824,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
 
 [[package]]
+name = "main_compositor"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "canvas",
+ "cc_paint",
+ "compositor_tree",
+ "compositor_values",
+ "foundation",
+ "gfx",
+ "image_resource",
+ "layerize",
+ "memory_allocator",
+ "paint",
+ "raster",
+ "renderer",
+ "scroll_animation",
+ "software_renderer",
+ "viz_common",
+]
+
+[[package]]
 name = "matching"
 version = "0.0.1"
 dependencies = [
@@ -4453,28 +4514,6 @@ dependencies = [
  "resources",
  "url_loader",
  "xhr_contracts",
-]
-
-[[package]]
-name = "page_output"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
- "canvas",
- "cc_paint",
- "compositor_tree",
- "compositor_values",
- "foundation",
- "gfx",
- "image_resource",
- "layerize",
- "memory_allocator",
- "paint",
- "raster",
- "renderer",
- "scroll_animation",
- "software_renderer",
- "viz_common",
 ]
 
 [[package]]
@@ -7446,6 +7485,16 @@ dependencies = [
 [[package]]
 name = "web_capabilities"
 version = "0.0.1"
+
+[[package]]
+name = "web_contents"
+version = "0.0.1"
+dependencies = [
+ "dom_storage",
+ "loader",
+ "navigation_history",
+ "url",
+]
 
 [[package]]
 name = "web_font"

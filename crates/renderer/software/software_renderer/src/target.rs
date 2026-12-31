@@ -2,6 +2,7 @@
 
 use std::{
     any::Any,
+    io,
     ops::{Deref, DerefMut},
 };
 
@@ -40,9 +41,82 @@ pub fn swizzle_bgra_to_rgba(source: &[u32], output: &mut [u8]) -> bool {
     true
 }
 
+/// Copy visible pixels from a band of host rows to tightly packed RGBA bytes.
+/// Stride counts pixels. Padding never appears in the result.
+pub fn readback_rgba(
+    pixels: &[u32],
+    row_stride: usize,
+    format: PixelFormat,
+    width: u32,
+    start_y: u32,
+    height: u32,
+) -> io::Result<Vec<u8>> {
+    let width = width as usize;
+    let end = start_y
+        .checked_add(height)
+        .and_then(|end| (end as usize).checked_mul(row_stride))
+        .filter(|&end| row_stride >= width && end <= pixels.len())
+        .ok_or_else(|| io::Error::other("readback source dimensions mismatch"))?;
+    if width == 0 || height == 0 {
+        return Ok(Vec::new());
+    }
+    let source = &pixels[start_y as usize * row_stride..end];
+    let length = width
+        .checked_mul(height as usize)
+        .and_then(|count| count.checked_mul(4))
+        .ok_or_else(|| io::Error::other("readback dimensions overflow"))?;
+    let mut rgba = vec![0; length];
+    let convert = |src: &[u32], dst: &mut [u8]| -> io::Result<()> {
+        if format == PixelFormat::Rgba8888 {
+            dst.copy_from_slice(bytemuck::cast_slice(src));
+        } else if !swizzle_bgra_to_rgba(src, dst) {
+            return Err(io::Error::other("readback swizzle dimensions mismatch"));
+        }
+        Ok(())
+    };
+    if row_stride == width {
+        convert(source, &mut rgba)?;
+    } else {
+        for (src, dst) in source
+            .chunks_exact(row_stride)
+            .zip(rgba.chunks_exact_mut(width * 4))
+        {
+            convert(&src[..width], dst)?;
+        }
+    }
+    if format == PixelFormat::Bgrx8888 {
+        for alpha in rgba.iter_mut().skip(3).step_by(4) {
+            *alpha = 255;
+        }
+    }
+    Ok(rgba)
+}
+
 #[cfg(test)]
 mod swizzle_tests {
-    use super::swizzle_bgra_to_rgba;
+    use super::{readback_rgba, swizzle_bgra_to_rgba, PixelFormat::*};
+
+    #[test]
+    fn readback_skips_padding_and_respects_the_host_format() {
+        let px = u32::from_ne_bytes;
+        let source = [0, 0, px([1, 2, 3, 4]), 0, px([5, 6, 7, 8]), 0];
+        let read = |format| readback_rgba(&source, 2, format, 1, 1, 2).unwrap();
+        assert_eq!(read(Rgba8888), [1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(read(Bgra8888), [3, 2, 1, 4, 7, 6, 5, 8]);
+        assert_eq!(read(Bgrx8888), [3, 2, 1, 255, 7, 6, 5, 255]);
+    }
+
+    #[test]
+    fn readback_checks_row_bounds_before_indexing_or_allocating() {
+        assert!(readback_rgba(&[], 0, Rgba8888, 0, 0, 1).unwrap().is_empty());
+        assert!(readback_rgba(&[0], 1, Rgba8888, 1, 1, 0)
+            .unwrap()
+            .is_empty());
+        assert!(readback_rgba(&[0], 1, Bgra8888, 2, 0, 1).is_err());
+        assert!(readback_rgba(&[0], 1, Bgra8888, 1, 1, 1).is_err());
+        assert!(readback_rgba(&[], 1, Bgra8888, 1, u32::MAX, 1).is_err());
+        assert!(readback_rgba(&[], usize::MAX, Bgra8888, 1, 0, 2).is_err());
+    }
 
     #[test]
     fn translated_swizzle_matches_scalar_bytes_across_vector_tail() {

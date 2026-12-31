@@ -298,6 +298,11 @@ impl FrameHost for FrameViewHost {
             foundation::LayoutUnit::from_f64(size.width() as f64),
             foundation::LayoutUnit::from_f64(size.height() as f64),
         );
+        // A hit test or an IME bounds query can materialize a ShapeResult
+        // while reading a clean frame outside the rendering opportunity.
+        // Keep its temporary allocations alive through the whole view lease.
+        let mut heap_scope = foundation::LayoutHeapScope::new();
+        heap_scope.DeferCollection();
         // LayoutObject::GetNode reads the live node on the frame Document's
         // sequence for as long as the view lives.
         let lease = layout::lifecycle::HeldDocumentLease::TryNew(doc.engines.document.Cell())

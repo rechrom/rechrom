@@ -1,4 +1,23 @@
-# Chromium impl-compositor translation
+# Compositor
+
+## Main compositor
+
+[`main_compositor`](main_compositor/src/lib.rs) implements the widget's
+`ICompositorEngine` on the document sequence. `MainCompositor::new` takes a
+live `ILayerizeEngine` and `IRasterEngine`. The [layer tree](main_compositor/src/tree.rs)
+starts ProxyMain, applies visual properties and pushes the local root's
+paint artifact. An external window posts ProxyImpl initialization through
+the embedder's queue. An in-process presenter receives the same initialization
+values directly.
+
+The last successful layerization and the last successful synchronous commit
+are separate. Each uses the recording's identity, revision and viewport.
+Invalidation forgets the synchronous commit. A [snapshot](main_compositor/src/snapshot.rs)
+submits one root picture to a [borrowed target](main_compositor/src/frame.rs)
+without allocating a resident layer tree. The embedding owns window policy,
+display services and callbacks for the current document.
+
+## Impl compositor
 
 This crate is the source-aligned, platform-independent compositor core. Its
 outer boundary is `CompositorEngine` (AGENTS.md 1.3 Compositor).
@@ -347,11 +366,11 @@ Each same-stem Chromium `.h`/`.cc` pair maps to one Rust file with the same
 relative directory and stem. Every translated declaration and implementation
 block records the original relative path and line interval.
 
-This directory holds cc's impl side (`compositor` facade and impl packages)
-and the cc shared roots both sides name. The main side (Blink PaintArtifact
-layerization, cc main layers, `LayerTreeHost`, `ProxyMain`) is `layerize`
-with `compositor_layerize` under `crates/layerize/`; the impl side receives
-its commits only through `layerize::commit`. The impl side owns impl layer
+This directory holds the main compositor, the impl side and the shared
+cc roots. The main compositor uses the public `layerize` facade for Blink
+PaintArtifact layerization, cc main layers, `LayerTreeHost` and `ProxyMain`.
+The impl side receives commits only through the `layerize_commit` vocabulary.
+The impl side owns impl layer
 trees, picture-layer tilings, tile priority and lifecycle, raster-task
 selection and playback orchestration, scheduling, tree activation, damage,
 draw-property calculation, and impl scrolling. It does not own PaintArtifact
@@ -361,6 +380,8 @@ targets, presentation, platform graphics APIs, or OS threads.
 Package classes (guarded by `crates/layerize/layerize/tests/layerize_boundary.rs`
 and `tools/crate_ladder` `compositor_three_doors`):
 
+- `main_compositor` is the main-thread facade. It depends on the public
+  Layerize API and shared roots. Neither compositor links the other.
 - cc shared roots: `scroll_snap`, `scroll_animation`, `compositor_tree` (cc
   property trees; the ui/gfx geometry it re-exports lives in `gfx`), `compositor_animation` (cc/animation, main and impl
   AnimationHost instances), `compositor_values` (cc input, settings, viz and

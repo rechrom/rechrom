@@ -208,7 +208,11 @@ impl Drop for CommitLeaseScope<'_> {
 impl ProtectedSequenceSynchronizer for Proxy {
     // Source: layer_tree_host.cc:329-332.
     fn IsOwnerThread(&self) -> bool {
-        self.RunsTasksInCurrentSequence() && !self.impl_in_commit_lease.load(Ordering::Acquire)
+        // A remote FinishCommit holds a lease while the main thread can
+        // enter WaitForCommitCompletion. Only a same-sequence impl turn
+        // temporarily changes the role of the owner thread itself.
+        self.RunsTasksInCurrentSequence()
+            && (!self.impl_on_owner_sequence || !self.impl_in_commit_lease.load(Ordering::Acquire))
     }
     // Source: layer_tree_host.cc:334-336 (in_commit(): a stored completion
     // event that has not been signaled).

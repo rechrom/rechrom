@@ -9,5 +9,7 @@ pub mod manager;
 pub mod reference;
 pub mod surface;
 
-pub use display_damage::{DisplayDamageEngine, IDisplayDamageEngine, SurfaceDamageState};
+pub use display_damage::{
+    DisplayDamageEngine, IDisplayDamageEngine, SurfaceBeginFrameState, SurfaceDamageState,
+};
 pub use engine::{ISurfaceEngine, SurfaceEngine};

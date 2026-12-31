@@ -258,7 +258,7 @@ pub fn CompositorServices(
     )
 }
 
-pub use page_output::NewPageRasterEngine;
+pub use main_compositor::NewPageRasterEngine;
 
 pub(super) fn CompositorServicesFor(
     executor: Arc<PageCompositorExecutor>,
@@ -357,7 +357,7 @@ pub fn WheelCompositorInput(
 pub fn GestureCompositorInput(
     gesture: &interaction::input_events::WebGestureEvent,
 ) -> io::Result<CompositorInput> {
-    use compositor::input::ScrollInputType;
+    use compositor::input::{ElementId, ScrollInputType};
     use interaction::input_events::web::{GestureDevice, InertialPhaseState, Type};
     let input_type = match gesture.SourceDevice() {
         GestureDevice::kTouchpad => ScrollInputType::kWheel,
@@ -431,9 +431,19 @@ pub fn GestureCompositorInput(
             compositor::input::ScrollGranularity::kScrollByDocument
         }
     };
+    // Only a targeted scroll begin names a layer. A normal touch begins
+    // with a hit test, and updates and ends use the latched target.
+    let mut scroll_element_id = ElementId::default();
     let mut reasons = compositor::input::MainThreadHitTestReasons::default();
     if phase == ScrollPhase::Begin {
         use compositor::input::MainThreadHitTestReason;
+        let id = gesture.data.scroll_begin.scrollable_area_element_id;
+        if id != ElementId::kInvalidElementId {
+            if !ElementId::IsValidInternalValue(id) {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid scroll target"));
+            }
+            scroll_element_id = ElementId::new(id);
+        }
         for reason in [
             MainThreadHitTestReason::kScrollbarScrolling,
             MainThreadHitTestReason::kMainThreadScrollHitTestRegion,
@@ -477,13 +487,7 @@ pub fn GestureCompositorInput(
             synthetic: phase != ScrollPhase::Update && gesture.Synthetic(),
             target_viewport: phase == ScrollPhase::Begin
                 && gesture.data.scroll_begin.target_viewport,
-            scroll_element_id: compositor::input::ElementId::new(
-                if phase == ScrollPhase::Begin {
-                    gesture.data.scroll_begin.scrollable_area_element_id
-                } else {
-                    0
-                },
-            ),
+            scroll_element_id,
             main_thread_hit_tested_reasons: reasons,
             event_timestamp: CompositorTimeTicks::FromMicroseconds(
                 gesture.data.scroll_update.fling_step

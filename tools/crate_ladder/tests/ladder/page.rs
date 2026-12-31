@@ -84,6 +84,16 @@ fn items(file: &str) -> Vec<Item> {
 #[test]
 fn page_engine_slots_keep_supplied_instances() {
     check_slots(
+        &items("browser/browser_app/src/lib.rs"),
+        "BrowserApp",
+        &["BrowserSession", "BrowserRenderer"],
+    );
+    check_slots(
+        &items("browser/browser_renderer/src/lib.rs"),
+        "BrowserRenderer",
+        &["MainScheduler", "CompositorScheduler", "Arc<dyn Executor>"],
+    );
+    check_slots(
         &items("browser/browser/src/page/page_rendering.rs"),
         "PageRendering",
         &[
@@ -135,17 +145,66 @@ fn page_engine_modules_follow_the_assembly_tree() {
     let crates = normalize(&root()).join("crates");
     let browser = crates.join("browser/browser");
     let assembly = parse_manifest(&browser);
-    for (name, dependencies) in [
+    let app = crates.join("browser/browser_app");
+    let profile = crates.join("browser/browser_profile");
+    let window = crates.join("browser/browser_window");
+    let renderer = crates.join("browser/browser_renderer");
+    let contents = crates.join("browser/web_contents");
+    assert!(parse_manifest(&app).deps.contains(&profile));
+    assert!(!assembly.deps.contains(&profile));
+    assert!(!parse_manifest(&window).deps.contains(&profile));
+    assert!(!parse_manifest(&profile).deps.contains(&app));
+    assert!(!parse_manifest(&profile).deps.contains(&window));
+    assert!(!assembly.deps.contains(&contents));
+    assert!(!assembly.deps.contains(&window));
+    assert!(!assembly.deps.contains(&renderer));
+    for (package, children) in [
+        (&app, [&window, &renderer]),
+        (&window, [&renderer, &contents]),
+    ] {
+        let manifest = parse_manifest(package);
+        for child in children {
+            assert!(
+                manifest.deps.contains(child),
+                "{} must use {}",
+                manifest.name,
+                child.display()
+            );
+        }
+    }
+    for package in [&renderer, &contents] {
+        let manifest = parse_manifest(package);
+        assert!(!manifest.deps.contains(&app));
+        assert!(!manifest.deps.contains(&window));
+        assert!(!manifest.deps.contains(&browser));
+        assert!(!manifest.deps.contains(&profile));
+    }
+    for package in [&app, &profile, &renderer, &contents] {
+        let src = package.join("src");
+        let mut files = Vec::new();
+        all_rust_files(&src, &mut files);
+        for file in files {
+            assert_eq!(file.parent(), Some(src.as_path()), "{}", file.display());
+        }
+    }
+    for (family, name, dependencies) in [
         (
+            "browser",
             "document_engines",
-            ["browser/document", "style/style", "layout/layout"],
+            ["browser/document", "style/style", "layout/layout", "animation/animation"],
         ),
         (
-            "page_output",
-            ["layerize/layerize", "graphics/raster/raster", "paint/paint"],
+            "compositor",
+            "main_compositor",
+            [
+                "layerize/layerize",
+                "graphics/raster/raster",
+                "paint/paint",
+                "renderer/software/software_renderer",
+            ],
         ),
     ] {
-        let group = crates.join("browser").join(name);
+        let group = crates.join(family).join(name);
         let manifest = parse_manifest(&group);
         assert_eq!(manifest.name, name);
         assert!(
@@ -226,4 +285,47 @@ fn page_engine_modules_follow_the_assembly_tree() {
         );
     }
     assert!(rows.next().is_none(), "unregistered Page engine");
+}
+
+/// Only the window adapts platform events to its private command queue.
+#[test]
+fn browser_window_keeps_controller_protocol_private() {
+    let root = items("browser/browser_window/src/lib.rs");
+    assert!(root.iter().any(|item| matches!(item, Item::Mod(module)
+        if module.ident == "controller" && matches!(module.vis, Visibility::Inherited))));
+    for item in root {
+        match item {
+            Item::Mod(module) if matches!(module.vis, Visibility::Public(_)) => {
+                assert_ne!(module.ident, "host");
+                assert_ne!(module.ident, "engine");
+            }
+            Item::Use(export) if matches!(export.vis, Visibility::Public(_)) => {
+                check_window_export(&export.tree);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn check_window_export(tree: &syn::UseTree) {
+    use syn::UseTree;
+    let name = match tree {
+        UseTree::Path(path) => return check_window_export(&path.tree),
+        UseTree::Group(group) => return group.items.iter().for_each(check_window_export),
+        UseTree::Glob(_) => panic!("name the public window exports explicitly"),
+        UseTree::Name(name) => &name.ident,
+        UseTree::Rename(rename) => &rename.ident,
+    };
+    for private in [
+        "Command",
+        "Output",
+        "FrameMailbox",
+        "OrderedBeginFrameSource",
+        "ResizeRequest",
+        "DisplayTarget",
+        "Connection",
+        "Surface",
+    ] {
+        assert_ne!(name, private, "the window owns its controller protocol");
+    }
 }

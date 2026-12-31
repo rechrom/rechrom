@@ -1,25 +1,36 @@
-use std::{io, path::Path};
-
+use crate::{
+    CompositorFactories, DisplaySchedulerEngine, MainThreadPolicy, PendingSwapParams,
+    WindowScheduler,
+};
 use browser::PagePreferences;
-
-/// The host supplies a live scheduler before handing the window to its sequence.
-pub type WindowScheduler = Box<dyn viz::IDisplaySchedulerEngine<browser::begin_frame_source::BeginFrame> + Send>;
+use browser_window::WindowOptions;
+use std::io;
 
 impl Options {
-    pub(crate) fn take_display_scheduler(&mut self) -> WindowScheduler {
-        self.display_scheduler.take().unwrap_or_else(|| {
+    pub(crate) fn take_window_options(&mut self) -> io::Result<WindowOptions> {
+        let preferences = self.page_preferences()?;
+        let scheduler = self.display_scheduler.take().unwrap_or_else(|| {
             // Page and Display share physical BeginFrameIds and explicit swap
             // ACKs, so the default allows multiple swaps within one VSync.
-            Box::new(viz::DisplaySchedulerEngine::new(viz::PendingSwapParams::default(), false, true))
+            Box::new(DisplaySchedulerEngine::new(
+                PendingSwapParams::default(),
+                false,
+                true,
+            ))
+        });
+        Ok(WindowOptions {
+            address: self.address.clone(),
+            preferences,
+            compositor: self.compositor,
+            display: self.display,
+            max_saved_frames: self.max_saved_frames,
+            scheduler,
         })
     }
 
-    pub(crate) fn chrome_height(&self) -> u32 {
-        self.layout.map_or(0, |layout| layout.controls_height())
-    }
-
-    pub(crate) fn bottom_navigation(&self) -> bool {
-        self.layout.is_some_and(|layout| layout.navigation.at_bottom)
+    fn bottom_navigation(&self) -> bool {
+        self.layout
+            .is_some_and(|layout| layout.navigation.at_bottom)
     }
 
     pub(crate) fn validate_layout(&self) -> io::Result<()> {
@@ -42,19 +53,6 @@ impl Options {
             overlay_scrollbars: overlay_scrollbars()?,
         })
     }
-}
-
-/// Execution placement for content Pages within one renderer. Each Page
-/// keeps its own queues and stays on its owner thread until destruction.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum MainThreadPolicy {
-    /// One main thread for all content Pages.
-    Shared,
-    /// A separate main thread for each Page.
-    #[default]
-    Dedicated,
-    /// Assign tabs to a bounded set of owner threads, started on first use.
-    FixedPool(std::num::NonZeroUsize),
 }
 
 /// Application settings supplied by the host. Defaults require neither a
@@ -195,67 +193,23 @@ fn overlay_scrollbars() -> io::Result<Option<bool>> {
     }
 }
 
-fn invalid(message: impl Into<String>) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidInput, message.into())
-}
-
-pub fn normalize_address(input: &str) -> io::Result<String> {
-    let input = input.trim();
-    if input.is_empty() {
-        return Err(invalid("address is empty"));
-    }
-    if input == "about:home" || input == "about:blank" {
-        return Ok(input.into());
-    }
-    if Path::new(input).exists() {
-        let path = std::fs::canonicalize(input)?;
-        return url::Url::from_file_path(path)
-            .map(String::from)
-            .map_err(|_| invalid("invalid file path"));
-    }
-    let address = if input.contains("://") || input.starts_with("data:") {
-        input.to_owned()
-    } else {
-        format!("https://{input}")
-    };
-    let url = url::Url::parse(&address).map_err(|error| invalid(error.to_string()))?;
-    if !matches!(url.scheme(), "http" | "https" | "file" | "data") {
-        return Err(invalid("unsupported URL scheme"));
-    }
-    Ok(url.into())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn addresses_keep_queries_and_default_to_https() {
-        assert_eq!(
-            normalize_address(" baidu.com/s?wd=rust ").unwrap(),
-            "https://baidu.com/s?wd=rust"
-        );
-        assert_eq!(normalize_address("about:blank").unwrap(), "about:blank");
-        assert!(normalize_address("javascript://anything").is_err());
-    }
-}
+    fn window_receives_the_selected_scheduler_with_its_pending_swap() {
+        let mut options = Options::without_script(None);
+        let mut scheduler = DisplaySchedulerEngine::new(PendingSwapParams::default(), false, true);
+        let first = scheduler.DidSwapBuffers();
+        options.display_scheduler = Some(Box::new(scheduler));
 
-/// Factories cross threads. Each engine is created on its owning sequence,
-/// then passed to the page, impl runner or display as a live instance.
-#[derive(Clone, Copy, Debug)]
-pub struct CompositorFactories {
-    pub layerize: fn() -> std::rc::Rc<std::cell::RefCell<dyn browser::ILayerizeEngine>>,
-    pub compositor: fn() -> Box<dyn browser::IImplCompositorEngine>,
-    pub raster: fn(platform::font::FontRenderSettings, browser::MemoryAllocator) -> std::sync::Arc<dyn browser::IRasterEngine>,
-}
+        let mut window = options.take_window_options().unwrap();
+        assert!(options.display_scheduler.is_none());
+        window.scheduler.DidReceiveSwapBuffersAck();
+        assert_eq!(window.scheduler.DidSwapBuffers(), first + 1);
 
-impl Default for CompositorFactories {
-    fn default() -> Self {
-        Self {
-            layerize: || std::rc::Rc::new(std::cell::RefCell::new(browser::LayerizeEngine::default())),
-            compositor: || Box::new(browser::ImplCompositorEngine::default()),
-            raster: |fonts, allocator| {
-                browser::NewPageRasterEngine(browser::default_raster_components(fonts), allocator)
-            },
-        }
+        let mut next = options.take_window_options().unwrap();
+        assert_eq!(next.scheduler.DidSwapBuffers(), first);
     }
 }

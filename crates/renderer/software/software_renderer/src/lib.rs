@@ -23,7 +23,9 @@ pub use software_contracts::{PassBacking, PictureList, RasterTarget};
 #[cfg(all(target_vendor = "apple", feature = "metal_surface"))]
 pub use surface::MetalSurface;
 pub use surface::{BackendCapabilities, BackendPreference, RenderSurface, RenderSurfaceDescriptor};
-pub use target::{swizzle_bgra_to_rgba, HostPixelStorage, PixelFormat, PixelStorage, RenderTarget};
+pub use target::{
+    readback_rgba, swizzle_bgra_to_rgba, HostPixelStorage, PixelFormat, PixelStorage, RenderTarget,
+};
 pub use video_sampling::{IVideoSamplingEngine, VideoSamplingEngine};
 
 struct PendingDraw {

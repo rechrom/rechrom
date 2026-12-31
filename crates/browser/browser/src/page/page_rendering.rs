@@ -76,12 +76,23 @@ impl PageRendering {
         fonts: raster::FontRenderSettings,
         interaction: Option<InteractionModule>,
     ) -> Self {
+        let compositor = default_page_compositor(allocator, fonts);
+        Self::with_compositor_in(allocator, Box::new(compositor), interaction)
+    }
+
+    /// Assemble the standard document and paint engines around a live
+    /// compositor supplied by the application's document sequence.
+    pub fn with_compositor_in(
+        allocator: &crate::MemoryAllocator,
+        compositor: Box<dyn ICompositorEngine>,
+        interaction: Option<InteractionModule>,
+    ) -> Self {
         let components = crate::StyleComponents::default();
         Self::new(
             DocumentEngines::default_in(allocator, components.clone()),
             Box::new(BrowserLoader::default()),
             Some(default_page_paint(allocator, components)),
-            Some(Box::new(default_page_compositor(allocator, fonts))),
+            Some(compositor),
             interaction,
         )
     }

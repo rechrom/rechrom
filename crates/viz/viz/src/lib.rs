@@ -28,8 +28,8 @@ pub mod embedder {
         CoreSurfaceId, FrameData, FrameValidationError, SurfaceRange, SurfaceSource,
     };
     pub use surface_store::{
-        DisplayDamageEngine, IDisplayDamageEngine, ISurfaceEngine, SurfaceDamageState,
-        SurfaceEngine,
+        DisplayDamageEngine, IDisplayDamageEngine, ISurfaceEngine, SurfaceBeginFrameState,
+        SurfaceDamageState, SurfaceEngine,
     };
     pub use viz_common::{
         draw_quad::RenderPassId, returned_resource::RasterReturnedResource, CompositorFrame,

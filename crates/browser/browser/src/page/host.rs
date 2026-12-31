@@ -8,7 +8,7 @@ use super::*;
 use foundation::begin_frame::BeginFrameSource;
 use std::ffi::CString;
 
-pub use page_output::ViewportInsets;
+pub use main_compositor::ViewportInsets;
 
 /// One host input to the Page. Each variant names the Blink or Chromium
 /// call the embedding makes.

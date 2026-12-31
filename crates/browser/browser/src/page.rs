@@ -58,7 +58,7 @@ pub use host::{PageHostInput, ViewportInsets};
 use viz_common::ResourceId;
 use compositor_tree::geometry::{
     PointF as CompositorPointF,
-    Size as CompositorSize, Vector2dF,
+    Vector2dF,
 };
 use compositor_values::begin_frame::BeginFrameId;
 #[cfg(any(test, feature = "synchronous_presenter"))]

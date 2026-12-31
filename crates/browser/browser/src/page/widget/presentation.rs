@@ -73,34 +73,23 @@ impl WidgetPresentation {
         let page = widget
             .Page()
             .ok_or_else(|| io::Error::other("the widget's Page is gone"))?;
-        let viewport = CompositorViewportState {
-            size: CompositorSize::default(),
-            device_scale_factor: 1.0,
-            page_scale_factor: 1.0,
-            min_page_scale_factor: 1.0,
-            max_page_scale_factor: 1.0,
-            visible: page.page_visible.get(),
-        };
-        let to_impl = MainToImplQueue::default();
-        let to_main = ImplToMainQueue::default();
+        let viewport = InitialCompositorViewport(0, 0, 1.0, page.page_visible.get())?;
         let layers = widget.Layers()?;
-        let init = layers.layer_tree.Initialize(
+        let (init, to_impl) = layers.layer_tree.StartInProcess(
             &CompositorConfigWith(
                 viewport,
                 &page.settings,
                 !page.should_paint_base_background_color.get(),
             ),
-            to_impl.clone(),
+            viewport.visible,
             widget.MainTaskRunner(),
             std::rc::Rc::allocator(&page),
         )?;
-        layers.layer_tree.Start(None);
-        layers.layer_tree.SetVisible(viewport.visible);
         SynchronousPresenter::new(
             page.settings.input.scroll,
             init,
             to_impl,
-            to_main,
+            ImplToMainQueue::default(),
             widget.compositor_executor.clone(),
             widget.compositor_raster_executor.clone(),
             layers.Raster(),
@@ -141,41 +130,6 @@ impl WidgetPresentation {
         finished?;
         Ok(value)
     }
-
-    /// The test presenter's synchronous composite
-    /// (SingleThreadProxy::CompositeImmediately shape over ProxyMain /
-    /// ProxyImpl, decision D1): the widget applies VisualProperties (size,
-    /// scale, visibility) before it asks for a frame
-    /// (WebFrameWidgetImpl::ApplyVisualProperties -> LayerTreeHost::
-    /// SetViewportRectAndScale / SetVisible), then the presenter drives
-    /// manual BeginFrames until the BeginMainFrame that pushes `artifact`
-    /// has committed and its frame was drawn. ProxyMain starts invisible
-    /// (layer_tree_host.h:1109), and the impl Scheduler sends no
-    /// BeginMainFrame while invisible, so this cannot wait for the commit.
-    fn CommitArtifact(
-        &self,
-        widget: &WebFrameWidget,
-        artifact: &Arc<paint::artifact::PaintArtifact>,
-        width: u32,
-        height: u32,
-        scale: f64,
-    ) -> io::Result<()> {
-        if self
-            .presenter
-            .borrow()
-            .as_ref()
-            .is_some_and(|presenter| presenter.HasPresented(artifact, width, height, scale))
-        {
-            return Ok(());
-        }
-        self.EnsureCompositor(widget)?;
-        let tree = &widget.Layers()?.layer_tree;
-        let (viewport, _) = tree.ViewportFor(artifact, width, height, scale)?;
-        tree.SetViewport(viewport)?;
-        self.WithPresenter(widget, false, |presenter, host, client| {
-            presenter.CommitArtifact(host, client, artifact, width, height, scale)
-        })
-    }
 }
 
 impl LayerTreeViewDelegate for WebFrameWidget {
@@ -202,31 +156,36 @@ impl LayerTreeViewDelegate for WebFrameWidget {
         })
     }
 
-    fn Present(&self, artifact: &Artifact, target: FrameTarget<'_>) -> io::Result<RenderUpdate> {
-        let presentation = self.Presentation()?;
-        let FrameTarget {
-            width,
-            height,
-            scale,
-            pixels,
-            format,
-            stride,
-        } = target;
-        let profile_started = browser_tracing::profile_input().then(std::time::Instant::now);
-        presentation.CommitArtifact(self, artifact, width, height, scale)?;
-        let committed_at = profile_started.map(|_| std::time::Instant::now());
-        let mut presenter = presentation.presenter.borrow_mut();
-        presenter
+    fn CommitArtifact(
+        &self,
+        artifact: &Artifact,
+        width: u32,
+        height: u32,
+        scale: f64,
+    ) -> io::Result<()> {
+        self.WithPresenter(false, |presenter, host, client| {
+            presenter.CommitArtifact(host, client, artifact, width, height, scale)
+        })
+    }
+
+    fn RenderToTarget(
+        &self,
+        target: FrameTarget<'_>,
+        profile: Option<(std::time::Instant, std::time::Instant)>,
+    ) -> io::Result<RenderUpdate> {
+        self.Presentation()?
+            .presenter
+            .borrow_mut()
             .as_mut()
             .ok_or_else(|| io::Error::other("Page compositor is externally presented"))?
             .RenderToTarget(
-                width,
-                height,
-                pixels,
-                format,
-                stride,
+                target.width,
+                target.height,
+                target.pixels,
+                target.format,
+                target.stride,
                 false,
-                profile_started.zip(committed_at),
+                profile,
             )
     }
 

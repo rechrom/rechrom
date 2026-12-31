@@ -420,7 +420,7 @@ into the script environment once. Each new Window shares the selected service
 through [LocalDOMWindow](../script/script_runner/src/local_dom_window.rs).
 A supplied service owns its own policy, cookies and reporting. With no
 override the context creates its observed HTTP adapter. Scriptless Pages
-create no Window adapter. [Workers](../browser/browser_app/src/worker_threads.rs)
+create no Window adapter. [Workers](../browser/browser_app/src/web_modules.rs)
 construct their transport on their own thread from the profile options.
 
 The script contract uses the [same HTTP request value](network/url_loader/src/http.rs)

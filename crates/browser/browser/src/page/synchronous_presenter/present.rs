@@ -32,11 +32,8 @@ pub(in crate::page) struct SynchronousPresenter {
     local_surface_id: Option<compositor::frame::LocalSurfaceId>,
     surface_parameters: Option<(u32, u32, u32)>,
     rendered_surface: Option<viz::adapter::SurfaceId>,
-    // The artifact for the next BeginMainFrame (Page::Render commits
-    // outside the Page lifecycle), and the artifact whose frame was
-    // presented last (PaintInto's no-change fast path).
+    // The artifact for the next BeginMainFrame, retained until the push.
     artifact: Option<(Arc<paint::artifact::PaintArtifact>, u32, u32, f64)>,
-    presented: Option<(std::sync::Weak<paint::artifact::PaintArtifact>, u64, (u32, u32, u64))>,
     // The synchronous InputHandlerProxy results of the current call.
     input_effects: Vec<compositor::output::CompositorInputEffect>,
     begin_frame_sequence: u64,
@@ -92,7 +89,6 @@ impl SynchronousPresenter {
             surface_parameters: None,
             rendered_surface: None,
             artifact: None,
-            presented: None,
             input_effects: Vec::new(),
             begin_frame_sequence: 0,
             needs_begin_frames: false,
@@ -114,30 +110,6 @@ impl SynchronousPresenter {
 
     pub(in crate::page) fn NeedsBeginFrames(&self) -> bool {
         self.needs_begin_frames
-    }
-
-    pub(in crate::page) fn InvalidatePresented(&mut self) {
-        self.presented = None;
-    }
-
-    /// Whether `artifact` at this viewport is the frame presented last.
-    pub(in crate::page) fn HasPresented(
-        &self,
-        artifact: &Arc<paint::artifact::PaintArtifact>,
-        width: u32,
-        height: u32,
-        scale: f64,
-    ) -> bool {
-        let key = (width, height, scale.to_bits());
-        self.presented
-            .as_ref()
-            .is_some_and(|(presented, revision, viewport)| {
-                *viewport == key
-                    && *revision == artifact.recording_revision
-                    && presented
-                        .upgrade()
-                        .is_some_and(|presented| Arc::ptr_eq(&presented, artifact))
-            })
     }
 
     /// Requests a commit, then drives manual BeginFrames until the
@@ -164,11 +136,6 @@ impl SynchronousPresenter {
                 && !main_commit_pending
                 && (submitted_latest_commit || stable_frame)
             {
-                self.presented = Some((
-                    Arc::downgrade(artifact),
-                    artifact.recording_revision,
-                    (width, height, scale.to_bits()),
-                ));
                 return Ok(());
             }
         }
@@ -1862,6 +1829,16 @@ mod injection_tests {
                     &raster,
                     page.state.widget.RasterEngine().unwrap()
                 ));
+
+                // Identical recording and viewport reuse the committed frame.
+                // Explicit invalidation must still force a fresh commit.
+                let committed = sync.commits.get();
+                page.PaintInto(96, 64, 1., &mut pixels, PixelFormat::Rgba8888, 96).unwrap();
+                assert_eq!(sync.commits.get(), committed);
+                page.state.widget.InvalidatePreparedArtifact();
+                page.PaintInto(96, 64, 1., &mut pixels, PixelFormat::Rgba8888, 96).unwrap();
+                assert!(sync.commits.get() > committed);
+                assert_eq!(pixels[0], expected);
             }
             // A new document can replace every layer. Repaint a retained
             // layer so that the pending resolution has an active twin.

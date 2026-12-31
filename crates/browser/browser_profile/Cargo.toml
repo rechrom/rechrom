@@ -1,0 +1,11 @@
+[package]
+name = "browser_profile"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+browser = { path = "../browser" }
+loader = { path = "../../loader/loader" }
+platform = { path = "../../platform/platform" }
+weborigin = { path = "../../base/weborigin" }

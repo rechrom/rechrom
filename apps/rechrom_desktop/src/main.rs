@@ -47,6 +47,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if !headless {
         options.working_directory = Some(std::env::current_dir()?);
+        // The full-size macOS content view extends beneath the window buttons.
+        #[cfg(target_os = "macos")]
+        if let Some(strip) = options
+            .layout
+            .as_mut()
+            .and_then(|layout| layout.tab_strip.as_mut())
+        {
+            strip.leading_inset = 92;
+        }
     }
     #[cfg(feature = "cdp")]
     let ready = {
@@ -76,45 +85,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     context_options.media.video = platform_desktop::video_decoders();
     context_options.user_agent = platform_desktop::system_info::user_agent_platform();
     let create_timer = context_options.create_timer.clone();
+    let session = browser_app::BrowserSession::new(options, context_options, headless)?;
+    let renderer = browser_app::BrowserRenderer::new(
+        session.main_scheduler(),
+        session.compositor_scheduler()?,
+        session.raster_executor(),
+    );
+    let browser = browser_app::BrowserApp::new(session, renderer);
     if headless {
-        #[cfg(not(feature = "cdp"))]
-        use browser_app::run_headless as run;
+        let services = platform_desktop::headless_services();
+        let connect = |notify| {
+            platform_system::vsync::timer(
+                std::time::Duration::from_secs_f64(1.0 / 60.0),
+                &create_timer,
+                notify,
+            )
+        };
         #[cfg(feature = "cdp")]
-        use browser_app::run_headless_with_cdp as run;
-        return run(
-            options,
-            context_options,
-            platform_desktop::headless_services(),
-            |notify| {
-                platform_system::vsync::timer(
-                    std::time::Duration::from_secs_f64(1.0 / 60.0),
-                    &create_timer,
-                    notify,
-                )
-            },
-            #[cfg(feature = "cdp")]
-            ready,
-        );
-    }
-    // The full-size macOS content view extends beneath the window buttons.
-    #[cfg(target_os = "macos")]
-    if let Some(strip) = options
-        .layout
-        .as_mut()
-        .and_then(|layout| layout.tab_strip.as_mut())
-    {
-        strip.leading_inset = 92;
+        return browser.run_headless_with_cdp(services, connect, ready);
+        #[cfg(not(feature = "cdp"))]
+        return browser.run_headless(services, connect);
     }
     let events = platform_desktop::window::WindowLoop::new(create_timer)?;
-    #[cfg(not(feature = "cdp"))]
-    use browser_app::run;
     #[cfg(feature = "cdp")]
-    use browser_app::run_with_cdp as run;
-    run(
-        options,
-        context_options,
-        events,
-        #[cfg(feature = "cdp")]
-        ready,
-    )
+    return browser.run_with_cdp(events, ready);
+    #[cfg(not(feature = "cdp"))]
+    browser.run(events)
 }

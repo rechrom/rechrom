@@ -170,7 +170,7 @@ mod incremental_style_tests;
 mod markup_sanitization;
 pub mod mouse_wheel_phase_handler;
 mod display_engines;
-pub use page_output::LayerTreeViewDelegate;
+pub use main_compositor::LayerTreeViewDelegate;
 pub use display_engines::{DisplayEngines, DisplayRenderer, SynchronousEngines};
 pub mod page;
 pub use page::{
@@ -180,9 +180,6 @@ pub use page::{
     PagePaint, PagePreferences, PageRendering, PageStyle, ScriptConfig,
     SnapshotCompositor, SnapshotFrame, SnapshotFrameBuilder,
 };
-pub mod navigation_controller;
-pub mod web_contents;
-pub use web_contents::WebContents;
 #[cfg(test)]
 mod page_parser_invalidation_tests;
 #[cfg(test)]

@@ -2,4 +2,6 @@
 
 //! Track undrawn pass damage until the originating submission is drawn.
 pub mod engine;
-pub use engine::{DisplayDamageEngine, IDisplayDamageEngine, SurfaceDamageState};
+pub use engine::{
+    DisplayDamageEngine, IDisplayDamageEngine, SurfaceBeginFrameState, SurfaceDamageState,
+};

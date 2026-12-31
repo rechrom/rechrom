@@ -74,7 +74,7 @@ Replies and notifications arrive as `CdpEvent::Message`.
 - Feed live notifications to the target's inspector. For example, a resource
   observer can supply transfer IDs and metadata to `NetworkAgent`.
 
-See [Rechrom's wiring](../../crates/browser/browser_app/src/devtools_host.rs),
-[page adapter](../../crates/browser/browser_app/src/devtools_host/document.rs),
-[script adapter](../../crates/browser/browser_app/src/devtools_host/runtime.rs)
-and [tracing adapter](../../crates/browser/browser_app/src/devtools_host/tracing.rs).
+See [Rechrom's wiring](../../crates/browser/browser_window/src/controller/devtools_host.rs),
+[page adapter](../../crates/browser/browser_window/src/controller/devtools_host/document.rs),
+[script adapter](../../crates/browser/browser_window/src/controller/devtools_host/runtime.rs)
+and [tracing adapter](../../crates/browser/browser_window/src/controller/devtools_host/tracing.rs).

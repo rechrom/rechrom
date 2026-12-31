@@ -247,3 +247,55 @@ impl ProxyMainSink for ProxyMainState {
         ProxyMainState::MainThreadTaskRunner(self)
     }
 }
+
+#[test]
+fn commit_lease_changes_the_owner_role_only_on_a_shared_sequence() {
+    use crate::{
+        completion_event::CompletionEvent, main_callbacks::ResultTaskRunner,
+        runtime::layer_tree_host_proxy::Proxy,
+    };
+    struct NoTasks;
+    impl ResultTaskRunner for NoTasks {
+        fn PostTask(&self, _: Box<dyn FnOnce() + Send>) {
+            unreachable!()
+        }
+    }
+
+    let host = |queue: ProxyTaskQueue<MainToImpl>| {
+        let shared = queue.IsInProcess();
+        let sink = ProxyMainState::new(queue, Arc::new(NoTasks), Arc::new(|_| {}));
+        let proxy = Proxy::new(sink, shared);
+        let done = CompletionEvent::new();
+        proxy.BeginProtectedSequence(done.clone());
+        (proxy, done)
+    };
+
+    let (shared, done) = host(ProxyTaskQueue::default());
+    {
+        let _lease = shared.EnterCommitLease();
+        assert!(!shared.IsMainThread());
+    }
+    assert!(shared.IsMainThread());
+    done.Signal();
+
+    let (threaded, done) = host(ProxyTaskQueue::Posting(Arc::new(Err)));
+    std::thread::scope(|scope| {
+        let (entered, ready) = std::sync::mpsc::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        let proxy = &threaded;
+        scope.spawn(move || {
+            {
+                let _lease = proxy.EnterCommitLease();
+                entered.send(proxy.IsMainThread()).unwrap();
+                wait.recv().unwrap();
+            }
+            done.Signal();
+        });
+        let impl_is_main = ready.recv().unwrap();
+        let owner_is_main = threaded.IsMainThread();
+        release.send(()).unwrap();
+        threaded.WaitForCommitCompletion();
+        assert!(!impl_is_main);
+        assert!(owner_is_main);
+    });
+}

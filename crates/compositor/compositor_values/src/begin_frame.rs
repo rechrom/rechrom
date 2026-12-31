@@ -23,6 +23,17 @@ pub struct BeginFrameId {
     pub sequence_number: u64,
 }
 
+// Source: components/viz/common/frame_sinks/begin_frame_args.cc:50-65
+impl BeginFrameId {
+    pub fn IsSequenceValid(self) -> bool {
+        self.sequence_number != 0
+    }
+
+    pub fn IsNextInSequenceTo(self, previous: Self) -> bool {
+        self.source_id == previous.source_id && self.sequence_number > previous.sequence_number
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BeginFrameArgsType {
     #[default]

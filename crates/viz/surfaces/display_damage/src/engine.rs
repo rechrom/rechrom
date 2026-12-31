@@ -6,7 +6,7 @@ use base_containers::{FlatMap, FlatSet};
 use gfx::geometry::Rect;
 use std::time::Instant;
 use surface_data::CoreSurfaceId as SurfaceId;
-use viz_common::begin_frame::{BeginFrameAck, BeginFrameArgs};
+use viz_common::begin_frame::{BeginFrameAck, BeginFrameArgs, BeginFrameId};
 use viz_common::{draw_quad::RenderPassId, CompositorFrame};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -25,10 +25,32 @@ pub struct SurfaceDamageState {
     pub pass_damage: FlatMap<RenderPassId, Rect>,
 }
 
-#[derive(Clone, Debug, Default)]
+/// One producer's progress, independent of the surface or document key.
+/// The scheduler needs only the identities of the expected and acknowledged frames.
+#[derive(Clone, Copy, Debug, Default)]
 pub struct SurfaceBeginFrameState {
-    pub last_args: BeginFrameArgs,
-    pub last_ack: BeginFrameAck,
+    expected: BeginFrameId,
+    acknowledged: BeginFrameId,
+}
+
+impl SurfaceBeginFrameState {
+    pub fn OnBeginFrame(&mut self, id: BeginFrameId) {
+        self.expected = id;
+    }
+
+    // Source: components/viz/service/display/display_damage_tracker.cc:118-132
+    // A source change starts a different sequence. Source IDs have no time order.
+    pub fn Acknowledge(&mut self, id: BeginFrameId) -> bool {
+        if !id.IsSequenceValid() || self.acknowledged.IsNextInSequenceTo(id) {
+            return false;
+        }
+        self.acknowledged = id;
+        true
+    }
+
+    pub fn IsPending(&self, id: BeginFrameId) -> bool {
+        id.IsSequenceValid() && self.expected == id && self.acknowledged != id
+    }
 }
 
 /// Update against the previous active submission before queueing its successor.
@@ -128,13 +150,10 @@ impl DisplayDamageEngine {
         if Some(id) == self.root_surface_id_ {
             self.expecting_resize_damage_ = false;
         }
-        if ack.frame_id.sequence_number != 0 {
-            let state = self
-                .surface_states_
-                .get_or_insert_with(id, SurfaceBeginFrameState::default);
-            if ack.frame_id >= state.last_ack.frame_id {
-                state.last_ack = ack;
-            }
+        if ack.frame_id.IsSequenceValid() {
+            self.surface_states_
+                .get_or_insert_with(id, SurfaceBeginFrameState::default)
+                .Acknowledge(ack.frame_id);
         }
     }
     pub fn HasPendingSurfaces(
@@ -143,10 +162,7 @@ impl DisplayDamageEngine {
         mut surface_has_unacked_frame: impl FnMut(SurfaceId) -> bool,
     ) -> bool {
         self.surface_states_.iter().any(|(id, state)| {
-            state.last_args.IsValid()
-                && state.last_args.frame_id == begin_frame_args.frame_id
-                && state.last_ack.frame_id != begin_frame_args.frame_id
-                && !surface_has_unacked_frame(*id)
+            state.IsPending(begin_frame_args.frame_id) && !surface_has_unacked_frame(*id)
         })
     }
     pub fn HasDamageDueToInteraction(&self) -> bool {
@@ -182,7 +198,7 @@ impl DisplayDamageEngine {
         let relevant = self.CheckBeginFrameSourceId(args.frame_id.source_id);
         self.surface_states_
             .get_or_insert_with(id, SurfaceBeginFrameState::default)
-            .last_args = args;
+            .OnBeginFrame(if args.IsValid() { args.frame_id } else { BeginFrameId::default() });
         relevant
     }
     pub fn RunDrawCallbacks(&mut self, contained: &FlatSet<SurfaceId>) -> Vec<SurfaceId> {
@@ -306,5 +322,48 @@ impl IDisplayDamageEngine for DisplayDamageEngine {
     }
     fn IsDamageContinuous(&self, id: SurfaceId) -> bool {
         self.State(id).is_none_or(|state| state.continuous)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn acknowledgements_are_ordered_within_one_source() {
+        let mut state = SurfaceBeginFrameState::default();
+        let first = BeginFrameId { source_id: 8, sequence_number: 3 };
+        let next = BeginFrameId { sequence_number: 4, ..first };
+        state.OnBeginFrame(next);
+        assert!(!state.Acknowledge(BeginFrameId::default()));
+        assert!(state.Acknowledge(first));
+        assert!(state.IsPending(next));
+        assert!(state.Acknowledge(next));
+        assert!(!state.Acknowledge(first));
+        assert!(!state.IsPending(next));
+    }
+
+    #[test]
+    fn a_replaced_source_can_acknowledge_from_a_lower_id() {
+        let mut damage = DisplayDamageEngine::default();
+        let surface = SurfaceId::default();
+        for source_id in [9, 2] {
+            let args = BeginFrameArgs {
+                frame_id: BeginFrameId { source_id, sequence_number: 1 },
+                interval: BeginFrameArgs::DefaultInterval(),
+                ..Default::default()
+            };
+            damage.OnSurfaceDamageExpected(surface, args.clone());
+            assert!(damage.HasPendingSurfaces(&args, |_| false));
+            assert!(!damage.HasPendingSurfaces(&args, |_| true));
+            damage.ProcessSurfaceDamage(
+                surface,
+                BeginFrameAck::new(&args, false),
+                false,
+                HandleInteraction::NoChange,
+                None,
+            );
+            assert!(!damage.HasPendingSurfaces(&args, |_| false));
+        }
     }
 }

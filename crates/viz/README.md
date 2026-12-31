@@ -3,9 +3,16 @@
 A window shares one [VizEngine](viz/src/engine.rs) across its Pages. It
 accepts moved compositor frames, selects a display root, lends active
 frames to aggregation and retires the submissions the renderer drew.
-The [window](../browser/browser_app/src/window_runtime.rs) owns a separate
+The [window](../browser/browser_window/src/controller/window_runtime.rs) owns a separate
 scheduler so it can receive a BeginFrame or a swap acknowledgement while
 the display thread is drawing.
+
+The scheduler and the submitted frame share `viz_common::begin_frame::BeginFrameId`.
+[SurfaceBeginFrameState](surfaces/display_damage/src/engine.rs) tracks expected
+frames and acknowledgements for each producer. Compare sequence numbers only
+within one source. Display damage tracks this state per Surface. The window
+tracks it per document and may stop waiting for late input before Viz receives
+a real acknowledgement.
 
 ## Select the engines
 
@@ -95,9 +102,9 @@ creation stay outside Viz.
 
 The [Viz tests](viz/src/tests.rs) exercise nested rejection, retry, stale
 receipts, partial updates and immediate reuse of a destroyed Surface ID.
-The [display test](../browser/browser_app/src/display.rs)
+The [display test](../browser/browser_window/src/controller/display.rs)
 `tab_preview_survives_eviction_and_reactivation` injects a one-shot refusal
 and checks the two colors in the thumbnail after eviction. The
-[window test](../browser/browser_app/src/window_runtime.rs)
+[window test](../browser/browser_window/src/controller/window_runtime.rs)
 `queued_draw_throttles_resize_until_display_completes_it` hands off a
 scheduler with one outstanding swap and a two-slot budget.

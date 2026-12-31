@@ -9,7 +9,7 @@ use super::task::{TaskGraph, TaskRef, TaskVector};
 use super::task_graph_runner::{NamespaceToken, TaskGraphRunner};
 use super::task_graph_work_queue::TaskGraphWorkQueue;
 use crate::raster_task::{SynchronousRunnerTraceEvent, TraceRasterScope, TraceSynchronousRunner};
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 
 // Source: cc/raster/synchronous_task_graph_runner.h:16-46
 // TaskGraphRunner is Send+Sync. The lock protects only its explicitly
@@ -18,12 +18,14 @@ use std::sync::Mutex;
 // or clock is created.
 pub struct SynchronousTaskGraphRunner<C = ()> {
     work_queue_: Mutex<TaskGraphWorkQueue<C>>,
+    progress: Condvar,
 }
 impl<C> SynchronousTaskGraphRunner<C> {
     // Source: cc/raster/synchronous_task_graph_runner.cc:18
     pub fn new() -> Self {
         Self {
             work_queue_: Mutex::new(TaskGraphWorkQueue::new()),
+            progress: Condvar::new(),
         }
     }
     // Source: cc/raster/synchronous_task_graph_runner.cc:24-26
@@ -42,6 +44,7 @@ impl<C> SynchronousTaskGraphRunner<C> {
             .lock()
             .unwrap()
             .ScheduleTasks(token, graph);
+        self.progress.notify_all();
     }
     // Source: cc/raster/synchronous_task_graph_runner.cc:39-43
     pub fn ExternalDependencyCompletedForTask(&self, token: NamespaceToken, task: TaskRef<C>) {
@@ -49,36 +52,30 @@ impl<C> SynchronousTaskGraphRunner<C> {
             .lock()
             .unwrap()
             .ExternalDependencyCompletedForTask(token, task);
+        self.progress.notify_all();
     }
     // Source: cc/raster/synchronous_task_graph_runner.cc:45-59
     pub fn WaitForTasksToFinishRunning(&self, token: NamespaceToken) {
         let _event =
             TraceSynchronousRunner(SynchronousRunnerTraceEvent::WaitForTasksToFinishRunning);
         debug_assert!(token.IsValid());
-        if self
-            .work_queue_
-            .lock()
-            .unwrap()
-            .GetNamespaceForToken(token)
-            .is_none()
-        {
-            return;
-        }
-        loop {
-            // Re-resolve the same resident namespace identity after each
-            // synchronous task. A raw pointer across queue mutation is not held.
-            let finished = {
-                let queue = self.work_queue_.lock().unwrap();
-                let namespace = queue
-                    .GetNamespaceForToken(token)
-                    .expect("namespace lives until collection");
-                TaskGraphWorkQueue::HasFinishedRunningTasksInNamespace(namespace)
-            };
-            if finished {
-                break;
+        // ExecutorTaskGraphRunner can already have claimed the last task
+        // on a raster lane. During shutdown an empty replacement graph
+        // cancels queued tasks, but the running task still owns its tile.
+        let mut queue = self.work_queue_.lock().unwrap();
+        while let Some(namespace) = queue.GetNamespaceForToken(token) {
+            if TaskGraphWorkQueue::HasFinishedRunningTasksInNamespace(namespace) {
+                return;
             }
-            let succeeded = self.RunTask();
-            debug_assert!(succeeded);
+            if queue.HasReadyToRunTasks() {
+                // A worker may win the race to claim this task. Recheck the
+                // namespace in either case without holding the lock over work.
+                drop(queue);
+                self.RunTask();
+                queue = self.work_queue_.lock().unwrap();
+            } else {
+                queue = self.progress.wait(queue).unwrap();
+            }
         }
     }
     // Source: cc/raster/synchronous_task_graph_runner.cc:61-68
@@ -132,6 +129,7 @@ impl<C> SynchronousTaskGraphRunner<C> {
             .lock()
             .unwrap()
             .CompleteTask(prioritized_task);
+        self.progress.notify_all();
         true
     }
 }
@@ -162,4 +160,68 @@ impl<C> TaskGraphRunner<C> for SynchronousTaskGraphRunner<C> {
     fn RunTasksUntilIdleForTest(&self) {
         Self::RunTasksUntilIdleForTest(self)
     }
+}
+
+#[test]
+fn shutdown_waits_for_a_task_already_claimed_by_a_raster_lane() {
+    use crate::raster_task::TraceTaskIdProvider;
+    use crate::task::{Node, Task, TaskImpl};
+    use std::sync::{mpsc, Arc};
+    use std::time::Duration;
+
+    struct Id;
+    impl TraceTaskIdProvider for Id {
+        fn GetNextGlobalTraceId(&self) -> u64 {
+            1
+        }
+    }
+    struct Raster {
+        task: Task,
+        started: mpsc::Sender<()>,
+        release: Mutex<mpsc::Receiver<()>>,
+    }
+    impl TaskImpl for Raster {
+        fn task(&self) -> &Task {
+            &self.task
+        }
+        fn RunOnWorkerThread(&self) {
+            self.started.send(()).unwrap();
+            let _ = self.release.lock().unwrap().recv();
+        }
+        fn AsTileTask(&self) -> Option<&dyn crate::tile_task::TileTaskImpl<()>> {
+            None
+        }
+    }
+
+    let runner = SynchronousTaskGraphRunner::new();
+    let token = runner.GenerateNamespaceToken();
+    let (started, running) = mpsc::channel();
+    let (release, proceed) = mpsc::channel();
+    let task = Arc::new(Raster {
+        task: Task::new(&Id),
+        started,
+        release: Mutex::new(proceed),
+    });
+    let mut graph = TaskGraph::new();
+    graph.nodes.push(Node::new(task, 0, 0, 0, false));
+    runner.ScheduleTasks(token, &mut graph);
+
+    std::thread::scope(|scope| {
+        scope.spawn(|| runner.RunUntilIdle());
+        running.recv().unwrap();
+        runner.ScheduleTasks(token, &mut TaskGraph::new());
+        let (done, finished) = mpsc::channel();
+        let runner = &runner;
+        scope.spawn(move || {
+            runner.WaitForTasksToFinishRunning(token);
+            done.send(()).unwrap();
+        });
+        let early = finished.recv_timeout(Duration::from_millis(30));
+        release.send(()).unwrap();
+        assert_eq!(early, Err(mpsc::RecvTimeoutError::Timeout));
+        finished.recv_timeout(Duration::from_secs(5)).unwrap();
+    });
+    let mut completed = Vec::new();
+    runner.CollectCompletedTasks(token, &mut completed);
+    assert_eq!(completed.len(), 1);
 }
