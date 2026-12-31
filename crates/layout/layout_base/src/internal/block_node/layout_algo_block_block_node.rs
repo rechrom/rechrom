@@ -1135,10 +1135,10 @@ fn SelectAlgorithm<'a>(
         return algorithms.table.as_deref().map(|engine| engine as &BlockAlgorithm);
     }
     if box_.IsTableRow() {
-        return algorithms.table_row.as_deref();
+        return algorithms.table.as_deref().map(|table| table.Row());
     }
     if box_.IsTableSection() {
-        return algorithms.table_section.as_deref();
+        return algorithms.table.as_deref().map(|table| table.Section());
     }
     if box_.IsLayoutCustom() {
         return algorithms.custom.as_deref();

@@ -13,7 +13,7 @@ use super::min_max_sizes::MinMaxSizesResult;
 // this trait supplies the three operations that the templates require.
 // cpp: layoutng/internal/algorithm_entry.h:5-7
 // Kept: C++ template parameter of RunAlgorithm/MeasureAlgorithm
-// (algorithm_entry.h); one impl per algorithm in the layout_algo_* crates.
+// (algorithm_entry.h); one impl per algorithm in the Layout algorithm packages.
 pub trait LayoutAlgorithmImplementation: Sized {
     /// Stable package-qualified trace names keep profiles attributable after
     /// monomorphization and make layout and intrinsic measurement separable.
@@ -44,10 +44,15 @@ pub fn MeasureAlgorithm<A: LayoutAlgorithmImplementation>(
     A::new(params).compute_min_max_sizes(input)
 }
 
+pub(super) fn IsAlgorithmPackage(package: &str) -> bool {
+    package.starts_with("layout_algo_")
+        || matches!(package, "table_layout" | "table_row" | "table_section")
+}
+
 // cpp: layoutng/internal/algorithm_entry.h:22-27
 pub(super) fn AssertPackageTraceName(package: &str, name: &str) {
     assert!(
-        package.starts_with("layout_algo_")
+        IsAlgorithmPackage(package)
             && name
                 .strip_prefix(package)
                 .is_some_and(|suffix| suffix.starts_with('.')),

@@ -1,0 +1,11 @@
+[package]
+name = "table_row"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+foundation = { path = "../../../base/foundation" }
+layout_base = { path = "../../layout_base", features = ["translation_in_progress"] }
+layout_algo_block = { path = "../../layout_algo_block", features = ["block_only_host"] }
+layout_geometry = { path = "../../layout_geometry" }
+style_values = { path = "../../../base/style_values" }

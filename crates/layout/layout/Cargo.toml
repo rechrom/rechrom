@@ -25,7 +25,7 @@ layout_algo_block = { path = "../layout_algo_block", features = ["block_only_hos
 layout_algo_multicol = { path = "../layout_algo_multicol" }
 layout_algo_flex = { path = "../layout_algo_flex" }
 layout_algo_grid = { path = "../layout_algo_grid" }
-layout_algo_table = { path = "../layout_algo_table" }
+table_layout = { path = "../table/table_layout" }
 layout_algo_float = { path = "../layout_algo_float" }
 layout_algo_forms = { path = "../layout_algo_forms" }
 layout_algo_replaced = { path = "../layout_algo_replaced" }

@@ -687,6 +687,7 @@ impl LayoutEngine {
     }
 
     pub fn new_in(registry: &LayoutRegistry, allocator: memory_allocator::MemoryAllocator) -> Self {
+        registry.validate_table();
         registry.algorithms.validate_performance_ownership();
         registry.objects.validate_performance_owners();
         Self::from_registry(Arc::new(registry.clone()), allocator)

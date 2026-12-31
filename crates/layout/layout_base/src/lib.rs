@@ -263,6 +263,7 @@ pub mod internal {
         pub use layout_algo_table_table_column_location::*;
     }
     pub mod table_constraint_space_data {
+        pub mod cell;
         mod layout_algo_table_table_constraint_space_data;
         pub use layout_algo_table_table_constraint_space_data::*;
     }

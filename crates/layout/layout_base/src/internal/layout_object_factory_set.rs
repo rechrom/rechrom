@@ -165,7 +165,7 @@ pub struct ReplacedImageResourceFacts {
     pub device_pixel_ratio: f32,
 }
 
-// Kept: LayoutTable and its subclasses, impl in layout_algo_table.
+// Kept: LayoutTable and its subclasses, impl in table_layout.
 pub trait ITableLayoutObjectEngine: ILayoutObjectFactory {
     fn FocusgroupFacts(
         &self,
@@ -227,6 +227,7 @@ pub trait ITableLayoutObjectEngine: ILayoutObjectFactory {
         object: &LayoutBox,
         behavior: foundation::OverlayScrollbarClipBehavior,
     ) -> foundation::PhysicalRect;
+    fn ColSpan(&self, object: &LayoutBox) -> u32;
     fn ComputedRowSpan(&self, object: &LayoutBox) -> u32;
     fn UpdateFromElement(&self, object: &mut LayoutObject);
     fn InnerTextRowNeedsNewline(&self, object: &LayoutObject) -> bool;

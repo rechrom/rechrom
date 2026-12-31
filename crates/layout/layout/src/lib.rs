@@ -96,7 +96,9 @@ pub mod registry {
         unpositioned_float::UnpositionedFloat,
         layout_block::LayoutBlock,
         layout_input_node::MinMaxSizesFloatInput,
-        layout_object::LayoutObject,
+        layout_object::{BoxQuadType, LayoutObject, StyleChangeContext},
+        layout_object_child_list::LayoutObjectChildList,
+        map_coordinates_flags::MapCoordinatesFlags,
         layout_object_factory_set::{
             AnonymousLayoutBlockFactory, IAnonymousLayoutBlockFactory, ILayoutObjectFactory,
             IAnonymousLayoutObjectFactory, IColumnSpannerEngine, ICustomLayoutObjectEngine,
@@ -120,7 +122,8 @@ pub mod registry {
         SvgLayoutEngine, SvgTextAttributesEngine, SvgTextLayoutEngine,
     };
     pub use layout_base::{block_break_token::BlockBreakToken, offset_mapping::OffsetMapping, physical_box_fragment::PhysicalBoxFragment};
-    pub use layout_geometry::geometry::box_strut::BoxStrut;
+    pub use layout_geometry::geometry::box_strut::{BoxStrut, PhysicalBoxStrut};
+    pub use layout_style::style::style_difference::StyleDifference;
     pub use layout_style::style::natural_sizing_info::PhysicalNaturalSizingInfo;
     pub use layout_base::box_fragment_builder::BoxFragmentBuilder;
     pub use layout_geometry::geometry::logical_size::LogicalSize;
@@ -140,7 +143,7 @@ pub mod registry {
     pub use layout_algo_multicol::registration::Register as RegisterMulticol;
     pub use layout_algo_flex::registration::Register as RegisterFlex;
     pub use layout_algo_grid::registration::Register as RegisterGrid;
-    pub use layout_algo_table::registration::Register as RegisterTable;
+    pub use table_layout::{Register as RegisterTable, TableLayoutEngine, TableRowEngine, TableSectionEngine};
     pub use layout_algo_float::registration::Register as RegisterFloat;
     pub use layout_algo_forms::registration::Register as RegisterForms;
     pub use layout_algo_replaced::registration::Register as RegisterReplaced;
@@ -539,6 +542,8 @@ pub struct LayoutOptions {
     pub intersection: Option<std::sync::Arc<dyn registry::ILayoutIntersectionEngine>>,
     /// None leaves only geometry. The default includes PrePaint publication.
     pub paint: Option<std::sync::Arc<dyn registry::ILayoutPaintEngine>>,
+    /// One table instance supplies the object factory, sizing, row and section algorithms.
+    pub table: Option<std::sync::Arc<dyn registry::ITableLayoutEngine>>,
     /// An assembled SVG engine. None leaves the SVG object slot absent.
     pub svg: Option<std::sync::Arc<dyn registry::ISvgLayoutEngine>>,
     /// Host instances for compiled shape coverage and motion path measurement.
@@ -553,6 +558,7 @@ impl Default for LayoutOptions {
             scroll: Some(std::sync::Arc::new(registry::LayoutScrollEngine)),
             intersection: Some(std::sync::Arc::new(registry::LayoutIntersectionEngine)),
             paint: Some(std::sync::Arc::new(registry::LayoutPaintEngine::default())),
+            table: Some(std::sync::Arc::new(registry::TableLayoutEngine::default())),
             svg: None,
             geometry: Default::default(),
         }
@@ -571,7 +577,7 @@ impl Default for LayoutOptions {
 /// 2. `layout_algo_multicol::registration::Register`
 /// 3. `layout_algo_flex::registration::Register`
 /// 4. `layout_algo_grid::registration::Register`
-/// 5. `layout_algo_table::registration::Register`
+/// 5. the optional `ITableLayoutEngine` instance
 /// 6. `layout_algo_float::registration::Register`
 /// 7. `layout_algo_forms::registration::Register`
 /// 8. `layout_algo_replaced::registration::Register`
@@ -597,7 +603,9 @@ pub fn CreateLayoutRegistry(options: LayoutOptions) -> LayoutRegistry {
     registry::RegisterMulticol(&mut registry);
     registry::RegisterFlex(&mut registry);
     registry::RegisterGrid(&mut registry);
-    registry::RegisterTable(&mut registry);
+    if let Some(table) = options.table {
+        registry::RegisterTable(&mut registry, table);
+    }
     registry::RegisterFloat(&mut registry);
     registry::RegisterForms(&mut registry);
     registry::RegisterReplaced(&mut registry);

@@ -386,17 +386,80 @@ fn editing_uses_the_document_inline_engine_after_another_page_ran_layout() {
     });
 }
 
+/// Observe nested BlockNode calls without holding a lock across child layout.
+struct TablePart {
+    inner: Box<layout::registry::BlockAlgorithm>,
+    calls: Arc<std::sync::Mutex<Vec<(&'static str, Option<i32>)>>>,
+}
+
+impl<'a> ILayoutAlgorithmEngine<layout::registry::BlockLayoutParams<'a>, layout::registry::BlockMeasureParams<'a>>
+    for TablePart
+{
+    fn PerformanceOwner(&self) -> &'static str {
+        self.inner.PerformanceOwner()
+    }
+
+    fn Layout(&self, params: layout::registry::BlockLayoutParams<'a>) -> *const LayoutResult {
+        self.calls.lock().unwrap().push((self.PerformanceOwner(), None));
+        let result = self.inner.Layout(params);
+        let width = unsafe { &*result }.GetPhysicalFragment().Size().width.ToInt();
+        self.calls.lock().unwrap().push((self.PerformanceOwner(), Some(width)));
+        result
+    }
+
+    fn Measure(&self, _: layout::registry::BlockMeasureParams<'a>) -> MinMaxSizesResult {
+        panic!("Table measures cells directly, never rows or sections");
+    }
+}
+
 #[test]
 fn published_grid_tracks_and_table_geometry_survive_layout_heap_collection() {
+    use layout::registry::{BlockAlgorithm, TableLayoutEngine, TableRowEngine, TableSectionEngine};
     use layout::result::{LayoutMetric, PhysicalBoxFragment};
 
     crate::test_thread::run(|| {
-        let mut page = page_for(
+        let context = crate::BrowserContext::with_script_provider(None);
+        let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let observe = |inner: Box<BlockAlgorithm>| -> Box<BlockAlgorithm> {
+            Box::new(TablePart { inner, calls: calls.clone() })
+        };
+        let table = Arc::new(TableLayoutEngine::new(
+            observe(Box::new(TableRowEngine)),
+            observe(Box::new(TableSectionEngine)),
+        ));
+        let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
+            table: Some(table.clone()),
+            ..Default::default()
+        });
+        let mut rendering = styled_engines();
+        rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
+        drop(registry);
+        let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
+
+        for width in [60, 90] {
+            page.ParseDocumentSource(&format!(
+                "<!doctype html><style>table{{border-spacing:0;width:max-content}}td{{padding:0}}</style>
+                 <table><tbody><tr><td colspan=2><div style='width:{width}px;height:10px'></div>
+                 <tr><td><td></tbody></table>"
+            )).unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            assert_eq!(*calls.lock().unwrap(), [
+                ("table_section", None),
+                ("table_row", None), ("table_row", Some(width)),
+                ("table_row", None), ("table_row", Some(width)),
+                ("table_section", Some(width)),
+            ]);
+            calls.lock().unwrap().clear();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            assert!(calls.lock().unwrap().is_empty());
+            assert_eq!(Arc::strong_count(&table), 3);
+        }
+
+        page.ParseDocumentSource(
             "<!doctype html><style>td{border:1px solid}table{border-collapse:collapse}</style>
              <div id='grid' style='display:grid;grid-template-columns:40px 80px'><b></b><b></b></div>
-             <table><tr><td>a<td>b<tr><td>c<td>d</table>",
-            None,
-        );
+             <table><tr><td>a<td>b<tr><td>c<td>d</table>"
+        ).unwrap();
         page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
         let grid = id(&page.state, "grid");
         foundation::CollectLayoutHeapForTesting();
@@ -434,5 +497,9 @@ fn published_grid_tracks_and_table_geometry_survive_layout_heap_collection() {
         }
         assert_eq!(tables, 1);
         assert_eq!(cells, [2, 2]);
+        drop(engine);
+        drop(_lease);
+        drop(page);
+        assert_eq!(Arc::strong_count(&table), 1);
     });
 }

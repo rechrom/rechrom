@@ -328,7 +328,10 @@ old `layoutng_*` source-package names at the repository boundary.
   [scroll thresholds](intersection_geometry/src/scroll.rs).
   Its contract and call scopes live in `layout_base/src/layout_engine/queries.rs`.
   Query packages depend only on the base and shared roots.
-- `layout_algo_*` owns concrete formatting and replaced-content algorithms.
+- [Table](table/table_layout/src/lib.rs) supplies the table algorithm and its
+  objects. Its [row](table/table_row/src/lib.rs) and
+  [section](table/table_section/src/lib.rs) algorithms are independent packages.
+- `layout_algo_*` packages own the other formatting and replaced-content algorithms.
   Shared page/column breaking policy is a base library in
   `layout_base/src/fragmentation/` (its control data, `BreakAppeal` and
   `EarlyBreak`, in `layout_base/src/fragment/fragmentation/`); the former
@@ -467,10 +470,10 @@ old `layoutng_*` source-package names at the repository boundary.
   `layout_base/src/internal/table_constraint_space_data/layout_algo_table_table_constraint_space_data.rs`; row-cell and
   section-row scans retain distinct table sampling frames. Collapsed-border
   state and column locations are colocated in `table_borders_types.rs`
-  and `table_column_location.rs`; the border computation itself is the table
-  crate's `TableBordersAlgorithms` extension trait. The table algorithm owns
+  and `table_column_location.rs`; the border computation lives in
+  `table/table_layout/src/borders.rs`. The table algorithm owns
   its cell, column, row, section and grouped-child records in
-  `layout_algo_table/src/table_layout_algorithm_types/data.rs`. `TableNode`
+  `table/table_layout/src/data.rs`. `TableNode`
   remains a shared input to sizing, flex and table layout.
   `shape-outside` contour, radius, inset, and reference-box validation is owned
   by `layout_base/src/internal/boundary/input/layout_invalidation_input/layout_algo_float_shape_style_projection.rs`; author-sized shape
@@ -1062,8 +1065,8 @@ cannot silently leave the previous algorithm's sizing or reuse code installed.
 |---|---|---|
 | `algorithms.block` | `IBlockLayoutEngine` | Block layout, intrinsic sizing and simplified layout on the previous result |
 | `algorithms.inline` | `IInlineFormattingEngine` | Inline layout, intrinsic sizing, input preparation and lazy offset mapping |
-| `algorithms.flex`, `grid`, `table_row`, `table_section`, `fieldset`, `multicol` | `ILayoutAlgorithmEngine<BlockLayoutParams, BlockMeasureParams>` | Layout and intrinsic sizing with block inputs |
-| `algorithms.table` | `ITableLayoutEngine` | Table layout and measurement, borders, caption sizing and cell finalization |
+| `algorithms.flex`, `grid`, `fieldset`, `multicol` | `ILayoutAlgorithmEngine<BlockLayoutParams, BlockMeasureParams>` | Layout and intrinsic sizing with block inputs |
+| `algorithms.table` | `ITableLayoutEngine` | Table objects, layout and measurement, row and section dispatch, borders, caption sizing and cell finalization |
 | `algorithms.replaced` | `IReplacedLayoutEngine` | Replaced layout, measurement and natural dimensions |
 | `algorithms.mathml`, `grid_lanes` | `IMathMLLayoutEngine`, `IGridLanesLayoutEngine` | Optional math metrics and recursive subgrid operations on the corresponding algorithm |
 | `algorithms.fragmentation` | `IFragmentationEngine` | Optional repeated roots and empty fragmentainers |
@@ -1151,19 +1154,46 @@ overflow behavior and image and video updates. A replacement factory implements
 all of these object operations together so each downcast matches its constructor.
 The retained tree borrows the factory for each resource update.
 
-`layout_algo_table` has no `extern "Rust"`/`#[no_mangle]` coupling with base
-either (R7a). Members of base-declared table types that only table code calls
-(`TableNode`, `TableBorders`, `TableTypes`, `CellInlineConstraint`, `Column`,
-`TableGroupedChildren`, its iterator, and the four `LayoutInputNode` table
-members) are extension traits in `layout_algo_table::algorithms`, imported by
-every table module. Table slots, all filled by
-`layout_algo_table::registration::Register`:
+### Table algorithms
 
-| slot | signature | read through |
+An embedding can select how table sections and rows produce fragments.
+`TableLayoutEngine::new` takes two built block algorithms. The built-in
+choice uses the same constructor.
+
+```rust
+use layout::registry::{TableLayoutEngine, TableRowEngine, TableSectionEngine};
+use std::sync::Arc;
+
+let table = TableLayoutEngine::new(Box::new(TableRowEngine), Box::new(TableSectionEngine));
+let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
+    table: Some(Arc::new(table)),
+    ..Default::default()
+});
+let engine = layout::LayoutEngine::new(&registry);
+```
+
+For a hand-built registry use `layout::registry::RegisterTable(&mut registry, table)`
+with an `Arc<dyn ITableLayoutEngine>`. Passing `table: None` to `LayoutOptions`
+leaves both table slots empty. The object factory and table sizing must use
+the same engine. Layout checks their identity when freezing the registry.
+
+| Caller | Borrowed service | Work |
 |---|---|---|
-| `LayoutAlgorithmSet::table` | `ITableLayoutEngine` | `length_utils` borrows the borders and asks for inline size, Flex asks for caption size and Block passes the current builder to `FinalizeCell` |
-| `LayoutAlgorithmSet::{table_row, table_section}` | `Arc<BlockAlgorithm>` | active pass |
-| `LayoutObjectFactorySet::table` | `ITableLayoutObjectEngine` | The same table engine constructs table parts and handles child insertion, geometry, editing and focus queries |
+| `BlockNode` | `algorithms.table` | Intrinsic sizing and table fragment layout |
+| `BlockNode` | `table.Section()` | Dispatch rows through the current pass and advance section break tokens |
+| `BlockNode` | `table.Row()` | Lay out cells using resolved column locations, baselines and row break tokens |
+| Sizing, Flex and Block | `algorithms.table` | Borders, inline size, caption size and cell finalization |
+| Tree construction and object queries | `objects.table` | Create and update table parts, resolve spans, geometry, editing and focus facts |
+
+Each algorithm implements the block `Layout` and `Measure` pair. Blink
+computes column constraints from cells. Direct intrinsic measurement of a
+row or section is unreachable. Measurement and row layout share the cell
+constraint builder and baseline tabulator in
+`layout_base/src/internal/table_constraint_space_data/cell.rs`. The table
+keeps its own distribution, fragment generation and concrete object types
+private. See the [table verification notes](../../docs/logs/architecture/layout-tables.md).
+
+### Other algorithm packages
 
 The grid, flex, block, out-of-flow, float, forms and list packages have no
 link-time coupling with base either (R7a). Members of
@@ -1295,12 +1325,12 @@ TLS scope, and current-resolver contract are colocated in
 ## Performance attribution contract
 
 - Every concrete formatting entry is traced as
-  `layout_algo_<type>.Layout` or `layout_algo_<type>.Measure`. Supporting hot
+  `<package>.Layout` or `<package>.Measure`. Supporting hot
   paths such as float positioning, out-of-flow layout, inline layout, list
   marker measurement, form intrinsic sizing, table constraint resolution, and
   SVG text preparation retain that package prefix. Chromium algorithm
   registration validates both trace names against its declared
-  `layout_algo_*` owner, and retains that owner on the installed algorithm
+  package owner, and retains that owner on the installed algorithm
   entry so the final browser assembly can verify every supported slot. Support
   callback groups (inline, float, table, forms, list, replaced sizing, SVG, and
   out-of-flow) retain the same owner metadata for the same reason. Optional root-dispatch traces travel through the same
@@ -1317,7 +1347,7 @@ TLS scope, and current-resolver contract are colocated in
   The generic source layout/measure trampolines are also kept out of line and
   monomorphized with the concrete algorithm type; demangled sampling symbols
   therefore include `layout_algo_block`, `layout_algo_flex`,
-  `layout_algo_grid`, `layout_algo_table`, or the corresponding package even
+  `layout_algo_grid`, `table_layout`, `table_row`, `table_section`, or the corresponding package even
   though the shared trampoline implementation lives at the assembly boundary.
   Assembly contracts allow core `#[inline(never)]` frames only for the generic
   algorithm trampolines and an explicit, reviewed list of shared boundaries
@@ -1370,7 +1400,7 @@ TLS scope, and current-resolver contract are colocated in
   dependency key agree; only the documented composition-only fragment alias is
   exempt. Bottom-up, call-tree, and overview views derive grouping, explicit
   package labels, filters, and color from the same package prefix as the flame
-  chart. Each `layout_algo_*` owner has a stable package color instead of
+  chart. Each algorithm owner has a stable package color instead of
   collapsing all algorithms into the generic Layout color. Exported
   performance summaries also include exclusive owner totals and package-owned
   percentile rows, so API consumers and the Statistics pane use the same

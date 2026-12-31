@@ -198,7 +198,9 @@ const ENGINES: &[Engine] = &[
             "layout_algo_inline",
             "layout_algo_flex",
             "layout_algo_grid",
-            "layout_algo_table",
+            "table_layout",
+            "table_row",
+            "table_section",
             "layout_algo_multicol",
             "layout_algo_float",
             "layout_algo_out_of_flow",
@@ -2775,7 +2777,10 @@ const LAYOUT_ALGO_EDGES: &[(&str, &str, &str)] = &[
     // Rows and sections walk their children with BlockChildIterator
     // (core/layout/table/table_row_layout_algorithm.cc,
     // table_section_layout_algorithm.cc).
-    ("layout_algo_table", "layout_algo_block", "third_party/blink/renderer/core/layout/table/table_row_layout_algorithm.cc"),
+    ("table_layout", "table_section", "core/layout/table/table_layout_algorithm.cc:1251,1341"),
+    ("table_layout", "table_row", "core/layout/block_node.cc:161-166"),
+    ("table_row", "layout_algo_block", "core/layout/table/table_row_layout_algorithm.cc:139"),
+    ("table_section", "layout_algo_block", "core/layout/table/table_section_layout_algorithm.cc:50"),
 ];
 
 /// Names in `crates/layout` that match the adapter patterns but name a
@@ -2859,7 +2864,7 @@ fn declared_under_cfg_test(file: &Path) -> bool {
 ///     `*Collaborators` or `Production*` names beyond
 ///     `LAYOUT_ADAPTER_NAME_ALLOWANCES`, and no `adapter` module;
 /// (c) every package under `crates/layout` is the facade, `layout_base`, a
-///     `layout_algo_*` algorithm, a `LAYOUT_QUERIES` service or a `LAYOUT_SHARED_ROOTS` value
+///     Layout algorithm, a `LAYOUT_QUERIES` service or a `LAYOUT_SHARED_ROOTS` value
 ///     root. Production edges: the shared roots name only each other,
 ///     `layout_base` names only the shared roots, an algorithm names
 ///     `layout_base`, the shared roots and only the `LAYOUT_ALGO_EDGES`
@@ -2883,7 +2888,8 @@ fn layout_three_doors() {
         "crates/layout has no `layout` facade package"
     );
     let layout_engine = engine_packages("Layout");
-    let is_algo = |name: &str| name.starts_with("layout_algo_");
+    let is_algo = |name: &str| name.starts_with("layout_algo_")
+        || matches!(name, "table_layout" | "table_row" | "table_section");
     let is_query = |name: &str| LAYOUT_QUERIES.contains(&name);
     let is_internal = |name: &str| name == LAYOUT_BASE || is_algo(name) || is_query(name);
 
@@ -2892,7 +2898,7 @@ fn layout_three_doors() {
         let name = name.as_str();
         if name != LAYOUT_FACADE && !is_internal(name) && !LAYOUT_SHARED_ROOTS.contains(&name) {
             violations.push(format!(
-                "{name}: neither the facade, layout_base, a layout_algo_* package, a query nor a shared root"
+                "{name}: neither the facade, layout_base, an algorithm, a query nor a shared root"
             ));
         }
         if (name == LAYOUT_FACADE || is_internal(name)) && !layout_engine.contains(&name) {
@@ -2905,6 +2911,9 @@ fn layout_three_doors() {
         if from == LAYOUT_FACADE {
             for dep in production_path_deps(dir).1 {
                 if let Some(name) = family.get(&dep) {
+                    if matches!(name.as_str(), "table_row" | "table_section") {
+                        violations.push(format!("layout -> {name}: use the table_layout branch exports"));
+                    }
                     if matches!(name.as_str(), "layout_algo_svg_text" | "layout_algo_svg_text_attributes") {
                         violations.push(format!("layout -> {name}: use the layout_algo_svg branch exports"));
                     }

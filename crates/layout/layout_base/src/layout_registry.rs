@@ -22,6 +22,19 @@ pub struct LayoutRegistry {
 // the undefined link-time declaration is gone.
 
 impl LayoutRegistry {
+    // The concrete table object casts used during sizing must agree with
+    // the factory that constructed those objects, even for hand-built registries.
+    pub(crate) fn validate_table(&self) {
+        match (&self.algorithms.table, &self.objects.table) {
+            (None, None) => {}
+            (Some(table), Some(objects)) if std::ptr::addr_eq(
+                std::sync::Arc::as_ptr(table),
+                std::sync::Arc::as_ptr(objects),
+            ) => {}
+            _ => panic!("table algorithms and objects must share the same engine"),
+        }
+    }
+
     /// Restore the document-wide boundary indices after a targeted subtree
     /// replacement. Chromium keeps the same live LayoutObject graph here; the
     /// extracted immutable boundary mirrors that identity in this cache.

@@ -132,9 +132,9 @@ impl LayoutInputNode {
     // cpp: layoutng/internal/layout_input_node.h:117,123-127
     // IsEmptyTableSection, TableColumnSpan, TableCellColspan and
     // TableCellRowspan cast to the LayoutTable* objects of
-    // core/layout/table/. Only the table package calls them, as the free
-    // functions `LayoutInputNode*FromTable` in its layout_table_section,
-    // layout_table_column and layout_table_cell modules.
+    // core/layout/table/. The concrete casts live in table_layout's
+    // section, column and cell modules. Shared cell constraint setup
+    // asks the installed object engine for ColSpan.
 
     // cpp: layoutng/internal/layout_input_node.h:218
     // The body is owned by //src/layoutng_custom/custom_layout_child.cc.

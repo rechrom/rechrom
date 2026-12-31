@@ -3064,7 +3064,6 @@ dependencies = [
  "layout_algo_out_of_flow",
  "layout_algo_replaced",
  "layout_algo_svg",
- "layout_algo_table",
  "layout_base",
  "layout_geometry",
  "layout_style",
@@ -3072,6 +3071,7 @@ dependencies = [
  "memory_allocator",
  "paint_input_types",
  "scroll_snap",
+ "table_layout",
 ]
 
 [[package]]
@@ -3241,26 +3241,6 @@ dependencies = [
  "browser_tracing",
  "foundation",
  "layout_base",
-]
-
-[[package]]
-name = "layout_algo_table"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
- "cssom",
- "dom",
- "dom_values",
- "foundation",
- "gfx",
- "html_parser",
- "layout_algo_block",
- "layout_algo_replaced",
- "layout_base",
- "layout_geometry",
- "layout_style",
- "style",
- "style_values",
 ]
 
 [[package]]
@@ -6145,6 +6125,48 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.6",
+]
+
+[[package]]
+name = "table_layout"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "cssom",
+ "dom",
+ "dom_values",
+ "foundation",
+ "gfx",
+ "html_parser",
+ "layout_algo_replaced",
+ "layout_base",
+ "layout_geometry",
+ "layout_style",
+ "style",
+ "style_values",
+ "table_row",
+ "table_section",
+]
+
+[[package]]
+name = "table_row"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "layout_algo_block",
+ "layout_base",
+ "layout_geometry",
+ "style_values",
+]
+
+[[package]]
+name = "table_section"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "layout_algo_block",
+ "layout_base",
+ "layout_geometry",
 ]
 
 [[package]]

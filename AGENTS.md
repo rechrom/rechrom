@@ -723,7 +723,8 @@ explicitly by topic, never as whole packages or `internal` modules. Outside
 topics (`layout::testing` in tests), and no production manifest depends on
 `layout_base`, a query package or an algorithm package. Inside, the shared roots and
 `layout_base` name only shared roots; an algorithm names `layout_base`, the
-shared roots and the cited algorithm edges (multicol → block, table → block,
+shared roots and the cited algorithm edges (multicol → block,
+`table_layout` → `table_row` and `table_section`, both children → block,
 SVG → text attributes and text layout). A query package such as `intersection_geometry` reads
 `layout_base` and shared roots. Only the facade selects its implementation.
 No internal package names the facade.
@@ -735,8 +736,9 @@ service or a documented upward facet, marked `// Kept:`. `tools/crate_ladder`
 applied by the base crate `layout_base` (attach, style binding) → invalidation
 (LayoutObject dirty bits and their container-chain walks) → cache reuse
 (LayoutBox::CachedLayoutResult) → algorithms
-(`layout_algo_block`, `_inline`, `_flex`, `_grid`, `_table`, `_multicol`,
-`_float`, `_out_of_flow`, `_replaced`, `_svg`, `_forms`, `_list`) →
+(`layout_algo_block`, `_inline`, `_flex`, `_grid`, `_multicol`,
+`_float`, `_out_of_flow`, `_replaced`, `_svg`, `_forms`, `_list`,
+`table_layout`, `table_row`, `table_section`) →
 the resident fragment tree (base modules of `layout_base`;
 published to Paint and Interaction through `layout::result`) →
 publication. Invalidation, reuse and publication are base modules
@@ -766,7 +768,14 @@ internal.
   from the current tree and borrows the observation's rectangle cache.
   Query services have no slot in `LayoutAlgorithmSet`.
 - Algorithm packages stay separate crates. Most register their slots
-  through one function taking the mutable registry. `LayoutOptions.svg`
+  through one function taking the mutable registry. Under `crates/layout/table/`,
+  `table_layout` supplies `TableLayoutEngine::new(row, section)`. The host
+  passes this engine in `LayoutOptions.table`. Its object and algorithm slots
+  share one instance. BlockNode borrows each child from that instance on
+  dispatch. All three algorithms implement both Layout and Measure. Table
+  measures cells directly. Blink marks intrinsic row and section sizing
+  unreachable. The common cell constraints live in `layout_base`.
+  `LayoutOptions.svg`
   accepts a live `Arc<dyn ISvgLayoutEngine>`. Under `crates/layout/svg/`,
   `layout_algo_svg` exposes `SvgLayoutEngine::new(paths, attributes, text)`
   and the two text packages through the Layout facade. The embedding

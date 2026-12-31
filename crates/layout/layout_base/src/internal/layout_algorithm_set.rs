@@ -109,7 +109,7 @@ pub type InlineAlgorithm = dyn IInlineFormattingEngine;
 
 pub(super) fn validate_algorithm(slot: &str, owner: &str, root_trace: Option<&str>) {
     assert!(
-        owner.starts_with("layout_algo_"),
+        super::algorithm_entry::IsAlgorithmPackage(owner),
         "LayoutNG algorithm slot {slot} has non-package performance owner {owner:?}"
     );
     if let Some(name) = root_trace {
@@ -155,10 +155,13 @@ pub trait IInlineFormattingEngine:
     fn GetOffsetMapping(&self, block: *mut LayoutBlockFlow) -> *const OffsetMapping;
 }
 
-// Kept: TableNode sizing and TableRowLayoutAlgorithm cell finalization.
+// Kept: TableNode sizing, table objects and the algorithms dispatched by BlockNode.
 pub trait ITableLayoutEngine:
     for<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>
+    + super::layout_object_factory_set::ITableLayoutObjectEngine
 {
+    fn Row(&self) -> &BlockAlgorithm;
+    fn Section(&self) -> &BlockAlgorithm;
     fn InlineSize(
         &self,
         node: &TableNode,
@@ -263,8 +266,6 @@ pub struct LayoutAlgorithmSet {
     pub inline: Option<Arc<InlineAlgorithm>>,
     pub flex: Option<Arc<BlockAlgorithm>>,
     pub table: Option<Arc<dyn ITableLayoutEngine>>,
-    pub table_row: Option<Arc<BlockAlgorithm>>,
-    pub table_section: Option<Arc<BlockAlgorithm>>,
     pub custom: Option<Arc<BlockAlgorithm>>,
     pub mathml: Option<Arc<dyn IMathMLLayoutEngine>>,
     pub grid: Option<Arc<BlockAlgorithm>>,
@@ -323,8 +324,8 @@ impl LayoutAlgorithmSet {
                     .as_deref()
                     .map(|engine| engine as &BlockAlgorithm),
             ),
-            ("table_row", self.table_row.as_deref()),
-            ("table_section", self.table_section.as_deref()),
+            ("table_row", self.table.as_deref().map(|table| table.Row())),
+            ("table_section", self.table.as_deref().map(|table| table.Section())),
             ("custom", self.custom.as_deref()),
             (
                 "mathml",
@@ -410,7 +411,7 @@ mod tests {
         let mut algorithms = LayoutAlgorithmSet::default();
         algorithms.custom = Some(Arc::new(TestAlgorithm(
             "layout_algo_custom",
-            Some("layout_algo_block.RootLayout"),
+            Some("layout_algo_foreign_test.RootLayout"),
         )));
         algorithms.validate_performance_ownership();
     }
