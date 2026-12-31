@@ -2026,11 +2026,11 @@ fn gradient_shader(
         command::PaintShaderKind::kRadialGradient => {
             if let Some(radius_y) = shader.radius_y {
                 if shader.radius > 0. && (radius_y - shader.radius).abs() > 1e-9 {
+                    // blink/renderer/platform/graphics/gradient.cc:445-454.
+                    // Scale about the gradient center in tile-local space,
+                    // before the tile's placement or any authored transform.
                     let center = point(shader.center);
-                    let mut ellipse = SkMatrix::Translate(center.fX, center.fY);
-                    ellipse.postConcat(&SkMatrix::Scale(1., (radius_y / shader.radius) as f32));
-                    ellipse.postConcat(&SkMatrix::Translate(-center.fX, -center.fY));
-                    matrix.postConcat(&ellipse);
+                    matrix.preScalePivot(1., (radius_y / shader.radius) as f32, center.fX, center.fY);
                 }
             }
             skia::include::effects::SkGradient::TwoPointConicalGradient(
