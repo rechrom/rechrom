@@ -193,6 +193,7 @@ const ENGINES: &[Engine] = &[
         facades: &["layout"],
         internals: &[
             "layout_base",
+            "intersection_geometry",
             "layout_algo_block",
             "layout_algo_inline",
             "layout_algo_flex",
@@ -2753,6 +2754,10 @@ const LAYOUT_TOPICS: &[&str] = &["registry", "mutation", "lifecycle", "result", 
 const LAYOUT_FACADE: &str = "layout";
 const LAYOUT_BASE: &str = "layout_base";
 
+/// Synchronous readers of resident layout. These services have no
+/// Measure/Layout slot and cannot depend on concrete layout algorithms.
+const LAYOUT_QUERIES: &[&str] = &["intersection_geometry"];
+
 /// The value roots under `crates/layout` any engine may name.
 const LAYOUT_SHARED_ROOTS: &[&str] = &["layout_geometry", "layout_style", "layout_style_paint", "paint_input_types"];
 
@@ -2847,19 +2852,20 @@ fn declared_under_cfg_test(file: &Path) -> bool {
 ///     from test code (the rules of `paint_three_doors`; a module its parent
 ///     declares under `#[cfg(test)]` is test code, and a test may link the
 ///     facade with `use layout as _;`). No outside manifest has a production
-///     edge (normal or build dependency) to `layout_base` or an algorithm
+///     edge (normal or build dependency) to `layout_base`, a query or an algorithm
 ///     package; dev-dependencies are exempt, as in
 ///     `crates/layout/layout/tests/dependency_boundary.rs`;
 /// (b) `crates/layout` declares no adapter layer: no `*Backend`, `*Adapter`,
 ///     `*Collaborators` or `Production*` names beyond
 ///     `LAYOUT_ADAPTER_NAME_ALLOWANCES`, and no `adapter` module;
 /// (c) every package under `crates/layout` is the facade, `layout_base`, a
-///     `layout_algo_*` algorithm package or a `LAYOUT_SHARED_ROOTS` value
+///     `layout_algo_*` algorithm, a `LAYOUT_QUERIES` service or a `LAYOUT_SHARED_ROOTS` value
 ///     root. Production edges: the shared roots name only each other,
 ///     `layout_base` names only the shared roots, an algorithm names
 ///     `layout_base`, the shared roots and only the `LAYOUT_ALGO_EDGES`
-///     algorithms, and none of them names the facade; an algorithm's other
-///     production dependencies are ladder roots.
+///     algorithms. Queries can read base and shared roots, never concrete
+///     algorithms or other queries. Only the facade assembles them. Other
+///     dependencies of algorithms and queries must be ladder roots.
 #[test]
 fn layout_three_doors() {
     let family_root = normalize(&root().join("crates/layout"));
@@ -2878,14 +2884,15 @@ fn layout_three_doors() {
     );
     let layout_engine = engine_packages("Layout");
     let is_algo = |name: &str| name.starts_with("layout_algo_");
-    let is_internal = |name: &str| name == LAYOUT_BASE || is_algo(name);
+    let is_query = |name: &str| LAYOUT_QUERIES.contains(&name);
+    let is_internal = |name: &str| name == LAYOUT_BASE || is_algo(name) || is_query(name);
 
     // (c) Classification and production edges inside the family.
     for name in family.values() {
         let name = name.as_str();
         if name != LAYOUT_FACADE && !is_internal(name) && !LAYOUT_SHARED_ROOTS.contains(&name) {
             violations.push(format!(
-                "{name}: neither the facade, layout_base, a layout_algo_* package nor a LAYOUT_SHARED_ROOTS root"
+                "{name}: neither the facade, layout_base, a layout_algo_* package, a query nor a shared root"
             ));
         }
         if (name == LAYOUT_FACADE || is_internal(name)) && !layout_engine.contains(&name) {
@@ -2907,11 +2914,11 @@ fn layout_three_doors() {
         }
         for dep in production_path_deps(dir).1 {
             let Some(to) = family.get(&dep) else {
-                // Outside the family, an algorithm names only ladder roots.
+                // Outside the family, algorithms and queries name only ladder roots.
                 let to = production_path_deps(&dep).0.unwrap_or_else(|| dep.display().to_string());
-                if is_algo(from) && !matches!(tiers.get(to.as_str()), Some(Tier::Root(_))) {
+                if (is_algo(from) || is_query(from)) && !matches!(tiers.get(to.as_str()), Some(Tier::Root(_))) {
                     violations.push(format!(
-                        "{from} -> {to}: an algorithm package depends only on layout_base and value roots"
+                        "{from} -> {to}: algorithms and queries may only name ladder roots outside Layout"
                     ));
                 }
                 continue;
@@ -2921,6 +2928,8 @@ fn layout_three_doors() {
                 false
             } else if LAYOUT_SHARED_ROOTS.contains(&from) || from == LAYOUT_BASE {
                 LAYOUT_SHARED_ROOTS.contains(&to)
+            } else if is_query(from) {
+                to == LAYOUT_BASE || LAYOUT_SHARED_ROOTS.contains(&to)
             } else if is_algo(from) {
                 if to == LAYOUT_BASE || LAYOUT_SHARED_ROOTS.contains(&to) {
                     true
@@ -2936,7 +2945,7 @@ fn layout_three_doors() {
             if !ok {
                 violations.push(format!(
                     "{from} -> {to}: shared roots and layout_base name only shared roots; an algorithm names \
-                     layout_base, the shared roots and only the LAYOUT_ALGO_EDGES algorithms; none names the \
+                     layout_base, shared roots and LAYOUT_ALGO_EDGES. Queries name only layout_base and shared roots. No internal package names the \
                      facade"
                 ));
             }

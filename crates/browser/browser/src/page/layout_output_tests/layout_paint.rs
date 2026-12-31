@@ -37,8 +37,7 @@ impl Probe {
         );
         let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
             paint: Some(Arc::new(paint)),
-            svg: None,
-            geometry: Default::default(),
+            ..Default::default()
         });
         let mut rendering = styled_engines();
         rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
@@ -324,8 +323,7 @@ fn omitting_publication_keeps_layout_clean_geometry_across_documents() {
         let context = crate::BrowserContext::with_script_provider(None);
         let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
             paint: None,
-            svg: None,
-            geometry: Default::default(),
+            ..Default::default()
         });
         assert!(registry.paint.is_none());
         let mut rendering = styled_engines();

@@ -756,10 +756,13 @@ impl LayoutEngine {
         let _scope = self.NativeScrollPassScope();
         scrollbar.ConvertContainingFramePointToScrollbar(point)
     }
+    /// ScrollMut and ListBoxSelectType::ScrollToOptionTask must borrow the
+    /// same service, including when the host omitted interactive scrolling.
     pub fn NativeScrollSource(&mut self, id: u64) -> Option<NativeScrollSource<'_>> {
-        self.NativeScrollSourceInFrame(id, NativeScrollFrameGeometry::default())
+        let (engine, pass) = self.ScrollEngineMut()?;
+        engine.NativeScrollSource(pass, id)
     }
-    pub(crate) fn NativeScrollSourceInFrame(
+    pub(super) fn NativeScrollSourceInFrame(
         &mut self,
         id: u64,
         frame: NativeScrollFrameGeometry,

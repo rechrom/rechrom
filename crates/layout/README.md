@@ -313,13 +313,21 @@ old `layoutng_*` source-package names at the repository boundary.
   LayoutObject regular/first-line fallback validity admission is likewise owned
   by `layout_object_font_validity.rs`, giving stale-font cache misses a
   reuse-qualified sampling frame without per-object trace events.
-- `layout_base/src/engine/` holds the core `LayoutEngine`'s method families,
+- `layout_base/src/layout_engine/engine/` holds the core `LayoutEngine`'s method families,
   one directory per family (`scroll`, `pointer`, `selection`, `form_control`,
   `observers`, `frame_view`, `event_registry`, `hit_test`), matching the
   facade's `layout::queries::<family>` views and `LayoutMutation` family
   variants. The module is a child of `layout_engine`, re-exported as
   `layout_base::engine`, so the families keep the engine's private state;
   files that extend `LayoutNode` are declared from `layout_output.rs`.
+- [`intersection_geometry`](intersection_geometry/src/lib.rs) implements the
+  observer query on the borrowed tree. Its flat modules cover
+  [bounds](intersection_geometry/src/bounds.rs),
+  [clipping](intersection_geometry/src/clip.rs),
+  [observation](intersection_geometry/src/observer.rs) and
+  [scroll thresholds](intersection_geometry/src/scroll.rs).
+  Its contract and call scopes live in `layout_base/src/layout_engine/queries.rs`.
+  Query packages depend only on the base and shared roots.
 - `layout_algo_*` owns concrete formatting and replaced-content algorithms.
   Shared page/column breaking policy is a base library in
   `layout_base/src/fragmentation/` (its control data, `BreakAppeal` and
@@ -1089,14 +1097,31 @@ destruction, including when another document has installed a nested scope.
 Anonymous block construction uses the parent’s set. The dispatch path
 borrows engine instances without cloning an `Arc` per node or virtual call.
 
-The full registry installs all four query engines. A selective registry can
-install them independently. `LayoutRead` lends the current tree and completed
-geometry. `LayoutWrite` lends exclusive access for mutations and scroll sources.
-Direct queries and published geometry use the same document's engines.
-Omitting them leaves the resident tree, viewport dimensions, CSS scroll offsets,
-anchoring, sticky constraints and SVG paint resource resolution available.
-Input queries return empty results when their engine is absent. An intersection
-request without an engine returns `RequiredIntersectionMechanism::LayoutGeometry`.
+`LayoutOptions` selects the four query services independently. Its default
+supplies all four. `CreateLayoutRegistry` moves each instance into its slot
+once, including when the embedding selects `None`. A bare `LayoutRegistry`
+starts with all four absent. To omit all queries while keeping the formatting
+algorithms and publication, set the four fields explicitly.
+
+```rust
+let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
+    pointer: None,
+    selection: None,
+    scroll: None,
+    intersection: None,
+    ..Default::default()
+});
+```
+
+`LayoutRead` lends the current tree, zoom and completed geometry.
+`LayoutWrite` lends exclusive access for mutations and scroll sources.
+Live and published queries consult the same services, including mouse
+target lookup and descendant bounds. Omitting them leaves the resident
+tree, viewport dimensions, CSS scroll offsets, anchoring, sticky constraints
+and SVG paint resource resolution available. Input queries return empty
+results when their service is absent. A missing intersection service
+returns `RequiredIntersectionMechanism::LayoutGeometry`. See the
+[query ownership and validation report](../../docs/logs/architecture/layout-queries.md).
 
 The active layout pass borrows algorithms for recursive dispatch. Outside a
 pass, inline editing and MathML paint follow the owning LayoutView's frozen
@@ -1185,8 +1210,7 @@ let paint = LayoutPaintEngine::new(
 );
 let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
     paint: Some(Arc::new(paint)),
-    svg: None,
-    geometry: Default::default(),
+    ..Default::default()
 });
 let layout = layout::LayoutEngine::new(&registry);
 ```

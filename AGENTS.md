@@ -725,10 +725,12 @@ explicitly by topic, never as whole packages or `internal` modules. Outside
 `crates/layout` code names only those root items and the
 `layout::{registry, mutation, lifecycle, result, queries, values, object}`
 topics (`layout::testing` in tests), and no production manifest depends on
-`layout_base` or an algorithm package. Inside, the shared roots and
+`layout_base`, a query package or an algorithm package. Inside, the shared roots and
 `layout_base` name only shared roots; an algorithm names `layout_base`, the
 shared roots and the cited algorithm edges (multicol → block, table → block,
-SVG → text attributes and text layout). No internal package names the facade.
+SVG → text attributes and text layout). A query package such as `intersection_geometry` reads
+`layout_base` and shared roots. Only the facade selects its implementation.
+No internal package names the facade.
 There is no adapter layer (`*Backend`, `*Adapter`, `*Collaborators`,
 `Production*`, `adapter` modules). A trait stays only for a Blink virtual
 class or template parameter with several implementations, an embedder
@@ -762,6 +764,11 @@ internal.
   Paint data stays attached to those owners.
 - Synchronous geometry queries read the same resident fragments and must not
   materialize or cache a parallel document-wide tree.
+  `LayoutOptions` supplies the optional pointer, selection, scroll and
+  intersection services. Published geometry and live queries consult the
+  same instances. `intersection_geometry` computes observer geometry
+  from the current tree and borrows the observation's rectangle cache.
+  Query services have no slot in `LayoutAlgorithmSet`.
 - Algorithm packages stay separate crates. Most register their slots
   through one function taking the mutable registry. `LayoutOptions.svg`
   accepts a live `Arc<dyn ISvgLayoutEngine>`. Under `crates/layout/svg/`,

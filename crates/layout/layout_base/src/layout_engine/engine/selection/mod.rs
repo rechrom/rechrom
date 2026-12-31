@@ -3,6 +3,7 @@
 //! `LayoutNode`) is compiled as a child of `layout_output`. Exposed by
 //! `layout::views::selection`; commands arrive as `LayoutMutation::Selection`.
 
+pub(crate) mod queries;
 pub(crate) mod document_markers;
 pub mod editing_style;
 #[cfg(feature = "translation_in_progress")]

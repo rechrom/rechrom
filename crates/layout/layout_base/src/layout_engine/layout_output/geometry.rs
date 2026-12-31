@@ -8,6 +8,10 @@ pub trait LayoutGeometry {
     fn LayoutTables(&self) -> (&LayoutAlgorithmSet, &LayoutObjectFactorySet);
     fn LayoutZoomFactor(&self) -> f64;
     fn LogicalTreeOrder(&self, object: &LayoutObject) -> Option<u64>;
+    /// Pure geometry publishers need not provide interactive pointer queries.
+    fn PointerEngine(&self) -> Option<(&dyn ILayoutPointerEngine, LayoutRead<'_>)> {
+        None
+    }
     fn WheelScrollableAreaTraversal(
         &self,
         node: u64,
@@ -35,6 +39,9 @@ impl LayoutGeometry for LayoutEngine {
     }
     fn LayoutZoomFactor(&self) -> f64 {
         LayoutEngine::LayoutZoomFactor(self)
+    }
+    fn PointerEngine(&self) -> Option<(&dyn ILayoutPointerEngine, LayoutRead<'_>)> {
+        LayoutEngine::PointerEngine(self)
     }
     fn LogicalTreeOrder(&self, object: &LayoutObject) -> Option<u64> {
         self.boundary_cache_

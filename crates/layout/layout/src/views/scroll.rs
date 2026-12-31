@@ -211,8 +211,7 @@ impl ScrollQueries for LayoutEngine {
 impl ScrollQueriesMut for LayoutEngine {
     #[inline]
     fn NativeScrollSource(&mut self, id: u64) -> Option<NativeScrollSource<'_>> {
-        let (engine, pass) = self.engine.ScrollEngineMut()?;
-        engine.NativeScrollSource(pass, id)
+        self.engine.NativeScrollSource(id)
     }
     #[inline]
     fn NativeUserScrollSource<'b>(

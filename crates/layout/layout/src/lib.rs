@@ -56,8 +56,9 @@ pub mod registry {
         ILayoutPointerEngine, LayoutPointerEngine,
         ILayoutSelectionEngine, LayoutSelectionEngine,
         ILayoutScrollEngine, LayoutScrollEngine,
-        ILayoutIntersectionEngine, LayoutIntersectionEngine,
+        ILayoutIntersectionEngine,
     };
+    pub use intersection_geometry::LayoutIntersectionEngine;
     pub use layout_base::layout_engine::{
         ILayoutPaintEngine, LayoutPaintEngine, LayoutPaintPass,
         ILayoutPublicationEngine, LayoutPublicationEngine, LayoutPublication,
@@ -530,6 +531,12 @@ pub mod testing {
 /// so Layout can use them without depending on the paint implementation.
 #[derive(Clone)]
 pub struct LayoutOptions {
+    /// Each query service is optional. Omission leaves the resident tree
+    /// available for geometry and does not install a fallback implementation.
+    pub pointer: Option<std::sync::Arc<dyn registry::ILayoutPointerEngine>>,
+    pub selection: Option<std::sync::Arc<dyn registry::ILayoutSelectionEngine>>,
+    pub scroll: Option<std::sync::Arc<dyn registry::ILayoutScrollEngine>>,
+    pub intersection: Option<std::sync::Arc<dyn registry::ILayoutIntersectionEngine>>,
     /// None leaves only geometry. The default includes PrePaint publication.
     pub paint: Option<std::sync::Arc<dyn registry::ILayoutPaintEngine>>,
     /// An assembled SVG engine. None leaves the SVG object slot absent.
@@ -541,6 +548,10 @@ pub struct LayoutOptions {
 impl Default for LayoutOptions {
     fn default() -> Self {
         Self {
+            pointer: Some(std::sync::Arc::new(registry::LayoutPointerEngine)),
+            selection: Some(std::sync::Arc::new(registry::LayoutSelectionEngine)),
+            scroll: Some(std::sync::Arc::new(registry::LayoutScrollEngine)),
+            intersection: Some(std::sync::Arc::new(registry::LayoutIntersectionEngine)),
             paint: Some(std::sync::Arc::new(registry::LayoutPaintEngine::default())),
             svg: None,
             geometry: Default::default(),
@@ -575,10 +586,10 @@ impl Default for LayoutOptions {
 /// leases. The selected paint engine supplies the PrePaint work.
 pub fn CreateLayoutRegistry(options: LayoutOptions) -> LayoutRegistry {
     let mut registry = LayoutRegistry {
-        pointer: Some(std::sync::Arc::new(registry::LayoutPointerEngine)),
-        selection: Some(std::sync::Arc::new(registry::LayoutSelectionEngine)),
-        scroll: Some(std::sync::Arc::new(registry::LayoutScrollEngine)),
-        intersection: Some(std::sync::Arc::new(registry::LayoutIntersectionEngine)),
+        pointer: options.pointer,
+        selection: options.selection,
+        scroll: options.scroll,
+        intersection: options.intersection,
         paint: options.paint,
         ..Default::default()
     };

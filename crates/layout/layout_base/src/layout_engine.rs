@@ -46,7 +46,6 @@ pub use document_lease::{
 // state; the crate root re-exports it as `crate::engine`.
 pub mod engine;
 pub use self::engine::form_control::input_control_platform::FormControlMutation;
-pub use self::engine::observers::intersection_observer_geometry::NativeIntersectionRoot;
 pub use self::engine::scroll::scroll_anchor_suppression::SuppressScrollAnchorScope;
 pub use self::engine::selection::document_markers::DocumentMarkerInvalidationType;
 
@@ -87,14 +86,11 @@ pub enum LayoutEngineError {
     RuntimeError(&'static str),
 }
 
-mod layout_query_engines;
-pub use layout_query_engines::{
-    LayoutRead, LayoutWrite,
-    ILayoutPointerEngine, LayoutPointerEngine,
-    ILayoutSelectionEngine, LayoutSelectionEngine,
-    ILayoutScrollEngine, LayoutScrollEngine,
-    ILayoutIntersectionEngine, LayoutIntersectionEngine,
-};
+mod queries;
+pub use queries::{ILayoutIntersectionEngine, LayoutRead, LayoutWrite, NativeIntersectionRoot};
+pub use engine::pointer::queries::{ILayoutPointerEngine, LayoutPointerEngine};
+pub use engine::selection::queries::{ILayoutSelectionEngine, LayoutSelectionEngine};
+pub use engine::scroll::queries::{ILayoutScrollEngine, LayoutScrollEngine};
 mod paint;
 pub use paint::{
     ILayoutPaintEngine, LayoutPaintEngine, LayoutPaintPass,

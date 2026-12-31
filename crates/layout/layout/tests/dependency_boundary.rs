@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 const INTERNAL: &[&str] = &[
     "layout_base",
     "layout_algo_",
+    "intersection_geometry",
 ];
 
 /// Manifests outside `crates/layout` temporarily allowed to name a Layout

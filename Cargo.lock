@@ -2580,6 +2580,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "intersection_geometry"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "gfx",
+ "intersection_observer",
+ "layout_base",
+ "layout_geometry",
+]
+
+[[package]]
 name = "intersection_observer"
 version = "0.0.1"
 dependencies = [
@@ -2822,6 +2833,7 @@ dependencies = [
  "foundation",
  "gfx",
  "image_resource",
+ "intersection_geometry",
  "intersection_observer",
  "layout_algo_block",
  "layout_algo_flex",

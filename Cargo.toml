@@ -25,6 +25,7 @@ members = [
     "crates/layout/layout_style",
     "crates/layout/paint_input_types",
     "crates/layout/layout_base",
+    "crates/layout/intersection_geometry",
     "crates/layout/layout",
     "crates/layout/layout_algo_block",
     "crates/layout/layout_algo_multicol",
