@@ -122,9 +122,6 @@ impl ResourceLoader {
             }
         }
         let failed = shared.status == ResourceLoadStatus::kFailed;
-        let response_facts = shared.result.response.as_ref().map(|response| {
-            (u16::try_from(response.status_code).unwrap_or(0), response.mime_type.to_string(), shared.body.len() as u64)
-        });
         drop(shared);
         if failed {
             self.RemoveFetcherMembership();
@@ -511,7 +508,21 @@ impl ResourceLoader {
     }
 
     pub fn Cancel(&mut self) {
-        self.cancelled = true;
+        // Resource::AllClientsAndObserversRemoved (resource.cc:788-807)
+        // and ResourceLoader::CancelTimerFired (resource_loader.cc:478-493).
+        // A standalone operation has no fetcher to retire it. Shared loads
+        // stay with the fetcher and other clients when this handle leaves.
+        if !matches!(
+            self.Status(),
+            ResourceLoadStatus::kLoading | ResourceLoadStatus::kNotStarted
+        ) {
+            return;
+        }
+        if Rc::strong_count(&self.shared) == 1 {
+            Self::CancelShared(&self.shared);
+        } else {
+            self.cancelled = true;
+        }
     }
 }
 

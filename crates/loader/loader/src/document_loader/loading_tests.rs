@@ -102,6 +102,7 @@ fn resource_failure_and_cancellation_are_terminal_without_repolling_backend() {
     let (backend, drops) = backend(Err(io::Error::other("network failure")), 0);
     let mut resource = ResourceLoader::Start(&mut *backend.borrow_mut(), &URLRequest::default());
     assert!(resource.Poll());
+    resource.Cancel();
     assert_eq!(resource.Status(), ResourceLoadStatus::kFailed);
     assert_eq!(resource.TakeResult().error, "network failure");
     assert!(resource.Poll());

@@ -1066,7 +1066,11 @@ mod tests {
             ..Default::default()
         };
         let mut first = engine.Start(request.clone());
-        let mut second = engine.Start(request);
+        let mut second = engine.Start(request.clone());
+        let mut withdrawn = engine.Start(request);
+        withdrawn.Cancel();
+        assert_eq!(withdrawn.Status(), crate::ResourceLoadStatus::kCancelled);
+        assert!(withdrawn.TakeResult().error.contains("cancelled"));
 
         assert_eq!(requests.borrow().len(), 1);
         assert!(first.Poll());
