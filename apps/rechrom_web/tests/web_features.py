@@ -72,7 +72,11 @@ def check(
         for interface in ("ImageData", "ImageBitmap", "ImageBitmapRenderingContext", "OffscreenCanvas"):
             expect(interface, f"idlInterface({interface},".encode(), canvas)
         expect("bitmap factory", b"idlOperation(globalThis, 'createImageBitmap',", canvas)
-        expect("canvas encoder", b"canvas_async_blob_creator.rs", canvas)
+        expect("HTML canvas export", b"idlMethod(P,'HTMLCanvasElement','toDataURL',", canvas)
+        expect("host canvas encoder", b"\x06images\x0bencode_rgba", canvas)
+        if canvas and not builtin_images:
+            for marker in (b"png-0.18", b"jpeg/encoder", b"image-webp-"):
+                expect("built-in canvas encoder", marker, False)
     # Probe decoder-specific paths only.
     builtin = images and builtin_images
     expect("bitmap decoder", b"image_decoders/src/skia_image_decoder.rs", builtin)
@@ -82,7 +86,10 @@ def check(
     expect("PNG decoder", b"/src/decoder/unfiltering_buffer.rs", builtin)
     expect("GIF decoder", b"/src/codecs/gif.rs", builtin)
     expect("WebP decoder", b"/src/codecs/webp/decoder.rs", builtin)
-    expect("JPEG decoder", b"zune-jpeg/src", builtin)
+    # WebImageProvider also reads JPEG headers for orientation and supported
+    # sizes. Only the built-in decoder reconstructs minimum coded units.
+    expect("JPEG headers", b"zune-jpeg/src/headers.rs", images)
+    expect("JPEG pixel decoder", b"zune-jpeg/src/mcu.rs", builtin)
     expect("host image decoder", b"\x06images\x09copy_rgba", images and not builtin)
     expect("built-in AVIF decoder", b"container and decoded alpha presence disagree", builtin)
     expect("shared AV1 decoder", b"rav1d/src", builtin)

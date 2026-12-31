@@ -40,6 +40,40 @@ extern "C" {
     // Frame duration in microseconds, negative on failure.
     fn copy_rgba(index: usize, pixels: *mut u8, len: usize) -> f64;
     fn discard();
+    // Signed length. A negative length indicates host fallback to PNG.
+    fn encode_rgba(
+        width: u32, height: u32, ptr: *const u8, len: usize, premultiplied: bool,
+        mime: *const u8, mime_len: usize, quality: f64,
+    ) -> i32;
+    fn take_encoded(ptr: *mut u8, len: usize) -> bool;
+}
+
+/// The port belongs to the calling Wasm worker. The codec retains just
+/// one result until we have allocated the exact output buffer in Wasm.
+pub fn encode_canvas(
+    image: &canvas::canvas_pattern::Canvas2DImage,
+    mime: &'static str,
+    quality: f64,
+) -> Option<(&'static str, Vec<u8>)> {
+    use canvas::canvas_pattern::Canvas2DImageAlpha;
+    let len = unsafe {
+        encode_rgba(
+            image.width, image.height, image.pixels.as_ptr(), image.pixels.len(),
+            image.alpha == Canvas2DImageAlpha::Premultiplied,
+            mime.as_ptr(), mime.len(), quality,
+        )
+    };
+    if len == 0 {
+        return None;
+    }
+    let mut out = Vec::new();
+    if out.try_reserve_exact(len.unsigned_abs() as usize).is_err() {
+        unsafe { take_encoded(std::ptr::null_mut(), 0) };
+        return None;
+    }
+    out.resize(len.unsigned_abs() as usize, 0);
+    unsafe { take_encoded(out.as_mut_ptr(), out.len()) }
+        .then_some((if len < 0 { "image/png" } else { mime }, out))
 }
 
 pub struct WebImageProvider;

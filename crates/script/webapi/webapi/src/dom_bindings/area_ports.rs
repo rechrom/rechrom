@@ -441,6 +441,34 @@ fn RemoveAllEventListenersRecursively(owner: &Rc<RefCell<DOM>>, listeners: &List
 }
 
 impl webapi_canvas::bindings::CanvasRenderingContextFactories for DOMJavaScriptBindings {
+    fn Encoder(&self) -> Option<::canvas::canvas_async_blob_creator::CanvasEncoder> {
+        self.features().modules().canvas_encoder
+    }
+
+    fn DataURL(&self, bytes: &[u8], mime: &str) -> String {
+        webapi_fetch::file_reader::ToDataURL(bytes, mime)
+    }
+
+    // html_canvas_element.cc:1423-1457, kCanvasBlobSerialization.
+    fn PostBlob(&self, callback: JavaScriptFunction, export: webapi_canvas::bindings::CanvasExport) {
+        let owner = Rc::downgrade(&self.native_store);
+        self.window_store.PostWindowTask(Box::new(move |runtime| {
+            use webapi_canvas::CanvasStore;
+            let Some(store) = owner.upgrade() else { return };
+            let blob = match export.Encode() {
+                Some((mime, bytes)) => store.CreateBlob(bytes.into(), mime),
+                None => HostValue::Null(javascript::javascript_runtime::JavaScriptNull),
+            };
+            let result = runtime.CallValue(&HostValue::JavaScriptFunction(callback), &HostValue::default(), &[blob]);
+            if let Some(thrown) = result.thrown {
+                runtime.ReportException(&thrown);
+            } else if let Some(exception) = result.exception {
+                let error = runtime.NewError(exception.kind, &exception.message);
+                runtime.ReportException(&error);
+            }
+        }));
+    }
+
     /// HTMLCanvasElement::GetCanvasRenderingContext: built-in factories
     /// first, then any additional contexts registered by the embedder.
     fn GetContext(

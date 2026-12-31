@@ -435,7 +435,15 @@ selection. Use the corresponding `--no-...` option to omit a module.
 | `--image-bitmap` | ImageBitmap, createImageBitmap, bitmaprenderer and bitmap transfer | |
 | `--canvas-2d` | 2D drawing, Path2D, gradients, patterns and TextMetrics | `--image-data` |
 | `--offscreen-canvas` | OffscreenCanvas, canvas transfer and transferToImageBitmap | `--image-bitmap` |
-| `--canvas-encoding` | OffscreenCanvas.convertToBlob with PNG, JPEG and WebP encoding | `--offscreen-canvas` |
+| `--canvas-encoding` | HTMLCanvasElement.toDataURL, toBlob and OffscreenCanvas.convertToBlob | `--offscreen-canvas` |
+
+The Web encoder uses the host's `OffscreenCanvas.convertToBlob` in the
+shared image codec Worker. This keeps the Rust PNG, JPEG and WebP encoders
+out of the standard Web binary. PNG is the fallback for unsupported MIME
+types. The host must support worker 2D canvas and blob conversion, even
+with `--no-images`. Only the calling Wasm thread waits while encoding.
+`toBlob` takes its snapshot immediately and posts a Window task for the
+encoding and callback. Native profiles keep the built-in encoder.
 
 Select both `--canvas-2d` and `--offscreen-canvas` for the offscreen 2D
 context. Removing a dependency also removes its implicit dependents.

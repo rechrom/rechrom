@@ -132,6 +132,15 @@ function imageImports() {
         info: new Uint32Array(memory.buffer, out, 5), desiredWidth, desiredHeight,
       });
     },
+    encode_rgba(width, height, ptr, length, premultiplied, mime, mimeLen, quality) {
+      return call('encode', {
+        width, height, premultiplied, type: read(mime, mimeLen), quality,
+        pixels: new Uint8ClampedArray(memory.buffer, ptr, length),
+      }) ? state[1] : 0;
+    },
+    take_encoded(ptr, length) {
+      return call('takeEncoded', { bytes: new Uint8Array(memory.buffer, ptr, length) });
+    },
     copy_rgba(index, ptr, length) {
       const bytes = new Uint8Array(memory.buffer, ptr, length);
       return call('copy', { index, bytes }) ? state[1] >>> 0 : -1;

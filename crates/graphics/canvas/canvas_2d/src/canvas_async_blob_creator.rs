@@ -67,6 +67,14 @@ fn OpaqueRGB(image: &Canvas2DImage) -> Vec<u8> {
         .collect()
 }
 
+/// A profile's encoder returns the actual MIME type. Hosts can fall back
+/// to PNG if a requested codec is unavailable.
+pub type CanvasEncoder = fn(&Canvas2DImage, &'static str, f64) -> Option<(&'static str, Vec<u8>)>;
+
+pub fn BuiltinEncoder(image: &Canvas2DImage, mime: &'static str, quality: f64) -> Option<(&'static str, Vec<u8>)> {
+    EncodeImage(image, mime, quality).map(|bytes| (mime, bytes))
+}
+
 /// CanvasAsyncBlobCreator::EncodeImage: `image` encoded as `mime_type`
 /// (already ToEncodingMimeType's) with `quality` (JPEG / WebP). The encoded
 /// bytes, or None when the encoder fails.

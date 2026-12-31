@@ -4321,6 +4321,7 @@ dependencies = [
 name = "platform_web"
 version = "0.0.1"
 dependencies = [
+ "canvas",
  "dom_values",
  "fileapi",
  "font_engine",

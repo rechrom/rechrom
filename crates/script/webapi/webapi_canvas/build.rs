@@ -132,11 +132,18 @@ fn main() {
                 native: &["transferControlToOffscreen"],
                 host: &[],
             }]),
-            ("CANVAS_ENCODING", &[Binding {
-                interface: "OffscreenCanvas",
-                native: &["convertToBlob"],
-                host: &[],
-            }]),
+            ("CANVAS_ENCODING", &[
+                Binding {
+                    interface: "HTMLCanvasElement",
+                    native: &["toDataURL", "toBlob"],
+                    host: &[],
+                },
+                Binding {
+                    interface: "OffscreenCanvas",
+                    native: &["convertToBlob"],
+                    host: &[],
+                },
+            ]),
         ],
     );
 }

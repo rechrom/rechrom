@@ -62,16 +62,21 @@ impl WebApiFeature for OffscreenCanvas {
 
 impl CanvasEncoding {
     pub const AVAILABLE: bool = CanvasModules::AVAILABLE.encoding;
-}
 
-impl WebApiFeature for CanvasEncoding {
-    fn install(self, registry: &mut WebApiRegistry) {
+    pub(super) fn install_with(registry: &mut WebApiRegistry, encoder: canvas::canvas_async_blob_creator::CanvasEncoder) {
         assert!(Self::AVAILABLE, "Canvas encoding is disabled in this build");
         if !registry.canvas_modules.encoding {
             OffscreenCanvas.install(registry);
             registry.bindings(&[], idl::CANVAS_ENCODING_BOOTSTRAP_SOURCE);
+            registry.canvas_encoder = Some(encoder);
             registry.canvas_modules.encoding = true;
         }
+    }
+}
+
+impl WebApiFeature for CanvasEncoding {
+    fn install(self, registry: &mut WebApiRegistry) {
+        Self::install_with(registry, canvas::canvas_async_blob_creator::BuiltinEncoder);
     }
 }
 

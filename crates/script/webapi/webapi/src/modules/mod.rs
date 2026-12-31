@@ -29,13 +29,24 @@ pub use worker::Worker;
 /// Individual registrations remain available for custom combinations.
 pub use foundation::WebApiModules;
 
+/// Register the same IDL with the embedding's image encoder. Keep the
+/// built-in codecs out of hosts that provide their own.
+pub struct ModulesWithEncoder(pub WebApiModules, pub canvas::canvas_async_blob_creator::CanvasEncoder);
+
 impl WebApiFeature for WebApiModules {
+    fn install(self, registry: &mut WebApiRegistry) {
+        ModulesWithEncoder(self, canvas::canvas_async_blob_creator::BuiltinEncoder).install(registry);
+    }
+}
+
+impl WebApiFeature for ModulesWithEncoder {
+    #[inline]
     fn install(self, registry: &mut WebApiRegistry) {
         // Keep the availability check outside each install call so an omitted
         // module retains neither its generated IDL nor its native factories.
         macro_rules! install {
             ($($field:ident => $module:ident),+ $(,)?) => {
-                $(if $module::AVAILABLE && self.$field {
+                $(if $module::AVAILABLE && self.0.$field {
                     $module.install(registry);
                 })+
             };
@@ -48,13 +59,15 @@ impl WebApiFeature for WebApiModules {
             image_data => ImageData,
             image_bitmap => ImageBitmap,
             offscreen_canvas => OffscreenCanvas,
-            canvas_encoding => CanvasEncoding,
             canvas_2d => Canvas2D,
             html_media => HTMLMedia,
             xpath => XPath,
             url_pattern => URLPattern,
             web_animations => WebAnimations,
             font_loading => FontLoading,
+        }
+        if CanvasEncoding::AVAILABLE && self.0.canvas_encoding {
+            CanvasEncoding::install_with(registry, self.1);
         }
     }
 }

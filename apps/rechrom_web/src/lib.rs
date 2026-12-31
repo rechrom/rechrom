@@ -87,6 +87,21 @@ fn event_strings() -> Vec<String> {
             .collect()
     })
 }
+fn web_features<const FULL: bool>(profile: Option<&std::path::Path>) -> browser_app::WebFeatures {
+    let mut features = if FULL {
+        browser_app::web_modules::full_services(profile)
+    } else {
+        browser_app::web_modules::minimal(profile)
+    };
+    let api = foundation::WEB_MODULES.api;
+    if api.canvas_encoding {
+        features.web_api.register(webapi::modules::ModulesWithEncoder(api, platform_web::encode_canvas));
+    } else {
+        features.web_api.register(api);
+    }
+    features
+}
+
 impl Browser {
     fn new(
         width: u32,
@@ -122,11 +137,8 @@ impl Browser {
         let quickjs = !host_script && option_env!("RECHROM_NO_SCRIPT").is_none();
         let minimal = option_env!("RECHROM_MINIMAL_WEB_API").is_some();
         let full = quickjs && !minimal && option_env!("RECHROM_FULL_WEB_API").is_some();
-        let features: fn(Option<&std::path::Path>) -> browser_app::WebFeatures = if full {
-            browser_app::web_modules::full
-        } else {
-            browser_app::web_modules::selected
-        };
+        let features: fn(Option<&std::path::Path>) -> browser_app::WebFeatures =
+            if full { web_features::<true> } else { web_features::<false> };
         // Guest execution is independent of the outer WebAssembly host.
         let wasm = quickjs && match option_env!("RECHROM_GUEST_WASM") {
             Some("1") => true,

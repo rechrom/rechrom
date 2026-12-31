@@ -57,7 +57,34 @@ function iconBlob(data, header) {
 self.onmessageerror = () => { throw new Error('Image Worker message failed'); };
 self.onmessage = ({ data: port }) => {
   port.onmessageerror = self.onmessageerror;
-  let decoder, frame;
+  let decoder, frame, encoded;
+
+  async function encode({ width, height, pixels, premultiplied, type, quality, state }) {
+    // ImageData requires unshared, straight-alpha pixels. Leave the
+    // immutable canvas frame in shared memory untouched.
+    const data = pixels.slice();
+    if (premultiplied) {
+      for (let i = 0; i < data.length; i += 4) {
+        const a = data[i + 3];
+        if (a === 255) continue;
+        for (let c = i; c < i + 3; ++c) data[c] = a ? Math.round(data[c] * 255 / a) : 0;
+      }
+    }
+    const surface = new OffscreenCanvas(width, height);
+    try {
+      surface.getContext('2d').putImageData(new ImageData(data, width, height), 0, 0);
+      const options = { type };
+      if (quality >= 0 && quality <= 1) options.quality = quality;
+      const blob = await surface.convertToBlob(options);
+      if (!blob.size || blob.size > 0x7fffffff || (blob.type !== type && blob.type !== 'image/png'))
+        return false;
+      encoded = new Uint8Array(await blob.arrayBuffer());
+      state[1] = blob.type === type ? encoded.length : -encoded.length;
+      return true;
+    } finally {
+      surface.width = 0;
+    }
+  }
   function discard() {
     frame?.close();
     decoder?.close();
@@ -126,7 +153,17 @@ self.onmessage = ({ data: port }) => {
     if (op === 'discard') return discard();
     let ok = false;
     try {
-      if (op === 'supports') {
+      if (op === 'encode') {
+        encoded = undefined;
+        ok = await encode(request);
+      } else if (op === 'takeEncoded') {
+        const data = encoded;
+        encoded = undefined;
+        if (data && request.bytes.length === data.length) {
+          request.bytes.set(data);
+          ok = true;
+        }
+      } else if (op === 'supports') {
         const type = aliases[request.type] ?? request.type;
         if (!backends.has(type)) backends.set(type, await backend(type));
         const selected = backends.get(type);
@@ -139,7 +176,7 @@ self.onmessage = ({ data: port }) => {
       }
     } catch {
       // A malformed image must not leave its caller asleep.
-      discard();
+      if (op !== 'encode' && op !== 'takeEncoded') discard();
     } finally {
       Atomics.store(state, 0, ok ? 1 : -1);
       Atomics.notify(state, 0, 1);
