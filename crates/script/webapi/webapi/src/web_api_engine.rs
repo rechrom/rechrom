@@ -245,10 +245,6 @@ impl WebApiEngine {
         // area's supplements of the Window store.
         let script_supplements = dom.borrow().ScriptSupplementWrapperSource();
         window.borrow_mut().SetScriptSupplementWrapper(script_supplements);
-        // The Window-owned platform objects' prototypes.
-        window
-            .borrow_mut()
-            .SetInterfacePrototypes(DOMJavaScriptBindings::InterfacePrototypeSource(&dom));
         Self::ConnectAbortTaskRunner(&dom, &window);
         // The Window's loader is the native XMLHttpRequests' ThreadableLoader;
         // its networking task hands their completions back to the Window's

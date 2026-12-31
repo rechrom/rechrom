@@ -437,9 +437,6 @@ impl DOMJavaScriptBindings {
     }
 
     pub(super) fn UsesOrdinaryHostProperties(&self, id: HostObjectId) -> bool {
-        if self.DocumentHostObjectId() == Some(id) {
-            return false;
-        }
         // Blink's ordinary IDL Node/Element wrappers use their installed
         // prototype descriptors. Collections and other exotic records still
         // require host property interception.

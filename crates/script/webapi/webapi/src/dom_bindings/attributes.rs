@@ -153,6 +153,8 @@ impl DOMJavaScriptBindings {
             // Read their own URL and origin, never a new Window's document
             // with the same local id (document.cc:5004-5009,6846-6874).
             ("Document", "URL" | "documentURI" | "domain") => return self.get(receiver, member),
+            // Document::location returns null without a frame (document.cc:1292-1297).
+            ("Document", "location") => return Self::value(HostValue::Null(JavaScriptNull)),
             ("Document", "cookie") => return Self::value(HostValue::String(String::new())),
             ("Document", "fonts") if dom::font_loading::FONT_LOADING_API => {
                 return self.DocumentFonts(receiver);

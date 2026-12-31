@@ -369,7 +369,9 @@ impl Emitter<'_> {
                 }
             }
         }
-        let _ = writeln!(out, "}}");
+        // Register the complete instance template before deriving another
+        // interface from this one (bind_gen/interface.py:4469-4474).
+        let _ = writeln!(out, "idlInstallInterface({q}, P);\n}}");
     }
 
     fn MembersJS(

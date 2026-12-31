@@ -264,9 +264,8 @@ impl WindowGlobalScope {
         window_calls::DispatchWindowObject(&self.Objects(), call)
     }
 
-    /// document.idl:37-38,95-97. Blink installs these regular attributes
-    /// on Document.prototype (idl_member_installer.cc:120-205). Only the
-    /// current Document can reach this Window's Location and CookieJar.
+    /// document.idl:37-38,94-97. Only the current Document can reach
+    /// this Window's Location and CookieJar through its IDL callbacks.
     pub fn DocumentAttribute(&self, call: &HostCall<'_>) -> Option<HostResult> {
         use webapi_bindings::wrapper_store::GeneratedCall;
         let Some(HostValue::Object(receiver)) = call.arguments.first() else {
@@ -277,6 +276,8 @@ impl WindowGlobalScope {
         }
         match GeneratedCall::Read(call)? {
             GeneratedCall::Getter { interface: "Document", member, .. } => match member {
+                // Document::location (document.cc:1292-1297).
+                "location" => Some(object(LOCATION)),
                 // Document::urlForBinding (document.cc:5004-5009).
                 "URL" | "documentURI" => Some(string(self.location.Href().to_owned())),
                 // Document::cookie (document.cc:6846-6874).
@@ -546,9 +547,8 @@ impl WindowGlobalScope {
                     _ => {}
                 }
             }
-            // DOMWindow::location (dom_window.cc:297-305) and
-            // Document::location (the Window's).
-            if (receiver == 0 || receiver == self.document_id) && name == "location" {
+            // DOMWindow::location (dom_window.cc:297-305).
+            if receiver == 0 && name == "location" {
                 return Some(object(LOCATION));
             }
         }
@@ -642,13 +642,13 @@ impl WindowGlobalScope {
                 operation.result
             }));
         }
-        // window.location / document.location [PutForwards=href]: the
+        // window.location [PutForwards=href]: the
         // assignment is Location's href setter (Location::SetLocation in
         // webapi_window: coercion may execute user JS, so it runs outside
         // the Window's borrow).
         if call.symbol == HostSymbol::kNone
             && call.operation == HostOperation::kSet
-            && (call.receiver == 0 || call.receiver == self.document_id)
+            && call.receiver == 0
             && call.member == "location"
         {
             return WindowPreparation::Continuation(self.location.SetLocationContinuation(
@@ -963,8 +963,11 @@ pub fn IsGlobalOperation(name: &str) -> bool {
 /// `Screen screen`, GlobalCrypto `crypto` and window_performance.idl
 /// `Performance performance`: each getter returns the LocalDOMWindow's one
 /// member object (navigator_, screen_, DOMWindowPerformance::performance_).
+/// DOMWindow::location likewise reuses location_ (dom_window.cc:297-303).
+/// Only cache the Window's wrapper. Document::location still checks for
+/// an attached frame, and Location reads the current URL on each access.
 pub fn IsGlobalSameObjectAttribute(name: &str) -> bool {
-    matches!(name, "performance" | "navigator" | "screen" | "crypto")
+    matches!(name, "performance" | "navigator" | "screen" | "crypto" | "location")
 }
 
 /// Whether a realm-global call's result stays in the global namespace: the

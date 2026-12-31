@@ -1409,24 +1409,12 @@ impl DOMJavaScriptBindings {
         self.Invoke(call)
     }
     pub(super) fn InvokeHost(&mut self, call: &HostCall<'_>) -> HostResult {
-        // The operation and member are tested before the Document's id is
-        // read (a Document borrow): the conjunction is pure, so its answer
-        // is the same, and a generated getter or member call (kCall) no
-        // longer reads the Document's root here.
-        if call.operation == HostOperation::kGet
-            && call.member == "location"
-            && self.DocumentHostObjectId() == Some(call.receiver)
-        {
-            // document.idl:94. The unforgeable location is an instance
-            // member. A detached Document has no Window location.
-            return self.get(call.receiver, call.member);
-        }
         // Blink installs regular IDL attributes/methods on interface prototypes.
         // The wrapper's existing Reflect path must select the own/inherited
         // descriptor and carry the actual ECMAScript receiver. Only genuine
         // exotic records, collections, bound events and globals use projection.
         if matches!(call.operation, HostOperation::kGet | HostOperation::kSet)
-            && (self.UsesOrdinaryNodeProperties(call.receiver))
+            && self.UsesOrdinaryNodeProperties(call.receiver)
         {
             return Self::unhandled();
         }

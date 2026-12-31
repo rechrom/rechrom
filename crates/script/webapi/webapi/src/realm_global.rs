@@ -137,6 +137,10 @@ impl WindowJavaScriptBindings {
         let mut scope = WindowGlobalScope::new(user_agent, performance_timing);
         scope.crypto = features.crypto.clone();
         scope.screen_wrapper = Some(dom.borrow().ScreenWrapperSource());
+        // Both standalone and Page-backed Windows resolve their platform
+        // objects against the realm's generated interface prototypes.
+        scope.interface_prototypes =
+            Some(crate::dom_bindings::DOMJavaScriptBindings::InterfacePrototypeSource(&dom));
         if scope.crypto.is_some() {
             globals.push(window_global::WEB_CRYPTO_NATIVE.into());
         }
@@ -440,11 +444,6 @@ impl WindowJavaScriptBindings {
     pub(crate) fn SetScriptSupplementWrapper(&mut self, wrapper: Rc<dyn Fn(&'static str) -> Option<HostValue>>) {
         self.scope.script_supplement_wrapper = Some(wrapper);
     }
-    /// The realm's interface prototype objects (the generated bootstrap's
-    /// registry), for the Window-owned platform objects.
-    pub(crate) fn SetInterfacePrototypes(&mut self, prototypes: window_global::InterfacePrototypes) {
-        self.scope.interface_prototypes = Some(prototypes);
-    }
     /// `window.getSelection()`: the document's Selection wrapper.
     pub(crate) fn SetSelectionWrapper(&mut self, wrapper: window_global::WrapperSource) {
         self.scope.selection_wrapper = Some(wrapper);
@@ -569,12 +568,20 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
         self.dom.try_borrow().ok()?.NativeDocumentOwner()
     }
     fn ArgumentNamespace(&self, call: &HostCall<'_>) -> Option<JavaScriptHostObjectNamespace> {
-        // A generated call on a Document object answers in the Document's
-        // namespace: AnswersInGlobalNamespace and IsWindowSupplementCall
-        // both decline it (`IsDocumentObjectCall`); only a Window native of
-        // the same name would answer in the global namespace.
+        // Document::location (document.cc:1292-1297) returns the
+        // Window's Location. Preserve its global wrapper identity even
+        // when document.location is read before window.location.
         if Self::IsDocumentObjectCall(call) {
-            return if self.IsNative(call) { None } else { self.dom_namespace.Upgrade() };
+            use webapi_bindings::wrapper_store::GeneratedCall;
+            let document_location = matches!(call.arguments.first(),
+                Some(HostValue::Object(o)) if o.id == self.scope.document_id)
+                && matches!(GeneratedCall::Read(call), Some(GeneratedCall::Getter {
+                    interface: "Document", member: "location", ..
+                }));
+            if self.IsNative(call) || document_location {
+                return None;
+            }
+            return self.dom_namespace.Upgrade();
         }
         // A generated member of a Window-owned object answers with the
         // Window's own objects (navigator.plugins): its result stays in the
@@ -765,15 +772,10 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
         self.dom.borrow().IsHTMLDDA(id)
     }
     fn UsesOrdinaryProperties(&self, id: u64) -> bool {
-        // Document.location still uses instance property interception.
-        // The other DOM wrappers use the
-        // already installed ordinary IDL descriptors supplied by DOM (the
-        // Window store's Performance among them: reading performance.now is
-        // a property load). Location, Navigator, Screen and the plugin
-        // arrays are ordinary platform objects of the generated Window-area
-        // interfaces.
+        // Both prototype and instance IDL descriptors use ordinary
+        // ECMAScript property access, including Document.location.
         webapi_window::bindings::GENERATED_RECEIVERS.contains(&id)
-            || (id != self.scope.document_id && self.dom.borrow().UsesOrdinaryProperties(id))
+            || self.dom.borrow().UsesOrdinaryProperties(id)
     }
     fn PrototypeFor(&mut self, id: u64) -> HostResult {
         if let Some(result) = self.scope.PrototypeFor(id) {

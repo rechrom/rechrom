@@ -151,7 +151,27 @@ function idlInterface(cls, name, length, global) {
   Object.defineProperty(cls, 'length', {value:length, configurable:true});
   if (global) Object.defineProperty(globalThis, name, {value:cls, writable:true, configurable:true});
   Object.defineProperty(cls.prototype, Symbol.toStringTag, {value:name, configurable:true});
-  install(name, cls.prototype);
+}
+// bind_gen/interface.py:4469-4474,4498 and idl_member_installer.cc:
+// 245-252,355-362. [Global] has one actual instance. Non-global
+// [LegacyUnforgeable] members go on every wrapper, including subclasses.
+// Each template entry is a name and either a getter/setter pair or a
+// method followed by null. A getter without a setter uses undefined.
+const idlInstanceMembers = new WeakMap();
+function idlInstanceMember(prototype, member, getOrMethod, set) {
+  let entries = idlInstanceMembers.get(prototype);
+  if (!entries) idlInstanceMembers.set(prototype, entries = []);
+  entries.push(member, getOrMethod, set);
+}
+function idlInstallInterface(name, prototype) {
+  const parent = Object.getPrototypeOf(prototype);
+  const entries = idlInstanceMembers.get(prototype);
+  if (entries) {
+    install(name, prototype, parent, ...entries);
+    idlInstanceMembers.delete(prototype);
+  } else {
+    install(name, prototype, parent);
+  }
 }
 // A namespace object (Web IDL 3.13; css.idl's CSS): an ordinary object
 // (its [[Prototype]] is %Object.prototype%) with the namespace's class
@@ -170,8 +190,6 @@ function idlConstants(cls, entries) {
     Object.defineProperty(cls.prototype, name, {value, enumerable:true});
   }
 }
-// [LegacyUnforgeable] members are non-configurable. Host wrappers are
-// created natively without a script hook, so they stay on the prototype.
 function idlAttribute(prototype, interfaceName, member, lenient, setter, unforgeable) {
   const descriptor = {configurable:!unforgeable, enumerable:true,
     get: hostCreateGetter(interfaceName, member, lenient)};
@@ -179,7 +197,9 @@ function idlAttribute(prototype, interfaceName, member, lenient, setter, unforge
     Object.defineProperty(setter, 'name', {value:'set ' + member, configurable:true});
     descriptor.set = setter;
   }
-  Object.defineProperty(prototype, member, descriptor);
+  if (unforgeable && prototype !== globalThis)
+    idlInstanceMember(prototype, member, descriptor.get, setter);
+  else Object.defineProperty(prototype, member, descriptor);
 }
 // Ordinary prototype attributes in declaration order, like Blink's
 // IDLMemberInstaller::InstallAttributes (idl_member_installer.cc:120-205).
@@ -248,7 +268,9 @@ function idlElementArrayAttribute(prototype, interfaceName, member, lenient, set
     elementArrayDefine(setter, 'name', {value: 'set ' + member, configurable: true});
     descriptor.set = setter;
   }
-  elementArrayDefine(prototype, member, descriptor);
+  if (unforgeable && prototype !== globalThis)
+    idlInstanceMember(prototype, member, get, setter);
+  else elementArrayDefine(prototype, member, descriptor);
 }
 // An EventHandler attribute (Blink bind_gen attribute.py `is_event_handler`:
 // EventTarget::GetAttributeEventListener / SetAttributeEventListener with
@@ -278,7 +300,9 @@ function idlEventHandler(target, interfaceName, member, index, lenient, isGlobal
 }
 function idlOperation(target, member, length, method, unforgeable) {
   Object.defineProperties(method, {name:{value:member, configurable:true}, length:{value:length, configurable:true}});
-  Object.defineProperty(target, member, {configurable:!unforgeable, enumerable:true, writable:!unforgeable, value:method});
+  if (unforgeable && target !== globalThis)
+    idlInstanceMember(target, member, method, null);
+  else Object.defineProperty(target, member, {configurable:!unforgeable, enumerable:true, writable:!unforgeable, value:method});
 }
 // Ordinary operation signatures with up to two single-slot arguments.
 // Keep the native call's precise wire width and left-to-right conversions.

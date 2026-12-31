@@ -5,7 +5,17 @@ use super::*;
 use std::rc::Weak;
 
 pub(super) type WrapperOrigins = host_graph::GraphMap<(usize, usize), (Weak<RefCell<State>>, HostObjectId)>;
+// Per-context instance templates. Hold the prototype identity weakly, like
+// the wrapper index. Derived interfaces share their parent's member list
+// until they install additional members. No script runs during wrapping.
+type InstanceMembers = Rc<Vec<(PropKey, Property), MemoryAllocator>>;
+struct InstanceTemplate {
+    _prototype: WeakObject,
+    members: InstanceMembers,
+}
+
 pub(super) struct NamespaceRegistry {
+    templates: RefCell<host_graph::GraphMap<(usize, usize), InstanceTemplate>>,
     root: RefCell<Weak<RefCell<State>>>,
     states: RefCell<Vec<Rc<RefCell<State>>, MemoryAllocator>>,
     wrappers: Rc<RefCell<WrapperOrigins>>,
@@ -17,11 +27,64 @@ pub(super) struct NamespaceRegistry {
     owners: RefCell<host_graph::GraphMap<HostObjectOwnerIdentity, Weak<RefCell<State>>>>,
 }
 impl NamespaceRegistry {
+    /// V8's inherited instance template (idl_member_installer.cc:245-252,
+    /// 355-362). Store the realm's existing getter and method identities.
+    pub(super) fn RegisterTemplate(
+        &self,
+        ctx: &mut Context,
+        prototype: &JsObject,
+        args: &[Value],
+    ) -> JsResult<()> {
+        let Some((parent, entries)) = args.split_first() else {
+            return Ok(());
+        };
+        let inherited = parent.as_object().and_then(|p| self.InstanceMembers(p));
+        if entries.is_empty() && inherited.is_none() {
+            return Ok(());
+        }
+        let mut members = inherited.unwrap_or_else(|| {
+            Rc::new(Vec::new_in(ctx.host_graph_allocator().clone()))
+        });
+        let mut entries = entries.chunks_exact(3);
+        if !entries.remainder().is_empty() {
+            return Err(ctx.type_error("invalid instance member registration"));
+        }
+        for entry in &mut entries {
+            let [Value::Str(name), callback, setter] = entry else {
+                return Err(ctx.type_error("invalid instance member name"));
+            };
+            if !ctx.is_callable(callback) {
+                return Err(ctx.type_error("invalid instance callback"));
+            }
+            let property = if setter.is_null() {
+                Property::data(callback.clone(), PropFlags::ENUMERABLE)
+            } else {
+                let set = match setter {
+                    Value::Undefined => None,
+                    value if ctx.is_callable(value) => Some(value.clone()),
+                    _ => return Err(ctx.type_error("invalid instance setter")),
+                };
+                Property::accessor(Some(callback.clone()), set, PropFlags::ENUMERABLE)
+            };
+            Rc::make_mut(&mut members).push((PropKey::from_string(name), property));
+        }
+        self.templates.borrow_mut().insert(prototype.identity(), InstanceTemplate {
+            _prototype: WeakObject::new(prototype),
+            members,
+        });
+        Ok(())
+    }
+
+    pub(super) fn InstanceMembers(&self, prototype: &JsObject) -> Option<InstanceMembers> {
+        self.templates.borrow().get(&prototype.identity()).map(|t| t.members.clone())
+    }
+
     pub(super) fn WithWrappers(
         wrappers: Rc<RefCell<WrapperOrigins>>,
         owner: &MemoryAllocator,
     ) -> Self {
         Self {
+            templates: RefCell::new(HashMap::new_in(owner.clone())),
             root: Default::default(),
             states: RefCell::new(Vec::new_in(owner.clone())),
             wrappers,
@@ -466,6 +529,7 @@ pub(super) fn Clear(state: &Rc<RefCell<State>>) {
             .upgrade()
             .is_some_and(|origin| !Rc::ptr_eq(&origin.borrow().namespaces, &registry))
     });
+    registry.templates.borrow_mut().clear();
     registry.owners.borrow_mut().clear();
     registry
         .current_document
