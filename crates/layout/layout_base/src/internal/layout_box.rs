@@ -1330,7 +1330,9 @@ impl LayoutBox {
     // cpp: layoutng/internal/layout_box_geometry.cc:509-524
     pub fn IsMonolithic(&self) -> bool {
         self.CheckIsNotDestroyed();
-        if self.IsInline()
+        // cpp: layout/mathml/layout_mathml_block.h LayoutMathMLBlock::IsMonolithic
+        if self.RuntimeClass() == LayoutObjectClass::MathMLBlock
+            || self.IsInline()
             || self.IsSemiReplaced()
             || self.HasUnsplittableScrollingOverflow()
             || self.IsOverscrollContainer()

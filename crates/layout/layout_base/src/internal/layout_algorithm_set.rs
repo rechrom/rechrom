@@ -17,7 +17,10 @@ use super::block_node::BlockNode;
 use super::column_spanner_path::ColumnSpannerPath;
 use super::constraint_space::ConstraintSpace;
 use super::inline_node::InlineNode;
-use super::layout_object_factory_set::{IFieldsetLayoutEngine, IFlexLayoutEngine, IGridLayoutEngine, IReplacedLayoutObjectFactory};
+use super::layout_object_factory_set::{
+    IAnonymousLayoutObjectFactory, IFieldsetLayoutEngine, IFlexLayoutEngine, IGridLayoutEngine,
+    IReplacedLayoutObjectFactory,
+};
 use super::layout_algorithm::LayoutAlgorithmParams;
 use super::layout_block_flow::LayoutBlockFlow;
 use super::layout_input_node::{LayoutInputNode, MinMaxSizesFloatInput};
@@ -235,8 +238,10 @@ pub trait IReplacedLayoutEngine:
 }
 
 // Kept: math_layout_utils metrics shared by table layout and MathMLPainter.
+/// Both constructors return a LayoutBlock with the MathMLBlock runtime class.
 pub trait IMathMLLayoutEngine:
-    for<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>
+    IAnonymousLayoutObjectFactory
+    + for<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>
 {
     fn AxisHeight(&self, style: &ComputedStyle) -> LayoutUnit;
     fn FractionRuleThickness(&self, style: &ComputedStyle) -> LayoutUnit;
@@ -245,8 +250,10 @@ pub trait IMathMLLayoutEngine:
 }
 
 // Kept: Grid lanes shares the two recursive subgrid operations with Grid.
+/// Both constructors return a LayoutBlock with the GridLanes runtime class.
 pub trait IGridLanesLayoutEngine:
-    for<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>
+    IAnonymousLayoutObjectFactory
+    + for<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>
 {
     fn BuildSizingSubtree(&self, request: *const GridLanesSizingSubtreeRequest);
     fn ConstructSubgriddedItems(

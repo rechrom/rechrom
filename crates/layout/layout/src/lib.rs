@@ -158,6 +158,22 @@ pub mod registry {
     #[cfg(feature = "inline_layout")]
     pub use inline_layout::{InlineFormattingEngine, InlineLayoutEngine, LineLayoutEngine};
 
+    pub fn RegisterGridLanes(
+        registry: &mut LayoutRegistry,
+        engine: std::sync::Arc<dyn IGridLanesLayoutEngine>,
+    ) {
+        registry.objects.grid_lanes = Some(engine.clone());
+        registry.algorithms.grid_lanes = Some(engine);
+    }
+
+    pub fn RegisterMathML(
+        registry: &mut LayoutRegistry,
+        engine: std::sync::Arc<dyn IMathMLLayoutEngine>,
+    ) {
+        registry.objects.mathml = Some(engine.clone());
+        registry.algorithms.mathml = Some(engine);
+    }
+
     /// Store two views of the same inline engine, including in a host
     /// built without the default implementation.
     pub fn RegisterInline(
@@ -576,6 +592,10 @@ pub struct LayoutOptions {
     pub flex: Option<std::sync::Arc<dyn registry::IFlexLayoutEngine>>,
     /// One instance creates grid boxes, measures them and lays them out.
     pub grid: Option<std::sync::Arc<dyn registry::IGridLayoutEngine>>,
+    /// Host-supplied GridLanes object creation, intrinsic sizing and layout.
+    pub grid_lanes: Option<std::sync::Arc<dyn registry::IGridLanesLayoutEngine>>,
+    /// Host-supplied MathML object creation, intrinsic sizing and layout.
+    pub mathml: Option<std::sync::Arc<dyn registry::IMathMLLayoutEngine>>,
     /// Absolute and fixed positioning. None rejects pending positioning work.
     pub out_of_flow: Option<std::sync::Arc<dyn registry::IOutOfFlowLayoutEngine>>,
     /// Float placement and its optional CSS shape-outside engine.
@@ -612,6 +632,8 @@ impl Default for LayoutOptions {
             multicol: Some(std::sync::Arc::new(registry::MulticolLayoutEngine::default())),
             flex: Some(std::sync::Arc::new(registry::FlexLayoutEngine)),
             grid: Some(std::sync::Arc::new(registry::GridLayoutEngine)),
+            mathml: None,
+            grid_lanes: None,
             #[cfg(feature = "inline_layout")]
             out_of_flow: Some(std::sync::Arc::new(registry::OutOfFlowLayoutEngine)),
             #[cfg(not(feature = "inline_layout"))]
@@ -670,6 +692,12 @@ pub fn CreateLayoutRegistry(options: LayoutOptions) -> LayoutRegistry {
     }
     if let Some(grid) = options.grid {
         registry::RegisterGrid(&mut registry, grid);
+    }
+    if let Some(grid_lanes) = options.grid_lanes {
+        registry::RegisterGridLanes(&mut registry, grid_lanes);
+    }
+    if let Some(mathml) = options.mathml {
+        registry::RegisterMathML(&mut registry, mathml);
     }
     if let Some(table) = options.table {
         registry::RegisterTable(&mut registry, table);

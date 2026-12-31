@@ -905,8 +905,13 @@ internal.
   anonymous object creation, object operations, Measure and Layout.
   The defaults live in `grid_layout` and `flex_layout`. Both registry
   views of a family must share one instance. Grid auto-placement, track
-  sizing and subgrid sizing operate on private Grid state. Grid Lanes
-  retains its own optional dispatch. The `replaced_layout` engine in
+  sizing and subgrid sizing operate on private Grid state.
+  `LayoutOptions.grid_lanes` and `LayoutOptions.mathml` each take one
+  host engine for named and anonymous blocks, Measure and Layout.
+  Their factories must return the `GridLanes` or `MathMLBlock` class
+  respectively. Both options default to `None`. Grid Lanes remains
+  independent of Grid and the CSS exposure gate stays in Style.
+  The `replaced_layout` engine in
   `LayoutOptions.replaced` owns creation, image and video updates,
   natural sizing, Measure and Layout. BlockNode passes the intrinsic
   geometry to Measure before its general width cache. Only Layout

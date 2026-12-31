@@ -1085,7 +1085,8 @@ cannot silently leave the previous algorithm's sizing or reuse code installed.
 | `MulticolLayoutEngine::new(content)` | `Box<BlockAlgorithm>` | Measure one anonymous column and lay out each balancing or final fragment |
 | `algorithms.table` | `ITableLayoutEngine` | Table objects, layout and measurement, row and section dispatch, borders, caption sizing and cell finalization |
 | `algorithms.replaced` | `IReplacedLayoutEngine` | Replaced layout, measurement and natural dimensions |
-| `algorithms.mathml`, `grid_lanes` | `IMathMLLayoutEngine`, `IGridLanesLayoutEngine` | Optional math metrics and recursive subgrid operations on the corresponding algorithm |
+| `algorithms.mathml`, `objects.mathml` | `IMathMLLayoutEngine` | MathML blocks, intrinsic widths, layout and math metrics |
+| `algorithms.grid_lanes`, `objects.grid_lanes` | `IGridLanesLayoutEngine` | Grid Lanes blocks, intrinsic widths, layout and recursive subgrid operations |
 | `algorithms.fragmentation` | `IFragmentationEngine` | Optional repeated roots and empty fragmentainers |
 | `objects.forms` | `IFormLayoutEngine` | Text control construction, editor operations and intrinsic control sizes |
 | `objects.list` | `IListLayoutEngine` | List objects, markers and ordinals |
@@ -1153,6 +1154,43 @@ borrows `ISvgShape` on the actual LayoutSVGShape. Its path and paint data
 remain on that object. The resource resolver borrows the tree only for the
 current query. See `../browser/browser/src/page/layout_output_tests/layout_packages.rs`
 for instance sharing, delegation and cross-document editing queries.
+
+### Host-supplied Grid Lanes and MathML
+
+A host can install either family separately. The default registry
+leaves both absent. Layout reports `foundation::UnsupportedLayout` on a
+request for an uninstalled family. Style owns the experimental CSS gate
+for Grid Lanes.
+
+```rust
+use layout::{CreateLayoutRegistry, LayoutEngine, LayoutOptions};
+use layout::registry::{IGridLanesLayoutEngine, IMathMLLayoutEngine};
+use std::sync::Arc;
+
+fn create(
+    grid_lanes: Option<Arc<dyn IGridLanesLayoutEngine>>,
+    mathml: Option<Arc<dyn IMathMLLayoutEngine>>,
+) -> LayoutEngine {
+    let registry = CreateLayoutRegistry(LayoutOptions {
+        grid_lanes,
+        mathml,
+        ..Default::default()
+    });
+    LayoutEngine::new(&registry)
+}
+```
+
+For a manual registry, call `registry::RegisterGridLanes` or
+`registry::RegisterMathML` once. Each engine implements
+`ILayoutObjectFactory` and `IAnonymousLayoutBlockFactory` as well as
+`ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>`.
+Construct a `LayoutBlock` over `creation.node` for elements and `None`
+for anonymous wrappers. Set its runtime class to `LayoutObjectClass::GridLanes`
+or `LayoutObjectClass::MathMLBlock` before returning the heap allocation.
+The factory must preserve the `LayoutBlock` prefix. Both algorithm calls
+then use that engine. The [page fixture](../browser/browser/src/page/layout_output_tests/layout_packages/optional.rs)
+shows the two constructors and checks intrinsic widths through the public
+registry. See the [scope and measurements](../../docs/logs/architecture/layout-optional.md).
 
 ### Inline layout, formatting and lines
 

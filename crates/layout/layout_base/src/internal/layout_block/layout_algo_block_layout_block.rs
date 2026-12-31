@@ -17,10 +17,11 @@ use super::super::layout_block_flow::LayoutBlockFlow;
 use super::super::layout_box::LayoutBox;
 use super::super::layout_box_core_services::LayoutBoxRecalcScrollableOverflowNG;
 use super::super::layout_object::{
-    HitTestLocation, HitTestResult, LayoutObject, MarkingBehavior, PaintInfo,
+    HitTestLocation, HitTestResult, LayoutObject, LayoutObjectClass, MarkingBehavior, PaintInfo,
     PaintInvalidatorContext, RecalcScrollableOverflowResult, StyleChangeContext,
 };
 use super::super::layout_object_child_list::LayoutObjectChildList;
+use super::super::layout_object_factory_set::IAnonymousLayoutBlockFactory;
 use super::super::layout_pass_scope::LayoutObjectFactoryScope;
 use super::super::loader::resource::image_resource_observer::{
     CanDeferInvalidation, WrappedImagePtr,
@@ -108,7 +109,7 @@ impl LayoutBlock {
             box_: LayoutBox::new(node),
             children_: LayoutObjectChildList::default(),
         };
-        block.SetRuntimeClass(super::super::layout_object::LayoutObjectClass::Block);
+        block.SetRuntimeClass(LayoutObjectClass::Block);
         block
     }
 
@@ -289,11 +290,17 @@ impl LayoutBlock {
         // nested attachment that temporarily installed another document.
         let factories = parent_ref.ObjectEngines();
         let _scope = LayoutObjectFactoryScope::new(factories);
+        let create = |factory: &dyn IAnonymousLayoutBlockFactory, expected| {
+            let block = factory.CreateAnonymous();
+            assert!(!block.is_null(), "anonymous {expected:?} factory returned null");
+            assert_eq!(unsafe { &*block }.RuntimeClass(), expected);
+            block
+        };
         let layout_block = match new_display {
-            EDisplay::kFlex => factories.Flex().CreateAnonymous(),
-            EDisplay::kGrid => factories.Grid().CreateAnonymous(),
-            EDisplay::kGridLanes => factories.GridLanes().CreateAnonymous(),
-            EDisplay::kBlockMath => factories.MathML().CreateAnonymous(),
+            EDisplay::kFlex => create(factories.Flex(), LayoutObjectClass::FlexibleBox),
+            EDisplay::kGrid => create(factories.Grid(), LayoutObjectClass::Grid),
+            EDisplay::kGridLanes => create(factories.GridLanes(), LayoutObjectClass::GridLanes),
+            EDisplay::kBlockMath => create(factories.MathML(), LayoutObjectClass::MathMLBlock),
             _ => {
                 debug_assert!(
                     new_display == EDisplay::kBlock || new_display == EDisplay::kFlowRoot

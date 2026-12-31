@@ -69,7 +69,6 @@ untranslated!(
     CSSVariableDataHash,
     DispatchLayoutObjectHasNonIsolatedBlendingDescendants,
     DispatchLayoutObjectInLayoutNGInlineFormattingContextWillChange,
-    DispatchLayoutObjectIsMathMLRoot,
     DocumentMarkerGetType,
     FragmentRepeaterFinishRepeatableRoot,
     FragmentRepeaterLayoutRepeatableRoot,

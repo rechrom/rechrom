@@ -2,7 +2,10 @@ use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
 use layout_style::style::style_difference::StyleDifference;
 use std::sync::Arc;
 
-use super::layout_algorithm_set::{BlockLayoutParams, BlockMeasureParams, ILayoutAlgorithmEngine, IReplacedLayoutEngine};
+use super::layout_algorithm_set::{
+    BlockLayoutParams, BlockMeasureParams, IGridLanesLayoutEngine, ILayoutAlgorithmEngine,
+    IMathMLLayoutEngine, IReplacedLayoutEngine,
+};
 use super::layout_block::LayoutBlock;
 use super::layout_block_flow::LayoutBlockFlow;
 use super::layout_box::LayoutBox;
@@ -501,7 +504,7 @@ pub struct LayoutObjectFactorySet {
     pub replaced: Option<Arc<dyn IReplacedLayoutEngine>>,
     pub flex: Option<Arc<dyn IFlexLayoutEngine>>,
     pub grid: Option<Arc<dyn IGridLayoutEngine>>,
-    pub grid_lanes: Option<Arc<dyn IAnonymousLayoutObjectFactory>>,
+    pub grid_lanes: Option<Arc<dyn IGridLanesLayoutEngine>>,
     pub table: Option<Arc<dyn ITableLayoutObjectEngine>>,
     pub custom: Option<Arc<dyn ICustomLayoutObjectEngine>>,
     pub forms: Option<Arc<dyn IFormLayoutEngine>>,
@@ -510,7 +513,7 @@ pub struct LayoutObjectFactorySet {
     pub out_of_flow: Option<Arc<dyn IOutOfFlowLayoutEngine>>,
     pub floats: Option<Arc<dyn super::floats::IFloatPlacementEngine>>,
     pub list: Option<Arc<dyn IListLayoutEngine>>,
-    pub mathml: Option<Arc<dyn IAnonymousLayoutObjectFactory>>,
+    pub mathml: Option<Arc<dyn IMathMLLayoutEngine>>,
     pub svg: Option<Arc<dyn super::svg_layout_engine::ISvgLayoutEngine>>,
     pub multicol: Option<Arc<dyn super::layout_algorithm_set::IMulticolLayoutEngine>>,
 }
@@ -530,20 +533,24 @@ impl LayoutObjectFactorySet {
             ))
         })
     }
-    pub(crate) fn GridLanes(&self) -> &dyn IAnonymousLayoutObjectFactory {
-        self.grid_lanes
-            .as_deref()
-            .expect("grid-lanes layout module is not installed")
+    pub(crate) fn GridLanes(&self) -> &dyn IGridLanesLayoutEngine {
+        self.grid_lanes.as_deref().unwrap_or_else(|| {
+            std::panic::panic_any(foundation::UnsupportedLayout::new(
+                "grid-lanes layout module is not installed",
+            ))
+        })
     }
     pub(crate) fn Custom(&self) -> &dyn ICustomLayoutObjectEngine {
         self.custom
             .as_deref()
             .expect("custom layout module is not installed")
     }
-    pub(crate) fn MathML(&self) -> &dyn IAnonymousLayoutObjectFactory {
-        self.mathml
-            .as_deref()
-            .expect("mathml layout module is not installed")
+    pub(crate) fn MathML(&self) -> &dyn IMathMLLayoutEngine {
+        self.mathml.as_deref().unwrap_or_else(|| {
+            std::panic::panic_any(foundation::UnsupportedLayout::new(
+                "mathml layout module is not installed",
+            ))
+        })
     }
     pub(crate) fn FrameSet(&self) -> &dyn ILayoutObjectFactory {
         self.frameset

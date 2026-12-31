@@ -518,6 +518,8 @@ pub enum LayoutObjectClass {
     View,
     Inline,
     Text,
+    GridLanes,
+    MathMLBlock,
 }
 
 impl LayoutObjectClass {
@@ -856,6 +858,7 @@ use crate::block_virtual_dispatch::{
     DispatchLayoutObjectIsLayoutTextCombine,
     DispatchLayoutObjectIsLayoutView,
     DispatchLayoutObjectIsMathML,
+    DispatchLayoutObjectIsMathMLRoot,
     DispatchLayoutObjectIsMedia,
     DispatchLayoutObjectIsQuote,
     DispatchLayoutObjectIsReplacedNormalFlowStackingContext,
@@ -960,7 +963,6 @@ unsafe extern "Rust" {
     );
     fn LayoutObjectDebugRectProvider(object: &LayoutObject) -> PhysicalRect;
     fn DispatchLayoutObjectHasNonIsolatedBlendingDescendants(object: *const LayoutObject) -> bool;
-    fn DispatchLayoutObjectIsMathMLRoot(object: *const LayoutObject) -> bool;
     fn LayoutObjectAssertClearedPaintInvalidationFlagsProvider(object: *const LayoutObject);
     fn LayoutObjectSetShouldInheritContainerTimingRootProvider(
         object: *mut LayoutObject,

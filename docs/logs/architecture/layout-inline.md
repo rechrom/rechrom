@@ -242,11 +242,7 @@ or selection pixel parity. The build still reports translated unused
 code, including the two pre-existing unused imports in `node.rs` and
 `line_break_candidate.rs`.
 
-MathML and Grid Lanes still have separate factory and algorithm
-slots outside `LayoutOptions`. The
-[object factory](../../../crates/layout/layout_base/src/internal/boundary/layout_boundary/layout_invalidation_layout_object_factory.rs)
-and [BlockNode dispatch](../../../crates/layout/layout_base/src/internal/block_node/layout_algo_block_block_node.rs)
-read those slots independently. Also check absence and mixed registration
-for these optional families next. Neither has a bundled algorithm
-implementation here. The separate fragmentation service handles
-repeated roots and out-of-flow continuations.
+[Grid Lanes and MathML](layout-optional.md) now take one host instance
+per family through `LayoutOptions`. Both still lack a bundled algorithm.
+The separate fragmentation service handles repeated roots and out-of-flow
+continuations.

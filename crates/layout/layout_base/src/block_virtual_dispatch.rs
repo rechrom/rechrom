@@ -82,6 +82,8 @@ pub extern "Rust" fn DispatchLayoutObjectIsBox(object: *const LayoutObject) -> b
         class(object),
         LayoutObjectClass::Box
             | LayoutObjectClass::Block
+            | LayoutObjectClass::GridLanes
+            | LayoutObjectClass::MathMLBlock
             | LayoutObjectClass::FlexibleBox
             | LayoutObjectClass::Grid
             | LayoutObjectClass::BlockFlow
@@ -133,6 +135,8 @@ pub extern "Rust" fn DispatchLayoutObjectIsLayoutBlock(object: *const LayoutObje
     matches!(
         class(object),
         LayoutObjectClass::Block
+            | LayoutObjectClass::GridLanes
+            | LayoutObjectClass::MathMLBlock
             | LayoutObjectClass::FlexibleBox
             | LayoutObjectClass::Grid
             | LayoutObjectClass::BlockFlow
@@ -239,8 +243,6 @@ block_false_predicates!(
     DispatchLayoutObjectIsCounter,
     DispatchLayoutObjectIsQuote,
     DispatchLayoutObjectIsRuby,
-    DispatchLayoutObjectIsLayoutGridLanes,
-    DispatchLayoutObjectIsMathML,
     DispatchLayoutObjectIsViewTransitionRoot,
 );
 
@@ -715,6 +717,14 @@ pub extern "Rust" fn DispatchLayoutObjectCanHaveChildren(object: *const LayoutOb
     if unsafe { &*object }.IsMedia() {
         return true;
     }
+    // cpp: layout/mathml/layout_mathml_block.cc LayoutMathMLBlock::CanHaveChildren
+    if class(object) == LayoutObjectClass::MathMLBlock
+        && unsafe { &*object }
+            .GetNode()
+            .is_some_and(|node| node.IsMathMLElement() && node.LocalName() == "mspace")
+    {
+        return false;
+    }
     if class(object) == LayoutObjectClass::TableColumn {
         return unsafe { &*object }.StyleRef().Display()
             == style_values::EDisplay::kTableColumnGroup;
@@ -737,6 +747,11 @@ pub extern "Rust" fn DispatchLayoutObjectIsChildAllowed(
 ) -> bool {
     if unsafe { &*object }.IsMedia() {
         return unsafe { &*object.cast::<LayoutMedia>() }.IsChildAllowed(unsafe { &*child }, style);
+    }
+    if class(object) == LayoutObjectClass::MathMLBlock {
+        return unsafe { &*child }
+            .GetNode()
+            .is_some_and(|node| node.IsMathMLElement());
     }
     if class(object) == LayoutObjectClass::TableColumn {
         return unsafe { &*child }.IsLayoutTableCol()
@@ -844,6 +859,8 @@ pub extern "Rust" fn DispatchLayoutObjectIsEligibleForPaintOrLayoutContainment(
         class(object),
         LayoutObjectClass::Box
             | LayoutObjectClass::Block
+            | LayoutObjectClass::GridLanes
+            | LayoutObjectClass::MathMLBlock
             | LayoutObjectClass::FlexibleBox
             | LayoutObjectClass::Grid
             | LayoutObjectClass::BlockFlow
@@ -921,6 +938,8 @@ pub extern "Rust" fn DispatchLayoutObjectIsValidColumnSpannerInTree(
     match class(object) {
         LayoutObjectClass::Box
         | LayoutObjectClass::Block
+        | LayoutObjectClass::GridLanes
+        | LayoutObjectClass::MathMLBlock
         | LayoutObjectClass::FlexibleBox
         | LayoutObjectClass::Grid
         | LayoutObjectClass::BlockFlow
@@ -1056,7 +1075,10 @@ pub extern "Rust" fn DispatchLayoutObjectAddChild(
                 .Grid()
                 .AddChild(object, child, before_child)
         }
-        LayoutObjectClass::Block | LayoutObjectClass::FlexibleBox => {
+        LayoutObjectClass::Block
+        | LayoutObjectClass::GridLanes
+        | LayoutObjectClass::MathMLBlock
+        | LayoutObjectClass::FlexibleBox => {
             unsafe { &mut *object.cast::<LayoutBlock>() }.AddChildBase(child, before_child)
         }
         other => panic!("AddChild is not implemented for {other:?}"),
@@ -1092,6 +1114,8 @@ pub extern "Rust" fn DispatchLayoutObjectVirtualChildren(
                 as *const LayoutObjectChildList as *mut LayoutObjectChildList
         }
         LayoutObjectClass::Block
+        | LayoutObjectClass::GridLanes
+        | LayoutObjectClass::MathMLBlock
         | LayoutObjectClass::FlexibleBox
         | LayoutObjectClass::Grid
         | LayoutObjectClass::BlockFlow
@@ -1187,6 +1211,8 @@ pub extern "Rust" fn DispatchLayoutObjectGetName(object: *const LayoutObject) ->
         LayoutObjectClass::FlexibleBox => "LayoutFlexibleBox",
         LayoutObjectClass::Grid => "LayoutGrid",
         LayoutObjectClass::Block => "LayoutBlock",
+        LayoutObjectClass::GridLanes => "LayoutGridLanes",
+        LayoutObjectClass::MathMLBlock => "LayoutMathMLBlock",
         other => panic!("GetName is not implemented for {other:?}"),
     }
 }
@@ -1446,6 +1472,8 @@ fn IsLayoutBlockClass(runtime_class: LayoutObjectClass) -> bool {
             | LayoutObjectClass::TableRow
             | LayoutObjectClass::TableSection
             | LayoutObjectClass::Block
+            | LayoutObjectClass::GridLanes
+            | LayoutObjectClass::MathMLBlock
             | LayoutObjectClass::FlexibleBox
             | LayoutObjectClass::Grid
             | LayoutObjectClass::BlockFlow
@@ -1527,6 +1555,8 @@ pub extern "Rust" fn DispatchLayoutBoxModelObjectVisualOverflowRect(
         }
         LayoutObjectClass::Box
         | LayoutObjectClass::Block
+        | LayoutObjectClass::GridLanes
+        | LayoutObjectClass::MathMLBlock
         | LayoutObjectClass::FlexibleBox
         | LayoutObjectClass::Grid
         | LayoutObjectClass::Table
@@ -1624,6 +1654,8 @@ pub extern "Rust" fn DispatchLayoutObjectAddOutlineRects(
             )
         }
         LayoutObjectClass::Block
+        | LayoutObjectClass::GridLanes
+        | LayoutObjectClass::MathMLBlock
         | LayoutObjectClass::FlexibleBox
         | LayoutObjectClass::Grid
         | LayoutObjectClass::Table => {
@@ -1922,7 +1954,10 @@ pub extern "Rust" fn DispatchLayoutObjectStyleDidChange(
             unsafe { &mut *object.cast::<LayoutBlockFlow>() }
                 .StyleDidChange(difference, old_style, new_style, context)
         }
-        LayoutObjectClass::Block | LayoutObjectClass::FlexibleBox => {
+        LayoutObjectClass::Block
+        | LayoutObjectClass::GridLanes
+        | LayoutObjectClass::MathMLBlock
+        | LayoutObjectClass::FlexibleBox => {
             unsafe { &mut *object.cast::<LayoutBlock>() }
                 .StyleDidChange(difference, old_style, new_style, context)
         }
@@ -2018,6 +2053,8 @@ pub extern "Rust" fn DispatchLayoutObjectWillBeDestroyed(object: *mut LayoutObje
         | LayoutObjectClass::SvgImage
         | LayoutObjectClass::SvgText
         | LayoutObjectClass::Block
+        | LayoutObjectClass::GridLanes
+        | LayoutObjectClass::MathMLBlock
         | LayoutObjectClass::FlexibleBox => {
             unsafe { &mut *object.cast::<LayoutBlock>() }.WillBeDestroyed()
         }
@@ -2162,6 +2199,8 @@ pub extern "Rust" fn LayoutBoxCreateAnonymousBoxWithSameTypeAsProvider(
 
     match class(box_ as *const LayoutBox as *const LayoutObject) {
         LayoutObjectClass::Block
+        | LayoutObjectClass::GridLanes
+        | LayoutObjectClass::MathMLBlock
         | LayoutObjectClass::FlexibleBox
         | LayoutObjectClass::Grid
         | LayoutObjectClass::BlockFlow
@@ -2276,6 +2315,8 @@ fn is_box_class(class: LayoutObjectClass) -> bool {
         class,
         LayoutObjectClass::Box
             | LayoutObjectClass::Block
+            | LayoutObjectClass::GridLanes
+            | LayoutObjectClass::MathMLBlock
             | LayoutObjectClass::FlexibleBox
             | LayoutObjectClass::Grid
             | LayoutObjectClass::BlockFlow
@@ -2326,6 +2367,8 @@ pub extern "Rust" fn DispatchLayoutBoxModelUpdateFromStyle(object: *mut LayoutBo
         LayoutObjectClass::View => unsafe { &mut *object.cast::<LayoutView>() }.UpdateFromStyle(),
         LayoutObjectClass::Box
         | LayoutObjectClass::Block
+        | LayoutObjectClass::GridLanes
+        | LayoutObjectClass::MathMLBlock
         | LayoutObjectClass::FlexibleBox
         | LayoutObjectClass::BlockFlow
         | LayoutObjectClass::ListItem
@@ -2515,6 +2558,8 @@ pub extern "Rust" fn DispatchLayoutObjectRespectsCSSOverflow(object: &LayoutObje
                 .RespectsCSSOverflow()
         }
         LayoutObjectClass::Block
+        | LayoutObjectClass::GridLanes
+        | LayoutObjectClass::MathMLBlock
         | LayoutObjectClass::FlexibleBox
         | LayoutObjectClass::Grid
         | LayoutObjectClass::BlockFlow
@@ -2628,6 +2673,24 @@ pub(crate) fn GridTrackSizesForComputedStyle(
 pub extern "Rust" fn DispatchLayoutObjectIsLayoutGrid(object: *const LayoutObject) -> bool {
     class(object) == LayoutObjectClass::Grid
 }
+// cpp: layout/grid_lanes/layout_grid_lanes.h LayoutGridLanes::IsLayoutGridLanes
+pub extern "Rust" fn DispatchLayoutObjectIsLayoutGridLanes(object: *const LayoutObject) -> bool {
+    class(object) == LayoutObjectClass::GridLanes
+}
+
+// cpp: layout/mathml/layout_mathml_block.h LayoutMathMLBlock::IsMathML
+pub extern "Rust" fn DispatchLayoutObjectIsMathML(object: *const LayoutObject) -> bool {
+    class(object) == LayoutObjectClass::MathMLBlock
+}
+
+// cpp: layout/mathml/layout_mathml_block.cc LayoutMathMLBlock::IsMathMLRoot
+pub extern "Rust" fn DispatchLayoutObjectIsMathMLRoot(object: *const LayoutObject) -> bool {
+    DispatchLayoutObjectIsMathML(object)
+        && unsafe { &*object }
+            .GetNode()
+            .is_some_and(|node| node.IsMathMLElement() && node.LocalName() == "math")
+}
+
 // cpp: layoutng/internal/layout_object.h:943-945
 pub extern "Rust" fn DispatchLayoutObjectIsLayoutGridOrGridLanes(
     object: *const LayoutObject,

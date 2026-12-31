@@ -10,6 +10,7 @@
 #![allow(non_snake_case)]
 
 use super::*;
+use crate::internal::layout_object::LayoutObjectClass;
 use crate::internal::layout_object_factory_set::LayoutObjectCreation;
 
 // cpp: layoutng/internal/boundary/layout_boundary.cc:567-693
@@ -24,6 +25,13 @@ pub(crate) fn CreateLayoutObject(
         if object.is_null() {
             panic!("{capability} layout factory rejected its selected node");
         }
+        object
+    };
+
+    // A mismatched class would send Measure and Layout to a different engine.
+    let create_block = |factory: &dyn ILayoutObjectFactory, capability: &str, expected| {
+        let object = create(factory, capability);
+        assert_eq!(unsafe { &*object }.RuntimeClass(), expected);
         object
     };
 
@@ -158,12 +166,18 @@ pub(crate) fn CreateLayoutObject(
         EDisplay::kFlex
         | EDisplay::kInlineFlex
         | EDisplay::kWebkitBox
-        | EDisplay::kWebkitInlineBox => create(factories.Flex(), "flex"),
-        EDisplay::kGrid | EDisplay::kInlineGrid => create(factories.Grid(), "grid"),
-        EDisplay::kGridLanes | EDisplay::kInlineGridLanes => {
-            create(factories.GridLanes(), "grid-lanes")
+        | EDisplay::kWebkitInlineBox => {
+            create_block(factories.Flex(), "flex", LayoutObjectClass::FlexibleBox)
         }
-        EDisplay::kMath | EDisplay::kBlockMath => create(factories.MathML(), "mathml"),
+        EDisplay::kGrid | EDisplay::kInlineGrid => {
+            create_block(factories.Grid(), "grid", LayoutObjectClass::Grid)
+        }
+        EDisplay::kGridLanes | EDisplay::kInlineGridLanes => {
+            create_block(factories.GridLanes(), "grid-lanes", LayoutObjectClass::GridLanes)
+        }
+        EDisplay::kMath | EDisplay::kBlockMath => {
+            create_block(factories.MathML(), "mathml", LayoutObjectClass::MathMLBlock)
+        }
         EDisplay::kBlockRuby => create(factories.Inline(), "inline"),
         EDisplay::kLayoutCustom | EDisplay::kInlineLayoutCustom => {
             create(factories.Custom(), "custom")
