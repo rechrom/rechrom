@@ -535,3 +535,19 @@ when no font path is reachable and saves 39,157 compressed bytes. The
 revised default costs 3,564 compressed bytes over the original baseline.
 Both external maps contain all 34 frame methods and omit the concrete
 `DecodeEngine`. The probes precede the stateful XML parser change.
+
+### Isolated XML and navigation owner links
+
+The three probes link the default decoder and the same 34 frame methods.
+Only `html_parser`, `loader_fetch` and `loader` are rebuilt at each revision.
+All three use the same lower libraries, including a `navigation_history`
+that still declares the unused static commit marker.
+
+| Frame | Raw | Optimized | Brotli |
+|---|---:|---:|---:|
+| Default decoder, `adad1973` | 2,450,405 | 2,051,717 | 650,799 |
+| Selected XML parser, `21dd64cb` | 2,450,733 | 2,051,839 | 651,423 |
+| Single navigation owner, `7e8797c1` | 2,450,521 | 2,051,788 | 651,013 |
+
+The optional XML parser adds 624 compressed bytes. Adopting the commit's
+navigation state directly recovers 410 bytes in the same probe.
