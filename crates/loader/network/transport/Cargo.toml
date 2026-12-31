@@ -5,6 +5,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+websocket = { path = "../websocket" }
 filename = { path = "../filename" }
 cookies = { path = "../cookies" }
 url_loader = { path = "../url_loader" }
@@ -25,6 +26,7 @@ network_transport = { path = "../../../base/network_transport" }
 tokio = { version = "1", features = ["sync", "macros"] }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
+native_websocket = { path = "../native_websocket" }
 tokio = { version = "1", features = ["rt-multi-thread", "time", "io-util"] }
 
 [dev-dependencies]

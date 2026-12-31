@@ -3574,6 +3574,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "native_websocket"
+version = "0.0.1"
+dependencies = [
+ "base64 0.22.1",
+ "cookies",
+ "network_transport",
+ "tokio",
+ "url",
+ "websocket",
+]
+
+[[package]]
 name = "navigation_history"
 version = "0.0.1"
 dependencies = [
@@ -6345,6 +6357,7 @@ dependencies = [
  "h2",
  "http",
  "hyper-util",
+ "native_websocket",
  "navigation_history",
  "network_transport",
  "percent-encoding",
@@ -6357,6 +6370,7 @@ dependencies = [
  "url_loader",
  "weborigin",
  "webpki-roots",
+ "websocket",
 ]
 
 [[package]]
@@ -7116,6 +7130,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7dcd9d09a39985f5344844e66b0c530a33843579125f23e21e9f0f220850f22a"
 dependencies = [
  "rustls-pki-types",
+]
+
+[[package]]
+name = "websocket"
+version = "0.0.1"
+dependencies = [
+ "url_loader",
 ]
 
 [[package]]

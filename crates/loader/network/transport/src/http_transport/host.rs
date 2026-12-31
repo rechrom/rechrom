@@ -30,10 +30,13 @@ impl NetworkTransport {
     /// prepares cookies, preflights and each redirect before calling it.
     /// The host must deliver the actual status and all response headers.
     pub fn http(wire: Arc<dyn HTTPTransport>) -> Self {
-        Self::new(Arc::new(Host {
-            anonymous_origin: None,
-            wire,
-        }))
+        Self::new(
+            Arc::new(Host {
+                anonymous_origin: None,
+                wire,
+            }),
+            None,
+        )
     }
 
     /// An embedding may expose only the anonymous resources of its own origin.
@@ -43,13 +46,16 @@ impl NetworkTransport {
         if !matches!(url.scheme(), "https" | "http") {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        Ok(Self::new(Arc::new(Host {
-            anonymous_origin: Some(url.origin()),
-            wire,
-        })))
+        Ok(Self::new(
+            Arc::new(Host {
+                anonymous_origin: Some(url.origin()),
+                wire,
+            }),
+            None,
+        ))
     }
     pub fn offline() -> Self {
-        Self::new(Arc::new(Offline))
+        Self::new(Arc::new(Offline), None)
     }
 }
 #[derive(Debug)]

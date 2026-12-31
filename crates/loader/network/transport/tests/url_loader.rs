@@ -217,3 +217,71 @@ fn streaming_sources_deliver_headers_bounded_chunks_and_one_eof() {
     }
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn native_websocket_observes_the_bound_network_context() {
+    use std::sync::Arc;
+    use transport::websocket::{WebSocketEvent, WebSocketRequest};
+    use transport::xhr_transport::CreateHTTPXMLHttpRequestTransport;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let store = Arc::new(cookies::CookieMonster::new());
+    let mut options = support::options();
+    options.user_agent = "loader-test".into();
+    options.accept_language = "fr-CA".into();
+    options.connect_timeout_ms = 5000;
+    options.cookie_store = Some(store.clone());
+    let mut client = CreateHTTPXMLHttpRequestTransport(&options).unwrap();
+    drop(options);
+
+    // The cookie changes after service selection. The handshake must see it.
+    assert!(
+        cookies::RestrictedCookieManager::new(store).SetCookieFromString(
+            &format!("http://{address}/"),
+            Some(("http", "127.0.0.1")),
+            "channel=local",
+        )
+    );
+    let socket = client
+        .StartWebSocket(WebSocketRequest {
+            url: format!("ws://{address}/events"),
+            origin: format!("http://{address}"),
+            site_for_cookies: Some(("http".into(), "127.0.0.1".into())),
+            ..Default::default()
+        })
+        .unwrap();
+    let (wake, ready) = std::sync::mpsc::channel();
+    socket.SetWakeCallback(Arc::new(move || {
+        let _ = wake.send(());
+    }));
+    let timeout = Duration::from_secs(5);
+    listener.set_nonblocking(true).unwrap();
+    let start = std::time::Instant::now();
+    let mut stream = loop {
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock && start.elapsed() < timeout => {
+                thread::sleep(Duration::from_millis(5));
+            }
+            Err(e) => panic!("missing handshake: {e}, {:?}", socket.Poll()),
+        }
+    };
+    stream.set_read_timeout(Some(timeout)).unwrap();
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        let mut byte = [0];
+        stream.read_exact(&mut byte).unwrap();
+        head.push(byte[0]);
+    }
+    let head = String::from_utf8(head).unwrap();
+    assert!(head.starts_with("GET /events HTTP/1.1\r\n"));
+    assert!(head.contains("\r\nUser-Agent: loader-test\r\n"));
+    assert!(head.contains("\r\nAccept-Language: fr-CA\r\n"));
+    assert!(head.contains("\r\nCookie: channel=local\r\n"));
+    stream
+        .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+        .unwrap();
+    ready.recv_timeout(timeout).unwrap();
+    assert!(matches!(socket.Poll(), Some(WebSocketEvent::Failed(error)) if error.contains("403")));
+}

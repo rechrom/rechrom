@@ -300,7 +300,8 @@ const ENGINES: &[Engine] = &[
             "cookies", "filename",
             "page_contracts", "page", "frame_contracts", "frame", "loader_contracts", "load_loop",
             "document_loader", "document_state",
-            "resources", "fetcher", "url_loader", "transport", "decode_jobs", "decoder",
+            "resources", "fetcher", "url_loader", "transport", "websocket",
+            "native_websocket", "decode_jobs", "decoder",
         ],
         uses: &["dom"],
     },
@@ -821,10 +822,14 @@ fn runtime_consumers_use_injected_platform_services() {
 fn network_providers_depend_on_kernel_contracts() {
     let graph = graph();
     assert!(graph["network_transport"].is_empty());
-    for name in ["transport", "platform_http", "platform_web"] {
+    for name in ["transport", "native_websocket", "platform_http", "platform_web"] {
         assert!(graph[name].contains("network_transport"), "{name} bypasses the transport contract");
     }
     assert!(graph["platform_system"].contains("platform_http"));
+    assert!(graph["transport"].contains("websocket"));
+    assert!(graph["transport"].contains("native_websocket"));
+    assert!(graph["native_websocket"].contains("websocket"));
+    assert!(!graph["native_websocket"].contains("platform_http"));
     assert!(!graph["transport"].contains("platform_http"));
     assert!(!graph["platform_web"].contains("platform_http"));
     assert_eq!(graph["platform_http"].len(), 1);
@@ -3312,7 +3317,9 @@ fn loader_three_doors() {
                         "resources" | "decode_jobs" | "image_codec" | "url_loader"),
                     "resources" => matches!(to.as_str(), "decode_jobs" | "image_codec" | "url_loader"),
                     "transport" => matches!(to.as_str(),
-                        "url_loader" | "cookies" | "filename"),
+                        "url_loader" | "cookies" | "filename" | "websocket" | "native_websocket"),
+                    "websocket" => to == "url_loader",
+                    "native_websocket" => matches!(to.as_str(), "websocket" | "cookies"),
                     "decoder" => matches!(to.as_str(), "decode_jobs" | "image_codec"),
                     "decode_jobs" | "image_decoders" => to == "image_codec",
                     _ => false,

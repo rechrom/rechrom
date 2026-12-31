@@ -1,0 +1,13 @@
+[package]
+name = "native_websocket"
+description = "Drive native WebSocket handshakes, message framing and close on the network executor"
+version = "0.0.1"
+edition = "2021"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+websocket = { path = "../websocket" }
+cookies = { path = "../cookies" }
+network_transport = { path = "../../../base/network_transport" }
+base64 = "0.22"
+tokio = { version = "1", features = ["rt", "time", "sync", "io-util", "macros"] }
+url = "2"

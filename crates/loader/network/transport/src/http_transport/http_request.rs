@@ -665,7 +665,10 @@ impl HTTPRequestOperation for HTTPRequest {
 struct Pooled(Arc<dyn HTTPPoolProvider>);
 impl super::NetworkTransport {
     pub fn pooled(provider: Arc<dyn HTTPPoolProvider>) -> Self {
-        Self::new(Arc::new(Pooled(provider)))
+        Self::new(
+            Arc::new(Pooled(provider.clone())),
+            Some(crate::websocket::Sockets::Pooled(provider)),
+        )
     }
 }
 impl super::transport::Factory for Pooled {
@@ -677,13 +680,6 @@ impl super::transport::Factory for Pooled {
         options: HTTPTransportOptions,
     ) -> io::Result<Arc<dyn super::transport::Client>> {
         Ok(Arc::new(PooledClient::new(options, self.0.as_ref())?))
-    }
-    fn websocket(
-        &self,
-        r: crate::websocket::WebSocketRequest,
-        options: &HTTPTransportOptions,
-    ) -> io::Result<crate::websocket::WebSocketChannel> {
-        crate::websocket::native::StartWebSocket(r, options, self.0.clone())
     }
 }
 

@@ -66,7 +66,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | Folder | Packages |
 |---|---|
 | `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values`, `display_values` and `dom_values`, `browser_tracing`, `memory_allocator`, `executor`, `skia`, `icu`, `image_resource`, `navigation_history`, `record_log` (the checksummed append log under the profile's IndexedDB and cookie files), `liburlpattern` (third_party/liburlpattern, under URLPattern) |
-| `loader/` | `loader`, `page_contracts`, `page`, `frame_contracts`, `frame`, `loader_contracts`, `load_loop`, `document_state`, `document_loader`, `parser_contracts`, `document_parser`, `html_parser`, `html`, `tokenizer`, `xml_parser`, `resources`, `fetcher`, `url_loader`, `transport`, `cookies`, `filename`, `decode_jobs`, `decoder`, `image_codec`, `image_decoders` |
+| `loader/` | `loader`, `page_contracts`, `page`, `frame_contracts`, `frame`, `loader_contracts`, `load_loop`, `document_state`, `document_loader`, `parser_contracts`, `document_parser`, `html_parser`, `html`, `tokenizer`, `xml_parser`, `resources`, `fetcher`, `url_loader`, `transport`, `websocket`, `native_websocket`, `cookies`, `filename`, `decode_jobs`, `decoder`, `image_codec`, `image_decoders` |
 | `dom/` | `dom`, `dom_node`, `cssom`, `css_parser` |
 | `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |
 | `viz/` | `viz`, `viz_common` |
@@ -288,7 +288,7 @@ a trace category named after it, so profiles identify the stage before
 lower-level investigation. A facade may aggregate those values but must not
 collapse them into one opaque timer.
 
-**Loader** (`crates/loader/`, twenty-five packages). A page load follows
+**Loader** (`crates/loader/`, twenty-seven packages). A page load follows
 network → fetch → DocumentLoader → parser → DOM, with
 `<script>` going to `script_runner` and `<link>`/`<img>` to the resource
 clients.
@@ -321,10 +321,12 @@ decode/
   decode_jobs     IDecodeEngine, job submission, polling and completion wake
   decoder         default bitmap, video, font and document image services
 network/
-  url_loader      URLLoader, requests, responses, streams and fetch security policy
-  transport       default dispatcher, HTTP, WebSocket, XHR, MIME
-  cookies         cookie validation, storage and access
-  filename        Content-Disposition and suggested filenames
+  url_loader        URLLoader, requests, responses, streams and fetch security policy
+  transport         default dispatcher, HTTP, WebSocket selection, XHR, MIME
+  websocket         WebSocket messages, service and channel lifetime
+  native_websocket  handshake, framing and close on the network executor
+  cookies           cookie validation, storage and access
+  filename          Content-Disposition and suggested filenames
 image_decoders    platform/image-decoders: codecs only
 ```
 

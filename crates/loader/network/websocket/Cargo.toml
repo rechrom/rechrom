@@ -1,0 +1,8 @@
+[package]
+name = "websocket"
+description = "Open message channels through an injected WebSocket transport"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+url_loader = { path = "../url_loader" }

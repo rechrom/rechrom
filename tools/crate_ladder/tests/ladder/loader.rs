@@ -30,6 +30,8 @@ pub(super) const PACKAGES: &[(&str, &str)] = &[
     ("image_decoders", "image_decoders"),
     ("network/url_loader", "url_loader"),
     ("network/transport", "transport"),
+    ("network/websocket", "websocket"),
+    ("network/native_websocket", "native_websocket"),
     ("network/cookies", "cookies"),
     ("network/filename", "filename"),
 ];
@@ -82,6 +84,7 @@ const TREE: &[&str] = &[
     "│  ├─ DocumentImageDecoder",
     "│  └─ IWebFontEngine",
     "└─ URLLoader",
+    "WebSocketTransport",
 ];
 
 fn rows<'a>(readme: &'a str, heading: &str) -> impl Iterator<Item = &'a str> {
@@ -128,7 +131,7 @@ fn items(module: &str) -> Vec<Item> {
 fn is_loader_contract(name: &str) -> bool {
     matches!(
         name,
-        "URLLoader" | "ImageDecoder" | "LoaderDocumentPipeline"
+        "URLLoader" | "ImageDecoder" | "LoaderDocumentPipeline" | "WebSocketTransport"
     ) || (name.starts_with('I') && name.ends_with("Engine"))
 }
 
@@ -218,6 +221,10 @@ fn loader_assembly_matches_modules() {
 // Parameters are checked in the order accepted by the parent.
 fn check_binding(interface: &str, implementation: &str, entry: &str) {
     let (owner, args): (&str, &[&str]) = match interface {
+        "WebSocketTransport" => (
+            "NativeWebSockets",
+            &["Arc<dyn HTTPPoolProvider>", "Handle", "HandshakeOptions"],
+        ),
         "IPageLoaderEngine" => (
             "BrowserLoader",
             &[
