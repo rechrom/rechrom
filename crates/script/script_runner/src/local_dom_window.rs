@@ -742,11 +742,32 @@ impl LocalDOMWindow {
     /// element's load event in the parent follows from the frame's
     /// DispatchDidFinishLoad (`DispatchOwnerLoadEvent` on the parent Window).
     pub fn DispatchLoadEvent(&self, scheduler: &mut ScriptScheduler, executor: &dyn ScriptExecutor) {
+        self.DispatchDocumentLoad(Some(scheduler), executor);
+    }
+
+    pub fn DispatchInitialDocumentLoadEvent(&self) -> bool {
+        self.DispatchDocumentLoad(None, &*self.executor)
+    }
+
+    fn DispatchDocumentLoad(
+        &self,
+        mut scheduler: Option<&mut ScriptScheduler>,
+        executor: &dyn ScriptExecutor,
+    ) -> bool {
         let client = self.ScriptLoadClient();
         let dispatched =
             DispatchWindowLoadEvent(&self.document, &self.web_api, &mut |event: LifecycleEventType| {
                 executor.WithRuntimeAndRealm(&mut |runtime, realm| {
-                    scheduler.DispatchLifecycleEvent(event, runtime, realm, &mut *client.borrow_mut());
+                    let mut client = client.borrow_mut();
+                    if let Some(scheduler) = scheduler.as_deref_mut() {
+                        scheduler.DispatchLifecycleEvent(event, runtime, realm, &mut *client);
+                    } else {
+                        ScriptScheduler::DispatchLifecycleListeners(
+                            &self.document.Handle(), self.web_api.DOMBindings(),
+                            event, runtime, realm, &mut *client, None,
+                        );
+                        client.DidDispatchLifecycleEvent(event.EventTypeName());
+                    }
                 });
                 self.PerformMicrotaskCheckpoint();
             });
@@ -756,6 +777,7 @@ impl LocalDOMWindow {
             }
             self.FlushTasks();
         }
+        dispatched
     }
 
     /// HTMLFrameOwnerElement::DispatchLoad (html_frame_owner_element.cc) on
@@ -1243,8 +1265,14 @@ pub fn DispatchWindowLoadEvent(
     if document.borrow().GetDocument().LoadEventFinished() {
         return false;
     }
-    window.ApplyMutation(WebApiMutation::SetDocumentReadyState("complete".into()));
-    dispatch(LifecycleEventType::kReadyStateChange);
+    // Document::SetReadyState returns early for an unchanged state
+    // (document.cc:1879–1884), including an initial Window's second load.
+    if document.borrow().GetDocument().ReadyState()
+        != dom::document_parser_lifecycle::DocumentReadyState::Complete
+    {
+        window.ApplyMutation(WebApiMutation::SetDocumentReadyState("complete".into()));
+        dispatch(LifecycleEventType::kReadyStateChange);
+    }
     document
         .borrow()
         .GetDocument()

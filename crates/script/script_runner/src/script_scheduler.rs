@@ -945,7 +945,13 @@ impl ScriptScheduler {
     }
 
     pub fn ReportHostErrors(&self, client: &mut dyn ScriptLoadClient) {
-        if let Some(source) = &self.pending_host_errors {
+        Self::DeliverHostErrors(self.pending_host_errors.as_deref(), client);
+    }
+    fn DeliverHostErrors(
+        source: Option<&dyn Fn() -> Vec<JavaScriptException>>,
+        client: &mut dyn ScriptLoadClient,
+    ) {
+        if let Some(source) = source {
             for error in source() {
                 client.DidReportScriptError(&error);
             }
@@ -1618,14 +1624,37 @@ impl ScriptScheduler {
         realm: &JavaScriptRealm,
         client: &mut dyn ScriptLoadClient,
     ) {
-        let tree = self.document.borrow();
+        Self::DispatchLifecycleListeners(
+            &self.document, &self.bindings, kind, runtime, realm, client,
+            self.pending_host_errors.as_deref(),
+        );
+        if kind == LifecycleEventType::kLoad {
+            // Drop only speculative compiler ownership, never an adopted
+            // PendingScript. The fetcher's ordinary response cache remains.
+            self.resources.borrow_mut().script_preloads.clear();
+            self.started_scripts.borrow_mut().preloads.clear();
+            runtime.ClearUnusedClassicPreloads(realm);
+        }
+        client.DidDispatchLifecycleEvent(kind.EventTypeName());
+    }
+    /// The initial empty document has a Window but no ScriptScheduler.
+    /// Listener phases and checkpoints are common to both kinds of Window.
+    pub(crate) fn DispatchLifecycleListeners(
+        document: &Rc<RefCell<DOM>>,
+        bindings: &Rc<RefCell<DOMJavaScriptBindings>>,
+        kind: LifecycleEventType,
+        runtime: &mut dyn JavaScriptRuntime,
+        realm: &JavaScriptRealm,
+        client: &mut dyn ScriptLoadClient,
+        pending_host_errors: Option<&dyn Fn() -> Vec<JavaScriptException>>,
+    ) {
+        let tree = document.borrow();
         let root = tree.GetDocument().Node(tree.GetDocument().Root()).Id();
         drop(tree);
         // Document lifecycle dispatch owns one Blink Event across every
         // listener phase. Open keeps the current parser runtime, while WebAPI
         // supplies the embedding clock used by the native Interaction owner.
-        let event = self
-            .bindings
+        let event = bindings
             .borrow()
             .CreateLifecycleEvent(kind.EventTypeName());
         let bubbles = event.borrow().BaseEvent().bubbles();
@@ -1636,11 +1665,11 @@ impl ScriptScheduler {
                             capture,
                             runtime: &mut dyn JavaScriptRuntime,
                             client: &mut dyn ScriptLoadClient| {
-            self.bindings
+            bindings
                 .borrow()
                 .PrepareLifecycleEventInvocation(&event, phase, capture);
             let result = DOMJavaScriptBindings::DispatchEventListeners(
-                &self.bindings,
+                bindings,
                 &EventListenerInvocation {
                     event: &event,
                     target_node_id: root,
@@ -1652,11 +1681,11 @@ impl ScriptScheduler {
                 runtime,
                 realm,
                 &mut |error| {
-                    self.ReportHostErrors(client);
+                    Self::DeliverHostErrors(pending_host_errors, client);
                     client.DidReportScriptError(error);
                 },
             );
-            self.ReportHostErrors(client);
+            Self::DeliverHostErrors(pending_host_errors, client);
             propagation_stopped |= result.stop_propagation;
             immediate_propagation_stopped |= result.stop_immediate_propagation;
             (propagation_stopped, immediate_propagation_stopped)
@@ -1680,21 +1709,14 @@ impl ScriptScheduler {
                 dispatch(0, EventPhase::kBubbling, false, runtime, client);
             }
         }
-        self.bindings.borrow().FinishLifecycleEvent(&event);
+        bindings.borrow().FinishLifecycleEvent(&event);
         runtime.PerformMicrotaskCheckpoint();
         for error in runtime.TakePendingExceptions(realm) {
             client.DidReportScriptError(&error);
         }
-        self.ReportHostErrors(client);
-        if kind == LifecycleEventType::kLoad {
-            // Drop only speculative compiler ownership, never an adopted
-            // PendingScript. The fetcher's ordinary response cache remains.
-            self.resources.borrow_mut().script_preloads.clear();
-            self.started_scripts.borrow_mut().preloads.clear();
-            runtime.ClearUnusedClassicPreloads(realm);
-        }
-        client.DidDispatchLifecycleEvent(kind.EventTypeName());
+        Self::DeliverHostErrors(pending_host_errors, client);
     }
+
     pub fn BeginDocumentLoader(
         &mut self,
         loader: &mut dyn DocumentParserDriver,

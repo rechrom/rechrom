@@ -30,17 +30,13 @@ impl LocalFrame {
         };
         {
             let owner = doc.document.borrow();
-            // Document::ProcessJavaScriptUrl rewinds an initial empty
-            // Document's load_event_progress_ so ExecuteJavaScriptUrls'
-            // CheckCompleted fires its load event again. Rechrom has no
-            // Document::CheckCompleted after the URLs run, so the rewind is
-            // not applied: it would leave that load event unrun.
-            owner.GetDocument().QueueJavaScriptUrl(
+            let document = owner.GetDocument();
+            document.QueueJavaScriptUrl(
                 dom::document_parser_lifecycle::PendingJavaScriptURL {
                     url: url.to_owned(),
                     world: None,
                 },
-                false,
+                document.IsInitialEmptyDocument(),
             );
         }
         // The kNetworking task runs at the frame's next task turn.
@@ -55,6 +51,12 @@ impl LocalFrame {
                 .GetDocument()
                 .HasPendingJavaScriptUrls()
         })
+    }
+
+    // A script may have started a blocking resource or child navigation.
+    // Recheck completion on later turns without re-executing the URL.
+    pub(super) fn NeedsJavaScriptUrlTask(&self) -> bool {
+        self.HasPendingJavaScriptUrls() || self.Loader().Query().InitialDocumentNeedsLoadEvent()
     }
 
     /// Document::ExecuteJavaScriptUrls (document.cc:9758-9773): the queued
@@ -75,6 +77,24 @@ impl LocalFrame {
                 != dom::frame_lifecycle::FrameLifecycleState::Attached
             {
                 break;
+            }
+        }
+        // CheckCompleted applies to the source Document only. The loader
+        // query must be released before entering script or the parent Window.
+        if self.state.Lifecycle().GetState() == dom::frame_lifecycle::FrameLifecycleState::Attached
+            && self.CurrentDocument().is_some_and(|current| Rc::ptr_eq(&current, &doc))
+            && self.Loader().Query().InitialDocumentNeedsLoadEvent()
+        {
+            let dispatched = if let Some(window) = doc.Window() {
+                window.DispatchInitialDocumentLoadEvent() && window.IsCurrent()
+            } else {
+                doc.document.borrow().GetDocument().SetLoadEventProgress(
+                    dom::document_parser_lifecycle::DocumentLoadEventProgress::Completed,
+                );
+                true
+            };
+            if dispatched {
+                self.DispatchOwnerLoad();
             }
         }
         Ok(())

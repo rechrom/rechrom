@@ -234,19 +234,7 @@ impl loader::LocalFrameClient for LocalFrameClientImpl {
                 .GetDocument()
                 .SetParsingState(dom::document_parser_lifecycle::DocumentParsingState::Finished);
         }
-        // HTMLFrameOwnerElement::DispatchLoad: the owner element's load event
-        // in the parent, releasing the parent's load-event delay after it.
-        if let Some(owner) = frame.state.Owner() {
-            let delay = frame.Loader().TakeParentLoadEventDelay();
-            // The parent's Window posts the owner's load event.
-            let parent_window = frame
-                .Tree()
-                .and_then(|tree| tree.FrameOrMain(frame.parent))
-                .and_then(|parent| parent.DomWindow());
-            if let Some(window) = parent_window {
-                window.DispatchOwnerLoadEvent(owner.Id(), delay);
-            }
-        }
+        frame.DispatchOwnerLoad();
         self.web_client.borrow_mut().DidFinishLoad();
         frame.ScheduleVisualUpdate();
     }
@@ -761,8 +749,27 @@ impl FrameTree {
 }
 
 impl LocalFrame {
+    /// LocalDOMWindow::DispatchLoadEvent (local_dom_window.cc:2345–2351).
+    /// The owner's event also runs when FrameLoader::Init has suppressed
+    /// the browser's finish notification for an initial empty Document.
+    pub(super) fn DispatchOwnerLoad(&self) {
+        // HTMLFrameOwnerElement::DispatchLoad: the owner element's load event
+        // in the parent, releasing the parent's load-event delay after it.
+        if let Some(owner) = self.state.Owner() {
+            let delay = self.Loader().TakeParentLoadEventDelay();
+            // The parent's Window posts the owner's load event.
+            let parent_window = self
+                .Tree()
+                .and_then(|tree| tree.FrameOrMain(self.parent))
+                .and_then(|parent| parent.DomWindow());
+            if let Some(window) = parent_window {
+                window.DispatchOwnerLoadEvent(owner.Id(), delay);
+            }
+        }
+    }
+
     fn RunChildLoaderTaskTurn(self: &Rc<Self>, milliseconds: f64) -> io::Result<()> {
-        if self.HasPendingJavaScriptUrls() {
+        if self.NeedsJavaScriptUrlTask() {
             let generation = self.generation.get();
             self.ExecuteJavaScriptUrls()?;
             // A replacement already drove its own loader and resources.

@@ -478,6 +478,50 @@ fn navigate_child(page: &mut Page, turns: &mut Turns, url: &str) {
 
 // ScriptController::ExecuteJavaScriptURL (script_controller.cc:270–301).
 #[test]
+fn javascript_url_repeats_load_for_the_initial_document_without_a_ready_state_change() {
+    test_thread::run(|| {
+        let (mut page, mut turns) = loaded("<!doctype html><body>parent");
+        check(
+            &mut page,
+            r#"
+            var f = document.createElement('iframe'), loads = [];
+            f.addEventListener('load', () => loads.push(f.contentWindow.events.join(',')));
+            f.src = 'javascript:' + encodeURIComponent(`
+                window.events = [document.readyState];
+                document.addEventListener('readystatechange', () => events.push('state'));
+                window.addEventListener('load', () => events.push('load'));
+                Promise.resolve().then(() => events.push('microtask'));
+                void 0;
+            `);
+            document.body.appendChild(f);
+            "#,
+        );
+        for _ in 0..8 {
+            turns.Run(&mut page);
+        }
+        check(
+            &mut page,
+            r#"
+            if (loads.join() !== 'complete,microtask,load') throw Error('initial ' + loads);
+            var initial = f.contentDocument;
+            f.src = "javascript:void events.push('again')";
+            "#,
+        );
+        for _ in 0..8 {
+            turns.Run(&mut page);
+        }
+        check(
+            &mut page,
+            r#"
+            if (f.contentDocument !== initial || initial.readyState !== 'complete' ||
+                loads.length !== 2 || loads[1] !== 'complete,microtask,load,again,load')
+                throw Error('repeat ' + loads);
+            "#,
+        );
+    });
+}
+
+#[test]
 fn javascript_url_replaces_main_document_with_its_original_policy_and_token() {
     test_thread::run(|| {
         let (mut page, mut turns) = loaded("<!doctype html><body>original");

@@ -11,6 +11,9 @@ pub trait FrameLoaderQueries: 'static {
     fn BodyProgress(&self) -> f64;
     fn LoaderStatus(&self) -> DocumentLoaderStatus;
     fn HasCommittedDocument(&self) -> bool;
+    /// Document::CheckCompleted after a JavaScript URL task. The initial
+    /// empty Document has no live parser pipeline to advance.
+    fn InitialDocumentNeedsLoadEvent(&self) -> bool;
     fn LoadingFailure(&self) -> Option<&str>;
     fn CurrentURL(&self) -> &str;
     fn ImageDownloadResult(&self, id: &crate::ImageDownloadId) -> crate::ImageDownloadResult;

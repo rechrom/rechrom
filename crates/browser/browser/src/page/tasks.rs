@@ -298,7 +298,7 @@ impl PageScheduler<'_> {
         // Document::ExecuteJavaScriptUrls, the main frame's kNetworking
         // task (each child frame's runs in its loader task turn).
         let main_frame = &self.frames.main_frame;
-        if main_frame.HasPendingJavaScriptUrls() {
+        if main_frame.NeedsJavaScriptUrlTask() {
             main_frame.ExecuteJavaScriptUrls()?;
         }
         // One task turn of every frame's Window, in frame tree order.

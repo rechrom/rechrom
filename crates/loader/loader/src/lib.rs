@@ -1263,6 +1263,26 @@ impl FrameLoaderQueries for LoaderEngine {
         self.document_started
     }
 
+    fn InitialDocumentNeedsLoadEvent(&self) -> bool {
+        use dom::document_parser_lifecycle::{DocumentLoadEventProgress, DocumentParsingState};
+        // document.cc:4392–4398,4437–4467,9758–9788. Init suppressed
+        // DidFinishLoad. Only the Window and its owner need a new event.
+        !self.document_started
+            && !self.lifecycle.IsLoading()
+            && !self.stopped
+            && self.current_document.as_ref().is_some_and(|owner| {
+                let owner = owner.borrow();
+                let document = owner.GetDocument();
+                document.IsInitialEmptyDocument()
+                    && document.LoadEventProgress() == DocumentLoadEventProgress::NotRun
+                    && document.ParsingState() == DocumentParsingState::Finished
+                    && document.LoadEventDelayCount() == 0
+                    && !document.HasPendingJavaScriptUrls()
+            })
+            && self.resources.BlockingRequestCount() == 0
+            && !self.resources.IsInRequestResource()
+    }
+
     fn LoadingFailure(&self) -> Option<&str> {
         self.failure.as_deref()
     }
