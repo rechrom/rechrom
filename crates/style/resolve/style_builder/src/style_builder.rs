@@ -615,6 +615,18 @@ fn ResolveLinearGradient(
             Some(ResolveGradientAngle(id, b, angle, root, media)?),
             None,
         )
+    } else if value.prefixed {
+        // core/css/css_gradient_value.cc:1400-1409. Reflect each supplied
+        // start coordinate across the box. These are actual corners, not
+        // the perpendicular projection used by "to <corner>".
+        let axis = |side, far| match side {
+            None => (0.0, 0.0),
+            Some(id) if id == far => (1.0, 0.0),
+            Some(_) => (0.0, 1.0),
+        };
+        let (x0, x1) = axis(value.end_x, CSSValueID::kRight);
+        let (y0, y1) = axis(value.end_y, CSSValueID::kBottom);
+        ([x0, y0], [x1, y1], None, None)
     } else if value.end_x.is_some() && value.end_y.is_some() {
         let x = if value.end_x == Some(CSSValueID::kRight) {
             1
@@ -642,6 +654,7 @@ fn ResolveLinearGradient(
         }
     };
     Ok(LinearGradientData {
+        prefixed: value.prefixed,
         start,
         end,
         angle_degrees,
