@@ -435,7 +435,17 @@ selection. Use the corresponding `--no-...` option to omit a module.
 | `--image-bitmap` | ImageBitmap, createImageBitmap, bitmaprenderer and bitmap transfer | |
 | `--canvas-2d` | 2D drawing, Path2D, gradients, patterns and TextMetrics | `--image-data` |
 | `--offscreen-canvas` | OffscreenCanvas, canvas transfer and transferToImageBitmap | `--image-bitmap` |
-| `--canvas-encoding` | OffscreenCanvas.convertToBlob with PNG, JPEG and WebP encoding | `--offscreen-canvas` |
+| `--canvas-encoding` | HTMLCanvasElement.toDataURL, toBlob and OffscreenCanvas.convertToBlob | `--offscreen-canvas` |
+
+Canvas drawing still uses Rechrom's renderer. Only export requests use
+`ImageProvider::create_encoder`. On Web, the encoder calls the host's
+`OffscreenCanvas.convertToBlob` in the shared image codec Worker.
+This keeps the Rust PNG, JPEG and WebP encoders out of the standard
+Web binary. PNG is the fallback for unsupported MIME
+types. The host must support worker 2D canvas and blob conversion, even
+with `--no-images`. Only the calling Wasm thread waits while encoding.
+`toBlob` takes its snapshot immediately and posts a Window task for the
+encoding and callback. Native profiles keep the built-in encoder.
 
 Select both `--canvas-2d` and `--offscreen-canvas` for the offscreen 2D
 context. Removing a dependency also removes its implicit dependents.
@@ -605,11 +615,13 @@ share the selected backend. With `crypto: None`, `crypto.getRandomValues`
 and `crypto.randomUUID` retain their existing exposure and use system
 entropy. Internal operations such as CSP hashing are independent.
 
-### Bitmap images
+### Image codecs
 
-The standard and full builds use `platform_web::WebImageProvider`.
-Use `--images` to add this provider to the minimal preset, or
-`--no-images` to omit it from the other presets.
+The standard and full builds use `platform_web::WebImageProvider` for
+bitmap decoding and Canvas export. The two directions are independent.
+`--images` adds decoding to the minimal preset. `--no-images` removes
+decoding while preserving enabled exports. `--no-canvas-encoding` removes
+export methods and their host imports while preserving enabled decoders.
 
 The loader still checks file signatures, selects the ICO/CUR entry and
 retains cursor hotspots. A shared codec Worker decodes JPEG, PNG, GIF,
@@ -625,8 +637,8 @@ provider tests a small AVIF bitmap before advertising it to HTTP and
 typed picture sources. A host with neither AVIF path can use PNG fallback
 sources. Direct unsupported image URLs fail through the normal loader.
 
-Use `--builtin-avif` to select the built-in bitmap codecs independently
-of host support in either preset. Video playback is separate.
+Use `--builtin-avif` to select the built-in bitmap decoders in either
+preset. Canvas export still uses the host. Video playback is separate.
 With the browser-in-browser example served by `serve.py`, use
 `python3 apps/rechrom_web/tests/host_images.py` in Chromium to verify
 WebCodecs, Canvas snapshots, icon selection and picture fallback.
@@ -637,18 +649,31 @@ use std::sync::Arc;
 
 let options = Options {
     images: Some(Arc::new(platform_web::WebImageProvider)),
-    ..Options::with_features(None, web_modules::minimal)
+    ..Options::with_features(None, web_modules::selected)
 };
 ```
 
-A custom `ImageProvider` creates a local `image_decoder::ImageDecoder`.
-The decoder's `SupportedTypes` drives typed picture sources, preloads and
-the browser's preferred HTTP image formats. Without a provider, encoded
-bitmap resources fail through ordinary image errors. When installed,
-`createImageBitmap(blob)` rejects with `InvalidStateError`. Unless disabled by
-`--no-svg`, SVG documents still render, including a picture fallback to SVG. Their embedded bitmaps
-use the same provider. Drawing, ImageData and Canvas encoding have
-independent registrations. Untyped URLs may still be fetched to identify their contents.
+Share one `Arc<dyn ImageProvider>` via `Options.images`. Only the factory
+crosses threads. A custom provider may implement either or both methods.
+Each defaults to `None`.
+
+- `create_decoder()` returns `Option<Rc<RefCell<dyn image_decoder::ImageDecoder>>>`.
+  Existing providers should wrap their previous decoder in `Some(...)`.
+  The decoder's `SupportedTypes` drives typed picture sources, preloads
+  and the browser's preferred HTTP image formats.
+- `create_encoder()` returns `Option<Rc<dyn ImageEncoder>>`. Its `encode`
+  method borrows tightly packed `image_encoder::Rgba8View` pixels with
+  an explicit alpha representation. It receives the normalized MIME
+  type and quality, and returns the actual MIME type and encoded bytes.
+  The native default provider implements both methods.
+
+Without a decoder, encoded bitmap resources fail through ordinary image
+errors and `createImageBitmap(blob)`, when enabled, rejects with
+`InvalidStateError`. SVG documents can still render. Their embedded
+bitmaps use the same provider. If the export methods are enabled without
+an encoder, `toDataURL()` returns `data:,`, `toBlob()` calls back with
+`null` and `convertToBlob()` rejects with `EncodingError`. Origin checks
+still apply.
 
 ### Media
 
@@ -950,9 +975,24 @@ names in `src: local(...)`. For system fonts Canvas exposes individual
 rendered characters without the underlying font tables. Contextual shaping,
 ligatures, variation sequences and color emoji may differ from native text.
 
+SVG patterns and clips use file-backed outlines when the complete text run
+is available. For missing system glyphs, the Web outline provider uses the
+worker's Canvas alpha masks and converts covered spans to glyph-local paths.
+This preserves advances, including spaces, without embedding system fonts.
+The sampled paths can show steps at high zoom. For a mixed run the fallback
+uses system fonts for the entire run.
+
+Run `python3 apps/rechrom_web/tests/svg_pattern_text.py URL` against the
+standard static example to check repeated tiles and text placement.
+
 ### Pointer input
 
 The canvas forwards mouse and wheel input separately from touch contacts.
+Mouse packets include canvas coordinates for hit testing, screen coordinates
+for `movementX` and `movementY`, and the host event timestamp. Both immediate
+button events and frame-aligned moves use that same clock. When updating
+the SDK, keep `rechrom.js`, `worker.js` and `rechrom.wasm` from the same build.
+
 Rechrom recognizes gestures and dispatches compatibility mouse events for
 taps. Each touch packet includes active contacts, their canvas coordinates,
 contact radii, pressure and the host event timestamp. When the host exposes
@@ -1074,6 +1114,36 @@ outer browser's credentials.
 The Rust entry point uses `NetworkTransport::http` with the injected adapter.
 The [Node relay example](../../examples/browser-in-browser/README.md#node-relay)
 implements the JS interface without adding a server dependency to this package.
+
+### Optional WebSocket transport
+
+HTTP and WebSocket are independent capabilities of a browser instance.
+A Rust embedder can use `NetworkTransport::http(http).with_websocket(ws)`
+where the providers are `Arc<dyn HTTPTransport>` and
+`Arc<dyn WebSocketTransport>`. Omitting the override preserves the selected
+backend's behavior. Native networking runs its own WebSocket handshake and
+framing. The Web host provides complete messages. Web pages in both cases
+use the same DOM WebSocket implementation.
+
+With the Web SDK, pass `webSocketTransport` to `createBrowser` alongside
+the usual HTTP `transport`. The socket adapter may also be used with the
+default HTTP loader. Its `connect({ url, origin, protocols }, events)`
+method returns a connection synchronously. The request contains the guest
+page's serialized origin, the WebSocket URL and the requested subprotocols.
+
+- The connection implements `send(stringOrUint8Array)`, `close(code, reason)`
+  and `dispose()`. Code 1005 indicates that the peer should receive no
+  status code. Disposal releases any pending connection and listeners.
+- Call `events.open(protocol, extensions)` after a successful handshake,
+  `events.message(textOrBytes)` once per complete message and
+  `events.consumed(byteCount)` when queued output drains. Count UTF-8 bytes
+  for text. Report a terminal result with `events.close(clean, code, reason)`
+  or `events.error()`. The host bridge ignores events after disposal.
+- An adapter controls network access. Restrict destinations, validate the
+  initiating origin and keep the embedding browser's credentials isolated.
+  A browser's built-in WebSocket chooses its own Origin and cookies. The
+  [local example](../../examples/browser-in-browser/README.md#optional-websocket-relay)
+  uses a dedicated loopback adapter and anonymous upstream sockets.
 
 ## Host boundary
 

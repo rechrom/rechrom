@@ -305,6 +305,16 @@ impl HTMLCanvasElementState {
         })
     }
 
+    /// html_canvas_element.cc:1300-1328, canvas_rendering_context_host.cc:128-154.
+    /// Export snapshots include transparent black even before getContext().
+    pub fn SnapshotForEncoding(&mut self) -> Option<crate::canvas_pattern::Canvas2DImage> {
+        let (w, h) = (self.width, self.height);
+        if w == 0 || h == 0 || w > 65535 || h > 65535 || w * h > 32768 * 8192 {
+            return None;
+        }
+        self.SnapshotImage().or_else(|| crate::image_bitmap::MakeBlankImage(w, h))
+    }
+
     /// HTMLCanvasElement::GetSourceImageForCanvas: the canvas's current
     /// frame as a drawImage / createPattern source (premultiplied RGBA8).
     /// None for a zero-sized canvas or one without a context.

@@ -1,6 +1,7 @@
 //! Web implementation of FontCache's platform queries (font_cache.cc:229-253).
 //! The browser decides which CSS families to try. We only probe that family,
 //! then open its worker-independent typeface when the engine requests it.
+mod outlines;
 mod strike;
 
 use font_engine::{
@@ -32,6 +33,9 @@ impl platform::font::FontProvider for WebFontProvider {
         // Even with system lookup disabled the embedder owns every raster face.
         services.create_from_data = Some(Arc::new(create_from_data));
         if unsafe { available() } {
+            if let Some(engine) = services.engines.outlines.take() {
+                services.engines.outlines = Some(Arc::new(outlines::WebOutlines(engine)));
+            }
             let cache = Arc::new(Mutex::new(VecDeque::new()));
             services.engines.raster = Some(Arc::new(raster::SkiaFontBackendFactory::new(
                 services.render,

@@ -162,7 +162,7 @@ impl NativeMouseCoordinateLayout {
     pub fn NodeId(&self) -> Option<u64> {
         self.object().DOMNodeHandle().map(dom_node::Node::Id)
     }
-    pub fn AbsoluteToLocalPoint(&self, engine: &LayoutEngine, point: gfx::PointF) -> gfx::PointF {
+    pub fn AbsoluteToLocalPoint(&self, engine: &dyn crate::layout_engine::layout_output::LayoutGeometry, point: gfx::PointF) -> gfx::PointF {
         let _scope = engine.NativeScrollPassScope();
         self.object()
             .AbsoluteToLocalPointF(&point, MapCoordinatesFlags::empty())
@@ -172,7 +172,7 @@ impl NativeMouseCoordinateLayout {
         let outsets = box_.BorderOutsets();
         Some((outsets.left.ToFloat(), outsets.top.ToFloat()))
     }
-    pub fn EnclosingSelfPaintingLayerAbsoluteOrigin(&self, engine: &LayoutEngine) -> (f32, f32) {
+    pub fn EnclosingSelfPaintingLayerAbsoluteOrigin(&self, engine: &dyn crate::layout_engine::layout_output::LayoutGeometry) -> (f32, f32) {
         let _scope = engine.NativeScrollPassScope();
         let layer = unsafe { self.object().EnclosingLayer().as_ref() }
             .expect("source laid-out object has enclosing layer");
@@ -217,6 +217,14 @@ impl LayoutEngine {
 impl crate::layout_engine::LayoutOutput<'_> {
     pub fn MouseCoordinateLayout(&self, id: u64) -> Option<NativeMouseCoordinateLayout> {
         NativeMouseCoordinateLayout::new(self.engine.GetLayoutTree()?.OutputNode(id)? as *const _ as *mut LayoutObject)
+    }
+    /// mouse_event.cc:479-522. Borrow the same resident pass as the
+    /// target lookup, including its current scroll and transform state.
+    pub fn MouseLocalPoint(&self, object: &NativeMouseCoordinateLayout, point: gfx::PointF) -> gfx::PointF {
+        object.AbsoluteToLocalPoint(self.engine, point)
+    }
+    pub fn MouseLayerOrigin(&self, object: &NativeMouseCoordinateLayout) -> (f32, f32) {
+        object.EnclosingSelfPaintingLayerAbsoluteOrigin(self.engine)
     }
     pub fn AbsoluteBoundingBoxIncludingDescendants(
         &self,

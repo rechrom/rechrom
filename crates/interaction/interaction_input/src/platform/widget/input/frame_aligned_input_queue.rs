@@ -637,6 +637,7 @@ impl FrameAlignedInputQueue {
         );
         let widget_scale = f32::from_bits(self.ports.widget_scale.load(Ordering::Relaxed));
         let observed = match &input {
+            InputEvent::Mouse(mouse) => mouse.timestamp.unwrap_or(queued_at),
             InputEvent::Touch(touch) => touch.timestamp.unwrap_or(queued_at),
             _ => queued_at,
         };

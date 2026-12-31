@@ -59,6 +59,7 @@ impl PageEventHandlerSource {
     /// already carries its event time).
     pub(crate) fn InputTimestamp(&self, input: &InputEvent) -> Result<TimeTicks, InteractionError> {
         let instant = match input {
+            InputEvent::Mouse(event) => event.timestamp,
             InputEvent::Touch(event) => event.timestamp,
             InputEvent::Key(event) => event.timestamp,
             InputEvent::Wheel(event) => event.timestamp,

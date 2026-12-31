@@ -30,7 +30,7 @@ impl NetworkTransport {
     /// prepares cookies, preflights and each redirect before calling it.
     /// The host must deliver the actual status and all response headers.
     pub fn http(wire: Arc<dyn HTTPTransport>) -> Self {
-        Self(Arc::new(Host {
+        Self::new(Arc::new(Host {
             anonymous_origin: None,
             wire,
         }))
@@ -43,13 +43,13 @@ impl NetworkTransport {
         if !matches!(url.scheme(), "https" | "http") {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        Ok(Self(Arc::new(Host {
+        Ok(Self::new(Arc::new(Host {
             anonymous_origin: Some(url.origin()),
             wire,
         })))
     }
     pub fn offline() -> Self {
-        Self(Arc::new(Offline))
+        Self::new(Arc::new(Offline))
     }
 }
 #[derive(Debug)]

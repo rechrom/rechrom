@@ -327,8 +327,9 @@ impl<S: CanvasStore + ?Sized> OffscreenCanvasImpl for OffscreenCanvasBinding<'_,
             Err(error) => return RejectPromise(self.store, self.runtime, PREFIX, Exception(error)),
         };
         let mime_type = canvas::canvas_async_blob_creator::ToEncodingMimeType(&options.r#type.ToText());
-        let Some(bytes) =
-            canvas::canvas_async_blob_creator::EncodeImage(&image, mime_type, options.quality)
+        let Some((mime_type, bytes)) = self.services.images.as_ref()
+            .and_then(|provider| provider.create_encoder())
+            .and_then(|encoder| encoder.encode(canvas::canvas_async_blob_creator::EncodingPixels(&image), mime_type, options.quality))
         else {
             // CanvasAsyncBlobCreator::CreateNullAndReturnResult's rejection.
             return RejectPromise(

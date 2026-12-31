@@ -118,6 +118,10 @@ pub enum FocusEventType {
 pub struct MouseEvent {
     pub r#type: MouseEventType,
     pub position: Offset,
+    /// Host screen coordinates in DIP, independent of viewport offsets and layout zoom.
+    pub screen_position: Option<Offset>,
+    /// Sample time in the host's monotonic clock, before delivery to the widget.
+    pub timestamp: Option<std::time::Instant>,
     pub button: MouseButton,
     /// DOM buttons bit mask sampled by the host, including held buttons on move.
     pub buttons: u16,
@@ -752,9 +756,8 @@ fn ButtonFromButtons(buttons: u16) -> Button {
 impl MouseEvent {
     // Source: third_party/blink/public/common/input/web_mouse_event.h:30-51.
     // Adapter: click/dblclick are DOM synthesis requests, not raw Web event
-    // types. Widget coordinates are supplied; screen coordinates, movement and
-    // a full pressed-buttons mask are absent from this host contract and remain
-    // at source defaults. Routing target_node_id is deliberately not projected.
+    // types. MouseEventManager and PointerEventFactory compute movement from
+    // successive screen positions. Routing target_node_id stays on the host.
     pub fn ToWebEvent(
         &self,
         time_stamp: TimeTicks,
@@ -796,6 +799,9 @@ impl MouseEvent {
             self.position.x as f32 * widget_scale,
             self.position.y as f32 * widget_scale,
         );
+        if let Some(screen) = self.screen_position {
+            event.pointer_properties.SetPositionInScreenXY(screen.x as f32, screen.y as f32);
+        }
         event.pointer_properties.button = if matches!(
             self.r#type,
             MouseEventType::kMove | MouseEventType::kEnter | MouseEventType::kLeave

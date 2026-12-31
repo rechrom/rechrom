@@ -22,9 +22,10 @@ export class ProxyHTTPTransport {
     return new ProxyHTTPTransport(await response.json(), onError);
   }
 
-  constructor({ token, url, ttlMs }, onError) {
+  constructor({ token, url, ttlMs, sockets }, onError) {
     this.url = url;
     this.token = token;
+    if (sockets) this.webSocketTransport = new ProxyWebSocketTransport(this);
     this.onError = onError;
     this.interval = Math.floor(ttlMs / 3);
     this.timer = setInterval(() => this.heartbeat(), this.interval);
@@ -85,5 +86,50 @@ export class ProxyHTTPTransport {
     this.stop();
     fetch('/proxy/session', { method: 'DELETE', keepalive: true, mode: 'same-origin',
       redirect: 'error', headers: { 'X-Rechrom-Session': token } }).catch(() => {});
+  }
+}
+
+// One same-origin loopback socket per guest connection. The admission
+// message stays off the URL and the relay never receives browser cookies
+// as guest headers. Only binary messages use the binary frame type.
+class ProxyWebSocketTransport {
+  constructor(owner) { this.owner = owner; }
+
+  connect(request, events) {
+    if (!this.owner.token) throw new Error('Proxy session closed');
+    const endpoint = new URL('/proxy/socket', location.href);
+    endpoint.protocol = endpoint.protocol === 'https:' ? 'wss:' : 'ws:';
+    const socket = new WebSocket(endpoint);
+    socket.binaryType = 'arraybuffer';
+    let opened = false;
+    socket.onopen = () => socket.send(JSON.stringify({ ...request, token: this.owner.token }));
+    socket.onmessage = ({ data }) => {
+      if (typeof data !== 'string') return events.message(new Uint8Array(data));
+      const item = JSON.parse(data);
+      if ('open' in item) {
+        opened = true;
+        events.open(item.open);
+      } else if ('text' in item) events.message(item.text);
+      else if ('consumed' in item) events.consumed(item.consumed);
+      else if ('close' in item) events.close(item.close !== 1006, item.close, item.reason);
+    };
+    socket.onclose = event => {
+      if (opened) events.close(event.wasClean, event.code, event.reason);
+      else events.error();
+    };
+    return {
+      send(data) {
+        if (socket.bufferedAmount > 8 * 1024 * 1024) throw new Error('Socket queue full');
+        socket.send(data);
+      },
+      close(code, reason) {
+        if (code === 1005) socket.close();
+        else socket.close(code, reason);
+      },
+      dispose() {
+        socket.onopen = socket.onmessage = socket.onclose = null;
+        socket.close();
+      },
+    };
   }
 }

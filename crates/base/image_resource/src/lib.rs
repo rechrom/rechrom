@@ -44,6 +44,16 @@ pub enum PaintImageAlphaType {
     Premultiplied,
 }
 
+/// Borrowed, tightly packed RGBA8 rows. The owner retains the pixels
+/// during a synchronous encode, including when it calls a host codec.
+#[derive(Clone, Copy)]
+pub struct Rgba8View<'a> {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: &'a [u8],
+    pub alpha: PaintImageAlphaType,
+}
+
 /// Source: platform/graphics/image.h:268-280 and
 /// platform/graphics/paint/paint_image.h:495-505.
 #[repr(i32)]

@@ -496,6 +496,7 @@ impl DOMJavaScriptBindings {
     pub(crate) fn CanvasServices(&self) -> webapi_canvas::CanvasServices {
         webapi_canvas::CanvasServices {
             modules: self.canvas_modules,
+            images: self.features().images.clone(),
             create_offscreen_canvas_2d: self.services.host.create_offscreen_canvas_2d.clone()
                 .filter(|_| self.canvas_modules.drawing && self.canvas_modules.offscreen),
             did_draw: self

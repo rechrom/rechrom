@@ -5,10 +5,12 @@ import { parseArgs } from 'node:util';
 export function checkArguments(url, hosts, args = process.argv.slice(2)) {
   const { values } = parseArgs({ args, options: {
     port: { type: 'string', default: '0' },
+    'allow-socket': { type: 'string', multiple: true, default: [] },
     'allow-origin': { type: 'string', multiple: true, default: [] },
   } });
   const origins = new Set([...hosts.map(host => 'https://' + host), ...values['allow-origin']]);
   return ['--diagnostics', '--port', values.port, '--url', url,
+    ...values['allow-socket'].map(origin => '--allow-socket=' + origin),
     ...Array.from(origins, origin => '--allow-origin=' + origin)];
 }
 

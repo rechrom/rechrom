@@ -451,7 +451,10 @@ impl WorkerCanvases {
                 let image = canvas.canvas.ConvertToBlobImage().map_err(FromException)?;
                 let mime_type = canvas::canvas_async_blob_creator::ToEncodingMimeType(&Text(args, 1));
                 let quality = Num(args, 2);
-                let Some(bytes) = canvas::canvas_async_blob_creator::EncodeImage(&image, mime_type, quality) else {
+                let Some((mime_type, bytes)) = self.images.as_ref()
+                    .and_then(|provider| provider.create_encoder())
+                    .and_then(|encoder| encoder.encode(canvas::canvas_async_blob_creator::EncodingPixels(&image), mime_type, quality))
+                else {
                     return Err(Fail::DOM("EncodingError", "Encoding of the source image has failed.".into()));
                 };
                 Ok(HostValue::Array(vec![

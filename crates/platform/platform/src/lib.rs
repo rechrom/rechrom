@@ -58,7 +58,7 @@ pub struct UserAgentPlatform {
 }
 
 pub use executor::DeadlineTimer;
-pub use loader::network::NetworkTransport;
+pub use loader::network::{websocket, HTTPTransport, NetworkTransport, URLWakeCallback, WebSocketTransport};
 pub use webapi_bindings::ExecutionContextPreferences;
 /// Each call creates an independent wake source for one waiting sequence.
 pub type TimerProvider = Arc<dyn Fn() -> std::io::Result<Arc<dyn DeadlineTimer>> + Send + Sync>;

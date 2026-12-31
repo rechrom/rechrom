@@ -88,6 +88,15 @@ const rechrom = {
     const damage = new Uint32Array(memory.buffer, rects, count * 4).slice();
     send({ type: 'present', ptr, width, height, damage, id }, [damage.buffer]);
   },
+  socket_start(id, url, n, origin, len, protocols, size) {
+    send({ type: 'socketStart', id, url: read(url, n), origin: read(origin, len),
+      protocols: size ? read(protocols, size).split('\n') : [] });
+  },
+  socket_send(id, kind, code, ptr, size) {
+    const data = new Uint8Array(memory.buffer, ptr, size).slice();
+    send({ type: 'socketSend', id, kind, code, data }, [data.buffer]);
+  },
+  socket_release(id) { send({ type: 'socketRelease', id }); },
   fetch_start(id, method, methodLen, url, urlLen, headers, headerLen, body, bodyLen) {
     const fields = new Uint8Array(memory.buffer, headers, headerLen).slice();
     const bytes = new Uint8Array(memory.buffer, body, bodyLen).slice();
@@ -131,6 +140,15 @@ function imageImports() {
         header: headerLen ? new Uint8Array(memory.buffer, header, headerLen) : null,
         info: new Uint32Array(memory.buffer, out, 5), desiredWidth, desiredHeight,
       });
+    },
+    encode_rgba(width, height, ptr, length, premultiplied, mime, mimeLen, quality) {
+      return call('encode', {
+        width, height, premultiplied, type: read(mime, mimeLen), quality,
+        pixels: new Uint8ClampedArray(memory.buffer, ptr, length),
+      }) ? state[1] : 0;
+    },
+    take_encoded(ptr, length) {
+      return call('takeEncoded', { bytes: new Uint8Array(memory.buffer, ptr, length) });
     },
     copy_rgba(index, ptr, length) {
       const bytes = new Uint8Array(memory.buffer, ptr, length);
@@ -338,6 +356,10 @@ self.onmessage = async ({ data: msg }) => {
         Atomics.store(counters, 2, 0);
         api.frame(msg.timestamp, nowMs() / 1000, msg.interval);
         break;
+      case 'socketEvent':
+        input(msg.data);
+        api.socket_event(msg.id, msg.kind, msg.code);
+        break;
       case 'resource':
         input(msg.data);
         api.resource(msg.id, msg.kind);
@@ -364,13 +386,13 @@ self.onmessage = async ({ data: msg }) => {
         api.touch(...msg.args, msg.data?.byteLength ?? 0,
           nowMs() / 1000, msg.request ?? 0);
         break;
-      case 'wheel':
-        api.wheel(...msg.args, nowMs() / 1000);
+      case 'mouse': case 'wheel':
+        api[msg.type](...msg.args, nowMs() / 1000);
         break;
       case 'memory_close':
         api.memory_close?.(...msg.args);
         break;
-      case 'presented': case 'redraw': case 'mouse': case 'focus': case 'resize':
+      case 'presented': case 'redraw': case 'focus': case 'resize':
         api[msg.type](...msg.args);
         break;
     }

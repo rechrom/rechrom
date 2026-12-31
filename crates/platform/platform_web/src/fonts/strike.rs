@@ -37,7 +37,7 @@ use std::{ffi::c_void, pin::Pin, ptr::NonNull, sync::Arc};
 
 #[link(wasm_import_module = "fonts")]
 extern "C" {
-    fn measure(
+    pub(super) fn measure(
         css: *const u8,
         len: usize,
         lang: *const u8,
@@ -48,7 +48,7 @@ extern "C" {
         scalar: u32,
         out: *mut f32,
     );
-    fn mask(
+    pub(super) fn mask(
         css: *const u8,
         len: usize,
         lang: *const u8,

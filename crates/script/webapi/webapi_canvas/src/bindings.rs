@@ -16,10 +16,14 @@
 //! and hands it to the facade's [`CanvasRenderingContextFactories`] port,
 //! which creates the webgl area's contexts.
 
+use std::rc::Rc;
+
+use canvas::canvas_async_blob_creator::{EncodingPixels, ToEncodingMimeType};
+use canvas::canvas_pattern::Canvas2DImage;
 use dom::dom_mutation::DOMMutation;
 use dom::Document;
-use javascript::javascript_runtime::{HostResult, HostValue};
-use webapi_bindings::idl::{DOMString, FromHostResult, IDLOperation, IDLResult, IntoIDLValue};
+use javascript::javascript_runtime::{HostResult, HostValue, JavaScriptFunction};
+use webapi_bindings::idl::{DOMString, FromHostResult, IDLException, IDLOperation, IDLResult, IntoIDLValue};
 
 use crate::html_canvas_element::{
     CanvasDimensionValue, CanvasSetDimensionMutation, CanvasStoredDimension, GetContextRequest,
@@ -48,6 +52,9 @@ pub enum CanvasOperation {
 /// implements it over the webgl area's context table, which this area may
 /// not name.
 pub trait CanvasRenderingContextFactories {
+    fn Encoder(&self) -> Option<Rc<dyn crate::ImageEncoder>>;
+    fn DataURL(&self, bytes: &[u8], mime: &str) -> String;
+    fn PostBlob(&self, callback: JavaScriptFunction, export: CanvasExport);
     /// The context of `request`'s type for canvas `canvas` (node `index` of
     /// `document`): the existing one, a new one, or null.
     fn GetContext(
@@ -67,6 +74,21 @@ pub trait CanvasRenderingContextFactories {
         document: &Document,
         index: usize,
     ) -> IDLResult<javascript::javascript_runtime::HostObjectRef>;
+}
+
+/// The immutable frame is captured at the call, even for an asynchronous
+/// toBlob task. Subsequent changes to the element cannot affect the result.
+pub struct CanvasExport {
+    frame: Option<Canvas2DImage>,
+    mime: &'static str,
+    quality: f64,
+    encoder: Option<Rc<dyn crate::ImageEncoder>>,
+}
+
+impl CanvasExport {
+    pub fn Encode(self) -> Option<(&'static str, Vec<u8>)> {
+        self.encoder?.encode(EncodingPixels(&self.frame?), self.mime, self.quality)
+    }
 }
 
 /// The native side of the generated HTMLCanvasElement for one receiver.
@@ -95,6 +117,33 @@ impl<'a> CanvasElementBinding<'a> {
             factories,
             pending: None,
         }
+    }
+
+    // html_canvas_element.cc:1330-1347, 1380-1457. The quality argument
+    // is "any": only JS numbers count, without calling valueOf().
+    fn Export(&self, mime: DOMString, quality: Option<HostValue>) -> IDLResult<CanvasExport> {
+        if !webapi_bindings::bootstrap::CanvasModules::AVAILABLE.encoding {
+            return Err(IDLException::NotImplemented);
+        }
+        let owner = self.document.CanvasElementState(self.index);
+        let mut canvas = owner.borrow_mut();
+        let tainted = IDLException::DOM("SecurityError", "Tainted canvases may not be exported.");
+        if !canvas.OriginClean() {
+            return Err(tainted);
+        }
+        let frame = canvas.SnapshotForEncoding();
+        if frame.as_ref().is_some_and(|image| !image.origin_clean) {
+            return Err(tainted);
+        }
+        Ok(CanvasExport {
+            frame,
+            mime: ToEncodingMimeType(&mime.ToText()),
+            quality: match quality {
+                Some(HostValue::Number(number)) => number,
+                _ => f64::NAN,
+            },
+            encoder: self.factories.Encoder(),
+        })
     }
 
     /// HTMLCanvasElement::width() / height() (html_canvas_element.h
@@ -182,6 +231,19 @@ impl HTMLCanvasElementImpl for CanvasElementBinding<'_> {
             Err(result) => result,
         };
         FromHostResult(result)
+    }
+
+    fn toDataURL(&mut self, mime: DOMString, quality: Option<HostValue>) -> IDLResult<DOMString> {
+        let data = self.Export(mime, quality)?.Encode();
+        Ok(DOMString::Text(match data {
+            Some((mime, bytes)) => self.factories.DataURL(&bytes, mime),
+            None => "data:,".into(),
+        }))
+    }
+
+    fn toBlob(&mut self, callback: JavaScriptFunction, mime: DOMString, quality: Option<HostValue>) -> IDLResult<()> {
+        self.factories.PostBlob(callback, self.Export(mime, quality)?);
+        Ok(())
     }
 
     /// HTMLCanvasElementModule::transferControlToOffscreen

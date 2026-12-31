@@ -97,11 +97,13 @@ function decodeAudioFile(port) {
 }
 
 export async function createBrowser({ canvas, url = 'about:home', transport = localFetch, textInput = createTextInput, fonts = true,
-  initialHeapMiB = 672, mainThreadPolicy, userAgent,
+  initialHeapMiB = 672, mainThreadPolicy, userAgent, webSocketTransport,
   wasm = new URL('./rechrom.wasm', import.meta.url), onFirstFrame, onTitle, onBrowserMessage, onMemoryUsage, onError = console.error }) {
   if (!crossOriginIsolated) throw new Error('Rechrom needs cross-origin isolation (COOP and COEP)');
   if (onBrowserMessage !== undefined && typeof onBrowserMessage !== 'function')
     throw new TypeError('Expected onBrowserMessage(message, browser)');
+  if (webSocketTransport !== undefined && typeof webSocketTransport?.connect !== 'function')
+    throw new TypeError('Expected webSocketTransport.connect(request, events)');
   if (typeof transport?.start !== 'function') throw new TypeError('Expected transport.start(request)');
   if (userAgent !== undefined && (typeof userAgent !== 'string' || !userAgent ||
       userAgent.trim() !== userAgent || /[^\x20-\x7e]/.test(userAgent)))
@@ -203,6 +205,7 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
     workers.clear();
     for (const request of requests.values()) request.controller.abort();
     requests.clear();
+    for (const id of sockets.keys()) releaseSocket(id);
     transport.close?.();
     ready.reject(new Error('Rechrom closed during startup'));
   }
@@ -213,6 +216,44 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
     onError(error);
   }
   const encoder = new TextEncoder();
+  // Only the embedder may open a connection. Never feed a guest URL directly
+  // to the outer browser's WebSocket, which would use its ambient cookies.
+  const sockets = new Map();
+  const socketText = new TextDecoder('utf-8', { ignoreBOM: true });
+  function releaseSocket(id) {
+    const entry = sockets.get(id);
+    sockets.delete(id);
+    entry?.channel?.dispose();
+  }
+  function startSocket({ id, url, origin, protocols }) {
+    const entry = {};
+    sockets.set(id, entry);
+    function emit(kind, code = 0, value = '') {
+      if (!sockets.has(id) || signal.aborted) return;
+      const data = typeof value === 'string' ? encoder.encode(value) : new Uint8Array(value).slice();
+      ui.postMessage({ type: 'socketEvent', id, kind, code, data }, [data.buffer]);
+      if (kind === 0 || kind >= 5) releaseSocket(id);
+    }
+    entry.fail = () => emit(0);
+    try {
+      entry.channel = webSocketTransport.connect({ url, origin, protocols }, {
+        open: (protocol = '', extensions = '') => emit(1, 0, protocol + '\n' + extensions),
+        message: data => emit(typeof data === 'string' ? 2 : 3, 0, data),
+        consumed: bytes => emit(4, bytes),
+        close: (clean, code, reason) => emit(clean ? 5 : 6, code, reason),
+        error: entry.fail,
+      });
+      if (!sockets.has(id)) entry.channel.dispose();
+    } catch { entry.fail(); }
+  }
+  function sendSocket({ id, kind, code, data }) {
+    const entry = sockets.get(id);
+    if (!entry) return;
+    try {
+      if (kind === 5) entry.channel.close(code, socketText.decode(data));
+      else entry.channel.send(kind === 2 ? socketText.decode(data) : data);
+    } catch { entry.fail(); }
+  }
   function reply(id, kind, data) {
     if (!requests.has(id)) return;
     if (kind === 0 || kind === 2) requests.delete(id);
@@ -422,6 +463,9 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
           }
           break;
         }
+        case 'socketStart': startSocket(m); break;
+        case 'socketSend': sendSocket(m); break;
+        case 'socketRelease': releaseSocket(m.id); break;
         case 'fetch': load(m); break;
         case 'read': read(m); break;
         case 'cancel': requests.get(m.id)?.controller.abort(); requests.delete(m.id); break;
@@ -477,7 +521,7 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
   const hover = prefix => matches(prefix + 'hover: hover') ? 2 : 1;
   const pointers = [pointerTypes('any-'), hover('any-'), pointerTypes(''), hover(''), navigator.maxTouchPoints];
   const settings = [url, location.origin, navigator.language, zone, navigator.platform,
-    canFormat ? '1' : '0', transport === localFetch ? 'fetch' : 'http'];
+    canFormat ? '1' : '0', (transport === localFetch ? 'fetch' : 'http') + (webSocketTransport ? '+ws' : '')];
   if (mainThreadPolicy !== undefined || userAgent !== undefined) settings.push(mainThreadPolicy ?? '');
   if (userAgent !== undefined) settings.push(userAgent);
   ui = startWorker({ pointers, maximum, initialHeapBytes: initialHeapMiB * 1048576,
@@ -543,7 +587,8 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
           ui.postMessage({ type: 'touch', args, request });
         }
       } else {
-        post('mouse', [kind, e.offsetX, e.offsetY, e.button, e.buttons, e.detail || 1, flags(e)]);
+        post('mouse', [kind, e.offsetX, e.offsetY, e.button, e.buttons, e.detail || 1, flags(e),
+          e.screenX, e.screenY, (timeOrigin + e.timeStamp) / 1000]);
       }
     });
   }

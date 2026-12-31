@@ -8,6 +8,7 @@ use std::{
     cell::RefCell,
     ffi::CString,
     io,
+    rc::Rc,
     sync::{mpsc, Arc},
 };
 
@@ -25,11 +26,40 @@ mod wasi_heap;
 static HEAP: memory_allocator::GlobalHeap<std::alloc::System> =
     memory_allocator::GlobalHeap::new(std::alloc::System);
 
+// Select each codec before constructing a trait object. This keeps disabled
+// host imports and the built-in encoder out of the Web binary.
+const DECODE_IMAGES: bool = match option_env!("RECHROM_WEB_IMAGES") {
+    Some(flag) => matches!(flag.as_bytes(), b"1"),
+    None => option_env!("RECHROM_MINIMAL_WEB_API").is_none(),
+};
+
+struct ProfileImages;
+
+impl browser_app::ImageProvider for ProfileImages {
+    fn create_decoder(&self) -> Option<Rc<RefCell<dyn browser_app::image_decoder::ImageDecoder>>> {
+        if !DECODE_IMAGES {
+            return None;
+        }
+        if option_env!("RECHROM_BUILTIN_AVIF").is_some() {
+            return browser_app::DefaultImageProvider.create_decoder();
+        }
+        platform_web::WebImageProvider.create_decoder()
+    }
+
+    fn create_encoder(&self) -> Option<Rc<dyn browser_app::ImageEncoder>> {
+        if !foundation::WEB_MODULES.api.canvas_encoding {
+            return None;
+        }
+        platform_web::WebImageProvider.create_encoder()
+    }
+}
+
 struct Browser {
     app: Application,
     window: CanvasWindow,
     messages: mpsc::Receiver<UserEvent>,
     fetch: Fetch,
+    sockets: platform_web::WebSockets,
     #[cfg(feature = "memory-panel")]
     memory_panel: Option<(u32, browser_app::MountedPage)>,
 }
@@ -110,11 +140,19 @@ impl Browser {
         let fetch = Fetch::new(allocator.child("Fetch"));
         let output_allocator = allocator.child("Canvas");
         let wire = Arc::new(fetch.clone());
-        let http = match transport.as_str() {
+        let sockets = platform_web::WebSockets::default();
+        let (transport, enable_sockets) = match transport.strip_suffix("+ws") {
+            Some(http) => (http, true),
+            None => (transport.as_str(), false),
+        };
+        let mut http = match transport {
             "fetch" => platform::NetworkTransport::same_origin(origin, wire)?,
             "http" => platform::NetworkTransport::http(wire),
             _ => return Err(io::ErrorKind::InvalidInput.into()),
         };
+        if enable_sockets {
+            http = http.with_websocket(Arc::new(sockets.clone()));
+        }
         let mut context_options = platform_web::options(http, cores, navigator, pointers, maximum_pages);
         // The standard Web build keeps the selected IDL families, including
         // HTML media. The full preset additionally installs guest services.
@@ -189,13 +227,8 @@ impl Browser {
         if crypto {
             options.crypto = Some(Arc::new(browser_app::DefaultCryptoProvider));
         }
-        let images = option_env!("RECHROM_WEB_IMAGES").map_or(!minimal, |flag| flag == "1");
-        if images {
-            if option_env!("RECHROM_BUILTIN_AVIF").is_none() {
-                options.images = Some(Arc::new(platform_web::WebImageProvider));
-            } else {
-                options.images = Some(Arc::new(browser_app::DefaultImageProvider));
-            }
+        if DECODE_IMAGES || foundation::WEB_MODULES.api.canvas_encoding {
+            options.images = Some(Arc::new(ProfileImages));
         }
         let (audio, video) = match option_env!("RECHROM_WEB_MEDIA") {
             Some("audio") => (true, false),
@@ -238,6 +271,7 @@ impl Browser {
             window,
             messages,
             fetch,
+            sockets,
             #[cfg(feature = "memory-panel")]
             memory_panel: None,
         })
@@ -366,8 +400,14 @@ pub extern "C" fn mouse(
     buttons: u16,
     count: i32,
     flags: u8,
+    screen_x: f64,
+    screen_y: f64,
+    time: f64,
+    now: f64,
 ) {
-    dispatch(|b| b.send(b.window.mouse(kind, x, y, button, buttons, count, flags)))
+    dispatch(|b| b.send(b.window.mouse(
+        kind, x, y, button, buttons, count, flags, screen_x, screen_y, time, now,
+    )))
 }
 #[no_mangle]
 pub extern "C" fn touch(
@@ -485,6 +525,10 @@ pub extern "C" fn ime(editor: u32, sequence: u32, kind: u8, start: usize, end: u
         _ => return,
     };
     dispatch(|b| b.window.ime(editor, sequence, command))
+}
+#[no_mangle]
+pub extern "C" fn socket_event(id: u32, kind: u32, code: u32) {
+    dispatch(|b| INPUT.with_borrow(|data| b.sockets.receive(id, kind, code, data)))
 }
 #[no_mangle]
 pub extern "C" fn resource(id: u32, kind: u32) {
