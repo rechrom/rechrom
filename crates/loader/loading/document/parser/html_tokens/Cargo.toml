@@ -1,0 +1,9 @@
+[package]
+name = "html_tokens"
+description = "Own HTML token storage, attribute ranges and tag lookup"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+foundation = { path = "../../../../../base/foundation" }
+memory_allocator = { path = "../../../../../base/memory_allocator" }

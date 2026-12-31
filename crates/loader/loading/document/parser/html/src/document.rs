@@ -2372,7 +2372,7 @@ impl HTMLDocumentParserState {
                 "parser text encoding already initialized",
             ));
         }
-        self.decoder_ = Some(crate::html_text_decoder(label)?);
+        self.decoder_ = Some(html_scanner::html_text_decoder(label)?);
         Ok(())
     }
     /// DecodedDataDocumentParser::AppendDecodedData carries this actual

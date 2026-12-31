@@ -5,6 +5,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+avif_decoder = { path = "../decode/avif_decoder", optional = true }
 image_codec = { path = "../decode/image_codec" }
 gfx = { path = "../../base/gfx" }
 image_resource = { path = "../../base/image_resource" }
@@ -15,14 +16,4 @@ image = { version = "0.25.10", default-features = false, features = ["bmp", "gif
 browser_tracing = { path = "../../base/tracing" }
 [features]
 default = ["avif-backend"]
-avif-backend = ["dep:crabby-avif"]
-
-[dependencies.crabby-avif]
-path = "../../../vendor/crabby-avif"
-optional = true
-default-features = false
-features = ["rav1d"]
-
-[dev-dependencies]
-# Direct API tests cover malformed AV1 data below the container parser.
-rav1d = { version = "=1.1.0", default-features = false, features = ["bitdepth_8", "bitdepth_16"] }
+avif-backend = ["dep:avif_decoder"]

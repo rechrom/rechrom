@@ -2,14 +2,10 @@
 //! a native pool. Both use the same redirect, cookie and preflight policy.
 #![allow(non_snake_case, non_upper_case_globals)]
 
-mod admission;
+use http_exchange::{admission, trace};
 mod client;
-mod get;
 mod host;
-mod metadata;
 pub mod options;
-mod policy;
-mod trace;
 pub mod websocket;
 
 #[cfg(not(target_family = "wasm"))]
@@ -18,10 +14,11 @@ mod local;
 pub mod request;
 #[cfg(not(target_family = "wasm"))]
 mod stream;
+#[cfg(all(test, not(target_family = "wasm")))]
+mod tls;
 
 pub use client::*;
-pub use get::{Get, GetResponse, Response};
-pub use metadata::SetFetchMetadataHeaders;
+pub use http_exchange::SetFetchMetadataHeaders;
 pub use options::{HTTPTransportOptions, PRODUCT_MAJOR_VERSION, PRODUCT_VERSION};
 pub use url_loader::{
     FetchCredentialsMode, FetchKeepaliveMetrics, FetchKeepaliveMetricsSnapshot,

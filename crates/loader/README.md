@@ -32,6 +32,7 @@ of the default, and injection means a selected instance reaches execution.
 | `│  ├─ DocumentImageDecoder` | ✅ | ✅ | ✅ |
 | `│  └─ IWebFontEngine` | ✅ | ✅ | ✅ |
 | `├─ URLLoader` | ✅ | ✅ | ✅ |
+| `│  └─ file: URLLoader` | ✅ | ✅ | ✅ |
 | `└─ XMLHttpRequestTransport` | ✅ | ✅ | ✅ |
 | `WebSocketTransport` | ✅ | ✅ | ✅ |
 
@@ -90,10 +91,17 @@ lead to the manifest and the code that uses the selected dependency.
 | [`load_loop`](loading/load_loop/Cargo.toml) | Ordered document commits, script turns and resource updates | `document_state` provides `IDocumentLoaderEngine` | [LoaderEngine::new](loading/load_loop/src/lib.rs) |
 | [`document_loader`](loading/document/document_loader/Cargo.toml) | A document built from a response stream | `parser_contracts` provides `IDocumentParserEngine` | [document_loader_with_parser](loading/document/document_loader/src/assembly.rs) |
 | [`document_parser`](loading/document/parser/document_parser/Cargo.toml) | A parser selected by MIME type | `html`, `xml_parser` | [DocumentParserEngine::new](loading/document/parser/document_parser/src/lib.rs) |
-| [`html`](loading/document/parser/html/Cargo.toml) | A DOM built incrementally from HTML | `tokenizer` | [HTMLDocumentParserState](loading/document/parser/html/src/document.rs) |
-| [`transport`](network/transport/Cargo.toml) | Scheme dispatch and the network exports used by the Loader facade | `http_client`, `data_url`, `xhr` | [DefaultURLLoader](network/transport/src/dispatcher.rs) and [exports](network/transport/src/lib.rs) |
+| [`html`](loading/document/parser/html/Cargo.toml) | A DOM built incrementally from HTML | `tokenizer`, `html_scanner` | [HTMLDocumentParserState](loading/document/parser/html/src/document.rs) |
+| [`tokenizer`](loading/document/parser/tokenizer/Cargo.toml) | The next token from a segmented input | `html_input`, `html_tokens` | [HTMLTokenizer](loading/document/parser/tokenizer/src/tokenizer.rs) |
+| [`html_scanner`](loading/document/parser/html_scanner/Cargo.toml) | Speculative resource candidates from the parser's decoded segments | `parser_contracts`, `tokenizer` | [HTMLPreloadScanner](loading/document/parser/html_scanner/src/preload.rs) |
+| [`loader`](loader/Cargo.toml) | Browser-facing document requests and font clients | `document_fetch` | [Fetch exports](loader/src/fetch.rs) and [reference resolution](loader/src/document_loader.rs) |
+| [`document_fetch`](fetch/document_fetch/Cargo.toml) | Frame security settings and document-owned font loads | `url_loader`, `resources`, `decode_jobs` | [Fetch settings](fetch/document_fetch/src/context.rs) and [FontResource](fetch/document_fetch/src/font.rs) |
+| [`resources`](fetch/resources/Cargo.toml) | A document fetch context with its own transfers and timing target | `resource_load` | [ResourceFetchContext](fetch/resources/src/context.rs) |
+| [`image_decoders`](image_decoders/Cargo.toml) | A selected bitmap provider | `image_codec`, optional `avif_decoder` | [Format dispatch](image_decoders/src/skia.rs) |
+| [`transport`](network/transport/Cargo.toml) | Scheme dispatch and the network exports used by the Loader facade | `http_client`, `file_url`, `data_url`, `xhr` | [DefaultURLLoader](network/transport/src/dispatcher.rs) and [exports](network/transport/src/lib.rs) |
 | [`xhr`](network/xhr/Cargo.toml) | HTTP events and filtered responses for script callers | `xhr_contracts`, `http_client`, `data_url`, `cors` | [HTTP adapter](network/xhr/src/http.rs) and [local response](network/xhr/src/data.rs) |
-| [`http_client`](network/http_client/Cargo.toml) | Buffered and streaming requests on the selected backend | `cors`, `cookies`, `websocket`, plus `native_websocket` on native targets | [HTTP policy](network/http_client/src/policy.rs) and [socket binding](network/http_client/src/websocket.rs) |
+| [`http_client`](network/http_client/Cargo.toml) | Buffered and streaming requests on the selected backend | `http_exchange`, `cors`, `cookies`, `websocket`, plus `native_websocket` on native targets | [Host](network/http_client/src/host.rs), [pool](network/http_client/src/request.rs) and [socket binding](network/http_client/src/websocket.rs) |
+| [`http_exchange`](network/http_exchange/Cargo.toml) | Policy-checked response head and original body transfer | `url_loader`, `cookies`, `cors`, `network_transport` | [Redirect loop](network/http_exchange/src/policy.rs) |
 | [`cors`](network/cors/Cargo.toml) | Access checks and preflight reuse scoped to a network context | `url_loader` | [PreflightCache::Prepare](network/cors/src/preflight.rs) |
 | [`native_websocket`](network/native_websocket/Cargo.toml) | A message service using the embedding’s pool provider and cookie store | `websocket`, `cookies`, `network_transport` | [NativeWebSockets::new](network/native_websocket/src/lib.rs) |
 
@@ -130,7 +138,7 @@ checks](#assembly-checks) cover which installed instances receive calls.
 | `XMLHttpRequestTransport` | `xhr_contracts` | `xhr::http` | `xhr::http::HTTPXMLHttpRequestTransport::new` |
 | `WebSocketTransport` | `websocket` | `native_websocket::connection` | `native_websocket::NativeWebSockets::new` |
 | `IDecodeEngine` | `decode_jobs::assembly` | `decoder` | `decoder::DecodeEngine::new` |
-| `ImageDecoder` | `image_codec` | `image_decoders::skia_image_decoder` | `image_decoders::skia_image_decoder::SkiaImageDecoder` |
+| `ImageDecoder` | `image_codec` | `image_decoders::skia` | `image_decoders::skia::SkiaImageDecoder` |
 | `DocumentImageDecoder` | `image_resource` | `document_image::svg_image` | `document_image::svg_image::SVGImageDecoder::new` |
 | `IWebFontEngine` | `web_font_base` | `web_font` | `web_font::WebFontEngine` |
 
@@ -160,17 +168,24 @@ to [`page`](page/src/lib.rs) and [`page_contracts`](page_contracts/src/lib.rs).
 | [`loading/document/parser/parser_contracts`](loading/document/parser/parser_contracts/src/lib.rs) | ScriptableDocumentParser | Parser selection, host notifications, script execution scope and scanner results |
 | [`loading/document/parser/html_parser`](loading/document/parser/html_parser/src/lib.rs) | Document | Fragment and standalone DOM entry points |
 | [`loading/document/parser/document_parser`](loading/document/parser/document_parser/src/lib.rs) | Document::CreateParser | Dispatch to the selected HTML or XML parser |
-| [`loading/document/parser/tokenizer`](loading/document/parser/tokenizer/src/lib.rs) | core/html/parser | Character streams, entities and tokens |
-| [`loading/document/parser/html`](loading/document/parser/html/src/lib.rs) | core/html/parser | HTMLDocumentParser, tree builder and scanners |
+| [`loading/document/parser/tokenizer`](loading/document/parser/tokenizer/src/lib.rs) | core/html/parser | Tokenizer state machine |
+| [`loading/document/parser/html_input`](loading/document/parser/html_input/src/lib.rs) | SegmentedString, HTMLEntityParser | Source lines, input preprocessing and entity lookup |
+| [`loading/document/parser/html_tokens`](loading/document/parser/html_tokens/src/lib.rs) | HTMLToken | Token and attribute storage, literal buffers and tags |
+| [`loading/document/parser/html_scanner`](loading/document/parser/html_scanner/src/lib.rs) | HTMLMetaCharsetParser, HTMLPreloadScanner | Charset detection, diagnostic and preload scans |
+| [`loading/document/parser/html`](loading/document/parser/html/src/lib.rs) | core/html/parser | HTMLDocumentParser, tree construction and responsive image selection |
 | [`loading/document/parser/xml_parser`](loading/document/parser/xml_parser/src/lib.rs) | core/xml | XMLDocumentParser and SVG documents |
-| [`fetch/resources`](fetch/resources/src/assembly.rs) | platform/loader/fetch | IResourceFetchEngine, document context, shared transfer handles, membership and timing |
+| [`fetch/resources`](fetch/resources/src/assembly.rs) | platform/loader/fetch | IResourceFetchEngine, document context, raw policy and text tracks |
+| [`fetch/resource_load`](fetch/resource_load/src/lib.rs) | ResourceLoader | Shared handles, cancellation, membership, raw clients and timing |
+| [`fetch/document_fetch`](fetch/document_fetch/src/lib.rs) | FrameFetchContext, FontResource | Document settings, URL and import map resolution, font observers |
 | [`fetch/fetcher`](fetch/fetcher/src/engine.rs) | ResourceFetcher | Cache reuse, raw quota, cancellation and polling |
 | [`decode/decode_jobs`](decode/decode_jobs/src/lib.rs) | platform/loader/fetch, FontResource | IDecodeEngine, decode jobs, cancellation and completion wake |
 | [`decode/decoder`](decode/decoder/src/lib.rs) | platform/graphics, SVGImage, video, fonts | DecodeEngine, codec selection and resident document images |
 | [`network/url_loader`](network/url_loader/src/loader.rs) | services/network/public | URLLoader, request and response values, operation and stream contracts, fetch policy |
 | [`network/transport`](network/transport/src/dispatcher.rs) | services/network, net | DefaultURLLoader for HTTP, file, data and memory |
 | [`network/data_url`](network/data_url/src/lib.rs) | net/base/data_url | Bounded data URL decoding for static, URL loader and script clients |
-| [`network/http_client`](network/http_client/src/lib.rs) | URLLoader, URLRequest | HTTP policy and operations over the selected pool or host, WebSocket service selection |
+| [`network/http_client`](network/http_client/src/lib.rs) | URLLoader, URLRequest | Host and pooled operations, individual retries and WebSocket service selection |
+| [`network/http_exchange`](network/http_exchange/src/lib.rs) | URLRequestHttpJob | Shared admission, headers, cookies, preflights, redirects and tracing |
+| [`network/file_url`](network/file_url/src/lib.rs) | FileURLLoader | Bounded buffered and streaming file reads |
 | [`network/cors`](network/cors/src/lib.rs) | services/network/cors | Header rules, response access checks and preflight permissions |
 | [`network/xhr_contracts`](network/xhr_contracts/src/lib.rs) | ThreadableLoaderClient | Script transport, stream and response contracts shared by Windows |
 | [`network/xhr`](network/xhr/src/lib.rs) | FetchManager and XMLHttpRequest | HTTP and data URL adapters, observations and script-visible response filtering |
@@ -179,7 +194,8 @@ to [`page`](page/src/lib.rs) and [`page_contracts`](page_contracts/src/lib.rs).
 | [`network/cookies`](network/cookies/src/lib.rs) | net/cookies | Cookie validation, storage and access |
 | [`network/filename`](network/filename/src/lib.rs) | net/base | Content-Disposition and suggested filenames |
 | [`decode/image_codec`](decode/image_codec/src/lib.rs) | platform/image-decoders | ImageDecoder, metadata, pixel buffers and video frame validation |
-| `image_decoders` | platform/image-decoders | Image providers and bitmap codecs |
+| [`image_decoders`](image_decoders/src/lib.rs) | platform/image-decoders | Image providers, format selection and bitmap codecs |
+| [`decode/avif_decoder`](decode/avif_decoder/src/lib.rs) | AVIFImageDecoder | Optional signature detection, still-image admission and RGB conversion |
 
 Outside `crates/loader`, code names `loader`, `html_parser` (fragment and
 SVG-document parsing) and `image_decoders`. The `loader_three_doors` check
@@ -342,15 +358,25 @@ provides a preload scanner (`html_document_parser.cc:1643–1683`).
 
 The Page passes one `Rc<RefCell<dyn URLLoader>>` into each fetch context.
 The transport and decoder instances survive `ResourceFetchContext::ForDocument`.
-Both Fetch packages, the loading loop and both document packages build
+The Fetch packages, the loading loop and both document packages build
 against `url_loader`. This package owns transfer values and the
 buffered adapter for a host implementing only `Load`. A supplied streaming
 loader can override `LoadStream`. The native keepalive operation is optional
 and reports `Unsupported` when absent.
 
-`transport` selects a scheme. The HTTP path calls `http_client`. The data
-path calls `data_url`, which the XHR adapter also uses. Both the resource
-fetcher and the script contracts can be built without the HTTP runtime.
+`transport` selects a scheme. The HTTP path calls `http_client`. Both its
+host and pooled clients borrow the same network context for each redirect
+chain through [RequestPolicy](network/http_exchange/src/lib.rs). Each
+backend keeps its own operation and cancellation state. The data path
+calls `data_url`, which the XHR adapter also uses.
+
+`DefaultURLLoader::new` selects [FileURLLoader](network/file_url/src/lib.rs)
+with the configured response limit. An embedder can pass its own service
+to `DefaultURLLoader::with_files(options, Box::new(files))`. The dispatcher keeps
+one instance for both `Load` and `LoadStream`. The file service enforces
+file access and its size limit. HTTP keepalive and registered memory URLs
+stay with the dispatcher. The resource fetcher and the script contracts
+can be built without either backend.
 
 ### Selecting the Window transport
 
@@ -364,7 +390,9 @@ fetcher and the script contracts can be built without the HTTP runtime.
 │   ├── src/lib.rs       exports
 │   ├── src/http.rs      HTTP adapter and response filtering
 │   └── src/data.rs      immediate data URL responses
-├── 📦 http_client/      request policy, native and supplied exchanges
+├── 📦 file_url/         file reads and streams
+├── 📦 http_client/      native and supplied HTTP operations
+├── 📦 http_exchange/    admission, redirect policy and response metadata
 └── 📦 cors/             shared access policy
     ├── src/lib.rs       header and access checks
     └── src/preflight.rs the context's permission cache
@@ -445,7 +473,7 @@ Standalone clients can use `resource_fetch_engine_with_transport`.
 
 The loading loop and both document packages use only `resources`.
 The facade and `page` select `fetcher` for default assembly. Both packages
-share the original transfer through a [ResourceLoadHandle](fetch/resources/src/loader.rs).
+share the original transfer through a [ResourceLoadHandle](fetch/resource_load/src/loader.rs).
 A cache entry or a cancellation snapshot holds a transfer without adding a
 client. Reuse creates a fresh client and can promote a link preload to a
 blocking request. The final client can still cancel the transfer. An old
@@ -561,7 +589,7 @@ policies also stop speculative requests.
 
 The [module map](../browser/document_resources/src/module_resources.rs)
 publishes terminal errors for unfinished modules before cancelling their
-requests. A [resource client](fetch/resources/src/loader.rs) can
+requests. A [resource client](fetch/resource_load/src/loader.rs) can
 withdraw while other clients read the same transfer. On explicit
 cancellation the last client releases the operation and its blocking
 membership. Cache entries and fetcher control handles do not count as
@@ -571,7 +599,7 @@ clients. A subsequent request skips the cancelled cache entry.
 At send time `loader::fetch::FetchClientSettings` captures the initiator
 and its policy independently of the referrer. The script transport in
 [`loader::fetch::xhr_transport`](network/xhr/src/lib.rs) passes that request through and filters the
-response visible to script. [HTTP policy](network/http_client/src/policy.rs)
+response visible to script. [HTTP policy](network/http_exchange/src/policy.rs)
 assigns Origin, applies credentials and sends any required OPTIONS request
 through the same exchange. [CORS](network/cors/src/preflight.rs) checks the
 preflight cache for this hop. A miss retains the method, header names and
@@ -767,10 +795,38 @@ The size probes below supply each replacement as an opaque input instead.
 | HTML and XML packages | 🟢 | [Parser assembly](loading/document/parser/document_parser/src/lib.rs) selects the provided children by MIME. [Link maps](#isolated-html-and-xml-links) isolate the two implementations. |
 | XML instance | 🟢 | [Document tests](loader/src/loading_tests.rs) reject SVG without XML and retry a rejected creation on the same selected instance with a new document. |
 | Page decoder and document images | 🟢 | The [Page observer](../browser/browser/src/page/layout_output_tests/loader_assembly.rs) selects a codec once and sees its error in the child. [Assembly tests](loader/src/fetch_tests.rs) cover cross-document isolation, rejected fonts and detach. The [video test](decode/decoder/src/lib.rs) checks the supplied provider. |
+| Dispatcher → file URL loader | 🟢 | [Scheme tests](network/transport/tests/url_loader.rs) follow a rejected buffered read, a data URL and a rejected stream through one file service, then verify release. Default reads check byte limits and EOF. |
 | URL loader contract and default | 🟢 | The [supplied loader test](network/url_loader/src/stream.rs) covers cancellation, wake delivery, bounded chunks and one EOF. [Default loader tests](network/transport/tests/url_loader.rs) use the same contracts across schemes. |
 | Fetch contract and default | 🟢 | `loader_three_doors` keeps the default out of the document packages and loading engine. [Fetcher tests](fetch/fetcher/src/engine.rs) cover preload promotion, last-client withdrawal, retry and a reentrant POST during cancellation. |
 | Fetch → independent decoder | 🟢 | [Fetch tests](fetch/fetcher/src/engine.rs) use a [separate decoder](fetch/fetcher/src/test_decoder.rs) for ids 1, 9 and 10 through cancellation and document replacement. Its last reference dies with the second fetcher. `loader_three_doors` rejects a direct dependency on the default decoder in either production or tests. |
 | DOM, history, scroll, lifecycle and resource IDs | ⚪ | These are live owner aliases or identity values. Consumers must see the same state within a document. |
+
+### Isolated file URL selection
+
+The URL probe takes a loader or network options and an optional external
+file service. All four links export the same create, advance, stop and
+destroy calls. Advance starts and polls buffered and streaming operations
+and can start a keepalive. The two revisions reuse the same dependencies
+outside the network packages. The target is `wasm32-wasip1-threads` with
+Rust 1.98.0, opt-level 1, 16 codegen units, LTO off, panic abort, tail calls
+and compressed relocations. The optimized column uses Binaryen 134
+`wasm-opt -Oz --strip-debug --strip-producers`. Brotli uses quality 11
+on the optimized module. All values are bytes.
+
+| URL configuration | Raw | Optimized | Brotli |
+|---|---:|---:|---:|
+| Default dispatcher at `95f75b74` | 497,523 | 443,201 | 167,713 |
+| Default dispatcher with file service | 499,840 | 443,822 | 167,913 |
+| Dispatcher with an external file service | 444,864 | 397,530 | 152,859 |
+| External URL loader | 48,306 | 42,311 | 15,445 |
+
+With defaults the refactor adds 2,317 raw bytes and 200 compressed bytes.
+Supplying just the file service removes 15,054 compressed bytes from the
+current link. Its map keeps the HTTP, memory and data dispatcher and drops
+`file_url`, including `FileURLLoad` and `FileURLStream`. Supplying the
+whole loader also drops `DefaultURLLoader`. External implementations are
+excluded. Native tests verify execution. These figures measure an isolated
+link and exclude the rest of the browser.
 
 ### Isolated frame links
 

@@ -5,18 +5,15 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+http_exchange = { path = "../http_exchange" }
 cookies = { path = "../cookies" }
 cors = { path = "../cors" }
 url_loader = { path = "../url_loader" }
 websocket = { path = "../websocket" }
 weborigin = { path = "../../../base/weborigin" }
-navigation_history = { path = "../../../base/navigation_history" }
-browser_tracing = { path = "../../../base/tracing" }
-base64 = "0.22"
 bytes = "1"
 brotli = "8"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
-percent-encoding = "2"
 url = "2.5.8"
 
 http = "1"
@@ -28,6 +25,7 @@ native_websocket = { path = "../native_websocket" }
 tokio = { version = "1", features = ["rt-multi-thread", "time", "io-util"] }
 
 [dev-dependencies]
+base64 = "0.22"
 platform_http = { path = "../../../platform/platform_http" }
 h2 = "0.4.19"
 hyper-util = { version = "0.1.21", features = ["client", "client-legacy", "client-proxy", "http1", "http2", "tokio"] }

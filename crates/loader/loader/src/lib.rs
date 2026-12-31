@@ -12,11 +12,8 @@
 //! The Loader owns it as an opaque `LoaderDocumentPipeline` and
 //! decides when it is pumped, polled and completed.
 
-mod context;
 pub mod document_loader;
-pub mod font_resource;
-mod import_map;
-mod urls;
+pub use document_fetch::font as font_resource;
 
 pub use frame as frame_loader;
 pub use page::{

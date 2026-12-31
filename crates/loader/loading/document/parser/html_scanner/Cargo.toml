@@ -1,0 +1,11 @@
+[package]
+name = "html_scanner"
+description = "Scan HTML for encoding declarations, preload candidates and diagnostics"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+tokenizer = { path = "../tokenizer" }
+parser_contracts = { path = "../parser_contracts" }
+foundation = { path = "../../../../../base/foundation" }
+memory_allocator = { path = "../../../../../base/memory_allocator" }

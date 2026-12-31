@@ -1,9 +1,19 @@
-use super::*;
+//! Exercise private scheduler lanes with custom test roots.
+use crate::{
+    request::{runtime, transfer, Admission, Scheduler},
+    HTTPRequestData, HTTPRequestPriority, HTTPTransportOptions,
+};
 use base64::Engine;
+use bytes::Bytes;
 use hyper_util::client::proxy::matcher::Matcher;
 use platform_http::native::{pool as build_client_with_proxy, root_certificates};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
+use std::{
+    io,
+    sync::{atomic::Ordering, Arc},
+    time::Duration,
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_rustls::TlsAcceptor;
 
@@ -59,8 +69,7 @@ fn configured_ca_file_reports_missing_empty_and_invalid_files() {
     for contents in [
         b"".as_slice(),
         b"not a certificate".as_slice(),
-        b"-----BEGIN CERTIFICATE-----\n!invalid-base64!\n-----END CERTIFICATE-----\n"
-            .as_slice(),
+        b"-----BEGIN CERTIFICATE-----\n!invalid-base64!\n-----END CERTIFICATE-----\n".as_slice(),
         b"-----BEGIN CERTIFICATE-----\nYWJj\n-----END CERTIFICATE-----\n".as_slice(),
     ] {
         let file = CertificateFile::new(contents);
@@ -107,9 +116,7 @@ fn server() -> (String, tokio::task::JoinHandle<bool>) {
             .to_ascii_lowercase()
             .contains("proxy-authorization:"));
         stream
-            .write_all(
-                b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nsecure",
-            )
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nsecure")
             .await
             .unwrap();
         stream.shutdown().await.unwrap();
@@ -239,9 +246,7 @@ fn http_proxy_uses_absolute_target_and_no_proxy_bypasses_it() {
             .to_ascii_lowercase()
             .contains("proxy-authorization: basic dxnlcjpwyxnz\r\n"));
         stream
-            .write_all(
-                b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nproxy",
-            )
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nproxy")
             .await
             .unwrap();
     });
@@ -361,9 +366,7 @@ fn socks5h_proxy_resolves_origin_remotely_and_authenticates() {
             .to_ascii_lowercase()
             .contains("proxy-authorization:"));
         stream
-            .write_all(
-                b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nsocks",
-            )
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nsocks")
             .await
             .unwrap();
     });
@@ -510,12 +513,8 @@ fn rustcrypto_https_accepts_trusted_certificate_and_rejects_untrusted_certificat
             ..Default::default()
         },
         admission: Admission::new(1),
-        client: build_client_with_proxy(
-            roots,
-            Some(Duration::from_secs(2)),
-            Matcher::from_env(),
-        )
-        .unwrap(),
+        client: build_client_with_proxy(roots, Some(Duration::from_secs(2)), Matcher::from_env())
+            .unwrap(),
         priority_clients: Vec::new(),
         critical_clients: Vec::new(),
     };

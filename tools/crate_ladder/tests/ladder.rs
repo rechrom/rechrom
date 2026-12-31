@@ -71,6 +71,7 @@ const ROOTS: &[(&str, Root)] = &[
     ("text_break", Root::Platform),
     ("image_codec", Root::Platform),
     ("image_decoders", Root::Platform),
+    ("avif_decoder", Root::Platform),
     ("image_resource", Root::Platform),
     ("web_font_base", Root::Platform),
     ("web_font", Root::Platform),
@@ -296,11 +297,12 @@ const ENGINES: &[Engine] = &[
         facades: &["loader", "html_parser"],
         internals: &[
             "parser_contracts", "document_parser", "html",
-            "tokenizer", "xml_parser",
+            "tokenizer", "html_tokens", "html_input", "html_scanner", "xml_parser",
             "cookies", "filename",
             "page_contracts", "page", "frame_contracts", "frame", "loader_contracts", "load_loop",
             "document_loader", "document_state",
-            "resources", "fetcher", "url_loader", "data_url", "cors", "http_client",
+            "resources", "resource_load", "document_fetch", "fetcher", "url_loader",
+            "data_url", "file_url", "cors", "http_client", "http_exchange",
             "xhr_contracts", "xhr", "transport", "websocket",
             "native_websocket", "decode_jobs", "decoder",
         ],
@@ -823,22 +825,24 @@ fn runtime_consumers_use_injected_platform_services() {
 fn network_providers_depend_on_kernel_contracts() {
     let graph = graph();
     assert!(graph["network_transport"].is_empty());
-    for name in ["http_client", "native_websocket", "platform_http", "platform_web"] {
+    for name in ["http_client", "http_exchange", "native_websocket", "platform_http", "platform_web"] {
         assert!(graph[name].contains("network_transport"), "{name} bypasses the transport contract");
     }
     assert!(graph["platform_system"].contains("platform_http"));
     for (parent, children) in [
         ("page", &["xhr_contracts"][..]),
         ("page_contracts", &["xhr_contracts"][..]),
-        ("transport", &["http_client", "xhr", "data_url"][..]),
+        ("transport", &["http_client", "xhr", "data_url", "file_url"][..]),
         ("xhr", &["xhr_contracts", "http_client", "cors", "data_url"][..]),
-        ("http_client", &["cors", "websocket", "native_websocket"][..]),
+        ("http_client", &["http_exchange", "cors", "websocket", "native_websocket"][..]),
+        ("http_exchange", &["url_loader", "cookies", "cors"][..]),
+        ("file_url", &["url_loader"][..]),
     ] {
         for &child in children {
             assert!(graph[parent].contains(child), "{parent} must use {child}");
         }
     }
-    for name in ["transport", "http_client", "xhr", "xhr_contracts", "cors", "data_url"] {
+    for name in ["transport", "http_client", "http_exchange", "file_url", "xhr", "xhr_contracts", "cors", "data_url"] {
         assert!(!graph[name].contains("platform_http"), "{name} selects the platform");
     }
     assert!(graph["native_websocket"].contains("websocket"));
@@ -3300,12 +3304,14 @@ fn loader_three_doors() {
                     "loader" => matches!(to.as_str(),
                         "page" | "frame" | "load_loop" | "loader_contracts" |
                         "document_loader" | "document_state" | "decoder" | "decode_jobs" |
-                        "fetcher" | "resources" | "transport" | "html_parser" | "image_codec"),
+                        "fetcher" | "resources" | "document_fetch" | "transport" | "html_parser" | "image_codec"),
                     "html_parser" => matches!(to.as_str(),
                         "document_parser" | "parser_contracts" | "html" | "xml_parser"),
                     "document_parser" => matches!(to.as_str(),
                         "parser_contracts" | "html" | "xml_parser"),
-                    "html" => matches!(to.as_str(), "tokenizer" | "parser_contracts"),
+                    "html" => matches!(to.as_str(), "html_scanner" | "tokenizer" | "parser_contracts"),
+                    "html_scanner" => matches!(to.as_str(), "tokenizer" | "parser_contracts"),
+                    "tokenizer" => matches!(to.as_str(), "html_input" | "html_tokens"),
                     "xml_parser" => to == "parser_contracts",
                     "page" => matches!(to.as_str(),
                         "page_contracts" | "frame" | "fetcher" | "resources" |
@@ -3327,11 +3333,15 @@ fn loader_three_doors() {
                         "parser_contracts" | "resources" | "url_loader"),
                     "fetcher" => matches!(to.as_str(),
                         "resources" | "decode_jobs" | "image_codec" | "url_loader"),
-                    "resources" => matches!(to.as_str(), "decode_jobs" | "image_codec" | "url_loader"),
+                    "resources" => matches!(to.as_str(),
+                        "resource_load" | "decode_jobs" | "image_codec" | "url_loader"),
+                    "document_fetch" => matches!(to.as_str(), "resources" | "decode_jobs" | "url_loader"),
+                    "resource_load" | "file_url" => to == "url_loader",
                     "transport" => matches!(to.as_str(),
-                        "url_loader" | "cookies" | "filename" | "data_url" | "http_client" | "xhr" | "cors"),
+                        "url_loader" | "cookies" | "filename" | "file_url" | "data_url" | "http_client" | "xhr" | "cors"),
                     "http_client" => matches!(to.as_str(),
-                        "url_loader" | "cookies" | "cors" | "websocket" | "native_websocket"),
+                        "url_loader" | "cookies" | "cors" | "http_exchange" | "websocket" | "native_websocket"),
+                    "http_exchange" => matches!(to.as_str(), "url_loader" | "cookies" | "cors"),
                     "xhr" => matches!(to.as_str(),
                         "xhr_contracts" | "http_client" | "url_loader" | "websocket" |
                         "cookies" | "cors" | "data_url"),
@@ -3340,7 +3350,8 @@ fn loader_three_doors() {
                     "websocket" => to == "url_loader",
                     "native_websocket" => matches!(to.as_str(), "websocket" | "cookies"),
                     "decoder" => matches!(to.as_str(), "decode_jobs" | "image_codec"),
-                    "decode_jobs" | "image_decoders" => to == "image_codec",
+                    "image_decoders" => matches!(to.as_str(), "image_codec" | "avif_decoder"),
+                    "decode_jobs" | "avif_decoder" => to == "image_codec",
                     _ => false,
                 }
             } else {

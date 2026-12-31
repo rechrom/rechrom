@@ -5,9 +5,9 @@ version = "0.0.1"
 edition = "2021"
 
 # A Loader engine package (tools/crate_ladder): it names only Loader
-# packages, `dom` (the parser target, boundary 1) and value or base roots.
+# packages for its public assembly. DOM is a standalone test target.
 # Script execution and the parser's script/style host are injected through
-# `ScriptHost`; the assembly-side implementation is `script_loading`.
+# `ScriptHost`; the assembly-side implementation is `script_runner`.
 [dependencies]
 page = { path = "../page" }
 frame = { path = "../frame" }
@@ -17,18 +17,17 @@ document_loader = { path = "../loading/document/document_loader" }
 load_loop = { path = "../loading/load_loop" }
 decode_jobs = { path = "../decode/decode_jobs" }
 decoder = { path = "../decode/decoder" }
-weborigin = { path = "../../base/weborigin" }
-dom = { path = "../../dom/dom" }
+document_fetch = { path = "../fetch/document_fetch" }
 resources = { path = "../fetch/resources" }
 fetcher = { path = "../fetch/fetcher" }
 transport = { path = "../network/transport" }
 html_parser = { path = "../loading/document/parser/html_parser" }
-font_engine = { path = "../../text/font_engine" }
 
 [features]
 test_support = []
 
 [dev-dependencies]
+dom = { path = "../../dom/dom" }
 navigation_history = { path = "../../base/navigation_history" }
 image_codec = { path = "../decode/image_codec" }
 image_resource = { path = "../../base/image_resource" }

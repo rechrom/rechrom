@@ -250,11 +250,11 @@ impl IResourceFetchEngine for ResourceFetcher {
                 }
                 return resource;
             }
-            let resource = self.fetcher_loaders.Start(self.context(), &request, policy);
+            let resource = self.fetcher_loaders.Start(self.context().Loads(), &request, policy);
             self.loads.borrow_mut().insert(key, resource.Handle());
             return resource;
         }
-        self.fetcher_loaders.Start(self.context(), &request, policy)
+        self.fetcher_loaders.Start(self.context().Loads(), &request, policy)
     }
 
     /// MemoryCache::ResourceForURL(...)->IsLoaded() equivalent for a request

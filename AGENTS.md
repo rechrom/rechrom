@@ -66,7 +66,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | Folder | Packages |
 |---|---|
 | `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values`, `display_values` and `dom_values`, `browser_tracing`, `memory_allocator`, `executor`, `skia`, `icu`, `image_resource`, `navigation_history`, `record_log` (the checksummed append log under the profile's IndexedDB and cookie files), `liburlpattern` (third_party/liburlpattern, under URLPattern) |
-| `loader/` | `loader`, `page_contracts`, `page`, `frame_contracts`, `frame`, `loader_contracts`, `load_loop`, `document_state`, `document_loader`, `parser_contracts`, `document_parser`, `html_parser`, `html`, `tokenizer`, `xml_parser`, `resources`, `fetcher`, `url_loader`, `data_url`, `cors`, `http_client`, `xhr_contracts`, `xhr`, `transport`, `websocket`, `native_websocket`, `cookies`, `filename`, `decode_jobs`, `decoder`, `image_codec`, `image_decoders` |
+| `loader/` | `loader`, `page_contracts`, `page`, `frame_contracts`, `frame`, `loader_contracts`, `load_loop`, `document_state`, `document_loader`, `parser_contracts`, `document_parser`, `html_parser`, `html`, `html_scanner`, `tokenizer`, `html_input`, `html_tokens`, `xml_parser`, `resources`, `resource_load`, `document_fetch`, `fetcher`, `url_loader`, `data_url`, `file_url`, `cors`, `http_client`, `http_exchange`, `xhr_contracts`, `xhr`, `transport`, `websocket`, `native_websocket`, `cookies`, `filename`, `decode_jobs`, `decoder`, `image_codec`, `avif_decoder`, `image_decoders` |
 | `dom/` | `dom`, `dom_node`, `cssom`, `css_parser` |
 | `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |
 | `viz/` | `viz`, `viz_common` |
@@ -288,7 +288,7 @@ a trace category named after it, so profiles identify the stage before
 lower-level investigation. A facade may aggregate those values but must not
 collapse them into one opaque timer.
 
-**Loader** (`crates/loader/`, thirty-two packages). A page load follows
+**Loader** (`crates/loader/`, forty packages). A page load follows
 network → fetch → DocumentLoader → parser → DOM, with
 `<script>` going to `script_runner` and `<link>`/`<img>` to the resource
 clients.
@@ -310,21 +310,29 @@ loading/
       parser_contracts  parser contracts, script borrows and scanner protocols
       html_parser       public DOM and fragment entry points
       document_parser   DocumentParserEngine selects HTML or XML
-      html              HTMLParserEngine, tree builder and scanners
-      tokenizer         character streams, entities and tokens
+      html              HTMLParserEngine, document parsing and tree building
+      html_scanner      charset detection, preload and diagnostic scans
+      tokenizer         incremental HTML state machine
+      html_input        segmented input, preprocessing and character references
+      html_tokens       token buffers, attribute ranges and tag lookup
       xml_parser        XMLParserEngine, XML reader and SVG documents
 fetch/
-  resources       IResourceFetchEngine, context, transfers, membership and timing
+  document_fetch  document request settings, references and font clients
+  resources       IResourceFetchEngine, document context, raw policy and tracks
+  resource_load   transfer handles, membership, timing and cancellation
   fetcher         ResourceFetcher, cache, raw quota and cancellation
 decode/
   image_codec     ImageDecoder, bitmap data and video frame validation
+  avif_decoder    optional AVIF signature check and still-image decoding
   decode_jobs     IDecodeEngine, job submission, polling and completion wake
   decoder         default bitmap, video, font and document image services
 network/
   url_loader        URLLoader, requests, responses, streams and fetch security policy
   data_url          bounded data URL parsing and decoding
   cors              cross-origin rules, preflight checks and per-context cache
-  http_client       HTTP policy, host and pooled exchanges, WebSocket selection
+  http_client       host and pooled operations, retries and WebSocket selection
+  http_exchange     admission, response metadata and policy across redirects
+  file_url          buffered and streaming file reads
   xhr_contracts     script requests, responses and shared window transport
   xhr               HTTP and data URL adapters, script response filtering
   transport         default URL dispatcher, scheme loads and MIME selection
@@ -358,12 +366,16 @@ wake slot. Page-wide services and image IDs survive document replacement.
 Only the loader family names the default ResourceFetcher and DecodeEngine.
 The loading loop and both document packages depend on `resources`.
 The facade and `page` select `fetcher`. Only the facade selects
-`transport`. Both
-Fetch packages and the document and loading engines use
+`transport`. The dispatcher routes both buffered and streaming file requests
+through the same selected `URLLoader`. The host and pool use `http_exchange`
+with the network context's cookie store and preflight cache.
+The Fetch packages and the document and loading engines use
 `url_loader` for URL operations. Keep the default scheme dispatcher
 and HTTP runtime out of those packages. A cache or loader-set handle
-must not count as a client of a shared transfer. Keep the two fetch
-packages independent of `decoder`. They use `decode_jobs`.
+must not count as a client of a shared transfer. Keep the Fetch
+packages independent of `decoder`. Only decode clients need `decode_jobs`.
+`resource_load` receives the document's transport, response allocator and
+wake target through `LoadContext`. It has no decode or DOM dependency.
 The standalone transport constructor lives in `loader::fetch`, where both
 defaults are available.
 `BrowserLoader` shares its selected decoder with each fetch context.

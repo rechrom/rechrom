@@ -14,7 +14,7 @@ url_loader = { path = "../url_loader" }
 xhr = { path = "../xhr" }
 fileapi = { path = "../../../script/webapi/fileapi" }
 foundation = { path = "../../../base/foundation" }
-percent-encoding = "2"
+file_url = { path = "../file_url" }
 
 [dev-dependencies]
 browser_tracing = { path = "../../../base/tracing" }

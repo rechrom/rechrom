@@ -198,6 +198,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
+name = "avif_decoder"
+version = "0.0.1"
+dependencies = [
+ "crabby-avif",
+ "image",
+ "image_codec",
+ "image_resource",
+ "rav1d",
+]
+
+[[package]]
 name = "base16ct"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1198,6 +1209,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "document_fetch"
+version = "0.0.1"
+dependencies = [
+ "decode_jobs",
+ "dom",
+ "font_engine",
+ "resources",
+ "url_loader",
+ "weborigin",
+]
+
+[[package]]
 name = "document_image"
 version = "0.0.1"
 dependencies = [
@@ -1555,6 +1578,14 @@ name = "fiat-crypto"
 version = "0.2.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "28dea519a9695b9977216879a3ebfddf92f1c08c05d984f8996aecd6ecdc811d"
+
+[[package]]
+name = "file_url"
+version = "0.0.1"
+dependencies = [
+ "percent-encoding",
+ "url_loader",
+]
 
 [[package]]
 name = "fileapi"
@@ -1944,10 +1975,19 @@ dependencies = [
  "dom",
  "dom_values",
  "foundation",
+ "html_scanner",
  "layout",
  "memory_allocator",
  "parser_contracts",
  "tokenizer",
+]
+
+[[package]]
+name = "html_input"
+version = "0.0.1"
+dependencies = [
+ "dom_values",
+ "foundation",
 ]
 
 [[package]]
@@ -1961,6 +2001,24 @@ dependencies = [
  "layout",
  "parser_contracts",
  "xml_parser",
+]
+
+[[package]]
+name = "html_scanner"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "memory_allocator",
+ "parser_contracts",
+ "tokenizer",
+]
+
+[[package]]
+name = "html_tokens"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "memory_allocator",
 ]
 
 [[package]]
@@ -2002,18 +2060,16 @@ version = "0.0.1"
 dependencies = [
  "base64 0.22.1",
  "brotli",
- "browser_tracing",
  "bytes",
  "cookies",
  "cors",
  "flate2",
  "h2",
  "http",
+ "http_exchange",
  "hyper-util",
  "native_websocket",
- "navigation_history",
  "network_transport",
- "percent-encoding",
  "platform_http",
  "rustls",
  "rustls-rustcrypto",
@@ -2024,6 +2080,25 @@ dependencies = [
  "weborigin",
  "webpki-roots",
  "websocket",
+]
+
+[[package]]
+name = "http_exchange"
+version = "0.0.1"
+dependencies = [
+ "base64 0.22.1",
+ "browser_tracing",
+ "bytes",
+ "cookies",
+ "cors",
+ "http",
+ "navigation_history",
+ "network_transport",
+ "percent-encoding",
+ "tokio",
+ "url",
+ "url_loader",
+ "weborigin",
 ]
 
 [[package]]
@@ -2575,13 +2650,12 @@ dependencies = [
 name = "image_decoders"
 version = "0.0.1"
 dependencies = [
+ "avif_decoder",
  "browser_tracing",
- "crabby-avif",
  "gfx",
  "image",
  "image_codec",
  "image_resource",
- "rav1d",
  "zune-jpeg",
 ]
 
@@ -3460,11 +3534,11 @@ version = "0.0.1"
 dependencies = [
  "decode_jobs",
  "decoder",
+ "document_fetch",
  "document_loader",
  "document_state",
  "dom",
  "fetcher",
- "font_engine",
  "frame",
  "html_parser",
  "image_codec",
@@ -3475,7 +3549,6 @@ dependencies = [
  "page",
  "resources",
  "transport",
- "weborigin",
 ]
 
 [[package]]
@@ -5250,16 +5323,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "resource_load"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "foundation",
+ "image_resource",
+ "memory_allocator",
+ "url_loader",
+]
+
+[[package]]
 name = "resources"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "decode_jobs",
  "executor",
- "foundation",
  "image_codec",
  "image_resource",
  "memory_allocator",
+ "resource_load",
  "url_loader",
  "web_font_base",
  "weborigin",
@@ -6281,8 +6365,9 @@ checksum = "c7c4ceeeca15c8384bbc3e011dbd8fccb7f068a440b752b7d9b32ceb0ca0e2e8"
 name = "tokenizer"
 version = "0.0.1"
 dependencies = [
- "dom_values",
  "foundation",
+ "html_input",
+ "html_tokens",
  "memory_allocator",
 ]
 
@@ -6400,13 +6485,13 @@ dependencies = [
  "cookies",
  "cors",
  "data_url",
+ "file_url",
  "fileapi",
  "filename",
  "flate2",
  "foundation",
  "http",
  "http_client",
- "percent-encoding",
  "platform_http",
  "url_loader",
  "xhr",

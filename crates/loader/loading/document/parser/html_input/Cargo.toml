@@ -1,0 +1,9 @@
+[package]
+name = "html_input"
+description = "Read segmented HTML input and consume named and numeric character references"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+dom_values = { path = "../../../../../base/dom_values" }
+foundation = { path = "../../../../../base/foundation" }

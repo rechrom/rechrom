@@ -6,8 +6,6 @@
 
 mod accept;
 mod dispatcher;
-mod file;
-mod file_stream;
 mod http;
 mod memory;
 mod metadata;

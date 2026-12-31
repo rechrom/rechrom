@@ -2,7 +2,6 @@
 //! operation owns its admission permit until EOF, failure or cancellation.
 use super::{
     admission::{Admission, ScheduledSlot},
-    policy::{self, protocol_error, Exchange, TransferError},
     trace::RequestTrace,
     client::*,
     FetchMode, HTTPTransportOptions,
@@ -17,6 +16,7 @@ use std::{
     task::{Context, Poll, Wake, Waker},
     time::Instant,
 };
+use http_exchange::{self as policy, protocol_error, Exchange, TransferError};
 use url::{Origin, Url};
 
 #[derive(Debug)]
@@ -162,7 +162,7 @@ impl Session {
             .await
             .map_err(io::Error::other)?;
             trace.admitted();
-            let start = policy::fetch_response(&request, &session.options, &*session, trace, 0)
+            let start = policy::fetch_response(&request, &session.options.policy(), &*session, trace, 0)
                 .await
                 .map_err(|e| io::Error::other(e.message))?;
             Ok((

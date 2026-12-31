@@ -1,6 +1,6 @@
 //! HTTP adapter. Connection management and protocol handling stay in http_transport.
 #![allow(non_snake_case)]
-use crate::metadata::{MimeTypeFor, ParseContentType};
+use crate::metadata::ParseContentType;
 use crate::{URLLoadOperation, URLRequest, URLResponse};
 use crate::http_transport::{
     HTTPRequestData, HTTPRequestOperation, HTTPRequestPriority, HTTPRequestTransport,
@@ -119,7 +119,7 @@ impl HTTPURLLoad {
         let mut load = Self {
             request: None,
             pending_body: Some(PendingHTTPBody::new(request, transport, accept)),
-            mime: MimeTypeFor(request).to_owned(),
+            mime: request.destination.DefaultMimeType().to_owned(),
             destination: request.destination,
             script_type: request.script_type,
         };
@@ -288,7 +288,7 @@ impl HTTPURLStream {
             body_progress: (None, None),
             operation: None,
             pending_body: Some(PendingHTTPBody::new(request, transport, accept)),
-            fallback_mime: MimeTypeFor(request).to_owned(),
+            fallback_mime: request.destination.DefaultMimeType().to_owned(),
         };
         stream.StartReady()?;
         Ok(stream)

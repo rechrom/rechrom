@@ -1,0 +1,13 @@
+[package]
+name = "document_fetch"
+description = "Prepare document resource requests, resolve references and observe font loads"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+dom = { path = "../../../dom/dom" }
+weborigin = { path = "../../../base/weborigin" }
+font_engine = { path = "../../../text/font_engine" }
+resources = { path = "../resources" }
+decode_jobs = { path = "../../decode/decode_jobs" }
+url_loader = { path = "../../network/url_loader" }

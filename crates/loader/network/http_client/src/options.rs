@@ -62,3 +62,17 @@ impl Default for HTTPTransportOptions {
         }
     }
 }
+
+impl HTTPTransportOptions {
+    pub(crate) fn policy(&self) -> http_exchange::RequestPolicy<'_> {
+        http_exchange::RequestPolicy {
+            credentials: self.backend.credentials(),
+            trace_requests: self.trace_requests,
+            user_agent: &self.user_agent,
+            accept_language: &self.accept_language,
+            user_agent_metadata: self.user_agent_metadata.as_ref(),
+            preflight_cache: &self.preflight_cache,
+            cookie_store: self.cookie_store.as_deref(),
+        }
+    }
+}

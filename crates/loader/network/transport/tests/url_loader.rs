@@ -219,6 +219,44 @@ fn streaming_sources_deliver_headers_bounded_chunks_and_one_eof() {
 }
 
 #[test]
+fn dispatcher_keeps_the_selected_file_service_for_both_read_modes() {
+    use std::sync::Arc;
+    use transport::URLStreamOperation;
+
+    struct Files {
+        last: Option<String>,
+        lifetime: Arc<()>,
+    }
+    impl URLLoader for Files {
+        fn Load(&mut self, request: &URLRequest) -> io::Result<Box<dyn URLLoadOperation>> {
+            self.last = Some(request.url.clone());
+            Err(io::Error::new(io::ErrorKind::PermissionDenied, "file rejected"))
+        }
+
+        fn LoadStream(&mut self, request: &URLRequest) -> io::Result<Box<dyn URLStreamOperation>> {
+            assert_eq!(self.last.as_deref(), Some("file:///first"));
+            assert_eq!(request.url, "file:///second");
+            assert_eq!(Arc::strong_count(&self.lifetime), 1);
+            Err(io::Error::new(io::ErrorKind::Unsupported, "stream rejected"))
+        }
+    }
+
+    let lifetime = Arc::new(());
+    let weak = Arc::downgrade(&lifetime);
+    let files = Box::new(Files { last: None, lifetime });
+    let mut loader = DefaultURLLoader::with_files(Default::default(), files).unwrap();
+    let request = |url: &str| URLRequest { url: url.into(), ..Default::default() };
+    let error = loader.Load(&request("file:///first")).err().unwrap();
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    let mut data = loader.Load(&request("data:text/plain,local")).unwrap();
+    assert_eq!(wait(&mut *data).unwrap().body, b"local");
+    let error = loader.LoadStream(&request("file:///second")).err().unwrap();
+    assert_eq!(error.to_string(), "stream rejected");
+    drop(loader);
+    assert!(weak.upgrade().is_none());
+}
+
+#[test]
 fn native_websocket_observes_the_bound_network_context() {
     use std::sync::Arc;
     use transport::websocket::{WebSocketEvent, WebSocketRequest};

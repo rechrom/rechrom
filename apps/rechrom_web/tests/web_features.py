@@ -79,7 +79,7 @@ def check(
                 expect("built-in canvas encoder", marker, False)
     # Probe decoder-specific paths only.
     builtin = images and builtin_images
-    expect("bitmap decoder", b"image_decoders/src/skia_image_decoder.rs", builtin)
+    expect("bitmap decoder", b"image_decoders/src/skia.rs", builtin)
     # Both providers use the same icon directory selection and AVIF signature parser.
     expect("ICO directory", b"ICO image overlaps directory", images)
     expect("built-in ICO pixels", b"ICO decoded frame dimensions differ from directory", builtin)

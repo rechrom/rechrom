@@ -10,23 +10,15 @@ pub use assembly::{IResourceFetchEngine, RegisterEmbeddedImage, ResourceMemoryDi
 pub use context::ResourceFetchContext;
 mod downloads;
 pub use downloads::{ImageDownloadId, ImageDownloadResult, ImageDownloads};
-mod lifecycle;
-pub use lifecycle::{
-    FetcherCancellableTask, FetcherLoaderSets, FetcherTaskRunner, FetcherWakeTask, LoaderSet,
-    ResourceCancellationClient, ResourceLoadEventPolicy,
-};
 mod raw;
 mod tracks;
+pub use raw::RawResourceObserver;
 pub use tracks::{TextTrackResource, TextTrackResourceClient};
-mod loader;
-mod timing;
-pub use raw::{RawResource, RawResourceObserver};
-pub use timing::{ResourceTimingContext, ResourceTimingInfo};
 
 pub use decode_jobs::{DecodedImageResource, DecodedVideoFrame};
-pub use loader::{
-    AwaitResource, LoadResponse, RequireResponse, ResourceLoadHandle, ResourceLoadResult,
-    ResourceLoadStatus, ResourceLoader, StartResource,
+pub use resource_load::{
+    media as media_resource_info, AwaitResource, FetcherCancellableTask, FetcherLoaderSets,
+    FetcherTaskRunner, FetcherWakeTask, LoadResponse, LoaderSet, RawResource, RequireResponse,
+    ResourceCancellationClient, ResourceLoadEventPolicy, ResourceLoadHandle, ResourceLoadResult,
+    ResourceLoadStatus, ResourceLoader, ResourceTimingContext, ResourceTimingInfo, StartResource,
 };
-
-pub mod media_resource_info;

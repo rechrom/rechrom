@@ -59,7 +59,7 @@ impl ResourceFetcher {
         // Raw side effects retain one original operation, independently of
         // GET MemoryCache coalescing and of the caller's returned handle.
         self.fetcher_loaders
-            .StartRaw(self.context(), &mut loader, &request);
+            .StartRaw(self.context().Loads(), &mut loader, &request);
         let handle = RawResource::FromLoader(&loader);
         self.raw_loads.borrow_mut().insert(
             identity,

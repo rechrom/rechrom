@@ -3,12 +3,10 @@
 #![feature(allocator_api)]
 #![allow(non_snake_case, non_upper_case_globals, non_camel_case_types)]
 
-mod charset;
 pub mod construction;
-pub mod diagnostics;
+pub use html_scanner::{diagnostics, preload};
 pub mod document;
 pub mod policy;
-pub mod preload;
 pub mod sizes;
 pub mod srcset;
 
@@ -51,13 +49,6 @@ impl IHTMLParserEngine for HTMLParserEngine {
         parser.SetSynchronizationPolicy(policy);
         Ok(Box::new(parser))
     }
-}
-
-fn html_text_decoder(label: &str) -> io::Result<parser_contracts::text_decoder::TextDecoder> {
-    parser_contracts::text_decoder::TextDecoder::new_html(label, || {
-        let mut meta = charset::HTMLMetaCharsetParser::new();
-        Box::new(move |input| meta.CheckForMetaCharset(input))
-    })
 }
 
 impl ParserPreloadScanner for HTMLDocumentParserState {

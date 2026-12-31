@@ -1,0 +1,12 @@
+[package]
+name = "resource_load"
+description = "Track shared URL transfers, cancellation, loader membership and resource timing"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+memory_allocator = { path = "../../../base/memory_allocator" }
+foundation = { path = "../../../base/foundation" }
+browser_tracing = { path = "../../../base/tracing" }
+url_loader = { path = "../../network/url_loader" }
+image_resource = { path = "../../../base/image_resource" }
