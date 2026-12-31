@@ -1,5 +1,5 @@
 use font_engine::description::{
-    EastAsianForm, EastAsianWidth, FontVariantCaps, FontVariantPosition, LigaturesState, Metric,
+    EastAsianForm, EastAsianWidth, FontSizeAdjustMetric, FontVariantCaps, FontVariantPosition, LigaturesState,
     NumericFigure, NumericFraction, NumericSpacing, Ordinal, SlashedZero, VariantLigatures,
 };
 use foundation::{String};
@@ -32,7 +32,7 @@ fn computed_style<'a>(owner: &'a dom::DOM, id: &str) -> &'a ComputedStyle {
     }
 }
 fn update(owner: &mut dom::DOM) {
-    let mut engine = StyleEngine::new(owner);
+    let mut engine = StyleEngine::new(owner, Default::default());
     engine
         .UpdateWith(owner, &MediaValuesCachedData::default(), &[])
         .unwrap();
@@ -72,13 +72,10 @@ fn font_metric_completion_invalidates_only_metric_dependent_styles() {
 
     assert_eq!(owner.GetDocumentMut().InvalidateStylesForFontMetrics(), 2);
     let state = owner.GetDocument().StyleState();
-    assert_eq!(
-        state.changes,
-        std::collections::HashSet::from([
-            dom::style_state::StyleChange::Node(metric),
-            dom::style_state::StyleChange::Node(pseudo),
-        ])
-    );
+    assert_eq!(state.changes.len(), 2);
+    for node in [metric, pseudo] {
+        assert!(state.changes.contains(&dom::style_state::StyleChange::Node(node)));
+    }
     assert!(state.sibling_sensitive_nodes.is_empty());
     assert!(state.descendant_sensitive_nodes.is_empty());
 
@@ -138,7 +135,7 @@ fn font_variants_and_adjustment_reach_computed_style_description_and_inherit() {
         FontVariantPosition::kSuperVariantPosition
     );
     assert_eq!(p.FontLanguageOverride().Utf8(), "TRK");
-    assert_eq!(p.SizeAdjust().GetMetric(), Metric::kCapHeight);
+    assert_eq!(p.SizeAdjust().GetMetric(), FontSizeAdjustMetric::kCapHeight);
     assert_eq!(p.SizeAdjust().Value(), 0.5);
     assert_eq!(p.VariantCaps(), c.VariantCaps());
     assert_eq!(p.GetVariantLigatures(), c.GetVariantLigatures());

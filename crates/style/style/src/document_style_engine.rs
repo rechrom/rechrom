@@ -4,7 +4,7 @@
 #![allow(non_snake_case)]
 use crate::{
     css_property_name::CSSPropertyName,
-    css_selector::{CSSSelector, GetPseudoId, MatchType, PseudoType, PseudoTypeMap, RelationType},
+    css_selector::{MatchType, PseudoType, RelationType},
     css_selector_list::CSSSelectorList,
     css_value::CSSValuePayload,
     media_queries::{
@@ -22,7 +22,6 @@ use crate::{
     },
     selector_document::{SelectorDocument, SelectorDocumentState},
     css_values::Value,
-    rule_set_invalidation::{SelectorBucket, SelectorBucketForComplexSubject},
     properties::longhand_dispatch::LonghandApplicationError,
     resolver::{
         cascade_origin::CascadeOrigin,
@@ -51,7 +50,7 @@ use dom::{
 use foundation::{AtomicString, DisplayAdjustmentContext, Persistent, TrustedIdentityHashMap};
 use crate::container_query_evaluator::{NodeComputedStyleMap, NodeCustomPropertiesMap};
 use style_values::css_registry::{CSSModule, CSS_REGISTRY};
-use style_values::{CSSPropertyID, EDisplay, EOverflow, EOverflowWrap, EScrollbarWidth, EUserModify, EUserSelect};
+use style_values::{CSSPropertyID, EDisplay};
 use layout_style::css::white_space::EWhiteSpace;
 use layout_style::style::{
     computed_style::{ComputedStyle, ComputedStyleBuilder, ComputedStyleDifference},
@@ -70,7 +69,19 @@ use std::{
 };
 
 use crate::element_rule_collector::SearchTextRequest;
-use style_recalc::dirty_path_visit_set::DirtyPathVisitSet;
+use style_match::selector_checker::{IStyleRuleMatchingEngine, StyleRuleMatchingEngine};
+use style_resolve::style_resolver::engine::{IStyleResolverEngine, StyleResolverEngine};
+use style_sheet_engine::{
+    IStyleSheetEngine, RuleSetCache, ScopeList, SheetList, StyleSheetEngine, StyleSheetRequest,
+};
+#[cfg(test)]
+use style_sheet_engine::{
+    ActiveStyleSheetsContext, ActiveStyleSheetsEngine, IActiveStyleSheetsEngine,
+    RuleSetSynchronizationEngine, StyleSheetError,
+};
+use style_recalc::{
+    engine::{IStyleRecalcEngine, StyleRecalcEngine},
+};
 
 #[cfg(test)]
 mod selector_service_tests;
@@ -148,78 +159,12 @@ pub struct TranslatedRuleShadowStats {
     pub skipped_owner_media: usize,
 }
 
-/// UA input preserves immutable stylesheet ownership across the host boundary.
-/// Borrowed CSSOM values still compare by value; shared sheets are retained
-/// directly, like CSSDefaultStyleSheets' owners in Blink. An edit through
-/// Rc::make_mut creates a different owner while the engine retains the old one.
-#[derive(Clone, Copy)]
-pub enum UserAgentStyleSheetInput<'a> {
-    Borrowed(&'a [CSSStyleSheet]),
-    Shared(&'a [Rc<CSSStyleSheet>]),
-}
-
-impl<'a> From<&'a [CSSStyleSheet]> for UserAgentStyleSheetInput<'a> {
-    fn from(sheets: &'a [CSSStyleSheet]) -> Self {
-        Self::Borrowed(sheets)
-    }
-}
-
-impl<'a, const N: usize> From<&'a [CSSStyleSheet; N]> for UserAgentStyleSheetInput<'a> {
-    fn from(sheets: &'a [CSSStyleSheet; N]) -> Self {
-        Self::Borrowed(sheets)
-    }
-}
-
-impl<'a> From<&'a Vec<CSSStyleSheet>> for UserAgentStyleSheetInput<'a> {
-    fn from(sheets: &'a Vec<CSSStyleSheet>) -> Self {
-        Self::Borrowed(sheets)
-    }
-}
-
-impl<'a> From<&'a [Rc<CSSStyleSheet>]> for UserAgentStyleSheetInput<'a> {
-    fn from(sheets: &'a [Rc<CSSStyleSheet>]) -> Self {
-        Self::Shared(sheets)
-    }
-}
-
-impl<'a> From<&'a Vec<Rc<CSSStyleSheet>>> for UserAgentStyleSheetInput<'a> {
-    fn from(sheets: &'a Vec<Rc<CSSStyleSheet>>) -> Self {
-        Self::Shared(sheets)
-    }
-}
-
-impl<'a> UserAgentStyleSheetInput<'a> {
-    fn len(self) -> usize {
-        match self {
-            Self::Borrowed(sheets) => sheets.len(),
-            Self::Shared(sheets) => sheets.len(),
-        }
-    }
-    fn sheet(self, index: usize) -> &'a CSSStyleSheet {
-        match self {
-            Self::Borrowed(sheets) => &sheets[index],
-            Self::Shared(sheets) => &sheets[index],
-        }
-    }
-    fn shared(self, index: usize) -> Option<&'a Rc<CSSStyleSheet>> {
-        match self {
-            Self::Borrowed(_) => None,
-            Self::Shared(sheets) => Some(&sheets[index]),
-        }
-    }
-}
+pub use style_sheet_engine::UserAgentStyleSheetInput;
 
 // @container owns condition matching. A size container can also
 // supply cqw/cqh without a single conditional rule in the document.
 const TRACK_CONTAINERS: bool = CSS_REGISTRY.Contains(CSSModule::ContainerQueries)
     || CSS_REGISTRY.Contains(CSSModule::Containment);
-
-#[derive(Default)]
-struct ContainerDependencies {
-    elements: HashSet<usize>,
-    layout_nodes: HashSet<usize>,
-    invalidated: HashSet<usize>,
-}
 
 // cpp: document.h:729,2856; document.cc:1103; style_engine.cc:251-286 StyleEngine,
 // 673-734 UpdateActiveStyleSheets / 4195-4238 UpdateStyleAndLayoutTree;
@@ -232,7 +177,11 @@ pub struct DocumentStyleEngine {
     pub(crate) cssom_document: Rc<crate::cssom_execution_context::DocumentCSSOMSource>,
     document: dom::Node,
     selectors: Rc<RefCell<SelectorDocumentState>>,
+    style_sheets: Rc<dyn IStyleSheetEngine>,
     invalidation: Rc<dyn IStyleInvalidationEngine>,
+    recalc: Rc<dyn IStyleRecalcEngine>,
+    resolver: Rc<dyn IStyleResolverEngine>,
+    matching: Rc<dyn IStyleRuleMatchingEngine>,
     interaction_invalidation: InteractionInvalidation,
     diagnostics: Vec<DocumentStyleError>,
     active_sheets: Arc<Vec<(Rc<CSSStyleSheet>, CascadeOrigin)>>,
@@ -253,24 +202,9 @@ pub struct DocumentStyleEngine {
     // different shadow roots share immutable parsed contents, not CSSOM owners.
     inline_sheet_contents:
         HashMap<u64, std::rc::Weak<crate::parsed_style_sheet::ParsedStyleSheet>>,
-    // StyleSheetContents::EnsureRuleSet / ClearRuleSet
-    // (style_sheet_contents.cc:878-944). The sharing index must not keep
-    // rules alive after the last sheet and invalidation snapshot release them.
-    shared_rule_sets: HashMap<
-        (usize, bool),
-        (
-            std::rc::Weak<crate::parsed_style_sheet::ParsedStyleSheet>,
-            std::rc::Weak<crate::rule_set::RuleSet>,
-        ),
-    >,
+    rule_set_cache: RuleSetCache,
     typed_sheet_source_parses: usize,
-    translated_rule_sets:
-        TrustedIdentityHashMap<(u64, u64), Rc<crate::rule_set::RuleSet>>,
-    translated_forced_media_rule_sets:
-        TrustedIdentityHashMap<(u64, u64), Rc<crate::rule_set::RuleSet>>,
-    matched_properties_cache:
-        crate::resolver::style_resolver::SharedMatchedPropertiesCache,
-    declarations: Rc<crate::resolver::style_resolver::StyleResolverDeclarationCache>,
+    resolver_state: style_resolve::style_resolver::DocumentResolverState,
     vtt_style_sheets: Rc<crate::vtt_style::VTTStyleSheetRules>,
     text_link_colors: TextLinkColors,
     // Immutable per-family font inputs are derived from this Style-owned
@@ -278,7 +212,6 @@ pub struct DocumentStyleEngine {
     font_feature_values: style_model::css_module_storage!(
         Fonts, crate::font_feature_values_registry::FontFeatureValuesRegistry
     ),
-    translated_rule_set_environment: Option<MediaValuesCachedData>,
     // cpp: StyleEngine::UpdateActiveStyle (style_engine.cc:829-836) returns before
     // UpdateActiveStyleSheets when no TreeScope collection is dirty, and
     // StyleSheetContents::EnsureRuleSet keeps each RuleSet until its media
@@ -307,12 +240,12 @@ pub struct DocumentStyleEngine {
     // collectors (CollectRules), which match one element and pseudo request
     // at a time. Cleared with the collections above on every synchronization.
     rule_set_input_preparations:
-        style_resolve::element_rule_collector::RuleSetInputPreparationCache,
+        style_match::element_rule_collector::RuleSetInputPreparationCache,
     // cpp: ElementRuleCollector / MatchResult keep their working vectors as
     // reused members (with inline capacity) across the elements of a recalc.
     // CollectRules' per-origin RuleSet inputs (UA, user, author), emptied
     // between requests so they keep capacity but no RuleSet reference.
-    collect_rules_origin_inputs: [Vec<style_resolve::element_rule_collector::RuleSetInput>; 3],
+    collect_rules_origin_inputs: [Vec<style_match::element_rule_collector::RuleSetInput>; 3],
     empty_user_agent_rules: RetainedRuleSet,
     // Blink discovers viewport-unit users by walking the live element tree
     // when the viewport dirty flags are consumed. Keep the equivalent exact
@@ -357,14 +290,7 @@ pub struct DocumentStyleEngine {
     // the evaluated result. The CSSOM projection currently carries exact
     // source strings, so retain the equivalent parsed owner here rather than
     // reparsing every condition for every candidate element.
-    media_query_cache: HashMap<
-        String,
-        Rc<
-            crate::media_queries::media_query_set::MediaQuerySet<
-                crate::css_numeric_literal_value::CSSNumericLiteralValue,
-            >,
-        >,
-    >,
+    media_query_cache: HashMap<String, Rc<crate::parsed_style_sheet::QuerySet>>,
     container_states: HashMap<usize, ContainerState>,
     container_dependencies: [ContainerDependencies; TRACK_CONTAINERS as usize],
     property_registry: crate::property_registry::PropertyRegistry,
@@ -415,25 +341,30 @@ mod css_animations;
 mod cssom_source;
 pub(crate) mod engine_lifecycle;
 mod doors;
-mod invalidate_style;
 mod invalidation;
-pub(crate) mod invalidation_traversal;
 mod queries;
 mod recalc;
 mod resolve;
-pub(crate) mod rule_set_changes;
 mod sheets;
+pub(crate) mod text_control_inner_elements;
 mod update_active_style;
 
 use assembly::*;
 use commit::*;
-use invalidate_style::*;
 use invalidation::*;
-use invalidation_traversal::*;
+use style_invalidation_engine::{
+    ContainerDependencies, IStyleInvalidationEngine, InteractionInvalidation, InvalidationChanges,
+    InvalidationRuleSets, RuleSetChanges, SelectorDependencies, StyleInvalidation,
+    StyleInvalidationContext, StyleInvalidationEngine, StyleInvalidationRequest,
+};
+use style_invalidation::tree::{ConnectedElement, FlatTreeStyleParentElement};
+#[cfg(test)]
+use style_invalidation::tree::ConnectedElements;
+use style_match::selector_bucket::{SelectorBucket, SelectorBucketForComplexSubject};
+use style_match::retained_rule_signature::{RetainedRuleSignature, RetainedVariableDependencies};
 use queries::*;
 pub use queries::{StyleQueries, StyleQuery};
 use recalc::*;
 use resolve::*;
-use rule_set_changes::*;
 use sheets::*;
 use update_active_style::*;

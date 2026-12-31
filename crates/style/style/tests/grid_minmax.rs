@@ -129,7 +129,7 @@ fn subgrid_parser_and_computed_style_style_retain_the_subgridded_axis() {
     let mut owner = html_parser::html_parser::ParseHTML(
         "<div id=g style='display:grid;grid-template-columns:subgrid'></div>",
     );
-    let mut engine = StyleEngine::new(&owner);
+    let mut engine = StyleEngine::new(&owner, Default::default());
     engine
         .UpdateWith(&mut owner, &MediaValuesCachedData::default(), &[])
         .unwrap();
@@ -162,7 +162,7 @@ fn subgrid_parser_and_computed_style_style_retain_the_subgridded_axis() {
 fn minmax_computed_style_values_preserve_math_flex_intrinsic_and_minimum_greater_than_maximum() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner=html_parser::html_parser::ParseHTML("<div id=g style='font-size:16px;grid-template-columns:minmax(calc(1px - 2px),1fr) minmax(min-content,auto) minmax(100px,20px);grid-auto-rows:minmax(10%,2fr);grid-template-rows:minmax(10px,30px)'></div>");
-    let mut engine = StyleEngine::new(&owner);
+    let mut engine = StyleEngine::new(&owner, Default::default());
     engine
         .UpdateWith(&mut owner, &MediaValuesCachedData::default(), &[])
         .unwrap();
@@ -215,7 +215,7 @@ fn physical_min_height_preserves_min_content_in_computed_style() {
     let mut owner = html_parser::html_parser::ParseHTML(
         "<div id=target style='height:100%;min-height:min-content'></div>",
     );
-    let mut engine = StyleEngine::new(&owner);
+    let mut engine = StyleEngine::new(&owner, Default::default());
     engine
         .UpdateWith(&mut owner, &MediaValuesCachedData::default(), &[])
         .unwrap();

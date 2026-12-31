@@ -1,0 +1,9 @@
+[package]
+name = "style_sheet_engine"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+style_active_sheets = { path = "../style_active_sheets" }
+style_rule_set_sync = { path = "../style_rule_set_sync" }
+dom = { package = "dom_node", path = "../../../dom/dom_node" }

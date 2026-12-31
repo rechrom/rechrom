@@ -247,7 +247,7 @@ fn retained_style_inputs_survive_dom_replacement_and_collection() {
         let space = browser::CreatePageHostEnvironment(320, 240);
         let registry = browser::CreateLayoutRegistry();
         let mut engine = LayoutEngine::new(&registry);
-        let mut styles = style::StyleEngine::new(&owner);
+        let mut styles = style::StyleEngine::new(&owner, Default::default());
         let old;
         {
             let _heap = foundation::LayoutHeapScope::new();
@@ -436,7 +436,7 @@ fn complete_dom_projection_matches_fresh_after_input_changes() {
                     })
                     .collect::<Vec<_>>()
             });
-            let mut style_engine = style::StyleEngine::new(&owner);
+            let mut style_engine = style::StyleEngine::new(&owner, Default::default());
             style_engine
                 .Update(&mut owner)
                 .expect("style update");

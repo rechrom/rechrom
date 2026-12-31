@@ -16,7 +16,10 @@ pub struct PageRendering {
 }
 
 /// Assemble the ordinary paint pipeline independently of the output engine.
-pub fn default_page_paint(allocator: &crate::MemoryAllocator) -> Rc<dyn PagePaint> {
+pub fn default_page_paint(
+    allocator: &crate::MemoryAllocator,
+    components: crate::StyleComponents,
+) -> Rc<dyn PagePaint> {
     let paint_allocator = allocator.child("Paint");
     use paint::registry::pre_paint::{CullRectUpdater, PaintInvalidator, PaintPropertyTreeBuilder};
     let pre_paint = paint::registry::PrePaintEngine::new(
@@ -31,7 +34,7 @@ pub fn default_page_paint(allocator: &crate::MemoryAllocator) -> Rc<dyn PagePain
         Box::new(paint::registry::PaintLayerPainter),
         paint::registry::Full(),
     );
-    Rc::new(RefCell::new(paint))
+    <dyn PagePaint>::with_document_image_style(paint, components)
 }
 
 impl PageRendering {
@@ -56,10 +59,11 @@ impl PageRendering {
         allocator: &crate::MemoryAllocator,
         interaction: Option<InteractionModule>,
     ) -> Self {
+        let components = crate::StyleComponents::default();
         Self::new(
-            DocumentEngines::default_in(allocator),
+            DocumentEngines::default_in(allocator, components.clone()),
             Box::new(BrowserLoader::default()),
-            Some(default_page_paint(allocator)),
+            Some(default_page_paint(allocator, components)),
             Some(Box::new(MainCompositor::default())),
             interaction,
         )

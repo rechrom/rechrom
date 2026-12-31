@@ -287,6 +287,13 @@ struct NewTransition {
 }
 
 impl CSSTransitions {
+    pub(super) fn ImageSamples(&self) -> impl Iterator<Item = (u64, &[CSSDeclaration])> {
+        self.transitions
+            .iter()
+            .filter(|(_, transition)| !transition.last_sample.is_empty())
+            .map(|((node, _), transition)| (*node, transition.last_sample.as_slice()))
+    }
+
     /// The transition half of CSSAnimations::CalculateTransitionUpdate that
     /// reads the running transitions, then MaybeApplyPendingUpdate, for one
     /// style update's elements. `now` is the document timeline time in

@@ -22,11 +22,14 @@ impl DocumentEngines {
         Self { document, style, layout }
     }
 
-    pub fn default_in(allocator: &crate::MemoryAllocator) -> Self {
+    pub fn default_in(
+        allocator: &crate::MemoryAllocator,
+        components: crate::StyleComponents,
+    ) -> Self {
         let document = Rc::new(DocumentEngine::FromDOM(
             DOM::new_in(allocator.child("DOM")).WithoutEditingMutationQueue(),
         ));
-        let style = style::StyleEngine::new(&document.borrow());
+        let style = style::StyleEngine::new(&document.borrow(), components);
         let layout =
             layout::LayoutEngine::new_in(&crate::CreateLayoutRegistry(), allocator.child("Layout"));
         Self::new(

@@ -176,6 +176,9 @@ pub struct CSSAnimationDefinition {
     pub keyframes: Vec<CSSKeyframe>,
 }
 
+mod image_sample;
+pub use image_sample::ImageAnimationSample;
+
 /// One element's part of a CSSAnimationUpdate
 /// (core/animation/css/css_animation_update.h), computed by Style's
 /// CSSAnimations::CalculateAnimationUpdate when the element's style recalc
@@ -531,10 +534,23 @@ impl AnimationEngine {
         self.last_time
     }
 
+    /// An SVG image reuses its isolated document while drawing at different
+    /// container sizes (SVGImage::PaintRecordForCurrentFrame). A media rule
+    /// can disappear and reappear during one frame. Sample newly selected
+    /// effects from the resource's timeline origin so drawing a second use
+    /// cannot restart the first one's animation.
+    pub fn ApplyImageAnimationUpdate(&mut self, update: CSSAnimationUpdate) -> AnimationOutput {
+        self.ApplyCSSAnimationUpdate(update, Some(0.0))
+    }
+
     /// CSSAnimations::MaybeApplyPendingUpdate (css_animations.cc) for the
     /// elements of one style update's CSSAnimationUpdate: only those
     /// elements' animations are started, updated or cancelled.
-    fn ApplyCSSAnimationUpdate(&mut self, update: CSSAnimationUpdate) -> AnimationOutput {
+    fn ApplyCSSAnimationUpdate(
+        &mut self,
+        update: CSSAnimationUpdate,
+        start_time: Option<f64>,
+    ) -> AnimationOutput {
         if self.css.is_empty() || update.IsEmpty() {
             return AnimationOutput::default();
         }
@@ -552,7 +568,7 @@ impl AnimationEngine {
                 .into_iter()
                 .flat_map(|element| element.animations)
                 .collect::<Vec<_>>();
-            output.Merge(self.UpdateCSSAnimations(definitions, Some(&affected)));
+            output.Merge(self.UpdateCSSAnimations(definitions, Some(&affected), start_time));
         }
         if !transitions.is_empty() {
             // MaybeApplyPendingUpdate's transition half: cancelled and new
@@ -616,6 +632,7 @@ impl AnimationEngine {
         &mut self,
         definitions: Vec<CSSAnimationDefinition>,
         affected: Option<&BTreeSet<u64>>,
+        start_time: Option<f64>,
     ) -> AnimationOutput {
         let Some(css) = self.css.first_mut() else {
             return AnimationOutput::default();
@@ -791,7 +808,7 @@ impl AnimationEngine {
                     ("node_id", key.node_id as f64),
                     ("list_index", key.list_index as f64),
                     ("timeline_time", css.css_time),
-                    ("start_pending", (!css.in_rendering_update) as u8 as f64),
+                    ("start_pending", start_time.is_none() as u8 as f64),
                     ("duration", definition.timing.duration),
                     ("delay", definition.timing.delay),
                 ],
@@ -802,16 +819,7 @@ impl AnimationEngine {
                     effect_id,
                     compositor_generation: 1,
                     definition: definition.clone(),
-                    // CSSAnimations::MaybeApplyPendingUpdate -> Animation::
-                    // play: the play is pending with a zero hold time, and
-                    // PendingAnimations::Update (pending_animations.cc)
-                    // resolves the start time at the timeline time of the
-                    // rendering update that commits it. Inside a rendering
-                    // update `css_time` is that frame's time; between frames
-                    // (a style update script forced) it is the last frame's,
-                    // possibly long stale, so the start waits for the next
-                    // BeginFrame (ResolvePendingCSSAnimationStartTimes).
-                    start_time: css.in_rendering_update.then_some(css.css_time),
+                    start_time,
                     hold_time: 0.0,
                     last_sample: Vec::new(),
                     previous_phase: Phase::None,
@@ -1201,7 +1209,13 @@ impl AnimationEngine {
             }
             AnimationMutation::Tick(tick) => self.ApplyTick(tick),
             AnimationMutation::ApplyCSSAnimationUpdate(update) => {
-                Ok(self.ApplyCSSAnimationUpdate(update))
+                // PendingAnimations::Update starts a newly played CSS animation
+                // at this frame's time. Between frames leave its play pending
+                // until ResolvePendingCSSAnimationStartTimes at the next frame.
+                let start_time = self.css.first().and_then(|css| {
+                    css.in_rendering_update.then_some(css.css_time)
+                });
+                Ok(self.ApplyCSSAnimationUpdate(update, start_time))
             }
             AnimationMutation::InvalidatePaintBatch => {
                 self.targeted_nodes.clear();
@@ -2403,7 +2417,7 @@ mod tests {
             },
             keyframes: vec![keyframe(0.0, 0), keyframe(1.0, 360)],
         };
-        engine.UpdateCSSAnimations(vec![definition], None);
+        engine.UpdateCSSAnimations(vec![definition], None, None);
         let mut binding = CompositorAnimationBinding {
             node_id: 7,
             property: CompositorTargetProperty::Transform,

@@ -2877,4 +2877,8 @@ impl<'d> SelectorChecker<'d> {
 }
 
 mod easy_selector_checker;
+mod rule_matching;
 pub use easy_selector_checker::EasySelectorChecker;
+pub use rule_matching::{
+    IStyleRuleMatchingEngine, RuleMatchPurpose, RuleMatchingContext, StyleRuleMatchingEngine,
+};

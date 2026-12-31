@@ -1,3 +1,3 @@
-//! The attribute reader moved below the resolver (`style_resolve`), where
-//! StyleCascade's attr() substitution reads it.
+//! The cascade and container queries borrow the same attribute source
+//! for typed attr() substitution.
 pub use style_resolve::attribute_source::*;

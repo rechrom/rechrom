@@ -128,7 +128,22 @@ fn preview_paints_without_installing_input_on_document_replacement() {
         config.scripts = ScriptConfig::Enabled;
         assert!(matches!(Page::new(config), Err(e) if e.kind() == io::ErrorKind::InvalidInput));
 
-        let rendering = PageRendering::default_in(&context.memory_allocator, None);
+        let matching = Rc::new(engine_lifecycle::FixtureMatching::default());
+        let components = crate::StyleComponents {
+            fonts: Default::default(),
+            style_sheets: Rc::new(crate::StyleSheetEngine::default()),
+            invalidation: Rc::new(crate::StyleInvalidationEngine::default()),
+            recalc: Rc::new(crate::StyleRecalcEngine),
+            resolver: Rc::new(crate::StyleResolverEngine::default()),
+            matching: matching.clone(),
+        };
+        let rendering = PageRendering::new(
+            DocumentEngines::default_in(&context.memory_allocator, components.clone()),
+            Box::new(BrowserLoader::default()),
+            Some(default_page_paint(&context.memory_allocator, components)),
+            Some(Box::new(MainCompositor::default())),
+            None,
+        );
         let mut preview = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
         assert!(preview.state.InteractionEngine().is_none());
         assert!(preview.MainDocument().window_bindings.get().is_none());
@@ -147,13 +162,28 @@ fn preview_paints_without_installing_input_on_document_replacement() {
 
         let mut last_png = None;
         for (sequence, color) in [(1, "red"), (2, "blue")] {
-            let html = format!("<!doctype html><body style='margin:0'><div id=b style='width:80px;height:20px;background:{color}'></div>");
+            // An empty box distinguishes the selected matcher from the default
+            // on both documents without changing the painted pixels.
+            let html = format!("<!doctype html><style>#host{{height:13px}}</style>\
+                <body style='margin:0'><div id=b style='width:80px;height:20px;background:{color}'></div>\
+                <div id=host></div>\
+                <img style='position:absolute;left:0;top:30px' width=8 height=8 src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='8'%3E\
+                %3Cstyle%3E%23host%7Bfill:{color}%7D%3C/style%3E\
+                %3Crect id='host' width='8' height='8' fill='{color}'/%3E%3C/svg%3E\">");
+            matching.filtered.borrow_mut().clear();
             preview.ParseDocumentSource(&html).unwrap();
             reference.ParseDocumentSource(&html).unwrap();
             let now = std::time::Instant::now();
             let interval = std::time::Duration::from_millis(16);
             for page in [&mut preview, &mut reference] {
                 page.RunTask().unwrap();
+                for _ in 0..16 {
+                    if !page.IsLoading() {
+                        break;
+                    }
+                    page.RunTask().unwrap();
+                }
+                assert!(!page.IsLoading());
                 page.UpdateRendering(foundation::begin_frame::BeginFrameArgs {
                     source_id: 1,
                     sequence_number: sequence,
@@ -169,6 +199,18 @@ fn preview_paints_without_installing_input_on_document_replacement() {
             assert!(preview.MainDocument().form_controller.get().is_none());
             assert!(reference.state.RootInteraction().is_some());
             assert_eq!(geometry(&preview.state, id(&preview.state, "b"))[0].width, 80.);
+            for (page, filtered) in [(&preview, true), (&reference, false)] {
+                let host = id(&page.state, "host");
+                let owner = page.Document();
+                let tree = owner.GetDocument();
+                let host = tree.ResolvedStyleFor(tree.FindNodeById(host).unwrap()).unwrap();
+                let height = host.ComputedStyle().unwrap().Height();
+                if filtered {
+                    assert!(height.IsAuto());
+                } else {
+                    assert_eq!(height.Pixels(), 13.);
+                }
+            }
             let wheel = interaction::input_events::InputEvent::Wheel(Default::default());
             assert_eq!(preview.Dispatch(&wheel).unwrap_err().kind(), io::ErrorKind::Unsupported);
             assert_eq!(preview.QueueFrameInput(wheel, std::time::Instant::now(), 1)
@@ -176,6 +218,11 @@ fn preview_paints_without_installing_input_on_document_replacement() {
             assert!(preview.TakeDispatchedFrameInputs().is_empty());
             let png = crate::RenderPagePng(&mut preview, 320, 200).unwrap();
             assert!(png == crate::RenderPagePng(&mut reference, 320, 200).unwrap());
+            // Both the frame and its newly decoded SVG used the same service.
+            let root = preview.Document().GetDocument().RootHandle();
+            let matched = matching.filtered.borrow();
+            assert!(matched.contains(&root));
+            assert!(matched.iter().any(|&doc| doc != root), "SVG must use the selected matcher");
             assert_ne!(last_png.as_ref(), Some(&png), "replacement Document must repaint");
             last_png = Some(png);
         }
@@ -192,7 +239,7 @@ fn navigation_engines() -> PageRendering {
 
 fn styled_engines() -> PageRendering {
     let mut rendering = navigation_engines();
-    let style = style::StyleEngine::new(&rendering.initial.document.borrow());
+    let style = style::StyleEngine::new(&rendering.initial.document.borrow(), Default::default());
     rendering.initial.style = Some(Rc::new(RefCell::new(style)));
     rendering
 }
@@ -334,7 +381,7 @@ fn initial_engines_are_the_supplied_instances_and_commits_replace_them() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
         let document = Rc::new(DocumentEngine::new());
-        let style = Rc::new(RefCell::new(style::StyleEngine::new(&document.borrow())));
+        let style = Rc::new(RefCell::new(style::StyleEngine::new(&document.borrow(), Default::default())));
         let layout = Rc::new(RefCell::new(layout::LayoutEngine::new(&crate::CreateLayoutRegistry())));
         let rendering = PageRendering::new(
             DocumentEngines::new(document.clone(), Some(style.clone()), Some(layout.clone())),
@@ -767,6 +814,45 @@ fn document_page_styles_child_frames_without_begin_frames() {
     // Exercise a complete replacement that never calls the built-in invalidator.
     #[derive(Default)]
     struct AllElements(RefCell<Vec<dom::Node>>);
+    #[derive(Default)]
+    struct FrameSheets {
+        collections: RefCell<Vec<dom::Node>>,
+        synchronized: RefCell<Vec<dom::Node>>,
+    }
+    // Replace the whole branch. Neither phase calls StyleSheetEngine.
+    impl crate::IStyleSheetEngine for FrameSheets {
+        fn PrepareActiveStyleSheets<'a>(
+            &self,
+            request: crate::StyleSheetRequest<'a>,
+        ) -> Result<crate::PreparedStyleSheets<'a>, crate::StyleSheetError> {
+            request.Collect(self)
+        }
+
+        fn FinishActiveStyleSheets<'a>(
+            &self,
+            context: crate::RuleSetSynchronizationContext<'a>,
+        ) -> crate::RuleSetUpdateResult<'a> {
+            let root = context.GetDocument().RootHandle();
+            assert!(self.collections.borrow().contains(&root));
+            self.synchronized.borrow_mut().push(root);
+            context.RebuildAll()
+        }
+    }
+    impl crate::IActiveStyleSheetsEngine for FrameSheets {
+        fn CollectActiveStyleSheets(
+            &self,
+            context: &mut crate::ActiveStyleSheetsContext<'_>,
+        ) -> Result<(), crate::StyleSheetError> {
+            self.collections.borrow_mut().push(context.GetDocument().RootHandle());
+            // Only inline styles should reach this fixture's child document.
+            for entry in context.Candidates() {
+                if entry.Sheet().owner_node_id == 0 {
+                    context.Append(entry)?;
+                }
+            }
+            Ok(())
+        }
+    }
     impl crate::IStyleInvalidationEngine for AllElements {
         fn InvalidateStyle(&self, context: &mut crate::StyleInvalidationContext<'_>) {
             self.0.borrow_mut().push(context.GetDocument().RootHandle());
@@ -776,15 +862,20 @@ fn document_page_styles_child_frames_without_begin_frames() {
 
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
+        let sheets = Rc::new(FrameSheets::default());
         let invalidation = Rc::new(AllElements::default());
         let mut rendering = navigation_engines();
-        let style = crate::StyleEngine::with_components(
+        let style = crate::StyleEngine::new(
             &rendering.initial.document.borrow(),
-            crate::StyleComponents::new(Default::default(), invalidation.clone()),
+            crate::StyleComponents {
+                style_sheets: sheets.clone(),
+                invalidation: invalidation.clone(),
+                ..Default::default()
+            },
         );
         rendering.initial.style = Some(Rc::new(RefCell::new(style)));
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
-        page.Navigate("data:text/html,%3C!doctype%20html%3E%3Ciframe%20srcdoc=%22%3Ctitle%3Echild%3C/title%3E%3Cbody%20style='width:48px'%3E%22%3E%3C/iframe%3E").unwrap();
+        page.Navigate("data:text/html,%3C!doctype%20html%3E%3Ciframe%20srcdoc=%22%3Ctitle%3Echild%3C/title%3E%3Cstyle%3Ebody%7Bwidth:99px!important%7D%3C/style%3E%3Cbody%20style='width:48px'%3E%22%3E%3C/iframe%3E").unwrap();
         for _ in 0..100 {
             page.RunTask().unwrap();
             if !page.IsLoading() && page.state.FrameTree().FramesInTreeOrder().len() == 2 {
@@ -798,8 +889,10 @@ fn document_page_styles_child_frames_without_begin_frames() {
         assert!(child.layout.is_none());
         let owner = child.document.borrow();
         let tree = owner.GetDocument();
-        assert!(invalidation.0.borrow().contains(&page.Document().GetDocument().RootHandle()));
-        assert!(invalidation.0.borrow().contains(&tree.RootHandle()));
+        for calls in [&sheets.collections, &sheets.synchronized, &invalidation.0] {
+            assert!(calls.borrow().contains(&page.Document().GetDocument().RootHandle()));
+            assert!(calls.borrow().contains(&tree.RootHandle()));
+        }
         assert_eq!(tree.Title(), "child");
         let body = (0..tree.NodeCount()).find(|&i| tree.Node(i).IsHTMLElement("body")).unwrap();
         let style = tree.ResolvedStyleFor(body).and_then(|s| s.ComputedStyle()).unwrap();

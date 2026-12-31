@@ -39,3 +39,13 @@ impl fmt::Display for DocumentStyleError {
 }
 
 impl std::error::Error for DocumentStyleError {}
+
+impl From<style_sheet_engine::StyleSheetError> for DocumentStyleError {
+    fn from(error: style_sheet_engine::StyleSheetError) -> Self {
+        use style_sheet_engine::StyleSheetError;
+        match error {
+            StyleSheetError::WrongDocument => Self::WrongDocument,
+            StyleSheetError::Unsupported(reason) => Self::Unsupported(reason),
+        }
+    }
+}

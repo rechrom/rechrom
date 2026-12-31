@@ -51,6 +51,7 @@ pub mod line_features;
 pub mod render_delay_features;
 pub mod text_box_features;
 pub mod typography_features;
+pub mod position_area;
 pub mod properties;
 pub mod property_bitsets;
 pub mod property_metadata;

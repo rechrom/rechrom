@@ -2,7 +2,12 @@
 //! The style recalc walk (Blink StyleEngine::RecalcStyle, Element::RecalcStyle,
 //! StyleRecalcContext and container-query re-entry).
 #![allow(non_snake_case)]
+use super::text_control_inner_elements::TextControlInnerElement;
 use super::*;
+use style_recalc::{
+    engine::StyleRecalcContext,
+    traversal::{RecalcParent, RecalcWalk},
+};
 
 // cpp: StyleRecalcChange::RecalcContainerQueryDependentStyle and
 // Element::RecalcStyle. Match flags, including false queries and cached
@@ -128,15 +133,12 @@ impl DocumentStyleEngine {
         document_owner: &mut Document,
         media: &MediaValuesCachedData,
     ) {
-        let base = crate::resolver::style_resolver::ViewportStyleForDocument(
+        let request = style_resolve::style_resolver::ViewportStyleRequest::new(
+            document_owner,
             media,
             self.color_scheme_settings,
         );
-        let propagated = crate::resolver::style_resolver::PropagateStyleToViewport(
-            &*document_owner,
-            media,
-            unsafe { &*base.Get() },
-        );
+        let propagated = self.resolver.ResolveViewportStyle(request);
         document_owner.SetViewportStyle(propagated);
     }
 
@@ -171,23 +173,25 @@ impl DocumentStyleEngine {
         drop(global_invalidation);
         // cpp: style_engine.cc:2448-2454,4195-4238. Use the same instance for
         // a normal pass, an EnsureComputedStyle request and a font retry.
-        let mut context = StyleInvalidationContext {
+        let mut context = StyleInvalidationContext::new(StyleInvalidationRequest {
             document,
-            active: &active,
+            active: &active.invalidation,
             ensure_target,
-            active_sheets: &self.active_sheets,
-            active_sheet_scopes: &self.active_sheet_scopes,
-            translated_rule_sets: &self.translated_rule_sets,
-            typed_sheets: &self.typed_sheets,
+            sheets: InvalidationRuleSets {
+                previous_sheets: &self.active_sheets,
+                previous_scopes: &self.active_sheet_scopes,
+                active_sheets,
+                active_sheet_scopes,
+                rules: self.rule_set_cache.ActiveRules(),
+                typed_sheets: &self.typed_sheets,
+            },
             selectors: &self.selectors,
+            matching: self.matching.as_ref(),
             interaction: &mut self.interaction_invalidation,
             matches: &mut self.matches,
             viewport_dependent_elements: &mut self.viewport_dependent_elements,
             container_dependencies: &mut self.container_dependencies,
-            dirty: HashSet::new(),
-            incremental_style_candidates: HashSet::new(),
-            animation_style_changes: HashSet::new(),
-        };
+        });
         self.invalidation.InvalidateStyle(&mut context);
         let invalidation = context.Finish();
         if invalidation.visit.is_empty() {
@@ -198,7 +202,7 @@ impl DocumentStyleEngine {
             self.sheet_revision = Some(active.revision);
             self.active_sheets = active.active_sheets;
             self.active_sheet_scopes = active.active_sheet_scopes;
-            if active.environment_changed {
+            if active.invalidation.environment_changed {
                 self.environment = Some((media.clone(), active.compatibility_mode));
             }
             self.sheet_dependencies = active.sheet_dependencies;
@@ -234,7 +238,7 @@ impl DocumentStyleEngine {
         self.sheet_revision = Some(active.revision);
         self.active_sheets = active.active_sheets;
         self.active_sheet_scopes = active.active_sheet_scopes;
-        if active.environment_changed {
+        if active.invalidation.environment_changed {
             self.environment = Some((media.clone(), active.compatibility_mode));
         }
         self.sheet_dependencies = active.sheet_dependencies;
@@ -275,10 +279,10 @@ impl DocumentStyleEngine {
             ref active_sheet_scopes,
             resource_changed,
             ref function_registry_owner,
-            ordinary_signature_complete,
             rule_sets_built,
             ..
         } = active;
+        let ordinary_signature_complete = active.invalidation.ordinary_signature_complete;
         let function_registry = function_registry_owner.first().map(Rc::as_ref);
         let document = &*document_owner;
         let production_resolver_rule_sets = self
@@ -297,7 +301,6 @@ impl DocumentStyleEngine {
         recalc_trace.set("visit_marks", visit.len() as f64);
         let recalc_setup_trace = browser_tracing::span("style", "StyleEngine.RecalcSetup");
         let mut recalc_visited_nodes = 0usize;
-        let mut recalc_children_probed = 0usize;
         // The cache owns a bounded set of immutable preparation records, each
         // validated against the exact RuleSet inputs of a request. Like
         // StyleResolver::ua_rule_set_groups_ and ScopedStyleResolver's
@@ -357,17 +360,10 @@ impl DocumentStyleEngine {
         let mut pending_reattach = HashSet::new();
         let mut cleared = Vec::new();
         let mut computed_style = NodeComputedStyleMap::default();
-        let mut stack = vec![(
-            document.Root(),
-            None,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-        )];
+        // A resolver call can borrow the rest of the engine mutably. Hold
+        // the selected scheduler for the pass, never a borrow of the DOM.
+        let recalc = self.recalc.clone();
+        let mut walk = RecalcWalk::new(recalc.as_ref(), document, &visit, ensure_target.is_some());
         let mut stats = StyleUpdateStats {
             rule_sets_built,
             ..Default::default()
@@ -413,18 +409,16 @@ impl DocumentStyleEngine {
         let mut root_font = media.em_size;
         let document_element = document_owner.DocumentElement();
         drop(recalc_setup_trace);
-        while let Some((
-            index,
-            parent_index,
-            ancestor_none,
-            inherited,
-            inherited_custom,
-            explicit,
-            subtree,
-            _at_shadow_boundary,
-            has_scroller_ancestor_with_scroll_marker_group,
-        )) = stack.pop()
-        {
+        while let Some((index, parent_change)) = walk.Pop() {
+            let RecalcParent {
+                parent_index,
+                ancestor_none,
+                inherited,
+                inherited_custom,
+                explicit,
+                subtree,
+                has_scroller_ancestor_with_scroll_marker_group,
+            } = parent_change;
             recalc_visited_nodes += 1;
             let mut resolved_to_commit = None;
             let mut clear_current_style = false;
@@ -442,26 +436,16 @@ impl DocumentStyleEngine {
             let mut child_custom = inherited_custom;
             let mut child_explicit = explicit;
             let mut child_subtree = subtree;
-            // TextControlInnerEditorElement::CustomStyleForLayoutObject
-            // (text_control_inner_elements.cc:133-140) builds the inner
-            // editor's style with CreateComputedStyleBuilderInheritingFrom
-            // its shadow host's ComputedStyle: inherited values (visibility,
-            // color, font, custom properties) come from the <input>, never
-            // from the -webkit-textfield-decoration-container holding it.
-            // EditingViewPortElement::CustomStyleForLayoutObject
-            // (text_control_inner_elements.cc:50-71) inherits from its
-            // shadow host the same way.
-            let parent_index = match element
-                .then(|| {
-                    document
-                        .TextControlInnerEditorHost(index)
-                        .or_else(|| document.TextControlEditingViewportHost(index))
-                })
-                .flatten()
-            {
-                Some(host) if computed_style.contains_key(&host) => Some(host),
-                _ => parent_index,
+            let inner = if element {
+                TextControlInnerElement::ForElement(document, index)
+            } else {
+                None
             };
+            let parent_index = inner
+                .as_ref()
+                .map(TextControlInnerElement::ShadowHost)
+                .filter(|host| computed_style.contains_key(host))
+                .or(parent_index);
             if element {
                 let old = document.ResolvedStyleFor(index);
                 // Element::RecalcOwnStyle only resolves with a stored parent
@@ -497,8 +481,7 @@ impl DocumentStyleEngine {
                     let inherited_custom_properties = parent_index
                         .and_then(|parent| custom_properties.get(&parent))
                         .cloned();
-                    let old_computed_style =
-                        old.and_then(|style| unsafe { style.computed_style_owner.Get().as_ref() });
+                    let old_computed_style = old.and_then(|style| style.ComputedStyle());
                     let old_custom = self.custom_properties.get(&index).cloned();
                     let old_parent_custom =
                         parent_index.and_then(|parent| self.custom_properties.get(&parent));
@@ -631,22 +614,24 @@ impl DocumentStyleEngine {
                     let reason_dirty = dirty.contains(&index);
                     let reason_inherited_custom = inherited_custom && !pass_through_custom;
                     let reason_missing = old.is_none() && !pass_through_custom;
-                    let reason_ensured = old.is_some_and(|s| {
-                        s.computed_style_owner.Get().is_null()
-                            || unsafe { &*s.computed_style_owner.Get() }.IsEnsuredInDisplayNone()
-                    });
+                    let reason_ensured = old.is_some()
+                        && old_computed_style.is_none_or(|style| style.IsEnsuredInDisplayNone());
                     let reason_explicit =
                         explicit && old.is_none_or(|s| s.has_explicit_inheritance != Some(false));
                     let must_resolve = if ensure_target.is_some() {
                         ensure_path.contains(&index)
                     } else {
-                        reason_dirty
-                            || inherited
-                            || reason_inherited_custom
-                            || subtree
-                            || reason_missing
-                            || reason_ensured
-                            || reason_explicit
+                        recalc.ShouldRecalcStyleFor(&StyleRecalcContext {
+                            document,
+                            element: document.ElementHandle(index).expect("element in recalc"),
+                            dirty: reason_dirty,
+                            inherited,
+                            inherited_custom: reason_inherited_custom,
+                            explicit_inheritance: reason_explicit,
+                            subtree,
+                            missing_style: reason_missing,
+                            ensured_style: reason_ensured,
+                        })
                     };
                     if !must_resolve {
                         let old_custom = old_custom.unwrap_or_default();
@@ -661,9 +646,8 @@ impl DocumentStyleEngine {
                             pending_custom_properties.insert(index, next_custom.clone());
                         }
                         custom_properties.insert(index, next_custom);
-                        if let Some(old) = old {
+                        if let (Some(old), Some(old_computed_style)) = (old, old_computed_style) {
                             computed_style.insert(index, old.computed_style_owner.clone());
-                            let old_computed_style = unsafe { &*old.computed_style_owner.Get() };
                             none |= old_computed_style.Display() == EDisplay::kNone
                                 && !UsesSVGHiddenContainer(document, index, old_computed_style);
                             if document_element == Some(index) {
@@ -707,10 +691,7 @@ impl DocumentStyleEngine {
                                 .matches
                                 .get(&index)
                                 .is_some_and(|signature| signature.style_complete)
-                            && old.is_some_and(|old| {
-                                !unsafe { &*old.computed_style_owner.Get() }
-                                    .IsEnsuredInDisplayNone()
-                            });
+                            && old_computed_style.is_some_and(|style| !style.IsEnsuredInDisplayNone());
                         if !incremental_style {
                             self.selectors.borrow().ResetSubjectMatchFlags(index);
                         }
@@ -772,7 +753,6 @@ impl DocumentStyleEngine {
                             .BindDocument(document);
                         collaborators.rule_collections = Some(rule_collections.clone());
                         collaborators.resolver_batch = Some(resolver_batch.clone());
-                        collaborators.declarations = Some(self.declarations.clone());
                         collaborators.vtt_style_sheets = Some(self.vtt_style_sheets.clone());
                         collaborators.html_quirks_user_agent_rules =
                             rule_sets.html_quirks_user_agent.clone();
@@ -878,27 +858,20 @@ impl DocumentStyleEngine {
                         };
                         collaborators.animations = animation_interpolations.as_ref();
                         collaborators.transitions = transition_interpolations.as_ref();
-                        collaborators.matched_properties_cache =
-                            Some(self.matched_properties_cache.clone());
                         collaborators.selectors = Some(self.selectors.clone());
                         collaborators.selector_backend = Some(selector_backend.clone());
                         collaborators.interaction = self.selectors.borrow().interaction;
                         drop(prepare_trace);
-                        let translated_output = match crate::resolver::style_resolver::StyleResolver::ResolveStyleBuilderForElement(
-                                crate::resolver::style_resolver::BaseStyleInputs {
-                                    matching: crate::resolver::style_resolver::RuleMatchingInputs {
-                                        document,
-                                        element_index: index,
-                                        media,
-                                        html_user_agent_rules: rule_sets.html_user_agent.clone(),
-                                        svg_user_agent_rules: rule_sets.svg_user_agent.clone(),
-                                        mathml_user_agent_rules: rule_sets.mathml_user_agent.clone(),
-                                        author_rule_sets: rule_sets.author.clone(),
-                                    },
-                                    parent: parent_handle.clone(),
-                                    collaborators,
-                                },
-                            ) {
+                        let translated_output = match rule_sets.ResolveStyle(
+                            self.resolver.as_ref(),
+                            self.matching.as_ref(),
+                            &self.resolver_state,
+                            document,
+                            index,
+                            media,
+                            parent_handle.clone(),
+                            collaborators,
+                        ) {
                                 Ok(output) => {
                                     // cpp: StyleResolver::ResolveStyle keeps one
                                     // StyleResolverState builder until TakeStyle.
@@ -1032,8 +1005,9 @@ impl DocumentStyleEngine {
                             );
                         }
                         let base_signature_len = matched_signatures.len();
-                        ApplyTextControlInnerEditorCustomStyle(document, index, &mut builder);
-                        ApplyEditingViewPortCustomStyle(document, index, &mut builder);
+                        if let Some(inner) = inner {
+                            inner.CustomStyleForLayoutObject(document, &mut builder);
+                        }
                         // cpp: MatchResult::SetHasPseudoElementStyle and
                         // StyleResolver::ApplyBaseStyleNoCache (1928). Public pseudo bits
                         // describe matched rules, independently of generated boxes.
@@ -1333,8 +1307,6 @@ impl DocumentStyleEngine {
                                         collaborators.rule_collections =
                                             Some(rule_collections.clone());
                                         collaborators.resolver_batch = Some(resolver_batch.clone());
-                                        collaborators.declarations =
-                                            Some(self.declarations.clone());
                                         collaborators.vtt_style_sheets =
                                             Some(self.vtt_style_sheets.clone());
                                         collaborators.html_quirks_user_agent_rules =
@@ -1376,28 +1348,21 @@ impl DocumentStyleEngine {
                                             Some(&self.property_registry);
                                         collaborators.function_registry = function_registry;
                                         collaborators.font_metrics = self.font_selector.Resolver();
-                                        collaborators.matched_properties_cache =
-                                            Some(self.matched_properties_cache.clone());
                                         collaborators.selectors = Some(self.selectors.clone());
                                         collaborators.selector_backend =
                                             Some(selector_backend.clone());
                                         collaborators.interaction =
                                             self.selectors.borrow().interaction;
-                                        match crate::resolver::style_resolver::StyleResolver::ResolveStyleBuilderForElement(
-                                        crate::resolver::style_resolver::BaseStyleInputs {
-                                            matching: crate::resolver::style_resolver::RuleMatchingInputs {
-                                                document,
-                                                element_index: index,
-                                                media,
-                                                html_user_agent_rules: rule_sets.html_user_agent.clone(),
-                                                svg_user_agent_rules: rule_sets.svg_user_agent.clone(),
-                                                mathml_user_agent_rules: rule_sets.mathml_user_agent.clone(),
-                                                author_rule_sets: rule_sets.author.clone(),
-                                            },
-                                            parent: highlight_parent,
+                                        match rule_sets.ResolveStyle(
+                                            self.resolver.as_ref(),
+                                            self.matching.as_ref(),
+                                            &self.resolver_state,
+                                            document,
+                                            index,
+                                            media,
+                                            highlight_parent,
                                             collaborators,
-                                        },
-                                    ) {
+                                        ) {
                                         Ok(output) => {
                                             self.text_link_colors.Merge(&output.metrics);
                                             self.translated_rule_shadow_stats
@@ -1704,7 +1669,7 @@ impl DocumentStyleEngine {
                                         != final_style.UnconditionalScrollbarSize()
                                 })
                             {
-                                self.matched_properties_cache.borrow_mut().ClearViewportDependent();
+                                self.resolver_state.InvalidateMatchedPropertiesCacheForViewportUnits();
                                 child_subtree = true;
                             }
                             // cpp: StyleResolver::ResolveStyle(StyleRequest),
@@ -2047,123 +2012,20 @@ impl DocumentStyleEngine {
                             && (style.IsScrollContainer()
                                 || document.DocumentElement() == Some(index))
                     });
-            let mut push_child = |child: usize,
-                                  parent: Option<usize>,
-                                  ancestor_none: bool,
-                                  inherited: bool,
-                                  inherited_custom: bool,
-                                  explicit: bool,
-                                  subtree: bool,
-                                  at_shadow_boundary: bool| {
-                recalc_children_probed += 1;
-                let should_visit = if ensure_target.is_some() {
-                    visit.contains(&child)
-                } else {
-                    inherited || inherited_custom || explicit || subtree || visit.contains(&child)
-                };
-                if should_visit {
-                    stack.push((
-                        child,
-                        parent,
-                        ancestor_none,
-                        inherited,
-                        inherited_custom,
-                        explicit,
-                        subtree,
-                        at_shadow_boundary,
-                        parent.is_some() && child_has_scroller_with_scroll_marker_group,
-                    ));
-                }
-            };
-            if element && document.ShadowRoot(index).is_some() {
-                // cpp: flat_tree_traversal.cc:104-123,161-191. Light-DOM
-                // children of a shadow host are never direct flat children.
-                // Assigned nodes are entered by their slot; unassigned roots
-                // still receive style, but have no style parent.
-                for &child in node.Children().iter().rev() {
-                    if document.AssignedSlot(child).is_none() {
-                        push_child(
-                            child,
-                            None,
-                            false,
-                            false,
-                            false,
-                            false,
-                            child_subtree,
-                            false,
-                        );
-                    }
-                }
-                let shadow_root = document.ShadowRoot(index).unwrap();
-                for &child in document.Node(shadow_root).Children().iter().rev() {
-                    push_child(
-                        child,
-                        next_parent,
-                        none,
-                        child_inherited,
-                        child_custom,
-                        child_explicit,
-                        child_subtree,
-                        true,
-                    );
-                }
-            } else if element && document.IsSlotSupportingAssignment(index) {
-                let assigned = AssignedNodesForSlot(document, index);
-                if assigned.is_empty() {
-                    for &child in node.Children().iter().rev() {
-                        push_child(
-                            child,
-                            next_parent,
-                            none,
-                            child_inherited,
-                            child_custom,
-                            child_explicit,
-                            child_subtree,
-                            false,
-                        );
-                    }
-                } else {
-                    // Fallback content remains styled while inactive, but its
-                    // root has no flat-tree parent and starts from initial.
-                    for &child in node.Children().iter().rev() {
-                        push_child(
-                            child,
-                            None,
-                            false,
-                            false,
-                            false,
-                            false,
-                            child_subtree,
-                            false,
-                        );
-                    }
-                    for child in assigned.into_iter().rev() {
-                        push_child(
-                            child,
-                            next_parent,
-                            none,
-                            child_inherited,
-                            child_custom,
-                            child_explicit,
-                            child_subtree,
-                            false,
-                        );
-                    }
-                }
-            } else {
-                for &child in node.Children().iter().rev() {
-                    push_child(
-                        child,
-                        next_parent,
-                        none,
-                        child_inherited,
-                        child_custom,
-                        child_explicit,
-                        child_subtree,
-                        false,
-                    );
-                }
-            }
+            walk.RecalcDescendantStyles(
+                document,
+                index,
+                RecalcParent {
+                    parent_index: next_parent,
+                    ancestor_none: none,
+                    inherited: child_inherited,
+                    inherited_custom: child_custom,
+                    explicit: child_explicit,
+                    subtree: child_subtree,
+                    has_scroller_ancestor_with_scroll_marker_group: next_parent.is_some()
+                        && child_has_scroller_with_scroll_marker_group,
+                },
+            );
             if clear_current_style {
                 if let Some(animations) = self.css_animations.first_mut().filter(|_| ensure_target.is_none())
                 {
@@ -2266,7 +2128,7 @@ impl DocumentStyleEngine {
             }
         }
         recalc_trace.set("visited_nodes", recalc_visited_nodes as f64);
-        recalc_trace.set("children_probed", recalc_children_probed as f64);
+        recalc_trace.set("children_probed", walk.children_probed as f64);
         recalc_trace.set("resolved_nodes", stats.resolved_nodes as f64);
         let _recalc_finish_trace = browser_tracing::span("style", "StyleEngine.RecalcFinish");
         if foundation::WEB_MODULES.svg.is_some() && ensure_target.is_none() {

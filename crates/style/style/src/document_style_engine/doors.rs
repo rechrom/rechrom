@@ -116,7 +116,7 @@ impl DocumentStyleEngine {
                 };
                 if self.system_colors != system_colors {
                     self.system_colors = system_colors;
-                    self.matched_properties_cache.borrow_mut().Clear();
+                    self.resolver_state.InvalidateMatchedPropertiesCache();
                     document.GetDocumentMut().InvalidateAllStyles();
                     invalidation |= LifecycleInvalidation::STYLE;
                 }
@@ -132,7 +132,7 @@ impl DocumentStyleEngine {
             // MarkSubtreeNeedsStyleRecalcForFontUpdates, element.cc).
             StyleMutation::FontsNeedUpdate => {
                 document.GetDocumentMut().StyleStateMut().fonts_need_update = false;
-                self.matched_properties_cache.borrow_mut().Clear();
+                self.resolver_state.InvalidateMatchedPropertiesCache();
                 style_if(document.GetDocumentMut().InvalidateStylesForFontMetrics() != 0)
             }
             StyleMutation::Detach => {
@@ -168,7 +168,7 @@ impl DocumentStyleEngine {
     fn ConsumeFontsNeedUpdate(&mut self, document: &mut DOM) {
         if document.GetDocument().StyleState().fonts_need_update {
             document.GetDocumentMut().StyleStateMut().fonts_need_update = false;
-            self.matched_properties_cache.borrow_mut().Clear();
+            self.resolver_state.InvalidateMatchedPropertiesCache();
         }
     }
 
@@ -279,17 +279,8 @@ impl DocumentStyleEngine {
             .clone()
     }
 
-    /// cpp: style_engine.cc StyleEngine::StyleEngine(Document&): the engine
-    /// creates its Document's CSSFontSelector (`font_selector_`) over the
-    /// FontCache, here the Page's shared FontEngine. The selector keeps the
-    /// handle's identity for the engine's life; no later update compares or
-    /// rebinds it.
-    pub fn WithFontEngine(owner: &DOM, font_engine: font_engine::FontEngineHandle) -> Self {
-        let mut engine = Self::new(owner);
-        engine.AttachFontEngine(font_engine);
-        engine
-    }
-
+    // The document attaches its FontCache once, independently of the
+    // measurement and metrics services shared across document replacements.
     fn AttachFontEngine(&mut self, font_engine: font_engine::FontEngineHandle) {
         self.font_selector.Attach(font_engine);
     }
@@ -318,54 +309,44 @@ impl DocumentStyleEngine {
             .unwrap_or_default()
     }
 
-    pub fn new(owner: &DOM) -> Self {
-        Self::with_components(owner, StyleComponents::default())
-    }
-
-    /// Supply the font computations used by this document and its successors.
-    /// Omitting measurement leaves the UA date/time editor's intrinsic size
-    /// unset. Use the default components for a rendered browser.
-    pub fn assemble(owner: &DOM, fonts: font_engine::embedder::StyleFontComponents) -> Self {
-        Self::with_components(owner, StyleComponents::new(fonts, Rc::new(StyleInvalidationEngine::default())))
-    }
-
     /// Bind the selected algorithms to fresh document-local state.
-    pub fn with_components(owner: &DOM, components: StyleComponents) -> Self {
-        let StyleComponents { fonts, invalidation } = components;
+    /// Use StyleComponents::default() for the complete built-in assembly.
+    /// Leave measurement absent to omit the UA date/time editor's intrinsic size.
+    pub fn new(owner: &DOM, components: StyleComponents) -> Self {
+        let StyleComponents {
+            fonts,
+            style_sheets,
+            invalidation,
+            recalc,
+            resolver,
+            matching,
+        } = components;
         let cssom_document =
             Rc::new(crate::cssom_execution_context::DocumentCSSOMSource::default());
-        let declarations = Rc::new(
-            crate::resolver::style_resolver::StyleResolverDeclarationCache::new_in(
-                cssom_document.clone(),
-                owner.GetDocument().MatchedPropertiesAllocator().child("PresentationAttributes"),
-            ),
-        );
         Self {
             document: owner.GetDocument().RootHandle(),
             detached: false,
+            resolver_state: style_resolve::style_resolver::DocumentResolverState::new(
+                cssom_document.clone(),
+            ),
             cssom_document,
             selectors: Default::default(),
+            style_sheets,
             invalidation,
+            recalc,
+            resolver,
+            matching,
             interaction_invalidation: Default::default(),
             diagnostics: vec![],
             active_sheets: Default::default(),
             active_sheet_scopes: Default::default(),
             typed_sheets: Default::default(),
             inline_sheet_contents: HashMap::new(),
-            shared_rule_sets: HashMap::new(),
+            rule_set_cache: Default::default(),
             typed_sheet_source_parses: 0,
-            translated_rule_sets: Default::default(),
-            translated_forced_media_rule_sets: Default::default(),
-            matched_properties_cache: Rc::new(RefCell::new(
-                crate::resolver::matched_properties_cache::MatchedPropertiesCache::new_in(
-                    owner.GetDocument().MatchedPropertiesAllocator().clone(),
-                ),
-            )),
-            declarations,
             vtt_style_sheets: Default::default(),
             text_link_colors: Default::default(),
             font_feature_values: Default::default(),
-            translated_rule_set_environment: None,
             synchronized_style_sheets: None,
             ordinary_signature_sheets_complete: None,
             retained_rule_collections: None,
@@ -413,7 +394,7 @@ impl DocumentStyleEngine {
         // Detached Documents can remain reachable from their Window/CSSOM.
         // `clear()` would keep every HashMap bucket and Vec allocation alive
         // for that retained Document, so replace resolver owners outright.
-        self.matched_properties_cache = Default::default();
+        self.resolver_state.Dispose();
         self.matches = Default::default();
         self.custom_properties = Default::default();
         self.font_feature_values = Default::default();
@@ -421,9 +402,7 @@ impl DocumentStyleEngine {
         self.active_sheet_scopes = Arc::new(Vec::new());
         self.typed_sheets = Default::default();
         self.inline_sheet_contents = Default::default();
-        self.translated_rule_sets = Default::default();
-        self.translated_forced_media_rule_sets = Default::default();
-        self.shared_rule_sets = Default::default();
+        self.rule_set_cache = Default::default();
         self.collect_rules_origin_inputs = Default::default();
         self.vtt_style_sheets.Dispose();
         self.vtt_style_sheets = Default::default();
@@ -445,7 +424,6 @@ impl DocumentStyleEngine {
         self.text_link_colors = Default::default();
         // viewport_resolver_/media_query_evaluator_ and their cached results.
         self.environment = None;
-        self.translated_rule_set_environment = None;
         self.InvalidateSynchronizedStyleSheets();
         self.media_query_cache = Default::default();
         self.font_selector.Detach();
@@ -456,7 +434,11 @@ impl DocumentStyleEngine {
         self.cssom_document.DidDetach();
         self.diagnostics = Default::default();
         self.detached = true;
+        self.resolver.DidDetach(self.document);
+        self.recalc.DidDetach(self.document);
         self.invalidation.DidDetach(self.document);
+        self.style_sheets.DidDetach(self.document);
+        self.matching.DidDetach(self.document);
     }
 
     pub(crate) fn EnsureAttached(&self) -> Result<(), DocumentStyleError> {
@@ -597,7 +579,7 @@ impl DocumentStyleEngine {
         // StyleEngine::PropertyRegistryChanged (style_engine.cc:3391-3399).
         // A script registration can replace an @property initial even if no
         // matched declaration or stylesheet changed.
-        self.matched_properties_cache.borrow_mut().Clear();
+        self.resolver_state.InvalidateMatchedPropertiesCache();
         owner.GetDocumentMut().InvalidateAllStyles();
         Ok(())
     }
@@ -610,7 +592,7 @@ impl DocumentStyleEngine {
     fn RecordUserActionChange(&mut self, document: &Document, id: u64, pseudo: PseudoType) {
         self.interaction_invalidation.RecordUserActionChange(
             &self.selectors,
-            &self.translated_rule_sets,
+            self.rule_set_cache.ActiveRules(),
             document,
             id,
             pseudo,
@@ -641,12 +623,8 @@ impl DocumentStyleEngine {
                 .SetUserActionTargets(state.hover_element, state.active_element);
         }
         self.selectors.borrow_mut().interaction = state;
-        self.interaction_invalidation.nodes.extend(
-            [previous.focused_element, state.focused_element]
-                .into_iter()
-                .flatten()
-                .map(dom::Element::Id),
-        );
+        self.interaction_invalidation
+            .RecordFocusChange(previous.focused_element, state.focused_element);
         // Element::PseudoStateChanged schedules selector invalidation; it does
         // not force every ComputedStyle in the document to be rebuilt. Reuse
         // the retained rule matcher below, including its incomplete-signature

@@ -206,15 +206,16 @@ use browser::{BrowserLoader, DecodeServices, DocumentEngines,
               FrameAttachmentEngine, InteractionEngine, InteractionModule,
               MainCompositor, PageRendering, page_decode_engine, page_resource_fetch_engine};
 
+let components = browser::StyleComponents::default();
 let rendering = PageRendering::new(
-    DocumentEngines::default_in(&allocator),
+    DocumentEngines::default_in(&allocator, components.clone()),
     Box::new(BrowserLoader::new(
         Box::new(FrameAttachmentEngine::default()),
         page_resource_fetch_engine(),
         page_decode_engine(DecodeServices::default()),
         None,
     )),
-    Some(browser::default_page_paint(&allocator)),
+    Some(browser::default_page_paint(&allocator, components)),
     Some(Box::new(MainCompositor::default())),
     Some(InteractionModule::new(Box::new(InteractionEngine::default()))),
 );
@@ -246,9 +247,18 @@ The names below refer to the public exports of `browser`.
 | `IResourceFetchEngine` | `page_resource_fetch_engine()` for initial Page binding or `default_resource_fetch_engine(context)` for a standalone document |
 | `IDocumentEngine` | `DocumentEngine` |
 | `IStyleEngine` | `StyleEngine` |
+| `IStyleSheetEngine` | `StyleSheetEngine` |
+| `IActiveStyleSheetsEngine` | `ActiveStyleSheetsEngine` |
+| `IRuleSetSynchronizationEngine` | `RuleSetSynchronizationEngine` |
 | `IStyleInvalidationEngine` | `StyleInvalidationEngine` |
 | `IInvalidationTraversalEngine` | `InvalidationTraversalEngine` |
 | `IRuleSetInvalidationEngine` | `RuleSetInvalidationEngine` |
+| `IStyleRecalcEngine` | `StyleRecalcEngine` |
+| `IStyleResolverEngine` | `StyleResolverEngine` |
+| `IStyleCascadeEngine` | `StyleCascadeEngine` |
+| `IStyleAdjusterEngine` | `StyleAdjusterEngine` |
+| `IControlAppearanceEngine` | `ControlAppearanceEngine` |
+| `IStyleRuleMatchingEngine` | `StyleRuleMatchingEngine` |
 | `ILayoutEngine` | `LayoutEngine` |
 | `IPaintEngine` | `PaintEngine` |
 | `IInteractionEngine` | `InteractionEngine` |
@@ -313,12 +323,111 @@ Implementations still have to supply compatible fragments, cursors and
 other result types. Queries that compute lists can allocate, and mutating
 an artifact shared with an older frame can trigger copy-on-write.
 
-To change which elements need style recalc while keeping the document's
-style lifecycle, pass an `Rc<dyn browser::IStyleInvalidationEngine>` to
-`browser::StyleComponents::new(fonts, invalidation)` and pass the result to
-`browser::StyleEngine::with_components(&document.borrow(), components)`.
-`StyleEngine::new` and the font-only `StyleEngine::assemble` both select
-`StyleInvalidationEngine`.
+Construct each document with `StyleEngine::new(&document.borrow(), components)`.
+The [named fields](../style/style/src/document_style_engine/assembly.rs) of
+`StyleComponents` hold the selected instances. Supply all fields to build
+without constructing defaults. To replace only the stylesheet engine,
+use the `style_sheets` field.
+
+```rust
+use std::rc::Rc;
+use browser::{IStyleSheetEngine, StyleComponents, StyleEngine};
+
+fn with_sheets(
+    document: &browser::DocumentEngine,
+    sheets: Rc<dyn IStyleSheetEngine>,
+) -> StyleEngine {
+    let components = StyleComponents {
+        style_sheets: sheets,
+        ..StyleComponents::default()
+    };
+    StyleEngine::new(&document.borrow(), components)
+}
+```
+
+To keep the standard full rendering pipeline, pass your selected instances
+when the main compositor creates the initial document. This path constructs
+one style engine for the initial document. Navigation, child frames and
+isolated SVG image documents reuse the algorithms with fresh document
+caches. A change of image container or animation time reuses the same
+isolated document.
+
+```rust
+fn rendering(
+    allocator: &browser::MemoryAllocator,
+    components: browser::StyleComponents,
+) -> browser::PageRendering {
+    browser::PageRendering::new(
+        browser::DocumentEngines::default_in(allocator, components.clone()),
+        Box::new(browser::BrowserLoader::default()),
+        Some(browser::default_page_paint(allocator, components)),
+        Some(Box::new(browser::MainCompositor::default())),
+        None,
+    )
+}
+```
+
+For a hand-built `PageRendering`, use
+`<dyn browser::PagePaint>::with_document_image_style(paint, components)`
+to choose the image services independently. Passing `Rc<RefCell<T>>` as
+the paint backend keeps the default image services. A standalone decoder
+accepts the same choice through `browser::CreateSVGImageDecoderWithStyle`.
+The image owns its style engine until the resource is released, including
+when the first style update fails. Published frames can outlive it.
+Style synchronizes the SVG's own `<style>` elements before the selected
+collector sees the author sheets. The decoder supplies no synthetic
+author rules. The image's scriptless timeline consumes the CSS animation updates
+committed by that same style engine. Filtering a rule also removes its
+animation from the image. All container sizes use one image clock.
+Each published use compares its own sampled values before painting, so
+a delayed animation cannot suppress another size's frame.
+
+The [sheet engine](../style/sheets/style_sheet_engine/src/lib.rs) assembles
+the [collector](../style/sheets/style_active_sheets/src/lib.rs) and
+[rule synchronizer](../style/sheets/style_rule_set_sync/src/lib.rs).
+Select either child through the browser exports. This example combines
+a custom collector with the default synchronizer.
+
+```rust
+use browser::{IActiveStyleSheetsEngine, IStyleSheetEngine, RuleSetSynchronizationEngine, StyleSheetEngine};
+use std::rc::Rc;
+
+fn sheets(collection: Rc<dyn IActiveStyleSheetsEngine>) -> Rc<dyn IStyleSheetEngine> {
+    Rc::new(StyleSheetEngine::new(collection, Rc::new(RuleSetSynchronizationEngine)))
+}
+```
+
+Style synchronizes style elements and keeps the UA prefix. On a cache miss,
+`CollectActiveStyleSheets` receives the live document and its eligible author
+sheets through `ActiveStyleSheetsContext`. Iterate `context.Candidates()`,
+inspect `Scope()` and `Sheet()`, and call `context.Append(candidate)?` for
+each selected entry in cascade order. A constructed sheet can occur several
+times or in multiple scopes. The default keeps every occurrence. A failed
+collection discards the pending entries. Return `browser::StyleSheetError`
+from `CollectActiveStyleSheets` or `PrepareActiveStyleSheets` on failure.
+The document reports the corresponding `DocumentStyleError` and retains
+its prior sheet and scope lists for the retry.
+
+The built-in sheet engine uses `request.Cached()` in `PrepareActiveStyleSheets`
+while the document sheet revision and UA list stay unchanged. Keep the
+selection valid for that interval. A viewport change can reuse the list and
+still require `FinishActiveStyleSheets`. The document retains the previous
+rules and synchronizes typed contents before calling this phase.
+
+Supply an `Rc<dyn browser::IRuleSetSynchronizationEngine>` to control reuse.
+`SynchronizeRuleSets` consumes a scoped context. Use `context.RebuildAll()`
+to rebuild the current batch, or call `context.Evict(sheet)` for selected
+entries from `context.Sheets()` before delegating to an incremental engine.
+`RuleSetsBuilt()` counts actual builds after deduplication. The default
+preserves unchanged media results on viewport changes. A clean update can
+skip synchronization entirely. Each document owns its rule indexes and
+committed media environment, even when two frames use the same synchronizer.
+On document detach the sheet engine notifies the synchronizer first and
+then the collector.
+
+To select which elements need recalc, supply an
+`Rc<dyn browser::IStyleInvalidationEngine>` in `StyleComponents::invalidation`.
+The default slot contains `StyleInvalidationEngine`.
 
 The same instance serves child frames and later navigations. Read pending
 changes from `StyleInvalidationContext::GetDocument()` during the call.
@@ -328,11 +437,14 @@ first and add subjects. The document restricts element queries to missing
 ancestors and constructs the traversal paths once. Key any retained state
 by the document root handle and release it on `DidDetach`.
 
-The default invalidation base takes two required instances through
+The [invalidation base](../style/invalidation/style_invalidation_engine/src/lib.rs)
+assembles the [pending traversal](../style/invalidation/style_invalidation_traversal/src/lib.rs)
+and [rule-set invalidator](../style/invalidation/style_rule_set_invalidation/src/lib.rs).
+Select both through
 `browser::StyleInvalidationEngine::new(traversal, rule_sets)`. Supply a
 `Box<dyn browser::IInvalidationTraversalEngine>` and a
 `Box<dyn browser::IRuleSetInvalidationEngine>`, then pass the result in an
-`Rc` to `StyleComponents::new`. Keep either built-in implementation by
+`Rc` to the `invalidation` field. Keep either built-in implementation by
 passing `Box::new(browser::InvalidationTraversalEngine)` or
 `Box::new(browser::RuleSetInvalidationEngine)`. The base forwards
 `DidDetach` to both. `StyleInvalidationEngine::default()` selects both
@@ -352,6 +464,156 @@ The base calls this engine after DOM changes, including for shadow-only
 sheet changes. Use `SetNeedsStyleRecalc` for elements that gained or lost
 a match. For unsupported changes delegate to `RuleSetInvalidationEngine`
 or call `InvalidateAll()`. Earlier DOM marks survive either choice.
+
+To change recalc scheduling independently of invalidation, pass an
+`Rc<dyn browser::IStyleRecalcEngine>` in
+`StyleComponents::recalc`. `Rc::new(browser::StyleRecalcEngine)`
+selects the [default scheduler](../style/style_recalc/src/engine.rs).
+`ShouldRecalcStyleFor` receives the visited element and the reasons it may
+need fresh style. A replacement must account for missing styles, inherited
+changes and explicit dependencies as well as invalidation marks.
+
+`TraverseChildren` selects `RecalcTraversal::Marked`, `AllChildren` or
+`RecalcSubtree` for a group of siblings. Use `Marked` to stay on paths to
+invalidated elements. `AllChildren` visits every child in this group, so
+even a hidden child with no cached style may need resolution. `RecalcSubtree`
+also sets the children's `subtree` flag. Honor that flag in both decisions
+to propagate a full recalc.
+
+The [walk](../style/style_recalc/src/traversal.rs) schedules children before
+the parent commits its new style. Use the change flags in the context for
+this decision. The parent commits before the walk visits the children.
+The walk preserves shadow and slot order, including fallback content
+without a style parent. The document handles missing-ancestor queries
+separately, so a conservative scheduler cannot widen a script query to
+unrelated siblings.
+The same scheduler serves subsequent documents and receives `DidDetach`
+once per document.
+
+Pass an `Rc<dyn browser::IStyleResolverEngine>` in
+`StyleComponents::resolver` to select the [style resolver](../style/resolve/style_resolve/src/style_resolver/engine.rs).
+The document calls `ResolveStyle` for ordinary elements, missing styles on
+a query path, highlights, generated pseudos, overscroll parents and uncached
+scrollbar parts. The request lends the document, element, media, parent,
+originating style and pseudo information for one resolution.
+
+A resolver can call `request.InheritedStyle()` to start from the initial and
+inherited values without matching CSS rules. This leaves dependency proofs
+incomplete. Report any matches, variable dependencies and metrics that the
+new result relies on. For example, a highlight with zero matched property
+sets is skipped and a scrollbar part with `had_no_matched_properties` has
+no style. To keep normal CSS processing, store a
+`browser::StyleResolverEngine::default()` and delegate `ResolveStyle`,
+`ResolveViewportStyle`, `ComputeValue` and `DidDetach` to that same instance. Adjust the returned
+builder directly. The document takes its style
+after applying local adjustments. An error rejects this resolution.
+Release per-document state on `DidDetach`. The
+[Page fixture](browser/src/page/layout_output_tests/engine_lifecycle.rs)
+uses both independent resolution and delegation across two navigations.
+
+Custom resolvers must implement `ResolveViewportStyle`. It receives
+`browser::ViewportStyleRequest<'_>` and returns `browser::ComputedStyleHandle`.
+Delegate to the inner resolver to propagate root and body properties.
+Use `request.InitialStyle()` for the initial viewport without propagation.
+The document commits that result even on updates with no dirty elements,
+retaining the old object when the values are equal.
+
+The built-in resolver assembles [declaration application](../style/resolve/style_cascade/src/style_cascade/engine.rs)
+and [style adjustment](../style/resolve/adjustment/style_adjuster/src/engine.rs).
+Supply both instances to its constructor. To replace only one, use
+`Box::new(StyleCascadeEngine)` or `Box::new(StyleAdjusterEngine::default())` for its sibling.
+
+```rust
+use browser::{IStyleAdjusterEngine, IStyleCascadeEngine, StyleComponents, StyleResolverEngine};
+use std::rc::Rc;
+
+fn select_resolver(
+    components: &mut StyleComponents,
+    cascade: Box<dyn IStyleCascadeEngine>,
+    adjuster: Box<dyn IStyleAdjusterEngine>,
+) {
+    components.resolver = Rc::new(StyleResolverEngine::new(cascade, adjuster));
+}
+```
+
+The resolver calls `Apply` for matched declarations, legacy overlap,
+animation samples and single-value serialization. Inspect the pass filter
+through `Accepts`, and use `ForEachDeclaration` and `ForEachInterpolation`
+to read priorities and typed values. `ApplyInline` receives the eligible
+inline properties and a builder cloned from the previous style. The
+resolver retains the previous variable dependencies on this fast path.
+Drop any `target.StyleBuilder()` borrow before delegating to another
+implementation or calling `ApplyProperty`.
+
+Implement `IStyleCascadeEngine::ResolveSubstitutions` for single-value
+queries. The resolver invokes it for custom properties requiring variable
+resolution before it calls `Apply`. Return `Some(CSSValueRef)` to substitute
+a value or `None` to apply the original declaration. To use the built-in
+algorithm, call `StyleCascadeEngine.ResolveSubstitutions(request)` with
+the same `&StyleValueRequest`. Each query works on a temporary clone.
+
+Leave `CanReuseMatchedProperties` false if the algorithm reads anything
+outside the existing cache key, such as the identity of the target.
+`CascadeEffects::default()` leaves variable dependencies unproven.
+Report complete dependencies only when the tracked reads and writes cover
+the pass. A failure returns `CascadeFallback` and rejects the result.
+`DidDetach` releases state for one document, including on navigation.
+
+The resolver calls `AdjustComputedStyle` with the current builder and
+separate inheritance and layout parents. The cached value can precede this
+adjustment. `RunUncacheableStyleAdjustment` follows even on a cache hit
+and handles native appearance. A generated pseudo can have no concrete
+element. The two passes also run after an independent inline update or
+animated recascade. Returning an error rejects that style. The resolver
+forwards document detach to the adjuster before the cascade.
+
+For a custom [control appearance](../style/resolve/adjustment/style_control_appearance/src/lib.rs),
+construct `StyleAdjusterEngine::new(appearance)` with a
+`Box<dyn IControlAppearanceEngine>`. The adjuster keeps the display and
+overflow rules. It calls the child during the uncacheable pass only for
+a concrete element with a specified appearance other than `none`.
+`ControlAppearanceContext::GetElement()` identifies that element. Update
+the borrowed builder's effective appearance and any control-specific
+sizes, or delegate to `ControlAppearanceEngine.AdjustStyle(context)`.
+The child receives the original document's `DidDetach` on navigation.
+System colors remain part of the document environment.
+
+The [rule matcher](../style/style_match/src/selector_checker/rule_matching.rs)
+checks each selector that survives bucket, pseudo and starting-style
+filters. The document shares this service across all collectors. Use
+`context.Purpose()` to distinguish resolution, pseudo rule collection,
+serialization and rule-set invalidation. Keep the same matching semantics
+for these paths. A miss can still mark an element as sensitive to hover
+or focus.
+
+For example, this matcher runs the full selector checker on each candidate
+instead of taking the bucket and simple-selector shortcuts.
+
+```rust
+use browser::{IStyleRuleMatchingEngine, RuleMatchingContext, StyleComponents};
+use std::rc::Rc;
+
+struct FullCheck;
+impl IStyleRuleMatchingEngine for FullCheck {
+    fn Match(&self, context: RuleMatchingContext<'_, '_>) -> bool {
+        context.CheckSelector()
+    }
+}
+
+let components = StyleComponents {
+    matching: Rc::new(FullCheck),
+    ..StyleComponents::default()
+};
+```
+
+Each context borrows the candidate and the request's selector session
+for one call. The full check retains scoped matching, pseudo results, visited-link
+restrictions and dynamic dependency flags. To use the standard shortcuts
+for selected candidates, pass their contexts to
+`browser::StyleRuleMatchingEngine.Match(context)`. A custom implementation
+can reject a candidate directly. The collector owns ordering, container
+queries, specificity, transfer and early exit on invalidation. On document
+detach the shared matcher is released after its consumers.
 
 Implement `ICompositorEngine::Composite` to consume the current artifact and the
 borrowed `FrameTarget`. A picture compositor can call `target.submit(frame)`
@@ -475,10 +737,11 @@ let output = browser::MainCompositor::new(
         display: browser::DisplayEngines::new(fonts),
     }),
 );
+let components = browser::StyleComponents::default();
 let rendering = browser::PageRendering::new(
-    browser::DocumentEngines::default_in(&context.memory_allocator),
+    browser::DocumentEngines::default_in(&context.memory_allocator, components.clone()),
     Box::new(browser::BrowserLoader::default()),
-    Some(browser::default_page_paint(&context.memory_allocator)),
+    Some(browser::default_page_paint(&context.memory_allocator, components)),
     Some(Box::new(output)),
     None,
 );
@@ -650,7 +913,7 @@ assert_eq!(document.borrow().GetDocument().Title(), "Example");
 let context = browser::BrowserContext::with_script_provider(None);
 use std::{cell::RefCell, rc::Rc};
 let document = Rc::new(browser::DocumentEngine::new());
-let style = browser::StyleEngine::new(&document.borrow());
+let style = browser::StyleEngine::new(&document.borrow(), Default::default());
 let layout = browser::LayoutEngine::new(&browser::CreateLayoutRegistry());
 let rendering = browser::PageRendering::new(
     browser::DocumentEngines::new(
@@ -709,11 +972,14 @@ let fonts = browser::FontServices::new(
 );
 let context = browser::BrowserContext::new(None, browser::ContextOptions::new(fonts.into()));
 let document = Rc::new(browser::DocumentEngine::new());
-let style = browser::StyleEngine::assemble(
+let style = browser::StyleEngine::new(
     &document.borrow(),
-    browser::StyleFontComponents {
-        metrics: Some(Rc::new(browser::FontMetricsEngine)),
-        measurement: None,
+    browser::StyleComponents {
+        fonts: browser::StyleFontComponents {
+            metrics: Some(Rc::new(browser::FontMetricsEngine)),
+            measurement: None,
+        },
+        ..Default::default()
     },
 );
 let rendering = browser::PageRendering::new(
@@ -744,7 +1010,7 @@ cascaded size without measuring its fields. The context also omits web font
 decoding and shaping. Setting both Style fields to `None` keeps CSS font
 descriptions and uses fallback lengths for units that require face metrics.
 For rendered pages use the default font services and
-`StyleEngine::new(&document.borrow())` to enable both computations.
+`StyleEngine::new(&document.borrow(), Default::default())` to enable both computations.
 Layout and Canvas have their own shaping callers.
 
 `IFontMetricsEngine` and `ITextMeasurementEngine` implementations borrow
@@ -830,7 +1096,7 @@ compositor and layer tree commit path at link time.
 let context = browser::BrowserContext::with_script_provider(None);
 use std::{cell::RefCell, rc::Rc};
 let document = Rc::new(browser::DocumentEngine::new());
-let style = browser::StyleEngine::new(&document.borrow());
+let style = browser::StyleEngine::new(&document.borrow(), Default::default());
 let layout = browser::LayoutEngine::new(&browser::CreateLayoutRegistry());
 let paint = browser::PaintEngine::default();
 let rendering = browser::PageRendering::new(
@@ -891,7 +1157,7 @@ let paint = paint::PaintEngine::new(
 );
 use std::{cell::RefCell, rc::Rc};
 let document = Rc::new(browser::DocumentEngine::new());
-let style = browser::StyleEngine::new(&document.borrow());
+let style = browser::StyleEngine::new(&document.borrow(), Default::default());
 let layout = browser::LayoutEngine::new(&layout);
 let rendering = browser::PageRendering::new(
     browser::DocumentEngines::new(

@@ -3638,11 +3638,12 @@ fn document_sequence(
         browser::ScriptConfig::Disabled
     };
     let event_loop_owner = page_allocator.child("EventLoop");
+    let components = browser::StyleComponents::default();
     let config = browser::PageConfig {
         rendering: browser::PageRendering::new(
-            browser::DocumentEngines::default_in(&page_allocator),
+            browser::DocumentEngines::default_in(&page_allocator, components.clone()),
             Box::new(browser::BrowserLoader::default()),
-            Some(browser::default_page_paint(&page_allocator)),
+            Some(browser::default_page_paint(&page_allocator, components)),
             Some(Box::new(browser::MainCompositor::new(
                 (params.compositor.layerize)(),
                 (params.compositor.raster)(

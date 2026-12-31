@@ -293,15 +293,15 @@ thread_local! {
 /// The fixture Document's StyleEngine, created by `create` on its first
 /// style update.
 pub(crate) fn FixtureStyleEngine(
-    owner: &DOM,
-    create: impl FnOnce() -> style::StyleEngine,
+    owner: &mut DOM,
+    create: impl FnOnce(&mut DOM) -> style::StyleEngine,
 ) -> Rc<RefCell<style::StyleEngine>> {
     let document = owner.GetDocument().RootHandle();
     FIXTURE_STYLE_ENGINES.with(|engines| {
         engines
             .borrow_mut()
             .entry(document)
-            .or_insert_with(|| Rc::new(RefCell::new(create())))
+            .or_insert_with(|| Rc::new(RefCell::new(create(owner))))
             .clone()
     })
 }
@@ -316,9 +316,13 @@ pub(crate) fn ResolveLayoutStyles(
     constraints: &PageHostEnvironment,
 ) -> Rc<RefCell<style::StyleEngine>> {
     let mut heap_scope = foundation::LayoutHeapScope::new();
-    let document: &DOM = owner;
-    let engine = FixtureStyleEngine(document, || {
-        style::StyleEngine::WithFontEngine(document, FixtureFontEngine(constraints))
+    let engine = FixtureStyleEngine(owner, |document| {
+        let mut style = style::StyleEngine::new(document, Default::default());
+        let _ = style.Apply(
+            document,
+            style::mutation::StyleMutation::AttachFontEngine(FixtureFontEngine(constraints)),
+        );
+        style
     });
     {
         let mut engine = engine.borrow_mut();
@@ -343,7 +347,7 @@ pub(crate) fn CreateStyleBindingsHost(
     document: Rc<RefCell<DOM>>,
     environment: MediaValuesCachedData,
 ) -> DOMBindingsHost {
-    let mut engine = style::StyleEngine::new(&document.borrow());
+    let mut engine = style::StyleEngine::new(&document.borrow(), Default::default());
     let _ = engine.Apply(
         &mut document.borrow_mut(),
         style::mutation::StyleMutation::MediaChanged(environment),

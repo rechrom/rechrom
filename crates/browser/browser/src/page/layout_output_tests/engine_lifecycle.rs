@@ -35,7 +35,16 @@ fn exported_engine_pairs_satisfy_their_contracts() {
     check!(IFrameLoaderEngine, FrameLoaderEngine);
     check!(IDocumentEngine, DocumentEngine);
     check!(IStyleEngine, StyleEngine);
+    check!(IStyleSheetEngine, StyleSheetEngine);
+    check!(IActiveStyleSheetsEngine, ActiveStyleSheetsEngine);
+    check!(IRuleSetSynchronizationEngine, RuleSetSynchronizationEngine);
     check!(IStyleInvalidationEngine, StyleInvalidationEngine);
+    check!(IStyleRecalcEngine, StyleRecalcEngine);
+    check!(IStyleResolverEngine, StyleResolverEngine);
+    check!(IStyleCascadeEngine, StyleCascadeEngine);
+    check!(IStyleAdjusterEngine, StyleAdjusterEngine);
+    check!(IControlAppearanceEngine, ControlAppearanceEngine);
+    check!(IStyleRuleMatchingEngine, StyleRuleMatchingEngine);
     check!(IInvalidationTraversalEngine, InvalidationTraversalEngine);
     check!(IRuleSetInvalidationEngine, RuleSetInvalidationEngine);
     check!(IFontMatchingEngine, FontMatchingEngine);
@@ -308,6 +317,66 @@ impl crate::ICompositorEngine for TestOutput {
     }
 }
 
+/// Exclude a competing !important sheet without delegating to the default.
+/// Both the painted background and the target's width depend on this choice.
+#[derive(Default)]
+struct FixtureSheets {
+    filtered: RefCell<Vec<dom::Node>>,
+    detached: RefCell<Vec<dom::Node>>,
+}
+
+impl crate::IActiveStyleSheetsEngine for FixtureSheets {
+    fn CollectActiveStyleSheets(
+        &self,
+        context: &mut crate::ActiveStyleSheetsContext<'_>,
+    ) -> Result<(), crate::StyleSheetError> {
+        let document = context.GetDocument();
+        let root = document.RootHandle();
+        assert!(!self.detached.borrow().contains(&root));
+        for candidate in context.Candidates() {
+            let sheet = candidate.Sheet();
+            if document.FindNodeById(sheet.owner_node_id).is_some_and(|index| {
+                document.Node(index).FindAttribute("id").is_some_and(|id| id.value == "excluded")
+            }) {
+                assert_eq!(candidate.Scope(), root);
+                self.filtered.borrow_mut().push(root);
+                continue;
+            }
+            context.Append(candidate)?;
+        }
+        Ok(())
+    }
+
+    fn DidDetach(&self, document: dom::Node) {
+        self.detached.borrow_mut().push(document);
+    }
+}
+
+/// Rebuild even the unchanged UA rules after author edits. The built-in
+/// synchronizer would build only the changed author, then nothing on removal.
+#[derive(Default)]
+struct FreshRuleSets {
+    builds: RefCell<Vec<(dom::Node, usize)>>,
+    detached: RefCell<Vec<dom::Node>>,
+}
+
+impl crate::IRuleSetSynchronizationEngine for FreshRuleSets {
+    fn SynchronizeRuleSets<'a>(
+        &self,
+        context: crate::RuleSetSynchronizationContext<'a>,
+    ) -> crate::RuleSetUpdateResult<'a> {
+        let root = context.GetDocument().RootHandle();
+        assert!(!self.detached.borrow().contains(&root));
+        let result = context.RebuildAll();
+        self.builds.borrow_mut().push((root, result.RuleSetsBuilt()));
+        result
+    }
+
+    fn DidDetach(&self, document: dom::Node) {
+        self.detached.borrow_mut().push(document);
+    }
+}
+
 /// This fixture only has a child combinator. Walk the scheduled children
 /// directly, or mark the entire source subtree, without the built-in walker.
 #[derive(Default)]
@@ -420,30 +489,300 @@ impl IStyleInvalidationEngine for ObservedInvalidation {
     }
 }
 
+/// Drop one higher-specificity author selector and run the full checker on
+/// all other author candidates. The host should then get the section rule.
+#[derive(Default)]
+pub(super) struct FixtureMatching {
+    pub(super) filtered: RefCell<Vec<dom::Node>>,
+    detached: RefCell<Vec<dom::Node>>,
+}
+
+impl crate::IStyleRuleMatchingEngine for FixtureMatching {
+    fn Match(&self, context: crate::RuleMatchingContext<'_, '_>) -> bool {
+        let root = context.GetDocument().RootHandle();
+        assert!(!self.detached.borrow().contains(&root));
+        if context.IsUserAgent() {
+            return crate::IStyleRuleMatchingEngine::Match(&crate::StyleRuleMatchingEngine, context);
+        }
+        if context.Selector().SelectorText().Utf8() == "#host" {
+            assert_eq!(context.Purpose(), crate::RuleMatchPurpose::ResolveStyle);
+            self.filtered.borrow_mut().push(root);
+            return false;
+        }
+        context.CheckSelector()
+    }
+
+    fn DidDetach(&self, document: dom::Node) {
+        self.detached.borrow_mut().push(document);
+    }
+}
+
+/// The sibling has only one author declaration. Resolve that property
+/// independently so delegating all requests to the built-in engine fails.
+#[derive(Default)]
+struct CascadeLog {
+    independent: RefCell<Vec<dom::Node>>,
+    detached: RefCell<Vec<dom::Node>>,
+}
+
+struct FixtureCascade(Rc<CascadeLog>);
+
+impl crate::IStyleCascadeEngine for FixtureCascade {
+    fn ResolveSubstitutions(
+        &self,
+        request: &crate::StyleValueRequest<'_, '_>,
+    ) -> Option<crate::CSSValueRef> {
+        crate::IStyleCascadeEngine::ResolveSubstitutions(&crate::StyleCascadeEngine, request)
+    }
+
+    fn Apply(
+        &self,
+        context: &mut crate::StyleCascadeContext<'_, '_>,
+    ) -> Result<crate::CascadeEffects, crate::CascadeFallback> {
+        let (document, element) = context.target.Element().unwrap();
+        let root = document.RootHandle();
+        assert!(!self.0.detached.borrow().contains(&root));
+        let node = document.Node(element.Index(document).unwrap());
+        if node.FindAttribute("id").is_some_and(|id| id.value == "cascade") {
+            let mut opacity = false;
+            context.ForEachDeclaration(|_, name, _| {
+                if name.Id() == style_values::CSSPropertyID::kOpacity && context.Accepts(name.Id()) {
+                    opacity = true;
+                }
+            });
+            assert!(opacity);
+            self.0.independent.borrow_mut().push(root);
+            context.target.StyleBuilder().SetOpacity(0.375);
+            return Ok(crate::CascadeEffects::default());
+        }
+        crate::IStyleCascadeEngine::Apply(&crate::StyleCascadeEngine, context)
+    }
+
+    fn ApplyInline(&self, context: &crate::InlineStyleContext<'_, '_>) -> Result<(), crate::CascadeFallback> {
+        crate::IStyleCascadeEngine::ApplyInline(&crate::StyleCascadeEngine, context)
+    }
+
+    fn DidDetach(&self, document: dom::Node) {
+        self.0.detached.borrow_mut().push(document);
+    }
+}
+
+#[derive(Default)]
+struct AppearanceLog {
+    controls: RefCell<Vec<dom::Element>>,
+    detached: RefCell<Vec<dom::Node>>,
+}
+
+struct FixtureAppearance(Rc<AppearanceLog>);
+
+impl crate::IControlAppearanceEngine for FixtureAppearance {
+    fn AdjustStyle(
+        &self,
+        context: &mut crate::ControlAppearanceContext<'_>,
+    ) -> Result<(), &'static str> {
+        use layout_style::style::appearance::AppearanceValue;
+        let document = context.document;
+        assert!(!self.0.detached.borrow().contains(&document.RootHandle()));
+        assert_ne!(context.builder.Appearance(), AppearanceValue::kNone);
+        let element = context.GetElement();
+        let node = document.Node(element.Index(document).unwrap());
+        if node.FindAttribute("id").is_some_and(|id| id.value == "control") {
+            self.0.controls.borrow_mut().push(element);
+            context.builder.SetEffectiveAppearance(AppearanceValue::kNone);
+            context.builder.SetWidth(&foundation::Length::Fixed(23.0));
+            return Ok(());
+        }
+        crate::IControlAppearanceEngine::AdjustStyle(&crate::ControlAppearanceEngine, context)
+    }
+
+    fn DidDetach(&self, document: dom::Node) {
+        self.0.detached.borrow_mut().push(document);
+    }
+}
+
+/// Inspect the previous child's output, then make a visible change to the
+/// builder that the per-element adjustment must see before publication.
+struct FixtureAdjuster {
+    inner: crate::StyleAdjusterEngine,
+    detached: Rc<RefCell<Vec<dom::Node>>>,
+}
+
+impl crate::IStyleAdjusterEngine for FixtureAdjuster {
+    fn AdjustComputedStyle(
+        &self,
+        context: &mut crate::StyleAdjustmentContext<'_>,
+    ) -> Result<(), &'static str> {
+        assert!(!self.detached.borrow().contains(&context.document.RootHandle()));
+        if let Some(element) = context.GetElement() {
+            let node = context.document.Node(element.Index(context.document).unwrap());
+            if node.FindAttribute("id").is_some_and(|id| id.value == "cascade") {
+                assert_eq!(context.builder.Opacity(), 0.375);
+                context.builder.SetPosition(style_values::EPosition::kRelative);
+                return Ok(());
+            }
+        }
+        self.inner.AdjustComputedStyle(context)
+    }
+
+    fn RunUncacheableStyleAdjustment(
+        &self,
+        context: &mut crate::UncacheableStyleContext<'_>,
+    ) -> Result<(), &'static str> {
+        if let Some(element) = context.ElementOrPseudoElement() {
+            let node = context.document.Node(element.Index(context.document).unwrap());
+            if node.FindAttribute("id").is_some_and(|id| id.value == "cascade") {
+                assert_eq!(context.builder.GetPosition(), style_values::EPosition::kRelative);
+                context.builder.SetPosition(style_values::EPosition::kSticky);
+                return Ok(());
+            }
+        }
+        self.inner.RunUncacheableStyleAdjustment(context)
+    }
+
+    fn DidDetach(&self, document: dom::Node) {
+        self.detached.borrow_mut().push(document);
+        self.inner.DidDetach(document);
+    }
+}
+
+/// Resolve the unrelated leaf without invoking the CSS resolver. Delegate
+/// the target, then adjust the returned builder before the document takes it.
+#[derive(Default)]
+struct FixtureResolver {
+    inner: crate::StyleResolverEngine,
+    viewports: RefCell<Vec<dom::Node>>,
+    independent: RefCell<Vec<dom::Node>>,
+    targets: Cell<usize>,
+    detached: RefCell<Vec<dom::Node>>,
+}
+
+impl crate::IStyleResolverEngine for FixtureResolver {
+    fn ResolveViewportStyle(
+        &self,
+        request: crate::ViewportStyleRequest<'_>,
+    ) -> crate::ComputedStyleHandle {
+        let root = request.GetDocument().RootHandle();
+        assert!(!self.detached.borrow().contains(&root));
+        self.viewports.borrow_mut().push(root);
+        self.inner.ResolveViewportStyle(request)
+    }
+
+    fn ResolveStyle(&self, request: crate::StyleResolveRequest<'_>) -> crate::StyleResolutionResult {
+        use layout_style::style::computed_style_constants::PseudoId;
+        let document = request.GetDocument();
+        let root = document.RootHandle();
+        assert!(!self.detached.borrow().contains(&root));
+        let index = request.GetElement().Index(document).unwrap();
+        let id = document.Node(index).FindAttribute("id");
+        let ordinary = request.PseudoId() == PseudoId::kPseudoIdNone;
+        if ordinary && id.is_some_and(|id| id.value == "unrelated") {
+            assert!(request.ParentStyle().is_some());
+            self.independent.borrow_mut().push(root);
+            let mut result = request.InheritedStyle();
+            result.style.SetOpacity(0.625);
+            return Ok(result);
+        }
+        let target = ordinary && id.is_some_and(|id| id.value == "target");
+        let mut result = self.inner.ResolveStyle(request)?;
+        if target {
+            self.targets.set(self.targets.get() + 1);
+            result.style.SetOpacity(0.75);
+        }
+        Ok(result)
+    }
+
+    fn ComputeValue(&self, request: crate::StyleValueRequest<'_, '_>) -> Result<(), crate::CascadeFallback> {
+        self.inner.ComputeValue(request)
+    }
+
+    fn DidDetach(&self, document: dom::Node) {
+        self.detached.borrow_mut().push(document);
+        self.inner.DidDetach(document);
+    }
+}
+
+/// Follow marked paths and inherited changes. The fixture can also select
+/// one extra ancestor or expand a single host's entire subtree.
+#[derive(Default)]
+struct FixtureRecalc {
+    extra: Cell<Option<dom::Element>>,
+    expand: Cell<Option<dom::Element>>,
+    resolved: RefCell<Vec<dom::Element>>,
+    detached: RefCell<Vec<dom::Node>>,
+}
+
+impl crate::IStyleRecalcEngine for FixtureRecalc {
+    fn ShouldRecalcStyleFor(&self, context: &crate::StyleRecalcContext<'_>) -> bool {
+        assert!(!self.detached.borrow().contains(&context.document.RootHandle()));
+        if context.dirty
+            || context.missing_style
+            || context.ensured_style
+            || context.subtree
+            || context.inherited
+            || context.inherited_custom
+            || context.explicit_inheritance
+            || self.extra.get() == Some(context.element)
+        {
+            self.resolved.borrow_mut().push(context.element);
+            return true;
+        }
+        false
+    }
+
+    fn TraverseChildren(&self, context: &crate::RecalcChildrenContext<'_>) -> crate::RecalcTraversal {
+        if self.expand.get().is_some() && self.expand.get() == context.style_parent {
+            crate::RecalcTraversal::RecalcSubtree
+        } else if context.subtree
+            || context.inherited
+            || context.inherited_custom
+            || context.explicit_inheritance
+        {
+            crate::RecalcTraversal::AllChildren
+        } else {
+            crate::RecalcTraversal::Marked
+        }
+    }
+
+    fn DidDetach(&self, document: dom::Node) {
+        self.detached.borrow_mut().push(document);
+    }
+}
+
 fn check_class_invalidation(
     page: &mut Page,
     invalidation: &ObservedInvalidation,
     traversal: &TraversalLog,
+    recalc: &FixtureRecalc,
 ) {
     let host = id(&page.state, "host");
     let target = id(&page.state, "target");
     let unrelated = id(&page.state, "unrelated");
-    let (subject, retained) = {
+    let (subject, host_element, sibling, retained) = {
         let owner = page.Document();
         let tree = owner.GetDocument();
         assert_eq!(invalidation.last.get(), Some(tree.RootHandle()));
+        let host_index = tree.FindNodeById(host).unwrap();
         (
-            tree.ElementHandle(tree.FindNodeById(target).unwrap())
-                .unwrap(),
+            tree.ElementHandle(tree.FindNodeById(target).unwrap()).unwrap(),
+            tree.ElementHandle(host_index).unwrap(),
+            tree.ElementHandle(*tree.Node(host_index).Children().last().unwrap()).unwrap(),
             tree.ResolvedStyleHandle(tree.FindNodeById(unrelated).unwrap())
                 .unwrap(),
         )
     };
-    for (mutation_type, only, subtree) in [
-        (DOMMutationType::kSetAttribute, None, false),
-        (DOMMutationType::kRemoveAttribute, Some(subject), false),
-        (DOMMutationType::kSetAttribute, None, true),
+    use DOMMutationType::{kRemoveAttribute, kSetAttribute};
+    for (mutation_type, only, subtree, expand, extra) in [
+        (kSetAttribute, None, false, None, None),
+        (kRemoveAttribute, Some(subject), false, None, None),
+        (kSetAttribute, None, true, None, None),
+        // Keep the invalidation result fixed to the same single subject.
+        // The selected recalc engine alone adds the sibling or host.
+        (kRemoveAttribute, Some(subject), false, Some(host_element), None),
+        (kSetAttribute, Some(subject), false, None, Some(host_element)),
     ] {
+        recalc.resolved.borrow_mut().clear();
+        recalc.expand.set(expand);
+        recalc.extra.set(extra);
         traversal.sources.borrow_mut().clear();
         traversal.subtrees.set(subtree);
         invalidation.only.set(only);
@@ -459,7 +798,9 @@ fn check_class_invalidation(
         page.UpdateStyle().unwrap();
         let after = invalidation.calls.get();
         assert!(after > before);
+        let count = recalc.resolved.borrow().len();
         page.UpdateStyle().unwrap();
+        assert_eq!(recalc.resolved.borrow().len(), count, "clean frame ran recalc");
         assert_eq!(
             invalidation.calls.get(),
             after,
@@ -475,12 +816,25 @@ fn check_class_invalidation(
         let source = tree.FindNodeById(host).unwrap();
         assert!(!tree.NeedsStyleInvalidation(source));
         assert!(!tree.ChildNeedsStyleInvalidation(tree.Root()));
+        assert_eq!(style.Opacity(), 0.75);
         assert!(!tree.NeedsStyleRecalc(source));
         assert!(!tree.NeedsStyleRecalc(subject.Index(tree).unwrap()));
         if only.is_some() {
             assert!(traversal.sources.borrow().is_empty());
-            assert!(style.Width().IsAuto());
-            assert_eq!(tree.StyleState().stats.resolved_nodes, 1);
+            let resolved = recalc.resolved.borrow();
+            if expand.is_some() {
+                assert_eq!(*resolved, [subject, sibling]);
+            } else if extra.is_some() {
+                assert_eq!(*resolved, [host_element, subject]);
+            } else {
+                assert_eq!(*resolved, [subject]);
+            }
+            assert_eq!(tree.StyleState().stats.resolved_nodes, resolved.len());
+            if mutation_type == kSetAttribute {
+                assert_eq!(style.Width().Pixels(), 31.);
+            } else {
+                assert!(style.Width().IsAuto());
+            }
         } else {
             assert_eq!(*traversal.sources.borrow(), [tree.NodeHandle(source)]);
             assert_eq!(style.Width().Pixels(), 31.);
@@ -493,6 +847,8 @@ fn check_class_invalidation(
                 .unwrap(),
         ));
     }
+    recalc.extra.set(None);
+    recalc.expand.set(None);
     invalidation.only.set(None);
     traversal.subtrees.set(false);
 }
@@ -556,6 +912,23 @@ fn injected_engines_drive_updates_after_navigation() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
         let document = Rc::new(DocumentEngine::new());
+        let sheets = Rc::new(FixtureSheets::default());
+        let sync = Rc::new(FreshRuleSets::default());
+        let recalc = Rc::new(FixtureRecalc::default());
+        let cascade = Rc::new(CascadeLog::default());
+        let adjuster_detached = Rc::new(RefCell::new(Vec::new()));
+        let appearance = Rc::new(AppearanceLog::default());
+        let resolver = Rc::new(FixtureResolver {
+            inner: crate::StyleResolverEngine::new(
+                Box::new(FixtureCascade(cascade.clone())),
+                Box::new(FixtureAdjuster {
+                    inner: crate::StyleAdjusterEngine::new(Box::new(FixtureAppearance(appearance.clone()))),
+                    detached: adjuster_detached.clone(),
+                }),
+            ),
+            ..Default::default()
+        });
+        let matching = Rc::new(FixtureMatching::default());
         let traversal = Rc::new(TraversalLog::default());
         let rules = Rc::new(RuleSetLog::default());
         let invalidation = Rc::new(ObservedInvalidation {
@@ -565,9 +938,16 @@ fn injected_engines_drive_updates_after_navigation() {
             ),
             ..Default::default()
         });
-        let style = crate::StyleEngine::with_components(
+        let style = crate::StyleEngine::new(
             &document.borrow(),
-            crate::StyleComponents::new(Default::default(), invalidation.clone()),
+            crate::StyleComponents {
+                fonts: Default::default(),
+                style_sheets: Rc::new(crate::StyleSheetEngine::new(sheets.clone(), sync.clone())),
+                invalidation: invalidation.clone(),
+                recalc: recalc.clone(),
+                resolver: resolver.clone(),
+                matching: matching.clone(),
+            },
         );
         let layout = layout::LayoutEngine::new(&crate::CreateLayoutRegistry());
         let paint = paint::PaintEngine::default();
@@ -600,9 +980,12 @@ fn injected_engines_drive_updates_after_navigation() {
             let documents = css.documents.get();
             let previous = page.Document().GetDocument().RootHandle();
             page.ParseDocumentSource(&format!(
-                "<!doctype html><style id=sheet>.active > .item {{ width:31px }}</style>\
+                "<!doctype html><style id=sheet>section{{opacity:.875}}#host{{opacity:.5}}\
+                 .active > .item {{ width:31px }}</style>\
+                 <style id=excluded>body{{background:green!important}}#target{{width:99px!important}}</style>\
                  <body style='margin:0;background:{color}'>\
-                 <section id=host><div class=item id=target></div><span></span></section><div id=unrelated></div>"
+                 <section id=host><div class=item id=target></div><span id=cascade style='opacity:.5'></span></section><div id=unrelated></div>\
+                 <input id=control type=checkbox style='position:absolute;left:32px;top:24px;appearance:auto'>"
             ))
             .unwrap();
             assert_eq!(
@@ -612,6 +995,14 @@ fn injected_engines_drive_updates_after_navigation() {
             assert!(invalidation.detached.borrow().contains(&previous));
             assert_eq!(*invalidation.detached.borrow(), *traversal.detached.borrow());
             assert_eq!(*invalidation.detached.borrow(), *rules.detached.borrow());
+            assert_eq!(*invalidation.detached.borrow(), *sheets.detached.borrow());
+            assert_eq!(*invalidation.detached.borrow(), *sync.detached.borrow());
+            assert_eq!(*invalidation.detached.borrow(), *recalc.detached.borrow());
+            assert_eq!(*invalidation.detached.borrow(), *resolver.detached.borrow());
+            assert_eq!(*resolver.detached.borrow(), *cascade.detached.borrow());
+            assert_eq!(*resolver.detached.borrow(), *adjuster_detached.borrow());
+            assert_eq!(*adjuster_detached.borrow(), *appearance.detached.borrow());
+            assert_eq!(*invalidation.detached.borrow(), *matching.detached.borrow());
             let mut pixels = vec![0; 96 * 64];
             page.PaintInto(96, 64, 1., &mut pixels, PixelFormat::Rgba8888, 96)
                 .unwrap();
@@ -644,9 +1035,54 @@ fn injected_engines_drive_updates_after_navigation() {
             for calls in [&css, &geometry] {
                 assert!(calls.applied.get() > 0 && calls.queried.get() > 0);
             }
-            check_class_invalidation(&mut page, &invalidation, &traversal);
+            let root = page.Document().GetDocument().RootHandle();
+            assert!(sheets.filtered.borrow().contains(&root));
+            let collections = sheets.filtered.borrow().len();
+            let builds = sync.builds.borrow().len();
+            assert_eq!(sync.builds.borrow().last().unwrap().0, root);
+            assert!(resolver.independent.borrow().contains(&root));
+            assert!(resolver.viewports.borrow().contains(&root));
+            assert!(cascade.independent.borrow().contains(&root));
+            assert!(matching.filtered.borrow().contains(&root));
+            let host = id(&page.state, "host");
+            let unrelated = id(&page.state, "unrelated");
+            let sibling = id(&page.state, "cascade");
+            let control = id(&page.state, "control");
+            {
+                let document = page.Document();
+                let tree = document.GetDocument();
+                let control = tree.FindNodeById(control).unwrap();
+                assert!(appearance.controls.borrow().contains(&tree.ElementHandle(control).unwrap()));
+                let control = tree.ResolvedStyleFor(control).unwrap().ComputedStyle().unwrap();
+                assert_eq!(control.Width().Pixels(), 23.);
+                assert_eq!(
+                    control.EffectiveAppearance(),
+                    layout_style::style::appearance::AppearanceValue::kNone,
+                );
+                let section = tree.ResolvedStyleFor(tree.FindNodeById(host).unwrap()).unwrap();
+                assert_eq!(section.ComputedStyle().unwrap().Opacity(), 0.875);
+                let sibling = tree.ResolvedStyleFor(tree.FindNodeById(sibling).unwrap()).unwrap();
+                assert_eq!(sibling.ComputedStyle().unwrap().Opacity(), 0.375);
+                assert_eq!(
+                    sibling.ComputedStyle().unwrap().GetPosition(),
+                    style_values::EPosition::kSticky,
+                );
+                let leaf = tree.ResolvedStyleFor(tree.FindNodeById(unrelated).unwrap()).unwrap();
+                assert_eq!(leaf.ComputedStyle().unwrap().Opacity(), 0.625);
+            }
+            let resolved = resolver.targets.get();
+            check_class_invalidation(&mut page, &invalidation, &traversal, &recalc);
+            assert_eq!(resolver.targets.get(), resolved + 5, "one resolution per class mutation");
+            assert_eq!(sheets.filtered.borrow().len(), collections, "class changes recollected sheets");
             assert_eq!(rules.calls.get(), rules_before, "class changes ran rule matching");
+            assert_eq!(sync.builds.borrow().len(), builds, "class changes rebuilt rules");
             check_sheet_invalidation(&mut page, &rules, &traversal);
+            let builds = &sync.builds.borrow()[builds..];
+            assert_eq!(builds.len(), 2, "only replacement and removal need synchronization");
+            assert_eq!((builds[0].0, builds[1].0), (root, root));
+            assert!(builds[1].1 > 0, "did not rebuild retained UA rules");
+            assert_eq!(builds[0].1, builds[1].1 + 1, "expected one author sheet");
+            assert_eq!(&sheets.filtered.borrow()[collections..], &[root, root]);
         }
     });
 }
@@ -656,8 +1092,30 @@ fn injected_engines_drive_updates_after_navigation() {
 #[test]
 fn style_font_components_survive_document_replacement() {
     use font_engine::{
-        description::FontDescription, shaping::StyleTextMeasurement, FontEngine, FontError,
+        description::{FontDescription, FontMetrics},
+        shaping::StyleTextMeasurement,
+        FontCompute, FontEngine, FontError,
     };
+
+    struct Metrics(Cell<usize>);
+    impl crate::IFontMetricsEngine for Metrics {
+        fn GetMetrics(
+            &self,
+            cache: &mut FontEngine,
+            description: &FontDescription,
+        ) -> FontCompute<FontMetrics> {
+            // Only override the CSS length probe. The native control still
+            // exercises real font selection and any resulting retries.
+            if description.ComputedSize() == 37.0 {
+                self.0.set(self.0.get() + 1);
+                let mut metrics = FontMetrics::default();
+                metrics.SetZeroWidth(13.0);
+                metrics.SetXHeight(11.0);
+                return FontCompute::Ready(metrics);
+            }
+            crate::IFontMetricsEngine::GetMetrics(&crate::FontMetricsEngine, cache, description)
+        }
+    }
 
     struct Width(Cell<usize>);
     impl crate::ITextMeasurementEngine for Width {
@@ -676,9 +1134,6 @@ fn style_font_components_survive_document_replacement() {
         }
     }
 
-    if !foundation::RuntimeEnabledFeatures::InputMultipleFieldsUIEnabled() {
-        return;
-    }
     crate::test_thread::run(|| {
         for (metrics, enabled) in [(false, false), (true, false), (true, true)] {
             let services = crate::FontServices::new(
@@ -699,30 +1154,46 @@ fn style_font_components_survive_document_replacement() {
             );
             let context = crate::BrowserContext::new(None, crate::ContextOptions::new(services.into()));
             let widths = Rc::new(Width(Cell::new(0)));
+            let glyphs = Rc::new(Metrics(Cell::new(0)));
             let mut rendering = navigation_engines();
             let fonts = crate::StyleFontComponents {
-                metrics: if metrics { Some(Rc::new(crate::FontMetricsEngine)) } else { None },
+                metrics: if metrics { Some(glyphs.clone()) } else { None },
                 measurement: if enabled { Some(widths.clone()) } else { None },
             };
             let invalidation = Rc::new(ObservedInvalidation::default());
             let calls = Rc::new(Calls::default());
-            let style = if enabled {
-                crate::StyleEngine::with_components(
-                    &rendering.initial.document.borrow(),
-                    crate::StyleComponents::new(fonts, invalidation.clone()),
-                )
-            } else {
-                crate::StyleEngine::assemble(&rendering.initial.document.borrow(), fonts)
+            let mut components = crate::StyleComponents {
+                fonts,
+                ..Default::default()
             };
+            if enabled {
+                components.invalidation = invalidation.clone();
+            }
+            let style = crate::StyleEngine::new(&rendering.initial.document.borrow(), components);
             rendering.initial.style = Some(Rc::new(RefCell::new(Traced(style, calls.clone()))));
             let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
             for kind in ["date", "time"] {
                 widths.0.set(0);
-                page.ParseDocumentSource(&format!("<!doctype html><input type={kind}>"))
-                    .unwrap();
+                glyphs.0.set(0);
+                page.ParseDocumentSource(&format!(
+                    "<!doctype html><input type={kind}>\
+                     <div id=units style='font-size:37px;width:2ch;height:3ex'></div>"
+                ))
+                .unwrap();
                 page.UpdateStyle().unwrap();
+                let units = id(&page.state, "units");
                 let owner = page.Document();
                 let tree = owner.GetDocument();
+                let unit_style = tree.ResolvedStyleFor(tree.FindNodeById(units).unwrap())
+                    .unwrap().ComputedStyle().unwrap();
+                assert_eq!(glyphs.0.get() > 0, metrics);
+                if metrics {
+                    assert_eq!(unit_style.Width().Pixels(), 26.0);
+                    assert_eq!(unit_style.Height().Pixels(), 33.0);
+                }
+                if !foundation::RuntimeEnabledFeatures::InputMultipleFieldsUIEnabled() {
+                    continue;
+                }
                 let edit = (0..tree.NodeCount())
                     .find(|&n| tree.HasDateTimeEditCustomStyle(n))
                     .unwrap();

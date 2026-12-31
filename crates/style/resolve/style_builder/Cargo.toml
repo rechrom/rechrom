@@ -1,0 +1,17 @@
+[package]
+name = "style_builder"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+style_computed = { path = "../style_computed" }
+style_model = { path = "../../style_model" }
+style_parser = { path = "../../style_parser" }
+style_values = { path = "../../../base/style_values" }
+dom = { package = "dom_node", path = "../../../dom/dom_node" }
+font_engine = { path = "../../../text/font_engine" }
+foundation = { path = "../../../base/foundation" }
+gfx = { path = "../../../base/gfx" }
+layout_style = { path = "../../../layout/layout_style" }
+text_break = { path = "../../../text/text_break" }
+url = "2"

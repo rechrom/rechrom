@@ -8,8 +8,51 @@
 use foundation::StableSort;
 use crate::media_value_change::MediaValueChange;
 use crate::rule_set::RuleSet;
-use foundation::TrustedIdentityHashSet;
+use foundation::{TrustedIdentityHashMap, TrustedIdentityHashSet};
 use std::rc::Rc;
+use style_model::cascade_origin::CascadeOrigin;
+use cssom::css_style_sheet::CSSStyleSheet;
+
+/// The primary rule index is keyed by both CSSOM identity and revision.
+/// The synchronizer owns and mutates the map. Readers borrow its entries.
+pub type RuleSetsBySheet = TrustedIdentityHashMap<(u64, u64), Rc<RuleSet>>;
+
+/// Rules in effect after sheet synchronization. The document separately
+/// retains old owners until invalidation has compared both generations.
+/// No media evaluators, supplemental UA rules or weak cache entries here.
+#[derive(Clone, Copy)]
+pub struct ActiveRuleSets<'a> {
+    rules: &'a RuleSetsBySheet,
+}
+
+impl<'a> ActiveRuleSets<'a> {
+    pub fn new(rules: &'a RuleSetsBySheet) -> Self {
+        Self { rules }
+    }
+
+    // cpp: style_engine.cc:1025-1031. A missing owner stays missing.
+    #[inline]
+    pub fn RuleSetForSheet(self, sheet: &CSSStyleSheet) -> Option<&'a Rc<RuleSet>> {
+        self.rules.get(&(sheet.Identity(), sheet.Revision()))
+    }
+
+    pub fn RuleSets(self) -> impl Iterator<Item = &'a RuleSet> {
+        self.rules.values().map(Rc::as_ref)
+    }
+}
+
+/// A change of layer order invalidates comparisons based on sheet slots alone.
+pub fn LayerOrderChanged(
+    old: &[(Rc<CSSStyleSheet>, CascadeOrigin)],
+    new: &[(Rc<CSSStyleSheet>, CascadeOrigin)],
+) -> bool {
+    fn layers(
+        sheets: &[(Rc<CSSStyleSheet>, CascadeOrigin)],
+    ) -> impl Iterator<Item = (&CascadeOrigin, &std::string::String)> {
+        sheets.iter().flat_map(|(s, o)| s.layer_order.iter().map(move |n| (o, n)))
+    }
+    layers(old).ne(layers(new))
+}
 
 // The media-query facts of an active sheet that ActiveStyleSheets reads
 // (CSSStyleSheet::HasMediaQueryResults / HasMediaQueries /

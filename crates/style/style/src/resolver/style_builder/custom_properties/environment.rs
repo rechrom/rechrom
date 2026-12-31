@@ -1,7 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Required owners for StyleCascade's environment-variable lookup and state.
 #![allow(non_snake_case)]
-pub use style_resolve::custom_properties::EnvironmentVariableResolver;
+pub use style_variables::custom_properties::EnvironmentVariableResolver;
 
 #[cfg(test)]
 mod tests {

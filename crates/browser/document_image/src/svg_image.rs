@@ -1,13 +1,14 @@
 #![allow(non_snake_case)]
 
-use std::collections::{BTreeMap, HashMap};
+mod timeline;
+
+use std::collections::HashMap;
 use std::ffi::c_char;
 use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 
 use crate::svg_view_spec::{ParsePreserveAspectRatio, ParseViewSpec};
-use cssom::{CSSDeclaration, CSSKeyframesRule};
 use dom::DOMLayoutMutations as _;
 use dom::persistent_document::{DOMNamespace, DOMNode, PersistentDocument, SVGImageViewSpec, DOM};
 use html_parser::xml_document_parser::ParseSVGDocumentBytes;
@@ -16,9 +17,8 @@ use image_resource::{
     DocumentImageMutation, ImageId, IntrinsicSize, MutationCause,
 };
 use layout::LayoutRegistry;
-use style::media_queries::MediaQueryEvaluator;
-use style::parser::media_query_parser::ParseMediaQuerySet;
-use style::media_queries::{MediaValuesCached, MediaValuesCachedData};
+use style::embedder::StyleComponents;
+use style::media_queries::MediaValuesCachedData;
 use style::PreferredColorScheme;
 
 unsafe extern "C" {
@@ -38,9 +38,7 @@ fn PreferredScheme(value: u8) -> PreferredColorScheme {
 // cpp: image_decoder/svg_image_decoder.h:8-20
 pub struct SVGImageDecoder {
     registry_: LayoutRegistry,
-    // SVGImage's isolated document uses the same namespace-specific UA rules
-    // as any other document (StyleResolver::ForEachUARulesForElement); its
-    // StyleEngine selects them itself (CSSDefaultStyleSheets).
+    style_components: StyleComponents,
     /// The host Page's environment (Page::GetSettings, the web theme and
     /// FontCache). SVGImage::DataChanged creates its isolated Page with the
     /// host's settings copied (svg_image.cc:CopySettingsFrom); the container
@@ -67,29 +65,37 @@ pub type StaticDataFetcher = fn(&str) -> io::Result<(Vec<u8>, String)>;
 static NEXT_NESTED_IMAGE_ID: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(1 << 52);
 
-#[derive(Clone)]
-struct TimedKeyframe {
-    offset: f64,
-    declarations: Vec<CSSDeclaration>,
+/// An isolated document owns its style engine from the first update, even
+/// if preparing the image fails before it has a layout tree.
+struct IsolatedSVGDocument {
+    document: DOM,
+    style_engine: style::StyleEngine,
+    timeline: Option<Box<timeline::ImageTimeline>>,
 }
 
-#[derive(Clone)]
-struct CSSImageAnimation {
-    node_id: u64,
-    effect_id: u64,
-    duration: f64,
-    delay: f64,
-    iterations: f64,
-    easing: String,
-    keyframes: Vec<TimedKeyframe>,
+impl Drop for IsolatedSVGDocument {
+    fn drop(&mut self) {
+        self.style_engine
+            .Apply(&mut self.document, style::mutation::StyleMutation::Detach);
+    }
+}
+
+/// The values that produced this container's last immutable paint record.
+/// Static uses have no sample and require no further animation service.
+struct ContainerFrame {
+    frame: Arc<DocumentImageFrame>,
+    sample: Option<Box<animation::ImageAnimationSample>>,
+    time: Duration,
 }
 
 struct SVGDocumentAnimation {
     resource_id: ImageId,
-    document: DOM,
-    style_engine: style::StyleEngine,
-    engine: layout::LayoutEngine,
+    // Drop in this order. Document::Shutdown detaches layout before style
+    // (document.cc:3428-3432). The last image lease may go away during heap
+    // sweeping, so leave tree destruction to LayoutObjectTree's finalizer.
     paint_engine: paint::PaintEngine,
+    engine: layout::LayoutEngine,
+    isolated: IsolatedSVGDocument,
     /// The host environment the isolated Page's settings were copied from.
     host_environment: Arc<layout::values::FrameEnvironment>,
     /// The isolated Page's environment for the current container (its scale,
@@ -112,10 +118,11 @@ struct SVGDocumentAnimation {
     resource_view_specification: String,
     container: ContainerKey,
     containers: Vec<ContainerKey>,
-    frames: HashMap<ContainerKey, (Duration, Arc<DocumentImageFrame>)>,
+    frames: HashMap<ContainerKey, ContainerFrame>,
     revision: u64,
-    animations: Vec<CSSImageAnimation>,
-    last_sample: Option<AnimationSampleBatch>,
+    // Unchanged samples keep all published container records reusable.
+    sample_time: Duration,
+    pending_repaint: bool,
     load_state: IsolatedSVGLoadState,
     /// IsolatedSVGDocumentHost::async_load_task_handle_: the posted
     /// AsyncLoadCompleted task (isolated_svg_document_host.cc:224-227). The
@@ -358,19 +365,6 @@ fn ImageNaturalSizingOf(sizing: SVGIntrinsicSizing) -> image_resource::ImageNatu
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-struct AnimationSample {
-    node_id: u64,
-    effect_id: u64,
-    declarations: Vec<CSSDeclaration>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct AnimationSampleBatch {
-    timeline_time: Duration,
-    samples: Vec<AnimationSample>,
-}
-
 impl SVGImageDecoder {
     /// The embedding supplies the host Page's environment. Container
     /// geometry, scale and color scheme are applied per container.
@@ -381,8 +375,27 @@ impl SVGImageDecoder {
         static_data_fetcher: StaticDataFetcher,
         images: Option<Arc<dyn image_decoders::ImageProvider>>,
     ) -> Self {
+        Self::with_style(
+            registry,
+            environment,
+            static_data_fetcher,
+            images,
+            StyleComponents::default(),
+        )
+    }
+
+    /// Share the algorithms selected by the embedding. Each image keeps
+    /// its own DOM, computed styles and rule caches across container changes.
+    pub fn with_style(
+        registry: &LayoutRegistry,
+        environment: &layout::values::FrameEnvironment,
+        static_data_fetcher: StaticDataFetcher,
+        images: Option<Arc<dyn image_decoders::ImageProvider>>,
+        style_components: StyleComponents,
+    ) -> Self {
         Self {
             registry_: registry.clone(),
+            style_components,
             host_environment_: Arc::new(environment.clone()),
             static_data_fetcher_: static_data_fetcher,
             images,
@@ -423,7 +436,7 @@ impl SVGImageDecoder {
                 "input is not an SVG image",
             ));
         }
-        let mut document = ParseSVGDocumentBytes(bytes)?;
+        let document = ParseSVGDocumentBytes(bytes)?;
         let svg =
             FindSVG(document.GetDocument(), document.GetDocument().Root()).ok_or_else(|| {
                 io::Error::new(io::ErrorKind::Other, "SVG image has no root svg element")
@@ -446,40 +459,10 @@ impl SVGImageDecoder {
                 .and_then(|attribute| ParsePreserveAspectRatio(&attribute.value))
                 .is_some_and(|preserve| preserve.preserve_none),
         };
-        // The inert parser intentionally does not run Page's stylesheet
-        // scheduler.  SVGImage owns an isolated document, so admit its inline
-        // author sheets here before resolving the nested document.
-        let style_nodes: Vec<_> = (0..document.GetDocument().NodeCount())
-            .filter(|&index| {
-                document
-                    .GetDocument()
-                    .Node(index)
-                    .IsElement("style", DOMNamespace::kSVG)
-                    || document.GetDocument().Node(index).IsHTMLElement("style")
-            })
-            .collect();
-        for index in style_nodes {
-            fn text(document: &PersistentDocument, index: usize, output: &mut String) {
-                let node = document.Node(index);
-                if node.Type() == dom::persistent_document::DOMNodeType::kText {
-                    output.push_str(node.Data());
-                }
-                for &child in node.Children() {
-                    text(document, child, output);
-                }
-            }
-            let mut source = String::new();
-            text(document.GetDocument(), index, &mut source);
-            let mut sheet = style::ParseCSS(&source);
-            sheet.owner_node_id = document.GetDocument().Node(index).Id();
-            document.GetDocumentMut().AppendStyleSheet(sheet);
-        }
-        document
-            .GetDocumentMut()
-            .AppendStyleSheet(style::ParseCSS(concat!(
-                "html,body{margin:0;padding:0;overflow:hidden;background:transparent;}",
-                "html,body{width:100%;height:100%;}svg{display:block;}"
-            )));
+        // SVGStyleElement::FinishParsingChildren (svg_style_element.cc:110-134)
+        // leaves sheet creation to StyleElement (style_element.cc:245-275).
+        // The first Style update synchronizes these owners with their type
+        // and media attributes, just as it does for a page document.
         Ok((document, intrinsic_sizing))
     }
 
@@ -513,12 +496,16 @@ impl SVGImageDecoder {
         }
         let media = ImageMediaData(&container, self.host_environment_.prefers_reduced_motion);
         document.GetDocumentMut().UpdateSVGUseInstances();
-        let mut style_engine = style::StyleEngine::new(&document);
+        let mut isolated = IsolatedSVGDocument {
+            style_engine: style::StyleEngine::new(&document, self.style_components.clone()),
+            document,
+            timeline: None,
+        };
         // The isolated page shares the host web theme but has an
         // EmptyChromeClient, whose WindowToViewportScalar returns its input
         // unchanged (empty_clients.h:204-206).
-        style_engine.Apply(
-            &mut document,
+        isolated.style_engine.Apply(
+            &mut isolated.document,
             style::mutation::StyleMutation::ThemeChanged(
                 layout_style::style::menu_list_inner_style::MenuListNativeThemeMetrics {
                     scrollbar_up_arrow_width_dip: self
@@ -530,13 +517,12 @@ impl SVGImageDecoder {
                 },
             ),
         );
-        style_engine.Apply(
-            &mut document,
-            style::mutation::StyleMutation::MediaChanged(media.clone()),
+        isolated.style_engine.Apply(
+            &mut isolated.document,
+            style::mutation::StyleMutation::MediaChanged(media),
         );
-        style_engine
-            .Update(&mut document)
-            .map_err(|error| io::Error::other(error.to_string()))?;
+        isolated.UpdateStyle()?;
+        let document = &mut isolated.document;
         // ForceSynchronousDocumentInstall has parsed the document and run
         // its load steps. An SVGImageElement's SVGImageLoader queued its
         // ImageLoader update (ImageLoader::UpdateFromElement ->
@@ -571,7 +557,7 @@ impl SVGImageDecoder {
             match LoadStaticDataImage(self.static_data_fetcher_, self.images.as_deref(), &source) {
                 Ok(image) => {
                     let _ = dom::image_resource::ImageNotifyFinished(
-                        &mut document,
+                        document,
                         &mut images,
                         source,
                         image,
@@ -579,7 +565,7 @@ impl SVGImageDecoder {
                     );
                 }
                 Err(_) => {
-                    let _ = dom::image_resource::ImageNotifyFailed(&mut document, source);
+                    let _ = dom::image_resource::ImageNotifyFailed(document, source);
                 }
             }
         }
@@ -589,8 +575,6 @@ impl SVGImageDecoder {
         // AsyncLoadCompleted (isolated_svg_document_host.cc:218-228).
         let async_load_task_pending =
             !element_sources.is_empty() && load_state.LoadCompleted();
-        let environment = MediaValuesCached::new(&media);
-        let animations = CollectAnimations(document.GetDocument(), &environment)?;
         // LayoutNG records in layout-zoom coordinates. A document image's
         // container owns that coordinate space; inheriting the outer page's
         // scale while publishing an unscaled record size makes raster replay
@@ -601,10 +585,9 @@ impl SVGImageDecoder {
         let isolated_environment = IsolatedEnvironment(&self.host_environment_, &container);
         Ok(SVGDocumentAnimation {
             resource_id,
-            document,
-            style_engine,
-            engine: layout::LayoutEngine::new(&self.registry_),
             paint_engine: paint::PaintEngine::default(),
+            engine: layout::LayoutEngine::new(&self.registry_),
+            isolated,
             host_environment: Arc::clone(&self.host_environment_),
             environment: isolated_environment,
             root_node_id,
@@ -617,8 +600,8 @@ impl SVGImageDecoder {
             frames: HashMap::new(),
             container,
             revision: 0,
-            animations,
-            last_sample: None,
+            sample_time: Duration::ZERO,
+            pending_repaint: false,
             load_state,
             async_load_task_pending,
             images,
@@ -751,14 +734,14 @@ impl SVGDocumentAnimation {
         // NotifyObservers -> LayoutSVGImage::ImageChanged); Layout rejects
         // the unchanged catalog itself.
         self.engine.Apply(
-            self.document.GetDocument(),
+            self.isolated.document.GetDocument(),
             LayoutMutation::ImagesChanged(Arc::clone(&self.images)),
         );
         if !self.layout_environment_dirty {
             return;
         }
         self.layout_environment_dirty = false;
-        let document = self.document.GetDocument();
+        let document = self.isolated.document.GetDocument();
         self.engine.Apply(
             document,
             LayoutMutation::SetFrameEnvironment(Arc::clone(&self.environment)),
@@ -798,54 +781,52 @@ impl SVGDocumentAnimation {
             .Apply(document, LayoutMutation::SetRootBackgroundBehavior(false));
     }
 
-    fn Sample(&self, elapsed: Duration) -> AnimationSampleBatch {
-        let samples = self
-            .animations
-            .iter()
-            .map(|animation| AnimationSample {
-                node_id: animation.node_id,
-                effect_id: animation.effect_id,
-                declarations: SampleAnimation(animation, elapsed.as_secs_f64()),
-            })
-            .collect();
-        AnimationSampleBatch {
-            timeline_time: elapsed,
-            samples,
-        }
-    }
-
-    fn RenderSample(
-        &mut self,
-        sample: AnimationSampleBatch,
-    ) -> io::Result<Arc<DocumentImageFrame>> {
+    fn UpdateContainerStyle(&mut self) -> io::Result<()> {
         // SVGImage::Draw always applies (or clears) view info before lifecycle
         // update. This is required when consecutive container variants select
         // different fragments on the same retained nested document.
-        ApplySVGImageViewInfo(&mut self.document, &self.container.view_specification)?;
-        for animation in &sample.samples {
-            self.document.GetDocumentMut().SetAnimationStyle(
-                animation.node_id,
-                animation.effect_id,
-                animation.declarations.clone(),
-            );
-        }
-        self.document.GetDocumentMut().UpdateSVGUseInstances();
-        self.style_engine.Apply(
-            &mut self.document,
+        ApplySVGImageViewInfo(&mut self.isolated.document, &self.container.view_specification)?;
+        self.isolated.document.GetDocumentMut().UpdateSVGUseInstances();
+        self.isolated.style_engine.Apply(
+            &mut self.isolated.document,
             style::mutation::StyleMutation::MediaChanged(ImageMediaData(
                 &self.container,
                 self.environment.prefers_reduced_motion,
             )),
         );
-        self.style_engine
-            .Update(&mut self.document)
-            .map_err(|error| io::Error::other(error.to_string()))?;
+        self.isolated.UpdateStyle()
+    }
+
+    fn ContainerIsAnimated(&self, key: &ContainerKey) -> bool {
+        self.frames.get(key).is_some_and(|cached| cached.sample.is_some())
+    }
+
+    fn CurrentSample(&self) -> Option<Box<animation::ImageAnimationSample>> {
+        self.isolated.timeline.as_ref()?.Sample()
+    }
+
+    /// A new consumer needs an initial record even if it shares the current
+    /// sample. The timeline update below can skip painting an existing use.
+    fn RenderSample(&mut self) -> io::Result<Arc<DocumentImageFrame>> {
+        self.UpdateContainerStyle()?;
+        let sample = self.CurrentSample();
+        let frame = self.PaintContainer(sample.is_some())?;
+        self.FinishFrame()?;
+        self.frames.insert(self.container.clone(), ContainerFrame {
+            frame: frame.clone(),
+            sample,
+            time: self.sample_time,
+        });
+        Ok(frame)
+    }
+
+    fn PaintContainer(&mut self, animated: bool) -> io::Result<Arc<DocumentImageFrame>> {
         self.SendLayoutEnvironment();
         // Document::UpdateStyleAndLayoutTree's layout-tree stage: the
         // document mode (Document::SetCompatibilityMode), then attachment.
-        self.document
+        self.isolated.document
             .UpdateLayoutTree(&mut self.engine, &dom::UserInteractionState::default());
-        self.engine.Update(self.document.GetDocument(), layout::lifecycle::Until::PrePaint);
+        self.engine.Update(self.isolated.document.GetDocument(), layout::lifecycle::Until::PrePaint);
         let artifact = {
             let layout_output = self
                 .engine
@@ -861,7 +842,7 @@ impl SVGDocumentAnimation {
                 .Update(
                     paint::PaintUpdateInput {
                         layout: &layout_output,
-                        dom: self.document.GetDocument(),
+                        dom: self.isolated.document.GetDocument(),
                         frames: None,
                         editing: Default::default(),
                         lifecycle: None,
@@ -907,8 +888,6 @@ impl SVGDocumentAnimation {
             .revision
             .checked_add(1)
             .ok_or_else(|| io::Error::other("document image revision exhausted"))?;
-        let timeline_time = sample.timeline_time;
-        self.last_sample = Some(sample);
         let record = Arc::new(paint::artifact::NewDocumentPaintArtifactRecord(
             artifact,
             intrinsic_size,
@@ -925,7 +904,7 @@ impl SVGDocumentAnimation {
             // SVG timeline animation mutates this record in its document
             // owner; a PaintRecord has one compositor image frame.
             animation_info: image_resource::PaintImageAnimationInfo {
-                animation_type: if self.has_active_animation() {
+                animation_type: if animated {
                     image_resource::PaintImageAnimationType::Animated
                 } else {
                     image_resource::PaintImageAnimationType::Static
@@ -939,14 +918,30 @@ impl SVGDocumentAnimation {
             container_key: self.container.clone(),
             record,
         });
-        self.frames
-            .insert(self.container.clone(), (timeline_time, frame.clone()));
         Ok(frame)
     }
 
-    fn RenderAt(&mut self, elapsed: Duration) -> io::Result<Arc<DocumentImageFrame>> {
-        let sample = self.Sample(elapsed);
-        self.RenderSample(sample)
+    fn PublishContainer(&mut self) -> io::Result<Vec<DocumentImageEffect>> {
+        let was_active = self.has_active_animation();
+        let frame = self.RenderSample()?;
+        if !self.containers.contains(&self.container) {
+            self.containers.push(self.container.clone());
+        }
+        let mut effects = vec![DocumentImageEffect::FrameChanged {
+            frame,
+            cause: MutationCause { begin_frame_sequence: 0 },
+        }];
+        if !was_active && self.has_active_animation() {
+            effects.push(DocumentImageEffect::RequestBeginFrame);
+        }
+        Ok(effects)
+    }
+
+    fn FinishFrame(&mut self) -> io::Result<()> {
+        if let Some(timeline) = &mut self.isolated.timeline {
+            timeline.FinishFrame()?;
+        }
+        Ok(())
     }
 }
 
@@ -974,7 +969,7 @@ impl DocumentImage for SVGDocumentAnimation {
             ));
         }
         let sizing = EffectiveIntrinsicSizing(
-            self.document.GetDocument(),
+            self.isolated.document.GetDocument(),
             &self.resource_view_specification,
             self.intrinsic_sizing,
         )?;
@@ -1004,16 +999,12 @@ impl DocumentImage for SVGDocumentAnimation {
             "",
             request.preferred_color_scheme,
         )?;
-        let elapsed = self
-            .last_sample
-            .as_ref()
-            .map_or(Duration::ZERO, |sample| sample.timeline_time);
-        let frame = if let Some((_, frame)) = self
+        let frame = if let Some(cached) = self
             .frames
             .get(&use_.container)
-            .filter(|(time, _)| *time == elapsed)
+            .filter(|cached| cached.time == self.sample_time || self.containers.contains(&use_.container))
         {
-            frame.clone()
+            cached.frame.clone()
         } else {
             // SVGImageForContainer retains a per-use PaintImage, not a
             // ResourceFetcher publication. Do not register this key as an
@@ -1021,7 +1012,7 @@ impl DocumentImage for SVGDocumentAnimation {
             // SetContainer still has to return its FrameChanged commit.
             self.container = use_.container.clone();
             self.UpdateContainerEnvironment();
-            self.RenderAt(elapsed)?
+            self.RenderSample()?
         };
         Ok(image_resource::DocumentImageBitmapFrame {
             frame,
@@ -1043,63 +1034,7 @@ impl DocumentImage for SVGDocumentAnimation {
             DocumentImageMutation::AdvanceTimeline {
                 frame_time,
                 begin_frame_sequence,
-            } => {
-                let sample = self.Sample(frame_time);
-                if std::mem::take(&mut self.async_load_task_pending) {
-                    // The posted IsolatedSVGDocumentHost::AsyncLoadCompleted
-                    // runs: the document is loaded, and SVGImage::
-                    // NotifyAsyncLoadCompleted tells the ImageObserver
-                    // (ImageResourceContent::AsyncLoadCompleted, which
-                    // notifies its observers so every use repaints with the
-                    // completed image; svg_image.cc:843-846).
-                    self.load_state.AsyncLoadCompleted();
-                    let containers = self.containers.clone();
-                    let mut effects = Vec::with_capacity(containers.len() + 1);
-                    for container in containers {
-                        self.container = container;
-                        self.UpdateContainerEnvironment();
-                        let frame = self.RenderSample(sample.clone())?;
-                        effects.push(DocumentImageEffect::FrameChanged {
-                            frame,
-                            cause: MutationCause {
-                                begin_frame_sequence,
-                            },
-                        });
-                    }
-                    if self.has_active_animation() {
-                        effects.push(DocumentImageEffect::RequestBeginFrame);
-                    }
-                    return Ok(effects);
-                }
-                if self
-                    .last_sample
-                    .as_ref()
-                    .is_some_and(|previous| previous.samples == sample.samples)
-                {
-                    return Ok(self
-                        .has_active_animation()
-                        .then_some(DocumentImageEffect::RequestBeginFrame)
-                        .into_iter()
-                        .collect());
-                }
-                let containers = self.containers.clone();
-                let mut effects = Vec::with_capacity(containers.len() + 1);
-                for container in containers {
-                    self.container = container;
-                    self.UpdateContainerEnvironment();
-                    let frame = self.RenderSample(sample.clone())?;
-                    effects.push(DocumentImageEffect::FrameChanged {
-                        frame,
-                        cause: MutationCause {
-                            begin_frame_sequence,
-                        },
-                    });
-                }
-                if self.has_active_animation() {
-                    effects.push(DocumentImageEffect::RequestBeginFrame);
-                }
-                Ok(effects)
-            }
+            } => self.AdvanceTimeline(frame_time, begin_frame_sequence),
             DocumentImageMutation::SetContainer { container } => {
                 if self.container == container && self.containers.contains(&container) {
                     return Ok(Vec::new());
@@ -1107,7 +1042,7 @@ impl DocumentImage for SVGDocumentAnimation {
                 self.container = container;
                 if self.container.width == 0 && self.container.unrounded_size_bits.is_none() {
                     self.container.width = EffectiveIntrinsicSize(
-                        self.document.GetDocument(),
+                        self.isolated.document.GetDocument(),
                         &self.container.view_specification,
                         self.intrinsic_sizing,
                     )?
@@ -1115,7 +1050,7 @@ impl DocumentImage for SVGDocumentAnimation {
                 }
                 if self.container.height == 0 && self.container.unrounded_size_bits.is_none() {
                     self.container.height = EffectiveIntrinsicSize(
-                        self.document.GetDocument(),
+                        self.isolated.document.GetDocument(),
                         &self.container.view_specification,
                         self.intrinsic_sizing,
                     )?
@@ -1123,48 +1058,25 @@ impl DocumentImage for SVGDocumentAnimation {
                 }
                 if self.containers.contains(&self.container) {
                     self.UpdateContainerEnvironment();
+                    self.UpdateContainerStyle()?;
                     return Ok(Vec::new());
                 }
-                self.containers.push(self.container.clone());
                 self.UpdateContainerEnvironment();
-                let frame = self.RenderAt(
-                    self.last_sample
-                        .as_ref()
-                        .map_or(Duration::ZERO, |s| s.timeline_time),
-                )?;
-                Ok(vec![DocumentImageEffect::FrameChanged {
-                    frame,
-                    cause: MutationCause {
-                        begin_frame_sequence: 0,
-                    },
-                }])
+                self.PublishContainer()
             }
             DocumentImageMutation::SetPreferredColorScheme { scheme } => {
-                if self.container.preferred_color_scheme == scheme {
+                if self.container.preferred_color_scheme == scheme && self.containers.contains(&self.container) {
                     return Ok(Vec::new());
                 }
                 self.container.preferred_color_scheme = scheme;
-                if !self.containers.contains(&self.container) {
-                    self.containers.push(self.container.clone());
-                }
                 self.UpdateContainerEnvironment();
-                let frame = self.RenderAt(
-                    self.last_sample
-                        .as_ref()
-                        .map_or(Duration::ZERO, |s| s.timeline_time),
-                )?;
-                Ok(vec![DocumentImageEffect::FrameChanged {
-                    frame,
-                    cause: MutationCause {
-                        begin_frame_sequence: 0,
-                    },
-                }])
+                self.PublishContainer()
             }
         }
     }
 
     fn has_active_animation(&self) -> bool {
-        !self.animations.is_empty()
+        self.containers.iter().any(|key| self.ContainerIsAnimated(key))
     }
 }
 
@@ -1218,7 +1130,7 @@ impl SVGImageDecoder {
         let mut heap_scope = foundation::LayoutHeapScope::new();
         heap_scope.DeferCollection();
         let mut image = self.PrepareDocumentImage(resource_id, bytes, mime_type, container)?;
-        let initial_frame = image.RenderAt(Duration::ZERO)?;
+        let initial_frame = image.RenderSample()?;
         // SVGImage::DataChanged returns kSizeAvailableAndLoadingAsynchronously
         // while the document host waits (svg_image.cc:925-928); the posted
         // AsyncLoadCompleted needs a turn of its own.
@@ -1232,174 +1144,6 @@ impl SVGImageDecoder {
             effects,
         })
     }
-}
-
-#[derive(Default)]
-struct AnimationShorthand {
-    name: String,
-    duration: f64,
-    delay: f64,
-    iterations: f64,
-    easing: String,
-}
-
-fn Seconds(value: &str) -> Option<f64> {
-    let value = value.trim().to_ascii_lowercase();
-    if let Some(ms) = value.strip_suffix("ms") {
-        return ms.trim().parse::<f64>().ok().map(|value| value / 1000.0);
-    }
-    value
-        .strip_suffix('s')
-        .and_then(|seconds| seconds.trim().parse::<f64>().ok())
-}
-
-fn ParseAnimationShorthand(value: &str) -> Option<AnimationShorthand> {
-    let value = value.split(',').next()?.trim();
-    if value.eq_ignore_ascii_case("none") {
-        return None;
-    }
-    let mut result = AnimationShorthand {
-        duration: 0.0,
-        delay: 0.0,
-        iterations: 1.0,
-        easing: "ease".into(),
-        ..Default::default()
-    };
-    let mut time_count = 0;
-    for token in value.split_ascii_whitespace() {
-        if let Some(seconds) = Seconds(token) {
-            if time_count == 0 {
-                result.duration = seconds.max(0.0);
-            } else if time_count == 1 {
-                result.delay = seconds;
-            }
-            time_count += 1;
-        } else if token.eq_ignore_ascii_case("infinite") {
-            result.iterations = f64::INFINITY;
-        } else if let Ok(iterations) = token.parse::<f64>() {
-            result.iterations = iterations.max(0.0);
-        } else if matches!(
-            token.to_ascii_lowercase().as_str(),
-            "linear" | "ease" | "ease-in" | "ease-out" | "ease-in-out" | "step-start" | "step-end"
-        ) || token.to_ascii_lowercase().starts_with("cubic-bezier(")
-            || token.to_ascii_lowercase().starts_with("steps(")
-        {
-            result.easing = token.to_ascii_lowercase();
-        } else if !matches!(
-            token.to_ascii_lowercase().as_str(),
-            "normal"
-                | "reverse"
-                | "alternate"
-                | "alternate-reverse"
-                | "none"
-                | "forwards"
-                | "backwards"
-                | "both"
-                | "running"
-                | "paused"
-        ) {
-            result.name = token.to_owned();
-        }
-    }
-    (!result.name.is_empty() && result.duration > 0.0 && result.iterations > 0.0).then_some(result)
-}
-
-// Production Style expands the animation shorthand into its longhands before
-// projecting accepted declarations into CSSOM. Consume that typed projection
-// directly; the shorthand case remains for callers which construct a CSSOM
-// rule without a parsed backing owner.
-fn ParseAnimationDeclarations(declarations: &[CSSDeclaration]) -> Option<AnimationShorthand> {
-    let mut result = AnimationShorthand {
-        duration: 0.0,
-        delay: 0.0,
-        iterations: 1.0,
-        easing: "ease".into(),
-        ..Default::default()
-    };
-    let mut found = false;
-    for declaration in declarations {
-        let property = declaration.property.to_ascii_lowercase();
-        let first = declaration
-            .value
-            .split(',')
-            .next()
-            .unwrap_or_default()
-            .trim();
-        match property.as_str() {
-            "animation" | "-webkit-animation" => {
-                if let Some(shorthand) = ParseAnimationShorthand(&declaration.value) {
-                    result = shorthand;
-                    found = true;
-                }
-            }
-            "animation-name" | "-webkit-animation-name" => {
-                result.name = if first.eq_ignore_ascii_case("none") {
-                    String::new()
-                } else {
-                    first.to_owned()
-                };
-                found = true;
-            }
-            "animation-duration" | "-webkit-animation-duration" => {
-                if let Some(seconds) = Seconds(first) {
-                    result.duration = seconds.max(0.0);
-                    found = true;
-                }
-            }
-            "animation-delay" | "-webkit-animation-delay" => {
-                if let Some(seconds) = Seconds(first) {
-                    result.delay = seconds;
-                    found = true;
-                }
-            }
-            "animation-iteration-count" | "-webkit-animation-iteration-count" => {
-                if first.eq_ignore_ascii_case("infinite") {
-                    result.iterations = f64::INFINITY;
-                    found = true;
-                } else if let Ok(iterations) = first.parse::<f64>() {
-                    result.iterations = iterations.max(0.0);
-                    found = true;
-                }
-            }
-            "animation-timing-function" | "-webkit-animation-timing-function" => {
-                if !first.is_empty() {
-                    result.easing = first.to_ascii_lowercase();
-                    found = true;
-                }
-            }
-            _ => {}
-        }
-    }
-    (found && !result.name.is_empty() && result.duration > 0.0 && result.iterations > 0.0)
-        .then_some(result)
-}
-
-fn KeyframeOffset(value: &str) -> Option<f64> {
-    let value = value.trim().to_ascii_lowercase();
-    match value.as_str() {
-        "from" => Some(0.0),
-        "to" => Some(1.0),
-        _ => value
-            .strip_suffix('%')
-            .and_then(|percent| percent.trim().parse::<f64>().ok())
-            .map(|percent| (percent / 100.0).clamp(0.0, 1.0)),
-    }
-}
-
-fn ExpandKeyframes(rule: &CSSKeyframesRule) -> Vec<TimedKeyframe> {
-    let mut result = Vec::new();
-    for keyframe in &rule.keyframes {
-        for key in keyframe.key_text.split(',') {
-            if let Some(offset) = KeyframeOffset(key) {
-                result.push(TimedKeyframe {
-                    offset,
-                    declarations: keyframe.declarations.clone(),
-                });
-            }
-        }
-    }
-    result.sort_by(|a, b| a.offset.total_cmp(&b.offset));
-    result
 }
 
 // Chromium SVGImageForContainer supplies the container viewport, DPR and color scheme.
@@ -1429,244 +1173,6 @@ fn ImageMediaData(container: &ContainerKey, prefers_reduced_motion: bool) -> Med
     }
 }
 
-fn CollectAnimations(
-    document: &PersistentDocument,
-    environment: &MediaValuesCached,
-) -> io::Result<Vec<CSSImageAnimation>> {
-    let mut definitions = HashMap::new();
-    let mut keyframe_rule_count = 0;
-    for sheet in document.ActiveStyleSheets() {
-        for rule in &sheet.keyframes {
-            keyframe_rule_count += 1;
-            if rule
-                .media_conditions
-                .iter()
-                .all(|condition| MediaQueryEvaluator::new(environment).Eval(&ParseMediaQuerySet(condition)))
-            {
-                definitions.insert(rule.name.clone(), ExpandKeyframes(rule));
-            }
-        }
-    }
-    if std::env::var_os("BROWSER_PROFILE_INPUT").is_some() && keyframe_rule_count != 0 {
-        eprintln!(
-            "svg-animation-profile keyframes={} definitions={}",
-            keyframe_rule_count,
-            definitions.len()
-        );
-    }
-    if definitions.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut result = Vec::new();
-    let mut selector_service = style::selector_document::SelectorDocumentState::default();
-    let mut effect_id = 1;
-    for index in 0..document.NodeCount() {
-        if document.Node(index).Type() != dom::persistent_document::DOMNodeType::kElement {
-            continue;
-        }
-        let mut declarations = Vec::new();
-        for sheet in document.ActiveStyleSheets() {
-            for rule in &sheet.rules {
-                if !rule.media_conditions.iter().all(|condition| {
-                    MediaQueryEvaluator::new(environment).Eval(&ParseMediaQuerySet(condition))
-                }) || !selector_service
-                    .Matches(document, index, &rule.selector_text)
-                    .map_err(|error| {
-                        io::Error::new(
-                            io::ErrorKind::Unsupported,
-                            format!("SVG animation selector: {error:?}"),
-                        )
-                    })?
-                {
-                    continue;
-                }
-                declarations.extend(rule.declarations.iter().map(|item| CSSDeclaration {
-                    property: item.property.to_string(),
-                    value: item.value.to_string(),
-                    important: item.important,
-                }));
-            }
-        }
-        // Inline declarations participate in the same cascade as author
-        // rules. SVG illustrations commonly attach their animation shorthand
-        // directly to a group, so omitting this source leaves the element at
-        // its pre-animation (often hidden) base style forever.
-        if let Some(attribute) = document.Node(index).FindAttribute("style") {
-            declarations.extend(style::ParseCSSDeclarationList(&attribute.value));
-        }
-        let Some(animation) = ParseAnimationDeclarations(&declarations) else {
-            continue;
-        };
-        let Some(keyframes) = definitions
-            .get(&animation.name)
-            .filter(|frames| !frames.is_empty())
-        else {
-            continue;
-        };
-        result.push(CSSImageAnimation {
-            node_id: document.Node(index).Id(),
-            effect_id,
-            duration: animation.duration,
-            delay: animation.delay,
-            iterations: animation.iterations,
-            easing: animation.easing,
-            keyframes: keyframes.clone(),
-        });
-        effect_id += 1;
-    }
-    if std::env::var_os("BROWSER_PROFILE_INPUT").is_some() && keyframe_rule_count != 0 {
-        eprintln!("svg-animation-profile targets={}", result.len());
-    }
-    Ok(result)
-}
-
-fn Cubic(t: f64, a: f64, b: f64) -> f64 {
-    3.0 * (1.0 - t) * (1.0 - t) * t * a + 3.0 * (1.0 - t) * t * t * b + t * t * t
-}
-
-fn Ease(value: f64, easing: &str) -> f64 {
-    let points = match easing {
-        "ease" => Some((0.25, 0.1, 0.25, 1.0)),
-        "ease-in" => Some((0.42, 0.0, 1.0, 1.0)),
-        "ease-out" => Some((0.0, 0.0, 0.58, 1.0)),
-        "ease-in-out" => Some((0.42, 0.0, 0.58, 1.0)),
-        "step-start" => return 1.0,
-        "step-end" => return if value < 1.0 { 0.0 } else { 1.0 },
-        _ => None,
-    };
-    let Some((x1, y1, x2, y2)) = points else {
-        return value;
-    };
-    let (mut low, mut high) = (0.0, 1.0);
-    for _ in 0..24 {
-        let middle = (low + high) * 0.5;
-        if Cubic(middle, x1, x2) < value {
-            low = middle;
-        } else {
-            high = middle;
-        }
-    }
-    Cubic((low + high) * 0.5, y1, y2)
-}
-
-fn NumericParts(value: &str) -> (Vec<f64>, Vec<String>) {
-    let bytes = value.as_bytes();
-    let mut numbers = Vec::new();
-    let mut parts = Vec::new();
-    let mut cursor = 0;
-    let mut text = 0;
-    while cursor < bytes.len() {
-        let start = cursor;
-        if matches!(bytes[cursor], b'+' | b'-') {
-            cursor += 1;
-        }
-        let digits = cursor;
-        while cursor < bytes.len() && bytes[cursor].is_ascii_digit() {
-            cursor += 1;
-        }
-        if cursor < bytes.len() && bytes[cursor] == b'.' {
-            cursor += 1;
-            while cursor < bytes.len() && bytes[cursor].is_ascii_digit() {
-                cursor += 1;
-            }
-        }
-        if cursor > digits && value[start..cursor].parse::<f64>().is_ok() {
-            parts.push(value[text..start].to_owned());
-            numbers.push(value[start..cursor].parse().unwrap());
-            text = cursor;
-        } else {
-            cursor = start + 1;
-        }
-    }
-    parts.push(value[text..].to_owned());
-    (numbers, parts)
-}
-
-fn CanonicalPart(value: &str) -> String {
-    value.replace("px", "").replace("deg", "")
-}
-
-fn Interpolate(a: &str, b: &str, progress: f64) -> String {
-    if a == b {
-        return a.to_owned();
-    }
-    let (an, ap) = NumericParts(a);
-    let (bn, bp) = NumericParts(b);
-    if an.len() != bn.len()
-        || an.is_empty()
-        || ap.len() != bp.len()
-        || !ap
-            .iter()
-            .zip(&bp)
-            .all(|(a, b)| CanonicalPart(a) == CanonicalPart(b))
-    {
-        return if progress < 0.5 { a } else { b }.to_owned();
-    }
-    let mut result = String::new();
-    for index in 0..an.len() {
-        result.push_str(&bp[index]);
-        result.push_str(&format!(
-            "{:.6}",
-            an[index] + (bn[index] - an[index]) * progress
-        ));
-    }
-    result.push_str(bp.last().unwrap());
-    result
-}
-
-fn SampleAnimation(animation: &CSSImageAnimation, elapsed: f64) -> Vec<CSSDeclaration> {
-    let active = elapsed - animation.delay;
-    if active < 0.0 {
-        return Vec::new();
-    }
-    if animation.iterations.is_finite() && active >= animation.duration * animation.iterations {
-        return Vec::new();
-    }
-    let progress = Ease(
-        (active % animation.duration) / animation.duration,
-        &animation.easing,
-    );
-    let mut properties: BTreeMap<String, Vec<(f64, String, bool)>> = BTreeMap::new();
-    for frame in &animation.keyframes {
-        for declaration in &frame.declarations {
-            properties
-                .entry(declaration.property.clone())
-                .or_default()
-                .push((
-                    frame.offset,
-                    declaration.value.clone(),
-                    declaration.important,
-                ));
-        }
-    }
-    properties
-        .into_iter()
-        .filter_map(|(property, mut values)| {
-            values.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let mut left = &values[0];
-            let mut right = values.last().unwrap();
-            for pair in values.windows(2) {
-                if progress >= pair[0].0 && progress <= pair[1].0 {
-                    left = &pair[0];
-                    right = &pair[1];
-                    break;
-                }
-            }
-            let local = if right.0 == left.0 {
-                1.0
-            } else {
-                ((progress - left.0) / (right.0 - left.0)).clamp(0.0, 1.0)
-            };
-            Some(CSSDeclaration {
-                property,
-                value: Interpolate(&left.1, &right.1, local),
-                important: left.2 || right.2,
-            })
-        })
-        .collect()
-}
-
-// cpp: image_decoder/svg_image_decoder.cc:23-29
 fn SVGLowerASCII(input: &str) -> String {
     input.to_ascii_lowercase()
 }

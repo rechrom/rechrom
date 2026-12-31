@@ -432,7 +432,7 @@ fn canonical_inherited_reference_keeps_originating_scope_across_shadow_root() {
         let own_id = document.Node(own).Id();
         let inherited_id = document.Node(inherited).Id();
         let shadow_scope = document.SVGResourceScope(own);
-        let mut style_engine = style::StyleEngine::new(&owner);
+        let mut style_engine = style::StyleEngine::new(&owner, Default::default());
         style_engine
             .Update(&mut owner)
             .unwrap();
@@ -580,7 +580,7 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_clip_resource() {
             ..Default::default()
         }]
         .into();
-        let mut styles = style::StyleEngine::new(&owner);
+        let mut styles = style::StyleEngine::new(&owner, Default::default());
         styles
             .Update(&mut owner)
             .unwrap();
@@ -758,7 +758,7 @@ mod resource_filter_data {
     /// and layout update; None when the reference names no filter.
     fn filter_data(owner: &mut dom::DOM, client: u64) -> Option<Arc<SvgFilterGraph>> {
         use layout::LayoutEngine;
-        let mut style = style::StyleEngine::new(owner);
+        let mut style = style::StyleEngine::new(owner, Default::default());
         let _ = style.Apply(
             owner,
             style::mutation::StyleMutation::MediaChanged(

@@ -69,7 +69,7 @@ fn background_lists_cycle_all_computed_style_fill_fields_in_production() {
     let mut owner = html_parser::html_parser::ParseHTML(&format!(
         "<!doctype html><div id=a style='{css}'></div><div id=b style='{css}'></div>"
     ));
-    let mut engine = StyleEngine::new(&owner);
+    let mut engine = StyleEngine::new(&owner, Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     for id in ["a", "b"] {
         let style = computed_style(&owner, id);
@@ -169,7 +169,7 @@ fn background_lists_cycle_all_computed_style_fill_fields_in_production() {
 fn mask_lists_cycle_and_excess_layers_are_culled_in_production() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner = html_parser::html_parser::ParseHTML(&format!("<!doctype html><div id=a style='mask-image:{IMAGES};mask-position:4px 9px;mask-size:20px 40px;mask-repeat:no-repeat;mask-origin:content-box;mask-clip:padding-box'></div><div id=b style='background-image:url(sprite.svg);background-position:1px 2px,3px 4px,5px 6px;mask-image:url(sprite.svg);mask-position:1px 2px,3px 4px'></div>"));
-    let mut engine = StyleEngine::new(&owner);
+    let mut engine = StyleEngine::new(&owner, Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let a = computed_style(&owner, "a");
     let masks = layers(unsafe { &*a.Get() }.MaskLayers());
@@ -196,7 +196,7 @@ fn fill_layer_mutation_preserves_old_computed_style_snapshots_and_cached_sibling
     let mut owner = html_parser::html_parser::ParseHTML(&format!(
         "<!doctype html><div id=a style='{initial}'></div><div id=b style='{initial}'></div>"
     ));
-    let mut engine = StyleEngine::new(&owner);
+    let mut engine = StyleEngine::new(&owner, Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let old = computed_style(&owner, "a");
     let old_second = unsafe { &*old.Get() }.BackgroundLayers().Next();
@@ -237,7 +237,7 @@ fn fill_layer_mutation_preserves_old_computed_style_snapshots_and_cached_sibling
 fn five_image_layers_repeat_independent_numeric_patterns() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><div id=a style='background-image:url(a.svg),none,url(b.svg),none,url(c.svg);background-position:2px 3px,7px 8px;background-size:20px 40px;background-repeat:no-repeat'></div>");
-    let mut engine = StyleEngine::new(&owner);
+    let mut engine = StyleEngine::new(&owner, Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let style = computed_style(&owner, "a");
     let items = layers(unsafe { &*style.Get() }.BackgroundLayers());

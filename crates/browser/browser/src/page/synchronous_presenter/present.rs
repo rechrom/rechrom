@@ -1689,10 +1689,11 @@ mod injection_tests {
                 }),
                 display,
             };
+            let components = crate::StyleComponents::default();
             let rendering = crate::PageRendering::new(
-                crate::DocumentEngines::default_in(&context.memory_allocator),
+                crate::DocumentEngines::default_in(&context.memory_allocator, components.clone()),
                 Box::new(crate::BrowserLoader::default()),
-                Some(crate::default_page_paint(&context.memory_allocator)),
+                Some(crate::default_page_paint(&context.memory_allocator, components)),
                 Some(Box::new(crate::MainCompositor::new(
                     layerize.clone(), raster.clone(), Some(presentation),
                 ))),
