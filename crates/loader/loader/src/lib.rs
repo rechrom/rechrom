@@ -198,7 +198,6 @@ pub trait ScriptHost {
         chunk_size: usize,
         token_budget: usize,
     ) -> io::Result<()>;
-    fn FinishSuppliedStyleSheets(&mut self) -> io::Result<()>;
     /// Script-visible part of Document::ImplicitClose / LocalDOMWindow load:
     /// readystatechange and load dispatch for a script-enabled document.
     fn DispatchLoadEvent(&mut self);
@@ -278,7 +277,8 @@ pub enum LoaderMutation {
         request: URLRequest,
         budget: DocumentLoadBudget,
     },
-    CommitURL(String),
+    /// An about: navigation has a resident response and no URLLoader.
+    OpenAbout { request: URLRequest, source: String },
     /// ScriptController::ExecuteJavaScriptURL, script_controller.cc:270–301.
     /// The Window has checked CSP and obtained a primitive string result.
     CommitJavaScriptURL {
@@ -301,7 +301,6 @@ pub enum LoaderMutation {
     /// the parent and the owner policy at commit
     /// (DocumentLoader::InitializeWindow, SecurityContextInit for a child).
     BindFrameOwner(ChildFrameOwner),
-    UpdateReadiness(LoaderReadiness),
     /// FrameLoader::StopAllLoaders.
     Stop,
     /// DocumentLoader::LoadFailed.
@@ -324,8 +323,6 @@ pub enum LoaderMutation {
     AdoptDocument,
     /// An embedding-supplied body: request the commit for the current URL.
     PrepareSuppliedDocument,
-    /// Admit the request an embedding-supplied body answers.
-    AdmitSuppliedDocumentRequest(URLRequest),
     /// A host task turn begins (`milliseconds` is its budget; 0 = one step).
     BeginTaskTurn { milliseconds: f64 },
     EndTaskTurn,
@@ -341,8 +338,6 @@ pub enum LoaderUpdate<'a> {
     Advance,
     /// Parse an embedding-supplied body to completion in one blocking turn.
     ParseSuppliedDocument { source: &'a str, chunk_size: usize, token_budget: usize },
-    FinishSuppliedStyleSheets,
-    FinishSuppliedLoad,
 }
 
 /// Where a bounded navigation turn stopped. The Loader suspends at the two
@@ -361,36 +356,12 @@ enum AdvancePhase {
     ResourcesReady { parser_finished: bool, report: LoaderResourceReport },
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct LoaderReadiness {
-    pub parser_finished: bool,
-    pub resource_turn_available: bool,
-    pub script_task_available: bool,
-    pub dynamic_scripts_finished: bool,
-    pub image_events_finished: bool,
-    pub load_blocking_images_finished: bool,
-    pub load_event_delay_finished: bool,
-}
-
-impl LoaderReadiness {
-    fn IsComplete(self) -> bool {
-        self.parser_finished
-            && self.resource_turn_available
-            && self.script_task_available
-            && self.dynamic_scripts_finished
-            && self.image_events_finished
-            && self.load_blocking_images_finished
-            && self.load_event_delay_finished
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoaderEffect {
     /// Opaque client identity. Only Query exposes the completed bitmap.
     ImageDownloadStarted(ImageDownloadId),
     EmbeddedImageRegistered(u64),
     LoadingStarted,
-    URLCommitted(String),
     /// The host must commit the document, then reply with
     /// `LoaderMutation::DocumentCommitted` and call `Advance` again.
     CommitNavigation(LoaderCommitRequest),
@@ -558,7 +529,15 @@ impl LoaderEngine {
     pub fn Apply(&mut self, mutation: LoaderMutation) -> io::Result<Vec<LoaderEffect>> {
         match mutation {
             LoaderMutation::Open { request, budget } => Ok(vec![self.Open(request, budget)?]),
-            LoaderMutation::CommitURL(url) => self.CommitURL(url),
+            LoaderMutation::OpenAbout { request, source } => {
+                if self.document_started || self.pipeline.is_some() {
+                    return Err(io::Error::other("document navigation is already committed"));
+                }
+                self.loader.StartLoadingAbout(&request, source)?;
+                self.budget = DocumentLoadBudget::default();
+                self.lifecycle.SetIsLoading(true);
+                Ok(vec![self.CommitURL(request.url)])
+            }
             LoaderMutation::CommitJavaScriptURL { source, result, credentialless } => {
                 Ok(vec![self.CommitJavaScriptURL(source, &result, credentialless)?])
             }
@@ -584,10 +563,6 @@ impl LoaderEngine {
             }
             LoaderMutation::AdoptDocument => Ok(vec![self.AdoptDocument()?]),
             LoaderMutation::PrepareSuppliedDocument => self.PrepareSuppliedDocument(),
-            LoaderMutation::AdmitSuppliedDocumentRequest(request) => {
-                self.AdmitSuppliedDocumentRequest(&request)?;
-                Ok(Vec::new())
-            }
             LoaderMutation::BeginTaskTurn { milliseconds } => {
                 self.BeginTaskTurn(milliseconds);
                 Ok(Vec::new())
@@ -626,11 +601,6 @@ impl LoaderEngine {
             LoaderUpdate::ParseSuppliedDocument { source, chunk_size, token_budget } => {
                 Ok(vec![self.ParseSuppliedDocument(source, chunk_size, token_budget)?])
             }
-            LoaderUpdate::FinishSuppliedStyleSheets => {
-                self.FinishSuppliedStyleSheets()?;
-                Ok(Vec::new())
-            }
-            LoaderUpdate::FinishSuppliedLoad => Ok(vec![self.FinishSuppliedLoad()]),
         }
     }
 
@@ -675,17 +645,6 @@ impl LoaderEngine {
                 self.stopped = false;
                 self.failure = None;
                 Ok(LoaderEffect::LoadingStarted)
-            }
-            LoaderMutation::CommitURL(url) => {
-                self.loader
-                    .NavigationState()
-                    .CommitNewDocumentInitiatorState();
-                self.loader
-                    .NavigationState()
-                    .SetDocumentNavigationURL(url.clone());
-                self.current_url = url;
-                self.resources.Context().SetDocumentURL(self.current_url.clone());
-                Ok(LoaderEffect::URLCommitted(self.current_url.clone()))
             }
             LoaderMutation::DocumentCommitted(committed) => {
                 let AdvancePhase::AwaitingCommit { url, created } =
@@ -732,19 +691,6 @@ impl LoaderEngine {
                     report,
                 };
                 Ok(LoaderEffect::AwaitingCompletion)
-            }
-            LoaderMutation::UpdateReadiness(readiness) => {
-                if self.lifecycle.IsLoading()
-                    && self.document_started
-                    && self.loader.Status() == DocumentLoaderStatus::kFinished
-                    && readiness.IsComplete()
-                {
-                    self.lifecycle.SetIsLoading(false);
-                    self.stopped = false;
-                    Ok(LoaderEffect::LoadFinished)
-                } else {
-                    Ok(LoaderEffect::AwaitingCompletion)
-                }
             }
             LoaderMutation::Stop => {
                 self.image_downloads = Default::default();
@@ -875,7 +821,7 @@ impl LoaderEngine {
             let Some(response) = self.PollResponse()? else {
                 return Ok(effects);
             };
-            effects.extend(self.CommitURL(response.final_url.clone())?);
+            effects.push(self.CommitURL(response.final_url));
             return Ok(effects);
         }
         if matches!(self.phase, AdvancePhase::Committed { .. }) {
@@ -897,7 +843,7 @@ impl LoaderEngine {
             report,
         } = std::mem::replace(&mut self.phase, AdvancePhase::Running)
         {
-            effects.push(self.CompleteTurn(parser_finished, report)?);
+            effects.push(self.CompleteTurn(parser_finished, report));
             return Ok(effects);
         }
         while self.loader.Status() == DocumentLoaderStatus::kParsing {
@@ -950,7 +896,7 @@ impl LoaderEngine {
         &mut self,
         parser_finished: bool,
         report: LoaderResourceReport,
-    ) -> io::Result<LoaderEffect> {
+    ) -> LoaderEffect {
         let completed = report.completed;
         if let Some(remaining) = self.resource_completion_budget.as_mut() {
             *remaining = remaining.saturating_sub(completed);
@@ -960,40 +906,38 @@ impl LoaderEngine {
                 }
             }
         }
-        let readiness = LoaderReadiness {
-            parser_finished,
-            resource_turn_available: self
-                .resource_completion_budget
-                .is_none_or(|remaining| remaining != 0),
-            script_task_available: self
-                .pipeline
-                .as_ref()
-                .is_none_or(|pipeline| pipeline.HasTaskBudget()),
-            dynamic_scripts_finished: !self
-                .pipeline
-                .as_ref()
-                .is_some_and(|pipeline| pipeline.HasPendingDynamicScripts()),
-            image_events_finished: !report.pending_image_events,
-            load_blocking_images_finished: !report.pending_load_blocking_images,
-            load_event_delay_finished: self.LoadEventDelayCount() == 0,
-        };
-        let completion = self.ApplyOne(LoaderMutation::UpdateReadiness(readiness))?;
-        if completion == LoaderEffect::LoadFinished {
-            let finished_navigation = self.loader.NavigationState();
-            if let Some(pipeline) = self.pipeline.as_mut() {
-                pipeline.ConsumeTaskBudget();
-            }
-            self.FinishLoad();
-            finished_navigation.SetSentDidFinishLoad();
+        if !self.ShouldComplete(parser_finished, &report) {
+            return LoaderEffect::AwaitingCompletion;
         }
-        Ok(completion)
+        self.lifecycle.SetIsLoading(false);
+        let finished_navigation = self.loader.NavigationState();
+        if let Some(pipeline) = self.pipeline.as_mut() {
+            pipeline.ConsumeTaskBudget();
+        }
+        self.FinishLoad();
+        finished_navigation.SetSentDidFinishLoad();
+        LoaderEffect::LoadFinished
     }
 
-    /// Document::LoadEventDelayCount on the committed document.
-    fn LoadEventDelayCount(&self) -> u32 {
-        self.document
-            .as_ref()
-            .map_or(0, |document| document.borrow().GetDocument().LoadEventDelayCount())
+    /// Document::ShouldComplete (document.cc:4392–4398). The host reports
+    /// image completions. Only this engine can combine them with the live
+    /// parser, script queues, document delays and the current task budget.
+    fn ShouldComplete(&self, parser_finished: bool, report: &LoaderResourceReport) -> bool {
+        self.lifecycle.IsLoading()
+            && self.document_started
+            && self.loader.Status() == DocumentLoaderStatus::kFinished
+            && parser_finished
+            && self.resource_completion_budget != Some(0)
+            && !report.pending_image_events
+            && !report.pending_load_blocking_images
+            && self.pipeline.as_ref().is_some_and(|pipeline| {
+                pipeline.HasTaskBudget() && !pipeline.HasPendingDynamicScripts()
+            })
+            && self.document.as_ref().is_some_and(|document| {
+                let owner = document.borrow();
+                let document = owner.GetDocument();
+                document.LoadEventDelayCount() == 0 && !document.HasPendingJavaScriptUrls()
+            })
     }
 
     /// Document::ImplicitClose: run the script-visible load event, then mark
@@ -1115,19 +1059,8 @@ impl LoaderEngine {
         Ok(())
     }
 
-    /// Admit navigation identity even when the embedding supplies the body.
-    /// Call before CommitURL, which exposes the new Window's HistoryItem.
-    pub(crate) fn AdmitSuppliedDocumentRequest(&mut self, request: &URLRequest) -> io::Result<()> {
-        if self.document_started || self.pipeline.is_some() {
-            return Err(io::Error::other("document navigation is already committed"));
-        }
-        self.loader.AdmitSuppliedDocumentRequest(request)
-    }
-
-    /// Parse caller-supplied complete source through the same resident parser
-    /// and script scheduler used by network navigation.
-    /// The document must already be committed: through `CommitURL` for a
-    /// navigation, or `PrepareSuppliedDocument` otherwise.
+    /// Parse an embedding-supplied body after PrepareSuppliedDocument.
+    /// Frame navigations feed their local or network response through Pump.
     pub(crate) fn ParseSuppliedDocument(
         &mut self,
         source: &str,
@@ -1154,31 +1087,13 @@ impl LoaderEngine {
         // A supplied body is parsed and completed inside this one call
         // (ScriptScheduler::ParseDocumentWithLoader polls completion in a
         // loop), so it runs as one blocking turn. A one-task budget here is
-        // spent by the first readiness step, and no later turn ever begins
-        // inside the loop: an about:srcdoc frame then spins forever.
+        // spent by the first readiness step and no later turn ever begins
+        // inside the loop. Frame navigations use the bounded stream instead.
         let pipeline = self.pipeline.as_mut().expect("document pipeline installed");
         pipeline.BeginTaskTurn(false);
         pipeline.ParseSuppliedDocument(&mut *self.loader, source, chunk_size, token_budget)?;
         self.document_started = true;
         Ok(LoaderEffect::DocumentStarted)
-    }
-
-    pub(crate) fn FinishSuppliedStyleSheets(&mut self) -> io::Result<()> {
-        let pipeline = self.pipeline.as_mut().expect("document pipeline installed");
-        pipeline.FinishSuppliedStyleSheets()
-    }
-
-    /// Run the supplied document's load event. Returns `LoadFinished` for
-    /// the host to notify its client.
-    pub(crate) fn FinishSuppliedLoad(&mut self) -> LoaderEffect {
-        let finished_navigation = self.loader.NavigationState();
-        if let Some(pipeline) = self.pipeline.as_mut() {
-            pipeline.ConsumeTaskBudget();
-        }
-        assert!(self.pipeline.is_some(), "document pipeline installed");
-        self.FinishLoad();
-        finished_navigation.SetSentDidFinishLoad();
-        LoaderEffect::LoadFinished
     }
 
     /// Polling commits the final response URL into this navigation context. Page
@@ -1187,12 +1102,15 @@ impl LoaderEngine {
         self.loader.PollResponse()
     }
 
-    /// Commit the navigation URL and ask the host to commit the document.
-    /// Returns `[URLCommitted, CommitNavigation]`; the host replies with
-    /// `LoaderMutation::DocumentCommitted`.
-    pub(crate) fn CommitURL(&mut self, url: String) -> io::Result<Vec<LoaderEffect>> {
-        let committed = self.ApplyOne(LoaderMutation::CommitURL(url.clone()))?;
-        Ok(vec![committed, self.RequestCommit(url, LoaderCommitReason::Navigation)])
+    /// The response selects the URL. Publish it to the two owners before
+    /// asking the host to install the Document and Window.
+    fn CommitURL(&mut self, url: String) -> LoaderEffect {
+        let navigation = self.loader.NavigationState();
+        navigation.CommitNewDocumentInitiatorState();
+        navigation.SetDocumentNavigationURL(url.clone());
+        self.current_url = url.clone();
+        self.resources.Context().SetDocumentURL(url.clone());
+        self.RequestCommit(url, LoaderCommitReason::Navigation)
     }
 
     fn BindModuleWake(&self) {

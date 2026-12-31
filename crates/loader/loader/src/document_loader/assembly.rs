@@ -66,7 +66,9 @@ pub trait IDocumentLoaderEngine: DocumentParserDriver + 'static {
     fn BindRequiredDocumentPolicy(&mut self, policy: Rc<DocumentPolicyFeatureState>);
     fn EnableDiagnosticReadAhead(&mut self, scripting: bool);
     fn SetWakeCallback(&mut self, callback: URLWakeCallback);
-    fn AdmitSuppliedDocumentRequest(&mut self, request: &URLRequest) -> io::Result<()>;
+    /// Admit the request and prepare the local HTML response. Like a
+    /// transport response it is ready for BeginParsing at commit.
+    fn StartLoadingAbout(&mut self, request: &URLRequest, source: String) -> io::Result<()>;
     fn StartLoading(&mut self, request: &URLRequest) -> io::Result<()>;
     fn PollResponse(&mut self) -> io::Result<Option<URLResponseHead>>;
     fn BodyProgress(&self) -> f64;
@@ -163,8 +165,8 @@ impl IDocumentLoaderEngine for DocumentLoader {
     fn SetWakeCallback(&mut self, callback: URLWakeCallback) {
         self.SetWakeCallback(callback)
     }
-    fn AdmitSuppliedDocumentRequest(&mut self, request: &URLRequest) -> io::Result<()> {
-        self.AdmitSuppliedDocumentRequest(request)
+    fn StartLoadingAbout(&mut self, request: &URLRequest, source: String) -> io::Result<()> {
+        self.StartLoadingAbout(request, source)
     }
     fn StartLoading(&mut self, request: &URLRequest) -> io::Result<()> {
         self.StartLoading(request)

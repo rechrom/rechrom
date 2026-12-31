@@ -376,7 +376,8 @@ fn navigation_reaches_child_frames() {
         drop(child_engine);
         assert_eq!(main.initialized.get(), 0);
         assert_eq!(child_log.initialized.get(), 1);
-        assert_eq!(child_log.supplied.get(), 1);
+        assert_eq!(child_log.supplied.get(), 0);
+        assert!(child_log.resource_replies.get() > 0);
         assert_eq!(child_log.opens.get(), 0);
         assert_eq!(child_log.starts.get(), 0);
         assert_eq!(loader.fetches.streams.borrow().len(), 1);
@@ -386,7 +387,7 @@ fn navigation_reaches_child_frames() {
         assert!(!std::sync::Arc::ptr_eq(&main_context, &child_context));
         assert!(!child_context.load(std::sync::atomic::Ordering::Acquire));
         assert_eq!(child_log.replacements.get(), 1);
-        assert_eq!(child_log.supplied_bytes.get(), "<title>child</title>".len());
+        assert_eq!(&*child_log.about_bodies.borrow(), &["<title>child</title>"]);
         assert!(child_log.pumps.get() > 0);
         let pumps = main.pumps.get();
         let replacements = main.replacements.get();

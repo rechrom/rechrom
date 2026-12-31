@@ -599,7 +599,10 @@ impl FrameLoader {
                     LoaderEffect::CommitNavigation(request) => {
                         let committed = self.CommitDocument(request, synchronous_owner)?;
                         self.Apply(LoaderMutation::DocumentCommitted(committed))?;
-                        resume = true;
+                        // A synchronous about: commit precedes BeginTaskTurn.
+                        // Its parser runs in that turn's Advance, once the
+                        // resource and script budgets have been installed.
+                        resume = synchronous_owner.is_none();
                     }
                     LoaderEffect::UpdateDocumentResources {
                         allowance,
@@ -712,8 +715,7 @@ impl FrameLoader {
         request: URLRequest,
         owner: Option<&ProvisionalFrameOwner>,
     ) -> io::Result<()> {
-        let url = request.url.clone();
-        let Some(owner) = owner.filter(|_| url.starts_with("about:")) else {
+        let Some(owner) = owner.filter(|_| request.url.starts_with("about:")) else {
             self.Apply(LoaderMutation::Open {
                 request,
                 budget: DocumentLoadBudget::default(),
@@ -728,19 +730,10 @@ impl FrameLoader {
                 .upgrade()
                 .ok_or_else(|| io::Error::other("detached owner Document"))?;
             let parent = parent.borrow();
-            AboutDocumentSource(&url, parent.GetDocument(), owner.navigation.owner)?
+            AboutDocumentSource(&request.url, parent.GetDocument(), owner.navigation.owner)?
         };
-        self.Apply(LoaderMutation::AdmitSuppliedDocumentRequest(request))?;
-        let committed = self.Apply(LoaderMutation::CommitURL(url))?;
-        self.RouteEffects(committed, Some(&owner.navigation))?;
-        self.Update(LoaderUpdate::ParseSuppliedDocument {
-            source: &source,
-            chunk_size: 4096,
-            token_budget: 4096,
-        })?;
-        self.Update(LoaderUpdate::FinishSuppliedStyleSheets)?;
-        let finished = self.Update(LoaderUpdate::FinishSuppliedLoad)?;
-        self.RouteEffects(finished, None)
+        let effects = self.Apply(LoaderMutation::OpenAbout { request, source })?;
+        self.RouteEffects(effects, Some(&owner.navigation))
     }
 
     fn OpenRequest(&self, request: URLRequest, budget: DocumentLoadBudget) -> io::Result<()> {

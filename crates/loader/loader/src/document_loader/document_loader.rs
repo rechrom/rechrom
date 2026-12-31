@@ -76,10 +76,17 @@ pub struct InitialScrollState {
     pub was_scrolled_by_user: std::cell::Cell<bool>,
     pub did_restore_from_history: std::cell::Cell<bool>,
 }
+/// A resident HTML body has no response endpoint. Only a JavaScript
+/// replacement forces synchronous parsing and preserves the old policies.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StaticResponseKind {
+    About,
+    JavaScriptURL,
+}
+
 pub struct DocumentLoader {
     document_policy: crate::document_loader::document_policy::DocumentPolicyLoader,
-    is_javascript_url_commit: bool,
-    is_initial_frame_document: bool,
+    static_response: Option<StaticResponseKind>,
     navigation_state: Rc<crate::document_loader::DocumentLoaderNavigationState>,
     resources: Rc<dyn IResourceFetchEngine>,
     stream: Option<Box<dyn URLStreamOperation>>,
@@ -110,21 +117,11 @@ impl DocumentLoader {
             return Err(io::Error::other("initial document requires an idle loader"));
         }
         self.BindRequiredDocumentPolicy(policy);
-        self.is_initial_frame_document = true;
         self.navigation_state
             .SetLoadType(navigation_history::FrameLoadType::Standard);
         self.navigation_state
             .SetNavigationType(navigation_history::WebNavigationType::Other);
-        self.response = Some(URLResponseHead {
-            final_url: String::new(),
-            mime_type: "text/html".into(),
-            text_encoding: "UTF-8".into(),
-            ..Default::default()
-        });
-        self.stream = Some(Box::new(
-            crate::document_loader::navigation::StaticDataNavigationBodyLoader::new(std::sync::Arc::from([])),
-        ));
-        self.status = DocumentLoaderStatus::kResponseReady;
+        self.SetStaticResponse(StaticResponseKind::About, URLResponseHead::default(), [].into());
         // ScriptForbiddenScope: no document observers or script execution.
         struct InitialEmptyDocumentHost;
         impl HTMLParserHost for InitialEmptyDocumentHost {
@@ -183,8 +180,7 @@ impl DocumentLoader {
     ) -> Self {
         Self {
             document_policy: Default::default(),
-            is_javascript_url_commit: false,
-            is_initial_frame_document: false,
+            static_response: None,
             navigation_state,
             resources,
             stream: None,
@@ -234,22 +230,33 @@ impl DocumentLoader {
     ) -> Self {
         let mut loader = Self::WithNavigation(resources, parser_engine, commit.NavigationState());
         loader.requested_url = loader.navigation_state.URL();
-        loader.response = Some(URLResponseHead {
-            final_url: loader.requested_url.clone(),
-            status_code: commit.ClonedHttpStatus(),
-            mime_type: "text/html".into(),
-            text_encoding: "UTF-8".into(),
-            request_referrer: Some(commit.Referrer()),
-            ..Default::default()
-        });
-        loader.stream = Some(Box::new(
-            crate::document_loader::navigation::StaticDataNavigationBodyLoader::new(commit.Body()),
-        ));
-        loader.status = DocumentLoaderStatus::kResponseReady;
-        loader.is_javascript_url_commit = true;
+        loader.SetStaticResponse(
+            StaticResponseKind::JavaScriptURL,
+            URLResponseHead {
+                final_url: loader.requested_url.clone(),
+                status_code: commit.ClonedHttpStatus(),
+                request_referrer: Some(commit.Referrer()),
+                ..Default::default()
+            },
+            commit.Body(),
+        );
         loader.navigation_state.SetProvisional();
         loader.navigation_state.LoadTiming().MarkNavigationStart();
         loader
+    }
+    fn SetStaticResponse(
+        &mut self,
+        kind: StaticResponseKind,
+        mut head: URLResponseHead,
+        bytes: std::sync::Arc<[u8]>,
+    ) {
+        use crate::document_loader::navigation::StaticDataNavigationBodyLoader;
+        head.mime_type = "text/html".into();
+        head.text_encoding = "UTF-8".into();
+        self.static_response = Some(kind);
+        self.response = Some(head);
+        self.stream = Some(Box::new(StaticDataNavigationBodyLoader::new(bytes)));
+        self.status = DocumentLoaderStatus::kResponseReady;
     }
     pub fn NavigationState(&self) -> Rc<crate::document_loader::DocumentLoaderNavigationState> {
         self.navigation_state.clone()
@@ -264,7 +271,7 @@ impl DocumentLoader {
         self.navigation_state.InitialScrollState()
     }
     pub fn ForcesSynchronousParsing(&self) -> bool {
-        self.is_javascript_url_commit
+        self.static_response == Some(StaticResponseKind::JavaScriptURL)
     }
     pub fn IsWaitingForParserBlockingScript(&self) -> bool {
         self.parser
@@ -305,10 +312,9 @@ impl DocumentLoader {
             stream.SetWakeCallback(callback);
         }
     }
-    /// Static/about/srcdoc responses still admit the original navigation
-    /// request before Window initialization. They bypass transport, not the
-    /// DocumentLoader's history and structured-state ownership contract.
-    pub fn AdmitSuppliedDocumentRequest(&mut self, request: &URLRequest) -> io::Result<()> {
+    /// The original request supplies the navigation identity, history
+    /// and structured state before a transport or local response is opened.
+    fn AdmitNavigationRequest(&mut self, request: &URLRequest) -> io::Result<()> {
         if self.status != DocumentLoaderStatus::kIdle {
             return Err(io::Error::other("document loading has already started"));
         }
@@ -342,8 +348,25 @@ impl DocumentLoader {
         self.requested_url = request.url.clone();
         Ok(())
     }
+    /// RenderFrameImpl::CommitNavigationWithParams (render_frame_impl.cc:
+    /// 3004–3008) supplies srcdoc as a static UTF-8 response. Other about:
+    /// URLs use InitializeEmptyResponse (document_loader.cc:2080–2102).
+    /// Both allow deferred parsing (document_loader.cc:3518–3528).
+    pub(super) fn StartLoadingAbout(&mut self, request: &URLRequest, source: String) -> io::Result<()> {
+        if !request.url.starts_with("about:") {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "expected an about: URL"));
+        }
+        self.AdmitNavigationRequest(request)?;
+        self.SetStaticResponse(
+            StaticResponseKind::About,
+            URLResponseHead { final_url: request.url.clone(), ..Default::default() },
+            source.into_bytes().into(),
+        );
+        Ok(())
+    }
+
     pub fn StartLoading(&mut self, request: &URLRequest) -> io::Result<()> {
-        self.AdmitSuppliedDocumentRequest(request)?;
+        self.AdmitNavigationRequest(request)?;
         let mut request = request.clone();
         request.destination = RequestDestination::kDocument;
         // StartStream synchronously enters URLLoader. Share the navigation
@@ -451,7 +474,7 @@ impl DocumentLoader {
         // DocumentLoader.cc3144-3172: JavaScript documents inherit the
         // previous Window's policies during installation. Parsing must not
         // replace them with the empty static response's header policies.
-        if !self.is_javascript_url_commit {
+        if self.static_response != Some(StaticResponseKind::JavaScriptURL) {
             if let Some(head) = &self.response {
                 // DocumentLoader.cc2312-2322. Only the first language is used,
                 // stripped with HTML-space semantics; an empty value does not set
@@ -465,7 +488,7 @@ impl DocumentLoader {
                 if !language.is_empty() {
                     document.SetContentLanguage(&language.encode_utf16().collect::<Vec<_>>());
                 }
-                if !self.is_initial_frame_document {
+                if self.static_response.is_none() {
                     document.SetResponseAddressSpace(head.response_address_space);
                 }
                 document.AddResponseContentSecurityPolicies(
@@ -549,7 +572,7 @@ impl DocumentLoader {
             engine.CreateParser(document)
         } else {
             // DocumentLoader::StartLoadingResponse, document_loader.cc:3519–3523.
-            let policy = if self.is_javascript_url_commit {
+            let policy = if self.ForcesSynchronousParsing() {
                 ParserSynchronizationPolicy::ForceSynchronousParsing
             } else {
                 ParserSynchronizationPolicy::AllowDeferredParsing
@@ -608,7 +631,7 @@ impl DocumentLoader {
         let mut trace = browser_tracing::span("loading", "DocumentLoader.Pump");
         let mut body_bytes = 0usize;
         let budget = budget.into();
-        let budget = if self.is_javascript_url_commit {
+        let budget = if self.ForcesSynchronousParsing() {
             DocumentLoadBudget {
                 body_bytes: usize::MAX,
                 parser_tokens: usize::MAX,
@@ -650,7 +673,7 @@ impl DocumentLoader {
                 }
             }
         }
-        let room = if self.is_javascript_url_commit {
+        let room = if self.ForcesSynchronousParsing() {
             usize::MAX
         } else {
             MAX_BUFFERED_INPUT_CHARACTERS

@@ -361,18 +361,6 @@ impl loader::ScriptHost for DocumentPipeline {
         }
     }
 
-    fn FinishSuppliedStyleSheets(&mut self) -> io::Result<()> {
-        match self {
-            Self::Script { scheduler, window } => {
-                run_script_step(window, |runtime, realm, client| {
-                    scheduler.FinishStyleSheets(None, runtime, realm, client)
-                })
-            }
-            Self::Resource(parser, client) => parser.FinishStyleSheets(&mut *client.borrow_mut()),
-            Self::HTML(..) => Ok(()),
-        }
-    }
-
     fn DispatchLoadEvent(&mut self) {
         if let Self::Script { scheduler, window } = self {
             if let Some(window) = window.upgrade().filter(|host| host.IsCurrent()) {

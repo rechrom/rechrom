@@ -71,9 +71,6 @@ impl DocumentParserDriver for ObservedDocument {
         self.inner.BeginParsing(document, host)
     }
     fn Append(&mut self, text: &str) -> io::Result<()> {
-        self.calls
-            .supplied_bytes
-            .set(self.calls.supplied_bytes.get() + text.len());
         self.inner.Append(text)
     }
     fn FinishInput(&mut self) -> io::Result<()> {
@@ -141,8 +138,9 @@ impl IDocumentLoaderEngine for ObservedDocument {
     fn SetWakeCallback(&mut self, callback: URLWakeCallback) {
         self.inner.SetWakeCallback(callback)
     }
-    fn AdmitSuppliedDocumentRequest(&mut self, request: &URLRequest) -> io::Result<()> {
-        self.inner.AdmitSuppliedDocumentRequest(request)
+    fn StartLoadingAbout(&mut self, request: &URLRequest, source: String) -> io::Result<()> {
+        self.calls.about_bodies.borrow_mut().push(source.clone());
+        self.inner.StartLoadingAbout(request, source)
     }
     fn StartLoading(&mut self, request: &URLRequest) -> io::Result<()> {
         self.calls.starts.set(self.calls.starts.get() + 1);

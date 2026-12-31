@@ -25,7 +25,7 @@ pub(super) struct Calls {
     pub pumps: Cell<usize>,
     pub parsers: RefCell<Vec<dom::Node>>,
     pub reject_parser: Cell<bool>,
-    pub supplied_bytes: Cell<usize>,
+    pub about_bodies: RefCell<Vec<String>>,
     pub document_dropped: Cell<bool>,
     pub reject_open: Cell<bool>,
     pub stop_during_update: Cell<bool>,
@@ -157,7 +157,6 @@ impl ILoaderEngine for ObservedEngine {
             LoaderUpdate::ParseSuppliedDocument { .. } => {
                 calls.supplied.set(calls.supplied.get() + 1)
             }
-            _ => {}
         }
         self.inner.Update(update)
     }

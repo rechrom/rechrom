@@ -316,7 +316,7 @@ impl DocumentResourceFetcher {
     }
     /// The request context a child navigation uses before its Document
     /// commits. Like the main frame's provisional loader it has no document
-    /// URL yet; commit installs the URL (LoaderMutation::CommitURL).
+    /// URL yet. LoaderEngine::CommitURL installs the response URL.
     pub fn ChildNavigationFetcher(&self) -> Rc<dyn IResourceFetchEngine> {
         self.engine.ForDocument(String::new())
     }
