@@ -1,0 +1,10 @@
+[package]
+name = "document_animation"
+description = "Apply animation samples and enqueue CSS events on the live document"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+animation_events = { path = "../animation_events" }
+animation = { path = "../../../../animation" }
+dom = { path = "../../../../dom/dom" }

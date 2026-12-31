@@ -8,7 +8,12 @@ use font_engine::description::FontFaceCatalog;
 use layout::values::{FrameEnvironment, OverscrollType, Size, ViewportGeometry};
 use layout::values::{ControlThemeMetrics, IntSize, ScrollbarThemeMetrics};
 use layout::LayoutRegistry;
-pub use document::{engine::IDocumentEngine, DocumentEngine};
+pub use document::{
+    CSSAnimationEventEngine, DocumentAnimationEngine, DocumentComponents, DocumentEngine,
+    DocumentMutationEngine, DocumentScrollEngine, ICSSAnimationEventEngine, IDocumentAnimationEngine,
+    IDocumentEngine, IDocumentMutationEngine, IDocumentScrollEngine, IMarkupParserEngine,
+    IScrollEventEngine, MarkupParserEngine, ScrollEventEngine,
+};
 pub use loader::fetch::{default_resource_fetch_engine, IResourceFetchEngine, ResourceFetchContext};
 pub use loader::{
     default_document_loader_engine, default_loader_engine, document_loader_with_parser,

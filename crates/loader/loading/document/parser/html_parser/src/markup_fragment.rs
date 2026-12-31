@@ -231,6 +231,30 @@ pub fn CreateFragmentFromMarkupWithContextAndHost(
     Ok(Some(fragment))
 }
 
+/// Parse a DOM mutation in its destination arena. Return the insertion
+/// target and fragment, or the new document twice for DOMParser.
+// Kept: the embedding selects the parser independently of navigation parsing.
+pub trait IMarkupParserEngine {
+    fn Parse(
+        &self,
+        document: &mut PersistentDocument,
+        mutation: &DOMMutation,
+    ) -> Result<(usize, usize), DOMMutationError>;
+}
+
+#[derive(Default)]
+pub struct MarkupParserEngine;
+
+impl IMarkupParserEngine for MarkupParserEngine {
+    fn Parse(
+        &self,
+        document: &mut PersistentDocument,
+        mutation: &DOMMutation,
+    ) -> Result<(usize, usize), DOMMutationError> {
+        ParseInnerHTMLFragment(document, mutation)
+    }
+}
+
 /// The innerHTML fragment parser lent to `dom::document_mutation`'s
 /// `ApplyDOMMutation` (and `tree_mutation::ApplyMutation`) for
 /// `kSetInnerHTML`; returns the insertion target and the parsed fragment.

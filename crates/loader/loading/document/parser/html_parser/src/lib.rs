@@ -5,6 +5,7 @@ pub use document_parser;
 pub mod dom_parser;
 pub mod link_style;
 pub mod markup_fragment;
+pub use markup_fragment::{IMarkupParserEngine, MarkupParserEngine};
 
 pub use html::{
     diagnostics as diagnostic_scanner, document as html_parser, parser, preload as preload_scanner,

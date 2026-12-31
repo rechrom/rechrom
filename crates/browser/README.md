@@ -174,7 +174,7 @@ borrows of shared engines before calling Page methods.
 
 #### Page engine tree
 
-The two assembly values group live instances by lifetime. The seven engine
+The two assembly values group live instances by lifetime. The engine
 rows give the contract and owner files relative to `crates/`. The public
 `StyleEngine` name refers to `DocumentStyleEngine`. The browser owns the
 compositor interface because it includes the local widget and borrowed
@@ -185,7 +185,13 @@ for the frame, document loader, parser, fetch, decode and transport slots.
 | --- | --- | --- | --- |
 | `PageRendering` | `—` | `browser/browser/src/page/page_rendering.rs` | `PageRendering` |
 | `├─ DocumentEngines` | `—` | `browser/browser/src/page/document_engines.rs` | `DocumentEngines` |
-| `│  ├─ IDocumentEngine` | `browser/document/src/page_document.rs` | `browser/document/src/lib.rs` | `DocumentEngine` |
+| `│  ├─ IDocumentEngine` | `browser/document/document_contracts/src/lib.rs` | `browser/document/document/src/owner.rs` | `DocumentEngine` |
+| `│  │  ├─ IDocumentMutationEngine` | `browser/document/document_mutations/src/lib.rs` | `browser/document/document_mutations/src/lib.rs` | `DocumentMutationEngine` |
+| `│  │  │  └─ IMarkupParserEngine` | `loader/loading/document/parser/html_parser/src/markup_fragment.rs` | `loader/loading/document/parser/html_parser/src/markup_fragment.rs` | `MarkupParserEngine` |
+| `│  │  ├─ IDocumentAnimationEngine` | `browser/document/animation/document_animation/src/lib.rs` | `browser/document/animation/document_animation/src/lib.rs` | `DocumentAnimationEngine` |
+| `│  │  │  └─ ICSSAnimationEventEngine` | `browser/document/animation/animation_events/src/lib.rs` | `browser/document/animation/animation_events/src/lib.rs` | `CSSAnimationEventEngine` |
+| `│  │  └─ IDocumentScrollEngine` | `browser/document/scroll/document_scroll/src/lib.rs` | `browser/document/scroll/document_scroll/src/lib.rs` | `DocumentScrollEngine` |
+| `│  │     └─ IScrollEventEngine` | `browser/document/scroll/scroll_events/src/lib.rs` | `browser/document/scroll/scroll_events/src/lib.rs` | `ScrollEventEngine` |
 | `│  ├─ IStyleEngine` | `style/style/src/engine.rs` | `style/style/src/engine.rs` | `DocumentStyleEngine` |
 | `│  └─ ILayoutEngine` | `layout/layout/src/engine_lifecycle.rs` | `layout/layout/src/engine.rs` | `LayoutEngine` |
 | `├─ IPageLoaderEngine` | `loader/page_contracts/src/lib.rs` | `loader/page/src/browser.rs` | `BrowserLoader` |
@@ -221,6 +227,132 @@ let rendering = PageRendering::new(
 );
 ```
 
+#### Document services
+
+Use [DocumentEngine](document/document/src/owner.rs) to keep the frame's DOM
+and replace one service. Pass the same arena to the style engine. An
+empty document with the default services is `DocumentEngine::default()`.
+For an existing DOM, pass its `Rc<RefCell<DOM>>` to `new` in place of the
+former `FromHandle` or `FromDOM` constructors. Import `IDocumentEngine` for
+document operations on a concrete owner. Custom document owners must
+implement `AppendStyleSheetTo` for a document already borrowed by the
+parser. The default `AppendStyleSheet` calls the same method for ordinary
+updates.
+
+```rust
+use browser::{
+    DocumentComponents, DocumentEngine, DocumentEngines, DocumentMutationEngine,
+    IMarkupParserEngine, MarkupParserEngine,
+};
+use std::{cell::RefCell, rc::Rc};
+
+fn navigation_document(parser: Box<dyn IMarkupParserEngine>) -> DocumentEngines {
+    let components = DocumentComponents {
+        mutations: Rc::new(DocumentMutationEngine::new(parser)),
+        ..DocumentComponents::default()
+    };
+    let arena = Rc::new(RefCell::new(dom::DOM::new()));
+    let document = Rc::new(DocumentEngine::new(arena, components));
+    DocumentEngines::new(document, None, None)
+}
+
+let initial = navigation_document(Box::new(MarkupParserEngine));
+assert!(!initial.document.HasRenderableRoot());
+```
+
+The [document package group](document/) has seven Cargo packages. Each
+package exposes its API from `src/lib.rs`.
+
+| Package | Direct selection or dependency | What the caller receives |
+| --- | --- | --- |
+| [document](document/document/Cargo.toml) | All three services below and the shared contract | The live arena, viewport changes, event ordering, lifecycle scheduling and invalidation |
+| [document_mutations](document/document_mutations/src/lib.rs) | [html_parser](../loader/loading/document/parser/html_parser/src/markup_fragment.rs) | DOM and stylesheet effects, including resource requests and parse errors |
+| [document_animation](document/animation/document_animation/src/lib.rs) | [animation_events](document/animation/animation_events/src/lib.rs) | Style samples, live target filtering and ordered event delivery |
+| [animation_events](document/animation/animation_events/Cargo.toml) | `animation`, `dom` | A transition or animation event record for the target |
+| [document_scroll](document/scroll/document_scroll/src/lib.rs) | [scroll_events](document/scroll/scroll_events/src/lib.rs), `document_contracts` | Independently drained event targets and coalesced paint updates with their original offsets |
+| [scroll_events](document/scroll/scroll_events/Cargo.toml) | `dom` | Viewport targeting and one event per target per frame |
+| [document_contracts](document/document_contracts/src/lib.rs) | Shared DOM, animation and layout types | The frame and Window interface, also used directly by `script_runner` |
+
+The three branches accept their own children. Use the same constructors
+for a custom parser, CSS event delegate or scroll event policy.
+
+```rust
+use browser::{
+    DocumentAnimationEngine, DocumentComponents, DocumentMutationEngine, DocumentScrollEngine,
+    ICSSAnimationEventEngine, IMarkupParserEngine, IScrollEventEngine,
+};
+use std::rc::Rc;
+
+fn components(
+    parser: Box<dyn IMarkupParserEngine>,
+    css_events: Box<dyn ICSSAnimationEventEngine>,
+    scroll_events: Rc<dyn IScrollEventEngine>,
+) -> DocumentComponents {
+    DocumentComponents {
+        mutations: Rc::new(DocumentMutationEngine::new(parser)),
+        animation: Rc::new(DocumentAnimationEngine::new(css_events)),
+        scroll: Box::new(DocumentScrollEngine::new(scroll_events)),
+    }
+}
+```
+
+Main-frame commits and child frames adopt the loader's arena through
+`for_document`. The mutation and animation services are shared. A fresh
+scroll engine owns each document's queues. An unchanged main-thread offset
+queues nothing. A compositor acknowledgement still reaches the paint
+update queue. Draining events leaves that batch intact.
+
+The markup parser receives the destination document when DOM needs a
+fragment or a detached DOMParser document. Navigation parsing belongs to
+Loader. A streaming stylesheet reaches `IDocumentEngine::AppendStyleSheetTo`
+with the parser's existing mutable borrow. The
+[Page tests](browser/src/page/layout_output_tests/document_assembly.rs)
+exercise substitution, failure before child removal, frame isolation and
+service release.
+
+#### Isolated document links
+
+The size probe exports `create`, `ready` and `destroy` for an
+`Rc<dyn IDocumentEngine>`, plus WASI startup and shared memory. It takes
+a live DOM handle and any external services from the caller. The baseline
+uses the old document source with the same shared dependencies.
+Its interface had 20 methods. Every current link retains all 21, including
+`AppendStyleSheetTo` for the parser's existing borrow.
+
+Replacing just one leaf removes its default implementation and keeps its
+parent in the link map. Supplying all three services removes all six
+implementations. The base still handles frame adoption, viewport changes,
+scroll markers and lifecycle invalidation.
+
+| Document composition | Raw bytes | Optimized bytes | Brotli bytes |
+| --- | ---: | ---: | ---: |
+| Defaults at `ce9b5fa8b` | 3,851,067 | 2,771,191 | 754,687 |
+| Current defaults | 3,856,021 | 2,775,163 | 756,484 |
+| External markup parser only | 3,173,114 | 2,240,697 | 617,670 |
+| External CSS event delegate only | 3,855,803 | 2,774,960 | 756,467 |
+| External scroll event policy only | 3,855,535 | 2,774,739 | 756,087 |
+| Built-in mutations and parser only | 3,786,456 | 2,724,787 | 745,362 |
+| Built-in animation only | 628,159 | 406,505 | 99,839 |
+| Built-in scroll only | 533,484 | 307,884 | 70,686 |
+| All services external | 525,848 | 303,726 | 70,108 |
+
+With all defaults, the changes were +4,954 raw bytes,
++3,972 optimized bytes and +1,797 Brotli bytes.
+These are individual links. Compression can vary with symbol placement.
+
+Rust 1.98.0 targeted `wasm32-wasip1-threads` with the WASI reactor,
+a 16 MiB stack, 16 codegen units, LTO off, panic abort, tail calls,
+stripped symbols and compressed relocations.
+The probe, document packages and `html_parser` used opt-level 1. Shared
+dependencies used opt-level 0. Binaryen 134 ran
+`wasm-opt -Oz --strip-debug --strip-producers`, followed by Brotli quality
+11 on the optimized output. Sizes exclude the caller and external services.
+
+Separate Wasm execution probes ran two document replacements each in
+Node 24.22.3 with the default parser and a parser returning a distinct
+error. Both checked arena identity, the mutation result, scroll event
+coalescing and release. Full browser size and performance remain unmeasured.
+
 #### Instance lifetimes
 
 | Field | Instance and lifetime |
@@ -246,6 +378,12 @@ The names below refer to the public exports of `browser`.
 | `IDocumentLoaderEngine` | `default_document_loader_engine(fetcher)` returns a boxed instance |
 | `IResourceFetchEngine` | `page_resource_fetch_engine()` for initial Page binding or `default_resource_fetch_engine(context)` for a standalone document |
 | `IDocumentEngine` | `DocumentEngine` |
+| `IDocumentMutationEngine` | `DocumentMutationEngine` |
+| `IMarkupParserEngine` | `MarkupParserEngine` |
+| `IDocumentAnimationEngine` | `DocumentAnimationEngine` |
+| `ICSSAnimationEventEngine` | `CSSAnimationEventEngine` |
+| `IDocumentScrollEngine` | `DocumentScrollEngine` |
+| `IScrollEventEngine` | `ScrollEventEngine` |
 | `IStyleEngine` | `StyleEngine` |
 | `IStyleSheetEngine` | `StyleSheetEngine` |
 | `IActiveStyleSheetsEngine` | `ActiveStyleSheetsEngine` |
@@ -912,7 +1050,7 @@ assert_eq!(document.borrow().GetDocument().Title(), "Example");
 
 let context = browser::BrowserContext::with_script_provider(None);
 use std::{cell::RefCell, rc::Rc};
-let document = Rc::new(browser::DocumentEngine::new());
+let document = Rc::new(browser::DocumentEngine::default());
 let style = browser::StyleEngine::new(&document.borrow(), Default::default());
 let layout = browser::LayoutEngine::new(&browser::CreateLayoutRegistry());
 let rendering = browser::PageRendering::new(
@@ -971,7 +1109,7 @@ let fonts = browser::FontServices::new(
     None,
 );
 let context = browser::BrowserContext::new(None, browser::ContextOptions::new(fonts.into()));
-let document = Rc::new(browser::DocumentEngine::new());
+let document = Rc::new(browser::DocumentEngine::default());
 let style = browser::StyleEngine::new(
     &document.borrow(),
     browser::StyleComponents {
@@ -1095,7 +1233,7 @@ compositor and layer tree commit path at link time.
 ```rust
 let context = browser::BrowserContext::with_script_provider(None);
 use std::{cell::RefCell, rc::Rc};
-let document = Rc::new(browser::DocumentEngine::new());
+let document = Rc::new(browser::DocumentEngine::default());
 let style = browser::StyleEngine::new(&document.borrow(), Default::default());
 let layout = browser::LayoutEngine::new(&browser::CreateLayoutRegistry());
 let paint = browser::PaintEngine::default();
@@ -1197,7 +1335,7 @@ let paint = paint::PaintEngine::new(
     painters,
 );
 use std::{cell::RefCell, rc::Rc};
-let document = Rc::new(browser::DocumentEngine::new());
+let document = Rc::new(browser::DocumentEngine::default());
 let style = browser::StyleEngine::new(&document.borrow(), Default::default());
 let layout = browser::LayoutEngine::new(&layout);
 let rendering = browser::PageRendering::new(
@@ -1867,7 +2005,7 @@ selection, focus and layout-task rows.
 | interaction_services.rs:872 `ApplyInteractionStateMutation` (called 304, 770) | second copy of the same arm for the interaction frame owner: writes state, bindings, `StyleStateMut().impact.paint`, `styles_resolved`, `dirty` | same | same setters; delete this copy | same |
 | interaction_services.rs:298 InteractionOutput::DocumentMutation | `dom_mutation::ApplyDOMTreeMutation` + `styles_resolved=false`, `dirty=true` | same as DOM | DOM method | from DOM method |
 | page.rs:614 `DidPumpParser` | `InvalidateLayoutOutput`, `InvalidateStyle`, drains attribute + popup lifecycle | HTMLDocumentParser appends nodes; each insertion marks its own style | parser's DOM insertions return invalidation; attribute/popup drains are DOM's own post-insertion steps | `style`+resources, `layout` |
-| page.rs:640 `DidApplyStyleSheet`, 2889 `SetStyleSheetReceiver` | `InvalidateStylePreservingGeometry`; receiver appends to the parser-lent Document then sets `layout_revision`, `styles_resolved`, resource dirty, `dirty` | StyleEngine::AddPendingBlockingSheet / SetNeedsActiveStyleUpdate | `DocumentEngine::AppendStyleSheetTo` returns invalidation | `style`+`active_style_sheets`+`image_sources`, `layout` if geometry |
+| page.rs:640 `DidApplyStyleSheet`, 2889 `SetStyleSheetReceiver` | `InvalidateStylePreservingGeometry`; receiver appends to the parser-lent Document then sets `layout_revision`, `styles_resolved`, resource dirty, `dirty` | StyleEngine::AddPendingBlockingSheet / SetNeedsActiveStyleUpdate | `IDocumentEngine::AppendStyleSheetTo` returns invalidation | `style`+`active_style_sheets`+`image_sources`, `layout` if geometry |
 | page.rs:1240 `DragTargetStateChanged`, drag_image.rs:119 | `InvalidateStylePreservingGeometry` | DragController sets drag-over state on Element (`:-webkit-drag`) -> SetNeedsStyleRecalc | DOM setter for drag state | `style` |
 | page.rs:6373 `UpdateCaret` (6570-6585) | `LayoutMutation::SelectionPaint`, `document.InvalidatePaint()`, `editing_paint_dirty`, flags | FrameCaret / LayoutSelection::SetHasPendingSelection -> SetShouldDoFullPaintInvalidation | interaction editing owner marks Layout selection paint itself | `paint` |
 | frame_selection_host.rs:102-160 `RootApplyEffect`, 241 `MarkDirty` | `LayoutMutation::FormControl/Selection` paint invalidations, DOM display-lock notification, then `dirty` | FrameSelection / Editor -> LayoutObject paint invalidation | already owner-marked; return value only | `visual_update` |

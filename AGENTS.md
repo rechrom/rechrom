@@ -78,7 +78,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | `graphics/` | `raster`, `canvas/*`, `gpu/*` |
 | `media/` | `webaudio` (Blink modules/webaudio + platform/audio), `media` (Chromium media/ playback + Blink platform/media WebMediaPlayerImpl) |
 | `platform/` | `platform` (host contracts), `platform_system` (system defaults), `platform_desktop` (shared window backend), `platform_linux`, `platform_macos`, `platform_windows`, `platform_ios`, `platform_android` (native providers), `platform_web` (web canvas host) |
-| `browser/` | the assembly: `browser`, `browser_app`, `browser_inspection`, `url_formatter`, `document`, `document_resources`, `document_image`, `event_loop` |
+| `browser/` | the assembly: `browser`, `browser_app`, `browser_inspection`, `url_formatter`, `document`, `document_contracts`, `document_mutations`, `document_animation`, `animation_events`, `document_scroll`, `scroll_events`, `document_resources`, `document_image`, `event_loop` |
 
 Engine owners write probes at the source through `browser_tracing`. The
 browser URLLoader shares a request ID with its optional resource observer.
@@ -348,6 +348,20 @@ image_decoders    platform/image-decoders: codecs only
 Keep assembly in `browser/src/page/page_rendering.rs` and the initial document,
 style and layout group in `page/document_engines.rs`. The application and
 `PageRendering::default_in` use the same constructor.
+
+The packages under `browser/document/` assemble the resident document.
+Window code uses `document_contracts::IDocumentEngine` without the default
+owner. `DocumentEngine::new(dom, components)` adopts the exact arena. A new
+frame or commit shares its mutation and animation services and asks the
+selected scroll engine for empty queues. `DocumentMutationEngine::new(parser)`
+lends its markup parser to DOM mutations, including DOMParser. A streaming
+stylesheet goes through the same selected mutation service using the
+parser's mutable Document borrow. Never reborrow the swapped-out facade.
+`DocumentAnimationEngine::new(events)` filters missing targets before
+asking `animation_events` to create each record. The scroll engine shares
+its selected `scroll_events` policy across documents. Keep both queues
+in `DocumentScrollEngine` and preserve the original scroller for paint
+even when the event targets the Document.
 
 `browser::PageLoader` exposes `loader::IPageLoaderEngine`. Its contract
 lives in `page_contracts`. `BrowserLoader::new` accepts the frame

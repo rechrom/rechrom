@@ -1,0 +1,8 @@
+[package]
+name = "scroll_events"
+description = "Resolve scroll event targets and coalesce per-frame notifications"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+dom = { path = "../../../../dom/dom" }

@@ -26,8 +26,10 @@ impl DocumentEngines {
         allocator: &crate::MemoryAllocator,
         components: crate::StyleComponents,
     ) -> Self {
-        let document = Rc::new(DocumentEngine::FromDOM(
-            DOM::new_in(allocator.child("DOM")).WithoutEditingMutationQueue(),
+        let dom = DOM::new_in(allocator.child("DOM")).WithoutEditingMutationQueue();
+        let document = Rc::new(DocumentEngine::new(
+            Rc::new(RefCell::new(dom)),
+            crate::DocumentComponents::default(),
         ));
         let style = style::StyleEngine::new(&document.borrow(), components);
         let layout =

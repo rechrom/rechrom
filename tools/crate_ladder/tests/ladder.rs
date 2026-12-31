@@ -514,6 +514,12 @@ const ASSEMBLY: &[&str] = &[
     "platform_web",
     "platform_windows",
     "document",
+    "document_contracts",
+    "document_animation",
+    "animation_events",
+    "document_mutations",
+    "document_scroll",
+    "scroll_events",
     // Document-side ResourceClients (LinkStyle, ImageLoader, FontFace,
     // ModuleScriptLoader): they parse CSS, admit fonts and images into the
     // Layout resource catalog and compile modules, over the Loader's

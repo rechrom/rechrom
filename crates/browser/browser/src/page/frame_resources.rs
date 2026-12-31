@@ -100,13 +100,16 @@ impl FrameDocument {
         };
         let receiver = Rc::downgrade(self);
         resources.SetStyleSheetReceiver(Rc::new(move |document, sheet| {
-            let effects = DocumentEngine::AppendStyleSheetTo(document, sheet);
+            let Some(owner) = receiver.upgrade() else {
+                return;
+            };
+            let effects = owner.document.AppendStyleSheetTo(document, sheet);
             // A newly connected sheet can change both geometry and the set of
             // referenced @font-face/image resources. CSSOM owns rule
             // invalidation; the frame owns lifecycle and resource discovery.
             // The parser lends this exact Document under its mutable arena
             // borrow; merging the flags never re-borrows it.
-            if let Some(frame) = receiver.upgrade().and_then(|doc| doc.CurrentFrame()) {
+            if let Some(frame) = owner.CurrentFrame() {
                 frame.ApplyInvalidation(effects.invalidation);
             }
         }));

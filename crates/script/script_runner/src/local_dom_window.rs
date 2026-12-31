@@ -15,7 +15,7 @@ use crate::script_scheduler::{LifecycleEventType, ScriptLoadClient, ScriptSchedu
 use crate::window_agent::WindowAgent;
 use crate::window_interaction::{HostRuntimeFocusTurn, WindowInteraction};
 use crate::window_proxy::WindowProxyManager;
-use document::engine::IDocumentEngine;
+use document_contracts::IDocumentEngine;
 use javascript::javascript_runtime::{
     JavaScriptException, JavaScriptHostRuntime, JavaScriptRealm, JavaScriptResult,
     JavaScriptRuntime, WeakJavaScriptRealm,
@@ -1205,7 +1205,7 @@ pub fn ApplyWindowDOMMutation(
     resources: &document_resources::DocumentResourceFetcher,
     mutation: &dom::dom_mutation::DOMMutation,
 ) -> Result<(), dom::error::DOMException> {
-    use document::ResourceRequest;
+    use dom::document_mutation::ResourceRequest;
     let effects = document.ApplyDOMMutation(mutation)?;
     discovery.ProcessRenderBlockingMutations();
     dom::attribute_lifecycle::DrainAttributeLifecycle(&document.Handle());

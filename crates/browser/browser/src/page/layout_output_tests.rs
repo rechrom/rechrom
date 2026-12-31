@@ -1,4 +1,5 @@
 use super::*;
+mod document_assembly;
 mod engine_lifecycle;
 mod loader_assembly;
 mod layout_geometry;
@@ -234,7 +235,7 @@ fn preview_paints_without_installing_input_on_document_replacement() {
 
 fn navigation_engines() -> PageRendering {
     PageRendering::new(
-        DocumentEngines::new(Rc::new(DocumentEngine::new()), None, None),
+        DocumentEngines::new(Rc::new(DocumentEngine::default()), None, None),
         Box::new(BrowserLoader::default()),
         None, None, None,
     )
@@ -383,7 +384,7 @@ fn navigation_shares_the_loader_dom_without_visual_services() {
 fn initial_engines_are_the_supplied_instances_and_commits_replace_them() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
-        let document = Rc::new(DocumentEngine::new());
+        let document = Rc::new(DocumentEngine::default());
         let style = Rc::new(RefCell::new(style::StyleEngine::new(&document.borrow(), Default::default())));
         let layout = Rc::new(RefCell::new(layout::LayoutEngine::new(&crate::CreateLayoutRegistry())));
         let rendering = PageRendering::new(
@@ -416,7 +417,7 @@ fn rejected_style_owner_is_not_silently_replaced() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
         let mut rendering = styled_engines();
-        rendering.initial.document = Rc::new(DocumentEngine::new());
+        rendering.initial.document = Rc::new(DocumentEngine::default());
         let result = Page::new(PageConfig::new(&context, 320., 200., rendering));
         assert!(matches!(result, Err(e) if e.kind() == io::ErrorKind::InvalidInput));
     });

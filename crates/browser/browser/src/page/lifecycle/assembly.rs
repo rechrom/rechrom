@@ -4,7 +4,10 @@ use super::local_frame::{LocalFrame, LocalFrameView};
 
 /// Parsing without a live Page uses the same DocumentEngine.
 pub fn parse_html(html: &str) -> DocumentEngine {
-    DocumentEngine::FromDOM(html_parser::html_parser::ParseHTML(html))
+    DocumentEngine::new(
+        Rc::new(RefCell::new(html_parser::html_parser::ParseHTML(html))),
+        crate::DocumentComponents::default(),
+    )
 }
 
 /// An owned, borrow-checked style backend. Implement IStyleEngine on the

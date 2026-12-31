@@ -5,7 +5,7 @@
 //! PaintLayerScrollableArea; the Document records the scroll event and the
 //! pending paint-property update.
 
-use document::DocumentEngine;
+use document::{DocumentEngine, IDocumentEngine};
 use dom::persistent_document::DOMNamespace;
 use foundation::LifecycleInvalidation;
 use layout::values::{Offset, Size};
@@ -23,12 +23,16 @@ fn connected_div(engine: &DocumentEngine) -> u64 {
 // an unchanged offset is a no-op.
 #[test]
 fn set_scroll_offset_applies_in_place_and_invalidates_scroll_offset_only() {
-    let engine = DocumentEngine::new();
+    let engine = DocumentEngine::default();
     let node_id = connected_div(&engine);
     let offset = Offset { x: 0.0, y: 40.0 };
 
-    let invalidation =
-        engine.SetScrollOffset(node_id, Offset::default(), offset, ScrollType::kProgrammatic);
+    let invalidation = engine.SetScrollOffset(
+        node_id,
+        Offset::default(),
+        offset,
+        ScrollType::kProgrammatic,
+    );
     assert_eq!(invalidation, LifecycleInvalidation::SCROLL_OFFSET);
     assert_eq!(engine.PendingScrollUpdateCount(), 1);
     assert!(engine.HasPendingScrollEvents());
@@ -44,7 +48,7 @@ fn set_scroll_offset_applies_in_place_and_invalidates_scroll_offset_only() {
 
 #[test]
 fn compositor_scroll_is_always_queued_as_compositor_owned() {
-    let engine = DocumentEngine::new();
+    let engine = DocumentEngine::default();
     let node_id = connected_div(&engine);
     let offset = Offset { x: 5.0, y: 0.0 };
 
@@ -60,7 +64,10 @@ fn compositor_scroll_is_always_queued_as_compositor_owned() {
     let pending = engine.TakePendingScrollUpdates();
     assert_eq!(
         pending.updates,
-        [document::PendingScrollUpdate { node_id, before: Offset::default() }]
+        [document::PendingScrollUpdate {
+            node_id,
+            before: Offset::default()
+        }]
     );
     assert!(pending.compositor_owned);
 }
@@ -69,7 +76,7 @@ fn compositor_scroll_is_always_queued_as_compositor_owned() {
 // (core/frame/local_frame_view.cc:4075-4085).
 #[test]
 fn resize_viewport_sets_layout_size_and_invalidates_style_and_layout() {
-    let engine = DocumentEngine::new();
+    let engine = DocumentEngine::default();
     let mut layout_size = Size::default();
     let size = Size {
         width: 800.0,
@@ -99,7 +106,7 @@ fn resize_viewport_sets_layout_size_and_invalidates_style_and_layout() {
 
 #[test]
 fn animation_property_flags_invalidate_style_only_when_changed() {
-    let engine = DocumentEngine::new();
+    let engine = DocumentEngine::default();
     let node_id = connected_div(&engine);
     let flags = || {
         animation::DocumentMutation::SetPropertyFlags(vec![animation::AnimationPropertyFlags {
@@ -111,7 +118,10 @@ fn animation_property_flags_invalidate_style_only_when_changed() {
 
     let effects = engine.ApplyAnimationMutation(flags());
     assert_eq!(
-        engine.borrow().GetDocument().AnimationPropertyFlags(node_id),
+        engine
+            .borrow()
+            .GetDocument()
+            .AnimationPropertyFlags(node_id),
         (true, false)
     );
     assert_eq!(effects.invalidation, LifecycleInvalidation::STYLE);

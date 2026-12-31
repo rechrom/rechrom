@@ -1,0 +1,11 @@
+[package]
+name = "document_scroll"
+description = "Coalesce scroll events and pending paint updates for one document"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+scroll_events = { path = "../scroll_events" }
+document_contracts = { path = "../../document_contracts" }
+dom = { path = "../../../../dom/dom" }
+layout = { path = "../../../../layout/layout" }
