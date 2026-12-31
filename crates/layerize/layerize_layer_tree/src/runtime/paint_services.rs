@@ -37,29 +37,26 @@ pub use crate::runtime::main_paint_config::{PaintFeatureValues, SkiaPaintDiagnos
 ///   cc/trees/tree_synchronizer.cc:77,111,141,159.
 pub struct MainLayerServices {
     pub features: PaintFeatureValues,
-    values: Arc<dyn paint::CpuPaintValueServices>,
     /// Native diagnostics and the external SkPicture recording target.
     platform: Arc<SkiaPaintPlatform>,
 }
 impl MainLayerServices {
     pub fn new(
         features: PaintFeatureValues,
-        values: Arc<dyn paint::CpuPaintValueServices>,
         platform: Arc<SkiaPaintPlatform>,
     ) -> Self {
         Self {
             features,
-            values,
             platform,
         }
     }
     pub fn CreatePaintOpBuffer(&self) -> paint::CpuPaintOpBuffer {
-        paint::CpuPaintOpBuffer::new(self.values.clone())
+        paint::CpuPaintOpBuffer::new(self.PaintValues())
     }
     /// The shared cc/paint value capability; the impl half leases it as
     /// `CpuImplPaintServices`.
     pub fn PaintValues(&self) -> Arc<dyn paint::CpuPaintValueServices> {
-        self.values.clone()
+        self.platform.Values()
     }
     /// The embedding's diagnostics/recording platform.
     pub fn Platform(&self) -> &Arc<SkiaPaintPlatform> {
@@ -81,7 +78,7 @@ impl MainLayerServices {
         let platform = SkiaPaintPlatform::Create(
             diagnostics, features.opaque_solid_color_layers_only, allocator,
         )?;
-        Ok(MainLayerServices::new(features, platform.Values(), platform))
+        Ok(MainLayerServices::new(features, platform))
     }
 }
 // Source: cc/layers/layer.cc:79,97-100. AtomicSequenceNumber starts at zero;

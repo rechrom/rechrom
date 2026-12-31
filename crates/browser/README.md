@@ -240,8 +240,25 @@ through `LayerTreeCommit` and releases borrows before calling the client.
 Tile raster, UI resources, drag images and video share a single raster
 engine for the synchronous presenter.
 
+`LayerizeEngine::new` takes three engines. The example selects the same
+implementations as `LayerizeEngine::default()`. Each widget attachment gets
+fresh paint services, a main host and a paint artifact compositor. The host
+owns the protected commit lease protocol. The compositor borrows the layer
+context for each call.
+
+The layerizer keeps an `Rc<dyn IMainPaintEngine>` on the document thread.
+It calls that engine for setup and for drag-image and video recording.
+To reuse an existing cc backend, implement `CreatePaintServices` with
+`init.BindPaintValues(values.clone())`. The supplied value owner provides
+the allocator and document cache. Forward conversion to
+`MainPaintEngine.ConvertPaintArtifactSubsetToRecord` to keep Blink's
+conversion algorithm with those same services.
+
 ```rust
 use std::{cell::RefCell, rc::Rc};
+use browser::layerization::{
+    MainLayerTreeHostEngine, MainPaintEngine, PaintArtifactCompositorEngine,
+};
 let fonts = context.options.fonts.render;
 let raster = browser::NewPageRasterEngine(fonts, context.memory_allocator.child("Raster"));
 use browser::compositing::{
@@ -312,8 +329,13 @@ let compositor = browser::ImplCompositorEngine::new(
     Rc::new(FrameEngine),
     Box::new(LayerTreeHostEngine),
 );
+let layerize = browser::LayerizeEngine::new(
+    Rc::new(MainPaintEngine),
+    Box::new(MainLayerTreeHostEngine),
+    Box::new(PaintArtifactCompositorEngine),
+);
 let output = browser::MainCompositor::new(
-    Rc::new(RefCell::new(browser::LayerizeEngine::default())),
+    Rc::new(RefCell::new(layerize)),
     raster,
     Some(browser::SynchronousEngines {
         compositor: Box::new(compositor),

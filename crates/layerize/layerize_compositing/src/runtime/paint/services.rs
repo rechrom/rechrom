@@ -67,9 +67,14 @@ pub fn NewMainPaintServicesIn(
     if features.paint_under_invalidation_checking {
         return Err(PaintConfigurationError::UnderInvalidationRasterBackendRequired);
     }
-    let cc = Arc::new(MainLayerServices::Create(features, diagnostics, allocator)?);
+    let cc = MainLayerServices::Create(features, diagnostics, allocator)?;
+    Ok(BindMainPaintServices(cc))
+}
+
+/// Keep recording, diagnostics and PAC on one cc platform per attachment.
+pub fn BindMainPaintServices(cc: MainLayerServices) -> MainPaintServices {
     let tracking = Arc::new(PlatformRasterInvalidationTracking {
         platform: cc.Platform().clone(),
     });
-    Ok(MainPaintServices::new(cc, tracking))
+    MainPaintServices::new(Arc::new(cc), tracking)
 }

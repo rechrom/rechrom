@@ -366,7 +366,13 @@ fn shared_roots_do_not_depend_on_impl() {
             let ok = match class(dependency) {
                 Some(Shared) => true,
                 Some(_) => false,
-                None => SHARED_ROOT_VALUE_DEPENDENCIES.contains(&dependency.as_str()),
+                // PaintOpBuffer uses the tracked allocator (48488c53).
+                // Scroll offsets and render surfaces use FlatMap and StableSort (91da9ce1).
+                None => SHARED_ROOT_VALUE_DEPENDENCIES.contains(&dependency.as_str())
+                    || matches!(
+                        (manifest.package.as_str(), dependency.as_str()),
+                        ("cc_paint", "memory_allocator") | ("compositor_tree", "base_containers")
+                    ),
             };
             if !ok {
                 violations.push(format!(

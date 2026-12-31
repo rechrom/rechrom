@@ -1502,13 +1502,102 @@ mod injection_tests {
             }
         }
 
+        use crate::layerization::{
+            IPaintArtifactCompositor, IPaintArtifactCompositorEngine, LayerContext, LayerRef,
+            MainLayerTreeHostEngine, MainPaintEngine, PaintArtifact, PaintArtifactCompositorEngine,
+            PaintArtifactCompositorInit, PaintArtifactMutation, PaintArtifactUpdate,
+        };
+
+        #[derive(Default)]
+        struct PaintCalls {
+            root_requests: Cell<u32>,
+            updates: Cell<u32>,
+            offsets: Cell<u32>,
+            destroyed: Cell<bool>,
+        }
+
+        struct ObservePaint(Rc<PaintCalls>);
+        impl IPaintArtifactCompositorEngine for ObservePaint {
+            fn CreateCompositor(
+                &mut self,
+                init: PaintArtifactCompositorInit<'_>,
+            ) -> Box<dyn IPaintArtifactCompositor> {
+                let inner = PaintArtifactCompositorEngine.CreateCompositor(init);
+                assert!(inner.RootLayer().unwrap().host_id().is_none());
+                Box::new(ObservedPaint {
+                    inner,
+                    calls: self.0.clone(),
+                    previous: None,
+                })
+            }
+        }
+
+        struct ObservedPaint {
+            inner: Box<dyn IPaintArtifactCompositor>,
+            calls: Rc<PaintCalls>,
+            previous: Option<std::sync::Weak<PaintArtifact>>,
+        }
+        impl IPaintArtifactCompositor for ObservedPaint {
+            fn RootLayer(&self) -> Option<&LayerRef> {
+                self.calls
+                    .root_requests
+                    .set(self.calls.root_requests.get() + 1);
+                self.inner.RootLayer()
+            }
+
+            fn Apply(
+                &mut self,
+                mutation: PaintArtifactMutation<'_>,
+                layer: LayerContext<'_>,
+            ) -> bool {
+                if matches!(mutation, PaintArtifactMutation::DirectlySetScrollOffset(..)) {
+                    self.calls.offsets.set(self.calls.offsets.get() + 1);
+                }
+                self.inner.Apply(mutation, layer)
+            }
+
+            fn Update(
+                &mut self,
+                update: PaintArtifactUpdate<'_>,
+                layer: LayerContext<'_>,
+            ) -> Result<
+                layerize::mutation::LayerizeUpdateResult,
+                layerize::commit::layerize_error::LayerizeError,
+            > {
+                assert!(self.inner.RootLayer().unwrap().host_id().is_some());
+                match (&self.previous, update.previous) {
+                    (None, None) => {}
+                    (Some(old), Some(artifact)) => {
+                        assert!(Arc::ptr_eq(&old.upgrade().unwrap(), artifact))
+                    }
+                    _ => panic!("PAC received a different previous artifact"),
+                }
+                let next = Arc::downgrade(update.input.artifact());
+                let result = self.inner.Update(update, layer)?;
+                self.previous = Some(next);
+                self.calls.updates.set(self.calls.updates.get() + 1);
+                Ok(result)
+            }
+
+            fn Destroy(self: Box<Self>, layer: LayerContext<'_>) {
+                assert!(self.inner.RootLayer().unwrap().host_id().is_some());
+                self.inner.Destroy(layer);
+                assert!(!self.calls.destroyed.replace(true));
+            }
+        }
+
         for with_input in [false, true] {
             let context = crate::BrowserContext::with_script_provider(None);
             let mut display = crate::DisplayEngines::new(context.options.fonts.render);
             let draws = Rc::new(Cell::new(0));
             display.renderer = Box::new(Draws(display.renderer, draws.clone()));
+            let paint_calls = Rc::new(PaintCalls::default());
             let layerize: Rc<RefCell<dyn crate::ILayerizeEngine>> =
-                Rc::new(RefCell::new(crate::LayerizeEngine::default()));
+                Rc::new(RefCell::new(crate::LayerizeEngine::new(
+                    Rc::new(MainPaintEngine),
+                    Box::new(MainLayerTreeHostEngine),
+                    Box::new(ObservePaint(paint_calls.clone())),
+                )));
             let raster = crate::NewPageRasterEngine(context.options.fonts.render, Default::default());
             let starts = Rc::new(Cell::new(0));
             let frames = Rc::new(Cell::new(0));
@@ -1610,6 +1699,7 @@ mod injection_tests {
                 let before_frames = frames.get();
                 let before_hits = hits.get();
                 let before_generation = generated.get();
+                let before_paint = paint_calls.updates.get();
                 let before_passes = passes.get();
                 let before_pruning = calls.pruned_frames.get();
                 let before_properties = calls.properties.get();
@@ -1688,6 +1778,7 @@ mod injection_tests {
                 assert!(generated.get() <= frame_draws.get());
                 assert!(frame_draws.get() <= passes.get());
                 assert!(layerize.borrow().Query().HasResidentPaintArtifact());
+                assert!(paint_calls.updates.get() > before_paint);
                 assert!(Arc::ptr_eq(
                     &raster,
                     page.state.widget.RasterEngine().unwrap()
@@ -1701,6 +1792,7 @@ mod injection_tests {
                 doc.Node(doc.Node(doc.BodyElement().unwrap()).Children()[0]).Id()
             };
             let before = tiles.reuse_checks.get();
+            let before_paint = paint_calls.updates.get();
             assert_eq!(pixels[24 * 96 + 24], 0xffffffff);
             page.ApplyDOMMutation(dom::dom_mutation::DOMMutation {
                 mutation_type: dom::dom_mutation::DOMMutationType::kSetAttribute,
@@ -1716,7 +1808,19 @@ mod injection_tests {
             assert_eq!(pixels[0], 0xffff0000);
             assert!(tiles.invalidations.get() > 0);
             assert!(tiles.reuse_checks.get() > before);
+            assert!(paint_calls.updates.get() > before_paint);
+            let offsets = paint_calls.offsets.get();
+            layerize.borrow_mut().Apply(
+                layerize::mutation::LayerizeMutation::DirectlySetScrollOffset {
+                    element: layerize::commit::input_types::ElementId::new(0x1234),
+                    offset: Default::default(),
+                },
+            );
+            assert_eq!(paint_calls.offsets.get(), offsets + 1);
+            assert!(!paint_calls.destroyed.get());
             drop(page);
+            assert!(paint_calls.destroyed.get());
+            assert_eq!(paint_calls.root_requests.get(), 1);
             assert_eq!(tiles.destroyed.get(), tiles.managers.get());
             assert!(tiles.shared_images.borrow().as_ref().unwrap().upgrade().is_none());
             assert!(tiles.requests.borrow().as_ref().unwrap().upgrade().is_none());

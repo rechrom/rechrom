@@ -654,6 +654,15 @@ Proxy request. `layerize_commit` re-exports every `layerize_layer_tree`
 module under its own path, so the impl side names the layer types through
 the commit vocabulary only. The cc main layers name only the cc-side
 `MainLayerServices`, never a Blink type.
+`layerize::host::LayerizeEngine::new(paint, host, compositor)` takes three
+engine instances from `layerize::host::assembly`. Each attachment asks
+`IMainPaintEngine` for services before creating the main host, then lends
+a layer context to the PaintArtifactCompositor (PAC). The same paint engine
+converts drag and video records. Share one cc paint value owner across
+recording, PAC, the commit lease and ProxyImpl. Only the host owns the stable tree allocation and issues
+protected commit leases. The layerizer attaches the root on the first
+prepared update and waits for commit release before destroying PAC and
+detaching the root. Keep the selected engines across reattachment.
 `LayerizeEngine` has three doors: `Apply(LayerizeMutation) ->
 LifecycleInvalidation` (every outside input), `Update(LayerizeUpdateInput {
 artifact }) -> Result<LayerizeUpdateResult, LayerizeError>` (Blink

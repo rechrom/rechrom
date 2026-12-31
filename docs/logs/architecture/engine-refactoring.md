@@ -38,6 +38,31 @@ Use the [data-flow rules](../../../AGENTS.md#16-data-flow-rules) and
 Batch checks at the end of a coherent change. Updating the table does not
 require a build.
 
+## The base owns the workflow
+
+**Choose the boundary by responsibility before looking at bytes.** The
+base must still organize the real operation when every child is replaced.
+It owns the order, the data passed between siblings, the decisions that
+skip work, the handling of failure and the lifetime of shared state. At
+each level, keep these decisions with the smallest parent that can make
+them. Let the child own its algorithm and the state needed to run it.
+
+For example, Layerize binds paint services before creating a host and
+lends that host's layer context to PAC. On update it prepares the input,
+attaches the root when needed and advances the previous artifact only
+after success. On shutdown it waits for the commit lease, destroys PAC
+while the tree is live and then detaches the root. The host itself owns
+the protected allocation. PAC decides whether to reuse layers, repaint
+or rebuild. Those decisions stay with their owners across configurations.
+
+A constructor that stores three engines and forwards the whole frame to
+an injected coordinator has moved the base into that coordinator. Reject
+that cut even if the linked module becomes smaller. Likewise, keep a
+required operation in the normal path. An empty implementation, a
+measurement-only path or an omitted callback cannot stand in for it.
+If moving a responsibility back to its proper owner costs bytes, accept
+the cost and report it. A size target never changes the architecture.
+
 ## Where a base ends
 
 | Decision | Owner | A useful review question |
@@ -222,12 +247,77 @@ interfaces do not imply that those interfaces already exist.
 | Layerize / PaintArtifactCompositor (PAC) | 🔴 Coupled | The same owner stores a concrete PAC | P0 — replace PAC across full update, repaint and destruction |
 | Layerize / paint artifact | ⚪ Shared by design | The previous artifact shares identity with the producer's immutable record | Preserve identity on a frame without repaint |
 
-**Open.** Can the main host and PAC be replaced independently? Try one
-replacement at a time while keeping the other default. Keep the host
-stable through the protected commit. On shutdown, wait for commit release,
-destroy PAC while the host is available, then detach the root. Check that
-pending image callbacks complete once. These are stronger checks than
-counting new interfaces.
+### Follow-up on the Layerize review
+
+[LayerizeEngine::new](../../../crates/layerize/layerize/src/layerize_engine/lifecycle.rs)
+takes three [engine instances](../../../crates/layerize/layerize/src/layerize_engine/assembly.rs).
+The widget selects them once. On each attachment the paint engine binds
+the cc values, then the host creates a fresh tree and lends a layer
+context to the new PAC. See the
+[browser assembly example](../../../crates/browser/README.md).
+
+| Responsibility | Status | Evidence |
+| --- | --- | --- |
+| Attachment and main host | 🟢 Verified | [Host test](../../../crates/layerize/layerize/src/layerize_engine/assembly_tests.rs) changes the committed color, retries after rejected initialization, exercises completed and abandoned leases, and attaches again. |
+| PAC lifecycle | 🟢 Verified | [Presenter test](../../../crates/browser/browser/src/page/synchronous_presenter/present.rs) observes one root request, previous artifact identity, repaint, scroll input and destruction with the root still attached. It checks pixels with and without compositor input. |
+| Commit data | ⚪ Shared by design | The main host still supplies the cc tree used by `LayerContext` and `ProtectedCommitLease`. A custom host must preserve the allocation and wait for release. |
+| Paint services | 🟢 Verified | [RebindPaint](../../../crates/layerize/layerize/src/layerize_engine/assembly_tests.rs) rejects the first initialization, binds an existing value owner on retry and checks pointer identity in ProxyImpl initialization, recording and the commit lease. |
+| Default PAC dependencies | 🟡 Partial | The default PAC still retains most of Skia even when the paint engine comes from the caller. |
+
+#### First measurement with two engines
+
+The link probe compared the Layerize sources at `bd931e29` and after the
+change against identical cached dependencies. It exported `create` and
+`destroy` for a boxed `dyn ILayerizeEngine` on `wasm32-wasip1-threads`
+(Rust 1.98.0, opt-level 1, 16 codegen units, LTO off). The map retained
+all seven layerizer methods. Each default host or PAC implementation
+disappeared when its engine was supplied externally. The probe excludes
+the caller's implementation. The tests above exercised the native path.
+
+| Layerize composition | Raw bytes | Brotli 11 on raw bytes |
+| --- | ---: | ---: |
+| Before, both defaults | 2,692,650 | 694,696 |
+| After, both defaults | 2,694,144 | 695,179 |
+| Default host, external PAC | 2,078,309 | 555,162 |
+| External host, default PAC | 2,610,775 | 673,317 |
+| External host and PAC | 1,921,191 | 517,545 |
+
+This isolated module includes shared dependencies. With both engines
+external, the link map attributes 1,152,523 code bytes to Skia and 17,469
+to the `layerize` crate. Measuring the browser's incremental cost requires
+a separate browser link.
+
+#### Second measurement after injecting main paint
+
+[IMainPaintEngine](../../../crates/layerize/layerize/src/layerize_engine/main_paint.rs)
+owns setup and standalone record conversion. `MainPaintInit::BindPaintValues`
+lets an implementation supply the existing cc value owner. Both recorders
+and the main layer services obtain that owner from the same platform.
+
+Both sides of this comparison rebuilt the four Layerize crates with the
+flags above. The cached Wasm dependencies predate the animated image
+metadata argument from `6516b7c1`. The probe used the matching older
+signature and call in both temporary source trees. Native tests used
+the current sources. Compare rows within this table only.
+
+| Layerize composition | Raw bytes | Brotli 11 on raw bytes |
+| --- | ---: | ---: |
+| Before, external host and PAC | 1,924,361 | 520,462 |
+| After, external host and PAC, default paint | 1,924,357 | 520,074 |
+| After, all three engines external | 312,979 | 94,871 |
+| After, external host and PAC, shared cc values and default conversion | 672,271 | 201,831 |
+| After, external paint engine, default host and PAC | 2,645,297 | 687,010 |
+| After, shared cc values and default conversion, default host and PAC | 2,648,981 | 687,537 |
+| Before, all defaults | 2,722,796 | 704,459 |
+| After, all defaults | 2,722,982 | 705,506 |
+
+The smallest probe retains all seven `ILayerizeEngine` methods and
+excludes the supplied implementations. It contains 3,651 code bytes
+attributed to Skia. Adding only the default host brings Skia to 5,797
+bytes. Adding only the default PAC instead brings it to 1,182,502 bytes.
+The default paint engine alone brings it to 1,152,523 bytes. These paths
+share code. Removing either one by itself from the full assembly frees
+only the code the other path can do without.
 
 ## Measure the base and the system separately
 

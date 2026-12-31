@@ -382,7 +382,7 @@ impl SkPictureRecorder {
     }
 }
 pub struct SkiaPaintPlatform {
-    values: Arc<SkiaPaintValueServices>,
+    values: Arc<dyn CpuPaintValueServices>,
     diagnostics: Arc<Diagnostics>,
 }
 // The Skia CPU paint platform the main paint services call.
@@ -546,7 +546,7 @@ impl SkiaPaintPlatform {
 // PlatformRasterInvalidationTracking) reads from the same stream.
 impl SkiaPaintPlatform {
     /// The shared cc/paint value capability of this platform.
-    pub fn Values(&self) -> Arc<SkiaPaintValueServices> {
+    pub fn Values(&self) -> Arc<dyn CpuPaintValueServices> {
         self.values.clone()
     }
     /// Whether raster invalidations are traced (the `trace` diagnostic
@@ -564,15 +564,7 @@ impl SkiaPaintPlatform {
         opaque_solid_color_layers_only: bool,
         allocator: memory_allocator::MemoryAllocator,
     ) -> Result<Arc<SkiaPaintPlatform>, PaintConfigurationError> {
-        let mut seed = [0u8; 8];
-        getrandom::fill(&mut seed)
-            .map_err(|e| PaintConfigurationError::Entropy(e.to_string()))?;
-        let diagnostics = Arc::new(Diagnostics {
-            config: diagnostics,
-            crash_keys: Mutex::new(BTreeMap::new()),
-            random: AtomicU64::new(u64::from_ne_bytes(seed)),
-            diagnostic_dump_count: AtomicU64::new(0),
-        });
+        let diagnostics = Self::CreateDiagnostics(diagnostics)?;
         let values = Arc::new(SkiaPaintValueServices {
             document_images: DocumentImageRecordCache::default(),
             allocator,
@@ -582,6 +574,32 @@ impl SkiaPaintPlatform {
         Ok(Arc::new(SkiaPaintPlatform {
             values,
             diagnostics,
+        }))
+    }
+
+    /// Use the supplied cc values in both picture and logging recorders.
+    /// The CPU value backend is only constructed by Create.
+    pub fn new(
+        diagnostics: SkiaPaintDiagnostics,
+        values: Arc<dyn CpuPaintValueServices>,
+    ) -> Result<Arc<Self>, PaintConfigurationError> {
+        Ok(Arc::new(Self {
+            values,
+            diagnostics: Self::CreateDiagnostics(diagnostics)?,
+        }))
+    }
+
+    fn CreateDiagnostics(
+        diagnostics: SkiaPaintDiagnostics,
+    ) -> Result<Arc<Diagnostics>, PaintConfigurationError> {
+        let mut seed = [0u8; 8];
+        getrandom::fill(&mut seed)
+            .map_err(|e| PaintConfigurationError::Entropy(e.to_string()))?;
+        Ok(Arc::new(Diagnostics {
+            config: diagnostics,
+            crash_keys: Mutex::new(BTreeMap::new()),
+            random: AtomicU64::new(u64::from_ne_bytes(seed)),
+            diagnostic_dump_count: AtomicU64::new(0),
         }))
     }
 }

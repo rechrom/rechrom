@@ -1,10 +1,7 @@
 //! The borrowed read view of the main compositor half, returned by
 //! `LayerizeEngine::Query`. It reads the live engine and copies nothing.
 use crate::{
-    commit::{
-        paint::{CpuPaintRecord, CpuPaintValueServices},
-        skia_region::SkRegion,
-    },
+    commit::paint::{CpuPaintRecord, CpuPaintValueServices},
     layerize_engine::LayerizeEngine,
 };
 use std::sync::Arc;
@@ -29,11 +26,7 @@ impl<'a> LayerizeQuery<'a> {
     /// (paint_layer_scrollable_area.cc:2750-2774). Read the scroll node PAC
     /// installed for this element, including non-composited repaint reasons.
     pub fn ShouldScrollOnMainThread(&self, element: crate::commit::input_types::ElementId) -> bool {
-        use crate::cc::layers::layer::MainLayerHostRead;
-        !self.HasResidentPaintArtifact()
-            || self.engine.Main().property_trees().scroll_tree()
-                .FindNodeFromElementId(element)
-                .is_none_or(|node| !node.main_thread_repaint_reasons.empty())
+        self.engine.ShouldScrollOnMainThread(element)
     }
 
     /// PaintChunksToCcLayer::Convert over a whole artifact
@@ -45,7 +38,8 @@ impl<'a> LayerizeQuery<'a> {
         artifact: Arc<::paint::artifact::PaintArtifact>,
         state: &::paint::artifact::paint_property_tree::PropertyTreeState,
     ) -> CpuPaintRecord {
-        self.engine.ConvertPaintArtifactSubsetToRecord(artifact, state)
+        self.engine
+            .ConvertPaintArtifactSubsetToRecord(artifact, state)
     }
 
     /// The shared cc/paint value capability the impl half's tile, raster and

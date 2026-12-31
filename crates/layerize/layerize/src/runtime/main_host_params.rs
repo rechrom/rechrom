@@ -71,7 +71,9 @@ pub fn CreateMainHostParams(config: &CompositorConfig) -> std::io::Result<MainHo
         paint_diagnostics: DefaultPaintDiagnostics(),
         // Source: cc/animation/animation_host.cc:55-57. The main instance
         // is owned by the main half (LayerizeEngine).
-        animation_host: AnimationHostOwner::CreateMainInstance(config.preferences.short_scroll_animations),
+        animation_host: AnimationHostOwner::CreateMainInstance(
+            config.preferences.short_scroll_animations,
+        ),
         background_color: config.transparent_background.then_some(Color4f {
             red: 0.0,
             green: 0.0,
@@ -142,22 +144,31 @@ pub struct ThreadedLayerTreeHost {
 /// 521-522). `main_task_runner` is the main thread's task runner
 /// (copy-output results, view-transition callbacks).
 pub(crate) fn CreateThreaded(
-    engine: &mut Option<crate::LayerizeEngine>,
+    paint_engine: std::rc::Rc<dyn crate::host::assembly::IMainPaintEngine>,
+    host: &mut dyn crate::host::assembly::IMainLayerTreeHostEngine,
+    compositor: &mut dyn crate::host::assembly::IPaintArtifactCompositorEngine,
     config: &CompositorConfig,
     to_impl: crate::commit::proxy::ProxyTaskQueue<crate::commit::proxy::MainToImpl>,
     main_task_runner: crate::commit::main_callbacks::TaskRunner,
     allocator: memory_allocator::MemoryAllocator,
-) -> std::io::Result<ThreadedLayerTreeHost> {
+) -> std::io::Result<(crate::LayerizeEngine, ThreadedLayerTreeHost)> {
     let params = CreateMainHostParams(config)?;
+    let paint = paint_engine
+        .CreatePaintServices(crate::host::assembly::MainPaintInit {
+            features: params.paint_features,
+            diagnostics: params.paint_diagnostics,
+            allocator,
+        })
+        .map_err(std::io::Error::other)?;
     let in_process = to_impl.IsInProcess();
     let endpoint = super::proxy_main::ProxyMainState::new(
         to_impl,
         main_task_runner,
         params.commit_request_trace,
     );
-    let layerize = crate::LayerizeEngine::new_in(
-        params.paint_features,
-        params.paint_diagnostics,
+    let layerize = crate::LayerizeEngine::Attach(
+        paint_engine,
+        paint,
         crate::commit::main_effects::MainHostInit {
             id: params.id,
             owner: crate::commit::property_tree_services::PropertyTreesOwnerId::FromOwnerValue(
@@ -170,9 +181,9 @@ pub(crate) fn CreateThreaded(
             impl_on_owner_sequence: in_process,
             sink: endpoint.clone(),
         },
-        allocator,
-    )
-    .map_err(|error| std::io::Error::other(error.to_string()))?;
+        host,
+        compositor,
+    );
     let proxy = super::proxy_main::ProxyMain::new(endpoint, params.first_property_owner);
     let init = Box::new(crate::commit::proxy::ProxyImplInit::new(
         config.clone(),
@@ -180,11 +191,13 @@ pub(crate) fn CreateThreaded(
         &params.animation_host,
         layerize.Query().PaintValues(),
     ));
-    *engine = Some(layerize);
-    Ok(ThreadedLayerTreeHost {
-        proxy,
-        property_tree_features: params.property_tree_features,
-        local_surface_id: crate::commit::main_effects::NewParentLocalSurfaceId(),
-        init,
-    })
+    Ok((
+        layerize,
+        ThreadedLayerTreeHost {
+            proxy,
+            property_tree_features: params.property_tree_features,
+            local_surface_id: crate::commit::main_effects::NewParentLocalSurfaceId(),
+            init,
+        },
+    ))
 }

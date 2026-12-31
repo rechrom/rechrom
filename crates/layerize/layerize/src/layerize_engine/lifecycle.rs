@@ -75,15 +75,42 @@ pub trait LayerTreeCommit {
 
 /// The instance exists before the widget supplies its task queues. Only the
 /// native cc state depends on the attachment, not the choice of engine.
-#[derive(Default)]
-pub struct LayerizeEngine(Option<NativeLayerizeEngine>);
+pub struct LayerizeEngine {
+    // Drop the attachment before the supplied engines even without Shutdown.
+    active: Option<NativeLayerizeEngine>,
+    paint: Rc<dyn IMainPaintEngine>,
+    host: Box<dyn IMainLayerTreeHostEngine>,
+    compositor: Box<dyn IPaintArtifactCompositorEngine>,
+}
+
+impl Default for LayerizeEngine {
+    fn default() -> Self {
+        Self::new(
+            Rc::new(MainPaintEngine),
+            Box::new(MainLayerTreeHostEngine),
+            Box::new(PaintArtifactCompositorEngine),
+        )
+    }
+}
 
 impl LayerizeEngine {
+    pub fn new(
+        paint: Rc<dyn IMainPaintEngine>,
+        host: Box<dyn IMainLayerTreeHostEngine>,
+        compositor: Box<dyn IPaintArtifactCompositorEngine>,
+    ) -> Self {
+        Self {
+            paint,
+            host,
+            compositor,
+            active: None,
+        }
+    }
     fn active(&self) -> &NativeLayerizeEngine {
-        self.0.as_ref().expect("layer tree initialized")
+        self.active.as_ref().expect("layer tree initialized")
     }
     fn active_mut(&mut self) -> &mut NativeLayerizeEngine {
-        self.0.as_mut().expect("layer tree initialized")
+        self.active.as_mut().expect("layer tree initialized")
     }
 }
 
@@ -191,10 +218,20 @@ impl ILayerizeEngine for LayerizeEngine {
         runner: crate::commit::main_callbacks::TaskRunner,
         allocator: memory_allocator::MemoryAllocator,
     ) -> std::io::Result<crate::host::ThreadedLayerTreeHost> {
-        if self.0.is_some() {
+        if self.active.is_some() {
             return Err(std::io::Error::other("layer tree already initialized"));
         }
-        crate::runtime::main_host_params::CreateThreaded(&mut self.0, config, to_impl, runner, allocator)
+        let (active, threaded) = crate::runtime::main_host_params::CreateThreaded(
+            Rc::clone(&self.paint),
+            &mut *self.host,
+            &mut *self.compositor,
+            config,
+            to_impl,
+            runner,
+            allocator,
+        )?;
+        self.active = Some(active);
+        Ok(threaded)
     }
 
     fn Query(&self) -> &dyn LayerizeQueries {
@@ -213,7 +250,9 @@ impl ILayerizeEngine for LayerizeEngine {
         NativeLayerizeEngine::CreateEmbeddedSurfaceLayer(self.active_mut(), range)
     }
     fn Shutdown(&mut self) {
-        NativeLayerizeEngine::Shutdown(self.active_mut())
+        if let Some(mut active) = self.active.take() {
+            active.Shutdown();
+        }
     }
     fn Apply(&mut self, mutation: LayerizeMutation<'_>) -> LifecycleInvalidation {
         NativeLayerizeEngine::Apply(self.active_mut(), mutation)

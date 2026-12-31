@@ -34,7 +34,7 @@ pub use font_engine::embedder::{
 pub use style::{queries::IStyleEngine, StyleEngine};
 pub use layout::{lifecycle::ILayoutEngine, LayoutEngine};
 pub use paint::{queries::IPaintEngine, PaintEngine};
-pub use layerize::host::{ILayerizeEngine, LayerizeEngine};
+pub use layerize::host::{assembly as layerization, ILayerizeEngine, LayerizeEngine};
 pub use compositor::{output::IImplCompositorEngine, CompositorEngine as ImplCompositorEngine};
 /// Input, animation, scheduling, tree synchronization, tile and drawing components for ImplCompositorEngine.
 pub mod compositing {

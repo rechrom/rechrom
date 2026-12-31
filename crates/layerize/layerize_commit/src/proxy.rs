@@ -21,13 +21,12 @@ use std::{ptr::NonNull, sync::Arc};
 /// reads the main Layers through it while the main thread may not touch them
 /// (cc/base/protected_sequence_synchronizer.h:19-41).
 ///
-/// Soundness: the pointer targets the main host allocation owned by
-/// `LayerizeEngine`. Every owner-side access goes through the engine's single
-/// waiting accessor, which blocks until this lease's completion is signaled
-/// (decision D2), so the impl side has exclusive access while it holds the
-/// lease. Dropping the lease signals the completion (covering unwind and
-/// channel teardown); a lease dropped without having run FinishCommit
-/// signals it as abandoned.
+/// The selected main host must keep its tree allocation stable and alive
+/// until release. Its owner-side accessors wait for completion before
+/// borrowing the tree again (decision D2). The impl side has exclusive
+/// access during the lease. Dropping the lease signals completion even on
+/// unwind and channel teardown. A lease dropped before FinishCommit
+/// signals abandonment.
 pub struct ProtectedCommitLease {
     host: NonNull<LayerTreeHost>,
     paint: Arc<MainLayerServices>,
@@ -45,8 +44,8 @@ pub struct ProtectedCommitLease {
 unsafe impl Send for ProtectedCommitLease {}
 
 impl ProtectedCommitLease {
-    /// Created by `LayerizeEngine` after WillCommit started the protected
-    /// sequence with `completion`.
+    /// The main host creates this lease in WillCommit after starting
+    /// the protected sequence with `completion`.
     pub fn new(
         host: NonNull<LayerTreeHost>,
         paint: Arc<MainLayerServices>,

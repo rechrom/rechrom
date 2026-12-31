@@ -9,7 +9,8 @@
 //! test attaches PAC's root layer to the host, then calls
 //! PaintArtifactCompositor::Update directly with default ViewportProperties
 //! and no scroll translation nodes, and reads the root layer's children.
-use super::LayerizeEngine;
+use super::assembly::*;
+use crate::runtime::paint::NewMainPaintServicesIn;
 use crate::{
     cc::layers::layer::{Layer, LayerContext, LayerRef},
     commit::{
@@ -19,9 +20,7 @@ use crate::{
         property_tree_services::PropertyTreesOwnerId,
     },
     runtime::{
-        main_host_params::CreateMainHostParams,
-        paint::{ForeignLayerRef, PaintArtifact},
-        proxy_main::ProxyMainState,
+        main_host_params::CreateMainHostParams, paint::ForeignLayerRef, proxy_main::ProxyMainState,
     },
     testing::{
         color, create_clip, create_opacity_effect, create_scroll_translation_state,
@@ -29,8 +28,7 @@ use crate::{
     },
     third_party::blink::renderer::platform::graphics::compositing::{
         paint_artifact_compositor::{
-            PaintArtifactCompositor, PaintArtifactCompositorContext, UpdateType,
-            ViewportProperties,
+            PaintArtifactCompositor, PaintArtifactCompositorContext, UpdateType, ViewportProperties,
         },
         pending_layer::LcdTextPreference,
     },
@@ -49,7 +47,10 @@ impl ResultTaskRunner for NoMainTasks {
 
 /// paint_artifact_compositor_test.cc:77-247 PaintArtifactCompositorTest.
 struct Fixture {
-    engine: LayerizeEngine,
+    host: Box<dyn IMainLayerTreeHost>,
+    paint: Arc<MainPaintServices>,
+    pac: Option<PaintArtifactCompositor>,
+    _callbacks: Arc<PacScrollCallbacks>,
 }
 
 impl Fixture {
@@ -60,10 +61,17 @@ impl Fixture {
             Arc::new(NoMainTasks),
             params.commit_request_trace,
         );
-        let mut engine = LayerizeEngine::new(
-            params.paint_features,
-            params.paint_diagnostics,
-            MainHostInit {
+        let paint = Arc::new(
+            NewMainPaintServicesIn(
+                params.paint_features,
+                params.paint_diagnostics,
+                Default::default(),
+            )
+            .expect("CPU paint services"),
+        );
+        let mut host = MainLayerTreeHostEngine.CreateLayerTreeHost(MainLayerTreeHostInit {
+            paint: paint.CcServices().clone(),
+            params: MainHostInit {
                 id: params.id,
                 owner: PropertyTreesOwnerId::FromOwnerValue(params.id),
                 mutator: params.animation_host,
@@ -73,47 +81,33 @@ impl Fixture {
                 impl_on_owner_sequence: true,
                 sink: endpoint,
             },
-        )
-        .expect("CPU paint services");
-        {
-            let LayerizeEngine {
-                main,
-                endpoint,
-                paint,
-                pac,
-                ..
-            } = &mut engine;
-            let pac = pac.as_mut().expect("PAC");
-            // Prefer LCD text by default for tests
-            // (paint_artifact_compositor_test.cc:87-89).
-            pac.SetLCDTextPreference(LcdTextPreference::kStronglyPreferred);
-            // LayerTreeHost::SetRootLayer(PAC::RootLayer())
-            // (paint_artifact_compositor_test.cc:96-97).
-            let root_layer = pac.RootLayer().cloned();
-            main.GetMut(endpoint).SetRootLayer(root_layer, &**paint);
-        }
+        });
+        // The Blink fixture exercises concrete PAC methods directly. Borrow
+        // the same layer context as the production engine without downcasts.
+        let callbacks = PacScrollCallbacks::new(Default::default());
+        let mut pac = paint.CreateCompositor(Arc::downgrade(&callbacks), &mut host.Layers());
+        pac.SetLCDTextPreference(LcdTextPreference::kStronglyPreferred);
+        host.SetRootLayer(pac.RootLayer().cloned());
         Self {
-            engine,
-
+            host,
+            paint,
+            pac: Some(pac),
+            _callbacks: callbacks,
         }
     }
 
     fn pac(&mut self) -> &mut PaintArtifactCompositor {
-        self.engine.pac.as_mut().expect("PAC")
+        self.pac.as_mut().expect("PAC")
     }
 
     /// paint_artifact_compositor_test.cc:142-151 Update: SetNeedsUpdate,
     /// then PaintArtifactCompositor::Update.
     fn update(&mut self, artifact: &Arc<PaintArtifact>) {
-        let LayerizeEngine {
-            main,
-            endpoint,
-            paint,
-            pac,
-            ..
-        } = &mut self.engine;
+        let Self {
+            host, paint, pac, ..
+        } = self;
         let pac = pac.as_mut().expect("PAC");
-        let mut layer = LayerContext::new(main.GetMut(endpoint), &**paint);
+        let mut layer = host.Layers();
         pac.SetNeedsUpdate();
         let mut context = PaintArtifactCompositorContext {
             layer: &mut layer,
@@ -130,15 +124,11 @@ impl Fixture {
 
     /// PaintArtifactCompositor::TryFastPathUpdate with the live context.
     fn try_fast_path_update(&mut self, artifact: &Arc<PaintArtifact>) -> bool {
-        let LayerizeEngine {
-            main,
-            endpoint,
-            paint,
-            pac,
-            ..
-        } = &mut self.engine;
+        let Self {
+            host, paint, pac, ..
+        } = self;
         let pac = pac.as_mut().expect("PAC");
-        let mut layer = LayerContext::new(main.GetMut(endpoint), &**paint);
+        let mut layer = host.Layers();
         let mut context = PaintArtifactCompositorContext {
             layer: &mut layer,
             services: &**paint,
@@ -148,8 +138,12 @@ impl Fixture {
 
     /// PaintArtifactCompositor::SetNeedsUpdateAfterRepaint
     /// (paint_artifact_compositor.cc:646-668).
-    fn set_needs_update_after_repaint(&mut self, previous: &PaintArtifact, repainted: &PaintArtifact) {
-        let LayerizeEngine { paint, pac, .. } = &mut self.engine;
+    fn set_needs_update_after_repaint(
+        &mut self,
+        previous: &PaintArtifact,
+        repainted: &PaintArtifact,
+    ) {
+        let Self { paint, pac, .. } = self;
         pac.as_mut()
             .expect("PAC")
             .SetNeedsUpdateAfterRepaint(previous, repainted, &**paint);
@@ -157,27 +151,16 @@ impl Fixture {
 
     /// A live LayerContext over the main host, for creating layers.
     fn with_context<R>(&mut self, f: impl FnOnce(&mut LayerContext<'_>) -> R) -> R {
-        let LayerizeEngine {
-            main,
-            endpoint,
-            paint,
-            ..
-        } = &mut self.engine;
-        let mut c = LayerContext::new(main.GetMut(endpoint), &**paint);
+        let Self { host, .. } = self;
+        let mut c = host.Layers();
         f(&mut c)
     }
 
     /// RootLayer()->children() (paint_artifact_compositor_test.cc:186-190)
     /// with the context to read them.
     fn with_layers<R>(&mut self, f: impl FnOnce(&[LayerRef], &LayerContext<'_>) -> R) -> R {
-        let LayerizeEngine {
-            main,
-            endpoint,
-            paint,
-            pac,
-            ..
-        } = &mut self.engine;
-        let c = LayerContext::new(main.GetMut(endpoint), &**paint);
+        let Self { host, pac, .. } = self;
+        let c = host.Layers();
         let root_layer = pac
             .as_ref()
             .expect("PAC")
@@ -197,7 +180,9 @@ impl Drop for Fixture {
     // paint_artifact_compositor_test.cc:100-105 TearDown: the PAC releases
     // its layers with the live context and the root is detached.
     fn drop(&mut self) {
-        self.engine.Shutdown();
+        self.host.WaitForCommitRelease();
+        self.pac.take().unwrap().Destroy(&mut self.host.Layers());
+        self.host.SetRootLayer(None);
     }
 }
 
