@@ -244,6 +244,15 @@ impl MouseViewGeometry for PageMouseViewGeometry {
             .flatten()
     }
 
+    fn MouseRelativePosition(
+        &self, target: &EventTargetRef, absolute: PointF, page: PointF,
+    ) -> Option<(Option<PointF>, PointF)> {
+        if !self.window_document.IsAttached() {
+            return None;
+        }
+        self.frame.MouseRelativePosition(HostTargetId(target)?, absolute, page)
+    }
+
     fn PointerLockPosition(&self, view: &AbstractViewRef) -> Option<(PointF, PointF)> {
         self.IsWindow(view)
             .then(|| self.frame.PointerLockPosition())

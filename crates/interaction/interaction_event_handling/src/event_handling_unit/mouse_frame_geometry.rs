@@ -103,6 +103,50 @@ impl MouseFrame {
         self.Read(|view| view.layout.Pointer().MouseLayoutViewportScrollOffsetInt())
             .flatten()
     }
+    /// MouseEvent::ComputeRelativePosition (mouse_event.cc:457-526).
+    /// Resolve the raw target lazily, after any changes made by earlier
+    /// listeners. Never retain a LayoutObject on a script-owned event.
+    pub fn MouseRelativePosition(
+        &self,
+        node: u64,
+        absolute: PointF,
+        page: PointF,
+    ) -> Option<(Option<PointF>, PointF)> {
+        self.host.UpdateLifecycle(self.frame, LifecycleTarget::StyleAndLayout).ok()?;
+        self.Read(|view| {
+            let layout = view.LayoutOutput()?;
+            let zoom = view.LayoutZoomFactor();
+            let mut object = layout.MouseCoordinateLayout(node);
+            // FindTargetLayoutObject, mouse_event.cc:63-76.
+            if object.as_ref().is_some_and(|o| o.IsSVG()) {
+                while let Some(o) = object.as_ref().filter(|o| !o.IsSVGRoot()) {
+                    object = o.Parent();
+                }
+            }
+            let offset = object.as_ref().map(|o| {
+                let local = layout.MouseLocalPoint(o, absolute);
+                let (left, top) = o.BorderOffset().unwrap_or_default();
+                PointF::new((local.x() - left) / zoom, (local.y() - top) / zoom)
+            });
+            // A node without a box still has its nearest ancestor's layer.
+            if object.is_none() {
+                let document = view.dom.GetDocument();
+                let mut index = document.FindNodeById(node)?;
+                while object.is_none() {
+                    index = document.Node(index).Parent()?;
+                    object = layout.MouseCoordinateLayout(document.Node(index).Id());
+                }
+            }
+            let (x, y) = layout.MouseLayerOrigin(object.as_ref()?);
+            let (sx, sy) = view.layout.Pointer().MouseLayoutViewportScrollOffset().unwrap_or_default();
+            let layer = PointF::new(
+                (page.x() * zoom - sx - x) / zoom,
+                (page.y() * zoom - sy - y) / zoom,
+            );
+            Some((offset, layer))
+        }).flatten()
+    }
+
     /// Node::GetLayoutObject is not null (EventHandler registry layout).
     pub fn HasLayoutObject(&self, node_id: u64) -> bool {
         self.Read(|view| {

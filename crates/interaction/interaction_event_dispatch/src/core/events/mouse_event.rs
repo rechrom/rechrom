@@ -68,6 +68,9 @@ pub trait MouseViewGeometry {
     fn LayoutZoomFactor(&self, view: &AbstractViewRef) -> Option<f32>;
     fn LayoutViewportScrollOffset(&self, view: &AbstractViewRef) -> Option<(i32, i32)>;
     fn ConvertFromRootFrame(&self, view: &AbstractViewRef, point: PointF) -> Option<PointF>;
+    fn MouseRelativePosition(
+        &self, target: &EventTargetRef, absolute: PointF, page: PointF,
+    ) -> Option<(Option<PointF>, PointF)>;
     fn PointerLockPosition(&self, view: &AbstractViewRef) -> Option<(PointF, PointF)>;
 }
 
@@ -612,16 +615,25 @@ impl MouseEvent {
         else {
             return;
         };
-        // TODO(I3): mouse_event.cc:458-526 maps the absolute location into
-        // the target's LayoutObject (SVG-root walk FindTargetLayoutObject,
-        // AbsoluteToLocalPoint minus border, then the enclosing self-painting
-        // layer origin for layerX/Y). No Layout geometry reaches this crate
-        // yet (it would be `layout::queries::NativeMouseCoordinateLayout`
-        // borrowed through the MouseViewGeometry facet under
-        // UpdateStyleAndLayout(kInput)); until then offsetX/layerX keep the
-        // page coordinates InitCoordinates stored and the cache stays unset,
-        // exactly as before this crate dropped its zero-impl geometry traits.
-        let _ = target;
+        let page = PointF::new(self.page_x_ as f32, self.page_y_ as f32);
+        let mut relative = RelativePosition {
+            offset_x: self.page_x_,
+            offset_y: self.page_y_,
+            layer_x: page.x(),
+            layer_y: page.y(),
+            cached: true,
+        };
+        if let Some((offset, layer)) = self.coordinate_context_.views.as_ref()
+            .and_then(|view| view.MouseRelativePosition(&target, self.absolute_location_, page))
+        {
+            if let Some(point) = offset {
+                relative.offset_x = point.x() as f64;
+                relative.offset_y = point.y() as f64;
+            }
+            relative.layer_x = layer.x();
+            relative.layer_y = layer.y();
+        }
+        self.relative_position_.set(relative);
     }
 
     // Source: mouse_event.h:226-227; mouse_event.cc:528-546
