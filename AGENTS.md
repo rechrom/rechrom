@@ -693,9 +693,19 @@ full and fast-path updates, pending layers, property-tree conversion).
 **Compositor**: cc's impl side, two loops driven by `compositor_scheduler`
 (BeginFrame state machine; commit, activation and draw action selection),
 with `ProxyImpl` receiving the commit.
-`CompositorEngine` has these doors, each returning `Result<CompositorOutput,
-CompositorError>`: `new(config, services, init, to_main)` (ProxyImpl
-construction from the posted `ProxyImplInit`) and `Shutdown()`;
+`CompositorEngine::new(scheduler, tree_sync, draw, frame)` receives
+`Rc<dyn ISchedulerEngine>`, `Rc<dyn ITreeSyncEngine>`, `Rc<dyn IDrawEngine>`
+and `Rc<dyn IFrameEngine>` on the impl sequence. The scheduler engine borrows
+`SchedulerContext` to choose actions, BeginFrame subscription and deadline mode.
+The cc scheduler owns timers, state transitions and action execution.
+The same tree sync instance handles Commit within the protected lease and
+Activate on the scheduler's activation action. LayerTreeHostImpl owns the
+active, pending and recycle slots. `DrawEngine::new` receives
+a boxed `IRenderPassEngine`. The `frame` topic exposes these components
+and their call-scoped contexts. The host owns the trees and submission.
+`Initialize(services, init, to_main)` constructs ProxyImpl from the posted
+`ProxyImplInit`. `Shutdown()` retains the selected engines for reattachment.
+The command doors return `Result<CompositorOutput, CompositorError>`.
 `RunMainThreadTask(MainToImplTask)` (every ProxyMain → ProxyImpl task,
 including `NotifyReadyToCommit` and `BeginMainFrameAborted`);
 `BeginFrame(BeginFrameArgs)` (the frame door); `Apply(CompositorMutation)`

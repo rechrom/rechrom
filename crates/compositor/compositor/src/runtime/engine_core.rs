@@ -22,6 +22,7 @@ use crate::engine::CompositorInputEffect;
 use crate::performance::CompositorPackage;
 use crate::performance::Span;
 use crate::CompositorFrameSubmission;
+use crate::engine::ImplEngines;
 use std::sync::{Arc, Mutex};
 
 /// All constructor inputs are actual owners/capabilities, never test stand-ins.
@@ -32,6 +33,7 @@ pub(crate) struct EngineCore {
     pub(crate) proxy_impl: super::proxy_impl::ProxyImpl,
     pub(crate) host: Option<ClientLayerTreeHostImpl>,
     pub(crate) services: CpuHostServices,
+    pub(crate) engines: ImplEngines,
     lifecycle: Arc<super::host_lifecycle::HostLifecycle>,
     pub(crate) scheduler_queries: Arc<super::engine_queries::CallScopedSchedulerQueries>,
     pub(crate) frame_sink: Arc<Mutex<FrameSinkEndpoint>>,
@@ -53,6 +55,7 @@ impl EngineCore {
         scheduler_queries: Arc<super::engine_queries::CallScopedSchedulerQueries>,
         frame_sink: Arc<Mutex<FrameSinkEndpoint>>,
         input_client: std::sync::Arc<super::input_client::QueuedInputHandlerClient>,
+        engines: ImplEngines,
     ) -> Result<Self, CompositorError> {
         let mut host = services.CreateClientHost(init);
         let observer = frame_sink.lock().expect("native frame sink").observer.clone();
@@ -80,6 +83,7 @@ impl EngineCore {
         Ok(Self {
             proxy_impl: super::proxy_impl::ProxyImpl::new(Default::default()),
             host: Some(host),
+            engines,
             services,
             lifecycle,
             scheduler_queries,
@@ -118,9 +122,10 @@ impl EngineCore {
             .as_mut()
             .unwrap()
             .BaseMutable()
-            .ActivateSyncTree(&mut HostImplContext {
-                services: &mut self.services,
-            });
+            .ActivateSyncTree(
+                &*self.engines.tree_sync,
+                &mut HostImplContext { services: &mut self.services },
+            );
     }
     // Source: cc/trees/proxy_impl.cc:562-565,670-673.
     pub(crate) fn ApplyTilePreparation(&mut self, event: TilePreparation, scheduler: &mut Scheduler) {
@@ -205,14 +210,14 @@ impl EngineCore {
         if can_draw {
             let mut trace = Span(CompositorPackage::Draw, "Compositor.Draw.Prepare");
             trace.set("forced", forced as u8 as f64);
-            result = host.PrepareToDraw(&mut frame, false, &mut context);
+            result = host.PrepareToDraw(&*self.engines.draw, &mut frame, false, &mut context);
             trace.set("result", result as i32 as f64);
             draw_frame = forced || result == DrawResult::kSuccess;
         }
         if draw_frame {
             let mut trace = Span(CompositorPackage::Frame, "Compositor.Frame.Build");
             trace.set("forced", forced as u8 as f64);
-            if let Some(mut submit) = host.DrawLayers(&mut frame, &mut context) {
+            if let Some(mut submit) = host.DrawLayers(&*self.engines.frame, &mut frame, &mut context) {
                 scheduler.DidSubmitCompositorFrame(&mut submit);
                 trace.set("submitted", 1.0);
             } else {

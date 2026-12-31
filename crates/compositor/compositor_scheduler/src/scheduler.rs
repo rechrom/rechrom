@@ -159,32 +159,15 @@ impl<B: SchedulerTypes> Scheduler<B> {
     // Source: cc/scheduler/scheduler.cc:51-88
     pub fn new(
         client: &mut dyn SchedulerClient<Types = B>,
+        engine: std::rc::Rc<dyn crate::scheduler_engine::ISchedulerEngine>,
         settings: &SchedulerSettings,
         layer_tree_host_id: i32,
         host: Arc<dyn SchedulerHost>,
         compositor_timing_history: Arc<Mutex<CompositorTimingHistory>>,
         compositor_frame_reporting_controller: Arc<dyn CompositorFrameReportingController<B>>,
     ) -> Self {
-        // Source: cc/scheduler/scheduler.cc:66-77. The derived state machines
-        // override SchedulerStateMachine's virtual methods.
-        let mut state_machine = SchedulerStateMachine::new(settings, host.clone());
-        if settings.wait_for_all_pipeline_stages_before_draw {
-            state_machine.SetOverrides(Arc::new(
-                super::headless_scheduler_state_machine::HeadlessSchedulerStateMachine::new(
-                    settings,
-                ),
-            ));
-        } else if settings.using_synchronous_renderer_compositor
-            && host.WebviewSchedulerStateMachineEnabled()
-        {
-            state_machine.SetOverrides(Arc::new(
-                super::webview_scheduler_state_machine::WebviewSchedulerStateMachine::new(settings),
-            ));
-        } else if host.SlimSchedulerEnabled() && !settings.single_threaded_proxy {
-            state_machine.SetOverrides(Arc::new(
-                super::slim_scheduler_state_machine::SlimSchedulerStateMachine::new(settings),
-            ));
-        }
+        let mode = crate::scheduler_engine::SchedulerMode::new(settings, host.as_ref());
+        let state_machine = SchedulerStateMachine::new(settings, host.clone(), engine, mode);
         let mut scheduler = Self {
             settings_: settings.clone(),
             layer_tree_host_id_: layer_tree_host_id,
@@ -1295,7 +1278,7 @@ impl<B: SchedulerTypes> Scheduler<B> {
         let mut action_counts = [0usize; Action::INVALIDATE_LAYER_TREE_FRAME_SINK as usize + 1];
         let _mark = self.inside_process_scheduled_actions_.reset(true);
         loop {
-            let action = self.state_machine_.NextAction();
+            let action = self.state_machine_.TakeNextAction();
             action_counts[action as usize] += 1;
             let _trace = self.trace_scope(
                 "disabled-by-default-cc.debug.scheduler",
@@ -1306,7 +1289,7 @@ impl<B: SchedulerTypes> Scheduler<B> {
                 .host_
                 .TraceCategoryPointerPresent("disabled-by-default-cc.debug.scheduler")
             {
-                let state = self.AsProtozeroInto();
+                let state = self.AsProtozeroInto(action);
                 self.host_.SchedulerStateTrace(state);
             }
             let _mark_action = self.inside_action_.reset(action);
@@ -1408,10 +1391,10 @@ impl<B: SchedulerTypes> Scheduler<B> {
     }
 
     // Source: cc/scheduler/scheduler.cc:1075-1113
-    pub fn AsProtozeroInto(&self) -> SchedulerTrace {
+    fn AsProtozeroInto(&self, action: Action) -> SchedulerTrace {
         let now = self.Now();
         let mut state_machine = SchedulerStateTrace::default();
-        self.state_machine_.AsProtozeroInto(&mut state_machine);
+        self.state_machine_.AsProtozeroInto(&mut state_machine, action);
         let mut begin_impl_frame_args = BeginImplFrameArgsTrace::default();
         self.begin_impl_frame_tracker_
             .AsProtozeroInto(now, &mut begin_impl_frame_args);

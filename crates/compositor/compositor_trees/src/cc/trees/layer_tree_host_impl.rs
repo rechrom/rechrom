@@ -4224,6 +4224,10 @@ impl LayerTreeHostImpl {
 
 // Integrated HostImpl source chunks B/C/G.
 mod prepare_to_draw;
+pub use prepare_to_draw::{
+    DrawContext, DrawEngine, IDrawEngine, IRenderPassEngine, RenderPassContext, RenderPassEngine,
+    RenderPassContentResult,
+};
 
 mod draw_layers;
 
@@ -4932,16 +4936,15 @@ use crate::cc::{
     trees::{layer_tree_impl::LifecycleState, tree_synchronizer::TreeSynchronizer},
 };
 
-/// Resolves the resident HostImpl objects required by the Tree-owned
-/// activation state machine.  This adapter contains no activation branching or
-/// cross-stage ordering.
-struct TreeActivationWork<'a, 'services> {
+/// The host retains the active, pending and recycle slots. This borrow ends
+/// before ProxyImpl releases a commit waiting for activation.
+pub struct ActivationContext<'a, 'services> {
     host: &'a mut LayerTreeHostImpl,
     context: &'a mut HostImplContext<'services>,
 }
 
-impl crate::tree_sync::activation::ActivationContext
-    for TreeActivationWork<'_, '_>
+impl crate::tree_sync::activation::ActivationSteps
+    for ActivationContext<'_, '_>
 {
     fn trace_source_activation(&mut self) {
         let trace_id = self.host.sync_tree().unwrap().trace_id();
@@ -5381,11 +5384,12 @@ impl LayerTreeHostImpl {
         });
     }
     // Source: cc/trees/layer_tree_host_impl.cc:4051-4197.
-    pub fn ActivateSyncTree(&mut self, context: &mut HostImplContext<'_>) {
-        crate::tree_sync::activation::ActivateSyncTree(&mut TreeActivationWork {
-            host: self,
-            context,
-        });
+    pub fn ActivateSyncTree(
+        &mut self,
+        engine: &dyn crate::tree_sync::ITreeSyncEngine,
+        context: &mut HostImplContext<'_>,
+    ) {
+        engine.Activate(ActivationContext { host: self, context });
     }
     // Source: cc/trees/layer_tree_host_impl.cc:4199-4204.
     pub fn ActivateStateForImages(&mut self, context: &mut HostImplContext<'_>) {
@@ -8634,6 +8638,7 @@ fn SetFullViewportDamageForViewport(
 mod elasticity;
 
 mod generate_frame;
+pub use generate_frame::{FrameContext, FrameEngine, IFrameEngine};
 pub(crate) use generate_frame::HostUnboundedResourceReturn;
 
 // Source owner split for PictureLayerImpl's synchronous per-call environment.

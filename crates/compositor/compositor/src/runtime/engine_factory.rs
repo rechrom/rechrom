@@ -116,6 +116,8 @@ pub(crate) fn CreateImpl(
     injected: CompositorServices,
     init: Box<ProxyImplInit>,
     to_main: layerize_commit::proxy::ProxyTaskQueue<crate::engine::ImplToMainTask>,
+    scheduler_engine: std::rc::Rc<dyn crate::frame::ISchedulerEngine>,
+    engines: crate::engine::ImplEngines,
 ) -> Result<super::engine_assembly::EngineAssembly, CompositorError> {
     if init.config.thread {
         return Err(CompositorError::UnsupportedExecutionConfiguration {
@@ -350,10 +352,12 @@ pub(crate) fn CreateImpl(
         queries,
         sink,
         input_client.clone(),
+        engines,
     )?;
     core.proxy_impl = super::proxy_impl::ProxyImpl::new(to_main);
     let assembly = super::engine_assembly::EngineAssembly::new(
         core,
+        scheduler_engine,
         scheduler_settings,
         scheduler_host,
         timing,

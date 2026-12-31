@@ -36,6 +36,17 @@ pub use layout::{lifecycle::ILayoutEngine, LayoutEngine};
 pub use paint::{queries::IPaintEngine, PaintEngine};
 pub use layerize::host::{ILayerizeEngine, LayerizeEngine};
 pub use compositor::{output::IImplCompositorEngine, CompositorEngine as ImplCompositorEngine};
+/// Scheduling, tree synchronization and drawing components for an externally assembled ImplCompositorEngine.
+pub mod compositing {
+    pub use compositor::frame::{
+        ActivationContext, BeginImplFrameDeadlineMode, BeginImplFrameState, CommitContext,
+        CompositorFrame, CompositorFrameMetadata,
+        DrawContext, DrawEngine, DrawResult,
+        FrameContext, FrameEngine, IDrawEngine, IFrameEngine, IRenderPassEngine,
+        ISchedulerEngine, ITreeSyncEngine, RenderPassContentResult, RenderPassContext,
+        RenderPassEngine, SchedulerAction, SchedulerContext, SchedulerEngine, TreeSyncEngine,
+    };
+}
 pub use raster::{execution::engine::IRasterEngine, RasterEngine};
 pub use page::{MainCompositor as CompositorEngine, NewPageRasterEngine};
 pub use viz::adapter::{engine::IVizEngine, VizEngine};

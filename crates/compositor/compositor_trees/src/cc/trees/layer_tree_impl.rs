@@ -1257,7 +1257,9 @@ impl PropertyTreeRenderSurfaceFactory<crate::cc::layers::render_surface_impl::Re
     }
 }
 
-struct TreeCommitSyncWork<'a, 'context, 'f, 'c, 'main, 'main_context> where 'main_context: 'main {
+/// Borrowed only inside ProxyImpl's protected main-thread commit. The host
+/// has already selected the pending or active destination.
+pub struct CommitContext<'a, 'context, 'f, 'c, 'main, 'main_context> where 'main_context: 'main {
     tree: &'a mut LayerTreeImpl,
     commit: &'a mut crate::cc::trees::commit_state::CommitState,
     unsafe_state: &'a crate::cc::trees::commit_state::ThreadUnsafeCommitState,
@@ -1266,8 +1268,18 @@ struct TreeCommitSyncWork<'a, 'context, 'f, 'c, 'main, 'main_context> where 'mai
         &'a mut crate::runtime::sync::MainSynchronizationContext<'main, 'main_context>,
 }
 
-impl<'main, 'main_context> crate::tree_sync::commit_sync::CommitSyncContext
-    for TreeCommitSyncWork<'_, '_, '_, '_, 'main, 'main_context> where 'main_context: 'main {
+impl CommitContext<'_, '_, '_, '_, '_, '_> {
+    pub fn IsActiveTree(&self) -> bool {
+        self.tree.IsActiveTree(self.context)
+    }
+
+    pub fn SourceFrameNumber(&self) -> i32 {
+        self.commit.source_frame_number
+    }
+}
+
+impl<'main, 'main_context> crate::tree_sync::commit_sync::CommitSteps
+    for CommitContext<'_, '_, '_, '_, 'main, 'main_context> where 'main_context: 'main {
     fn begin_sync(&mut self) {
         self.tree
             .lifecycle_
@@ -1633,12 +1645,13 @@ impl LayerTreeImpl {
     // Source: cc/trees/layer_tree_impl.cc:739-828.
     pub fn PullPropertiesFrom(
         &mut self,
+        engine: &dyn crate::tree_sync::ITreeSyncEngine,
         commit: &mut crate::cc::trees::commit_state::CommitState,
         unsafe_state: &crate::cc::trees::commit_state::ThreadUnsafeCommitState,
         context: &mut LayerTreeContext<'_, '_, '_>,
         main_context: &mut crate::runtime::sync::MainSynchronizationContext<'_, '_>,
     ) {
-        crate::tree_sync::commit_sync::PullCommitIntoSyncTree(&mut TreeCommitSyncWork {
+        engine.Commit(CommitContext {
             tree: self,
             commit,
             unsafe_state,

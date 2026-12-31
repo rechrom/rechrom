@@ -4,6 +4,8 @@
     // The phase bodies of PrepareToDraw / CalculateRenderPasses, each over the
     // borrow split of LayerTreeHostImpl defined below.
     mod draw_preparation;
+    pub use draw_preparation::{DrawEngine, IDrawEngine};
+    pub use render_pass_pipeline::{IRenderPassEngine, RenderPassContentResult, RenderPassEngine};
     mod frame_damage;
     pub(super) mod metadata_geometry;
     mod render_pass_build;
@@ -629,13 +631,15 @@
         }
     }
 
-    struct PrepareToDrawWork<'a, 'services> {
+    /// One PrepareToDraw call. The host owns both the active tree and its
+    /// resources. The caller lends the same FrameData through all phases.
+    pub struct DrawContext<'a, 'services> {
         host: &'a mut LayerTreeHostImpl,
         frame: &'a mut FrameData,
         context: &'a mut HostImplContext<'services>,
     }
 
-    impl PrepareToDrawWork<'_, '_> {
+    impl DrawContext<'_, '_> {
 
         fn trace_source_prepare(&mut self) {
             self.context.services.TracePrepareToDraw(
@@ -721,17 +725,8 @@
             });
         }
 
-        fn calculate_render_passes(&mut self, expects_to_draw: bool) -> DrawResult {
-            self.host
-                .CalculateRenderPasses(self.frame, expects_to_draw, self.context)
-        }
-
         fn verbose_log_frame(&mut self) {
             self.context.services.VerboseLogFrame(self.frame);
-        }
-
-        fn draw_succeeded(&self, result: DrawResult) -> bool {
-            result == DrawResult::kSuccess
         }
 
         fn assert_not_resourceless_draw(&self) {
@@ -743,10 +738,6 @@
                 false,
                 "crbug.com/454680865: Draw result is not success while expects_to_draw is set",
             );
-        }
-
-        fn success_result(&self) -> DrawResult {
-            DrawResult::kSuccess
         }
     }
 
@@ -861,7 +852,9 @@
         }
     }
 
-    struct RenderPassPipelineWork<'a, 'services> {
+    /// Call-scoped access to damage tracking, surfaces and pass construction.
+    /// Quad traversal and resource ownership stay with the active tree.
+    pub struct RenderPassContext<'a, 'services> {
         host: &'a mut LayerTreeHostImpl,
         frame: &'a mut FrameData,
         context: &'a mut HostImplContext<'services>,
@@ -875,7 +868,7 @@
         debug_viewport_origin: Option<layerize_commit::geometry::Point>,
     }
 
-    impl<'a, 'services> RenderPassPipelineWork<'a, 'services> {
+    impl<'a, 'services> RenderPassContext<'a, 'services> {
         fn new(
             host: &'a mut LayerTreeHostImpl,
             frame: &'a mut FrameData,
@@ -897,7 +890,7 @@
         }
     }
 
-    impl RenderPassPipelineWork<'_, '_> {
+    impl RenderPassContext<'_, '_> {
         fn layer_list_empty(&self) -> bool {
             self.host.active_tree_.as_ref().unwrap().LayerListIsEmpty()
         }
@@ -1509,22 +1502,6 @@
             .has_damage
         }
 
-        // Source: cc/trees/layer_tree_host_impl.cc:1108-1585.
-        pub fn CalculateRenderPasses(
-            &mut self,
-            frame: &mut FrameData,
-            expects_to_draw: bool,
-            host_context: &mut HostImplContext<'_>,
-        ) -> DrawResult {
-            debug_assert!(frame.render_passes.is_empty());
-            debug_assert!(self.CanDraw(host_context));
-            debug_assert!(!expects_to_draw || self.settings_.trees_in_viz_in_viz_process);
-            render_pass_pipeline::CalculateRenderPasses(
-                &mut RenderPassPipelineWork::new(self, frame, host_context),
-                expects_to_draw,
-            )
-            .0
-        }
         pub fn DidAnimateScrollOffset(&mut self, context: &mut HostImplContext<'_>) {
             DidAnimateScrollOffsetForHost(&self.settings_, self.delegate_, context);
         }
@@ -1533,20 +1510,13 @@
         // Source: cc/trees/layer_tree_host_impl.cc:1602-1661.
         pub fn PrepareToDraw(
             &mut self,
+            engine: &dyn IDrawEngine,
             frame: &mut FrameData,
             expects_to_draw: bool,
             context: &mut HostImplContext<'_>,
         ) -> DrawResult {
             debug_assert!(!expects_to_draw || self.settings_.trees_in_viz_in_viz_process);
-            draw_preparation::PrepareToDraw(
-                &mut PrepareToDrawWork {
-                    host: self,
-                    frame,
-                    context,
-                },
-                expects_to_draw,
-            )
-            .0
+            engine.PrepareToDraw(DrawContext { host: self, frame, context }, expects_to_draw)
         }
         // Source: cc/trees/layer_tree_host_impl.cc:1663-1766.
         pub fn RemoveRenderPasses(&mut self, frame: &mut FrameData) {

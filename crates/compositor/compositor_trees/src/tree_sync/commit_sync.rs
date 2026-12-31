@@ -1,6 +1,7 @@
 //! Main-thread commit to compositor sync-tree ordering.
 
-pub trait CommitSyncContext {
+// Kept: cc::LayerTreeImpl::PullPropertiesFrom on the protected commit target.
+pub(crate) trait CommitSteps {
     fn begin_sync(&mut self);
     fn commit_forces_redraw(&self) -> bool;
     fn force_redraw_next_activation(&mut self);
@@ -29,7 +30,7 @@ pub trait CommitSyncContext {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct CommitSyncStats {
+pub(super) struct CommitSyncStats {
     pub forced_redraw: bool,
     pub forced_raster_scale_recalculation: bool,
     pub full_tree_sync: bool,
@@ -37,12 +38,28 @@ pub struct CommitSyncStats {
     pub synchronized_surface_ranges: bool,
 }
 
-/// Applies one main-thread commit to the sync tree in Chromium source order.
-/// The facade supplies resident object mutations, but owns no conditional or
-/// cross-stage scheduling in this path.
-pub fn PullCommitIntoSyncTree<C: CommitSyncContext>(context: &mut C) -> CommitSyncStats {
-    let mut trace =
-        browser_tracing::span("compositor.tree_sync", "Compositor.TreeSync.PullCommitIntoSyncTree");
+/// Stages of LayerTreeImpl::PullPropertiesFrom (layer_tree_impl.cc:739-828).
+/// The host lends the target under the main thread's protected commit lease.
+impl super::CommitContext<'_, '_, '_, '_, '_, '_> {
+    pub fn BeginSync(&mut self) {
+        BeginSync(self);
+    }
+
+    pub fn SynchronizeLayers(&mut self) {
+        SynchronizeLayers(self);
+    }
+
+    pub fn PullProperties(&mut self) {
+        PullProperties(self);
+    }
+
+    /// Transfer the remaining single-owner payloads and leave the sync lifecycle.
+    pub fn FinishSync(mut self) {
+        FinishSync(&mut self);
+    }
+}
+
+fn BeginSync(context: &mut impl CommitSteps) -> (bool, bool) {
     context.begin_sync();
 
     let forced_redraw = context.commit_forces_redraw();
@@ -56,7 +73,10 @@ pub fn PullCommitIntoSyncTree<C: CommitSyncContext>(context: &mut C) -> CommitSy
 
     context.transfer_presentation_callbacks();
     context.transfer_successful_presentation_callbacks();
+    (forced_redraw, forced_raster_scale_recalculation)
+}
 
+fn SynchronizeLayers(context: &mut impl CommitSteps) -> (bool, bool) {
     let full_tree_sync = context.needs_full_tree_sync();
     if full_tree_sync {
         context.synchronize_full_tree();
@@ -66,7 +86,10 @@ pub fn PullCommitIntoSyncTree<C: CommitSyncContext>(context: &mut C) -> CommitSy
     if cleared_caches {
         context.clear_history_and_caches();
     }
+    (full_tree_sync, cleared_caches)
+}
 
+fn PullProperties(context: &mut impl CommitSteps) -> bool {
     context.pull_property_trees();
     context.mark_property_trees_synced();
 
@@ -77,6 +100,10 @@ pub fn PullCommitIntoSyncTree<C: CommitSyncContext>(context: &mut C) -> CommitSy
 
     context.push_layer_properties_and_scroll_updates();
     context.pull_layer_tree_properties();
+    synchronized_surface_ranges
+}
+
+fn FinishSync(context: &mut impl CommitSteps) {
     context.transfer_swap_promises();
     context.transfer_event_metrics();
     context.transfer_ui_resource_requests();
@@ -85,6 +112,15 @@ pub fn PullCommitIntoSyncTree<C: CommitSyncContext>(context: &mut C) -> CommitSy
     context.move_change_tracking_to_layers();
     context.update_scrollbar_geometries();
     context.finish_sync();
+}
+
+pub(super) fn PullCommitIntoSyncTree(context: &mut impl CommitSteps) -> CommitSyncStats {
+    let mut trace =
+        browser_tracing::span("compositor.tree_sync", "Compositor.TreeSync.PullCommitIntoSyncTree");
+    let (forced_redraw, forced_raster_scale_recalculation) = BeginSync(context);
+    let (full_tree_sync, cleared_caches) = SynchronizeLayers(context);
+    let synchronized_surface_ranges = PullProperties(context);
+    FinishSync(context);
 
     trace.set("forced_redraw", forced_redraw as u8 as f64);
     trace.set(
@@ -125,7 +161,7 @@ mod tests {
         };
     }
 
-    impl CommitSyncContext for Context {
+    impl CommitSteps for Context {
         event!(begin_sync, "begin");
         fn commit_forces_redraw(&self) -> bool {
             self.optional

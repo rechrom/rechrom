@@ -7,30 +7,28 @@ use super::{
     scheduler_settings::SchedulerSettings,
     scheduler_state_machine::{
         Action, BeginImplFrameDeadlineMode, BeginImplFrameState, ForcedRedrawOnTimeoutState,
-        SchedulerStateMachine, SchedulerStateMachineOverrides,
+        SchedulerStateMachine,
     },
 };
-use crate::begin_frame::BeginFrameArgs;
-use std::{cell::RefCell, collections::BTreeSet};
 
 // Source: cc/scheduler/slim_scheduler_state_machine.h:15-41
 pub struct SlimSchedulerStateMachine {
-    issued_actions_: RefCell<BTreeSet<Action>>,
+    issued_actions_: u16,
 }
 impl SlimSchedulerStateMachine {
     // Source: cc/scheduler/slim_scheduler_state_machine.cc:13-19
     pub fn new(_settings: &SchedulerSettings) -> Self {
-        Self {
-            issued_actions_: RefCell::new(BTreeSet::new()),
-        }
+        Self { issued_actions_: 0 }
     }
     fn issued(&self, action: Action) -> bool {
-        self.issued_actions_.borrow().contains(&action)
+        self.issued_actions_ & (1 << action as u32) != 0
     }
-}
-impl SchedulerStateMachineOverrides for SlimSchedulerStateMachine {
+    pub(crate) fn DidIssue(&mut self, action: Action) {
+        const _: () = assert!((Action::INVALIDATE_LAYER_TREE_FRAME_SINK as u32) < u16::BITS);
+        self.issued_actions_ |= 1 << action as u32;
+    }
     // Source: cc/scheduler/slim_scheduler_state_machine.cc:21-77
-    fn NextAction(&self, state: &SchedulerStateMachine) -> Option<Action> {
+    pub(crate) fn NextAction(&self, state: &SchedulerStateMachine) -> Action {
         let mut action = Action::NONE;
         match state.begin_impl_frame_state_ {
             BeginImplFrameState::IDLE => {
@@ -79,30 +77,26 @@ impl SchedulerStateMachineOverrides for SlimSchedulerStateMachine {
                 }
             }
         }
-        self.issued_actions_.borrow_mut().insert(action);
-        Some(action)
+        action
     }
     // Source: cc/scheduler/slim_scheduler_state_machine.cc:79-88
-    fn CurrentBeginImplFrameDeadlineMode(
+    pub(crate) fn CurrentBeginImplFrameDeadlineMode(
         &self,
-        state: &SchedulerStateMachine,
-    ) -> Option<BeginImplFrameDeadlineMode> {
-        let mut deadline = state.CurrentBeginImplFrameDeadlineModeBase();
+        mut deadline: BeginImplFrameDeadlineMode,
+    ) -> BeginImplFrameDeadlineMode {
         if deadline == BeginImplFrameDeadlineMode::REGULAR
             || deadline == BeginImplFrameDeadlineMode::LATE
         {
             deadline = BeginImplFrameDeadlineMode::IMMEDIATE;
         }
-        Some(deadline)
+        deadline
     }
     // Source: cc/scheduler/slim_scheduler_state_machine.cc:90-94
-    fn OnBeginImplFrame(&self, state: &mut SchedulerStateMachine, args: &BeginFrameArgs) -> bool {
-        self.issued_actions_.borrow_mut().clear();
-        state.OnBeginImplFrameBase(args);
-        true
+    pub(crate) fn OnBeginImplFrame(&mut self) {
+        self.issued_actions_ = 0;
     }
     // Source: cc/scheduler/slim_scheduler_state_machine.cc:96-100
-    fn ShouldBlockBeginMainFrameWhenIdle(&self, _state: &SchedulerStateMachine) -> Option<bool> {
-        Some(false)
+    pub(crate) fn ShouldBlockBeginMainFrameWhenIdle(&self, _state: &SchedulerStateMachine) -> bool {
+        false
     }
 }

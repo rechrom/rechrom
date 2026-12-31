@@ -1,11 +1,13 @@
 # Chromium impl-compositor translation
 
 This crate is the source-aligned, platform-independent compositor core. Its
-outer boundary is the doors of `CompositorEngine` (AGENTS.md 1.3
-Compositor), each returning `Result<CompositorOutput, CompositorError>`:
+outer boundary is `CompositorEngine` (AGENTS.md 1.3 Compositor).
 
-- `new(config, services, init, to_main)` / `Shutdown()`: ProxyImpl
-  construction from the posted `ProxyImplInit`, and destruction.
+- `new(scheduler, tree_sync, draw, frame)` selects the impl components. The default engine
+  supplies `SchedulerEngine`, `TreeSyncEngine`, `DrawEngine::new(Box::new(RenderPassEngine))`
+  and `FrameEngine`.
+- `Initialize(services, init, to_main)` constructs ProxyImpl from the posted
+  `ProxyImplInit`. `Shutdown()` releases the active host and scheduler.
 - `RunMainThreadTask(MainToImplTask)`: every ProxyMain -> ProxyImpl task
   (boundary 6), including `NotifyReadyToCommit` and
   `BeginMainFrameAborted`; ProxyImpl -> ProxyMain tasks go out as
@@ -14,6 +16,34 @@ Compositor), each returning `Result<CompositorOutput, CompositorError>`:
 - `Apply(CompositorMutation)`: `Input`, `DidReceiveCompositorFrameAck`,
   `DidPresentCompositorFrame`, `ReclaimResources`, `SetNeedsRedraw`.
 - `Poll()`: one owner turn of the work cc posted to its task runner.
+
+The `frame` topic exposes `ISchedulerEngine`. Each decision borrows a
+read-only `SchedulerContext`. The engine chooses the next action, whether
+to subscribe to BeginFrames and the deadline mode. The cc scheduler owns
+state transitions, timers, tracing and dispatch to the client. The default
+`SchedulerEngine` preserves the Headless, WebView, Slim and Classic selection
+order. Slim records issued actions per host. Tracing reads the selected
+action without calling the engine again.
+
+The `frame` topic also exposes `ITreeSyncEngine` and its borrowed contexts.
+The same instance handles two independent scheduler actions.
+
+- `Commit` runs within ProxyImpl's protected main-thread lease and the
+  batched resource release scope. The host selects the pending or active
+  destination. The standard order is `BeginSync`, `SynchronizeLayers`,
+  `PullProperties`, then `FinishSync`.
+- `Activate` runs `SynchronizeActiveTree`, `UpdateViewportAndPriorities`
+  and `FinishActivation`. A pending tree moves to the recycle slot after
+  pushing its properties. The active-only path still processes UI resources.
+  ProxyImpl releases any waiting commit after activation returns.
+
+The `frame` topic also exposes `IDrawEngine`, `IRenderPassEngine` and
+`IFrameEngine` and their borrowed contexts. ProxyImpl checks CanDraw and
+enters PrepareToDraw for both ordinary and forced draws. The selected pass
+engine writes into that same FrameData. DrawLayers handles no-damage
+cleanup before calling the frame engine. The scheduler receives SubmitInfo
+only after submission. The host still runs DidDrawAllLayers and animation
+updates on aborted draws. Component dispatch is outside layer and quad loops.
 
 Outside code (only `browser` and `browser_app`) names the engine and its
 construction values at the crate root (`CompositorConfig`,

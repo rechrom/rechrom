@@ -295,6 +295,7 @@ impl ClientLayerTreeHostImpl {
     // Source: cc/trees/client_layer_tree_host_impl.cc:120-158.
     pub fn FinishCommit(
         &mut self,
+        engine: &dyn crate::tree_sync::ITreeSyncEngine,
         state: &mut CommitState,
         unsafe_state: &ThreadUnsafeCommitState,
         main_context:&mut crate::runtime::sync::MainSynchronizationContext<'_, '_>,
@@ -311,7 +312,7 @@ impl ClientLayerTreeHostImpl {
                     .expect("source resource provider"),
             );
             self.WithSyncTree(context, |tree, c| {
-                tree.PullPropertiesFrom(state, unsafe_state, c, main_context)
+                tree.PullPropertiesFrom(engine, state, unsafe_state, c, main_context)
             });
             drop(release);
         }

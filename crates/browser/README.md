@@ -244,16 +244,54 @@ engine for the synchronous presenter.
 use std::{cell::RefCell, rc::Rc};
 let fonts = context.options.fonts.render;
 let raster = browser::NewPageRasterEngine(fonts, context.memory_allocator.child("Raster"));
+use browser::compositing::{DrawEngine, FrameEngine, RenderPassEngine, SchedulerEngine, TreeSyncEngine};
+let draw = DrawEngine::new(Box::new(RenderPassEngine));
+let compositor = browser::ImplCompositorEngine::new(
+    Rc::new(SchedulerEngine),
+    Rc::new(TreeSyncEngine),
+    Rc::new(draw),
+    Rc::new(FrameEngine),
+);
 let output = browser::MainCompositor::new(
     Rc::new(RefCell::new(browser::LayerizeEngine::default())),
     raster,
     Some(browser::SynchronousEngines {
-        compositor: Box::new(browser::ImplCompositorEngine::default()),
+        compositor: Box::new(compositor),
         display: browser::DisplayEngines::new(fonts),
     }),
 );
 let rendering = output.into_rendering(&context.memory_allocator);
 ```
+
+`ImplCompositorEngine::default()` supplies the same five components.
+To customize scheduling, tree synchronization or drawing, pass instances that implement the following contracts
+from `browser::compositing`.
+
+| Instance | Called by | Responsibilities |
+|---|---|---|
+| `ISchedulerEngine` | Impl scheduler | Choose a ready action, BeginFrame subscription and deadline mode. |
+| `ITreeSyncEngine` | Impl compositor | Apply a commit to the selected tree and activate the sync tree on a separate scheduler action. |
+| `IDrawEngine` | Impl compositor | Prepare draw properties, resident tiles and viewport damage. Return the draw result to the scheduler. |
+| `IRenderPassEngine` | `DrawEngine` | Check damage, construct passes and decide how missing tiles affect this draw. |
+| `IFrameEngine` | Frame submission | Assemble metadata and return the owned `CompositorFrame` when the draw produces a frame. |
+
+Each `ISchedulerEngine` method borrows the live scheduler state through
+`SchedulerContext`. Return `SchedulerAction::NONE` to yield. The scheduler
+queries the engine again after each action. Keep decisions free of side
+effects and delegate to `SchedulerEngine.NextAction(context)` or the
+corresponding subscription and deadline methods to reuse Chromium policy.
+
+The same `ITreeSyncEngine` receives `Commit` and `Activate`. During commit,
+`CommitContext::IsActiveTree` identifies a direct commit. During activation,
+`ActivationContext::HasPendingTree` reports whether the host has a pending
+tree to synchronize. An implementation that observes either stage can pass
+the context directly to `TreeSyncEngine.Commit(context)` or
+`TreeSyncEngine.Activate(context)` to run the standard sequence.
+
+The drawing contexts borrow the active host and frame for one call. Call
+`FrameContext::Finish` once to export resources and move the prepared
+passes into the frame. The host keeps ownership of submission and resource
+return. The same components survive shutdown and reinitialization.
 
 Pass `None` for an externally driven window. Set
 `browser_app::Options::compositor` to choose the layerizer, impl and

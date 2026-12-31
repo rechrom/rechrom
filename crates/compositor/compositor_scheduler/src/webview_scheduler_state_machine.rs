@@ -7,7 +7,6 @@ use super::{
     scheduler_settings::SchedulerSettings,
     scheduler_state_machine::{
         BeginImplFrameDeadlineMode, BeginImplFrameState, SchedulerStateMachine,
-        SchedulerStateMachineOverrides,
     },
 };
 
@@ -19,34 +18,29 @@ impl WebviewSchedulerStateMachine {
         debug_assert!(settings.using_synchronous_renderer_compositor);
         Self
     }
-}
-impl SchedulerStateMachineOverrides for WebviewSchedulerStateMachine {
     // Source: cc/scheduler/webview_scheduler_state_machine.cc:18-23
-    fn ShouldActivateSyncTreeBeforeDraw(&self, _state: &SchedulerStateMachine) -> Option<bool> {
-        Some(false)
+    pub(crate) fn ShouldActivateSyncTreeBeforeDraw(&self, _state: &SchedulerStateMachine) -> bool {
+        false
     }
     // Source: cc/scheduler/webview_scheduler_state_machine.cc:25-29
-    fn ShouldBlockBeginMainFrameWhenIdle(&self, _state: &SchedulerStateMachine) -> Option<bool> {
-        Some(false)
+    pub(crate) fn ShouldBlockBeginMainFrameWhenIdle(&self, _state: &SchedulerStateMachine) -> bool {
+        false
     }
     // Source: cc/scheduler/webview_scheduler_state_machine.cc:33-50
-    fn ShouldInvalidateLayerTreeFrameSink(&self, state: &SchedulerStateMachine) -> Option<bool> {
+    pub(crate) fn ShouldInvalidateLayerTreeFrameSink(&self, state: &SchedulerStateMachine) -> bool {
         if state.did_invalidate_layer_tree_frame_sink_ {
-            return Some(false);
+            return false;
         }
         if state.begin_impl_frame_state_ != BeginImplFrameState::INSIDE_BEGIN_FRAME {
-            return Some(false);
+            return false;
         }
-        Some(
-            (state.needs_redraw_ && !state.PendingDrawsShouldBeAborted())
-                || state.needs_prepare_tiles_,
-        )
+        (state.needs_redraw_ && !state.PendingDrawsShouldBeAborted()) || state.needs_prepare_tiles_
     }
     // Source: cc/scheduler/webview_scheduler_state_machine.cc:52-56
-    fn CurrentBeginImplFrameDeadlineMode(
+    pub(crate) fn CurrentBeginImplFrameDeadlineMode(
         &self,
         _state: &SchedulerStateMachine,
-    ) -> Option<BeginImplFrameDeadlineMode> {
-        Some(BeginImplFrameDeadlineMode::NONE)
+    ) -> BeginImplFrameDeadlineMode {
+        BeginImplFrameDeadlineMode::NONE
     }
 }

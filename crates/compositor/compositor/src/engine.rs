@@ -31,7 +31,11 @@ pub use compositor_animation::keyframed_animation_curve::{
     TimingFunction as AnimationTimingFunction,
 };
 pub use compositor_tree::target_property::Type as AnimationTargetProperty;
-use std::{fmt, io, sync::Arc};
+use crate::frame::{
+    DrawEngine, FrameEngine, IDrawEngine, IFrameEngine, ISchedulerEngine, ITreeSyncEngine,
+    RenderPassEngine, SchedulerEngine, TreeSyncEngine,
+};
+use std::{fmt, io, rc::Rc, sync::Arc};
 
 /// Independent sequenced execution capability (an embedder service, defined
 /// next to the task runners that use it in `compositor_trees`).
@@ -42,7 +46,7 @@ pub use compositor_trees::CompositorExecutor;
 /// the compositor. Frame resources directly retain this backend's read lease.
 pub use cc_raster::raster_buffer_provider::CompositorRasterProvider;
 
-/// The services the embedding injects into `CompositorEngine::new`: the impl
+/// The services the embedding injects at `Initialize`: the impl
 /// sequence's task runner and clock, the raster worker executor and the
 /// raster/UI resource backends (Chromium's LayerTreeHostImpl receives its
 /// TaskRunnerProvider, RasterContextProvider and TaskGraphRunner the same
@@ -364,9 +368,30 @@ const _: () = {
 /// ProxyImpl) on the compositor thread. It receives the main thread's
 /// commits only as `CommitState` values with their protected lease; its
 /// outputs carry the ProxyImpl -> ProxyMain tasks.
-#[derive(Default)]
 pub struct CompositorEngine {
+    scheduler: Rc<dyn ISchedulerEngine>,
+    engines: ImplEngines,
     assembly: Option<crate::runtime::engine_assembly::EngineAssembly>,
+}
+
+/// The same sequence-local instances are retained across host reattachment.
+/// Only Initialize clones the handles. Every scheduled action borrows them.
+#[derive(Clone)]
+pub(crate) struct ImplEngines {
+    pub(crate) tree_sync: Rc<dyn ITreeSyncEngine>,
+    pub(crate) draw: Rc<dyn IDrawEngine>,
+    pub(crate) frame: Rc<dyn IFrameEngine>,
+}
+
+impl Default for CompositorEngine {
+    fn default() -> Self {
+        Self::new(
+            Rc::new(SchedulerEngine),
+            Rc::new(TreeSyncEngine),
+            Rc::new(DrawEngine::new(Box::new(RenderPassEngine))),
+            Rc::new(FrameEngine),
+        )
+    }
 }
 
 /// Impl-sequence owner of the scheduler, input handler and submitted frames.
@@ -391,6 +416,21 @@ pub trait IImplCompositorEngine {
 }
 
 impl CompositorEngine {
+    /// Keep the chosen instances across ProxyImpl shutdown and reattachment.
+    /// Only Initialize shares ownership with the active scheduler client.
+    pub fn new(
+        scheduler: Rc<dyn ISchedulerEngine>,
+        tree_sync: Rc<dyn ITreeSyncEngine>,
+        draw: Rc<dyn IDrawEngine>,
+        frame: Rc<dyn IFrameEngine>,
+    ) -> Self {
+        Self {
+            scheduler,
+            engines: ImplEngines { tree_sync, draw, frame },
+            assembly: None,
+        }
+    }
+
     fn active(
         &mut self,
     ) -> Result<&mut crate::runtime::engine_assembly::EngineAssembly, CompositorError> {
@@ -413,7 +453,11 @@ impl IImplCompositorEngine for CompositorEngine {
             });
         }
         self.assembly = Some(crate::runtime::engine_factory::CreateImpl(
-            services, init, to_main,
+            services,
+            init,
+            to_main,
+            Rc::clone(&self.scheduler),
+            self.engines.clone(),
         )?);
         Ok(())
     }

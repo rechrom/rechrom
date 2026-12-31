@@ -66,6 +66,7 @@ pub(crate) struct EngineAssembly {
 impl EngineAssembly {
     pub(crate) fn new(
         mut core: EngineCore,
+        scheduler_engine: std::rc::Rc<dyn crate::frame::ISchedulerEngine>,
         settings: SchedulerSettings,
         scheduler_host: Arc<EngineSchedulerHost>,
         timing: Arc<TimingHistory>,
@@ -88,8 +89,9 @@ impl EngineAssembly {
             .0
             .clone();
         let id = core.host.as_ref().unwrap().Base().id();
-        let scheduler = super::scheduler::CreateScheduler(
+        let scheduler = Scheduler::new(
             &mut core,
+            scheduler_engine,
             &settings,
             id,
             scheduler_host,

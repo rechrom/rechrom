@@ -16,7 +16,8 @@ use crate::{
     },
     TimeDelta, TimeTicks,
 };
-use std::sync::Arc;
+use crate::scheduler_engine::{ISchedulerEngine, SchedulerContext, SchedulerMode};
+use std::{rc::Rc, sync::Arc};
 
 // Source: cc/scheduler/scheduler_state_machine.h:41-47
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -192,7 +193,8 @@ pub struct SchedulerStateMachine {
     pub(super) waiting_for_scroll_event_: bool,
     pub(super) high_framerate_requests_count_: u64,
     pub(super) services_: Arc<dyn SchedulerServices>,
-    overrides_: Option<Arc<dyn SchedulerStateMachineOverrides>>,
+    engine_: Rc<dyn ISchedulerEngine>,
+    pub(crate) mode_: SchedulerMode,
 }
 
 // Source: cc/scheduler/scheduler_state_machine.cc:33-36
@@ -235,58 +237,14 @@ fn ThrottledFrameRateWithSlack(frame_interval: TimeDelta, factor: i32) -> TimeDe
     kFrameThrottlingSlackFactor * frame_interval * factor
 }
 
-/// Rust dispatch boundary for the source virtual methods. A derived scheduler
-/// may return None to retain the unmodified classic implementation.
-// Kept: the virtual methods of cc::SchedulerStateMachine, overridden by three
-// derived classes (Headless, Webview, Slim state machines).
-pub trait SchedulerStateMachineOverrides {
-    fn NextAction(&self, _state: &SchedulerStateMachine) -> Option<Action> {
-        None
-    }
-    fn CheckWillCommit(&self, _state: &SchedulerStateMachine) -> Option<bool> {
-        None
-    }
-    fn ShouldSubscribeToBeginFrames(&self, _state: &SchedulerStateMachine) -> Option<bool> {
-        None
-    }
-    fn OnBeginImplFrame(&self, _state: &mut SchedulerStateMachine, _args: &BeginFrameArgs) -> bool {
-        false
-    }
-    fn CurrentBeginImplFrameDeadlineMode(
-        &self,
-        _state: &SchedulerStateMachine,
-    ) -> Option<BeginImplFrameDeadlineMode> {
-        None
-    }
-    fn ShouldTriggerBeginImplFrameDeadlineImmediately(
-        &self,
-        _state: &SchedulerStateMachine,
-    ) -> Option<bool> {
-        None
-    }
-    fn CheckShouldBlockDeadlineIndefinitely(&self, _state: &SchedulerStateMachine) -> Option<bool> {
-        None
-    }
-    fn CheckShouldDraw(&self, _state: &SchedulerStateMachine) -> Option<bool> {
-        None
-    }
-    fn ShouldActivateSyncTreeBeforeDraw(&self, _state: &SchedulerStateMachine) -> Option<bool> {
-        None
-    }
-    fn ShouldBlockBeginMainFrameWhenIdle(&self, _state: &SchedulerStateMachine) -> Option<bool> {
-        None
-    }
-    fn ShouldPrepareTiles(&self, _state: &SchedulerStateMachine) -> Option<bool> {
-        None
-    }
-    fn ShouldInvalidateLayerTreeFrameSink(&self, _state: &SchedulerStateMachine) -> Option<bool> {
-        None
-    }
-}
-
 impl SchedulerStateMachine {
     // Source: cc/scheduler/scheduler_state_machine.cc:86-99
-    pub fn new(settings: &SchedulerSettings, services: Arc<dyn SchedulerServices>) -> Self {
+    pub(crate) fn new(
+        settings: &SchedulerSettings,
+        services: Arc<dyn SchedulerServices>,
+        engine: Rc<dyn ISchedulerEngine>,
+        mode: SchedulerMode,
+    ) -> Self {
         Self {
             settings_: settings.clone(),
             layer_tree_frame_sink_state_: LayerTreeFrameSinkState::NONE,
@@ -361,7 +319,8 @@ impl SchedulerStateMachine {
             waiting_for_scroll_event_: false,
             high_framerate_requests_count_: 0,
             services_: services,
-            overrides_: None,
+            engine_: engine,
+            mode_: mode,
         }
     }
     // Source: cc/scheduler/scheduler_state_machine.h:115-117
@@ -625,10 +584,10 @@ impl SchedulerStateMachine {
     }
 
     // Source: cc/scheduler/scheduler_state_machine.cc:256-329
-    pub fn AsProtozeroInto(&self, state: &mut SchedulerStateTrace) {
+    pub(crate) fn AsProtozeroInto(&self, state: &mut SchedulerStateTrace, action: Action) {
         state.major_state.insert(
             "next_action",
-            Self::ActionToProtozeroEnum(self.NextAction()),
+            Self::ActionToProtozeroEnum(action),
         );
         state.major_state.insert(
             "begin_impl_frame_state",
@@ -921,7 +880,10 @@ impl SchedulerStateMachine {
     }
 
     // Source: cc/scheduler/scheduler_state_machine.cc:407-412
-    pub fn CheckShouldDrawBase(&self) -> bool {
+    pub fn CheckShouldDraw(&self) -> bool {
+        if let SchedulerMode::Headless(mode) = &self.mode_ {
+            return mode.CheckShouldDraw(self);
+        }
         // Wait for ready to draw in full-pipeline mode or the browser compositor's
         // commit-to-active-tree mode.
         // When
@@ -985,7 +947,10 @@ impl SchedulerStateMachine {
     }
 
     // Source: cc/scheduler/scheduler_state_machine.cc:461-464
-    pub fn ShouldActivateSyncTreeBeforeDrawBase(&self) -> bool {
+    pub fn ShouldActivateSyncTreeBeforeDraw(&self) -> bool {
+        if let SchedulerMode::Webview(mode) = &self.mode_ {
+            return mode.ShouldActivateSyncTreeBeforeDraw(self);
+        }
         return !self.settings_.using_synchronous_renderer_compositor
             && self.active_tree_needs_first_draw_;
     }
@@ -1092,7 +1057,13 @@ impl SchedulerStateMachine {
     }
 
     // Source: cc/scheduler/scheduler_state_machine.cc:539-542
-    pub fn ShouldBlockBeginMainFrameWhenIdleBase(&self) -> bool {
+    pub fn ShouldBlockBeginMainFrameWhenIdle(&self) -> bool {
+        if let SchedulerMode::Slim(mode) = &self.mode_ {
+            return mode.ShouldBlockBeginMainFrameWhenIdle(self);
+        }
+        if let SchedulerMode::Webview(mode) = &self.mode_ {
+            return mode.ShouldBlockBeginMainFrameWhenIdle(self);
+        }
         return !self.settings_.using_synchronous_renderer_compositor
             && self.begin_impl_frame_state_ == BeginImplFrameState::IDLE;
     }
@@ -1240,7 +1211,10 @@ impl SchedulerStateMachine {
     }
 
     // Source: cc/scheduler/scheduler_state_machine.cc:703-715
-    pub fn ShouldPrepareTilesBase(&self) -> bool {
+    pub fn ShouldPrepareTiles(&self) -> bool {
+        if let SchedulerMode::Headless(mode) = &self.mode_ {
+            return mode.ShouldPrepareTiles(self);
+        }
         // Do not prepare tiles if we've already done so in commit or impl side
         // invalidation.
         if self.did_prepare_tiles_ {
@@ -1257,7 +1231,10 @@ impl SchedulerStateMachine {
     }
 
     // Source: cc/scheduler/scheduler_state_machine.cc:717-736
-    pub fn ShouldInvalidateLayerTreeFrameSinkBase(&self) -> bool {
+    pub fn ShouldInvalidateLayerTreeFrameSink(&self) -> bool {
+        if let SchedulerMode::Webview(mode) = &self.mode_ {
+            return mode.ShouldInvalidateLayerTreeFrameSink(self);
+        }
         // Do not invalidate more than once per begin frame.
         if self.did_invalidate_layer_tree_frame_sink_ {
             return false;
@@ -1281,42 +1258,18 @@ impl SchedulerStateMachine {
             || self.needs_prepare_tiles_;
     }
 
-    // Source: cc/scheduler/scheduler_state_machine.cc:738-765
-    pub fn NextActionBase(&self) -> Action {
-        if self.ShouldSendBeginMainFrame() {
-            return Action::SEND_BEGIN_MAIN_FRAME;
+    pub fn NextAction(&self) -> Action {
+        self.engine_.NextAction(SchedulerContext { state: self })
+    }
+
+    /// Only the executor consumes an action. A query or trace must never
+    /// suppress work that Slim has yet to issue.
+    pub(crate) fn TakeNextAction(&mut self) -> Action {
+        let action = self.NextAction();
+        if let SchedulerMode::Slim(slim) = &mut self.mode_ {
+            slim.DidIssue(action);
         }
-        if self.ShouldRunPostCommit() {
-            return Action::POST_COMMIT;
-        }
-        if self.ShouldActivateSyncTree() {
-            return Action::ACTIVATE_SYNC_TREE;
-        }
-        if self.ShouldCommit() {
-            return Action::COMMIT;
-        }
-        if self.ShouldDraw() {
-            if self.PendingDrawsShouldBeAborted() {
-                return Action::DRAW_ABORT;
-            } else if self.forced_redraw_state_ == ForcedRedrawOnTimeoutState::WAITING_FOR_DRAW {
-                return Action::DRAW_FORCED;
-            } else {
-                return Action::DRAW_IF_POSSIBLE;
-            }
-        }
-        if self.ShouldPerformImplSideInvalidation() {
-            return Action::PERFORM_IMPL_SIDE_INVALIDATION;
-        }
-        if self.ShouldPrepareTiles() {
-            return Action::PREPARE_TILES;
-        }
-        if self.ShouldInvalidateLayerTreeFrameSink() {
-            return Action::INVALIDATE_LAYER_TREE_FRAME_SINK;
-        }
-        if self.ShouldBeginLayerTreeFrameSinkCreation() {
-            return Action::BEGIN_LAYER_TREE_FRAME_SINK_CREATION;
-        }
-        return Action::NONE;
+        action
     }
 
     // Source: cc/scheduler/scheduler_state_machine.cc:767-803
@@ -1505,7 +1458,10 @@ impl SchedulerStateMachine {
     }
 
     // Source: cc/scheduler/scheduler_state_machine.cc:920-922
-    pub fn CheckWillCommitBase(&self) -> bool {
+    pub fn CheckWillCommit(&self) -> bool {
+        if let SchedulerMode::Headless(mode) = &self.mode_ {
+            return mode.CheckWillCommit(self);
+        }
         return true;
     }
 
@@ -1775,22 +1731,9 @@ impl SchedulerStateMachine {
         return false;
     }
 
-    // Source: cc/scheduler/scheduler_state_machine.cc:1179-1191
-    pub fn ShouldSubscribeToBeginFramesBase(&self) -> bool {
-        // We can't handle BeginFrames when output surface isn't initialized.
-        // TODO(brianderson): Support output surface creation inside a BeginFrame.
-        if !self.HasInitializedLayerTreeFrameSink() {
-            return false;
-        }
-
-        // If we are not visible, we don't need BeginFrame messages.
-        if !self.visible_ {
-            return false;
-        }
-
-        return self.BeginFrameRequiredForAction()
-            || self.BeginFrameNeededForVideo()
-            || self.ProactiveBeginFrameWanted();
+    pub fn ShouldSubscribeToBeginFrames(&self) -> bool {
+        self.engine_
+            .ShouldSubscribeToBeginFrames(SchedulerContext { state: self })
     }
 
     // Source: cc/scheduler/scheduler_state_machine.cc:1193-1196
@@ -1883,7 +1826,10 @@ impl SchedulerStateMachine {
     }
 
     // Source: cc/scheduler/scheduler_state_machine.cc:1277-1307
-    pub fn OnBeginImplFrameBase(&mut self, args: &BeginFrameArgs) {
+    pub fn OnBeginImplFrame(&mut self, args: &BeginFrameArgs) {
+        if let SchedulerMode::Slim(slim) = &mut self.mode_ {
+            slim.OnBeginImplFrame();
+        }
         self.begin_impl_frame_state_ = BeginImplFrameState::INSIDE_BEGIN_FRAME;
         self.current_frame_number_ += 1;
         self.begin_frame_is_animate_only_ = args.animate_only;
@@ -1947,35 +1893,9 @@ impl SchedulerStateMachine {
         }
     }
 
-    // Source: cc/scheduler/scheduler_state_machine.cc:1336-1365
-    pub fn CurrentBeginImplFrameDeadlineModeBase(&self) -> BeginImplFrameDeadlineMode {
-        let outside_begin_frame =
-            self.begin_impl_frame_state_ != BeginImplFrameState::INSIDE_BEGIN_FRAME;
-        if self.settings_.using_synchronous_renderer_compositor || outside_begin_frame {
-            // No deadline for synchronous compositor, or when outside the begin frame.
-            return BeginImplFrameDeadlineMode::NONE;
-        } else if self.ShouldBlockDeadlineIndefinitely() {
-            // We do not want to wait for a deadline because we're waiting for full
-            // pipeline to be flushed for headless.
-            return BeginImplFrameDeadlineMode::BLOCKED;
-        } else if self.ShouldTriggerBeginImplFrameDeadlineImmediately() {
-            if self.ShouldWaitForScrollEvent() {
-                // We are scrolling but have not received a scroll event for this begin
-                // frame. We want to wait before attempting to draw.
-                return BeginImplFrameDeadlineMode::WAIT_FOR_SCROLL;
-            }
-            // We are ready to draw a new active tree immediately because there's no
-            // commit expected or we're prioritizing active tree latency.
-            return BeginImplFrameDeadlineMode::IMMEDIATE;
-        } else if self.needs_redraw_ {
-            // We have an animation or fast input path on the impl thread that wants
-            // to draw, so don't wait too long for a new active tree.
-            return BeginImplFrameDeadlineMode::REGULAR;
-        } else {
-            // The impl thread doesn't have anything it wants to draw and we are just
-            // waiting for a new active tree.
-            return BeginImplFrameDeadlineMode::LATE;
-        }
+    pub fn CurrentBeginImplFrameDeadlineMode(&self) -> BeginImplFrameDeadlineMode {
+        self.engine_
+            .CurrentBeginImplFrameDeadlineMode(SchedulerContext { state: self })
     }
 
     // Source: cc/scheduler/scheduler_state_machine.cc:1367-1382
@@ -1999,7 +1919,10 @@ impl SchedulerStateMachine {
     }
 
     // Source: cc/scheduler/scheduler_state_machine.cc:1384-1433
-    pub fn ShouldTriggerBeginImplFrameDeadlineImmediatelyBase(&self) -> bool {
+    pub fn ShouldTriggerBeginImplFrameDeadlineImmediately(&self) -> bool {
+        if let SchedulerMode::Headless(mode) = &self.mode_ {
+            return mode.ShouldTriggerBeginImplFrameDeadlineImmediately(self);
+        }
         // If we aborted the current frame we should end the deadline right now.
         if self.ShouldAbortCurrentFrame() && !self.has_pending_tree_ {
             return true;
@@ -2062,7 +1985,10 @@ impl SchedulerStateMachine {
     }
 
     // Source: cc/scheduler/scheduler_state_machine.cc:1435-1437
-    pub fn CheckShouldBlockDeadlineIndefinitelyBase(&self) -> bool {
+    pub fn CheckShouldBlockDeadlineIndefinitely(&self) -> bool {
+        if let SchedulerMode::Headless(mode) = &self.mode_ {
+            return mode.CheckShouldBlockDeadlineIndefinitely(self);
+        }
         return !self.settings_.commit_to_active_tree;
     }
 
@@ -2592,147 +2518,5 @@ impl SchedulerStateMachine {
                 },
             });
         }
-    }
-
-    // Rust assembly of source virtual ownership; does not create host services.
-    pub fn SetOverrides(&mut self, overrides: Arc<dyn SchedulerStateMachineOverrides>) {
-        self.overrides_ = Some(overrides);
-    }
-    // Rust virtual-dispatch bridge for cc/scheduler/scheduler_state_machine.h.
-    pub fn NextAction(&self) -> Action {
-        if let Some(result) = self.overrides_.as_ref().and_then(|o| o.NextAction(self)) {
-            return result;
-        }
-        self.NextActionBase()
-    }
-
-    // Rust virtual-dispatch bridge for cc/scheduler/scheduler_state_machine.h.
-    pub fn CheckWillCommit(&self) -> bool {
-        if let Some(result) = self
-            .overrides_
-            .as_ref()
-            .and_then(|o| o.CheckWillCommit(self))
-        {
-            return result;
-        }
-        self.CheckWillCommitBase()
-    }
-
-    // Rust virtual-dispatch bridge for cc/scheduler/scheduler_state_machine.h.
-    pub fn ShouldSubscribeToBeginFrames(&self) -> bool {
-        if let Some(result) = self
-            .overrides_
-            .as_ref()
-            .and_then(|o| o.ShouldSubscribeToBeginFrames(self))
-        {
-            return result;
-        }
-        self.ShouldSubscribeToBeginFramesBase()
-    }
-
-    // Rust virtual-dispatch bridge for cc/scheduler/scheduler_state_machine.h.
-    pub fn OnBeginImplFrame(&mut self, args: &BeginFrameArgs) {
-        if let Some(overrides) = self.overrides_.clone() {
-            if overrides.OnBeginImplFrame(self, args) {
-                return;
-            }
-        }
-        self.OnBeginImplFrameBase(args);
-    }
-
-    // Rust virtual-dispatch bridge for cc/scheduler/scheduler_state_machine.h.
-    pub fn CurrentBeginImplFrameDeadlineMode(&self) -> BeginImplFrameDeadlineMode {
-        if let Some(result) = self
-            .overrides_
-            .as_ref()
-            .and_then(|o| o.CurrentBeginImplFrameDeadlineMode(self))
-        {
-            return result;
-        }
-        self.CurrentBeginImplFrameDeadlineModeBase()
-    }
-
-    // Rust virtual-dispatch bridge for cc/scheduler/scheduler_state_machine.h.
-    pub fn ShouldTriggerBeginImplFrameDeadlineImmediately(&self) -> bool {
-        if let Some(result) = self
-            .overrides_
-            .as_ref()
-            .and_then(|o| o.ShouldTriggerBeginImplFrameDeadlineImmediately(self))
-        {
-            return result;
-        }
-        self.ShouldTriggerBeginImplFrameDeadlineImmediatelyBase()
-    }
-
-    // Rust virtual-dispatch bridge for cc/scheduler/scheduler_state_machine.h.
-    pub fn CheckShouldBlockDeadlineIndefinitely(&self) -> bool {
-        if let Some(result) = self
-            .overrides_
-            .as_ref()
-            .and_then(|o| o.CheckShouldBlockDeadlineIndefinitely(self))
-        {
-            return result;
-        }
-        self.CheckShouldBlockDeadlineIndefinitelyBase()
-    }
-
-    // Rust virtual-dispatch bridge for cc/scheduler/scheduler_state_machine.h.
-    pub fn CheckShouldDraw(&self) -> bool {
-        if let Some(result) = self
-            .overrides_
-            .as_ref()
-            .and_then(|o| o.CheckShouldDraw(self))
-        {
-            return result;
-        }
-        self.CheckShouldDrawBase()
-    }
-
-    // Rust virtual-dispatch bridge for cc/scheduler/scheduler_state_machine.h.
-    pub fn ShouldActivateSyncTreeBeforeDraw(&self) -> bool {
-        if let Some(result) = self
-            .overrides_
-            .as_ref()
-            .and_then(|o| o.ShouldActivateSyncTreeBeforeDraw(self))
-        {
-            return result;
-        }
-        self.ShouldActivateSyncTreeBeforeDrawBase()
-    }
-
-    // Rust virtual-dispatch bridge for cc/scheduler/scheduler_state_machine.h.
-    pub fn ShouldBlockBeginMainFrameWhenIdle(&self) -> bool {
-        if let Some(result) = self
-            .overrides_
-            .as_ref()
-            .and_then(|o| o.ShouldBlockBeginMainFrameWhenIdle(self))
-        {
-            return result;
-        }
-        self.ShouldBlockBeginMainFrameWhenIdleBase()
-    }
-
-    // Rust virtual-dispatch bridge for cc/scheduler/scheduler_state_machine.h.
-    pub fn ShouldPrepareTiles(&self) -> bool {
-        if let Some(result) = self
-            .overrides_
-            .as_ref()
-            .and_then(|o| o.ShouldPrepareTiles(self))
-        {
-            return result;
-        }
-        self.ShouldPrepareTilesBase()
-    }
-
-    // Rust virtual-dispatch bridge for cc/scheduler/scheduler_state_machine.h.
-    pub fn ShouldInvalidateLayerTreeFrameSink(&self) -> bool {
-        if let Some(result) = self
-            .overrides_
-            .as_ref()
-            .and_then(|o| o.ShouldInvalidateLayerTreeFrameSink(self))
-        {
-            return result;
-        }
-        self.ShouldInvalidateLayerTreeFrameSinkBase()
     }
 }

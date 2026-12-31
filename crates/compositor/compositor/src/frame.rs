@@ -4,6 +4,21 @@
 //! viz::BeginFrameArgs of `CompositorEngine::BeginFrame` and the cc time
 //! values they carry.
 
+pub use compositor_scheduler::{
+    scheduler_engine::{ISchedulerEngine, SchedulerContext, SchedulerEngine},
+    scheduler_state_machine::{Action as SchedulerAction, BeginImplFrameDeadlineMode, BeginImplFrameState},
+};
+pub use compositor_trees::tree_sync::{
+    ActivationContext, CommitContext, ITreeSyncEngine, TreeSyncEngine,
+};
+
+/// Impl-side drawing components. The contexts lend only the current phase's
+/// operations. The cc host, trees, scheduler and frame sink remain private.
+pub use compositor_trees::cc::trees::layer_tree_host_impl::{
+    DrawContext, DrawEngine, FrameContext, FrameEngine, IDrawEngine, IFrameEngine,
+    IRenderPassEngine, RenderPassContentResult, RenderPassContext, RenderPassEngine,
+};
+pub use compositor_values::draw_result::DrawResult;
 pub use compositor_trees::runtime::metadata::SelectionBound;
 pub use compositor_values::layer_selection_bound::{Selection, SelectionBoundType};
 pub use compositor_trees::cc::trees::render_frame_metadata::RenderFrameMetadata;

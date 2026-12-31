@@ -1,10 +1,10 @@
 //! Pending-to-active tree activation ordering.
 //!
-//! The compositor facade adapts resident tree objects and embedding services
-//! through [`ActivationContext`].  All activation branching and stage order
-//! stays here so both CPU time and work-volume counters belong to Tree.
+//! TreeSyncEngine borrows the host during activation. All layer operations
+//! run directly on the current tree pair inside this action.
 
-pub trait ActivationContext {
+// Kept: cc::LayerTreeHostImpl::ActivateSyncTree on the resident tree slots.
+pub(crate) trait ActivationSteps {
     fn trace_source_activation(&mut self);
     fn has_pending_tree(&self) -> bool;
     fn trace_pending_tree_activated(&mut self);
@@ -44,7 +44,7 @@ pub trait ActivationContext {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ActivationStats {
+pub(super) struct ActivationStats {
     pub activated_pending_tree: bool,
     pub performed_full_tree_sync: bool,
     pub reprioritized_tiles: bool,
@@ -52,11 +52,29 @@ pub struct ActivationStats {
     pub flushed_display_tree: bool,
 }
 
-/// Activates the current sync tree while preserving Chromium's exact stage
-/// order.  Adapter methods perform only the concrete resident-object mutation
-/// associated with a stage; this function owns all cross-stage decisions.
-pub fn ActivateSyncTree<C: ActivationContext>(context: &mut C) -> ActivationStats {
-    let mut trace = browser_tracing::span("compositor.tree_sync", "Compositor.TreeSync.ActivateSyncTree");
+/// Stages of LayerTreeHostImpl::ActivateSyncTree. The active-only path still
+/// processes UI resources and completes all activation notifications.
+impl super::ActivationContext<'_, '_> {
+    pub fn HasPendingTree(&self) -> bool {
+        self.has_pending_tree()
+    }
+
+    /// Push pending properties into the active tree before recycling the slot.
+    pub fn SynchronizeActiveTree(&mut self) {
+        SynchronizeActiveTree(self);
+    }
+
+    pub fn UpdateViewportAndPriorities(&mut self) {
+        UpdateViewportAndPriorities(self);
+    }
+
+    /// Notify the scheduler and input client, then flush the display if needed.
+    pub fn FinishActivation(mut self) {
+        FinishActivation(&mut self);
+    }
+}
+
+fn SynchronizeActiveTree(context: &mut impl ActivationSteps) -> (bool, bool) {
     context.trace_source_activation();
 
     let activated_pending_tree = context.has_pending_tree();
@@ -84,7 +102,10 @@ pub fn ActivateSyncTree<C: ActivationContext>(context: &mut C) -> ActivationStat
     } else {
         context.process_active_ui_resources();
     }
+    (activated_pending_tree, performed_full_tree_sync)
+}
 
+fn UpdateViewportAndPriorities(context: &mut impl ActivationSteps) -> bool {
     context.update_viewport_container_sizes();
     context.clamp_viewport_scroll_offsets();
     context.active_tree_did_become_active();
@@ -94,7 +115,10 @@ pub fn ActivateSyncTree<C: ActivationContext>(context: &mut C) -> ActivationStat
     if reprioritized_tiles {
         context.mark_tile_priorities_modified();
     }
+    reprioritized_tiles
+}
 
+fn FinishActivation(context: &mut impl ActivationSteps) -> (bool, bool) {
     context.update_screenshot_destination();
     context.update_child_local_surface_id();
     context.notify_can_draw_state_changed();
@@ -108,6 +132,14 @@ pub fn ActivateSyncTree<C: ActivationContext>(context: &mut C) -> ActivationStat
         context.flush_display_tree();
     }
     context.verbose_log_activated_tree();
+    (started_page_scale_animation, flushed_display_tree)
+}
+
+pub(super) fn ActivateSyncTree(context: &mut impl ActivationSteps) -> ActivationStats {
+    let mut trace = browser_tracing::span("compositor.tree_sync", "Compositor.TreeSync.ActivateSyncTree");
+    let (activated_pending_tree, performed_full_tree_sync) = SynchronizeActiveTree(context);
+    let reprioritized_tiles = UpdateViewportAndPriorities(context);
+    let (started_page_scale_animation, flushed_display_tree) = FinishActivation(context);
 
     trace.set(
         "activated_pending_tree",
@@ -155,7 +187,7 @@ mod tests {
         };
     }
 
-    impl ActivationContext for Context {
+    impl ActivationSteps for Context {
         event!(trace_source_activation, "trace");
         fn has_pending_tree(&self) -> bool {
             self.pending

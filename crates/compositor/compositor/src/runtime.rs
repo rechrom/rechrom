@@ -20,7 +20,6 @@ pub mod paint_services;
 // cc::NodeInfo (cc/paint/display_item_list.h) is commit vocabulary.
 pub use layerize_commit::paint::node_info as display_item_list;
 
-pub mod scheduler;
 
 
 pub(crate) mod animation_host;

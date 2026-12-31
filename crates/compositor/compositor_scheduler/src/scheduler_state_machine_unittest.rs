@@ -105,7 +105,12 @@ impl DerefMut for StateMachine {
 impl StateMachine {
     fn new(scheduler_settings: &SchedulerSettings) -> Self {
         Self {
-            sm: SchedulerStateMachine::new(scheduler_settings, Arc::new(TestSchedulerServices)),
+            sm: SchedulerStateMachine::new(
+                scheduler_settings,
+                Arc::new(TestSchedulerServices),
+                std::rc::Rc::new(crate::scheduler_engine::SchedulerEngine),
+                crate::scheduler_engine::SchedulerMode::Classic,
+            ),
             draw_result_for_test_: DrawResult::kSuccess,
             next_begin_frame_number_: BeginFrameArgs::kStartingFrameNumber,
             now_ticks_: TimeTicks::default(),
@@ -744,6 +749,19 @@ fn TestNoRequestLayerTreeFrameSinkWhenInvisible() {
     ExpectActionUpdateState(&mut state, Action::NONE);
     state.SetVisible(true);
     ExpectActionUpdateState(&mut state, Action::BEGIN_LAYER_TREE_FRAME_SINK_CREATION);
+
+    // In Slim, observing the pending request must not consume it. Only the
+    // executor can mark it issued, even with scheduler tracing enabled.
+    let mut slim = StateMachine::new(&default_scheduler_settings);
+    slim.sm.mode_ = crate::scheduler_engine::SchedulerMode::Slim(
+        crate::slim_scheduler_state_machine::SlimSchedulerStateMachine::new(&default_scheduler_settings),
+    );
+    slim.SetVisible(true);
+    let action = slim.NextAction();
+    assert_eq!(action, Action::BEGIN_LAYER_TREE_FRAME_SINK_CREATION);
+    assert_eq!(slim.TakeNextAction(), action);
+    slim.AsProtozeroInto(&mut crate::services::SchedulerStateTrace::default(), action);
+    assert_eq!(slim.NextAction(), Action::NONE);
 }
 
 // Source: cc/scheduler/scheduler_state_machine_unittest.cc:1790-1842

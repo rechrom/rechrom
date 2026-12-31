@@ -13,6 +13,7 @@ pub mod compositor_timing_history;
 pub mod headless_scheduler_state_machine;
 pub mod rolling_time_delta_history;
 pub mod scheduler;
+pub mod scheduler_engine;
 pub mod scheduler_host;
 pub mod scheduler_state_machine;
 pub mod services;

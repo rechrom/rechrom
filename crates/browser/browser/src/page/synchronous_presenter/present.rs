@@ -705,7 +705,94 @@ mod injection_tests {
 
     #[test]
     fn synchronous_display_uses_supplied_renderer_across_commits() {
+        use crate::compositing::{
+            ActivationContext, CommitContext, CompositorFrame, DrawContext, DrawEngine, DrawResult,
+            FrameContext, FrameEngine, IDrawEngine, IFrameEngine, IRenderPassEngine, ITreeSyncEngine,
+            BeginImplFrameDeadlineMode, ISchedulerEngine, RenderPassContext, RenderPassEngine,
+            SchedulerAction, SchedulerContext, SchedulerEngine, TreeSyncEngine,
+        };
         use renderer_skia::RenderTarget;
+
+        #[derive(Default)]
+        struct Scheduling {
+            actions: Cell<u32>,
+            subscriptions: Cell<u32>,
+            deadlines: Cell<u32>,
+        }
+
+        impl ISchedulerEngine for Scheduling {
+            fn NextAction(&self, context: SchedulerContext<'_>) -> SchedulerAction {
+                self.actions.set(self.actions.get() + 1);
+                SchedulerEngine.NextAction(context)
+            }
+
+            fn ShouldSubscribeToBeginFrames(&self, context: SchedulerContext<'_>) -> bool {
+                self.subscriptions.set(self.subscriptions.get() + 1);
+                SchedulerEngine.ShouldSubscribeToBeginFrames(context)
+            }
+
+            fn CurrentBeginImplFrameDeadlineMode(
+                &self,
+                context: SchedulerContext<'_>,
+            ) -> BeginImplFrameDeadlineMode {
+                self.deadlines.set(self.deadlines.get() + 1);
+                SchedulerEngine.CurrentBeginImplFrameDeadlineMode(context)
+            }
+        }
+
+        #[derive(Default)]
+        struct SyncCalls {
+            commits: Cell<u32>,
+            activations: Cell<u32>,
+            pending: Cell<bool>,
+        }
+
+        impl ITreeSyncEngine for SyncCalls {
+            fn Commit(&self, context: CommitContext) {
+                self.pending.set(!context.IsActiveTree());
+                TreeSyncEngine.Commit(context);
+                self.commits.set(self.commits.get() + 1);
+            }
+
+            fn Activate(&self, context: ActivationContext) {
+                if self.pending.replace(false) {
+                    assert!(context.HasPendingTree());
+                }
+                TreeSyncEngine.Activate(context);
+                self.activations.set(self.activations.get() + 1);
+            }
+        }
+
+        struct Prepare(DrawEngine, Rc<Cell<u32>>);
+        impl IDrawEngine for Prepare {
+            fn PrepareToDraw(&self, context: DrawContext<'_, '_>, expected: bool) -> DrawResult {
+                self.1.set(self.1.get() + 1);
+                self.0.PrepareToDraw(context, expected)
+            }
+        }
+
+        struct Passes(Rc<Cell<u32>>);
+        impl IRenderPassEngine for Passes {
+            fn CalculateRenderPasses(
+                &self,
+                context: &mut RenderPassContext<'_, '_>,
+                expected: bool,
+            ) -> DrawResult {
+                self.0.set(self.0.get() + 1);
+                RenderPassEngine.CalculateRenderPasses(context, expected)
+            }
+        }
+
+        struct Generate(Rc<Cell<u32>>);
+        impl IFrameEngine for Generate {
+            fn GenerateCompositorFrame(&self, context: FrameContext<'_, '_>) -> CompositorFrame {
+                self.0.set(self.0.get() + 1);
+                let frame = FrameEngine.GenerateCompositorFrame(context);
+                assert!(!frame.render_pass_list.is_empty());
+                frame
+            }
+        }
+
         struct Draws(crate::DisplayRenderer, Rc<Cell<u32>>);
         impl renderer::IRendererEngine<RenderTarget> for Draws {
             fn Render(
@@ -727,9 +814,20 @@ mod injection_tests {
             let raster = crate::NewPageRasterEngine(context.options.fonts.render, Default::default());
             let starts = Rc::new(Cell::new(0));
             let frames = Rc::new(Cell::new(0));
+            let scheduling = Rc::new(Scheduling::default());
+            let sync = Rc::new(SyncCalls::default());
+            let preparations = Rc::new(Cell::new(0));
+            let passes = Rc::new(Cell::new(0));
+            let generated = Rc::new(Cell::new(0));
+            let draw = DrawEngine::new(Box::new(Passes(passes.clone())));
             let presentation = crate::SynchronousEngines {
                 compositor: Box::new(ObservedImpl {
-                    native: Default::default(),
+                    native: crate::ImplCompositorEngine::new(
+                        scheduling.clone(),
+                        sync.clone(),
+                        Rc::new(Prepare(draw, preparations.clone())),
+                        Rc::new(Generate(generated.clone())),
+                    ),
                     raster: raster.clone(),
                     starts: starts.clone(),
                     frames: frames.clone(),
@@ -744,6 +842,13 @@ mod injection_tests {
             for (color, expected) in [("red", 0xff0000ff), ("blue", 0xffff0000)] {
                 let before = draws.get();
                 let before_frames = frames.get();
+                let before_generation = generated.get();
+                let before_passes = passes.get();
+                let before_actions = scheduling.actions.get();
+                let before_subscriptions = scheduling.subscriptions.get();
+                let before_deadlines = scheduling.deadlines.get();
+                let before_commits = sync.commits.get();
+                let before_activations = sync.activations.get();
                 page.ParseDocumentSource(&format!(
                     "<!doctype html><body style='margin:0;background:{color}'>"
                 ))
@@ -754,6 +859,15 @@ mod injection_tests {
                 assert!(draws.get() > before);
                 assert_eq!(starts.get(), 1);
                 assert!(frames.get() > before_frames);
+                assert!(scheduling.actions.get() > before_actions);
+                assert!(scheduling.subscriptions.get() > before_subscriptions);
+                assert!(scheduling.deadlines.get() > before_deadlines);
+                assert!(sync.commits.get() > before_commits);
+                assert!(sync.activations.get() > before_activations);
+                assert!(generated.get() > before_generation);
+                assert!(passes.get() > before_passes);
+                assert_eq!(passes.get(), preparations.get());
+                assert!(generated.get() <= passes.get());
                 assert!(layerize.borrow().Query().HasResidentPaintArtifact());
                 assert!(Arc::ptr_eq(
                     &raster,

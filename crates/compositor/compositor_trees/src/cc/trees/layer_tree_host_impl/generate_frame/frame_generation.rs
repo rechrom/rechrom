@@ -1,86 +1,93 @@
-//! Compositor-frame generation pipeline.
-//!
-//! The facade supplies concrete tree, metadata, resource, and frame operations.
-//! This module owns the phase order and every branch that decides which frame
-//! generation work runs, so generation cost is attributable to Frame.
+//! LayerTreeHostImpl::GenerateCompositorFrame (cc/trees/layer_tree_host_impl.cc:2396-3491).
+use super::FrameContext;
+use viz_common::{CompositorFrame, CompositorFrameMetadata};
 
-use super::FrameGenerationWork;
-use super::view_transition_requests::ViewTransitionRequestResult;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct FrameGenerationStats {
-    pub recorded_memory_history: bool,
-    pub saved_debug_rects: bool,
-    pub began_layer_tracing: bool,
-    pub traced_frame_viewer_snapshot: bool,
-    pub processed_render_frame_metadata: bool,
-    pub annotated_latency: bool,
-    pub submitted_unbounded_frame: bool,
-    pub forced_view_transition_deadline: bool,
+/// Called only for a damaged frame. The caller owns submission, acknowledgements
+/// and resource return. Finish consumes this call's borrow and moves the passes.
+// Kept: cc::LayerTreeHostImpl::GenerateCompositorFrame, selected per impl compositor.
+pub trait IFrameEngine {
+    fn GenerateCompositorFrame(&self, context: FrameContext<'_, '_>) -> CompositorFrame;
 }
 
-pub fn GenerateCompositorFrame(
-    context: &mut FrameGenerationWork<'_, '_>,
-) -> (crate::runtime::host_types::CpuFrame, FrameGenerationStats) {
-    let mut trace = browser_tracing::span("compositor.frame", "Compositor.Frame.Generate");
-    let mut stats = FrameGenerationStats::default();
+pub struct FrameEngine;
 
-    if !context.trees_in_viz_process() {
-        context.record_memory_history();
-        stats.recorded_memory_history = true;
+impl IFrameEngine for FrameEngine {
+    fn GenerateCompositorFrame(&self, mut context: FrameContext<'_, '_>) -> CompositorFrame {
+        let mut trace = browser_tracing::span("compositor.frame", "Compositor.Frame.Generate");
+        context.UpdateDiagnostics();
+        let mut metadata = context.BuildMetadata();
+        let forced = context.ApplyContentAndDeadline(&mut metadata);
+        let observed = context.FinalizeMetadata(&mut metadata);
+        let latency = context.AnnotateLatency(&mut metadata);
+        let unbounded = context.SubmitUnboundedFrameIfNeeded();
+        let frame = context.Finish(metadata);
+        trace.set("forced_view_transition_deadline", forced as u8 as f64);
+        trace.set("render_frame_metadata", observed as u8 as f64);
+        trace.set("annotated_latency", latency as u8 as f64);
+        trace.set("unbounded_frame", unbounded as u8 as f64);
+        frame
     }
-    if context.debug_rects_enabled() {
-        context.save_debug_rects();
-        stats.saved_debug_rects = true;
-    }
-    context.trace_scroll_delta_and_reset();
-    if context.is_new_trace() {
-        context.begin_layer_tracing();
-        stats.began_layer_tracing = true;
-    }
-    if context.frame_viewer_trace_enabled() {
-        context.trace_frame_viewer_snapshot();
-        stats.traced_frame_viewer_snapshot = true;
-    }
-    context.update_hud();
-
-    let mut metadata = context.make_metadata();
-    let transition = context.process_view_transition_requests(&mut metadata);
-    context.populate_content_color_usage(&mut metadata);
-    context.set_shared_element_resources(&mut metadata);
-    stats.forced_view_transition_deadline =
-        transition.delay_layer_tree_view_deletion && transition.has_animate_renderer;
-    context.set_frame_deadline(&mut metadata, stats.forced_view_transition_deadline);
-    context.populate_interval_metadata(&mut metadata);
-    context.finalize_pre_observer_metadata(&mut metadata);
-
-    if context.has_render_frame_metadata_observer() || context.trees_in_viz_process() {
-        context.process_render_frame_metadata(&mut metadata);
-        stats.processed_render_frame_metadata = true;
-    }
-    if !context.commits_to_active_tree() && context.metadata_has_latency(&metadata) {
-        context.annotate_latency(&mut metadata);
-        stats.annotated_latency = true;
-    }
-    if context.has_unbounded_render_passes() && context.has_unbounded_frame_sink_handler() {
-        context.submit_unbounded_frame();
-        stats.submitted_unbounded_frame = true;
-    }
-
-    let frame = context.finalize_frame(metadata);
-    trace.set(
-        "forced_view_transition_deadline",
-        stats.forced_view_transition_deadline as u8 as f64,
-    );
-    trace.set(
-        "render_frame_metadata",
-        stats.processed_render_frame_metadata as u8 as f64,
-    );
-    trace.set("annotated_latency", stats.annotated_latency as u8 as f64);
-    trace.set(
-        "unbounded_frame",
-        stats.submitted_unbounded_frame as u8 as f64,
-    );
-    (frame, stats)
 }
 
+impl FrameContext<'_, '_> {
+    pub fn UpdateDiagnostics(&mut self) {
+        if !self.trees_in_viz_process() {
+            self.record_memory_history();
+        }
+        if self.debug_rects_enabled() {
+            self.save_debug_rects();
+        }
+        self.trace_scroll_delta_and_reset();
+        if self.is_new_trace() {
+            self.begin_layer_tracing();
+        }
+        if self.frame_viewer_trace_enabled() {
+            self.trace_frame_viewer_snapshot();
+        }
+        self.update_hud();
+    }
+
+    pub fn BuildMetadata(&mut self) -> CompositorFrameMetadata {
+        self.make_metadata()
+    }
+
+    pub fn ApplyContentAndDeadline(&mut self, metadata: &mut CompositorFrameMetadata) -> bool {
+        let transition = self.process_view_transition_requests(metadata);
+        self.populate_content_color_usage(metadata);
+        self.set_shared_element_resources(metadata);
+        let forced = transition.delay_layer_tree_view_deletion && transition.has_animate_renderer;
+        self.set_frame_deadline(metadata, forced);
+        forced
+    }
+
+    pub fn FinalizeMetadata(&mut self, metadata: &mut CompositorFrameMetadata) -> bool {
+        self.populate_interval_metadata(metadata);
+        self.finalize_pre_observer_metadata(metadata);
+        if self.has_render_frame_metadata_observer() || self.trees_in_viz_process() {
+            self.process_render_frame_metadata(metadata);
+            return true;
+        }
+        false
+    }
+
+    pub fn AnnotateLatency(&mut self, metadata: &mut CompositorFrameMetadata) -> bool {
+        if !self.commits_to_active_tree() && self.metadata_has_latency(metadata) {
+            self.annotate_latency(metadata);
+            return true;
+        }
+        false
+    }
+
+    pub fn SubmitUnboundedFrameIfNeeded(&mut self) -> bool {
+        if self.has_unbounded_render_passes() && self.has_unbounded_frame_sink_handler() {
+            self.submit_unbounded_frame();
+            return true;
+        }
+        false
+    }
+
+    /// Export resource leases and move this frame's passes exactly once.
+    pub fn Finish(mut self, metadata: CompositorFrameMetadata) -> CompositorFrame {
+        self.finalize_frame(metadata)
+    }
+}

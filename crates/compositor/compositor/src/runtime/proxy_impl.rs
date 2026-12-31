@@ -342,6 +342,7 @@ impl EngineCore {
                 trace: trace.as_ref(),
             };
             host.FinishCommit(
+                &*self.engines.tree_sync,
                 &mut commit_state,
                 unsafe_state,
                 &mut main_context,

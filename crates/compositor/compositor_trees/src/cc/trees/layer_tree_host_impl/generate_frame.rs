@@ -6,6 +6,7 @@
     // borrow split of LayerTreeHostImpl defined below.
     mod draw_submission;
     mod frame_generation;
+    pub use frame_generation::{FrameEngine, IFrameEngine};
     mod metadata_build;
     mod view_transition_metadata;
     mod view_transition_requests;
@@ -797,13 +798,14 @@
         }
     }
 
-    struct FrameGenerationWork<'a, 'services> {
+    /// Borrows the host and its prepared passes until the frame is moved to the sink.
+    pub struct FrameContext<'a, 'services> {
         host: &'a mut LayerTreeHostImpl,
         frame: &'a mut FrameData,
         context: &'a mut HostImplContext<'services>,
     }
 
-    impl<'a, 'services> FrameGenerationWork<'a, 'services> {
+    impl<'a, 'services> FrameContext<'a, 'services> {
         fn new(
             host: &'a mut LayerTreeHostImpl,
             frame: &'a mut FrameData,
@@ -817,7 +819,7 @@
         }
     }
 
-    impl FrameGenerationWork<'_, '_> {
+    impl FrameContext<'_, '_> {
 
         fn trees_in_viz_process(&self) -> bool {
             self.host.settings_.trees_in_viz_in_viz_process
@@ -1216,6 +1218,7 @@
     }
 
     struct FrameDrawSubmissionWork<'a, 'services> {
+        engine: &'a dyn IFrameEngine,
         host: &'a mut LayerTreeHostImpl,
         frame: &'a mut FrameData,
         context: &'a mut HostImplContext<'services>,
@@ -1230,11 +1233,13 @@
 
     impl<'a, 'services> FrameDrawSubmissionWork<'a, 'services> {
         fn new(
+            engine: &'a dyn IFrameEngine,
             host: &'a mut LayerTreeHostImpl,
             frame: &'a mut FrameData,
             context: &'a mut HostImplContext<'services>,
         ) -> Self {
             Self {
+                engine,
                 host,
                 frame,
                 context,
@@ -1356,7 +1361,9 @@
         }
 
         fn generate_compositor_frame(&mut self) {
-            let compositor_frame = self.host.GenerateCompositorFrame(self.frame, self.context);
+            let compositor_frame = self.engine.GenerateCompositorFrame(FrameContext::new(
+                self.host, self.frame, self.context,
+            ));
             self.frame_token = compositor_frame.metadata.frame_token;
             self.frame.frame_token = self.frame_token;
             self.compositor_frame = Some(compositor_frame);
@@ -1794,6 +1801,7 @@
         // Source: cc/trees/layer_tree_host_impl.cc:2812-3072.
         pub fn DrawLayers(
             &mut self,
+            engine: &dyn IFrameEngine,
             frame: &mut FrameData,
             context: &mut HostImplContext<'_>,
         ) -> Option<crate::cc::metrics::submit_info::SubmitInfo<crate::runtime::input::EventMetricsSet>> {
@@ -1835,17 +1843,7 @@
                 }
             }
             draw_submission::SubmitDrawnFrame(
-                &mut FrameDrawSubmissionWork::new(self, frame, context),
-            )
-            .0
-        }
-        pub fn GenerateCompositorFrame(
-            &mut self,
-            frame: &mut FrameData,
-            context: &mut HostImplContext<'_>,
-        ) -> crate::runtime::host_types::CpuFrame {
-            frame_generation::GenerateCompositorFrame(
-                &mut FrameGenerationWork::new(self, frame, context),
+                &mut FrameDrawSubmissionWork::new(engine, self, frame, context),
             )
             .0
         }
