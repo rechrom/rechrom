@@ -2008,7 +2008,7 @@ impl PersistentDocument {
             named_item_counts: HashMap::new(),
             slots_by_name: Default::default(),
             image_map_state: RefCell::new(Default::default()),
-            node_reference_observers: Vec::new(),
+            node_reference_observers: Default::default(),
             node_removal_observer: None,
             attribute_lifecycle: Rc::new(
                 crate::attribute_lifecycle::AttributeLifecycleQueue::default(),
@@ -9047,13 +9047,15 @@ impl PersistentDocument {
     ) -> bool {
         // Other live tracing owners and native editing queues can still
         // retain this node independently of the reporting graph.
-        let mut observers = self.node_reference_observers.iter().filter(|q| q.strong_count() > 0);
+        let queues = self.node_reference_observers.borrow();
+        let mut observers = queues.iter().filter(|q| q.strong_count() > 0);
         if self.editing_mutations.is_some()
             || !observers.next().is_some_and(|q| std::ptr::eq(q.as_ptr(), stream))
             || observers.next().is_some()
         {
             return false;
         }
+        drop(queues);
         let Some(index) = self.FindNodeById(id) else {
             return false;
         };
@@ -13014,6 +13016,9 @@ impl PersistentDocument {
                 id: node.id,
                 document_root: index == self.root,
             });
+            if node.image_loader.borrow().as_ref().is_some_and(|loader| loader.HasPendingActivity()) {
+                queue.push(C::ImageActivity { id: node.id, pending: true });
+            }
             if let Some(owner) = node
                 .owner_document_handle
                 .filter(|owner| owner.arena_id == self.arena_id)
@@ -13043,17 +13048,13 @@ impl PersistentDocument {
                 content: self.arena[content].id,
             });
         }
-        self.node_reference_observers
-            .retain(|observer| observer.strong_count() != 0);
-        self.node_reference_observers.push(Rc::downgrade(&queue));
+        let mut observers = self.node_reference_observers.borrow_mut();
+        observers.retain(|observer| observer.strong_count() != 0);
+        observers.push(Rc::downgrade(&queue));
         queue
     }
     fn NotifyNodeReference(&self, change: crate::node_references::NodeReferenceChange) {
-        for observer in &self.node_reference_observers {
-            if let Some(queue) = observer.upgrade() {
-                queue.push(change);
-            }
-        }
+        crate::node_references::notify(&self.node_reference_observers, change);
     }
     /// Upper bound for arena indices. Vacant slots have no node id.
     pub fn NodeCount(&self) -> usize {

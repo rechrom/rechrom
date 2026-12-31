@@ -8,6 +8,11 @@ pub enum NodeReferenceChange {
         id: u64,
         document_root: bool,
     },
+    /// HTMLImageElement::HasPendingActivity (html_image_element.h:126-128).
+    ImageActivity {
+        id: u64,
+        pending: bool,
+    },
     OwnerDocument {
         node: u64,
         document: u64,
@@ -42,4 +47,12 @@ impl NodeReferenceQueue {
         self.pending.borrow_mut().push(change);
     }
 }
-pub(super) type NodeReferenceObservers = Vec<Weak<NodeReferenceQueue>>;
+pub(super) type NodeReferenceObservers = std::rc::Rc<RefCell<Vec<Weak<NodeReferenceQueue>>>>;
+
+pub(super) fn notify(observers: &NodeReferenceObservers, change: NodeReferenceChange) {
+    for observer in observers.borrow().iter() {
+        if let Some(queue) = observer.upgrade() {
+            queue.push(change);
+        }
+    }
+}

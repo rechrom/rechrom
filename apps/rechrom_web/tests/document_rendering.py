@@ -36,7 +36,7 @@ body { margin:0 }
 <div id=spectrum></div>
 <div id=generated></div>
 <script>
-function report() {
+function report(event) {
   const byId = id => document.getElementById(id);
   const sample = byId('sample');
   const width = sample.getBoundingClientRect().width;
@@ -78,12 +78,19 @@ function report() {
     byId('generated').offsetHeight,
     new Date(2026, 2, 5).toLocaleString('default', {month: 'long'}),
     Intl.getCanonicalLocales(['ABCDE-us', 'iw-IL']), invalidTag,
-    accessors, document.URL, parsed.documentURI, created.URL, domainError
+    accessors, document.URL, parsed.documentURI, created.URL, domainError,
+    event.type, event.target.isConnected, event.target.naturalWidth
   ];
   fetch('/result?' + encodeURIComponent(JSON.stringify(result)));
 }
 document.addEventListener('click', () => document.getElementById('menu').style.display = 'block');
-window.addEventListener('load', report);
+window.addEventListener('load', () => {
+  // The loader keeps a detached image with a pending event alive even
+  // after the last script reference disappears.
+  const image = document.createElement('img');
+  image.onload = image.onerror = report;
+  image.src = '/preload.png';
+});
 </script>"""
 BLUE = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGPkijrBwMDAxMDAwMDAAAANfAEwmu8nswAAAABJRU5ErkJggg=="
 
@@ -148,6 +155,7 @@ def check(browser, host):
         result = next(u for u in requests if "/result?" in u)
         metrics = json.loads(unquote(urlsplit(result).query))
         assert ORIGIN + "//icons/tile.png" in requests, requests
+        assert ORIGIN + "/preload.png" in requests, requests
         assert ORIGIN + "/badge.png" not in requests, requests
         if host:
             page.wait_for_function("""() => document.querySelector('canvas').getContext('2d')
