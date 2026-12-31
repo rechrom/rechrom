@@ -160,6 +160,13 @@ impl ElasticOverscrollController {
         }
     }
 
+    pub(super) fn is_touch_held(&self, id: ElementId) -> bool {
+        self.entries
+            .get(&id)
+            .and_then(|entry| entry.touch.as_ref())
+            .is_some_and(|touch| touch.held)
+    }
+
     // A touch can arrest a return before GestureScrollBegin, including a
     // tap which never turns into a drag. A new pan adopts the held position.
     pub fn touch_contact<D: CompositorDelegateForInput>(

@@ -30,10 +30,10 @@ def check(browser, url, dpr):
     page.goto(url, wait_until="commit")
     page.wait_for_function("document.querySelector('output').hidden")
 
-    def bands(inner, outer, marker, *, marker_limit=None):
-        # Read the visible bands from the submitted canvas, including both
-        # edges. A stale translation can leave the correct color at one edge.
-        page.wait_for_function("""([expected, limit]) => {
+    # Read the visible bands from the submitted canvas, including both
+    # edges. A stale translation can leave the correct color at one edge.
+    page.evaluate("""() => {
+        window.bandRows = () => {
           const ctx = document.querySelector('canvas').getContext('2d');
           const scale = devicePixelRatio, top = 86;
           const column = ctx.getImageData(80*scale, top*scale, 1, (640-top)*scale).data;
@@ -44,6 +44,13 @@ def check(browser, url, dpr):
             const k = colors.indexOf(column[i]*65536 + column[i+1]*256 + column[i+2]);
             if (k >= 0) rows[k].push(y);
           }
+          return rows;
+        };
+    }""")
+
+    def bands(inner, outer, marker, *, marker_limit=None):
+        page.wait_for_function("""([expected, limit]) => {
+          const rows = bandRows();
           if (limit !== null && rows[2][0] > limit)
             throw new Error("Idle wheel release accelerated away from the edge");
           return expected.every((y,k) => y === null ? !rows[k].length :
@@ -84,6 +91,41 @@ def check(browser, url, dpr):
     scroll(600, -500)
     bands(0, 300, 340)
     scroll(80, -300)
+    bands(100, 300, 340)
+
+    # Start inside the panel's scroll range so the first drag reaches its
+    # own top edge. Catch the return, then pull farther on the same panel.
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("Emulation.setTouchEmulationEnabled", dict(enabled=True, maxTouchPoints=1))
+
+    def touch(kind, y=None):
+        points = [] if y is None else [dict(x=80, y=y, id=1)]
+        cdp.send("Input.dispatchTouchEvent", dict(type="touch" + kind, touchPoints=points))
+
+    def positions():
+        return page.evaluate("bandRows().map(rows => rows[0])")
+
+    scroll(80, 40)
+    bands(60, 300, 340)
+    page.wait_for_timeout(180)
+    touch("Start", 120)
+    for y in (160, 195, 235, 265):
+        touch("Move", y)
+    page.wait_for_timeout(150)  # Release at rest.
+    pulled, outer, marker = positions()
+    assert pulled > 100 and (outer, marker) == (300, 340), (pulled, outer, marker)
+    touch("End")
+    page.wait_for_function("pulled => bandRows()[0][0] < pulled", arg=pulled, timeout=2000)
+    touch("Start", 150)
+    page.wait_for_timeout(100)
+    held, outer, marker = positions()
+    assert 100 < held < pulled and (outer, marker) == (300, 340), (held, outer, marker)
+    for y in (190, 225, 255):
+        touch("Move", y)
+    page.wait_for_function("held => bandRows()[0][0] > held", arg=held, timeout=2000)
+    continued, outer, marker = positions()
+    assert continued > held and (outer, marker) == (300, 340), (held, continued, outer, marker)
+    touch("End")
     bands(100, 300, 340)
     assert not errors, errors
     page.close()

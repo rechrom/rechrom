@@ -951,11 +951,12 @@ impl InputHandler {
         [allowed.x() > 0., allowed.y() > 0.]
     }
 
-    fn HasDrawnStretch<D: CompositorDelegateForInput>(&self, host: &mut D, id: ElementId) -> bool {
-        self.scroll_elasticity_helper_.as_ref().is_some_and(|helper| {
-            let stretch = host.StretchAmount(helper, id);
-            !helper.DrawnStretchAmount(stretch, host.GetSettings().stretch_overscroll).IsZero()
-        })
+    fn DrawnStretch<D: CompositorDelegateForInput>(&self, host: &mut D, id: ElementId) -> Vector2dF {
+        let Some(helper) = self.scroll_elasticity_helper_.as_ref() else {
+            return Vector2dF::default();
+        };
+        let stretch = host.StretchAmount(helper, id);
+        helper.DrawnStretchAmount(stretch, host.GetSettings().stretch_overscroll)
     }
 
     /// Sample once after flushing the last drag. None on an axis means
@@ -974,7 +975,7 @@ impl InputHandler {
         let id = self.LatchedScrollerElementId(host);
         Some(TouchPanEnd {
             travel: std::array::from_fn(|i| axes[i].then(|| f64::from(travel[i]) * factor)),
-            stretched: self.HasDrawnStretch(host, id),
+            stretched: !self.DrawnStretch(host, id).IsZero(),
         })
     }
 
@@ -999,7 +1000,7 @@ impl InputHandler {
                 self.CurrentlyScrollingNode(host)
                     .is_some_and(|node| s.requires_stretch(self.HostPanAxes(host, &node)))
             });
-            if slow && !self.HasDrawnStretch(host, id) {
+            if slow && self.DrawnStretch(host, id).IsZero() {
                 return (InputHandlerScrollResult::default(), true);
             }
             let mut remaining = event_delta;
@@ -1058,7 +1059,7 @@ impl InputHandler {
         // tap as a stop. Check the unrounded delta on both axes so a frame
         // below the pixel threshold cannot end a free-moving fling.
         if !transferred && direct && step.is_some() && self.host_pan_.is_some()
-            && !result.did_scroll && !event_delta.IsZero() && !self.HasDrawnStretch(host, id)
+            && !result.did_scroll && !event_delta.IsZero() && self.DrawnStretch(host, id).IsZero()
         {
             transferred = self.CurrentlyScrollingNode(host).is_some_and(|node| {
                 !host.Viewport_ShouldScroll(&node)
@@ -3045,20 +3046,24 @@ impl InputHandler {
                 selected = Some(node);
                 break;
             }
-            let x = if state.is_beginning() {
-                state.delta_x_hint()
-            } else {
-                state.delta_x()
-            };
-            let y = if state.is_beginning() {
-                state.delta_y_hint()
-            } else {
-                state.delta_y()
-            };
-            if !self.CanPropagate(host, &node, x as f32, y as f32) {
+            let delta = state.DeltaOrHint();
+            if !self.CanPropagate(host, &node, delta.x(), delta.y()) {
                 selected = Some(node);
                 state.set_is_scroll_chain_cut(true);
                 break;
+            }
+            // CanConsumeDelta checks the clamped scroll offset. A touch that
+            // caught a returning spring can still pull it farther on that axis.
+            // Only consider the scrollers on this gesture's hit-test path.
+            if input == ScrollInputType::kTouchscreen && !state.is_in_inertial_phase() {
+                let id = node_read!(host, node, |n| n.element_id);
+                if self.elastic_overscroll_controller_.is_touch_held(id) {
+                    let stretch = self.DrawnStretch(host, id);
+                    if stretch.x() * delta.x() > 0. || stretch.y() * delta.y() > 0. {
+                        selected = Some(node);
+                        break;
+                    }
+                }
             }
             current = if host.ScrollTree_HasParent(&node) {
                 Some(host.ScrollTree_MutableParent(&node))
