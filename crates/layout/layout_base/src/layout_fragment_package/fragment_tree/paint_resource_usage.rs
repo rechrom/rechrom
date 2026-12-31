@@ -53,7 +53,7 @@ pub fn PaintResourceUsage(fragment: &FragmentPaintData) -> u8 {
         || paint.VideoFrameResourceId().is_some()
         || fragment
             .ViewReplacedContent()
-            .is_some_and(|content| content.is_canvas)
+            .is_some_and(|content| content.is_canvas || content.video_uses_poster)
         || style_images
         || fragment.ResidentBoxFragment().is_some_and(|box_fragment| box_fragment.IsTable())
         || svg_content;
