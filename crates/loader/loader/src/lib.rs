@@ -14,6 +14,9 @@
 
 pub mod document_loader;
 mod fetch_context;
+mod page_loader;
+pub use loader_page_base::IPageLoaderEngine;
+pub use page_loader::BrowserLoader;
 /// One FrameLoader per LocalFrame, talking up through its `LocalFrameClient`.
 pub mod frame_loader;
 

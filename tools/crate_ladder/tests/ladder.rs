@@ -279,7 +279,7 @@ const ENGINES: &[Engine] = &[
         facades: &["loader", "html_parser"],
         internals: &[
             "loader_parser_base", "loader_html_parser", "loader_xml_parser",
-            "loader_frame_base", "loader_engine_base", "loader_engine",
+            "loader_page_base", "loader_frame_base", "loader_engine_base", "loader_engine",
             "loader_document", "loader_document_base",
             "loader_fetch_base", "loader_fetch", "loader_network_base", "loader_network", "loader_decode_base", "loader_decode",
         ],
@@ -3161,6 +3161,8 @@ fn loader_three_doors() {
                     "html_parser" => matches!(to.as_str(),
                         "loader_parser_base" | "loader_html_parser" | "loader_xml_parser"),
                     "loader_html_parser" | "loader_xml_parser" => to == "loader_parser_base",
+                    "loader_page_base" => matches!(to.as_str(),
+                        "loader_frame_base" | "loader_fetch_base" | "loader_decode_base" | "loader_network_base"),
                     "loader_frame_base" => matches!(to.as_str(),
                         "loader_engine_base" | "loader_document_base" | "loader_network_base"),
                     "loader_engine" => matches!(to.as_str(),

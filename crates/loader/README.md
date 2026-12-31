@@ -17,7 +17,7 @@ of the default, and injection means a selected instance reaches execution.
 
 | Selected instance | Module | Package | Injection |
 |---|:---:|:---:|:---:|
-| `PageLoader` | ✅ | 🟡 | ✅ |
+| `IPageLoaderEngine` | ✅ | ✅ | ✅ |
 | `├─ IFrameLoaderEngine` | ✅ | ✅ | ✅ |
 | `│  └─ ILoaderEngine` | ✅ | ✅ | ✅ |
 | `│     ├─ IDocumentLoaderEngine` | ✅ | ✅ | ✅ |
@@ -32,8 +32,12 @@ of the default, and injection means a selected instance reaches execution.
 | `   ├─ DocumentImageDecoder` | ✅ | ✅ | ✅ |
 | `   └─ IWebFontEngine` | ✅ | ✅ | ✅ |
 
-The Page owns assembly in `browser`. The frame and loading contracts have
-independent packages. The default FrameLoader lives in `loader` and receives
+The Page in `browser` installs one `IPageLoaderEngine`, exported there as
+`PageLoader`. [BrowserLoader](loader/src/page_loader.rs) selects the default
+engines. Pass `BrowserLoader::new(Some(transport))` for a custom URLLoader.
+`BrowserLoader::default()` leaves transport selection to the browser context.
+The Page, frame and loading contracts have independent packages. The
+default FrameLoader lives in `loader` and receives
 the selected loading engine. Fetch and document packages depend on the URL
 contracts. The facade supplies the default dispatcher to the embedding.
 The parser assembly owns both child instances. Its caller can install
@@ -57,6 +61,7 @@ checks](#assembly-checks) cover which installed instances receive calls.
 
 | Interface | Trait module | Implementation module | Constructor or unit struct |
 |---|---|---|---|
+| `IPageLoaderEngine` | `loader_page_base` | `loader::page_loader` | `loader::page_loader::BrowserLoader::new` |
 | `IFrameLoaderEngine` | `loader_frame_base` | `loader::frame_loader::loading` | `loader::frame_loader::FrameLoader::new` |
 | `ILoaderEngine` | `loader_engine_base::assembly` | `loader_engine::assembly` | `loader_engine::LoaderEngine::new` |
 | `IDocumentLoaderEngine` | `loader_document_base::assembly` | `loader_document::assembly` | `loader_document::document_loader::DocumentLoader::WithParserEngine` |
@@ -73,7 +78,8 @@ A page load follows network → fetch → DocumentLoader → parser → DOM.
 
 | Package | Chromium | Holds |
 |---|---|---|
-| `loader` (facade) | core/loader | FrameLoader, default assembly, client calls, topics `loader::fetch`, `loader::network` and `loader::document_loader` |
+| `loader` (facade) | core/loader | BrowserLoader, FrameLoader, default assembly, client calls, topics `loader::fetch`, `loader::network` and `loader::document_loader` |
+| [`loader_page_base`](loader_page_base/src/lib.rs) | Page and LocalFrame | IPageLoaderEngine, shared services and per-frame attachment |
 | [`loader_frame_base`](loader_frame_base/src/lib.rs) | FrameLoader and LocalFrameClient | IFrameLoaderEngine, frame queries, client callbacks and provisional owners |
 | [`loading/loader_engine_base`](loading/loader_engine_base/src/assembly.rs) | core/loader | ILoaderEngine, FrameLoaderQueries, host commands and navigation inputs |
 | [`loading/loader_engine`](loading/loader_engine/src/lib.rs) | core/loader | LoaderEngine orders navigation, commit, script turns, resource updates and completion |
@@ -102,7 +108,7 @@ the `<link>`/`<img>`/preload resource clients are `document_resources`
 ## Ownership
 
 ```text
-PageRendering.loader: Rc<dyn PageLoader>
+PageRendering.loader: Rc<dyn IPageLoaderEngine> = BrowserLoader
   transport() → URLLoader shared by the Page's fetch contexts
   decoder(DecodeServices) → Rc<dyn IDecodeEngine> shared by the Page
   fetcher(ResourceFetchContext) → Rc<dyn IResourceFetchEngine>
@@ -687,6 +693,24 @@ generic functions from the loading library can still occur in that map.
 | External | 558,968 | 453,345 | 136,728 |
 
 Splitting the contracts adds 146 compressed bytes to the default probe.
+
+### Page assembly links
+
+This probe starts above the frame with decode services, an allocator,
+a fallback URLLoader, the initial DOM and a client. It requests the
+transport, decoder, first resource fetcher and frame from the same Page
+engine. Both links retain the Page and frame until destruction.
+
+| Page loader | Raw | Optimized | Brotli |
+|---|---:|---:|---:|
+| BrowserLoader | 2,454,730 | 2,054,183 | 651,740 |
+| External | 64,275 | 57,461 | 21,424 |
+
+The default retains all 34 FrameLoader methods. The external link
+receives the entire Page implementation, including frame attachment.
+Its map retains ResourceFetchContext and omits BrowserLoader, FrameLoader,
+the loading loop, document and parser implementations, ResourceFetcher
+and DecodeEngine. These sizes exclude the external implementation.
 
 ### Isolated script task and pipeline links
 

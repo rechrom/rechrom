@@ -30,6 +30,7 @@ fn exported_engine_pairs_satisfy_their_contracts() {
             accepts::<crate::$implementation>();
         }};
     }
+    check!(PageLoader, BrowserLoader);
     check!(IFrameLoaderEngine, FrameLoaderEngine);
     check!(IDocumentEngine, DocumentEngine);
     check!(IStyleEngine, StyleEngine);
@@ -576,7 +577,7 @@ fn injected_engines_drive_updates_after_navigation() {
         let draws = Rc::new(Cell::new(0));
         let rendering = PageRendering {
             document,
-            loader: Rc::new(BrowserLoader),
+            loader: Rc::new(BrowserLoader::default()),
             style: Some(Rc::new(RefCell::new(Traced(style, css.clone())))),
             layout: Some(Rc::new(RefCell::new(Traced(layout, geometry.clone())))),
             paint: Some(paint.clone()),

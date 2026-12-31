@@ -181,7 +181,7 @@ fn preview_paints_without_installing_input_on_document_replacement() {
 fn navigation_engines() -> PageRendering {
     PageRendering {
         document: Rc::new(DocumentEngine::new()),
-        loader: Rc::new(BrowserLoader),
+        loader: Rc::new(BrowserLoader::default()),
         style: None, layout: None, paint: None, compositor: None,
     }
 }
@@ -224,7 +224,7 @@ fn page_rendering_keeps_standalone_parsing_independent_and_checks_dependencies()
 #[test]
 fn navigation_shares_the_loader_dom_without_visual_services() {
     crate::test_thread::run(|| {
-        struct MainRequestsOnly(loader::network::DefaultURLLoader);
+        struct MainRequestsOnly(loader::network::DefaultURLLoader, usize);
         impl URLLoader for MainRequestsOnly {
             fn Load(
                 &mut self,
@@ -235,15 +235,21 @@ fn navigation_shares_the_loader_dom_without_visual_services() {
                     "unexpected request {}",
                     req.url
                 );
+                self.1 += 1;
                 self.0.Load(req)
             }
         }
         let context = crate::BrowserContext::with_script_provider(None);
         let transport = Rc::new(RefCell::new(MainRequestsOnly(
             loader::network::DefaultURLLoader::new(context.network.clone()).unwrap(),
+            0,
         )));
+        let supplied: Rc<RefCell<dyn URLLoader>> = transport.clone();
+        let loader = Rc::new(BrowserLoader::new(Some(supplied.clone())));
+        assert!(Rc::ptr_eq(&loader.clone().transport().unwrap(), &supplied));
+        drop(supplied);
         let rendering = PageRendering {
-            loader: transport.clone(),
+            loader,
             ..navigation_engines()
         };
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
@@ -280,6 +286,9 @@ fn navigation_shares_the_loader_dom_without_visual_services() {
         page.ParseDocument("<title>中</title><script>ignored()</script><img src='https://example.invalid/a.png'><p id=after>", 2, 1).unwrap();
         assert_eq!(page.Title(), "中");
         id(&page.state, "after");
+        assert_eq!(transport.borrow().1, 2);
+        drop(page);
+        assert_eq!(Rc::strong_count(&transport), 1);
     });
 }
 
@@ -292,7 +301,7 @@ fn initial_engines_are_the_supplied_instances_and_commits_replace_them() {
         let layout = Rc::new(RefCell::new(layout::LayoutEngine::new(&crate::CreateLayoutRegistry())));
         let rendering = PageRendering {
             document: document.clone(),
-            loader: Rc::new(BrowserLoader),
+            loader: Rc::new(BrowserLoader::default()),
             style: Some(style.clone()),
             layout: Some(layout.clone()),
             paint: None,

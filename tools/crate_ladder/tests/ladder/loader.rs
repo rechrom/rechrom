@@ -5,6 +5,7 @@ use syn::{FnArg, ImplItem, Item, Type, Visibility};
 
 pub(super) const PACKAGES: &[(&str, &str)] = &[
     ("loader", "loader"),
+    ("loader_page_base", "loader_page_base"),
     ("loader_frame_base", "loader_frame_base"),
     ("loading/loader_engine_base", "loader_engine_base"),
     (
@@ -36,7 +37,7 @@ pub(super) const PACKAGES: &[(&str, &str)] = &[
 ];
 
 const TREE: &[&str] = &[
-    "PageLoader",
+    "IPageLoaderEngine",
     "├─ IFrameLoaderEngine",
     "│  └─ ILoaderEngine",
     "│     ├─ IDocumentLoaderEngine",
@@ -164,6 +165,7 @@ fn loader_assembly_matches_modules() {
 // Parameters are checked in the order accepted by the parent.
 fn check_binding(interface: &str, implementation: &str, entry: &str) {
     let (owner, args): (&str, &[&str]) = match interface {
+        "IPageLoaderEngine" => ("BrowserLoader", &["Option<Rc<RefCell<dyn URLLoader>>>"]),
         "IFrameLoaderEngine" => (
             "FrameLoader",
             &[

@@ -66,7 +66,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | Folder | Packages |
 |---|---|
 | `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values`, `display_values` and `dom_values`, `browser_tracing`, `memory_allocator`, `executor`, `skia`, `icu`, `image_resource`, `navigation_history`, `record_log` (the checksummed append log under the profile's IndexedDB and cookie files), `liburlpattern` (third_party/liburlpattern, under URLPattern) |
-| `loader/` | `loader`, `loader_frame_base`, `loader_engine_base`, `loader_engine`, `loader_document_base`, `loader_document`, `loader_parser_base`, `html_parser`, `loader_html_parser`, `loader_xml_parser`, `loader_fetch_base`, `loader_fetch`, `loader_network_base`, `loader_network`, `loader_decode_base`, `loader_decode`, `image_decoders` |
+| `loader/` | `loader`, `loader_page_base`, `loader_frame_base`, `loader_engine_base`, `loader_engine`, `loader_document_base`, `loader_document`, `loader_parser_base`, `html_parser`, `loader_html_parser`, `loader_xml_parser`, `loader_fetch_base`, `loader_fetch`, `loader_network_base`, `loader_network`, `loader_decode_base`, `loader_decode`, `image_decoders` |
 | `dom/` | `dom`, `dom_node`, `cssom`, `css_parser` |
 | `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |
 | `viz/` | `viz`, `viz_common` |
@@ -288,7 +288,7 @@ a trace category named after it, so profiles identify the stage before
 lower-level investigation. A facade may aggregate those values but must not
 collapse them into one opaque timer.
 
-**Loader** (`crates/loader/`, seventeen packages). A page load follows
+**Loader** (`crates/loader/`, eighteen packages). A page load follows
 network → fetch → DocumentLoader → parser → DOM, with
 `<script>` going to `script_runner` and `<link>`/`<img>` to the resource
 clients.
@@ -305,8 +305,9 @@ fetch/
 decode/
   loader_decode_base  IDecodeEngine, job submission, polling and completion wake
   loader_decode       default bitmap, video, font and document image services
+loader_page_base  IPageLoaderEngine, per-Page service selection and frame attachment
 loader_frame_base IFrameLoaderEngine, LocalFrameClient and provisional ownership
-loader           FrameLoader and default assembly for a LocalFrame
+loader            BrowserLoader, FrameLoader and default assembly
 loading/
   loader_engine_base    ILoaderEngine, FrameLoaderQueries and host commands
   loader_engine         LoaderEngine, commit, script turns and completion
@@ -322,6 +323,10 @@ loading/
 image_decoders   platform/image-decoders: codecs only
 ```
 
+`browser::PageLoader` exposes `loader::IPageLoaderEngine`. Its contract
+lives in `loader_page_base`. Keep all default engine choices in the Loader
+facade. `BrowserLoader::new(Some(transport))` retains a supplied URLLoader.
+With `None` the browser context supplies its configured transport.
 `PageLoader::fetcher` takes the initial `ResourceFetchContext` and supplies
 one `Rc<dyn IResourceFetchEngine>`. Every new provisional loader and child
 Document obtains a fresh instance from the selected engine's `ForDocument`.

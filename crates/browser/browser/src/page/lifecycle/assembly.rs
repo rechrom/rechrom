@@ -8,44 +8,7 @@ pub fn parse_html(html: &str) -> DocumentEngine {
     DocumentEngine::FromDOM(html_parser::html_parser::ParseHTML(html))
 }
 
-/// One loader service per Page. The transport is shared by the Page's
-/// ResourceFetcher. Each LocalFrame owns its navigation and commit state.
-pub trait PageLoader {
-    fn transport(self: Rc<Self>) -> Option<Rc<RefCell<dyn loader::network::URLLoader>>> {
-        None
-    }
-    /// The selected decoder and its document images live on the Page.
-    /// New Documents retain this instance through ResourceFetchContext.
-    fn decoder(
-        &self,
-        services: loader::fetch::decode::DecodeServices,
-    ) -> Rc<dyn loader::fetch::decode::IDecodeEngine> {
-        loader::fetch::decode::default_decode_engine(services)
-    }
-
-    /// Called once before the initial Document and frame loader attach.
-    /// Later Documents use the selected engine's ForDocument.
-    fn fetcher(&self, context: ResourceFetchContext) -> Rc<dyn IResourceFetchEngine> {
-        loader::fetch::default_resource_fetch_engine(context)
-    }
-    fn attach(
-        &self,
-        fetcher: Rc<dyn IResourceFetchEngine>,
-        owner: Rc<RefCell<DOM>>,
-        client: Rc<dyn loader::LocalFrameClient>,
-    ) -> Rc<dyn loader::IFrameLoaderEngine> {
-        loader::FrameLoader::Init(fetcher, owner, client)
-    }
-}
-
-pub struct BrowserLoader;
-impl PageLoader for BrowserLoader {}
-
-impl<T: loader::network::URLLoader + 'static> PageLoader for RefCell<T> {
-    fn transport(self: Rc<Self>) -> Option<Rc<RefCell<dyn loader::network::URLLoader>>> {
-        Some(self)
-    }
-}
+pub use loader::{BrowserLoader, IPageLoaderEngine as PageLoader};
 
 /// Page::new installs these instances in the initial main frame. Document,
 /// style and layout move to FrameDocument. Paint and output live on the Page.
@@ -91,7 +54,7 @@ impl MainCompositor {
         );
         PageRendering {
             document,
-            loader: Rc::new(BrowserLoader),
+            loader: Rc::new(BrowserLoader::default()),
             style: Some(Rc::new(RefCell::new(style))),
             layout: Some(Rc::new(RefCell::new(layout))),
             paint: Some(Rc::new(RefCell::new(paint))),

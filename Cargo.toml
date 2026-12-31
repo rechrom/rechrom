@@ -114,6 +114,7 @@ members = [
     "crates/loader/loader",
     "crates/loader/loading/document/loader_document_base",
     "crates/loader/loading/document/loader_document",
+    "crates/loader/loader_page_base",
     "crates/loader/loader_frame_base",
     "crates/loader/loading/loader_engine_base",
     "crates/loader/loading/loader_engine",

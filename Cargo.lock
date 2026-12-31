@@ -3165,6 +3165,7 @@ dependencies = [
  "loader_fetch_base",
  "loader_frame_base",
  "loader_network",
+ "loader_page_base",
  "navigation_history",
  "weborigin",
 ]
@@ -3340,6 +3341,17 @@ dependencies = [
  "network_transport",
  "url",
  "weborigin",
+]
+
+[[package]]
+name = "loader_page_base"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "loader_decode_base",
+ "loader_fetch_base",
+ "loader_frame_base",
+ "loader_network_base",
 ]
 
 [[package]]

@@ -173,7 +173,7 @@ borrows of shared engines before calling Page methods.
 
 | Field | Instance and lifetime |
 | --- | --- |
-| `loader` | `PageLoader::attach` returns one `Rc<dyn IFrameLoaderEngine>` per local frame. The frame borrows its status through `FrameLoaderQueries`. Supply an `Rc<RefCell<T>>` implementing URLLoader to replace only the transport. |
+| `loader` | `PageLoader::attach` returns one `Rc<dyn IFrameLoaderEngine>` per local frame. The frame borrows its status through `FrameLoaderQueries`. Supply `Rc::new(BrowserLoader::new(Some(transport)))` to replace only the URL transport. |
 | `document` | `Rc<dyn IDocumentEngine>` owns the initial DOM. The result of `for_document` must adopt the exact arena committed by the loader. |
 | `style` | `Rc<RefCell<T>>` holds the style engine. The Page supplies its FontCache at attachment if the engine has no font selector. |
 | `layout` | `Rc<RefCell<T>>` holds the layout engine and its resident tree. Each document gets an independent tree. |
@@ -185,6 +185,7 @@ The names below refer to the public exports of `browser`.
 
 | Interface | Default implementation |
 | --- | --- |
+| `PageLoader` (Loader’s `IPageLoaderEngine`) | `BrowserLoader::default()` |
 | `IFrameLoaderEngine` | `FrameLoaderEngine` |
 | `ILoaderEngine` | `default_loader_engine(fetcher)` returns a boxed instance |
 | `IDocumentLoaderEngine` | `default_document_loader_engine(fetcher)` returns a boxed instance |
@@ -209,7 +210,10 @@ For document requests, `PageLoader::fetcher` receives the initial
 The [fetch example](browser/src/page/layout_output_tests/loader_assembly/fetch.rs)
 keeps its selection through `ForDocument`, observes both the navigation
 stream and an external stylesheet, and checks the old context on detach.
-`PageLoader::transport` still selects a URLLoader independently.
+`PageLoader::transport` selects a URLLoader independently.
+`PageLoader` is the browser export of `loader::IPageLoaderEngine`.
+Custom implementations supply `decoder`, `fetcher` and `attach`. Delegate
+unchanged choices to `BrowserLoader::default()` or the Loader constructors.
 
 To retain the built-in frame navigation and client routing, implement
 `PageLoader::attach` and return `FrameLoaderEngine::new(engine, owner, client)`.
@@ -591,7 +595,7 @@ let style = browser::StyleEngine::new(&document.borrow());
 let layout = browser::LayoutEngine::new(&browser::CreateLayoutRegistry());
 let rendering = browser::PageRendering {
     document,
-    loader: Rc::new(browser::BrowserLoader),
+    loader: Rc::new(browser::BrowserLoader::default()),
     style: Some(Rc::new(RefCell::new(style))),
     layout: Some(Rc::new(RefCell::new(layout))),
     paint: None,
@@ -652,7 +656,7 @@ let style = browser::StyleEngine::assemble(
 );
 let rendering = browser::PageRendering {
     document,
-    loader: Rc::new(browser::BrowserLoader),
+    loader: Rc::new(browser::BrowserLoader::default()),
     style: Some(Rc::new(RefCell::new(style))),
     layout: None,
     paint: None,
@@ -766,7 +770,7 @@ let layout = browser::LayoutEngine::new(&browser::CreateLayoutRegistry());
 let paint = browser::PaintEngine::default();
 let rendering = browser::PageRendering {
     document,
-    loader: Rc::new(browser::BrowserLoader),
+    loader: Rc::new(browser::BrowserLoader::default()),
     style: Some(Rc::new(RefCell::new(style))),
     layout: Some(Rc::new(RefCell::new(layout))),
     paint: Some(Rc::new(RefCell::new(paint))),
@@ -823,7 +827,7 @@ let style = browser::StyleEngine::new(&document.borrow());
 let layout = browser::LayoutEngine::new(&layout);
 let rendering = browser::PageRendering {
     document,
-    loader: Rc::new(browser::BrowserLoader),
+    loader: Rc::new(browser::BrowserLoader::default()),
     style: Some(Rc::new(RefCell::new(style))),
     layout: Some(Rc::new(RefCell::new(layout))),
     paint: Some(Rc::new(RefCell::new(paint))),
