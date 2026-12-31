@@ -67,8 +67,23 @@ pub fn options(
             limit_bytes: (maximum_pages != 0).then_some(u64::from(maximum_pages) * 65536),
             ..Default::default()
         }),
-        // Skia N32, software tiles and the Canvas output all use RGBA.
-        compositor: platform::CompositorPreferences::default(),
+        // DOM WheelEvent exposes deltas but no explicit begin/end phases.
+        // Use Blink's velocity idle interval (elastic_overscroll_controller.cc:49)
+        // to release the gesture on the browser sequence.
+        input: platform::InputPreferences {
+            scroll: platform::ScrollPreferences {
+                wheel_gesture_timeout: Some(Duration::from_millis(100)),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        // Blink platform/widget/compositing/layer_tree_settings.cc:330-338.
+        // The canvas displays cc's translated root and nested scroll layers.
+        compositor: platform::CompositorPreferences {
+            elastic_overscroll_supported: true,
+            elastic_overscroll_on_root: true,
+            ..Default::default()
+        },
         fonts: platform::font::Fonts::new(WebFontProvider),
         pointer_devices: Arc::new(move || pointers),
         available_parallelism: std::num::NonZeroUsize::new(cores),
@@ -248,6 +263,7 @@ impl CanvasWindow {
         precise: bool,
         flags: u8,
         time: f64,
+        momentum: bool,
         now: f64,
     ) -> WindowEvent<T> {
         let scale = self.size.get().scale;
@@ -261,7 +277,13 @@ impl CanvasWindow {
             precise,
             scale,
             phase: WheelPhase::kNone,
-            native: None,
+            // Blink core/events/wheel_event.cc:115,130. The optional momentum
+            // bit identifies an inertial update, not the start/end of a fling.
+            native: momentum.then_some(WheelMetadata {
+                timestamp_seconds: time,
+                phase: 0,
+                momentum_phase: WheelPhase::kChanged.ToWebPhase().0.into(),
+            }),
             // Match touch and VSync on the same scene clock across workers.
             observed_at: self.clock.at(time, now),
             modifiers: self.modifiers(flags),

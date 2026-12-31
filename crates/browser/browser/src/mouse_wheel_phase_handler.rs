@@ -7,6 +7,7 @@ use platform::host::wheel::WheelSample;
 
 #[derive(Default)]
 pub struct MouseWheelPhaseHandler {
+    wheel_gesture_timeout: Option<Duration>,
     pending_wheel_end: Option<(Instant, WheelEvent)>,
     explicit_wheel_phase_active: bool,
     phase_less_wheel_active: bool,
@@ -16,6 +17,13 @@ pub struct MouseWheelPhaseHandler {
 }
 
 impl MouseWheelPhaseHandler {
+    pub fn new(scroll: platform::ScrollPreferences) -> Self {
+        Self {
+            wheel_gesture_timeout: scroll.wheel_gesture_timeout,
+            ..Self::default()
+        }
+    }
+
     // MouseWheelPhaseHandler::max_time_between_phase_ended_and_momentum_phase_began.
     pub fn pending_wheel_end_deadline(&self) -> Option<Instant> {
         self.pending_wheel_end
@@ -42,6 +50,7 @@ impl MouseWheelPhaseHandler {
             // so its event time is the firing time rather than the original
             // finger-up sample that armed the timer.
             wheel.timestamp = Some(timestamp);
+            wheel.native = None;
             InputEvent::Wheel(wheel)
         })
     }
@@ -96,7 +105,8 @@ impl MouseWheelPhaseHandler {
             modifiers,
             ..Default::default()
         };
-        if !has_platform_phase {
+        let gesture_timeout = self.wheel_gesture_timeout.filter(|_| phase == WheelPhase::kNone);
+        if !has_platform_phase || gesture_timeout.is_some() {
             match phase {
                 WheelPhase::kBegan => {
                     if let Some(end) = self.take_pending_wheel_end() {
@@ -107,18 +117,22 @@ impl MouseWheelPhaseHandler {
                 }
                 WheelPhase::kChanged if self.explicit_wheel_phase_active => {}
                 WheelPhase::kChanged | WheelPhase::kNone => {
-                    // MouseWheelPhaseHandler::AddPhaseIfNeededAndScheduleEndEvent
-                    // gives phase-less wheel devices a 500 ms latching
-                    // transaction. This is upstream of Blink's wheel event and
-                    // synthesized GestureScrollBegin/Update/End sequence; our
-                    // compact host feeds that same phase into the compositor.
+                    // content/browser/renderer_host/input/mouse_wheel_phase_handler.cc:
+                    // 68-108. Both streams use the same latch and end timer.
                     let outside_slop = self.phase_less_wheel_active
                         && ((position.x - self.phase_less_wheel_origin.x).powi(2)
                             + (position.y - self.phase_less_wheel_origin.y).powi(2)
                             >= 100.0);
                     let modifiers_changed = self.phase_less_wheel_active
                         && modifiers != self.phase_less_wheel_modifiers;
-                    if outside_slop || modifiers_changed {
+                    // A fresh gesture can interrupt the previous inertial tail
+                    // before the idle deadline. Release its latch first.
+                    let interrupted_momentum = gesture_timeout.is_some()
+                        && native.is_none()
+                        && self.pending_wheel_end.as_ref().is_some_and(|(_, end)| {
+                            end.native.is_some_and(|event| event.momentum_phase != 0)
+                        });
+                    if outside_slop || modifiers_changed || interrupted_momentum {
                         if let Some(end) = self.take_pending_wheel_end() {
                             result.push(end);
                         }
@@ -131,12 +145,27 @@ impl MouseWheelPhaseHandler {
                         self.phase_less_wheel_origin = position;
                         self.phase_less_wheel_modifiers = modifiers;
                     }
-                    wheel.has_synthetic_phase = true;
+                    // Hosts delivering gesture deltas without phases use the
+                    // touchpad Began/Changed path with the normalized pixels
+                    // above. Ordinary wheel latches remain synthetic and are
+                    // ignored by elastic_overscroll_controller.cc:149-183.
+                    let timeout = if let Some(timeout) = gesture_timeout {
+                        wheel.delta_units = ScrollGranularity::kScrollByPrecisePixel;
+                        timeout
+                    } else {
+                        wheel.has_synthetic_phase = true;
+                        Duration::from_millis(500)
+                    };
                     let mut end = wheel.clone();
                     end.delta = Offset::default();
                     end.phase = WheelPhase::kEnded;
-                    end.native = None;
-                    self.pending_wheel_end = Some((now + Duration::from_millis(500), end));
+                    self.pending_wheel_end = Some((now + timeout, end));
+                    // An inertial sample in a host gesture is already filtered
+                    // and shares this timer. It has no independent native phase.
+                    if gesture_timeout.is_some() {
+                        result.push(InputEvent::Wheel(wheel));
+                        return result;
+                    }
                 }
                 WheelPhase::kEnded | WheelPhase::kCancelled => {
                     self.explicit_wheel_phase_active = false;

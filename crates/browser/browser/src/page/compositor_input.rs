@@ -326,6 +326,7 @@ pub fn WheelCompositorInput(
     position_scale: f32,
     scroll: platform::ScrollPreferences,
 ) -> (CompositorInput, bool) {
+    use compositor::input::ScrollPhaseSource;
     use interaction::input_events::{ScrollGranularity, WheelPhase};
     let phase = match wheel.phase {
         WheelPhase::kBegan => ScrollPhase::Begin,
@@ -381,7 +382,15 @@ pub fn WheelCompositorInput(
         is_inertial: wheel
             .native
             .is_some_and(|native| native.momentum_phase != 0),
-        has_synthetic_phase: wheel.has_synthetic_phase,
+        // components/input/mouse_wheel_event_queue.cc:237-267. Keep
+        // synthesized latches distinct from gestures released on idle.
+        phase_source: if wheel.has_synthetic_phase {
+            ScrollPhaseSource::Synthetic
+        } else if scroll.wheel_gesture_timeout.is_some() {
+            ScrollPhaseSource::InferredGesture
+        } else {
+            ScrollPhaseSource::Platform
+        },
         event_timestamp,
         phase,
     };

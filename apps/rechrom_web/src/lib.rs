@@ -471,10 +471,11 @@ pub extern "C" fn wheel(
     precise: bool,
     flags: u8,
     time: f64,
+    momentum: bool,
     now: f64,
 ) {
     dispatch(|b| {
-        let event = b.window.wheel(x, y, dx, dy, precise, flags, time, now);
+        let event = b.window.wheel(x, y, dx, dy, precise, flags, time, momentum, now);
         #[cfg(feature = "scroll_probe")]
         if let WindowEvent::Wheel(sample) = &event {
             scroll_probe::wheel_received(sample.observed_at);

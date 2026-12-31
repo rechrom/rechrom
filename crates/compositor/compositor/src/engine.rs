@@ -140,7 +140,7 @@ pub enum CompositorInput {
         unconstrained_delta: Vector2dF,
         granularity: compositor_input::ScrollGranularity,
         is_inertial: bool,
-        has_synthetic_phase: bool,
+        phase_source: compositor_input::input_handler_types::ScrollPhaseSource,
         event_timestamp: compositor_scheduler::TimeTicks,
         phase: ScrollPhase,
     },

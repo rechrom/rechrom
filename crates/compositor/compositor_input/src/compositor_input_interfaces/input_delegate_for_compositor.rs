@@ -9,7 +9,7 @@ use crate::{
     input_handler::{InputHandler, InputHandlerClient, InputHandlerView, TouchPanEnd},
     input_handler_types::{
         InputHandlerScrollEndResult, InputHandlerScrollResult, ScrollBeginThreadState,
-        ScrollInputType, ScrollStatus, ScrollVector, TouchStartOrMoveEventListenerType,
+        ScrollInputType, ScrollPhaseSource, ScrollStatus, ScrollVector, TouchStartOrMoveEventListenerType,
     },
     input_types::ElementId,
     metrics::MutatorHost,
@@ -139,7 +139,7 @@ input_interface! {
             snap: bool,
             compensated: Option<ScrollVector>,
             event_timestamp: TimeTicks,
-            synthetic: bool,
+            phase_source: ScrollPhaseSource,
         ) -> InputHandlerScrollEndResult;
         fn RecordScrollBegin(
             &mut self,

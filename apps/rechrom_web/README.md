@@ -993,6 +993,11 @@ for `movementX` and `movementY`, and the host event timestamp. Both immediate
 button events and frame-aligned moves use that same clock. When updating
 the SDK, keep `rechrom.js`, `worker.js` and `rechrom.wasm` from the same build.
 
+Wheel input uses the compositor's elastic edges for the page and nested
+scrollers, subject to the page's `overscroll-behavior`. The SDK forwards
+`WheelEvent.momentum` when the host exposes it. DOM wheel events have no
+explicit end phase, so 100 ms without a sample ends the gesture.
+
 Rechrom recognizes gestures and dispatches compatibility mouse events for
 taps. Each touch packet includes active contacts, their canvas coordinates,
 contact radii, pressure and the host event timestamp. When the host exposes

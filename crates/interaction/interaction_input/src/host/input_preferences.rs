@@ -47,6 +47,9 @@ impl Default for DragPreferences {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ScrollPreferences {
+    /// Some hosts deliver the whole gesture (including inertia) as a stream
+    /// of wheel deltas without phase metadata. Silence ends that gesture.
+    pub wheel_gesture_timeout: Option<std::time::Duration>,
     /// Use the final real contact in each delivery for scroll velocity.
     /// Coalesced history still travels with the event to the document.
     pub velocity_from_deliveries: bool,

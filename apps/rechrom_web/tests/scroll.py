@@ -25,14 +25,15 @@ def trackpad_events():
         # DOM deltaMode=0 is in CSS pixels, positive towards the document end.
         scale = item["consumer_scale"]
         events.append([item["delivery_offset_ns"] / 1e6, item["cursor_x"], item["cursor_y"],
-                       -item["host_delta_x"] / scale, -item["host_delta_y"] / scale])
+                       -item["host_delta_x"] / scale, -item["host_delta_y"] / scale,
+                       item["momentum_phase"] != 0])
     return events
 
 
 REPLAY = """async ({events, duration}) => {
   const canvas = document.querySelector('canvas');
-  const wheel = (x, y, dx, dy) => canvas.dispatchEvent(new WheelEvent('wheel', {
-    bubbles: true, cancelable: true, clientX: x, clientY: y, deltaX: dx, deltaY: dy
+  const wheel = (x, y, dx, dy, momentum = false) => canvas.dispatchEvent(new WheelEvent('wheel', {
+    bubbles: true, cancelable: true, clientX: x, clientY: y, deltaX: dx, deltaY: dy, momentum
   }));
   const start = performance.now();
   let pulses = 0, sent = 0, distance = 0, done = false;
@@ -52,11 +53,11 @@ REPLAY = """async ({events, duration}) => {
   }
   requestAnimationFrame(tick);
   if (events) {
-    for (const [ms, x, y, dx, dy] of events) {
+    for (const [ms, x, y, dx, dy, momentum] of events) {
       const wait = start + ms - performance.now();
       if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
       if (dx || dy) {
-        wheel(x, y, dx, dy);
+        wheel(x, y, dx, dy, momentum);
         sent++;
       }
     }

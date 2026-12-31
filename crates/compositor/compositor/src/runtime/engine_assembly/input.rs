@@ -10,7 +10,7 @@ use crate::runtime::input_client::QueuedInputHandlerClient;
 use compositor_trees::cc::trees::layer_tree_host_impl::LayerTreeHostImpl;
 use std::rc::Rc;
 use std::sync::Arc;
-use crate::input::{CompositorHitTestingEngine, ICompositorHitTestingEngine};
+use crate::input::{CompositorHitTestingEngine, ICompositorHitTestingEngine, ScrollPhaseSource};
 
 /// Available once, before the scheduler starts driving this host.
 pub struct CompositorInputInit<'a> {
@@ -549,7 +549,7 @@ impl InputDispatch<'_> {
                 unconstrained_delta,
                 granularity,
                 is_inertial,
-                has_synthetic_phase,
+                phase_source,
                 event_timestamp,
                 phase,
             } => {
@@ -597,7 +597,7 @@ impl InputDispatch<'_> {
                             runtime,
                             &mut state,
                             ScrollInputType::kWheel,
-                            has_synthetic_phase,
+                            phase_source == ScrollPhaseSource::Synthetic,
                         );
                         compositor_owned = status.thread == ScrollThread::kScrollOnImplThread
                             && status.main_thread_hit_test_reasons.empty();
@@ -637,7 +637,7 @@ impl InputDispatch<'_> {
                             true,
                             None,
                             event_timestamp,
-                            has_synthetic_phase,
+                            phase_source,
                         );
                     }
                     compositor_owned
@@ -715,7 +715,9 @@ impl InputDispatch<'_> {
                     } else if phase == ScrollPhase::End {
                         if active {
                             input.RecordScrollEnd(runtime, ScrollInputType::kScrollbar);
-                            input.ScrollEndWithElasticOverscroll(runtime, true, None, event_timestamp, false);
+                            input.ScrollEndWithElasticOverscroll(
+                                runtime, true, None, event_timestamp, ScrollPhaseSource::Platform,
+                            );
                         }
                         active = false;
                     }

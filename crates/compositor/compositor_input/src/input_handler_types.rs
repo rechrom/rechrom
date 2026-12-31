@@ -14,6 +14,15 @@ pub enum ScrollInputType {
     kScrollbar,
 }
 
+/// A synthetic wheel latch has no elastic gesture. A gesture inferred from
+/// a stream of host deltas ends at rest when the stream goes idle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScrollPhaseSource {
+    Platform,
+    Synthetic,
+    InferredGesture,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScrollTrackingType {
     kWheelScroll,

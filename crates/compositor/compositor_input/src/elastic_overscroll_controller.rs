@@ -295,6 +295,7 @@ impl ElasticOverscrollController {
         context: &mut ElasticContext<'_, D>,
         id: ElementId,
         event_timestamp: TimeTicks,
+        at_rest: bool,
     ) {
         if !self.can_overscroll(context, id) {
             return;
@@ -320,6 +321,12 @@ impl ElasticOverscrollController {
         if context.stretch_amount(id).IsZero() {
             Self::enter_inactive(entry);
         } else {
+            // Blink elastic_overscroll_controller.cc:128-139,190-207,344-347.
+            // An idle end has no release velocity. Reusing the last wheel
+            // sample here would launch a second outward motion after a pause.
+            if at_rest {
+                entry.scroll_velocity = Vector2dF::default();
+            }
             Self::enter_momentum_animated(context, entry, event_timestamp);
         }
     }

@@ -11,7 +11,7 @@ use crate::{
     compositor_commit_data::CompositorCommitData,
     compositor_input_interfaces::CompositorDelegateForInput,
     elastic_overscroll_controller::{ElasticContext, ElasticOverscrollController},
-    input_handler_types::{InputFeature, ScrollInputType, ScrollTrackingType, ScrollingThread},
+    input_handler_types::{InputFeature, ScrollInputType, ScrollPhaseSource, ScrollTrackingType, ScrollingThread},
     input_types::{ElementId, InputLayerId, InputScrollNodeId},
     offset_tag::BrowserControlsOffsetTagModifications,
     scroll_elasticity_helper::ScrollElasticityHelperImpl,
@@ -1163,20 +1163,21 @@ impl InputHandler {
         snap: bool,
         compensated: Option<ScrollVector>,
         event_timestamp: TimeTicks,
-        synthetic: bool,
+        phase_source: ScrollPhaseSource,
     ) -> InputHandlerScrollEndResult {
         let id = self.LatchedScrollerElementId(host);
         let result = self.ScrollEnd(host, snap, compensated);
         // MouseWheelPhaseHandler's timer emits a synthetic GestureScrollEnd
         // to close latching. Chromium deliberately does not use that event to
         // launch elastic animation from the last retained wheel velocity.
-        if synthetic {
+        if phase_source == ScrollPhaseSource::Synthetic {
             return result;
         }
         if let Some(helper) = self.scroll_elasticity_helper_.as_mut() {
             let mut context = ElasticContext { host, helper };
-            self.elastic_overscroll_controller_
-                .observe_scroll_end(&mut context, id, event_timestamp);
+            self.elastic_overscroll_controller_.observe_scroll_end(
+                &mut context, id, event_timestamp, phase_source == ScrollPhaseSource::InferredGesture,
+            );
         }
         result
     }

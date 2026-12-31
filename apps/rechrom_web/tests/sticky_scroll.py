@@ -30,10 +30,10 @@ def check(browser, url, dpr):
     page.goto(url, wait_until="commit")
     page.wait_for_function("document.querySelector('output').hidden")
 
-    def bands(inner, outer, marker):
+    def bands(inner, outer, marker, *, marker_limit=None):
         # Read the visible bands from the submitted canvas, including both
         # edges. A stale translation can leave the correct color at one edge.
-        page.wait_for_function("""expected => {
+        page.wait_for_function("""([expected, limit]) => {
           const ctx = document.querySelector('canvas').getContext('2d');
           const scale = devicePixelRatio, top = 86;
           const column = ctx.getImageData(80*scale, top*scale, 1, (640-top)*scale).data;
@@ -44,9 +44,11 @@ def check(browser, url, dpr):
             const k = colors.indexOf(column[i]*65536 + column[i+1]*256 + column[i+2]);
             if (k >= 0) rows[k].push(y);
           }
+          if (limit !== null && rows[2][0] > limit)
+            throw new Error("Idle wheel release accelerated away from the edge");
           return expected.every((y,k) => y === null ? !rows[k].length :
             rows[k].length===40 && rows[k][0]===y && rows[k][39]===y+39);
-        }""", arg=[inner, outer, marker], timeout=10000)
+        }""", arg=[[inner, outer, marker], marker_limit], timeout=10000)
 
     def scroll(x, dy):
         # Match scroll.py's CSS pixel input across device scale factors.
@@ -55,6 +57,22 @@ def check(browser, url, dpr):
         })
 
     bands(100, 300, 340)
+    # An outward wheel at the top translates the whole guest, including
+    # the nested scroller. Verify the displaced frame as well as the return.
+    # Two timestamped samples give the last update velocity. Dispatch them
+    # together so a slow test driver cannot end the gesture in between.
+    page.evaluate("""async () => {
+      const canvas = document.querySelector('canvas');
+      const wheel = () => new WheelEvent('wheel', {
+        clientX: 600, clientY: 220, deltaY: -80, bubbles: true, cancelable: true
+      });
+      const first = wheel();
+      await new Promise(resolve => setTimeout(resolve, 16));
+      canvas.dispatchEvent(first);
+      canvas.dispatchEvent(wheel());
+    }""")
+    bands(108, 308, 348)
+    bands(100, 300, 340, marker_limit=348)
     scroll(80, 60)
     bands(40, 300, 340)
     scroll(80, 160)

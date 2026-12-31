@@ -286,7 +286,11 @@ impl InputDispatch<'_> {
                                 granularity: gesture.granularity,
                             }),
                             gesture.event_timestamp,
-                            gesture.synthetic,
+                            if gesture.synthetic {
+                                ScrollPhaseSource::Synthetic
+                            } else {
+                                ScrollPhaseSource::Platform
+                            },
                         );
                     });
                     active = None;

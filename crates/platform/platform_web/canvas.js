@@ -596,7 +596,7 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
     e.preventDefault();
     const unit = e.deltaMode === 2 ? canvas.clientHeight : 1;
     post('wheel', [e.offsetX, e.offsetY, e.deltaX * unit, e.deltaY * unit, e.deltaMode !== 1,
-      flags(e), (timeOrigin + e.timeStamp) / 1000]);
+      flags(e), (timeOrigin + e.timeStamp) / 1000, e.momentum === true]);
   });
   await ready.promise;
   return browser;

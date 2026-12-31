@@ -13,7 +13,7 @@ pub use crate::runtime::engine_assembly::input::{
     ICompositorInputEngine,
 };
 // cc/input/input_handler.h ScrollInputType.
-pub use compositor_input::input_handler_types::ScrollInputType;
+pub use compositor_input::input_handler_types::{ScrollInputType, ScrollPhaseSource};
 pub use compositor_input::TouchFlingStep;
 // ui/events/types/scroll_types.h ScrollGranularity, cc ElementId and
 // cc/input/main_thread_scrolling_reason.h MainThreadHitTestReason(s).
