@@ -335,117 +335,42 @@
                     .as_deref()
                     .unwrap()
                     .min_page_scale_factor();
-            if self
-                .host
-                .WithBrowserControls(self.context, |manager, client| {
-                    manager.TopControlsHeight(client)
-                })
-                > 0.0
-            {
-                let visible = self
-                    .host
-                    .WithBrowserControls(self.context, |manager, client| {
-                        manager.TopControlsHeight(client)
-                    })
-                    * self
-                        .host
-                        .WithBrowserControls(self.context, |manager, client| {
-                            manager.TopControlsShownRatio(client)
-                        });
+            let Some(controls) = self.host.BrowserControlsFrame(self.context) else { return; };
+            let tags = controls.offsets.tags;
+            let offset_tags = self.host.settings_.browser_controls == BrowserControlsMode::OffsetTags;
+            if controls.top_height > 0.0 {
+                let visible = controls.top_height * controls.top_ratio;
                 metadata.top_controls_visible_height = Some(visible);
-                if self.host.settings_.browser_controls == BrowserControlsMode::OffsetTags {
-                    let top_tag = self
-                        .host
-                        .browser_controls_offset_manager_
-                        .as_deref()
-                        .unwrap()
-                        .TopControlsOffsetTag();
-                    let content_tag = self
-                        .host
-                        .browser_controls_offset_manager_
-                        .as_deref()
-                        .unwrap()
-                        .ContentOffsetTag();
-                    if !top_tag.IsEmpty() {
-                        assert!(!content_tag.IsEmpty());
-                        let mut offset = self
-                            .host
-                            .WithBrowserControls(self.context, |manager, client| {
-                                manager.TopControlsHeight(client)
-                            })
-                            - visible;
-                        if visible == 0.0 {
-                            offset += self
-                                .host
-                                .browser_controls_offset_manager_
-                                .as_deref()
-                                .unwrap()
-                                .TopControlsAdditionalHeight()
-                                as f32;
-                        }
+                if offset_tags {
+                    let hidden = controls.top_height - visible;
+                    if !tags.top_controls_offset_tag.IsEmpty() {
+                        assert!(!tags.content_offset_tag.IsEmpty());
+                        let extra = if visible == 0.0 {
+                            controls.offsets.top_controls_additional_height as f32
+                        } else { 0.0 };
                         metadata.offset_tag_values.push(crate::runtime::metadata::OffsetTagValue {
-                            tag: top_tag,
-                            offset: Vector2dF::new(0.0, -offset.round()),
+                            tag: tags.top_controls_offset_tag,
+                            offset: Vector2dF::new(0.0, -(hidden + extra).round()),
                         });
                     }
-                    if !content_tag.IsEmpty() {
-                        let offset = self
-                            .host
-                            .WithBrowserControls(self.context, |manager, client| {
-                                manager.TopControlsHeight(client)
-                            })
-                            - visible;
+                    if !tags.content_offset_tag.IsEmpty() {
                         metadata.offset_tag_values.push(crate::runtime::metadata::OffsetTagValue {
-                            tag: content_tag,
-                            offset: Vector2dF::new(0.0, -offset.round()),
+                            tag: tags.content_offset_tag,
+                            offset: Vector2dF::new(0.0, -hidden.round()),
                         });
                     }
                 }
             }
-            if self.host.settings_.browser_controls == BrowserControlsMode::OffsetTags && self
-                .host
-                .WithBrowserControls(self.context, |manager, client| {
-                    manager.BottomControlsHeight(client)
-                })
-                > 0.0
-            {
-                let tag = self
-                    .host
-                    .browser_controls_offset_manager_
-                    .as_deref()
-                    .unwrap()
-                    .BottomControlsOffsetTag();
-                if !tag.IsEmpty() {
-                    let visible = self
-                        .host
-                        .WithBrowserControls(self.context, |manager, client| {
-                            manager.BottomControlsHeight(client)
-                        })
-                        * self
-                            .host
-                            .WithBrowserControls(self.context, |manager, client| {
-                                manager.BottomControlsShownRatio(client)
-                            });
-                    let mut offset = self
-                        .host
-                        .WithBrowserControls(self.context, |manager, client| {
-                            manager.BottomControlsHeight(client)
-                        })
-                        - visible;
-                    if visible == 0.0 {
-                        offset += self
-                            .host
-                            .browser_controls_offset_manager_
-                            .as_deref()
-                            .unwrap()
-                            .BottomControlsAdditionalHeight()
-                            as f32;
-                    }
-                    metadata.offset_tag_values.push(crate::runtime::metadata::OffsetTagValue {
-                            tag: tag,
-                            offset: Vector2dF::new(0.0, offset.round()),
-                        });
+            if offset_tags && controls.bottom_height > 0.0 && !tags.bottom_controls_offset_tag.IsEmpty() {
+                let visible = controls.bottom_height * controls.bottom_ratio;
+                let mut offset = controls.bottom_height - visible;
+                if visible == 0.0 {
+                    offset += controls.offsets.bottom_controls_additional_height as f32;
                 }
+                metadata.offset_tag_values.push(crate::runtime::metadata::OffsetTagValue {
+                    tag: tags.bottom_controls_offset_tag,
+                    offset: Vector2dF::new(0.0, offset.round()),
+                });
             }
         }
 
@@ -604,39 +529,14 @@
                 .as_deref()
                 .unwrap()
                 .external_page_scale_factor();
-            metadata.top_controls_height = self
-                .host
-                .WithBrowserControls(self.context, |manager, client| {
-                    manager.TopControlsHeight(client)
-                });
-            metadata.top_controls_shown_ratio = self
-                .host
-                .WithBrowserControls(self.context, |manager, client| {
-                    manager.TopControlsShownRatio(client)
-                });
+            let controls = self.host.BrowserControlsFrame(self.context).unwrap_or_default();
+            metadata.top_controls_height = controls.top_height;
+            metadata.top_controls_shown_ratio = controls.top_ratio;
             if self.host.settings_.browser_controls != BrowserControlsMode::Top {
-                metadata.bottom_controls_height = self
-                    .host
-                    .WithBrowserControls(self.context, |manager, client| {
-                        manager.BottomControlsHeight(client)
-                    });
-                metadata.bottom_controls_shown_ratio = self
-                    .host
-                    .WithBrowserControls(self.context, |manager, client| {
-                        manager.BottomControlsShownRatio(client)
-                    });
-                metadata.top_controls_min_height_offset = self
-                    .host
-                    .browser_controls_offset_manager_
-                    .as_deref()
-                    .unwrap()
-                    .TopControlsMinHeightOffset();
-                metadata.bottom_controls_min_height_offset = self
-                    .host
-                    .browser_controls_offset_manager_
-                    .as_deref()
-                    .unwrap()
-                    .BottomControlsMinHeightOffset();
+                metadata.bottom_controls_height = controls.bottom_height;
+                metadata.bottom_controls_shown_ratio = controls.bottom_ratio;
+                metadata.top_controls_min_height_offset = controls.top_min_offset;
+                metadata.bottom_controls_min_height_offset = controls.bottom_min_offset;
                 metadata.scrollable_viewport_size = self
                     .host
                     .WithActiveTree(self.context, |tree, c| tree.ScrollableViewportSize(c));
@@ -684,12 +584,10 @@
                     .last()
                     .unwrap()
                     .has_transparent_background;
-                metadata.has_offset_tag = self
-                    .host
-                    .browser_controls_offset_manager_
-                    .as_deref()
-                    .unwrap()
-                    .HasOffsetTag();
+                let tags = controls.offsets.tags;
+                metadata.has_offset_tag = !tags.top_controls_offset_tag.IsEmpty()
+                    || !tags.bottom_controls_offset_tag.IsEmpty()
+                    || !tags.content_offset_tag.IsEmpty();
             }
         }
 
@@ -988,8 +886,7 @@
                     self.host
                         .image_animation_controller_
                         .as_mut()
-                        .expect("image animation controller")
-                        .GetConsistentContentFrameDuration()
+                        .and_then(|engine| engine.GetConsistentContentFrameDuration())
                         .map(|duration| AnimatedImageDuration {
                             frame_duration: duration.frame_duration,
                             num_images: duration.num_images,

@@ -12,7 +12,7 @@ pub struct ScrollbarAnimationTask {
     alive: Weak<()>,
 }
 impl ScrollbarAnimationTask {
-    pub(crate) fn new(owner_id: u64, generation: u64, alive: &Arc<()>) -> Self {
+    pub fn new(owner_id: u64, generation: u64, alive: &Arc<()>) -> Self {
         Self {
             owner_id,
             generation,
@@ -22,7 +22,7 @@ impl ScrollbarAnimationTask {
     pub fn IsAlive(&self) -> bool {
         self.alive.upgrade().is_some()
     }
-    pub(crate) fn matches(&self, other: &Self) -> bool {
+    pub fn matches(&self, other: &Self) -> bool {
         self.owner_id == other.owner_id
             && self.generation == other.generation
             && self.alive.ptr_eq(&other.alive)

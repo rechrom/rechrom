@@ -43,15 +43,12 @@ pub trait BrowserControlsOffsetManagerClient:
         &mut self,
         top_ratio: f32,
         bottom_ratio: f32,
-        manager: &mut crate::browser_controls_offset_manager::BrowserControlsOffsetManager,
+        manager: &mut dyn crate::browser_controls_offset_manager::IBrowserControlsEngine,
     );
     fn DidChangeBrowserControlsPosition(
         &mut self,
-        manager: &mut crate::browser_controls_offset_manager::BrowserControlsOffsetManager,
+        manager: &mut dyn crate::browser_controls_offset_manager::IBrowserControlsEngine,
     );
     // Source: cc/input/browser_controls_offset_manager_client.h:31-32.
-    fn SetNeedsCommit(&mut self, reason: Self::BeginMainFrameReason);
-    fn SetNeedsCommitDefault(&mut self) {
-        self.SetNeedsCommit(self.OtherBeginMainFrameReason());
-    }
+    fn SetNeedsCommitDefault(&mut self);
 }

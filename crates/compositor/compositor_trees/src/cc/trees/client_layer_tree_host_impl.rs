@@ -50,6 +50,7 @@ impl ClientLayerTreeHostImpl {
         image_worker_task_runner: std::sync::Arc<dyn compositor_values::task_runner::SequencedTaskRunner>,
         scheduling_delegate: HostImplSchedulingDelegateId,
         tile_engine: std::rc::Rc<dyn super::layer_tree_host_impl::tile_engine::ITileEngine>,
+        host_engines: crate::host_engines::HostEngines,
         context: &mut HostImplContext<'_>,
     ) -> Self {
         assert!(!settings.trees_in_viz_in_viz_process);
@@ -66,6 +67,7 @@ impl ClientLayerTreeHostImpl {
                 image_worker_task_runner,
                 scheduling_delegate,
                 tile_engine,
+                host_engines,
                 context,
             ),
         }
@@ -562,19 +564,17 @@ impl ClientLayerTreeHostImpl {
             &mut context.Base(),
         );
         assert!(!self.base.settings_.trees_in_viz_in_viz_process);
-        assert!(self.base.image_animation_controller_.is_some());
         let args = self.base.CurrentBeginFrameArgs().clone();
-        let drivers = self.base.GatherAnimatedImageDriverState();
-        let advanced =
-            self.base
-                .WithImageAnimationController(&mut context.Base(), |controller, client| {
-                    let controller = controller.expect("source image animation controller");
-                    let animated = controller.AnimateForSyncTree(&args, &drivers, client);
-                    images_to_invalidate.union_with(animated);
-                    controller.HasAdvancedAnimationClients()
-                });
-        if advanced {
-            self.base.SetNeedsCommit(&mut context.Base());
+        if self.base.image_animation_controller_.is_some() {
+            let drivers = self.base.GatherAnimatedImageDriverState();
+            let mut advanced = false;
+            self.base.WithImageAnimationController(&mut context.Base(), |controller, client| {
+                images_to_invalidate.union_with(controller.AnimateForSyncTree(&args, &drivers, client));
+                advanced = controller.HasAdvancedAnimationClients();
+            });
+            if advanced {
+                self.base.SetNeedsCommit(&mut context.Base());
+            }
         }
         images_to_invalidate.union_with(&dirty_ids);
         self.WithSyncTree(context, |tree, c| {
@@ -763,7 +763,7 @@ fn ClientNameForVerboseLog() -> &'static str {
 impl ClientLayerTreeHostImpl {
     // Source: cc/trees/client_layer_tree_host_impl.cc:61-61.
     // Rust inherits the base destructor through an explicit current-call context.
-    pub fn Destroy(self, context: &mut HostImplContext<'_>) {
-        self.base.Destroy(context);
+    pub fn Destroy(self, context: &mut HostImplContext<'_>) -> crate::host_engines::HostEngines {
+        self.base.Destroy(context)
     }
 }

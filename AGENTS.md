@@ -693,10 +693,12 @@ full and fast-path updates, pending layers, property-tree conversion).
 **Compositor**: cc's impl side, two loops driven by `compositor_scheduler`
 (BeginFrame state machine; commit, activation and draw action selection),
 with `ProxyImpl` receiving the commit.
-`CompositorEngine::new(scheduler, tree_sync, input, animations, tiles, draw, frame)` receives
+`CompositorEngine::new(scheduler, tree_sync, input, animations, image_animations, scrollbars, controls, viewport, page_scale, tiles, draw, frame)` receives
 `Rc<dyn ISchedulerEngine>`, `Rc<dyn ITreeSyncEngine>`,
 `Option<Box<dyn ICompositorInputEngine>>`, `Option<Box<dyn ICompositorAnimationEngine>>`,
-`Rc<dyn ITileEngine>`,
+`Option<Box<dyn IImageAnimationEngine>>`, `Option<Box<dyn IScrollbarAnimationEngine>>`,
+`Option<Box<dyn IBrowserControlsEngine>>`, `Box<dyn IViewportEngine>`,
+`Option<Box<dyn IPageScaleAnimationEngine>>`, `Rc<dyn ITileEngine>`,
 `Rc<dyn IDrawEngine>` and `Rc<dyn IFrameEngine>` on the impl sequence.
 The input engine attaches before scheduler startup and detaches after host
 shutdown. The default instance owns the input proxy and its pending events.
@@ -706,6 +708,20 @@ The animation engine attaches independently. ProxyImplInit carries immutable
 curve settings. Only the selected animation engine creates an impl AnimationHost.
 The main animation owner is accessible during the protected commit through
 `AnimationCommit`. Passing `None` skips the impl animation graph and events.
+The image animation engine attaches independently and owns its delayed tasks
+and per-image playback state. Picture layers borrow `IImageAnimationFrames`.
+Passing `None` skips animation metadata collection in the discardable image
+map and selects frame zero. The host still activates resident tiles.
+The scrollbar animation engine creates one controller per overlay scroll
+element and advances borrowed controllers. Passing `None` preserves scrollbar
+layers and skips animation registration and flash tracking. The browser
+controls engine consumes scroll deltas and publishes top and bottom offsets.
+Without it, the viewport receives the full delta and reserves no controls inset.
+The viewport engine owns pinch state and handles inner and outer scroll,
+snap and scrollbar clamping. Nested input operations reborrow the same
+viewport. The optional page-scale animation engine samples timed zoom.
+With no engine the host applies the clamped endpoint on the next impl frame.
+Shutdown returns the same host engines to the compositor after detaching them.
 The scheduler engine borrows
 `SchedulerContext` to choose actions, BeginFrame subscription and deadline mode.
 The cc scheduler owns timers, state transitions and action execution.

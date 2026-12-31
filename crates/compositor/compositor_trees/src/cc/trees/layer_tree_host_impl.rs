@@ -315,6 +315,7 @@ impl ImageDecodeCacheHolder {
     }
 }
 
+use crate::host_engines::{HostEngines, PageScalePlayback, ScrollbarAnimations};
 use compositor_scheduler::begin_frame::BeginFrameArgs;
 use layerize_commit::geometry::Vector2dF;
 use compositor_input::input_types::ElementId;
@@ -325,16 +326,19 @@ use crate::cc::{
     benchmarks::micro_benchmark_controller_impl::MicroBenchmarkControllerImpl,
     debug::layer_tree_debug_state::LayerTreeDebugState,
     input::{
-        browser_controls_offset_manager::BrowserControlsOffsetManager,
-        page_scale_animation::PageScaleAnimation,
-        scrollbar_animation_controller::ScrollbarAnimationController,
+        browser_controls_offset_manager::{IBrowserControlsEngine, BrowserControlsInit},
+        page_scale_animation::PageScaleRequest,
+        scrollbar_animation_controller::IScrollbarAnimationController,
     },
-    layers::viewport::Viewport,
+    layers::viewport::IViewportEngine,
     resources::memory_history::MemoryHistory,
     scheduler::begin_frame_tracker::BeginFrameTracker,
     trees::{
         animated_paint_worklet_tracker::AnimatedPaintWorkletTracker,
-        debug_rect_history::DebugRectHistory, image_animation_controller::ImageAnimationController,
+        debug_rect_history::DebugRectHistory, image_animation_controller::{
+            IImageAnimationEngine, IImageAnimationFrames, ImageAnimationInit,
+            image_animation::ImageAnimationControllerId,
+        },
         layer_tree_impl::LayerTreeImpl, layer_tree_settings::LayerTreeSettings,
         managed_memory_policy::ManagedMemoryPolicy,
         presentation_time_callback_buffer::PresentationTimeCallbackBuffer,
@@ -462,7 +466,7 @@ pub struct LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.h:1282.
     render_frame_metadata_observer_: Option<Box<crate::runtime::host_owners::RenderFrameMetadataObserver>>,
     // Source: cc/trees/layer_tree_host_impl.h:1278.
-    pub image_animation_controller_: Option<Box<ImageAnimationController>>,
+    pub image_animation_controller_: Option<Box<dyn IImageAnimationEngine>>,
     // Source: cc/trees/layer_tree_host_impl.h:1276.
     pub impl_thread_phase_: ImplThreadPhase,
     // Source: cc/trees/layer_tree_host_impl.h:1270.
@@ -476,7 +480,7 @@ pub struct LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.h:1255.
     visual_device_viewport_size_: Size,
     // Source: cc/trees/layer_tree_host_impl.h:1253.
-    viewport_: Option<Box<Viewport>>,
+    viewport_: Box<dyn IViewportEngine>,
     // Source: cc/trees/layer_tree_host_impl.h:1251.
     consecutive_frame_with_damage_count_: i32,
     // Source: cc/trees/layer_tree_host_impl.h:1245.
@@ -502,7 +506,7 @@ pub struct LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.h:1222.
     flashed_scrollbars_: HashSet<ElementId>,
     // Source: cc/trees/layer_tree_host_impl.h:1219.
-    scrollbar_animation_controllers_: HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
+    scrollbar_animation_controllers_: ScrollbarAnimations,
     // Source: cc/trees/layer_tree_host_impl.h:1212.
     dark_mode_filter_: Option<HostImplDarkModeFilterId>,
     // Source: cc/trees/layer_tree_host_impl.h:1211.
@@ -532,9 +536,9 @@ pub struct LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.h:1186.
     memory_history_: Option<Box<MemoryHistory>>,
     // Source: cc/trees/layer_tree_host_impl.h:1184.
-    page_scale_animation_: Option<Box<PageScaleAnimation>>,
+    page_scale_animation_: PageScalePlayback,
     // Source: cc/trees/layer_tree_host_impl.h:1182.
-    pub browser_controls_offset_manager_: Option<Box<BrowserControlsOffsetManager>>,
+    pub browser_controls_offset_manager_: Option<Box<dyn IBrowserControlsEngine>>,
     // Source: cc/trees/layer_tree_host_impl.h:1179.
     tile_engine_: std::rc::Rc<dyn tile_engine::ITileEngine>,
     pub tile_manager_: Box<dyn tile_engine::ITileManager>,
@@ -638,6 +642,7 @@ impl LayerTreeHostImpl {
         image_worker_task_runner: std::sync::Arc<dyn compositor_values::task_runner::SequencedTaskRunner>,
         scheduling_delegate: HostImplSchedulingDelegateId,
         tile_engine: std::rc::Rc<dyn tile_engine::ITileEngine>,
+        host_engines: HostEngines,
         context: &mut HostImplContext<'_>,
     ) -> Self {
         let is_synchronous_single_threaded = !context.services.HasImplThread(task_runner_provider)
@@ -699,8 +704,8 @@ impl LayerTreeHostImpl {
                 settings.ToTileManagerSettings(),
             ),
             tile_engine_: tile_engine,
-            browser_controls_offset_manager_: None,
-            page_scale_animation_: None,
+            browser_controls_offset_manager_: host_engines.controls,
+            page_scale_animation_: PageScalePlayback::new(host_engines.page_scale),
             memory_history_: Some(MemoryHistory::Create()),
             debug_rect_history_: Some(DebugRectHistory::Create()),
             max_memory_needed_bytes_: 0,
@@ -715,7 +720,7 @@ impl LayerTreeHostImpl {
             mutator_events_: None,
             video_frame_controllers_: Default::default(),
             dark_mode_filter_: dark_mode_filter,
-            scrollbar_animation_controllers_: Default::default(),
+            scrollbar_animation_controllers_: ScrollbarAnimations::new(host_engines.scrollbars),
             flashed_scrollbars_: Default::default(),
             rendering_stats_instrumentation_: rendering_stats_instrumentation,
             micro_benchmark_controller_: MicroBenchmarkControllerImpl::new(&owner),
@@ -728,14 +733,14 @@ impl LayerTreeHostImpl {
             has_valid_layer_tree_frame_sink_: false,
             prioritize_new_content_due_to_checkerboarding_: false,
             consecutive_frame_with_damage_count_: settings.damaged_frame_limit,
-            viewport_: None,
+            viewport_: host_engines.viewport,
             visual_device_viewport_size_: Default::default(),
             is_viewport_mobile_optimized_: false,
             prefers_reduced_motion_: false,
             may_throttle_if_undrawn_frames_: true,
             completed_image_decode_requests_: Default::default(),
             impl_thread_phase_: ImplThreadPhase::IDLE,
-            image_animation_controller_: None,
+            image_animation_controller_: host_engines.images,
             render_frame_metadata_observer_: None,
             next_frame_token_: Default::default(),
             next_frame_token_from_client_: 0,
@@ -803,14 +808,13 @@ impl LayerTreeHostImpl {
             owner_id_: owner,
         };
         // Source: cc/trees/layer_tree_host_impl.cc:629-635.
-        if !result.settings_.trees_in_viz_in_viz_process {
-            let runner = result.GetTaskRunner(context);
-            let image_animation_runner = context.services.CreateImageAnimationTaskRunner(runner);
-            result.image_animation_controller_ = Some(Box::new(ImageAnimationController::new(
-                compositor_layers::cc::trees::image_animation_controller::image_animation::ImageAnimationControllerId(owner.0),
-                image_animation_runner,
-                result.settings_.enable_image_animation_resync,
-            )));
+        if let Some(engine) = result.image_animation_controller_.as_mut() {
+            assert!(!result.settings_.trees_in_viz_in_viz_process);
+            engine.Attach(ImageAnimationInit {
+                owner: ImageAnimationControllerId(owner.0),
+                task_runner: context.services.CreateImageAnimationTaskRunner(task_runner),
+                enable_image_animation_resync: result.settings_.enable_image_animation_resync,
+            });
         }
         // Source: cc/trees/layer_tree_host_impl.cc:637-643.
         assert!(
@@ -903,23 +907,18 @@ impl LayerTreeHostImpl {
             .property_trees_mut()
             .set_is_active(true);
         // Source: cc/trees/layer_tree_host_impl.cc:693-704.
-        result.viewport_ = Some(Viewport::Create(owner));
         context.services.TraceHostCreated(id);
-        result.browser_controls_offset_manager_ =
-            Some(BrowserControlsOffsetManager::CreateForHost(
-                result
-                    .active_tree_
-                    .as_ref()
-                    .unwrap()
-                    .browser_controls_params(),
-                context.services.BrowserControlsFeatureEnabled(
+        if let Some(controls) = result.browser_controls_offset_manager_.as_deref_mut() {
+            controls.Attach(BrowserControlsInit {
+                params: result.active_tree_.as_ref().unwrap().browser_controls_params(),
+                use_snap_animation: context.services.BrowserControlsFeatureEnabled(
                     compositor_input::browser_controls::BrowserControlsFeature::ScrollSnapAnimation,
                 ),
-                settings.top_controls_show_threshold,
-                settings.top_controls_hide_threshold,
-                settings.trees_in_viz_in_viz_process,
-            ));
-        result.SetDebugState(&settings.initial_debug_state, context);
+                show_threshold: settings.top_controls_show_threshold,
+                hide_threshold: settings.top_controls_hide_threshold,
+                in_viz_process: settings.trees_in_viz_in_viz_process,
+            });
+        }
         // Source: cc/trees/layer_tree_host_impl.cc:705-719.
         let reporting = result
             .compositor_frame_reporting_controller_
@@ -954,7 +953,10 @@ impl LayerTreeHostImpl {
     // Explicit call context is the Rust representation of destructor access to
     // external non-owning pointers. Consuming self runs the complete destructor
     // body before automatic fields drop in the native reverse-member order.
-    pub fn Destroy(mut self, context: &mut HostImplContext<'_>) {
+    pub fn Destroy(
+        mut self,
+        context: &mut HostImplContext<'_>,
+    ) -> HostEngines {
         debug_assert!(context.services.IsImplThread(self.task_runner_provider_));
         context.services.TraceHostDeleted(self.id_);
         debug_assert!(self.layer_tree_frame_sink_.is_none());
@@ -1008,6 +1010,22 @@ impl LayerTreeHostImpl {
         // destructor after cc:728-774. Rust requires its live services before
         // the canonical TileManager allocation itself can be dropped.
         crate::runtime::host_types::DestroyResidentTileManager(&mut self, context);
+        // Layers and tile resources can still read frame indices during teardown.
+        // Cancel delayed delivery before returning the same instance to ProxyImpl.
+        if let Some(engine) = self.image_animation_controller_.as_mut() {
+            engine.Detach();
+        }
+        if let Some(engine) = self.browser_controls_offset_manager_.as_deref_mut() {
+            engine.Detach();
+        }
+        self.viewport_.Detach();
+        HostEngines {
+            viewport: self.viewport_,
+            page_scale: self.page_scale_animation_.detach(),
+            images: self.image_animation_controller_.take(),
+            controls: self.browser_controls_offset_manager_.take(),
+            scrollbars: self.scrollbar_animation_controllers_.detach(),
+        }
     }
 
     // Source: cc/trees/layer_tree_host_impl.h:797-802.
@@ -1572,8 +1590,8 @@ impl LayerTreeHostImpl {
         self.resource_pool_.as_deref_mut()
     }
     // Source: cc/trees/layer_tree_host_impl.h:584-586.
-    pub fn image_animation_controller(&mut self) -> Option<&mut ImageAnimationController> {
-        self.image_animation_controller_.as_deref_mut()
+    pub fn image_animation_controller(&mut self) -> Option<&mut dyn IImageAnimationFrames> {
+        Some(self.image_animation_controller_.as_deref_mut()?)
     }
     // Source: cc/trees/layer_tree_host_impl.h:593-596.
     pub fn set_tracked_element_rects_from_client(
@@ -1662,7 +1680,7 @@ impl LayerTreeHostImpl {
         self.resource_provider_.as_deref_mut()
     }
     // Source: cc/trees/layer_tree_host_impl.h:705-707.
-    pub fn browser_controls_manager(&mut self) -> Option<&mut BrowserControlsOffsetManager> {
+    pub fn browser_controls_manager(&mut self) -> Option<&mut dyn IBrowserControlsEngine> {
         self.browser_controls_offset_manager_.as_deref_mut()
     }
     // Source: cc/trees/layer_tree_host_impl.h:708-710.
@@ -1683,7 +1701,7 @@ impl LayerTreeHostImpl {
     }
     // Source: cc/trees/layer_tree_host_impl.h:738.
     pub fn page_scale_animation_active(&self) -> bool {
-        self.page_scale_animation_.is_some()
+        self.page_scale_animation_.active()
     }
     // Source: cc/trees/layer_tree_host_impl.h:764.
     pub fn external_viewport(&self) -> &Rect {
@@ -1743,10 +1761,8 @@ impl LayerTreeHostImpl {
         self.raster_caps().can_use_msaa
     }
     // Source: cc/trees/layer_tree_host_impl.h:868.
-    pub fn viewport(&mut self) -> &mut Viewport {
-        self.viewport_
-            .as_deref_mut()
-            .expect("source nonnull viewport")
+    pub fn viewport(&mut self) -> &mut dyn IViewportEngine {
+        self.viewport_.as_mut()
     }
     // Source: cc/trees/layer_tree_host_impl.h:870.
     pub fn frame_sorter_for_testing(&mut self) -> &mut crate::runtime::host_owners::FrameSorter {
@@ -2048,31 +2064,15 @@ impl LayerTreeHostImpl {
         monotonic_time: TimeTicks,
         context: &mut HostImplContext<'_>,
     ) -> bool {
-        if self.page_scale_animation_.is_none() {
+        let Some(sample) = self.page_scale_animation_.tick(monotonic_time) else {
             return false;
-        }
+        };
         let scroll_total = self.active_tree_.as_ref().unwrap().TotalScrollOffset();
-        let animation = self.page_scale_animation_.as_mut().unwrap();
-        if !animation.IsAnimationStarted() {
-            animation.StartAnimation(monotonic_time);
-        }
-        let scale = animation.PageScaleFactorAtTime(monotonic_time);
-        self.WithActiveTree(context, |tree, c| tree.SetPageScaleOnActiveTree(scale, c));
-        let next_scroll = self
-            .page_scale_animation_
-            .as_ref()
-            .unwrap()
-            .ScrollOffsetAtTime(monotonic_time);
+        self.WithActiveTree(context, |tree, c| tree.SetPageScaleOnActiveTree(sample.scale, c));
         self.WithViewport(context, |viewport, c| {
-            viewport.ScrollByInnerFirst(next_scroll - scroll_total, c)
+            viewport.ScrollByInnerFirst(sample.offset - scroll_total, c)
         });
-        if self
-            .page_scale_animation_
-            .as_ref()
-            .unwrap()
-            .IsAnimationCompleteAtTime(monotonic_time)
-        {
-            self.page_scale_animation_ = None;
+        if sample.complete {
             self.SetNeedsCommit(context);
             self.RenewTreePriority(context);
             context
@@ -2090,22 +2090,16 @@ impl LayerTreeHostImpl {
         time: TimeTicks,
         context: &mut HostImplContext<'_>,
     ) -> bool {
-        if !self
-            .browser_controls_offset_manager_
-            .as_ref()
-            .unwrap()
-            .HasAnimation()
-        {
+        if !self.browser_controls_offset_manager_.as_ref().is_some_and(|engine| engine.HasAnimation()) {
             return false;
         }
-        let scroll_delta =
-            self.WithBrowserControls(context, |manager, client| manager.Animate(client, time));
-        if self
-            .browser_controls_offset_manager_
-            .as_ref()
-            .unwrap()
-            .HasAnimation()
-        {
+        let Some((scroll_delta, running)) = self.WithBrowserControls(context, |manager, client| {
+            let delta = manager.Animate(client, time);
+            (delta, manager.HasAnimation())
+        }) else {
+            return false;
+        };
+        if running {
             self.SetNeedsOneBeginImplFrame(context);
         }
         if self.active_tree_.as_ref().unwrap().TotalScrollOffset().y() == 0.0
@@ -2131,12 +2125,11 @@ impl LayerTreeHostImpl {
         monotonic_time: TimeTicks,
         context: &mut HostImplContext<'_>,
     ) -> bool {
+        if self.scrollbar_animation_controllers_.by_element.is_empty() {
+            return false;
+        }
         self.WithScrollbarAnimationControllers(context, |controllers, client| {
-            let mut animated = false;
-            for controller in controllers.values_mut() {
-                animated |= controller.as_mut().unwrap().Animate(client, monotonic_time);
-            }
-            animated
+            controllers.animate(client, monotonic_time)
         })
     }
 
@@ -2336,14 +2329,9 @@ impl LayerTreeHostImpl {
     pub fn ScrollbarAnimationControllerForElementId(
         &self,
         id: ElementId,
-    ) -> Option<&ScrollbarAnimationController> {
+    ) -> Option<&dyn IScrollbarAnimationController> {
         self.ScrollbarAnimationControllerElementId(id)
-            .and_then(|key| {
-                self.scrollbar_animation_controllers_
-                    .get(&key)
-                    .unwrap()
-                    .as_deref()
-            })
+            .and_then(|key| self.scrollbar_animation_controllers_.by_element.get(&key).map(Box::as_ref))
     }
     // Source: cc/trees/layer_tree_host_impl.cc:5466-5472.
     pub fn OnPageScaleUpdated(&mut self, context: &mut HostImplContext<'_>) {
@@ -2828,7 +2816,7 @@ impl LayerTreeHostImpl {
         &mut self,
         context: &mut HostImplContext<'_>,
         callback: impl FnOnce(
-            &mut HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
+            &mut ScrollbarAnimations,
             &mut dyn ScrollbarAnimationControllerClient,
         ) -> SkRegion,
     ) -> SkRegion {
@@ -2847,7 +2835,7 @@ impl LayerTreeHostImpl {
         element: ElementId,
         context: &mut HostImplContext<'_>,
         callback: impl FnOnce(
-            Option<&mut ScrollbarAnimationController>,
+            Option<&mut dyn IScrollbarAnimationController>,
             &mut dyn ScrollbarAnimationControllerClient,
         ) -> SkRegion,
     ) -> SkRegion {
@@ -2861,8 +2849,8 @@ impl LayerTreeHostImpl {
             context,
         };
         let controller = key
-            .and_then(|key| self.scrollbar_animation_controllers_.get_mut(&key))
-            .and_then(Option::as_deref_mut);
+            .and_then(|key| self.scrollbar_animation_controllers_.by_element.get_mut(&key))
+            .map(Box::as_mut);
         callback(controller, &mut client)
     }
 }
@@ -3760,12 +3748,9 @@ impl LayerTreeHostImpl {
         {
             self.Animate(context);
         }
-        if self.image_animation_controller_.is_some() {
-            assert!(!self.settings_.trees_in_viz_in_viz_process);
-            self.WithImageAnimationController(context, |controller, client| {
-                controller.unwrap().WillBeginImplFrame(args, client)
-            });
-        }
+        self.WithImageAnimationController(context, |controller, client| {
+            controller.WillBeginImplFrame(args, client)
+        });
         for controller in &self.video_frame_controllers_ {
             context
                 .services
@@ -4114,14 +4099,17 @@ impl compositor_layers::cc::trees::image_animation_controller::image_animation::
     }
 }
 impl LayerTreeHostImpl {
-    pub fn WithImageAnimationController<SkRegion>(
+    pub(super) fn WithImageAnimationController(
         &mut self,
         context: &mut HostImplContext<'_>,
         callback: impl FnOnce(
-            Option<&mut ImageAnimationController>,
+            &mut dyn IImageAnimationEngine,
             &mut dyn compositor_layers::cc::trees::image_animation_controller::image_animation::ImageAnimationClient,
-        ) -> SkRegion,
-    ) -> SkRegion {
+        ),
+    ) {
+        let Some(controller) = self.image_animation_controller_.as_deref_mut() else {
+            return;
+        };
         let mut client = HostImplImageAnimationClient {
             active_tree: self
                 .active_tree_
@@ -4134,13 +4122,13 @@ impl LayerTreeHostImpl {
             events: &mut self.events_metrics_manager_,
             context,
         };
-        callback(self.image_animation_controller_.as_deref_mut(), &mut client)
+        callback(controller, &mut client)
     }
     fn WithScrollbarOpacityTrees<SkRegion>(
         &mut self,
         context: &mut HostImplContext<'_>,
         callback: impl FnOnce(
-            &HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
+            &ScrollbarAnimations,
             &mut HostImplScrollbarClient<'_, '_>,
             &mut LayerTreeImpl,
         ) -> SkRegion,
@@ -4323,7 +4311,7 @@ pub struct HostImplRuntimeCore<'a> {
     pub max_memory_needed_bytes_: &'a mut usize,
     pub debug_rect_history_: &'a mut Option<Box<DebugRectHistory>>,
     pub memory_history_: &'a mut Option<Box<MemoryHistory>>,
-    pub page_scale_animation_: &'a mut Option<Box<PageScaleAnimation>>,
+    pub page_scale_animation_: &'a mut PageScalePlayback,
     pub checker_image_tracker_: Option<compositor_tile::tile_manager_services::CheckerImageTrackerId>,
     pub tile_store_: &'a mut tile_engine::TileStore,
     pub cached_managed_memory_policy_: &'a mut ManagedMemoryPolicy,
@@ -4364,11 +4352,11 @@ pub struct HostImplRuntimeCore<'a> {
 
 pub struct HostImplRuntimeParts<'a> {
     pub core: HostImplRuntimeCore<'a>,
-    pub image_animation_controller_: &'a mut Option<Box<ImageAnimationController>>,
-    pub viewport_: &'a mut Option<Box<Viewport>>,
+    pub image_animation_controller_: &'a mut Option<Box<dyn IImageAnimationEngine>>,
+    pub viewport_: &'a mut dyn IViewportEngine,
     pub scrollbar_animation_controllers_:
-        &'a mut HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
-    pub browser_controls_offset_manager_: &'a mut Option<Box<BrowserControlsOffsetManager>>,
+        &'a mut ScrollbarAnimations,
+    pub browser_controls_offset_manager_: &'a mut Option<Box<dyn IBrowserControlsEngine>>,
     pub recycle_tree_: &'a mut Option<Box<LayerTreeImpl>>,
     pub pending_tree_: &'a mut Option<Box<LayerTreeImpl>>,
     pub active_tree_: &'a mut Option<Box<LayerTreeImpl>>,
@@ -4615,7 +4603,7 @@ impl LayerTreeHostImpl {
                 owner_id_,
             },
             image_animation_controller_,
-            viewport_,
+            viewport_: viewport_.as_mut(),
             scrollbar_animation_controllers_,
             browser_controls_offset_manager_,
             recycle_tree_,
@@ -4660,8 +4648,8 @@ pub struct HostImplTreeHostFacade<'a, 'c> {
     pub input_delegate_: &'a mut Option<Box<BoundInputHandler>>,
     pub browser_controls_offset_manager_: HostImplControlsSlot<'a>,
     pub scrollbar_animation_controllers_:
-        &'a mut HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
-    pub image_animation_controller_: &'a mut Option<Box<ImageAnimationController>>,
+        &'a mut ScrollbarAnimations,
+    pub image_animation_controller_: &'a mut Option<Box<dyn IImageAnimationEngine>>,
     pub context: &'a mut HostImplContext<'c>,
 }
 
@@ -4697,10 +4685,10 @@ pub struct HostImplInputFacade<'a> {
     pub pending_tree_: HostImplInputTree<'a>,
     pub recycle_tree_: HostImplInputTree<'a>,
     pub browser_controls_offset_manager_: HostImplControlsSlot<'a>,
-    pub viewport_: HostImplViewportSlot<'a>,
+    pub viewport_: &'a mut dyn IViewportEngine,
     pub scrollbar_animation_controllers_:
-        &'a mut HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
-    pub image_animation_controller_: &'a mut Option<Box<ImageAnimationController>>,
+        &'a mut ScrollbarAnimations,
+    pub image_animation_controller_: &'a mut Option<Box<dyn IImageAnimationEngine>>,
     pub context: HostImplContext<'a>,
 }
 
@@ -4917,7 +4905,7 @@ impl LayerTreeHostImpl {
             browser_controls_offset_manager_: HostImplControlsSlot::Resident(
                 browser_controls_offset_manager_,
             ),
-            viewport_: HostImplViewportSlot::Resident(viewport_),
+            viewport_,
             scrollbar_animation_controllers_,
             image_animation_controller_,
             context: HostImplContext {
@@ -5336,6 +5324,9 @@ impl LayerTreeHostImpl {
         if self.active_tree_.is_none() {
             return;
         }
+        if self.scrollbar_animation_controllers_.by_element.is_empty() {
+            return;
+        }
         self.WithScrollbarOpacityTrees(context, |controllers, client, pending| {
             use crate::tree_sync::scrollbar_opacity_sync::ScrollbarOpacityCandidate;
             // The once-with projection is consumed inside the Tree package's
@@ -5343,8 +5334,8 @@ impl LayerTreeHostImpl {
             // attributed to Tree while resident ownership stays in the facade.
             let candidates = std::iter::once_with(|| {
                 let mut candidates = Vec::new();
-                for controller in controllers.values() {
-                    for scrollbar in controller.as_ref().unwrap().Scrollbars(client) {
+                for controller in controllers.by_element.values() {
+                    for scrollbar in controller.Scrollbars(client) {
                         let element_id = client.Scrollbar_element_id(&scrollbar);
                         let Some(source) = client
                             .ActivePropertyTrees()
@@ -5400,9 +5391,8 @@ impl LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.cc:4199-4204.
     pub fn ActivateStateForImages(&mut self, context: &mut HostImplContext<'_>) {
         assert!(!self.settings_.trees_in_viz_in_viz_process);
-        assert!(self.image_animation_controller_.is_some());
         self.WithImageAnimationController(context, |controller, client| {
-            controller.unwrap().DidActivate(client)
+            controller.DidActivate(client)
         });
         crate::runtime::host_types::ResidentTileDidActivate(self.tile_manager_.images(), context);
     }
@@ -5831,20 +5821,20 @@ impl HostImplRuntimeCore<'_> {
 /// A native manager can be owned by the resident slot or explicitly lent back
 /// by its current callback. Both variants expose the same live object.
 pub enum HostImplControlsSlot<'a> {
-    Resident(&'a mut Option<Box<BrowserControlsOffsetManager>>),
-    Direct(&'a mut BrowserControlsOffsetManager),
+    Resident(&'a mut Option<Box<dyn IBrowserControlsEngine>>),
+    Direct(&'a mut dyn IBrowserControlsEngine),
 }
 impl HostImplControlsSlot<'_> {
-    pub fn as_ref(&self) -> Option<&BrowserControlsOffsetManager> {
+    pub fn as_ref(&self) -> Option<&dyn IBrowserControlsEngine> {
         match self {
             Self::Resident(slot) => slot.as_deref(),
-            Self::Direct(manager) => Some(manager),
+            Self::Direct(manager) => Some(&**manager),
         }
     }
-    pub fn as_mut(&mut self) -> Option<&mut BrowserControlsOffsetManager> {
+    pub fn as_mut(&mut self) -> Option<&mut dyn IBrowserControlsEngine> {
         match self {
             Self::Resident(slot) => slot.as_deref_mut(),
-            Self::Direct(manager) => Some(manager),
+            Self::Direct(manager) => Some(&mut **manager),
         }
     }
     pub fn reborrow(&mut self) -> HostImplControlsSlot<'_> {
@@ -5864,15 +5854,15 @@ pub struct HostImplBrowserControlsClient<'a, 'c> {
     pub pending_tree_: HostImplInputTree<'a>,
     pub recycle_tree_: HostImplInputTree<'a>,
     pub scrollbar_animation_controllers_:
-        &'a mut HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
-    pub image_animation_controller_: &'a mut Option<Box<ImageAnimationController>>,
+        &'a mut ScrollbarAnimations,
+    pub image_animation_controller_: &'a mut Option<Box<dyn IImageAnimationEngine>>,
     pub context: &'a mut HostImplContext<'c>,
 }
 impl HostImplBrowserControlsClient<'_, '_> {
     fn WithTreeAndManager<SkRegion>(
         &mut self,
         pending: bool,
-        manager: &mut BrowserControlsOffsetManager,
+        manager: &mut dyn IBrowserControlsEngine,
         callback: impl FnOnce(&mut LayerTreeImpl, &mut HostImplMutationFacade<'_, '_>) -> SkRegion,
     ) -> SkRegion {
         let (tree, active, pending) = if pending {
@@ -5905,7 +5895,7 @@ impl HostImplBrowserControlsClient<'_, '_> {
         callback(tree, &mut host)
     }
     // Source: cc/trees/layer_tree_host_impl.cc:4708-4717.
-    fn DidChangePosition(&mut self, manager: &mut BrowserControlsOffsetManager) {
+    fn DidChangePosition(&mut self, manager: &mut dyn IBrowserControlsEngine) {
         self.WithTreeAndManager(false, manager, |tree, c| {
             tree.UpdateViewportContainerSizesWithHost(c)
         });
@@ -5942,11 +5932,6 @@ impl HostImplBrowserControlsClient<'_, '_> {
 impl compositor_input::browser_controls::BrowserControlsReadEnvironment
     for HostImplBrowserControlsClient<'_, '_>
 {
-    type BeginMainFrameReason =
-        crate::runtime::input::BeginMainFrameReason;
-    fn OtherBeginMainFrameReason(&self) -> Self::BeginMainFrameReason {
-        (|| crate::runtime::input::BeginMainFrameReason::kOther)()
-    }
     fn FeatureEnabled(
         &self,
         feature: compositor_input::browser_controls::BrowserControlsFeature,
@@ -5976,11 +5961,6 @@ pub struct HostImplBrowserControlsReadClient<'a> {
 impl compositor_input::browser_controls::BrowserControlsReadEnvironment
     for HostImplBrowserControlsReadClient<'_>
 {
-    type BeginMainFrameReason =
-        crate::runtime::input::BeginMainFrameReason;
-    fn OtherBeginMainFrameReason(&self) -> Self::BeginMainFrameReason {
-        (|| crate::runtime::input::BeginMainFrameReason::kOther)()
-    }
     fn FeatureEnabled(
         &self,
         feature: compositor_input::browser_controls::BrowserControlsFeature,
@@ -6087,7 +6067,7 @@ impl BrowserControlsOffsetManagerClient
         &mut self,
         top_ratio: f32,
         bottom_ratio: f32,
-        manager: &mut BrowserControlsOffsetManager,
+        manager: &mut dyn IBrowserControlsEngine,
     ) {
         let changed = self
             .active_tree_
@@ -6103,10 +6083,11 @@ impl BrowserControlsOffsetManagerClient
             self.DidChangePosition(manager);
         }
     }
-    fn DidChangeBrowserControlsPosition(&mut self, manager: &mut BrowserControlsOffsetManager) {
+    fn DidChangeBrowserControlsPosition(&mut self, manager: &mut dyn IBrowserControlsEngine) {
         self.DidChangePosition(manager);
     }
-    fn SetNeedsCommit(&mut self, reason: Self::BeginMainFrameReason) {
+    fn SetNeedsCommitDefault(&mut self) {
+        let reason = crate::runtime::input::BeginMainFrameReason::kOther;
         RequestCommitForHost(
             self.core.settings_,
             *self.core.delegate_,
@@ -6117,11 +6098,24 @@ impl BrowserControlsOffsetManagerClient
 }
 
 impl LayerTreeHostImpl {
-    pub fn WithBrowserControls<SkRegion>(
+    fn BrowserControlsFrame(&self, context: &HostImplContext<'_>) -> Option<compositor_input::browser_controls_offset_manager::BrowserControlsFrame> {
+        let controls = self.browser_controls_offset_manager_.as_deref()?;
+        Some(controls.Frame(&HostImplBrowserControlsReadClient {
+            active_tree: self.active_tree_.as_deref()?,
+            frame_tracker: &self.current_begin_frame_tracker_,
+            services: context.services,
+        }))
+    }
+
+    pub fn WithBrowserControls<R>(
         &mut self,
         context: &mut HostImplContext<'_>,
-        callback:impl FnOnce(&mut BrowserControlsOffsetManager,&mut dyn crate::cc::input::browser_controls_offset_manager_client::BrowserControlsOffsetManagerClient<BeginMainFrameReason=crate::runtime::input::BeginMainFrameReason>)->SkRegion,
-    ) -> SkRegion {
+        callback: impl FnOnce(
+            &mut dyn IBrowserControlsEngine,
+            &mut dyn BrowserControlsOffsetManagerClient,
+        ) -> R,
+    ) -> Option<R> {
+        self.browser_controls_offset_manager_.as_ref()?;
         let HostImplRuntimeParts {
             core,
             active_tree_,
@@ -6133,9 +6127,7 @@ impl LayerTreeHostImpl {
             scrollbar_animation_controllers_,
             image_animation_controller_,
         } = self.BorrowRuntime();
-        let manager = browser_controls_offset_manager_
-            .as_deref_mut()
-            .expect("source browser controls manager");
+        let manager = browser_controls_offset_manager_.as_deref_mut()?;
         let mut client = HostImplBrowserControlsClient {
             core,
             active_tree_: HostImplInputTree::Slot(active_tree_),
@@ -6145,7 +6137,7 @@ impl LayerTreeHostImpl {
             image_animation_controller_,
             context,
         };
-        callback(manager, &mut client)
+        Some(callback(manager, &mut client))
     }
 }
 // Source: cc/trees/layer_tree_host_impl.cc:5228-5237.
@@ -6158,24 +6150,6 @@ fn SetFullViewportDamageForTree(
     SetFullViewportDamageForViewport(tree.internal_device_viewport(), external, damage);
 }
 
-pub enum HostImplViewportSlot<'a> {
-    Resident(&'a mut Option<Box<Viewport>>),
-    Direct(&'a mut Viewport),
-}
-impl HostImplViewportSlot<'_> {
-    pub fn as_ref(&self) -> Option<&Viewport> {
-        match self {
-            Self::Resident(slot) => slot.as_deref(),
-            Self::Direct(viewport) => Some(viewport),
-        }
-    }
-    pub fn as_mut(&mut self) -> Option<&mut Viewport> {
-        match self {
-            Self::Resident(slot) => slot.as_deref_mut(),
-            Self::Direct(viewport) => Some(viewport),
-        }
-    }
-}
 impl HostImplInputTree<'_> {
     pub fn reborrow(&mut self) -> HostImplInputTree<'_> {
         match self {
@@ -6197,15 +6171,15 @@ pub struct HostImplViewportRuntime<'a, 'c> {
     pub recycle_tree_: HostImplInputTree<'a>,
     pub browser_controls_offset_manager_: HostImplControlsSlot<'a>,
     pub scrollbar_animation_controllers_:
-        &'a mut HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
-    pub image_animation_controller_: &'a mut Option<Box<ImageAnimationController>>,
+        &'a mut ScrollbarAnimations,
+    pub image_animation_controller_: &'a mut Option<Box<dyn IImageAnimationEngine>>,
     pub input_view: Option<crate::cc::input::input_handler::InputHandlerView<'a>>,
     pub context: &'a mut HostImplContext<'c>,
 }
 impl HostImplViewportRuntime<'_, '_> {
     fn WithInputHost<SkRegion>(
         &mut self,
-        viewport: &mut Viewport,
+        viewport: &mut dyn IViewportEngine,
         callback: impl FnOnce(
             &mut HostImplInputFacade<'_>,
             Option<&crate::cc::input::input_handler::InputHandlerView<'_>>,
@@ -6220,7 +6194,7 @@ impl HostImplViewportRuntime<'_, '_> {
             pending_tree_: self.pending_tree_.reborrow(),
             recycle_tree_: self.recycle_tree_.reborrow(),
             browser_controls_offset_manager_: self.browser_controls_offset_manager_.reborrow(),
-            viewport_: HostImplViewportSlot::Direct(viewport),
+            viewport_: viewport,
             scrollbar_animation_controllers_: &mut *self.scrollbar_animation_controllers_,
             image_animation_controller_: &mut *self.image_animation_controller_,
             context: HostImplContext {
@@ -6253,7 +6227,7 @@ fn ViewportTotalScrollOffsetForTree(tree: &LayerTreeImpl) -> PointF {
     let outer = tree
         .OuterViewportScrollNode()
         .map(|node| scroll.current_scroll_offset(node.element_id, properties.state()));
-    Viewport::TotalScrollOffsetFromOffsets(inner, outer)
+    compositor_input::viewport::TotalScrollOffsetFromOffsets(inner, outer)
 }
 fn ViewportMaxUserReachableScrollOffsetYForTree(tree: &LayerTreeImpl) -> f32 {
     let properties = tree.property_trees();
@@ -6267,7 +6241,7 @@ fn ViewportMaxUserReachableScrollOffsetYForTree(tree: &LayerTreeImpl) -> f32 {
             scroll.current_scroll_offset(node.element_id, state).y(),
         )
     });
-    Viewport::MaxUserReachableTotalScrollOffsetYFromOffsets(inner_max_y, outer)
+    compositor_input::viewport::MaxUserReachableTotalScrollOffsetYFromOffsets(inner_max_y, outer)
 }
 impl compositor_input::viewport::ViewportRuntime
     for HostImplViewportRuntime<'_, '_>
@@ -6347,13 +6321,13 @@ impl compositor_input::viewport::ViewportRuntime
                 )
             })
     }
-    fn ScrollNodeBy(&mut self, id: i32, delta: &Vector2dF, viewport: &mut Viewport) -> Vector2dF {
+    fn ScrollNodeBy(&mut self, id: i32, delta: &Vector2dF, viewport: &mut dyn IViewportEngine) -> Vector2dF {
         self.WithInputHost(viewport, |host, _| host.ScrollNodeByForViewport(id, delta))
     }
-    fn ClampScrollNodeToMaxScrollOffset(&mut self, id: i32, viewport: &mut Viewport) -> Vector2dF {
+    fn ClampScrollNodeToMaxScrollOffset(&mut self, id: i32, viewport: &mut dyn IViewportEngine) -> Vector2dF {
         self.WithInputHost(viewport, |host, _| host.ClampScrollNodeForViewport(id))
     }
-    fn SetPageScaleOnActiveTree(&mut self, scale: f32, viewport: &mut Viewport) {
+    fn SetPageScaleOnActiveTree(&mut self, scale: f32, viewport: &mut dyn IViewportEngine) {
         self.WithInputHost(viewport, |host, _| host.SetPageScaleForViewport(scale));
     }
     fn ScrollSingleNode(
@@ -6362,7 +6336,7 @@ impl compositor_input::viewport::ViewportRuntime
         delta: Vector2dF,
         point: Point,
         direct: bool,
-        viewport: &mut Viewport,
+        viewport: &mut dyn IViewportEngine,
     ) -> Vector2dF {
         self.WithInputHost(viewport, |host, view| {
             view.expect("source GetInputHandler")
@@ -6373,7 +6347,7 @@ impl compositor_input::viewport::ViewportRuntime
         &mut self,
         state: &crate::cc::input::scroll_state::ScrollState,
         node: compositor_input::input_types::InputScrollNodeId,
-        viewport: &mut Viewport,
+        viewport: &mut dyn IViewportEngine,
     ) -> bool {
         self.WithInputHost(viewport, |host, view| {
             view.expect("source GetInputHandler")
@@ -6384,7 +6358,7 @@ impl compositor_input::viewport::ViewportRuntime
         &mut self,
         node: compositor_input::input_types::InputScrollNodeId,
         delta: Vector2dF,
-        viewport: &mut Viewport,
+        viewport: &mut dyn IViewportEngine,
     ) -> Vector2dF {
         self.WithInputHost(viewport, |host, view| {
             view.expect("source GetInputHandler")
@@ -6396,7 +6370,7 @@ impl compositor_input::viewport::ViewportRuntime
         node: compositor_input::input_types::InputScrollNodeId,
         delta: Vector2dF,
         delay: TimeDelta,
-        viewport: &mut Viewport,
+        viewport: &mut dyn IViewportEngine,
     ) {
         self.WithInputHost(viewport, |host, _| {
             crate::cc::trees::layer_tree_host_impl::HostImplInputFacade::ScrollAnimationCreate(
@@ -6405,10 +6379,9 @@ impl compositor_input::viewport::ViewportRuntime
         });
     }
     fn ScrollBrowserControls(&mut self, delta: &Vector2dF, inertial: bool) -> Vector2dF {
-        let manager = self
-            .browser_controls_offset_manager_
-            .as_mut()
-            .expect("source browser controls manager");
+        let Some(manager) = self.browser_controls_offset_manager_.as_mut() else {
+            return *delta;
+        };
         let mut client = HostImplBrowserControlsClient {
             core: self.core.reborrow(),
             active_tree_: self.active_tree_.reborrow(),
@@ -6468,7 +6441,7 @@ impl LayerTreeHostImpl {
     fn WithViewport<SkRegion>(
         &mut self,
         context: &mut HostImplContext<'_>,
-        callback: impl FnOnce(&mut Viewport, &mut compositor_input::viewport::ViewportContext<'_>) -> SkRegion,
+        callback: impl FnOnce(&mut dyn IViewportEngine, &mut compositor_input::viewport::ViewportContext<'_>) -> SkRegion,
     ) -> SkRegion {
         let HostImplRuntimeParts {
             core,
@@ -6482,7 +6455,6 @@ impl LayerTreeHostImpl {
             image_animation_controller_,
         } = self.BorrowRuntime();
         let view = input_delegate_.as_ref().map(|input| input.View());
-        let viewport = viewport_.as_deref_mut().expect("source viewport");
         let mut runtime = HostImplViewportRuntime {
             animation_reentry: None,
             core,
@@ -6500,14 +6472,14 @@ impl LayerTreeHostImpl {
         let mut c = compositor_input::viewport::ViewportContext {
             runtime: &mut runtime,
         };
-        callback(viewport, &mut c)
+        callback(viewport_, &mut c)
     }
 }
 // Source: cc/trees/layer_tree_host_impl.cc:905-941.
 // Single canonical body shared by the owner and viewport's temporary client.
 fn StartPageScaleAnimationForHost(
     active: &mut LayerTreeImpl,
-    animation: &mut Option<Box<PageScaleAnimation>>,
+    animation: &mut PageScalePlayback,
     settings: &LayerTreeSettings,
     delegate: HostImplDelegateId,
     monitors: &BTreeSet<HostImplLatencyMonitorId>,
@@ -6529,27 +6501,16 @@ fn StartPageScaleAnimationForHost(
     if viewport_size.IsEmpty() {
         return;
     }
-    // TODO(miletus): Pass in ScrollOffset.
-    *animation = Some(PageScaleAnimation::Create(
-        &scroll_total,
-        active.current_page_scale_factor_for_tree(true),
-        &viewport_size,
-        &scrollable_size,
-    ));
-    if anchor_point {
-        let anchor = PointF::new(target_offset.x() as f32, target_offset.y() as f32);
-        animation
-            .as_mut()
-            .unwrap()
-            .ZoomWithAnchor(&anchor, page_scale, duration.InSecondsF());
-    } else {
-        let scaled_target_offset = PointF::new(target_offset.x() as f32, target_offset.y() as f32);
-        animation.as_mut().unwrap().ZoomTo(
-            &scaled_target_offset,
-            page_scale,
-            duration.InSecondsF(),
-        );
-    }
+    animation.start(&PageScaleRequest {
+        start_offset: scroll_total,
+        start_scale: active.current_page_scale_factor_for_tree(true),
+        viewport: viewport_size,
+        content: scrollable_size,
+        target: PointF::new(target_offset.x() as f32, target_offset.y() as f32),
+        use_anchor: anchor_point,
+        scale: page_scale,
+        duration,
+    });
     let promises = RequestBeginImplFrameForHost(delegate, monitors, events, context);
     QueuePinnedLatencyPromisesOnActiveTree(active, promises);
     RequestCommitForHost(settings, delegate, (|| crate::runtime::input::BeginMainFrameReason::kOther)(), context);
@@ -6998,7 +6959,7 @@ fn TargetColorParamsForHost(
 // Source: cc/trees/layer_tree_host_impl.cc:5433-5464.
 fn ScrollbarControllerElementIdForTree(
     tree: &dyn crate::cc::trees::layer_tree_impl::services::ScrollbarControllerTree,
-    controllers: &HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
+    controllers: &ScrollbarAnimations,
     element: ElementId,
 ) -> Option<ElementId> {
     if let Some(inner) = tree.InnerViewportScrollNode() {
@@ -7006,17 +6967,17 @@ fn ScrollbarControllerElementIdForTree(
         if element == inner.element_id
             || element == tree.OuterViewportScrollNode().unwrap().element_id
         {
-            if controllers.contains_key(&inner.element_id) {
+            if controllers.by_element.contains_key(&inner.element_id) {
                 return Some(inner.element_id);
             }
             let outer = tree.OuterViewportScrollNode().unwrap().element_id;
-            if controllers.contains_key(&outer) {
+            if controllers.by_element.contains_key(&outer) {
                 return Some(outer);
             }
             return None;
         }
     }
-    if !controllers.contains_key(&element) {
+    if !controllers.by_element.contains_key(&element) {
         return None;
     }
     Some(element)
@@ -7056,7 +7017,7 @@ fn ClearCachesForHost(
     settings: &LayerTreeSettings,
     checker: Option<compositor_tile::tile_manager_services::CheckerImageTrackerId>,
     holder: &mut Option<Box<ImageDecodeCacheHolder>>,
-    images: &mut Option<Box<ImageAnimationController>>,
+    images: &mut Option<Box<dyn IImageAnimationEngine>>,
     context: &mut HostImplContext<'_>,
 ) {
     crate::runtime::host_types::ClearResidentCheckerImages(checker, true, context);
@@ -7269,8 +7230,8 @@ impl HostImplTreeHostFacade<'_, '_> {
             .map(|holder| holder.image_decode_cache())
     }
     // Source: cc/trees/layer_tree_host_impl.h:584-586.
-    pub fn image_animation_controller(&self) -> Option<&crate::cc::trees::image_animation_controller::ImageAnimationController> {
-        self.image_animation_controller_.as_deref()
+    pub fn image_animation_controller(&self) -> Option<&dyn IImageAnimationFrames> {
+        Some(self.image_animation_controller_.as_deref()?)
     }
     // Source: cc/trees/layer_tree_host_impl.h:699.
     pub fn frame_sorter(&self) -> &crate::runtime::host_owners::FrameSorter {
@@ -7346,19 +7307,13 @@ impl HostImplTreeHostFacade<'_, '_> {
     }
     // Source: cc/trees/layer_tree_impl.cc:1525-1532; current manager's live bounds.
     pub fn TopControlsShownRatioRange(&self) -> (f32, f32) {
-        let manager = self
-            .browser_controls_offset_manager_
-            .as_ref()
-            .expect("source controls manager");
-        manager.TopControlsShownRatioRange()
+        self.browser_controls_offset_manager_.as_ref()
+            .map_or((0.0, 1.0), |manager| manager.TopControlsShownRatioRange())
     }
     // Source: cc/trees/layer_tree_impl.cc:1540-1547; current manager's live bounds.
     pub fn BottomControlsShownRatioRange(&self) -> (f32, f32) {
-        let manager = self
-            .browser_controls_offset_manager_
-            .as_ref()
-            .expect("source controls manager");
-        manager.BottomControlsShownRatioRange()
+        self.browser_controls_offset_manager_.as_ref()
+            .map_or((0.0, 1.0), |manager| manager.BottomControlsShownRatioRange())
     }
     // Source: cc/trees/layer_tree_host_impl.cc:1592-1594.
     pub fn SetViewportDamage(&mut self, rect: Rect) {
@@ -7619,30 +7574,6 @@ impl HostImplTreeHostFacade<'_, '_> {
             },
         )
     }
-    // Source: cc/trees/layer_tree_impl.cc:2212-2237; factory body stays canonical.
-    pub fn CreateScrollbarAnimationController(
-        &mut self,
-        receiver: &mut LayerTreeImpl,
-        id: ElementId,
-        opacity: f32,
-    ) -> Option<Box<ScrollbarAnimationController>> {
-        let settings = self.core.settings_;
-        let tree = self.active_tree_.ResolveMut(receiver).unwrap();
-        let mut client = HostImplScrollbarClient {
-            active_tree: tree,
-            settings,
-            delegate: *self.core.delegate_,
-            events: self.core.events_metrics_manager_,
-            latency_monitors: self.core.latency_info_swap_promise_monitor_,
-            context: self.context,
-        };
-        LayerTreeImpl::CreateScrollbarAnimationControllerWithClient(
-            settings,
-            id,
-            opacity,
-            &mut client,
-        )
-    }
     // Source: cc/trees/layer_tree_host_impl.cc:5433-5464. The controller and
     // native client aliases remain inside the synchronous source operation.
     pub fn WithScrollbarAnimationController(
@@ -7650,7 +7581,7 @@ impl HostImplTreeHostFacade<'_, '_> {
         receiver: &mut LayerTreeImpl,
         id: ElementId,
         callback: &mut dyn FnMut(
-            Option<&mut ScrollbarAnimationController>,
+            Option<&mut dyn IScrollbarAnimationController>,
             &mut dyn ScrollbarAnimationControllerClient,
         ),
     ) {
@@ -7666,8 +7597,8 @@ impl HostImplTreeHostFacade<'_, '_> {
             context: self.context,
         };
         let controller = key
-            .and_then(|key| self.scrollbar_animation_controllers_.get_mut(&key))
-            .and_then(Option::as_deref_mut);
+            .and_then(|key| self.scrollbar_animation_controllers_.by_element.get_mut(&key))
+            .map(Box::as_mut);
         callback(controller, &mut client);
     }
     // Source: cc/trees/layer_tree_host_impl.cc:788-799;
@@ -8027,7 +7958,7 @@ impl HostImplTreeSlot<'_> {
 fn RegisterScrollbarControllerForHost(
     settings: &LayerTreeSettings,
     tree: &mut LayerTreeImpl,
-    controllers: &mut HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
+    controllers: &mut ScrollbarAnimations,
     flashed: &HashSet<ElementId>,
     previously_visible: &BTreeSet<ElementId>,
     delegate: HostImplDelegateId,
@@ -8038,7 +7969,6 @@ fn RegisterScrollbarControllerForHost(
     context: &mut HostImplContext<'_>,
 ) {
     if ScrollbarControllerElementIdForTree(tree, controllers, element)
-        .and_then(|key| controllers.get(&key).unwrap().as_ref())
         .is_some()
     {
         return;
@@ -8065,17 +7995,14 @@ fn RegisterScrollbarControllerForHost(
 // body after the lookup; both whole-tree and selected-layer clients use it.
 fn RegisterScrollbarControllerAfterLookupForHost(
     settings: &LayerTreeSettings,
-    controllers: &mut HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
+    controllers: &mut ScrollbarAnimations,
     flashed: &HashSet<ElementId>,
     previously_visible: &BTreeSet<ElementId>,
     element: ElementId,
     opacity: f32,
     client: &mut dyn compositor_input::scrollbar_controller_boundary::ScrollbarInitializationClient,
 ) {
-    let controller = LayerTreeImpl::CreateScrollbarAnimationControllerWithClient(
-        settings, element, opacity, client,
-    );
-    controllers.insert(element, controller);
+    controllers.register(settings, element, opacity, client);
     if settings.scrollbar_flash_once_visible_on_viewport {
         assert!(!flashed.contains(&element));
     }
@@ -8086,7 +8013,7 @@ fn RegisterScrollbarControllerAfterLookupForHost(
 // Source: cc/trees/layer_tree_host_impl.cc:5418-5425.
 fn RemoveUnregisteredScrollbarStateForHost(
     tree: &LayerTreeImpl,
-    controllers: &mut HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
+    controllers: &mut ScrollbarAnimations,
     flashed: &mut HashSet<ElementId>,
     previously_visible: &mut BTreeSet<ElementId>,
     accumulated: &mut HashMap<ElementId, Vector2dF>,
@@ -8105,14 +8032,14 @@ fn RemoveUnregisteredScrollbarStateForHost(
 // at its original call point before lending the same owner fields.
 fn RemoveUnregisteredScrollbarStateAfterQueryForHost(
     empty: bool,
-    controllers: &mut HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
+    controllers: &mut ScrollbarAnimations,
     flashed: &mut HashSet<ElementId>,
     previously_visible: &mut BTreeSet<ElementId>,
     accumulated: &mut HashMap<ElementId, Vector2dF>,
     element: ElementId,
 ) {
     if empty {
-        controllers.remove(&element);
+        controllers.by_element.remove(&element);
         flashed.remove(&element);
         previously_visible.remove(&element);
         accumulated.remove(&element);
@@ -8169,7 +8096,7 @@ impl HostImplInputTree<'_> {
 // Source: cc/trees/layer_tree_host_impl.cc:6324-6333.
 struct HostScrollbarFlashWork<'a> {
     ids: Vec<ElementId>,
-    controllers: &'a mut HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
+    controllers: &'a mut ScrollbarAnimations,
     flashed: Option<&'a mut HashSet<ElementId>>,
     client: &'a mut dyn ScrollbarAnimationControllerClient,
 }
@@ -8195,11 +8122,9 @@ impl
 
     fn notify_controller(&mut self, index: usize, did_scroll: bool) {
         let controller = self
-            .controllers
+            .controllers.by_element
             .get_mut(&self.ids[index])
-            .expect("source scrollbar controller")
-            .as_mut()
-            .expect("source scrollbar controller dereference");
+            .expect("source scrollbar controller");
         if did_scroll {
             controller.DidScrollUpdate(self.client);
         } else {
@@ -8217,12 +8142,12 @@ impl
 
 fn FlashAllScrollbarsForHost(
     settings: &LayerTreeSettings,
-    controllers: &mut HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
+    controllers: &mut ScrollbarAnimations,
     did_scroll: bool,
     client: &mut dyn ScrollbarAnimationControllerClient,
 ) {
     assert!(settings.scrollbar_flash_after_any_scroll_update);
-    let ids = controllers.keys().copied().collect();
+    let ids = controllers.by_element.keys().copied().collect();
     compositor_input::scrollbar_flash::FlashScrollbars(
         &mut HostScrollbarFlashWork {
             ids,
@@ -8243,14 +8168,14 @@ fn EraseFlashedScrollbarsForHost(settings: &LayerTreeSettings, flashed: &mut Has
 // Source: cc/trees/layer_tree_host_impl.cc:6340-6363.
 fn MaybeFlashAllScrollbarsOnceForHost(
     settings: &LayerTreeSettings,
-    controllers: &mut HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
+    controllers: &mut ScrollbarAnimations,
     flashed: &mut HashSet<ElementId>,
     tracking: ElementId,
     did_scroll: bool,
     client: &mut dyn ScrollbarAnimationControllerClient,
 ) -> bool {
     assert!(settings.scrollbar_flash_once_after_scroll_update);
-    let ids = controllers.keys().copied().collect();
+    let ids = controllers.by_element.keys().copied().collect();
     compositor_input::scrollbar_flash::FlashScrollbars(
         &mut HostScrollbarFlashWork {
             ids,
@@ -8267,7 +8192,7 @@ fn MaybeFlashAllScrollbarsOnceForHost(
 // Source: cc/trees/layer_tree_host_impl.cc:6306-6322.
 fn MaybeFlashAllScrollbarsForHost(
     settings: &LayerTreeSettings,
-    controllers: &mut HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
+    controllers: &mut ScrollbarAnimations,
     flashed: &mut HashSet<ElementId>,
     tracking: ElementId,
     did_scroll: bool,
@@ -8292,7 +8217,7 @@ fn MaybeFlashAllScrollbarsForHost(
 // Source: cc/trees/layer_tree_host_impl.cc:5466-5472.
 fn OnPageScaleUpdatedForHost(
     settings: &LayerTreeSettings,
-    controllers: &mut HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
+    controllers: &mut ScrollbarAnimations,
     flashed: &mut HashSet<ElementId>,
     client: &mut dyn ScrollbarAnimationControllerClient,
 ) {
@@ -8316,14 +8241,17 @@ pub use input_mutation::HostImplMutationFacade;
 mod input_mutation_bridges;
 
 impl<'a, 'c> HostImplTreeHostFacade<'a, 'c> {
-    fn WithControlsReceiver<SkRegion>(
+    fn WithControlsReceiver(
         &mut self,
         receiver: &mut LayerTreeImpl,
         callback: impl FnOnce(
-            &mut BrowserControlsOffsetManager,
+            &mut dyn IBrowserControlsEngine,
             &mut HostImplBrowserControlsClient<'_, '_>,
-        ) -> SkRegion,
-    ) -> SkRegion {
+        ),
+    ) {
+        let Some(manager) = self.browser_controls_offset_manager_.as_mut() else {
+            return;
+        };
         let active = self
             .active_tree_
             .ResolveMut(receiver)
@@ -8337,10 +8265,6 @@ impl<'a, 'c> HostImplTreeHostFacade<'a, 'c> {
             image_animation_controller_: &mut *self.image_animation_controller_,
             context: &mut *self.context,
         };
-        let manager = self
-            .browser_controls_offset_manager_
-            .as_mut()
-            .expect("source browser controls manager");
         callback(manager, &mut client)
     }
 }
@@ -8529,7 +8453,7 @@ fn UpdateImageAnimationStateForHost(
     delegate: HostImplDelegateId,
     monitors: &BTreeSet<HostImplLatencyMonitorId>,
     events: &mut crate::runtime::host_owners::EventsMetricsManager,
-    images: &mut Option<Box<ImageAnimationController>>,
+    images: &mut Option<Box<dyn IImageAnimationEngine>>,
     drivers: &compositor_layers::cc::trees::image_animation_controller::image_animation::AnimatedImageDriverMap,
     context: &mut HostImplContext<'_>,
 ) {
@@ -8542,10 +8466,9 @@ fn UpdateImageAnimationStateForHost(
         events,
         context,
     };
-    images
-        .as_mut()
-        .unwrap()
-        .UpdateStateFromDrivers(drivers, &mut client);
+    if let Some(engine) = images.as_mut() {
+        engine.UpdateStateFromDrivers(drivers, &mut client);
+    }
 }
 // Source: cc/trees/layer_tree_host_impl.cc:2354-2359.
 fn SetViewTransitionContentRectForHost(
@@ -8870,7 +8793,6 @@ impl HostPictureRegistration<'_> {
         client: &mut dyn compositor_input::scrollbar_controller_boundary::ScrollbarInitializationClient,
     ) {
         if ScrollbarControllerElementIdForTree(tree, self.0.controllers, id)
-            .and_then(|key| self.0.controllers.get(&key).unwrap().as_ref())
             .is_some()
         {
             return;
@@ -9154,7 +9076,7 @@ impl compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries
 }
 
 struct HostPictureMutableHost<'a> {
-    image_animation: &'a mut Option<Box<ImageAnimationController>>,
+    image_animation: &'a mut Option<Box<dyn IImageAnimationEngine>>,
     worklets: &'a mut AnimatedPaintWorkletTracker,
     checker: Option<compositor_tile::tile_manager_services::CheckerImageTrackerId>,
     delegate: HostImplDelegateId,
@@ -9169,10 +9091,8 @@ impl
             .RequestImplSideInvalidation(self.delegate, true)
     }
     // Source: cc/trees/layer_tree_host_impl.h:584-586,862-864.
-    fn image_animation_controller(&mut self) -> &mut ImageAnimationController {
-        self.image_animation
-            .as_deref_mut()
-            .expect("source dereferenced image animation controller")
+    fn image_animation_controller(&mut self) -> Option<&mut dyn IImageAnimationFrames> {
+        Some(self.image_animation.as_deref_mut()?)
     }
     fn paint_worklet_tracker(&mut self) -> &mut AnimatedPaintWorkletTracker {
         self.worklets
@@ -10144,17 +10064,16 @@ fn GetFrameIndexForImageForLiveParts(
     image: &crate::runtime::paint::CpuPaintImage,
     tree: compositor_layers::cc::trees::image_animation_controller::image_animation::WhichTree,
     settings: &LayerTreeSettings,
-    image_animation: &Option<Box<ImageAnimationController>>,
+    image_animation: &Option<Box<dyn IImageAnimationEngine>>,
 ) -> usize {
     if !image.0.ShouldAnimate() {
         return compositor_layers::cc::trees::image_animation_controller::image_animation::kDefaultFrameIndex;
     }
     assert!(!settings.trees_in_viz_in_viz_process);
-    assert!(image_animation.is_some());
-    image_animation
-        .as_ref()
-        .unwrap()
-        .GetFrameIndexForImage(image.0.stable_id(), tree)
+    image_animation.as_deref().map_or(
+        compositor_layers::cc::trees::image_animation_controller::image_animation::kDefaultFrameIndex,
+        |engine| engine.GetFrameIndexForImage(image.0.stable_id(), tree),
+    )
 }
 
 // Source: cc/trees/layer_tree_host_impl.cc:1914-1920,2068-2108;
@@ -10258,9 +10177,7 @@ impl LayerTreeHostImpl {
         context: &mut HostImplContext<'_>,
     ) {
         self.WithImageAnimationController(context, |controller, client| {
-            if let Some(controller) = controller {
-                controller.RunDelayedTask(&task, client);
-            }
+            controller.RunDelayedTask(&task, client);
         });
     }
 }

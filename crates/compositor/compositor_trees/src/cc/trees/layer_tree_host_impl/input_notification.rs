@@ -39,7 +39,7 @@
                 browser_controls_offset_manager_: HostImplControlsSlot::Resident(
                     browser_controls_offset_manager_,
                 ),
-                viewport_: HostImplViewportSlot::Resident(viewport_),
+                viewport_,
                 scrollbar_animation_controllers_,
                 image_animation_controller_,
                 context: HostImplContext {
@@ -80,7 +80,7 @@
                 browser_controls_offset_manager_: HostImplControlsSlot::Resident(
                     browser_controls_offset_manager_,
                 ),
-                viewport_: HostImplViewportSlot::Resident(viewport_),
+                viewport_,
                 scrollbar_animation_controllers_,
                 image_animation_controller_,
                 context: HostImplContext {

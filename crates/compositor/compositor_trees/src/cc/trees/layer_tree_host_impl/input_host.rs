@@ -5,11 +5,10 @@
             &mut self,
             input_view: Option<&InputHandlerView<'_>>,
             callback: impl FnOnce(
-                &mut Viewport,
+                &mut dyn IViewportEngine,
                 &mut compositor_input::viewport::ViewportContext<'_>,
             ) -> SkRegion,
         ) -> SkRegion {
-            let viewport = self.viewport_.as_mut().expect("source viewport");
             let mut runtime = HostImplViewportRuntime {
                 animation_reentry: self.animation_reentry.as_mut().map(|receiver| {
                     &mut **receiver
@@ -28,12 +27,12 @@
             let mut context = compositor_input::viewport::ViewportContext {
                 runtime: &mut runtime,
             };
-            callback(viewport, &mut context)
+            callback(self.viewport_, &mut context)
         }
         fn WithScrollbarFlashControllers<SkRegion>(
             &mut self,
             callback: impl FnOnce(
-                &mut HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
+                &mut ScrollbarAnimations,
                 &mut HashSet<ElementId>,
                 &mut BTreeSet<ElementId>,
                 &mut dyn ScrollbarAnimationControllerClient,
@@ -107,7 +106,7 @@
                 .GetDeviceViewportWithExternal(*self.core.external_viewport_);
             self.WithScrollbarFlashControllers(
                 |controllers, _flashed, previous_visible, client| {
-                    for (&scroll_element_id, controller) in controllers.iter_mut() {
+                    for (&scroll_element_id, controller) in controllers.by_element.iter_mut() {
                         if scroll_element_id == element_id {
                             continue;
                         }
@@ -139,8 +138,6 @@
                                 * kIntersectionThresholdAreaPercentage;
                         if is_visible && !was_visible {
                             controller
-                                .as_mut()
-                                .expect("source scrollbar controller dereference")
                                 .DidScrollUpdate(client);
                             previous_visible.insert(scroll_element_id);
                         } else if !is_visible && was_visible {
@@ -227,19 +224,13 @@
             );
             QueuePinnedLatencyPromisesOnActiveTree(self.InputActiveTreeMut(), promises);
         }
-        fn WithBrowserControls<SkRegion>(
+        fn WithBrowserControls(
             &mut self,
-            callback: impl FnOnce(
-                &mut BrowserControlsOffsetManager,
-                &mut dyn BrowserControlsOffsetManagerClient<
-                    BeginMainFrameReason = crate::runtime::input::BeginMainFrameReason,
-                >,
-            ) -> SkRegion,
-        ) -> SkRegion {
-            let manager = self
-                .browser_controls_offset_manager_
-                .as_mut()
-                .expect("source browser controls manager");
+            callback: impl FnOnce(&mut dyn IBrowserControlsEngine, &mut dyn BrowserControlsOffsetManagerClient),
+        ) {
+            let Some(manager) = self.browser_controls_offset_manager_.as_mut() else {
+                return;
+            };
             let mut client = HostImplBrowserControlsClient {
                 core: self.core.reborrow(),
                 active_tree_: self.active_tree_.reborrow(),
@@ -255,7 +246,7 @@
             &mut self,
             id: ElementId,
             callback: impl FnOnce(
-                Option<&mut ScrollbarAnimationController>,
+                Option<&mut dyn IScrollbarAnimationController>,
                 &mut dyn ScrollbarAnimationControllerClient,
             ) -> SkRegion,
         ) -> SkRegion {
@@ -264,7 +255,7 @@
         fn WithScrollbarAnimationControllers<SkRegion>(
             &mut self,
             callback: impl FnOnce(
-                &mut HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
+                &mut ScrollbarAnimations,
                 &mut dyn ScrollbarAnimationControllerClient,
             ) -> SkRegion,
         ) -> SkRegion {
@@ -286,10 +277,9 @@
         pub fn WithScrollbarHost<SkRegion>(
             &mut self,
             view: &InputHandlerView<'_>,
-            last_scroll_update_state: Option<&ScrollState>,
             callback: impl FnOnce(&mut InputScrollbarHost<'_>) -> SkRegion,
         ) -> SkRegion {
-            self.WithScrollbarHostForInput(view, last_scroll_update_state, callback)
+            self.WithScrollbarHostForInput(view, callback)
         }
         pub fn StretchAmount(&self, helper: &Box<crate::cc::input::scroll_elasticity_helper::ScrollElasticityHelperImpl>, id: ElementId) -> Vector2dF {
             self.StretchAmountForInput(helper, id)
@@ -976,8 +966,7 @@
             };
             self.browser_controls_offset_manager_
                 .as_ref()
-                .expect("source browser_controls manager")
-                .ControlsTopOffset(&client)
+                .map_or(0.0, |controls| controls.ControlsTopOffset(&client))
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5105-5110.
         pub fn PredictViewportBoundsDelta(&self, current: f64, distance: Vector2dF) -> f64 {
@@ -988,8 +977,7 @@
             };
             self.browser_controls_offset_manager_
                 .as_ref()
-                .expect("source browser_controls manager")
-                .PredictViewportBoundsDelta(&client, current, distance)
+                .map_or(current, |controls| controls.PredictViewportBoundsDelta(&client, current, distance))
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5112-5115.
         pub fn ElementHasImplOnlyScrollAnimation(&self, id: ElementId) -> bool {
@@ -1006,7 +994,7 @@
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5128-5130.
         pub fn HasAnimatedScrollbars(&self) -> bool {
-            !self.scrollbar_animation_controllers_.is_empty()
+            !self.scrollbar_animation_controllers_.by_element.is_empty()
         }
         // Source: cc/trees/layer_tree_host_impl.h:580.
         pub fn GetSettings(&self) -> &crate::cc::trees::layer_tree_settings::LayerTreeSettings {
@@ -1283,8 +1271,8 @@
         // Source: cc/trees/layer_tree_host_impl.cc:537-541.
         pub fn DidMouseLeave(&mut self) {
             self.WithScrollbarAnimationControllers(|controllers, client| {
-                for controller in controllers.values_mut() {
-                    controller.as_mut().unwrap().DidMouseLeave(client);
+                for controller in controllers.by_element.values_mut() {
+                    controller.DidMouseLeave(client);
                 }
             });
         }

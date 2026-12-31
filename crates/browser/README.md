@@ -245,8 +245,9 @@ use std::{cell::RefCell, rc::Rc};
 let fonts = context.options.fonts.render;
 let raster = browser::NewPageRasterEngine(fonts, context.memory_allocator.child("Raster"));
 use browser::compositing::{
-    CompositorAnimationEngine, CompositorInputEngine, DrawEngine, FrameEngine,
-    RenderPassEngine, SchedulerEngine, TileAssignmentEngine,
+    BrowserControlsEngine, CompositorAnimationEngine, CompositorInputEngine, DrawEngine, FrameEngine,
+    ImageAnimationEngine, PageScaleAnimationEngine, RenderPassEngine, SchedulerEngine,
+    ScrollbarAnimationEngine, TileAssignmentEngine, ViewportEngine,
     TileEngine, TilePriorityEngine, TileTaskEngine, TreeSyncEngine,
 };
 let tiles = TileEngine::new(
@@ -260,6 +261,11 @@ let compositor = browser::ImplCompositorEngine::new(
     Rc::new(TreeSyncEngine),
     Some(Box::new(CompositorInputEngine::default())),
     Some(Box::new(CompositorAnimationEngine::default())),
+    Some(Box::new(ImageAnimationEngine::default())),
+    Some(Box::new(ScrollbarAnimationEngine)),
+    Some(Box::new(BrowserControlsEngine::default())),
+    Box::new(ViewportEngine::default()),
+    Some(Box::new(PageScaleAnimationEngine::default())),
     Rc::new(tiles),
     Rc::new(draw),
     Rc::new(FrameEngine),
@@ -285,6 +291,12 @@ that implement the following contracts from `browser::compositing`.
 | `ITreeSyncEngine` | Impl compositor | Apply a commit to the selected tree and activate the sync tree on a separate scheduler action. |
 | `ICompositorInputEngine` | Impl input dispatch | Attach to a host, test touch listeners, dispatch events and release per-host state. |
 | `ICompositorAnimationEngine` | Impl mutator host | Receive animation commits, promote timelines, tick properties and drive impl scroll animations. |
+| `IImageAnimationEngine` | Impl host and picture layers | Register animated images, advance pending frames and publish frame indices on activation. |
+| `IScrollbarAnimationEngine` | Impl host | Create per-element overlay controllers and advance them on frame ticks. |
+| `IScrollbarAnimationController` | Impl input, layers and host | Handle visibility, thickness, hover, scroll and delayed tasks. |
+| `IBrowserControlsEngine` | Impl host and viewport | Consume scroll deltas, track top and bottom controls and publish their offsets. |
+| `IViewportEngine` | Impl input, scrollbars and host | Distribute scroll between the inner and outer viewports, clamp deltas, snap and handle pinch gestures. |
+| `IPageScaleAnimationEngine` | Impl host | Interpolate the scale and scroll offset of a zoom request. |
 | `ITileEngine` | Impl host | Create a manager per attachment, prepare tiles, refill work and check readiness. |
 | `ITileManager` | Impl host and tile engine | Own the resident store, bind frame resources, schedule work, handle commands and drain tasks. |
 | `ITilePriorityEngine` | Host and tile manager | Build raster and eviction queues over the selected trees. |
@@ -301,12 +313,30 @@ default input engine and forward `Attach`, `NoTouchHandlerAt`, `Dispatch` and
 `Detach`. Use `CompositorInputResult::Unhandled(event)` to decline an event
 before passing it to the default engine.
 
-For a static preview, pass `None` as the fourth argument to omit impl-side
+Pass `None` as the fourth argument to omit impl-side
 animation timelines and events. This is independent of the input engine.
 With input enabled, wheel deltas apply immediately and animated scrollbar
 autoscroll is unavailable. Main-thread and image animations are separate.
 Custom animation engines can import the call types from
 `browser::compositing::animation`.
+
+Pass `None` as the fifth argument to display the first frame of animated
+images. Custom image animation engines
+can import the frame interface, metadata and task types from
+`browser::compositing::image_animation`.
+
+Pass `None` as the sixth argument to retain scrollbar layers without
+overlay animation. Pass `None` as the seventh to omit browser controls
+and give the viewport the entire scroll delta. The custom implementation
+types are in `browser::compositing::scrollbar_animation` and
+`browser::compositing::browser_controls`. These two engines can be selected
+independently of gestures, timelines and animated images.
+
+Supply a viewport as the eighth argument, including for a layered preview
+without gestures. Pass `None` as the ninth argument for one-frame zoom.
+Pinch updates remain direct and the final snap or double-tap zoom retains
+its anchor and bounds. The public types are in `browser::compositing::viewport`
+and `browser::compositing::page_scale`.
 
 Each `ISchedulerEngine` method borrows the live scheduler state through
 `SchedulerContext`. Return `SchedulerAction::NONE` to yield. The scheduler

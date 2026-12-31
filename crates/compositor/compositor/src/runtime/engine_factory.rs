@@ -119,6 +119,7 @@ pub(crate) fn CreateImpl(
     tile_engine: std::rc::Rc<dyn crate::frame::ITileEngine>,
     input: Option<&mut (dyn crate::input::ICompositorInputEngine + 'static)>,
     animations: &mut MutatorHost,
+    host_engines: &mut Option<compositor_trees::host_engines::HostEngines>,
     engines: crate::engine::ImplEngines,
 ) -> Result<super::engine_assembly::EngineAssembly, CompositorError> {
     if init.config.thread {
@@ -135,6 +136,12 @@ pub(crate) fn CreateImpl(
     animations.Attach(animation_init);
     let impl_animations = animations.clone();
     let mut options = FactoryOptions::cpu_default(&config);
+    if host_engines.as_ref().expect("detached host engines").scrollbars.is_none() {
+        options.settings.scrollbar_animator = layerize_commit::layer_tree_settings::ScrollbarAnimator::NO_ANIMATOR;
+        options.settings.scrollbar_flash_after_any_scroll_update = false;
+        options.settings.scrollbar_flash_once_after_scroll_update = false;
+        options.settings.scrollbar_flash_once_visible_on_viewport = false;
+    }
     if !impl_animations.IsBound() {
         options.settings.enable_smooth_scroll = false;
     }
@@ -332,6 +339,7 @@ pub(crate) fn CreateImpl(
         ));
     let init = HostInit {
         tile_engine,
+        host_engines: host_engines.take().expect("detached host engines"),
         owner: LayerTreeHostId(owner),
         settings,
         delegate: HostImplDelegateId(owner),

@@ -9,13 +9,9 @@
     use compositor_input::scrollbar_controller_boundary::AutoscrollTask;
     use compositor_input::scrollbar_controller_boundary::ScrollbarHost;
     use compositor_input::scrollbar_controller_boundary::ScrollbarLayerAccess;
-    use crate::cc::input::{
-        input_handler::{InputHandler, InputHandlerView},
-        scroll_state::ScrollState,
-    };
+    use crate::cc::input::input_handler::InputHandlerView;
     struct HostImplInputScrollbarHost<'a, 'h> {
         host: &'a mut HostImplInputFacade<'h>,
-        last_scroll_update_state: Option<&'a ScrollState>,
         view: &'a InputHandlerView<'a>,
     }
     impl HostImplInputScrollbarHost<'_, '_> {
@@ -253,21 +249,17 @@
             })
         }
         fn ComputeClampedDelta(&mut self, delta: &Vector2dF) -> Vector2dF {
-            Viewport::ComputeClampedDeltaWith(self, *delta)
+            self.host.WithViewport(Some(self.view), |viewport, c| {
+                viewport.ComputeClampedDelta(*delta, c)
+            })
         }
         fn GetInnerViewportSizeExcludingScrollbars(&mut self) -> SizeF {
-            self.host.WithViewport(None, |viewport, c| {
+            self.host.WithViewport(Some(self.view), |viewport, c| {
                 viewport.GetInnerViewportSizeExcludingScrollbars(c)
             })
         }
         fn ComputeScrollDelta(&mut self, node: &InputScrollNodeId, delta: &Vector2dF) -> Vector2dF {
-            InputHandler::ComputeScrollDeltaForState(
-                self.host,
-                self.last_scroll_update_state,
-                node,
-                *delta,
-                None,
-            )
+            self.view.ComputeScrollDelta(self.host, node, *delta, None)
         }
         fn ScrollAnimationAbort(&mut self, element: ElementId) {
             HostImplInputFacade::ScrollAnimationAbort(self.host, element)
@@ -337,50 +329,14 @@
                 .PostDelayedAutoscrollTask(target, task, delay);
         }
     }
-    impl crate::cc::layers::viewport::ClampedDeltaContext
-        for HostImplInputScrollbarHost<'_, '_>
-    {
-        fn InnerDelta(&mut self, delta: Vector2dF) -> Vector2dF {
-            let node = self.host.ActiveTree_InnerViewportScrollNode().unwrap();
-            InputHandler::ComputeScrollDeltaForState(
-                self.host,
-                self.last_scroll_update_state,
-                &node,
-                delta,
-                None,
-            )
-        }
-        fn PageScaleFactorForScroll(&self) -> f32 {
-            self.host
-                .active_tree_
-                .as_ref()
-                .unwrap()
-                .page_scale_factor_for_scroll_for_tree(
-                    true,
-                    self.host.core.settings_.is_for_scalable_page,
-                )
-        }
-        fn OuterDelta(&mut self, delta: Vector2dF) -> Vector2dF {
-            let node = self.host.ActiveTree_OuterViewportScrollNode().unwrap();
-            InputHandler::ComputeScrollDeltaForState(
-                self.host,
-                self.last_scroll_update_state,
-                &node,
-                delta,
-                None,
-            )
-        }
-    }
     impl HostImplInputFacade<'_> {
         pub fn WithScrollbarHostForInput<SkRegion>(
             &mut self,
             view: &InputHandlerView<'_>,
-            last_scroll_update_state: Option<&ScrollState>,
             callback: impl FnOnce(&mut InputScrollbarHost<'_>) -> SkRegion,
         ) -> SkRegion {
             let mut host = HostImplInputScrollbarHost {
                 host: self,
-                last_scroll_update_state,
                 view,
             };
             callback(&mut host)

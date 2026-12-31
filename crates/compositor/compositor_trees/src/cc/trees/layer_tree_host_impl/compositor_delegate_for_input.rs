@@ -449,10 +449,9 @@
     fn WithScrollbarHost<R>(
         &mut self,
         view: &InputHandlerView<'_>,
-        last_scroll_update_state: Option<&ScrollState>,
         callback: impl FnOnce(&mut InputScrollbarHost<'_>) -> R,
     ) -> R {
-        HostImplInputFacade::WithScrollbarHost(self, view, last_scroll_update_state, callback)
+        HostImplInputFacade::WithScrollbarHost(self, view, callback)
     }
     // ScrollElasticityHelper::CreateForLayerTreeHostImpl(&GetImplDeprecated())
     // (input_handler.cc:1063-1079) and the helper's LayerTreeHostImpl calls.

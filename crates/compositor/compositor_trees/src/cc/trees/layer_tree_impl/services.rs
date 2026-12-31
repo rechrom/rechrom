@@ -152,7 +152,7 @@ pub mod mutation {
             &mut self,
             receiver: &mut LayerTreeImpl,
             id: ElementId,
-            callback:&mut dyn FnMut(Option<&mut crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationController>, &mut dyn crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationControllerClient),
+            callback:&mut dyn FnMut(Option<&mut dyn crate::cc::input::scrollbar_animation_controller::IScrollbarAnimationController>, &mut dyn crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationControllerClient),
         );
     }
     impl LayerTreeScaleHost for crate::cc::trees::layer_tree_host_impl::HostImplTreeHostFacade<'_, '_> {
@@ -178,7 +178,7 @@ pub mod mutation {
             &mut self,
             receiver: &mut LayerTreeImpl,
             id: ElementId,
-            callback:&mut dyn FnMut(Option<&mut crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationController>, &mut dyn crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationControllerClient),
+            callback:&mut dyn FnMut(Option<&mut dyn crate::cc::input::scrollbar_animation_controller::IScrollbarAnimationController>, &mut dyn crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationControllerClient),
         ) {
             crate::cc::trees::layer_tree_host_impl::HostImplTreeHostFacade::WithScrollbarAnimationController(self, receiver, id, callback)
         }

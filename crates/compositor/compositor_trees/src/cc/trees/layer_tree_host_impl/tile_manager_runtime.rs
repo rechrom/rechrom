@@ -538,7 +538,7 @@
 
     pub struct ImageFrameFields<'a> {
         pub settings: &'a LayerTreeSettings,
-        pub animation: &'a Option<Box<ImageAnimationController>>,
+        pub animation: &'a Option<Box<dyn IImageAnimationEngine>>,
     }
     impl TileManagerImageFrameClient for ImageFrameFields<'_> {
         fn GetFrameIndexForImage(

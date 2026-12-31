@@ -248,7 +248,7 @@ impl EngineCore {
     }
 }
 impl EngineCore {
-    pub(crate) fn Shutdown(&mut self) {
+    pub(crate) fn Shutdown(&mut self) -> Option<compositor_trees::host_engines::HostEngines> {
         // A commit ProxyImpl still holds is dropped with it: its lease
         // signals the main thread's protected sequence as abandoned
         // (ProxyMain::Stop destroys ProxyImpl before the main host).
@@ -258,10 +258,11 @@ impl EngineCore {
                 .ReleaseLayerTreeFrameSink(&mut HostImplContext {
                     services: &mut self.services,
                 });
-            host.Destroy(&mut HostImplContext {
+            return Some(host.Destroy(&mut HostImplContext {
                 services: &mut self.services,
-            });
+            }));
         }
+        None
     }
 }
 
@@ -484,6 +485,6 @@ use crate::cc::scheduler::scheduler::Scheduler;
 
 impl Drop for EngineCore {
     fn drop(&mut self) {
-        self.Shutdown();
+        drop(self.Shutdown());
     }
 }

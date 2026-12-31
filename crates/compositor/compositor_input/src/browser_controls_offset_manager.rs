@@ -10,6 +10,9 @@
 // Rust modules/imports replace guards, includes, namespaces and exports. A
 // per-call live client context preserves the non-owning relationship; no Clone/Copy
 // preserves the deleted copy members and automatic drop is the default dtor.
+mod engine;
+pub use engine::*;
+
 use crate::browser_controls::{
     BrowserControlsDiagnostic, BrowserControlsFeature, InMillisecondsF, Tween, TweenType,
 };
@@ -181,31 +184,6 @@ impl BrowserControlsOffsetManager {
             )),
         }
     }
-    // Source: cc/input/browser_controls_offset_manager.cc:77-103,1265-1274.
-    // Direct borrowed active-tree parameters and the current feature result
-    // are consumed during construction; no owner state is retained here.
-    pub fn CreateForHost(
-        params: &BrowserControlsParams,
-        use_snap_animation: bool,
-        controls_show_threshold: f32,
-        controls_hide_threshold: f32,
-        in_viz_process: bool,
-    ) -> Box<Self> {
-        let mut result = Self::Initialize(
-            controls_show_threshold,
-            controls_hide_threshold,
-            in_viz_process,
-            use_snap_animation,
-        );
-        result.UpdateOldBrowserControlsParamsFromValues(
-            params.top_controls_height,
-            params.top_controls_min_height,
-            params.bottom_controls_height,
-            params.bottom_controls_min_height,
-        );
-        Box::new(result)
-    }
-
     // Source: cc/input/browser_controls_offset_manager.h:50-52;
     //         cc/input/browser_controls_offset_manager.cc:106-109.
     pub fn ControlsTopOffset<C: BrowserControlsOffsetManagerQueries + ?Sized>(

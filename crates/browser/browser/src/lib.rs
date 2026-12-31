@@ -47,6 +47,11 @@ pub mod compositing {
     pub use compositor::frame::{
         ActivationContext, BeginImplFrameDeadlineMode, BeginImplFrameState, CommitContext,
         animation, CompositorAnimationEngine, CompositorAnimationInit, ICompositorAnimationEngine,
+        image_animation, IImageAnimationEngine, ImageAnimationEngine, ImageAnimationInit,
+        browser_controls, BrowserControlsEngine, IBrowserControlsEngine,
+        viewport, IViewportEngine, ViewportEngine,
+        page_scale, IPageScaleAnimationEngine, PageScaleAnimationEngine,
+        scrollbar_animation, IScrollbarAnimationEngine, ScrollbarAnimationEngine,
         CompositorFrame, CompositorFrameMetadata,
         DrawContext, DrawEngine, DrawResult,
         FrameContext, FrameEngine, IDrawEngine, IFrameEngine, IRenderPassEngine,

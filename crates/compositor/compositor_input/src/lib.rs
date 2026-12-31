@@ -45,6 +45,7 @@ pub mod snap_geometry;
 mod touch_overscroll;
 pub use touch_overscroll::TouchFlingStep;
 pub mod viewport;
+pub mod page_scale_engine;
 
 pub use compositor_values::{
     actively_scrolling_type, begin_frame, browser_controls_params, browser_controls_state,

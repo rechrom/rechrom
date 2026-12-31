@@ -186,7 +186,7 @@ impl<E> PictureLayerImplTree for LayerContextTree<'_, E> {
     }
     fn image_animation_controller(
         &mut self,
-    ) -> &mut crate::cc::trees::image_animation_controller::ImageAnimationController {
+    ) -> Option<&mut dyn crate::cc::trees::image_animation_controller::IImageAnimationFrames> {
         self.host.image_animation_controller()
     }
     fn UpdateImageDecodingHints(&mut self, modes: PictureImageDecodingModeMap) {

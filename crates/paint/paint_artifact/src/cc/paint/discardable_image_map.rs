@@ -38,9 +38,7 @@ pub trait DiscardableImageTypes: Sized {
     type DynamicRangeLimit: Copy + Default;
     type DecodingMode: Copy;
     type WorkletInput: Clone;
-    type CompletionState: Copy;
-    type FrameMetadata: Clone;
-    type AnimationSequenceId: Copy;
+    type AnimatedImageMetadata: Clone;
     type Image: DiscardablePaintImage<Self>;
     type DrawImage;
     type SpatialIndex: ImageSpatialIndex<Self::Rect>;
@@ -67,12 +65,7 @@ pub trait DiscardablePaintImage<T: DiscardableImageTypes>: Clone {
     fn IsLazyGenerated(&self) -> bool;
     fn decoding_mode(&self) -> T::DecodingMode;
     fn ShouldAnimate(&self) -> bool;
-    fn completion_state(&self) -> T::CompletionState;
-    fn GetFrameMetadata(&self) -> Vec<T::FrameMetadata>;
-    fn repetition_count(&self) -> i32;
-    fn reset_animation_sequence_id(&self) -> T::AnimationSequenceId;
-    fn sync_animation_target_id(&self) -> T::Id;
-    fn sync_animation_sequence_id(&self) -> T::AnimationSequenceId;
+    fn animation_metadata(&self) -> &T::AnimatedImageMetadata;
 }
 pub trait ImageGatheringCanvas<T: DiscardableImageTypes> {
     fn getSaveCount(&self) -> i32;
@@ -154,51 +147,6 @@ pub trait DiscardableImageBackend<B: PaintOpBufferView + ?Sized>: DiscardableIma
     fn FilterSetHasAnimatedImages(&self, filter: Self::Filter<'_>, has_images: bool);
     fn TraceGenerate(&self) -> Self::TraceScope;
 }
-// Source: cc/paint/discardable_image_map.h:39-69;
-// cc/paint/discardable_image_map.cc:406-425.
-pub struct AnimatedImageMetadata<T: DiscardableImageTypes> {
-    pub paint_image_id: T::Id,
-    pub sync_animation_target_id: T::Id,
-    pub sync_animation_sequence_id: T::AnimationSequenceId,
-    pub completion_state: T::CompletionState,
-    pub frames: Vec<T::FrameMetadata>,
-    pub repetition_count: i32,
-    pub reset_animation_sequence_id: T::AnimationSequenceId,
-}
-impl<T: DiscardableImageTypes> AnimatedImageMetadata<T> {
-    pub fn new(
-        id: T::Id,
-        completion: T::CompletionState,
-        frames: Vec<T::FrameMetadata>,
-        repetition: i32,
-        reset: T::AnimationSequenceId,
-        sync_target: T::Id,
-        sync_sequence: T::AnimationSequenceId,
-    ) -> Self {
-        Self {
-            paint_image_id: id,
-            sync_animation_target_id: sync_target,
-            sync_animation_sequence_id: sync_sequence,
-            completion_state: completion,
-            frames,
-            repetition_count: repetition,
-            reset_animation_sequence_id: reset,
-        }
-    }
-}
-impl<T: DiscardableImageTypes> Clone for AnimatedImageMetadata<T> {
-    fn clone(&self) -> Self {
-        Self {
-            paint_image_id: self.paint_image_id,
-            sync_animation_target_id: self.sync_animation_target_id,
-            sync_animation_sequence_id: self.sync_animation_sequence_id,
-            completion_state: self.completion_state,
-            frames: self.frames.clone(),
-            repetition_count: self.repetition_count,
-            reset_animation_sequence_id: self.reset_animation_sequence_id,
-        }
-    }
-}
 pub type DecodingModeMap<T> =
     BTreeMap<<T as DiscardableImageTypes>::Id, <T as DiscardableImageTypes>::DecodingMode>;
 pub type PaintWorkletInputs<T> = Vec<(
@@ -208,7 +156,7 @@ pub type PaintWorkletInputs<T> = Vec<(
 // Source: cc/paint/discardable_image_map.h:34-37,88-112.
 pub struct DiscardableImageMap<T: DiscardableImageTypes> {
     image_id_to_rects_: BTreeMap<T::Id, Vec<T::Rect>>,
-    animated_images_metadata_: BTreeMap<T::Id, AnimatedImageMetadata<T>>,
+    animated_images_metadata_: Option<BTreeMap<T::Id, T::AnimatedImageMetadata>>,
     images_: Vec<(T::DrawImage, T::Rect)>,
     images_rtree_: OnceLock<T::SpatialIndex>,
     sequence_checker_: T::SequenceChecker,
@@ -216,29 +164,23 @@ pub struct DiscardableImageMap<T: DiscardableImageTypes> {
 impl<T: DiscardableImageTypes> DiscardableImageMap<T> {
     // Source: cc/paint/discardable_image_map.cc:362-366. Rust owns both
     // containers and their members; map destruction may occur on any thread.
-    fn new() -> Self {
+    fn new(animated_images_metadata_: Option<BTreeMap<T::Id, T::AnimatedImageMetadata>>) -> Self {
         Self {
             image_id_to_rects_: BTreeMap::new(),
-            animated_images_metadata_: BTreeMap::new(),
+            animated_images_metadata_,
             images_: Vec::new(),
             images_rtree_: OnceLock::new(),
             sequence_checker_: T::NewSequenceChecker(),
         }
-    }
-    /// Ownership conversion at the typed runtime boundary. Generation is
-    /// finished; the caller moves each field into its single metadata owner.
-    /// This is not a second metadata map or a cached projection.
-    pub fn TakeAnimatedImagesMetadata(&mut self) -> BTreeMap<T::Id, AnimatedImageMetadata<T>> {
-        std::mem::take(&mut self.animated_images_metadata_)
     }
     // Source: cc/paint/discardable_image_map.h:81-87.
     pub fn empty(&self) -> bool {
         self.sequence_checker_.Check();
         self.image_id_to_rects_.is_empty()
     }
-    pub fn animated_images_metadata(&self) -> &BTreeMap<T::Id, AnimatedImageMetadata<T>> {
+    pub fn animated_images_metadata(&self) -> Option<&BTreeMap<T::Id, T::AnimatedImageMetadata>> {
         self.sequence_checker_.Check();
-        &self.animated_images_metadata_
+        self.animated_images_metadata_.as_ref()
     }
     // Source: cc/paint/discardable_image_map.cc:383-396. Source stores stable
     // DrawImage pointers. Safe Rust stores stable slots into this immutable
@@ -551,19 +493,10 @@ impl<'a, B: PaintOpBufferView + ?Sized, A: DiscardableImageBackend<B>> Generator
                 }
             }
         }
-        if image.ShouldAnimate() {
-            self.map_.animated_images_metadata_.insert(
-                image.stable_id(),
-                AnimatedImageMetadata::new(
-                    image.stable_id(),
-                    image.completion_state(),
-                    image.GetFrameMetadata(),
-                    image.repetition_count(),
-                    image.reset_animation_sequence_id(),
-                    image.sync_animation_target_id(),
-                    image.sync_animation_sequence_id(),
-                ),
-            );
+        if let Some(metadata) = &mut self.map_.animated_images_metadata_ {
+            if image.ShouldAnimate() {
+                metadata.insert(image.stable_id(), image.animation_metadata().clone());
+            }
         }
         let mut add_image = true;
         if image.IsPaintWorklet() {
@@ -588,13 +521,14 @@ impl<A: DiscardableImageTypes> DiscardableImageMap<A> {
         offsets: &A::ScrollOffsets,
         decoding: Option<&mut DecodingModeMap<A>>,
         worklets: Option<&mut PaintWorkletInputs<A>>,
+        animated: Option<BTreeMap<A::Id, A::AnimatedImageMetadata>>,
         backend: &A,
     ) -> Self
     where
         A: DiscardableImageBackend<B>,
     {
         let _trace = backend.TraceGenerate();
-        let mut map = Self::new();
+        let mut map = Self::new(animated);
         Generator::new(
             &mut map, buffer, bounds, offsets, decoding, worklets, backend,
         );

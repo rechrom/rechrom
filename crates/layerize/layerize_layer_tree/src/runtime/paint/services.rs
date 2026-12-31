@@ -156,6 +156,7 @@ impl CpuPaintValueServices for SkiaPaintValueServices {
             &mut BTreeMap<crate::paint::image_metadata::PaintImageId, ImageDecodingMode>,
         >,
         worklets: Option<&mut CpuPaintWorkletInputs>,
+        animated: Option<crate::paint::image_metadata::AnimatedImageMetadataMap>,
     ) -> CpuDiscardableImageMap {
         super::discardable_image_map::CpuDiscardableImageMapOwner::Generate(
             b,
@@ -163,6 +164,7 @@ impl CpuPaintValueServices for SkiaPaintValueServices {
             offsets,
             decoding,
             worklets,
+            animated,
             Arc::new(AnalysisTrace(self.diagnostics.clone())),
         )
     }

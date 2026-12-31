@@ -218,9 +218,7 @@ impl DiscardableImageTypes for CpuDiscardableBackend {
     type DynamicRangeLimit = CpuDynamicRangeLimit;
     type DecodingMode = ImageDecodingMode;
     type WorkletInput = Arc<CpuWorkletInput>;
-    type CompletionState = CompletionState;
-    type FrameMetadata = FrameMetadata;
-    type AnimationSequenceId = u32;
+    type AnimatedImageMetadata = CpuAnimatedImageMetadata;
     type Image = CpuPaintImage;
     type DrawImage = CpuDrawImage;
     type SpatialIndex = MapSpatialIndex;
@@ -323,43 +321,8 @@ impl DiscardablePaintImage<CpuDiscardableBackend> for CpuPaintImage {
     fn ShouldAnimate(&self) -> bool {
         self.0.ShouldAnimate()
     }
-    fn completion_state(&self) -> CompletionState {
-        if self.0.IsComplete() {
-            CompletionState::kDone
-        } else {
-            CompletionState::kPartiallyDone
-        }
-    }
-    fn GetFrameMetadata(&self) -> Vec<FrameMetadata> {
-        self.0
-            .animation_metadata()
-            .expect("animated image must own a real timeline")
-            .frames
-            .clone()
-    }
-    fn repetition_count(&self) -> i32 {
-        self.0
-            .animation_metadata()
-            .expect("animated subtype")
-            .repetition_count
-    }
-    fn reset_animation_sequence_id(&self) -> u32 {
-        self.0
-            .animation_metadata()
-            .expect("animated subtype")
-            .reset_animation_sequence_id
-    }
-    fn sync_animation_target_id(&self) -> PaintImageId {
-        self.0
-            .animation_metadata()
-            .expect("animated subtype")
-            .sync_animation_target_id
-    }
-    fn sync_animation_sequence_id(&self) -> u32 {
-        self.0
-            .animation_metadata()
-            .expect("animated subtype")
-            .sync_animation_sequence_id
+    fn animation_metadata(&self) -> &CpuAnimatedImageMetadata {
+        self.0.animation_metadata().expect("animated image must own a real timeline")
     }
 }
 pub struct MapCanvas(core::pin::Pin<Box<SkNoDrawCanvas<'static>>>);
@@ -842,7 +805,6 @@ mod tests {
 }
 pub struct CpuDiscardableImageMapOwner {
     map: DiscardableImageMap<CpuDiscardableBackend>,
-    animated: BTreeMap<PaintImageId, CpuAnimatedImageMetadata>,
 }
 
 struct PaintRectProjection<'a> {
@@ -999,46 +961,27 @@ impl CpuDiscardableImageMapOwner {
         offsets: &ScrollOffsetMap,
         decoding: Option<&mut BTreeMap<PaintImageId, ImageDecodingMode>>,
         worklets: Option<&mut CpuPaintWorkletInputs>,
+        animated: Option<AnimatedImageMetadataMap>,
         trace: Arc<dyn CpuPaintAnalysisTrace>,
     ) -> CpuDiscardableImageMap {
-        let mut map = DiscardableImageMap::Generate(
+        let map = DiscardableImageMap::Generate(
             buffer,
             ImageRectValue(bounds),
             offsets,
             decoding,
             worklets,
+            animated,
             &CpuDiscardableBackend { trace },
         );
-        // One-way ownership conversion. The canonical field is consumed;
-        // there is exactly one resident metadata map after this typed boundary.
-        let animated = map
-            .TakeAnimatedImagesMetadata()
-            .into_iter()
-            .map(|(id, m)| {
-                (
-                    id,
-                    CpuAnimatedImageMetadata {
-                        paint_image_id: m.paint_image_id,
-                        sync_animation_target_id: m.sync_animation_target_id,
-                        sync_animation_sequence_id: m.sync_animation_sequence_id,
-                        completion_state: m.completion_state,
-                        frames: m.frames,
-                        repetition_count: m.repetition_count,
-                        reset_animation_sequence_id: m.reset_animation_sequence_id,
-                    },
-                )
-            })
-            .collect();
-        CpuDiscardableImageMap(Arc::new(Self { map, animated }))
+        CpuDiscardableImageMap(Arc::new(Self { map }))
     }
 }
 impl CpuDiscardableImageMapOwner {
     pub fn empty(&self) -> bool {
         self.map.empty()
     }
-    pub fn animated_images_metadata(&self) -> &BTreeMap<PaintImageId, CpuAnimatedImageMetadata> {
-        let _ = self.map.animated_images_metadata();
-        &self.animated
+    pub fn animated_images_metadata(&self) -> Option<&AnimatedImageMetadataMap> {
+        self.map.animated_images_metadata()
     }
     pub fn GetRectsForImage(&self, id: PaintImageId) -> &[Rect] {
         let values = self.map.GetRectsForImage(id);

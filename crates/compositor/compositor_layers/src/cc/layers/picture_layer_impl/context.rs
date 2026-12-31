@@ -90,7 +90,7 @@ pub trait PictureLayerImplTree:
     fn AddLayerNeedingUpdateDiscardableImageMap(&mut self, layer_id: i32, updates: &mut Vec<i32>);
     fn image_animation_controller(
         &mut self,
-    ) -> &mut crate::cc::trees::image_animation_controller::ImageAnimationController;
+    ) -> Option<&mut dyn crate::cc::trees::image_animation_controller::IImageAnimationFrames>;
     fn UpdateImageDecodingHints(&mut self, modes: PictureImageDecodingModeMap);
     fn BeginDiscardableImageMapUpdate(&mut self);
     fn EndDiscardableImageMapUpdate(&mut self);
@@ -243,7 +243,7 @@ pub trait PictureLayerTreeHost {
     fn RequestImplSideInvalidationForRerasterTiling(&mut self);
     fn image_animation_controller(
         &mut self,
-    ) -> &mut crate::cc::trees::image_animation_controller::ImageAnimationController;
+    ) -> Option<&mut dyn crate::cc::trees::image_animation_controller::IImageAnimationFrames>;
     fn paint_worklet_tracker(
         &mut self,
     ) -> &mut crate::cc::trees::animated_paint_worklet_tracker::AnimatedPaintWorkletTracker;

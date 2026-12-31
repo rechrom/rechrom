@@ -128,12 +128,7 @@ impl CpuDiscardableImageMap {
     pub fn empty(&self) -> bool {
         self.0.empty()
     }
-    pub fn animated_images_metadata(
-        &self,
-    ) -> &BTreeMap<
-        super::image_metadata::PaintImageId,
-        super::image_metadata::AnimatedImageMetadata,
-    > {
+    pub fn animated_images_metadata(&self) -> Option<&super::image_metadata::AnimatedImageMetadataMap> {
         self.0.animated_images_metadata()
     }
     pub fn GetRectsForImage(&self, id: super::image_metadata::PaintImageId) -> &[Rect] {
@@ -257,6 +252,7 @@ pub trait CpuPaintValueServices: Send + Sync {
             &mut BTreeMap<super::image_metadata::PaintImageId, ImageDecodingMode>,
         >,
         worklets: Option<&mut CpuPaintWorkletInputs>,
+        animated: Option<super::image_metadata::AnimatedImageMetadataMap>,
     ) -> CpuDiscardableImageMap;
     fn DetermineIfSolidColor(
         &self,
@@ -823,9 +819,10 @@ impl CpuPaintOpBuffer {
             &mut BTreeMap<super::image_metadata::PaintImageId, ImageDecodingMode>,
         >,
         worklets: Option<&mut CpuPaintWorkletInputs>,
+        animated: Option<super::image_metadata::AnimatedImageMetadataMap>,
     ) -> CpuDiscardableImageMap {
         self.values
-            .GenerateDiscardableImageMap(self, bounds, scrolls, decoding, worklets)
+            .GenerateDiscardableImageMap(self, bounds, scrolls, decoding, worklets, animated)
     }
     pub fn DetermineIfSolidColor(
         &self,

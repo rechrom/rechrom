@@ -381,6 +381,7 @@ impl DisplayItemList {
         scrolls: &ScrollOffsetMap,
         decoding: Option<&mut BTreeMap<PaintImageId, ImageDecodingMode>>,
         worklets: Option<&mut CpuPaintWorkletInputs>,
+        animated: Option<super::image_metadata::AnimatedImageMetadataMap>,
     ) -> CpuDiscardableImageMap {
         debug_assert_eq!(self.state_, RecordingState::Finalized);
         self.paint_op_buffer_.GenerateDiscardableImageMap(
@@ -388,6 +389,7 @@ impl DisplayItemList {
             scrolls,
             decoding,
             worklets,
+            animated,
         )
     }
 

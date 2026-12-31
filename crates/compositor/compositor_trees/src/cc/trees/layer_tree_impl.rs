@@ -2846,7 +2846,11 @@ impl LayerTreeImpl {
         params: &BrowserControlsParams,
         context: &mut LayerTreeContext<'_, '_, '_>,
     ) {
-        if self.browser_controls_params_ == *params {
+        // No offset owner means no top/bottom inset on either sync tree.
+        // Keep the shared scroll and page-scale properties synchronized.
+        if context.host.browser_controls_offset_manager_.as_ref().is_none()
+            || self.browser_controls_params_ == *params
+        {
             return;
         }
         self.browser_controls_params_ = *params;
@@ -3522,7 +3526,7 @@ impl LayerTreeImpl {
     pub fn image_animation_controller<'a>(
         &self,
         c: &'a LayerTreeContext<'_, '_, '_>,
-    ) -> Option<&'a crate::cc::trees::image_animation_controller::ImageAnimationController> {
+    ) -> Option<&'a dyn crate::cc::trees::image_animation_controller::IImageAnimationFrames> {
         c.host.image_animation_controller()
     }
     pub fn frame_sorter<'a>(&self, c: &'a LayerTreeContext<'_, '_, '_>) -> &'a crate::runtime::host_owners::FrameSorter {
@@ -3592,47 +3596,6 @@ impl LayerTreeImpl {
             self.GetDeviceViewport(c)
         } else {
             rect
-        }
-    }
-    // Source: cc/trees/layer_tree_impl.cc:2213-2237.
-    pub fn CreateScrollbarAnimationController(
-        &mut self,
-        id: ElementId,
-        opacity: f32,
-        c: &mut LayerTreeContext<'_, '_, '_>,
-    ) -> Option<Box<crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationController>>
-    {
-        c.host.CreateScrollbarAnimationController(self, id, opacity)
-    }
-    // Source: cc/trees/layer_tree_impl.cc:2212-2237.
-    // Rust borrow split: source creation reads only immutable settings and
-    // borrows the current host client; it does not access tree-owned fields.
-    pub fn CreateScrollbarAnimationControllerWithClient(
-        settings: &crate::cc::trees::layer_tree_settings::LayerTreeSettings,
-        id: ElementId,
-        opacity: f32,
-        client: &mut dyn compositor_input::scrollbar_controller_boundary::ScrollbarInitializationClient,
-    ) -> Option<Box<crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationController>>
-    {
-        use crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationController as Controller;
-        let delay = settings.scrollbar_fade_delay();
-        let duration = settings.scrollbar_fade_duration();
-        match settings.scrollbar_animator() {
-            ScrollbarAnimator::ANDROID_OVERLAY => {
-                Some(Controller::CreateScrollbarAnimationControllerAndroid(
-                    id, client, delay, duration, opacity,
-                ))
-            }
-            ScrollbarAnimator::AURA_OVERLAY => {
-                let thinning = settings.scrollbar_thinning_duration();
-                let idle = settings.idle_thickness_scale();
-                Some(Controller::CreateScrollbarAnimationControllerAuraOverlay(
-                    id, client, delay, duration, thinning, opacity, idle,
-                ))
-            }
-            ScrollbarAnimator::NO_ANIMATOR => {
-                unreachable!("NO_ANIMATOR cannot create a controller");
-            }
         }
     }
     // Source: cc/trees/layer_tree_impl.cc:2239-2250.

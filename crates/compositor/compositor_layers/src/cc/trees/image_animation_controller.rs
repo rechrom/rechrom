@@ -37,10 +37,11 @@ pub use crate::cc::trees::image_animation_controller::image_animation::ImageAnim
 // C++ members destruct in reverse declaration order, Rust in forward order.
 // Declare the fields in destruction order so scheduler weak cancellation and
 // callback/runner capability release precede destruction of retained states.
+#[derive(Default)]
 pub struct ImageAnimationController {
     did_navigate_: bool,
     enable_image_animation_resync_: bool,
-    scheduler_: InvalidationScheduler,
+    scheduler_: Option<InvalidationScheduler>,
     advanced_animation_clients_: BTreeSet<ElementId>,
     images_animated_on_sync_tree_: PaintImageIdFlatSet,
     animation_state_map_: BTreeMap<PaintImageId, AnimationState>,
@@ -64,13 +65,75 @@ impl ImageAnimationController {
             animation_state_map_: BTreeMap::new(),
             images_animated_on_sync_tree_: PaintImageIdFlatSet::new(),
             advanced_animation_clients_: BTreeSet::new(),
-            scheduler_: InvalidationScheduler::new(owner, task_runner),
+            scheduler_: Some(InvalidationScheduler::new(owner, task_runner)),
             enable_image_animation_resync_: enable_image_animation_resync,
             did_navigate_: false,
         }
     }
+    // Source: cc/trees/image_animation_controller.h:112-126.
+    pub fn did_navigate(&self) -> bool {
+        self.did_navigate_
+    }
+    pub fn animation_state_map_size_for_testing(&self) -> usize {
+        self.animation_state_map_.len()
+    }
+    pub fn set_now_callback_for_testing(&mut self, cb: Option<NowCallback>) {
+        self.scheduler_.as_mut().expect("attached image scheduler").set_now_callback_for_testing(cb);
+    }
+    // Source: cc/trees/image_animation_controller.cc:206-211.
+    pub fn GetLastNumOfFramesSkippedForTesting(&self, id: PaintImageId) -> usize {
+        self.animation_state_map_
+            .get(&id)
+            .expect("CHECK image exists")
+            .last_num_frames_skipped_for_testing()
+    }
+}
+
+/// The scheduler and weak task identities belong to a single host attachment.
+pub struct ImageAnimationInit {
+    pub owner: ImageAnimationControllerId,
+    pub task_runner: Box<dyn ImageAnimationTaskRunner>,
+    pub enable_image_animation_resync: bool,
+}
+
+// Kept: PictureLayerImpl and TileManager borrow only cc::ImageAnimationController's
+// metadata and frame selection methods, implemented by ImageAnimationController.
+pub trait IImageAnimationFrames {
+    fn UpdateAnimatedImage(&mut self, data: &AnimatedImageMetadata);
+    fn IsRegistered(&self, id: PaintImageId) -> bool;
+    fn GetFrameIndexForImage(&self, id: PaintImageId, tree: WhichTree) -> usize;
+}
+
+// Kept: cc::ImageAnimationController (cc/trees/image_animation_controller.h:64-126).
+// The host owns the selected instance until Detach. Driver maps and client
+// borrows expire on return. The changed image set stays with the engine.
+pub trait IImageAnimationEngine: IImageAnimationFrames {
+    fn Attach(&mut self, init: ImageAnimationInit);
+    fn Detach(&mut self);
+    fn WillBeginImplFrame(&mut self, args: &BeginFrameArgs, client: &mut dyn ImageAnimationClient);
+    fn AnimateForSyncTree(
+        &mut self,
+        args: &BeginFrameArgs,
+        driver_map: &AnimatedImageDriverMap,
+        client: &mut dyn ImageAnimationClient,
+    ) -> &PaintImageIdFlatSet;
+    fn UpdateStateFromDrivers(
+        &mut self,
+        map: &AnimatedImageDriverMap,
+        client: &mut dyn ImageAnimationClient,
+    );
+    fn DidActivate(&mut self, client: &mut dyn ImageAnimationClient);
+    fn HasAdvancedAnimationClients(&self) -> bool;
+    fn TakeAdvancedAnimationClients(&mut self) -> BTreeSet<ElementId>;
+    fn GatherFrameIndexes(&self) -> Arc<AnimatedImageFrameIndexMap>;
+    fn GetConsistentContentFrameDuration(&mut self) -> Option<ConsistentFrameDuration>;
+    fn set_did_navigate(&mut self);
+    fn RunDelayedTask(&mut self, task: &ImageAnimationTask, client: &mut dyn ImageAnimationClient);
+}
+
+impl IImageAnimationFrames for ImageAnimationController {
     // Source: cc/trees/image_animation_controller.cc:53-57.
-    pub fn UpdateAnimatedImage(&mut self, data: &AnimatedImageMetadata) {
+    fn UpdateAnimatedImage(&mut self, data: &AnimatedImageMetadata) {
         // C++ map[] inserts this image before UpdateMetadata, including self-targets.
         self.animation_state_map_
             .entry(data.paint_image_id)
@@ -86,11 +149,37 @@ impl ImageAnimationController {
             .UpdateMetadata(data, target_active_index);
     }
     // Source: cc/trees/image_animation_controller.cc:59-61.
-    pub fn IsRegistered(&self, id: PaintImageId) -> bool {
+    fn IsRegistered(&self, id: PaintImageId) -> bool {
         self.animation_state_map_.contains_key(&id)
     }
+    // Source: cc/trees/image_animation_controller.cc:178-185.
+    fn GetFrameIndexForImage(&self, id: PaintImageId, tree: WhichTree) -> usize {
+        let state = self
+            .animation_state_map_
+            .get(&id)
+            .expect("CHECK image exists");
+        if tree == WhichTree::PENDING_TREE {
+            state.pending_index()
+        } else {
+            state.active_index()
+        }
+    }
+}
+
+impl IImageAnimationEngine for ImageAnimationController {
+    fn Attach(&mut self, init: ImageAnimationInit) {
+        assert!(self.scheduler_.is_none(), "image animation engine already attached");
+        *self = Self::new(init.owner, init.task_runner, init.enable_image_animation_resync);
+    }
+
+    fn Detach(&mut self) {
+        // Release the weak task factory before the retained frames. A later
+        // attachment may reuse the numeric owner but never its generation.
+        *self = Self::default();
+    }
+
     // Source: cc/trees/image_animation_controller.cc:63-121.
-    pub fn AnimateForSyncTree(
+    fn AnimateForSyncTree(
         &mut self,
         args: &BeginFrameArgs,
         driver_map: &AnimatedImageDriverMap,
@@ -103,7 +192,8 @@ impl ImageAnimationController {
             );
         }
         debug_assert!(self.images_animated_on_sync_tree_.is_empty());
-        self.scheduler_.WillAnimate();
+        let scheduler = self.scheduler_.as_mut().expect("attached image scheduler");
+        scheduler.WillAnimate();
         let mut next_invalidation_time: Option<TimeTicks> = None;
         for (&image_id, state) in &mut self.animation_state_map_ {
             let driver = driver_map.get(&image_id);
@@ -133,14 +223,14 @@ impl ImageAnimationController {
             });
         }
         if let Some(t) = next_invalidation_time {
-            self.scheduler_.Schedule(t, client);
+            scheduler.Schedule(t, client);
         } else {
-            self.scheduler_.Cancel();
+            scheduler.Cancel();
         }
         &self.images_animated_on_sync_tree_
     }
     // Source: cc/trees/image_animation_controller.cc:123-155.
-    pub fn UpdateStateFromDrivers(
+    fn UpdateStateFromDrivers(
         &mut self,
         map: &AnimatedImageDriverMap,
         client: &mut dyn ImageAnimationClient,
@@ -149,6 +239,7 @@ impl ImageAnimationController {
             "ImageAnimationController::UpdateState",
             ImageAnimationTraceValue::None,
         );
+        let scheduler = self.scheduler_.as_mut().expect("attached image scheduler");
         let mut next: Option<TimeTicks> = None;
         for (&id, state) in &mut self.animation_state_map_ {
             state.UpdateStateFromDrivers(map.get(&id));
@@ -161,13 +252,13 @@ impl ImageAnimationController {
             });
         }
         if let Some(t) = next {
-            self.scheduler_.Schedule(t, client);
+            scheduler.Schedule(t, client);
         } else {
-            self.scheduler_.Cancel();
+            scheduler.Cancel();
         }
     }
     // Source: cc/trees/image_animation_controller.cc:157-176.
-    pub fn DidActivate(&mut self, client: &mut dyn ImageAnimationClient) {
+    fn DidActivate(&mut self, client: &mut dyn ImageAnimationClient) {
         client.Trace(
             "ImageAnimationController::WillActivate",
             ImageAnimationTraceValue::None,
@@ -185,29 +276,17 @@ impl ImageAnimationController {
             self.did_navigate_ = false;
         }
     }
-    // Source: cc/trees/image_animation_controller.cc:178-185.
-    pub fn GetFrameIndexForImage(&self, id: PaintImageId, tree: WhichTree) -> usize {
-        let state = self
-            .animation_state_map_
-            .get(&id)
-            .expect("CHECK image exists");
-        if tree == WhichTree::PENDING_TREE {
-            state.pending_index()
-        } else {
-            state.active_index()
-        }
-    }
     // Source: cc/trees/image_animation_controller.cc:187-190.
-    pub fn TakeAdvancedAnimationClients(&mut self) -> BTreeSet<ElementId> {
+    fn TakeAdvancedAnimationClients(&mut self) -> BTreeSet<ElementId> {
         std::mem::take(&mut self.advanced_animation_clients_)
     }
     // Source: cc/trees/image_animation_controller.h:104-106.
-    pub fn HasAdvancedAnimationClients(&self) -> bool {
+    fn HasAdvancedAnimationClients(&self) -> bool {
         !self.advanced_animation_clients_.is_empty()
     }
     // Source: cc/trees/image_animation_controller.cc:192-199.
     // This explicitly source-owned immutable refcounted index map is retained.
-    pub fn GatherFrameIndexes(&self) -> Arc<AnimatedImageFrameIndexMap> {
+    fn GatherFrameIndexes(&self) -> Arc<AnimatedImageFrameIndexMap> {
         Arc::new(
             self.animation_state_map_
                 .iter()
@@ -216,35 +295,19 @@ impl ImageAnimationController {
         )
     }
     // Source: cc/trees/image_animation_controller.cc:201-204.
-    pub fn WillBeginImplFrame(
+    fn WillBeginImplFrame(
         &mut self,
         args: &BeginFrameArgs,
         client: &mut dyn ImageAnimationClient,
     ) {
-        self.scheduler_.WillBeginImplFrame(args, client);
+        self.scheduler_.as_mut().expect("attached image scheduler")
+            .WillBeginImplFrame(args, client);
     }
-    // Source: cc/trees/image_animation_controller.h:112-126.
-    pub fn did_navigate(&self) -> bool {
-        self.did_navigate_
-    }
-    pub fn set_did_navigate(&mut self) {
+    fn set_did_navigate(&mut self) {
         self.did_navigate_ = true;
     }
-    pub fn animation_state_map_size_for_testing(&self) -> usize {
-        self.animation_state_map_.len()
-    }
-    pub fn set_now_callback_for_testing(&mut self, cb: Option<NowCallback>) {
-        self.scheduler_.set_now_callback_for_testing(cb);
-    }
-    // Source: cc/trees/image_animation_controller.cc:206-211.
-    pub fn GetLastNumOfFramesSkippedForTesting(&self, id: PaintImageId) -> usize {
-        self.animation_state_map_
-            .get(&id)
-            .expect("CHECK image exists")
-            .last_num_frames_skipped_for_testing()
-    }
     // Source: cc/trees/image_animation_controller.cc:213-240.
-    pub fn GetConsistentContentFrameDuration(&mut self) -> Option<ConsistentFrameDuration> {
+    fn GetConsistentContentFrameDuration(&mut self) -> Option<ConsistentFrameDuration> {
         if self.animation_state_map_.is_empty() {
             return None;
         }
@@ -268,20 +331,22 @@ impl ImageAnimationController {
     }
     // Source: cc/trees/image_animation_controller.cc:612-616 (weak BindOnce target).
     // The host returns queued tasks here; no closure takes ownership of `self`.
-    pub fn RunDelayedTask(
+    fn RunDelayedTask(
         &mut self,
         task: &ImageAnimationTask,
         client: &mut dyn ImageAnimationClient,
     ) {
-        if task.matches(self.scheduler_.owner_, &self.scheduler_.weak_factory_) {
-            self.scheduler_.RequestBeginFrame(client);
+        if let Some(scheduler) = &mut self.scheduler_ {
+            if task.matches(scheduler.owner_, &scheduler.weak_factory_) {
+                scheduler.RequestBeginFrame(client);
+            }
         }
     }
 }
 // Source: cc/trees/image_animation_controller.h:139-260.
 struct AnimationState {
     paint_image_id_: PaintImageId,
-    frames_: Vec<FrameMetadata>,
+    frames_: Arc<[FrameMetadata]>,
     requested_repetitions_: i32,
     current_state_: AnimationAdvancementState,
     has_drivers_: bool,
@@ -315,7 +380,7 @@ impl Default for AnimationState {
     fn default() -> Self {
         Self {
             paint_image_id_: kInvalidId,
-            frames_: Vec::new(),
+            frames_: Arc::default(),
             requested_repetitions_: kAnimationNone,
             current_state_: AnimationAdvancementState::default(),
             has_drivers_: false,
@@ -478,7 +543,7 @@ impl AnimationState {
             self.frames_.len() <= data.frames.len(),
             "Updated recordings can only append frames"
         );
-        self.frames_ = data.frames.clone();
+        self.frames_ = Arc::clone(&data.frames);
         self.cached_consistent_frame_duration_valid_ = false;
         debug_assert!(self.frames_.len() > 1);
         debug_assert!(
@@ -533,7 +598,7 @@ impl AnimationState {
     fn ComputeConsistentContentFrameDuration(&mut self) {
         self.cached_has_consistent_frame_duration_ = false;
         let mut frame_duration = None;
-        for metadata in &self.frames_ {
+        for metadata in self.frames_.iter() {
             if frame_duration.is_some_and(|d| d != metadata.duration) {
                 return;
             }

@@ -22,6 +22,7 @@
 //! (`performance`).
 
 pub mod cc;
+pub mod host_engines;
 pub mod performance;
 pub mod runtime;
 pub mod traits;

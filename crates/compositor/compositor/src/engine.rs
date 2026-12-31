@@ -370,6 +370,8 @@ const _: () = {
 /// outputs carry the ProxyImpl -> ProxyMain tasks.
 pub struct CompositorEngine {
     animations: layerize_commit::mutator_host::MutatorHost,
+    // Moved to the host between Initialize and Shutdown.
+    host_engines: Option<compositor_trees::host_engines::HostEngines>,
     input: Option<Box<dyn crate::input::ICompositorInputEngine>>,
     scheduler: Rc<dyn ISchedulerEngine>,
     tiles: Rc<dyn ITileEngine>,
@@ -393,6 +395,11 @@ impl Default for CompositorEngine {
             Rc::new(TreeSyncEngine),
             Some(Box::new(crate::input::CompositorInputEngine::default())),
             Some(Box::new(crate::frame::CompositorAnimationEngine::default())),
+            Some(Box::new(crate::frame::ImageAnimationEngine::default())),
+            Some(Box::new(crate::frame::ScrollbarAnimationEngine)),
+            Some(Box::new(crate::frame::BrowserControlsEngine::default())),
+            Box::new(crate::frame::ViewportEngine::default()),
+            Some(Box::new(crate::frame::PageScaleAnimationEngine::default())),
             Rc::new(TileEngine::default()),
             Rc::new(DrawEngine::new(Box::new(RenderPassEngine))),
             Rc::new(FrameEngine),
@@ -429,6 +436,11 @@ impl CompositorEngine {
         tree_sync: Rc<dyn ITreeSyncEngine>,
         input: Option<Box<dyn crate::input::ICompositorInputEngine>>,
         animations: Option<Box<dyn crate::frame::ICompositorAnimationEngine>>,
+        image_animations: Option<Box<dyn crate::frame::IImageAnimationEngine>>,
+        scrollbars: Option<Box<dyn crate::frame::IScrollbarAnimationEngine>>,
+        controls: Option<Box<dyn crate::frame::IBrowserControlsEngine>>,
+        viewport: Box<dyn crate::frame::IViewportEngine>,
+        page_scale: Option<Box<dyn crate::frame::IPageScaleAnimationEngine>>,
         tiles: Rc<dyn ITileEngine>,
         draw: Rc<dyn IDrawEngine>,
         frame: Rc<dyn IFrameEngine>,
@@ -437,6 +449,13 @@ impl CompositorEngine {
             scheduler,
             input,
             animations: layerize_commit::mutator_host::MutatorHost::new(animations),
+            host_engines: Some(compositor_trees::host_engines::HostEngines {
+                images: image_animations,
+                scrollbars,
+                controls,
+                viewport,
+                page_scale,
+            }),
             tiles,
             engines: ImplEngines { tree_sync, draw, frame },
             assembly: None,
@@ -472,6 +491,7 @@ impl IImplCompositorEngine for CompositorEngine {
             Rc::clone(&self.tiles),
             self.input.as_deref_mut(),
             &mut self.animations,
+            &mut self.host_engines,
             self.engines.clone(),
         )?;
         self.assembly = Some(assembly);
@@ -487,7 +507,7 @@ impl IImplCompositorEngine for CompositorEngine {
     /// ProxyMain::Stop -> DestroyProxyImplOnImplThread.
     fn Shutdown(&mut self) {
         if let Some(mut assembly) = self.assembly.take() {
-            assembly.Shutdown();
+            self.host_engines = assembly.Shutdown();
             drop(assembly);
             self.animations.Detach();
             if let Some(input) = self.input.as_mut() {

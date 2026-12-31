@@ -35,10 +35,11 @@ pub struct AnimatedImageMetadata {
     pub sync_animation_target_id: PaintImageId,
     pub sync_animation_sequence_id: u32,
     pub completion_state: CompletionState,
-    pub frames: Vec<FrameMetadata>,
+    pub frames: std::sync::Arc<[FrameMetadata]>,
     pub repetition_count: i32,
     pub reset_animation_sequence_id: u32,
 }
+pub type AnimatedImageMetadataMap = std::collections::BTreeMap<PaintImageId, AnimatedImageMetadata>;
 // Source dependency: cc/paint/image_id.h:20-28.
 pub type PaintImageIdFlatSet = FlatSet<PaintImageId>;
 pub type AnimatedImageDriverState = (bool, Vec<ElementId>);

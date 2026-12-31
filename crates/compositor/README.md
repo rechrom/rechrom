@@ -3,10 +3,15 @@
 This crate is the source-aligned, platform-independent compositor core. Its
 outer boundary is `CompositorEngine` (AGENTS.md 1.3 Compositor).
 
-- `new(scheduler, tree_sync, input, animations, tiles, draw, frame)` selects the impl components.
+- `new(scheduler, tree_sync, input, animations, image_animations, scrollbars, controls, viewport, page_scale, tiles, draw, frame)` selects the impl components.
   The default engine supplies `SchedulerEngine`, `TreeSyncEngine`,
   `Some(Box::new(CompositorInputEngine::default()))`,
-  `Some(Box::new(CompositorAnimationEngine::default()))`, `TileEngine::default()`,
+  `Some(Box::new(CompositorAnimationEngine::default()))`,
+  `Some(Box::new(ImageAnimationEngine::default()))`,
+  `Some(Box::new(ScrollbarAnimationEngine))`,
+  `Some(Box::new(BrowserControlsEngine::default()))`,
+  `Box::new(ViewportEngine::default())`,
+  `Some(Box::new(PageScaleAnimationEngine::default()))`, `TileEngine::default()`,
   `DrawEngine::new(Box::new(RenderPassEngine))` and `FrameEngine`.
 - `Initialize(services, init, to_main)` constructs ProxyImpl from the posted
   `ProxyImplInit`. `Shutdown()` releases the active host and scheduler.
@@ -52,6 +57,40 @@ Passing `None` skips the impl AnimationHost, its timelines and event buffers.
 Wheel scrolling applies deltas directly. Animated scrollbar autoscroll is
 unavailable. The main thread, image animation controller, browser controls
 and input elasticity keep their own lifecycles.
+
+The fifth argument selects `IImageAnimationEngine`. On attachment the host
+lends picture layers the `IImageAnimationFrames` interface for registration
+and frame selection. The default engine shares immutable frame durations
+with the paint record. It advances the sync tree, publishes active indices
+on activation and cancels outstanding delayed tasks on detach.
+
+Passing `None` skips image animation scheduling, driver collection and the
+animation entries in the discardable image map. Raster uses frame zero.
+Image decoding hints, paint worklets and tile activation remain available.
+
+The sixth argument selects `IScrollbarAnimationEngine`. The engine creates
+an `IScrollbarAnimationController` for each animated scroll element. The
+host lends those controllers to the engine for a tick and routes delayed
+tasks by element and generation. Passing `None` disables overlay animations
+and flash tracking. The tree still registers scrollbar layers for input.
+
+The seventh argument selects `IBrowserControlsEngine`. It borrows the host
+client to consume scroll deltas, update shown ratios and publish controls
+geometry for frame metadata. Passing `None` omits top and bottom insets,
+leaves the scroll delta intact and preserves page scale and viewport data.
+These choices are independent of the input and timeline engines.
+
+The eighth argument supplies the required `IViewportEngine`. Input, scrollbar
+clamping, browser controls and page-scale updates borrow the same viewport.
+`ViewportContext` lends the runtime for one call, including reentrant scroll
+operations. The default viewport clears its pinch anchor on detach.
+
+The ninth argument selects `IPageScaleAnimationEngine`. Both pending zoom
+requests and pinch-end snapping use the active tree geometry. The engine
+starts its clock on the first tick and returns one scale and offset sample
+per tick. Passing `None` resolves the same clamped endpoint without creating
+a timing curve. The host applies it in one impl frame, updates the inner
+viewport first and delivers the usual completion notification.
 
 The `frame` topic exposes `ISchedulerEngine`. Each decision borrows a
 read-only `SchedulerContext`. The engine chooses the next action, whether

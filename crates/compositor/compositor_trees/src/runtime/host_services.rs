@@ -2881,6 +2881,7 @@ impl
 /// constructor. Services are lent only for this call; they do not become host
 /// state or retain a callable owner pointer.
 pub struct HostInit {
+    pub host_engines: crate::host_engines::HostEngines,
     pub tile_engine: std::rc::Rc<dyn crate::cc::trees::layer_tree_host_impl::tile_engine::ITileEngine>,
     pub owner: LayerTreeHostId,
     pub settings: LayerTreeSettings,
@@ -2910,6 +2911,7 @@ impl CpuHostServices {
             init.image_worker_task_runner,
             init.scheduling_delegate,
             init.tile_engine,
+            init.host_engines,
             &mut HostImplContext { services: self },
         )
     }
@@ -3063,6 +3065,7 @@ impl CpuHostServices {
             init.image_worker_task_runner,
             init.scheduling_delegate,
             init.tile_engine,
+            init.host_engines,
             &mut HostImplContext { services: self },
         )
     }

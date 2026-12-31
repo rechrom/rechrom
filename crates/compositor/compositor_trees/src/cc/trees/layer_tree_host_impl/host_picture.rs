@@ -10,7 +10,7 @@ use crate::cc::{
     scheduler::begin_frame_tracker::BeginFrameTracker,
     trees::{
         animated_paint_worklet_tracker::AnimatedPaintWorkletTracker,
-        image_animation_controller::ImageAnimationController, layer_tree_impl::LayerTreeImpl,
+        image_animation_controller::IImageAnimationEngine, layer_tree_impl::LayerTreeImpl,
         layer_tree_settings::LayerTreeSettings, raster_capabilities::RasterCapabilities,
     },
 };
@@ -40,7 +40,7 @@ pub struct HostPictureFields<'a> {
     pub events_metrics: &'a mut crate::runtime::host_owners::EventsMetricsManager,
     pub checker: Option<compositor_tile::tile_manager_services::CheckerImageTrackerId>,
     pub tile_store: &'a mut compositor_tile::tile_manager::TileStore,
-    pub image_animation_controller: &'a mut Option<Box<ImageAnimationController>>,
+    pub image_animation_controller: &'a mut Option<Box<dyn IImageAnimationEngine>>,
     pub paint_worklet_tracker: &'a mut AnimatedPaintWorkletTracker,
     pub requires_high_res_to_draw: &'a bool,
     pub external_viewport: &'a layerize_commit::geometry::Rect,
@@ -139,10 +139,7 @@ pub struct HostPictureRegistrationFields<'a> {
     pub owner: crate::cc::trees::layer_tree_host_impl::services::HostImplWeak,
     pub settings: &'a LayerTreeSettings,
     pub input_registration: Option<&'a mut (dyn IScrollbarRegistration + 'static)>,
-    pub controllers: &'a mut std::collections::HashMap<
-        compositor_input::input_types::ElementId,
-        Option<Box<crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationController>>,
-    >,
+    pub controllers: &'a mut crate::host_engines::ScrollbarAnimations,
     pub flashed: &'a mut std::collections::HashSet<compositor_input::input_types::ElementId>,
     pub previously_visible: &'a mut std::collections::BTreeSet<compositor_input::input_types::ElementId>,
     pub accumulated: &'a mut std::collections::HashMap<
@@ -158,10 +155,7 @@ pub struct HostPictureRegistrationOwnerFields<'a> {
     pub owner: crate::cc::trees::layer_tree_host_impl::services::HostImplWeak,
     pub settings: &'a LayerTreeSettings,
     pub input_registration: Option<&'a mut (dyn IScrollbarRegistration + 'static)>,
-    pub controllers: &'a mut std::collections::HashMap<
-        compositor_input::input_types::ElementId,
-        Option<Box<crate::cc::input::scrollbar_animation_controller::ScrollbarAnimationController>>,
-    >,
+    pub controllers: &'a mut crate::host_engines::ScrollbarAnimations,
     pub flashed: &'a mut std::collections::HashSet<compositor_input::input_types::ElementId>,
     pub previously_visible: &'a mut std::collections::BTreeSet<compositor_input::input_types::ElementId>,
     pub accumulated: &'a mut std::collections::HashMap<

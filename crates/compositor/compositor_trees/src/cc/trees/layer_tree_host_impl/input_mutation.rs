@@ -12,8 +12,8 @@
         pub recycle_tree_: HostImplTreeSlot<'a>,
         pub browser_controls_offset_manager_: HostImplControlsSlot<'a>,
         pub scrollbar_animation_controllers_:
-            &'a mut HashMap<ElementId, Option<Box<ScrollbarAnimationController>>>,
-        pub image_animation_controller_: &'a mut Option<Box<ImageAnimationController>>,
+            &'a mut ScrollbarAnimations,
+        pub image_animation_controller_: &'a mut Option<Box<dyn IImageAnimationEngine>>,
         pub context: &'a mut HostImplContext<'c>,
     }
     impl HostImplInputTree<'_> {
@@ -139,7 +139,7 @@
             receiver: &mut LayerTreeImpl,
             id: ElementId,
             callback: impl FnOnce(
-                Option<&mut ScrollbarAnimationController>,
+                Option<&mut dyn IScrollbarAnimationController>,
                 &mut dyn ScrollbarAnimationControllerClient,
             ) -> SkRegion,
         ) -> SkRegion {
@@ -158,8 +158,8 @@
                 context: self.context,
             };
             let controller = key
-                .and_then(|key| self.scrollbar_animation_controllers_.get_mut(&key))
-                .and_then(Option::as_deref_mut);
+                .and_then(|key| self.scrollbar_animation_controllers_.by_element.get_mut(&key))
+                .map(Box::as_mut);
             callback(controller, &mut client)
         }
     }
@@ -258,7 +258,7 @@
             receiver: &mut LayerTreeImpl,
             id: ElementId,
             callback: &mut dyn FnMut(
-                Option<&mut ScrollbarAnimationController>,
+                Option<&mut dyn IScrollbarAnimationController>,
                 &mut dyn ScrollbarAnimationControllerClient,
             ),
         ) {

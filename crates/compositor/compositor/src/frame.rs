@@ -24,6 +24,81 @@ pub use compositor_tile::{
     TileMemoryLimitPolicy,
 };
 
+/// The same viewport receives gesture, scrollbar and animation operations.
+pub mod viewport {
+    pub use super::TimeDelta;
+    pub use compositor_input::{
+        input_types::{ElementId, InputLayerId, InputScrollNodeId},
+        scroll_snap_data::SnapPositionData,
+        scroll_state::ScrollState,
+        scrollbar::ScrollbarOrientation,
+        viewport::{
+            IViewportEngine, Viewport as ViewportEngine, ViewportContext, ViewportMetrics,
+            ViewportRuntime, ViewportScrollNode, ViewportScrollResult,
+        },
+    };
+    pub use compositor_tree::{input_geometry::{Point, PointF, Size, SizeF, Vector2dF}, LayerTreeId};
+}
+pub mod page_scale {
+    pub use super::{TimeDelta, TimeTicks};
+    pub use compositor_input::{
+        page_scale_animation::{PageScaleRequest, PageScaleSample},
+        page_scale_engine::{IPageScaleAnimationEngine, PageScaleAnimationEngine},
+    };
+    pub use compositor_tree::input_geometry::{PointF, SizeF};
+}
+pub use page_scale::{IPageScaleAnimationEngine, PageScaleAnimationEngine};
+pub use viewport::{IViewportEngine, ViewportEngine};
+
+/// Browser controls and overlay scrollbars have independent per-host lifetimes.
+pub mod browser_controls {
+    pub use super::{TimeDelta, TimeTicks};
+    pub use compositor_input::{
+        browser_controls::{BrowserControlsDiagnostic, BrowserControlsEnvironment,
+            BrowserControlsFeature, BrowserControlsReadEnvironment},
+        browser_controls_offset_manager::{BrowserControlsFrame, BrowserControlsInit,
+            BrowserControlsOffsetManager as BrowserControlsEngine, IBrowserControlsEngine},
+        browser_controls_offset_manager_client::{BrowserControlsOffsetManagerClient,
+            BrowserControlsOffsetManagerQueries},
+        browser_controls_params::BrowserControlsParams,
+        browser_controls_state::BrowserControlsState,
+        offset_tag::{BrowserControlsOffsetTagModifications, BrowserControlsOffsetTags, OffsetTag},
+    };
+    pub use compositor_tree::input_geometry::{PointF, Vector2dF};
+}
+pub mod scrollbar_animation {
+    pub use super::{TimeDelta, TimeTicks};
+    pub use compositor_input::{
+        input_types::{ElementId, InputLayerId},
+        scrollbar_animation::ScrollbarAnimationTask,
+        scrollbar_animation_controller::{IScrollbarAnimationController, IScrollbarAnimationEngine,
+            ScrollbarAnimationControllerClient, ScrollbarAnimationEngine, ScrollbarInit, ScrollbarStyle},
+        scrollbar_controller_boundary::{ScrollbarInitializationClient, ScrollbarLayerAccess},
+    };
+    pub use compositor_tree::geometry::PointF;
+}
+pub use browser_controls::{BrowserControlsEngine, IBrowserControlsEngine};
+pub use scrollbar_animation::{IScrollbarAnimationEngine, ScrollbarAnimationEngine};
+
+/// cc::ImageAnimationController uses its own begin-frame and activation
+/// callbacks, independently of property and scroll timelines.
+pub mod image_animation {
+    pub use super::{BeginFrameArgs, TimeDelta, TimeTicks};
+    pub use compositor_input::input_types::ElementId;
+    pub use compositor_layers::cc::trees::image_animation_controller::{
+        image_animation::{
+            AnimatedImageDriverMap, AnimatedImageDriverState, AnimatedImageFrameIndexMap,
+            AnimatedImageMetadata, CompletionState, FrameMetadata,
+            ImageAnimationClient, ImageAnimationControllerId, ImageAnimationTask,
+            ImageAnimationTaskRunner, ImageAnimationTraceValue, PaintImageId, PaintImageIdFlatSet,
+            WhichTree, kDefaultFrameIndex,
+        },
+        ConsistentFrameDuration, IImageAnimationEngine, IImageAnimationFrames,
+        ImageAnimationController as ImageAnimationEngine, ImageAnimationInit,
+    };
+}
+pub use image_animation::{IImageAnimationEngine, ImageAnimationEngine, ImageAnimationInit};
+
 /// Types used when supplying a custom impl-side cc::MutatorHost.
 pub mod animation {
     pub use compositor_values::layer_tree_mutator::LayerTreeMutator;

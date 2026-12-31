@@ -1331,7 +1331,8 @@ impl PictureLayerImpl {
         self.state_
             .discardable_image_map_
             .as_ref()
-            .is_some_and(|map| !map.animated_images_metadata().is_empty())
+            .and_then(|map| map.animated_images_metadata())
+            .is_some_and(|images| !images.is_empty())
     }
     // Source: cc/layers/picture_layer_impl.cc:464-476.
     // Source: cc/layers/picture_layer_impl.h:112-112.
@@ -1351,7 +1352,8 @@ impl PictureLayerImpl {
         let Some(map) = &self.state_.discardable_image_map_ else {
             return;
         };
-        for (id, _) in map.animated_images_metadata() {
+        let Some(images) = map.animated_images_metadata() else { return; };
+        for id in images.keys() {
             let state = drivers.entry(*id).or_default();
             state.0 |= self.ShouldAnimateWithReadContext(*id, tree);
             if self.base_.base().canvas_child_id()
@@ -1389,7 +1391,7 @@ impl PictureLayerImpl {
         {
             return false;
         }
-        if let Some(metadata) = map.animated_images_metadata().get(&id) {
+        if let Some(metadata) = map.animated_images_metadata().and_then(|images| images.get(&id)) {
             if metadata.repetition_count == kAnimationPaused {
                 return false;
             }
@@ -2375,7 +2377,7 @@ impl PictureLayerImpl {
             if rects.is_empty() {
                 continue;
             }
-            all_animated &= controller.IsRegistered(*id);
+            all_animated &= controller.as_deref().is_some_and(|frames| frames.IsRegistered(*id));
             for rect in rects {
                 image_invalidation.Union(*rect);
             }
@@ -2431,11 +2433,15 @@ impl PictureLayerImpl {
         }
         if !invalidation.IsEmpty() {
             if update_map {
-                self.state_.discardable_image_map_ = Some(std::sync::Arc::new(list.GenerateDiscardableImageMap(
-                    &self.GetRasterInducingScrollOffsets(&c.BaseContext()),
-                    None,
-                    None,
-                )));
+                let animated = c.tree.image_animation_controller().map(|_| Default::default());
+                self.state_.discardable_image_map_ = Some(std::sync::Arc::new(
+                    list.GenerateDiscardableImageMap(
+                        &self.GetRasterInducingScrollOffsets(&c.BaseContext()),
+                        None,
+                        None,
+                        animated,
+                    ),
+                ));
             }
             self.state_.invalidation_.Union(&invalidation);
             self.WithTilingSet(c, |set, client| set.Invalidate(&invalidation, client));
@@ -2465,21 +2471,20 @@ impl PictureLayerImpl {
         {
             let mut decoding = PictureImageDecodingModeMap::new();
             let mut worklets = PicturePaintWorkletInputs::new();
-            self.state_.discardable_image_map_ = Some(std::sync::Arc::new(list.GenerateDiscardableImageMap(
-                &self.GetRasterInducingScrollOffsets(&c.BaseContext()),
+            let offsets = self.GetRasterInducingScrollOffsets(&c.BaseContext());
+            let controller = c.tree.image_animation_controller();
+            let map = list.GenerateDiscardableImageMap(
+                &offsets,
                 Some(&mut decoding),
                 Some(&mut worklets),
-            )));
-            let controller = c.tree.image_animation_controller();
-            for (_, data) in self
-                .state_
-                .discardable_image_map_
-                .as_ref()
-                .unwrap()
-                .animated_images_metadata()
-            {
-                controller.UpdateAnimatedImage(data);
+                controller.as_ref().map(|_| Default::default()),
+            );
+            if let (Some(controller), Some(images)) = (controller, map.animated_images_metadata()) {
+                for data in images.values() {
+                    controller.UpdateAnimatedImage(data);
+                }
             }
+            self.state_.discardable_image_map_ = Some(std::sync::Arc::new(map));
             self.SetPaintWorkletInputs(&worklets, c);
             c.tree.UpdateImageDecodingHints(decoding);
         } else {
@@ -3283,17 +3288,13 @@ fn AppendResourcelessForParts(
     } else {
         crate::cc::trees::image_animation_controller::image_animation::WhichTree::ACTIVE_TREE
     };
-    let controller = c.tree.image_animation_controller();
-    for (_, metadata) in state
-        .discardable_image_map_
-        .as_ref()
-        .expect("source image map")
-        .animated_images_metadata()
-    {
-        image_animation.insert(
-            metadata.paint_image_id,
-            controller.GetFrameIndexForImage(metadata.paint_image_id, which),
-        );
+    if let Some(controller) = c.tree.image_animation_controller() {
+        let map = state.discardable_image_map_.as_ref().expect("source image map");
+        if let Some(images) = map.animated_images_metadata() {
+            for &id in images.keys() {
+                image_animation.insert(id, controller.GetFrameIndexForImage(id, which));
+            }
+        }
     }
     let quad = pass.CreateAndAppendPictureDrawQuad();
     pass.PictureDrawQuadSetNew(

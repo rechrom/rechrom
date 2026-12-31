@@ -1343,7 +1343,6 @@ impl InputHandler {
         };
         let result = host.WithScrollbarHost(
             &view,
-            self.last_scroll_update_state_.as_ref(),
             |scrollbar_host| {
                 self.scrollbar_controller_
                     .HandlePointerMove(scrollbar_host, vector(point))
@@ -1397,7 +1396,6 @@ impl InputHandler {
         if host
             .WithScrollbarHost(
                 &view,
-                self.last_scroll_update_state_.as_ref(),
                 |scrollbar_host| self.scrollbar_controller_.HitTest(scrollbar_host, point),
             )
             .is_some()
@@ -1430,7 +1428,6 @@ impl InputHandler {
         }
         host.WithScrollbarHost(
             &view,
-            self.last_scroll_update_state_.as_ref(),
             |scrollbar_host| {
                 self.scrollbar_controller_
                     .HandlePointerDown(scrollbar_host, point, shift)
@@ -1459,7 +1456,6 @@ impl InputHandler {
         }
         host.WithScrollbarHost(
             &view,
-            self.last_scroll_update_state_.as_ref(),
             |scrollbar_host| {
                 self.scrollbar_controller_
                     .HandlePointerUp(scrollbar_host, point)
@@ -2079,7 +2075,6 @@ impl InputHandler {
             };
             host.WithScrollbarHost(
                 &view,
-                self.last_scroll_update_state_.as_ref(),
                 |scrollbar_host| {
                     self.scrollbar_controller_
                         .WillBeginImplFrame(scrollbar_host)
@@ -2164,7 +2159,6 @@ impl InputHandler {
         let (controller, view) = self.ControllerAndView();
         host.WithScrollbarHost(
             &view,
-            view.last_scroll_update_state_.as_ref(),
             |scrollbar_host| controller.DidRegisterScrollbar(scrollbar_host, id, orientation),
         );
     }
@@ -2178,7 +2172,6 @@ impl InputHandler {
         let (controller, view) = self.ControllerAndView();
         host.WithScrollbarHost(
             &view,
-            view.last_scroll_update_state_.as_ref(),
             |scrollbar_host| controller.DidUnregisterScrollbar(scrollbar_host, id, orientation),
         );
     }
@@ -3611,7 +3604,6 @@ impl InputHandler {
         let (controller, view) = self.ControllerAndView();
         host.WithScrollbarHost(
             &view,
-            view.last_scroll_update_state_.as_ref(),
             |scrollbar_host| controller.RunAutoscrollTask(scrollbar_host, token),
         );
     }

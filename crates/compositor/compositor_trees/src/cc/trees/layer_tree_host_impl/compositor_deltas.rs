@@ -548,7 +548,7 @@
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5029-5031.
         pub fn GetBrowserControlsTopOffset(&mut self, context: &mut HostImplContext<'_>) -> f32 {
-            self.WithBrowserControls(context, |manager, client| manager.ControlsTopOffset(client))
+            self.WithBrowserControls(context, |manager, client| manager.ControlsTopOffset(client)).unwrap_or(0.0)
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5033-5035.
         pub fn ScrollBegin(&mut self, context: &mut HostImplContext<'_>) {
@@ -657,7 +657,7 @@
         ) -> f64 {
             self.WithBrowserControls(context, |manager, client| {
                 manager.PredictViewportBoundsDelta(client, current, distance)
-            })
+            }).unwrap_or(current)
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5112-5115.
         pub fn ElementHasImplOnlyScrollAnimation(
@@ -682,7 +682,7 @@
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5128-5130.
         pub fn HasAnimatedScrollbars(&self) -> bool {
-            !self.scrollbar_animation_controllers_.is_empty()
+            !self.scrollbar_animation_controllers_.by_element.is_empty()
         }
         // Source: cc/trees/layer_tree_host_impl.cc:5132-5153.
         pub fn UpdateChildLocalSurfaceId(&mut self, context: &mut HostImplContext<'_>) {
@@ -755,11 +755,8 @@
         pub fn CollectScrollbarUpdatesForCommit(&mut self, commit_data: &mut CompositorCommitData) {
             commit_data
                 .scrollbars
-                .reserve(self.scrollbar_animation_controllers_.len());
-            for (&id, controller) in self.scrollbar_animation_controllers_.iter_mut() {
-                let controller = controller
-                    .as_mut()
-                    .expect("source scrollbar controller dereference");
+                .reserve(self.scrollbar_animation_controllers_.by_element.len());
+            for (&id, controller) in self.scrollbar_animation_controllers_.by_element.iter_mut() {
                 if controller.visibility_changed() {
                     commit_data.scrollbars.push(ScrollbarsUpdateInfo {
                         element_id: id,

@@ -756,9 +756,9 @@ impl EngineAssembly {
     /// Teardown in the former drop order: scheduler stop, then the main
     /// half (PAC destruction, root detach; only when lent by
     /// CompositorEngine::Shutdown) and the impl host. Runs once.
-    pub(crate) fn Shutdown(&mut self) {
+    pub(crate) fn Shutdown(&mut self) -> Option<compositor_trees::host_engines::HostEngines> {
         if std::mem::replace(&mut self.shut_down, true) {
-            return;
+            return None;
         }
         self.smoothness_priority_expiration_notifier.Shutdown();
         self.scheduler.Stop();
@@ -766,11 +766,11 @@ impl EngineAssembly {
         // Keep that query valid only for this synchronous destruction call.
         let queries = self.core.scheduler_queries.clone();
         let _query = queries.Enter(self.scheduler.IsReadyToActivate());
-        self.core.Shutdown();
+        self.core.Shutdown()
     }
 }
 impl Drop for EngineAssembly {
     fn drop(&mut self) {
-        self.Shutdown();
+        drop(self.Shutdown());
     }
 }

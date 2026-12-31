@@ -23,8 +23,6 @@ pub enum BrowserControlsDiagnostic {
 // Kept: the BrowserControlsOffsetManagerClient reads (cc/input/
 // browser_controls_offset_manager_client.h) plus base::Feature/TimeTicks::Now.
 pub trait BrowserControlsReadEnvironment {
-    type BeginMainFrameReason;
-    fn OtherBeginMainFrameReason(&self) -> Self::BeginMainFrameReason;
     fn FeatureEnabled(&self, feature: BrowserControlsFeature) -> bool;
     fn MonotonicTimeNow(&self) -> TimeTicks;
 }

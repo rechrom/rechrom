@@ -59,6 +59,63 @@ fn InterpolateBetween(start: Vector2dF, end: Vector2dF, interp: f32) -> Vector2d
     start + ScaleVector2d(end - start, interp, interp)
 }
 
+/// Active geometry at the point a pending zoom is consumed. The anchor
+/// (when present) and explicit target offset use root scroll coordinates.
+pub struct PageScaleRequest {
+    pub start_offset: PointF,
+    pub start_scale: f32,
+    pub viewport: SizeF,
+    pub content: SizeF,
+    pub target: PointF,
+    pub use_anchor: bool,
+    pub scale: f32,
+    pub duration: TimeDelta,
+}
+
+pub struct PageScaleSample {
+    pub scale: f32,
+    pub offset: PointF,
+    pub complete: bool,
+}
+
+impl PageScaleRequest {
+    /// Resolve a one-frame zoom without constructing a timing function.
+    pub fn Endpoint(&self) -> PageScaleSample {
+        let target_size = ScaleSizeUniform(self.viewport, 1.0 / self.scale);
+        let offset = if self.use_anchor {
+            OffsetForAnchor(
+                self.target,
+                self.start_offset,
+                ScaleSizeUniform(self.viewport, 1.0 / self.start_scale),
+                target_size,
+            )
+        } else {
+            self.target
+        };
+        PageScaleSample {
+            scale: self.scale,
+            offset: ClampOffset(offset, self.content, target_size),
+            complete: true,
+        }
+    }
+}
+
+// Source: cc/input/page_scale_animation.cc:113-119,142-149.
+// Animated and single-frame zoom must agree at the edges of the page.
+fn OffsetForAnchor(anchor: PointF, start: PointF, from: SizeF, to: SizeF) -> PointF {
+    let normalized = NormalizeFromViewport(anchor - start, from);
+    anchor - DenormalizeToViewport(normalized, to)
+}
+
+fn ClampOffset(mut offset: PointF, content: SizeF, viewport: SizeF) -> PointF {
+    let max_scroll_offset = PointAtOffsetFromOriginF(
+        RectF::FromSize(content).bottom_right() - RectF::FromSize(viewport).bottom_right(),
+    );
+    offset.SetToMin(&max_scroll_offset);
+    offset.SetToMax(&PointF::default());
+    offset
+}
+
 // Source: cc/input/page_scale_animation.h:37-46,54-58,114-128.
 // Zoom animation math, primarily double-tap zoom. Call ...AtTime each frame to
 // obtain eased scroll/scale positions. All public sizes/vectors are in the root
@@ -78,6 +135,34 @@ pub struct PageScaleAnimation {
     timing_function_: CubicBezier,
 }
 impl PageScaleAnimation {
+    pub fn FromRequest(request: &PageScaleRequest) -> Self {
+        let mut animation = Self::new(
+            &request.start_offset,
+            request.start_scale,
+            &request.viewport,
+            &request.content,
+        );
+        let duration = request.duration.InSecondsF();
+        if request.use_anchor {
+            animation.ZoomWithAnchor(&request.target, request.scale, duration);
+        } else {
+            animation.ZoomTo(&request.target, request.scale, duration);
+        }
+        animation
+    }
+
+    /// Evaluate easing and log-scale interpolation once for both outputs.
+    pub fn Sample(&self, time: TimeTicks) -> PageScaleSample {
+        let interp = self.InterpAtTime(time);
+        let scale = self.PageScaleFactorAt(interp);
+        PageScaleSample {
+            scale,
+            offset: self.ScrollOffsetAt(interp, scale),
+            complete: self.IsAnimationCompleteAtTime(time),
+        }
+    }
+
+
     // Source: cc/input/page_scale_animation.h:47-53;
     //         cc/input/page_scale_animation.cc:46-55.
     pub fn Create(
@@ -169,12 +254,12 @@ impl PageScaleAnimation {
     // Source: cc/input/page_scale_animation.h:102;
     //         cc/input/page_scale_animation.cc:113-119.
     fn InferTargetScrollOffsetFromStartAnchor(&mut self) {
-        let normalized = NormalizeFromViewport(
-            self.start_anchor_ - self.start_scroll_offset_,
+        self.target_scroll_offset_ = OffsetForAnchor(
+            self.start_anchor_,
+            self.start_scroll_offset_,
             self.StartViewportSize(),
+            self.TargetViewportSize(),
         );
-        self.target_scroll_offset_ =
-            self.start_anchor_ - DenormalizeToViewport(normalized, self.TargetViewportSize());
     }
 
     // Source: cc/input/page_scale_animation.h:103;
@@ -200,12 +285,11 @@ impl PageScaleAnimation {
     // Source: cc/input/page_scale_animation.h:101;
     //         cc/input/page_scale_animation.cc:142-149.
     fn ClampTargetScrollOffset(&mut self) {
-        let max_scroll_offset = PointAtOffsetFromOriginF(
-            RectF::FromSize(self.root_layer_size_).bottom_right()
-                - RectF::FromSize(self.TargetViewportSize()).bottom_right(),
+        self.target_scroll_offset_ = ClampOffset(
+            self.target_scroll_offset_,
+            self.root_layer_size_,
+            self.TargetViewportSize(),
         );
-        self.target_scroll_offset_.SetToMin(&max_scroll_offset);
-        self.target_scroll_offset_.SetToMax(&PointF::default());
     }
 
     // Source: cc/input/page_scale_animation.h:105;
@@ -220,8 +304,8 @@ impl PageScaleAnimation {
     }
     // Source: cc/input/page_scale_animation.h:108;
     //         cc/input/page_scale_animation.cc:158-161.
-    fn ViewportSizeAt(&self, interp: f32) -> SizeF {
-        ScaleSizeUniform(self.viewport_size_, 1.0 / self.PageScaleFactorAt(interp))
+    fn ViewportSizeAtScale(&self, scale: f32) -> SizeF {
+        ScaleSizeUniform(self.viewport_size_, 1.0 / scale)
     }
     // Source: cc/input/page_scale_animation.h:75-77;
     //         cc/input/page_scale_animation.cc:162-165.
@@ -238,7 +322,7 @@ impl PageScaleAnimation {
     //         cc/input/page_scale_animation.cc:171-175.
     pub fn ScrollOffsetAtTime(&self, time: TimeTicks) -> PointF {
         debug_assert!(!self.start_time_.is_null());
-        self.ScrollOffsetAt(self.InterpAtTime(time))
+        self.Sample(time).offset
     }
     // Source: cc/input/page_scale_animation.h:83;
     //         cc/input/page_scale_animation.cc:176-180.
@@ -265,14 +349,14 @@ impl PageScaleAnimation {
     }
     // Source: cc/input/page_scale_animation.h:109;
     //         cc/input/page_scale_animation.cc:196-204.
-    fn ScrollOffsetAt(&self, interp: f32) -> PointF {
+    fn ScrollOffsetAt(&self, interp: f32, scale: f32) -> PointF {
         if interp <= 0.0 {
             return self.start_scroll_offset_;
         }
         if interp >= 1.0 {
             return self.target_scroll_offset_;
         }
-        self.AnchorAt(interp) - self.ViewportRelativeAnchorAt(interp)
+        self.AnchorAt(interp) - self.ViewportRelativeAnchorAt(interp, scale)
     }
     // Source: cc/input/page_scale_animation.h:110;
     //         cc/input/page_scale_animation.cc:205-211.
@@ -286,7 +370,7 @@ impl PageScaleAnimation {
     }
     // Source: cc/input/page_scale_animation.h:111;
     //         cc/input/page_scale_animation.cc:212-226.
-    fn ViewportRelativeAnchorAt(&self, interp: f32) -> Vector2dF {
+    fn ViewportRelativeAnchorAt(&self, interp: f32, scale: f32) -> Vector2dF {
         // Interpolate from start to target anchor in normalized space.
         let start_normalized = NormalizeFromViewport(
             self.start_anchor_ - self.start_scroll_offset_,
@@ -297,7 +381,7 @@ impl PageScaleAnimation {
             self.TargetViewportSize(),
         );
         let interp_normalized = InterpolateBetween(start_normalized, target_normalized, interp);
-        DenormalizeToViewport(interp_normalized, self.ViewportSizeAt(interp))
+        DenormalizeToViewport(interp_normalized, self.ViewportSizeAtScale(scale))
     }
     // Source: cc/input/page_scale_animation.h:112-113;
     //         cc/input/page_scale_animation.cc:227-240.

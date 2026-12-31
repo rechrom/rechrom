@@ -291,7 +291,6 @@ pub trait CompositorDelegateForInput {
     fn WithScrollbarHost<R>(
         &mut self,
         view: &InputHandlerView<'_>,
-        last_scroll_update_state: Option<&ScrollState>,
         callback: impl FnOnce(&mut InputScrollbarHost<'_>) -> R,
     ) -> R;
     // ScrollElasticityHelper::CreateForLayerTreeHostImpl(&GetImplDeprecated())
