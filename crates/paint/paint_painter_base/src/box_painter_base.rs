@@ -244,9 +244,9 @@ pub fn DecorationRect(
         .and_then(|cursor| cursor.BoxFragment())
         .is_some_and(|box_fragment| box_fragment.IsTable())
     {
-        return (painters.table_decoration_rect)(node);
+        return painters.Table().TableDecorationRect(node);
     }
-    (painters.fieldset_decoration_rect)(node)
+    painters.Forms().FieldsetDecorationRect(node)
 }
 
 /// Resolve the geometry-box aliases only where a concrete CSS layout box is
@@ -332,25 +332,4 @@ pub fn BackgroundRadii(
 
 pub fn BackgroundLayerOccludesFollowingLayers(layer: &BackgroundImageLayer) -> bool {
     layer.image_occludes_next_layers
-}
-
-pub fn TextPaintOrigin(node: PaintObject<'_, '_>) -> Offset {
-    TextPaintOriginFor(node, node.FragmentData())
-}
-
-/// TextPaintOrigin with the painted item's FragmentData already resolved.
-pub fn TextPaintOriginFor(
-    node: PaintObject<'_, '_>,
-    fragment_data: Option<&PrePaintFragmentData>,
-) -> Offset {
-    let mut origin = FragmentPaintOffset(node, fragment_data);
-    let fragment = node
-        .Fragment()
-        .expect("paint tree node has a fragment");
-    if let Some(svg) = fragment.SvgTextPaint() {
-        origin.x += svg.glyph_origin.x;
-        origin.y += svg.glyph_origin.y;
-    }
-    origin.x += fragment.ViewTextItemFacts().4;
-    origin
 }

@@ -146,7 +146,7 @@ fn paint_pixels(engine: &LayoutEngine, owner: &dom::DOM) -> Vec<u8> {
         .GetLayoutResult()
         .expect("successful layout has fragments");
     let _svg_resources = engine.Pointer().SVGResourceQueryScope();
-    let mut paint = paint::PaintEngine::new();
+    let mut paint = paint::PaintEngine::default();
     let update = paint.Update(
         paint::PaintUpdateInput {
             layout: &layout,

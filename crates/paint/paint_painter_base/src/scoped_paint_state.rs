@@ -447,7 +447,6 @@ mod tests {
     use layout::result::{FragmentPaintData, ScrollContainerPaintData};
     use paint_input_types::FragmentPaintRect;
     use paint_input_types::layout_input::{Offset, Size};
-    use paint_artifact::paint_property_tree::TransformPaintPropertyNode;
     use std::cell::RefCell;
 
     use crate::paint_context::PaintContext;
@@ -508,10 +507,11 @@ mod tests {
         node.SetOwnedFragmentForTesting(&fragment);
         node.applies_transform = true;
         let parent = node.properties.nodes.transform.clone();
-        node.properties.nodes.transform = Arc::new(TransformPaintPropertyNode {
-            id: 17,
-            parent: Some(parent),
-            ..(*node.properties.nodes.transform).clone()
+        node.properties.nodes.transform = Arc::new({
+            let mut transform = (*node.properties.nodes.transform).clone();
+            transform.id = 17;
+            transform.state_mut().parent = Some(parent);
+            transform
         });
 
         let mut output = crate::PaintRecording::default();
@@ -563,11 +563,12 @@ mod tests {
         let mut node = PaintTreeNode::default();
         node.SetOwnedFragmentForTesting(&fragment);
         let parent = node.properties.nodes.transform.clone();
-        let translation = Arc::new(TransformPaintPropertyNode {
-            id: 18,
-            parent: Some(parent),
-            matrix: TranslationTransform(4.0, 6.0),
-            ..(*node.properties.nodes.transform).clone()
+        let translation = Arc::new({
+            let mut transform = (*node.properties.nodes.transform).clone();
+            transform.id = 18;
+            transform.state_mut().parent = Some(parent);
+            transform.state_mut().matrix = TranslationTransform(4.0, 6.0);
+            transform
         });
         node.paint_offset_translation = Some(translation.clone());
         node.properties.nodes.transform = translation;
@@ -602,12 +603,13 @@ mod tests {
         let mut node = PaintTreeNode::default();
         node.SetOwnedFragmentForTesting(&fragment);
         let parent = node.properties.nodes.transform.clone();
-        node.properties.nodes.transform = Arc::new(TransformPaintPropertyNode {
-            lifecycle: Default::default(),
-            id: 20,
-            parent: Some(parent),
-            matrix: TranslationTransform(0.0, 52.0),
-            ..(*node.properties.nodes.transform).clone()
+        node.properties.nodes.transform = Arc::new({
+            let mut transform = (*node.properties.nodes.transform).clone();
+            transform.lifecycle = Default::default();
+            transform.id = 20;
+            transform.state_mut().parent = Some(parent);
+            transform.state_mut().matrix = TranslationTransform(0.0, 52.0);
+            transform
         });
         let local_cull = PaintRect {
             x: 0.0,
@@ -658,10 +660,11 @@ mod tests {
         node.SetOwnedFragmentForTesting(&fragment);
         node.paint_offset = Offset { x: 3.0, y: 5.0 };
         let parent = node.contents_properties.nodes.transform.clone();
-        node.contents_properties.nodes.transform = Arc::new(TransformPaintPropertyNode {
-            id: 19,
-            parent: Some(parent),
-            ..(*node.contents_properties.nodes.transform).clone()
+        node.contents_properties.nodes.transform = Arc::new({
+            let mut transform = (*node.contents_properties.nodes.transform).clone();
+            transform.id = 19;
+            transform.state_mut().parent = Some(parent);
+            transform
         });
         node.self_cull_rect = Some(PaintRect {
             width: 5.0,

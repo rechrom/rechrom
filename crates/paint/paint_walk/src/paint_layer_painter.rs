@@ -288,9 +288,9 @@ fn CullAdmission(
 fn PaintGatedFragment(object: PaintObject<'_, '_>, paint_info: &PaintInfo<'_, '_>, admitted: bool) {
     let painters = paint_info.Painters();
     if admitted {
-        (painters.paint_box_fragment_admitted)(object, paint_info);
+        painters.Box().PaintBoxFragmentAdmitted(object, paint_info);
     } else {
-        (painters.paint_box_fragment)(object, paint_info);
+        painters.Box().PaintBoxFragment(object, paint_info);
     }
 }
 
@@ -403,7 +403,36 @@ fn PushOccurrences<'a>(
     }));
 }
 
-pub struct PaintLayerPainter<'a, 'c, 'o> {
+/// One recording root. The caller owns the controller and its cache. The
+/// implementation owns phase order, child layers and embedded frame traversal.
+// Kept: Blink FramePainter::Paint and special paints enter PaintLayerPainter::Paint.
+pub trait IPaintLayerPainter {
+    fn Paint(
+        &self,
+        root: PaintFragmentCursor<'_>,
+        context: &RefCell<PaintContext<'_>>,
+        frames: &dyn LocalFrameRoots,
+        flags: PaintFlags,
+    ) -> PaintResult;
+}
+
+/// The default instance is stateless. Each entry borrows the current Layout
+/// and PrePaint owners for just this walk, including nested SVG recordings.
+pub struct PaintLayerPainter;
+
+impl IPaintLayerPainter for PaintLayerPainter {
+    fn Paint(
+        &self,
+        root: PaintFragmentCursor<'_>,
+        context: &RefCell<PaintContext<'_>>,
+        frames: &dyn LocalFrameRoots,
+        flags: PaintFlags,
+    ) -> PaintResult {
+        LayerWalk::new(root, context, Some(frames), flags).Paint()
+    }
+}
+
+struct LayerWalk<'a, 'c, 'o> {
     /// The layer's first fragment (FirstFragment()): a PhysicalBoxFragment of
     /// `paint_layer_`'s LayoutObject, a frame's LayoutView, or an SVG
     /// resource subtree root; its sidecar and FragmentData resolved once for
@@ -429,14 +458,15 @@ pub struct PaintLayerPainter<'a, 'c, 'o> {
     previous_paint_result: Cell<PaintResult>,
 }
 
-impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
+impl<'a, 'c, 'o> LayerWalk<'a, 'c, 'o> {
     /// LocalFrameView::PaintTree / FramePainter::Paint: the painter of a
     /// frame's root layer (`root` is its LayoutView fragment), or of an SVG
     /// resource subtree root.
-    pub fn new(
+    fn new(
         root: PaintFragmentCursor<'a>,
         context: &'c RefCell<PaintContext<'o>>,
         frames: Option<&'a dyn LocalFrameRoots>,
+        paint_flags: PaintFlags,
     ) -> Self {
         Self {
             layer: ResolvedFragment::new(root),
@@ -444,15 +474,9 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
             paint_layer: root.OwnPaintLayer(),
             context,
             frames,
-            paint_flags: PaintFlag::kNoFlag,
+            paint_flags,
             previous_paint_result: Cell::new(PaintResult::kMayBeClippedByCullRect),
         }
-    }
-
-    /// PaintLayerPainter::Paint(context, paint_flags), source.cc:289-333.
-    pub fn WithFlags(mut self, flags: PaintFlags) -> Self {
-        self.paint_flags = flags;
-        self
     }
 
     /// PaintLayerPainter(*child): the painter of a child PaintLayer over its
@@ -462,7 +486,7 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
     /// block, not below the stacking context that lists it). None for a
     /// layer without a fragment. An atomic inline's box fragment shares the
     /// FragmentData of the FragmentItem PrePaint walked it through.
-    fn ChildPainter(&self, child: &'a PaintLayer) -> Option<PaintLayerPainter<'a, 'c, 'o>> {
+    fn ChildPainter(&self, child: &'a PaintLayer) -> Option<Self> {
         let mut fragments = self
             .layer
             .cursor
@@ -473,7 +497,7 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
         for fragment in fragments {
             PushOccurrences(&mut more_fragments, fragment, false);
         }
-        Some(PaintLayerPainter {
+        Some(Self {
             layer: ResolvedFragment::new(first),
             more_fragments,
             paint_layer: Some(child),
@@ -589,7 +613,7 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
     }
 
     /// PaintLayerPainter::Paint, paint_layer_painter.cc:287-596.
-    pub fn Paint(&self) -> PaintResult {
+    fn Paint(&self) -> PaintResult {
         self.context.borrow_mut().walk_metrics.layer_visits += 1;
         let object = self.LayerObject();
         // Source: core/paint/paint_layer_painter.cc:289-295,300-302.
@@ -749,7 +773,7 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
         if should_paint_content && !selection_drag_image_only {
             let info = self.PaintInfo(PaintPhase::kSelfBlockBackgroundOnly);
             self.ForEachFragment(DisplayItemIdType::kLayerChunk, |object| {
-                (self.Painters().paint_box_fragment)(object, &info);
+                self.Painters().Box().PaintBoxFragment(object, &info);
             });
         }
         if paints_children {
@@ -779,7 +803,7 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
             let info = self.PaintInfo(PaintPhase::kSelfOutlineOnly);
             self.ForEachFragment(DisplayItemIdType::kLayerChunk, |object| {
                 if object.paints_outline() {
-                    (self.Painters().paint_box_fragment)(object, &info);
+                    self.Painters().Box().PaintBoxFragment(object, &info);
                 }
             });
         }
@@ -810,7 +834,7 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
         if should_paint_content && object.applies_mask() {
             let info = self.PaintInfo(PaintPhase::kMask);
             self.ForEachFragment(DisplayItemIdType::kLayerChunk, |object| {
-                (self.Painters().paint_box_fragment)(object, &info);
+                self.Painters().Box().PaintBoxFragment(object, &info);
             });
         }
         result.Include(self.previous_paint_result.get());
@@ -935,22 +959,22 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
         let source_kind = fragment.paint.SourceKind();
         let painters = self.Painters();
         let svg = painters.SVG();
-        let svg_scope = svg.filter(|p| (p.owns_paint_scope_for_kind)(object, source_kind));
+        let svg_scope = svg.filter(|p| p.OwnsPaintScopeForKind(object, source_kind));
         if let Some(p) = svg_scope {
             if phase != PaintPhase::kForeground {
                 self.context.borrow_mut().walk_metrics.skipped_phase += 1;
                 return;
             }
-            if !(p.should_paint_for_kind)(object, source_kind, paint_info) {
+            if !p.ShouldPaintForKind(object, source_kind, paint_info) {
                 return;
             }
         }
-        let is_svg_container = svg.is_some_and(|p| (p.container_is_container_kind)(source_kind));
+        let is_svg_container = svg.is_some_and(|p| p.IsContainerKind(source_kind));
         if let Some(p) = svg {
-            if is_svg_container && !(p.container_should_paint_subtree)(object) {
+            if is_svg_container && !p.ShouldPaintContainerSubtree(object) {
                 return;
             }
-            if source_kind == layout::values::NodeKind::kSvgRoot && !(p.root_should_paint_subtree)(object, paint_info) {
+            if source_kind == layout::values::NodeKind::kSvgRoot && !p.ShouldPaintRootSubtree(object, paint_info) {
                 return;
             }
         }
@@ -964,7 +988,7 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
         // filtered-ink cull afterwards would discard the admitted SVG subtree.
         // Chromium: svg_container_painter.cc:36-90 versus
         // box_fragment_painter.cc:615-641.
-        if !is_svg_container && !(painters.should_paint_box_fragment)(object, paint_info) {
+        if !is_svg_container && !painters.Box().ShouldPaintBoxFragment(object, paint_info) {
             return;
         }
         // The recording entry below repeats ShouldPaint only when this gate
@@ -1002,9 +1026,9 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
                     object,
                     phase,
                 );
-            (painters.paint_box_fragment_before_children)(object, paint_info);
+            painters.Box().PaintBoxFragmentBeforeChildren(object, paint_info);
         } else {
-            (painters.paint_box_fragment_before_children)(object, paint_info);
+            painters.Box().PaintBoxFragmentBeforeChildren(object, paint_info);
         }
 
         // The children BoxFragmentPainter::PaintObject traverses: none while
@@ -1027,8 +1051,8 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
 
         let needs_reference_filter_chunk = phase == PaintPhase::kForeground
             && svg.is_some_and(|p| {
-                (is_svg_container && (p.container_needs_reference_filter_chunk)(object))
-                    || (p.needs_reference_filter_chunk_for_kind)(object, source_kind, paint_info)
+                (is_svg_container && p.ContainerNeedsReferenceFilterChunk(object))
+                    || p.NeedsReferenceFilterChunkForKind(object, source_kind, paint_info)
             });
         // BoxFragmentPainter::PaintObject enters ScopedBoxContentsPaintState
         // only for a box with children or items to traverse
@@ -1110,7 +1134,7 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
                 is_text || kind == FragmentKind::kLine || child_fragment.ViewIsInlineBox();
             if child_is_fragment_item
                 && *suppresses_fragment_items.get_or_insert_with(|| {
-                    (painters.suppresses_fragment_item_children)(object)
+                    painters.Box().SuppressesFragmentItemChildren(object)
                 })
             {
                 continue;
@@ -1120,7 +1144,7 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
             // its recursive ShouldPaintFragment maps the cull rect into that
             // property space before testing its ink overflow.
             if child_is_fragment_item
-                && !(painters.child_intersects_cull_rect)(child_object, &contents_paint_info)
+                && !painters.Box().ChildIntersectsCullRect(child_object, &contents_paint_info)
             {
                 continue;
             }
@@ -1160,22 +1184,21 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
                 && !(paint_info.GetPaintFlags() & PaintFlag::kPrivacyPreserving != 0
                     && cross_origin_to_parent)
             {
-                PaintLayerPainter::new(frame_root, self.context, self.frames)
-                    .WithFlags(paint_info.GetPaintFlags())
+                Self::new(frame_root, self.context, self.frames, paint_info.GetPaintFlags())
                     .Paint();
             }
         }
         drop(contents_paint_state);
-        (painters.paint_box_fragment_after_children)(object, paint_info);
+        painters.Box().PaintBoxFragmentAfterChildren(object, paint_info);
         // A text-combine box is no SVG object, so this never follows its
         // restored text-combine state.
         if let Some(p) = svg_scope.filter(|_| enter_node) {
             debug_assert_eq!(phase, PaintPhase::kForeground);
-            (p.finish_effects_after_contents)(object, self.context);
+            p.FinishEffectsAfterContents(object, self.context);
             if is_svg_container {
-                (p.container_paint_outline_after_effects)(object, self.context);
+                p.PaintContainerOutlineAfterEffects(object, self.context);
             } else {
-                (p.model_object_paint_outline)(object, self.context);
+                p.PaintModelObjectOutline(object, self.context);
             }
         }
     }
@@ -1311,7 +1334,7 @@ fn PaintSvgResourceSubtree(object: PaintObject<'_, 'static>, info: &PaintInfo<'_
     let cursor = object
         .SourceCursor()
         .expect("SVG resource subtree root has a resident fragment");
-    let painter = PaintLayerPainter::new(cursor, info.context, None).WithFlags(info.GetPaintFlags());
+    let painter = LayerWalk::new(cursor, info.context, None, info.GetPaintFlags());
     painter.PaintWithPhase(painter.LayerObject(), info);
 }
 
@@ -1322,7 +1345,6 @@ mod tests {
     use paint_input_types::{FragmentPaintRect, PaintResources};
     use paint_input_types::layout_input::{Offset, Size};
     use paint_artifact::geometry_mapper::TranslationTransform;
-    use paint_artifact::paint_property_tree::TransformPaintPropertyNode;
     use paint_artifact::{DisplayItem, PaintRecording};
     use std::sync::Arc;
 
@@ -1443,12 +1465,13 @@ mod tests {
         // residual FragmentData paint offset. The cull and resulting visual
         // rectangles therefore remain in this local property space.
         let translated = |parent: Arc<TransformPaintPropertyNode>, id| {
-            Arc::new(TransformPaintPropertyNode {
-                lifecycle: Default::default(),
-                id,
-                parent: Some(parent.clone()),
-                matrix: TranslationTransform(0.0, 52.0),
-                ..(*parent).clone()
+            Arc::new({
+                let mut transform = (*parent).clone();
+                transform.lifecycle = Default::default();
+                transform.id = id;
+                transform.state_mut().parent = Some(parent.clone());
+                transform.state_mut().matrix = TranslationTransform(0.0, 52.0);
+                transform
             })
         };
         layer.properties.nodes.transform =

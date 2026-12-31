@@ -8,7 +8,7 @@
 //! into `paint_artifact`.
 //!
 //! Like the Layout algorithm packages, the crate exposes only
-//! `registration::Register`, which the facade (`paint::CreatePainterRegistry`)
+//! `registration::Register`, which the facade (`paint::registry::Full`)
 //! calls once. Other families reach these painters, and FieldsetPainter
 //! reaches the box family's decoration steps, only through the
 //! `PainterRegistry`.

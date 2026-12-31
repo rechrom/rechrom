@@ -379,7 +379,7 @@ pub(crate) fn PaintCurrentLayout(
         .GetLayoutResult()
         .expect("Paint borrows the resident LayoutView result");
     let _svg_resources = engine.Pointer().SVGResourceQueryScope();
-    let mut paint_engine = paint::PaintEngine::new();
+    let mut paint_engine = paint::PaintEngine::default();
     paint_engine
         .Update(
             paint::PaintUpdateInput {

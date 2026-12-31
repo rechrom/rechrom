@@ -1,10 +1,6 @@
 //! Text-decoration line passes and retained display-item recording.
 //!
-//! Painter family: inline (core/paint/text_decoration_painter.cc). The pass
-//! protocol (`TextDecorationPainter`: Begin, PaintExceptLineThrough,
-//! PaintOnlyLineThrough) is `paint_painter_base::text_decoration_pass`,
-//! driven by the box family's text painter; each line pass reaches
-//! [`PaintTextDecorationLines`] through the PainterRegistry.
+//! TextFragmentPainter drives both passes through the local TextDecorationPainter.
 
 #![allow(non_snake_case)]
 
@@ -27,8 +23,8 @@ use paint_input_types::paint_input::SvgPaintComponent;
 use layout::result::{CurrentSpellingGrammarLineStyle, CurrentSpellingGrammarThickness};
 use crate::paint_object::PaintObject;
 
-use crate::paint_object::FragmentPaintOffset;
-use crate::box_painter_base::{IsVisible, TextPaintOrigin};
+use crate::box_painter_base::IsVisible;
+use crate::text_fragment_painter::TextPaintOrigin;
 use crate::decoration_line_painter::{
     Bounds as DecorationBounds, DecorationGeometry, DecorationLinePainter, StrokeStyle,
 };
@@ -54,7 +50,7 @@ impl<'n, 'f, 'c, 'o> std::ops::Deref for TextDecorationLines<'_, 'n, 'f, 'c, 'o>
     }
 }
 
-/// The PainterRegistry's `paint_text_decoration_lines`: the body of
+/// The body of
 /// TextDecorationPainter::PaintExceptLineThrough (`line_through` false,
 /// text_decoration_painter.cc:256-270) or PaintOnlyLineThrough (true,
 /// text_decoration_painter.cc:273-285).

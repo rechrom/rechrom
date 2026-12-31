@@ -66,14 +66,15 @@ impl PaintEngine {
         flags: PaintFlags,
         lifecycle: &dyn PaintLifecycleObserver,
     ) -> Option<DragImageRecording> {
-        let foreign_layers = &self.foreign_layers;
+        let foreign_layers = &self.document.foreign_layers;
         let painters = &self.painters;
-        let next_property_id = self.pre_paint.next_property_id;
+        let next_property_id = self.pre_paint.NextPropertyId();
+        let mut editing = Some(editing);
         self.pre_paint.WithSpecialPaint(
             layer_client_id,
             rect,
             layer_client_id != 0,
-            |layer, root, walk| {
+            &mut |layer, root, walk| {
                 let _trace = browser_tracing::span("paint", "Paint.RecordDragImage");
                 // LocalFrameView::PaintOutsideOfLifecycle, source.cc:4521-4530;
                 // pinned kPaintTimingIngnoreOutOfLifecyclePaints is enabled.
@@ -88,7 +89,10 @@ impl PaintEngine {
                 let layer_cursor = layer;
                 let mut output = PaintRecording::new_in(self.allocator.clone());
                 output.resources = source.DocumentResources().cloned();
-                let mut paint_context = PaintContext::WithEditing(&mut output, editing);
+                let mut paint_context = PaintContext::WithEditing(
+                    &mut output,
+                    editing.take().expect("single special recording"),
+                );
                 paint_context.BindForeignLayers(foreign_layers);
                 paint_context.BindPainterRegistry(painters);
                 // The documentElement's live `StyleRef().Opacity()`, reached
@@ -101,18 +105,10 @@ impl PaintEngine {
                 paint_context.SetNextPropertyId(next_property_id);
                 let context = RefCell::new(paint_context);
                 lifecycle.AdvanceTo(PaintLifecyclePhase::InPaint);
-                let frames: &dyn paint_walk::paint_layer_painter::LocalFrameRoots = walk;
-                paint_walk::paint_layer_painter::PaintLayerPainter::new(
-                    layer_cursor,
-                    &context,
-                    Some(frames),
-                )
-                .WithFlags(flags)
-                .Paint();
+                self.layer_painter.Paint(layer_cursor, &context, walk, flags);
                 context.borrow_mut().Finish();
                 drop(context);
                 lifecycle.AdvanceTo(PaintLifecyclePhase::PaintClean);
-                crate::paint_commit::FinalizeArtifact(&mut output);
                 // The first fragment's FragmentData: its PaintOffset is local to
                 // its LocalBorderBoxProperties transform (fragment_data.h:32-38),
                 // the space the recorded ops and the replay state share.

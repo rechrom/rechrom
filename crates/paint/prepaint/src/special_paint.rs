@@ -2,7 +2,7 @@
 //! A synchronous scope over the committed FragmentData owners, reached
 //! through the fragment cursor. Only the cull values changed by special
 //! painting are saved; no source/tree/style copy.
-use crate::cull_rect_updater::{CullRectUpdater, RetainedCullRect, ShouldUseInfiniteCullRect};
+use crate::cull_rect_updater::{ICullRectUpdater, RetainedCullRect};
 use crate::fragment_data::PrePaintFragmentData;
 use crate::pre_paint_tree_walk::PrePaintTreeWalk;
 use foundation::TrustedIdentityHashMap as HashMap;
@@ -53,6 +53,7 @@ struct Context {
 }
 
 struct OverriddenCullRectScope<'f> {
+    updater: &'f dyn ICullRectUpdater,
     original: Vec<OriginalCullRects>,
     /// The embedded LocalFrameViews' LayoutView by owner client: a frame's
     /// objects follow their owner's children, as in the PrePaint walk.
@@ -121,15 +122,10 @@ impl OverriddenCullRectScope<'_> {
         let can_contain_absolute = fragment.paint.PaintLayerCanContainAbsolutePositionObjects();
         let can_contain_fixed = fragment.paint.PaintLayerCanContainFixedPositionObjects();
         let record = data.WalkRecord();
-        let [has_filter_that_moves_pixels, has_perspective, has_active_transform_animation, has_non_composited_transform] =
-            record.cull_decision_inputs;
-        let infinite = ShouldUseInfiniteCullRect(
+        let infinite = self.updater.ShouldUseInfiniteCullRect(
             fragment,
             context.current.subtree_infinite,
-            has_filter_that_moves_pixels,
-            has_perspective,
-            has_active_transform_animation,
-            has_non_composited_transform,
+            record.cull_decision_inputs.into(),
             // PaintLayer::PreviousPaintResult (cull_rect_updater.cc:221-230),
             // which PaintLayerPainter writes; an object without a painting
             // layer keeps the conservative result.
@@ -173,12 +169,12 @@ impl OverriddenCullRectScope<'_> {
                 input = view_cull;
             }
 
-            CullRectUpdater::ComputeFragmentCullRect(input, None, root, parent, &local_state, 0.0).0
+            self.updater.MapCullRect(input, None, root, parent, &local_state, 0.0).0
         };
         let contents = if infinite.use_infinite {
             None
         } else {
-            CullRectUpdater::ComputeFragmentContentsCullRect(
+            self.updater.MapCullRect(
                 self_cull,
                 None,
                 root,
@@ -279,6 +275,7 @@ impl PrePaintTreeWalk {
             })
             .collect();
         let mut scope = OverriddenCullRectScope {
+            updater: self.cull_rect_updater.as_ref(),
             original: Vec::new(),
             frames: &frames,
         };

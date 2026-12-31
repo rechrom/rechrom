@@ -8,7 +8,7 @@
 //! infrastructure and record into `paint_artifact`.
 //!
 //! Like the Layout algorithm packages, the crate exposes only
-//! `registration::Register`, which the facade (`paint::CreatePainterRegistry`)
+//! `registration::Register`, which the facade (`paint::registry::Full`)
 //! calls once. BoxFragmentPainter reaches these painters only through the
 //! `PainterRegistry`.
 

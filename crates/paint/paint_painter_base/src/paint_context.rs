@@ -262,7 +262,7 @@ pub struct PaintContext<'o> {
     text_paint_aggregations: Vec<TextPaintAggregation>,
     paint_timing_root_properties: Option<PropertyTreeState>,
     /// The painter entry points the paint walk dispatches through, filled
-    /// once by the facade (`paint::CreatePainterRegistry`).
+    /// once by the facade (`paint::registry::Full`).
     painters: &'o PainterRegistry,
     /// The PaintEngine's FrameCaret effect node, lent for this recording.
     caret_effect: Option<&'o CaretEffectNode>,

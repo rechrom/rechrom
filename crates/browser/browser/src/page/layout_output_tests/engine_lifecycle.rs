@@ -310,7 +310,7 @@ fn injected_engines_drive_updates_after_navigation() {
         let document = Rc::new(DocumentEngine::new());
         let style = style::StyleEngine::new(&document.borrow());
         let layout = layout::LayoutEngine::new(&crate::CreateLayoutRegistry());
-        let paint = paint::PaintEngine::new();
+        let paint = paint::PaintEngine::default();
         let css = Rc::new(Calls::default());
         let geometry = Rc::new(Calls::default());
         let recording = Rc::new(Calls::default());

@@ -1,23 +1,20 @@
-//! The inline painter family's PainterRegistry entries.
-//!
-//! Same shape as the Layout algorithm packages'
-//! `registration::Register(&mut LayoutRegistry)`: the facade
-//! (`paint::CreatePainterRegistry`) calls `Register` once when it builds the
-//! PaintEngine. Each entry is the Blink entry point it names, unchanged.
-
-use paint_painter_base::PainterRegistry;
+//! Default implementation of the Inline painter family.
+#![allow(non_snake_case)]
 
 use crate::inline_box_fragment_painter::{InlineBoxFragmentPainter, LineBoxFragmentPainter};
-use crate::text_decoration_painter::PaintTextDecorationLines;
+use paint_painter_base::painter_registry::*;
 
-#[allow(non_snake_case)]
+pub struct InlinePainter;
+
+impl IInlinePainter for InlinePainter {
+    fn PaintInlineBoxFragment(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>) {
+        InlineBoxFragmentPainter::new(node, info.context).Paint(info)
+    }
+    fn PaintLineBoxFragment(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>) {
+        LineBoxFragmentPainter::new(node, info.context).Paint(info)
+    }
+}
+
 pub fn Register(registry: &mut PainterRegistry) {
-    // Inline painters (core/paint/inline_box_fragment_painter.cc,
-    // text_decoration_painter.cc) BoxFragmentPainter dispatches to.
-    registry.paint_inline_box_fragment =
-        |node, info| InlineBoxFragmentPainter::new(node, info.context).Paint(info);
-    registry.paint_line_box_fragment =
-        |node, info| LineBoxFragmentPainter::new(node, info.context).Paint(info);
-    registry.paint_text_decoration_lines = PaintTextDecorationLines;
-    registry.paint_composition_underline = crate::decoration_line_painter::PaintCompositionUnderline;
+    registry.inline = Some(Box::new(InlinePainter));
 }

@@ -232,8 +232,8 @@ fn document_image_mutation_retains_recording_and_targets_its_client() {
         recording_revision: 99,
         ..Default::default()
     });
-    let mut engine = PaintEngine::new();
-    engine.persistent_data.CommitNewDisplayItems(old.clone());
+    let mut engine = PaintEngine::default();
+    engine.document.persistent_data.CommitNewDisplayItems(old.clone());
     let next_record: Arc<dyn image_resource::DocumentPaintRecord> = Arc::new(2u8);
     let frame = Arc::new(DocumentImageFrame {
         animation_info: image_resource::PaintImageAnimationInfo::confirmed_static(),
@@ -281,8 +281,8 @@ fn document_image_mutation_retains_recording_and_targets_its_client() {
         .expect("the committed immutable revision subsumes its queued invalidation");
     assert!(subsumed.damaged_records.is_empty());
 }
-use crate::paint_layer_painter::PaintLayerPainter;
-use crate::pre_paint_tree_walk::{PaintFragmentSource, PrePaintTreeWalk};
+use crate::pre_paint_tree_walk::PaintFragmentSource;
+use crate::registry::{IPaintLayerPainter, IPrePaintEngine, PaintFlag, PaintLayerPainter, PrePaintEngine};
 use std::cell::RefCell;
 use std::collections::HashSet;
 pub fn FragmentClientRectsByNode(
@@ -367,7 +367,7 @@ pub struct LocalFrameViewPaintInput<'a> {
 }
 
 fn WalkPrePaint(
-    pre_paint: &mut PrePaintTreeWalk,
+    pre_paint: &mut dyn IPrePaintEngine,
     fragments: PaintFragmentSource<'_>,
     source_lease: layout::result::PaintFragmentLease,
 ) {
@@ -377,7 +377,7 @@ fn WalkPrePaint(
     fragments.Cursor().UpdateRootLayerDescendantDependentFlags();
     let mut trace = browser_tracing::span("prepaint", "PrePaint.Walk");
     pre_paint.Walk(fragments, source_lease);
-    let stats = pre_paint.stats;
+    let stats = pre_paint.Stats();
     trace.set("computed_nodes", stats.computed_nodes as f64);
     trace.set("skipped_subtrees", stats.skipped_subtrees as f64);
     trace.set("invalidation_nodes", stats.invalidation_nodes as f64);
@@ -510,7 +510,7 @@ fn OwnAnimatedPropertyStarts(
 }
 
 fn CollectCompositedAnimationPropertyUpdate(
-    pre_paint: &PrePaintTreeWalk,
+    pre_paint: &dyn IPrePaintEngine,
     root: layout::result::PaintFragmentCursor<'_>,
     targeted_nodes: &[u64],
 ) -> Option<CompositedAnimationPropertyUpdate> {
@@ -695,64 +695,23 @@ fn CollectCompositedAnimationPropertyUpdate(
     })
 }
 
-fn RecordPaint(
-    owner: &memory_allocator::MemoryAllocator,
-    pre_paint: &mut PrePaintTreeWalk,
-    fragments: PaintFragmentSource<'_>,
-    source_lease: layout::result::PaintFragmentLease,
-    editing: EditingPaintState,
-    previous: Option<Arc<PaintArtifact>>,
-    previous_subsequences: paint_artifact::SubsequencesData,
-    foreign_layers: &foundation::TrustedIdentityHashMap<u64, Arc<dyn ForeignLayer>>,
-    lifecycle: Option<&dyn PaintLifecycleObserver>,
-    prepared: Option<PreparedPrePaint>,
-    reuse_admissible: bool,
+fn RecordingResources(
+    pre_paint: &dyn IPrePaintEngine,
+    mut catalog_resources: Option<Arc<PaintResources>>,
     frame_resources: &mut FrameResourceOverride,
-    painters: &paint_painter_base::PainterRegistry,
-    layout_output: &layout::result::LayoutPaintOutput<'_>,
-    highlight: Option<&mut crate::link_highlight_impl::LinkHighlightImpl>,
-    caret_effect: &paint_painter_base::paint_context::CaretEffectNode,
-) -> (
-    Option<PaintRecording>,
-    paint_artifact::SubsequencesData,
-    crate::performance::PaintPerformanceSnapshot,
-) {
-    let mut trace = browser_tracing::span("paint", "Paint.RecordPaint");
-    ValidateReplayResources(fragments.Cursor().DocumentResources().map(|resources| &**resources));
-    if let Some(prepared) = prepared {
-        assert!(
-            prepared.source.PtrEq(&source_lease),
-            "Paint uses the exact prepared Layout result"
-        );
-    } else {
-        if let Some(lifecycle) = lifecycle {
-            lifecycle.AdvanceTo(PaintLifecyclePhase::InPrePaint);
-        }
-        WalkPrePaint(pre_paint, fragments, source_lease);
-        if let Some(lifecycle) = lifecycle {
-            lifecycle.SetIntersectionObservationState(pre_paint.IntersectionObservationState());
-            lifecycle.AdvanceTo(PaintLifecyclePhase::PrePaintClean);
-        }
-    }
-    if let Some(lifecycle) = lifecycle {
-        lifecycle.AdvanceTo(PaintLifecyclePhase::InPaint);
-    }
-    let mut output = PaintRecording::new_in(owner.clone());
-
-    output.compositor_viewport = pre_paint.ExportCompositorViewport(&fragments);
-    output.resources = fragments.Cursor().DocumentResources().cloned();
+) -> Option<Arc<PaintResources>> {
     // Same-Page LocalFrames record into this controller. Their immutable
     // resource identities therefore enter its single artifact catalog too;
     // encoded pixels, decoded frames and font bytes remain shared owners.
-    for view in pre_paint.LocalFrameViews() {
+    pre_paint.VisitLocalFrameViews(&mut |view| {
         let root = view.Root();
         let Some(resources) = root.DocumentResources() else {
-            continue;
+            return;
         };
         ValidateReplayResources(Some(resources));
-        if let Some(catalog) = output.resources.as_mut() {
+        if let Some(catalog) = catalog_resources.as_mut() {
             if Arc::ptr_eq(catalog, resources) {
-                continue;
+                return;
             }
             let catalog = Arc::make_mut(catalog);
             if !catalog.fonts.ptr_eq(&resources.fonts) {
@@ -803,23 +762,68 @@ fn RecordPaint(
                     .collect();
             }
         } else {
-            output.resources = Some(resources.clone());
+            catalog_resources = Some(resources.clone());
+        }
+    });
+    // Apply the LocalFrameView base background to the merged catalog.
+    frame_resources.Apply(catalog_resources)
+}
+
+/// LocalFrameView::PaintTree. Only a fresh recording consumes the previous
+/// subsequence index and replaces it together with the completed artifact.
+fn RecordPaint(
+    owner: &memory_allocator::MemoryAllocator,
+    pre_paint: &mut dyn IPrePaintEngine,
+    layer_painter: &dyn IPaintLayerPainter,
+    painters: &paint_painter_base::PainterRegistry,
+    state: &mut PaintDocument,
+    layout_output: &layout::result::LayoutPaintOutput<'_>,
+    editing: EditingPaintState,
+    lifecycle: Option<&dyn PaintLifecycleObserver>,
+    document: Option<canvas::CanvasDocumentIdentity>,
+    prepared: Option<PreparedPrePaint>,
+    reuse_admissible: bool,
+) -> crate::performance::PaintPerformanceSnapshot {
+    let fragments = PaintFragmentSource::FromCursor(layout_output.PaintCursor());
+    let source_lease = layout_output.PaintLease();
+    let mut trace = browser_tracing::span("paint", "Paint.RecordPaint");
+    ValidateReplayResources(fragments.Cursor().DocumentResources().map(|resources| &**resources));
+    if let Some(prepared) = prepared {
+        assert!(
+            prepared.source.PtrEq(&source_lease),
+            "Paint uses the exact prepared Layout result"
+        );
+    } else {
+        if let Some(lifecycle) = lifecycle {
+            lifecycle.AdvanceTo(PaintLifecyclePhase::InPrePaint);
+        }
+        WalkPrePaint(pre_paint, fragments, source_lease);
+        if let Some(lifecycle) = lifecycle {
+            lifecycle.SetIntersectionObservationState(pre_paint.IntersectionObservationState());
+            lifecycle.AdvanceTo(PaintLifecyclePhase::PrePaintClean);
         }
     }
-    // LocalFrameView's base background facts, which Paint owns
-    // (PaintMutation::SetBaseBackgroundColor), on the published catalog.
-    output.resources = frame_resources.Apply(output.resources.take());
+    if let Some(lifecycle) = lifecycle {
+        lifecycle.AdvanceTo(PaintLifecyclePhase::InPaint);
+    }
+    let compositor_viewport = pre_paint.ExportCompositorViewport(&fragments);
+    let resources = RecordingResources(
+        pre_paint,
+        fragments.Cursor().DocumentResources().cloned(),
+        &mut state.frame_resources,
+    );
+    let persistent = &mut state.persistent_data;
     // cpp: third_party/blink/renderer/core/frame/local_frame_view.cc:3183-3226
     //      LocalFrameView::PaintTree creates a PaintController and walks the
     //      paint tree only when the LayoutView layer
     //      SelfOrDescendantNeedsRepaint(); otherwise the persistent data keeps
     //      the previous PaintArtifact. Live property nodes already carry this
     //      PrePaint's values, so a property-only frame records nothing.
-    if previous.as_ref().is_some_and(|previous| {
+    if persistent.GetPaintArtifact().is_some_and(|previous| {
         reuse_admissible
             && !pre_paint.RootNeedsRepaint(fragments.Cursor())
-            && previous.compositor_viewport == output.compositor_viewport
-            && match (&previous.resources, &output.resources) {
+            && previous.compositor_viewport == compositor_viewport
+            && match (&previous.resources, &resources) {
                 (None, None) => true,
                 (Some(left), Some(right)) => Arc::ptr_eq(left, right),
                 _ => false,
@@ -827,20 +831,26 @@ fn RecordPaint(
     }) {
         trace.set("reused_artifact", 1.0);
         pre_paint.CommitWalk();
-        // No PaintController ran, so nothing is committed: the persistent
-        // data keeps the very same artifact object (`None` here), which is
-        // what RasterInvalidator's identity check relies on
-        // (raster_invalidator.cc:293-301) and what keeps the shared artifact
-        // free of any per-frame write.
-        return (
-            None,
-            previous_subsequences,
-            crate::performance::PaintPerformanceSnapshot {
-                prepaint: pre_paint.stats,
-                ..Default::default()
-            },
-        );
+        // RasterInvalidator relies on stable artifact identity (cc:293-301).
+        // Layerize needs a fresh header for changed live properties or canvas
+        // bindings. All recording buffers and the subsequence index stay put.
+        let epoch = paint_artifact::property_cell::PropertyChangeEpoch();
+        let current = persistent.GetPaintArtifactMut().expect("artifact admitted for reuse");
+        if state.published_property_epoch != epoch || current.canvas_document != document {
+            let mut header = PaintRecording::clone(&**current);
+            header.canvas_document = document;
+            *current = Arc::new(header);
+        }
+        state.published_property_epoch = epoch;
+        return crate::performance::PaintPerformanceSnapshot {
+            prepaint: *pre_paint.Stats(),
+            ..Default::default()
+        };
     }
+    let mut output = PaintRecording::new_in(owner.clone());
+    output.compositor_viewport = compositor_viewport;
+    output.resources = resources;
+    output.canvas_document = document;
     let caret_geometry = editing.caret.and_then(|state| {
         state
             .native
@@ -852,12 +862,12 @@ fn RecordPaint(
     let mut paint_context = PaintContext::WithEditingAndPersistentCache(
         &mut output,
         editing,
-        previous,
-        previous_subsequences,
+        persistent.GetPaintArtifact().cloned(),
+        persistent.TakeSubsequences(),
     );
-    paint_context.BindForeignLayers(foreign_layers);
+    paint_context.BindForeignLayers(&state.foreign_layers);
     paint_context.BindPainterRegistry(painters);
-    paint_context.BindCaretEffect(caret_effect);
+    paint_context.BindCaretEffect(&state.caret_effect);
     paint_context.drag_caret_local_rect = drag_caret_geometry;
     // The documentElement's exact computed opacity is the document-global
     // Paint Timing fact used by every nested PaintLayerPainter scope
@@ -880,7 +890,7 @@ fn RecordPaint(
     let context = RefCell::new(paint_context);
     context
         .borrow_mut()
-        .SetNextPropertyId(pre_paint.next_property_id);
+        .SetNextPropertyId(pre_paint.NextPropertyId());
     // S7.0 evidence: count this recording only (EmitS7PaintEvidence).
     paint_artifact::s7_evidence::Reset();
     {
@@ -895,9 +905,8 @@ fn RecordPaint(
             // FramePainter::Paint of the root LocalFrameView: its LayoutView
             // layer, the embedded same-Page frames through PrePaint's
             // LocalFrameViews.
-            let frames: &dyn crate::paint_layer_painter::LocalFrameRoots = &*pre_paint;
-            PaintLayerPainter::new(fragments.Cursor(), &context, Some(frames)).Paint();
-            if let Some(highlight) = highlight {
+            layer_painter.Paint(fragments.Cursor(), &context, &*pre_paint, PaintFlag::kNoFlag);
+            if let Some(highlight) = state.link_highlight.as_mut() {
                 highlight.Paint(layout_output, &context);
             }
         }
@@ -911,9 +920,9 @@ fn RecordPaint(
     }
     // FrameCaret::PaintCaret (frame_caret.cc:281-293): an updated caret
     // effect node needs a full PaintArtifactCompositor update.
-    if caret_effect.TakePaintArtifactCompositorNeedsUpdate() {
+    if state.caret_effect.TakePaintArtifactCompositorNeedsUpdate() {
         pre_paint
-            .property_node_store
+            .PropertyNodesMut()
             .SetPaintArtifactCompositorNeedsUpdate("caret_effect");
     }
     let subsequences = {
@@ -1021,16 +1030,16 @@ fn RecordPaint(
             ("max_items", chunk.max_items_per_chunk as f64),
         ],
     );
-    {
-        let _trace = browser_tracing::span("paint_commit", "PaintCommit.BuildMetadata");
-        crate::paint_commit::FinalizeArtifact(&mut output);
-    }
+    let artifact = crate::paint_commit::CommitArtifact(output);
     pre_paint.CommitWalk();
-    trace.set("items", output.items.len() as f64);
+    persistent.CommitNewDisplayItemsWithSubsequences(artifact, subsequences);
+    state.published_property_epoch = paint_artifact::property_cell::PropertyChangeEpoch();
+    state.repainted_since_commit = true;
+    trace.set("items", record.paint_ops as f64);
     trace.set("display_items", record.display_items as f64);
     trace.set("chunks", chunk.chunks as f64);
     if browser_tracing::profile_input() {
-        let stats = pre_paint.stats;
+        let stats = pre_paint.Stats();
         eprintln!(
             "prepaint-update computed_nodes={} skipped_subtrees={} post_walk={}",
             stats.computed_nodes,
@@ -1038,18 +1047,14 @@ fn RecordPaint(
             stats.post_walk
         );
     }
-    (
-        Some(output),
-        subsequences,
-        crate::performance::PaintPerformanceSnapshot {
-            prepaint: pre_paint.stats,
-            walk,
-            reuse,
-            record,
-            chunk,
-            commit: Default::default(),
-        },
-    )
+    crate::performance::PaintPerformanceSnapshot {
+        prepaint: *pre_paint.Stats(),
+        walk,
+        reuse,
+        record,
+        chunk,
+        commit: Default::default(),
+    }
 }
 
 /// Resident paint facade. PrePaint's property ownership directory and the
@@ -1059,7 +1064,16 @@ fn RecordPaint(
 /// owner or borrowed snapshot is retained.
 pub struct PaintEngine {
     allocator: memory_allocator::MemoryAllocator,
-    pre_paint: PrePaintTreeWalk,
+    pre_paint: Box<dyn IPrePaintEngine>,
+    layer_painter: Box<dyn IPaintLayerPainter>,
+    painters: crate::registry::PainterRegistry,
+    document: PaintDocument,
+}
+
+/// State that must be dropped on document replacement. Installed engines
+/// remain on PaintEngine and are borrowed across every recording.
+#[derive(Default)]
+struct PaintDocument {
     retained_scroll_state: Option<crate::scroll_paint_update::RetainedScrollPaintState>,
     retained_scroll_state_initialized: bool,
     persistent_data: PaintControllerPersistentData,
@@ -1107,9 +1121,6 @@ pub struct PaintEngine {
     /// (`PaintMutation::SetBaseBackgroundColor`) applied to the document
     /// resources each recording publishes.
     frame_resources: FrameResourceOverride,
-    /// The painter entry points (`CreatePainterRegistry`), filled once when
-    /// the engine is built and bound into every recording's PaintContext.
-    painters: crate::registry::PainterRegistry,
     /// FrameCaret::effect_, the caret's persistent effect node, lent to each
     /// recording (frame_caret.cc:67-72).
     caret_effect: paint_painter_base::paint_context::CaretEffectNode,
@@ -1225,53 +1236,39 @@ fn SameEditingPaintInputs(last: &EditingPaintState, editing: &EditingPaintState)
 
 impl Default for PaintEngine {
     fn default() -> Self {
-        Self::new_in(Default::default())
+        let allocator = memory_allocator::MemoryAllocator::default();
+        use crate::registry::pre_paint::{CullRectUpdater, PaintInvalidator, PaintPropertyTreeBuilder};
+        let pre_paint = Box::new(PrePaintEngine::new(
+            allocator.child("PrePaint"),
+            Box::new(PaintPropertyTreeBuilder),
+            Box::new(PaintInvalidator::default()),
+            Box::new(CullRectUpdater),
+        ));
+        Self::new(allocator, pre_paint, Box::new(PaintLayerPainter), crate::registry::Full())
     }
 }
 
 impl PaintEngine {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn new_in(allocator: memory_allocator::MemoryAllocator) -> Self {
-        Self::with_registry_in(allocator, crate::registry::Full())
-    }
-
-    /// Bind the selected families for the lifetime of the engine. Construct
-    /// directly so a restricted registry never references the full factory.
-    pub fn with_registry_in(
+    /// The selected engines live for the Page. No default painter is
+    /// referenced from this path, so a restricted host can omit a family.
+    pub fn new(
         allocator: memory_allocator::MemoryAllocator,
+        pre_paint: Box<dyn IPrePaintEngine>,
+        layer_painter: Box<dyn IPaintLayerPainter>,
         painters: crate::registry::PainterRegistry,
     ) -> Self {
         Self {
-            pre_paint: PrePaintTreeWalk::new_in(allocator.child("PrePaint")),
             allocator,
+            pre_paint,
+            layer_painter,
             painters,
-            retained_scroll_state: None,
-            retained_scroll_state_initialized: false,
-            persistent_data: Default::default(),
-            performance: Default::default(),
-            animation_targeted_nodes: Vec::new(),
-            foreign_layers: Default::default(),
-            changed_foreign_layers: Vec::new(),
-            link_highlight: None,
-            link_highlight_changed: false,
-            recorded_since_commit: false,
-            repainted_since_commit: false,
-            published_property_epoch: 0,
-            last_editing: None,
-            retained_pre_paint: None,
-            pending_updates_executed: false,
-            scroll_offset_changed: false,
-            compositor_scrollers: Vec::new(),
-            frame_resources: Default::default(),
-            caret_effect: Default::default(),
+            document: PaintDocument::default(),
         }
     }
 
     pub fn ResetForDocument(&mut self) {
-        *self = Self::with_registry_in(self.allocator.clone(), self.painters);
+        self.document = PaintDocument::default();
+        self.pre_paint.ResetForDocument(self.allocator.child("PrePaint"));
     }
 
     fn PaintInternal(
@@ -1283,95 +1280,51 @@ impl PaintEngine {
         prepared: Option<PreparedPrePaint>,
     ) {
         let _trace = browser_tracing::span("paint", "PaintEngine.Paint");
-        let layout_result = PaintFragmentSource::FromCursor(layout_output.PaintCursor());
-        let source_lease = layout_output.PaintLease();
-        let previous = self.persistent_data.GetPaintArtifact().cloned();
-        let previous_subsequences = self.persistent_data.TakeSubsequences();
         // Inputs that reach the recording without a PaintLayer repaint bit:
         // the editing state, foreign layer bindings and embedded frames.
         // A second recording before the commit (the Until::PaintRecorded
         // document-image container re-recording) always records.
-        let reuse_admissible = !self.link_highlight_changed
-            && self.changed_foreign_layers.is_empty()
-            && !self.recorded_since_commit
+        let reuse_admissible = !self.document.link_highlight_changed
+            && self.document.changed_foreign_layers.is_empty()
+            && !self.document.recorded_since_commit
             && !self.pre_paint.HasLocalFrameViews()
             && self
-                .last_editing
+                .document.last_editing
                 .as_ref()
                 .is_some_and(|last| SameEditingPaintInputs(last, &editing));
-        self.last_editing = Some(editing.clone());
-        self.link_highlight_changed = false;
-        for node_id in self.changed_foreign_layers.drain(..) {
+        self.document.last_editing = Some(editing.clone());
+        self.document.link_highlight_changed = false;
+        for node_id in self.document.changed_foreign_layers.drain(..) {
             layout_output.SetPaintingLayerNeedsRepaint(node_id);
         }
-        self.recorded_since_commit = true;
-        let (result, subsequences, performance) = RecordPaint(
+        self.document.recorded_since_commit = true;
+        let performance = RecordPaint(
             &self.allocator,
-            &mut self.pre_paint,
-            layout_result,
-            source_lease,
+            self.pre_paint.as_mut(),
+            self.layer_painter.as_ref(),
+            &self.painters,
+            &mut self.document,
+            layout_output,
             editing,
-            previous,
-            previous_subsequences,
-            &self.foreign_layers,
             lifecycle,
+            document,
             prepared,
             reuse_admissible,
-            &mut self.frame_resources,
-            &self.painters,
-            layout_output,
-            self.link_highlight.as_mut(),
-            &self.caret_effect,
         );
         // This recording consumed every PrePaint walk so far; the retained
         // scroll path may again trust the live dirty bits against it.
         self.pre_paint.MarkPrePaintRecorded();
         // The retained scroll coverage was captured from FragmentData values
         // a visited object may have replaced.
-        if self.pre_paint.stats.post_walk
-            || self.pre_paint.stats.computed_nodes != 0
-            || self.retained_scroll_state.is_none()
+        let stats = self.pre_paint.Stats();
+        if stats.post_walk
+            || stats.computed_nodes != 0
+            || self.document.retained_scroll_state.is_none()
         {
-            self.retained_scroll_state = None;
-            self.retained_scroll_state_initialized = false;
+            self.document.retained_scroll_state = None;
+            self.document.retained_scroll_state_initialized = false;
         }
-        self.performance = performance;
-        let property_epoch = paint_artifact::property_cell::PropertyChangeEpoch();
-        let property_values_changed =
-            std::mem::replace(&mut self.published_property_epoch, property_epoch) != property_epoch;
-        let artifact = match result {
-            // PaintController::CommitNewDisplayItems: a new artifact object
-            // replaces the current one (paint_controller.cc:84-91,823-848);
-            // its clients are validated by the next commit (CommitPaint).
-            Some(mut recording) => {
-                recording.canvas_document = document;
-                self.repainted_since_commit = true;
-                crate::paint_commit::CommitArtifact(recording)
-            }
-            // LocalFrameView::PaintTree without a repaint keeps the current
-            // artifact object (local_frame_view.cc:3185-3227), and nothing
-            // is written into it. Chromium's PrePaint pushes changed live
-            // property values to PAC directly; here they reach Layerize with
-            // the next artifact push, which Page skips for an artifact object
-            // it already pushed. So when live property values changed since
-            // this object was published, republish the same recording under
-            // a new header: a shallow clone sharing every recording Arc
-            // (items, display items, chunks, resources), never a chunk copy.
-            None => {
-                let current = self
-                    .persistent_data
-                    .GetPaintArtifactMut()
-                    .expect("artifact reuse requires a current artifact");
-                if property_values_changed || current.canvas_document != document {
-                    let mut header = PaintRecording::clone(&**current);
-                    header.canvas_document = document;
-                    *current = Arc::new(header);
-                }
-                current.clone()
-            }
-        };
-        self.persistent_data
-            .CommitNewDisplayItemsWithSubsequences(artifact, subsequences);
+        self.document.performance = performance;
         if let Some(lifecycle) = lifecycle {
             lifecycle.AdvanceTo(PaintLifecyclePhase::PaintClean);
         }
@@ -1478,7 +1431,7 @@ impl PaintEngine {
     /// paint_controller.h:85-99), as LocalFrameView reads it
     /// (local_frame_view.cc:4399-4406).
     pub fn Artifact(&self) -> Option<&Arc<PaintArtifact>> {
-        self.persistent_data.GetPaintArtifact()
+        self.document.persistent_data.GetPaintArtifact()
     }
 
     /// Interaction's borrowed hit-test view of the live PrePaint state.
@@ -1529,11 +1482,11 @@ impl PaintEngine {
     }
 
     pub fn GetPrePaintUpdateStats(&self) -> crate::pre_paint_tree_walk::PrePaintUpdateStats {
-        self.pre_paint.stats
+        *self.pre_paint.Stats()
     }
 
     pub fn GetPerformanceSnapshot(&self) -> crate::performance::PaintPerformanceSnapshot {
-        self.performance
+        self.document.performance
     }
 
     /// LocalFrameView's pending deferred transform/opacity set
@@ -1541,7 +1494,7 @@ impl PaintEngine {
     /// scheduled through `PaintMutation::ScheduleDeferredPropertyUpdates` and
     /// executed by the rendering Update (`Until::PaintRecorded`).
     pub fn AnimationTargetedNodes(&self) -> &[u64] {
-        &self.animation_targeted_nodes
+        &self.document.animation_targeted_nodes
     }
 
     /// The compositor element ids the committed PrePaint published for the
@@ -1604,11 +1557,11 @@ impl PaintEngine {
         // stopped after ExecuteAllPendingUpdates, on the same Layout lease,
         // may continue its PrePaint; any other call discards it.
         let retained = self
-            .retained_pre_paint
+            .document.retained_pre_paint
             .take()
             .filter(|prepared| prepared.source.PtrEq(&layout.PaintLease()));
-        let scroll_offset_changed = std::mem::take(&mut self.scroll_offset_changed);
-        let compositor_scrollers = std::mem::take(&mut self.compositor_scrollers);
+        let scroll_offset_changed = std::mem::take(&mut self.document.scroll_offset_changed);
+        let compositor_scrollers = std::mem::take(&mut self.document.compositor_scrollers);
         match until {
             Until::PrePaint => {
                 // A read barrier: the walk is not retained for a Paint.
@@ -1631,7 +1584,7 @@ impl PaintEngine {
             Until::Paint => {
                 // A recording held open by Update(Until::PaintRecorded) only
                 // commits; otherwise run PrePaint and PaintTree first.
-                let painted = self.recorded_since_commit
+                let painted = self.document.recorded_since_commit
                     || self.RunPaintLifecyclePhase(
                         layout,
                         frames,
@@ -1660,9 +1613,9 @@ impl PaintEngine {
     /// LocalFrameView takes part (the direct update covers the root frame's
     /// nodes only).
     fn ShouldExecutePendingUpdates(&self, frames: Option<&[LocalFrameViewPaintInput<'_>]>) -> bool {
-        !self.animation_targeted_nodes.is_empty()
-            && !self.pending_updates_executed
-            && self.persistent_data.GetPaintArtifact().is_some()
+        !self.document.animation_targeted_nodes.is_empty()
+            && !self.document.pending_updates_executed
+            && self.document.persistent_data.GetPaintArtifact().is_some()
             && frames.is_none_or(|views| views.is_empty())
     }
 
@@ -1769,7 +1722,7 @@ impl PaintEngine {
         let prepared = if retained.is_some() {
             retained
         } else if holds_cycle && self.ShouldExecutePendingUpdates(frames) {
-            self.pending_updates_executed = true;
+            self.document.pending_updates_executed = true;
             // No child view takes part (ShouldExecutePendingUpdates); the
             // phase publishes and advances none.
             let prepared = self.RunPrePaintLifecyclePhase(layout, None, lifecycle, true, result);
@@ -1777,7 +1730,7 @@ impl PaintEngine {
                 // PaintArtifactCompositor::DirectlyUpdate* belongs to the
                 // embedder: stop before recording and keep the walk (if one
                 // ran) for the Update that continues this rendering update.
-                self.retained_pre_paint = prepared;
+                self.document.retained_pre_paint = prepared;
                 return false;
             }
             match (prepared, frames) {
@@ -1836,7 +1789,7 @@ impl PaintEngine {
             lifecycle.AdvanceTo(PaintLifecyclePhase::InPrePaint);
         }
         WalkPrePaint(
-            &mut self.pre_paint,
+            self.pre_paint.as_mut(),
             PaintFragmentSource::FromCursor(layout.PaintCursor()),
             layout.PaintLease(),
         );
@@ -1873,7 +1826,7 @@ impl PaintEngine {
         }
         if let Some(update) = self
             .pre_paint
-            .DirectlyUpdateCompositedAnimationProperties(&self.animation_targeted_nodes)
+            .DirectlyUpdateCompositedAnimationProperties(&self.document.animation_targeted_nodes)
         {
             if let Some(lifecycle) = lifecycle {
                 lifecycle.AdvanceTo(PaintLifecyclePhase::PrePaintClean);
@@ -1888,14 +1841,14 @@ impl PaintEngine {
             );
         }
         WalkPrePaint(
-            &mut self.pre_paint,
+            self.pre_paint.as_mut(),
             PaintFragmentSource::FromCursor(layout.PaintCursor()),
             layout.PaintLease(),
         );
         let update = CollectCompositedAnimationPropertyUpdate(
-            &self.pre_paint,
+            self.pre_paint.as_ref(),
             layout.PaintCursor(),
-            &self.animation_targeted_nodes,
+            &self.document.animation_targeted_nodes,
         );
         self.pre_paint.CommitWalk();
         if let Some(lifecycle) = lifecycle {
@@ -1925,7 +1878,7 @@ impl PaintEngine {
     > {
         let mut trace = browser_tracing::span("paint", "PaintEngine.TryUpdateScrollProperties");
         trace.set("records_reused", 0.0);
-        let Some(artifact) = self.persistent_data.GetPaintArtifactMut() else {
+        let Some(artifact) = self.document.persistent_data.GetPaintArtifactMut() else {
             return Err(crate::scroll_paint_update::ScrollPaintInvalidation::MissingCoverage);
         };
         trace.set("artifact_strong_count", Arc::strong_count(artifact) as f64);
@@ -1935,17 +1888,18 @@ impl PaintEngine {
         let result = crate::scroll_paint_update::TryUpdateScrollPropertiesWithPrePaint(
             PaintFragmentSource::FromCursor(layout_output.PaintCursor()),
             Arc::make_mut(artifact),
-            &mut self.pre_paint,
-            &mut self.retained_scroll_state,
-            &mut self.retained_scroll_state_initialized,
+            self.pre_paint.as_mut(),
+            &mut self.document.retained_scroll_state,
+            &mut self.document.retained_scroll_state_initialized,
             &self.painters,
         );
         trace.set("records_reused", result.is_ok() as u8 as f64);
         if result.is_ok() {
-            let generation = self.pre_paint.property_node_store.CompositorUpdateGeneration();
-            let cause = self.pre_paint.property_node_store.CompositorUpdateCause();
+            let properties = self.pre_paint.PropertyNodes();
+            let generation = properties.CompositorUpdateGeneration();
+            let cause = properties.CompositorUpdateCause();
             if let Some(artifact) = self
-                .persistent_data
+                .document.persistent_data
                 .GetPaintArtifactMut()
                 .filter(|artifact| artifact.property_tree_update_generation != generation)
             {
@@ -1986,22 +1940,23 @@ impl PaintEngine {
     > {
         let mut trace = browser_tracing::span("paint", "PaintEngine.DirectlyUpdateCompositorScrollOffsets");
         trace.set("scrollers", scrollers.len() as f64);
-        if self.persistent_data.GetPaintArtifact().is_none() {
+        if self.document.persistent_data.GetPaintArtifact().is_none() {
             trace.set("updated", 0.0);
             return Err(crate::scroll_paint_update::ScrollPaintInvalidation::MissingCoverage);
         }
         let result = crate::scroll_paint_update::DirectlyUpdateCompositorScrollTranslations(
             layout_output,
             scrollers,
-            &mut self.pre_paint,
+            self.pre_paint.as_mut(),
         );
         trace.set("updated", result.is_ok() as u8 as f64);
         trace.set("records_reused", result.is_ok() as u8 as f64);
         if result.is_ok() {
-            let generation = self.pre_paint.property_node_store.CompositorUpdateGeneration();
-            let cause = self.pre_paint.property_node_store.CompositorUpdateCause();
+            let properties = self.pre_paint.PropertyNodes();
+            let generation = properties.CompositorUpdateGeneration();
+            let cause = properties.CompositorUpdateCause();
             if let Some(artifact) = self
-                .persistent_data
+                .document.persistent_data
                 .GetPaintArtifactMut()
                 .filter(|artifact| artifact.property_tree_update_generation != generation)
             {
@@ -2026,13 +1981,14 @@ impl PaintEngine {
         frames: Option<&[LocalFrameViewPaintInput<'_>]>,
     ) -> PaintOutput {
         let mut trace = browser_tracing::span("paint_commit", "PaintCommit.Publish");
-        self.recorded_since_commit = false;
-        self.pending_updates_executed = false;
-        let repainted = std::mem::take(&mut self.repainted_since_commit);
-        let generation = self.pre_paint.property_node_store.CompositorUpdateGeneration();
-        let cause = self.pre_paint.property_node_store.CompositorUpdateCause();
+        self.document.recorded_since_commit = false;
+        self.document.pending_updates_executed = false;
+        let repainted = std::mem::take(&mut self.document.repainted_since_commit);
+        let properties = self.pre_paint.PropertyNodes();
+        let generation = properties.CompositorUpdateGeneration();
+        let cause = properties.CompositorUpdateCause();
         let current = self
-            .persistent_data
+            .document.persistent_data
             .GetPaintArtifactMut()
             .expect("Paint must complete before commit");
         // Source: paint_controller.cc:127-143. Only the PaintController cycle
@@ -2062,7 +2018,7 @@ impl PaintEngine {
             std::collections::HashSet::new()
         };
         let recording_revision = current.recording_revision;
-        self.performance.commit = crate::paint_commit::PaintCommitMetrics {
+        self.document.performance.commit = crate::paint_commit::PaintCommitMetrics {
             clients: clients.len(),
             recording_revision,
         };
@@ -2079,13 +2035,13 @@ impl PaintEngine {
         // which LocalFrameView::PaintTree then clears of repaint flags.
         let unresolved = self.pre_paint.ValidateLiveClientsForCommittedPaint(&clients);
         trace.set("unresolved_clients", unresolved.len() as f64);
-        self.pre_paint.CommitClients(clients.iter().copied());
+        self.pre_paint.CommitClients(&clients);
         layout.CommitPaintClients(&unresolved);
         for view in frames.unwrap_or_default() {
             view.layout.CommitPaintClients(&unresolved);
         }
         PaintOutput::new(
-            self.persistent_data
+            self.document.persistent_data
                 .GetPaintArtifact()
                 .expect("committed Paint result")
                 .clone(),
@@ -2126,7 +2082,7 @@ impl PaintEngine {
                 frame,
             } => {
                 let before = self
-                    .persistent_data
+                    .document.persistent_data
                     .GetPaintArtifact()
                     .and_then(|artifact| artifact.resources.as_ref())
                     .map(Arc::as_ptr);
@@ -2144,7 +2100,7 @@ impl PaintEngine {
                     return LifecycleInvalidation::PAINT;
                 }
                 let after = self
-                    .persistent_data
+                    .document.persistent_data
                     .GetPaintArtifact()
                     .and_then(|artifact| artifact.resources.as_ref())
                     .map(Arc::as_ptr);
@@ -2165,19 +2121,19 @@ impl PaintEngine {
                     paints_opaque,
                     clear,
                 });
-                if self.frame_resources.base_background == base {
+                if self.document.frame_resources.base_background == base {
                     return LifecycleInvalidation::NONE;
                 }
-                self.frame_resources.base_background = base;
-                self.frame_resources.merged = None;
+                self.document.frame_resources.base_background = base;
+                self.document.frame_resources.merged = None;
                 // The committed artifact's catalog takes the new facts in
                 // place (copy-on-write while Layerize retains it); the next
                 // recording publishes them with Layout's catalog.
-                let Some(artifact) = self.persistent_data.GetPaintArtifactMut() else {
+                let Some(artifact) = self.document.persistent_data.GetPaintArtifactMut() else {
                     return LifecycleInvalidation::PAINT;
                 };
                 let current = artifact.resources.clone();
-                match self.frame_resources.Apply(current.clone()) {
+                match self.document.frame_resources.Apply(current.clone()) {
                     Some(resources)
                         if !current
                             .as_ref()
@@ -2190,11 +2146,11 @@ impl PaintEngine {
                 }
             }
             PaintMutation::ScheduleDeferredPropertyUpdates { node_ids } => {
-                if node_ids.is_empty() && self.animation_targeted_nodes.is_empty() {
+                if node_ids.is_empty() && self.document.animation_targeted_nodes.is_empty() {
                     return LifecycleInvalidation::NONE;
                 }
-                self.animation_targeted_nodes = node_ids;
-                self.pending_updates_executed = false;
+                self.document.animation_targeted_nodes = node_ids;
+                self.document.pending_updates_executed = false;
                 // AddPending{Transform,Opacity}Update only schedules a frame
                 // (local_frame_view.cc:5461-5487); the pending set is executed
                 // in place by PrePaint (pre_paint_tree_walk.cc:109), so the
@@ -2202,38 +2158,38 @@ impl PaintEngine {
                 LifecycleInvalidation::VISUAL_UPDATE
             }
             PaintMutation::CancelDeferredPropertyUpdates => {
-                self.animation_targeted_nodes.clear();
-                self.pending_updates_executed = false;
+                self.document.animation_targeted_nodes.clear();
+                self.document.pending_updates_executed = false;
                 // The rendering update the set belonged to is over (or a
                 // full PrePaint supersedes it); nothing continues its walk.
-                self.retained_pre_paint = None;
+                self.document.retained_pre_paint = None;
                 LifecycleInvalidation::NONE
             }
             PaintMutation::SetTapHighlight(target) => {
-                self.link_highlight = target.map(crate::link_highlight_impl::LinkHighlightImpl::new);
-                self.link_highlight_changed = true;
-                self.pre_paint.property_node_store.SetPaintArtifactCompositorNeedsUpdate("link_highlight");
+                self.document.link_highlight = target.map(crate::link_highlight_impl::LinkHighlightImpl::new);
+                self.document.link_highlight_changed = true;
+                self.pre_paint.PropertyNodesMut().SetPaintArtifactCompositorNeedsUpdate("link_highlight");
                 LifecycleInvalidation::PAINT
             }
             PaintMutation::SetCaretVisibleIfActive { visible } => {
                 // FrameCaret::SetVisibleIfActive: effect_->Update with the
                 // new opacity, in place; the caller updates the composited
                 // value directly or falls back to a repaint.
-                self.caret_effect.SetVisibleIfActive(visible);
+                self.document.caret_effect.SetVisibleIfActive(visible);
                 LifecycleInvalidation::NONE
             }
             PaintMutation::SetPaintArtifactCompositorNeedsUpdate => {
                 // PaintArtifactCompositor::SetNeedsUpdate only: the caller
                 // schedules its own repaint.
                 self.pre_paint
-                    .property_node_store
+                    .PropertyNodesMut()
                     .SetPaintArtifactCompositorNeedsUpdate("frame_view");
                 LifecycleInvalidation::NONE
             }            PaintMutation::ScrollOffsetChanged => {
                 // PaintLayerScrollableArea::UpdateScrollOffset marks the
                 // scroll translation for update; the next Update applies it
                 // directly before any walk.
-                self.scroll_offset_changed = true;
+                self.document.scroll_offset_changed = true;
                 LifecycleInvalidation::PAINT
             }
             PaintMutation::CompositorScrollOffsetChanged { scrollers } => {
@@ -2243,12 +2199,12 @@ impl PaintEngine {
                 // Document already coalesced each batch by node. Move its
                 // allocation across the boundary. Only a second batch before
                 // Paint needs merging, keeping the first origin for each node.
-                if self.compositor_scrollers.is_empty() {
-                    self.compositor_scrollers = scrollers;
+                if self.document.compositor_scrollers.is_empty() {
+                    self.document.compositor_scrollers = scrollers;
                 } else {
                     for update in scrollers {
-                        if !self.compositor_scrollers.iter().any(|s| s.node_id == update.node_id) {
-                            self.compositor_scrollers.push(update);
+                        if !self.document.compositor_scrollers.iter().any(|s| s.node_id == update.node_id) {
+                            self.document.compositor_scrollers.push(update);
                         }
                     }
                 }
@@ -2286,7 +2242,7 @@ impl PaintEngine {
         &mut self,
         mutation: ResourceMutation,
     ) -> Option<crate::paint_commit::ResourceMutationResult> {
-        let artifact = self.persistent_data.GetPaintArtifactMut()?;
+        let artifact = self.document.persistent_data.GetPaintArtifactMut()?;
         let artifact = Arc::make_mut(artifact);
         artifact.ApplyResourceMutation(mutation)
     }
@@ -2297,13 +2253,13 @@ impl PaintEngine {
     /// Returns whether the node's layer identity changed.
     fn SetForeignLayer(&mut self, node_id: u64, layer: Option<Arc<dyn ForeignLayer>>) -> bool {
         let changed = if let Some(layer) = layer {
-            let previous = self.foreign_layers.insert(node_id, layer.clone());
+            let previous = self.document.foreign_layers.insert(node_id, layer.clone());
             !previous.is_some_and(|previous| Arc::ptr_eq(&previous, &layer))
         } else {
-            self.foreign_layers.remove(&node_id).is_some()
+            self.document.foreign_layers.remove(&node_id).is_some()
         };
         if changed {
-            self.changed_foreign_layers.push(node_id);
+            self.document.changed_foreign_layers.push(node_id);
         }
         changed
     }
@@ -2311,7 +2267,7 @@ impl PaintEngine {
     /// Publish actual EmbeddedContentView owners for the next cross-document
     /// walk. This never records a child artifact or changes child lifecycle.
     fn SetLocalFrameViews(&mut self, views: &[LocalFrameViewPaintInput<'_>]) {
-        self.pre_paint.SetLocalFrameViews(views.iter().map(|view| {
+        self.pre_paint.SetLocalFrameViews(&mut views.iter().map(|view| {
             prepaint::pre_paint_tree_walk::EmbeddedLocalFrameView::new(
                 view.owner,
                 view.layout,

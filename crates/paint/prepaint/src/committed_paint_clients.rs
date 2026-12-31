@@ -167,7 +167,7 @@ impl PrePaintTreeWalk {
         if carried.Ids() == ids {
             if let Some(token) = carried.token.as_ref() {
                 let token = Arc::as_ptr(token);
-                let directory = &self.committed_clients;
+                let directory = &self.document.committed_clients;
                 if ids.iter().all(|id| {
                     directory.occurrences.get(id).is_some_and(|entry| {
                         std::ptr::eq(entry.alive.as_ptr(), token) && entry.cursor.IsSameCursor(cursor)
@@ -184,7 +184,7 @@ impl PrePaintTreeWalk {
         let cursor = unsafe {
             std::mem::transmute::<PaintFragmentCursor<'_>, PaintFragmentCursor<'static>>(cursor)
         };
-        let directory = &mut self.committed_clients;
+        let directory = &mut self.document.committed_clients;
         for old in carried.Ids() {
             if !ids.contains(old)
                 && directory
@@ -217,7 +217,7 @@ impl PrePaintTreeWalk {
         trace.set("used_clients", clients.len() as f64);
         let mut unresolved = HashSet::new();
         for &id in clients {
-            let validated = self.committed_clients.Live(id).is_some_and(|cursor| {
+            let validated = self.document.committed_clients.Live(id).is_some_and(|cursor| {
                 cursor
                     .PaintDataOption()
                     .is_some_and(|fragment| fragment.paint.ValidateLiveClientForCommittedPaint(id))
@@ -232,6 +232,6 @@ impl PrePaintTreeWalk {
 
     /// The occurrence the directory resolves for a committed client id.
     pub(crate) fn CommittedClientOccurrence(&self, id: u64) -> Option<PaintFragmentCursor<'static>> {
-        self.committed_clients.Live(id)
+        self.document.committed_clients.Live(id)
     }
 }

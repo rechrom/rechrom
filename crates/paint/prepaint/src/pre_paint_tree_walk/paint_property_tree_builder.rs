@@ -65,6 +65,11 @@ fn StyleBackdropFilterOperations(
     layout_style_paint::style_paint_values::Filters(style, style.BackdropFilter())
 }
 
+// Source: paint_property_tree_builder.cc:4408-4414.
+pub(super) fn AppliesBackdropFilter(printing: bool, filters: &[PaintFilterOperation]) -> bool {
+    !printing && !filters.is_empty()
+}
+
 // Source: paint_property_tree_builder.cc UpdateEffect / CSSMaskPainter over
 // `StyleRef().MaskLayers()`; local SVG masks bind the document's
 // LayoutSVGResourceMasker (FragmentPaintData::MaskLayers).
@@ -104,19 +109,103 @@ pub(super) fn ObjectTypeMightNeedPaintProperties(fragment: &FragmentPaintData) -
 
 /// Transform context after UpdateForChildren. Without property nodes the
 /// inherited transform flattens and no new rendering context is established.
-struct ChildTransformContext {
-    scroll_origin: Option<Offset>,
-    rendering_context_id: u64,
-    should_flatten: bool,
-    can_inherit_backface: bool,
+pub struct ChildTransformContext {
+    pub scroll_origin: Option<Offset>,
+    pub rendering_context_id: u64,
+    pub should_flatten: bool,
+    pub can_inherit_backface: bool,
 }
 
-pub(super) struct PaintPropertyTreeBuilder<'a> {
+impl Default for ChildTransformContext {
+    fn default() -> Self {
+        Self {
+            scroll_origin: None,
+            rendering_context_id: 0,
+            should_flatten: true,
+            can_inherit_backface: true,
+        }
+    }
+}
+
+// Kept: Blink PaintPropertyTreeBuilder, supplied per PrePaint engine.
+pub trait IPaintPropertyTreeBuilder {
+    fn ResetForDocument(&mut self) {}
+    /// Clean and rebuilt visits must agree on which objects own property slots.
+    fn ObjectTypeMightNeedPaintProperties(&self, fragment: &FragmentPaintData) -> bool;
+    fn UpdatePaintProperties(&self, update: PaintPropertyUpdate<'_, '_>) -> ChildTransformContext;
+}
+
+pub struct PaintPropertyTreeBuilder;
+impl IPaintPropertyTreeBuilder for PaintPropertyTreeBuilder {
+    fn ObjectTypeMightNeedPaintProperties(&self, fragment: &FragmentPaintData) -> bool {
+        ObjectTypeMightNeedPaintProperties(fragment)
+    }
+
+    fn UpdatePaintProperties(&self, update: PaintPropertyUpdate<'_, '_>) -> ChildTransformContext {
+        update.writer.UpdatePaintProperties(
+            update.fragment, update.inherited, update.geometry, update.document_resources, update.node,
+        )
+    }
+}
+
+/// A single fragment visit. The writer keeps ownership of the Layout cursor,
+/// the live store and the slot change log. Neither the lease nor the scratch
+/// node can leave the visit through this interface.
+pub struct PaintPropertyUpdate<'visit, 'walk> {
+    pub fragment: &'visit FragmentPaintData,
+    pub geometry: &'visit FragmentGeometry,
+    pub document_resources: Option<&'visit Arc<PaintResources>>,
+    inherited: &'visit InheritedContext,
+    writer: &'visit mut FragmentPaintPropertyTreeBuilder<'walk>,
+    node: &'visit mut PaintTreeNode<'static>,
+}
+
+impl PaintPropertyUpdate<'_, '_> {
+    pub fn InheritedProperties(&self) -> &PropertyTreeState {
+        &self.inherited.properties
+    }
+
+    pub fn LocalBorderBoxProperties(&mut self) -> &mut PropertyTreeState {
+        &mut self.node.properties
+    }
+
+    pub fn ContentsProperties(&mut self) -> &mut PropertyTreeState {
+        &mut self.node.contents_properties
+    }
+
+    pub fn SetCullDecisionInputs(&mut self, inputs: crate::cull_rect_updater::CullRectDecisionInputs) {
+        self.node.cull_decision_inputs = inputs;
+    }
+
+    pub fn RegisterProperty(&mut self, role: PaintPropertyRole) -> u64 {
+        self.writer.walk.RegisterProperty(self.fragment, role)
+    }
+
+    pub fn UpdateTransformProperty(&mut self, node: TransformPaintPropertyNode) -> Arc<TransformPaintPropertyNode> {
+        self.writer.UpdateTransformProperty(node)
+    }
+
+    pub fn UpdateClipProperty(&mut self, node: ClipPaintPropertyNode) -> Arc<ClipPaintPropertyNode> {
+        self.writer.UpdateClipProperty(node)
+    }
+
+    pub fn UpdateEffectProperty(&mut self, node: EffectPaintPropertyNode) -> Arc<EffectPaintPropertyNode> {
+        self.writer.UpdateEffectProperty(node)
+    }
+
+    pub fn UpdateScrollProperty(&mut self, node: ScrollPaintPropertyNode) -> Arc<ScrollPaintPropertyNode> {
+        self.writer.UpdateScrollProperty(node)
+    }
+}
+
+pub(super) struct FragmentPaintPropertyTreeBuilder<'a> {
+    builder: &'a dyn IPaintPropertyTreeBuilder,
+    updater: &'a dyn ICullRectUpdater,
     /// The walk owns the ObjectPaintProperties slots this builder updates in
     /// place. The builder holds no property proof across a build: each read
     /// takes the shared proof for its expression and each slot `Update` the
     /// exclusive one (`PrePaintTreeWalk::Update*Property`).
-    walk: &'a mut PrePaintTreeWalk,
+    walk: &'a mut PrePaintDocument,
     previous_paint_result: paint_artifact::PaintResult,
     // The node's offset in its paint-tree parent from its source cursor;
     // fixtures without a cursor use their recorded offset.
@@ -141,10 +230,12 @@ pub(super) struct PaintPropertyTreeBuilder<'a> {
     mask_suppresses_opacity: bool,
 }
 
-impl<'a> PaintPropertyTreeBuilder<'a> {
+impl<'a> FragmentPaintPropertyTreeBuilder<'a> {
     pub(super) fn new(walk: &'a mut PrePaintTreeWalk) -> Self {
         Self {
-            walk,
+            builder: walk.property_builder.as_ref(),
+            updater: walk.cull_rect_updater.as_ref(),
+            walk: &mut walk.document,
             previous_paint_result: paint_artifact::PaintResult::kMayBeClippedByCullRect,
             link_offset: None,
             parent_paint_offset: None,
@@ -334,7 +425,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
         // the transform, effect and filter updates of this node.
         let _direct_reasons =
             crate::compositing_reason_finder::CompositingReasonFinder::DirectReasonsScope();
-        let can_have_properties = ObjectTypeMightNeedPaintProperties(fragment);
+        let can_have_properties = self.builder.ObjectTypeMightNeedPaintProperties(fragment);
         if can_have_properties {
             fragment
                 .paint
@@ -425,24 +516,22 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
         // UpdateForSelf (4220-4310). Text still updates paint offset and
         // participates in invalidation, but inherits the parent's nodes.
         let child_transform = if can_have_properties {
-            self.UpdatePaintProperties(fragment, &inherited, &geometry, document_resources, &mut node)
+            self.builder.UpdatePaintProperties(PaintPropertyUpdate {
+                writer: self,
+                fragment,
+                inherited: &inherited,
+                geometry: &geometry,
+                document_resources,
+                node: &mut node,
+            })
         } else {
             self.walk.stats.inherited_properties += 1;
-            ChildTransformContext {
-                scroll_origin: None,
-                rendering_context_id: 0,
-                should_flatten: true,
-                can_inherit_backface: true,
-            }
+            ChildTransformContext::default()
         };
-        let inputs = &node.cull_decision_inputs;
-        let infinite_cull = crate::cull_rect_updater::ShouldUseInfiniteCullRect(
+        let infinite_cull = self.updater.ShouldUseInfiniteCullRect(
             fragment,
             inherited.subtree_should_use_infinite_cull_rect,
-            inputs.has_filter_that_moves_pixels,
-            inputs.has_perspective,
-            inputs.has_active_transform_animation,
-            inputs.has_non_composited_transform,
+            node.cull_decision_inputs,
             self.previous_paint_result,
         );
         if infinite_cull.use_infinite || self.walk.IsUnclippedLayoutView(fragment) {
@@ -450,7 +539,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             node.self_cull_rect = None;
         } else {
             let expansion_ratio = crate::cull_rect_updater::ExpansionRatio(document_resources.map(|resources| &**resources));
-            let (self_cull_rect, self_expanded) = CullRectUpdater::ComputeFragmentCullRect(
+            let (self_cull_rect, self_expanded) = self.updater.MapCullRect(
                 parent_cull_rect,
                 old_self_cull_rect,
                 &self.walk.viewport_properties.nodes,
@@ -459,7 +548,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                 expansion_ratio,
             );
             node.self_cull_rect = self_cull_rect;
-            let (contents_cull_rect, contents_expanded) = CullRectUpdater::ComputeFragmentContentsCullRect(
+            let (contents_cull_rect, contents_expanded) = self.updater.MapCullRect(
                 node.self_cull_rect,
                 old_contents_cull_rect,
                 &self.walk.viewport_properties.nodes,
@@ -851,8 +940,10 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             // Source: paint_property_tree_builder.cc:4408-4414.
             // Printing does not establish a backdrop-filter effect even
             // though the computed style still retains the authored value.
-            node.applies_backdrop_filter = !fragment.GetLayoutObject().is_some_and(LayoutObject::IsPrintingForLayout)
-                && (!authored_backdrop_filters.is_empty() || backdrop_filter_has_reference);
+            node.applies_backdrop_filter = AppliesBackdropFilter(
+                fragment.GetLayoutObject().is_some_and(LayoutObject::IsPrintingForLayout),
+                &authored_backdrop_filters,
+            );
             if !authored_mask_images.is_empty() {
                 // Resolved at the LOCAL paint offset, the space
                 // CSSMaskPainter / SVGMaskPainter paint in under the mask's

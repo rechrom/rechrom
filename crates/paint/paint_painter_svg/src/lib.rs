@@ -10,7 +10,7 @@
 //! into `paint_artifact`.
 //!
 //! Like the Layout algorithm packages, the crate exposes only
-//! `registration::Register`, which the facade (`paint::CreatePainterRegistry`)
+//! `registration::Register`, which the facade (`paint::registry::Full`)
 //! calls once. The paint walk and other families reach these painters, and
 //! these painters reach the box family's SVG outline, only through the
 //! `PainterRegistry`.
@@ -70,3 +70,19 @@ mod svg_model_object_painter;
 mod svg_object_painter;
 mod svg_root_painter;
 mod svg_shape_painter;
+
+#[cfg(test)]
+fn reference_filter_style() -> *const layout_style::style::computed_style::ComputedStyle {
+    use foundation::{MakeGarbageCollected, Member};
+    use layout_style::style::{
+        computed_style::{ComputedStyle, ComputedStyleBuilder},
+        filter_operation::{FilterOperation, ReferenceFilterOperation},
+    };
+    let initial = unsafe { &*ComputedStyle::GetInitialStyleSingleton() };
+    let mut builder = ComputedStyleBuilder::from_style(initial);
+    let reference = MakeGarbageCollected(ReferenceFilterOperation::new("#filter".into()));
+    builder
+        .MutableFilterOperations()
+        .push(Member::from_ptr(reference.cast::<FilterOperation>()));
+    builder.TakeStyle()
+}

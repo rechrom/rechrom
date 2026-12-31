@@ -604,7 +604,7 @@ impl SVGImageDecoder {
             document,
             style_engine,
             engine: layout::LayoutEngine::new(&self.registry_),
-            paint_engine: paint::PaintEngine::new(),
+            paint_engine: paint::PaintEngine::default(),
             host_environment: Arc::clone(&self.host_environment_),
             environment: isolated_environment,
             root_node_id,

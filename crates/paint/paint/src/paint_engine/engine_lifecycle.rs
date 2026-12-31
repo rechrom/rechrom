@@ -125,7 +125,7 @@ impl PaintQueries for NativePaintEngine {
     fn CaretEffectNode(
         &self,
     ) -> Option<std::sync::Arc<paint_artifact::paint_property_tree::EffectPaintPropertyNode>> {
-        self.caret_effect.Node()
+        self.document.caret_effect.Node()
     }
     #[inline]
     fn ReverseResidentLayerOrder<'a>(

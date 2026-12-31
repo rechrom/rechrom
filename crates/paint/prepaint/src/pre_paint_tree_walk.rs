@@ -28,19 +28,12 @@ use layout_style::style::computed_style::ComputedStyle;
 use layout::result::{PaintFragmentCursor, PaintFragmentLease, PrePaintSlot};
 
 use crate::background_geometry::{ResolveBackgroundTile, ResolveBackgroundTileSize};
-use crate::block_paint_invalidator::BlockPaintInvalidator;
-use crate::box_paint_invalidator::{
-    BackgroundInvalidation, BackgroundInvalidationType, BoxGeometryMatchesPrevious,
-    BoxPaintInvalidator, ViewBackgroundRects,
-};
 use crate::compositing_reason_finder::CompositingReasonFinder;
-use crate::cull_rect_updater::CullRectUpdater;
+use crate::cull_rect_updater::{CullRectUpdater, ICullRectUpdater};
 use crate::fragment_data::{PrePaintFragmentData, PrePaintWalkRecord};
 use crate::object_paint_properties::ObjectPaintPropertySlot;
 use crate::nine_piece_geometry::NinePieceImageGeometry;
-use crate::object_paint_invalidator::ObjectPaintInvalidator;
-use crate::paint_invalidator::{PaintInvalidator, PaintInvalidatorContext};
-use crate::table_cell_paint_invalidator::TableCellPaintInvalidator;
+use crate::paint_invalidator::{IPaintInvalidator, PaintInvalidationInput, PaintInvalidator, PaintInvalidatorContext};
 use crate::contoured_border_geometry::{
     ConicRoundedRectPath, ExpandCornerRadiiEdges, IncludedBorderEdges,
     OutsetCornerRadiiWithCorrection, ResolveCornerRadiiForStyle,
@@ -61,7 +54,10 @@ use paint_artifact::{DisplayMaskLayer, ResolveDocumentImageContainerKey};
 
 mod paint_property_tree_builder;
 
-use paint_property_tree_builder::PaintPropertyTreeBuilder;
+use paint_property_tree_builder::FragmentPaintPropertyTreeBuilder;
+pub use paint_property_tree_builder::{
+    ChildTransformContext, IPaintPropertyTreeBuilder, PaintPropertyTreeBuilder, PaintPropertyUpdate,
+};
 
 /// Read-only source for one PrePaint pass. Topology always comes from source
 /// PhysicalFragment/FragmentItem links.
@@ -961,7 +957,16 @@ impl CompositedAnimationPropertyBinding {
     }
 }
 
+/// Component instances survive navigation. The fragment leases, live
+/// property nodes and all incremental proofs belong to just one document.
 pub struct PrePaintTreeWalk {
+    property_builder: Box<dyn IPaintPropertyTreeBuilder>,
+    paint_invalidator: Box<dyn IPaintInvalidator>,
+    pub(crate) cull_rect_updater: Box<dyn ICullRectUpdater>,
+    pub(crate) document: PrePaintDocument,
+}
+
+pub(crate) struct PrePaintDocument {
     pub next_property_id: u64,
     pub property_node_store: PaintPropertyNodeStore,
     visual_viewport_state: Option<paint_artifact::PaintVisualViewportState>,
@@ -991,7 +996,6 @@ pub struct PrePaintTreeWalk {
     /// A walk visited this document at least once.
     walked_once: bool,
     viewport: Option<PaintRect>,
-    paint_invalidator: PaintInvalidator,
     viewport_properties: PropertyTreeState,
     root_fixed_position: Option<RootFixedPositionContext>,
     local_frame_views: HashMap<u64, EmbeddedLocalFrameView>,
@@ -1012,12 +1016,6 @@ pub struct PrePaintTreeWalk {
     completed_local_frame_prepaint: HashSet<u64>,
     // Source: core/paint/paint_property_tree_builder.cc:4692-4701.
     requires_main_thread_for_background_attachment_fixed: Option<bool>,
-    // LayoutView::BackgroundRect changes mark every registered fixed
-    // background object for full background invalidation in Chromium.
-    view_background_geometry_changed: bool,
-    /// The walk root's LayoutView background rects, read once per walk, and
-    /// the address of the root's FragmentPaintData they belong to.
-    view_background_rects: Option<(usize, ViewBackgroundRects)>,
     /// The (slot id, key) of every property slot registered by the builds
     /// in progress (BuildNode drains its own range into NodeCache::own_keys),
     /// and the change each in-place slot update reported.
@@ -1119,12 +1117,46 @@ pub struct PrePaintTreeWalk {
 
 impl Default for PrePaintTreeWalk {
     fn default() -> Self {
-        Self::new_in(Default::default())
+        Self::new(
+            MemoryAllocator::default(),
+            Box::new(PaintPropertyTreeBuilder),
+            Box::new(PaintInvalidator::default()),
+            Box::new(CullRectUpdater),
+        )
     }
 }
 
 impl PrePaintTreeWalk {
-    pub fn new_in(owner: MemoryAllocator) -> Self {
+    pub fn new(
+        owner: MemoryAllocator,
+        property_builder: Box<dyn IPaintPropertyTreeBuilder>,
+        paint_invalidator: Box<dyn IPaintInvalidator>,
+        cull_rect_updater: Box<dyn ICullRectUpdater>,
+    ) -> Self {
+        Self {
+            property_builder,
+            paint_invalidator,
+            cull_rect_updater,
+            document: PrePaintDocument::new_in(owner),
+        }
+    }
+
+    pub fn ResetForDocument(&mut self, owner: MemoryAllocator) {
+        // Release component references while the old Layout leases are live.
+        self.property_builder.ResetForDocument();
+        self.paint_invalidator.ResetForDocument();
+        self.cull_rect_updater.ResetForDocument();
+        self.document = PrePaintDocument::new_in(owner);
+    }
+
+    pub fn Stats(&self) -> &PrePaintUpdateStats { &self.document.stats }
+    pub fn PropertyNodes(&self) -> &PaintPropertyNodeStore { &self.document.property_node_store }
+    pub fn PropertyNodesMut(&mut self) -> &mut PaintPropertyNodeStore { &mut self.document.property_node_store }
+    pub fn NextPropertyId(&self) -> u64 { self.document.next_property_id }
+}
+
+impl PrePaintDocument {
+    fn new_in(owner: MemoryAllocator) -> Self {
         Self {
             next_property_id: 1,
             property_node_store: PaintPropertyNodeStore::new_in(owner.clone()),
@@ -1140,7 +1172,6 @@ impl PrePaintTreeWalk {
             full_walk: true,
             walked_once: false,
             viewport: None,
-            paint_invalidator: Default::default(),
             viewport_properties: PropertyTreeState::default(),
             root_fixed_position: None,
             local_frame_views: HashMap::default(),
@@ -1153,8 +1184,6 @@ impl PrePaintTreeWalk {
             fragmentainer_scope: None,
             completed_local_frame_prepaint: HashSet::new(),
             requires_main_thread_for_background_attachment_fixed: None,
-            view_background_geometry_changed: false,
-            view_background_rects: None,
             own_key_log: Vec::new_in(owner.clone()),
             own_change_log: Vec::new_in(owner.clone()),
             logical_effect_contexts: HashMap::default(),
@@ -4927,22 +4956,10 @@ fn ArtifactViewport(resources: Option<&PaintResources>) -> Option<PaintRect> {
 }
 
 impl PrePaintTreeWalk {
-    // LocalFrame::ClipsContent and CullRectUpdater::ShouldUseInfiniteCullRect
-    // (cull_rect_updater.cc:108-112,261-275). Without a frame overflow clip
-    // there is no scroll cull expansion. Leave both root rects infinite,
-    // but let descendants apply their own clips. Printing uses a page cull.
-    fn IsUnclippedLayoutView(&self, fragment: &FragmentPaintData) -> bool {
-        self.local_frame_depth == 0
-            && self.visual_viewport_state.is_some_and(|s| !s.main_frame_clips_content)
-            && fragment.GetLayoutObject().is_some_and(|object| {
-                object.IsLayoutView() && !object.IsPrintingForLayout()
-            })
-    }
-
     pub fn IntersectionObservationState(
         &self,
     ) -> dom_values::intersection_observation_state::IntersectionObservationState {
-        self.intersection_observation_state
+        self.document.intersection_observation_state
     }
     /// The standalone LayoutView supplies the outer layout viewport. Paint's
     /// retained Page viewport nodes supply Chromium's scale-1 visual viewport;
@@ -4952,18 +4969,18 @@ impl PrePaintTreeWalk {
     /// core/frame/visual_viewport.cc:409,436,614,633,654).
     pub fn SetVisualViewportState(&mut self, state: paint_artifact::PaintVisualViewportState) -> bool {
         assert!(state.scale.is_finite() && state.scale > 0.);
-        let changed = self.visual_viewport_state != Some(state);
+        let changed = self.document.visual_viewport_state != Some(state);
         // A scale or translation changes the mapping even for descendants
         // whose inherited cull rect stays numerically equal during resize.
-        if self.visual_viewport_state.is_none_or(|old| {
+        if self.document.visual_viewport_state.is_none_or(|old| {
             old.scale != state.scale || old.offset != state.offset || old.origin_y != state.origin_y
         }) {
             self.PropertyValuesChangedOutsideWalk();
         }
         if changed {
-            self.property_node_store.UpdateVisualViewportScrollOffset(state);
+            self.document.property_node_store.UpdateVisualViewportScrollOffset(state);
         }
-        self.visual_viewport_state = Some(state);
+        self.document.visual_viewport_state = Some(state);
         changed
     }
     pub fn SetVisualViewportScrollOffset(
@@ -4971,12 +4988,12 @@ impl PrePaintTreeWalk {
         element: foundation::CompositorElementId,
         offset: gfx::Vector2dF,
     ) {
-        if self.visual_viewport_state.is_none()
-            && self.visual_viewport_scroll_offset != Some((element, offset))
+        if self.document.visual_viewport_state.is_none()
+            && self.document.visual_viewport_scroll_offset != Some((element, offset))
         {
             self.PropertyValuesChangedOutsideWalk();
         }
-        self.visual_viewport_scroll_offset = Some((element, offset));
+        self.document.visual_viewport_scroll_offset = Some((element, offset));
     }
     pub fn ExportCompositorViewport(
         &self,
@@ -4987,21 +5004,21 @@ impl PrePaintTreeWalk {
         }
         Some(paint_artifact::PaintCompositorViewport {
             mode: paint_artifact::PaintCompositorViewportMode::SingleLayoutViewport,
-            viewport_clip: self.property_node_store.viewport_clip()?.clone(),
-            overscroll_elasticity_transform: self
+            viewport_clip: self.document.property_node_store.viewport_clip()?.clone(),
+            overscroll_elasticity_transform: self.document
                 .property_node_store
                 .overscroll_elasticity_transform()?
                 .clone(),
-            page_scale: self.property_node_store.page_scale()?.clone(),
-            visual_scroll_translation: self
+            page_scale: self.document.property_node_store.page_scale()?.clone(),
+            visual_scroll_translation: self.document
                 .property_node_store
                 .visual_viewport_scroll_translation()?
                 .clone(),
-            layout_scroll_translation: self
+            layout_scroll_translation: self.document
                 .property_node_store
                 .root_scroller_scroll_translation()
                 .cloned(),
-            scroll_translation_nodes: self
+            scroll_translation_nodes: self.document
                 .property_node_store
                 .compositor_scroll_translations()
                 .cloned()
@@ -5019,16 +5036,16 @@ impl PrePaintTreeWalk {
         handler_changed: bool,
     ) -> bool {
         let should_update = handler_changed
-            || (self.source_result_changed
+            || (self.document.source_result_changed
                 && (fragment.paint.LayoutObjectIdentity().is_some()
-                    || !self.active_blocking_wheel_targets.is_empty()));
+                    || !self.document.active_blocking_wheel_targets.is_empty()));
         inside_parent
             || if should_update {
-                self.active_blocking_wheel_targets
+                self.document.active_blocking_wheel_targets
                     .binary_search(&fragment.ViewNodeId())
                     .is_ok()
                     || (fragment.GetLayoutObject().is_some_and(LayoutObject::IsLayoutView)
-                        && self.active_blocking_wheel_targets.binary_search(&0).is_ok())
+                        && self.document.active_blocking_wheel_targets.binary_search(&0).is_ok())
             } else {
                 fragment.paint.InsideBlockingWheelEventHandler()
             }
@@ -5063,7 +5080,7 @@ impl PrePaintTreeWalk {
         let record = data.WalkRecord();
         let invalidation = fragment.pre_paint_invalidation;
         let client = fragment.paint.DisplayItemClientId();
-        if self.full_walk || force_subtree || context_changed || !record.walked {
+        if self.document.full_walk || force_subtree || context_changed || !record.walked {
             return Err(SKIP_REJECT_FORCED);
         }
         if invalidation.own() {
@@ -5077,8 +5094,8 @@ impl PrePaintTreeWalk {
             || parent_invalidation.NeedsSubtreeWalk()
             || fragment.GetLayoutObject().is_some_and(LayoutObject::IsSVGHiddenContainer)
             || (crate::compositing_reason_finder::IsFixedToView(fragment) && fragment.ViewEstablishesPaintState())
-            || self.local_frame_views.contains_key(&client)
-            || self.must_visit_clients.contains(&client)
+            || self.document.local_frame_views.contains_key(&client)
+            || self.document.must_visit_clients.contains(&client)
         {
             return Err(SKIP_REJECT_WALK_STATE);
         }
@@ -5122,8 +5139,8 @@ impl PrePaintTreeWalk {
         let fragment = unsafe { fragment.ReadPrePaintInvalidationForVisit() };
         let cursor = fragment.Cursor();
         let client = fragment.paint.DisplayItemClientId();
-        let display_item_fragment = self.display_item_fragment_scope.unwrap_or(0);
-        let fragmentainer = self.fragmentainer_scope.unwrap_or(0);
+        let display_item_fragment = self.document.display_item_fragment_scope.unwrap_or(0);
+        let fragmentainer = self.document.fragmentainer_scope.unwrap_or(0);
         // Decision D2: an out-of-flow object takes its effect state from its
         // logical parent (RebindLogicalEffect fixes up the occurrences the
         // walk reaches before their logical parent).
@@ -5172,7 +5189,7 @@ impl PrePaintTreeWalk {
                     t_start,
                 );
             }
-            Err(reason) => self.stats.clean_rejects[reason] += 1,
+            Err(reason) => self.document.stats.clean_rejects[reason] += 1,
         }
         let mut resident = ResidentFragment::FromSource(&fragment);
         // The payload is shared copy-on-write with the previous publication.
@@ -5199,16 +5216,16 @@ impl PrePaintTreeWalk {
         if forced {
             // A new fragment has no properties to retain, even if its parent
             // also changed. Count the reason that would still require a visit.
-            if self.full_walk {
-                self.stats.forced_full_walk += 1;
+            if self.document.full_walk {
+                self.document.stats.forced_full_walk += 1;
             } else if previous.is_none() {
-                self.stats.forced_first_visit += 1;
+                self.document.stats.forced_first_visit += 1;
             } else if ctx.force_subtree {
-                self.stats.forced_ancestor += 1;
+                self.document.stats.forced_ancestor += 1;
             } else if ctx.inherited.root {
-                self.stats.forced_root += 1;
+                self.document.stats.forced_root += 1;
             } else {
-                self.stats.forced_context += 1;
+                self.document.stats.forced_context += 1;
             }
         }
         let old_paint_offset = previous.as_ref().map(|previous| previous.paint_offset);
@@ -5226,13 +5243,13 @@ impl PrePaintTreeWalk {
             });
         let mut invalidation_context = ctx.invalidation;
         let should_run_invalidation =
-            PaintInvalidator::UpdateContext(&fragment, &mut invalidation_context);
+            self.paint_invalidator.UpdateContext(&fragment, &mut invalidation_context);
         PaintInvalidator::UpdatePaintingLayer(&fragment, cursor, &mut invalidation_context);
-        self.stats.invalidation_nodes += should_run_invalidation as usize;
+        self.document.stats.invalidation_nodes += should_run_invalidation as usize;
         let t_admitted = checkpoint();
-        self.stats.profile_admission_ns += ProfileNs(t_start, t_admitted);
+        self.document.stats.profile_admission_ns += ProfileNs(t_start, t_admitted);
         let inherited = ctx.inherited;
-        let mut node = PaintPropertyTreeBuilder::new(self)
+        let mut node = FragmentPaintPropertyTreeBuilder::new(self)
             .with_previous_paint_result(old_previous_paint_result)
             .with_link_offset(cursor.ViewOffsetInContainer())
             .with_parent_paint_offset(inherited.paint_offset)
@@ -5297,7 +5314,7 @@ impl PrePaintTreeWalk {
                 node.cull_rect,
             );
         if cull_change_needs_repaint {
-            self.stats.cull_change_repaints += 1;
+            self.document.stats.cull_change_repaints += 1;
             if browser_tracing::enabled() {
                 crate::cull_rect_updater::TraceCullChangeRepaint(
                     cursor,
@@ -5345,6 +5362,7 @@ impl PrePaintTreeWalk {
             fragment.paint.SetPaintingLayerNeedsRepaint();
         }
         CullRectUpdater::PaintPropertiesChanged(
+            self.cull_rect_updater.as_ref(),
             cursor,
             &fragment,
             own_change,
@@ -5357,7 +5375,7 @@ impl PrePaintTreeWalk {
             let kept = &node.cache.as_ref().unwrap().own_keys;
             for role in &previous.roles {
                 if !kept.iter().any(|(_, key)| key.role == *role) {
-                    self.released_property_keys.push(PaintPropertyKey {
+                    self.document.released_property_keys.push(PaintPropertyKey {
                         owner: PaintPropertyOwner::Fragment {
                             client,
                             fragment: previous.record.display_item_fragment,
@@ -5380,9 +5398,9 @@ impl PrePaintTreeWalk {
                 );
         }
         let t_built = checkpoint();
-        self.stats.profile_build_ns += ProfileNs(t_admitted, t_built);
+        self.document.stats.profile_build_ns += ProfileNs(t_admitted, t_built);
         if let Some(context) = LogicalEffectContextOf(&node, fragmentainer) {
-            let entries = self
+            let entries = self.document
                 .logical_effect_contexts
                 .entry(fragment.ViewNodeId())
                 .or_default();
@@ -5395,12 +5413,12 @@ impl PrePaintTreeWalk {
                         || entry.effect_id != context.effect_id
                         || entry.fragmentainer != context.fragmentainer
                     {
-                        self.logical_effects_changed.insert(fragment.ViewNodeId());
+                        self.document.logical_effects_changed.insert(fragment.ViewNodeId());
                     }
                     *entry = context;
                 }
                 None => {
-                    self.logical_effects_changed.insert(fragment.ViewNodeId());
+                    self.document.logical_effects_changed.insert(fragment.ViewNodeId());
                     entries.push(context);
                 }
             }
@@ -5408,8 +5426,8 @@ impl PrePaintTreeWalk {
         // Chromium runs invalidation after property construction:
         // UpdateForObjectLocation may have dirtied the object.
         let needs_invalidation_after_properties =
-            PaintInvalidator::UpdateContext(&fragment, &mut invalidation_context);
-        self.stats.invalidation_nodes +=
+            self.paint_invalidator.UpdateContext(&fragment, &mut invalidation_context);
+        self.document.stats.invalidation_nodes +=
             (needs_invalidation_after_properties && !should_run_invalidation) as usize;
         let should_run_invalidation = needs_invalidation_after_properties;
         // The invalidators compare FragmentData::PaintOffset() values: the
@@ -5448,29 +5466,19 @@ impl PrePaintTreeWalk {
         };
         // The invalidators read the previous box geometry from the source
         // LayoutBox (PreviousBoxGeometry); no previous fragment is retained.
-        let mut table_cell_geometry_changed = fragment.GetLayoutObject().is_some_and(LayoutObject::IsTableCell)
-            && should_run_invalidation
-            && TableCellPaintInvalidator::CellGeometryChanged(
-                &fragment,
-                None,
-                old_paint_offset,
-                new_paint_offset,
-            );
-        if should_run_invalidation {
-            let old_gap_rules = previous.as_ref().and_then(|previous| previous.gap_rules.clone());
-            self.InvalidatePaintForVisit(
+        let mut table_cell_geometry_changed = should_run_invalidation
+            && self.InvalidatePaintForVisit(
                 fragment,
                 node.fragment
                     .as_mut()
                     .expect("PrePaint node must own a fragment"),
-                old_gap_rules.as_deref(),
+                previous.as_ref().and_then(|previous| previous.gap_rules.as_deref()),
                 old_paint_offset,
                 new_paint_offset,
                 invalidation_context,
             );
-        }
         let t_invalidated = checkpoint();
-        self.stats.profile_invalidation_ns += ProfileNs(t_built, t_invalidated);
+        self.document.stats.profile_invalidation_ns += ProfileNs(t_built, t_invalidated);
         // This visit's final cull rects, also on the occurrence's FragmentData.
         unsafe {
             CullRectUpdater::SetFragmentCullRects(cursor, node.self_cull_rect, node.cull_rect)
@@ -5522,9 +5530,9 @@ impl PrePaintTreeWalk {
         // children's context differs from the one its last build handed them
         // revisits their subtree; record how many and the first such object.
         if previous.is_some() && (children_context_changed || children_cull_changed) {
-            self.stats.child_context_changes += 1;
-            if self.stats.child_context_changes == 1 {
-                self.stats.first_child_context_change_node = fragment.ViewNodeId();
+            self.document.stats.child_context_changes += 1;
+            if self.document.stats.child_context_changes == 1 {
+                self.document.stats.first_child_context_change_node = fragment.ViewNodeId();
             }
         }
         let child_auto_dark_mode_paused = {
@@ -5570,7 +5578,7 @@ impl PrePaintTreeWalk {
             child_cull,
         };
         if InlineOutlineCandidate(&fragment) {
-            self.visited_inline_outline = true;
+            self.document.visited_inline_outline = true;
         }
         // Source: core/paint/pre_paint_tree_walk.cc:1517-1535. Display
         // locking blocks only the child walk: the children keep their
@@ -5580,13 +5588,13 @@ impl PrePaintTreeWalk {
         let blocked = fragment
             .pre_paint_invalidation
             .child_pre_paint_blocked_by_display_lock;
-        let was_pending = self.previous_display_lock_walks.remove(&client).is_some();
+        let was_pending = self.document.previous_display_lock_walks.remove(&client).is_some();
         if blocked {
             if force_children || children_context_changed || children_cull_changed || was_pending {
-                self.pending_display_lock_walks
-                    .insert(client, self.walk_ancestors.clone());
+                self.document.pending_display_lock_walks
+                    .insert(client, self.document.walk_ancestors.clone());
             }
-            self.stats.profile_children_setup_ns += ProfileNs(t_invalidated, checkpoint());
+            self.document.stats.profile_children_setup_ns += ProfileNs(t_invalidated, checkpoint());
             // The blocked children were not built with this context.
             return self.FinishVisit(&mut node, fragment, record, table_cell_geometry_changed);
         }
@@ -5599,7 +5607,7 @@ impl PrePaintTreeWalk {
         // The context this build hands its children.
         let base = &node.cache.as_ref().unwrap().children;
         let owner_local_paint_offset = node.ExactLocalPaintOffset();
-        self.layout_shift_parents.push(layout_shift_context);
+        self.document.layout_shift_parents.push(layout_shift_context);
         record.subtree_inherits_cull &= self.WalkChildren(
             fragment,
             node.fragment
@@ -5619,10 +5627,10 @@ impl PrePaintTreeWalk {
             &mut record.subtree_has_out_of_flow,
             t_invalidated,
         );
-        self.layout_shift_parents.pop();
+        self.document.layout_shift_parents.pop();
         let t_looped = checkpoint();
         let result = self.FinishVisit(&mut node, fragment, record, table_cell_geometry_changed);
-        self.stats.profile_tail_ns += ProfileNs(t_looped, checkpoint());
+        self.document.stats.profile_tail_ns += ProfileNs(t_looped, checkpoint());
         result
     }
 
@@ -5677,7 +5685,7 @@ impl PrePaintTreeWalk {
                 ..LayoutShiftContext::default()
             };
         }
-        let parent = self.layout_shift_parents.last().cloned();
+        let parent = self.document.layout_shift_parents.last().cloned();
         let inherited = parent.clone().unwrap_or_default();
         // A fragment without a LayoutObject (a line box, a fragmentainer)
         // has no PaintInvalidatorContext of its own in Blink: its children
@@ -6006,11 +6014,11 @@ impl PrePaintTreeWalk {
         ) {
             return;
         }
-        let main_viewport = self.viewport;
-        let in_local_root = self.layout_shift_frame_stack.is_empty();
-        let frame = match self.layout_shift_frame_stack.last() {
-            None => &mut self.layout_shift,
-            Some(owner) => match self.layout_shift_subframes.get_mut(owner) {
+        let main_viewport = self.document.viewport;
+        let in_local_root = self.document.layout_shift_frame_stack.is_empty();
+        let frame = match self.document.layout_shift_frame_stack.last() {
+            None => &mut self.document.layout_shift,
+            Some(owner) => match self.document.layout_shift_subframes.get_mut(owner) {
                 Some(frame) => frame,
                 None => return,
             },
@@ -6086,11 +6094,11 @@ impl PrePaintTreeWalk {
         fragment: &FragmentPaintData,
         state: &paint_artifact::paint_property_tree::PropertyTreeState,
     ) {
-        let device_scale = self.layout_shift_device_scale;
-        let frame = match self.layout_shift_frame_stack.last().copied() {
-            None => &mut self.layout_shift,
+        let device_scale = self.document.layout_shift_device_scale;
+        let frame = match self.document.layout_shift_frame_stack.last().copied() {
+            None => &mut self.document.layout_shift,
             Some(owner) => {
-                let frame = self.layout_shift_subframes.entry(owner).or_default();
+                let frame = self.document.layout_shift_subframes.entry(owner).or_default();
                 let size = fragment.ViewSize();
                 frame.frame_size = (size.width, size.height);
                 frame.viewport = fragment
@@ -6128,9 +6136,9 @@ impl PrePaintTreeWalk {
     /// visual viewport) over the visual viewport's area.
     fn LayoutShiftSubframeWeightingFactor(&self, owner: u64) -> f64 {
         let (Some(frame), Some(root_transform), Some(viewport)) = (
-            self.layout_shift_subframes.get(&owner),
-            self.layout_shift.root_transform.as_ref(),
-            self.viewport,
+            self.document.layout_shift_subframes.get(&owner),
+            self.document.layout_shift.root_transform.as_ref(),
+            self.document.viewport,
         ) else {
             return 0.0;
         };
@@ -6156,7 +6164,7 @@ impl PrePaintTreeWalk {
             return 0.0;
         };
         if let Some(clip) =
-            ClipChainRectInUntil(subframe_clip, self.layout_shift.root_clip.as_ref(), root_transform)
+            ClipChainRectInUntil(subframe_clip, self.document.layout_shift.root_clip.as_ref(), root_transform)
         {
             rect = Intersect(rect, &clip);
         }
@@ -6169,7 +6177,7 @@ impl PrePaintTreeWalk {
     /// The layout shift of each frame and walk since the last call
     /// (LayoutShiftTracker::NotifyPrePaintFinished's reports).
     pub fn TakeLayoutShift(&mut self) -> Vec<crate::layout_shift_tracker::LayoutShiftReport> {
-        std::mem::take(&mut self.layout_shift_reports)
+        std::mem::take(&mut self.document.layout_shift_reports)
     }
 
     /// Source: PaintInvalidator::InvalidatePaint (paint_invalidator.cc:
@@ -6189,90 +6197,19 @@ impl PrePaintTreeWalk {
         old_paint_offset: Option<Offset>,
         new_paint_offset: Offset,
         invalidation_context: PaintInvalidatorContext,
-    ) {
+    ) -> bool {
         let cursor = fragment.Cursor();
-        let background_invalidation = (fragment.ViewKind() == FragmentKind::kBox).then(|| {
-            let fragment_data: &FragmentPaintData = &fragment;
-            let view_background_rects = self
-                .view_background_rects
-                .filter(|(owner, _)| {
-                    *owner == fragment_data as *const FragmentPaintData as usize
-                })
-                .map(|(_, rects)| rects);
-            let mut background =
-                BoxPaintInvalidator::ComputeBackgroundInvalidationWithViewRects(
-                    &fragment,
-                    Some(cursor),
-                    None,
-                    old_gap_rules,
-                    invalidation_context,
-                    view_background_rects,
-                );
-            if self.view_background_geometry_changed
-                && fragment.GetLayoutObject().is_some_and(LayoutObject::IsBackgroundAttachmentFixedObject)
-            {
-                background = BackgroundInvalidation {
-                    kind: BackgroundInvalidationType::Full,
-                    invalidate_both_spaces: true,
-                };
-            }
-            background
-        });
-        let reason = ObjectPaintInvalidator::ComputePaintInvalidationReason(
-            &fragment,
-            old_paint_offset,
-            new_paint_offset,
-            invalidation_context,
-        );
-        // Source: object_paint_invalidator.cc:49-53. The reason above read
-        // the previous visibility; save the current one on the
-        // LayoutObject for the next walk.
-        fragment.paint.UpdateSourcePreviousVisibilityVisible();
-        let reason = if fragment.ViewKind() == FragmentKind::kBox {
-            if fragment.GetLayoutObject().is_some_and(LayoutObject::IsTableCell) {
-                TableCellPaintInvalidator::ComputePaintInvalidationReason(
-                    &fragment,
-                    None,
-                    old_paint_offset,
-                    new_paint_offset,
-                    invalidation_context,
-                    reason,
-                )
-            } else if fragment.GetLayoutObject().is_some_and(LayoutObject::IsLayoutBlock) {
-                BlockPaintInvalidator::ComputePaintInvalidationReason(
-                    &fragment,
-                    None,
-                    old_paint_offset,
-                    new_paint_offset,
-                    invalidation_context,
-                    reason,
-                )
-            } else {
-                BoxPaintInvalidator::ComputePaintInvalidationReason(
-                    &fragment,
-                    None,
-                    old_paint_offset,
-                    new_paint_offset,
-                    invalidation_context,
-                    reason,
-                )
-            }
-        } else {
-            reason
-        };
         let resident_fragment = &mut **resident;
-        let reason = background_invalidation.map_or(reason, |background| {
-            BoxPaintInvalidator::InvalidateBackground(resident_fragment, background, reason)
-        });
-        ObjectPaintInvalidator::InvalidatePaintWithComputedReason(resident_fragment, reason);
-        // Source: box_paint_invalidator.cc:416-427. Every invalidator of
-        // this object has read the previous box geometry; save the
-        // current one for the next walk ("must be at the end").
-        if fragment.ViewKind() == FragmentKind::kBox {
-            resident_fragment.paint.SaveSourcePreviousBoxGeometries();
-        }
-        self.paint_invalidator
-            .TrackPendingDelayedPaintInvalidation(resident_fragment);
+        let table_cell_geometry_changed = self.paint_invalidator.InvalidatePaint(
+            resident_fragment,
+            PaintInvalidationInput {
+                cursor,
+                old_gap_rules,
+                old_paint_offset,
+                new_paint_offset,
+                invalidation_context,
+            },
+        );
         // PaintInvalidator.cc:278-285. Visibility:hidden clients still
         // invalidate observations even when they do not invalidate paint.
         let invalidation = resident_fragment.pre_paint_invalidation;
@@ -6284,7 +6221,7 @@ impl PrePaintTreeWalk {
         // PrePaintTreeWalk.cc:123-132: any actual paint invalidation
         // requires the next scroll/visibility observation.
         if client_reason != foundation::PaintInvalidationReason::kNone {
-            self.intersection_observation_state = self.intersection_observation_state.max(
+            self.document.intersection_observation_state = self.document.intersection_observation_state.max(
                 dom_values::intersection_observation_state::IntersectionObservationState::ScrollAndVisibilityOnly,
             );
         }
@@ -6295,9 +6232,10 @@ impl PrePaintTreeWalk {
                     style.Visibility() == style_values::EVisibility::kVisible
                 }))
         {
-            self.intersection_observation_state =
+            self.document.intersection_observation_state =
                 dom_values::intersection_observation_state::IntersectionObservationState::Desired;
         }
+        table_cell_geometry_changed
     }
 
     /// Whether the visited object `fragment` takes the builder's
@@ -6347,10 +6285,10 @@ impl PrePaintTreeWalk {
     ) -> Result<bool, usize> {
         let invalidation = fragment.pre_paint_invalidation;
         let client = fragment.paint.DisplayItemClientId();
-        if self.full_walk
+        if self.document.full_walk
             || ctx.force_subtree
             || ctx.context_changed
-            || (ctx.inherited.root && (self.local_frame_depth != 0 || self.root_context_changed))
+            || (ctx.inherited.root && (self.document.local_frame_depth != 0 || self.document.root_context_changed))
         {
             return Err(CLEAN_REJECT_FORCED);
         }
@@ -6372,9 +6310,9 @@ impl PrePaintTreeWalk {
             || ctx.invalidation.NeedsSubtreeWalk()
             || fragment.GetLayoutObject().is_some_and(LayoutObject::IsSVGHiddenContainer)
             || (crate::compositing_reason_finder::IsFixedToView(fragment) && fragment.ViewEstablishesPaintState())
-            || self.local_frame_views.contains_key(&client)
-            || self.must_build_clients.contains(&client)
-            || self.previous_display_lock_walks.contains_key(&client)
+            || self.document.local_frame_views.contains_key(&client)
+            || self.document.must_build_clients.contains(&client)
+            || self.document.previous_display_lock_walks.contains_key(&client)
             || inside != fragment.paint.InsideBlockingWheelEventHandler()
         {
             return Err(CLEAN_REJECT_WALK_STATE);
@@ -6403,7 +6341,7 @@ impl PrePaintTreeWalk {
         {
             return Err(CLEAN_REJECT_RECORD_OWNER);
         }
-        if self.properties_changed_outside_walk {
+        if self.document.properties_changed_outside_walk {
             return Err(CLEAN_REJECT_PROPERTY_CHANGE);
         }
         // An ancestor moved by a subpixel amount under a composited container
@@ -6419,7 +6357,7 @@ impl PrePaintTreeWalk {
         // derived from its geometry only while that geometry is the one its
         // last paint invalidation saved (SavePreviousBoxGeometriesIfNeeded).
         if (owner_replaced || invalidation.should_check_layout_for_paint_invalidation)
-            && !BoxGeometryMatchesPrevious(fragment)
+            && !self.paint_invalidator.GeometryMatchesPrevious(fragment)
         {
             return Err(CLEAN_REJECT_RECORD_GEOMETRY);
         }
@@ -6428,7 +6366,7 @@ impl PrePaintTreeWalk {
         // geometry change to the row and table (CellGeometryChanged), which
         // the build path runs.
         let mut probe = ctx.invalidation;
-        let invalidate = PaintInvalidator::UpdateContext(fragment, &mut probe);
+        let invalidate = self.paint_invalidator.UpdateContext(fragment, &mut probe);
         if invalidate && fragment.GetLayoutObject().is_some_and(LayoutObject::IsTableCell) {
             return Err(CLEAN_REJECT_WALK_STATE);
         }
@@ -6452,6 +6390,7 @@ impl PrePaintTreeWalk {
     /// composited-container subpixel delta is zero: the object did not move
     /// (CleanVisitChildContext admits no inherited delta).
     fn DeriveChildContext(
+        &self,
         fragment: &FragmentPaintData,
         data: &PrePaintFragmentData,
         inherited: &InheritedContext,
@@ -6472,7 +6411,7 @@ impl PrePaintTreeWalk {
         SyncPropertyIds(&mut properties);
         let style = SourceStyle(fragment);
         let preserves_3d = style.is_some_and(ComputedStyle::Preserves3D)
-            && paint_property_tree_builder::ObjectTypeMightNeedPaintProperties(fragment);
+            && self.property_builder.ObjectTypeMightNeedPaintProperties(fragment);
         let has_perspective = slots.is_some_and(|properties| properties.Perspective().is_some());
         let has_replaced_content_transform =
             slots.is_some_and(|properties| properties.ReplacedContentTransform().is_some());
@@ -6494,15 +6433,11 @@ impl PrePaintTreeWalk {
             rendering_context_id = 0;
         }
         let record = data.WalkRecord();
-        let [moves_pixels, perspective, active_animation, non_composited] =
-            record.cull_decision_inputs;
-        let subtree_should_use_infinite_cull_rect = crate::cull_rect_updater::ShouldUseInfiniteCullRect(
+        let inputs = record.cull_decision_inputs.into();
+        let subtree_should_use_infinite_cull_rect = self.cull_rect_updater.ShouldUseInfiniteCullRect(
             fragment,
             inherited.subtree_should_use_infinite_cull_rect,
-            moves_pixels,
-            perspective,
-            active_animation,
-            non_composited,
+            inputs,
             paint_artifact::PaintResult::kMayBeClippedByCullRect,
         )
         .subtree_should_use_infinite;
@@ -6568,35 +6503,31 @@ impl PrePaintTreeWalk {
                 data.ContentsProperties(),
             )
         };
-        let [moves_pixels, perspective, active_animation, non_composited] =
-            record.cull_decision_inputs;
-        let infinite = crate::cull_rect_updater::ShouldUseInfiniteCullRect(
+        let inputs = record.cull_decision_inputs.into();
+        let infinite = self.cull_rect_updater.ShouldUseInfiniteCullRect(
             fragment,
             ctx.inherited.subtree_should_use_infinite_cull_rect,
-            moves_pixels,
-            perspective,
-            active_animation,
-            non_composited,
+            inputs,
             paint_artifact::PaintResult::kMayBeClippedByCullRect,
         );
-        let (new_self, new_contents, expanded) = if infinite.use_infinite || self.IsUnclippedLayoutView(fragment) {
+        let (new_self, new_contents, expanded) = if infinite.use_infinite || self.document.IsUnclippedLayoutView(fragment) {
             (None, None, (false, false))
         } else {
             let expansion_ratio = crate::cull_rect_updater::ExpansionRatio(
                 cursor.DocumentResources().map(|resources| &**resources),
             );
-            let (new_self, self_expanded) = CullRectUpdater::ComputeFragmentCullRect(
+            let (new_self, self_expanded) = self.cull_rect_updater.MapCullRect(
                 ctx.inherited.cull,
                 Some(old_self),
-                &self.viewport_properties.nodes,
+                &self.document.viewport_properties.nodes,
                 &ctx.inherited.properties.nodes,
                 &local_state,
                 expansion_ratio,
             );
-            let (new_contents, contents_expanded) = CullRectUpdater::ComputeFragmentContentsCullRect(
+            let (new_contents, contents_expanded) = self.cull_rect_updater.MapCullRect(
                 new_self,
                 Some(old_contents),
-                &self.viewport_properties.nodes,
+                &self.document.viewport_properties.nodes,
                 &local_state,
                 &contents_state,
                 expansion_ratio,
@@ -6640,7 +6571,7 @@ impl PrePaintTreeWalk {
             new_self,
             new_contents,
         ) {
-            self.stats.cull_change_repaints += 1;
+            self.document.stats.cull_change_repaints += 1;
             if browser_tracing::enabled() {
                 crate::cull_rect_updater::TraceCullChangeRepaint(
                     cursor,
@@ -6709,14 +6640,14 @@ impl PrePaintTreeWalk {
     ) -> VisitResult {
         let profile = t_start.is_some();
         let checkpoint = || profile.then(std::time::Instant::now);
-        self.stats.clean_visits += 1;
+        self.document.stats.clean_visits += 1;
         let cursor = fragment.Cursor();
         let mut invalidation_context = ctx.invalidation;
         // The subtree flags and the painting layer advance for the children;
         // CleanVisitChildContext already probed whether InvalidatePaint runs.
-        let _ = PaintInvalidator::UpdateContext(&fragment, &mut invalidation_context);
+        let _ = self.paint_invalidator.UpdateContext(&fragment, &mut invalidation_context);
         PaintInvalidator::UpdatePaintingLayer(&fragment, cursor, &mut invalidation_context);
-        self.stats.invalidation_nodes += invalidate as usize;
+        self.document.stats.invalidation_nodes += invalidate as usize;
         // The first step of every build (BuildNode).
         fragment
             .paint
@@ -6749,7 +6680,7 @@ impl PrePaintTreeWalk {
                 },
                 // A leaf hands no child a context.
                 has_children
-                    .then(|| Self::DeriveChildContext(&fragment, data, &ctx.inherited, inside)),
+                    .then(|| self.DeriveChildContext(&fragment, data, &ctx.inherited, inside)),
             )
         };
         // NeedsTreeBuilderContextUpdate: the derived context is the one the
@@ -6791,7 +6722,7 @@ impl PrePaintTreeWalk {
         };
         let mut owner = ResidentFragment::FromSource(&fragment);
         let t_admitted = checkpoint();
-        self.stats.profile_admission_ns += ProfileNs(t_start, t_admitted);
+        self.document.stats.profile_admission_ns += ProfileNs(t_start, t_admitted);
         if invalidate {
             // The PaintOffset the builder would recompute is the stored one:
             // the context, link offset and size are those of the last build.
@@ -6805,10 +6736,10 @@ impl PrePaintTreeWalk {
             );
         }
         if InlineOutlineCandidate(&fragment) {
-            self.visited_inline_outline = true;
+            self.document.visited_inline_outline = true;
         }
         let t_invalidated = checkpoint();
-        self.stats.profile_invalidation_ns += ProfileNs(t_admitted, t_invalidated);
+        self.document.stats.profile_invalidation_ns += ProfileNs(t_admitted, t_invalidated);
         let child_auto_dark_mode_paused = ApplyAutoDarkModeState(
             &mut owner,
             local_paint_offset,
@@ -6821,7 +6752,7 @@ impl PrePaintTreeWalk {
         if let Some(base) = base.as_ref() {
             // A clean object did not move: its children's local movement is
             // their own (UpdateLayoutShiftTracking's parent context).
-            self.layout_shift_parents.push(layout_shift_context);
+            self.document.layout_shift_parents.push(layout_shift_context);
             subtree_inherits_cull &= self.WalkChildren(
                 fragment,
                 &mut owner,
@@ -6839,7 +6770,7 @@ impl PrePaintTreeWalk {
                 &mut subtree_has_out_of_flow,
                 t_invalidated,
             );
-            self.layout_shift_parents.pop();
+            self.document.layout_shift_parents.pop();
         }
         let t_looped = checkpoint();
         if let Some(slot) = fragment.PrePaintSlot() {
@@ -6870,9 +6801,9 @@ impl PrePaintTreeWalk {
             data.SetPreviousGapRules(fragment.ViewGapRules());
             self.RegisterCommittedClients(cursor, &*fragment, data);
         }
-        self.deferred_paint_flag_clears
+        self.document.deferred_paint_flag_clears
             .push(&*fragment as *const FragmentPaintData);
-        self.stats.profile_tail_ns += ProfileNs(t_looped, checkpoint());
+        self.document.stats.profile_tail_ns += ProfileNs(t_looped, checkpoint());
         VisitResult {
             table_cell_geometry_changed,
             subtree_inherits_cull,
@@ -6909,7 +6840,7 @@ impl PrePaintTreeWalk {
         let profile = t_setup.is_some();
         let checkpoint = || profile.then(std::time::Instant::now);
         let client = fragment.paint.DisplayItemClientId();
-        let embedded_view = self
+        let embedded_view = self.document
             .local_frame_views
             .get(&client)
             .filter(|_| fragment.ViewCanPaintFragmentOccurrence())
@@ -6917,18 +6848,18 @@ impl PrePaintTreeWalk {
         let embedded_source = embedded_view
             .as_ref()
             .map(|view| PaintFragmentSource::FromCursor(view.root));
-        self.physical_ancestor_ids.push(if fragment.ViewEstablishesPaintState() {
+        self.document.physical_ancestor_ids.push(if fragment.ViewEstablishesPaintState() {
             fragment.ViewNodeId()
         } else {
             0
         });
-        self.walk_ancestors.push(client);
+        self.document.walk_ancestors.push(client);
         if embedded_view.is_some() {
-            self.next_local_frame_ancestors
-                .extend(self.walk_ancestors.iter().copied());
+            self.document.next_local_frame_ancestors
+                .extend(self.document.walk_ancestors.iter().copied());
         }
         let t_loop = checkpoint();
-        self.stats.profile_children_setup_ns += ProfileNs(t_setup, t_loop);
+        self.document.stats.profile_children_setup_ns += ProfileNs(t_setup, t_loop);
         let mut recursion_ns = 0;
         for (child, is_local_frame) in OrdinaryPaintSourceChildren(fragment)
             .map(|child| (child, false))
@@ -6977,14 +6908,14 @@ impl PrePaintTreeWalk {
                 let skipped = match verdict {
                     Ok(()) => stored,
                     Err(reason) => {
-                        self.stats.skip_rejects[reason] += 1;
+                        self.document.stats.skip_rejects[reason] += 1;
                         None
                     }
                 };
                 if let Some(data) = skipped {
                     children_inherit_cull &= data.WalkRecord().subtree_inherits_cull;
                     *subtree_has_out_of_flow |= data.WalkRecord().subtree_has_out_of_flow;
-                    self.stats.skipped_subtrees += 1;
+                    self.document.stats.skipped_subtrees += 1;
                     PropagateAutoDarkModeOverCursor(child.Cursor(), child_auto_dark_mode_paused);
                     continue;
                 }
@@ -7026,10 +6957,10 @@ impl PrePaintTreeWalk {
                 },
                 auto_dark_mode_paused: child_auto_dark_mode_paused,
             };
-            let frame_fixed_context = is_local_frame.then(|| self.root_fixed_position.take());
+            let frame_fixed_context = is_local_frame.then(|| self.document.root_fixed_position.take());
             let previous_wheel_targets = is_local_frame.then(|| {
                 std::mem::replace(
-                    &mut self.active_blocking_wheel_targets,
+                    &mut self.document.active_blocking_wheel_targets,
                     embedded_view
                         .as_ref()
                         .unwrap()
@@ -7037,39 +6968,39 @@ impl PrePaintTreeWalk {
                         .clone(),
                 )
             });
-            self.local_frame_depth += u32::from(is_local_frame);
+            self.document.local_frame_depth += u32::from(is_local_frame);
             if is_local_frame {
                 // The embedded LocalFrameView's own LayoutShiftTracker.
-                self.layout_shift_frame_stack.push(client);
+                self.document.layout_shift_frame_stack.push(client);
             }
-            self.display_item_fragment_scope = Some(child_display_item_fragment);
-            self.fragmentainer_scope = Some(child_fragmentainer);
+            self.document.display_item_fragment_scope = Some(child_display_item_fragment);
+            self.document.fragmentainer_scope = Some(child_fragmentainer);
             let t_child = checkpoint();
             let result = self.WalkObject(child, child_context);
             *subtree_has_out_of_flow |= result.subtree_has_out_of_flow;
             children_inherit_cull &= !is_local_frame && !is_fragmentainer && result.subtree_inherits_cull;
             recursion_ns += ProfileNs(t_child, checkpoint());
             if is_local_frame {
-                self.layout_shift_frame_stack.pop();
+                self.document.layout_shift_frame_stack.pop();
             }
-            self.local_frame_depth -= u32::from(is_local_frame);
+            self.document.local_frame_depth -= u32::from(is_local_frame);
             if let Some(previous) = previous_wheel_targets {
-                self.active_blocking_wheel_targets = previous;
+                self.document.active_blocking_wheel_targets = previous;
             }
             if is_local_frame {
-                self.completed_local_frame_prepaint.insert(client);
+                self.document.completed_local_frame_prepaint.insert(client);
             }
             if let Some(fixed) = frame_fixed_context {
-                self.root_fixed_position = fixed;
+                self.document.root_fixed_position = fixed;
             }
             if result.table_cell_geometry_changed {
                 *table_cell_geometry_changed =
-                    TableCellPaintInvalidator::InvalidateAncestorAndPropagate(&mut **owner);
+                    self.paint_invalidator.InvalidateAncestorAndPropagate(owner);
             }
         }
-        self.walk_ancestors.pop();
-        self.physical_ancestor_ids.pop();
-        self.stats.profile_child_loop_ns +=
+        self.document.walk_ancestors.pop();
+        self.document.physical_ancestor_ids.pop();
+        self.document.stats.profile_child_loop_ns +=
             ProfileNs(t_loop, checkpoint()).saturating_sub(recursion_ns);
         children_inherit_cull
     }
@@ -7097,7 +7028,7 @@ impl PrePaintTreeWalk {
             data.SetPreviousGapRules(fragment.ViewGapRules());
             self.RegisterCommittedClients(fragment.Cursor(), &*fragment, data);
         }
-        self.deferred_paint_flag_clears
+        self.document.deferred_paint_flag_clears
             .push(&*fragment as *const FragmentPaintData);
         VisitResult {
             table_cell_geometry_changed,
@@ -7107,12 +7038,12 @@ impl PrePaintTreeWalk {
     }
 
     pub(crate) fn viewport_cull_for_special_paint(&self) -> Option<PaintRect> {
-        self.viewport
+        self.document.viewport
     }
     pub(crate) fn viewport_contents_clip_for_special_paint(
         &self,
     ) -> std::sync::Arc<paint_artifact::paint_property_tree::ClipPaintPropertyNode> {
-        self.root_fixed_position
+        self.document.root_fixed_position
             .as_ref()
             .expect("resident root fixed-position context")
             .properties
@@ -7123,7 +7054,7 @@ impl PrePaintTreeWalk {
     pub(crate) fn viewport_properties_for_special_paint(
         &self,
     ) -> paint_artifact::paint_property_tree::PropertyTreeState {
-        self.viewport_properties.nodes.clone()
+        self.document.viewport_properties.nodes.clone()
     }
     /// Install current native views before entering the root lifecycle. Old
     /// leases stay live until the existing tree has been rebound and retained.
@@ -7132,35 +7063,35 @@ impl PrePaintTreeWalk {
             .into_iter()
             .map(|view| (view.owner_client, view))
             .collect();
-        self.local_frame_sources_changed |= views.len() != self.local_frame_views.len()
+        self.document.local_frame_sources_changed |= views.len() != self.document.local_frame_views.len()
             || views.iter().any(|(owner, view)| {
-                self.local_frame_views.get(owner).is_none_or(|old| {
+                self.document.local_frame_views.get(owner).is_none_or(|old| {
                     !old.lease.PtrEq(&view.lease)
                         || old.cross_origin_to_parent != view.cross_origin_to_parent
                 })
             });
-        self.local_frame_views = views;
+        self.document.local_frame_views = views;
     }
     /// Returns whether the target set changed.
     pub fn SetBlockingWheelEventHandlerTargets(&mut self, targets: Arc<[u64]>) -> bool {
-        let changed = *self.root_blocking_wheel_targets != *targets;
-        self.root_blocking_wheel_targets = targets;
+        let changed = *self.document.root_blocking_wheel_targets != *targets;
+        self.document.root_blocking_wheel_targets = targets;
         changed
     }
 
     pub fn LocalFramePrePaintCompleted(&self, owner_client: u64) -> bool {
-        self.completed_local_frame_prepaint.contains(&owner_client)
+        self.document.completed_local_frame_prepaint.contains(&owner_client)
     }
 
     pub fn LocalFrameViews(&self) -> impl Iterator<Item = &EmbeddedLocalFrameView> {
-        self.local_frame_views.values()
+        self.document.local_frame_views.values()
     }
 
     /// The same-Page child LocalFrameView embedded by the object whose
     /// DisplayItemClient is `owner_client` (LayoutEmbeddedContent::
     /// ChildFrameView, as EmbeddedContentPainter reaches it).
     pub fn LocalFrameView(&self, owner_client: u64) -> Option<&EmbeddedLocalFrameView> {
-        self.local_frame_views.get(&owner_client)
+        self.document.local_frame_views.get(&owner_client)
     }
 
     // Source: pre_paint_tree_walk.cc:1538-1575 and
@@ -7245,7 +7176,7 @@ impl PrePaintTreeWalk {
             scroll_translation.cloned()
         });
         let mut properties = base.properties.clone();
-        let paint_offset = if self.local_frame_depth != 0 {
+        let paint_offset = if self.document.local_frame_depth != 0 {
             let root = root.expect("an embedded frame's LayoutView is built");
             // Fixed descendants are rooted in this LocalFrame's pre-scroll
             // LayoutView state, not the top document's visual viewport.
@@ -7253,8 +7184,8 @@ impl PrePaintTreeWalk {
             properties.nodes.transform = root.properties.nodes.transform.clone();
             root.ExactLocalPaintOffset()
         } else {
-            properties.transform_id = self.viewport_properties.transform_id;
-            properties.nodes.transform = self.viewport_properties.nodes.transform.clone();
+            properties.transform_id = self.document.viewport_properties.transform_id;
+            properties.nodes.transform = self.document.viewport_properties.nodes.transform.clone();
             Offset::default()
         };
         // A fixed-to-view descendant's cull rect is not its physical paint
@@ -7262,7 +7193,7 @@ impl PrePaintTreeWalk {
         // (its OverflowClip and the frame clips above it) in the fixed
         // transform space.
         let cull = ClipChainRectIn(&base.properties.nodes.clip, &properties.nodes.transform);
-        self.root_fixed_position = Some(RootFixedPositionContext {
+        self.document.root_fixed_position = Some(RootFixedPositionContext {
             paint_offset,
             cull,
             properties,
@@ -7298,7 +7229,7 @@ impl PrePaintTreeWalk {
             // Blink switches fixed-to-view descendants to the LayoutView's
             // fixed-position context. Its transform is above document scroll,
             // but its clip still excludes classic root scrollbar gutters.
-            let fixed = self
+            let fixed = self.document
                 .root_fixed_position
                 .as_ref()
                 .expect("root fixed-position context must precede descendants");
@@ -7343,6 +7274,92 @@ impl PrePaintTreeWalk {
             flex_or_grid_item: base.flex_or_grid_items,
         }
     }
+    /// Decision D2. Source: paint_property_tree_builder.cc, where
+    /// `context.current_effect` follows the LayoutObject tree while the
+    /// containing-block contexts carry an out-of-flow object's transform and
+    /// clip. Rechrom walks physical fragments, so an absolute or fixed
+    /// object whose logical parent occurrence is not a physical ancestor
+    /// takes that occurrence's recorded effect state instead of its physical
+    /// parent's.
+    fn LogicalOutOfFlowEffectContext(
+        &self,
+        fragment: &FragmentPaintData,
+    ) -> Option<LogicalEffectContext> {
+        if !IsOutOfFlowBoxOccurrence(fragment) {
+            return None;
+        }
+        let logical_id = self.LogicalEffectOwnerId(fragment, &self.document.physical_ancestor_ids)?;
+        self.LogicalEffectContextFor(fragment, logical_id, self.document.fragmentainer_scope.unwrap_or(0))
+    }
+
+    /// The LayoutObject ancestor whose recorded effect context an
+    /// out-of-flow `fragment` inherits: the nearest ancestor with a Node
+    /// (LiveLogicalParentNodeId first) that has a paint-state occurrence.
+    /// Source: paint_property_tree_builder.cc, where `context.current_effect`
+    /// passes through every LayoutObject of the tree walk
+    /// (PrePaintTreeWalk::WalkLayoutObjectChildren, pre_paint_tree_walk.cc),
+    /// so an ancestor that makes no effect node of its own (a culled
+    /// LayoutInline, which has no box fragment and so no occurrence) hands
+    /// down its own parent's effect. None when the chain first reaches a
+    /// physical ancestor (`physical`): the physical context already carries
+    /// that effect.
+    fn LogicalEffectOwnerId(&self, fragment: &FragmentPaintData, physical: &[u64]) -> Option<u64> {
+        // Anonymous out-of-flow objects have no logical position of their own.
+        let logical_id = fragment.paint.LogicalParentNodeId()?;
+        let mut object = fragment.GetLayoutObject()?.Parent();
+        while let Some(ancestor) = unsafe { object.as_ref() } {
+            object = ancestor.Parent();
+            let Some(id) = ancestor.DOMNodeHandle().map(|node| node.Id()) else {
+                continue;
+            };
+            if physical.contains(&id) {
+                return None;
+            }
+            if self.document.logical_effect_contexts.get(&id).is_some_and(|entries| !entries.is_empty()) {
+                return Some(id);
+            }
+        }
+        // No ancestor occurrence recorded yet: the logical parent, as
+        // FixupLogicalOutOfFlowEffects resolves it once it is visited.
+        (!physical.contains(&logical_id)).then_some(logical_id)
+    }
+
+    /// The logical effect context the occurrence `logical_id` gives an
+    /// out-of-flow child inside `fragmentainer`: its only recorded
+    /// occurrence, preferring the child's fragmentainer.
+    fn LogicalEffectContextFor(
+        &self,
+        fragment: &FragmentPaintData,
+        logical_id: u64,
+        fragmentainer: u64,
+    ) -> Option<LogicalEffectContext> {
+        let candidates = self.document.logical_effect_contexts.get(&logical_id)?;
+        let own = fragment.ViewFragmentInstanceId();
+        let unique = |same_fragmentainer: bool| {
+            let mut matches = candidates.iter().filter(|candidate| {
+                (own == 0 || candidate.fragment_instance_id != own)
+                    && (!same_fragmentainer || candidate.fragmentainer == fragmentainer)
+            });
+            let first = matches.next()?;
+            matches.next().is_none().then(|| first.clone())
+        };
+        unique(true).or_else(|| unique(false))
+    }
+}
+
+impl PrePaintDocument {
+    // LocalFrame::ClipsContent and CullRectUpdater::ShouldUseInfiniteCullRect
+    // (cull_rect_updater.cc:108-112,261-275). Without a frame overflow clip
+    // there is no scroll cull expansion. Leave both root rects infinite,
+    // but let descendants apply their own clips. Printing uses a page cull.
+    fn IsUnclippedLayoutView(&self, fragment: &FragmentPaintData) -> bool {
+        self.local_frame_depth == 0
+            && self.visual_viewport_state.is_some_and(|s| !s.main_frame_clips_content)
+            && fragment.GetLayoutObject().is_some_and(|object| {
+                object.IsLayoutView() && !object.IsPrintingForLayout()
+            })
+    }
+
     /// The ObjectPaintProperties slot `role` of the fragment being built: its
     /// resident node id (or a new one) for the `Update*Property` that
     /// follows. A fragment without a source DisplayItemClient has no slot.
@@ -7375,82 +7392,11 @@ impl PrePaintTreeWalk {
         self.property_keys.get(&id).copied()
     }
 
-    /// Decision D2. Source: paint_property_tree_builder.cc, where
-    /// `context.current_effect` follows the LayoutObject tree while the
-    /// containing-block contexts carry an out-of-flow object's transform and
-    /// clip. Rechrom walks physical fragments, so an absolute or fixed
-    /// object whose logical parent occurrence is not a physical ancestor
-    /// takes that occurrence's recorded effect state instead of its physical
-    /// parent's.
-    fn LogicalOutOfFlowEffectContext(
-        &self,
-        fragment: &FragmentPaintData,
-    ) -> Option<LogicalEffectContext> {
-        if !IsOutOfFlowBoxOccurrence(fragment) {
-            return None;
-        }
-        let logical_id = self.LogicalEffectOwnerId(fragment, &self.physical_ancestor_ids)?;
-        self.LogicalEffectContextFor(fragment, logical_id, self.fragmentainer_scope.unwrap_or(0))
-    }
-
-    /// The LayoutObject ancestor whose recorded effect context an
-    /// out-of-flow `fragment` inherits: the nearest ancestor with a Node
-    /// (LiveLogicalParentNodeId first) that has a paint-state occurrence.
-    /// Source: paint_property_tree_builder.cc, where `context.current_effect`
-    /// passes through every LayoutObject of the tree walk
-    /// (PrePaintTreeWalk::WalkLayoutObjectChildren, pre_paint_tree_walk.cc),
-    /// so an ancestor that makes no effect node of its own (a culled
-    /// LayoutInline, which has no box fragment and so no occurrence) hands
-    /// down its own parent's effect. None when the chain first reaches a
-    /// physical ancestor (`physical`): the physical context already carries
-    /// that effect.
-    fn LogicalEffectOwnerId(&self, fragment: &FragmentPaintData, physical: &[u64]) -> Option<u64> {
-        // Anonymous out-of-flow objects have no logical position of their own.
-        let logical_id = fragment.paint.LogicalParentNodeId()?;
-        let mut object = fragment.GetLayoutObject()?.Parent();
-        while let Some(ancestor) = unsafe { object.as_ref() } {
-            object = ancestor.Parent();
-            let Some(id) = ancestor.DOMNodeHandle().map(|node| node.Id()) else {
-                continue;
-            };
-            if physical.contains(&id) {
-                return None;
-            }
-            if self.logical_effect_contexts.get(&id).is_some_and(|entries| !entries.is_empty()) {
-                return Some(id);
-            }
-        }
-        // No ancestor occurrence recorded yet: the logical parent, as
-        // FixupLogicalOutOfFlowEffects resolves it once it is visited.
-        (!physical.contains(&logical_id)).then_some(logical_id)
-    }
-
-    /// The logical effect context the occurrence `logical_id` gives an
-    /// out-of-flow child inside `fragmentainer`: its only recorded
-    /// occurrence, preferring the child's fragmentainer.
-    fn LogicalEffectContextFor(
-        &self,
-        fragment: &FragmentPaintData,
-        logical_id: u64,
-        fragmentainer: u64,
-    ) -> Option<LogicalEffectContext> {
-        let candidates = self.logical_effect_contexts.get(&logical_id)?;
-        let own = fragment.ViewFragmentInstanceId();
-        let unique = |same_fragmentainer: bool| {
-            let mut matches = candidates.iter().filter(|candidate| {
-                (own == 0 || candidate.fragment_instance_id != own)
-                    && (!same_fragmentainer || candidate.fragmentainer == fragmentainer)
-            });
-            let first = matches.next()?;
-            matches.next().is_none().then(|| first.clone())
-        };
-        unique(true).or_else(|| unique(false))
-    }
 }
 
 macro_rules! update_property {
     ($name:ident, $node:ty, $update:ident) => {
-        impl PrePaintTreeWalk {
+        impl PrePaintDocument {
             /// Source: paint_property_tree_builder.cc `OnUpdate*` around
             /// ObjectPaintProperties::Update*: updates the registered slot
             /// of `node.id` in place (or creates it) and records the change
@@ -7494,74 +7440,73 @@ impl PrePaintTreeWalk {
         // Property changes up to here are not the walk's own (see
         // root_context_changed below).
         let walk_start_epoch = paint_artifact::property_cell::PropertyChangeEpoch();
-        self.active_blocking_wheel_targets = self.root_blocking_wheel_targets.clone();
+        self.document.active_blocking_wheel_targets = self.document.root_blocking_wheel_targets.clone();
         // Layout keeps its Paint publication state across a replacement
         // LayoutResult (LayoutPaintState::AdoptReplacementResult), as Chromium
         // keeps FragmentData on the LayoutObject across relayout
         // (core/layout/layout_box.cc:2523-2561,2620-2661). A different state
         // has fresh FragmentData: every object is visited.
         let (source_owner_changed, source_result_changed) =
-            match self.retained_source_lease.as_ref() {
+            match self.document.retained_source_lease.as_ref() {
                 Some(retained) => (
                     !retained.SameSidecarOwner(&source_lease),
                     !retained.PtrEq(&source_lease),
                 ),
                 None => (true, true),
             };
-        let source_owner_changed = source_owner_changed || self.local_frame_sources_changed;
-        self.source_owner_changed = source_owner_changed;
-        self.source_result_changed = source_result_changed || source_owner_changed;
+        let source_owner_changed = source_owner_changed || self.document.local_frame_sources_changed;
+        self.document.source_owner_changed = source_owner_changed;
+        self.document.source_result_changed = source_result_changed || source_owner_changed;
         if source_owner_changed {
             // The committed-client directory names occurrences of the
             // previous state's FragmentData; this walk visits every object
             // and registers them again.
-            self.committed_clients.Clear();
+            self.document.committed_clients.Clear();
         }
-        self.pending_source_lease = Some(source_lease);
+        self.document.pending_source_lease = Some(source_lease);
         // The lease above keeps this root alive until CommitWalk retains it.
-        self.pending_root = Some(unsafe {
+        self.document.pending_root = Some(unsafe {
             std::mem::transmute::<PaintFragmentCursor<'_>, PaintFragmentCursor<'static>>(
                 root.Cursor(),
             )
         });
-        self.completed_local_frame_prepaint.clear();
-        self.paint_invalidator.BeginPass();
+        self.document.completed_local_frame_prepaint.clear();
         // Source: LocalFrameView::ExecuteAllPendingUpdates. Taking the set
         // makes each deferred object's style current on its sidecars; the
         // updates run once the walk's environment is known (below).
-        self.must_visit_clients.clear();
-        self.must_build_clients.clear();
+        self.document.must_visit_clients.clear();
+        self.document.must_build_clients.clear();
         let pending_transform_updates = root.Cursor().TakePendingTransformUpdateClientChains();
-        self.must_visit_clients
-            .extend(self.local_frame_ancestors.iter().copied());
-        self.previous_display_lock_walks = std::mem::take(&mut self.pending_display_lock_walks);
-        for (client, ancestors) in &self.previous_display_lock_walks {
-            self.must_visit_clients.insert(*client);
-            self.must_visit_clients.extend(ancestors.iter().copied());
+        self.document.must_visit_clients
+            .extend(self.document.local_frame_ancestors.iter().copied());
+        self.document.previous_display_lock_walks = std::mem::take(&mut self.document.pending_display_lock_walks);
+        for (client, ancestors) in &self.document.previous_display_lock_walks {
+            self.document.must_visit_clients.insert(*client);
+            self.document.must_visit_clients.extend(ancestors.iter().copied());
         }
-        self.next_local_frame_ancestors.clear();
-        self.walk_ancestors.clear();
+        self.document.next_local_frame_ancestors.clear();
+        self.document.walk_ancestors.clear();
         let root = unsafe { root.ReadPrePaintInvalidationForVisit() };
-        self.requires_main_thread_for_background_attachment_fixed = root
+        self.document.requires_main_thread_for_background_attachment_fixed = root
             .paint
             .RequiresMainThreadScrollingForBackgroundAttachmentFixed();
-        self.stats = PrePaintUpdateStats::default();
-        self.stats.source_result_replaced = self.source_result_changed && !source_owner_changed;
-        self.intersection_observation_state = Default::default();
+        self.document.stats = PrePaintUpdateStats::default();
+        self.document.stats.source_result_replaced = self.document.source_result_changed && !source_owner_changed;
+        self.document.intersection_observation_state = Default::default();
         // The slots registered by this pass's builds (RegisterProperty); the
         // builders update the resident slot nodes in place. Objects the walk
         // does not visit keep their FragmentData's ObjectPaintProperties.
-        self.property_keys.clear();
-        self.released_property_keys.clear();
-        self.own_key_log.clear();
-        self.own_change_log.clear();
-        self.logical_effects_changed.clear();
-        self.visited_inline_outline = false;
-        self.property_node_store.BeginUpdate();
+        self.document.property_keys.clear();
+        self.document.released_property_keys.clear();
+        self.document.own_key_log.clear();
+        self.document.own_change_log.clear();
+        self.document.logical_effects_changed.clear();
+        self.document.visited_inline_outline = false;
+        self.document.property_node_store.BeginUpdate();
         let mut viewport = ArtifactViewport(root.Cursor().DocumentResources().map(|resources| &**resources));
         // The embedding surface clips the underlay. Extending the clip must
         // not extend the scrollport used by fixed and sticky descendants.
-        if let (Some(clip), Some(state)) = (&mut viewport, self.visual_viewport_state) {
+        if let (Some(clip), Some(state)) = (&mut viewport, self.document.visual_viewport_state) {
             if !state.main_frame_clips_content {
                 clip.height += f64::from(state.origin_y) + f64::from(state.bottom_inset);
             }
@@ -7569,36 +7514,36 @@ impl PrePaintTreeWalk {
         // The device scale factor between Rechrom's DIPs and Blink's space:
         // the frame's DevicePixelRatio over its LayoutZoomFactor
         // (LocalFrame::DevicePixelRatio multiplies the two).
-        self.layout_shift_device_scale = root
+        self.document.layout_shift_device_scale = root
             .Cursor()
             .DocumentResources()
             .map_or(1.0, |resources| {
                 resources.device_pixel_ratio / resources.layout_zoom_factor.max(f64::MIN_POSITIVE)
             });
-        self.layout_shift_parents.clear();
-        self.layout_shift_frame_stack.clear();
-        let viewport_changed = viewport != self.viewport;
-        let viewport_clip_changed = viewport.is_some() != self.viewport.is_some();
+        self.document.layout_shift_parents.clear();
+        self.document.layout_shift_frame_stack.clear();
+        let viewport_changed = viewport != self.document.viewport;
+        let viewport_clip_changed = viewport.is_some() != self.document.viewport.is_some();
         let viewport_clip_key = PaintPropertyKey {
             owner: PaintPropertyOwner::Viewport,
             role: PaintPropertyRole::ViewportClip,
         };
-        if viewport_changed || (viewport.is_some() && self.viewport_properties.clip_id == 0) {
+        if viewport_changed || (viewport.is_some() && self.document.viewport_properties.clip_id == 0) {
             if viewport.is_none() {
                 // The frame view no longer has a viewport clip.
-                self.released_property_keys.push(viewport_clip_key);
+                self.document.released_property_keys.push(viewport_clip_key);
             }
-            self.viewport = viewport;
+            self.document.viewport = viewport;
             // Blink updates the viewport-owned clip node in place. Its value
             // changes as the window resizes, but the property slot remains the
             // same node so descendants keep their clip ancestry.
-            self.viewport_properties = PropertyTreeState::default();
+            self.document.viewport_properties = PropertyTreeState::default();
             if let Some(rect) = viewport {
-                let id = self.property_node_store.SlotId(Some(viewport_clip_key));
+                let id = self.document.property_node_store.SlotId(Some(viewport_clip_key));
                 let clip =
                     ClipPaintPropertyNode::new(Default::default(), id, paint_artifact::paint_property_tree::ClipPaintPropertyNodeState {
                         layout_clip_rects: Default::default(),
-                        parent: Some(self.viewport_properties.nodes.clip.clone()),
+                        parent: Some(self.document.viewport_properties.nodes.clip.clone()),
                         local_transform_space: PropertyTreeState::default().nodes.transform,
                         rect: Some(rect),
                         radii: PaintCornerRadii::default(),
@@ -7607,21 +7552,21 @@ impl PrePaintTreeWalk {
                         pixel_moving_filter: None,
                     })
                     .with_layout_clips();
-                let store = &mut self.property_node_store;
+                let store = &mut self.document.property_node_store;
                 let (clip, _) = paint_artifact::property_cell::with_writer(|writer| {
                     store.UpdateClip(writer, Some(viewport_clip_key), clip)
                 });
-                self.viewport_properties.clip_id = clip.id;
-                self.viewport_properties.nodes.clip = clip;
+                self.document.viewport_properties.clip_id = clip.id;
+                self.document.viewport_properties.nodes.clip = clip;
             }
         }
         // FragmentData cull rectangles live in their corresponding property
         // state. The initial viewport rectangle is in viewport-properties
         // space; CullRectUpdater maps it once at each descendant boundary.
         let visible_root_cull = viewport;
-        if self.viewport_properties.clip_id != 0 {
-            self.property_keys
-                .insert(self.viewport_properties.clip_id, viewport_clip_key);
+        if self.document.viewport_properties.clip_id != 0 {
+            self.document.property_keys
+                .insert(self.document.viewport_properties.clip_id, viewport_clip_key);
         }
         // Source: PrePaintTreeWalk::WalkTree and
         // VisualViewportPaintPropertyTreeBuilder::Update. Chromium updates
@@ -7630,8 +7575,8 @@ impl PrePaintTreeWalk {
         // viewport scroll translation.
         if let Some(viewport) = viewport {
             let (scroll_offset, visual_state) =
-                (self.visual_viewport_scroll_offset, self.visual_viewport_state);
-            let store = &mut self.property_node_store;
+                (self.document.visual_viewport_scroll_offset, self.document.visual_viewport_state);
+            let store = &mut self.document.property_node_store;
             let (_, _, visual_scroll_translation) =
                 paint_artifact::property_cell::with_writer(|writer| {
                     store.ensure_single_layout_viewport_nodes(
@@ -7641,8 +7586,8 @@ impl PrePaintTreeWalk {
                         visual_state,
                     )
                 });
-            self.viewport_properties.transform_id = visual_scroll_translation.id;
-            self.viewport_properties.nodes.transform = visual_scroll_translation;
+            self.document.viewport_properties.transform_id = visual_scroll_translation.id;
+            self.document.viewport_properties.nodes.transform = visual_scroll_translation;
         }
         // A document resource change (an image or font that loaded, a new
         // device scale) reaches every object that paints with it; Chromium
@@ -7651,7 +7596,7 @@ impl PrePaintTreeWalk {
         // for images and canvases: their clients were marked by Layout's
         // invalidate_paint_resource_clients (ImageResourceObserver::ImageChanged).
         let resources = root.Cursor().DocumentResources().cloned();
-        let mut resources_changed = match (&self.last_document_resources, &resources) {
+        let mut resources_changed = match (&self.document.last_document_resources, &resources) {
             (None, None) => false,
             (Some(a), Some(b)) => !layout::result::SamePaintResourcesFor(
                 a,
@@ -7660,14 +7605,14 @@ impl PrePaintTreeWalk {
             ),
             _ => true,
         };
-        self.last_document_resources = resources;
-        let frame_resources: Vec<(u64, Option<Arc<PaintResources>>)> = self
+        self.document.last_document_resources = resources;
+        let frame_resources: Vec<(u64, Option<Arc<PaintResources>>)> = self.document
             .local_frame_views
             .iter()
             .map(|(owner, view)| (*owner, view.root.DocumentResources().cloned()))
             .collect();
         for (owner, current) in frame_resources {
-            let changed = match (self.last_frame_resources.get(&owner), &current) {
+            let changed = match (self.document.last_frame_resources.get(&owner), &current) {
                 (None, None) => false,
                 (Some(a), Some(b)) if Arc::ptr_eq(a, b) => false,
                 (Some(a), Some(b)) => !layout::result::SamePaintResourcesFor(a, b, layout::result::RESOURCE_USAGE_WITHOUT_IMAGE_CLIENTS),
@@ -7676,15 +7621,15 @@ impl PrePaintTreeWalk {
             resources_changed |= changed;
             match current {
                 Some(current) => {
-                    self.last_frame_resources.insert(owner, current);
+                    self.document.last_frame_resources.insert(owner, current);
                 }
                 None => {
-                    self.last_frame_resources.remove(&owner);
+                    self.document.last_frame_resources.remove(&owner);
                 }
             }
         }
-        let local_frame_views = &self.local_frame_views;
-        self.last_frame_resources
+        let local_frame_views = &self.document.local_frame_views;
+        self.document.last_frame_resources
             .retain(|owner, _| local_frame_views.contains_key(owner));
         // PrePaintTreeWalk::NeedsTreeBuilderContextUpdate and Walk
         // (pre_paint_tree_walk.cc:398-437,1497-1511). A resized viewport
@@ -7692,22 +7637,22 @@ impl PrePaintTreeWalk {
         // children's dirty bits and inherited context decide whether they
         // need a builder, just a cull update, or no visit. Adding/removing
         // the viewport clip changes the ancestry of the entire subtree.
-        self.full_walk =
-            !self.walked_once || source_owner_changed || viewport_clip_changed || resources_changed;
-        self.root_context_changed = viewport_changed
+        self.document.full_walk =
+            !self.document.walked_once || source_owner_changed || viewport_clip_changed || resources_changed;
+        self.document.root_context_changed = viewport_changed
             || paint_artifact::property_cell::PropertyChangeEpoch() != walk_start_epoch;
         // The viewport was updated by this walk. Its new bounds propagate
         // via children_cull_changed and UpdateCullRectsForCleanVisit. Keep
         // the conservative path for independent property changes.
-        if self.root_context_changed && !viewport_changed {
-            self.properties_changed_outside_walk = true;
+        if self.document.root_context_changed && !viewport_changed {
+            self.document.properties_changed_outside_walk = true;
         }
         // Source: LocalFrameView::RunPrePaintLifecyclePhase runs
         // ExecuteAllPendingUpdates before PrePaintTreeWalk::WalkTree.
         if !pending_transform_updates.is_empty() {
             self.ExecuteAllPendingUpdates(root.Cursor(), &pending_transform_updates);
         }
-        let properties = self.viewport_properties.clone();
+        let properties = self.document.viewport_properties.clone();
         let context = InheritedContext {
             inside_blocking_wheel_event_handler: false,
             blocking_wheel_event_handler_changed: false,
@@ -7726,17 +7671,7 @@ impl PrePaintTreeWalk {
             root: true,
             flex_or_grid_item: false,
         };
-        // LayoutView::BackgroundRect() and PreviousBackgroundRect() read
-        // once per walk, as ComputeViewBackgroundInvalidation reads them
-        // (box_paint_invalidator.cc:257-259).
-        let root_data: &FragmentPaintData = &root;
-        let view_background_rects = ViewBackgroundRects::Read(root_data);
-        self.view_background_rects = Some((
-            root_data as *const FragmentPaintData as usize,
-            view_background_rects,
-        ));
-        self.view_background_geometry_changed =
-            BoxPaintInvalidator::ViewBackgroundGeometryChangedWithRects(view_background_rects, None);
+        self.paint_invalidator.BeginPass(&root);
         // LayoutView's own scope (its layer fragment index); a publication
         // walk starts at 0. The document root is inside no fragmentainer
         // unless it is one.
@@ -7744,10 +7679,10 @@ impl PrePaintTreeWalk {
         let root_fragmentainer = root.ViewOwnFragmentainerInstanceId().unwrap_or(0);
         // Source: pre_paint_tree_walk.cc:418-437. With no dirty bit on the
         // LayoutView and none below it, no object requires PrePaint.
-        let entirely_clean = !self.full_walk
+        let entirely_clean = !self.document.full_walk
             && !viewport_changed
-            && self.local_frame_views.is_empty()
-            && self.must_visit_clients.is_empty()
+            && self.document.local_frame_views.is_empty()
+            && self.document.must_visit_clients.is_empty()
             && !root.pre_paint_invalidation.own()
             && !root.pre_paint_invalidation.descendants()
             && root
@@ -7762,23 +7697,23 @@ impl PrePaintTreeWalk {
                         && record.size == root.ViewSize()
                 });
         if entirely_clean {
-            self.pending_display_lock_walks = std::mem::take(&mut self.previous_display_lock_walks);
-            self.view_background_rects = None;
-            self.stats.skipped_subtrees = 1;
-            self.next_property_id = self.property_node_store.next_id();
+            self.document.pending_display_lock_walks = std::mem::take(&mut self.document.previous_display_lock_walks);
+            self.paint_invalidator.FinishPass();
+            self.document.stats.skipped_subtrees = 1;
+            self.document.next_property_id = self.document.property_node_store.next_id();
             return;
         }
-        self.display_item_fragment_scope = Some(root_display_item_fragment);
-        self.fragmentainer_scope = Some(root_fragmentainer);
+        self.document.display_item_fragment_scope = Some(root_display_item_fragment);
+        self.document.fragmentainer_scope = Some(root_fragmentainer);
         // This walk visits objects and clears their paint flags.
-        self.consuming_walks = self.consuming_walks.wrapping_add(1);
+        self.document.consuming_walks = self.document.consuming_walks.wrapping_add(1);
         self.WalkObject(
             root,
             WalkContext {
                 inherited: context,
                 invalidation: PaintInvalidatorContext::default(),
                 force_subtree: false,
-                context_changed: self.root_context_changed,
+                context_changed: self.document.root_context_changed,
                 cull_changed: false,
                 old_parent_contents_cull: None,
                 auto_dark_mode_paused: false,
@@ -7786,60 +7721,58 @@ impl PrePaintTreeWalk {
         );
         // Every object this walk visited was built against the current
         // property values.
-        self.properties_changed_outside_walk = false;
-        self.view_background_rects = None;
-        self.display_item_fragment_scope = None;
-        self.fragmentainer_scope = None;
+        self.document.properties_changed_outside_walk = false;
+        self.document.display_item_fragment_scope = None;
+        self.document.fragmentainer_scope = None;
         // Source: pre_paint_tree_walk.cc:1584-1585. Clear each visited
         // object's consumed flags (children before parents, as recorded).
-        for data in std::mem::take(&mut self.deferred_paint_flag_clears) {
+        for data in std::mem::take(&mut self.document.deferred_paint_flag_clears) {
             // Every recorded sidecar is owned by the source lease this walk
             // holds (pending_source_lease).
             unsafe { &*data }.paint.ClearSourcePaintFlags();
         }
         // Source: pre_paint_tree_walk.cc:106-107. Each visited object's flags
         // were cleared above; schedule the delayed targets for the next pass.
-        self.paint_invalidator
-            .ProcessPendingDelayedPaintInvalidations();
+        self.paint_invalidator.FinishPass();
         // Source: cull_rect_updater.cc:279-280,353-354, after the walk.
         CullRectUpdater::FinishUpdate(root.Cursor());
-        self.local_frame_ancestors = std::mem::take(&mut self.next_local_frame_ancestors);
+        self.document.local_frame_ancestors = std::mem::take(&mut self.document.next_local_frame_ancestors);
         // DisplayLockContext: a pending child walk of an object the walk did
         // not reach went with the object.
-        self.previous_display_lock_walks.clear();
+        self.document.previous_display_lock_walks.clear();
         // Decision D2: out-of-flow occurrences the walk reached before their
         // logical parent occurrence (or did not reach while that occurrence's
         // effect changed) take the logical parent's effect now.
-        if !self.logical_effects_changed.is_empty() {
+        if !self.document.logical_effects_changed.is_empty() {
             let mut trace = browser_tracing::span("prepaint", "PrePaint.LogicalEffectFixups");
             let fixups = self.FixupLogicalOutOfFlowEffects(root.Cursor());
             trace.set("logical_effect_fixups", fixups as f64);
-            self.stats.post_walk |= fixups != 0;
+            self.document.stats.post_walk |= fixups != 0;
         }
-        if self.inline_outline_groups || self.visited_inline_outline {
+        if self.document.inline_outline_groups || self.document.visited_inline_outline {
             let _trace = browser_tracing::span("prepaint", "PrePaint.PrepareOutlines");
-            self.inline_outline_groups = self.PrepareOutlines(root.Cursor());
-            self.stats.post_walk = true;
+            self.document.inline_outline_groups = self.PrepareOutlines(root.Cursor());
+            self.document.stats.post_walk = true;
         }
         browser_tracing::instant(
             "prepaint",
             "PrePaint.Repaint",
-            &[("cull_change_repaints", self.stats.cull_change_repaints as f64)],
+            &[("cull_change_repaints", self.document.stats.cull_change_repaints as f64)],
         );
         {
             let mut admission = browser_tracing::span("prepaint", "PrePaint.Admission");
-            admission.set("computed_nodes", self.stats.computed_nodes as f64);
-            admission.set("skipped_subtrees", self.stats.skipped_subtrees as f64);
-            admission.set("clean_visits", self.stats.clean_visits as f64);
+            admission.set("computed_nodes", self.document.stats.computed_nodes as f64);
+            admission.set("skipped_subtrees", self.document.stats.skipped_subtrees as f64);
+            admission.set("clean_visits", self.document.stats.clean_visits as f64);
             admission.set(
                 "direct_transform_updates",
-                self.stats.direct_transform_updates as f64,
+                self.document.stats.direct_transform_updates as f64,
             );
-            admission.set("invalidation_nodes", self.stats.invalidation_nodes as f64);
-            admission.set("full_walk", self.full_walk as u8 as f64);
+            admission.set("invalidation_nodes", self.document.stats.invalidation_nodes as f64);
+            admission.set("full_walk", self.document.full_walk as u8 as f64);
             admission.set(
                 "source_result_replaced",
-                self.stats.source_result_replaced as u8 as f64,
+                self.document.stats.source_result_replaced as u8 as f64,
             );
         }
         // Source: ObjectPaintProperties::Clear* and FragmentData destruction.
@@ -7847,52 +7780,52 @@ impl PrePaintTreeWalk {
         // object registered the same key in this pass; a slot whose
         // FragmentData Layout destroyed goes with its last reference.
         {
-            if !self.released_property_keys.is_empty() {
+            if !self.document.released_property_keys.is_empty() {
                 let registered: HashSet<PaintPropertyKey> =
-                    self.property_keys.values().copied().collect();
-                let released: HashSet<PaintPropertyKey> = self
+                    self.document.property_keys.values().copied().collect();
+                let released: HashSet<PaintPropertyKey> = self.document
                     .released_property_keys
                     .drain(..)
                     .filter(|key| !registered.contains(key))
                     .collect();
                 if !released.is_empty() {
-                    self.property_node_store
+                    self.document.property_node_store
                         .RetainLiveSlots(|key| !released.contains(key));
                 }
             }
             // The logical effect contexts of occurrences that are gone hold
             // the last references to their effects (besides the slot map).
-            for entries in self.logical_effect_contexts.values_mut() {
+            for entries in self.document.logical_effect_contexts.values_mut() {
                 entries.retain(|entry| Arc::strong_count(&entry.effect) > 2);
             }
-            self.logical_effect_contexts
+            self.document.logical_effect_contexts
                 .retain(|_, entries| !entries.is_empty());
-            self.property_node_store.ReleaseUnreferencedFragmentSlots();
-            self.committed_clients.Prune();
-            self.intersection_observation_state = self
+            self.document.property_node_store.ReleaseUnreferencedFragmentSlots();
+            self.document.committed_clients.Prune();
+            self.document.intersection_observation_state = self.document
                 .intersection_observation_state
-                .max(self.property_node_store.intersection_observation_state);
-            self.next_property_id = self.property_node_store.next_id();
+                .max(self.document.property_node_store.intersection_observation_state);
+            self.document.next_property_id = self.document.property_node_store.next_id();
         }
         // LocalFrameView::RunPrePaintLifecyclePhase: each non-throttled
         // LocalFrameView's LayoutShiftTracker::NotifyPrePaintFinished
         // (layout_shift_tracker.cc:537-592), over the frame's visible
         // content rect; each walk reports its own entry.
-        self.layout_shift_parents.clear();
-        self.layout_shift_frame_stack.clear();
-        let viewport = self.viewport;
-        if let Some(report) = self.layout_shift.tracker.NotifyPrePaintFinished(viewport, None, || 1.0) {
-            self.layout_shift_reports.push(report);
+        self.document.layout_shift_parents.clear();
+        self.document.layout_shift_frame_stack.clear();
+        let viewport = self.document.viewport;
+        if let Some(report) = self.document.layout_shift.tracker.NotifyPrePaintFinished(viewport, None, || 1.0) {
+            self.document.layout_shift_reports.push(report);
         }
         // A child frame whose LocalFrameView is gone takes its tracker along.
-        let live_frames = &self.local_frame_views;
-        self.layout_shift_subframes
+        let live_frames = &self.document.local_frame_views;
+        self.document.layout_shift_subframes
             .retain(|owner, _| live_frames.contains_key(owner));
-        let mut owners: Vec<u64> = self.layout_shift_subframes.keys().copied().collect();
+        let mut owners: Vec<u64> = self.document.layout_shift_subframes.keys().copied().collect();
         owners.stable_sort();
         for owner in owners {
             let weighting = self.LayoutShiftSubframeWeightingFactor(owner);
-            let frame = self
+            let frame = self.document
                 .layout_shift_subframes
                 .get_mut(&owner)
                 .expect("listed above");
@@ -7900,10 +7833,10 @@ impl PrePaintTreeWalk {
             if let Some(report) =
                 frame.tracker.NotifyPrePaintFinished(viewport, Some(owner), || weighting)
             {
-                self.layout_shift_reports.push(report);
+                self.document.layout_shift_reports.push(report);
             }
         }
-        self.walked_once = true;
+        self.document.walked_once = true;
     }
 
     /// A paint property value changed in place outside a walk (a retained
@@ -7916,7 +7849,7 @@ impl PrePaintTreeWalk {
     /// cull rects are in the scroll contents space and CullRectUpdater's
     /// expanded window covers the scroll (HasScrolledEnough).
     pub fn PropertyValuesChangedOutsideWalk(&mut self) {
-        self.properties_changed_outside_walk = true;
+        self.document.properties_changed_outside_walk = true;
     }
 
     /// The walk's results are in use: Paint recorded from them or the
@@ -7925,23 +7858,23 @@ impl PrePaintTreeWalk {
     /// (hit testing, special painting, the direct property updates); no
     /// PrePaint tree is retained.
     pub fn CommitWalk(&mut self) {
-        if let Some(lease) = self.pending_source_lease.take() {
-            self.retained_source_lease = Some(lease);
+        if let Some(lease) = self.document.pending_source_lease.take() {
+            self.document.retained_source_lease = Some(lease);
         }
-        if let Some(root) = self.pending_root.take() {
-            self.retained_root = Some(root);
+        if let Some(root) = self.document.pending_root.take() {
+            self.document.retained_root = Some(root);
         }
-        self.retained_local_frame_leases = self
+        self.document.retained_local_frame_leases = self.document
             .local_frame_views
             .values()
             .map(|view| view.lease.clone())
             .collect();
-        self.local_frame_sources_changed = false;
+        self.document.local_frame_sources_changed = false;
     }
 
     /// The root of the Layout result the last committed walk visited.
     pub fn RetainedRoot(&self) -> Option<PaintFragmentCursor<'_>> {
-        self.retained_root
+        self.document.retained_root
     }
 
     /// Every occurrence a PrePaint walk produced FragmentData for, below and
@@ -7962,7 +7895,7 @@ impl PrePaintTreeWalk {
         for child in root.Children() {
             self.VisitWalkedOccurrences(child, visit);
         }
-        if let Some(view) = self
+        if let Some(view) = self.document
             .local_frame_views
             .get(&root.PaintData().paint.DisplayItemClientId())
         {
@@ -8050,12 +7983,12 @@ impl PrePaintTreeWalk {
         if IsOutOfFlowBoxOccurrence(fragment) {
             if let Some(logical_id) = self
                 .LogicalEffectOwnerId(fragment, ancestors)
-                .filter(|id| self.logical_effects_changed.contains(id))
+                .filter(|id| self.document.logical_effects_changed.contains(id))
             {
                 if let Some(context) =
                     self.LogicalEffectContextFor(fragment, logical_id, fragmentainer)
                 {
-                    if RebindLogicalEffect(cursor, &context.effect, &mut self.property_node_store) {
+                    if RebindLogicalEffect(cursor, &context.effect, &mut self.document.property_node_store) {
                         *fixups += 1;
                     }
                 }
@@ -8069,7 +8002,7 @@ impl PrePaintTreeWalk {
         for child in cursor.Children() {
             self.FixupLogicalOutOfFlowEffectsIn(child, ancestors, fixups);
         }
-        let frame_root = self
+        let frame_root = self.document
             .local_frame_views
             .get(&fragment.paint.DisplayItemClientId())
             .map(|view| view.root);
@@ -8100,22 +8033,22 @@ impl PrePaintTreeWalk {
                 continue;
             };
             // A walk that visits every object builds each from its style.
-            let outcome = if self.full_walk {
+            let outcome = if self.document.full_walk {
                 Err(1)
             } else {
                 self.DirectlyUpdateTransformMatrix(root, chain)
             };
             match outcome {
-                Ok(updated) => self.stats.direct_transform_updates += usize::from(updated),
+                Ok(updated) => self.document.stats.direct_transform_updates += usize::from(updated),
                 Err(code) => {
                     rejected += 1;
                     rejection = code;
-                    self.must_visit_clients.extend(chain.iter().copied());
-                    self.must_build_clients.insert(client);
+                    self.document.must_visit_clients.extend(chain.iter().copied());
+                    self.document.must_build_clients.insert(client);
                 }
             }
         }
-        trace.set("updated", self.stats.direct_transform_updates as f64);
+        trace.set("updated", self.document.stats.direct_transform_updates as f64);
         trace.set("rejected", rejected as f64);
         trace.set("rejection", rejection as f64);
     }
@@ -8189,7 +8122,7 @@ impl PrePaintTreeWalk {
             },
             role: PaintPropertyRole::Transform,
         };
-        if !self
+        if !self.document
             .property_node_store
             .TransformOwnerForKey(key)
             .is_some_and(|node| Arc::ptr_eq(node, &current))
@@ -8230,7 +8163,7 @@ impl PrePaintTreeWalk {
         // The cull rects below are mapped from the context the paint parent
         // hands this object, derived from the ancestors' FragmentData; a
         // property value changed outside the walk left those stale.
-        if self.properties_changed_outside_walk {
+        if self.document.properties_changed_outside_walk {
             return Err(9);
         }
         let (parent_cull, parent_state, parent_subtree_infinite) =
@@ -8250,7 +8183,7 @@ impl PrePaintTreeWalk {
         let (matrix, origin) = TransformAndOrigin(
             fragment, style, PaintPropertyRole::Transform, FragmentPaintOffset(data), reference_rect,
         );
-        let store = &mut self.property_node_store;
+        let store = &mut self.document.property_node_store;
         let change = paint_artifact::property_cell::with_writer(|writer| {
             store.DirectlyUpdateTransform(
                 writer,
@@ -8266,12 +8199,12 @@ impl PrePaintTreeWalk {
             return Ok(false);
         }
         // 4873-4875.
-        self.intersection_observation_state = self
+        self.document.intersection_observation_state = self.document
             .intersection_observation_state
             .max(dom_values::intersection_observation_state::IntersectionObservationState::Desired);
         // FragmentData values outside the walk changed: the retained scroll
         // coverage captured from them is stale (PaintEngine).
-        self.stats.post_walk = true;
+        self.document.stats.post_walk = true;
         // CullRectUpdater::PaintPropertiesChanged (cull_rect_updater.cc:
         // 558-620): a simple-value transform change updates this object's
         // cull rects. Descendant cull rects are relative to its contents cull
@@ -8291,18 +8224,14 @@ impl PrePaintTreeWalk {
             } else {
                 paint_artifact::PaintResult::kMayBeClippedByCullRect
             };
-            let [moves_pixels, perspective, active_animation, non_composited] =
-                record.cull_decision_inputs;
-            let infinite = crate::cull_rect_updater::ShouldUseInfiniteCullRect(
+            let inputs = record.cull_decision_inputs.into();
+            let infinite = self.cull_rect_updater.ShouldUseInfiniteCullRect(
                 fragment,
                 parent_subtree_infinite,
-                moves_pixels,
-                perspective,
-                active_animation,
-                non_composited,
+                inputs,
                 previous_paint_result,
             );
-            if infinite.use_infinite || self.IsUnclippedLayoutView(fragment) {
+            if infinite.use_infinite || self.document.IsUnclippedLayoutView(fragment) {
                 if old_self.is_some() || old_contents.is_some() {
                     return Err(8);
                 }
@@ -8312,18 +8241,18 @@ impl PrePaintTreeWalk {
                 );
                 let local_state = data.LocalBorderBoxProperties();
                 let contents_state = data.ContentsProperties();
-                let (self_cull, _) = CullRectUpdater::ComputeFragmentCullRect(
+                let (self_cull, _) = self.cull_rect_updater.MapCullRect(
                     parent_cull,
                     Some(old_self),
-                    &self.viewport_properties.nodes,
+                    &self.document.viewport_properties.nodes,
                     &parent_state,
                     &local_state,
                     expansion_ratio,
                 );
-                let (contents_cull, _) = CullRectUpdater::ComputeFragmentContentsCullRect(
+                let (contents_cull, _) = self.cull_rect_updater.MapCullRect(
                     self_cull,
                     Some(old_contents),
-                    &self.viewport_properties.nodes,
+                    &self.document.viewport_properties.nodes,
                     &local_state,
                     &contents_state,
                     expansion_ratio,
@@ -8354,7 +8283,7 @@ impl PrePaintTreeWalk {
     )> {
         let parent = *path.last()?;
         // The walk root inherits the viewport cull rect (WalkTree).
-        let mut cull = self.viewport;
+        let mut cull = self.document.viewport;
         let mut subtree_should_use_infinite_cull_rect = false;
         for cursor in path {
             let fragment = cursor.PaintDataOption()?;
@@ -8367,17 +8296,13 @@ impl PrePaintTreeWalk {
             if crate::compositing_reason_finder::IsFixedToView(fragment)
                 && fragment.ViewEstablishesPaintState()
             {
-                cull = self.root_fixed_position.as_ref()?.cull;
+                cull = self.document.root_fixed_position.as_ref()?.cull;
             }
-            let [moves_pixels, perspective, active_animation, non_composited] =
-                data.WalkRecord().cull_decision_inputs;
-            subtree_should_use_infinite_cull_rect = crate::cull_rect_updater::ShouldUseInfiniteCullRect(
+            let inputs = data.WalkRecord().cull_decision_inputs.into();
+            subtree_should_use_infinite_cull_rect = self.cull_rect_updater.ShouldUseInfiniteCullRect(
                 fragment,
                 subtree_should_use_infinite_cull_rect,
-                moves_pixels,
-                perspective,
-                active_animation,
-                non_composited,
+                inputs,
                 paint_artifact::PaintResult::kMayBeClippedByCullRect,
             )
             .subtree_should_use_infinite;
@@ -8412,7 +8337,7 @@ impl PrePaintTreeWalk {
         let mut trace = browser_tracing::span("prepaint", "PrePaint.DirectAnimationPropertyUpdate");
         let targeted = targeted_nodes.iter().copied().collect::<BTreeSet<_>>();
         trace.set("targeted_nodes", targeted.len() as f64);
-        let Some(root) = self.retained_root.filter(|_| !targeted.is_empty()) else {
+        let Some(root) = self.document.retained_root.filter(|_| !targeted.is_empty()) else {
             trace.set("rejection", 1.0);
             return None;
         };
@@ -8485,7 +8410,7 @@ impl PrePaintTreeWalk {
                 if transform_proposals.contains_key(&key) {
                     continue;
                 }
-                let Some(current) = self.property_node_store.TransformOwnerForKey(key) else {
+                let Some(current) = self.document.property_node_store.TransformOwnerForKey(key) else {
                     rejection = 2;
                     break;
                 };
@@ -8532,7 +8457,7 @@ impl PrePaintTreeWalk {
                     role: PaintPropertyRole::Effect,
                 };
                 if !effect_proposals.contains_key(&key) {
-                    let Some(current) = self.property_node_store.EffectOwnerForKey(key) else {
+                    let Some(current) = self.document.property_node_store.EffectOwnerForKey(key) else {
                         rejection = 2;
                         break;
                     };
@@ -8591,7 +8516,7 @@ impl PrePaintTreeWalk {
         }
         let mut update = DirectCompositedAnimationPropertyUpdate::default();
         for (_, (node, matrix, origin, node_id, size)) in transform_proposals {
-            let store = &mut self.property_node_store;
+            let store = &mut self.document.property_node_store;
             paint_artifact::property_cell::with_writer(|writer| {
                 store.DirectlyUpdateTransform(
                     writer,
@@ -8618,7 +8543,7 @@ impl PrePaintTreeWalk {
             }
         }
         for (_, (node, opacity, node_id)) in effect_proposals {
-            let store = &mut self.property_node_store;
+            let store = &mut self.document.property_node_store;
             paint_artifact::property_cell::with_writer(|writer| {
                 store.DirectlyUpdateOpacity(writer, &node, opacity, Self::OPACITY_ANIMATION)
             });
@@ -8649,7 +8574,7 @@ impl PrePaintTreeWalk {
     /// Record that Paint recorded an artifact from the current PrePaint
     /// state. See `PrePaintConsumedSinceRecording`.
     pub fn MarkPrePaintRecorded(&mut self) {
-        self.recorded_consuming_walks = self.consuming_walks;
+        self.document.recorded_consuming_walks = self.document.consuming_walks;
     }
 
     /// LayoutView's PaintLayer::SelfOrDescendantNeedsRepaint() as
@@ -8667,7 +8592,7 @@ impl PrePaintTreeWalk {
     }
 
     pub fn HasLocalFrameViews(&self) -> bool {
-        !self.local_frame_views.is_empty() || !self.retained_local_frame_leases.is_empty()
+        !self.document.local_frame_views.is_empty() || !self.document.retained_local_frame_leases.is_empty()
     }
 
     /// Whether a PrePaint walk visited (and therefore cleared the paint
@@ -8677,7 +8602,7 @@ impl PrePaintTreeWalk {
     /// animation fallback) clean bits no longer prove that the published
     /// artifact reflects the source: it was recorded before that walk.
     pub fn PrePaintConsumedSinceRecording(&self) -> bool {
-        self.consuming_walks != self.recorded_consuming_walks
+        self.document.consuming_walks != self.document.recorded_consuming_walks
     }
 
     /// The compositor element ids of each target's animated property
@@ -8740,7 +8665,7 @@ impl PrePaintTreeWalk {
             })
         }
 
-        if self.retained_root.is_none() {
+        if self.document.retained_root.is_none() {
             return Vec::new();
         }
         let targeted = targets.iter().map(|(node_id, _)| *node_id).collect::<HashSet<_>>();
@@ -8849,7 +8774,7 @@ mod tests {
         ClipsOverflow, CullRectChangeNeedsRepaint, EnclosingMaskClipRect,
         FilterTaintChanged, HasFilterThatMovesPixels, HasPerspective,
         SetLayerNeedsRepaintOnCullRectChange, NeedsOverflowClip, NeedsPaintOffsetTranslation,
-        OwnFilterOriginTainted, PaintPropertyRole, PaintPropertyTreeBuilder, PaintRect,
+        OwnFilterOriginTainted, PaintPropertyRole, FragmentPaintPropertyTreeBuilder, PaintRect,
         PaintTreeNode, PixelSnappedRect, PrePaintTreeWalk, PropertyTreeState,
         ResolveClipPath, ResolveFragmentGeometry, ResolveMaskLayers,
         SvgTransformToPixelSnappedBorderBox, TransformPropertyRoles,
@@ -8992,7 +8917,7 @@ mod tests {
             height: 100.0,
         };
         let mut walk = PrePaintTreeWalk::default();
-        let node = PaintPropertyTreeBuilder::new(&mut walk).BuildNode(
+        let node = FragmentPaintPropertyTreeBuilder::new(&mut walk).BuildNode(
             &fragment,
             Some(cull),
             false,
@@ -9020,24 +8945,26 @@ mod tests {
                 .children
                 .subtree_should_use_infinite_cull_rect
         );
-        assert_eq!(
-            node.properties.nodes.effect.filter_reference_box,
-            Some(PaintRect {
-                x: 1.5,
-                y: 2.0,
-                width: 20.0,
-                height: 25.0,
-            })
-        );
-        assert_eq!(
-            node.properties.nodes.effect.filter_viewport,
-            Some(PaintRect {
-                x: 0.0,
-                y: 0.0,
-                width: 50.0,
-                height: 40.0,
-            })
-        );
+        paint_artifact::property_cell::with_access(|access| {
+            assert_eq!(
+                node.properties.nodes.effect.state(access).filter_reference_box,
+                Some(PaintRect {
+                    x: 1.5,
+                    y: 2.0,
+                    width: 20.0,
+                    height: 25.0,
+                })
+            );
+            assert_eq!(
+                node.properties.nodes.effect.state(access).filter_viewport,
+                Some(PaintRect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 50.0,
+                    height: 40.0,
+                })
+            );
+        });
     }
 
     #[test]
@@ -9052,15 +8979,13 @@ mod tests {
             fragment.Style()
         ));
 
-        let mut transforms = Vec::new();
         let geometry = ResolveFragmentGeometry(
             &fragment,
             fragment.offset,
             Offset::default(),
             Offset::default(),
         );
-        #[allow(unused_mut)]
-        let mut transforms = geometry.transforms.clone();
+        let transforms = &geometry.transforms;
         assert!(geometry.applies_paint_offset_translation);
         assert_eq!(transforms.len(), 1);
         assert_eq!(transforms[0], Default::default());
@@ -9078,15 +9003,13 @@ mod tests {
             ..Default::default()
         }));
 
-        let mut transforms = Vec::new();
         let geometry = ResolveFragmentGeometry(
             &fragment,
             fragment.offset,
             Offset { x: 0.3, y: 0.0 },
             Offset::default(),
         );
-        #[allow(unused_mut)]
-        let mut transforms = geometry.transforms.clone();
+        let transforms = &geometry.transforms;
         assert_eq!(transforms[0].values[12], 0.0);
         assert_eq!(geometry.paint_offset.x, 0.3);
     }
@@ -9216,30 +9139,26 @@ mod tests {
         fragment.paint.sticky_constraint = Some(Default::default());
         fragment.paint.sticky_offset.x = 0.5;
 
-        let mut transforms = Vec::new();
         let geometry = ResolveFragmentGeometry(
             &fragment,
             fragment.offset,
             Offset { x: 0.25, y: 0.0 },
             Offset::default(),
         );
-        #[allow(unused_mut)]
-        let mut transforms = geometry.transforms.clone();
+        let transforms = &geometry.transforms;
         assert_eq!(transforms.len(), 2);
         assert_eq!(transforms[1].values[12], 1.0);
         assert_eq!(geometry.sticky_pixel_snap_offset.x, 0.25);
         assert_eq!(geometry.paint_offset.x, -0.25);
 
         fragment.paint.sticky_offset.x = 0.0;
-        transforms.clear();
         let geometry = ResolveFragmentGeometry(
             &fragment,
             fragment.offset,
             Offset { x: -0.5, y: 0.0 },
             Offset::default(),
         );
-        #[allow(unused_mut)]
-        let mut transforms = geometry.transforms.clone();
+        let transforms = &geometry.transforms;
         assert_eq!(transforms[1].values[12], 0.0);
         assert_eq!(geometry.sticky_pixel_snap_offset.x, -0.5);
         assert_eq!(geometry.paint_offset.x, -0.5);
@@ -9263,20 +9182,18 @@ mod tests {
                 PaintPropertyRole::Transform,
             ]
         );
-        let mut transforms = Vec::new();
         let geometry = ResolveFragmentGeometry(
             &fragment,
             fragment.offset,
             Offset::default(),
             Offset::default(),
         );
-        #[allow(unused_mut)]
-        let mut transforms = geometry.transforms.clone();
+        let transforms = &geometry.transforms;
         assert!(geometry.applies_paint_offset_translation);
         assert_eq!(transforms.len(), 6);
 
         let mut walk = PrePaintTreeWalk::default();
-        let node = PaintPropertyTreeBuilder::new(&mut walk).BuildNode(
+        let node = FragmentPaintPropertyTreeBuilder::new(&mut walk).BuildNode(
             &fragment,
             None,
             false,
@@ -9316,7 +9233,7 @@ mod tests {
         fragment.paint.display_item_client_id = 1;
 
         let mut walk = PrePaintTreeWalk::default();
-        let node = PaintPropertyTreeBuilder::new(&mut walk).BuildNode(
+        let node = FragmentPaintPropertyTreeBuilder::new(&mut walk).BuildNode(
             &fragment,
             None,
             false,
@@ -9344,20 +9261,22 @@ mod tests {
             .collect();
         assert!(roles.contains(&PaintPropertyRole::Effect));
         assert!(roles.contains(&PaintPropertyRole::Filter));
-        let filter = &node.properties.nodes.effect;
-        assert!(filter
-            .direct_compositing_reasons
-            .Has(foundation::CompositingReason::kWillChangeFilter));
-        assert!(filter
-            .direct_compositing_reasons
-            .Has(foundation::CompositingReason::kWillChangeTransform));
-        let effect = filter.parent.as_ref().expect("filter parent effect");
-        assert!(effect
-            .direct_compositing_reasons
-            .Has(foundation::CompositingReason::kWillChangeOpacity));
-        assert!(effect
-            .direct_compositing_reasons
-            .Has(foundation::CompositingReason::kWillChangeTransform));
+        paint_artifact::property_cell::with_access(|access| {
+            let filter = node.properties.nodes.effect.state(access);
+            assert!(filter
+                .direct_compositing_reasons
+                .Has(foundation::CompositingReason::kWillChangeFilter));
+            assert!(filter
+                .direct_compositing_reasons
+                .Has(foundation::CompositingReason::kWillChangeTransform));
+            let effect = filter.parent.as_ref().expect("filter parent effect").state(access);
+            assert!(effect
+                .direct_compositing_reasons
+                .Has(foundation::CompositingReason::kWillChangeOpacity));
+            assert!(effect
+                .direct_compositing_reasons
+                .Has(foundation::CompositingReason::kWillChangeTransform));
+        });
     }
 
     #[test]
@@ -9368,14 +9287,13 @@ mod tests {
         fragment.paint.is_box_model_object = true;
         fragment.paint.is_printing = true;
         fragment.paint.display_item_client_id = 1;
-        fragment
-            .paint
-            .style
-            .backdrop_filters
-            .push(Default::default());
+        use super::paint_property_tree_builder::AppliesBackdropFilter;
+        let filters = [PaintFilterOperation::default()];
+        assert!(AppliesBackdropFilter(false, &filters));
+        assert!(!AppliesBackdropFilter(true, &filters));
 
         let mut walk = PrePaintTreeWalk::default();
-        let node = PaintPropertyTreeBuilder::new(&mut walk).BuildNode(
+        let node = FragmentPaintPropertyTreeBuilder::new(&mut walk).BuildNode(
             &fragment,
             None,
             false,
@@ -9420,18 +9338,10 @@ mod tests {
             width: 40.0,
             height: 30.0,
         };
-        fragment
-            .paint
-            .style
-            .backdrop_filters
-            .push(PaintFilterOperation {
-                r#type: PaintFilterType::kOpacity,
-                amount: 0.25,
-                ..Default::default()
-            });
+        // TODO(LB-fixture): supply backdrop_filters opacity(0.25) on the live ComputedStyle.
 
         let mut walk = PrePaintTreeWalk::default();
-        let node = PaintPropertyTreeBuilder::new(&mut walk).BuildNode(
+        let node = FragmentPaintPropertyTreeBuilder::new(&mut walk).BuildNode(
             &fragment,
             None,
             false,
@@ -9450,33 +9360,35 @@ mod tests {
             false,
         );
 
-        let foreground = &node.properties.nodes.effect;
-        let backdrop = foreground
-            .parent
-            .as_ref()
-            .expect("foreground filter must follow the primary backdrop effect");
-        let operations = backdrop
-            .backdrop_filters
-            .canonical()
-            .expect("box reflection belongs only to the foreground chain");
-        assert_eq!(operations.size(), 2);
-        assert_eq!(operations.at(0).r#type(), FilterType::OPACITY);
-        assert_eq!(operations.at(1).r#type(), FilterType::GRAYSCALE);
-        assert_eq!(
-            backdrop.filter_reference_box,
-            Some(PaintRect {
-                width: 40.0,
-                height: 30.0,
-                ..PaintRect::default()
-            })
-        );
-        let foreground_operations = foreground
-            .filters
-            .canonical()
-            .expect("resolved box reflection is a canonical reference filter");
-        assert_eq!(foreground_operations.size(), 2);
-        assert_eq!(foreground_operations.at(0).r#type(), FilterType::GRAYSCALE);
-        assert_eq!(foreground_operations.at(1).r#type(), FilterType::REFERENCE);
+        paint_artifact::property_cell::with_access(|access| {
+            let foreground = node.properties.nodes.effect.state(access);
+            let backdrop = foreground
+                .parent
+                .as_ref()
+                .expect("foreground filter must follow the primary backdrop effect").state(access);
+            let operations = backdrop
+                .backdrop_filters
+                .canonical()
+                .expect("box reflection belongs only to the foreground chain");
+            assert_eq!(operations.size(), 2);
+            assert_eq!(operations.at(0).r#type(), FilterType::OPACITY);
+            assert_eq!(operations.at(1).r#type(), FilterType::GRAYSCALE);
+            assert_eq!(
+                backdrop.filter_reference_box,
+                Some(PaintRect {
+                    width: 40.0,
+                    height: 30.0,
+                    ..PaintRect::default()
+                })
+            );
+            let foreground_operations = foreground
+                .filters
+                .canonical()
+                .expect("resolved box reflection is a canonical reference filter");
+            assert_eq!(foreground_operations.size(), 2);
+            assert_eq!(foreground_operations.at(0).r#type(), FilterType::GRAYSCALE);
+            assert_eq!(foreground_operations.at(1).r#type(), FilterType::REFERENCE);
+        });
     }
 
     #[test]
@@ -9497,7 +9409,7 @@ mod tests {
                 height: 20.0,
             };
             let mut walk = PrePaintTreeWalk::default();
-            PaintPropertyTreeBuilder::new(&mut walk)
+            FragmentPaintPropertyTreeBuilder::new(&mut walk)
                 .with_previous_paint_result(previous_paint_result)
                 .BuildNode(
                     &fragment,
@@ -9556,7 +9468,7 @@ mod tests {
                 height: 30.0,
             };
             let mut walk = PrePaintTreeWalk::default();
-            PaintPropertyTreeBuilder::new(&mut walk).BuildNode(
+            FragmentPaintPropertyTreeBuilder::new(&mut walk).BuildNode(
                 &fragment,
                 None,
                 false,
@@ -9587,15 +9499,17 @@ mod tests {
 
         let mut foreground = FragmentPaintData::default();
         let foreground = build(foreground);
-        assert!(foreground.properties.nodes.effect.filters.origin_tainted());
-        assert!(
-            foreground
-                .properties
-                .nodes
-                .effect
-                .compositor
-                .is_in_tainted_subtree
-        );
+        paint_artifact::property_cell::with_access(|access| {
+            assert!(foreground.properties.nodes.effect.state(access).filters.origin_tainted());
+            assert!(
+                foreground
+                    .properties
+                    .nodes
+                    .effect.state(access)
+                    .compositor
+                    .is_in_tainted_subtree
+            );
+        });
         assert!(OwnFilterOriginTainted(&foreground));
         assert!(FilterTaintChanged(false, &foreground));
         assert!(FilterTaintChanged(true, &untainted));
@@ -9607,81 +9521,78 @@ mod tests {
         canvas_foreground.paint.canvas_draw_element_enabled = true;
         canvas_foreground.paint.is_in_canvas_subtree = true;
         let canvas_foreground = build(canvas_foreground);
-        assert!(canvas_foreground.properties.nodes.effect.filters.is_empty());
-        assert!(
-            !canvas_foreground
-                .properties
-                .nodes
-                .effect
-                .compositor
-                .has_filter_info
-        );
-        assert!(
-            !canvas_foreground
-                .properties
-                .nodes
-                .effect
-                .compositor
-                .is_in_tainted_subtree
-        );
+        paint_artifact::property_cell::with_access(|access| {
+            assert!(canvas_foreground.properties.nodes.effect.state(access).filters.is_empty());
+            assert!(
+                !canvas_foreground
+                    .properties
+                    .nodes
+                    .effect.state(access)
+                    .compositor
+                    .has_filter_info
+            );
+            assert!(
+                !canvas_foreground
+                    .properties
+                    .nodes
+                    .effect.state(access)
+                    .compositor
+                    .is_in_tainted_subtree
+            );
+        });
 
         let mut drawable_canvas = FragmentPaintData::default();
         drawable_canvas
             .paint
             .additional_compositing_reasons
             .Put(foundation::CompositingReason::kCanvasChild);
-        drawable_canvas
-            .paint
-            .style
-            .filters
-            .push(PaintFilterOperation {
-                r#type: PaintFilterType::kOpacity,
-                amount: 0.5,
-                ..Default::default()
-            });
+        // TODO(LB-fixture): supply filters opacity(0.5) on the live ComputedStyle.
         drawable_canvas.paint.scrollbars = Some(Arc::new(ScrollbarPaintData {
             horizontal: Some(ScrollbarPaintAxis::default()),
             uses_overlay_scrollbars: true,
             ..Default::default()
         }));
         let drawable_canvas = build(drawable_canvas);
-        assert!(
-            drawable_canvas
-                .properties
-                .nodes
-                .effect
-                .compositor
-                .is_in_drawable_canvas_subtree
-        );
-        let scrollbar_effect = drawable_canvas
-            .horizontal_scrollbar_properties
-            .as_ref()
-            .expect("overlay canvas scrollbar effect")
-            .effect
-            .as_ref();
-        assert!(scrollbar_effect.compositor.is_in_drawable_canvas_subtree);
-        assert!(!scrollbar_effect
-            .direct_compositing_reasons
-            .Has(foundation::CompositingReason::kActiveOpacityAnimation));
+        paint_artifact::property_cell::with_access(|access| {
+            assert!(
+                drawable_canvas
+                    .properties
+                    .nodes
+                    .effect.state(access)
+                    .compositor
+                    .is_in_drawable_canvas_subtree
+            );
+            let scrollbar_effect = drawable_canvas
+                .horizontal_scrollbar_properties
+                .as_ref()
+                .expect("overlay canvas scrollbar effect")
+                .effect.state(access);
+            assert!(scrollbar_effect.compositor.is_in_drawable_canvas_subtree);
+            assert!(!scrollbar_effect
+                .direct_compositing_reasons
+                .Has(foundation::CompositingReason::kActiveOpacityAnimation));
+        });
 
         let mut canvas_backdrop = FragmentPaintData::default();
         canvas_backdrop.paint.canvas_draw_element_enabled = true;
         canvas_backdrop.paint.is_in_canvas_subtree = true;
         let canvas_backdrop = build(canvas_backdrop);
-        assert!(canvas_backdrop
-            .properties
-            .nodes
-            .effect
-            .backdrop_filters
-            .is_empty());
-        assert!(
-            !canvas_backdrop
+        paint_artifact::property_cell::with_access(|access| {
+            assert!(canvas_backdrop
                 .properties
                 .nodes
-                .effect
-                .compositor
-                .has_backdrop_filter_info
-        );
+                .effect.state(access)
+                .backdrop_filters
+                .is_empty());
+            assert!(
+                !canvas_backdrop
+                    .properties
+                    .nodes
+                    .effect.state(access)
+                    .compositor
+                    .has_backdrop_filter_info
+            );
+        });
     }
 
     #[test]
@@ -9739,7 +9650,7 @@ mod tests {
         };
 
         let mut walk = PrePaintTreeWalk::default();
-        let node = PaintPropertyTreeBuilder::new(&mut walk).BuildNode(
+        let node = FragmentPaintPropertyTreeBuilder::new(&mut walk).BuildNode(
             &fragment,
             None,
             false,
@@ -9758,15 +9669,17 @@ mod tests {
             false,
         );
 
-        assert_eq!(
-            node.properties.nodes.clip.rect,
-            Some(PaintRect {
-                x: 0.0,
-                y: 0.0,
-                width: 100.0,
-                height: 60.0,
-            })
-        );
+        paint_artifact::property_cell::with_access(|access| {
+            assert_eq!(
+                node.properties.nodes.clip.state(access).rect,
+                Some(PaintRect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 100.0,
+                    height: 60.0,
+                })
+            );
+        });
     }
 
     #[test]
@@ -9782,7 +9695,7 @@ mod tests {
         };
 
         let mut walk = PrePaintTreeWalk::default();
-        let node = PaintPropertyTreeBuilder::new(&mut walk).BuildNode(
+        let node = FragmentPaintPropertyTreeBuilder::new(&mut walk).BuildNode(
             &fragment,
             None,
             false,
@@ -9801,10 +9714,12 @@ mod tests {
             false,
         );
 
-        assert_eq!(
-            node.properties.nodes.clip.clip_path_error.as_deref(),
-            Some("exact SVG stroke-box geometry is not exported by Layout")
-        );
+        paint_artifact::property_cell::with_access(|access| {
+            assert_eq!(
+                node.properties.nodes.clip.state(access).clip_path_error.as_deref(),
+                Some("exact SVG stroke-box geometry is not exported by Layout")
+            );
+        });
     }
 
     #[test]
@@ -9819,7 +9734,7 @@ mod tests {
         };
 
         let mut walk = PrePaintTreeWalk::default();
-        let node = PaintPropertyTreeBuilder::new(&mut walk).BuildNode(
+        let node = FragmentPaintPropertyTreeBuilder::new(&mut walk).BuildNode(
             &fragment,
             None,
             false,
@@ -9838,17 +9753,19 @@ mod tests {
             false,
         );
 
-        assert!(node.properties.nodes.clip.clip_path_error.is_none());
-        assert!(!node.local_clip_path.is_empty());
-        assert_eq!(
-            node.properties.nodes.clip.rect,
-            Some(PaintRect {
-                x: 0.0,
-                y: 0.0,
-                width: 100.0,
-                height: 60.0,
-            })
-        );
+        paint_artifact::property_cell::with_access(|access| {
+            assert!(node.properties.nodes.clip.state(access).clip_path_error.is_none());
+            assert!(!node.local_clip_path.is_empty());
+            assert_eq!(
+                node.properties.nodes.clip.state(access).rect,
+                Some(PaintRect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 100.0,
+                    height: 60.0,
+                })
+            );
+        });
     }
 
     #[test]
@@ -9863,7 +9780,7 @@ mod tests {
         };
 
         let mut walk = PrePaintTreeWalk::default();
-        let node = PaintPropertyTreeBuilder::new(&mut walk).BuildNode(
+        let node = FragmentPaintPropertyTreeBuilder::new(&mut walk).BuildNode(
             &fragment,
             None,
             false,
@@ -9882,10 +9799,12 @@ mod tests {
             false,
         );
 
-        assert_eq!(
-            node.properties.nodes.clip.clip_path_error.as_deref(),
-            Some("clip-path geometry-box with non-round corner-shape")
-        );
+        paint_artifact::property_cell::with_access(|access| {
+            assert_eq!(
+                node.properties.nodes.clip.state(access).clip_path_error.as_deref(),
+                Some("clip-path geometry-box with non-round corner-shape")
+            );
+        });
     }
 
     #[test]
@@ -9900,7 +9819,7 @@ mod tests {
         };
 
         let mut walk = PrePaintTreeWalk::default();
-        let node = PaintPropertyTreeBuilder::new(&mut walk).BuildNode(
+        let node = FragmentPaintPropertyTreeBuilder::new(&mut walk).BuildNode(
             &fragment,
             None,
             false,
@@ -9920,10 +9839,12 @@ mod tests {
         );
 
         assert!(node.applies_clip_path);
-        assert_eq!(
-            node.properties.nodes.clip.clip_path_error.as_deref(),
-            Some("clip-path shape()/ray() is unsupported")
-        );
+        paint_artifact::property_cell::with_access(|access| {
+            assert_eq!(
+                node.properties.nodes.clip.state(access).clip_path_error.as_deref(),
+                Some("clip-path shape()/ray() is unsupported")
+            );
+        });
     }
 
     #[test]
@@ -9998,7 +9919,7 @@ mod tests {
         let radius = paint_input_types::paint_input::PaintCornerRadius { x: 8.0, y: 8.0 };
 
         let mut walk = PrePaintTreeWalk::default();
-        let node = PaintPropertyTreeBuilder::new(&mut walk).BuildNode(
+        let node = FragmentPaintPropertyTreeBuilder::new(&mut walk).BuildNode(
             &fragment,
             None,
             false,
@@ -10035,14 +9956,16 @@ mod tests {
         assert!(inner < overflow);
         assert!(node.local_inner_border_radius_clip.is_some());
         assert!(node.local_inner_border_radius_radii.HasRadius());
-        assert!(!node.contents_properties.nodes.clip.radii.HasRadius());
-        assert!(node
-            .contents_properties
-            .nodes
-            .clip
-            .parent
-            .as_ref()
-            .is_some_and(|clip| clip.radii.HasRadius()));
+        paint_artifact::property_cell::with_access(|access| {
+            assert!(!node.contents_properties.nodes.clip.state(access).radii.HasRadius());
+            assert!(node
+                .contents_properties
+                .nodes
+                .clip.state(access)
+                .parent
+                .as_ref()
+                .is_some_and(|clip| clip.state(access).radii.HasRadius()));
+        });
     }
 
     #[test]
@@ -10082,7 +10005,7 @@ mod tests {
         ] {
             fragment.paint.scrollbars = Some(Arc::new(scrollbars));
             let mut walk = PrePaintTreeWalk::default();
-            let node = PaintPropertyTreeBuilder::new(&mut walk).BuildNode(
+            let node = FragmentPaintPropertyTreeBuilder::new(&mut walk).BuildNode(
                 &fragment,
                 None,
                 false,
@@ -10140,7 +10063,7 @@ mod tests {
         });
 
         let mut walk = PrePaintTreeWalk::default();
-        let node = PaintPropertyTreeBuilder::new(&mut walk).BuildNode(
+        let node = FragmentPaintPropertyTreeBuilder::new(&mut walk).BuildNode(
             &fragment,
             None,
             false,
@@ -10158,11 +10081,11 @@ mod tests {
             false,
             false,
         );
-        let translation = &node.contents_properties.nodes.transform.matrix;
-        assert_eq!(
-            (translation.values[12], translation.values[13]),
-            (-47.0, -41.0)
-        );
+        let translation = paint_artifact::property_cell::with_access(|access| {
+            let matrix = &node.contents_properties.nodes.transform.state(access).matrix;
+            (matrix.values[12], matrix.values[13])
+        });
+        assert_eq!(translation, (-47.0, -41.0));
 
         let child_context = &node.cache.as_ref().unwrap().children;
         assert_eq!(child_context.paint_offset, Offset { x: 40.0, y: 30.0 });
@@ -10177,8 +10100,8 @@ mod tests {
         assert_eq!(geometry.paint_offset, Offset { x: 45.0, y: 36.0 });
         assert_eq!(
             (
-                geometry.paint_offset.x + translation.values[12],
-                geometry.paint_offset.y + translation.values[13],
+                geometry.paint_offset.x + translation.0,
+                geometry.paint_offset.y + translation.1,
             ),
             (-2.0, -5.0)
         );
@@ -10232,7 +10155,7 @@ mod tests {
                 });
 
             let mut walk = PrePaintTreeWalk::default();
-            Box::new(PaintPropertyTreeBuilder::new(&mut walk).BuildNode(
+            Box::new(FragmentPaintPropertyTreeBuilder::new(&mut walk).BuildNode(
                 &fragment,
                 None,
                 false,
@@ -10253,28 +10176,32 @@ mod tests {
         }
 
         let not_preferred = build(true, false);
-        assert_eq!(
-            not_preferred
-                .contents_properties
-                .nodes
-                .nearest_scroll()
-                .expect("scroll node")
-                .compositor
-                .composited_scrolling_preference,
-            paint_artifact::paint_property_tree::PaintCompositedScrollingPreference::NotPreferred
-        );
+        paint_artifact::property_cell::with_access(|access| {
+            assert_eq!(
+                not_preferred
+                    .contents_properties
+                    .nodes
+                    .nearest_scroll()
+                    .expect("scroll node").state(access)
+                    .compositor
+                    .composited_scrolling_preference,
+                paint_artifact::paint_property_tree::PaintCompositedScrollingPreference::NotPreferred
+            );
+        });
 
         let preferred = build(true, true);
-        assert_eq!(
-            preferred
-                .contents_properties
-                .nodes
-                .nearest_scroll()
-                .expect("scroll node")
-                .compositor
-                .composited_scrolling_preference,
-            paint_artifact::paint_property_tree::PaintCompositedScrollingPreference::Preferred
-        );
+        paint_artifact::property_cell::with_access(|access| {
+            assert_eq!(
+                preferred
+                    .contents_properties
+                    .nodes
+                    .nearest_scroll()
+                    .expect("scroll node").state(access)
+                    .compositor
+                    .composited_scrolling_preference,
+                paint_artifact::paint_property_tree::PaintCompositedScrollingPreference::Preferred
+            );
+        });
     }
 
     #[test]

@@ -205,6 +205,7 @@ const ENGINES: &[Engine] = &[
             "paint_painter_base",
             "paint_painter_box",
             "paint_painter_inline",
+            "paint_painter_text",
             "paint_painter_table",
             "paint_painter_svg",
             "paint_painter_forms",

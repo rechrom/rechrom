@@ -2,6 +2,7 @@ use super::*;
 mod engine_lifecycle;
 mod layout_geometry;
 mod layout_packages;
+mod pre_paint;
 mod interaction_components;
 use crate::page::{Page, WebViewClient, WebLocalFrameClient, PageState};
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
@@ -406,7 +407,36 @@ fn layout_publishes_measurements_and_fragments_without_paint() {
 fn paint_records_without_a_compositor_and_reuses_the_page_engine() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
-        let paint = Rc::new(RefCell::new(paint::PaintEngine::new()));
+        use paint::registry::{ITextPainter, PaintInfo, PaintObject};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct CountingTextPainter(Arc<AtomicUsize>, Box<dyn ITextPainter>);
+        impl ITextPainter for CountingTextPainter {
+            fn PaintText(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                self.1.PaintText(node, info);
+            }
+            fn PaintTextCombine(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>) {
+                self.1.PaintTextCombine(node, info);
+            }
+            fn PaintBackplate(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>) {
+                self.1.PaintBackplate(node, info);
+            }
+        }
+
+        let mut painters = paint::registry::PainterRegistry::default();
+        paint::registry::RegisterBox(&mut painters);
+        paint::registry::RegisterInline(&mut painters);
+        paint::registry::RegisterText(&mut painters);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let inner = painters.text.take().unwrap();
+        painters.text = Some(Box::new(CountingTextPainter(calls.clone(), inner)));
+        let paint = Rc::new(RefCell::new(paint::PaintEngine::new(
+            Default::default(),
+            Box::new(paint::registry::PrePaintEngine::default()),
+            Box::new(paint::registry::PaintLayerPainter),
+            painters,
+        )));
         let rendering = PageRendering {
             paint: Some(paint.clone()),
             ..layout_engines()
@@ -415,8 +445,11 @@ fn paint_records_without_a_compositor_and_reuses_the_page_engine() {
         assert!(page.HasPaint() && !page.HasRendering());
         let mut previous = None;
         for color in ["red", "blue"] {
-            page.ParseDocumentSource(&format!("<!doctype html><body style='background:{color}'>"))
-                .unwrap();
+            let before = calls.load(Ordering::Relaxed);
+            page.ParseDocumentSource(&format!(
+                "<!doctype html><body style='background:{color}'><span style='text-decoration:underline'>Text</span>"
+            )).unwrap();
+            assert!(calls.load(Ordering::Relaxed) > before);
             assert!(std::ptr::addr_eq(page.state.PaintEngine(), paint.as_ref()));
             let artifact = Arc::clone(&page.CurrentPaintArtifact().unwrap());
             if let Some(old) = previous.replace(artifact.clone()) {
@@ -601,8 +634,139 @@ fn document_page_styles_child_frames_without_begin_frames() {
 #[test]
 fn snapshot_keeps_selected_layout_and_painters_across_documents() {
     crate::test_thread::run(|| {
+        use paint::registry::{
+            BackgroundBleedAvoidance, BoxDecorationData, DisplayItemIdType, IBoxPainter,
+            IPaintLayerPainter, LocalFrameRoots, PaintContext, PaintFlag, PaintFlags,
+            PaintFragmentCursor, PaintInfo, PaintLayerPainter, PaintObject, PaintPhase,
+            PaintRect, PaintResult,
+        };
         use std::sync::atomic::{AtomicUsize, Ordering};
-        static BOXES: AtomicUsize = AtomicUsize::new(0);
+        struct CountingLayerPainter(Rc<Cell<usize>>);
+        impl IPaintLayerPainter for CountingLayerPainter {
+            fn Paint(
+                &self,
+                root: PaintFragmentCursor<'_>,
+                context: &RefCell<PaintContext<'_>>,
+                frames: &dyn LocalFrameRoots,
+                flags: PaintFlags,
+            ) -> PaintResult {
+                assert_eq!(flags, PaintFlag::kNoFlag);
+                self.0.set(self.0.get() + 1);
+                PaintLayerPainter.Paint(root, context, frames, flags)
+            }
+        }
+        struct CountingBoxPainter {
+            calls: Arc<AtomicUsize>,
+            inner: Box<dyn IBoxPainter>,
+        }
+        impl IBoxPainter for CountingBoxPainter {
+            fn PaintBoxFragment(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>) {
+                self.calls.fetch_add(1, Ordering::Relaxed);
+                self.inner.PaintBoxFragment(node, info)
+            }
+            fn PaintBoxFragmentAdmitted(
+                &self,
+                node: PaintObject<'_, '_>,
+                info: &PaintInfo<'_, '_>,
+            ) {
+                self.inner.PaintBoxFragmentAdmitted(node, info)
+            }
+            fn ShouldPaintBoxFragment(
+                &self,
+                node: PaintObject<'_, '_>,
+                info: &PaintInfo<'_, '_>,
+            ) -> bool {
+                self.inner.ShouldPaintBoxFragment(node, info)
+            }
+            fn PaintBoxFragmentBeforeChildren(
+                &self,
+                node: PaintObject<'_, '_>,
+                info: &PaintInfo<'_, '_>,
+            ) {
+                self.inner.PaintBoxFragmentBeforeChildren(node, info)
+            }
+            fn PaintBoxFragmentAfterChildren(
+                &self,
+                node: PaintObject<'_, '_>,
+                info: &PaintInfo<'_, '_>,
+            ) {
+                self.inner.PaintBoxFragmentAfterChildren(node, info)
+            }
+            fn SuppressesFragmentItemChildren(&self, node: PaintObject<'_, '_>) -> bool {
+                self.inner.SuppressesFragmentItemChildren(node)
+            }
+            fn ChildIntersectsCullRect(
+                &self,
+                node: PaintObject<'_, '_>,
+                info: &PaintInfo<'_, '_>,
+            ) -> bool {
+                self.inner.ChildIntersectsCullRect(node, info)
+            }
+            fn PaintSVGOutline(
+                &self,
+                node: PaintObject<'_, '_>,
+                context: &RefCell<PaintContext<'_>>,
+            ) {
+                self.inner.PaintSVGOutline(node, context)
+            }
+            fn PaintOverflowControls(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>) {
+                self.inner.PaintOverflowControls(node, info)
+            }
+            fn PaintBoxCSSDecoration(
+                &self,
+                node: PaintObject<'_, '_>,
+                info: &PaintInfo<'_, '_>,
+                decoration_data: &BoxDecorationData,
+            ) {
+                self.inner
+                    .PaintBoxCSSDecoration(node, info, decoration_data)
+            }
+            fn RecordRegionCaptureAndTrackedElementData(
+                &self,
+                node: PaintObject<'_, '_>,
+                context: &RefCell<PaintContext<'_>>,
+            ) {
+                self.inner
+                    .RecordRegionCaptureAndTrackedElementData(node, context)
+            }
+            fn PaintBoxShadows(
+                &self,
+                node: PaintObject<'_, '_>,
+                context: &RefCell<PaintContext<'_>>,
+                phase: PaintPhase,
+                inset: bool,
+            ) {
+                self.inner.PaintBoxShadows(node, context, phase, inset)
+            }
+            fn PaintBoxBackground(
+                &self,
+                node: PaintObject<'_, '_>,
+                info: &PaintInfo<'_, '_>,
+                bleed_avoidance: BackgroundBleedAvoidance,
+            ) {
+                self.inner.PaintBoxBackground(node, info, bleed_avoidance)
+            }
+            fn PaintBoxBorder(
+                &self,
+                node: PaintObject<'_, '_>,
+                context: &RefCell<PaintContext<'_>>,
+                phase: PaintPhase,
+                bleed_avoidance: BackgroundBleedAvoidance,
+            ) {
+                self.inner
+                    .PaintBoxBorder(node, context, phase, bleed_avoidance)
+            }
+            fn PaintBoxMaskImages(
+                &self,
+                node: PaintObject<'_, '_>,
+                context: &RefCell<PaintContext<'_>>,
+                item_type: DisplayItemIdType,
+                reference_rect: Option<PaintRect>,
+            ) {
+                self.inner
+                    .PaintBoxMaskImages(node, context, item_type, reference_rect)
+            }
+        }
         struct CustomSnapshot(Rc<Cell<usize>>);
         impl SnapshotFrameBuilder for CustomSnapshot {
             fn build_frame(
@@ -628,13 +792,20 @@ fn snapshot_keeps_selected_layout_and_painters_across_documents() {
         layout::registry::RegisterInline(&mut layout);
         let mut painters = paint::registry::PainterRegistry::default();
         paint::registry::RegisterBox(&mut painters);
-        painters.paint_box_fragment = |node, info| {
-            BOXES.fetch_add(1, Ordering::Relaxed);
-            let mut original = paint::registry::PainterRegistry::default();
-            paint::registry::RegisterBox(&mut original);
-            (original.paint_box_fragment)(node, info);
-        };
-        let paint = paint::PaintEngine::with_registry_in(Default::default(), painters);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let inner = painters.box_painter.take().unwrap();
+        painters.box_painter = Some(Box::new(CountingBoxPainter {
+            calls: calls.clone(),
+            inner,
+        }));
+        let probes: [Rc<pre_paint::Calls>; 3] = Default::default();
+        let roots = Rc::new(Cell::new(0));
+        let paint = paint::PaintEngine::new(
+            Default::default(),
+            Box::new(pre_paint::assemble(&probes)),
+            Box::new(CountingLayerPainter(roots.clone())),
+            painters,
+        );
         let rendering = PageRendering {
             layout: Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&layout)))),
             paint: Some(Rc::new(RefCell::new(paint))),
@@ -643,17 +814,28 @@ fn snapshot_keeps_selected_layout_and_painters_across_documents() {
         };
         let mut page = Page::new(PageConfig::new(&context, 96., 64., rendering)).unwrap();
         for (color, expected) in [("red", 0xff0000ff), ("blue", 0xffff0000)] {
-            let boxes = BOXES.load(Ordering::Relaxed);
+            let before_roots = roots.get();
+            let boxes = calls.load(Ordering::Relaxed);
+            let before = probes.each_ref().map(|probe| probe.updates.get());
             let html = format!("<!doctype html><body style='margin:0;background:{color}'>");
             page.ParseDocumentSource(&html).unwrap();
             let mut pixels = vec![0u32; 96 * 64];
-            page.PaintInto(96, 64, 1., &mut pixels, PixelFormat::Rgba8888, 96).unwrap();
+            page.PaintInto(96, 64, 1., &mut pixels, PixelFormat::Rgba8888, 96)
+                .unwrap();
             assert_eq!(pixels[0], expected);
-            assert!(BOXES.load(Ordering::Relaxed) > boxes);
+            assert_eq!(roots.get(), before_roots + 1);
+            assert!(calls.load(Ordering::Relaxed) > boxes);
+            for (index, probe) in probes.iter().enumerate() {
+                assert!(probe.updates.get() > before[index], "PrePaint component {index} skipped");
+                if color == "blue" {
+                    assert!(probe.resets.get() > 0, "PrePaint component {index} retained document state");
+                }
+            }
         }
         assert_eq!(frames.get(), 2);
     });
 }
+
 
 #[test]
 fn scriptless_page_dispatches_registered_input_on_frame_or_task() {

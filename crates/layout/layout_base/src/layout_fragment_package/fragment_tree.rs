@@ -2676,10 +2676,9 @@ impl FragmentPaintData {
     /// (box_fragment_painter.cc:2122-2133, ApplyFiltersToRect over
     /// InkOverflowRect()).
     pub fn FilteredInkOverflowRect(&self) -> Option<FragmentPaintRect> {
-        match self.resident_owner {
-            crate::boundary_types::ResidentFragmentOwner::None => None,
-            _ => self.ViewInkOverflowAt(3),
-        }
+        // Resident owners provide live geometry. A standalone fragment can
+        // carry an explicit filtered rect, with None meaning no cull proof.
+        self.ViewInkOverflowAt(3)
     }
 
     /// The resident box's overflow controls, when it owns a scrollbar or a

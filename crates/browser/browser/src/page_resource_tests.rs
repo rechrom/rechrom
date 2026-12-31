@@ -250,7 +250,7 @@ fn body() {
     );
     // PaintEngine::Update(Until::Paint), as the Page frame lifecycle paints
     // the laid-out document.
-    let mut paint_engine = paint::PaintEngine::new();
+    let mut paint_engine = paint::PaintEngine::default();
     let items = {
         let layout_output = layout_engine
             .GetLayoutResult()

@@ -502,7 +502,7 @@ internal.
 **Paint**: `prepaint` (core/paint PrePaint: property trees, coordinates,
 culling, invalidation, retained-state proofs) → `paint_walk`
 (PaintLayerPainter, paint order, phases, culling; dispatch by object type) →
-the painter family crates (`paint_painter_box`, `_inline`, `_table`,
+the painter family crates (`paint_painter_box`, `_inline`, `_text`, `_table`,
 `_svg`, `_forms`, `_replaced`, `_mathml`), over `paint_painter_base` (core/paint painter infrastructure: PaintInfo,
 `PaintObject`, the `PaintContext` around the platform `GraphicsContext`,
 ScopedPaintState, ObjectPainter helpers, the `PaintRecordBuilder` and the
@@ -510,15 +510,29 @@ ScopedPaintState, ObjectPainter helpers, the `PaintRecordBuilder` and the
 into `paint_artifact`. `paint` is the facade and lifecycle orchestrator; it
 also completes and publishes the `PaintArtifact` (`paint_commit` module) and
 builds the cc::PaintRecord over it.
-Painters are registered like the Layout algorithms (`layout_algo_*`): each
-painter family crate exposes only `registration::Register(&mut
-PainterRegistry)` (a plain table of fn pointers whose unregistered entries
-panic with their name), filling only its own entries;
-the default `paint::CreatePainterRegistry` calls them once, in a fixed order (box,
-inline, table, svg, forms, replaced, mathml), when the `PaintEngine` is
-built and binds the table into every recording's `PaintContext`. The walk,
-and a painter family calling another family, dispatch through it; calls
-inside one Blink painter family stay direct. A family depends on
+`PaintEngine::new` takes the allocator, boxed `IPrePaintEngine` and
+`IPaintLayerPainter` instances and a `PainterRegistry`. The selected layer
+painter enters once per recording root, including node and selection drag
+images. The default `PaintLayerPainter` recurses directly within its borrowed
+walk. A retained frame keeps the persistent subsequence index in place.
+The registry owns optional boxed family implementations
+(`IBoxPainter`, `IInlinePainter`, `ITextPainter`, `ITablePainter`, `ISVGPainter`, `IFormsPainter`,
+`IReplacedPainter` and `IMathMLPainter`). Each family exposes
+`registration::Register(&mut PainterRegistry)` to install its default instance.
+The default `paint::registry::Full` calls them in a fixed order, respecting
+the embedding's SVG selection. Restricted hosts supply their own registry.
+A required family fails by name if reached while absent. Recordings borrow
+the same instances through `PaintContext`. Document replacement resets
+PrePaint and drops document caches while preserving the selected engines.
+`PrePaintEngine::new` takes the allocator and boxed `IPaintPropertyTreeBuilder`,
+`IPaintInvalidator` and `ICullRectUpdater` instances. The walk owns the Layout
+leases and live property store. Its fragment visits borrow those components,
+including retained updates and the special-paint cull override.
+The walk and cross-family calls dispatch through the registry. Calls
+inside one Blink painter family stay direct. Box controls fragment traversal
+and dispatches text, text-combine and forced-color backplates to Text.
+Text owns glyphs, highlights, decorations and IME markers. Inline paints
+inline boxes and line boxes. A family depends on
 `paint_painter_base`, `paint_artifact`, `prepaint`, `layout` and value
 roots, never on another family (a family's unit tests may name the
 families they paint through as dev-dependencies); only the `paint` facade

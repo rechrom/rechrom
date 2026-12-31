@@ -25,6 +25,7 @@ prepaint = { path = "../prepaint" }
 # painter dispatches to every other family (box_fragment_painter.cc).
 paint_painter_forms = { path = "../paint_painter_forms" }
 paint_painter_inline = { path = "../paint_painter_inline" }
+paint_painter_text = { path = "../paint_painter_text" }
 paint_painter_mathml = { path = "../paint_painter_mathml" }
 paint_painter_replaced = { path = "../paint_painter_replaced" }
 paint_painter_svg = { path = "../paint_painter_svg" }

@@ -3,12 +3,12 @@
 //! The core/paint inline painter family.
 //!
 //! Source: third_party/blink/renderer/core/paint — InlineBoxFragmentPainter,
-//! LineBoxFragmentPainter, TextDecorationPainter, DecorationLinePainter. They
+//! LineBoxFragmentPainter. They
 //! turn resolved paint inputs into backend-neutral operations through the
 //! `paint_painter_base` infrastructure and record into `paint_artifact`.
 //!
 //! Like the Layout algorithm packages, the crate exposes only
-//! `registration::Register`, which the facade (`paint::CreatePainterRegistry`)
+//! `registration::Register`, which the facade (`paint::registry::Full`)
 //! calls once. Other families reach these painters, and these painters reach
 //! the box family's decoration steps, only through the `PainterRegistry`.
 
@@ -19,9 +19,8 @@
 // moving either implementation out of its owning Layout subpackage.
 #[cfg(test)]
 #[used]
-static TEST_LAYOUT_TEXT_COMBINE_PROVIDER: extern "Rust" fn(
-    &layout::testing::LayoutObject,
-) -> bool = layout::object::DispatchIsLayoutTextCombine;
+static TEST_LAYOUT_TEXT_COMBINE_PROVIDER: extern "Rust" fn(&layout::testing::LayoutObject) -> bool =
+    layout::object::DispatchIsLayoutTextCombine;
 #[cfg(test)]
 #[used]
 static TEST_TEXT_OVERFLOW_PROVIDER: extern "Rust" fn(
@@ -43,26 +42,14 @@ pub(crate) fn TestPainters() -> &'static paint_painter_base::PainterRegistry {
     })
 }
 
-// The PrePaint, painter-infrastructure and platform paint modules the
-// painters name through the crate root. Some are named only by unit tests.
-#[allow(unused_imports)]
-use paint_artifact::{
-    artifact_access, display_item_id, drawing_recorder, DecorationPaintPass, DisplayItem,
-    DisplayItemType, PaintPhase, PaintRecording, PaintRect,
-};
-#[allow(unused_imports)]
+#[cfg(test)]
+use paint_artifact::{artifact_access, PaintPhase, PaintRecording};
+use paint_artifact::{display_item_id, drawing_recorder, PaintRect};
 use paint_painter_base::{
-    box_decoration_data, box_painter_base, paint_auto_dark_mode, paint_context, paint_engine,
-    paint_info, paint_object, svg_context_paints, text_decoration_pass,
+    box_decoration_data, box_painter_base, paint_context, paint_info, paint_object,
 };
-#[allow(unused_imports)]
-use prepaint::{paint_shader_resolver, pre_paint_tree_walk};
+#[cfg(test)]
+use prepaint::pre_paint_tree_walk;
 
-mod line_relative_rect {
-    pub use layout::result::line_relative_rect::*;
-}
-
-mod decoration_line_painter;
 mod inline_box_fragment_painter;
 pub mod registration;
-mod text_decoration_painter;

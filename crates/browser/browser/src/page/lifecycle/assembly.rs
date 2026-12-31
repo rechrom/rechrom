@@ -61,7 +61,20 @@ impl MainCompositor {
         let style = style::StyleEngine::new(&document.borrow());
         let layout =
             layout::LayoutEngine::new_in(&crate::CreateLayoutRegistry(), allocator.child("Layout"));
-        let paint = paint::PaintEngine::new_in(allocator.child("Paint"));
+        let paint_allocator = allocator.child("Paint");
+        use paint::registry::pre_paint::{CullRectUpdater, PaintInvalidator, PaintPropertyTreeBuilder};
+        let pre_paint = paint::registry::PrePaintEngine::new(
+            paint_allocator.child("PrePaint"),
+            Box::new(PaintPropertyTreeBuilder),
+            Box::new(PaintInvalidator::default()),
+            Box::new(CullRectUpdater),
+        );
+        let paint = paint::PaintEngine::new(
+            paint_allocator,
+            Box::new(pre_paint),
+            Box::new(paint::registry::PaintLayerPainter),
+            paint::registry::Full(),
+        );
         PageRendering {
             document,
             loader: Rc::new(BrowserLoader),

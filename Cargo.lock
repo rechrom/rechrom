@@ -3831,6 +3831,7 @@ dependencies = [
  "paint_painter_replaced",
  "paint_painter_svg",
  "paint_painter_table",
+ "paint_painter_text",
  "paint_shape",
  "paint_walk",
  "prepaint",
@@ -3914,6 +3915,7 @@ dependencies = [
  "paint_painter_replaced",
  "paint_painter_svg",
  "paint_painter_table",
+ "paint_painter_text",
  "prepaint",
  "style_values",
 ]
@@ -3936,11 +3938,7 @@ dependencies = [
 name = "paint_painter_inline"
 version = "0.0.1"
 dependencies = [
- "foundation",
- "gfx",
  "layout",
- "layout_style",
- "layout_style_paint",
  "paint_artifact",
  "paint_input_types",
  "paint_painter_base",
@@ -4000,6 +3998,22 @@ dependencies = [
  "image_resource",
  "layout",
  "layout_geometry",
+ "layout_style",
+ "layout_style_paint",
+ "paint_artifact",
+ "paint_input_types",
+ "paint_painter_base",
+ "prepaint",
+ "style_values",
+]
+
+[[package]]
+name = "paint_painter_text"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "gfx",
+ "layout",
  "layout_style",
  "layout_style_paint",
  "paint_artifact",

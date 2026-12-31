@@ -1,56 +1,93 @@
-//! The box painter family's PainterRegistry entries.
-//!
-//! Same shape as the Layout algorithm packages'
-//! `registration::Register(&mut LayoutRegistry)`: the facade
-//! (`paint::CreatePainterRegistry`) calls `Register` once when it builds the
-//! PaintEngine. Each entry is the Blink entry point it names, unchanged.
-
-use paint_painter_base::PainterRegistry;
+//! Default implementation of the Box painter family.
+#![allow(non_snake_case)]
 
 use crate::box_fragment_painter::BoxFragmentPainter;
 use crate::scrollable_area_painter::ScrollableAreaPainter;
+use paint_painter_base::painter_registry::*;
+use std::cell::RefCell;
 
-#[allow(non_snake_case)]
-pub fn Register(registry: &mut PainterRegistry) {
-    // BoxFragmentPainter (core/paint/box_fragment_painter.cc).
-    registry.paint_box_fragment = |node, info| BoxFragmentPainter::PaintFragment(node, info);
-    registry.paint_box_fragment_admitted =
-        |node, info| BoxFragmentPainter::PaintFragmentAdmitted(node, info);
-    registry.should_paint_box_fragment =
-        |node, info| BoxFragmentPainter::ShouldPaintFragment(node, info);
-    registry.paint_box_fragment_before_children =
-        |node, info| BoxFragmentPainter::PaintFragmentBeforeChildren(node, info);
-    registry.paint_box_fragment_after_children =
-        |node, info| BoxFragmentPainter::PaintFragmentAfterChildren(node, info);
-    registry.suppresses_fragment_item_children =
-        |node| BoxFragmentPainter::SuppressesFragmentItemChildren(node);
-    registry.child_intersects_cull_rect =
-        |node, info| BoxFragmentPainter::ChildIntersectsCullRect(node, info);
-    registry.paint_svg_outline =
-        |node, context| BoxFragmentPainter::PaintSVGOutline(node, context);
-    // ScrollableAreaPainter (core/paint/scrollable_area_painter.cc).
-    registry.paint_overflow_controls = |node, info| {
+pub struct BoxPainter;
+
+impl IBoxPainter for BoxPainter {
+    fn PaintBoxFragment(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>) {
+        BoxFragmentPainter::PaintFragment(node, info)
+    }
+    fn PaintBoxFragmentAdmitted(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>) {
+        BoxFragmentPainter::PaintFragmentAdmitted(node, info)
+    }
+    fn ShouldPaintBoxFragment(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>) -> bool {
+        BoxFragmentPainter::ShouldPaintFragment(node, info)
+    }
+    fn PaintBoxFragmentBeforeChildren(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>) {
+        BoxFragmentPainter::PaintFragmentBeforeChildren(node, info)
+    }
+    fn PaintBoxFragmentAfterChildren(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>) {
+        BoxFragmentPainter::PaintFragmentAfterChildren(node, info)
+    }
+    fn SuppressesFragmentItemChildren(&self, node: PaintObject<'_, '_>) -> bool {
+        BoxFragmentPainter::SuppressesFragmentItemChildren(node)
+    }
+    fn ChildIntersectsCullRect(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>) -> bool {
+        BoxFragmentPainter::ChildIntersectsCullRect(node, info)
+    }
+    fn PaintSVGOutline(&self, node: PaintObject<'_, '_>, context: &RefCell<PaintContext<'_>>) {
+        BoxFragmentPainter::PaintSVGOutline(node, context)
+    }
+    fn PaintOverflowControls(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>) {
         ScrollableAreaPainter::new(node, info.context).PaintOverflowControls(info)
-    };
-    // BoxFragmentPainter / BoxPainterBase decoration steps the inline and
-    // forms families call back into (box_fragment_painter.cc,
-    // box_painter_base.cc, box_painter.cc).
-    registry.paint_box_css_decoration = |node, info, decoration_data| {
+    }
+    fn PaintBoxCSSDecoration(
+        &self,
+        node: PaintObject<'_, '_>,
+        info: &PaintInfo<'_, '_>,
+        decoration_data: &BoxDecorationData,
+    ) {
         BoxFragmentPainter::new(node, info.context).PaintCssBoxDecoration(info, decoration_data)
-    };
-    registry.record_region_capture_and_tracked_element_data = |node, context| {
+    }
+    fn RecordRegionCaptureAndTrackedElementData(
+        &self,
+        node: PaintObject<'_, '_>,
+        context: &RefCell<PaintContext<'_>>,
+    ) {
         BoxFragmentPainter::new(node, context).RecordRegionCaptureAndTrackedElementData()
-    };
-    registry.paint_box_shadows = |node, context, phase, inset| {
+    }
+    fn PaintBoxShadows(
+        &self,
+        node: PaintObject<'_, '_>,
+        context: &RefCell<PaintContext<'_>>,
+        phase: PaintPhase,
+        inset: bool,
+    ) {
         BoxFragmentPainter::new(node, context).PaintBoxShadows(phase, inset)
-    };
-    registry.paint_box_background = |node, info, bleed_avoidance| {
+    }
+    fn PaintBoxBackground(
+        &self,
+        node: PaintObject<'_, '_>,
+        info: &PaintInfo<'_, '_>,
+        bleed_avoidance: BackgroundBleedAvoidance,
+    ) {
         BoxFragmentPainter::new(node, info.context).PaintBackground(info, bleed_avoidance)
-    };
-    registry.paint_box_border = |node, context, phase, bleed_avoidance| {
+    }
+    fn PaintBoxBorder(
+        &self,
+        node: PaintObject<'_, '_>,
+        context: &RefCell<PaintContext<'_>>,
+        phase: PaintPhase,
+        bleed_avoidance: BackgroundBleedAvoidance,
+    ) {
         BoxFragmentPainter::new(node, context).PaintBorder(phase, bleed_avoidance)
-    };
-    registry.paint_box_mask_images = |node, context, item_type, reference_rect| {
+    }
+    fn PaintBoxMaskImages(
+        &self,
+        node: PaintObject<'_, '_>,
+        context: &RefCell<PaintContext<'_>>,
+        item_type: DisplayItemIdType,
+        reference_rect: Option<PaintRect>,
+    ) {
         BoxFragmentPainter::new(node, context).PaintMaskImages(item_type, reference_rect)
-    };
+    }
+}
+
+pub fn Register(registry: &mut PainterRegistry) {
+    registry.box_painter = Some(Box::new(BoxPainter));
 }

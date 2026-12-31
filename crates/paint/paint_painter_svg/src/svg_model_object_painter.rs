@@ -5,6 +5,7 @@
 // families are reached through the PainterRegistry.
 
 use std::cell::RefCell;
+use layout_style::style::computed_style::ComputedStyle;
 
 use paint_input_types::layout_input::{Offset, Size};
 use paint_input_types::FragmentPaintRect;
@@ -49,8 +50,7 @@ pub struct SVGModelObjectPainter;
 impl SVGModelObjectPainter {
     /// Source: svg_model_object_painter.cc SVGModelObjectPainter::
     /// CanUseCullRect(const ComputedStyle&), over the object's live style.
-    pub fn CanUseCullRect(node: PaintObject<'_, '_>) -> bool {
-        let style = node.Style();
+    pub(crate) fn CanUseCullRect(style: &ComputedStyle) -> bool {
         // We do not apply cull rect optimizations across transforms for two
         // reasons: 1) Performance: We can optimize transform changes by not
         // repainting. 2) Complexity: Difficulty updating clips when ancestor
@@ -197,8 +197,8 @@ impl SVGModelObjectPainter {
         context: &'c RefCell<PaintContext<'o>>,
     ) {
         // BoxFragmentPainter::PaintSVGOutline, a box-family painter.
-        let paint_svg_outline = context.borrow().Painters().paint_svg_outline;
-        paint_svg_outline(node, context);
+        let painter = context.borrow().Painters().Box();
+        painter.PaintSVGOutline(node, context);
     }
 }
 
@@ -264,33 +264,14 @@ mod tests {
     use super::*;
     use crate::pre_paint_tree_walk::PaintTreeNode;
     use layout::result::FragmentPaintData;
-    use paint_input_types::paint_input::{PaintFilterOperation, PaintFilterType};
-
-    fn node() -> PaintTreeNode<'static> {
-        let mut fragment = FragmentPaintData::default();
-        fragment.paint.has_source = true;
-        let mut node = PaintTreeNode::default();
-        node.SetOwnedFragmentForTesting(&fragment);
-        node
-    }
 
     #[test]
-    #[ignore = "TODO(LC2): needs a fixture with a live ComputedStyle and cursor (DOM builder)"]
-    fn transforms_and_pixel_moving_filters_disable_svg_culling() {
-        let mut node = node();
-        assert!(SVGModelObjectPainter::CanUseCullRect(crate::paint_object::PaintObject::Fixture(&node)));
-
-        node.fragment
-            .as_mut()
-            .unwrap()
-            .paint
-            .style
-            .filters
-            .push(PaintFilterOperation {
-                r#type: PaintFilterType::kReference,
-                ..PaintFilterOperation::default()
-            });
-        assert!(!SVGModelObjectPainter::CanUseCullRect(crate::paint_object::PaintObject::Fixture(&node)));
+    fn pixel_moving_filters_disable_svg_culling() {
+        let _heap = foundation::LayoutHeapScope::new();
+        let initial = unsafe { &*ComputedStyle::GetInitialStyleSingleton() };
+        let filtered = unsafe { &*crate::reference_filter_style() };
+        assert!(SVGModelObjectPainter::CanUseCullRect(initial));
+        assert!(!SVGModelObjectPainter::CanUseCullRect(filtered));
     }
 
     #[test]

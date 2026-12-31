@@ -86,7 +86,7 @@ impl<'n, 'f, 'c, 'o> InlineBoxFragmentPainter<'n, 'f, 'c, 'o> {
         );
         // BoxFragmentPainter::PaintBoxDecorationBackgroundWithRectImpl's CSS
         // decoration sequence (box family), through the registry.
-        (paint_info.Painters().paint_box_css_decoration)(self.node, paint_info, &decoration_data);
+        paint_info.Painters().Box().PaintBoxCSSDecoration(self.node, paint_info, &decoration_data);
     }
 }
 
@@ -114,8 +114,8 @@ impl<'n, 'f, 'c, 'o> LineBoxFragmentPainter<'n, 'f, 'c, 'o> {
         // capture metadata before checking whether this is the decorated
         // ::first-line box. Ordinary line boxes therefore retain their own
         // exact border-box contribution as well.
-        let record = self.context.borrow().Painters().record_region_capture_and_tracked_element_data;
-        record(self.node, self.context);
+        let painter = self.context.borrow().Painters().Box();
+        painter.RecordRegionCaptureAndTrackedElementData(self.node, self.context);
         if fragment.ViewFirstLineDecorationRect().is_none()
             || fragment.ViewHidden()
             || self.node.Style().Visibility() != EVisibility::kVisible
@@ -143,7 +143,7 @@ impl<'n, 'f, 'c, 'o> LineBoxFragmentPainter<'n, 'f, 'c, 'o> {
         );
         // BoxFragmentPainter::PaintBoxDecorationBackgroundWithRectImpl's CSS
         // decoration sequence (box family), through the registry.
-        (paint_info.Painters().paint_box_css_decoration)(self.node, paint_info, &decoration_data);
+        paint_info.Painters().Box().PaintBoxCSSDecoration(self.node, paint_info, &decoration_data);
     }
 }
 

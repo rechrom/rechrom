@@ -4,14 +4,8 @@
 //! (core/paint/text_decoration_painter.h:24-80,
 //! core/paint/text_decoration_painter.cc:19-41,104-135,256-285).
 //!
-//! The text painter (BoxFragmentPainter::PaintText and PaintTextCombine, the
-//! box family here) owns the glyph order and drives the protocol:
-//! `Begin`, `PaintExceptLineThrough`, its glyphs, `PaintOnlyLineThrough`.
-//! The decoration lines themselves belong to the inline painter family
-//! (text_decoration_painter.rs there); the two line passes reach it through
-//! the [`PainterRegistry`] (`paint_text_decoration_lines`), one fn-pointer
-//! call per pass. The painter's state stays this one value on the caller's
-//! stack, borrowed by the line pass.
+//! TextFragmentPainter drives the two passes on the same stack value.
+//! Underlines and overlines precede glyphs. Line-through follows them.
 
 use std::cell::RefCell;
 
@@ -20,8 +14,8 @@ use paint_artifact::{PaintPhase, PaintRect};
 
 use crate::paint_context::PaintContext;
 use crate::paint_object::{FragmentPaintOffset, PaintObject};
-use crate::painter_registry::PainterRegistry;
 use crate::svg_context_paints::SvgContextPaints;
+use crate::text_decoration_painter::PaintTextDecorationLines;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Phase {
@@ -39,7 +33,7 @@ enum Step {
 /// Paint-owned counterpart of Chromium's TextDecorationPainter. The caller
 /// still owns text/glyph ordering; this object owns decoration pass selection
 /// and hands the geometry and display-item recording of each pass to the
-/// inline family's line painter.
+/// text family's line painter.
 pub struct TextDecorationPainter<'n, 'f, 'c, 'o> {
     pub node: PaintObject<'n, 'f>,
     pub context: &'c RefCell<PaintContext<'o>>,
@@ -50,7 +44,6 @@ pub struct TextDecorationPainter<'n, 'f, 'c, 'o> {
     pub clip_rect: Option<PaintRect>,
     pub privacy_preserving: bool,
     pub svg_context_paints: Option<&'c SvgContextPaints<'c>>,
-    painters: &'o PainterRegistry,
 }
 
 impl<'n, 'f, 'c, 'o> TextDecorationPainter<'n, 'f, 'c, 'o> {
@@ -62,7 +55,6 @@ impl<'n, 'f, 'c, 'o> TextDecorationPainter<'n, 'f, 'c, 'o> {
         selection_rect: Option<PaintRect>,
         privacy_preserving: bool,
     ) -> Self {
-        let painters = context.borrow().Painters();
         Self {
             node,
             context,
@@ -73,7 +65,6 @@ impl<'n, 'f, 'c, 'o> TextDecorationPainter<'n, 'f, 'c, 'o> {
             clip_rect: None,
             privacy_preserving,
             svg_context_paints: None,
-            painters,
         }
     }
 
@@ -144,14 +135,14 @@ impl<'n, 'f, 'c, 'o> TextDecorationPainter<'n, 'f, 'c, 'o> {
     // paints glyphs between this method and PaintOnlyLineThrough.
     pub fn PaintExceptLineThrough(&mut self) {
         debug_assert_eq!(self.step, Step::Except);
-        (self.painters.paint_text_decoration_lines)(&*self, false);
+        PaintTextDecorationLines(self, false);
         self.step = Step::Only;
     }
 
     // Source: text_decoration_painter.cc:273-285.
     pub fn PaintOnlyLineThrough(&mut self) {
         debug_assert_eq!(self.step, Step::Only);
-        (self.painters.paint_text_decoration_lines)(&*self, true);
+        PaintTextDecorationLines(self, true);
         self.step = Step::Begin;
     }
 }

@@ -1,21 +1,23 @@
-//! The table painter family's PainterRegistry entries.
-//!
-//! Same shape as the Layout algorithm packages'
-//! `registration::Register(&mut LayoutRegistry)`: the facade
-//! (`paint::CreatePainterRegistry`) calls `Register` once when it builds the
-//! PaintEngine. Each entry is the Blink entry point it names, unchanged.
+//! Default implementation of the Table painter family.
+#![allow(non_snake_case)]
 
-use paint_painter_base::PainterRegistry;
+use crate::table_painters::TablePainter as BlinkTablePainter;
+use paint_painter_base::painter_registry::*;
 
-use crate::table_painters::TablePainter;
+pub struct TablePainter;
 
-#[allow(non_snake_case)]
+impl ITablePainter for TablePainter {
+    fn PaintTableColumnBackgrounds(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>) {
+        BlinkTablePainter::new(node, info.context).PaintColumnBackgrounds(info)
+    }
+    fn PaintTableCollapsedBorders(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>) {
+        BlinkTablePainter::new(node, info.context).PaintCollapsedBorders(info)
+    }
+    fn TableDecorationRect(&self, node: PaintObject<'_, '_>) -> PaintRect {
+        BlinkTablePainter::DecorationRect(node)
+    }
+}
+
 pub fn Register(registry: &mut PainterRegistry) {
-    // TablePainter (core/paint/table_painters.cc), which BoxFragmentPainter
-    // dispatches to and BoxPainterBase::DecorationRect reads.
-    registry.paint_table_column_backgrounds =
-        |node, info| TablePainter::new(node, info.context).PaintColumnBackgrounds(info);
-    registry.paint_table_collapsed_borders =
-        |node, info| TablePainter::new(node, info.context).PaintCollapsedBorders(info);
-    registry.table_decoration_rect = |node| TablePainter::DecorationRect(node);
+    registry.table = Some(Box::new(TablePainter));
 }

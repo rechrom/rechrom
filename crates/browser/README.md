@@ -460,7 +460,7 @@ use std::{cell::RefCell, rc::Rc};
 let document = Rc::new(browser::DocumentEngine::new());
 let style = browser::StyleEngine::new(&document.borrow());
 let layout = browser::LayoutEngine::new(&browser::CreateLayoutRegistry());
-let paint = browser::PaintEngine::new();
+let paint = browser::PaintEngine::default();
 let rendering = browser::PageRendering {
     document,
     loader: Rc::new(browser::BrowserLoader),
@@ -500,7 +500,20 @@ layout::registry::RegisterInline(&mut layout);
 layout.paint = Some(std::sync::Arc::new(layout::registry::LayoutPaintEngine));
 let mut painters = paint::registry::PainterRegistry::default();
 paint::registry::RegisterBox(&mut painters);
-let paint = paint::PaintEngine::with_registry_in(context.memory_allocator.child("Paint"), painters);
+let owner = context.memory_allocator.child("Paint");
+use paint::registry::pre_paint::{CullRectUpdater, PaintInvalidator, PaintPropertyTreeBuilder};
+let pre_paint = paint::registry::PrePaintEngine::new(
+    owner.child("PrePaint"),
+    Box::new(PaintPropertyTreeBuilder),
+    Box::new(PaintInvalidator::default()),
+    Box::new(CullRectUpdater),
+);
+let paint = paint::PaintEngine::new(
+    owner,
+    Box::new(pre_paint),
+    Box::new(paint::registry::PaintLayerPainter),
+    painters,
+);
 use std::{cell::RefCell, rc::Rc};
 let document = Rc::new(browser::DocumentEngine::new());
 let style = browser::StyleEngine::new(&document.borrow());
@@ -517,12 +530,45 @@ let page = browser::Page::new(browser::PageConfig::new(&context, 96.0, 64.0, ren
 ```
 
 Inline layout includes the block algorithm's inline child bridge and
-requires the existing `inline_layout` feature. Text painting needs additional
-entries. Each local document binds a fresh layout tree using the supplied
-registry. The paint engine retains its table across document resets. Isolated
-SVG image documents have their own assembly. A missing entry can panic when
-used, so keep the full tables for arbitrary HTML. Only families unreachable
-from every entry point in the binary can be eliminated by the linker.
+requires the existing `inline_layout` feature. To paint ordinary text with
+the configuration above, register both families before constructing the engine.
+
+```rust
+paint::registry::RegisterInline(&mut painters);
+paint::registry::RegisterText(&mut painters);
+```
+
+Inline paints the line and inline boxes. Text paints glyphs, highlights,
+decorations, composition underlines, combined text and forced-color backplates.
+The `ITextPainter` instance in `painters.text` handles text clips and selection
+drag images through the same `PaintText` entry. Custom `IInlinePainter`
+implementations only need the two box methods.
+
+For arbitrary HTML, start from `paint::registry::Full()`. Replace
+one family by assigning an instance, for example
+`painters.box_painter = Some(Box::new(painter))` for an `IBoxPainter`.
+A required family panics by name when reached while absent. Only families
+unreachable from every entry point can be eliminated by the linker.
+
+Each local document binds a fresh layout tree. The paint engine retains
+the supplied `IPrePaintEngine`, `IPaintLayerPainter` and painter families
+across document resets. Each fresh recording calls the selected layer
+painter once with its root cursor, recording context, embedded frame lookup
+and paint flags. This includes node and selection drag images. The default
+`PaintLayerPainter` handles child layers, embedded frames and SVG resource
+subtrees within the walk. A retained frame skips the walk and keeps its
+subsequence index. The context borrows the painter families. Custom painters
+should keep document-local state in the recording. PrePaint receives
+`ResetForDocument` to release the previous document's leases and caches.
+The default `PrePaintEngine` accepts three instances from
+`paint::registry::pre_paint`. An `IPaintPropertyTreeBuilder` updates the
+current object's property slots through a borrowed `PaintPropertyUpdate`.
+An `IPaintInvalidator` compares geometry and manages delayed invalidations.
+An `ICullRectUpdater` decides infinite coverage and maps rects between
+property spaces, including for clean visits, direct transforms and drag images.
+The walk owns the Layout leases, property store, sidecar writes and visit
+order. It resets all three instances before dropping the old document.
+Isolated SVG image documents have their own assembly.
 
 ### Frame submission
 

@@ -8,11 +8,10 @@
 //! also builds the cc::PaintRecord a published recording or one of its
 //! DrawingDisplayItems hands cc (`paint_artifact` names no cc package).
 
-use std::{collections::HashSet, sync::Arc};
+use std::sync::Arc;
 
 use image_resource::downcast_document_paint_record;
 use paint_artifact::artifact_access;
-use paint_artifact::display_item_id::DisplayItemId;
 use paint_artifact::PaintRecording;
 
 pub use paint_artifact::{
@@ -144,7 +143,10 @@ impl PaintOutput {
 
 /// Seal metadata derived from completed record and chunk streams, then assign
 /// the immutable recording identity. This is the commit-stage hot path.
-pub fn FinalizeArtifact(recording: &mut PaintRecording) {
+/// Only fresh recordings enter here. Retained headers share this metadata
+/// and keep the recording identity used by RasterInvalidator.
+pub(super) fn CommitArtifact(mut recording: PaintRecording) -> Arc<PaintArtifact> {
+    let _trace = browser_tracing::span("paint_commit", "PaintCommit.BuildMetadata");
     let image_dependencies = {
         let access = artifact_access();
         ImageDependencyIndex::build(
@@ -156,26 +158,11 @@ pub fn FinalizeArtifact(recording: &mut PaintRecording) {
     recording.image_dependencies = Arc::new(image_dependencies);
     recording.RefreshImageContentRevisions();
     recording.recording_revision = foundation::NewUniqueObjectId();
+    Arc::new(recording)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PaintCommitMetrics {
     pub clients: usize,
     pub recording_revision: u64,
-}
-
-#[inline]
-pub fn CommitArtifact(recording: PaintRecording) -> Arc<PaintArtifact> {
-    Arc::new(recording)
-}
-
-pub fn CollectClientIds(
-    display_items: impl IntoIterator<Item = DisplayItemId>,
-    chunks: impl IntoIterator<Item = DisplayItemId>,
-) -> HashSet<u64> {
-    display_items
-        .into_iter()
-        .chain(chunks)
-        .map(|id| id.client_id)
-        .collect()
 }

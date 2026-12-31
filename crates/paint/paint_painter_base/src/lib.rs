@@ -12,8 +12,7 @@
 //! also owns the [`PainterRegistry`]: the painter entry points the paint
 //! walk and the painter families call each other through, and what more
 //! than one painter family reads: BoxDecorationData, the box decoration
-//! geometry helpers (`box_painter_base`) and TextDecorationPainter's pass
-//! protocol (`text_decoration_pass`).
+//! geometry helpers and live fragment style access.
 //!
 //! Recording (PaintController, DisplayItems, chunks, the artifact) is
 //! `paint_artifact`; PrePaint state is `prepaint`. This package records no
@@ -42,7 +41,7 @@ pub mod painter_registry;
 pub mod scoped_paint_state;
 pub mod selection_bounds_recorder;
 pub mod svg_context_paints;
-pub mod text_decoration_pass;
+pub mod fragment_style;
 
 /// The editing state a recording paints (FrameCaret, DragCaret,
 /// FrameSelection): Layout's editing paint values, read by the caret and

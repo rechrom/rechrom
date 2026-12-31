@@ -3,13 +3,21 @@
 //! Source: Chromium revision 6c1d401fcca5e1b0030563a90c2f2bba168e0c15,
 //! `third_party/blink/renderer/core/paint/paint_invalidator.{h,cc}`.
 
+use crate::block_paint_invalidator::BlockPaintInvalidator;
+use crate::box_paint_invalidator::{
+    BackgroundInvalidation, BackgroundInvalidationType, BoxGeometryMatchesPrevious,
+    BoxPaintInvalidator, ViewBackgroundRects,
+};
+use crate::object_paint_invalidator::ObjectPaintInvalidator;
+use crate::table_cell_paint_invalidator::TableCellPaintInvalidator;
+use layout::object::LayoutObject;
 use std::collections::HashSet;
 use std::ptr::NonNull;
 
 use foundation::{IsFullPaintInvalidationReason, PaintInvalidationReason};
+use layout::queries::paint_layer::PaintLayer;
 use layout::result::{FragmentKind, PrePaintSourceObject};
 use layout::result::{FragmentPaintData, PaintFragmentCursor};
-use layout::queries::paint_layer::PaintLayer;
 use paint_input_types::layout_input::Offset;
 
 /// Source: `paint_invalidator.h:20-72`.
@@ -59,9 +67,193 @@ impl PaintInvalidatorContext {
     }
 }
 
+/// Previous geometry is only valid for this visit. The walk owns the
+/// fragment lease and the ordering of invalidation relative to layout shift.
+pub struct PaintInvalidationInput<'a> {
+    pub cursor: PaintFragmentCursor<'a>,
+    pub old_gap_rules: Option<&'a layout::result::GapRulePaintData>,
+    pub old_paint_offset: Option<Offset>,
+    pub new_paint_offset: Offset,
+    pub invalidation_context: PaintInvalidatorContext,
+}
+
+// Kept: Blink PaintInvalidator, selected independently of property construction.
+pub trait IPaintInvalidator {
+    fn ResetForDocument(&mut self);
+    fn BeginPass(&mut self, root: &FragmentPaintData);
+    /// Also queried on a scratch context when probing a clean visit.
+    fn UpdateContext(
+        &self,
+        fragment: &FragmentPaintData,
+        context: &mut PaintInvalidatorContext,
+    ) -> bool;
+    fn GeometryMatchesPrevious(&self, fragment: &FragmentPaintData) -> bool;
+    /// Return true to propagate a cell geometry change up the table.
+    fn InvalidatePaint(
+        &mut self,
+        fragment: &mut FragmentPaintData,
+        input: PaintInvalidationInput<'_>,
+    ) -> bool;
+    fn InvalidateAncestorAndPropagate(&mut self, container: &mut FragmentPaintData) -> bool;
+    fn FinishPass(&mut self);
+    fn PendingDelayedPaintInvalidations(&self) -> &HashSet<u64>;
+}
+
+impl IPaintInvalidator for PaintInvalidator {
+    fn ResetForDocument(&mut self) {
+        *self = Self::default();
+    }
+
+    fn BeginPass(&mut self, root: &FragmentPaintData) {
+        self.ClearPendingInvalidations();
+        let rects = ViewBackgroundRects::Read(root);
+        self.view_background_rects = Some((root as *const _ as usize, rects));
+        self.view_background_geometry_changed =
+            BoxPaintInvalidator::ViewBackgroundGeometryChangedWithRects(rects, None);
+    }
+
+    fn UpdateContext(
+        &self,
+        fragment: &FragmentPaintData,
+        context: &mut PaintInvalidatorContext,
+    ) -> bool {
+        Self::UpdateContext(fragment, context)
+    }
+
+    fn GeometryMatchesPrevious(&self, fragment: &FragmentPaintData) -> bool {
+        BoxGeometryMatchesPrevious(fragment)
+    }
+
+    fn InvalidatePaint(
+        &mut self,
+        fragment: &mut FragmentPaintData,
+        input: PaintInvalidationInput<'_>,
+    ) -> bool {
+        let PaintInvalidationInput {
+            cursor,
+            old_gap_rules,
+            old_paint_offset,
+            new_paint_offset,
+            invalidation_context,
+        } = input;
+        // Compare before saving the current LayoutBox geometry.
+        let cell_changed = fragment
+            .GetLayoutObject()
+            .is_some_and(LayoutObject::IsTableCell)
+            && TableCellPaintInvalidator::CellGeometryChanged(
+                fragment,
+                None,
+                old_paint_offset,
+                new_paint_offset,
+            );
+        let background_invalidation = (fragment.ViewKind() == FragmentKind::kBox).then(|| {
+            let fragment_data: &FragmentPaintData = fragment;
+            let view_background_rects = self
+                .view_background_rects
+                .filter(|(owner, _)| *owner == fragment_data as *const FragmentPaintData as usize)
+                .map(|(_, rects)| rects);
+            let mut background = BoxPaintInvalidator::ComputeBackgroundInvalidationWithViewRects(
+                fragment,
+                Some(cursor),
+                None,
+                old_gap_rules,
+                invalidation_context,
+                view_background_rects,
+            );
+            if self.view_background_geometry_changed
+                && fragment
+                    .GetLayoutObject()
+                    .is_some_and(LayoutObject::IsBackgroundAttachmentFixedObject)
+            {
+                background = BackgroundInvalidation {
+                    kind: BackgroundInvalidationType::Full,
+                    invalidate_both_spaces: true,
+                };
+            }
+            background
+        });
+        let reason = ObjectPaintInvalidator::ComputePaintInvalidationReason(
+            fragment,
+            old_paint_offset,
+            new_paint_offset,
+            invalidation_context,
+        );
+        // Source: object_paint_invalidator.cc:49-53. The reason above read
+        // the previous visibility; save the current one on the
+        // LayoutObject for the next walk.
+        fragment.paint.UpdateSourcePreviousVisibilityVisible();
+        let reason = if fragment.ViewKind() == FragmentKind::kBox {
+            if fragment
+                .GetLayoutObject()
+                .is_some_and(LayoutObject::IsTableCell)
+            {
+                TableCellPaintInvalidator::ComputePaintInvalidationReason(
+                    fragment,
+                    None,
+                    old_paint_offset,
+                    new_paint_offset,
+                    invalidation_context,
+                    reason,
+                )
+            } else if fragment
+                .GetLayoutObject()
+                .is_some_and(LayoutObject::IsLayoutBlock)
+            {
+                BlockPaintInvalidator::ComputePaintInvalidationReason(
+                    fragment,
+                    None,
+                    old_paint_offset,
+                    new_paint_offset,
+                    invalidation_context,
+                    reason,
+                )
+            } else {
+                BoxPaintInvalidator::ComputePaintInvalidationReason(
+                    fragment,
+                    None,
+                    old_paint_offset,
+                    new_paint_offset,
+                    invalidation_context,
+                    reason,
+                )
+            }
+        } else {
+            reason
+        };
+        let reason = background_invalidation.map_or(reason, |background| {
+            BoxPaintInvalidator::InvalidateBackground(fragment, background, reason)
+        });
+        ObjectPaintInvalidator::InvalidatePaintWithComputedReason(fragment, reason);
+        // Source: box_paint_invalidator.cc:416-427. Every invalidator of
+        // this object has read the previous box geometry; save the
+        // current one for the next walk ("must be at the end").
+        if fragment.ViewKind() == FragmentKind::kBox {
+            fragment.paint.SaveSourcePreviousBoxGeometries();
+        }
+        self.TrackPendingDelayedPaintInvalidation(fragment);
+        cell_changed
+    }
+
+    fn InvalidateAncestorAndPropagate(&mut self, container: &mut FragmentPaintData) -> bool {
+        TableCellPaintInvalidator::InvalidateAncestorAndPropagate(container)
+    }
+
+    fn FinishPass(&mut self) {
+        self.view_background_rects = None;
+        self.ProcessPendingDelayedPaintInvalidations();
+    }
+
+    fn PendingDelayedPaintInvalidations(&self) -> &HashSet<u64> {
+        &self.pending_delayed_paint_invalidations
+    }
+}
+
 /// Source: `paint_invalidator.h:82-110`.
 #[derive(Default)]
 pub struct PaintInvalidator {
+    // Read the LayoutView's current and previous background once per pass.
+    view_background_rects: Option<(usize, ViewBackgroundRects)>,
+    view_background_geometry_changed: bool,
     /// Client identities of `pending_delayed_paint_invalidations_`; they
     /// de-duplicate the fragments of one object.
     pending_delayed_paint_invalidations: HashSet<u64>,
@@ -70,7 +262,7 @@ pub struct PaintInvalidator {
 }
 
 impl PaintInvalidator {
-    pub(crate) fn BeginPass(&mut self) {
+    fn ClearPendingInvalidations(&mut self) {
         self.pending_delayed_paint_invalidations.clear();
         self.pending_delayed_sources.clear();
     }
@@ -167,9 +359,10 @@ impl PaintInvalidator {
     ) -> bool {
         // paint_invalidator.cc:207-213: `object.IsSVGHiddenContainer() ||
         // object.IsLayoutTableCol()`.
-        if fragment.GetLayoutObject().is_some_and(|object| {
-            object.IsSVGHiddenContainer() || object.IsLayoutTableCol()
-        }) {
+        if fragment
+            .GetLayoutObject()
+            .is_some_and(|object| object.IsSVGHiddenContainer() || object.IsLayoutTableCol())
+        {
             context.subtree_flags |= PaintInvalidatorContext::SUBTREE_NO_INVALIDATION;
         }
 
@@ -245,11 +438,9 @@ mod tests {
     #[test]
     fn subtree_full_invalidation_propagates_to_children() {
         let mut root = FragmentPaintData::default();
-        root
-            .pre_paint_invalidation
+        root.pre_paint_invalidation
             .should_check_for_paint_invalidation = true;
-        root
-            .pre_paint_invalidation
+        root.pre_paint_invalidation
             .subtree_should_do_full_paint_invalidation = true;
         let mut context = PaintInvalidatorContext::default();
         assert!(PaintInvalidator::UpdateContext(&root, &mut context));
@@ -264,15 +455,13 @@ mod tests {
     fn svg_hidden_container_suppresses_its_subtree() {
         let mut root = FragmentPaintData::default();
         root.paint.svg_hidden_container = true;
-        root
-            .pre_paint_invalidation
+        root.pre_paint_invalidation
             .should_check_for_paint_invalidation = true;
         let mut context = PaintInvalidatorContext::default();
         assert!(!PaintInvalidator::UpdateContext(&root, &mut context));
 
         let mut child = FragmentPaintData::default();
         child
-            
             .pre_paint_invalidation
             .should_check_for_paint_invalidation = true;
         assert!(!PaintInvalidator::UpdateContext(&child, &mut context));
@@ -283,7 +472,6 @@ mod tests {
         let mut fragment = FragmentPaintData::default();
         fragment.paint.display_item_client_id = 41;
         fragment
-            
             .pre_paint_invalidation
             .should_delay_full_paint_invalidation = true;
         fragment.paint.display_item_client_invalidation_reason =
@@ -296,7 +484,7 @@ mod tests {
             &HashSet::from([41])
         );
 
-        invalidator.BeginPass();
+        invalidator.ClearPendingInvalidations();
         fragment.paint.display_item_client_invalidation_reason =
             Some(PaintInvalidationReason::kStyle);
         invalidator.TrackPendingDelayedPaintInvalidation(&fragment);

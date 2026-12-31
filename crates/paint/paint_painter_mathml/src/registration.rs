@@ -1,17 +1,17 @@
-//! The MathML painter family's PainterRegistry entries.
-//!
-//! Same shape as the Layout algorithm packages'
-//! `registration::Register(&mut LayoutRegistry)`: the facade
-//! (`paint::CreatePainterRegistry`) calls `Register` once when it builds the
-//! PaintEngine. Each entry is the Blink entry point it names, unchanged.
+//! Default implementation of the MathML painter family.
+#![allow(non_snake_case)]
 
-use paint_painter_base::PainterRegistry;
+use crate::mathml_painter::MathMLPainter as BlinkMathMLPainter;
+use paint_painter_base::painter_registry::*;
 
-use crate::mathml_painter::MathMLPainter;
+pub struct MathMLPainter;
 
-#[allow(non_snake_case)]
+impl IMathMLPainter for MathMLPainter {
+    fn PaintMathML(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>) {
+        BlinkMathMLPainter::new(node, info.context).Paint(info)
+    }
+}
+
 pub fn Register(registry: &mut PainterRegistry) {
-    // MathMLPainter (core/paint/mathml_painter.cc), which
-    // BoxFragmentPainter dispatches to.
-    registry.paint_mathml = |node, info| MathMLPainter::new(node, info.context).Paint(info);
+    registry.mathml = Some(Box::new(MathMLPainter));
 }

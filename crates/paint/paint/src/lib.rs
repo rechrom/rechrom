@@ -4,9 +4,9 @@
 //! shared roots `paint_artifact`, `paint_shape`, `paint_skia` and
 //! `paint_chunk_conversion`, PaintChunksToCcLayer's drawing half). It owns
 //! the lifecycle orchestration of `prepaint` → `paint_walk` → the painters
-//! (the `paint_painter_{box,inline,table,svg,forms,replaced,mathml}` family
+//! (the `paint_painter_{box,inline,text,table,svg,forms,replaced,mathml}` family
 //! crates over `paint_painter_base`, each registering itself into the
-//! `PainterRegistry` built once by [`CreatePainterRegistry`]) → recording
+//! `PainterRegistry` built once by [`registry::Full`]) → recording
 //! into `paint_artifact`, and completes and publishes the artifact
 //! (`paint_commit`, the former commit package). None of those packages is
 //! re-exported whole.
@@ -34,6 +34,7 @@ mod paint_event;
 mod paint_timing;
 mod paint_commit;
 mod paint_engine;
+mod pre_paint_engine;
 mod link_highlight_impl;
 mod performance;
 mod scroll_paint_update;
@@ -43,7 +44,6 @@ pub mod queries;
 
 pub(crate) use paint_artifact::display_item_id;
 pub(crate) use paint_artifact::PaintController;
-pub(crate) use paint_walk::paint_layer_painter;
 pub(crate) use prepaint::client_rects;
 pub(crate) use prepaint::pre_paint_tree_walk;
 pub(crate) use paint_engine::PaintArtifact;
@@ -92,44 +92,43 @@ pub mod testing {
 }
 
 /// Painter families for embedders that supply a restricted document vocabulary.
-/// An unregistered entry is a missing capability and retains its named panic.
+/// Required families fail by name if reached without an instance. SVG is optional.
 pub mod registry {
-    pub use paint_painter_base::PainterRegistry;
-
-    /// All painter families enabled in this build, in the normal dispatch order.
+    pub use crate::pre_paint_engine::{IPrePaintEngine, PrePaintEngine};
+    pub use paint_walk::paint_layer_painter::{IPaintLayerPainter, PaintLayerPainter};
+    pub use paint_artifact::paint_flags::{PaintFlag, PaintFlags};
+    pub use crate::pre_paint_engine::{LocalFrameRoots, PaintFragmentCursor, PaintResult};
+    pub use paint_painter_base::painter_registry::{
+        BackgroundBleedAvoidance, BoxDecorationData, DisplayItemIdType, IBoxPainter,
+        IFormsPainter, IInlinePainter, IMathMLPainter, IReplacedPainter, ISVGPainter,
+        ITablePainter, ITextPainter, NodeKind, PaintContext, PaintInfo, PaintObject, PaintPhase, PaintRect,
+        PainterRegistry,
+    };
+    pub mod pre_paint {
+        pub use crate::pre_paint_engine::*;
+    }
+    /// Default assembly. Restricted hosts construct their own PainterRegistry.
     pub fn Full() -> PainterRegistry {
-        let svg = foundation::WEB_MODULES.svg.map(|_| RegisterSVG as _);
-        super::CreatePainterRegistry(svg)
+        let mut registry = PainterRegistry::default();
+        RegisterBox(&mut registry);
+        RegisterInline(&mut registry);
+        RegisterText(&mut registry);
+        RegisterTable(&mut registry);
+        if foundation::WEB_MODULES.svg.is_some() {
+            RegisterSVG(&mut registry);
+        }
+        RegisterForms(&mut registry);
+        RegisterReplaced(&mut registry);
+        RegisterMathML(&mut registry);
+        registry
     }
 
     pub use paint_painter_box::registration::Register as RegisterBox;
-    pub use paint_painter_inline::registration::Register as RegisterInline;
-    pub use paint_painter_table::registration::Register as RegisterTable;
-    pub use paint_painter_svg::registration::Register as RegisterSVG;
     pub use paint_painter_forms::registration::Register as RegisterForms;
-    pub use paint_painter_replaced::registration::Register as RegisterReplaced;
+    pub use paint_painter_inline::registration::Register as RegisterInline;
     pub use paint_painter_mathml::registration::Register as RegisterMathML;
-}
-
-/// The painter table every recording dispatches through: each painter
-/// family crate's `registration::Register`, called once in a fixed order
-/// (box, inline, table, svg, forms, replaced, mathml), as
-/// `layout::CreateLayoutRegistry` registers the Layout algorithms. Each
-/// family fills only its own entries, so the order does not change the
-/// result; it is fixed so the table is built the same way every time. The
-/// PaintEngine builds it at construction.
-pub(crate) fn CreatePainterRegistry(
-    svg: Option<fn(&mut paint_painter_base::PainterRegistry)>,
-) -> paint_painter_base::PainterRegistry {
-    let mut registry = paint_painter_base::PainterRegistry::default();
-    registry::RegisterBox(&mut registry);
-    registry::RegisterInline(&mut registry);
-    registry::RegisterTable(&mut registry);
-    if let Some(register) = svg {
-        register(&mut registry);
-    }
-    registry::RegisterForms(&mut registry);
-    registry::RegisterReplaced(&mut registry);
-    registry::RegisterMathML(&mut registry);
-    registry
+    pub use paint_painter_replaced::registration::Register as RegisterReplaced;
+    pub use paint_painter_svg::registration::Register as RegisterSVG;
+    pub use paint_painter_table::registration::Register as RegisterTable;
+    pub use paint_painter_text::registration::Register as RegisterText;
 }

@@ -1,312 +1,300 @@
 #![allow(non_snake_case)]
 
-//! The painter entry points the paint walk (and other painter families)
-//! reach without naming a painter crate.
-//!
-//! Blink's core/paint is one build target: PaintLayerPainter calls
-//! BoxFragmentPainter, BoxFragmentPainter calls TablePainter, and so on,
-//! directly. Rechrom splits the painters into crates by Blink directory, so
-//! a direct call from the walk (or across painter families) would be a
-//! dependency cycle. As with `layout::CreateLayoutRegistry`, each painter
-//! crate exposes one `registration::Register(&mut PainterRegistry)` that
-//! fills its entries; the facade (`paint::CreatePainterRegistry`) calls them
-//! once, in a fixed order, when it builds the PaintEngine, and binds the
-//! registry into every recording's `PaintContext`. A caller dispatches
-//! through the borrowed table (`PaintContext::Painters`,
-//! `PaintInfo::Painters`): a plain fn-pointer call, no allocation, no
-//! dynamic lookup. Calls inside one Blink painter family stay direct.
-//!
-//! Every required entry starts as a function that panics naming the entry, so a
-//! missing registration fails at the first call instead of painting
-//! nothing.
-
+//! Each recording borrows its engine's painter instances through PaintContext.
+//! Cross-family calls use one virtual dispatch. Within a family the translated
+//! Blink painters call each other directly.
+pub use crate::box_decoration_data::BoxDecorationData;
+pub use crate::paint_context::PaintContext;
+pub use crate::paint_info::PaintInfo;
+pub use crate::paint_object::PaintObject;
+pub use layout::values::{BackgroundBleedAvoidance, NodeKind};
+pub use paint_artifact::display_item_id::DisplayItemIdType;
+pub use paint_artifact::{PaintPhase, PaintRect};
 use std::cell::RefCell;
 
-use layout::values::NodeKind;
-use layout::values::BackgroundBleedAvoidance;
-use paint_artifact::display_item_id::DisplayItemIdType;
-use paint_artifact::{PaintPhase, PaintRect};
-
-use crate::box_decoration_data::BoxDecorationData;
-use crate::paint_context::PaintContext;
-use crate::paint_info::PaintInfo;
-use crate::paint_object::PaintObject;
-use crate::text_decoration_pass::TextDecorationPainter;
-
-/// `fn(object, paint_info)`: a painter that paints `object` in
-/// `paint_info.phase`.
-pub type PaintObjectFn = for<'n, 'f, 'p, 'c, 'o> fn(PaintObject<'n, 'f>, &'p PaintInfo<'c, 'o>);
-/// `fn(object, paint_info) -> bool`: a painter predicate on the phase.
-pub type PaintObjectPredicateFn =
-    for<'n, 'f, 'p, 'c, 'o> fn(PaintObject<'n, 'f>, &'p PaintInfo<'c, 'o>) -> bool;
-/// `fn(object) -> bool`: a painter predicate on the object alone.
-pub type ObjectPredicateFn = for<'n, 'f> fn(PaintObject<'n, 'f>) -> bool;
-/// `fn(object, kind) -> bool`.
-pub type ObjectKindPredicateFn = for<'n, 'f> fn(PaintObject<'n, 'f>, NodeKind) -> bool;
-/// `fn(object, kind, paint_info) -> bool`.
-pub type ObjectKindPaintPredicateFn =
-    for<'n, 'f, 'p, 'c, 'o> fn(PaintObject<'n, 'f>, NodeKind, &'p PaintInfo<'c, 'o>) -> bool;
-/// `fn(kind) -> bool`.
-pub type KindPredicateFn = fn(NodeKind) -> bool;
-/// `fn(object, context)`: a painter that records outside a PaintInfo scope
-/// (after ScopedSVGPaintState released its effects).
-pub type PaintWithContextFn =
-    for<'n, 'f, 'c, 'o> fn(PaintObject<'n, 'f>, &'c RefCell<PaintContext<'o>>);
-/// `fn(object) -> rect`.
-pub type ObjectRectFn = for<'n, 'f> fn(PaintObject<'n, 'f>) -> PaintRect;
-/// `fn(object, paint_info, decoration_data)`: a box decoration painter that
-/// paints the decision the caller's BoxDecorationData made.
-pub type PaintDecorationFn = for<'n, 'f, 'p, 'c, 'o, 'd> fn(
-    PaintObject<'n, 'f>,
-    &'p PaintInfo<'c, 'o>,
-    &'d BoxDecorationData,
-);
-/// `fn(object, paint_info, bleed_avoidance)`.
-pub type PaintWithBleedAvoidanceFn = for<'n, 'f, 'p, 'c, 'o> fn(
-    PaintObject<'n, 'f>,
-    &'p PaintInfo<'c, 'o>,
-    BackgroundBleedAvoidance,
-);
-/// `fn(object, context, phase, bleed_avoidance)`.
-pub type PaintPhaseWithBleedAvoidanceFn = for<'n, 'f, 'c, 'o> fn(
-    PaintObject<'n, 'f>,
-    &'c RefCell<PaintContext<'o>>,
-    PaintPhase,
-    BackgroundBleedAvoidance,
-);
-/// `fn(object, context, phase, flag)`.
-pub type PaintPhaseFlagFn =
-    for<'n, 'f, 'c, 'o> fn(PaintObject<'n, 'f>, &'c RefCell<PaintContext<'o>>, PaintPhase, bool);
-/// `fn(object, context, item_type)`: a mask painter for one display item id.
-pub type PaintMaskFn = for<'n, 'f, 'c, 'o> fn(
-    PaintObject<'n, 'f>,
-    &'c RefCell<PaintContext<'o>>,
-    DisplayItemIdType,
-);
-/// `fn(object, context, item_type, reference_rect)`.
-pub type PaintMaskImagesFn = for<'n, 'f, 'c, 'o> fn(
-    PaintObject<'n, 'f>,
-    &'c RefCell<PaintContext<'o>>,
-    DisplayItemIdType,
-    Option<PaintRect>,
-);
-/// `fn(text_decoration_painter, line_through)`: one decoration line pass.
-pub type TextDecorationLinesFn =
-    for<'p, 'n, 'f, 'c, 'o> fn(&'p TextDecorationPainter<'n, 'f, 'c, 'o>, bool);
-
-/// The SVG painter family registers all its callbacks together. The paint
-/// walk also queries this family for ordinary HTML boxes.
-#[derive(Clone, Copy)]
-pub struct SVGPainters {
-    /// ScopedSVGPaintState owns the SVG object's paint scope.
-    pub owns_paint_scope_for_kind: ObjectKindPredicateFn,
-    /// ScopedSVGPaintState::ApplyEffects admits painting.
-    pub should_paint_for_kind: ObjectKindPaintPredicateFn,
-    /// The SVG object needs a property-bearing chunk for its reference filter.
-    pub needs_reference_filter_chunk_for_kind: ObjectKindPaintPredicateFn,
-    /// ScopedSVGPaintState's mask/effect exit after the object's contents.
-    pub finish_effects_after_contents: PaintWithContextFn,
-    /// SVGContainerPainter's object kinds.
-    pub container_is_container_kind: KindPredicateFn,
-    /// SVGContainerPainter::Paint's subtree admission.
-    pub container_should_paint_subtree: ObjectPredicateFn,
-    /// SVGContainerPainter's reference-filter chunk.
-    pub container_needs_reference_filter_chunk: ObjectPredicateFn,
-    /// SVGContainerPainter's outline after its effects.
-    pub container_paint_outline_after_effects: PaintWithContextFn,
-    /// SVGModelObjectPainter::PaintOutline.
-    pub model_object_paint_outline: PaintWithContextFn,
-    /// SVGRootPainter's subtree admission (svg_root_painter.cc:28-33).
-    pub root_should_paint_subtree: PaintObjectPredicateFn,
-    /// SVGShapePainter::Paint.
-    pub paint_shape: PaintObjectFn,
-    /// SVGImagePainter::Paint (svg_image_painter.cc:40-92).
-    pub paint_image: PaintObjectFn,
-}
-
-/// The registered painter entry points. A plain table of fn pointers,
-/// filled by the painter crates' `registration::Register`.
-#[derive(Clone, Copy)]
-pub struct PainterRegistry {
-    // --- BoxFragmentPainter (core/paint/box_fragment_painter.cc), called by
-    // PaintLayerPainter for every painted object.
+// Kept: Blink Box paint family, supplied by paint_painter_box.
+pub trait IBoxPainter: Send + Sync {
     /// BoxFragmentPainter::Paint through ScopedPaintState and ShouldPaint.
-    pub paint_box_fragment: PaintObjectFn,
+    fn PaintBoxFragment(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>);
     /// paint_box_fragment for an object whose ShouldPaint already passed.
-    pub paint_box_fragment_admitted: PaintObjectFn,
+    fn PaintBoxFragmentAdmitted(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>);
     /// BoxFragmentPainter::ShouldPaint of the object in the phase.
-    pub should_paint_box_fragment: PaintObjectPredicateFn,
+    fn ShouldPaintBoxFragment(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>) -> bool;
     /// The object's own phase work before its children (PaintObject).
-    pub paint_box_fragment_before_children: PaintObjectFn,
+    fn PaintBoxFragmentBeforeChildren(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>);
     /// The object's own phase work after its children.
-    pub paint_box_fragment_after_children: PaintObjectFn,
+    fn PaintBoxFragmentAfterChildren(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>);
     /// Whether the object's FragmentItem children are not painted
     /// (MathML operators paint their own glyphs).
-    pub suppresses_fragment_item_children: ObjectPredicateFn,
+    fn SuppressesFragmentItemChildren(&self, node: PaintObject<'_, '_>) -> bool;
     /// The FragmentItem child cull test of PaintLineBoxes / PaintInlineItems.
-    pub child_intersects_cull_rect: PaintObjectPredicateFn,
+    fn ChildIntersectsCullRect(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>) -> bool;
     /// BoxFragmentPainter::PaintSVGOutline (svg_model_object_painter.cc:55-71).
-    pub paint_svg_outline: PaintWithContextFn,
+    fn PaintSVGOutline(&self, node: PaintObject<'_, '_>, context: &RefCell<PaintContext<'_>>);
     /// ScrollableAreaPainter::PaintOverflowControls
     /// (scrollable_area_painter.cc).
-    pub paint_overflow_controls: PaintObjectFn,
-
-    // --- BoxFragmentPainter / BoxPainterBase decoration steps the inline and
-    // forms families call back into (Blink's InlineBoxFragmentPainter and
-    // FieldsetPainter hold the BoxFragmentPainter, or derive from
-    // BoxPainterBase, inside one target). Each builds the object's box painter
-    // (a borrow of the object, its FragmentData and the context) and runs
-    // the one step.
+    fn PaintOverflowControls(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>);
     /// BoxFragmentPainter::PaintBoxDecorationBackgroundWithRectImpl's CSS
     /// decoration sequence (box_fragment_painter.cc:1645-1743), as
     /// InlineBoxFragmentPainter::PaintBoxDecorationBackground
     /// (inline_box_fragment_painter.cc:152-214) delegates it.
-    pub paint_box_css_decoration: PaintDecorationFn,
+    fn PaintBoxCSSDecoration(
+        &self,
+        node: PaintObject<'_, '_>,
+        info: &PaintInfo<'_, '_>,
+        decoration_data: &BoxDecorationData,
+    );
     /// BoxPainter::RecordRegionCaptureData / RecordTrackedElementData
     /// (box_painter.cc:18-35, box_fragment_painter.cc:3032-3048), which
     /// BoxFragmentPainter::PaintLineBox publishes before LineBoxFragmentPainter
     /// tests for a ::first-line decoration (inline_box_fragment_painter.cc:223-275).
-    pub record_region_capture_and_tracked_element_data: PaintWithContextFn,
+    fn RecordRegionCaptureAndTrackedElementData(
+        &self,
+        node: PaintObject<'_, '_>,
+        context: &RefCell<PaintContext<'_>>,
+    );
     /// BoxPainterBase::PaintNormalBoxShadow / PaintInsetBoxShadowWithBorderRect
     /// (box_painter_base.cc:168-568); the flag selects the inset pass.
-    pub paint_box_shadows: PaintPhaseFlagFn,
+    fn PaintBoxShadows(
+        &self,
+        node: PaintObject<'_, '_>,
+        context: &RefCell<PaintContext<'_>>,
+        phase: PaintPhase,
+        inset: bool,
+    );
     /// BoxPainterBase::PaintFillLayers (box_painter_base.cc:58-84,579-692,
     /// 1152-1561; box_fragment_painter.cc:1771-1803).
-    pub paint_box_background: PaintWithBleedAvoidanceFn,
+    fn PaintBoxBackground(
+        &self,
+        node: PaintObject<'_, '_>,
+        info: &PaintInfo<'_, '_>,
+        bleed_avoidance: BackgroundBleedAvoidance,
+    );
     /// BoxPainterBase::PaintBorder (box_painter_base.cc:1745-1775;
     /// box_fragment_painter.cc:1721-1737).
-    pub paint_box_border: PaintPhaseWithBleedAvoidanceFn,
+    fn PaintBoxBorder(
+        &self,
+        node: PaintObject<'_, '_>,
+        context: &RefCell<PaintContext<'_>>,
+        phase: PaintPhase,
+        bleed_avoidance: BackgroundBleedAvoidance,
+    );
     /// BoxPainterBase::PaintMaskImages (box_painter_base.cc:1777-1795) with an
     /// optional mask reference rect (fieldset_painter.cc:153-166).
-    pub paint_box_mask_images: PaintMaskImagesFn,
+    fn PaintBoxMaskImages(
+        &self,
+        node: PaintObject<'_, '_>,
+        context: &RefCell<PaintContext<'_>>,
+        item_type: DisplayItemIdType,
+        reference_rect: Option<PaintRect>,
+    );
+}
 
-    /// Only present when the SVG family was registered.
-    pub svg: Option<&'static SVGPainters>,
-
-    // --- Other painter families BoxFragmentPainter dispatches to.
-    /// ThemePainter::Paint (theme_painter.cc:94-207); true when the box
-    /// still needs CSS background painting (and PaintBorderOnly), false when
-    /// the theme painted the control.
-    pub paint_theme: PaintObjectPredicateFn,
-    /// ThemePainter::PaintBorderOnly (theme_painter.cc:209-265); true when
-    /// the box still needs CSS border painting.
-    pub paint_theme_border_only: PaintObjectPredicateFn,
-    /// ThemePainter::PaintDecorations (theme_painter.cc:267-300), painted
-    /// after the CSS background of a control the theme did not paint.
-    pub paint_theme_decorations: PaintObjectPredicateFn,
-    /// TablePainter::PaintColumnBackgrounds.
-    pub paint_table_column_backgrounds: PaintObjectFn,
-    /// TablePainter::PaintCollapsedBorders.
-    pub paint_table_collapsed_borders: PaintObjectFn,
-    /// TablePainter's decoration rect.
-    pub table_decoration_rect: ObjectRectFn,
-    /// FieldsetPainter's decoration rect.
-    pub fieldset_decoration_rect: ObjectRectFn,
-    /// FieldsetPainter::PaintBoxDecorationBackground
-    /// (fieldset_painter.cc:75-151), called by BoxFragmentPainter
-    /// (box_fragment_painter.cc:1645-1743) for a fieldset.
-    pub paint_fieldset_box_decoration_background: PaintDecorationFn,
-    /// FieldsetPainter::PaintMask (fieldset_painter.cc:153-166), called by
-    /// BoxFragmentPainter::PaintMask (box_fragment_painter.cc:1343-1369).
-    pub paint_fieldset_mask: PaintMaskFn,
+// Kept: Blink Inline paint family, supplied by paint_painter_inline.
+pub trait IInlinePainter: Send + Sync {
     /// InlineBoxFragmentPainter::Paint (inline_box_fragment_painter.cc:61-94,
     /// 152-214), called by BoxFragmentPainter::PaintBoxItem
     /// (box_fragment_painter.cc) for an inline box item.
-    pub paint_inline_box_fragment: PaintObjectFn,
+    fn PaintInlineBoxFragment(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>);
     /// LineBoxFragmentPainter::Paint (inline_box_fragment_painter.cc:223-275),
     /// called by BoxFragmentPainter::PaintLineBox (box_fragment_painter.cc).
-    pub paint_line_box_fragment: PaintObjectFn,
-    /// TextDecorationPainter's line pass (text_decoration_painter.cc:149-285):
-    /// PaintExceptLineThrough (false) or PaintOnlyLineThrough (true), driven
-    /// by TextFragmentPainter / TextCombinePainter through
-    /// `text_decoration_pass::TextDecorationPainter`.
-    pub paint_text_decoration_lines: TextDecorationLinesFn,
-    /// StyleableMarkerPainter::PaintUnderline for a single composition clause.
-    pub paint_composition_underline:
-        fn(foundation::StrokeStyle, paint_artifact::DisplayItem) -> Vec<paint_artifact::DisplayItem>,
-    /// MathMLPainter::Paint.
-    pub paint_mathml: PaintObjectFn,
-    /// HTMLCanvasPainter::PaintReplaced.
-    pub paint_canvas_replaced: PaintObjectFn,
-    /// VideoPainter::PaintReplaced.
-    pub paint_video_replaced: PaintObjectFn,
-    /// FrameSetPainter::PaintBorders.
-    pub paint_frame_set_borders: PaintObjectFn,
+    fn PaintLineBoxFragment(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>);
 }
 
-fn unregistered_object(name: &str) -> ! {
-    panic!("PainterRegistry entry `{name}` is not registered")
+// Kept: Blink TextFragmentPainter and TextCombinePainter, supplied by paint_painter_text.
+pub trait ITextPainter: Send + Sync {
+    /// Text and generated text in foreground, mask, selection drag and text clip phases.
+    fn PaintText(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>);
+    /// Decorations and emphasis after the combined text's transform is restored.
+    fn PaintTextCombine(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>);
+    /// Paragraph backplates for an inline formatting context in forced colors.
+    fn PaintBackplate(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>);
+}
+
+// Kept: Blink Table paint family, supplied by paint_painter_table.
+pub trait ITablePainter: Send + Sync {
+    /// TablePainter::PaintColumnBackgrounds.
+    fn PaintTableColumnBackgrounds(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>);
+    /// TablePainter::PaintCollapsedBorders.
+    fn PaintTableCollapsedBorders(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>);
+    /// TablePainter's decoration rect.
+    fn TableDecorationRect(&self, node: PaintObject<'_, '_>) -> PaintRect;
+}
+
+// Kept: Blink SVG paint family, supplied by paint_painter_svg.
+pub trait ISVGPainter: Send + Sync {
+    /// ScopedSVGPaintState owns the SVG object's paint scope.
+    fn OwnsPaintScopeForKind(&self, node: PaintObject<'_, '_>, kind: NodeKind) -> bool;
+    /// ScopedSVGPaintState::ApplyEffects admits painting.
+    fn ShouldPaintForKind(
+        &self,
+        node: PaintObject<'_, '_>,
+        kind: NodeKind,
+        info: &PaintInfo<'_, '_>,
+    ) -> bool;
+    /// The SVG object needs a property-bearing chunk for its reference filter.
+    fn NeedsReferenceFilterChunkForKind(
+        &self,
+        node: PaintObject<'_, '_>,
+        kind: NodeKind,
+        info: &PaintInfo<'_, '_>,
+    ) -> bool;
+    /// ScopedSVGPaintState's mask/effect exit after the object's contents.
+    fn FinishEffectsAfterContents(
+        &self,
+        node: PaintObject<'_, '_>,
+        context: &RefCell<PaintContext<'_>>,
+    );
+    /// SVGContainerPainter's object kinds.
+    fn IsContainerKind(&self, kind: NodeKind) -> bool;
+    /// SVGContainerPainter::Paint's subtree admission.
+    fn ShouldPaintContainerSubtree(&self, node: PaintObject<'_, '_>) -> bool;
+    /// SVGContainerPainter's reference-filter chunk.
+    fn ContainerNeedsReferenceFilterChunk(&self, node: PaintObject<'_, '_>) -> bool;
+    /// SVGContainerPainter's outline after its effects.
+    fn PaintContainerOutlineAfterEffects(
+        &self,
+        node: PaintObject<'_, '_>,
+        context: &RefCell<PaintContext<'_>>,
+    );
+    /// SVGModelObjectPainter::PaintOutline.
+    fn PaintModelObjectOutline(
+        &self,
+        node: PaintObject<'_, '_>,
+        context: &RefCell<PaintContext<'_>>,
+    );
+    /// SVGRootPainter's subtree admission (svg_root_painter.cc:28-33).
+    fn ShouldPaintRootSubtree(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>) -> bool;
+    /// SVGShapePainter::Paint.
+    fn PaintShape(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>);
+    /// SVGImagePainter::Paint (svg_image_painter.cc:40-92).
+    fn PaintImage(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>);
+}
+
+// Kept: Blink Forms paint family, supplied by paint_painter_forms.
+pub trait IFormsPainter: Send + Sync {
+    /// ThemePainter::Paint (theme_painter.cc:94-207); true when the box
+    /// still needs CSS background painting (and PaintBorderOnly), false when
+    /// the theme painted the control.
+    fn PaintTheme(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>) -> bool;
+    /// ThemePainter::PaintBorderOnly (theme_painter.cc:209-265); true when
+    /// the box still needs CSS border painting.
+    fn PaintThemeBorderOnly(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>) -> bool;
+    /// ThemePainter::PaintDecorations (theme_painter.cc:267-300), painted
+    /// after the CSS background of a control the theme did not paint.
+    fn PaintThemeDecorations(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>) -> bool;
+    /// FieldsetPainter's decoration rect.
+    fn FieldsetDecorationRect(&self, node: PaintObject<'_, '_>) -> PaintRect;
+    /// FieldsetPainter::PaintBoxDecorationBackground
+    /// (fieldset_painter.cc:75-151), called by BoxFragmentPainter
+    /// (box_fragment_painter.cc:1645-1743) for a fieldset.
+    fn PaintFieldsetBoxDecorationBackground(
+        &self,
+        node: PaintObject<'_, '_>,
+        info: &PaintInfo<'_, '_>,
+        decoration_data: &BoxDecorationData,
+    );
+    /// FieldsetPainter::PaintMask (fieldset_painter.cc:153-166), called by
+    /// BoxFragmentPainter::PaintMask (box_fragment_painter.cc:1343-1369).
+    fn PaintFieldsetMask(
+        &self,
+        node: PaintObject<'_, '_>,
+        context: &RefCell<PaintContext<'_>>,
+        item_type: DisplayItemIdType,
+    );
+}
+
+// Kept: Blink Replaced paint family, supplied by paint_painter_replaced.
+pub trait IReplacedPainter: Send + Sync {
+    /// HTMLCanvasPainter::PaintReplaced.
+    fn PaintCanvasReplaced(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>);
+    /// VideoPainter::PaintReplaced.
+    fn PaintVideoReplaced(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>);
+    /// FrameSetPainter::PaintBorders.
+    fn PaintFrameSetBorders(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>);
+}
+
+// Kept: Blink MathML paint family, supplied by paint_painter_mathml.
+pub trait IMathMLPainter: Send + Sync {
+    /// MathMLPainter::Paint.
+    fn PaintMathML(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>);
+}
+
+/// Construct once per engine. Default painters are zero-sized, so boxing one
+/// requires no heap allocation. A custom painter can own state across documents.
+#[derive(Default)]
+pub struct PainterRegistry {
+    pub box_painter: Option<Box<dyn IBoxPainter>>,
+    pub inline: Option<Box<dyn IInlinePainter>>,
+    pub text: Option<Box<dyn ITextPainter>>,
+    pub table: Option<Box<dyn ITablePainter>>,
+    pub svg: Option<Box<dyn ISVGPainter>>,
+    pub forms: Option<Box<dyn IFormsPainter>>,
+    pub replaced: Option<Box<dyn IReplacedPainter>>,
+    pub mathml: Option<Box<dyn IMathMLPainter>>,
 }
 
 impl PainterRegistry {
+    pub const UNREGISTERED: Self = Self {
+        box_painter: None,
+        inline: None,
+        text: None,
+        table: None,
+        svg: None,
+        forms: None,
+        replaced: None,
+        mathml: None,
+    };
     #[inline]
-    pub fn SVG(&self) -> Option<&'static SVGPainters> {
-        self.svg
+    pub fn Box(&self) -> &dyn IBoxPainter {
+        self.box_painter
+            .as_deref()
+            .expect("Box painter is not registered")
+    }
+    #[inline]
+    pub fn Inline(&self) -> &dyn IInlinePainter {
+        self.inline
+            .as_deref()
+            .expect("Inline painter is not registered")
+    }
+    #[inline]
+    pub fn Text(&self) -> &dyn ITextPainter {
+        self.text.as_deref().expect("Text painter is not registered")
+    }
+    #[inline]
+    pub fn Table(&self) -> &dyn ITablePainter {
+        self.table
+            .as_deref()
+            .expect("Table painter is not registered")
+    }
+    #[inline]
+    pub fn SVG(&self) -> Option<&dyn ISVGPainter> {
+        self.svg.as_deref()
+    }
+    #[inline]
+    pub fn Forms(&self) -> &dyn IFormsPainter {
+        self.forms
+            .as_deref()
+            .expect("Forms painter is not registered")
+    }
+    #[inline]
+    pub fn Replaced(&self) -> &dyn IReplacedPainter {
+        self.replaced
+            .as_deref()
+            .expect("Replaced painter is not registered")
+    }
+    #[inline]
+    pub fn MathML(&self) -> &dyn IMathMLPainter {
+        self.mathml
+            .as_deref()
+            .expect("MathML painter is not registered")
     }
 
     #[inline]
     pub fn OwnsSVGPaintScope(&self, object: PaintObject<'_, '_>, kind: NodeKind) -> bool {
-        self.SVG().is_some_and(|svg| (svg.owns_paint_scope_for_kind)(object, kind))
-    }
-
-    /// The table before any painter crate registered: each required entry panics
-    /// with its name.
-    pub const UNREGISTERED: PainterRegistry = PainterRegistry {
-        paint_box_fragment: |_, _| unregistered_object("paint_box_fragment"),
-        paint_box_fragment_admitted: |_, _| unregistered_object("paint_box_fragment_admitted"),
-        should_paint_box_fragment: |_, _| unregistered_object("should_paint_box_fragment"),
-        paint_box_fragment_before_children: |_, _| {
-            unregistered_object("paint_box_fragment_before_children")
-        },
-        paint_box_fragment_after_children: |_, _| {
-            unregistered_object("paint_box_fragment_after_children")
-        },
-        suppresses_fragment_item_children: |_| {
-            unregistered_object("suppresses_fragment_item_children")
-        },
-        child_intersects_cull_rect: |_, _| unregistered_object("child_intersects_cull_rect"),
-        paint_svg_outline: |_, _| unregistered_object("paint_svg_outline"),
-        paint_overflow_controls: |_, _| unregistered_object("paint_overflow_controls"),
-        paint_box_css_decoration: |_, _, _| unregistered_object("paint_box_css_decoration"),
-        record_region_capture_and_tracked_element_data: |_, _| {
-            unregistered_object("record_region_capture_and_tracked_element_data")
-        },
-        paint_box_shadows: |_, _, _, _| unregistered_object("paint_box_shadows"),
-        paint_box_background: |_, _, _| unregistered_object("paint_box_background"),
-        paint_box_border: |_, _, _, _| unregistered_object("paint_box_border"),
-        paint_box_mask_images: |_, _, _, _| unregistered_object("paint_box_mask_images"),
-        svg: None,
-        paint_theme: |_, _| unregistered_object("paint_theme"),
-        paint_theme_border_only: |_, _| unregistered_object("paint_theme_border_only"),
-        paint_theme_decorations: |_, _| unregistered_object("paint_theme_decorations"),
-        paint_table_column_backgrounds: |_, _| {
-            unregistered_object("paint_table_column_backgrounds")
-        },
-        paint_table_collapsed_borders: |_, _| {
-            unregistered_object("paint_table_collapsed_borders")
-        },
-        table_decoration_rect: |_| unregistered_object("table_decoration_rect"),
-        fieldset_decoration_rect: |_| unregistered_object("fieldset_decoration_rect"),
-        paint_fieldset_box_decoration_background: |_, _, _| {
-            unregistered_object("paint_fieldset_box_decoration_background")
-        },
-        paint_fieldset_mask: |_, _, _| unregistered_object("paint_fieldset_mask"),
-        paint_inline_box_fragment: |_, _| unregistered_object("paint_inline_box_fragment"),
-        paint_line_box_fragment: |_, _| unregistered_object("paint_line_box_fragment"),
-        paint_text_decoration_lines: |_, _| unregistered_object("paint_text_decoration_lines"),
-        paint_composition_underline: |_, _| unregistered_object("paint_composition_underline"),
-        paint_mathml: |_, _| unregistered_object("paint_mathml"),
-        paint_canvas_replaced: |_, _| unregistered_object("paint_canvas_replaced"),
-        paint_video_replaced: |_, _| unregistered_object("paint_video_replaced"),
-        paint_frame_set_borders: |_, _| unregistered_object("paint_frame_set_borders"),
-    };
-}
-
-impl Default for PainterRegistry {
-    fn default() -> Self {
-        Self::UNREGISTERED
+        self.SVG()
+            .is_some_and(|svg| svg.OwnsPaintScopeForKind(object, kind))
     }
 }
-
-/// The registry a recording uses until the facade binds its own.
+/// A recording stays unbound until the facade supplies its registry.
 pub static UNREGISTERED_PAINTERS: PainterRegistry = PainterRegistry::UNREGISTERED;

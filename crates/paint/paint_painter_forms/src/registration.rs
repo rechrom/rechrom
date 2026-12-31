@@ -1,29 +1,44 @@
-//! The forms painter family's PainterRegistry entries.
-//!
-//! Same shape as the Layout algorithm packages'
-//! `registration::Register(&mut LayoutRegistry)`: the facade
-//! (`paint::CreatePainterRegistry`) calls `Register` once when it builds the
-//! PaintEngine. Each entry is the Blink entry point it names, unchanged.
-
-use paint_painter_base::PainterRegistry;
+//! Default implementation of the Forms painter family.
+#![allow(non_snake_case)]
 
 use crate::fieldset_painter::FieldsetPainter;
 use crate::theme_painter::ThemePainter;
+use paint_painter_base::painter_registry::*;
+use std::cell::RefCell;
 
-#[allow(non_snake_case)]
-pub fn Register(registry: &mut PainterRegistry) {
-    // ThemePainter and FieldsetPainter (core/paint/theme_painter.cc,
-    // fieldset_painter.cc), which BoxFragmentPainter dispatches to and
-    // BoxPainterBase::DecorationRect reads.
-    registry.paint_theme = |node, info| ThemePainter::new(node, info.context).Paint(info);
-    registry.paint_theme_border_only =
-        |node, info| ThemePainter::new(node, info.context).PaintBorderOnly(info);
-    registry.paint_theme_decorations =
-        |node, info| ThemePainter::new(node, info.context).PaintDecorations(info);
-    registry.fieldset_decoration_rect = |node| FieldsetPainter::DecorationRect(node);
-    registry.paint_fieldset_box_decoration_background = |node, info, decoration_data| {
+pub struct FormsPainter;
+
+impl IFormsPainter for FormsPainter {
+    fn PaintTheme(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>) -> bool {
+        ThemePainter::new(node, info.context).Paint(info)
+    }
+    fn PaintThemeBorderOnly(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>) -> bool {
+        ThemePainter::new(node, info.context).PaintBorderOnly(info)
+    }
+    fn PaintThemeDecorations(&self, node: PaintObject<'_, '_>, info: &PaintInfo<'_, '_>) -> bool {
+        ThemePainter::new(node, info.context).PaintDecorations(info)
+    }
+    fn FieldsetDecorationRect(&self, node: PaintObject<'_, '_>) -> PaintRect {
+        FieldsetPainter::DecorationRect(node)
+    }
+    fn PaintFieldsetBoxDecorationBackground(
+        &self,
+        node: PaintObject<'_, '_>,
+        info: &PaintInfo<'_, '_>,
+        decoration_data: &BoxDecorationData,
+    ) {
         FieldsetPainter::new(node, info.context).PaintBoxDecorationBackground(info, decoration_data)
-    };
-    registry.paint_fieldset_mask =
-        |node, context, item_type| FieldsetPainter::new(node, context).PaintMask(item_type);
+    }
+    fn PaintFieldsetMask(
+        &self,
+        node: PaintObject<'_, '_>,
+        context: &RefCell<PaintContext<'_>>,
+        item_type: DisplayItemIdType,
+    ) {
+        FieldsetPainter::new(node, context).PaintMask(item_type)
+    }
+}
+
+pub fn Register(registry: &mut PainterRegistry) {
+    registry.forms = Some(Box::new(FormsPainter));
 }

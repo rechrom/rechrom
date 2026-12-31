@@ -116,7 +116,7 @@ pub fn HasScrolledEnough(
 /// Inputs already computed by ObjectPaintProperties during the same PrePaint
 /// lifecycle. Special recording reuses them without reinterpreting CSS.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct CullRectDecisionInputs {
+pub struct CullRectDecisionInputs {
     pub has_filter_that_moves_pixels: bool,
     pub has_perspective: bool,
     pub has_active_transform_animation: bool,
@@ -128,7 +128,7 @@ pub(crate) struct CullRectDecisionInputs {
 /// the unconditional-infinite rule to descendants. A moving filter makes its
 /// own layer infinite but does not bypass a descendant's local overflow clip.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct InfiniteCullRectDecision {
+pub struct InfiniteCullRectDecision {
     pub use_infinite: bool,
     pub subtree_should_use_infinite: bool,
 }
@@ -205,6 +205,55 @@ pub(super) fn ShouldUseInfiniteCullRect(
 #[derive(Default)]
 pub struct CullRectUpdater;
 
+impl From<[bool; 4]> for CullRectDecisionInputs {
+    fn from([moves, perspective, animated, non_composited]: [bool; 4]) -> Self {
+        Self {
+            has_filter_that_moves_pixels: moves,
+            has_perspective: perspective,
+            has_active_transform_animation: animated,
+            has_non_composited_transform: non_composited,
+        }
+    }
+}
+
+// Kept: Blink CullRectUpdater, independently supplied for a PrePaint walk.
+pub trait ICullRectUpdater {
+    fn ResetForDocument(&mut self) {}
+
+    fn ShouldUseInfiniteCullRect(
+        &self, fragment: &FragmentPaintData, inherited: bool,
+        inputs: CullRectDecisionInputs, previous: PaintResult,
+    ) -> InfiniteCullRectDecision;
+
+    /// Map one property-space boundary. None is infinite, and an absent
+    /// outer option means no old rect is available for hysteresis.
+    fn MapCullRect(
+        &self, input: Option<PaintRect>, old: Option<Option<PaintRect>>,
+        root: &PropertyTreeState, from: &PropertyTreeState,
+        to: &PropertyTreeState, expansion_ratio: f64,
+    ) -> (Option<PaintRect>, bool);
+}
+
+impl ICullRectUpdater for CullRectUpdater {
+    fn ShouldUseInfiniteCullRect(
+        &self, fragment: &FragmentPaintData, inherited: bool,
+        inputs: CullRectDecisionInputs, previous: PaintResult,
+    ) -> InfiniteCullRectDecision {
+        ShouldUseInfiniteCullRect(
+            fragment, inherited, inputs.has_filter_that_moves_pixels, inputs.has_perspective,
+            inputs.has_active_transform_animation, inputs.has_non_composited_transform, previous,
+        )
+    }
+
+    fn MapCullRect(
+        &self, input: Option<PaintRect>, old: Option<Option<PaintRect>>,
+        root: &PropertyTreeState, from: &PropertyTreeState,
+        to: &PropertyTreeState, expansion_ratio: f64,
+    ) -> (Option<PaintRect>, bool) {
+        Self::ComputeFragmentCullRect(input, old, root, from, to, expansion_ratio)
+    }
+}
+
 impl CullRectUpdater {
     /// Public lifecycle entry used by the browser's retained scroll state.
     ///
@@ -259,21 +308,8 @@ impl CullRectUpdater {
         contents_state: &PropertyTreeState,
         expansion_ratio: f64,
     ) -> (Option<PaintRect>, bool) {
-        let mut contents_cull = cull_rect.map_or_else(CullRect::Infinite, CullRect::FromRect);
-        let mut expanded = false;
-        if local_state != contents_state {
-            let old = old_contents_cull
-                .map(|stored| stored.map_or_else(CullRect::Infinite, CullRect::FromRect));
-            expanded = paint_artifact::property_cell::with_access(|access| contents_cull.ApplyPaintProperties(
-                access,
-                root_state,
-                local_state,
-                contents_state,
-                old,
-                expansion_ratio,
-            ));
-        }
-        (contents_cull.Rect(), expanded)
+        Self::ComputeFragmentCullRect(cull_rect, old_contents_cull, root_state,
+            local_state, contents_state, expansion_ratio)
     }
 
     /// Source: `cull_rect_updater.cc:51-90` (SetFragmentCullRect,
@@ -334,6 +370,7 @@ impl CullRectUpdater {
     /// fixed-position children branch (cc:624-645). Nothing reads the bits
     /// for scheduling yet; FinishUpdate clears them after the walk.
     pub(crate) fn PaintPropertiesChanged(
+        updater: &dyn ICullRectUpdater,
         cursor: PaintFragmentCursor<'_>,
         fragment: &FragmentPaintData,
         change: PaintPropertyChangeType,
@@ -344,15 +381,7 @@ impl CullRectUpdater {
         // cc:573-587: an infinite layer whose stored rects are already
         // infinite needs no update.
         if layer.is_some()
-            && ShouldUseInfiniteCullRect(
-                fragment,
-                false,
-                inputs.has_filter_that_moves_pixels,
-                inputs.has_perspective,
-                inputs.has_active_transform_animation,
-                inputs.has_non_composited_transform,
-                previous_paint_result,
-            )
+            && updater.ShouldUseInfiniteCullRect(fragment, false, inputs, previous_paint_result)
             .use_infinite
             && cursor
                 .PrePaintData::<PrePaintFragmentData>()
@@ -544,19 +573,17 @@ fn ClearCullRectUpdateRecursively(layer: &PaintLayer) {
 mod tests {
     use super::*;
     use paint_artifact::geometry_mapper::TranslationTransform;
-    use paint_artifact::paint_property_tree::{ClipPaintPropertyNode, TransformPaintPropertyNode};
     use std::sync::Arc;
 
     #[test]
     fn paint_offset_translation_keeps_fragment_culls_in_local_property_space() {
         let root = PropertyTreeState::default();
-        let translated = Arc::new(TransformPaintPropertyNode {
-            lifecycle: Default::default(),
-            id: 1,
-            parent: Some(root.transform.clone()),
-            matrix: TranslationTransform(0.0, 52.0),
-            ..(*root.transform).clone()
-        });
+        let mut translated = (*root.transform).clone();
+        translated.lifecycle = Default::default();
+        translated.id = 1;
+        translated.state_mut().parent = Some(root.transform.clone());
+        translated.state_mut().matrix = TranslationTransform(0.0, 52.0);
+        let translated = Arc::new(translated);
         let border = PropertyTreeState {
             transform: translated.clone(),
             clip: root.clip.clone(),

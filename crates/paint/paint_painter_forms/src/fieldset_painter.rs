@@ -89,7 +89,7 @@ impl<'n, 'f, 'c, 'o> FieldsetPainter<'n, 'f, 'c, 'o> {
         let bleed_avoidance = decoration_data.GetBackgroundBleedAvoidance(self.node, paint_info);
 
         if decoration_data.ShouldPaintShadow() {
-            (painters.paint_box_shadows)(self.node, self.context, phase, false);
+            painters.Box().PaintBoxShadows(self.node, self.context, phase, false);
         }
 
         let clips_for_bleed = BleedAvoidanceIsClipping(bleed_avoidance);
@@ -131,14 +131,14 @@ impl<'n, 'f, 'c, 'o> FieldsetPainter<'n, 'f, 'c, 'o> {
         }
 
         if decoration_data.ShouldPaintBackground() {
-            (painters.paint_box_background)(self.node, paint_info, bleed_avoidance);
+            painters.Box().PaintBoxBackground(self.node, paint_info, bleed_avoidance);
         }
         if decoration_data.ShouldPaintShadow() {
-            (painters.paint_box_shadows)(self.node, self.context, phase, true);
+            painters.Box().PaintBoxShadows(self.node, self.context, phase, true);
         }
         if decoration_data.ShouldPaintBorder() {
             let clipped = self.BeginBorderClip(paint_info);
-            (painters.paint_box_border)(self.node, self.context, phase, bleed_avoidance);
+            painters.Box().PaintBoxBorder(self.node, self.context, phase, bleed_avoidance);
             if clipped {
                 self.EndBorderClip(paint_info);
             }
@@ -177,8 +177,8 @@ impl<'n, 'f, 'c, 'o> FieldsetPainter<'n, 'f, 'c, 'o> {
         item_type: DisplayItemIdType,
     ) {
         // BoxPainterBase::PaintMaskImages (box family), through the registry.
-        let paint_box_mask_images = self.context.borrow().Painters().paint_box_mask_images;
-        paint_box_mask_images(self.node, self.context, item_type, Some(Self::DecorationRect(self.node)));
+        let painter = self.context.borrow().Painters().Box();
+        painter.PaintBoxMaskImages(self.node, self.context, item_type, Some(Self::DecorationRect(self.node)));
     }
 
     // Chromium: core/paint/fieldset_painter.cc:129-147.

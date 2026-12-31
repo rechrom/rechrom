@@ -1,0 +1,17 @@
+[package]
+name = "paint_painter_text"
+version = "0.0.1"
+edition = "2021"
+
+# Blink text fragments, highlights, decorations and composition markers.
+[dependencies]
+style_values = { path = "../../base/style_values" }
+gfx = { path = "../../base/gfx" }
+foundation = { path = "../../base/foundation" }
+layout = { path = "../../layout/layout" }
+layout_style = { path = "../../layout/layout_style" }
+layout_style_paint = { path = "../../layout/layout_style_paint" }
+paint_artifact = { path = "../paint_artifact" }
+paint_input_types = { path = "../../layout/paint_input_types" }
+paint_painter_base = { path = "../paint_painter_base" }
+prepaint = { path = "../prepaint" }

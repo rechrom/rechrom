@@ -5,6 +5,7 @@
 // families are reached through the PainterRegistry.
 
 use std::cell::RefCell;
+use layout_style::style::computed_style::ComputedStyle;
 
 use layout::values::NodeKind;
 use paint_artifact::PaintRect;
@@ -35,16 +36,13 @@ impl SVGContainerPainter {
         )
     }
 
-    /// `layout_svg_container.StyleRef().HasReferenceFilter()` over the
-    /// container's live style (computed_style.h HasReferenceFilter,
-    /// filter_operations.cc).
-    fn HasReferenceFilter(node: PaintObject<'_, '_>) -> bool {
-        node.Style().HasReferenceFilter()
-    }
-
     /// Source: core/paint/svg_container_painter.cc:36-90 and
     /// scoped_svg_paint_state.cc:186-209.
     pub fn ShouldPaintSubtree(node: PaintObject<'_, '_>) -> bool {
+        Self::ShouldPaintSubtreeForStyle(node, node.Style())
+    }
+
+    fn ShouldPaintSubtreeForStyle(node: PaintObject<'_, '_>, style: &ComputedStyle) -> bool {
         debug_assert!(Self::IsContainer(node));
         let fragment = node
             .Fragment()
@@ -56,7 +54,7 @@ impl SVGContainerPainter {
         // SvgFilterPaintsForHiddenContent is stable in this Chromium revision:
         // an empty container paints only when its reference filter still needs
         // a property-bearing chunk.
-        if node.Children().is_empty() && !Self::HasReferenceFilter(node) {
+        if node.Children().is_empty() && !style.HasReferenceFilter() {
             return false;
         }
 
@@ -64,7 +62,7 @@ impl SVGContainerPainter {
             || fragment
                 .paint
                 .SVGDescendantMayHaveTransformRelatedOperations()
-            || !SVGModelObjectPainter::CanUseCullRect(node)
+            || !SVGModelObjectPainter::CanUseCullRect(style)
         {
             return true;
         }
@@ -83,7 +81,11 @@ impl SVGContainerPainter {
 
     /// Source: core/paint/svg_container_painter.cc:111-117.
     pub fn NeedsReferenceFilterChunk(node: PaintObject<'_, '_>) -> bool {
-        Self::IsContainer(node) && Self::HasReferenceFilter(node)
+        Self::NeedsReferenceFilterChunkForStyle(node, node.Style())
+    }
+
+    fn NeedsReferenceFilterChunkForStyle(node: PaintObject<'_, '_>, style: &ComputedStyle) -> bool {
+        Self::IsContainer(node) && style.HasReferenceFilter()
     }
 
     pub fn PaintOutlineAfterEffects<'n, 'f, 'c, 'o>(
@@ -113,7 +115,6 @@ mod tests {
     use paint_input_types::FragmentPaintRect;
     use paint_input_types::layout_input::{BorderLineStyle, Offset, Size};
     use paint_input_types::layout_input_types::Color;
-    use paint_input_types::paint_input::{PaintFilterOperation, PaintFilterType};
     use paint_artifact::PaintRect;
 
     fn container() -> PaintTreeNode<'static> {
@@ -178,29 +179,32 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "TODO(LC2): needs a fixture with a live ComputedStyle (DOM builder)"]
     fn empty_view_box_and_empty_content_skip_the_container() {
+        let _heap = foundation::LayoutHeapScope::new();
+        let initial = unsafe { &*ComputedStyle::GetInitialStyleSingleton() };
+        let filtered = unsafe { &*crate::reference_filter_style() };
         let mut node = container();
         node.fragment.as_mut().unwrap().paint.svg_view_box_is_empty = true;
         node.children.push(Box::new(PaintTreeNode::default()));
-        assert!(!SVGContainerPainter::ShouldPaintSubtree(crate::paint_object::PaintObject::Fixture(&node)));
+        assert!(!SVGContainerPainter::ShouldPaintSubtreeForStyle(
+            PaintObject::Fixture(&node),
+            initial
+        ));
 
         node.fragment.as_mut().unwrap().paint.svg_view_box_is_empty = false;
         node.children.clear();
-        assert!(!SVGContainerPainter::ShouldPaintSubtree(crate::paint_object::PaintObject::Fixture(&node)));
-
-        node.fragment
-            .as_mut()
-            .unwrap()
-            .paint
-            .style
-            .filters
-            .push(PaintFilterOperation {
-                r#type: PaintFilterType::kReference,
-                ..PaintFilterOperation::default()
-            });
-        assert!(SVGContainerPainter::ShouldPaintSubtree(crate::paint_object::PaintObject::Fixture(&node)));
-        assert!(SVGContainerPainter::NeedsReferenceFilterChunk(crate::paint_object::PaintObject::Fixture(&node)));
+        assert!(!SVGContainerPainter::ShouldPaintSubtreeForStyle(
+            PaintObject::Fixture(&node),
+            initial
+        ));
+        assert!(SVGContainerPainter::ShouldPaintSubtreeForStyle(
+            PaintObject::Fixture(&node),
+            filtered
+        ));
+        assert!(SVGContainerPainter::NeedsReferenceFilterChunkForStyle(
+            PaintObject::Fixture(&node),
+            filtered
+        ));
     }
 
     #[test]
