@@ -424,3 +424,23 @@ the dispatch and ownership changes inside the loader.
 Together the two changes add 145 raw bytes and 139 optimized bytes. The
 compressed frame module shrinks by 100 bytes. These links precede injection
 of the navigation parser.
+
+### Isolated navigation parser links
+
+These links rebuild `html_parser` and `loader` with one resource library.
+A separate baseline keeps the source paths and link inputs consistent
+within this comparison. The external version receives an opaque
+`IDocumentParserEngine` and keeps the default frame, loading loop,
+document loader and resource fetcher.
+
+| Navigation parser | Raw | Optimized | Brotli |
+|---|---:|---:|---:|
+| Before parser injection, `88a11407` | 2,410,974 | 2,021,780 | 642,263 |
+| Default, `1cf6e688` | 2,413,502 | 2,023,433 | 642,328 |
+| External, `1cf6e688` | 1,424,733 | 1,214,079 | 414,082 |
+
+The default adds 2,528 raw bytes, 1,653 optimized bytes and 65 compressed
+bytes. The external map retains all 33 frame methods and drops the default
+`DocumentParserEngine` and `HTMLDocumentParser`. The supplied parser's
+own bytes are excluded. This probe does not measure a browser that also
+uses HTML fragments or detached SVG documents.
