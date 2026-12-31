@@ -1,0 +1,148 @@
+//! Give Page a distinct frame implementation while keeping the real
+//! navigation, commit callbacks, rendering and task scheduling underneath.
+use super::Calls;
+use dom::{load_event_delay_count::LoadEventDelayLease, DOM};
+use loader::{
+    document_loader::{DocumentLoadBudget, DocumentLoaderNavigationState, InitialScrollState},
+    network::{URLRequest, URLWakeCallback},
+    FrameLoaderQuery, IFrameLoaderEngine, ImageDownloadId, LoaderDocumentLifecycleState,
+    LoaderDocumentOwners, LoaderResourceCompletionScope, LocalFrameClient, ModuleTaskClient,
+    ProvisionalNavigation,
+};
+use navigation_history::{FrameLoadType, HistoryItemSnapshot};
+use std::{io, rc::Rc};
+
+pub(super) struct Frame {
+    pub inner: Rc<dyn IFrameLoaderEngine>,
+    pub calls: Rc<Calls>,
+}
+
+impl IFrameLoaderEngine for Frame {
+    fn InitializeLocalFrameDocument(
+        &self,
+        policy: Rc<dom::document_policy::DocumentPolicyFeatureState>,
+    ) -> io::Result<()> {
+        self.calls.frame_inits.set(self.calls.frame_inits.get() + 1);
+        self.inner.InitializeLocalFrameDocument(policy)
+    }
+    fn Client(&self) -> Rc<dyn LocalFrameClient> {
+        self.inner.Client()
+    }
+    fn SetWakeCallback(&self, callback: URLWakeCallback) {
+        self.inner.SetWakeCallback(callback)
+    }
+    fn EnableDiagnosticReadAhead(&self, scripting: bool) {
+        self.inner.EnableDiagnosticReadAhead(scripting)
+    }
+    fn StartNavigation(&self, navigation: ProvisionalNavigation) {
+        self.inner.StartNavigation(navigation)
+    }
+    fn CommitNavigation(&self, request: URLRequest, budget: DocumentLoadBudget) -> io::Result<()> {
+        self.calls.commits.set(self.calls.commits.get() + 1);
+        self.inner.CommitNavigation(request, budget)
+    }
+    fn CommitJavaScriptURL(
+        &self,
+        source: dom::Node,
+        result: Rc<[u16]>,
+        credentialless: bool,
+    ) -> io::Result<()> {
+        self.inner
+            .CommitJavaScriptURL(source, result, credentialless)
+    }
+    fn ParseSuppliedDocument(
+        &self,
+        source: &str,
+        chunk_size: usize,
+        token_budget: usize,
+    ) -> io::Result<()> {
+        self.inner
+            .ParseSuppliedDocument(source, chunk_size, token_budget)
+    }
+    fn AdoptDocument(&self) -> io::Result<()> {
+        self.inner.AdoptDocument()
+    }
+    fn RunTaskTurn(&self, milliseconds: f64) -> io::Result<()> {
+        self.inner.RunTaskTurn(milliseconds)
+    }
+    fn RegisterEmbeddedImage(&self) -> io::Result<u64> {
+        self.inner.RegisterEmbeddedImage()
+    }
+    fn DownloadImage(
+        &self,
+        request: URLRequest,
+        preferred_size: u32,
+    ) -> io::Result<ImageDownloadId> {
+        self.inner.DownloadImage(request, preferred_size)
+    }
+    fn BeginTaskTurn(&self, milliseconds: f64) {
+        self.inner.BeginTaskTurn(milliseconds)
+    }
+    fn EndTaskTurn(&self) {
+        self.inner.EndTaskTurn()
+    }
+    fn Advance(&self) -> io::Result<()> {
+        self.inner.Advance()
+    }
+    fn RunScriptTaskTurn(
+        &self,
+        milliseconds: f64,
+        client: Option<&dyn ModuleTaskClient>,
+    ) -> io::Result<bool> {
+        self.inner.RunScriptTaskTurn(milliseconds, client)
+    }
+    fn StopAllLoaders(&self) {
+        self.inner.StopAllLoaders()
+    }
+    fn DidBeginRendering(&self) {
+        self.inner.DidBeginRendering()
+    }
+    fn BeginRenderingOpportunity(&self) -> LoaderResourceCompletionScope {
+        self.inner.BeginRenderingOpportunity()
+    }
+    fn EndRenderingOpportunity(&self, scope: LoaderResourceCompletionScope) {
+        self.inner.EndRenderingOpportunity(scope)
+    }
+    fn GetDocumentLoader(&self) -> Rc<DocumentLoaderNavigationState> {
+        self.inner.GetDocumentLoader()
+    }
+    fn InitialScrollState(&self) -> Rc<InitialScrollState> {
+        self.inner.InitialScrollState()
+    }
+    fn LifecycleState(&self) -> Rc<LoaderDocumentLifecycleState> {
+        self.inner.LifecycleState()
+    }
+    fn DocumentOwners(&self) -> LoaderDocumentOwners {
+        self.inner.DocumentOwners()
+    }
+    fn IsLoading(&self) -> bool {
+        self.inner.IsLoading()
+    }
+    fn SetIsLoading(&self, loading: bool) {
+        self.inner.SetIsLoading(loading)
+    }
+    fn HasProvisionalNavigation(&self) -> bool {
+        self.inner.HasProvisionalNavigation()
+    }
+    fn LoadType(&self) -> FrameLoadType {
+        self.inner.LoadType()
+    }
+    fn Query(&self) -> FrameLoaderQuery<'_> {
+        self.inner.Query()
+    }
+    fn HasResourceCompletionAllowance(&self) -> bool {
+        self.inner.HasResourceCompletionAllowance()
+    }
+    fn SetParentLoadEventDelay(&self, delay: Option<LoadEventDelayLease>) {
+        self.inner.SetParentLoadEventDelay(delay)
+    }
+    fn HasParentLoadEventDelay(&self) -> bool {
+        self.inner.HasParentLoadEventDelay()
+    }
+    fn TakeParentLoadEventDelay(&self) -> Option<LoadEventDelayLease> {
+        self.inner.TakeParentLoadEventDelay()
+    }
+    fn CommitSameDocumentHistoryTraversal(&self, dom: &mut DOM, item: &HistoryItemSnapshot) {
+        self.inner.CommitSameDocumentHistoryTraversal(dom, item)
+    }
+}

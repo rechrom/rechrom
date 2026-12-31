@@ -970,6 +970,7 @@ fn injected_engines_drive_updates_after_navigation() {
         );
         let mut page = Page::new(PageConfig::new(&context, 96., 64., rendering)).unwrap();
         for (color, expected) in [("red", 0xff0000ff), ("blue", 0xffff0000)] {
+            let selections = parser.selections.borrow().len();
             let frames_before = draws.get();
             let rules_before = rules.calls.get();
             let before = [
@@ -988,6 +989,7 @@ fn injected_engines_drive_updates_after_navigation() {
                  <input id=control type=checkbox style='position:absolute;left:32px;top:24px;appearance:auto'>"
             ))
             .unwrap();
+            assert_eq!(parser.selections.borrow().len(), selections + 1);
             assert_eq!(
                 parser.parsers.borrow().last(),
                 Some(&page.Document().GetDocument().RootHandle())

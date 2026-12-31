@@ -423,6 +423,45 @@ fn rejected_style_owner_is_not_silently_replaced() {
 }
 
 #[test]
+fn committed_pipeline_drives_scripts_after_navigation() {
+    crate::test_thread::run(|| {
+        let loader = Rc::new(loader_assembly::ObservedLoader::default());
+        let context = crate::BrowserContext::default();
+        let allocator = context.memory_allocator.child("Page");
+        let rendering = PageRendering {
+            loader: loader.install(),
+            ..PageRendering::default_in(&allocator, Some(crate::InteractionModule::default()))
+        };
+        let mut config = PageConfig::new(&context, 320., 200., rendering);
+        config.allocator = Some(allocator);
+        config.scripts = crate::ScriptConfig::Enabled;
+        let mut page = Page::new(config).unwrap();
+        let main = loader.frames.borrow()[0].clone();
+        for title in ["first", "second"] {
+            let before = main.script_turns.get();
+            page.Navigate(&format!(
+                "data:text/html,%3Cscript%3Edocument.title='{title}'%3C/script%3E"
+            ))
+            .unwrap();
+            for _ in 0..100 {
+                page.RunTask().unwrap();
+                if !page.IsLoading() && main.script_turns.get() > before {
+                    break;
+                }
+            }
+            assert!(!page.IsLoading());
+            assert_eq!(page.Title(), title);
+            assert!(main.script_turns.get() > before);
+            assert!(main.owns_frame(page.state.MainFrameLoader()));
+        }
+        assert_eq!(&*main.pumped.borrow(), &[1, 2]);
+        assert_eq!(main.pipeline_drops.get(), 1);
+        drop(page);
+        assert_eq!(main.pipeline_drops.get(), 2);
+    });
+}
+
+#[test]
 fn navigation_reaches_child_frames() {
     crate::test_thread::run(|| {
         let loader = Rc::new(loader_assembly::ObservedLoader::default());
@@ -435,6 +474,7 @@ fn navigation_reaches_child_frames() {
         assert_eq!(loader.frames.borrow().len(), 1);
         let main = loader.frames.borrow()[0].clone();
         let frame = page.state.MainFrameLoader().clone();
+        assert!(main.owns_frame(&frame));
         let initial = frame.DocumentOwners();
         // A rejected open has to reach the frame's failure handler. Retrying
         // on the same instance must replace its owners and clear the failure.
@@ -463,6 +503,12 @@ fn navigation_reaches_child_frames() {
         assert_eq!(loader.bitmap.borrow().strong_count(), 1);
         assert!(loader.bitmap_queries.get() > loader.fetches.created.get());
         let child_log = loader.frames.borrow()[1].clone();
+        assert!(main.owns_frame(frames[0].Loader()));
+        assert!(child_log.owns_frame(frames[1].Loader()));
+        assert!(!main.owns_frame(frames[1].Loader()));
+        assert_eq!(&*main.pumped.borrow(), &[1]);
+        assert_eq!(child_log.pumped.borrow().len(), 1);
+        assert_eq!(&*main.selections.borrow(), &["text/html"]);
         let child_engine = frames[1].Loader().Query().Resources();
         let mut job = child_engine.Context().BeginImageDecode(
             vec![1].into(), "image/x-loader-observer",
@@ -472,6 +518,8 @@ fn navigation_reaches_child_frames() {
         drop(child_engine);
         assert_eq!(main.initialized.get(), 0);
         assert_eq!(child_log.initialized.get(), 1);
+        assert_eq!(child_log.frame_inits.get(), 1);
+        assert_eq!(main.frame_inits.get(), 0);
         assert_eq!(child_log.supplied.get(), 0);
         assert!(child_log.resource_replies.get() > 0);
         assert_eq!(child_log.opens.get(), 0);
@@ -514,16 +562,27 @@ fn navigation_reaches_child_frames() {
         page.RunTask().unwrap();
         assert_eq!(main.stops.get(), 1);
         assert_eq!(page.LoaderStatus(), loader::LoaderStatus::Stopped);
-        main.reject_parser.set(true);
-        page.Navigate("data:text/html,denied").unwrap();
-        for _ in 0..100 {
-            if page.RunTask().is_err() || !page.IsLoading() {
-                break;
+        // Fail one installed service at a time. Earlier failures must not
+        // reach the selector, the HTML leaf or the document pump.
+        for (reject, error, selections, parsers) in [
+            (&main.reject_pipeline, "rejected pipeline", 1, 1),
+            (&main.reject_selection, "rejected parser selection", 2, 1),
+            (&main.reject_parser, "rejected parser", 3, 2),
+        ] {
+            reject.set(true);
+            page.Navigate("data:text/html,denied").unwrap();
+            for _ in 0..100 {
+                if page.RunTask().is_err() || !page.IsLoading() {
+                    break;
+                }
             }
+            assert_eq!(page.LoadingFailure().as_deref(), Some(error));
+            assert!(!page.IsLoading());
+            assert_eq!(main.selections.borrow().len(), selections);
+            assert_eq!(main.parsers.borrow().len(), parsers);
+            assert_eq!(main.pumps.get(), pumps);
+            assert!(main.owns_frame(page.state.MainFrameLoader()));
         }
-        assert_eq!(page.LoadingFailure().as_deref(), Some("rejected parser"));
-        assert!(!page.IsLoading());
-        assert_eq!(main.pumps.get(), pumps);
         page.Navigate("data:text/html,%3Ctitle%3Eagain%3C/title%3E").unwrap();
         for _ in 0..100 {
             page.RunTask().unwrap();
@@ -533,9 +592,16 @@ fn navigation_reaches_child_frames() {
         }
         assert_eq!(page.Title(), "again");
         assert!(!page.IsLoading());
-        assert_eq!(main.opens.get(), 5);
+        assert_eq!(main.opens.get(), 7);
+        assert_eq!(main.commits.get(), main.opens.get());
+        assert!(main.owns_frame(page.state.MainFrameLoader()));
+        // Only the first and final pipelines reached the document pump.
+        assert_eq!(main.pipelines.get(), 5);
+        assert_eq!(&*main.pumped.borrow(), &[1, main.pipelines.get()]);
+        assert_eq!(main.pipeline_drops.get(), main.pipelines.get() - 1);
+        assert_eq!(child_log.pipeline_drops.get(), child_log.pipelines.get());
         assert_eq!(main.starts.get(), main.opens.get());
-        assert_eq!(main.replacements.get(), replacements + 3);
+        assert_eq!(main.replacements.get(), replacements + 5);
         assert_eq!(main.parsers.borrow().len(), 3);
         assert_eq!(main.parsers.borrow()[2], main_document(&page.state).document.borrow().GetDocument().RootHandle());
         assert!(main.pumps.get() > pumps);
@@ -549,6 +615,7 @@ fn navigation_reaches_child_frames() {
         drop(frame);
         drop(page);
         assert!(main.dropped.get() && main.document_dropped.get());
+        assert_eq!(main.pipeline_drops.get(), main.pipelines.get());
         assert!(loader.bitmap.borrow().upgrade().is_none());
         assert_eq!(Rc::strong_count(&loader), 1);
         assert_eq!(loader.fetches.created.get(), loader.fetches.dropped.get());
