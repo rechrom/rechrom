@@ -306,6 +306,12 @@ self.onmessage = async ({ data: msg }) => {
         send({ type: 'ready' });
         break;
       }
+      case 'shutdown':
+        api.shutdown();
+        clearTimeout(timer);
+        send({ type: 'finished' });
+        self.close();
+        return;
       case 'installDevTools':
         try {
           input(msg.html);

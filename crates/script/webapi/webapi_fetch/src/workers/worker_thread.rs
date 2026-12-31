@@ -35,9 +35,8 @@
 //! it was not canceled). It blocks on its task runner until a message
 //! arrives or the next timer is due; a fetch in flight polls the transport
 //! every millisecond. Termination (Worker.terminate, the parent's
-//! detachment) or WorkerGlobalScope::close stop it before the next task;
-//! a task already running runs to completion (no forcible V8-style
-//! TerminateExecution yet).
+//! detachment) also interrupts running script. WorkerGlobalScope::close
+//! lets the current task finish before stopping the loop.
 
 use foundation::StableSort;
 use crate::workers::cross_thread_port::CrossThreadPortMessage;
@@ -137,9 +136,16 @@ pub fn Run(
     host: Arc<dyn WorkerThreadHost>,
 ) {
     let _exit = ExitNotifier(channels.clone());
+    if channels.IsRequestedToTerminate() {
+        return;
+    }
     let proxy = DedicatedWorkerObjectProxy::new(channels.clone());
     // WorkerBackingThread::InitializeOnBackingThread: this thread's runtime.
     let mut runtime = host.CreateWorkerRuntime();
+    // Blink worker_thread.cc:265-306,551-569. Interrupt this worker's
+    // isolate even when a script cannot return to the task queue. QuickJS
+    // checks the shared flag at VM safe points, starting after realm setup.
+    runtime.SetTerminationSignal(channels.TerminationSignal());
     let transport = host.CreateWorkerTransport();
     let script_url = startup.params.url.clone();
     let source = BootstrapSource(&startup.params);
@@ -164,12 +170,14 @@ pub fn Run(
     // WorkerThread::InitializeOnWorkerThread -> WorkerOrWorkletScript
     // Controller::Initialize: the global scope's realm and its bindings.
     let realm = runtime.CreateRealm(bindings);
-    let bootstrap = runtime.EvaluateBootstrap(&realm, &source, "browser:worker-webidl");
-    if let Some(exception) = bootstrap.exception {
-        eprintln!(
-            "rechrom-worker-error\tbootstrap failed: {} ({}:{})",
-            exception.message, exception.source_name, exception.line
-        );
+    if !channels.IsRequestedToTerminate() {
+        let bootstrap = runtime.EvaluateBootstrap(&realm, &source, "browser:worker-webidl");
+        if let Some(exception) = bootstrap.exception.filter(|_| !channels.IsRequestedToTerminate()) {
+            eprintln!(
+                "rechrom-worker-error\tbootstrap failed: {} ({}:{})",
+                exception.message, exception.source_name, exception.line
+            );
+        }
     }
     // The worker's Modulator: its module map serves import() from every
     // script of the realm, classic ones included (Modulator::From(script_
@@ -191,7 +199,7 @@ pub fn Run(
         network_order: None,
         modules_order: None,
     };
-    let evaluated = match state.ScriptType() {
+    let evaluated = !channels.IsRequestedToTerminate() && match state.ScriptType() {
         WorkerScriptType::Classic => thread.RunClassicScript(&script_url, &startup.main_script),
         WorkerScriptType::Module => {
             thread.RunModuleScript(&script_url, &startup.main_script, &resolver, &channels)
@@ -278,6 +286,7 @@ impl WorkerEventLoop<'_> {
                 self.FinishTask(result.exception);
                 true
             }
+            Err(_) if self.proxy.IsRequestedToTerminate() => false,
             Err(message) => {
                 eprintln!("rechrom-worker-error\t{message}");
                 self.proxy.DidFailToFetchClassicScript();
@@ -814,10 +823,17 @@ impl WorkerEventLoop<'_> {
     /// The end of a task: its exception, the microtask checkpoint and the
     /// exceptions the checkpoint reported.
     fn FinishTask(&mut self, exception: Option<JavaScriptException>) {
+        // Termination skips script error dispatch and the microtask checkpoint.
+        if self.proxy.IsRequestedToTerminate() {
+            return;
+        }
         if let Some(exception) = exception {
             self.ReportException(exception);
         }
         self.runtime.PerformMicrotaskCheckpoint();
+        if self.proxy.IsRequestedToTerminate() {
+            return;
+        }
         for exception in self.runtime.TakePendingExceptions(self.realm) {
             self.ReportException(exception);
         }

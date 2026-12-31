@@ -115,7 +115,7 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
   if (!context) throw new Error('Canvas 2D context unavailable');
   const response = await fetch(wasm);
   if (!response.ok) throw new Error(`Rechrom WASM download failed (${response.status})`);
-  const module = await WebAssembly.compileStreaming(response);
+  let module = await WebAssembly.compileStreaming(response);
   if (mainThreadPolicy !== undefined && mainThreadPolicy !== 'dedicated' &&
       WebAssembly.Module.imports(module).some(i => i.module === 'scriptruntime'))
     throw new TypeError("The host script backend requires mainThreadPolicy 'dedicated'");
@@ -124,13 +124,17 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
   const initial = 1024, maximum = 16384;
   if (!Number.isInteger(initialHeapMiB) || initialHeapMiB < 0 || initialHeapMiB * 16 > maximum - initial)
     throw new RangeError('initialHeapMiB must fit in the shared WebAssembly memory');
-  const memory = new WebAssembly.Memory({ initial, maximum, shared: true });
+  let memory = new WebAssembly.Memory({ initial, maximum, shared: true });
   const counters = new Int32Array(new SharedArrayBuffer(12));
   counters[0] = 2; // WASI thread ids start after the main thread.
-  const workers = new Set(), requests = new Map();
+  // Only the UI reactor and WASI threads report completion. Keep codecs
+  // available until the last synchronous caller has returned.
+  const workers = new Set(), codecs = new Map(), requests = new Map();
   const lifetime = new AbortController();
   const { signal } = lifetime;
   const ready = Promise.withResolvers();
+  const closed = Promise.withResolvers();
+  let shutdownTimer;
   let pendingStats;
   function memoryStats() {
     if (signal.aborted) return Promise.reject(signal.reason);
@@ -159,7 +163,9 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
     if (!Atomics.exchange(counters, 2, 1))
       ui.postMessage({ type: 'frame', timestamp: (timeOrigin + t) / 1000, interval });
   }
-  const post = (type, args = [], strings = []) => ui.postMessage({ type, args, strings });
+  const post = (type, args = [], strings = []) => {
+    if (!signal.aborted) ui.postMessage({ type, args, strings });
+  };
   function sendBrowserMessage({ type, payload = '' }) {
     signal.throwIfAborted();
     if (typeof type !== 'string' || typeof payload !== 'string')
@@ -197,25 +203,52 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
     }
   }
   const observer = new ResizeObserver(resize);
+  function finishShutdown(clean) {
+    clearTimeout(shutdownTimer);
+    for (const worker of workers) worker.terminate();
+    workers.clear();
+    for (const worker of codecs.values()) worker.terminate();
+    codecs.clear();
+    // A retained, disposed SDK handle must not pin the shared memory.
+    ui = memory = module = inspectionModule = image = words = undefined;
+    closed.resolve(clean);
+  }
   function dispose() {
+    shutdown(true);
+    return closed.promise;
+  }
+  function shutdown(graceful) {
     if (signal.aborted) return;
     lifetime.abort();
     pendingStats?.reject(signal.reason);
     pendingStats = undefined;
     observer.disconnect();
     cancelAnimationFrame(raf);
-    for (const worker of workers) worker.terminate();
-    workers.clear();
+    ready.reject(new Error('Rechrom closed during startup'));
+    if (graceful && ui) {
+      // A trap or an unresponsive host import may prevent completion.
+      // Normally the last 'finished' message cancels this fallback.
+      shutdownTimer = setTimeout(() => finishShutdown(false), 30000);
+      try {
+        ui.postMessage({ type: 'shutdown' });
+      } catch {
+        finishShutdown(false);
+      }
+    } else {
+      finishShutdown(false);
+    }
     for (const request of requests.values()) request.controller.abort();
     requests.clear();
     for (const id of sockets.keys()) releaseSocket(id);
     transport.close?.();
-    ready.reject(new Error('Rechrom closed during startup'));
   }
   function fail(error) {
-    if (signal.aborted) return;
+    if (signal.aborted) {
+      finishShutdown(false);
+      return;
+    }
     ready.reject(error);
-    dispose();
+    shutdown(false);
     onError(error);
   }
   const encoder = new TextEncoder();
@@ -330,7 +363,6 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
   }
   // Connect each decoder once. Subsequent requests and shared pixel views
   // travel directly between Workers, never through the presentation loop.
-  const codecs = new Map();
   function connectCodec(type, port) {
     try {
       let worker = codecs.get(type);
@@ -338,7 +370,6 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
         const url = type === 'images' ? new URL('./images.js', import.meta.url)
           : type === 'audio' ? new URL('./audio.js', import.meta.url) : new URL('./video.js', import.meta.url);
         worker = new Worker(url, { type: 'module' });
-        workers.add(worker);
         codecs.set(type, worker);
         worker.onerror = event => fail(new Error(event.message || type + ' Worker failed'));
       }
@@ -394,7 +425,10 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
       if (allocation) diagnostic = allocation[0];
     }
     function workerFailed(phase, message, stack) {
-      if (signal.aborted) return;
+      if (signal.aborted) {
+        finishShutdown(false);
+        return;
+      }
       const size = Math.ceil(memory.buffer.byteLength / 1048576);
       const details = ['Worker ' + (options.tid ?? 'UI'), phase, 'WASM ' + size + ' MiB', 'workers=' + workers.size];
       if (diagnostic) details.push(diagnostic);
@@ -416,12 +450,26 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
     workers.add(worker);
     worker.onerror = event => workerFailed('uncaught', event.message || 'Worker failed', event.error?.stack);
     worker.onmessage = ({ data: m }) => {
+      if (!workers.has(worker)) return;
+      // A spawn was already accepted by WASI before its caller posted
+      // 'finished'. Preserve ordering and service blocking codec calls
+      // even after the embedder has stopped accepting UI events.
+      switch (m.type) {
+        case 'spawn': startWorker({ tid: m.tid, arg: m.arg }); return;
+        case 'finished':
+          workers.delete(worker);
+          if (signal.aborted && !workers.size) finishShutdown(true);
+          return;
+        case 'audioFile': decodeAudioFile(m.port); return;
+        case 'images': case 'video': case 'audio': connectCodec(m.type, m.port); return;
+        case 'error': workerFailed(m.phase, m.message, m.stack); return;
+      }
       if (signal.aborted) return;
       switch (m.type) {
         case 'memoryStats': {
           if (!pendingStats) break;
           // The UI reactor and codec Workers have no WASI-spawned stack.
-          const stats = memorySnapshot(m, maximum * 65536, workers.size - 1 - codecs.size);
+          const stats = memorySnapshot(m, maximum * 65536, workers.size - 1);
           if (stats.status === 'inconsistent' && !pendingStats.retried) {
             pendingStats.retried = true;
             post('memoryStats');
@@ -439,11 +487,7 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
             }).catch(error => { if (!signal.aborted) onError(error); });
           }
           break;
-        case 'audioFile': decodeAudioFile(m.port); break;
         case 'audioOutput': nextAudioTime = playAudio(m, nextAudioTime); break;
-        case 'images': case 'video': case 'audio': connectCodec(m.type, m.port); break;
-        case 'spawn': startWorker({ tid: m.tid, arg: m.arg }); break;
-        case 'finished': workers.delete(worker); break;
         case 'wake': post('wake'); break;
         case 'present': {
           if (m.width !== width || m.height !== height) {
@@ -491,7 +535,6 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
             m.value.includes('kRowResize') ? 'row-resize' :
             m.value.includes('kHand') ? 'pointer' : m.value.includes('kIBeam') ? 'text' : 'auto';
           break;
-        case 'error': workerFailed(m.phase, m.message, m.stack); break;
         case 'log':
           if (m.fd === 2) recordStderr(m.text);
           (m.fd === 1 ? console.log : console.error)(m.text);
@@ -601,6 +644,6 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
       flags(e), (timeOrigin + e.timeStamp) / 1000, e.momentum === true]);
   });
   await ready.promise;
-  raf = requestAnimationFrame(frame);
+  if (!signal.aborted) raf = requestAnimationFrame(frame);
   return browser;
 }

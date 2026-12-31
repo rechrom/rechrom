@@ -92,7 +92,7 @@ pub type ParentThreadWake = Arc<dyn Fn() + Send + Sync>;
 /// wake.
 pub struct WorkerChannels {
     to_parent: Mutex<VecDeque<ParentTask>>,
-    terminate_requested: AtomicBool,
+    terminate_requested: Arc<AtomicBool>,
     exited: AtomicBool,
     wake_parent: ParentThreadWake,
     /// The worker thread's task runner, for wakes from the worker's
@@ -107,7 +107,7 @@ impl WorkerChannels {
     pub fn new(wake_parent: ParentThreadWake) -> Arc<Self> {
         Arc::new(Self {
             to_parent: Mutex::new(VecDeque::new()),
-            terminate_requested: AtomicBool::new(false),
+            terminate_requested: Arc::new(AtomicBool::new(false)),
             exited: AtomicBool::new(false),
             wake_parent,
             worker_wake: Mutex::new(None),
@@ -176,8 +176,8 @@ impl WorkerChannels {
         );
         drop(cleared);
     }
-    /// WorkerThread::Terminate (worker_thread.cc:265-306): the thread stops
-    /// before its next task.
+    /// WorkerThread::Terminate (worker_thread.cc:265-306). Signal running
+    /// script as well as the task loop waiting for work.
     pub fn RequestTermination(&self) {
         self.terminate_requested.store(true, Ordering::Release);
         let sender = self
@@ -190,6 +190,9 @@ impl WorkerChannels {
     /// WorkerThread::IsRequestedToTerminate.
     pub fn IsRequestedToTerminate(&self) -> bool {
         self.terminate_requested.load(Ordering::Acquire)
+    }
+    pub(super) fn TerminationSignal(&self) -> Arc<AtomicBool> {
+        self.terminate_requested.clone()
     }
     /// The worker thread finished (WorkerThread::PerformShutdownOnWorkerThread
     /// -> ThreadedMessagingProxyBase::WorkerThreadTerminated).

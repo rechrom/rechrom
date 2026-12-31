@@ -895,13 +895,22 @@ const browser = await createBrowser({
   url: new URL('./welcome.html', location.href).href,
   onTitle(title) { document.title = title; },
 });
-// Call browser.dispose() when removing the canvas.
+// When removing the canvas, optionally await browser.dispose().
 ```
 
 The promise resolves when the UI worker starts. For a loading overlay,
 pass `onFirstFrame()` to `createBrowser` and hide the overlay there. It runs
 once, after the first frame matching the current canvas size is drawn.
 Use `onError` to report startup or rendering failures.
+
+`browser.dispose()` immediately detaches the canvas, stops input, cancels
+requests and rejects pending or subsequent `memoryStats()` reads. Repeated
+calls return the same promise. Await it before starting a replacement when
+you need to avoid overlapping instances. It resolves to `true` once the UI
+reactor has released the application and every WASI thread has returned.
+On a fatal worker failure or a 30-second shutdown timeout the SDK requests
+forced termination and resolves to `false`. Neither result measures resident
+memory or guarantees that the host has reclaimed it.
 
 See [browser-in-browser](../../examples/browser-in-browser) for a complete
 example and local HTTP server.
@@ -1191,6 +1200,9 @@ addressable size shown here. A browser that terminates the
 page may never run this callback. Run
 `python3 apps/rechrom_web/tests/worker_error.py URL --engine webkit`
 against the locally served example to test reporting with a real Wasm trap.
+With a QuickJS `--full-web-api` build, run
+`python3 apps/rechrom_web/tests/worker_shutdown.py target/web --engine webkit`
+to check tab closure and SDK disposal during an infinite Worker loop.
 
 The Web host imports 64 MiB for static data and the reactor stack. Before
 spawning workers it asks the WASI allocator to reserve heap space and immediately
@@ -1260,10 +1272,13 @@ LinearMemory                  current addressable capacity
 │   │   │       ├── QuickJS   VM allocations, HostFunctions, ModuleLoader
 │   │   │       │   ├── HostGraph       wrapper indexes, release callbacks and traced references
 │   │   │       │   └── SourceMetadata  diagnostic source and positions
+│   │   │       ├── Worker    one branch per dedicated script worker
+│   │   │       │   ├── QuickJSCallFrames
+│   │   │       │   └── QuickJS
 │   │   │       ├── ScriptCompiler  compilation and its SourceMetadata
 │   │   │       └── …         raster and event timing
 │   │   └── UnattributedRust  Rust requests outside the injected tree
-│   └── OtherWASI             remaining usable bytes, including rounding
+│   └── OtherWASI             remaining usable bytes, including thread stacks and rounding
 └── OutsideWASI               capacity outside those measured blocks
 ```
 
@@ -1284,7 +1299,10 @@ LinearMemory                  current addressable capacity
 - A profile retains its generated WebIDL source. The Web host binds the
   shared WebIDL lookup tables before any realm accesses them. The renderer initializes
   its QuickJS call frame arena on first bytecode execution. Pages sharing
-  that renderer reuse the same storage. This is Rust heap backing for VM
+  that renderer reuse the same storage. A dedicated script worker owns its
+  own `Worker / QuickJSCallFrames` branch under the creating Page. Closing
+  the Page signals its workers to interrupt QuickJS execution. Their live
+  allocations remain visible while the threads unwind. This is Rust heap backing for VM
   calls. The WASM execution stack and WASI worker stacks are separate.
 - Both stylesheet branches account for the same kinds of storage. The
   renderer shares its user-agent sheets across Pages on its document
