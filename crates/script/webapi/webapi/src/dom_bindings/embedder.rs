@@ -643,6 +643,10 @@ impl DOMJavaScriptBindings {
             owner.prototypes.get(name).cloned().map(HostValue::JavaScriptValue)
         })
     }
+    pub(crate) fn ScreenWrapperSource(&self) -> Rc<dyn Fn() -> Option<HostValue>> {
+        let owner = Rc::downgrade(&self.window_store);
+        Rc::new(move || webapi_window::window_supplements::ScreenWrapper(&*owner.upgrade()?))
+    }
     pub(crate) fn PerformanceWrapperSource(&self) -> Rc<dyn Fn() -> Option<HostValue>> {
         let owner = Rc::downgrade(&self.window_store);
         Rc::new(move || owner.upgrade()?.PerformanceWrapper())
