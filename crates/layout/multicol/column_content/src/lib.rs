@@ -10,7 +10,7 @@
 //! ```
 #![allow(non_snake_case)]
 
-use layout_algo_block::block_layout_algorithm::BlockLayoutAlgorithm;
+use block_flow::BlockLayoutAlgorithm;
 use layout_base::{
     internal::{
         layout_algorithm_set::{BlockLayoutParams, BlockMeasureParams, ILayoutAlgorithmEngine},

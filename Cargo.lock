@@ -307,6 +307,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "block_flow"
+version = "0.0.1"
+dependencies = [
+ "font_engine",
+ "foundation",
+ "gfx",
+ "layout_base",
+ "layout_geometry",
+ "layout_style",
+ "style_values",
+]
+
+[[package]]
+name = "block_layout"
+version = "0.0.1"
+dependencies = [
+ "block_flow",
+ "browser_tracing",
+ "foundation",
+ "layout_base",
+ "layout_geometry",
+]
+
+[[package]]
 name = "box_invalidation"
 version = "0.0.1"
 dependencies = [
@@ -715,8 +739,8 @@ checksum = "3d7b894f5411737b7867f4827955924d7c254fc9f4d91a6aad6b097804b1018b"
 name = "column_content"
 version = "0.0.1"
 dependencies = [
+ "block_flow",
  "browser_tracing",
- "layout_algo_block",
  "layout_base",
 ]
 
@@ -3387,6 +3411,7 @@ dependencies = [
 name = "layout"
 version = "0.0.1"
 dependencies = [
+ "block_layout",
  "fieldset_layout",
  "flex_layout",
  "float_placement",
@@ -3397,7 +3422,6 @@ dependencies = [
  "image_resource",
  "intersection_geometry",
  "intersection_observer",
- "layout_algo_block",
  "layout_algo_inline",
  "layout_algo_svg",
  "layout_base",
@@ -3412,21 +3436,6 @@ dependencies = [
  "replaced_layout",
  "scroll_snap",
  "table_layout",
-]
-
-[[package]]
-name = "layout_algo_block"
-version = "0.0.1"
-dependencies = [
- "font_engine",
- "foundation",
- "gfx",
- "layout_base",
- "layout_geometry",
- "layout_style",
- "paint",
- "raster",
- "style_values",
 ]
 
 [[package]]
@@ -6632,7 +6641,6 @@ name = "table_row"
 version = "0.0.1"
 dependencies = [
  "foundation",
- "layout_algo_block",
  "layout_base",
  "layout_geometry",
  "style_values",
@@ -6643,7 +6651,6 @@ name = "table_section"
 version = "0.0.1"
 dependencies = [
  "foundation",
- "layout_algo_block",
  "layout_base",
  "layout_geometry",
 ]

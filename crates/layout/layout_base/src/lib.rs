@@ -39,6 +39,7 @@ pub mod internal {
     }
     pub mod background_bleed_avoidance;
     pub mod baseline_utils;
+    pub mod block_child_iterator;
     pub mod block_node;
     pub mod block_node_data;
     pub mod break_appeal {

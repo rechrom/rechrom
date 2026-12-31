@@ -21,6 +21,7 @@ use layout_base::physical_fragment::PhysicalFragment;
 use layout_base::physical_line_box_fragment::PhysicalLineBoxFragment;
 use layout_base::internal::algorithm_entry::LayoutAlgorithmImplementation;
 use layout_base::internal::layout_algorithm_set::InlineChildLayoutContext;
+use layout_base::internal::block_child_iterator::BlockChildIterator;
 use layout_base::internal::block_node::BlockNode;
 use layout_base::internal::break_appeal::BreakAppeal;
 use layout_base::internal::column_spanner_path::ColumnSpannerPath;
@@ -72,7 +73,6 @@ use layout_base::internal::space_utils::{
 };
 use layout_base::internal::style_variant::StyleVariant;
 use layout_base::internal::unpositioned_float::UnpositionedFloat;
-use layout_base::internal::unpositioned_list_marker::UnpositionedListMarker;
 use layout_geometry::geometry::bfc_offset::BfcOffset;
 use layout_geometry::geometry::box_sides::LogicalBoxSides;
 use layout_geometry::geometry::box_strut::BoxStrut;
@@ -85,7 +85,7 @@ use layout_style::style::computed_style_constants::{
 };
 use layout_style::style::style_self_alignment_data::StyleSelfAlignmentData;
 
-use crate::block_layout_utils::CalculateOutOfFlowStaticInlineLevelOffset;
+use crate::positioning::CalculateOutOfFlowStaticInlineLevelOffset;
 use layout_base::internal::layout_alignment_utils::AlignBlockContent;
 
 // cpp: layoutng_block/block_layout_algorithm.cc:48-94
@@ -713,7 +713,7 @@ impl BlockLayoutAlgorithm {
             algorithm
                 .base
                 .container_builder_
-                .SetUnpositionedListMarker(&crate::unpositioned_list_marker::UnpositionedListMarkerFromBlockNode(&marker_node));
+                .SetUnpositionedListMarker(&crate::marker::UnpositionedListMarkerFromBlockNode(&marker_node));
         }
         algorithm.base.container_builder_.SetInitialTextBoxTrim();
         algorithm
@@ -1126,13 +1126,13 @@ impl BlockLayoutAlgorithm {
 
         let mut previous_inline_break_token: *const InlineBreakToken = std::ptr::null();
         let first_child = self.Node().FirstChild();
-        let mut child_iterator = crate::block_child_iterator::BlockChildIterator::new(
+        let mut child_iterator = BlockChildIterator::new(
             first_child.clone(),
             break_token,
             false,
         );
         if self.Node().ChildLayoutBlockedByDisplayLock() {
-            child_iterator = crate::block_child_iterator::BlockChildIterator::new(
+            child_iterator = BlockChildIterator::new(
                 LayoutInputNode::null(),
                 std::ptr::null(),
                 false,
@@ -2214,8 +2214,8 @@ impl BlockLayoutAlgorithm {
                     .map(|first| LogicalFragment::new(writing_direction, first).InlineSize())
                     .unwrap_or_default();
                 auto_margins.inline_start =
-                    crate::unpositioned_list_marker::UnpositionedListMarkerInlineOffsetFromBlock(
-                        &crate::unpositioned_list_marker::UnpositionedListMarkerFromBlockNode(&block_child),
+                    crate::marker::UnpositionedListMarkerInlineOffsetFromBlock(
+                        &crate::marker::UnpositionedListMarkerFromBlockNode(&block_child),
                         marker_inline_size,
                     );
                 auto_margins.inline_end = opportunity.rect.InlineSize()
@@ -3367,7 +3367,7 @@ impl BlockLayoutAlgorithm {
         let content = layout_result.GetPhysicalFragment();
         let baseline_type: FontBaseline = self.Style().GetFontBaseline();
         if let Some(content_baseline) =
-            crate::unpositioned_list_marker::UnpositionedListMarkerContentAlignmentBaselineFromBlock(
+            crate::marker::UnpositionedListMarkerContentAlignmentBaselineFromBlock(
                 &list_marker,
                 space,
                 baseline_type,
@@ -3375,7 +3375,7 @@ impl BlockLayoutAlgorithm {
             )
         {
             let marker_layout_result =
-                crate::unpositioned_list_marker::UnpositionedListMarkerLayoutFromBlock(
+                crate::marker::UnpositionedListMarkerLayoutFromBlock(
                 &list_marker,
                 space,
                 self.base.container_builder_.Style(),
@@ -3387,13 +3387,13 @@ impl BlockLayoutAlgorithm {
                 && marker_layout_result.BfcBlockOffset().is_some()
             {
                 #[cfg(debug_assertions)]
-                crate::unpositioned_list_marker::UnpositionedListMarkerCheckMarginFromBlock(&list_marker);
+                crate::marker::UnpositionedListMarkerCheckMarginFromBlock(&list_marker);
                 if !self.ResolveBfcBlockOffset(previous) {
                     return false;
                 }
             }
             let border_scrollbar_padding = *self.BorderScrollbarPadding();
-            crate::unpositioned_list_marker::UnpositionedListMarkerAddToBoxFromBlock(
+            crate::marker::UnpositionedListMarkerAddToBoxFromBlock(
                 &list_marker,
                 space,
                 baseline_type,
@@ -3429,7 +3429,7 @@ impl BlockLayoutAlgorithm {
         let space = unsafe { &*space };
         let baseline_type = self.Style().GetFontBaseline();
         let marker_layout_result =
-            crate::unpositioned_list_marker::UnpositionedListMarkerLayoutFromBlock(
+            crate::marker::UnpositionedListMarkerLayoutFromBlock(
                 &list_marker,
                 space,
                 self.base.container_builder_.Style(),
@@ -3441,12 +3441,12 @@ impl BlockLayoutAlgorithm {
             && marker_layout_result.BfcBlockOffset().is_some()
         {
             #[cfg(debug_assertions)]
-            crate::unpositioned_list_marker::UnpositionedListMarkerCheckMarginFromBlock(&list_marker);
+            crate::marker::UnpositionedListMarkerCheckMarginFromBlock(&list_marker);
             if !self.ResolveBfcBlockOffset(previous) {
                 return false;
             }
         }
-        crate::unpositioned_list_marker::UnpositionedListMarkerAddToBoxWithoutLineBoxesFromBlock(
+        crate::marker::UnpositionedListMarkerAddToBoxWithoutLineBoxesFromBlock(
             &list_marker,
             space,
             baseline_type,
@@ -4115,9 +4115,8 @@ impl BlockLayoutAlgorithm {
 // The C++ registration template constructs a fresh block algorithm for each
 // layout or measurement call; this is the Rust entry used by assembly.cc.
 impl LayoutAlgorithmImplementation for BlockLayoutAlgorithm {
-    const LAYOUT_TRACE_NAME: &'static str = "layout_algo_block.Layout";
-    const MEASURE_TRACE_NAME: &'static str = "layout_algo_block.Measure";
-    const ROOT_TRACE_NAME: Option<&'static str> = Some("layout_algo_block.RootLayout");
+    const LAYOUT_TRACE_NAME: &'static str = "block_flow.Layout";
+    const MEASURE_TRACE_NAME: &'static str = "block_flow.Measure";
 
     fn new(params: &LayoutAlgorithmParams) -> Self {
         BlockLayoutAlgorithm::new(params)

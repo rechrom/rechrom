@@ -1,5 +1,7 @@
 //! A host can supply one stateful package for construction, sizing and layout.
 #[cfg(feature = "inline_layout")]
+mod block;
+#[cfg(feature = "inline_layout")]
 mod floats;
 #[cfg(feature = "inline_layout")]
 mod forms;

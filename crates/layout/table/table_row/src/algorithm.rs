@@ -5,7 +5,7 @@ use layout_base::internal::table_constraint_space_data::cell::{
 };
 use foundation::{kIndefiniteSize, HeapVector, LayoutUnit, MakeGarbageCollected, Member, To, Traceable, Visitor};
 use style_values::{EBreakBetween};
-use layout_algo_block::block_child_iterator::BlockChildIterator;
+use layout_base::internal::block_child_iterator::BlockChildIterator;
 use layout_base::internal::{
     algorithm_entry::LayoutAlgorithmImplementation,
     block_node::BlockNode,

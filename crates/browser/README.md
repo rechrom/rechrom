@@ -1201,7 +1201,7 @@ a plain background on an empty body.
 ```rust
 let context = browser::BrowserContext::with_script_provider(None);
 let mut layout = layout::LayoutRegistry::default();
-layout::registry::RegisterBlock(&mut layout);
+layout::registry::RegisterBlock(&mut layout, std::sync::Arc::new(layout::registry::BlockLayoutEngine::default()));
 layout::registry::RegisterInline(&mut layout);
 layout.paint = Some(std::sync::Arc::new(layout::registry::LayoutPaintEngine::default()));
 let mut painters = paint::registry::PainterRegistry::default();

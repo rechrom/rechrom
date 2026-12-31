@@ -15,7 +15,7 @@ use layout_base::layout_result::{EStatus, LayoutResult};
 use layout_base::physical_box_fragment::PhysicalBoxFragment;
 use layout_style::style::text_fit::{TextFitTarget, TextFitType};
 
-use crate::block_layout_algorithm::{BlockLayoutAlgorithm, PreviousInflowPosition};
+use crate::algorithm::{BlockLayoutAlgorithm, PreviousInflowPosition};
 
 impl IInlineContainer for BlockLayoutAlgorithm {
     fn Builder(&mut self) -> &mut BoxFragmentBuilder {

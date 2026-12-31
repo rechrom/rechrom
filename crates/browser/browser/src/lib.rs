@@ -214,7 +214,7 @@ fn installed_layout_packages_keep_their_performance_owner() {
     let algorithms = &registry.algorithms;
     let objects = &registry.objects;
     let entries = [
-        (algorithms.block.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_block"),
+        (algorithms.block.as_deref().map(|e| e.PerformanceOwner()), "block_layout"),
         (algorithms.flex.as_deref().map(|e| e.PerformanceOwner()), "flex_layout"),
         (algorithms.grid.as_deref().map(|e| e.PerformanceOwner()), "grid_layout"),
         (algorithms.table.as_deref().map(|e| e.PerformanceOwner()), "table_layout"),

@@ -13,7 +13,7 @@ use super::super::layout_box::LayoutBox;
 // ComputeIntrudedFloatOffset) are Chromium's block-layout code
 // (layoutng_block/unpositioned_list_marker.cc) and only the block algorithm
 // calls them, as the `UnpositionedListMarker*FromBlock` functions of
-// `layout_algo_block::unpositioned_list_marker`.
+// `block_flow::marker`.
 #[repr(C)]
 pub struct UnpositionedListMarker {
     marker_layout_object_: Member<LayoutBox>,

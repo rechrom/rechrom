@@ -752,8 +752,9 @@ topics (`layout::testing` in tests), and no production manifest depends on
 `layout_base`, a query package or an algorithm package. Inside, the shared roots and
 `layout_base` name only shared roots; an algorithm names `layout_base`, the
 shared roots and the cited algorithm edges (
-`multicol_layout` → `column_content` → Block,
-`table_layout` → `table_row` and `table_section`, both children → block,
+`block_layout` → `block_flow`,
+`multicol_layout` → `column_content` → `block_flow`,
+`table_layout` → `table_row` and `table_section`,
 SVG → text attributes and text layout). The service edge
 `float_placement` → `shape_outside` belongs to the float branch.
 The facade assembles that branch through `float_placement`. A query package such as `intersection_geometry` reads
@@ -767,7 +768,7 @@ service or a documented upward facet, marked `// Kept:`. `tools/crate_ladder`
 applied by the base crate `layout_base` (attach, style binding) → invalidation
 (LayoutObject dirty bits and their container-chain walks) → cache reuse
 (LayoutBox::CachedLayoutResult) → algorithms
-(`layout_algo_block`, `_inline`, `flex_layout`, `grid_layout`,
+(`block_layout`, `block_flow`, `layout_algo_inline`, `flex_layout`, `grid_layout`,
 `multicol_layout`, `column_content`,
 `replaced_layout`, `_svg`, `fieldset_layout`,
 `table_layout`, `table_row`, `table_section`) →
@@ -800,7 +801,14 @@ internal.
   from the current tree and borrows the observation's rectangle cache.
   Query services have no slot in `LayoutAlgorithmSet`.
 - Algorithm packages stay separate crates. Most register their slots
-  through one function taking the mutable registry. `LayoutOptions.grid`
+  through one function taking the mutable registry. `LayoutOptions.block`
+  receives the required `IBlockLayoutEngine`. The default
+  `BlockLayoutEngine::new(flow)` holds one `Box<BlockAlgorithm>` for
+  intrinsic measurement and full layout. It tries simplified layout
+  on the previous result when requested by BlockNode. If reuse declines,
+  BlockNode selects the full algorithm by node kind. Block, TableRow and
+  TableSection share the base's `BlockChildIterator`.
+  `LayoutOptions.grid`
   and `LayoutOptions.flex` each accept one engine covering named and
   anonymous object creation, object operations, Measure and Layout.
   The defaults live in `grid_layout` and `flex_layout`. Both registry

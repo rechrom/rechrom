@@ -21,7 +21,7 @@ paint_input_types = { path = "../paint_input_types" }
 layout_geometry = { path = "../layout_geometry" }
 layout_style = { path = "../layout_style" }
 layout_style_paint = { path = "../layout_style_paint" }
-layout_algo_block = { path = "../layout_algo_block", features = ["block_only_host"] }
+block_layout = { path = "../block/block_layout", features = ["block_only_host"] }
 multicol_layout = { path = "../multicol/multicol_layout" }
 flex_layout = { path = "../flex_layout" }
 grid_layout = { path = "../grid_layout" }

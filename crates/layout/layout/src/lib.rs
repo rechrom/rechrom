@@ -140,7 +140,7 @@ pub mod registry {
         shape_path_measure::{IPathMeasure, IPathMeasureEngine, PathMeasureEngine},
     };
     pub use layout_base::layout_registry::LayoutRegistry;
-    pub use layout_algo_block::registration::Register as RegisterBlock;
+    pub use block_layout::{BlockFlowEngine, BlockLayoutEngine, Register as RegisterBlock};
     pub use multicol_layout::{ColumnContentEngine, MulticolLayoutEngine, Register as RegisterMulticol};
     pub use flex_layout::{Register as RegisterFlex, FlexLayoutEngine};
     pub use grid_layout::{Register as RegisterGrid, GridLayoutEngine};
@@ -543,10 +543,12 @@ pub mod testing {
     }
 }
 
-/// Optional layout capabilities. The embedding supplies geometry services
+/// Block layout and optional layout capabilities. The embedding supplies geometry services
 /// so Layout can use them without depending on the paint implementation.
 #[derive(Clone)]
 pub struct LayoutOptions {
+    /// Required for the root, ordinary blocks and simplified layout attempts.
+    pub block: std::sync::Arc<dyn registry::IBlockLayoutEngine>,
     /// Each query service is optional. Omission leaves the resident tree
     /// available for geometry and does not install a fallback implementation.
     pub pointer: Option<std::sync::Arc<dyn registry::ILayoutPointerEngine>>,
@@ -584,6 +586,7 @@ pub struct LayoutOptions {
 impl Default for LayoutOptions {
     fn default() -> Self {
         Self {
+            block: std::sync::Arc::new(registry::BlockLayoutEngine::default()),
             pointer: Some(std::sync::Arc::new(registry::LayoutPointerEngine)),
             selection: Some(std::sync::Arc::new(registry::LayoutSelectionEngine)),
             scroll: Some(std::sync::Arc::new(registry::LayoutScrollEngine)),
@@ -616,7 +619,7 @@ impl Default for LayoutOptions {
 /// Registration order (a later registration may overwrite a slot an earlier
 /// one filled, so the order is part of the contract):
 ///
-/// 1. `layout_algo_block::registration::Register`
+/// 1. the required `IBlockLayoutEngine` instance
 /// 2. the optional `IMulticolLayoutEngine` instance
 /// 3. the optional `IFlexLayoutEngine` instance
 /// 4. the optional `IGridLayoutEngine` instance
@@ -641,7 +644,7 @@ pub fn CreateLayoutRegistry(options: LayoutOptions) -> LayoutRegistry {
         paint: options.paint,
         ..Default::default()
     };
-    registry::RegisterBlock(&mut registry);
+    registry::RegisterBlock(&mut registry, options.block);
     if let Some(multicol) = options.multicol {
         registry::RegisterMulticol(&mut registry, multicol);
     }

@@ -1077,6 +1077,7 @@ cannot silently leave the previous algorithm's sizing or reuse code installed.
 | Registry slot | Contract | Responsibility |
 |---|---|---|
 | `algorithms.block` | `IBlockLayoutEngine` | Block layout, intrinsic sizing and simplified layout on the previous result |
+| `BlockLayoutEngine::new(flow)` | `Box<BlockAlgorithm>` | Intrinsic sizing and full layout on ordinary blocks |
 | `algorithms.inline` | `IInlineFormattingEngine` | Inline layout, intrinsic sizing, input preparation and lazy offset mapping |
 | `algorithms.grid`, `objects.grid` | `IGridLayoutEngine` | Grid boxes, sizing, layout, child mutation, track queries, gaps and anchor geometry |
 | `algorithms.flex`, `objects.flex` | `IFlexLayoutEngine` | Flex boxes, intrinsic sizing, layout and stitched row gaps |
@@ -1165,6 +1166,47 @@ The same `InlineLayoutEngine` instance supplies `objects.inline` and
 `algorithms.inline`. Its `IInlineLayoutObjectEngine` constructs inline boxes,
 text, breaks and block ruby, and owns text-combine and selection behavior.
 Ink overflow borrows an `InlineCursor` for the duration of the call.
+
+### Block layout and reuse
+
+An ordinary document needs Block for its root. Choose the entire
+`IBlockLayoutEngine` in `LayoutOptions.block` or supply the ordinary
+flow algorithm to `BlockLayoutEngine::new`. A manual host passes
+the same instance to `RegisterBlock(&mut registry, block)`.
+
+```rust
+use layout::{CreateLayoutRegistry, LayoutEngine, LayoutOptions};
+use layout::registry::{BlockFlowEngine, BlockLayoutEngine, IBlockLayoutEngine};
+use std::sync::Arc;
+
+let flow = Box::new(BlockFlowEngine);
+let block: Arc<dyn IBlockLayoutEngine> = Arc::new(BlockLayoutEngine::new(flow));
+let registry = CreateLayoutRegistry(LayoutOptions {
+    block: block.clone(),
+    ..Default::default()
+});
+assert!(Arc::ptr_eq(registry.algorithms.block.as_ref().unwrap(), &block));
+let engine = LayoutEngine::new(&registry);
+```
+
+The default in `block/block_layout` borrows the same flow instance for
+`Measure`, `Layout` and retries. The `block/block_flow` package creates a
+fresh algorithm for each borrowed input. The resident tree and its
+successors share the selected instance. A clean cache hit skips both calls.
+
+When BlockNode asks for `LayoutSimplified`, the parent reuses geometry
+and children from the previous result. This private path has no intrinsic
+width request. A null result tells BlockNode to select the full algorithm
+for the node, which may be a grid or a flex box. Supply the whole
+`IBlockLayoutEngine` to change the reuse decision. A custom flow should
+produce fragments compatible with default reuse or request full layout
+through the result's reuse policy.
+
+A table row and section use `layout_base::internal::block_child_iterator`
+to traverse children. The default anonymous column still needs
+`block_flow::BlockLayoutAlgorithm` to set the column box type. Its choice
+is independent of ordinary block flow. See [multicol containers](#multicol-containers)
+and the [Block validation and size report](../../docs/logs/architecture/layout-block.md).
 
 ### Form controls and fieldsets
 
@@ -1563,7 +1605,7 @@ The placement and contour services come from the object's registry.
   time is not charged to the outer block, flex, or grid algorithm.
   The generic source layout/measure trampolines are also kept out of line and
   monomorphized with the concrete algorithm type; demangled sampling symbols
-  therefore include `layout_algo_block`, `flex_layout`,
+  therefore include `block_flow`, `flex_layout`,
   `grid_layout`, `table_layout`, `table_row`, `table_section`, or the corresponding package even
   though the shared trampoline implementation lives at the assembly boundary.
   Assembly contracts allow core `#[inline(never)]` frames only for the generic

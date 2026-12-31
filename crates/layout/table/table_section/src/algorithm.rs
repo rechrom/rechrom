@@ -1,6 +1,6 @@
 #![allow(non_snake_case)]
 use foundation::{kIndefiniteSize, LayoutUnit, To, Vector};
-use layout_algo_block::block_child_iterator::BlockChildIterator;
+use layout_base::internal::block_child_iterator::BlockChildIterator;
 use layout_base::internal::{
     algorithm_entry::LayoutAlgorithmImplementation,
     block_node::BlockNode,
