@@ -66,7 +66,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | Folder | Packages |
 |---|---|
 | `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values`, `display_values` and `dom_values`, `browser_tracing`, `memory_allocator`, `executor`, `skia`, `icu`, `image_resource`, `navigation_history`, `record_log` (the checksummed append log under the profile's IndexedDB and cookie files), `liburlpattern` (third_party/liburlpattern, under URLPattern) |
-| `loader/` | `loader`, `page_contracts`, `page`, `frame_contracts`, `frame`, `loader_contracts`, `load_loop`, `document_state`, `document_loader`, `parser_contracts`, `document_parser`, `html_parser`, `html`, `html_scanner`, `tokenizer`, `html_input`, `html_tokens`, `xml_parser`, `resources`, `resource_load`, `document_fetch`, `fetcher`, `url_loader`, `data_url`, `file_url`, `cors`, `http_client`, `http_exchange`, `xhr_contracts`, `xhr`, `transport`, `websocket`, `native_websocket`, `cookies`, `filename`, `decode_jobs`, `decoder`, `image_codec`, `avif_decoder`, `image_decoders` |
+| `loader/` | `loader`, `page_contracts`, `page`, `frame_contracts`, `frame`, `loader_contracts`, `load_loop`, `document_state`, `document_loader`, `parser_contracts`, `document_parser`, `html_parser`, `dom_parser`, `html`, `html_scanner`, `tokenizer`, `html_input`, `html_tokens`, `xml_parser`, `resources`, `resource_load`, `document_fetch`, `fetcher`, `url_loader`, `data_url`, `file_url`, `cors`, `http_client`, `http_exchange`, `xhr_contracts`, `xhr`, `transport`, `websocket`, `native_websocket`, `cookies`, `filename`, `decode_jobs`, `decoder`, `image_codec`, `avif_decoder`, `image_decoders` |
 | `dom/` | `dom`, `dom_node`, `cssom`, `css_parser` |
 | `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |
 | `viz/` | `viz`, `viz_common` |
@@ -309,6 +309,7 @@ loading/
     parser/
       parser_contracts  parser contracts, script borrows and scanner protocols
       html_parser       public DOM and fragment entry points
+      dom_parser        detached documents built by DOMParser
       document_parser   DocumentParserEngine selects HTML or XML
       html              HTMLParserEngine, document parsing and tree building
       html_scanner      charset detection, preload and diagnostic scans
@@ -354,9 +355,10 @@ Window code uses `document_contracts::IDocumentEngine` without the default
 owner. `DocumentEngine::new(dom, components)` adopts the exact arena. A new
 frame or commit shares its mutation and animation services and asks the
 selected scroll engine for empty queues. `DocumentMutationEngine::new(parser)`
-lends its markup parser to DOM mutations, including DOMParser. A streaming
-stylesheet goes through the same selected mutation service using the
-parser's mutable Document borrow. Never reborrow the swapped-out facade.
+lends its markup parser to DOM mutations. The fragment parser and DOMParser
+are selected through `MarkupParserEngine::new(fragment, detached)` independently
+of navigation. A streaming stylesheet goes through the same selected mutation
+service using the parser's mutable Document borrow. Never reborrow the swapped-out facade.
 `DocumentAnimationEngine::new(events)` filters missing targets before
 asking `animation_events` to create each record. The scroll engine shares
 its selected `scroll_events` policy across documents. Keep both queues

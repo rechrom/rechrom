@@ -1,9 +1,10 @@
 //! Exercise the installed document services through the Window and frame.
 use super::*;
 use crate::{
-    CSSAnimationEventEngine, DocumentAnimationEngine, DocumentComponents, DocumentMutationEngine,
-    DocumentScrollEngine, ICSSAnimationEventEngine, IDocumentMutationEngine, IMarkupParserEngine,
-    IScrollEventEngine, MarkupParserEngine, ScrollEventEngine,
+    CSSAnimationEventEngine, DOMParserEngine, DocumentAnimationEngine, DocumentComponents,
+    DocumentMutationEngine, DocumentScrollEngine, HTMLFragmentParserEngine,
+    ICSSAnimationEventEngine, IDOMParserEngine, IDocumentMutationEngine, IHTMLFragmentParserEngine,
+    IMarkupParserEngine, IScrollEventEngine, MarkupParserEngine, ScrollEventEngine,
 };
 use document::DocumentEffects;
 use dom::{dom_mutation::DOMMutationError, node_removal_observer::MutationFocusTurn};
@@ -12,6 +13,8 @@ use dom::{dom_mutation::DOMMutationError, node_removal_observer::MutationFocusTu
 struct Calls {
     sheets: RefCell<Vec<dom::Node>>,
     parses: RefCell<Vec<dom::Node>>,
+    contexts: RefCell<Vec<dom::Node>>,
+    detached: RefCell<Vec<dom::Node>>,
     turns: RefCell<Vec<bool>>,
     events: Cell<usize>,
     redirect: Cell<Option<u64>>,
@@ -20,7 +23,7 @@ struct Calls {
     enqueued: RefCell<Vec<u64>>,
 }
 
-struct Parser(Rc<Calls>);
+struct Parser(MarkupParserEngine, Rc<Calls>);
 
 impl IMarkupParserEngine for Parser {
     fn Parse(
@@ -28,23 +31,52 @@ impl IMarkupParserEngine for Parser {
         document: &mut Document,
         mutation: &DOMMutation,
     ) -> Result<(usize, usize), DOMMutationError> {
-        self.0.parses.borrow_mut().push(document.RootHandle());
-        if mutation.value == "reject" {
-            return Err(DOMMutationError {
-                kind: dom::error::DOMExceptionKind::InvalidArgument,
-                message: "rejected by selected parser",
-            });
-        }
-        if mutation.value == "replace" {
-            return MarkupParserEngine.Parse(
-                document,
-                &DOMMutation {
-                    value: "<span id=selected>selected</span>".into(),
-                    ..mutation.clone()
-                },
-            );
-        }
-        MarkupParserEngine.Parse(document, mutation)
+        self.1.parses.borrow_mut().push(document.RootHandle());
+        self.0.Parse(document, mutation)
+    }
+}
+
+struct Fragments(Rc<Calls>);
+
+impl IHTMLFragmentParserEngine for Fragments {
+    fn ParseFragment(
+        &self,
+        document: &mut Document,
+        context: dom::Node,
+        markup: &str,
+    ) -> Result<dom::Node, DOMMutationError> {
+        self.0.contexts.borrow_mut().push(context);
+        let markup = match markup {
+            "reject" => {
+                return Err(DOMMutationError {
+                    kind: dom::error::DOMExceptionKind::InvalidArgument,
+                    message: "rejected by selected parser",
+                })
+            }
+            "replace" => "<span id=selected>selected</span>",
+            _ => markup,
+        };
+        HTMLFragmentParserEngine.ParseFragment(document, context, markup)
+    }
+}
+
+struct Detached(Rc<Calls>);
+
+impl IDOMParserEngine for Detached {
+    fn ParseFromString(
+        &self,
+        document: &mut Document,
+        mutation: &DOMMutation,
+    ) -> Result<dom::Node, DOMMutationError> {
+        self.0.detached.borrow_mut().push(document.RootHandle());
+        DOMParserEngine.ParseFromString(
+            document,
+            &DOMMutation {
+                value: "<p>selected document</p>".into(),
+                utf16_value: None,
+                ..mutation.clone()
+            },
+        )
     }
 }
 
@@ -115,7 +147,11 @@ impl IScrollEventEngine for Calls {
 }
 
 fn install(rendering: &mut PageRendering, calls: &Rc<Calls>) {
-    let mutations = DocumentMutationEngine::new(Box::new(Parser(calls.clone())));
+    let parser = MarkupParserEngine::new(
+        Box::new(Fragments(calls.clone())),
+        Box::new(Detached(calls.clone())),
+    );
+    let mutations = DocumentMutationEngine::new(Box::new(Parser(parser, calls.clone())));
     let components = DocumentComponents {
         mutations: Rc::new(Mutations(mutations, calls.clone())),
         animation: Rc::new(DocumentAnimationEngine::new(Box::new(Events(
@@ -153,6 +189,8 @@ fn script_and_parser_borrows_follow_the_selected_document_across_commits() {
             let root = page.Document().GetDocument().RootHandle();
             assert_eq!(calls.sheets.borrow().last(), Some(&root));
             let before = calls.parses.borrow().len();
+            calls.contexts.borrow_mut().clear();
+            calls.detached.borrow_mut().clear();
             assert!(page
                 .Evaluate(
                     "document.getElementById('target').innerHTML = 'replace'",
@@ -176,12 +214,20 @@ fn script_and_parser_borrows_follow_the_selected_document_across_commits() {
             assert_eq!(calls.turns.borrow().last(), Some(&false));
             assert!(page
                 .Evaluate(
-                    "new DOMParser().parseFromString('<p>detached</p>', 'text/html')",
+                    r#"
+                        const parsed = new DOMParser().parseFromString('replace', 'text/html');
+                        if (parsed.body.textContent !== 'selected document') throw Error('wrong detached parser');
+                        if (document.getElementById('target').textContent !== 'selected') throw Error('wrong fragment');
+                    "#,
                     "selected-document-parser",
                 )
                 .unwrap()
                 .Succeeded());
             assert_eq!(&calls.parses.borrow()[before..], &[root, root, root]);
+            assert_eq!(&*calls.detached.borrow(), &[root]);
+            let contexts = calls.contexts.borrow();
+            assert_eq!(contexts.len(), 2);
+            assert!(contexts.iter().all(|node| node.Id() == target));
             let dom = page.Document();
             let tree = dom.GetDocument();
             assert!(tree.IsConnectedToDocument(tree.FindNodeById(selected).unwrap()));
@@ -227,6 +273,8 @@ fn child_frame_inherits_the_parser_and_owns_its_scroll_queue() {
             ..Default::default()
         });
         assert_eq!(calls.parses.borrow().last(), Some(&root));
+        assert_eq!(calls.contexts.borrow().last().unwrap().Id(), target);
+        assert!(calls.detached.borrow().is_empty());
         let before = calls.enqueued.borrow().len();
         child.document.EnqueueScrollEventForScroller(target);
         assert_eq!(calls.enqueued.borrow().len(), before + 1);

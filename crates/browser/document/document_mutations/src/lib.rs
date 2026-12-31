@@ -10,7 +10,10 @@ use dom::{
 };
 use std::{cell::RefCell, rc::Rc};
 
-pub use html_parser::{IMarkupParserEngine, MarkupParserEngine};
+pub use html_parser::{
+    DOMParserEngine, HTMLFragmentParserEngine, IDOMParserEngine, IHTMLFragmentParserEngine,
+    IMarkupParserEngine, MarkupParserEngine,
+};
 
 // Kept: embedders select the document mutation service for each Page.
 pub trait IDocumentMutationEngine {
@@ -39,7 +42,7 @@ impl DocumentMutationEngine {
 
 impl Default for DocumentMutationEngine {
     fn default() -> Self {
-        Self::new(Box::new(MarkupParserEngine))
+        Self::new(Box::new(MarkupParserEngine::default()))
     }
 }
 

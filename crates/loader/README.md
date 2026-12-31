@@ -35,6 +35,15 @@ of the default, and injection means a selected instance reaches execution.
 | `│  └─ file: URLLoader` | ✅ | ✅ | ✅ |
 | `└─ XMLHttpRequestTransport` | ✅ | ✅ | ✅ |
 | `WebSocketTransport` | ✅ | ✅ | ✅ |
+| `IMarkupParserEngine` | ✅ | ✅ | ✅ |
+| `├─ IHTMLFragmentParserEngine` | ✅ | ✅ | ✅ |
+| `└─ IDOMParserEngine` | ✅ | ✅ | ✅ |
+
+The markup subtree belongs to the [resident document](../browser/README.md#document-services).
+The document mutation service supplies it independently of the frame
+loader. The HTML fragment parser borrows the chosen context. DOMParser
+creates a detached document in the same arena. The [Page tests](../browser/browser/src/page/layout_output_tests/document_assembly.rs)
+exercise both instances across navigation.
 
 The Page selects its URL loader. Script clients share a separate
 `XMLHttpRequestTransport`. Its HTTP adapter binds the network context’s
@@ -131,6 +140,9 @@ checks](#assembly-checks) cover which installed instances receive calls.
 | `IDocumentLoaderEngine` | `document_state::assembly` | `document_loader::assembly` | `document_loader::loader::DocumentLoader::WithParserEngine` |
 | `IDocumentParserEngine` | `parser_contracts` | `document_parser` | `document_parser::DocumentParserEngine::new` |
 | `IHTMLParserEngine` | `parser_contracts` | `html` | `html::HTMLParserEngine` |
+| `IMarkupParserEngine` | `parser_contracts::markup` | `html_parser::markup` | `html_parser::markup::MarkupParserEngine::new` |
+| `IHTMLFragmentParserEngine` | `parser_contracts::markup` | `html::fragment` | `html::fragment::HTMLFragmentParserEngine` |
+| `IDOMParserEngine` | `parser_contracts::markup` | `dom_parser` | `dom_parser::DOMParserEngine` |
 | `IXMLParserEngine` | `parser_contracts` | `xml_parser` | `xml_parser::XMLParserEngine` |
 | `LoaderDocumentPipeline` | `loader_contracts` | `script_runner::document_pipeline` | `script_runner::document_pipeline::ParserServices::CreateDocumentPipeline` |
 | `IResourceFetchEngine` | `resources::assembly` | `fetcher::engine` | `fetcher::engine::ResourceFetcher::WithDecodeEngine` |
@@ -167,6 +179,7 @@ to [`page`](page/src/lib.rs) and [`page_contracts`](page_contracts/src/lib.rs).
 | [`loading/document/document_loader`](loading/document/document_loader/src/loader.rs) | DocumentLoader and StaticDataNavigationBodyLoader | Main response, document policy, body stream, parser selection and feeding |
 | [`loading/document/parser/parser_contracts`](loading/document/parser/parser_contracts/src/lib.rs) | ScriptableDocumentParser | Parser selection, host notifications, script execution scope and scanner results |
 | [`loading/document/parser/html_parser`](loading/document/parser/html_parser/src/lib.rs) | Document | Fragment and standalone DOM entry points |
+| [`loading/document/parser/dom_parser`](loading/document/parser/dom_parser/src/lib.rs) | DOMParser | Detached HTML, XML and SVG documents |
 | [`loading/document/parser/document_parser`](loading/document/parser/document_parser/src/lib.rs) | Document::CreateParser | Dispatch to the selected HTML or XML parser |
 | [`loading/document/parser/tokenizer`](loading/document/parser/tokenizer/src/lib.rs) | core/html/parser | Tokenizer state machine |
 | [`loading/document/parser/html_input`](loading/document/parser/html_input/src/lib.rs) | SegmentedString, HTMLEntityParser | Source lines, input preprocessing and entity lookup |

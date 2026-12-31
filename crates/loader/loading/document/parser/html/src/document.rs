@@ -3375,20 +3375,7 @@ pub fn ParseHTMLFragmentWithDeclarativeShadowRoots(
             }
             index
         });
-    // cpp: fragment_parser.cc:79-81.
-    if let Some(owner) = document.Node(context_index).OwnerDocumentNode() {
-        document.setAllowDeclarativeShadowRoots(
-            owner,
-            parse_declarative_shadows == ParseDeclarativeShadowRoots::kParse,
-        );
-    }
-    ParseHTMLFragmentUTF16WithPolicy(
-        document,
-        context_index,
-        &html.encode_utf16().collect::<Vec<_>>(),
-        ParserContentPolicy::AllowScriptingContent,
-        false,
-    )
+    crate::fragment::ParseInContext(document, context_index, html, parse_declarative_shadows)
 }
 
 /// HTMLDocumentParser::ParseDocumentFragment / HTMLTreeBuilder cc:390–420.

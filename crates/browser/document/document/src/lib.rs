@@ -19,7 +19,8 @@ pub use document_contracts::{
     PendingScrollUpdates, ResourceRequest, ScrollMutation, ViewportMutation,
 };
 pub use document_mutations::{
-    DocumentMutationEngine, IDocumentMutationEngine, IMarkupParserEngine, MarkupParserEngine,
+    DOMParserEngine, DocumentMutationEngine, HTMLFragmentParserEngine, IDOMParserEngine,
+    IDocumentMutationEngine, IHTMLFragmentParserEngine, IMarkupParserEngine, MarkupParserEngine,
 };
 pub use document_scroll::{
     DocumentScrollEngine, IDocumentScrollEngine, IScrollEventEngine, ScrollEventEngine,

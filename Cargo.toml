@@ -124,6 +124,7 @@ members = [
     "crates/loader/loading/document/parser/parser_contracts",
     "crates/loader/loading/document/parser/document_parser",
     "crates/loader/loading/document/parser/html_parser",
+    "crates/loader/loading/document/parser/dom_parser",
     "crates/loader/loading/document/parser/html",
     "crates/loader/loading/document/parser/html_scanner",
     "crates/loader/loading/document/parser/tokenizer",

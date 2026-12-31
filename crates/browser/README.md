@@ -187,7 +187,9 @@ for the frame, document loader, parser, fetch, decode and transport slots.
 | `├─ DocumentEngines` | `—` | `browser/browser/src/page/document_engines.rs` | `DocumentEngines` |
 | `│  ├─ IDocumentEngine` | `browser/document/document_contracts/src/lib.rs` | `browser/document/document/src/owner.rs` | `DocumentEngine` |
 | `│  │  ├─ IDocumentMutationEngine` | `browser/document/document_mutations/src/lib.rs` | `browser/document/document_mutations/src/lib.rs` | `DocumentMutationEngine` |
-| `│  │  │  └─ IMarkupParserEngine` | `loader/loading/document/parser/html_parser/src/markup_fragment.rs` | `loader/loading/document/parser/html_parser/src/markup_fragment.rs` | `MarkupParserEngine` |
+| `│  │  │  └─ IMarkupParserEngine` | `loader/loading/document/parser/parser_contracts/src/markup.rs` | `loader/loading/document/parser/html_parser/src/markup.rs` | `MarkupParserEngine` |
+| `│  │  │     ├─ IHTMLFragmentParserEngine` | `loader/loading/document/parser/parser_contracts/src/markup.rs` | `loader/loading/document/parser/html/src/fragment.rs` | `HTMLFragmentParserEngine` |
+| `│  │  │     └─ IDOMParserEngine` | `loader/loading/document/parser/parser_contracts/src/markup.rs` | `loader/loading/document/parser/dom_parser/src/lib.rs` | `DOMParserEngine` |
 | `│  │  ├─ IDocumentAnimationEngine` | `browser/document/animation/document_animation/src/lib.rs` | `browser/document/animation/document_animation/src/lib.rs` | `DocumentAnimationEngine` |
 | `│  │  │  └─ ICSSAnimationEventEngine` | `browser/document/animation/animation_events/src/lib.rs` | `browser/document/animation/animation_events/src/lib.rs` | `CSSAnimationEventEngine` |
 | `│  │  └─ IDocumentScrollEngine` | `browser/document/scroll/document_scroll/src/lib.rs` | `browser/document/scroll/document_scroll/src/lib.rs` | `DocumentScrollEngine` |
@@ -256,7 +258,7 @@ fn navigation_document(parser: Box<dyn IMarkupParserEngine>) -> DocumentEngines 
     DocumentEngines::new(document, None, None)
 }
 
-let initial = navigation_document(Box::new(MarkupParserEngine));
+let initial = navigation_document(Box::new(MarkupParserEngine::default()));
 assert!(!initial.document.HasRenderableRoot());
 ```
 
@@ -266,7 +268,7 @@ package exposes its API from `src/lib.rs`.
 | Package | Direct selection or dependency | What the caller receives |
 | --- | --- | --- |
 | [document](document/document/Cargo.toml) | All three services below and the shared contract | The live arena, viewport changes, event ordering, lifecycle scheduling and invalidation |
-| [document_mutations](document/document_mutations/src/lib.rs) | [html_parser](../loader/loading/document/parser/html_parser/src/markup_fragment.rs) | DOM and stylesheet effects, including resource requests and parse errors |
+| [document_mutations](document/document_mutations/src/lib.rs) | [html_parser](../loader/loading/document/parser/html_parser/src/markup.rs) | DOM and stylesheet effects, including resource requests and parse errors |
 | [document_animation](document/animation/document_animation/src/lib.rs) | [animation_events](document/animation/animation_events/src/lib.rs) | Style samples, live target filtering and ordered event delivery |
 | [animation_events](document/animation/animation_events/Cargo.toml) | `animation`, `dom` | A transition or animation event record for the target |
 | [document_scroll](document/scroll/document_scroll/src/lib.rs) | [scroll_events](document/scroll/scroll_events/src/lib.rs), `document_contracts` | Independently drained event targets and coalesced paint updates with their original offsets |
@@ -317,9 +319,22 @@ choice changes the paint update. Unchanged offsets skip target selection.
 The [layout clamp test](browser/src/page/layout_output_tests/document_assembly.rs)
 checks the event seen by script across two commits.
 
-The markup parser receives the destination document when DOM needs a
-fragment or a detached DOMParser document. Navigation parsing belongs to
-Loader. A streaming stylesheet reaches `IDocumentEngine::AppendStyleSheetTo`
+The markup parser owns target validation, ShadowRoot and Range context
+selection and template insertion. The HTML parser borrows the context
+by node handle. The markup engine verifies the arena and node type of
+each result before replacing children. DOMParser builds a detached
+document with its own MIME type. Replace either parser without changing navigation parsing.
+
+```rust
+use browser::{DOMParserEngine, IHTMLFragmentParserEngine, MarkupParserEngine};
+
+fn replace_fragments(fragment: Box<dyn IHTMLFragmentParserEngine>) -> MarkupParserEngine {
+    MarkupParserEngine::new(fragment, Box::new(DOMParserEngine))
+}
+```
+
+Use `MarkupParserEngine::default()` for both built-ins.
+A streaming stylesheet reaches `IDocumentEngine::AppendStyleSheetTo`
 with the parser's existing mutable borrow. The
 [Page tests](browser/src/page/layout_output_tests/document_assembly.rs)
 exercise substitution, failure before child removal, frame isolation and
@@ -330,13 +345,14 @@ service release.
 The size probe exports `create`, `ready` and `destroy` for an
 `Rc<dyn IDocumentEngine>`, plus WASI startup and shared memory. It takes
 a live DOM handle and any external services from the caller. The first
-two measurements used the same shared dependencies. The current builds
-include the DOM and Layout changes that removed the second scroll queue.
-The link maps retain all 22 document methods, including `AppendStyleSheetTo`
-for the parser's existing borrow and `DidLayoutScroll` for layout changes.
+two measurements used the same shared dependencies. The scroll change at
+`0bc1b7aec` removed the second queue from DOM and Layout. The current
+builds allow separate selection of the two markup parsers. The link maps
+retain all 22 document methods, including `AppendStyleSheetTo` for the
+parser's existing borrow and `DidLayoutScroll` for layout changes.
 
 Replacing just one leaf removes its default implementation and keeps its
-parent in the link map. Supplying all three services removes all six
+parent in the link map. Supplying all three services removes all eight
 implementations. The base still handles frame adoption, viewport changes,
 scroll markers and lifecycle invalidation.
 
@@ -344,33 +360,37 @@ scroll markers and lifecycle invalidation.
 | --- | ---: | ---: | ---: |
 | Defaults at `ce9b5fa8b` | 3,851,067 | 2,771,191 | 754,687 |
 | Defaults at `adb93b952` | 3,856,021 | 2,775,163 | 756,484 |
-| Current defaults | 3,856,477 | 2,776,047 | 756,196 |
-| External markup parser only | 3,173,636 | 2,241,276 | 617,064 |
-| External CSS event delegate only | 3,856,323 | 2,775,908 | 756,309 |
-| External scroll event policy only | 3,856,291 | 2,775,538 | 756,795 |
-| Built-in mutations and parser only | 3,787,009 | 2,725,220 | 745,659 |
-| Built-in animation only | 628,819 | 407,077 | 100,307 |
-| Built-in scroll only | 534,032 | 308,243 | 70,640 |
-| All services external | 526,664 | 303,832 | 70,069 |
+| Defaults at `0bc1b7aec` | 3,856,477 | 2,776,047 | 756,196 |
+| Current defaults | 3,843,944 | 2,767,831 | 754,189 |
+| External markup parser only | 3,173,633 | 2,241,276 | 616,851 |
+| External fragment parser only | 3,840,625 | 2,764,904 | 752,557 |
+| External DOMParser only | 3,489,155 | 2,490,697 | 684,428 |
+| External CSS event delegate only | 3,843,789 | 2,767,692 | 753,396 |
+| External scroll event policy only | 3,843,756 | 2,767,682 | 753,280 |
+| Built-in mutations and parser only | 3,774,483 | 2,717,356 | 741,861 |
+| Built-in animation only | 628,819 | 407,077 | 100,049 |
+| Built-in scroll only | 534,032 | 308,243 | 70,796 |
+| All services external | 526,664 | 303,832 | 69,986 |
 
-With all defaults, the scroll change measured +456 raw bytes,
-+884 optimized bytes and -288 Brotli bytes relative to `adb93b952`.
-The cumulative changes from `ce9b5fa8b` were +5,410, +4,856 and +1,509 bytes.
-These are individual links. Compression can vary with symbol placement.
+With all defaults, separate fragment and DOMParser selection measured
+-12,533 raw bytes, -8,216 optimized bytes and -2,007 Brotli bytes relative to
+`0bc1b7aec`. The cumulative changes from `ce9b5fa8b` were -7,123, -3,360 and -498
+bytes. These are individual links. Compression can vary with symbol placement.
 
 Rust 1.98.0 targeted `wasm32-wasip1-threads` with the WASI reactor,
 a 16 MiB stack, 16 codegen units, LTO off, panic abort, tail calls,
 stripped symbols and compressed relocations.
-The probe, document packages and `html_parser` used opt-level 1. Shared
-dependencies used opt-level 0. Binaryen 134 ran
+The probe, document packages, `html_parser` and the extracted `dom_parser`
+used opt-level 1. Shared dependencies used opt-level 0. Binaryen 134 ran
 `wasm-opt -Oz --strip-debug --strip-producers`, followed by Brotli quality
 11 on the optimized output. Sizes exclude the caller and external services.
 
 Separate Wasm execution probes ran two document replacements each in
-Node 24.22.3 with the defaults, an injected parser returning a distinct
-error, and a scroll policy redirecting viewport events to the scroller.
-Each checked arena identity, the mutation result, post-layout event
-targeting, coalescing and release. Full browser size and performance remain unmeasured.
+Node 24.22.3 with the defaults, three parser substitutions (both
+operations together, fragments only, detached documents only) and a
+scroll policy redirecting viewport events to the scroller. Each checked
+arena identity, the mutation result, post-layout event targeting,
+coalescing and release. Full browser size and performance remain unmeasured.
 
 #### Instance lifetimes
 
@@ -399,6 +419,8 @@ The names below refer to the public exports of `browser`.
 | `IDocumentEngine` | `DocumentEngine` |
 | `IDocumentMutationEngine` | `DocumentMutationEngine` |
 | `IMarkupParserEngine` | `MarkupParserEngine` |
+| `IHTMLFragmentParserEngine` | `HTMLFragmentParserEngine` |
+| `IDOMParserEngine` | `DOMParserEngine` |
 | `IDocumentAnimationEngine` | `DocumentAnimationEngine` |
 | `ICSSAnimationEventEngine` | `CSSAnimationEventEngine` |
 | `IDocumentScrollEngine` | `DocumentScrollEngine` |

@@ -9,9 +9,10 @@ use layout::values::{FrameEnvironment, OverscrollType, Size, ViewportGeometry};
 use layout::values::{ControlThemeMetrics, IntSize, ScrollbarThemeMetrics};
 use layout::LayoutRegistry;
 pub use document::{
-    CSSAnimationEventEngine, DocumentAnimationEngine, DocumentComponents, DocumentEngine,
-    DocumentMutationEngine, DocumentScrollEngine, ICSSAnimationEventEngine, IDocumentAnimationEngine,
-    IDocumentEngine, IDocumentMutationEngine, IDocumentScrollEngine, IMarkupParserEngine,
+    CSSAnimationEventEngine, DOMParserEngine, DocumentAnimationEngine, DocumentComponents,
+    DocumentEngine, DocumentMutationEngine, DocumentScrollEngine, HTMLFragmentParserEngine,
+    ICSSAnimationEventEngine, IDOMParserEngine, IDocumentAnimationEngine, IDocumentEngine,
+    IDocumentMutationEngine, IDocumentScrollEngine, IHTMLFragmentParserEngine, IMarkupParserEngine,
     IScrollEventEngine, MarkupParserEngine, ScrollEventEngine,
 };
 pub use loader::fetch::{default_resource_fetch_engine, IResourceFetchEngine, ResourceFetchContext};

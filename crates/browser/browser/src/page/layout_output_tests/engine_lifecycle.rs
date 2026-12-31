@@ -36,6 +36,8 @@ fn exported_engine_pairs_satisfy_their_contracts() {
     check!(IDocumentEngine, DocumentEngine);
     check!(IDocumentMutationEngine, DocumentMutationEngine);
     check!(IMarkupParserEngine, MarkupParserEngine);
+    check!(IHTMLFragmentParserEngine, HTMLFragmentParserEngine);
+    check!(IDOMParserEngine, DOMParserEngine);
     check!(IDocumentAnimationEngine, DocumentAnimationEngine);
     check!(ICSSAnimationEventEngine, CSSAnimationEventEngine);
     check!(IDocumentScrollEngine, DocumentScrollEngine);

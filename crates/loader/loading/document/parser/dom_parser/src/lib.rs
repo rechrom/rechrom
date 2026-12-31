@@ -4,18 +4,32 @@
 //! core/xml/parser/xml_errors.cc:117-215 at 6c1d401f). The new Document is a
 //! Document node of the calling Window's arena with no browsing context; the
 //! HTML or XML parser builds its tree into it, and its scripts never run.
-use crate::{
-    document_parser::{XMLParserFactory, XML_PARSER},
-    html_parser::{InertHTMLParserHost, ParseHTMLIntoDocument},
-};
+#![allow(non_snake_case)]
 use dom::{
     dom_mutation::{DOMMutation, DOMMutationError},
     error::{DOMException, DOMExceptionKind},
     persistent_document::{DOMAttribute, DOMDocumentType, DOMNamespace, PersistentDocument},
 };
+use html::document::{InertHTMLParserHost, ParseHTMLIntoDocument};
+use parser_contracts::{HTMLParserStatus, IDOMParserEngine, XMLParserFactory};
 use std::time::Duration;
+use xml_parser::XML_PARSER;
 
 const XHTML_NAMESPACE: &str = "http://www.w3.org/1999/xhtml";
+
+#[derive(Default)]
+pub struct DOMParserEngine;
+
+impl IDOMParserEngine for DOMParserEngine {
+    fn ParseFromString(
+        &self,
+        document: &mut PersistentDocument,
+        mutation: &DOMMutation,
+    ) -> Result<dom::Node, DOMMutationError> {
+        let index = ParseFromString(document, mutation)?;
+        Ok(document.NodeHandle(index))
+    }
+}
 
 /// The `kParseFromString` mutation (`dom::dom_mutation`): DOMParser::
 /// ParseFromStringWithoutTrustedTypes for SupportedType `mutation.name` and
@@ -113,7 +127,7 @@ fn ParseXMLIntoDocument(
     while !parser.IsFinished() {
         match parser.PumpWithTimeBudget(document, &mut host, usize::MAX, Duration::MAX) {
             Ok(result) => {
-                if result.status == crate::html_parser::HTMLParserStatus::kWaitingForScript {
+                if result.status == HTMLParserStatus::kWaitingForScript {
                     parser.ResumeAfterScript();
                 }
             }
@@ -179,7 +193,10 @@ fn CreateXHTMLParserErrorHeader(document: &mut PersistentDocument, messages: &st
     document.AppendText(fixed, messages);
     let h3 = document.CreateElement(DOMNamespace::kHTML, "h3".into(), Vec::new());
     document.AppendChild(report, h3);
-    document.AppendText(h3, "Below is a rendering of the page up to the first error.");
+    document.AppendText(
+        h3,
+        "Below is a rendering of the page up to the first error.",
+    );
     report
 }
 

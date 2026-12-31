@@ -6,8 +6,8 @@ edition = "2021"
 
 [dependencies]
 document_parser = { path = "../document_parser" }
+dom_parser = { path = "../dom_parser" }
 dom = { path = "../../../../../dom/dom" }
-foundation = { path = "../../../../../base/foundation" }
 html = { path = "../html" }
 parser_contracts = { path = "../parser_contracts" }
 xml_parser = { path = "../xml_parser" }

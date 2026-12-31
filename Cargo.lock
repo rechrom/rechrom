@@ -1406,6 +1406,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "dom_parser"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "foundation",
+ "html",
+ "layout",
+ "parser_contracts",
+ "xml_parser",
+]
+
+[[package]]
 name = "dom_storage"
 version = "0.0.1"
 dependencies = [
@@ -2047,7 +2059,7 @@ version = "0.0.1"
 dependencies = [
  "document_parser",
  "dom",
- "foundation",
+ "dom_parser",
  "html",
  "layout",
  "parser_contracts",
