@@ -42,14 +42,19 @@ impl LayoutEngine {
 impl SelectionQueries for LayoutEngine {
     #[inline]
     fn SelectionTextOverflowOwnerIdentity(&self, node_id: u64) -> Option<usize> {
-        self.engine.SelectionTextOverflowOwnerIdentity(node_id)
+        let (engine, pass) = self.engine.SelectionEngine()?;
+        engine.SelectionTextOverflowOwnerIdentity(pass, node_id)
     }
 }
 
 impl SelectionQueriesMut for LayoutEngine {
     #[inline]
     fn InvalidateStyleAndPaintForSelection(&mut self) -> SelectionStyleAndPaintInvalidation {
-        self.engine.InvalidateStyleAndPaintForSelection()
+        self.engine
+            .SelectionEngineMut()
+            .map_or_else(Default::default, |(engine, pass)| {
+                engine.InvalidateStyleAndPaintForSelection(pass)
+            })
     }
     #[inline]
     fn SetContainsSelectionFocusByIdentity(
@@ -57,7 +62,7 @@ impl SelectionQueriesMut for LayoutEngine {
         owner_identity: usize,
         contains_focus: bool,
     ) -> Option<u64> {
-        self.engine
-            .SetContainsSelectionFocusByIdentity(owner_identity, contains_focus)
+        let (engine, pass) = self.engine.SelectionEngineMut()?;
+        engine.SetContainsSelectionFocusByIdentity(pass, owner_identity, contains_focus)
     }
 }

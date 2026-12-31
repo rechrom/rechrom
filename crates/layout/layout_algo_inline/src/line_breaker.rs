@@ -4271,12 +4271,9 @@ impl LineBreaker {
             return false;
         }
 
-        let support = unsafe { &*LayoutPassScope::RequireFloatSupport() };
-        let inline_margin_size = support
-            .margin_box_inline_size
-            .expect("float layout support must be installed")(
-            unpositioned_float as *mut UnpositionedFloat,
-        );
+        let inline_margin_size = LayoutPassScope::WithFloat(|engine| {
+            engine.MarginBoxInlineSize(unpositioned_float as *mut UnpositionedFloat)
+        });
         let constraint_space = unsafe { &*self.constraint_space_ };
         let used_size = self.position_
             + inline_margin_size
@@ -4378,13 +4375,9 @@ impl LineBreaker {
         unsafe { &mut *item_result }
             .exclusion_space_before_position_float
             .CopyFrom(unsafe { &*self.exclusion_space_ });
-        let support = unsafe { &*LayoutPassScope::RequireFloatSupport() };
-        let positioned_float = support
-            .position
-            .expect("float layout support must be installed")(
-            &mut unpositioned_float,
-            self.exclusion_space_,
-        );
+        let positioned_float = LayoutPassScope::WithFloat(|engine| {
+            engine.Position(&mut unpositioned_float, self.exclusion_space_)
+        });
         unsafe { &mut *item_result }
             .positioned_float
             .Assign(positioned_float);

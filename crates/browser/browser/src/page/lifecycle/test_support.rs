@@ -675,8 +675,24 @@ mod layout_tests {
                 &mut owner,
                 &interaction,
                 &constraints,
-                layout::lifecycle::LayoutUpdateKind::Paint,
+                layout::lifecycle::LayoutUpdateKind::Layout,
             ));
+            // The measurement door exposes resident geometry without PrePaint.
+            // Repeating it must preserve the fragment used by the later upgrade.
+            let mut heap = foundation::LayoutHeapScope::new();
+            heap.DeferCollection();
+            assert!(engine.GetLayoutResult().is_none());
+            let root = {
+                let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
+                let query = engine.Query();
+                let output = query.Output().unwrap();
+                std::ptr::from_ref(output.FragmentRoot().unwrap().PhysicalFragment().unwrap())
+            };
+            assert!(!engine.Update(owner.GetDocument(), Until::LayoutClean).updated);
+            assert!(engine.GetLayoutResult().is_none());
+            assert!(engine.Update(owner.GetDocument(), Until::PrePaint).updated);
+            assert!(std::ptr::eq(root, engine.GetLayoutResult().unwrap().FragmentRoot()));
+            drop(heap);
             let first = engine.GetLayoutResult().unwrap().Handle().clone();
             owner.GetDocumentMut().StyleStateMut().impact = Default::default();
 

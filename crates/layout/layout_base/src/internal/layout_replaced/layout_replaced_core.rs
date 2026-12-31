@@ -588,16 +588,7 @@ pub fn DispatchLayoutReplacedGetNaturalDimensions(
     this: &LayoutReplaced,
 ) -> PhysicalNaturalSizingInfo {
     if this.RuntimeClass() == LayoutObjectClass::SvgRoot {
-        // The SVG queries of the active pass, or the last one installed on
-        // this thread when PrePaint asks for the previous replaced content.
-        let dimensions =
-            crate::internal::layout_pass_scope::LayoutPassScope::ResidentSvgSupport()
-                .root_natural_dimensions
-                .expect("SVG root natural dimensions are not installed");
-        return dimensions(unsafe {
-            &*(this as *const LayoutReplaced)
-                .cast::<crate::internal::layout_object::LayoutObject>()
-        });
+        return this.RequireSvgLayout().RootNaturalDimensions(this);
     }
     assert_eq!(this.RuntimeClass(), LayoutObjectClass::Replaced);
     if this.IsVideo() {

@@ -126,6 +126,7 @@ pub struct LayoutView {
     // Alias of the Page's canonical FrameSelection/LayoutSelection owner.
     // Replaces source GetFrame()->Selection(); no endpoints are copied.
     editing_selection_: std::rc::Weak<crate::editing_state::LayoutEditingState>,
+    pub(crate) registry: Option<std::sync::Arc<crate::layout_registry::LayoutRegistry>>,
     // LocalFrame::GetPage()->GetAutoscrollController(), reached by
     // LayoutObject::WillBeDestroyed (layout_object.cc:4086-4091).
     autoscroll_controller_: Option<
@@ -162,20 +163,23 @@ pub struct LayoutView {
     scroll_area_disposals_:
         std::rc::Rc<std::cell::RefCell<Vec<(usize, foundation::CompositorElementId)>>>,
     registered_scrollable_areas_: std::cell::RefCell<
-        std::collections::BTreeMap<
+        std::collections::HashMap<
             usize,
             WeakMember<super::layout_scrollable_area::PaintLayerScrollableArea>,
         >,
     >,
+    // The three pending sets are short-lived and usually empty or tiny.
+    // FlatMap retains address order and lets each drain take ownership before
+    // invoking callbacks that may queue fresh work.
     // LocalFrameView::pending_snap_updates_, same native area identities.
     pending_snap_updates_: std::cell::RefCell<
-        std::collections::BTreeMap<
+        foundation::FlatMap<
             usize,
             Member<super::layout_scrollable_area::PaintLayerScrollableArea>,
         >,
     >,
     pending_perform_snap_: std::cell::RefCell<
-        std::collections::BTreeMap<
+        foundation::FlatMap<
             usize,
             Member<super::layout_scrollable_area::PaintLayerScrollableArea>,
         >,
@@ -184,7 +188,7 @@ pub struct LayoutView {
     // scroll containers whose consumed sticky descendants need constraints
     // after layout, keyed by the same native area identity.
     pending_sticky_updates_: std::cell::RefCell<
-        std::collections::BTreeMap<
+        foundation::FlatMap<
             usize,
             Member<super::layout_scrollable_area::PaintLayerScrollableArea>,
         >,
@@ -277,6 +281,7 @@ impl LayoutView {
             base_: LayoutBlockFlow::new(input_root),
             frame_view_pending_property_updates_: Default::default(),
             editing_selection_: Default::default(),
+            registry: None,
             autoscroll_controller_: None,
             initial_containing_block_resize_handled_list_: Member::default(),
             initial_containing_block_size_for_printing_: PhysicalSize::default(),
@@ -366,6 +371,14 @@ impl LayoutView {
             child = current.NextSibling();
         }
         std::ptr::null_mut()
+    }
+
+    pub fn Geometry(&self) -> &layout_geometry::LayoutGeometry {
+        static EMPTY: layout_geometry::LayoutGeometry = layout_geometry::LayoutGeometry {
+            shape_coverage: None,
+            path_measure: None,
+        };
+        self.registry.as_ref().map_or(&EMPTY, |registry| &registry.geometry)
     }
 
     pub(crate) fn BindEditingSelection(
@@ -670,14 +683,18 @@ impl LayoutView {
     pub fn RegisteredScrollableAreas(
         &self,
     ) -> Vec<foundation::Persistent<super::layout_scrollable_area::PaintLayerScrollableArea>> {
-        self.registered_scrollable_areas_
+        // Registration and disposal stay O(1) on average. Only the consumer
+        // requesting a snapshot needs the stable order of live areas.
+        let mut areas: Vec<_> = self.registered_scrollable_areas_
             .borrow()
             .values()
             .filter_map(|area| {
                 let pointer = area.Get();
                 (!pointer.is_null()).then(|| foundation::Persistent::from_ptr(pointer))
             })
-            .collect()
+            .collect();
+        areas.sort_unstable_by_key(|area| area.Get() as usize);
+        areas
     }
 }
 

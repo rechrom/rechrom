@@ -434,7 +434,7 @@ topics (`layout::testing` in tests), and no production manifest depends on
 `layout_base` or an algorithm package. Inside, the shared roots and
 `layout_base` name only shared roots; an algorithm names `layout_base`, the
 shared roots and another algorithm only where Chromium calls across
-(block → inline, multicol → block, table → block); none names the facade,
+(multicol → block, table → block); none names the facade,
 and there is no adapter layer (`*Backend`, `*Adapter`, `*Collaborators`,
 `Production*`, `adapter` modules). A trait stays only for a Blink virtual
 class or template parameter with several implementations, an embedder
@@ -471,8 +471,23 @@ internal.
 - Algorithm packages stay separate crates. Each exposes one
   `registration::Register(&mut LayoutRegistry)`; `layout::CreateLayoutRegistry`
   calls them once, in a fixed order, and `LayoutEngine::new` takes the
-  registry. The core calls through that table (cycle-free stand-in for
-  Blink's direct calls within one target).
+  registry. The engine freezes it once and shares the same registry with
+  the resident tree and successor documents. Borrow the installed engines
+  for each dispatch. Per-node algorithm state belongs to each invocation.
+  `ILayoutAlgorithmEngine<L, M>` pairs layout with intrinsic measurement.
+  Block and Inline use the same trait, with the slot selecting each pair
+  of borrowed input types. Float positioning and out-of-flow processing
+  have their own contracts. Object construction uses `ILayoutObjectFactory`
+  and `IAnonymousLayoutBlockFactory`.
+  Keep each object's concrete subtype consistent with its virtual overrides.
+  Package-specific sizing and reuse belong on the installed algorithm.
+  After a pass, use the object's construction table or its own LayoutView's
+  registry for queries. Never retain the last pass's dispatch on a thread.
+- `LayoutOptions.geometry` carries the embedding's `IShapeCoverageEngine`
+  and `IPathMeasureEngine` instances. Bind them to the resident LayoutView
+  and preserve them across document replacement. Layout passes neutral
+  paths and borrowed A8 rows through these interfaces and owns CSS units,
+  motion distance and exclusion policy.
 - Where Chromium code outside `core/layout` reads a LayoutObject or PaintLayer
   directly (hit testing, cursor selection, LayoutTreeBuilder), the facade
   re-exports that type under a named topic with a citation; tests use the

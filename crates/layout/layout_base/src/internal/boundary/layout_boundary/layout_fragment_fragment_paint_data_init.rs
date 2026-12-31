@@ -103,8 +103,7 @@ fn InitializeProperties(
         output.pre_paint_invalidation = invalidation;
         return true;
     }
-    let properties =
-        ExportProperties(object, fragment_data, effective_style, LayoutUpdateKind::Paint);
+    let properties = ExportProperties(object, fragment_data, effective_style);
     // The binding recorded this slot's resident owner; a fresh payload keeps it.
     let resident_owner = output.resident_owner;
     *output = FragmentPaintData::new_in(properties, allocator);

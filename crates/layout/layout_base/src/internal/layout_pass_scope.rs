@@ -2,10 +2,7 @@ use std::cell::Cell;
 use std::marker::PhantomData;
 use std::rc::Rc;
 
-use super::layout_algorithm_set::{
-    FloatLayoutSupport, InlineLayoutSupport, LayoutAlgorithmSet, ListLayoutSupport, MathMLSupport,
-    SvgLayoutSupport,
-};
+use super::layout_algorithm_set::{IFloatLayoutEngine, LayoutAlgorithmSet};
 use super::layout_object_factory_set::LayoutObjectFactorySet;
 use foundation::UnsupportedLayout;
 
@@ -59,22 +56,7 @@ impl Drop for LayoutObjectFactoryScope {
 thread_local! {
     static DEPTH: Cell<u32> = const { Cell::new(0) };
     static ALGORITHMS: Cell<*const LayoutAlgorithmSet> = const { Cell::new(std::ptr::null()) };
-    // The SVG queries of the last installed algorithm set. They only read
-    // geometry the SVG layout package stored on its LayoutSVG owners, so
-    // PrePaint and Paint (same document thread, after the pass) can ask them
-    // as Chromium's painters read LayoutSVGShape / LayoutSVGRoot members.
-    static RESIDENT_SVG_SUPPORT: Cell<SvgLayoutSupport> = Cell::new(SvgLayoutSupport::default());
-    // Likewise the MathML queries (operator metrics, fraction rule) that
-    // MathMLPainter's data reads from the stored MathMLPaintInfo.
-    static RESIDENT_MATHML_SUPPORT: Cell<MathMLSupport> = Cell::new(MathMLSupport::default());
-    // Likewise the inline queries base calls after layout (offset mappings for
-    // editing and selection). Layout runs a pass before any such query, so the
-    // last installed set is the one that laid the document out.
-    static RESIDENT_INLINE_SUPPORT: Cell<InlineLayoutSupport> =
-        Cell::new(InlineLayoutSupport::default());
-    // Likewise the list queries editing reads after layout (list item value).
-    static RESIDENT_LIST_SUPPORT: Cell<ListLayoutSupport> =
-        Cell::new(ListLayoutSupport::default());
+
 }
 
 // cpp: layoutng/internal/layout_pass_scope.h:38-61
@@ -105,14 +87,6 @@ impl LayoutPassScope {
         DEPTH.with(|depth| depth.set(depth.get().wrapping_add(1)));
         if !algorithms.is_null() {
             ALGORITHMS.with(|current| current.set(algorithms));
-            let svg_support = unsafe { &*algorithms }.svg_support;
-            RESIDENT_SVG_SUPPORT.with(|resident| resident.set(svg_support));
-            let mathml_support = unsafe { &*algorithms }.mathml_support;
-            RESIDENT_MATHML_SUPPORT.with(|resident| resident.set(mathml_support));
-            let inline_support = unsafe { &*algorithms }.inline_support;
-            RESIDENT_INLINE_SUPPORT.with(|resident| resident.set(inline_support));
-            let list_support = unsafe { &*algorithms }.list_support;
-            RESIDENT_LIST_SUPPORT.with(|resident| resident.set(list_support));
         }
         Self {
             previous_algorithms_: previous_algorithms,
@@ -129,67 +103,31 @@ impl LayoutPassScope {
         ALGORITHMS.with(Cell::get)
     }
 
-    /// The SVG layout queries for post-layout readers: the active pass's
-    /// set, else the last one a pass installed on this thread.
-    /// The MathML queries for post-layout readers (see ResidentSvgSupport).
-    pub fn ResidentMathMLSupport() -> MathMLSupport {
-        let algorithms = Self::Algorithms();
-        if algorithms.is_null() {
-            RESIDENT_MATHML_SUPPORT.with(Cell::get)
-        } else {
-            unsafe { &*algorithms }.mathml_support
-        }
-    }
-
-    /// The inline queries for post-layout readers (see ResidentSvgSupport).
-    pub fn ResidentInlineSupport() -> InlineLayoutSupport {
-        let algorithms = Self::Algorithms();
-        if algorithms.is_null() {
-            RESIDENT_INLINE_SUPPORT.with(Cell::get)
-        } else {
-            unsafe { &*algorithms }.inline_support
-        }
-    }
-
-    /// The list queries for post-layout readers (see ResidentSvgSupport).
-    pub fn ResidentListSupport() -> ListLayoutSupport {
-        let algorithms = Self::Algorithms();
-        if algorithms.is_null() {
-            RESIDENT_LIST_SUPPORT.with(Cell::get)
-        } else {
-            unsafe { &*algorithms }.list_support
-        }
-    }
-
-    pub fn ResidentSvgSupport() -> SvgLayoutSupport {
-        let algorithms = Self::Algorithms();
-        if algorithms.is_null() {
-            RESIDENT_SVG_SUPPORT.with(Cell::get)
-        } else {
-            unsafe { &*algorithms }.svg_support
-        }
-    }
-
     pub fn Objects() -> *const LayoutObjectFactorySet {
         LayoutObjectFactoryScope::Objects()
     }
 
     // cpp: layoutng/internal/layout_pass_scope.cc:44-51
-    pub fn RequireFloatSupport() -> *const FloatLayoutSupport {
-        let algorithms = Self::Algorithms();
-        if algorithms.is_null()
-            || unsafe { &*algorithms }
-                .float_support
-                .margin_box_inline_size
-                .is_none()
-            || unsafe { &*algorithms }.float_support.position.is_none()
-            || unsafe { &*algorithms }.float_support.create_shape.is_none()
-        {
-            std::panic::panic_any(UnsupportedLayout::new(
-                "float layout module is not installed",
-            ));
-        }
-        unsafe { std::ptr::addr_of!((*algorithms).float_support) }
+    #[inline]
+    pub fn WithFloat<R>(call: impl FnOnce(&dyn IFloatLayoutEngine) -> R) -> R {
+        // The callback cannot retain the borrow after the active pass ends.
+        let engine = unsafe { Self::Algorithms().as_ref() }
+            .and_then(|set| set.float.as_deref())
+            .unwrap_or_else(|| {
+                std::panic::panic_any(UnsupportedLayout::new(
+                    "float layout module is not installed",
+                ))
+            });
+        call(engine)
+    }
+
+    /// Borrow the active table for one dispatch. Recursive layout may
+    /// temporarily install a different table on this thread.
+    #[inline]
+    pub fn WithAlgorithms<R>(call: impl FnOnce(&LayoutAlgorithmSet) -> R) -> R {
+        let algorithms = unsafe { Self::Algorithms().as_ref() }
+            .expect("LayoutNG algorithm set was not installed");
+        call(algorithms)
     }
 }
 

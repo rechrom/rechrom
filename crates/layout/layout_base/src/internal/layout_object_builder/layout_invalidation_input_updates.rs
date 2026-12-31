@@ -159,7 +159,7 @@ pub(super) fn invalidate_document_image_clients(
 /// clients observe. Layout's FrameLayoutState and Page's published
 /// PaintResources carry the same catalog; `base_background` is present only
 /// where the source owns LocalFrameView's base background facts.
-pub(crate) struct PaintResourceFacts<'a> {
+pub struct PaintResourceFacts<'a> {
     pub fonts: &'a font_engine::description::FontFaceCatalog,
     pub images: &'a [crate::internal::layout_input::PaintImage],
     pub canvases: &'a [paint_input_types::paint_resources::CanvasPaintResource],
@@ -326,16 +326,7 @@ fn notify_resource_image_clients(
     // LayoutImageResource is the SVGImageLoader's content for the element's
     // href, so the changed entry may be the first image it resolves. The
     // LayoutSVGImage relayouts only when its object size changes.
-    let svg_image_changed = current.IsSVGImage()
-        && current
-            .SVGImageResource()
-            .is_some_and(|image| images.contains(&image.id));
-    if svg_image_changed {
-        let image_changed = crate::internal::layout_pass_scope::LayoutPassScope::ResidentSvgSupport()
-            .image_changed
-            .expect("LayoutSVGImage::ImageChanged is installed with the SVG objects");
-        image_changed(unsafe { &mut *object });
-    }
+    let svg_image_changed = invalidate_svg_image(object, images);
     // Rechrom has no separate LayoutListMarkerImage class (its dispatch is
     // untranslated); the list marker object carries the list-style-image
     // that ListMarker::ListStyleImageChanged repaints.
@@ -459,21 +450,8 @@ pub(super) fn invalidate_paint_resource_clients(
         invalidated += 1;
     }
     if viewport {
-        // LocalFrameView::InvalidateLayoutForViewportConstrainedObjects.
-        // The frame can resize without changing the CSS containing block.
-        let layout_box = DynamicTo::<crate::internal::layout_box::LayoutBox>(root);
-        let constrained = unsafe { layout_box.as_ref() }.is_some_and(|view| {
-            view.IsLayoutView() && !view.NeedsLayout()
-                && view.PhysicalFragments().into_iter().any(|fragment| {
-                    !fragment.StickyDescendants().is_empty()
-                        || (fragment.HasOutOfFlowFragmentChild()
-                            && fragment.Children().iter().any(|child| child.IsFixedPositioned()))
-                })
-        });
+        invalidate_viewport_constraints(root);
         let view = unsafe { &mut *root };
-        if constrained {
-            view.MarkNeedsSimplifiedLayout();
-        }
         view.SetShouldCheckForPaintInvalidation();
         view.SetNeedsPaintPropertyUpdate();
         invalidated += 1;
@@ -592,4 +570,56 @@ fn invalidate_text_paint(
         unsafe { &mut *object }.SetShouldDoFullPaintInvalidationWithoutLayoutChange(reason);
     }
     (!roots.is_empty(), leaves)
+}
+
+fn invalidate_viewport_constraints(root: *mut LayoutObject) {
+    // LocalFrameView::InvalidateLayoutForViewportConstrainedObjects.
+    // The frame can resize without changing the CSS containing block.
+    let layout_box = DynamicTo::<crate::internal::layout_box::LayoutBox>(root);
+    let constrained = unsafe { layout_box.as_ref() }.is_some_and(|view| {
+        view.IsLayoutView() && !view.NeedsLayout()
+            && view.PhysicalFragments().into_iter().any(|fragment| {
+                !fragment.StickyDescendants().is_empty()
+                    || (fragment.HasOutOfFlowFragmentChild()
+                        && fragment.Children().iter().any(|child| child.IsFixedPositioned()))
+            })
+    });
+    if constrained {
+        unsafe { &mut *root }.MarkNeedsSimplifiedLayout();
+    }
+}
+
+fn invalidate_svg_image(object: *mut LayoutObject, images: &std::collections::HashSet<u64>) -> bool {
+    let current = unsafe { &*object };
+    if !current.IsSVGImage() || !current.SVGImageResource().is_some_and(|image| images.contains(&image.id)) {
+        return false;
+    }
+    unsafe { &mut *object }.UpdateSvg(|svg, image| svg.ImageChanged(image));
+    true
+}
+
+/// Geometry-only documents have no paint observers. Viewport changes and
+/// SVG intrinsic dimensions can still invalidate native layout.
+pub(super) fn invalidate_geometry_clients(
+    tree: &mut LayoutObjectTree,
+    before: &PaintResourceFacts<'_>,
+    after: &PaintResourceFacts<'_>,
+) {
+    if !tree.HasRoot() {
+        return;
+    }
+    let root = tree.RootMut() as *mut LayoutObject;
+    if before.viewport != after.viewport {
+        invalidate_viewport_constraints(root);
+    }
+    let images = changed_image_ids(before.images, after.images);
+    if images.is_empty() {
+        return;
+    }
+    let mut object = root;
+    while !object.is_null() {
+        let next = unsafe { &*object }.NextInPreOrder(root);
+        invalidate_svg_image(object, &images);
+        object = next;
+    }
 }

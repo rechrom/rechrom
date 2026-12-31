@@ -52,7 +52,7 @@ pub trait ILayoutEngine: 'static {
 
 impl ILayoutEngine for NativeLayoutEngine {
     fn for_document(&self, allocator: memory_allocator::MemoryAllocator) -> Self {
-        Self::new_in(&self.engine.Registry(), allocator)
+        Self { engine: self.engine.ForDocument(allocator) }
     }
     #[inline]
     fn Apply(

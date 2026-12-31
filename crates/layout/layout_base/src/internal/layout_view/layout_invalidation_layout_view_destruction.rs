@@ -14,4 +14,7 @@ pub(super) fn LayoutViewWillBeDestroyed(view: &mut LayoutView) {
     }
     view.anonymous_page_objects_.clear();
     view.base_.WillBeDestroyed();
+    // Child teardown still needs package virtuals. Once it finishes, a
+    // detached view awaiting GC must not keep the document's engines alive.
+    view.registry = None;
 }

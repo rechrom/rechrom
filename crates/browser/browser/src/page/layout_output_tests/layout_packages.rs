@@ -1,0 +1,383 @@
+//! A host can supply one stateful package for construction, sizing and layout.
+use super::*;
+use layout::registry::{
+    ComputedStyle, ILayoutAlgorithmEngine, ILayoutObjectFactory, LayoutObject,
+    LayoutObjectCreation, LayoutObjectFactory, LayoutResult, MinMaxSizesResult,
+};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
+
+/// The same decorator accepts either slot without knowing the node type.
+struct PackageProbe<A: ?Sized> {
+    algorithm: Arc<A>,
+    factory: LayoutObjectFactory,
+    creates: AtomicUsize,
+    measures: AtomicUsize,
+    layouts: AtomicUsize,
+    mappings: AtomicUsize,
+}
+
+impl<A: ?Sized> PackageProbe<A> {
+    fn new(algorithm: Arc<A>, factory: LayoutObjectFactory) -> Self {
+        Self {
+            algorithm,
+            factory,
+            creates: AtomicUsize::new(0),
+            measures: AtomicUsize::new(0),
+            layouts: AtomicUsize::new(0),
+            mappings: AtomicUsize::new(0),
+        }
+    }
+}
+
+impl<A: ?Sized + Send + Sync> ILayoutObjectFactory for PackageProbe<A> {
+    fn Create(
+        &self,
+        creation: &LayoutObjectCreation<'_>,
+        style: &ComputedStyle,
+    ) -> *mut LayoutObject {
+        self.creates.fetch_add(1, Ordering::Relaxed);
+        self.factory.Create(creation, style)
+    }
+}
+
+impl<L, M, A: ?Sized + ILayoutAlgorithmEngine<L, M>> ILayoutAlgorithmEngine<L, M>
+    for PackageProbe<A>
+{
+    fn PerformanceOwner(&self) -> &'static str {
+        self.algorithm.PerformanceOwner()
+    }
+    fn RootTraceName(&self) -> Option<&'static str> {
+        self.algorithm.RootTraceName()
+    }
+    fn Layout(&self, params: L) -> *const LayoutResult {
+        self.layouts.fetch_add(1, Ordering::Relaxed);
+        self.algorithm.Layout(params)
+    }
+    fn Measure(&self, params: M) -> MinMaxSizesResult {
+        self.measures.fetch_add(1, Ordering::Relaxed);
+        self.algorithm.Measure(params)
+    }
+}
+
+#[cfg(feature = "inline_layout")]
+impl layout::registry::IInlineFormattingEngine for PackageProbe<layout::registry::InlineAlgorithm> {
+    fn PrepareLayoutIfNeeded(&self, node: &layout::registry::InlineNode) {
+        self.algorithm.PrepareLayoutIfNeeded(node)
+    }
+    fn ReuseLines(
+        &self,
+        node: &layout::registry::InlineNode,
+        previous: &layout::registry::PhysicalBoxFragment,
+        builder: &mut layout::registry::BoxFragmentBuilder,
+        lines_until_clamp: Option<i32>,
+    ) -> Option<layout::registry::AddPreviousItemsResult> {
+        self.algorithm
+            .ReuseLines(node, previous, builder, lines_until_clamp)
+    }
+    fn LayoutParagraph(
+        &self,
+        container: &mut dyn layout::registry::IInlineContainer,
+        node: &layout::registry::InlineNode,
+        scale: Option<&layout::registry::ParagraphScale>,
+    ) -> *const LayoutResult {
+        self.algorithm.LayoutParagraph(container, node, scale)
+    }
+    fn MeasureParagraphScale(
+        &self,
+        node: &layout::registry::InlineNode,
+        fragment: &layout::registry::PhysicalFragment,
+        width: layout::registry::LayoutUnit,
+    ) -> layout::registry::ParagraphScale {
+        self.algorithm.MeasureParagraphScale(node, fragment, width)
+    }
+    fn GetOffsetMapping(
+        &self,
+        block: *mut layout::registry::LayoutBlockFlow,
+    ) -> *const layout::registry::OffsetMapping {
+        self.mappings.fetch_add(1, Ordering::Relaxed);
+        self.algorithm.GetOffsetMapping(block)
+    }
+}
+
+#[test]
+fn injected_flex_package_is_shared_across_document_replacement() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut registry = crate::CreateLayoutRegistry();
+        let probe = Arc::new(PackageProbe::new(
+            registry.algorithms.flex.take().unwrap(),
+            registry.objects.flex.take().unwrap(),
+        ));
+        registry.algorithms.flex = Some(probe.clone());
+        registry.objects.flex = Some(probe.clone());
+        let layout = layout::LayoutEngine::new(&registry);
+        drop(registry);
+        let rendering = PageRendering {
+            layout: Some(Rc::new(RefCell::new(layout))),
+            ..styled_engines()
+        };
+        let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
+        for width in [40, 75] {
+            let created = probe.creates.load(Ordering::Relaxed);
+            let measured = probe.measures.load(Ordering::Relaxed);
+            let laid_out = probe.layouts.load(Ordering::Relaxed);
+            page.ParseDocumentSource(&format!(
+                r#"<!doctype html><div style="display:flex;width:max-content">
+                    <div style="width:{width}px;height:10px"></div>
+                </div>"#
+            ))
+            .unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            assert!(probe.creates.load(Ordering::Relaxed) > created);
+            assert!(probe.measures.load(Ordering::Relaxed) > measured);
+            assert!(probe.layouts.load(Ordering::Relaxed) > laid_out);
+            // Only the two frozen slots and this test own the package.
+            assert_eq!(Arc::strong_count(&probe), 3);
+        }
+        drop(page);
+        assert_eq!(Arc::strong_count(&probe), 1);
+    });
+}
+
+#[cfg(feature = "inline_layout")]
+#[test]
+fn inline_uses_the_same_package_contract_for_measurement_and_layout() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut registry = crate::CreateLayoutRegistry();
+        let probe = Arc::new(PackageProbe::new(
+            registry.algorithms.inline.take().unwrap(),
+            registry.objects.inline_box.take().unwrap(),
+        ));
+        registry.algorithms.inline = Some(probe.clone());
+        registry.objects.inline_box = Some(probe.clone());
+        let rendering = PageRendering {
+            layout: Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry)))),
+            ..styled_engines()
+        };
+        drop(registry);
+        let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
+        page.ParseDocumentSource(
+            r#"<!doctype html><div id="parent" style="width:max-content"><span><span
+                style="display:inline-block;width:41px;height:12px"></span></span></div>"#,
+        )
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert!(probe.creates.load(Ordering::Relaxed) > 0);
+        assert!(probe.measures.load(Ordering::Relaxed) > 0);
+        assert!(probe.layouts.load(Ordering::Relaxed) > 0);
+        assert_eq!(
+            geometry(&page.state, id(&page.state, "parent"))[0].width,
+            41.
+        );
+        assert_eq!(Arc::strong_count(&probe), 3);
+    });
+}
+
+#[cfg(feature = "inline_layout")]
+#[test]
+fn specialized_layout_engines_receive_their_own_inputs() {
+    use layout::registry::{
+        BoxFragmentBuilder, ExclusionSpace, FloatShapeUpdate, IFloatLayoutEngine,
+        IOutOfFlowLayoutEngine, LayoutBox, LayoutUnit, LogicalSize, PositionedFloat, Shape,
+        UnpositionedFloat,
+    };
+
+    struct Specialized {
+        float: Arc<dyn IFloatLayoutEngine>,
+        positioned: Arc<dyn IOutOfFlowLayoutEngine>,
+        float_calls: AtomicUsize,
+        positioned_calls: AtomicUsize,
+    }
+
+    impl IFloatLayoutEngine for Specialized {
+        fn PerformanceOwner(&self) -> &'static str {
+            self.float.PerformanceOwner()
+        }
+        fn MarginBoxInlineSize(&self, float: *mut UnpositionedFloat) -> LayoutUnit {
+            self.float.MarginBoxInlineSize(float)
+        }
+        fn Position(
+            &self,
+            float: *mut UnpositionedFloat,
+            space: *mut ExclusionSpace,
+        ) -> PositionedFloat {
+            self.float_calls.fetch_add(1, Ordering::Relaxed);
+            self.float.Position(float, space)
+        }
+        fn CreateShape(
+            &self,
+            layout_box: &LayoutBox,
+            size: LogicalSize,
+            basis: LayoutUnit,
+        ) -> Option<Box<dyn Shape>> {
+            self.float.CreateShape(layout_box, size, basis)
+        }
+        fn UpdateShapeOutside(&self, update: FloatShapeUpdate<'_>) {
+            self.float.UpdateShapeOutside(update)
+        }
+    }
+
+    impl IOutOfFlowLayoutEngine for Specialized {
+        fn PerformanceOwner(&self) -> &'static str {
+            self.positioned.PerformanceOwner()
+        }
+        fn Run(&self, builder: &mut BoxFragmentBuilder) {
+            if builder.HasOutOfFlowPositionedCandidates() {
+                self.positioned_calls.fetch_add(1, Ordering::Relaxed);
+            }
+            self.positioned.Run(builder)
+        }
+    }
+
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut registry = crate::CreateLayoutRegistry();
+        let algorithms = &mut registry.algorithms;
+        let probe = Arc::new(Specialized {
+            float: algorithms.float.take().unwrap(),
+            positioned: algorithms.out_of_flow.take().unwrap(),
+            float_calls: AtomicUsize::new(0),
+            positioned_calls: AtomicUsize::new(0),
+        });
+        algorithms.float = Some(probe.clone());
+        algorithms.out_of_flow = Some(probe.clone());
+        let rendering = PageRendering {
+            layout: Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry)))),
+            ..styled_engines()
+        };
+        let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
+        page.ParseDocumentSource(
+            r#"<!doctype html><div style="position:relative;width:160px">
+            <div style="float:left;width:24px;height:12px"></div>
+            <span style="display:inline-block;width:20px;height:10px"></span>
+            <div style="position:absolute;top:0;left:0;width:10px;height:8px"></div>
+        </div>"#,
+        )
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert!(probe.float_calls.load(Ordering::Relaxed) > 0);
+        assert!(probe.positioned_calls.load(Ordering::Relaxed) > 0);
+    });
+}
+
+#[cfg(feature = "inline_layout")]
+#[test]
+fn editing_uses_the_document_inline_engine_after_another_page_ran_layout() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let create = || {
+            let mut registry = crate::CreateLayoutRegistry();
+            let probe = Arc::new(PackageProbe::new(
+                registry.algorithms.inline.take().unwrap(),
+                registry.objects.inline_box.take().unwrap(),
+            ));
+            registry.algorithms.inline = Some(probe.clone());
+            let rendering = PageRendering {
+                layout: Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry)))),
+                ..styled_engines()
+            };
+            let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
+            page.ParseDocumentSource("<!doctype html><p>hello</p>")
+                .unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            (page, probe)
+        };
+        let (first, a) = create();
+        let (_second, b) = create();
+        let before = a.mappings.load(Ordering::Relaxed);
+        let other = b.mappings.load(Ordering::Relaxed);
+        let main = main_document(&first.state);
+        let text = {
+            let owner = main.document.borrow();
+            let doc = owner.GetDocument();
+            (0..doc.NodeCount())
+                .map(|i| doc.Node(i))
+                .find(|node| node.Data() == "hello")
+                .unwrap()
+                .Id()
+        };
+        // As in Page::Dispatch, a lazy editing query may allocate a mapping.
+        let mut heap = foundation::LayoutHeapScope::new();
+        heap.DeferCollection();
+        let _lease = first.LeaseLayoutDocument().unwrap();
+        let layout = first.TryGetLayoutEngine().unwrap();
+        let query = layout.Query();
+        let node = query.Output().unwrap().Node(text).unwrap();
+        assert!(node.EditingFindMapping().is_some());
+        assert!(a.mappings.load(Ordering::Relaxed) > before);
+        assert_eq!(b.mappings.load(Ordering::Relaxed), other);
+    });
+}
+
+#[test]
+fn resident_queries_and_published_geometry_use_the_same_optional_engines() {
+    use layout::queries::selection::{SelectionMutation, SelectionStyleAndPaintInvalidation};
+    use layout::registry::{ILayoutSelectionEngine, LayoutRead, LayoutSelectionEngine, LayoutWrite};
+
+    struct SelectionProbe;
+    impl ILayoutSelectionEngine for SelectionProbe {
+        fn Apply(&self, pass: LayoutWrite<'_>, mutation: SelectionMutation<'_>) -> bool {
+            LayoutSelectionEngine.Apply(pass, mutation)
+        }
+        fn SelectionTextOverflowOwnerIdentity(&self, pass: LayoutRead<'_>, id: u64) -> Option<usize> {
+            LayoutSelectionEngine.SelectionTextOverflowOwnerIdentity(pass, id)
+        }
+        fn InvalidateStyleAndPaintForSelection(
+            &self,
+            pass: LayoutWrite<'_>,
+        ) -> SelectionStyleAndPaintInvalidation {
+            LayoutSelectionEngine.InvalidateStyleAndPaintForSelection(pass)
+        }
+        fn SetContainsSelectionFocusByIdentity(
+            &self,
+            pass: LayoutWrite<'_>,
+            owner: usize,
+            focus: bool,
+        ) -> Option<u64> {
+            LayoutSelectionEngine.SetContainsSelectionFocusByIdentity(pass, owner, focus)
+        }
+        fn AbsoluteLayoutSelectionBounds(&self, pass: LayoutRead<'_>) -> gfx::Rect {
+            LayoutSelectionEngine.AbsoluteLayoutSelectionBounds(pass)
+        }
+        fn TextControlValueWithHardLineBreaks(
+            &self,
+            pass: LayoutRead<'_>,
+            id: u64,
+        ) -> Option<Rc<[u16]>> {
+            assert!(pass.Geometry().is_some());
+            Some(Rc::from([id as u16]))
+        }
+    }
+
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut registry = crate::CreateLayoutRegistry();
+        registry.scroll = None;
+        registry.pointer = None;
+        registry.intersection = None;
+        registry.selection = Some(Arc::new(SelectionProbe));
+        let rendering = PageRendering {
+            layout: Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry)))),
+            ..styled_engines()
+        };
+        let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
+        page.ParseDocumentSource("<!doctype html><div style='height:500px'></div>").unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        let _lease = page.LeaseLayoutDocument().unwrap();
+        let layout = page.TryGetLayoutEngine().unwrap();
+        assert!(layout.Pointer().HasLayoutView());
+        assert!(layout.Pointer().MouseLayoutViewportScrollOffset().is_none());
+        assert!(layout.Scroll().LayoutViewportVisibleContentSize().is_some());
+        let query = layout.Query();
+        let output = query.Output().unwrap();
+        assert!(query.PageScaleGeometry().is_none());
+        assert!(output.PageScaleGeometry().is_none());
+        assert!(output.WheelScrollableAreaTraversal(1).next().is_none());
+        assert_eq!(&*query.TextControlValueWithHardLineBreaks(7).unwrap(), &[7]);
+        assert_eq!(&*output.TextControlValueWithHardLineBreaks(9).unwrap(), &[9]);
+    });
+}

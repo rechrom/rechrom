@@ -497,6 +497,7 @@ let context = browser::BrowserContext::with_script_provider(None);
 let mut layout = layout::LayoutRegistry::default();
 layout::registry::RegisterBlock(&mut layout);
 layout::registry::RegisterInline(&mut layout);
+layout.paint = Some(std::sync::Arc::new(layout::registry::LayoutPaintEngine));
 let mut painters = paint::registry::PainterRegistry::default();
 paint::registry::RegisterBox(&mut painters);
 let paint = paint::PaintEngine::with_registry_in(context.memory_allocator.child("Paint"), painters);

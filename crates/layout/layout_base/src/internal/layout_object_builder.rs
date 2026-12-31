@@ -10,6 +10,7 @@ use super::layout_input::{
 use crate::style_projection::StyleResourceBindings;
 use super::layout_object::{AllowDestroyingLayoutObjectInFinalizerScope, LayoutObject};
 use super::layout_object_factory_set::LayoutObjectFactorySet;
+use crate::layout_registry::LayoutRegistry;
 use super::layout_pass_scope::LayoutObjectFactoryScope;
 use super::layout_text::LayoutText;
 use foundation::{DynamicTo, InitStringStatics, LayoutHeapScope, MakeGarbageCollected, Persistent, RuntimeEnabledFeatures, String as BlinkString};
@@ -26,7 +27,7 @@ mod layout_commit_output_node_lookup;
 mod layout_fragment_paint_input;
 mod layout_fragment_scroll_input;
 mod layout_invalidation_input_updates;
-pub(crate) use layout_invalidation_input_updates::PaintResourceFacts;
+pub use layout_invalidation_input_updates::PaintResourceFacts;
 mod layout_invalidation_managed_input_admission;
 mod layout_invalidation_managed_object_update;
 mod layout_invalidation_node_input;
@@ -190,7 +191,7 @@ pub struct LayoutObjectTreeStorage {
     detached_elements: std::rc::Rc<std::cell::RefCell<Vec<u64>>>,
     detached_parent: Option<crate::layout_detach::LayoutDetachedParent>,
     fonts: Box<dyn FontResolver>,
-    factories: LayoutObjectFactorySet,
+    registry: Arc<LayoutRegistry>,
     // Canonical allocation roots, indexed for removal by the exact retired
     // object. Subtree updates must not census every live allocation to unpin one.
     objects: ObjectMap<*mut LayoutObject, Persistent<LayoutObject>>,
@@ -220,7 +221,7 @@ pub struct LayoutObjectTreeStorage {
 }
 
 impl LayoutObjectTreeStorage {
-    fn new(space: &FrameLayoutState, factories: &LayoutObjectFactorySet) -> Self {
+    fn new(space: &FrameLayoutState, registry: Arc<LayoutRegistry>) -> Self {
         let _heap_scope = LayoutHeapScope::new();
         let fonts = ConstructionFontResolver(space);
         let owner = &space.object_tree_allocator;
@@ -229,7 +230,7 @@ impl LayoutObjectTreeStorage {
             detached_parent: None,
             fonts,
             owner: owner.clone(),
-            factories: *factories,
+            registry,
             objects: HashMap::new_in(owner.clone()),
             retired: Vec::new(),
             root: Persistent::from_ptr(std::ptr::null_mut()),
@@ -281,7 +282,7 @@ impl Drop for LayoutObjectTreeStorage {
     fn drop(&mut self) {
         let root = self.root.Get();
         if !root.is_null() && !unsafe { &*root }.WasDestroyedForTreeUpdate() {
-            let _object_factory_scope = LayoutObjectFactoryScope::new(&self.factories);
+            let _object_factory_scope = LayoutObjectFactoryScope::new(&self.registry.objects);
             let _allow_destroy = AllowDestroyingLayoutObjectInFinalizerScope::new();
             unsafe { &mut *root }.Destroy();
         }
@@ -322,10 +323,15 @@ impl LayoutObjectTree {
 
     // cpp: layoutng/internal/boundary/layout_boundary.cc:2364-2374
     pub fn new_with_factories(space: &FrameLayoutState, factories: &LayoutObjectFactorySet) -> Self {
+        let registry = LayoutRegistry { objects: factories.clone(), ..Default::default() };
+        Self::from_registry(space, Arc::new(registry))
+    }
+
+    pub(crate) fn from_registry(space: &FrameLayoutState, registry: Arc<LayoutRegistry>) -> Self {
         InitStringStatics();
         Length::Initialize();
         Self {
-            storage_: Box::into_raw(Box::new(LayoutObjectTreeStorage::new(space, factories))),
+            storage_: Box::into_raw(Box::new(LayoutObjectTreeStorage::new(space, registry))),
         }
     }
 
@@ -413,7 +419,7 @@ impl LayoutObjectTree {
     /// the storage which owns the actual SVG/table assembly callbacks.
     pub(crate) fn WithObjectFactoryScope<T>(&self, operation: impl FnOnce() -> T) -> T {
         let storage = unsafe { &*self.storage_ };
-        let _factory_scope = LayoutObjectFactoryScope::new(&storage.factories);
+        let _factory_scope = LayoutObjectFactoryScope::new(&storage.registry.objects);
         operation()
     }
 
@@ -632,6 +638,16 @@ impl LayoutObjectTree {
             view.BindEditingSelection(&storage.editing);
         }
     }
+    pub(crate) fn BindLayoutEngines(&mut self, registry: &Arc<LayoutRegistry>) {
+        let storage = unsafe { &mut *self.storage_ };
+        if let Some(view) = unsafe {
+            foundation::DynamicTo::<crate::internal::layout_view::LayoutView>(storage.root.Get())
+                .as_mut()
+        } {
+            view.registry = Some(Arc::clone(registry));
+        }
+    }
+
     /// Page::GetAutoscrollController() for this tree's LayoutObjects
     /// (layout_object.cc:4086-4091), bound on its LayoutView.
     pub fn SetAutoscrollController(
@@ -696,6 +712,14 @@ impl LayoutObjectTree {
         after: &PaintResourceFacts<'_>,
     ) -> usize {
         layout_invalidation_input_updates::invalidate_paint_resource_clients(self, before, after)
+    }
+
+    pub(crate) fn InvalidateGeometryClients(
+        &mut self,
+        before: &PaintResourceFacts<'_>,
+        after: &PaintResourceFacts<'_>,
+    ) {
+        layout_invalidation_input_updates::invalidate_geometry_clients(self, before, after)
     }
 
     /// Synchronize ordinary scroll paint metadata while retaining geometry,

@@ -1,6 +1,6 @@
 #![allow(non_snake_case)]
 
-use foundation::{String as BlinkString, To, UnsupportedLayout};
+use foundation::{String as BlinkString, To};
 
 use super::super::inline_node::InlineNode;
 use super::super::layout_block_flow::LayoutBlockFlow;
@@ -26,18 +26,8 @@ impl InlineNode {
 
     // cpp: layoutng/internal/inline_node_core.cc:26-32
     pub fn IsBlockLevel(&self) -> bool {
-        let algorithms = LayoutPassScope::Algorithms();
-        let callback = if algorithms.is_null() {
-            None
-        } else {
-            unsafe { &*algorithms }.inline_support.is_block_level
-        };
-        let callback = callback.unwrap_or_else(|| {
-            std::panic::panic_any(UnsupportedLayout::new(
-                "inline layout module is not installed",
-            ))
-        });
-        callback(self)
+        LayoutPassScope::WithAlgorithms(|set| set.RequireInline().PrepareLayoutIfNeeded(self));
+        self.Data().IsBlockLevel()
     }
 
     // cpp: layoutng/internal/inline_node_core.cc:34-36

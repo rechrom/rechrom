@@ -17,7 +17,6 @@ use super::layout_block::LayoutBlock;
 use super::layout_box::LayoutBox;
 use super::layout_inline::LayoutInline;
 use super::layout_object::{LayoutObject, RecalcScrollableOverflowResult};
-use super::layout_pass_scope::LayoutPassScope;
 use super::scrollable_overflow_calculator::ScrollableOverflowCalculator;
 
 mod layout_fragment_scrollable_overflow_recalc;
@@ -53,11 +52,8 @@ pub fn ApplyVisibleOverflowToClipRect(
 // cpp: layoutng/internal/layout_box_core_services.cc:83-94
 pub fn LayoutBoxDefaultIntrinsicContentInlineSize(box_: &LayoutBox) -> LayoutUnit {
     box_.CheckIsNotDestroyed();
-    let algorithms = LayoutPassScope::Algorithms();
-    if !algorithms.is_null() {
-        if let Some(intrinsic_size) = unsafe { &*algorithms }.forms_support.intrinsic_inline_size {
-            return intrinsic_size(box_);
-        }
+    if let Some(forms) = unsafe { box_.FactorySet().as_ref() }.and_then(|set| set.forms.as_deref()) {
+        return forms.IntrinsicInlineSize(box_);
     }
     if matches!(
         box_.StyleRef().EffectiveAppearance(),
@@ -76,11 +72,8 @@ pub fn LayoutBoxDefaultIntrinsicContentBlockSize(
     children_have_geometry: bool,
 ) -> LayoutUnit {
     box_.CheckIsNotDestroyed();
-    let algorithms = LayoutPassScope::Algorithms();
-    if !algorithms.is_null() {
-        if let Some(intrinsic_size) = unsafe { &*algorithms }.forms_support.intrinsic_block_size {
-            return intrinsic_size(box_, children_have_geometry);
-        }
+    if let Some(forms) = unsafe { box_.FactorySet().as_ref() }.and_then(|set| set.forms.as_deref()) {
+        return forms.IntrinsicBlockSize(box_, children_have_geometry);
     }
     if matches!(
         box_.StyleRef().EffectiveAppearance(),

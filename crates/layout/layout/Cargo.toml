@@ -38,12 +38,11 @@ layout_algo_out_of_flow = { path = "../layout_algo_out_of_flow", optional = true
 
 [features]
 default = ["inline_layout"]
-# The browser's full algorithm set: inline formatting, block-inline support
+# The browser's full algorithm set: inline formatting
 # and out-of-flow positioning. Without it the base crate keeps the source
 # capability errors for those slots.
 inline_layout = [
     "dep:layout_algo_inline",
-    "layout_algo_block/inline_extension",
     "dep:layout_algo_out_of_flow",
 ]
 

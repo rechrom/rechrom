@@ -270,7 +270,7 @@ fn restyle_in_place(
     // scope only installs its pointer in the thread-local slot (as
     // create_managed_object does for a standalone update).
     let _font_scope = unsafe { FontResolverScope::new_from_raw(fonts) };
-    let _factory_scope = LayoutObjectFactoryScope::new(&storage.factories);
+    let _factory_scope = LayoutObjectFactoryScope::new(&storage.registry.objects);
     storage.stats.updated += 1;
     if storage.partial_index.is_some() {
         storage.attached_keys.push(key.clone());
@@ -418,7 +418,7 @@ pub(super) fn update_video_layout_state(
 pub(super) fn update_from_element(tree: &mut LayoutObjectTree, id: u64) -> Vec<*mut LayoutObject> {
     let storage = unsafe { &mut *tree.storage_ };
     assert!(!storage.updating);
-    let _factory_scope = LayoutObjectFactoryScope::new(&storage.factories);
+    let _factory_scope = LayoutObjectFactoryScope::new(&storage.registry.objects);
     let objects = element_objects(storage, id);
     for &object in &objects {
         let current = unsafe { &mut *object };
@@ -428,22 +428,9 @@ pub(super) fn update_from_element(tree: &mut LayoutObjectTree, id: u64) -> Vec<*
         if current.IsLayoutImage() {
             // LayoutImage::UpdateFromElement / ImageChanged: its density and
             // error state come from the LayoutImageResource.
-            let query = storage
-                .factories
-                .replaced_image_resource_facts
-                .expect("LayoutImageResource facts query is not installed");
+            let factory = storage.registry.objects.Replaced();
             let replaced = object.cast::<crate::internal::layout_replaced::LayoutReplaced>();
-            let facts = query(unsafe { &*replaced });
-            let ratio = if facts.metadata.is_some() && facts.device_pixel_ratio > 0.0 {
-                facts.device_pixel_ratio as f64
-            } else {
-                1.0
-            };
-            let update = storage
-                .factories
-                .replaced_image_state_updater
-                .expect("LayoutImage state updater is not installed");
-            update(unsafe { &mut *replaced }, ratio, facts.error);
+            factory.UpdateImageState(unsafe { &mut *replaced });
         }
         if current.IsVideo() {
             current.UpdateFromElement();

@@ -89,7 +89,7 @@ pub(super) fn update_paint_style(
     style: &StyleComputedStyle,
 ) -> Option<PaintStyleBinding> {
     let storage = unsafe { &mut *tree.storage_ };
-    let _factory_scope = LayoutObjectFactoryScope::new(&storage.factories);
+    let _factory_scope = LayoutObjectFactoryScope::new(&storage.registry.objects);
     assert!(!storage.updating);
     let style = style as *const StyleComputedStyle;
     let mut binding = None;
@@ -139,7 +139,7 @@ pub(super) fn paint_input_plan(
     );
     trace.set("node_id", id as f64);
     let storage = unsafe { &*tree.storage_ };
-    let _factory_scope = LayoutObjectFactoryScope::new(&storage.factories);
+    let _factory_scope = LayoutObjectFactoryScope::new(&storage.registry.objects);
     assert!(!storage.updating);
     let records = storage
         .InputKeys(id)
@@ -281,7 +281,7 @@ pub(super) fn update_paint_input(
         records,
     } = paint_input_plan(tree, id, style, resources)?;
     let storage = unsafe { &mut *tree.storage_ };
-    let _factory_scope = LayoutObjectFactoryScope::new(&storage.factories);
+    let _factory_scope = LayoutObjectFactoryScope::new(&storage.registry.objects);
     for (key, field_diff) in records {
         let record = storage.managed.get_mut(&key).unwrap();
         let previous = unsafe { &*record.object }.StyleRef();

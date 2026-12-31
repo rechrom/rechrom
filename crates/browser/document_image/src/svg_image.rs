@@ -382,7 +382,7 @@ impl SVGImageDecoder {
         images: Option<Arc<dyn image_decoders::ImageProvider>>,
     ) -> Self {
         Self {
-            registry_: *registry,
+            registry_: registry.clone(),
             host_environment_: Arc::new(environment.clone()),
             static_data_fetcher_: static_data_fetcher,
             images,

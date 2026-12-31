@@ -13,7 +13,6 @@ use super::super::block_node::BlockNode;
 use super::super::constraint_space::{AutoSizeBehavior, ConstraintSpace};
 use super::super::fragmentation_utils::IsBreakInside;
 use super::super::layout_input_node::MinMaxSizesFloatInput;
-use super::super::layout_object::LayoutObject;
 use super::super::layout_pass_scope::LayoutPassScope;
 use super::super::min_max_sizes::{MinMaxSizes, MinMaxSizesResult};
 use super::super::table_node::TableNode;
@@ -1240,17 +1239,8 @@ pub fn ComputeBorders(constraint_space: &ConstraintSpace, node: &BlockNode) -> B
         return constraint_space.TableCellBorders();
     }
     if node.IsTable() {
-        let algorithms = LayoutPassScope::Algorithms();
-        let borders = if algorithms.is_null() {
-            None
-        } else {
-            unsafe { &*algorithms }.table_support.borders
-        };
-        let borders = borders.expect("table border support was not assembled");
         let table = TableNode::new(node.GetLayoutBox());
-        let result = borders(&table);
-        debug_assert!(!result.is_null());
-        return unsafe { *result };
+        return LayoutPassScope::WithAlgorithms(|set| *set.RequireTable().Borders(&table));
     }
     ComputeBordersInternal(node.Style())
 }
@@ -1656,15 +1646,8 @@ pub fn ComputeInlineSizeForFragment(
         return space.AvailableSize().inline_size;
     }
     if node.IsTable() {
-        let algorithms = LayoutPassScope::Algorithms();
-        let inline_size = if algorithms.is_null() {
-            None
-        } else {
-            unsafe { &*algorithms }.table_support.inline_size
-        };
-        let inline_size = inline_size.expect("table intrinsic-size support was not assembled");
         let table = TableNode::new(node.GetLayoutBox());
-        return inline_size(&table, space, border_padding);
+        return LayoutPassScope::WithAlgorithms(|set| set.RequireTable().InlineSize(&table, space, border_padding));
     }
     ComputeInlineSizeForFragmentInternal(space, node, border_padding, min_max_sizes_func)
 }
@@ -2204,15 +2187,7 @@ pub fn ComputeReplacedSize(
     if !box_.IsSVGRoot() {
         return ComputeReplacedSizeInternal(node, space, border_padding, mode);
     }
-    let algorithms = LayoutPassScope::Algorithms();
-    let root_sizing_info = if algorithms.is_null() {
-        None
-    } else {
-        unsafe { &*algorithms }.svg_support.root_sizing_info
-    }
-    .expect("SVG layout module is not installed");
-    // LayoutBox begins with its LayoutObject base through LayoutBoxModelObject.
-    let svg_root = root_sizing_info(unsafe { &*(box_ as *const _ as *const LayoutObject) });
+    let svg_root = box_.RequireSvgLayout().RootSizingInfo(box_);
     let container_size = PhysicalSize::new(svg_root.container_width, svg_root.container_height);
     if !container_size.IsEmpty() {
         let mut size = ToLogicalSize(container_size, node.Style().GetWritingMode());

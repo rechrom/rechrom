@@ -106,8 +106,8 @@ pub(super) fn transform_to_root(
         let mut svg_viewport = None;
         let mut svg_local = None;
         if let Some(object) = object.filter(|o| o.IsSVG()) {
-            if let Some(query) = output.engine.LayoutTables().0.svg_support.paint_geometry {
-                (svg_local, svg_viewport, _) = query(object);
+            if let Some(svg) = object.SvgLayout() {
+                (svg_local, svg_viewport, _) = svg.PaintGeometry(object);
             }
         }
         if let Some(matrix) = svg_local {

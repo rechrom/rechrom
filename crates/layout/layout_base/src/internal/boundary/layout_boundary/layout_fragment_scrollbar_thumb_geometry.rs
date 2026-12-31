@@ -86,6 +86,11 @@ mod tests {
             foundation::PaintInvalidationReason::kScrollControl
         );
 
+        // A disabled scrollbar has no painted thumb. Check the retained
+        // position after re-enabling the theme geometry.
+        SetScrollbarThumb(&mut axis, &scrollbar);
+        assert_eq!(axis.thumb_size.width, 0.0);
+        scrollbar.SetEnabled(true);
         scrollbar.OffsetDidChange(50.0);
         SetScrollbarThumb(&mut axis, &scrollbar);
         assert_eq!(axis.thumb_offset.x, 50.0);

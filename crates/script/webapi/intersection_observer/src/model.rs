@@ -21,6 +21,8 @@ pub enum OcclusionState {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RequiredIntersectionMechanism {
+    /// The layout registry has no intersection geometry engine.
+    LayoutGeometry,
     PreciseClipPath,
     VisibilityHitTest,
     DistortingVisualEffects,

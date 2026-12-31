@@ -1898,13 +1898,9 @@ impl InlineLayoutAlgorithm {
             space.FragmentainerOffset(),
             is_hidden_for_paint,
         );
-        let support = unsafe { &*LayoutPassScope::RequireFloatSupport() };
-        let positioned_float = support
-            .position
-            .expect("float layout support must be installed")(
-            &mut unpositioned_float,
-            exclusion_space,
-        );
+        let positioned_float = LayoutPassScope::WithFloat(|engine| {
+            engine.Position(&mut unpositioned_float, exclusion_space)
+        });
         if positioned_float.minimum_space_shortage != LayoutUnit::default() {
             self.base_
                 .container_builder_

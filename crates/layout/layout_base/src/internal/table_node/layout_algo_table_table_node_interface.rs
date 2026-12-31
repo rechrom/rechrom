@@ -11,7 +11,7 @@ use super::super::layout_input_node::LayoutInputNode;
 // AllowColumnPercentages) are table algorithms owned by //src/layoutng_table
 // (Chromium core/layout/table/table_node.cc). Only the table package calls
 // them, as the `TableNode*FromTable` functions of `layout_algo_table::table_node`. Base reaches the three it needs during
-// layout through the `TableLayoutSupport` registry slots.
+// layout through the installed ITableLayoutEngine.
 
 // cpp: layoutng/internal/table_node.h:15-18
 // TableNode adds no data; the BlockNode base remains at offset zero.

@@ -8,7 +8,7 @@ pub mod registration {
     };
     pub fn Register(registry: &mut LayoutRegistry) {
         registry.algorithms.multicol =
-            LayoutAlgorithmEntryFor::<ColumnLayoutAlgorithm>("layout_algo_multicol");
+            Some(LayoutAlgorithmEntryFor::<ColumnLayoutAlgorithm>("layout_algo_multicol"));
         registry.objects.invalidate_column_spanners =
             Some(crate::column_spanner_invalidation::MarkColumnSpannerCandidatesForLayoutIfNeeded);
     }

@@ -76,7 +76,6 @@ pub use layout_output::{
     PaintObjectFragmentCursors, TableFocusgroupCursor,
 };
 pub use layout_output::{
-    MathMLAxisHeight, MathMLFractionLineThickness, MathMLRadicalVerticalGapAndRuleThickness,
     MathMLOperatorGlyphRuns,
 };
 
@@ -92,7 +91,16 @@ mod layout_fragment_prepaint_input_update;
 use layout_fragment_prepaint_input_update::{
     UpdateFragmentPaintStyle, VisitMutablePaintInputs,
 };
+mod layout_query_engines;
+pub use layout_query_engines::{
+    LayoutRead, LayoutWrite,
+    ILayoutPointerEngine, LayoutPointerEngine,
+    ILayoutSelectionEngine, LayoutSelectionEngine,
+    ILayoutScrollEngine, LayoutScrollEngine,
+    ILayoutIntersectionEngine, LayoutIntersectionEngine,
+};
 mod layout_fragment_engine_paint_update;
+pub use layout_fragment_engine_paint_update::{ILayoutPaintEngine, LayoutPaintEngine, LayoutPaintPass};
 mod layout_fragment_layout_paint_output;
 mod layout_fragment_retained_scroll_refresh;
 mod layout_fragment_sticky_layout_commit;
@@ -560,18 +568,15 @@ pub enum PrePaintInputUpdate {
 /// Owns the resident source input tree, its constraints and published result.
 /// DOM adapters provide mutations; Paint consumes only the fragment output.
 pub struct LayoutEngine {
-    /// Rust boundary output, populated by a successful Layout(). The source
-    /// layout algorithm and LayoutObject lifetime remain unchanged.
+    /// A clean layout lives on the root LayoutBox, even without PrePaint.
+    /// Frame inputs can invalidate constraints without dirtying the root.
+    geometry_current_: bool,
+    /// Only the optional Paint publisher creates this lease.
     fragments: Option<LayoutResultHandle>,
     /// Last committed source result after its geometry was invalidated. Keep
     /// the owner alive while LayoutNG may reuse child PhysicalFragments.
     /// This is never exposed as current output or used as paint geometry.
     invalidated_fragments_: Option<LayoutResultHandle>,
-    /// A measurement-only layout replaced the root LayoutResult after the
-    /// last publication. No published handle (resident or Page-owned) may be
-    /// adopted as current until the next paint lifecycle publishes again.
-    published_result_stale_: bool,
-    output_kind: LayoutUpdateKind,
     tree_: Option<LayoutObjectTree>,
     detached_document_elements_: Vec<u64>,
     pub(crate) scrollbar_activity_queues_: std::collections::HashMap<
@@ -616,10 +621,9 @@ pub struct LayoutEngine {
     // source LayoutObject tree. Multiple or unrelated mutations clear this
     // local-layout hint.
     pending_subtree_layout_id_: Option<u64>,
-    shape_coverage_:
-        Option<&'static dyn layout_geometry::shape_coverage::ShapeCoverageRasterizer>,
-    algorithms_: LayoutAlgorithmSet,
-    objects_: LayoutObjectFactorySet,
+    // Frozen after assembly. The tree and successor documents share the
+    // same stable factory addresses, even when the engine itself moves.
+    registry_: Arc<LayoutRegistry>,
     boundary_cache_: crate::layout_boundary_support::LayoutBoundaryCache,
     tree_facts_: Option<LayoutTreeFacts>,
     tree_relations_dirty_: bool,
@@ -700,13 +704,10 @@ impl LayoutEngine {
     }
 
     // cpp: layoutng/layout_engine.h:21-23
-    /// The selected algorithms, independent of resident document state.
-    pub fn Registry(&self) -> LayoutRegistry {
-        LayoutRegistry {
-            algorithms: self.algorithms_,
-            objects: self.objects_,
-            shape_coverage: self.shape_coverage_,
-        }
+    /// Successor documents share the immutable package instances, never
+    /// the resident tree, layout caches or published results.
+    pub fn ForDocument(&self, allocator: memory_allocator::MemoryAllocator) -> Self {
+        Self::from_registry(Arc::clone(&self.registry_), allocator)
     }
 
     pub fn new(registry: &LayoutRegistry) -> Self {
@@ -716,11 +717,14 @@ impl LayoutEngine {
     pub fn new_in(registry: &LayoutRegistry, allocator: memory_allocator::MemoryAllocator) -> Self {
         registry.algorithms.validate_performance_ownership();
         registry.objects.validate_virtual_overrides();
+        Self::from_registry(Arc::new(registry.clone()), allocator)
+    }
+
+    fn from_registry(registry: Arc<LayoutRegistry>, allocator: memory_allocator::MemoryAllocator) -> Self {
         Self {
             fragments: None,
             invalidated_fragments_: None,
-            published_result_stale_: false,
-            output_kind: LayoutUpdateKind::Paint,
+            geometry_current_: false,
             tree_: None,
             detached_document_elements_: Vec::new(),
             user_scroll_disposal_queues_: Default::default(),
@@ -745,9 +749,7 @@ impl LayoutEngine {
             pending_paint_ids_: HashSet::new(),
             pending_inline_ink_ids_: HashSet::new(),
             pending_subtree_layout_id_: None,
-            shape_coverage_: registry.shape_coverage,
-            algorithms_: registry.algorithms,
-            objects_: registry.objects,
+            registry_: registry,
             boundary_cache_: Default::default(),
             tree_facts_: None,
             tree_relations_dirty_: true,
@@ -790,11 +792,13 @@ impl LayoutEngine {
     /// trees are attached through `LayoutMutation::TreeUpdate`.
     #[doc(hidden)]
     pub fn ReplaceLayoutTreeForTesting(&mut self, mut tree: LayoutObjectTree) {
+        tree.BindLayoutEngines(&self.registry_);
         if let Some(controller) = &self.autoscroll_controller_ {
             tree.SetAutoscrollController(controller);
         }
         self.boundary_cache_.Clear();
         self.tree_facts_ = None;
+        self.geometry_current_ = false;
         self.fragments = None;
         self.invalidated_fragments_ = None;
         self.tree_ = Some(tree);
@@ -824,7 +828,7 @@ impl LayoutEngine {
     /// MediaControlElementsHelper::GetSizeOrDefault cc:87-98. This is a
     /// native LayoutBox/frame query and never projects an interaction tree.
     pub fn MediaControlLogicalSize(&self, node: u64) -> Option<gfx::Size> {
-        let _scope = LayoutPassScope::new(&self.algorithms_, &self.objects_);
+        let _scope = LayoutPassScope::new(&self.registry_.algorithms, &self.registry_.objects);
         let object = self.tree_.as_ref()?.GetLayoutObjectForNode(node)?;
         let box_ = unsafe {
             DynamicTo::<LayoutBox>(object as *const LayoutObject as *mut LayoutObject).as_ref()?
@@ -839,7 +843,7 @@ impl LayoutEngine {
     /// Original LayoutBox::LogicalRectInContainer scalar queries for the
     /// retained slider segment element; no fragment geometry is copied.
     pub fn MediaControlSegmentRect(&self, node: u64) -> Option<(i32, i32)> {
-        let _scope = LayoutPassScope::new(&self.algorithms_, &self.objects_);
+        let _scope = LayoutPassScope::new(&self.registry_.algorithms, &self.registry_.objects);
         let object = self.tree_.as_ref()?.GetLayoutObjectForNode(node)?;
         let box_ = unsafe { DynamicTo::<LayoutBox>(object as *const LayoutObject).as_ref() }?;
         let rect = box_.LogicalRectInContainer();
@@ -856,7 +860,7 @@ impl LayoutEngine {
     /// This updates only the existing native object; no attachment or secondary
     /// geometry model is created for an element with no LayoutObject.
     pub fn UpdateVideoFromElement(&mut self, node_id: u64) -> Option<VideoLayoutUpdate> {
-        let _scope = LayoutPassScope::new(&self.algorithms_, &self.objects_);
+        let _scope = LayoutPassScope::new(&self.registry_.algorithms, &self.registry_.objects);
         let Some(object) = self
             .tree_
             .as_mut()
@@ -914,7 +918,7 @@ impl LayoutEngine {
         node_id: u64,
         update: image_resource::ImageResourceContentUpdate,
     ) -> Option<HTMLImageResourceUpdate> {
-        let _scope = LayoutPassScope::new(&self.algorithms_, &self.objects_);
+        let _scope = LayoutPassScope::new(&self.registry_.algorithms, &self.registry_.objects);
         let Some(object) = self
             .tree_
             .as_mut()
@@ -931,16 +935,13 @@ impl LayoutEngine {
         if !unsafe { &*object }.IsLayoutImage() {
             return None;
         }
-        let query = self
-            .objects_
-            .replaced_image_resource_facts
-            .expect("LayoutImageResource facts query is not installed");
+        let factory = self.registry_.objects.Replaced();
         let replaced = object.cast::<crate::internal::layout_replaced::LayoutReplaced>();
-        let before = query(unsafe { &*replaced });
+        let before = factory.ImageResourceFacts(unsafe { &*replaced });
         if !LayoutTreeBuilder::UpdateHTMLImageResource(unsafe { &mut *object }, update) {
             return None;
         }
-        let after = query(unsafe { &*replaced });
+        let after = factory.ImageResourceFacts(unsafe { &*replaced });
         let natural =
             |facts: crate::internal::layout_object_factory_set::ReplacedImageResourceFacts| {
                 facts.metadata.map(|metadata| {
@@ -973,7 +974,7 @@ impl LayoutEngine {
         node_id: u64,
         update: image_resource::ImageResourceContentUpdate,
     ) -> Option<VideoLayoutUpdate> {
-        let _scope = LayoutPassScope::new(&self.algorithms_, &self.objects_);
+        let _scope = LayoutPassScope::new(&self.registry_.algorithms, &self.registry_.objects);
         let object = self
             .tree_
             .as_mut()
@@ -1032,7 +1033,7 @@ impl LayoutEngine {
 
     // Native synchronous queries use the same original virtual owners as layout.
     pub(crate) fn NativeScrollPassScope(&self) -> LayoutPassScope {
-        LayoutPassScope::new(&self.algorithms_, &self.objects_)
+        LayoutPassScope::new(&self.registry_.algorithms, &self.registry_.objects)
     }
 
     /// Commit the canonical FrameSelection's borrowed flat-tree projection.
@@ -1042,7 +1043,7 @@ impl LayoutEngine {
         range: Option<crate::layout_selection::LayoutSelectionRange<I>>,
         hidden: bool,
     ) -> bool {
-        let _scope = LayoutPassScope::new(&self.algorithms_, &self.objects_);
+        let _scope = LayoutPassScope::new(&self.registry_.algorithms, &self.registry_.objects);
         let Some(tree) = self.tree_.as_mut() else {
             return false;
         };
@@ -1073,7 +1074,7 @@ impl LayoutEngine {
         }
     }
     pub fn MarkSelectionEndpointPaintingLayerNeedsRepaint(&mut self, node_id: u64) {
-        let _scope = LayoutPassScope::new(&self.algorithms_, &self.objects_);
+        let _scope = LayoutPassScope::new(&self.registry_.algorithms, &self.registry_.objects);
         let Some(tree) = self.tree_.as_ref() else {
             return;
         };
@@ -1085,7 +1086,7 @@ impl LayoutEngine {
         }
     }
     pub fn AbsoluteLayoutSelectionBounds(&self) -> gfx::Rect {
-        let _scope = LayoutPassScope::new(&self.algorithms_, &self.objects_);
+        let _scope = LayoutPassScope::new(&self.registry_.algorithms, &self.registry_.objects);
         let Some(tree) = self.tree_.as_ref() else {
             return gfx::Rect::default();
         };
@@ -1100,7 +1101,7 @@ impl LayoutEngine {
     pub fn InvalidateStyleAndPaintForSelection(
         &mut self,
     ) -> crate::layout_selection::SelectionStyleAndPaintInvalidation {
-        let _scope = LayoutPassScope::new(&self.algorithms_, &self.objects_);
+        let _scope = LayoutPassScope::new(&self.registry_.algorithms, &self.registry_.objects);
         let Some(tree) = self.tree_.as_mut() else {
             return Default::default();
         };
@@ -1116,26 +1117,10 @@ impl LayoutEngine {
     }
 
     pub(crate) fn RefreshSelectionPaintInputs(&mut self, objects: &[*mut LayoutObject]) {
-        let Some(fragments) = self.fragments.as_ref() else {
-            return;
-        };
-        let root = PaintFragmentCursor::FromHandle(fragments);
-        let mut seen_objects = std::collections::HashSet::new();
-        let mut seen_fragments = std::collections::HashSet::new();
-        for &object in objects {
-            let mut current = object;
-            while let Some(object) = unsafe { current.as_ref() } {
-                if !seen_objects.insert(current) {
-                    break;
-                }
-                root.VisitSelectionInputsForObject(object,&mut|cursor|{
-                    if cursor.PaintDataOption().is_none()||!seen_fragments.insert(cursor.FragmentInstanceId()){return;}
-                    let source=cursor.Cursor().GetLayoutObject();
-                    let data=unsafe{cursor.PaintDataMut()};
-                    data.pre_paint_invalidation=crate::internal::boundary::layout_boundary::ExportSelectionPrePaintInvalidation(source);
-                });
-                current = object.Parent();
-            }
+        if let (Some(paint), Some(fragments)) = (&self.registry_.paint, &self.fragments) {
+            // Each pointer belongs to this tree for the current selection walk.
+            let mut live = objects.iter().filter_map(|object| unsafe { object.as_ref() });
+            paint.UpdateSelection(fragments, &mut live);
         }
     }
 
@@ -1143,7 +1128,7 @@ impl LayoutEngine {
     /// only the previous/current anchor ids; Layout retains native ownership,
     /// kCaret invalidation and targeted resident PrePaint input publication.
     pub fn InvalidateBlockCaretText(&mut self, anchors: &[u64]) {
-        let _scope = LayoutPassScope::new(&self.algorithms_, &self.objects_);
+        let _scope = LayoutPassScope::new(&self.registry_.algorithms, &self.registry_.objects);
         let Some(tree) = self.tree_.as_mut() else {
             return;
         };
@@ -1255,47 +1240,30 @@ impl LayoutEngine {
             trace.set("clean_output_reused", 1.0);
             return false;
         }
-        // Publishing the scroll property index lazily allocates FragmentData
-        // for the newly laid out fragments. Keep the heap active through
-        // publication, including when an embedder calls Layout directly.
-        let mut publication_scope = LayoutHeapScope::new();
-        publication_scope.AllowUnchangedReuse();
-        let preparation = layout_commit_engine_layout_publish::begin_layout_output(self, purpose);
-        trace.set(
-            "measurement",
-            (purpose == LayoutUpdateKind::Layout) as u8 as f64,
-        );
-        // Chromium republishes the LayoutResult owner and keeps paint-local
-        // data on FragmentData. A targeted relayout cannot splice a copied
-        // Rust fragment subtree because no such tree exists.
-        trace.set("targeted_layout", preparation.targeted_layout as u8 as f64);
-        let constraints = self.frame_state_.clone();
-        let layout_result = self.RunPaintLayoutLifecycle(
-            unsafe { &mut *preparation.root },
-            &constraints,
-            true,
-            purpose,
-        );
-        if let Some(fragments) = layout_result {
-            layout_commit_engine_layout_publish::publish_layout_output(
-                self,
-                preparation.root,
-                purpose,
-                fragments,
-            );
-            trace.set("published", 1.0);
+        // LayoutClean has no dependency on a PrePaint lease. A later upgrade
+        // uses the already settled result, including its native fragments.
+        let needs_layout = !layout_reuse_engine_output_reuse::has_current_geometry(self);
+        trace.set("targeted_layout", self.pending_subtree_layout_id_.is_some() as u8 as f64);
+        trace.set("measurement", (purpose == LayoutUpdateKind::Layout) as u8 as f64);
+        if needs_layout {
+            self.RunProvisionalLayoutWithoutPublication();
         }
-        true
+        match purpose {
+            LayoutUpdateKind::Layout => self.FinishLayoutWithoutPaintPublication(),
+            LayoutUpdateKind::Paint => {
+                if self.registry_.paint.is_none() {
+                    return self.FinishLayoutWithoutPaintPublication();
+                }
+                // A text-overflow snapshot can request one repeat pass.
+                let root = self.RootPointer();
+                if UpdateTextOverflowPostLayoutSnapshots(unsafe { &mut *root }) {
+                    self.RunProvisionalLayoutWithoutPublication();
+                }
+                self.UpdatePrePaintInputs(PrePaintInputUpdate::Document)
+            }
+        }
     }
 
-    /// Refresh Paint inputs on the resident layout result without running
-    /// layout. Blink's paint-only style path updates ObjectPaintProperties from
-    /// the existing layout geometry; transform/opacity animation samples must
-    /// not turn into a full layout solely to refresh the fragment snapshot.
-    ///
-    /// The DOM adapter may conservatively classify an update as paint-only.
-    /// The source tree is the final guard: if synchronization marked any
-    /// layout object dirty, reject this path and let the caller run Layout().
     /// Finish a measurement-only update on a settled LayoutResult without
     /// exporting fragment-local Paint data. Document::UpdateStyleAndLayoutFor
     /// Node stops at LayoutClean: geometry queries read the resident
@@ -1316,6 +1284,8 @@ impl LayoutEngine {
         if root_box.GetLayoutResults().is_empty() || root_box.GetLayoutResult(0).is_null() {
             return false;
         }
+        self.geometry_current_ = true;
+        self.pending_subtree_layout_id_ = None;
         let current = root_box.GetLayoutResult(0) as usize;
         if self.boundary_cache_.fragment_identity_result != current {
             // Keep the superseded owner alive like any invalidated result,
@@ -1323,7 +1293,6 @@ impl LayoutEngine {
             if let Some(published) = self.fragments.take() {
                 self.invalidated_fragments_ = Some(published);
             }
-            self.published_result_stale_ = true;
         }
         true
     }
@@ -1343,8 +1312,8 @@ impl LayoutEngine {
         let reuse = self.scroll_paint_index_spare_.take();
         let cached_objects = self.CachedScrollIndexObjects();
         let _pass = crate::internal::layout_pass_scope::LayoutPassScope::new(
-            &self.algorithms_,
-            &self.objects_,
+            &self.registry_.algorithms,
+            &self.registry_.objects,
         );
         let index = ScrollPaintPropertyIndex::new(
             unsafe { &mut *root },
@@ -1361,15 +1330,10 @@ impl LayoutEngine {
     /// for PrePaint; false means the caller must run layout. PrePaint then
     /// borrows the result through `GetLayoutResult`.
     pub fn UpdatePrePaintInputs(&mut self, update: PrePaintInputUpdate) -> bool {
-        match update {
-            PrePaintInputUpdate::Document => self.publish_paint_data(),
-            PrePaintInputUpdate::PendingNodes => {
-                self.refresh_targeted_paint_inputs()
-            }
-            PrePaintInputUpdate::AnimatedNodes => {
-                self.refresh_targeted_paint_data()
-            }
-        }
+        let Some(paint) = self.registry_.paint.as_ref().map(Arc::clone) else {
+            return false;
+        };
+        paint.Update(LayoutPaintPass(self), update)
     }
 
     /// Deliver the resource-observer notification for document images whose
@@ -1378,10 +1342,10 @@ impl LayoutEngine {
         &mut self,
         images: &[crate::internal::layout_input::PaintImage],
     ) -> usize {
-        let invalidated = self
-            .tree_
-            .as_mut()
-            .map_or(0, |tree| tree.InvalidateDocumentImageClients(images));
+        let (Some(paint), Some(tree)) = (&self.registry_.paint, &mut self.tree_) else {
+            return 0;
+        };
+        let invalidated = paint.InvalidateDocumentImages(tree, images);
         let mut trace =
             crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::ImageInvalidation);
         trace.set("document_image_clients", invalidated as f64);
@@ -1404,8 +1368,8 @@ impl LayoutEngine {
         previous: &[Arc<crate::fragment_tree::PaintResources>],
         current: &crate::fragment_tree::PaintResources,
     ) -> usize {
-        let _scope = LayoutPassScope::new(&self.algorithms_, &self.objects_);
-        let Some(tree) = self.tree_.as_mut() else {
+        let _scope = LayoutPassScope::new(&self.registry_.algorithms, &self.registry_.objects);
+        let (Some(paint), Some(tree)) = (&self.registry_.paint, &mut self.tree_) else {
             return 0;
         };
         let current =
@@ -1414,7 +1378,8 @@ impl LayoutEngine {
         previous
             .iter()
             .map(|previous| {
-                tree.InvalidatePaintResourceClients(
+                paint.InvalidateResources(
+                    tree,
                     &crate::internal::layout_object_builder::PaintResourceFacts::FromPaintResources(
                         previous,
                     ),
@@ -1507,7 +1472,7 @@ impl LayoutEngine {
     fn TraceLayoutEnd(&self, subtree: Option<u64>, begin: &browser_tracing::timeline::Value)
         -> browser_tracing::timeline::Value {
         use browser_tracing::timeline as tl;
-        let _scope = LayoutPassScope::new(&self.algorithms_, &self.objects_);
+        let _scope = LayoutPassScope::new(&self.registry_.algorithms, &self.registry_.objects);
         let mut roots = Vec::new();
         if let Some(tree) = self.tree_.as_ref() {
             let root = subtree.and_then(|id| tree.GetLayoutObjectForNode(id)).unwrap_or(tree.Root());
@@ -1545,13 +1510,12 @@ impl LayoutEngine {
         if purpose == LayoutUpdateKind::Paint
             && self.fragments.is_some()
             && self.invalidated_fragments_.is_none()
-            && !self.published_result_stale_
-            && self.output_kind == LayoutUpdateKind::Paint
+            && self.geometry_current_
             && self.tree_.as_ref().is_some_and(|tree| !tree.Root().NeedsLayout())
         {
             if !self.pending_paint_ids_.is_empty() || !self.pending_inline_ink_ids_.is_empty() {
                 trace.set("pending_nodes", 1.0);
-                if self.refresh_targeted_paint_inputs() {
+                if self.UpdatePrePaintInputs(PrePaintInputUpdate::PendingNodes) {
                     self.animated_paint_inputs_pending_ = false;
                     return SettledLayoutUpdate {
                         updated: true,
@@ -1561,7 +1525,7 @@ impl LayoutEngine {
                 }
             } else if std::mem::take(&mut self.animated_paint_inputs_pending_) {
                 trace.set("animated_nodes", 1.0);
-                if self.refresh_targeted_paint_data() {
+                if self.UpdatePrePaintInputs(PrePaintInputUpdate::AnimatedNodes) {
                     return SettledLayoutUpdate {
                         updated: true,
                         font_pending: false,
@@ -1576,6 +1540,16 @@ impl LayoutEngine {
             }
             return SettledLayoutUpdate {
                 updated: self.UpdateLayoutOutput(purpose),
+                font_pending: false,
+                laid_out: false,
+            };
+        }
+        if purpose == LayoutUpdateKind::Paint
+            && self.fragments.is_none()
+            && layout_reuse_engine_output_reuse::has_current_geometry(self)
+        {
+            return SettledLayoutUpdate {
+                updated: self.FinishSettledLayout(purpose),
                 font_pending: false,
                 laid_out: false,
             };
@@ -1604,7 +1578,10 @@ impl LayoutEngine {
     fn FinishSettledLayout(&mut self, purpose: LayoutUpdateKind) -> bool {
         let finished = match purpose {
             LayoutUpdateKind::Layout => self.FinishLayoutWithoutPaintPublication(),
-            LayoutUpdateKind::Paint => self.publish_paint_data(),
+            LayoutUpdateKind::Paint if self.registry_.paint.is_some() => {
+                self.UpdatePrePaintInputs(PrePaintInputUpdate::Document)
+            }
+            LayoutUpdateKind::Paint => self.FinishLayoutWithoutPaintPublication(),
         };
         if purpose == LayoutUpdateKind::Paint {
             self.animated_paint_inputs_pending_ = false;
@@ -1637,7 +1614,7 @@ impl LayoutEngine {
     /// (node.cc:2605-2614). Read the live native LayoutObject, including its
     /// current style after attachment; fragment publication is not required.
     pub fn HasEffectiveAppearance(&self, id: u64) -> bool {
-        let _scope = LayoutPassScope::new(&self.algorithms_, &self.objects_);
+        let _scope = LayoutPassScope::new(&self.registry_.algorithms, &self.registry_.objects);
         self.tree_
             .as_ref()
             .and_then(|tree| tree.OutputNode(id))
@@ -1648,7 +1625,7 @@ impl LayoutEngine {
     /// The owning engine marks its canonical subtree flag; the embedding only
     /// schedules the ordinary PrePaint/Paint lifecycle when this returns true.
     pub fn InvalidateIfHasEffectiveAppearance(&mut self, id: u64) -> bool {
-        let _scope = LayoutPassScope::new(&self.algorithms_, &self.objects_);
+        let _scope = LayoutPassScope::new(&self.registry_.algorithms, &self.registry_.objects);
         let Some(object) = self.tree_.as_mut().and_then(|tree| tree.OutputNodeMut(id)) else {
             return false;
         };
@@ -1690,118 +1667,10 @@ impl LayoutEngine {
         scroll_only: bool,
         refresh_cull_rect: bool,
     ) -> ScrollLayoutResult {
-        let mut trace = browser_tracing::span("layout", "LayoutEngine.UpdateScrollLayout");
-        trace.set("offset_only", scroll_only as u8 as f64);
-        trace.set("refresh_cull_rect", refresh_cull_rect as u8 as f64);
-        trace.set("scrolled_scrollers", self.scrolled_ids_.len() as f64);
-        // The PaintLayerScrollableArea marks become this update's targeted
-        // scroll-property refresh set.
-        let scrolled = std::mem::take(&mut self.scrolled_ids_);
-        self.pending_scroll_ids_.extend(scrolled);
-        trace.set("pending_scrolls", self.pending_scroll_ids_.len() as f64);
-        // The resident result is lent to the update for this call only (a
-        // relayout below replaces `self.fragments` while it runs) and always
-        // returned; a scroll never discards it.
-        let result = match self.fragments.take() {
-            None => ScrollLayoutResult::Refused(ScrollLayoutFallback::NoResidentResult),
-            Some(mut fragments) => {
-                let result = self.UpdateScrollLayoutOn(
-                    &mut fragments,
-                    scroll_only,
-                    refresh_cull_rect,
-                    &mut trace,
-                );
-                // The scroll update keeps (or replaces) the resident Paint result.
-                self.output_kind = LayoutUpdateKind::Paint;
-                self.invalidated_fragments_ = None;
-                self.published_result_stale_ = false;
-                self.fragments = Some(fragments);
-                result
-            }
+        let Some(paint) = self.registry_.paint.as_ref().map(Arc::clone) else {
+            return ScrollLayoutResult::Refused(ScrollLayoutFallback::NoResidentResult);
         };
-        trace.set("scroll_layout_fallback", result.FallbackTraceValue());
-        result
-    }
-
-    fn UpdateScrollLayoutOn(
-        &mut self,
-        fragments: &mut LayoutResultHandle,
-        scroll_only: bool,
-        refresh_cull_rect: bool,
-        trace: &mut browser_tracing::Span,
-    ) -> ScrollLayoutResult {
-        if self.tree_.is_none() {
-            return ScrollLayoutResult::Refused(ScrollLayoutFallback::NoLayoutTree);
-        }
-        let root = self.RootPointer();
-        let box_ptr = DynamicTo::<LayoutBox>(root);
-        if box_ptr.is_null() {
-            return ScrollLayoutResult::Refused(ScrollLayoutFallback::NoLayoutTree);
-        }
-        let before = unsafe { &*box_ptr }.GetLayoutResult(0);
-        trace.set("needs_layout", unsafe { &*root }.NeedsLayout() as u8 as f64);
-        let registry = self.Registry();
-        // LocalFrame runs snapshot post-layout state steps after reaching a
-        // clean layout.  A retained scroll has no pending layout pass, so
-        // service its resident clean tree before admitting the geometry-only
-        // path.  A changed inline-axis state marks the box/ancestors dirty and
-        // naturally falls through to the repeat-layout path below.
-        if scroll_only && !unsafe { &*root }.NeedsLayout() {
-            let invalid = UpdateTextOverflowPostLayoutSnapshots(unsafe { &mut *root });
-            trace.set("text_overflow_snapshot_invalid", invalid as u8 as f64);
-        }
-        if scroll_only && !unsafe { &*root }.NeedsLayout() && !before.is_null() {
-            let Some(refreshed) =
-                layout_fragment_retained_scroll_refresh::refresh_retained_scroll_geometry(
-                    self,
-                    root,
-                    fragments,
-                    refresh_cull_rect,
-                )
-            else {
-                return ScrollLayoutResult::Refused(ScrollLayoutFallback::CullRectRefreshRejected);
-            };
-            if let Some(indexed) = refreshed.indexed_refresh {
-                trace.set("indexed_refresh", indexed as u8 as f64);
-            } else {
-                trace.set("scroll_cull_data_refreshed", 1.0);
-            }
-            trace.set("retained_geometry", 1.0);
-            return match refreshed.update {
-                ScrollLayoutUpdate::RetainedGeometry => ScrollLayoutResult::Retained(),
-                ScrollLayoutUpdate::RefreshedLayout => {
-                    ScrollLayoutResult::Refreshed(ScrollLayoutFallback::CullRectRefresh)
-                }
-            };
-        }
-        let reason = if !scroll_only {
-            ScrollLayoutFallback::MixedInput
-        } else if unsafe { &*root }.NeedsLayout() {
-            ScrollLayoutFallback::NeedsLayout
-        } else {
-            ScrollLayoutFallback::NoRootResult
-        };
-        self.RunLayoutWithoutPublication();
-        let after = unsafe { &*box_ptr }.GetLayoutResult(0);
-        trace.set("layout_result_changed", (before != after) as u8 as f64);
-        if before != after {
-            *fragments = registry.PublishLayoutResult(
-                unsafe { &mut *root },
-                &self.frame_state_,
-                &mut self.boundary_cache_,
-            );
-        } else {
-            registry.RefreshScrollPaintProperties(unsafe { &mut *root }, fragments, false);
-        }
-        ScrollLayoutResult::Refreshed(reason)
-    }
-
-    /// Commit Blink's main-thread CullRectUpdater scroll baseline without
-    /// changing source layout geometry or republishing the fragment graph.
-    /// Page uses this both at a phased wheel boundary and as the correctness
-    /// fallback when retained Paint coverage is spent.
-    pub(crate) fn RefreshScrollCullData(&mut self, fragments: &mut LayoutResultHandle) -> bool {
-        self.refresh_scroll_cull_data(fragments)
+        paint.UpdateScroll(LayoutPaintPass(self), scroll_only, refresh_cull_rect)
     }
 
     // cpp: layoutng/layout_engine.h:24-25
@@ -1810,12 +1679,9 @@ impl LayoutEngine {
         &mut self,
         root: &mut LayoutObject,
         space: &FrameLayoutState,
-        publish: bool,
-    ) -> Option<LayoutResultHandle> {
-        let _coverage =
-            layout_geometry::shape_coverage::ShapeCoverageScope::new(self.shape_coverage_);
+    ) {
         let mut trace = browser_tracing::span("layout", "LayoutEngine.RunLayout");
-        trace.set("publish", publish as u8 as f64);
+        self.geometry_current_ = false;
         let mut heap_scope = LayoutHeapScope::new();
         let reuse_candidate = !root.NeedsLayout();
         InitStringStatics();
@@ -1834,23 +1700,8 @@ impl LayoutEngine {
         } else {
             unsafe { &*root_box }.GetLayoutResult(0)
         };
-        let missing_forms = self
-            .algorithms_
-            .forms_support
-            .intrinsic_inline_size
-            .is_none()
-            || self
-                .algorithms_
-                .forms_support
-                .intrinsic_block_size
-                .is_none();
-        let missing_float = self
-            .algorithms_
-            .float_support
-            .margin_box_inline_size
-            .is_none()
-            || self.algorithms_.float_support.position.is_none()
-            || self.algorithms_.float_support.create_shape.is_none();
+        let missing_forms = self.registry_.objects.forms.is_none();
+        let missing_float = self.registry_.algorithms.float.is_none();
 
         // These facts change with LayoutObject topology or style ownership,
         // both of which invalidate tree_facts_ at the mutation boundary. A
@@ -1858,7 +1709,7 @@ impl LayoutEngine {
         // walk the entire resident tree before every incremental layout.
         let facts = *self
             .tree_facts_
-            .get_or_insert_with(|| collect_layout_tree_facts(root, &self.objects_));
+            .get_or_insert_with(|| collect_layout_tree_facts(root, &self.registry_.objects));
         trace.set("objects", facts.object_count as f64);
         if missing_float && facts.has_floating_object {
             std::panic::panic_any(UnsupportedLayout::new(
@@ -1881,7 +1732,7 @@ impl LayoutEngine {
                 facts.contains_annotations,
             )
         };
-        let _layout_pass = LayoutPassScope::new(&self.algorithms_, &self.objects_);
+        let _layout_pass = LayoutPassScope::new(&self.registry_.algorithms, &self.registry_.objects);
         let _svg_resource_tree =
             crate::internal::layout_pass_scope::SVGResourceTreeScope::new(self.tree_.as_ref());
         let reuses_prepared_fonts = transaction.Environment().ReusesPreparedFonts();
@@ -1958,41 +1809,17 @@ impl LayoutEngine {
         // BlockNode stores the result on the LayoutBox; the tree owns its lifetime.
         // Publication uses the same font bindings and layout pass as the
         // source result, before committing the environment.
-        let fragments = if publish {
-            Some(transaction.Publish(
-                root,
-                unsafe { &*result },
-                space,
-                &mut self.boundary_cache_,
-            ))
-        } else {
-            transaction.Commit(root);
-            None
-        };
+        transaction.Commit(root);
+        // FrameSelection::DidLayout recomputes offsets against OffsetMapping,
+        // independently of whether an embedder requests paint inputs.
+        if let Some(tree) = self.tree_.as_ref() {
+            tree.EditingState().selections.layout_selection.borrow_mut().SetHasPendingSelection();
+        }
         self.shape_image_inputs_dirty_ = false;
         self.document_image_container_dirty_ = false;
         if reuse_candidate && result == previous_result {
             heap_scope.AllowUnchangedReuse();
         }
-        fragments
-    }
-
-    /// Run one Paint layout and then the source's post-layout snapshot step.
-    /// Snapshot clients are serviced at most once per lifecycle.  If the
-    /// freshly observed inline scroll state invalidates text-overflow layout,
-    /// run the one repeat pass required by LocalFrameView before publication.
-    fn RunPaintLayoutLifecycle(
-        &mut self,
-        root: &mut LayoutObject,
-        space: &FrameLayoutState,
-        publish: bool,
-        purpose: LayoutUpdateKind,
-    ) -> Option<LayoutResultHandle> {
-        let mut result = self.RunLayout(root, space, publish);
-        if purpose == LayoutUpdateKind::Paint && UpdateTextOverflowPostLayoutSnapshots(root) {
-            result = self.RunLayout(root, space, publish);
-        }
-        result
     }
 }
 

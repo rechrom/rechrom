@@ -19,7 +19,6 @@ use crate::internal::layout_box_core_services::ApplyVisibleOverflowToClipRect;
 
 use crate::internal::layout_object::{HitTestLocation, HitTestResult};
 use crate::internal::layout_object::{LayoutObject, LayoutObjectClass};
-use crate::internal::layout_pass_scope::LayoutPassScope;
 use crate::internal::layout_view::LayoutView;
 use crate::internal::mathml_paint_info::MathMLPaintInfo;
 use crate::internal::outline_geometry::OutlineOutsetExtent;
@@ -240,13 +239,10 @@ impl MutableForStyleRecalc<'_> {
         let has_overflow = scrollable_overflow
             != PhysicalRect::new(PhysicalOffset::default(), self.fragment_.Size());
         if has_overflow {
-            let field = self.fragment_.EnsureRareField(FieldId::kScrollableOverflow);
-            unsafe {
-                *field.value_.scrollable_overflow = scrollable_overflow;
-            }
+            self.fragment_.SetRareField(RareField::ScrollableOverflow(scrollable_overflow));
         } else if self.fragment_.HasScrollableOverflow() {
             let rare = self.fragment_.rare_data_mut().expect("rare data exists");
-            rare.RemoveField(FieldId::kScrollableOverflow);
+            rare.remove(FieldId::ScrollableOverflow);
         }
     }
 }
@@ -255,22 +251,15 @@ impl MutableForStyleRecalc<'_> {
 impl MutableForContainerLayout<'_> {
     // cpp: layoutng_fragment_tree/physical_box_fragment.cc:892-896
     pub fn SetMargins(&self, margins: PhysicalBoxStrut) {
-        let field = self.fragment_.EnsureRareField(FieldId::kMargins);
-        unsafe {
-            *field.value_.margins = margins;
-        }
+        self.fragment_.SetRareField(RareField::Margins(margins));
     }
 
     // cpp: layoutng_fragment_tree/physical_box_fragment.cc:898-906
     pub fn SetOffsetFromRootFragmentationContext(&self, offset: PhysicalOffset) {
-        let id = FieldId::kOffsetFromRootFragmentationContext;
-        if offset.IsZero() && self.fragment_.GetRareField(id).is_none() {
+        if offset.IsZero() && !self.fragment_.HasRareField(FieldId::OffsetFromRootFragmentationContext) {
             return;
         }
-        let field = self.fragment_.EnsureRareField(id);
-        unsafe {
-            *field.value_.offset_from_root_fragmentation_context = offset;
-        }
+        self.fragment_.SetRareField(RareField::OffsetFromRootFragmentationContext(offset));
     }
 }
 
@@ -603,13 +592,9 @@ impl PhysicalBoxFragment {
             if self.IsSvgText() {
                 let layout_object = self.GetLayoutObject();
                 debug_assert!(!layout_object.is_null());
-                let algorithms = LayoutPassScope::Algorithms();
-                let object_bounding_box = unsafe { algorithms.as_ref() }
-                    .and_then(|algorithms| algorithms.svg_support.text_object_bounding_box)
-                    .expect("source SVG text ObjectBoundingBox dispatch is not installed");
-                collector.AddRect(&PhysicalRect::EnclosingRect(&object_bounding_box(unsafe {
-                    &*layout_object
-                })));
+                let object = unsafe { &*layout_object };
+                let bounds = object.RequireSvgLayout().TextObjectBoundingBox(object);
+                collector.AddRect(&PhysicalRect::EnclosingRect(&bounds));
             } else {
                 collector.AddRect(&PhysicalRect::new(additional_offset, self.Size()));
             }
@@ -1257,43 +1242,16 @@ impl PhysicalBoxFragment {
             }
         }
 
-        let rare_fields_size = has_scrollable_overflow as u32
-            + builder.frame_set_layout_data_.is_some() as u32
-            + (!builder.mathml_paint_info_.is_null()) as u32
-            + builder.table_grid_rect_.is_some() as u32
-            + (!builder.table_collapsed_borders_.is_null()) as u32
-            + builder.table_collapsed_borders_geometry_.is_some() as u32
-            + builder.table_cell_column_index_.is_some() as u32
-            + if builder.table_section_row_offsets_.is_empty() {
-                0
-            } else {
-                2
-            }
-            + (!builder.page_name_.IsNull()) as u32
-            + borders.is_some() as u32
-            + scrollbar.is_some() as u32
-            + padding.is_some() as u32
-            + inflow_bounds.is_some() as u32
-            + builder.Style().MayHaveMargin() as u32;
-        let has_rare = rare_fields_size > 0
-            || !builder.table_column_geometries_.is_empty()
-            || !builder.reading_flow_nodes_.is_empty()
-            || !builder.gap_geometry_.is_null();
-        let rare_data = if has_rare {
-            Member::from_ptr(MakeGarbageCollected(
-                PhysicalFragmentRareData::from_builder(
-                    has_scrollable_overflow.then_some(&scrollable_overflow),
-                    borders,
-                    scrollbar,
-                    padding,
-                    inflow_bounds,
-                    builder,
-                    rare_fields_size,
-                ),
-            ))
-        } else {
-            Member::default()
-        };
+        let rare_data = PhysicalFragmentRareData::from_builder(
+            has_scrollable_overflow.then_some(scrollable_overflow),
+            borders,
+            scrollbar,
+            padding,
+            inflow_bounds,
+            builder,
+        )
+        .map(|data| Member::from_ptr(MakeGarbageCollected(data)))
+        .unwrap_or_default();
 
         base.flags_.set(
             PhysicalFragmentFlags::IS_FIELDSET_CONTAINER,
@@ -1548,12 +1506,8 @@ impl PhysicalBoxFragment {
 
     // cpp: layoutng_fragment_tree/physical_box_fragment.h:106-111
     pub fn ReadingFlowNodes(&self) -> *const GCedHeapVector<dom_node::Node> {
-        let rare = unsafe { &*self.rare_data_.get() }.Get();
-        if rare.is_null() {
-            std::ptr::null()
-        } else {
-            unsafe { &*rare }.reading_flow_nodes_.Get()
-        }
+        self.rare_data().and_then(PhysicalFragmentRareData::ReadingFlowNodes)
+            .map_or(std::ptr::null(), |member| member.Get())
     }
 
     // cpp: layoutng_fragment_tree/physical_box_fragment.h:115-118
@@ -1646,129 +1600,107 @@ impl PhysicalBoxFragment {
 
     // cpp: layoutng_fragment_tree/physical_box_fragment.h:675
     // cpp: layoutng_fragment_tree/physical_box_fragment.cc:851-857
-    fn EnsureRareField(&self, id: FieldId) -> &mut RareField {
+    fn SetRareField(&self, field: RareField) {
         if self.rare_data().is_none() {
-            let new_data = foundation::MakeGarbageCollected(PhysicalFragmentRareData::new(1));
-            unsafe {
-                *self.rare_data_.get() = Member::from_ptr(new_data);
-            }
+            let data = MakeGarbageCollected(PhysicalFragmentRareData::new(1));
+            unsafe { *self.rare_data_.get() = Member::from_ptr(data) };
         }
-        self.rare_data_mut()
-            .expect("rare data allocated")
-            .EnsureField(id)
+        self.rare_data_mut().expect("rare data allocated").set(field);
     }
 
-    // cpp: layoutng_fragment_tree/physical_box_fragment.h:668-674
-    fn GetRareField(&self, id: FieldId) -> Option<&RareField> {
-        self.rare_data().and_then(|rare| rare.GetField(id))
+    fn HasRareField(&self, id: FieldId) -> bool {
+        self.rare_data().is_some_and(|rare| rare.has(id))
     }
 
     // cpp: layoutng_fragment_tree/physical_box_fragment.h:175-232
     pub fn GetGapGeometry(&self) -> *const GapGeometry {
-        self.rare_data()
-            .map_or(std::ptr::null(), |rare| rare.gap_geometry_.Get())
+        self.rare_data().and_then(PhysicalFragmentRareData::GapGeometry)
+            .map_or(std::ptr::null(), |member| member.Get())
     }
 
     pub fn TableGridRect(&self) -> LogicalRect {
-        let field = self
-            .GetRareField(FieldId::kTableGridRect)
-            .expect("missing table grid rect");
-        unsafe { *field.value_.table_grid_rect }
+        *self.rare_data().and_then(PhysicalFragmentRareData::TableGridRect)
+            .expect("missing table grid rect")
     }
 
     pub fn TableColumnGeometries(&self) -> *const GCedTableColumnGeometries {
-        self.rare_data()
-            .map_or(std::ptr::null(), |rare| rare.table_column_geometries_.Get())
+        self.rare_data().and_then(PhysicalFragmentRareData::TableColumnGeometries)
+            .map_or(std::ptr::null(), |member| member.Get())
     }
 
     pub fn TableCollapsedBorders(&self) -> *const TableBorders {
-        self.rare_data()
-            .map_or(std::ptr::null(), |rare| rare.table_collapsed_borders_.Get())
+        self.rare_data().and_then(PhysicalFragmentRareData::TableCollapsedBorders)
+            .map_or(std::ptr::null(), |member| member.Get())
     }
 
     pub fn TableCollapsedBordersGeometry(&self) -> *const CollapsedTableBordersGeometry {
-        self.GetRareField(FieldId::kTableCollapsedBordersGeometry)
-            .and_then(|field| unsafe { field.value_.table_collapsed_borders_geometry.as_ref() })
+        self.rare_data().and_then(PhysicalFragmentRareData::TableCollapsedBordersGeometry)
             .map_or(std::ptr::null(), |value| &**value as *const _)
     }
 
     pub fn TableCellColumnIndex(&self) -> u32 {
-        let field = self
-            .GetRareField(FieldId::kTableCellColumnIndex)
-            .expect("missing table column index");
-        unsafe { *field.value_.table_cell_column_index }
+        *self.rare_data().and_then(PhysicalFragmentRareData::TableCellColumnIndex)
+            .expect("missing table column index")
     }
 
     pub fn TableSectionStartRowIndex(&self) -> Option<u32> {
         debug_assert!(self.IsTableSection());
-        self.GetRareField(FieldId::kTableSectionStartRowIndex)
-            .map(|field| unsafe { *field.value_.table_section_start_row_index })
+        self.rare_data().and_then(PhysicalFragmentRareData::TableSectionRows)
+            .map(|rows| rows.0)
     }
 
     pub fn TableSectionRowOffsets(&self) -> Option<&[LayoutUnit]> {
         debug_assert!(self.IsTableSection());
-        self.GetRareField(FieldId::kTableSectionRowOffsets)
-            .map(|field| unsafe { field.value_.table_section_row_offsets.as_slice() })
+        self.rare_data().and_then(PhysicalFragmentRareData::TableSectionRows)
+            .map(|rows| rows.1.as_slice())
     }
 
     pub fn PropagatedPageName(&self) -> AtomicString {
-        self.GetRareField(FieldId::kPageName)
-            .map_or_else(AtomicString::default, |field| unsafe {
-                (*field.value_.page_name).clone()
-            })
+        self.rare_data().and_then(PhysicalFragmentRareData::PageName).cloned().unwrap_or_default()
     }
 
     // cpp: layoutng_fragment_tree/physical_box_fragment.h:234-318
     pub fn ScrollableOverflow(&self) -> PhysicalRect {
-        self.GetRareField(FieldId::kScrollableOverflow).map_or_else(
-            || PhysicalRect::new(PhysicalOffset::default(), self.Size()),
-            |field| unsafe { *field.value_.scrollable_overflow },
-        )
+        self.rare_data().and_then(PhysicalFragmentRareData::ScrollableOverflow)
+            .copied()
+            .unwrap_or_else(|| PhysicalRect::new(PhysicalOffset::default(), self.Size()))
     }
 
     pub fn HasScrollableOverflow(&self) -> bool {
-        self.GetRareField(FieldId::kScrollableOverflow).is_some()
+        self.HasRareField(FieldId::ScrollableOverflow)
     }
 
     pub fn HasBorders(&self) -> bool {
-        self.GetRareField(FieldId::kBorders).is_some()
+        self.HasRareField(FieldId::Borders)
     }
     pub fn HasScrollbar(&self) -> bool {
-        self.GetRareField(FieldId::kScrollbar).is_some()
+        self.HasRareField(FieldId::Scrollbar)
     }
     pub fn HasPadding(&self) -> bool {
-        self.GetRareField(FieldId::kPadding).is_some()
+        self.HasRareField(FieldId::Padding)
     }
     pub fn HasInflowBounds(&self) -> bool {
-        self.GetRareField(FieldId::kInflowBounds).is_some()
+        self.HasRareField(FieldId::InflowBounds)
     }
 
     pub fn Borders(&self) -> PhysicalBoxStrut {
-        self.GetRareField(FieldId::kBorders)
-            .map_or_else(PhysicalBoxStrut::default, |field| unsafe {
-                *field.value_.borders
-            })
+        self.rare_data().and_then(PhysicalFragmentRareData::Borders)
+            .copied().unwrap_or_default()
     }
 
     pub fn Scrollbar(&self) -> PhysicalBoxStrut {
-        self.GetRareField(FieldId::kScrollbar)
-            .map_or_else(PhysicalBoxStrut::default, |field| unsafe {
-                *field.value_.scrollbar
-            })
+        self.rare_data().and_then(PhysicalFragmentRareData::Scrollbar)
+            .copied().unwrap_or_default()
     }
 
     pub fn Padding(&self) -> PhysicalBoxStrut {
-        self.GetRareField(FieldId::kPadding)
-            .map_or_else(PhysicalBoxStrut::default, |field| unsafe {
-                *field.value_.padding
-            })
+        self.rare_data().and_then(PhysicalFragmentRareData::Padding)
+            .copied().unwrap_or_default()
     }
 
     pub fn Margins(&self) -> PhysicalBoxStrut {
-        self.GetRareField(FieldId::kMargins)
-            .map_or_else(PhysicalBoxStrut::default, |field| unsafe {
-                *field.value_.margins
-            })
+        self.rare_data().and_then(PhysicalFragmentRareData::Margins)
+            .copied().unwrap_or_default()
     }
 
     pub fn ContentOffset(&self) -> PhysicalOffset {
@@ -1864,15 +1796,12 @@ impl PhysicalBoxFragment {
     }
 
     pub fn InflowBounds(&self) -> Option<PhysicalRect> {
-        self.GetRareField(FieldId::kInflowBounds)
-            .map(|field| unsafe { *field.value_.inflow_bounds })
+        self.rare_data().and_then(PhysicalFragmentRareData::InflowBounds).copied()
     }
 
     pub fn OffsetFromRootFragmentationContext(&self) -> PhysicalOffset {
-        self.GetRareField(FieldId::kOffsetFromRootFragmentationContext)
-            .map_or_else(PhysicalOffset::default, |field| unsafe {
-                *field.value_.offset_from_root_fragmentation_context
-            })
+        self.rare_data().and_then(PhysicalFragmentRareData::OffsetFromRootFragmentationContext)
+            .copied().unwrap_or_default()
     }
 
     // cpp: layoutng_fragment_tree/physical_box_fragment.h:497
@@ -1981,27 +1910,18 @@ impl PhysicalBoxFragment {
 
     // cpp: layoutng_fragment_tree/physical_box_fragment.h:471-483
     pub fn GetFrameSetLayoutData(&self) -> *const FrameSetLayoutData {
-        self.GetRareField(FieldId::kFrameSetLayoutData)
-            .and_then(|field| unsafe { field.value_.frame_set_layout_data.as_ref() })
+        self.rare_data().and_then(PhysicalFragmentRareData::FrameSet)
             .map_or(std::ptr::null(), |value| &**value as *const _)
     }
 
     pub fn HasExtraMathMLPainting(&self) -> bool {
-        if self.IsMathMLFraction() {
-            return true;
-        }
-        self.rare_data()
-            .is_some_and(|rare| !rare.mathml_paint_info_.Get().is_null())
+        self.IsMathMLFraction() || self.HasRareField(FieldId::MathMLPaintInfo)
     }
 
     pub fn GetMathMLPaintInfo(&self) -> &MathMLPaintInfo {
-        unsafe {
-            &*self
-                .rare_data()
-                .expect("missing rare data")
-                .mathml_paint_info_
-                .Get()
-        }
+        let info = self.rare_data().and_then(PhysicalFragmentRareData::MathMLPaintInfo)
+            .expect("missing MathML paint info");
+        unsafe { &*info.Get() }
     }
 
     // cpp: layoutng_fragment_tree/physical_box_fragment.h:94

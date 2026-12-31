@@ -355,7 +355,7 @@ impl LayoutEngine {
         root_geometry: &mut Option<RootGeometry>,
         cache: &mut CachedRects,
     ) -> Result<IntersectionGeometry, Required> {
-        let _scope = LayoutPassScope::new(&self.algorithms_, &self.objects_);
+        let _scope = LayoutPassScope::new(&self.registry_.algorithms, &self.registry_.objects);
         let mut result = IntersectionGeometry {
             should_report_root_bounds: flags & F::REPORT_ROOT_BOUNDS != 0,
             ..Default::default()

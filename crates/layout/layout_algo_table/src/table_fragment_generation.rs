@@ -647,8 +647,8 @@ impl TableLayoutAlgorithm {
             .is_some_and(|dom| dom.IsMathMLElement() && dom.LocalName() == "mtable");
         if is_math_table {
             let algorithms = LayoutPassScope::Algorithms();
-            let callback = unsafe { algorithms.as_ref() }
-                .and_then(|a| a.mathml_support.table_baseline)
+            let math = unsafe { algorithms.as_ref() }
+                .and_then(|a| a.mathml.as_deref())
                 .unwrap_or_else(|| {
                     std::panic::panic_any(UnsupportedLayout::new(
                         "MathML table layout requires the MathML package",
@@ -656,7 +656,7 @@ impl TableLayoutAlgorithm {
                 });
             self.base
                 .container_builder_
-                .SetBaselines(callback(style, offset));
+                .SetBaselines(math.TableBaseline(style, offset));
         } else {
             if let Some(baseline) = first_baseline {
                 self.base.container_builder_.SetFirstBaseline(baseline);

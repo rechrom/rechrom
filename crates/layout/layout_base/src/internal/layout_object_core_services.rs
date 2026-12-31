@@ -16,7 +16,6 @@ use super::layout_object::{
     ApplyStyleChanges, LayoutObject, RecalcScrollableOverflowResult, StyleChangeContext,
 };
 use super::layout_pass_scope::LayoutObjectFactoryScope;
-use super::layout_pass_scope::LayoutPassScope;
 use super::layout_text::LayoutText;
 use super::map_coordinates_flags::MapCoordinatesFlags;
 use super::svg_layout_info::{SVGLayoutInfo, SVGLayoutResult};

@@ -224,31 +224,59 @@ impl LayoutResultRareFlags {
     }
 }
 
+// The box algorithm hands its own result to LayoutResult exactly once.
+// These payloads belong to different formatting contexts. Keep general
+// fragmentation, exclusion and line metrics independent of that choice.
+#[derive(Clone, Default)]
+pub(super) enum LayoutAlgorithmData {
+    #[default]
+    None,
+    Table { column_count: u32 },
+    Grid(Member<GridLayoutData>),
+    Flex(Member<DevtoolsFlexInfo>),
+    Math { italic_correction: LayoutUnit },
+    Custom(ScopedRefPtr<SerializedScriptValue>),
+}
+
+impl LayoutAlgorithmData {
+    pub(super) fn grid_data(&self) -> *const GridLayoutData {
+        match self {
+            Self::Grid(data) => data.Get(),
+            _ => std::ptr::null(),
+        }
+    }
+
+    fn trace(&self, visitor: &mut Visitor) {
+        match self {
+            Self::Grid(data) => visitor.Trace(data),
+            Self::Flex(data) => visitor.Trace(data),
+            Self::None | Self::Table { .. } | Self::Math { .. } | Self::Custom(_) => {}
+        }
+    }
+}
+
 // The C++ rare-data object is GC-allocated only when a field needs it.
 // cpp: layoutng_fragment_tree/layout_result.h:608-609
 // cpp: layoutng_fragment_tree/layout_result.h:717-763
 #[allow(non_snake_case)]
+#[derive(Clone)]
 pub struct LayoutResultRareData {
+    algorithm: LayoutAlgorithmData,
     pub early_break: Member<EarlyBreak>,
     pub column_spanner_path: Member<ColumnSpannerPath>,
-    pub grid_layout_data: Member<GridLayoutData>,
     pub end_margin_strut: MarginStrut,
     pub tallest_unbreakable_block_size: LayoutUnit,
     pub minimal_space_shortage: LayoutUnit,
     pub block_size_for_fragmentation: LayoutUnit,
     pub exclusion_space: ExclusionSpace,
-    pub custom_layout_data: ScopedRefPtr<SerializedScriptValue>,
     pub annotation_overflow: LayoutUnit,
     pub block_end_annotation_space: LayoutUnit,
     pub lines_until_clamp: i32,
     pub line_clamp_after_layout_object: WeakMember<LayoutObject>,
     pub display_locks_affected_by_anchors: Member<DisplayLockElementSet>,
-    pub flex_layout_data_: Member<DevtoolsFlexInfo>,
     pub clearance_after_line_: LayoutUnit,
     pub trim_block_end_by_: LayoutUnit,
     pub annotation_block_offset_adjustment_: LayoutUnit,
-    pub math_italic_correction_: LayoutUnit,
-    pub table_column_count_: u32,
     line_box_bfc_block_offset: LayoutUnit,
     non_overflowing_scroll_ranges: Member<GCedHeapVector<NonOverflowingScrollRange>>,
     oof_positioned_offset: LogicalOffset,
@@ -260,64 +288,26 @@ impl Default for LayoutResultRareData {
     // cpp: layoutng_fragment_tree/layout_result.cc:289-291
     fn default() -> Self {
         Self {
+            algorithm: LayoutAlgorithmData::None,
             early_break: Member::default(),
             column_spanner_path: Member::default(),
-            grid_layout_data: Member::default(),
             end_margin_strut: MarginStrut::default(),
             tallest_unbreakable_block_size: LayoutUnit::default(),
             minimal_space_shortage: kIndefiniteSize,
             block_size_for_fragmentation: kIndefiniteSize,
             exclusion_space: ExclusionSpace::default(),
-            custom_layout_data: ScopedRefPtr::default(),
             annotation_overflow: LayoutUnit::default(),
             block_end_annotation_space: LayoutUnit::default(),
             lines_until_clamp: 0,
             line_clamp_after_layout_object: WeakMember::default(),
             display_locks_affected_by_anchors: Member::default(),
-            flex_layout_data_: Member::default(),
             clearance_after_line_: LayoutUnit::Min(),
             trim_block_end_by_: LayoutUnit::Min(),
             annotation_block_offset_adjustment_: LayoutUnit::default(),
-            math_italic_correction_: LayoutUnit::default(),
-            table_column_count_: 0,
             line_box_bfc_block_offset: LayoutUnit::default(),
             non_overflowing_scroll_ranges: Member::default(),
             oof_positioned_offset: LogicalOffset::default(),
             bit_field: LayoutResultRareFlags::default(),
-        }
-    }
-}
-
-impl Clone for LayoutResultRareData {
-    // C++ explicitly default-copies RareData, including its GC handles and
-    // concurrently readable flag word.
-    // cpp: layoutng_fragment_tree/layout_result.cc:290
-    fn clone(&self) -> Self {
-        Self {
-            early_break: self.early_break.clone(),
-            column_spanner_path: self.column_spanner_path.clone(),
-            grid_layout_data: self.grid_layout_data.clone(),
-            end_margin_strut: self.end_margin_strut.clone(),
-            tallest_unbreakable_block_size: self.tallest_unbreakable_block_size,
-            minimal_space_shortage: self.minimal_space_shortage,
-            block_size_for_fragmentation: self.block_size_for_fragmentation,
-            exclusion_space: self.exclusion_space.clone(),
-            custom_layout_data: self.custom_layout_data.clone(),
-            annotation_overflow: self.annotation_overflow,
-            block_end_annotation_space: self.block_end_annotation_space,
-            lines_until_clamp: self.lines_until_clamp,
-            line_clamp_after_layout_object: self.line_clamp_after_layout_object.clone(),
-            display_locks_affected_by_anchors: self.display_locks_affected_by_anchors.clone(),
-            flex_layout_data_: self.flex_layout_data_.clone(),
-            clearance_after_line_: self.clearance_after_line_,
-            trim_block_end_by_: self.trim_block_end_by_,
-            annotation_block_offset_adjustment_: self.annotation_block_offset_adjustment_,
-            math_italic_correction_: self.math_italic_correction_,
-            table_column_count_: self.table_column_count_,
-            line_box_bfc_block_offset: self.line_box_bfc_block_offset,
-            non_overflowing_scroll_ranges: self.non_overflowing_scroll_ranges.clone(),
-            oof_positioned_offset: self.oof_positioned_offset,
-            bit_field: self.bit_field.clone(),
         }
     }
 }
@@ -381,11 +371,10 @@ impl LayoutResultRareData {
         visitor.Trace(&self.early_break);
         visitor.Trace(&self.non_overflowing_scroll_ranges);
         visitor.Trace(&self.column_spanner_path);
-        visitor.Trace(&self.grid_layout_data);
+        self.algorithm.trace(visitor);
         visitor.Trace(&self.exclusion_space);
         visitor.Trace(&self.line_clamp_after_layout_object);
         visitor.Trace(&self.display_locks_affected_by_anchors);
-        visitor.Trace(&self.flex_layout_data_);
     }
 }
 
@@ -596,9 +585,8 @@ impl LayoutResult {
         );
         result.bitfields_.set(bits);
         result.intrinsic_block_size_ = builder.intrinsic_block_size_;
-        if !builder.custom_layout_data_.get().is_null() {
-            result.EnsureRareData().custom_layout_data =
-                std::mem::take(&mut builder.custom_layout_data_);
+        if !matches!(builder.algorithm_data_, LayoutAlgorithmData::None) {
+            result.EnsureRareData().algorithm = std::mem::take(&mut builder.algorithm_data_);
         }
         if builder.annotation_overflow_ != LayoutUnit::default() {
             result.EnsureRareData().annotation_overflow = builder.annotation_overflow_;
@@ -646,20 +634,6 @@ impl LayoutResult {
                 builder.previous_break_after_ as u32,
             );
             result.bitfields_.set(bits);
-        }
-        if let Some(count) = builder.table_column_count_ {
-            result.EnsureRareData().table_column_count_ = count;
-        }
-        if builder.math_italic_correction_ != LayoutUnit::default() {
-            result.EnsureRareData().math_italic_correction_ = builder.math_italic_correction_;
-        }
-        if !builder.grid_layout_data_.is_null() {
-            result.EnsureRareData().grid_layout_data =
-                Member::from_ptr(builder.grid_layout_data_ as *mut _);
-        }
-        if !builder.flex_layout_data_.is_null() {
-            result.EnsureRareData().flex_layout_data_ =
-                Member::from_ptr(builder.flex_layout_data_ as *mut _);
         }
         result
     }
@@ -1156,30 +1130,41 @@ impl LayoutResult {
         .expect("stored break appeal must be valid")
     }
 
+    fn algorithm_data(&self) -> &LayoutAlgorithmData {
+        self.rare().map_or(&LayoutAlgorithmData::None, |rare| &rare.algorithm)
+    }
+
     // cpp: layoutng_fragment_tree/layout_result.h:390-408
     pub fn CustomLayoutData(&self) -> *mut SerializedScriptValue {
-        self.rare().map_or(std::ptr::null_mut(), |rare| {
-            rare.custom_layout_data.get() as *mut SerializedScriptValue
-        })
+        match self.algorithm_data() {
+            LayoutAlgorithmData::Custom(data) => data.get() as *mut SerializedScriptValue,
+            _ => std::ptr::null_mut(),
+        }
     }
 
     pub fn TableColumnCount(&self) -> u32 {
-        self.rare().map_or(0, |rare| rare.table_column_count_)
+        match self.algorithm_data() {
+            LayoutAlgorithmData::Table { column_count } => *column_count,
+            _ => 0,
+        }
     }
 
     pub fn GetGridLayoutData(&self) -> *const GridLayoutData {
-        self.rare()
-            .map_or(std::ptr::null(), |rare| rare.grid_layout_data.Get())
+        self.algorithm_data().grid_data()
     }
 
     pub fn FlexLayoutData(&self) -> *const DevtoolsFlexInfo {
-        self.rare()
-            .map_or(std::ptr::null(), |rare| rare.flex_layout_data_.Get())
+        match self.algorithm_data() {
+            LayoutAlgorithmData::Flex(data) => data.Get(),
+            _ => std::ptr::null(),
+        }
     }
 
     pub fn MathItalicCorrection(&self) -> LayoutUnit {
-        self.rare()
-            .map_or(LayoutUnit::default(), |rare| rare.math_italic_correction_)
+        match self.algorithm_data() {
+            LayoutAlgorithmData::Math { italic_correction } => *italic_correction,
+            _ => LayoutUnit::default(),
+        }
     }
 
     // cpp: layoutng_fragment_tree/layout_result.h:410-420

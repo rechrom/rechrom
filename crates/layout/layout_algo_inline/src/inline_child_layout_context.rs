@@ -3,19 +3,24 @@
 
 use std::ops::{Deref, DerefMut};
 
-use foundation::{HeapVector, LayoutUnit, MakeGarbageCollectedDefault, Member};
 use crate::box_fragment_builder::BoxFragmentBuilder;
 use crate::break_token::BreakToken;
 use crate::fragment_items_builder::FragmentItemsBuilder;
 use crate::inline_break_token::InlineBreakToken;
 use crate::logical_line_item::LogicalLineItems;
+use foundation::{HeapVector, LayoutUnit, MakeGarbageCollectedDefault, Member};
 use layout_base::internal::inline_item::InlineItems;
 use layout_base::internal::inline_node::InlineNode;
 
 use crate::inline_box_state::InlineLayoutStateStack;
 use crate::line_info::LineInfo;
+use crate::score_line_break_context::{kMaxLinesForBalance, kMaxLinesForOptimal};
 use crate::score_line_break_context::{ScoreLineBreakContext, ScoreLineBreakContextOf};
 use crate::text_fit_utils::ParagraphScale;
+use layout_base::internal::layout_algorithm_set::IInlineContainer;
+use layout_base::layout_result::LayoutResult;
+use layout_style::css::white_space::ShouldWrapLineGreedy;
+use style_values::TextWrapStyle;
 
 // cpp: layoutng_inline/inline_child_layout_context.cc:40-45
 fn IsBlockFragmented(fragment_builder: &BoxFragmentBuilder) -> bool {
@@ -24,7 +29,10 @@ fn IsBlockFragmented(fragment_builder: &BoxFragmentBuilder) -> bool {
 }
 
 // cpp: layoutng_inline/inline_child_layout_context.h:29-135
+#[repr(C)]
 pub struct InlineChildLayoutContext {
+    // Keep the block-visible prefix at offset zero in both stack contexts.
+    shared: layout_base::internal::layout_algorithm_set::InlineChildLayoutContext,
     container_builder_: *mut BoxFragmentBuilder,
     items_builder_: FragmentItemsBuilder,
     line_info_: *mut LineInfo,
@@ -33,21 +41,9 @@ pub struct InlineChildLayoutContext {
     box_states_: Option<InlineLayoutStateStack>,
     items_: *const InlineItems,
     item_index_: u32,
-    parallel_flow_break_tokens_: HeapVector<Member<BreakToken>>,
     balanced_available_width_: Option<LayoutUnit>,
     minimum_scale_: ParagraphScale,
     is_measuring_scale_: bool,
-}
-
-// layoutng's declaration-only context is passed as this inline-owned context
-// by the algorithm callbacks. The cast preserves the source pointer identity.
-// Installed as `InlineLayoutSupport::parallel_flow_break_tokens` by
-// `registration::Register`; this is the only definition.
-// cpp: layoutng_inline/inline_child_layout_context.h:64-66
-pub fn InlineChildLayoutContextParallelFlowBreakTokens<'a>(
-    context: &'a layout_base::internal::algorithm_forward::InlineChildLayoutContext,
-) -> &'a HeapVector<Member<BreakToken>> {
-    unsafe { &*(context as *const _ as *const InlineChildLayoutContext) }.ParallelFlowBreakTokens()
 }
 
 #[allow(non_snake_case)]
@@ -68,7 +64,7 @@ impl InlineChildLayoutContext {
             box_states_: None,
             items_: std::ptr::null(),
             item_index_: 0,
-            parallel_flow_break_tokens_: HeapVector::default(),
+            shared: Default::default(),
             balanced_available_width_: None,
             minimum_scale_: ParagraphScale::default(),
             is_measuring_scale_: false,
@@ -152,15 +148,16 @@ impl InlineChildLayoutContext {
         self.item_index_ = item_index;
     }
     pub fn ParallelFlowBreakTokens(&self) -> &HeapVector<Member<BreakToken>> {
-        &self.parallel_flow_break_tokens_
+        &self.shared.parallel_flow_break_tokens
     }
 
     // cpp: layoutng_inline/inline_child_layout_context.cc:86-94
     pub fn ClearParallelFlowBreakTokens(&mut self) {
-        self.parallel_flow_break_tokens_.Shrink(0);
+        self.shared.parallel_flow_break_tokens.Shrink(0);
     }
     pub fn PropagateParallelFlowBreakToken(&mut self, token: *const BreakToken) {
-        self.parallel_flow_break_tokens_
+        self.shared
+            .parallel_flow_break_tokens
             .push_back(Member::from_ptr(token as *mut BreakToken));
     }
 
@@ -194,11 +191,11 @@ impl InlineChildLayoutContext {
 impl Drop for InlineChildLayoutContext {
     fn drop(&mut self) {
         unsafe { &mut *self.container_builder_ }.SetItemsBuilder(std::ptr::null_mut());
-        self.parallel_flow_break_tokens_.clear();
+        self.shared.parallel_flow_break_tokens.clear();
     }
 }
 
-// The wrappers' first field is the base so block_inline_layout's source-like
+// The wrappers' first field is the base so the paragraph layout's
 // pointer conversion has the same address. Deref gives both derived classes
 // the base public interface without copying the context.
 // cpp: layoutng_inline/inline_child_layout_context.h:137-150
@@ -277,4 +274,42 @@ impl<const MAX_LINES: usize> DerefMut for OptimalInlineChildLayoutContext<MAX_LI
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.base
     }
+}
+
+// cpp: layoutng_block/block_inline_layout.cc:107-142
+// Only the inline package knows the stack storage and line breaker types.
+// Bind self-pointers in the final stack slot, then lend it for this call.
+#[inline(never)]
+pub(crate) fn LayoutParagraph(
+    container: &mut dyn IInlineContainer,
+    node: &InlineNode,
+    scale: Option<&ParagraphScale>,
+) -> *const LayoutResult {
+    let wrap = node.Style().GetTextWrapStyle();
+    match wrap {
+        TextWrapStyle::kPretty if !node.IsScoreLineBreakDisabled() => {
+            return LayoutOptimal::<{ kMaxLinesForOptimal as usize }>(container, node, scale)
+        }
+        TextWrapStyle::kBalance if !node.IsScoreLineBreakDisabled() => {
+            return LayoutOptimal::<{ kMaxLinesForBalance as usize }>(container, node, scale)
+        }
+        TextWrapStyle::kPretty | TextWrapStyle::kBalance => {}
+        _ => debug_assert!(ShouldWrapLineGreedy(wrap)),
+    }
+    let mut context = SimpleInlineChildLayoutContext::new(node, container.Builder());
+    context.BindStorage();
+    context.EnableMeasuringModeIfNecessary(scale);
+    container.LayoutLines(std::ptr::from_mut(&mut context).cast())
+}
+
+#[inline(never)]
+fn LayoutOptimal<const MAX_LINES: usize>(
+    container: &mut dyn IInlineContainer,
+    node: &InlineNode,
+    scale: Option<&ParagraphScale>,
+) -> *const LayoutResult {
+    let mut context = OptimalInlineChildLayoutContext::<MAX_LINES>::new(node, container.Builder());
+    context.BindStorage();
+    context.EnableMeasuringModeIfNecessary(scale);
+    container.LayoutLines(std::ptr::from_mut(&mut context).cast())
 }

@@ -17,7 +17,6 @@ pub(super) fn install_layout_result_paint_state(
     root: &mut LayoutObject,
     result: &LayoutResult,
     space: &FrameLayoutState,
-    purpose: LayoutUpdateKind,
     cache: &mut LayoutBoundaryCache,
 ) -> LayoutResultHandle {
     let mut trace = crate::layout_commit::fragment_trace::span(
@@ -72,7 +71,6 @@ pub(super) fn install_layout_result_paint_state(
     // every node. Each lease keeps its own result, so the previous result's
     // fragments stay alive until PrePaint has moved to the new lease.
     let reused_paint_state = result_changed
-        && purpose == LayoutUpdateKind::Paint
         && cache.fragment_paint_state.as_ref().is_some_and(|previous| {
             let (fallback, pinned) = previous.PrivateSidecarCounts();
             trace.set("previous_fallback_sidecars", fallback as f64);
@@ -89,7 +87,7 @@ pub(super) fn install_layout_result_paint_state(
         let state = new_paint_state(result);
         if let Some(previous) = &cache.fragment_paint_state {
             trace.set("previous_paint_state_refs", Arc::strong_count(previous) as f64);
-            if purpose == LayoutUpdateKind::Paint {
+            {
                 let _phase = crate::layout_commit::fragment_trace::span(
                     crate::layout_commit::fragment_trace::TracePhase::InheritPaintState,
                 );
@@ -154,27 +152,10 @@ pub(super) fn install_layout_result_paint_state(
         crate::layout_commit::fragment_trace::TracePhase::BuildPaintResources,
     );
     let resources = Arc::new(PaintResources {
-        font_outlines: if purpose == LayoutUpdateKind::Paint {
-            space.font_components.outlines.clone()
-        } else {
-            None
-        },
-        fonts: if purpose == LayoutUpdateKind::Paint {
-            space.fonts.clone()
-        } else {
-            Vec::new().into()
-        },
-        // Shared catalogs: publication takes a reference, never a copy.
-        images: if purpose == LayoutUpdateKind::Paint {
-            Arc::clone(&space.images)
-        } else {
-            Default::default()
-        },
-        canvases: if purpose == LayoutUpdateKind::Paint {
-            Arc::clone(&space.canvases)
-        } else {
-            Default::default()
-        },
+        font_outlines: space.font_components.outlines.clone(),
+        fonts: space.fonts.clone(),
+        images: Arc::clone(&space.images),
+        canvases: Arc::clone(&space.canvases),
         device_pixel_ratio: space.device_pixel_ratio,
         preferred_color_scheme: space.preferred_color_scheme,
         layout_zoom_factor: space.layout_zoom_factor,
@@ -186,7 +167,7 @@ pub(super) fn install_layout_result_paint_state(
     drop(resources_phase);
     let handle =
         unsafe { LayoutResultHandle::FromLayoutResultWithPaintState(result, paint_state.clone()) };
-    if purpose == LayoutUpdateKind::Paint {
+    {
         // Source: core/frame/local_frame_view.cc:3034 and
         // core/paint/paint_layer.cc:386-514. Chromium updates descendant
         // aggregates once from the root PaintLayer before PrePaint consumes

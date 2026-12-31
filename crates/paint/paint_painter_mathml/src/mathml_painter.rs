@@ -14,8 +14,8 @@ use std::cell::RefCell;
 
 use foundation::{LayoutUnit, To};
 use layout::result::{
-    MathMLAxisHeight, MathMLFractionLineThickness, MathMLOperatorGlyphRuns, MathMLPaintInfo,
-    MathMLRadicalVerticalGapAndRuleThickness, PhysicalBoxFragment,
+    MathMLOperatorGlyphRuns, MathMLPaintInfo,
+    PhysicalBoxFragment,
 };
 use layout_style::style::computed_style::ComputedStyle;
 use layout_style_paint::style_paint_values::ColorValue;
@@ -187,11 +187,11 @@ impl<'n, 'f, 'c, 'o> MathMLPainter<'n, 'f, 'c, 'o> {
         let box_fragment = self.BoxFragment();
         let style = self.Style();
         debug_assert!(style.IsHorizontalWritingMode());
-        let line_thickness = MathMLFractionLineThickness(style);
+        let line_thickness = box_fragment.MathMLFractionLineThickness();
         if line_thickness == LayoutUnit::default() {
             return;
         }
-        let axis_height = MathMLAxisHeight(style);
+        let axis_height = box_fragment.MathMLAxisHeight();
         let Some(baseline) = box_fragment.FirstBaseline() else {
             return;
         };
@@ -325,7 +325,7 @@ impl<'n, 'f, 'c, 'o> MathMLPainter<'n, 'f, 'c, 'o> {
             .and_then(|object| object.GetNode())
             .is_some_and(|node| node.IsMathMLElement() && node.LocalName() == "mroot");
         let (vertical_gap, rule_thickness) =
-            MathMLRadicalVerticalGapAndRuleThickness(style, has_index);
+            box_fragment.MathMLRadicalVerticalGapAndRuleThickness(has_index);
         let radical_base_ascent =
             base_child_ascent + Px(parameters.radical_base_margins.inline_start);
         let block_offset = Px(box_fragment

@@ -42,7 +42,7 @@ pub(super) fn execute_pending_sticky_updates_for_clean_layout(engine: &LayoutEng
         crate::layout_commit::fragment_trace::TracePhase::UpdateStickyOffsets,
     );
     let mut heap = LayoutHeapScope::new();
-    let _pass = LayoutPassScope::new(&engine.algorithms_, &engine.objects_);
+    let _pass = LayoutPassScope::new(&engine.registry_.algorithms, &engine.registry_.objects);
     view.ExecutePendingStickyUpdates();
     heap.DeferCollection();
 }

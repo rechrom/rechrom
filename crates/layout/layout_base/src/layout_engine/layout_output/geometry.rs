@@ -31,7 +31,7 @@ impl LayoutGeometry for LayoutEngine {
         self.tree_.as_ref()
     }
     fn LayoutTables(&self) -> (&LayoutAlgorithmSet, &LayoutObjectFactorySet) {
-        (&self.algorithms_, &self.objects_)
+        (&self.registry_.algorithms, &self.registry_.objects)
     }
     fn LayoutZoomFactor(&self) -> f64 {
         LayoutEngine::LayoutZoomFactor(self)
@@ -46,18 +46,21 @@ impl LayoutGeometry for LayoutEngine {
         &self,
         node: u64,
     ) -> crate::engine::scroll::wheel_scrollable_traversal::NativeWheelScrollableAreaTraversal {
-        LayoutEngine::WheelScrollableAreaTraversal(self, node)
+        self.ScrollEngine().map_or_else(crate::engine::scroll::wheel_scrollable_traversal::NativeWheelScrollableAreaTraversal::Empty, |(engine, pass)| engine.WheelScrollableAreaTraversal(pass, node))
     }
     fn TextControlValueWithHardLineBreaks(&self, node: u64) -> Option<std::rc::Rc<[u16]>> {
-        LayoutEngine::TextControlValueWithHardLineBreaks(self, node)
+        let (engine, pass) = self.SelectionEngine()?;
+        engine.TextControlValueWithHardLineBreaks(pass, node)
     }
     fn BlockZoomBoundsForNode(&self, node: u64) -> Option<(bool, gfx::Rect)> {
-        crate::engine::scroll::page_scale_geometry::BlockZoomBoundsForNode(self, node)
+        let (engine, pass) = self.ScrollEngine()?;
+        engine.BlockZoomBoundsForNode(pass, node)
     }
     fn PageScaleGeometry(
         &self,
     ) -> Option<crate::engine::scroll::page_scale_geometry::NativePageScaleGeometry> {
-        LayoutEngine::PageScaleGeometry(self)
+        let (engine, pass) = self.ScrollEngine()?;
+        engine.PageScaleGeometry(pass)
     }
 }
 

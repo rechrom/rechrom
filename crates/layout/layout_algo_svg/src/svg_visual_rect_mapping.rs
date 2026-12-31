@@ -4,7 +4,7 @@
 //! core/layout/svg/layout_svg_model_object.cc:110-122,
 //! core/layout/svg/layout_svg_block.cc:191-207 and
 //! core/layout/svg/svg_layout_support.cc:86-178.
-//! Installed as `svg_support.map_to_visual_rect` and reached from
+//! Reached from
 //! LayoutObject's visual-rect virtual dispatch for every SVG child that is
 //! not a LayoutInline or LayoutText (those keep their own HTML bodies, as
 //! LayoutSVGInline and LayoutSVGInlineText do not override it).

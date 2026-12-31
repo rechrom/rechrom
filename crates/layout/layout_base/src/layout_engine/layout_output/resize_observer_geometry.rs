@@ -97,12 +97,7 @@ impl ResizeObserverLayoutGeometry<'_> {
         let style = self.object.StyleRef();
         let zoom = style.EffectiveZoom();
         let mut bounds = self.object.ObjectBoundingBox();
-        let diagnostics = self
-            .engine
-            .LayoutTables().0
-            .svg_support
-            .resize_observer_bbox_diagnostics
-            .expect("native SVG GetBBox diagnostic owner")(self.object);
+        let diagnostics = self.object.RequireSvgLayout().ResizeObserverBBoxDiagnostics(self.object);
         // SVGGraphicsElement::GetBBox -> NoopWillBeInvScaleRect.
         if foundation::RuntimeEnabledFeatures::SvgNewZoomEnabled() {
             assert!(

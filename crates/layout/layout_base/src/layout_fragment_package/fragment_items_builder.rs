@@ -6,7 +6,6 @@ use foundation::{
     WritingMode,
 };
 use crate::internal::inline_node::InlineNode;
-use crate::internal::layout_pass_scope::LayoutPassScope;
 use layout_geometry::geometry::logical_offset::LogicalOffset;
 use layout_geometry::geometry::writing_mode_converter::WritingModeConverter;
 
@@ -476,21 +475,11 @@ impl FragmentItemsBuilder {
         self.ConvertToPhysical(outer_size);
         let mut new_size = None;
         if self.node_.IsSvgText() {
-            let algorithms = LayoutPassScope::Algorithms();
-            if algorithms.is_null() || unsafe { &*algorithms }.svg_support.layout_text.is_none() {
-                std::panic::panic_any(crate::UnsupportedLayout::new(
-                    "SVG text layout module is not installed",
-                ));
-            }
+            let svg = unsafe { &*self.node_.GetLayoutBlockFlow() }.RequireSvgLayout();
             let node = &self.node_ as *const InlineNode;
             let items = &mut self.items_ as *mut Vec<FragmentItemWithOffset>;
             let builder = self as *mut FragmentItemsBuilder;
-            new_size = Some(unsafe { &*algorithms }
-                .svg_support
-                .layout_text
-                .expect("checked SVG text layout callback")(
-                node, builder, items
-            ));
+            new_size = Some(svg.LayoutText(node, builder, items));
         }
         unsafe { std::ptr::write(data, FragmentItems::from_builder(self)) };
         new_size

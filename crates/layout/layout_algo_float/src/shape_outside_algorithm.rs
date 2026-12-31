@@ -563,33 +563,36 @@ fn CreatePathShape(
         bounds.right().ceil().max(0.) as i32,
         bounds.bottom().ceil().max(0.) as i32,
     );
-    let service = layout_geometry::shape_coverage::CurrentShapeCoverageRasterizer()
-        .expect("LayoutEngine constructor must install its shape coverage service");
-    let coverage = service.Rasterize(&path, size);
+    // Only a compiled path needs a coverage surface. Image thresholds
+    // and analytic shapes stay on their existing Layout paths.
+    let coverage = (|| {
+        use layout_geometry::shape_coverage::CoverageTarget;
+        let stride = usize::try_from(size.width()).ok()?;
+        let len = stride.checked_mul(usize::try_from(size.height()).ok()?)?;
+        if len == 0 || len > i32::MAX as usize {
+            return None;
+        }
+        let view = unsafe { box_.View().as_ref() }?;
+        let service = view.Geometry().shape_coverage.as_deref().unwrap_or_else(|| {
+            std::panic::panic_any(foundation::UnsupportedLayout::new(
+                "compiled shape-outside requires path coverage",
+            ))
+        });
+        let mut alpha = Vec::new();
+        alpha.try_reserve_exact(len).ok()?;
+        alpha.resize(len, 0);
+        service.Rasterize(&path, CoverageTarget { size, stride, alpha: &mut alpha }).ok()?;
+        Some(alpha)
+    })();
     let mut logical = size;
     if !IsHorizontalWritingMode(writing_mode) {
         logical = gfx::Size::new(size.height(), size.width());
     }
-    let valid = coverage.as_ref();
-    if let Some(coverage) = valid {
-        assert_eq!(coverage.size, size, "shape coverage size contract");
-        assert_eq!(
-            coverage.alpha.len(),
-            (size.width() as usize).saturating_mul(size.height() as usize),
-            "shape coverage alpha contract"
-        );
-    } else {
+    if coverage.is_none() {
         logical = gfx::Size::default();
     }
-    let mut intervals = Box::new(RasterShapeIntervals::new(
-        if valid.is_some() {
-            logical.height().max(0) as usize
-        } else {
-            0
-        },
-        0,
-    ));
-    if let Some(coverage) = valid {
+    let mut intervals = Box::new(RasterShapeIntervals::new(logical.height() as usize, 0));
+    if let Some(alpha) = coverage {
         for y in 0..logical.height() {
             let (mut left, mut right) = (i32::MAX, i32::MIN);
             for x in 0..logical.width() {
@@ -601,7 +604,7 @@ fn CreatePathShape(
                     WritingMode::kVerticalLr => (y, x),
                     WritingMode::kSidewaysLr => (y, size.height() - x - 1),
                 };
-                if coverage.alpha[py as usize * size.width() as usize + px as usize] > 0 {
+                if alpha[py as usize * size.width() as usize + px as usize] > 0 {
                     left = left.min(x);
                     right = x + 1;
                 }

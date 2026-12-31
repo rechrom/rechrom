@@ -1,13 +1,11 @@
 #![allow(non_snake_case)]
 
-use foundation::{AtomicString, LayoutUnit, UnsupportedLayout, Visitor};
+use foundation::{AtomicString, LayoutUnit, Visitor};
 use style_values::{EDisplay};
 use layout_style::style::computed_style::ComputedStyle;
 
 use super::layout_box::LayoutBox;
 use super::layout_input_node::LayoutInputNode;
-use super::layout_object::LayoutObject;
-use super::layout_pass_scope::LayoutPassScope;
 
 impl LayoutInputNode {
     // Rust access to the pending C++ `box_` Member's existing GetLayoutBox entry.
@@ -91,21 +89,8 @@ impl LayoutInputNode {
     // cpp: layoutng/internal/layout_input_node_data.cc:59-65
     pub fn ListMarkerOccupiesWholeLine(&self) -> bool {
         debug_assert!(self.IsListMarker());
-        let algorithms = LayoutPassScope::Algorithms();
-        if algorithms.is_null() {
-            std::panic::panic_any(UnsupportedLayout::new(
-                "list layout module is not installed",
-            ));
-        }
-        let callback = unsafe { &*algorithms }
-            .list_support
-            .marker_occupies_whole_line
-            .unwrap_or_else(|| {
-                std::panic::panic_any(UnsupportedLayout::new(
-                    "list layout module is not installed",
-                ))
-            });
-        callback(unsafe { &*self.GetLayoutBox().cast::<LayoutObject>() })
+        let marker = self.box_ref();
+        marker.ListLayout().MarkerOccupiesWholeLine(marker)
     }
     // cpp: layoutng/internal/layout_input_node_data.cc:67-69
     pub fn IsButtonOrInputButton(&self) -> bool {

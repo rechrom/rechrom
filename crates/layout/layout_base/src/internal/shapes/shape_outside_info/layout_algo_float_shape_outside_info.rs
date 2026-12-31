@@ -182,13 +182,13 @@ impl ShapeOutsideInfo {
                 }
             }
             let _reset = ResetComputingFlag(&self.is_computing_shape_);
-            let support = unsafe { &*LayoutPassScope::RequireFloatSupport() };
-            let create_shape = support.create_shape.expect("float shape factory required");
-            let shape = create_shape(
-                unsafe { &*self.layout_box_.Get() },
-                self.reference_box_logical_size_,
-                self.percentage_resolution_inline_size_,
-            );
+            let shape = LayoutPassScope::WithFloat(|engine| {
+                engine.CreateShape(
+                    unsafe { &*self.layout_box_.Get() },
+                    self.reference_box_logical_size_,
+                    self.percentage_resolution_inline_size_,
+                )
+            });
             unsafe { *self.shape_.get() = shape };
         }
         unsafe {

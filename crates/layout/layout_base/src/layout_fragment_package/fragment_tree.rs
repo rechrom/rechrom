@@ -962,10 +962,8 @@ impl FragmentPaintData {
     /// border box for a CSS box; ClipPathClipper::LocalReferenceBox).
     fn SvgResourceReferenceBox(&self, object: &LayoutObject) -> gfx::RectF {
         if object.IsSVG() && !object.IsSVGRoot() {
-            if let Some(query) =
-                unsafe { object.FactorySet().as_ref() }.and_then(|set| set.svg_context_reference_box)
-            {
-                return query(object);
+            if let Some(svg) = object.SvgLayout() {
+                return svg.ObjectBoundingBox(object);
             }
         }
         let size = self.ViewSize();

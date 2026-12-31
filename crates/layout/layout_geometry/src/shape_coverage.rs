@@ -1,35 +1,41 @@
-//! Immutable path coverage service injected once when LayoutEngine is built.
-//! Layout owns RasterShapeIntervals; the adapter only performs the source
-//! antialiased path draw into a zero-cleared coverage surface.
+//! Physical antialiased path coverage. Layout owns the zeroed A8 storage,
+//! logical-axis conversion, exclusion intervals and shape-margin policy.
 use crate::shape_path::ShapePath;
-use std::{cell::Cell, sync::Arc};
-pub struct ShapeCoverage {
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum CoverageError {
+    InvalidTarget,
+    InvalidPath,
+}
+
+/// A borrowed A8 surface. Rows have `size.width()` active pixels followed
+/// by optional padding. The rasterizer must leave padding untouched.
+pub struct CoverageTarget<'a> {
     pub size: gfx::Size,
-    pub alpha: Arc<[u8]>,
+    pub stride: usize,
+    pub alpha: &'a mut [u8],
 }
-// Kept: embedder service (Skia path coverage), implemented by paint_skia and
-// injected by the Page when LayoutEngine is built.
-pub trait ShapeCoverageRasterizer: Send + Sync {
-    fn Rasterize(&self, path: &ShapePath, size: gfx::Size) -> Option<ShapeCoverage>;
-}
-thread_local! { static CURRENT:Cell<Option<&'static dyn ShapeCoverageRasterizer>>=const{Cell::new(None)}; }
-pub struct ShapeCoverageScope(
-    Option<&'static dyn ShapeCoverageRasterizer>,
-    std::marker::PhantomData<std::rc::Rc<()>>,
-);
-impl ShapeCoverageScope {
-    pub fn new(service: Option<&'static dyn ShapeCoverageRasterizer>) -> Self {
-        Self(
-            CURRENT.with(|current| current.replace(service)),
-            std::marker::PhantomData,
-        )
+
+impl CoverageTarget<'_> {
+    /// Check every byte reachable through the non-owning native pixmap.
+    pub fn Validate(&self) -> Result<(), CoverageError> {
+        let (width, height) = (self.size.width(), self.size.height());
+        if width <= 0
+            || height <= 0
+            || self.stride < width as usize
+            || self.stride > i32::MAX as usize
+            || self
+                .stride
+                .checked_mul(height as usize)
+                .is_none_or(|len| len > self.alpha.len() || len > i32::MAX as usize)
+        {
+            return Err(CoverageError::InvalidTarget);
+        }
+        Ok(())
     }
 }
-impl Drop for ShapeCoverageScope {
-    fn drop(&mut self) {
-        CURRENT.with(|current| current.set(self.0));
-    }
-}
-pub fn CurrentShapeCoverageRasterizer() -> Option<&'static dyn ShapeCoverageRasterizer> {
-    CURRENT.with(Cell::get)
+
+// Kept: embedder service for the coverage draw in Blink Shape::CreateRasterShape.
+pub trait IShapeCoverageEngine: Send + Sync {
+    fn Rasterize(&self, path: &ShapePath, target: CoverageTarget<'_>) -> Result<(), CoverageError>;
 }

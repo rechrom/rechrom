@@ -55,9 +55,76 @@ pub fn ConstructionLiveNode<'a>(node: Option<DOMNode>) -> Option<LiveNode<'a>> {
 }
 
 // cpp: layoutng/internal/layout_object_factory_set.h:19-43
-pub type LayoutObjectFactory =
-    fn(&LayoutObjectCreation<'_>, &ComputedStyle) -> *mut LayoutObject;
-pub type AnonymousLayoutBlockFactory = fn() -> *mut LayoutBlock;
+/// The selected package constructs its own LayoutObject subtype using the
+/// active layout heap. Its virtual overrides must match the returned subtype.
+// Kept: Element::CreateLayoutObject and Text::CreateTextLayoutObject.
+pub trait ILayoutObjectFactory: Send + Sync {
+    fn Create(
+        &self,
+        creation: &LayoutObjectCreation<'_>,
+        style: &ComputedStyle,
+    ) -> *mut LayoutObject;
+}
+
+/// A stateless package can install its existing constructor directly.
+impl<F> ILayoutObjectFactory for F
+where
+    F: Fn(&LayoutObjectCreation<'_>, &ComputedStyle) -> *mut LayoutObject + Send + Sync,
+{
+    fn Create(
+        &self,
+        creation: &LayoutObjectCreation<'_>,
+        style: &ComputedStyle,
+    ) -> *mut LayoutObject {
+        self(creation, style)
+    }
+}
+
+/// Anonymous block construction has no DOM node or computed style input.
+// Kept: LayoutBlock::CreateAnonymousWithParentAndDisplay.
+pub trait IAnonymousLayoutBlockFactory: Send + Sync {
+    fn CreateAnonymous(&self) -> *mut LayoutBlock;
+}
+
+impl<F: Fn() -> *mut LayoutBlock + Send + Sync> IAnonymousLayoutBlockFactory for F {
+    fn CreateAnonymous(&self) -> *mut LayoutBlock {
+        self()
+    }
+}
+
+// Kept: LayoutListItem and ListMarker virtuals share their construction and ordinal owner.
+pub trait IListLayoutEngine: ILayoutObjectFactory {
+    fn PerformanceOwner(&self) -> &'static str;
+    fn SubtreeDidChange(&self, object: &mut LayoutObject);
+    fn UpdateMarkerText(&self, object: &mut LayoutObject);
+    fn MarkerOccupiesWholeLine(&self, marker: &LayoutObject) -> bool;
+    fn SymbolMarkerText(&self, item: &LayoutObject) -> *const LayoutObject;
+    fn SymbolWidth(
+        &self,
+        style: &ComputedStyle,
+        list_style: &foundation::AtomicString,
+    ) -> foundation::LayoutUnit;
+    fn OutsideMarkerInlineOffset(
+        &self,
+        object: &LayoutObject,
+        width: foundation::LayoutUnit,
+    ) -> foundation::LayoutUnit;
+    fn ListItemValue(&self, object: &LayoutObject) -> Option<i32>;
+}
+
+// Kept: the package constructing a control supplies LayoutBox intrinsic sizes.
+pub trait IFormLayoutEngine: ILayoutObjectFactory {
+    fn PerformanceOwner(&self) -> &'static str;
+    fn IntrinsicInlineSize(&self, control: &LayoutBox) -> foundation::LayoutUnit;
+    fn IntrinsicBlockSize(
+        &self,
+        control: &LayoutBox,
+        children_have_geometry: bool,
+    ) -> foundation::LayoutUnit;
+}
+
+pub type LayoutObjectFactory = std::sync::Arc<dyn ILayoutObjectFactory>;
+pub type AnonymousLayoutBlockFactory = std::sync::Arc<dyn IAnonymousLayoutBlockFactory>;
 pub type TableChildInserter = fn(&mut LayoutObject, &mut LayoutObject, *mut LayoutObject);
 pub type InlineTextChildInserter =
     fn(&mut LayoutObject, &mut LayoutObject, *mut LayoutObject) -> bool;
@@ -117,25 +184,37 @@ pub type SvgRootChildRemover = fn(&mut LayoutObject, *mut LayoutObject);
 pub type SvgRootChildren =
     fn(&LayoutObject) -> *mut super::layout_object_child_list::LayoutObjectChildList;
 pub type ColumnSpannerInvalidator = fn(&mut LayoutBox);
-pub type ReplacedRespectsCSSOverflow = fn(&LayoutReplaced) -> bool;
-pub type ReplacedImageStateUpdater = fn(&mut LayoutReplaced, f64, bool);
-pub type ReplacedImageResourceUpdater =
-    fn(&mut LayoutReplaced, image_resource::ImageResourceContentUpdate) -> bool;
-pub type ReplacedVideoPosterResourceUpdater =
-    fn(&mut LayoutReplaced, image_resource::ImageResourceContentUpdate) -> bool;
-pub type ReplacedBrokenImageResourceUpdater = fn(
-    &mut LayoutReplaced,
-    image_resource::platform_resources::BrokenImageResourceVariants,
-    f64,
-) -> bool;
+/// The factory owns every downcast to its concrete image and video objects.
+// Kept: LayoutReplaced virtuals must match the installed object constructor.
+pub trait IReplacedLayoutObjectFactory: ILayoutObjectFactory {
+    fn RespectsCSSOverflow(&self, replaced: &LayoutReplaced) -> bool;
+    fn ImageResourceFacts(&self, replaced: &LayoutReplaced) -> ReplacedImageResourceFacts;
+    fn UpdateImageState(&self, replaced: &mut LayoutReplaced) -> ReplacedImageResourceFacts;
+    fn UpdateImageResource(
+        &self,
+        replaced: &mut LayoutReplaced,
+        update: image_resource::ImageResourceContentUpdate,
+    ) -> bool;
+    fn UpdateVideoPosterResource(
+        &self,
+        replaced: &mut LayoutReplaced,
+        update: image_resource::ImageResourceContentUpdate,
+    ) -> bool;
+    fn UseBrokenImageResource(
+        &self,
+        replaced: &mut LayoutReplaced,
+        variants: image_resource::platform_resources::BrokenImageResourceVariants,
+        device_scale_factor: f64,
+    ) -> bool;
+    fn UpdateVideoState(&self, replaced: &mut LayoutReplaced);
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ReplacedImageResourceFacts {
     pub metadata: Option<image_resource::ImageResourceMetadata>,
     pub error: bool,
     pub device_pixel_ratio: f32,
 }
-pub type ReplacedImageResourceFactsQuery = fn(&LayoutReplaced) -> ReplacedImageResourceFacts;
-pub type ReplacedVideoStateUpdater = fn(&mut LayoutReplaced);
 
 /// Source quad virtual on an out-of-package SVG object. The override is
 /// supplied by the object's existing factory owner, never synthesized as a CSS box.
@@ -176,10 +255,8 @@ pub struct TableObjectVirtuals {
     pub padding_outsets: fn(&LayoutBox) -> layout_geometry::geometry::box_strut::PhysicalBoxStrut,
     pub sticky_container: fn(&LayoutBox) -> *mut LayoutBlock,
     pub invalidate_after_measure: fn(&LayoutBox),
-    pub intrinsic_borders:
-        fn(&LayoutBox) -> *const layout_geometry::geometry::box_strut::BoxStrut,
-    pub set_intrinsic_borders:
-        fn(&mut LayoutBox, &layout_geometry::geometry::box_strut::BoxStrut),
+    pub intrinsic_borders: fn(&LayoutBox) -> *const layout_geometry::geometry::box_strut::BoxStrut,
+    pub set_intrinsic_borders: fn(&mut LayoutBox, &layout_geometry::geometry::box_strut::BoxStrut),
     pub stitched_size: fn(&LayoutBox) -> foundation::PhysicalSize,
     pub physical_location: fn(&LayoutBox) -> foundation::PhysicalOffset,
     pub overflow_clip_rect:
@@ -221,7 +298,8 @@ pub struct GridObjectVirtuals {
         &ComputedStyle,
         &layout_geometry::geometry::logical_rect::LogicalRect,
         &LayoutBox,
-    ) -> layout_geometry::geometry::logical_rect::LogicalRect,
+    )
+        -> layout_geometry::geometry::logical_rect::LogicalRect,
     /// LayoutGrid::TrackSizesForComputedStyle (layout_grid.cc:281-320) for
     /// columns (`true`) or rows; `None` without grid layout data.
     pub track_sizes_for_computed_style:
@@ -238,9 +316,8 @@ pub type StitchedRowGapIndex = fn(
 ) -> usize;
 
 // cpp: layoutng/internal/layout_object_factory_set.h:45-85
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub struct LayoutObjectFactorySet {
-    pub svg_context_reference_box: Option<fn(&LayoutObject) -> gfx::RectF>,
     /// SVG resource access (SVGResources, LayoutSVGResource* classes) for base
     /// readers that cannot name the SVG package; see `svg_resource_hooks`.
     pub svg_resources: Option<super::svg_resource_hooks::SvgResourceHooks>,
@@ -261,14 +338,7 @@ pub struct LayoutObjectFactorySet {
     pub inline_line_break: Option<LayoutObjectFactory>,
     pub inline_text: Option<LayoutObjectFactory>,
     pub inline_word_break: Option<LayoutObjectFactory>,
-    pub replaced: Option<LayoutObjectFactory>,
-    pub replaced_respects_css_overflow: Option<ReplacedRespectsCSSOverflow>,
-    pub replaced_image_state_updater: Option<ReplacedImageStateUpdater>,
-    pub replaced_image_resource_updater: Option<ReplacedImageResourceUpdater>,
-    pub replaced_video_poster_resource_updater: Option<ReplacedVideoPosterResourceUpdater>,
-    pub replaced_broken_image_resource_updater: Option<ReplacedBrokenImageResourceUpdater>,
-    pub replaced_image_resource_facts: Option<ReplacedImageResourceFactsQuery>,
-    pub replaced_video_state_updater: Option<ReplacedVideoStateUpdater>,
+    pub replaced: Option<std::sync::Arc<dyn IReplacedLayoutObjectFactory>>,
     pub flex: Option<LayoutObjectFactory>,
     /// LayoutFlexibleBox::StitchedRowGapIndex (layoutng_flex/layout_flexible_box.h:33-37).
     pub flex_stitched_row_gap_index: Option<StitchedRowGapIndex>,
@@ -277,13 +347,11 @@ pub struct LayoutObjectFactorySet {
     pub grid_lanes: Option<LayoutObjectFactory>,
     pub table: Option<LayoutObjectFactory>,
     pub custom: Option<LayoutObjectFactory>,
-    pub forms: Option<LayoutObjectFactory>,
+    pub forms: Option<std::sync::Arc<dyn IFormLayoutEngine>>,
     pub frameset: Option<LayoutObjectFactory>,
-    pub list: Option<LayoutObjectFactory>,
-    /// Original derived ListItem/InlineListItem::SubtreeDidChange virtual.
-    pub list_subtree_did_change: Option<fn(&mut LayoutObject)>,
+    pub list: Option<std::sync::Arc<dyn IListLayoutEngine>>,
     pub mathml: Option<LayoutObjectFactory>,
-    pub svg: Option<LayoutObjectFactory>,
+    pub svg: Option<std::sync::Arc<dyn super::svg_layout_engine::ISvgLayoutEngine>>,
 
     pub anonymous_flex: Option<AnonymousLayoutBlockFactory>,
     pub anonymous_grid: Option<AnonymousLayoutBlockFactory>,
@@ -330,14 +398,26 @@ pub struct LayoutObjectFactorySet {
     pub svg_root_remove_child: Option<SvgRootChildRemover>,
     pub svg_root_children: Option<SvgRootChildren>,
     pub invalidate_column_spanners: Option<ColumnSpannerInvalidator>,
-
 }
 
 impl LayoutObjectFactorySet {
+    pub(crate) fn Replaced(&self) -> &dyn IReplacedLayoutObjectFactory {
+        self.replaced.as_deref().expect("resident LayoutReplaced requires its factory")
+    }
+
     /// Reject an object factory installed without the virtual overrides its
     /// objects dispatch to. A missing override would otherwise surface only
     /// when the first such object reaches that virtual call.
     pub fn validate_virtual_overrides(&self) {
+        for (slot, owner) in [
+            ("list", self.list.as_ref().map(|e| e.PerformanceOwner())),
+            ("forms", self.forms.as_ref().map(|e| e.PerformanceOwner())),
+            ("svg", self.svg.as_ref().map(|e| e.PerformanceOwner())),
+        ] {
+            if let Some(owner) = owner {
+                super::layout_algorithm_set::validate_algorithm(slot, owner, None);
+            }
+        }
         let grid_objects = self.grid.is_some() || self.anonymous_grid.is_some();
         assert_eq!(
             grid_objects,

@@ -3,7 +3,7 @@
 //! SkGeometry.h:430-490; SkGeometry.cpp:148-191,394-452,1358-1384.
 #![allow(non_snake_case)]
 use crate::shape_path::{PathPoint, PathVerb, ShapePath};
-use foundation::{ PointAndTangent};
+use foundation::PointAndTangent;
 use gfx::PointF;
 const MAX_T: u32 = 0x3fffffff;
 fn scalar(t: u32) -> f32 {
@@ -359,5 +359,38 @@ impl ShapePathMeasure {
             point: self.first,
             tangent_in_degrees: 0.,
         }
+    }
+}
+
+/// An immutable contour measurement in the input path's coordinate space.
+// Kept: embedders can supply native contour implementations.
+pub trait IPathMeasure {
+    fn Length(&self) -> f32;
+    fn IsClosed(&self) -> bool;
+    fn PointAndTangent(&self, distance: f32) -> PointAndTangent;
+}
+
+// Kept: per-document path measurement service used by MotionPathBox.
+pub trait IPathMeasureEngine: Send + Sync {
+    fn Measure<'a>(&'a self, path: &'a ShapePath) -> Box<dyn IPathMeasure + 'a>;
+}
+
+pub struct PathMeasureEngine;
+
+impl IPathMeasureEngine for PathMeasureEngine {
+    fn Measure<'a>(&'a self, path: &'a ShapePath) -> Box<dyn IPathMeasure + 'a> {
+        Box::new(ShapePathMeasure::new(path))
+    }
+}
+
+impl IPathMeasure for ShapePathMeasure {
+    fn Length(&self) -> f32 {
+        self.Length()
+    }
+    fn IsClosed(&self) -> bool {
+        self.IsClosed()
+    }
+    fn PointAndTangent(&self, distance: f32) -> PointAndTangent {
+        self.PointAndTangent(distance)
     }
 }

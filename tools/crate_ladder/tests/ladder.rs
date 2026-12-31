@@ -2668,11 +2668,6 @@ const LAYOUT_SHARED_ROOTS: &[&str] = &["layout_geometry", "layout_style", "layou
 /// where Chromium calls across the two core/layout directories. Any other
 /// algorithm-to-algorithm production edge fails, and so does a stale entry.
 const LAYOUT_ALGO_EDGES: &[(&str, &str, &str)] = &[
-    // Block layout lays out its inline formatting context through the inline
-    // child layout context, ScoreLineBreakContext and text-fit scaling
-    // (core/layout/block_layout_algorithm.cc LayoutInlineChild,
-    // core/layout/inline/inline_child_layout_context.h).
-    ("layout_algo_block", "layout_algo_inline", "third_party/blink/renderer/core/layout/block_layout_algorithm.cc"),
     // Each column fragmentainer runs BlockLayoutAlgorithm and
     // AlignBlockContent (core/layout/column_layout_algorithm.cc).
     ("layout_algo_multicol", "layout_algo_block", "third_party/blink/renderer/core/layout/column_layout_algorithm.cc"),

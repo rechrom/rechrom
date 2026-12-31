@@ -9,9 +9,6 @@ gfx = { path = "../../base/gfx" }
 foundation = { path = "../../base/foundation" }
 font_engine = { path = "../../text/font_engine" }
 layout_base = { path = "../layout_base" }
-# block_inline_layout.rs (Chromium layoutng_block/block_inline_layout.cc)
-# drives the inline child contexts; only with `inline_extension`.
-layout_algo_inline = { path = "../layout_algo_inline", optional = true }
 layout_geometry = { path = "../layout_geometry" }
 layout_style = { path = "../layout_style" }
 
@@ -21,13 +18,7 @@ raster = { path = "../../graphics/raster" }
 
 [features]
 default = []
-# Matches //src/layoutng_block:inline_extension. The block-only C++ render
-# profile links the algorithm target but does not install inline support.
-inline_extension = ["dep:layout_algo_inline", "layout_base/translation_in_progress"]
 block_only_host = []
 
 [lib]
 path = "src/lib.rs"
-
-# Pending Bazel dependencies: foundation APIs and font_engine. The
-# layoutng_inline extension API is the optional `layout_algo_inline` crate.

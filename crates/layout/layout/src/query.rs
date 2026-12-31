@@ -198,7 +198,12 @@ impl LayoutQueries for LayoutEngine {
         intersection_observer::IntersectionGeometry,
         intersection_observer::RequiredIntersectionMechanism,
     > {
-        self.engine.ComputeIntersectionGeometryForNode(
+        let (engine, pass) = self
+            .engine
+            .IntersectionEngine()
+            .ok_or(intersection_observer::RequiredIntersectionMechanism::LayoutGeometry)?;
+        engine.ComputeIntersectionGeometryForNode(
+            pass,
             target_id,
             root_node,
             standardized_browser_zoom,
@@ -211,33 +216,45 @@ impl LayoutQueries for LayoutEngine {
     }
     #[inline]
     fn AbsoluteLayoutSelectionBounds(&self) -> gfx::Rect {
-        self.engine.AbsoluteLayoutSelectionBounds()
+        self.engine
+            .SelectionEngine()
+            .map_or_else(Default::default, |(engine, pass)| {
+                engine.AbsoluteLayoutSelectionBounds(pass)
+            })
     }
     #[inline]
     fn PageScaleGeometry(&self) -> Option<NativePageScaleGeometry> {
-        self.engine.PageScaleGeometry()
+        layout_base::layout_engine::LayoutGeometry::PageScaleGeometry(&self.engine)
     }
     #[inline]
     fn TextControlValueWithHardLineBreaks(&self, inner_editor: u64) -> Option<Rc<[u16]>> {
-        self.engine.TextControlValueWithHardLineBreaks(inner_editor)
+        layout_base::layout_engine::LayoutGeometry::TextControlValueWithHardLineBreaks(
+            &self.engine,
+            inner_editor,
+        )
     }
     #[inline]
     fn LayoutViewportLogicalScrollArea(&self) -> Option<NativeLogicalScrollArea> {
-        self.engine.LayoutViewportLogicalScrollArea()
+        let (engine, pass) = self.engine.ScrollEngine()?;
+        engine.LayoutViewportLogicalScrollArea(pass)
     }
     #[inline]
     fn WheelScrollableAreaTraversal(
         &self,
         target_node_id: u64,
     ) -> NativeWheelScrollableAreaTraversal {
-        self.engine.WheelScrollableAreaTraversal(target_node_id)
+        layout_base::layout_engine::LayoutGeometry::WheelScrollableAreaTraversal(
+            &self.engine,
+            target_node_id,
+        )
     }
     #[inline]
     fn CompositorScrollArea(
         &self,
         expected: CompositorElementId,
     ) -> Option<NativeCompositorScrollArea> {
-        self.engine.CompositorScrollArea(expected)
+        let (engine, pass) = self.engine.ScrollEngine()?;
+        engine.CompositorScrollArea(pass, expected)
     }
     #[inline]
     fn PendingCustomScrollbarStyleRequests(
@@ -247,6 +264,7 @@ impl LayoutQueries for LayoutEngine {
     }
     #[inline]
     fn CompositorScrollbarOwner(&self, expected: CompositorElementId) -> Option<u64> {
-        self.engine.CompositorScrollbarOwner(expected)
+        let (engine, pass) = self.engine.ScrollEngine()?;
+        engine.CompositorScrollbarOwner(pass, expected)
     }
 }

@@ -46,7 +46,7 @@ use crate::break_token::BreakToken;
 use crate::break_token_algorithm_data::BreakTokenAlgorithmData;
 use crate::fragment_builder::FragmentBuilder;
 use crate::inline_break_token::{InlineBreakToken, InlineBreakTokenFlag};
-use crate::layout_result::{EStatus, LayoutResult};
+use crate::layout_result::{EStatus, LayoutAlgorithmData, LayoutResult};
 use crate::logical_box_fragment::LogicalBoxFragment;
 use crate::logical_fragment::LogicalFragment;
 use crate::logical_fragment_link::LogicalFragmentLink;
@@ -106,24 +106,20 @@ pub struct BoxFragmentBuilder {
     pub(crate) page_name_: AtomicString,
     pub(crate) first_baseline_: Option<LayoutUnit>,
     pub(crate) last_baseline_: Option<LayoutUnit>,
-    pub(crate) math_italic_correction_: LayoutUnit,
+    pub(super) algorithm_data_: LayoutAlgorithmData,
     pub(crate) gap_geometry_: *const GapGeometry,
     pub(crate) table_grid_rect_: Option<LogicalRect>,
     pub(crate) table_column_geometries_: TableColumnGeometries,
     pub(crate) table_collapsed_borders_: *const TableBorders,
     pub(crate) table_collapsed_borders_geometry_: Option<Box<CollapsedTableBordersGeometry>>,
-    pub(crate) table_column_count_: Option<u32>,
     pub(crate) table_cell_column_index_: Option<u32>,
     pub(crate) table_section_start_row_index_: u32,
     pub(crate) table_section_row_offsets_: Vec<LayoutUnit>,
     pub column_spanner_path_: *const ColumnSpannerPath,
     pub(crate) break_token_data_: *mut BreakTokenAlgorithmData,
-    pub(crate) grid_layout_data_: *const GridLayoutData,
-    pub(crate) flex_layout_data_: *const DevtoolsFlexInfo,
     pub(crate) frame_set_layout_data_: Option<Box<FrameSetLayoutData>>,
     pub(crate) reading_flow_nodes_: HeapVector<dom_node::Node>,
     pub(crate) sides_to_include_: LineLogicalBoxSides,
-    pub(crate) custom_layout_data_: ScopedRefPtr<SerializedScriptValue>,
     pub(crate) mathml_paint_info_: *const MathMLPaintInfo,
     #[cfg(debug_assertions)]
     pub(crate) block_size_is_for_all_fragments_: bool,
@@ -306,24 +302,20 @@ impl BoxFragmentBuilder {
             page_name_: AtomicString::default(),
             first_baseline_: None,
             last_baseline_: None,
-            math_italic_correction_: LayoutUnit::default(),
+            algorithm_data_: LayoutAlgorithmData::None,
             gap_geometry_: std::ptr::null(),
             table_grid_rect_: None,
             table_column_geometries_: TableColumnGeometries::default(),
             table_collapsed_borders_: std::ptr::null(),
             table_collapsed_borders_geometry_: None,
-            table_column_count_: None,
             table_cell_column_index_: None,
             table_section_start_row_index_: 0,
             table_section_row_offsets_: Vec::new(),
             column_spanner_path_: std::ptr::null(),
             break_token_data_: std::ptr::null_mut(),
-            grid_layout_data_: std::ptr::null(),
-            flex_layout_data_: std::ptr::null(),
             frame_set_layout_data_: None,
             reading_flow_nodes_: HeapVector::default(),
             sides_to_include_: LineLogicalBoxSides::default(),
-            custom_layout_data_: ScopedRefPtr::default(),
             mathml_paint_info_: std::ptr::null(),
             #[cfg(debug_assertions)]
             block_size_is_for_all_fragments_: false,
@@ -820,8 +812,22 @@ impl BoxFragmentBuilder {
         self.sides_to_include_ = LineLogicalBoxSides::from_logical(sides, self.Direction());
     }
 
+    fn set_algorithm_data(&mut self, data: LayoutAlgorithmData) {
+        assert!(
+            matches!(self.algorithm_data_, LayoutAlgorithmData::None)
+                || matches!(data, LayoutAlgorithmData::None)
+                || std::mem::discriminant(&self.algorithm_data_) == std::mem::discriminant(&data),
+            "one box fragment cannot have two layout algorithms"
+        );
+        self.algorithm_data_ = data;
+    }
+
     pub fn SetCustomLayoutData(&mut self, data: ScopedRefPtr<SerializedScriptValue>) {
-        self.custom_layout_data_ = data;
+        self.set_algorithm_data(if data.get().is_null() {
+            LayoutAlgorithmData::None
+        } else {
+            LayoutAlgorithmData::Custom(data)
+        });
     }
 
     pub fn SetFirstBaseline(&mut self, baseline: LayoutUnit) {
@@ -883,7 +889,7 @@ impl BoxFragmentBuilder {
     }
 
     pub fn SetTableColumnCount(&mut self, count: u32) {
-        self.table_column_count_ = Some(count);
+        self.set_algorithm_data(LayoutAlgorithmData::Table { column_count: count });
     }
 
     pub fn SetTableCellColumnIndex(&mut self, index: u32) {
@@ -900,11 +906,19 @@ impl BoxFragmentBuilder {
     }
 
     pub fn SetGridLayoutData(&mut self, data: *const GridLayoutData) {
-        self.grid_layout_data_ = data;
+        self.set_algorithm_data(if data.is_null() {
+            LayoutAlgorithmData::None
+        } else {
+            LayoutAlgorithmData::Grid(Member::from_ptr(data.cast_mut()))
+        });
     }
 
     pub fn SetFlexLayoutData(&mut self, data: *const DevtoolsFlexInfo) {
-        self.flex_layout_data_ = data;
+        self.set_algorithm_data(if data.is_null() {
+            LayoutAlgorithmData::None
+        } else {
+            LayoutAlgorithmData::Flex(Member::from_ptr(data.cast_mut()))
+        });
     }
 
     pub fn TransferFrameSetLayoutData(&mut self, data: Box<FrameSetLayoutData>) {
@@ -916,12 +930,16 @@ impl BoxFragmentBuilder {
     }
 
     pub fn GetGridLayoutData(&self) -> *const GridLayoutData {
-        self.grid_layout_data_
+        self.algorithm_data_.grid_data()
     }
 
     // cpp: layoutng_fragment_tree/box_fragment_builder.h:753-755
     pub fn SetMathItalicCorrection(&mut self, italic_correction: LayoutUnit) {
-        self.math_italic_correction_ = italic_correction;
+        self.set_algorithm_data(if italic_correction == LayoutUnit::default() {
+            LayoutAlgorithmData::None
+        } else {
+            LayoutAlgorithmData::Math { italic_correction }
+        });
     }
 
     // cpp: layoutng_fragment_tree/box_fragment_builder.h:615-629
@@ -1486,14 +1504,10 @@ impl BoxFragmentBuilder {
     pub fn HandleOofsAndSpecialDescendants(&mut self) {
         self.has_final_size_ = true;
         self.PropagateSizeDependentData();
-        let algorithms = LayoutPassScope::Algorithms();
-        let out_of_flow = if algorithms.is_null() {
-            None
-        } else {
-            unsafe { &*algorithms }.out_of_flow_support.run
-        };
-        if let Some(run) = out_of_flow {
-            run(self);
+        let out_of_flow = unsafe { LayoutPassScope::Algorithms().as_ref() }
+            .and_then(|set| set.out_of_flow.as_deref());
+        if let Some(engine) = out_of_flow {
+            engine.Run(self);
         } else if self.HasOutOfFlowPositionedCandidates()
             || self.HasOutOfFlowPositionedDescendants()
             || self.HasOutOfFlowFragmentainerDescendants()

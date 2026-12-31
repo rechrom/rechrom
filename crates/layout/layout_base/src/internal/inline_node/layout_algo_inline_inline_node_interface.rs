@@ -14,7 +14,6 @@ use super::super::inline_node_data::InlineNodeData;
 use super::super::layout_block_flow::LayoutBlockFlow;
 use super::super::layout_input::TextDirection as InputTextDirection;
 use super::super::layout_input_node::LayoutInputNode;
-use super::super::layout_pass_scope::LayoutPassScope;
 use super::super::svg_character_data::SvgCharacterData;
 use super::super::svg_inline_node_data::SvgTextContentRange;
 
@@ -25,7 +24,7 @@ use super::super::svg_inline_node_data::SvgTextContentRange;
 //   declaration base owns.
 // - GetOffsetMapping is called by base editing, selection and OffsetMapping
 //   code, also outside a layout pass, so it goes through the
-//   `InlineLayoutSupport::get_offset_mapping` slot (resident support).
+//   inline algorithm of the document owning the block.
 // - Everything else (Layout, ComputeMinMaxSizes, PrepareLayout, CollectInlines,
 //   segmentation, shaping, ...) is inline-algorithm code that only the inline
 //   package and block's inline extension call:
@@ -129,17 +128,14 @@ impl InlineNode {
     }
 
     // cpp: layoutng_inline/inline_node.cc:1128-1145 (body in layout_algo_inline)
-    // Reached through the resident inline support: editing and selection
-    // query offset mappings after layout, outside a layout pass.
     pub fn GetOffsetMapping(block: *mut LayoutBlockFlow) -> *const OffsetMapping {
-        let callback = LayoutPassScope::ResidentInlineSupport()
-            .get_offset_mapping
-            .unwrap_or_else(|| {
-                std::panic::panic_any(UnsupportedLayout::new(
-                    "inline layout module is not installed",
-                ))
-            });
-        callback(block)
+        let Some(owner) = (unsafe { block.as_ref() }) else {
+            return std::ptr::null();
+        };
+        let algorithms = owner.LayoutAlgorithms().unwrap_or_else(|| {
+            std::panic::panic_any(UnsupportedLayout::new("inline layout module is not installed"))
+        });
+        algorithms.RequireInline().GetOffsetMapping(block)
     }
 
     // cpp: layoutng_inline/inline_node.cc:97-119 (inline_node.h accessors)

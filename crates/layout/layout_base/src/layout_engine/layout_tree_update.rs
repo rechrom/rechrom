@@ -79,10 +79,7 @@ impl<'a> LayoutTreeBuilder<'a> {
             !factories.is_null(),
             "LayoutObjectFactoryScope is not active"
         );
-        let callback = unsafe { &*factories }
-            .replaced_broken_image_resource_updater
-            .expect("broken LayoutImageResource updater is not installed");
-        callback(
+        unsafe { &*factories }.Replaced().UseBrokenImageResource(
             unsafe {
                 &mut *std::ptr::from_mut(object)
                     .cast::<crate::internal::layout_replaced::LayoutReplaced>()
@@ -110,10 +107,7 @@ impl<'a> LayoutTreeBuilder<'a> {
             !factories.is_null(),
             "LayoutObjectFactoryScope is not active"
         );
-        let callback = unsafe { &*factories }
-            .replaced_image_resource_updater
-            .expect("LayoutImageResource updater is not installed");
-        callback(
+        unsafe { &*factories }.Replaced().UpdateImageResource(
             unsafe {
                 &mut *std::ptr::from_mut(object)
                     .cast::<crate::internal::layout_replaced::LayoutReplaced>()
@@ -134,10 +128,7 @@ impl<'a> LayoutTreeBuilder<'a> {
             !factories.is_null(),
             "LayoutObjectFactoryScope is not active"
         );
-        let callback = unsafe { &*factories }
-            .replaced_video_poster_resource_updater
-            .expect("LayoutVideo poster resource updater is not installed");
-        callback(
+        unsafe { &*factories }.Replaced().UpdateVideoPosterResource(
             unsafe {
                 &mut *std::ptr::from_mut(object)
                     .cast::<crate::internal::layout_replaced::LayoutReplaced>()

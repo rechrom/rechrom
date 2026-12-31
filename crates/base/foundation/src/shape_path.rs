@@ -123,7 +123,7 @@ impl ShapePathBuilder {
             self.MoveTo(self.current);
         }
     }
-    fn conic(&mut self, control: PointF, end: PointF, weight: f32) {
+    pub fn ConicTo(&mut self, control: PointF, end: PointF, weight: f32) {
         self.ensure_move();
         if weight <= 0. {
             self.LineTo(end);
@@ -235,7 +235,7 @@ impl BasicShapePathSink for ShapePathBuilder {
             (after.y() as f64 * (dist as f64 / length)) as f32,
         );
         self.LineTo(before_end);
-        self.conic(p1, add(p1, after), ((0.5 + cosh * 0.5) as f32).sqrt());
+        self.ConicTo(p1, add(p1, after), ((0.5 + cosh * 0.5) as f32).sqrt());
     }
     // Source: SkPathBuilder.cpp:568-694. Keep f32 source arithmetic, radius
     // correction, <=120 degree segments, quadrant snapping and exact endpoint.
@@ -328,7 +328,7 @@ impl BasicShapePathSink for ShapePathBuilder {
                 c = PointF::new((c.x() + 0.5).floor(), (c.y() + 0.5).floor());
                 p = PointF::new((p.x() + 0.5).floor(), (p.y() + 0.5).floor());
             }
-            self.conic(c, p, weight);
+            self.ConicTo(c, p, weight);
             start = end_theta;
         }
         if let Some(last) = self.commands.last_mut() {
@@ -364,13 +364,13 @@ impl BasicShapePathSink for ShapePathBuilder {
         let w = std::f32::consts::FRAC_1_SQRT_2;
         self.MoveTo(PointF::new(l + tl.x(), t));
         self.LineTo(PointF::new(r - tr.x(), t));
-        self.conic(PointF::new(r, t), PointF::new(r, t + tr.y()), w);
+        self.ConicTo(PointF::new(r, t), PointF::new(r, t + tr.y()), w);
         self.LineTo(PointF::new(r, b - br.y()));
-        self.conic(PointF::new(r, b), PointF::new(r - br.x(), b), w);
+        self.ConicTo(PointF::new(r, b), PointF::new(r - br.x(), b), w);
         self.LineTo(PointF::new(l + bl.x(), b));
-        self.conic(PointF::new(l, b), PointF::new(l, b - bl.y()), w);
+        self.ConicTo(PointF::new(l, b), PointF::new(l, b - bl.y()), w);
         self.LineTo(PointF::new(l, t + tl.y()));
-        self.conic(PointF::new(l, t), PointF::new(l + tl.x(), t), w);
+        self.ConicTo(PointF::new(l, t), PointF::new(l + tl.x(), t), w);
         self.Close();
     }
 }

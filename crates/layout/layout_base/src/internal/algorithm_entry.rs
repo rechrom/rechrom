@@ -3,7 +3,9 @@
 use crate::layout_result::LayoutResult;
 
 use super::layout_algorithm::LayoutAlgorithmParams;
-use super::layout_algorithm_set::LayoutAlgorithmEntry;
+use super::layout_algorithm_set::{
+    BlockAlgorithm, BlockLayoutParams, BlockMeasureParams, ILayoutAlgorithmEngine,
+};
 use super::layout_input_node::MinMaxSizesFloatInput;
 use super::min_max_sizes::MinMaxSizesResult;
 
@@ -42,16 +44,8 @@ pub fn MeasureAlgorithm<A: LayoutAlgorithmImplementation>(
     A::new(params).compute_min_max_sizes(input)
 }
 
-#[inline(never)]
-pub fn TraceAlgorithmRoot<A: LayoutAlgorithmImplementation>() -> browser_tracing::Span {
-    browser_tracing::span(
-        "layout",
-        A::ROOT_TRACE_NAME.expect("source root trace was not registered"),
-    )
-}
-
 // cpp: layoutng/internal/algorithm_entry.h:22-27
-fn AssertPackageTraceName(package: &str, name: &str) {
+pub(super) fn AssertPackageTraceName(package: &str, name: &str) {
     assert!(
         package.starts_with("layout_algo_")
             && name
@@ -61,23 +55,43 @@ fn AssertPackageTraceName(package: &str, name: &str) {
     );
 }
 
-pub fn LayoutAlgorithmEntryFor<A: LayoutAlgorithmImplementation>(
+/// The package is shared across passes. Blink constructs a fresh concrete
+/// algorithm for each node, including recursive calls during measurement.
+struct LayoutAlgorithmEngine<A> {
+    owner: &'static str,
+    algorithm: std::marker::PhantomData<fn() -> A>,
+}
+
+impl<'a, A: LayoutAlgorithmImplementation>
+    ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>
+    for LayoutAlgorithmEngine<A>
+{
+    fn PerformanceOwner(&self) -> &'static str {
+        self.owner
+    }
+
+    fn Layout(&self, params: BlockLayoutParams<'a>) -> *const LayoutResult {
+        RunAlgorithm::<A>(params)
+    }
+
+    fn Measure(&self, input: BlockMeasureParams<'a>) -> MinMaxSizesResult {
+        MeasureAlgorithm::<A>(input.params, input.float_input)
+    }
+
+    fn RootTraceName(&self) -> Option<&'static str> {
+        A::ROOT_TRACE_NAME
+    }
+}
+
+pub fn LayoutAlgorithmEntryFor<A: LayoutAlgorithmImplementation + 'static>(
     package: &'static str,
-) -> LayoutAlgorithmEntry {
+) -> std::sync::Arc<BlockAlgorithm> {
     AssertPackageTraceName(package, A::LAYOUT_TRACE_NAME);
     AssertPackageTraceName(package, A::MEASURE_TRACE_NAME);
-    let root_trace = if let Some(name) = A::ROOT_TRACE_NAME {
-        AssertPackageTraceName(package, name);
-        Some(TraceAlgorithmRoot::<A> as fn() -> browser_tracing::Span)
-    } else {
-        None
-    };
-    LayoutAlgorithmEntry {
-        performance_owner: Some(package),
-        layout: Some(RunAlgorithm::<A>),
-        measure: Some(MeasureAlgorithm::<A>),
-        root_trace,
-    }
+    std::sync::Arc::new(LayoutAlgorithmEngine::<A> {
+        owner: package,
+        algorithm: std::marker::PhantomData,
+    })
 }
 
 #[cfg(test)]
@@ -108,8 +122,8 @@ mod tests {
     fn package_qualified_trace_name_is_accepted() {
         AssertPackageTraceName("layout_algo_test", "layout_algo_test.Layout");
         assert_eq!(
-            LayoutAlgorithmEntryFor::<RootedAlgorithm>("layout_algo_test").performance_owner,
-            Some("layout_algo_test")
+            LayoutAlgorithmEntryFor::<RootedAlgorithm>("layout_algo_test").PerformanceOwner(),
+            "layout_algo_test"
         );
     }
 
@@ -117,7 +131,10 @@ mod tests {
     fn optional_root_trace_is_registered_by_the_algorithm_package() {
         let entry = LayoutAlgorithmEntryFor::<RootedAlgorithm>("layout_algo_test");
         let recording = browser_tracing::start(Default::default()).unwrap();
-        drop(entry.root_trace.expect("root trace")());
+        drop(browser_tracing::span(
+            "layout",
+            entry.RootTraceName().expect("root trace"),
+        ));
         browser_tracing::stop().unwrap();
         let snapshot = browser_tracing::snapshot(Some(recording)).unwrap();
         assert!(snapshot

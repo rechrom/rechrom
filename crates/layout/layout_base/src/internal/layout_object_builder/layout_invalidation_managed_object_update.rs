@@ -180,11 +180,8 @@ fn create_managed_object(
             return None;
         }
         (!style_generated && object.IsLayoutImage()).then(|| {
-            let query = storage
-                .factories
-                .replaced_image_resource_facts
-                .expect("LayoutImageResource facts query is not installed");
-            query(unsafe {
+            let factory = storage.registry.objects.Replaced();
+            factory.ImageResourceFacts(unsafe {
                 &*old
                     .object
                     .cast::<crate::internal::layout_replaced::LayoutReplaced>()
@@ -223,7 +220,7 @@ fn create_managed_object(
     let _font_scope =
         (!storage.updating).then(|| unsafe { FontResolverScope::new_from_raw(fonts) });
     let _factory_scope =
-        (!storage.updating).then(|| LayoutObjectFactoryScope::new(&storage.factories));
+        (!storage.updating).then(|| LayoutObjectFactoryScope::new(&storage.registry.objects));
     // The document resource projection, with ImageLoader's resident image
     // identity.
     let resident_image_resource_id = resident_image_facts
@@ -385,7 +382,7 @@ fn create_managed_object(
                 parent,
             },
             unsafe { &*layout_style },
-            &storage.factories,
+            &storage.registry.objects,
         );
         // Blink core/dom/layout_tree_builder.cc:105-149. A generated box
         // or an SVG element can be invalid under its actual layout parent.
@@ -443,26 +440,10 @@ fn create_managed_object(
     if unsafe { &*object }.IsLayoutImage() {
         // LayoutImage::UpdateAfterLayout's ImageDevicePixelRatio and error
         // state come from its LayoutImageResource.
-        let query = storage
-            .factories
-            .replaced_image_resource_facts
-            .expect("LayoutImageResource facts query is not installed");
-        let facts =
-            query(unsafe { &*object.cast::<crate::internal::layout_replaced::LayoutReplaced>() });
-        let ratio = if facts.metadata.is_some() && facts.device_pixel_ratio > 0.0 {
-            facts.device_pixel_ratio as f64
-        } else {
-            1.0
-        };
-        let update = storage
-            .factories
-            .replaced_image_state_updater
-            .expect("LayoutImage state updater is not installed");
-        update(
-            unsafe { &mut *object.cast::<crate::internal::layout_replaced::LayoutReplaced>() },
-            ratio,
-            facts.error,
-        );
+        let factory = storage.registry.objects.Replaced();
+        let facts = factory.UpdateImageState(unsafe {
+            &mut *object.cast::<crate::internal::layout_replaced::LayoutReplaced>()
+        });
         if previous.is_none() && (facts.metadata.is_some() || facts.error) {
             unsafe { &*object.cast::<crate::internal::layout_replaced::LayoutInputReplaced>() }
                 .IncrementVisuallyNonEmptyPixelCountIfNeeded();
@@ -472,11 +453,9 @@ fn create_managed_object(
         // Source: core/layout/layout_video.cc:165-173. UpdateFromElement
         // refreshes LayoutVideo's natural dimensions before the next layout;
         // the package callback preserves that derived-object ownership.
-        let update = storage
-            .factories
-            .replaced_video_state_updater
-            .expect("LayoutVideo state updater is not installed");
-        update(unsafe { &mut *object.cast::<crate::internal::layout_replaced::LayoutReplaced>() });
+        storage.registry.objects.Replaced().UpdateVideoState(unsafe {
+            &mut *object.cast::<crate::internal::layout_replaced::LayoutReplaced>()
+        });
     }
 
     let computed = unsafe { &*style };

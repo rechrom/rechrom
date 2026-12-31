@@ -124,10 +124,10 @@ impl LayoutReplaced {
         // layout pass scope has unwound. LayoutObject retains the exact factory
         // set installed when this concrete object was created; use that owner
         // instead of a thread-local construction scope.
-        let callback = unsafe { self.FactorySet().as_ref() }
-            .and_then(|factories| factories.replaced_respects_css_overflow)
-            .expect("replaced overflow virtual dispatch is not installed");
-        callback(self)
+        unsafe { self.FactorySet().as_ref() }
+            .expect("LayoutReplaced requires a resident factory set")
+            .Replaced()
+            .RespectsCSSOverflow(self)
     }
     pub fn ClipsToContentBox(&self) -> bool {
         core_impl::LayoutReplacedClipsToContentBox(self)

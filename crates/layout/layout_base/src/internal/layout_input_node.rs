@@ -66,6 +66,14 @@ impl PartialEq for LayoutInputNode {
 impl Eq for LayoutInputNode {}
 
 impl LayoutInputNode {
+    pub(super) fn ReplacedNaturalSizingInfo(&self) -> layout_style::style::natural_sizing_info::PhysicalNaturalSizingInfo {
+        LayoutPassScope::WithAlgorithms(|set| {
+            set.replaced.as_deref().unwrap_or_else(|| {
+                std::panic::panic_any(UnsupportedLayout::new("replaced layout module is not installed"))
+            }).NaturalSizingInfo(self)
+        })
+    }
+
     // cpp: layoutng/internal/layout_input_node.h:55-59,247-248
     pub fn Create(box_: *mut LayoutBox, type_: LayoutInputNodeType) -> Self {
         Self {
@@ -199,18 +207,7 @@ impl LayoutInputNode {
         if computed_inline_size.is_some() && computed_block_size.is_some() {
             return;
         }
-        let algorithms = LayoutPassScope::Algorithms();
-        let callback = if algorithms.is_null() {
-            None
-        } else {
-            unsafe { &*algorithms }.replaced_sizing.natural_sizing_info
-        };
-        let callback = callback.unwrap_or_else(|| {
-            std::panic::panic_any(UnsupportedLayout::new(
-                "replaced layout module is not installed",
-            ))
-        });
-        let sizing_info = callback(self);
+        let sizing_info = self.ReplacedNaturalSizingInfo();
         let mut intrinsic_inline_size = sizing_info.has_width.then_some(sizing_info.size.width);
         let mut intrinsic_block_size = sizing_info.has_height.then_some(sizing_info.size.height);
         if !self.IsHorizontalWritingMode() {

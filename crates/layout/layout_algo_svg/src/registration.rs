@@ -1,18 +1,21 @@
 #![allow(non_snake_case)]
 
-use foundation::{MakeGarbageCollected};
-use foundation::{Length};
+use font_engine::description::Font;
+use foundation::Length;
+use foundation::MakeGarbageCollected;
 use layout_base::fragment_items_builder::FragmentItemsBuilder;
 use layout_base::internal::fragment_item_with_offset_fwd::FragmentItemWithOffsetList;
 use layout_base::internal::inline_node::InlineNode;
 use layout_base::internal::layout_input::NodeKind;
-use layout_base::internal::layout_object_factory_set::LayoutObjectCreation;
 use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass};
+use layout_base::internal::layout_object_factory_set::{
+    ILayoutObjectFactory, LayoutObjectCreation,
+};
 use layout_base::internal::svg_layout_info::{SVGLayoutInfo, SVGLayoutResult};
+use layout_base::internal::svg_resource_hooks::SvgResourceHooks;
 use layout_base::internal::svg_text_attributes_request::{
     SvgTextAttributesBuildRequest, SvgTextAttributesBuildResult,
 };
-use layout_base::internal::svg_resource_hooks::SvgResourceHooks;
 use layout_base::layout_registry::LayoutRegistry;
 use layout_style::style::computed_style::ComputedStyle;
 
@@ -20,6 +23,7 @@ use crate::block_style::{SquaredLocalSvgTextScale, UpdateSvgBlockStyle};
 use crate::layout_svg_foreign_object::LayoutSVGForeignObject;
 use crate::layout_svg_group::{LayoutSVGGroup, SvgGroupAddChild};
 use crate::layout_svg_hidden_container::LayoutSVGHiddenContainer;
+use crate::layout_svg_image::LayoutSVGImage;
 use crate::layout_svg_inline::LayoutSVGInline;
 use crate::layout_svg_inline_text::{
     ComputeScaledSvgFont, LayoutSVGInlineText, SvgInlineTextScaledFont, SvgInlineTextScalingFactor,
@@ -38,7 +42,6 @@ use crate::layout_svg_root::{
     QuerySvgRootSizing, SvgRootAddChild, SvgRootChildren, SvgRootLayout, SvgRootNaturalDimensions,
     SvgRootRemoveChild,
 };
-use crate::layout_svg_image::LayoutSVGImage;
 use crate::layout_svg_shape::LayoutSVGShape;
 use crate::layout_svg_text::{
     LayoutSVGText, SvgTextAddChild, SvgTextInsertedIntoTree, SvgTextRemoveChild,
@@ -50,12 +53,14 @@ use crate::layout_svg_viewport_container::LayoutSVGViewportContainer;
 use crate::svg_length_functions::ValueForLengthWithStyle;
 use crate::svg_text_layout_algorithm::SvgTextLayoutAlgorithm;
 use crate::svg_text_layout_attributes_builder::SvgTextLayoutAttributesBuilder;
-use crate::svg_text_scale::CalculateScreenFontSizeScalingFactor;
 
 // cpp: layoutng_svg/assembly.cc:26-57
 // Text::CreateTextLayoutObject inside SVG text and the SVG element classes'
 // CreateLayoutObject overrides, over the real node.
-fn CreateSvgObject(creation: &LayoutObjectCreation<'_>, _style: &ComputedStyle) -> *mut LayoutObject {
+fn CreateSvgObject(
+    creation: &LayoutObjectCreation<'_>,
+    _style: &ComputedStyle,
+) -> *mut LayoutObject {
     if creation.kind == NodeKind::kText {
         return MakeGarbageCollected(LayoutSVGInlineText::new(
             creation.node,
@@ -282,7 +287,6 @@ fn SvgIsChildAllowed(
 // cpp: layoutng_svg/assembly.h:2-2
 // cpp: layoutng_svg/assembly.cc:107-120
 pub fn Register(registry: &mut LayoutRegistry) {
-    registry.objects.svg_context_reference_box = Some(crate::svg_resources::ObjectBoundingBox);
     registry.objects.svg_marker_paints = Some(|object| {
         if object.RuntimeClass() != LayoutObjectClass::SvgShape {
             return Vec::new();
@@ -299,10 +303,13 @@ pub fn Register(registry: &mut LayoutRegistry) {
             crate::svg_resources::GetClipper(client, reference)?.ClipContent(reference_box)
         },
         clip_path_resource: |client, reference| {
-            crate::svg_resources::GetClipper(client, reference).map_or(std::ptr::null(), |clipper| {
-                let object: &LayoutObject = clipper;
-                object as *const LayoutObject
-            })
+            crate::svg_resources::GetClipper(client, reference).map_or(
+                std::ptr::null(),
+                |clipper| {
+                    let object: &LayoutObject = clipper;
+                    object as *const LayoutObject
+                },
+            )
         },
         mask_resource: |client, mask| {
             crate::svg_resources::GetMasker(client, mask).map_or(std::ptr::null(), |masker| {
@@ -317,8 +324,11 @@ pub fn Register(registry: &mut LayoutRegistry) {
             crate::svg_resources::GetFilter(client, reference)?.FilterData(client, reference_box)
         },
         paint_server_shader: |client, slot, reference_box, opacity| {
-            crate::svg_resources::GetPaintServer(client, slot)?
-                .ShaderFor(client, reference_box, opacity)
+            crate::svg_resources::GetPaintServer(client, slot)?.ShaderFor(
+                client,
+                reference_box,
+                opacity,
+            )
         },
         marker: |client, slot| {
             crate::svg_resources::GetMarker(client, slot).map_or(std::ptr::null(), |marker| {
@@ -327,70 +337,7 @@ pub fn Register(registry: &mut LayoutRegistry) {
             })
         },
     });
-    registry.algorithms.svg_support.performance_owner = Some("layout_algo_svg");
-    let svg = &mut registry.algorithms.svg_support;
-    svg.hit_test_reference_box = Some(crate::svg_resources::ReferenceBoxForEffects);
-    svg.hit_test_resolve_clip = Some(|tree, object, reference| {
-        crate::svg_resources::ResolveClipPathTarget(tree, object, reference)
-            .map_or(std::ptr::null(), |clip| {
-                clip as *const _ as *const LayoutObject
-            })
-    });
-    svg.hit_test_clip_units = Some(|object| {
-        assert!(object.RuntimeClass() == LayoutObjectClass::SvgResourceClipper);
-        unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGResourceClipper>() }
-            .UsesObjectBoundingBoxUnits()
-    });
-    svg.hit_test_clip_transform = Some(|object| {
-        assert!(object.RuntimeClass() == LayoutObjectClass::SvgResourceClipper);
-        unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGResourceClipper>() }
-            .ElementTransformIncludingMotion()
-    });
-    svg.hit_test_path = Some(|object| {
-        assert!(object.IsSVGShape());
-        unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGShape>() }.GetPath()
-    });
-    svg.hit_test_shape_empty = Some(|object| {
-        assert!(object.IsSVGShape());
-        unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGShape>() }.IsShapeEmpty()
-    });
-    svg.hit_test_fill_geometry = Some(|object| {
-        assert!(object.IsSVGShape());
-        unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGShape>() }.FillGeometry()
-    });
-    svg.hit_test_stroke_geometry = Some(|object| {
-        assert!(object.IsSVGShape());
-        unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGShape>() }.StrokeGeometry()
-    });
-    svg.hit_test_stroke_bounds = Some(|object| {
-        assert!(object.IsSVGShape());
-        unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGShape>() }
-            .HitTestStrokeBoundingBox()
-    });
-    svg.hit_test_stroke_width = Some(|object| {
-        assert!(object.IsSVGShape());
-        unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGShape>() }.StrokeWidth()
-    });
-    svg.hit_test_object_bounds_valid = Some(crate::svg_resources::IsObjectBoundingBoxValid);
-    svg.hit_test_viewport = Some(|object| {
-        let viewport =
-            unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGViewportContainer>() };
-        assert!(object.IsSVGViewportContainer());
-        (viewport.Viewport(), viewport.LocalSVGTransform())
-    });
-    svg.hit_test_root_transform = Some(|object| {
-        assert!(object.IsSVGRoot());
-        unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGRoot>() }.ContentTransform()
-    });
-    svg.hit_test_filtered_bounds = Some(|tree, object| {
-        crate::svg_resources::ApplyFiltersToRect(
-            tree,
-            object,
-            crate::svg_resources::DecoratedBoundingBox(object),
-        )
-    });
-    svg.hit_test_has_paint_server = Some(crate::svg_resources::HasPaintServer);
-    registry.objects.svg = Some(CreateSvgObject);
+    registry.objects.svg = Some(std::sync::Arc::new(SvgLayoutEngine));
     registry.objects.svg_quads_in_ancestor = Some(crate::svg_resources::QuadsInAncestor);
     registry.objects.svg_block_text_scale = Some(SquaredLocalSvgTextScale);
     registry.objects.update_svg_block_style = Some(UpdateSvgBlockStyle);
@@ -413,73 +360,6 @@ pub fn Register(registry: &mut LayoutRegistry) {
     registry.objects.svg_root_add_child = Some(SvgRootAddChild);
     registry.objects.svg_root_remove_child = Some(SvgRootRemoveChild);
     registry.objects.svg_root_children = Some(SvgRootChildren);
-    registry.algorithms.svg_support.object_bounding_box =
-        Some(crate::svg_resources::ObjectBoundingBox);
-    registry
-        .algorithms
-        .svg_support
-        .resize_observer_bbox_diagnostics =
-        Some(crate::svg_resources::ResizeObserverBBoxDiagnostics);
-    registry.algorithms.svg_support.stroke_bounding_box =
-        Some(crate::svg_resources::StrokeBoundingBox);
-    registry.algorithms.svg_support.retained_shape = Some(|object| {
-        if !object.IsSVGShape() {
-            return None;
-        }
-        unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGShape>() }.RetainedShape()
-    });
-    registry.algorithms.svg_support.retained_image = Some(|object| {
-        if !object.IsSVGImage() {
-            return None;
-        }
-        Some(unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGImage>() }.PaintData())
-    });
-    registry.algorithms.svg_support.image_changed = Some(|object| {
-        assert!(object.IsSVGImage());
-        unsafe { &mut *(object as *mut LayoutObject).cast::<LayoutSVGImage>() }.ImageChanged()
-    });
-    registry
-        .algorithms
-        .svg_support
-        .foreign_object_physical_location = Some(|object| {
-        unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGForeignObject>() }
-            .PhysicalLocation()
-    });
-    registry.algorithms.svg_support.decorated_bounding_box =
-        Some(crate::svg_resources::DecoratedBoundingBox);
-    registry.algorithms.svg_support.root_add_visual_overflow = Some(|object| {
-        unsafe { &mut *(object as *mut LayoutObject).cast::<LayoutSVGRoot>() }
-            .AddSVGContentsVisualOverflow()
-    });
-    registry
-        .algorithms
-        .svg_support
-        .root_visual_overflow_including_filters = Some(|object| {
-        unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGRoot>() }
-            .VisualOverflowRectIncludingFilters()
-    });
-    registry.algorithms.svg_support.update_object = Some(UpdateSvgObjectLayout);
-    registry.algorithms.svg_support.map_to_visual_rect =
-        Some(crate::svg_visual_rect_mapping::MapToVisualRectInAncestorSpaceInternal);
-    registry.algorithms.svg_support.local_to_parent_transform = Some(SvgLocalToParentTransform);
-    registry.algorithms.svg_support.paint_geometry = Some(SvgPaintGeometry);
-    registry.algorithms.svg_support.text_object_bounding_box =
-        Some(crate::svg_text_visual_rect::ObjectBoundingBox);
-    registry.algorithms.svg_support.text_visual_rect =
-        Some(crate::svg_text_visual_rect::VisualRectInLocalSVGCoordinates);
-    registry.algorithms.svg_support.viewport_size = Some(crate::svg_viewport::ResolveViewport);
-    registry.algorithms.svg_support.root_natural_dimensions = Some(SvgRootNaturalDimensions);
-    registry.algorithms.svg_support.root_sizing_info = Some(QuerySvgRootSizing);
-    registry.algorithms.svg_support.set_root_container_size =
-        Some(crate::layout_svg_root::SvgRootSetContainerSize);
-    registry.algorithms.svg_support.set_root_container_scale =
-        Some(crate::layout_svg_root::SvgRootSetContainerScale);
-    registry.algorithms.svg_support.layout_root = Some(SvgRootLayout);
-    registry.algorithms.svg_support.compute_scaled_font = Some(ComputeScaledSvgFont);
-    registry.algorithms.svg_support.screen_font_scale = Some(CalculateScreenFontSizeScalingFactor);
-    registry.algorithms.svg_support.resolve_length = Some(ResolveSvgLength);
-    registry.algorithms.svg_support.build_text_attributes = Some(BuildSvgTextAttributes);
-    registry.algorithms.svg_support.layout_text = Some(LayoutSvgText);
 }
 
 fn SvgLocalToParentTransform(
@@ -587,5 +467,223 @@ fn SvgPaintGeometry(
             None,
         ),
         _ => (None, None, None),
+    }
+}
+
+pub struct SvgLayoutEngine;
+
+impl ILayoutObjectFactory for SvgLayoutEngine {
+    fn Create(
+        &self,
+        creation: &LayoutObjectCreation<'_>,
+        style: &ComputedStyle,
+    ) -> *mut LayoutObject {
+        CreateSvgObject(creation, style)
+    }
+}
+
+use foundation::{
+    blink_geometry::transforms::affine_transform::AffineTransform,
+    graphics_types::graphics::visual_rect_flags::VisualRectFlags,
+    native_path::{NativePath, ShapeFillGeometry, ShapeStrokeGeometry},
+    PhysicalRect, PhysicalSize, TransformState,
+};
+use layout_base::internal::svg_layout_engine::{
+    ISvgGeometry, ISvgLayoutEngine, ISvgResourceQueries, ISvgShape, SvgPaintGeometry,
+    SvgRootSizingInfo,
+};
+use layout_base::internal::{
+    layout_box_model_object::LayoutBoxModelObject,
+    layout_input::{SvgImagePaintData, SvgShapeData},
+    layout_object_builder::LayoutObjectTree,
+};
+use layout_style::style::{
+    computed_style_constants::GeometryBox, natural_sizing_info::PhysicalNaturalSizingInfo,
+    reference_clip_path_operation::ReferenceClipPathOperation,
+};
+use std::sync::Arc;
+
+impl ISvgShape for LayoutSVGShape {
+    fn GetPath(&self) -> Option<&dyn NativePath> {
+        LayoutSVGShape::GetPath(self)
+    }
+    fn IsShapeEmpty(&self) -> bool {
+        LayoutSVGShape::IsShapeEmpty(self)
+    }
+    fn FillGeometry(&self) -> ShapeFillGeometry {
+        LayoutSVGShape::FillGeometry(self)
+    }
+    fn StrokeGeometry(&self) -> ShapeStrokeGeometry {
+        LayoutSVGShape::StrokeGeometry(self)
+    }
+    fn HitTestStrokeBoundingBox(&self) -> gfx::RectF {
+        LayoutSVGShape::HitTestStrokeBoundingBox(self)
+    }
+    fn StrokeWidth(&self) -> f32 {
+        LayoutSVGShape::StrokeWidth(self)
+    }
+    fn RetainedShape(&self) -> Option<&Arc<SvgShapeData>> {
+        LayoutSVGShape::RetainedShape(self)
+    }
+}
+
+impl ISvgGeometry for SvgLayoutEngine {
+    fn Shape<'a>(&self, object: &'a LayoutObject) -> &'a dyn ISvgShape {
+        assert!(object.IsSVGShape());
+        unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGShape>() }
+    }
+    fn ObjectBoundingBox(&self, object: &LayoutObject) -> gfx::RectF {
+        crate::svg_resources::ObjectBoundingBox(object)
+    }
+    fn StrokeBoundingBox(&self, object: &LayoutObject) -> gfx::RectF {
+        crate::svg_resources::StrokeBoundingBox(object)
+    }
+    fn DecoratedBoundingBox(&self, object: &LayoutObject) -> gfx::RectF {
+        crate::svg_resources::DecoratedBoundingBox(object)
+    }
+    fn IsObjectBoundingBoxValid(&self, object: &LayoutObject) -> bool {
+        crate::svg_resources::IsObjectBoundingBoxValid(object)
+    }
+    fn ResizeObserverBBoxDiagnostics(&self, object: &LayoutObject) -> (bool, bool) {
+        crate::svg_resources::ResizeObserverBBoxDiagnostics(object)
+    }
+    fn LocalToParentTransform(&self, object: &LayoutObject) -> AffineTransform {
+        SvgLocalToParentTransform(object)
+    }
+    fn PaintGeometry(&self, object: &LayoutObject) -> SvgPaintGeometry {
+        SvgPaintGeometry(object)
+    }
+    fn ImagePaintData(&self, object: &LayoutObject) -> Option<SvgImagePaintData> {
+        if !object.IsSVGImage() {
+            return None;
+        }
+        Some(unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGImage>() }.PaintData())
+    }
+    fn ViewportSize(&self, object: &LayoutObject) -> gfx::SizeF {
+        crate::svg_viewport::ResolveViewport(object)
+    }
+    fn Viewport(&self, object: &LayoutObject) -> (gfx::RectF, AffineTransform) {
+        let viewport =
+            unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGViewportContainer>() };
+        assert!(object.IsSVGViewportContainer());
+        (viewport.Viewport(), viewport.LocalSVGTransform())
+    }
+    fn ForeignObjectLocation(&self, object: &LayoutObject) -> foundation::PhysicalOffset {
+        unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGForeignObject>() }
+            .PhysicalLocation()
+    }
+    fn TextObjectBoundingBox(&self, object: &LayoutObject) -> gfx::RectF {
+        crate::svg_text_visual_rect::ObjectBoundingBox(object)
+    }
+    fn TextVisualRect(&self, object: &LayoutObject) -> gfx::RectF {
+        crate::svg_text_visual_rect::VisualRectInLocalSVGCoordinates(object)
+    }
+    fn RootVisualOverflowIncludingFilters(&self, object: &LayoutObject) -> PhysicalRect {
+        unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGRoot>() }
+            .VisualOverflowRectIncludingFilters()
+    }
+    fn MapToVisualRect(
+        &self,
+        object: &LayoutObject,
+        ancestor: *const LayoutBoxModelObject,
+        state: &mut TransformState,
+        flags: VisualRectFlags,
+    ) -> bool {
+        crate::svg_visual_rect_mapping::MapToVisualRectInAncestorSpaceInternal(
+            object, ancestor, state, flags,
+        )
+    }
+}
+
+impl ISvgResourceQueries for SvgLayoutEngine {
+    fn ReferenceBox(&self, object: &LayoutObject, geometry: GeometryBox) -> gfx::RectF {
+        crate::svg_resources::ReferenceBoxForEffects(object, geometry)
+    }
+    fn ResolveClip(
+        &self,
+        tree: &LayoutObjectTree,
+        object: &LayoutObject,
+        reference: &ReferenceClipPathOperation,
+    ) -> *const LayoutObject {
+        crate::svg_resources::ResolveClipPathTarget(tree, object, reference)
+            .map_or(std::ptr::null(), |clip| {
+                clip as *const _ as *const LayoutObject
+            })
+    }
+    fn ClipUsesObjectBoundingBox(&self, object: &LayoutObject) -> bool {
+        assert!(object.RuntimeClass() == LayoutObjectClass::SvgResourceClipper);
+        unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGResourceClipper>() }
+            .UsesObjectBoundingBoxUnits()
+    }
+    fn ClipTransform(&self, object: &LayoutObject) -> AffineTransform {
+        assert!(object.RuntimeClass() == LayoutObjectClass::SvgResourceClipper);
+        unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGResourceClipper>() }
+            .ElementTransformIncludingMotion()
+    }
+    fn FilteredBounds(&self, tree: &LayoutObjectTree, object: &LayoutObject) -> gfx::RectF {
+        crate::svg_resources::ApplyFiltersToRect(
+            tree,
+            object,
+            crate::svg_resources::DecoratedBoundingBox(object),
+        )
+    }
+    fn HasPaintServer(&self, tree: &LayoutObjectTree, object: &LayoutObject, stroke: bool) -> bool {
+        crate::svg_resources::HasPaintServer(tree, object, stroke)
+    }
+}
+
+impl ISvgLayoutEngine for SvgLayoutEngine {
+    fn PerformanceOwner(&self) -> &'static str {
+        "layout_algo_svg"
+    }
+    fn UpdateObject(&self, object: &mut LayoutObject, info: &SVGLayoutInfo) -> SVGLayoutResult {
+        UpdateSvgObjectLayout(object, info)
+    }
+    fn ImageChanged(&self, object: &mut LayoutObject) {
+        assert!(object.IsSVGImage());
+        unsafe { &mut *(object as *mut LayoutObject).cast::<LayoutSVGImage>() }.ImageChanged()
+    }
+    fn AddRootVisualOverflow(&self, object: &mut LayoutObject) {
+        unsafe { &mut *(object as *mut LayoutObject).cast::<LayoutSVGRoot>() }
+            .AddSVGContentsVisualOverflow()
+    }
+    fn RootNaturalDimensions(&self, object: &LayoutObject) -> PhysicalNaturalSizingInfo {
+        SvgRootNaturalDimensions(object)
+    }
+    fn RootSizingInfo(&self, object: &LayoutObject) -> SvgRootSizingInfo {
+        QuerySvgRootSizing(object)
+    }
+    fn SetRootContainer(
+        &self,
+        object: &mut LayoutObject,
+        size: PhysicalSize,
+        scale: gfx::Vector2dF,
+    ) {
+        crate::layout_svg_root::SvgRootSetContainerSize(object, size);
+        crate::layout_svg_root::SvgRootSetContainerScale(object, scale);
+    }
+    fn LayoutRoot(&self, object: &mut LayoutObject, rect: &PhysicalRect) {
+        SvgRootLayout(object, rect)
+    }
+    fn ResolveLength(&self, length: &Length, style: &ComputedStyle, dimension: f32) -> f32 {
+        ResolveSvgLength(length, style, dimension)
+    }
+    fn ComputeScaledFont(&self, object: &LayoutObject, scale: &mut f32) -> *const Font {
+        ComputeScaledSvgFont(object, scale)
+    }
+    fn BuildTextAttributes(
+        &self,
+        request: &SvgTextAttributesBuildRequest<'_>,
+        result: &mut SvgTextAttributesBuildResult,
+    ) {
+        BuildSvgTextAttributes(request, result)
+    }
+    fn LayoutText(
+        &self,
+        node: *const InlineNode,
+        builder: *const FragmentItemsBuilder,
+        items: *mut FragmentItemWithOffsetList,
+    ) -> PhysicalSize {
+        LayoutSvgText(node, builder, items)
     }
 }

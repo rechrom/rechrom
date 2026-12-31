@@ -9,8 +9,6 @@ gfx = { path = "../../base/gfx" }
 layout_geometry = { path = "../../layout/layout_geometry" }
 paint_input_types = { path = "../../layout/paint_input_types" }
 layout_style = { path = "../../layout/layout_style" }
-# NormalizePath for motion-path `path()` byte streams (src/motion_path.rs).
-layout_style_paint = { path = "../../layout/layout_style_paint" }
 paint_artifact = { path = "../paint_artifact" }
 paint_shape = { path = "../paint_shape" }
 foundation = { path = "../../base/foundation" }

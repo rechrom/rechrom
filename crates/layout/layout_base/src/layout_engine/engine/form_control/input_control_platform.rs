@@ -60,7 +60,7 @@ impl LayoutEngine {
     }
     /// Element::DidChangeIsInCanvasSubtree, element.cc:4502-4507.
     pub fn ElementCanvasSubtreeChanged(&mut self, id: u64) {
-        let _scope = LayoutPassScope::new(&self.algorithms_, &self.objects_);
+        let _scope = LayoutPassScope::new(&self.registry_.algorithms, &self.registry_.objects);
         if let Some(object) = self.tree_.as_mut().and_then(|tree| tree.OutputNodeMut(id)) {
             object.SetNeedsPaintPropertyUpdate();
             object.SetShouldDoFullPaintInvalidation();
@@ -70,7 +70,7 @@ impl LayoutEngine {
 
     /// RangeInputType::ListAttributeTargetChanged, range_input_type.cc:415-423.
     pub fn InvalidateRangeDataList(&mut self, host_id: u64, track_id: Option<u64>) {
-        let _scope = LayoutPassScope::new(&self.algorithms_, &self.objects_);
+        let _scope = LayoutPassScope::new(&self.registry_.algorithms, &self.registry_.objects);
         let Some(tree) = self.tree_.as_mut() else {
             return;
         };
@@ -87,7 +87,7 @@ impl LayoutEngine {
     }
 
     pub fn SetInputShouldDoFullPaintInvalidation(&mut self, id: u64) -> bool {
-        let _scope = LayoutPassScope::new(&self.algorithms_, &self.objects_);
+        let _scope = LayoutPassScope::new(&self.registry_.algorithms, &self.registry_.objects);
         let Some(object) = self.tree_.as_mut().and_then(|tree| tree.OutputNodeMut(id)) else {
             return false;
         };
@@ -95,7 +95,7 @@ impl LayoutEngine {
         true
     }
     pub fn SetInputNeedsLayoutIntrinsicWidthsAndPaint(&mut self, id: u64) -> bool {
-        let _scope = LayoutPassScope::new(&self.algorithms_, &self.objects_);
+        let _scope = LayoutPassScope::new(&self.registry_.algorithms, &self.registry_.objects);
         let Some(object) = self.tree_.as_mut().and_then(|tree| tree.OutputNodeMut(id)) else {
             return false;
         };
@@ -109,7 +109,7 @@ impl LayoutEngine {
         id: u64,
         style: foundation::Persistent<StyleComputedStyle>,
     ) -> bool {
-        let _scope = LayoutPassScope::new(&self.algorithms_, &self.objects_);
+        let _scope = LayoutPassScope::new(&self.registry_.algorithms, &self.registry_.objects);
         let Some(object) = self.tree_.as_mut().and_then(|tree| tree.OutputNodeMut(id)) else {
             return false;
         };

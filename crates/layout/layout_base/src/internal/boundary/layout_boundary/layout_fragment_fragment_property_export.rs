@@ -29,7 +29,7 @@ pub(super) struct RetainedStyleBinding {
     pub(super) background_any_layer_uses_content_box: bool,
 }
 
-/// The ExportProperties(object, null, null, kPaint) values of
+/// The ExportProperties(object, null, null) values of
 /// RetainedStyleBinding, computed without the rest of the binding.
 #[inline(never)]
 pub(super) fn RetainedStyleBindingOf(object: *const LayoutObject) -> RetainedStyleBinding {
@@ -145,7 +145,13 @@ pub(crate) fn PropertyFragmentUniqueId(
         fragment_data
     };
     let fragment_data = unsafe { &mut *fragment_data };
-    fragment_data.EnsureId();
+    if !fragment_data.HasUniqueId() {
+        // A retained handle may first bind a sidecar after the layout pass.
+        // Only the first access can allocate its GC-owned FragmentDataRareData.
+        let mut heap = foundation::LayoutHeapScope::new();
+        heap.DeferCollection();
+        fragment_data.EnsureId();
+    }
     fragment_data.UniqueId()
 }
 
@@ -217,20 +223,17 @@ pub(super) fn ExportProperties(
     object: *const LayoutObject,
     fragment_data: *mut FragmentData,
     effective_style: *const StyleComputedStyle,
-    purpose: LayoutUpdateKind,
 ) -> PaintProperties {
     let mut output = PaintProperties::default();
     if object.is_null() {
         return output;
     }
     output.BindSourceObject(object);
-    if purpose == LayoutUpdateKind::Paint {
-        // PaintInvalidator's readiness step (paint_invalidator.cc:222) runs
-        // in the caller that snapshots the invalidation facts.
-        output.property_fragment_unique_id = PropertyFragmentUniqueId(object, fragment_data);
-        // DisplayItemClient::DebugName() is read from the bound source object
-        // on demand (PaintProperties::DisplayItemClientDebugName).
-    }
+    // PaintInvalidator's readiness step (paint_invalidator.cc:222) runs
+    // in the caller that snapshots the invalidation facts.
+    output.property_fragment_unique_id = PropertyFragmentUniqueId(object, fragment_data);
+    // DisplayItemClient::DebugName() is read from the bound source object
+    // on demand (PaintProperties::DisplayItemClientDebugName).
     let text_combine = DynamicTo::<LayoutTextCombine>(object);
     if !text_combine.is_null() {
         let text_combine = unsafe { &*text_combine };
@@ -278,20 +281,18 @@ pub(super) fn ExportProperties(
     output.BindLiveStyleFacts(live_style_facts);
     if !live_style_facts {
         output.effective_zoom = layout_style.EffectiveZoom();
-        if purpose == LayoutUpdateKind::Paint {
-            output.background_fill_layer_count =
-                layout_style_paint::style_paint_values::BackgroundFillLayerCount(
-                    layout_style,
-                );
-            output.has_background = layout_style.HasBackground();
-            let background_layers = layout_style.BackgroundLayers();
-            output.background_any_local_attachment_image =
-                background_layers.AnyLayerHasLocalAttachmentImage();
-            output.background_any_default_attachment_image =
-                background_layers.AnyLayerHasDefaultAttachmentImage();
-            output.background_any_layer_uses_content_box =
-                background_layers.AnyLayerUsesContentBox();
-        }
+        output.background_fill_layer_count =
+            layout_style_paint::style_paint_values::BackgroundFillLayerCount(
+                layout_style,
+            );
+        output.has_background = layout_style.HasBackground();
+        let background_layers = layout_style.BackgroundLayers();
+        output.background_any_local_attachment_image =
+            background_layers.AnyLayerHasLocalAttachmentImage();
+        output.background_any_default_attachment_image =
+            background_layers.AnyLayerHasDefaultAttachmentImage();
+        output.background_any_layer_uses_content_box =
+            background_layers.AnyLayerUsesContentBox();
         output.margin = style_facts.margin;
         output.border_styles = style_facts.border_styles;
         output.display = style_facts.display;
@@ -326,18 +327,13 @@ pub(super) fn ExportProperties(
     }
     // SVG shape, transform, viewport and viewBox are read live from the
     // LayoutSVG owners (PaintProperties::SvgShape / SvgViewport / ...).
-    if purpose == LayoutUpdateKind::Layout {
-        return output;
-    }
     output
 }
 
 /// The viewport of a live LayoutSVGResourceContainer (SVGLengthContext of
 /// its element), read from the container itself.
 fn ResourceContainerViewport(resource: &LayoutObject) -> Option<Size> {
-    let resolve = crate::internal::layout_pass_scope::LayoutPassScope::ResidentSvgSupport()
-        .viewport_size?;
-    let size = resolve(resource);
+    let size = resource.SvgLayout()?.ViewportSize(resource);
     Some(Size {
         width: f64::from(size.width()),
         height: f64::from(size.height()),
@@ -1273,7 +1269,7 @@ pub(crate) fn LiveTextCombine(
 // SVG layout geometry. Chromium's SVG painters read these members of the
 // LayoutSVG objects (LayoutSVGShape path, LocalSVGTransform, viewport). The
 // SVG layout package keeps them on its owners and answers through its
-// queries, which stay callable after the pass (ResidentSvgSupport). `None`
+// object methods after the pass. `None`
 // means the object has no source Node, for which nothing was exported.
 
 pub(crate) fn LiveSvgShape(
@@ -1283,11 +1279,7 @@ pub(crate) fn LiveSvgShape(
     if element.is_none() || !object.IsSVGShape() {
         return Some(None);
     }
-    Some(
-        crate::internal::layout_pass_scope::LayoutPassScope::ResidentSvgSupport()
-            .retained_shape
-            .and_then(|query| query(object)),
-    )
+    Some(object.SvgLayout().and_then(|svg| svg.Shape(object).RetainedShape()))
 }
 
 /// LayoutSVGImage's paint inputs (svg_image_painter.cc:40-171); `None` for
@@ -1299,11 +1291,7 @@ pub(crate) fn LiveSvgImage(
     if element.is_none() || !object.IsSVGImage() {
         return Some(None);
     }
-    Some(
-        crate::internal::layout_pass_scope::LayoutPassScope::ResidentSvgSupport()
-            .retained_image
-            .and_then(|query| query(object)),
-    )
+    Some(object.SvgLayout().and_then(|svg| svg.ImagePaintData(object)))
 }
 
 pub(crate) fn LiveSvgPaintGeometry(
@@ -1317,12 +1305,10 @@ pub(crate) fn LiveSvgPaintGeometry(
     if !object.IsSVG() {
         return Some((None, None, None));
     }
-    let Some(query) =
-        crate::internal::layout_pass_scope::LayoutPassScope::ResidentSvgSupport().paint_geometry
-    else {
+    let Some(svg) = object.SvgLayout() else {
         return Some((None, None, None));
     };
-    let (transform, viewport, visual_rect) = query(object);
+    let (transform, viewport, visual_rect) = svg.PaintGeometry(object);
     Some((
         transform,
         viewport,
@@ -1346,11 +1332,8 @@ pub(crate) fn LiveSvgViewBox(
 ) -> Option<Option<crate::internal::layout_input::SvgViewBoxData>> {
     let element = LiveSourceElement(object)?;
     if object.IsSVGChild() {
-        if let Some(resolve) =
-            crate::internal::layout_pass_scope::LayoutPassScope::ResidentSvgSupport()
-                .viewport_size
-        {
-            let size = resolve(object);
+        if let Some(svg) = object.SvgLayout() {
+            let size = svg.ViewportSize(object);
             return Some(Some(crate::internal::layout_input::SvgViewBoxData {
                 width: size.width() as f64,
                 height: size.height() as f64,

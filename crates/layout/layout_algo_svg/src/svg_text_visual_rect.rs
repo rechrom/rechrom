@@ -20,7 +20,7 @@ pub(crate) fn ObjectBoundingBox(object: &LayoutObject) -> gfx::RectF {
 
 // core/layout/svg/layout_svg_inline.cc:115-120, layout_svg_text.cc:328-337.
 // The query is a pure read of the completed layout snapshot. The existing
-// SvgLayoutSupport assembly slot carries this derived-class operation.
+// ISvgGeometry exposes this derived-class operation.
 pub(crate) fn StrokeBoundingBox(object: &LayoutObject) -> gfx::RectF {
     let bounds = ObjectBoundingBox(object);
     if bounds.IsEmpty() {

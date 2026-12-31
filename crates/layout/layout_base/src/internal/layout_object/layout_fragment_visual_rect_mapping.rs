@@ -25,15 +25,7 @@ impl LayoutObject {
                     | LayoutObjectClass::SvgInlineText
             )
         {
-            let algorithms = crate::internal::layout_pass_scope::LayoutPassScope::Algorithms();
-            let Some(map) =
-                unsafe { algorithms.as_ref() }.and_then(|a| a.svg_support.map_to_visual_rect)
-            else {
-                std::panic::panic_any(foundation::UnsupportedLayout::new(
-                    "SVG visual-rect mapping override is not installed",
-                ));
-            };
-            return map(self, ancestor, state, flags);
+            return self.RequireSvgLayout().MapToVisualRect(self, ancestor, state, flags);
         }
         let view = DynamicTo::<LayoutView>(self as *const LayoutObject);
         if !view.is_null() {

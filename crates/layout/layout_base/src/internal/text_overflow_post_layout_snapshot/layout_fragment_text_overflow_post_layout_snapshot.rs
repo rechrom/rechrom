@@ -109,13 +109,17 @@ pub(crate) fn UpdateTextOverflowPostLayoutSnapshots(root: &mut LayoutObject) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use foundation::{ LayoutHeapScope};
+    use foundation::LayoutHeapScope;
+    use layout_style::style::computed_style::ComputedStyle;
     use layout_style::style::scroll_enums::mojom::blink::ScrollType;
 
     #[test]
     fn snapshot_changes_only_when_inline_scroll_state_toggles() {
-        let _heap = LayoutHeapScope::new();
+        let mut heap = LayoutHeapScope::new();
+        heap.DeferCollection();
+        let style = MakeGarbageCollected(ComputedStyle::default());
         let mut box_ = LayoutBox::new(None);
+        box_.SetStyleInternal(style);
         box_.SetIsHorizontalWritingMode(true);
         let mut area = PaintLayerScrollableArea::new(&mut box_);
         let snapshot = TextOverflowPostLayoutSnapshot::new(&mut area);
@@ -137,5 +141,7 @@ mod tests {
         area.UpdateScrollOffset(gfx::Vector2dF::new(4.0, 2.0), ScrollType::kClamping);
         assert!(unsafe { &mut *snapshot }.UpdateSnapshot());
         assert!(unsafe { &*snapshot }.IsScrolled());
+        area.Dispose();
+        box_.Destroy();
     }
 }

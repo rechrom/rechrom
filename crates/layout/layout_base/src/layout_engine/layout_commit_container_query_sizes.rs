@@ -13,7 +13,7 @@ pub(super) fn collect_container_query_sizes(
     // This traversal uses LayoutObject's translated virtual child dispatch
     // through NextInPreOrder(). Keep the same installed object factories
     // available here as during Layout(), including SVG root children.
-    let _object_factory_scope = LayoutObjectFactoryScope::new(&engine.objects_);
+    let _object_factory_scope = LayoutObjectFactoryScope::new(&engine.registry_.objects);
     let root = tree.Root() as *const LayoutObject;
     let mut current = root as *mut LayoutObject;
     let mut result = Vec::new();

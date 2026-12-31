@@ -112,9 +112,7 @@ impl LayoutObject {
         if !self.IsSVGChild() {
             return None;
         }
-        crate::internal::layout_pass_scope::LayoutPassScope::ResidentSvgSupport()
-            .object_bounding_box
-            .map(|query| query(self))
+        self.SvgLayout().map(|svg| svg.ObjectBoundingBox(self))
     }
 
     /// LayoutObject::StrokeBoundingBox of an SVG child in its local user
@@ -126,9 +124,7 @@ impl LayoutObject {
         if !self.IsSVGChild() {
             return None;
         }
-        crate::internal::layout_pass_scope::LayoutPassScope::ResidentSvgSupport()
-            .stroke_bounding_box
-            .map(|query| query(self))
+        self.SvgLayout().map(|svg| svg.StrokeBoundingBox(self))
     }
 
     /// SVGViewportResolver(object).ResolveViewport() of an SVG child: the
@@ -141,9 +137,7 @@ impl LayoutObject {
         if !self.IsSVGChild() {
             return None;
         }
-        crate::internal::layout_pass_scope::LayoutPassScope::ResidentSvgSupport()
-            .viewport_size
-            .map(|query| query(self))
+        self.SvgLayout().map(|svg| svg.ViewportSize(self))
     }
 
     /// LayoutSVG LocalSVGTransform (paint_property_tree_builder.cc

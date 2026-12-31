@@ -32,7 +32,6 @@ mod pre_paint_layer;
 // from the painted fragment (PhysicalFragment::Style(), rare data).
 mod paint_style_access;
 pub use paint_style_access::{
-    MathMLAxisHeight, MathMLFractionLineThickness, MathMLRadicalVerticalGapAndRuleThickness,
     MathMLOperatorGlyphRuns,
 };
 #[cfg(feature = "translation_in_progress")]
@@ -275,10 +274,11 @@ impl PaintFragmentOwner {
     }
 
     /// The opaque address pair a sidecar binding records for this owner.
-    fn Key(self) -> (usize, usize) {
+    fn ResidentOwner(self) -> crate::boundary_types::ResidentFragmentOwner {
+        use crate::boundary_types::ResidentFragmentOwner;
         match self {
-            Self::Physical(fragment) => (fragment as usize, usize::MAX),
-            Self::Inline(items, index) => (items as usize, index),
+            Self::Physical(fragment) => ResidentFragmentOwner::Physical(fragment as usize),
+            Self::Inline(items, index) => ResidentFragmentOwner::InlineItem { items: items as usize, index },
         }
     }
 }
@@ -574,14 +574,7 @@ impl LayoutPaintState {
         if self.superseded.get() {
             return false;
         }
-        let list = object.PaintSidecarFragments();
-        for index in 0..list.size() {
-            if let Some(sidecar) = list.at(index).ExistingOwnPaintSidecar() {
-                visit_sidecar(&**sidecar);
-            }
-        }
-        list.front()
-            .VisitKeyedPaintSidecars(|sidecar| visit_sidecar(&**sidecar));
+        object.PaintSidecarFragments().VisitPaintSidecars(visit_sidecar);
         true
     }
 
@@ -658,10 +651,8 @@ impl LayoutPaintState {
                     // for, which owns its (owner, sequence) identity.
                     let context = fragment.layout_object_ptr();
                     if !context.is_null() && !box_fragment.GetBreakToken().is_null() {
-                        let first = unsafe { &*context }.PaintSidecarFragments().front();
-                        return std::rc::Rc::as_ptr(
-                            first.KeyedPaintSidecar(instance, &self.fragment_paint_allocator),
-                        );
+                        return unsafe { &*context }.PaintSidecarFragments()
+                            .PaintSidecar(instance, &self.fragment_paint_allocator);
                     }
                     return self.FallbackSidecar(instance);
                 }
@@ -672,27 +663,22 @@ impl LayoutPaintState {
                     );
                 }
                 let object = unsafe { &*object };
+                // Grow or shrink the list before borrowing any of its entries.
+                if fragment.IsBox() && !object.WasDestroyedForTreeUpdate() {
+                    self.SynchronizeBoxObjectFragmentData(object);
+                }
                 let list = object.PaintSidecarFragments();
-                let fragment_data: &crate::fragment_data::FragmentData =
-                    if !fragment.IsBox() {
-                        list.front()
-                    } else if object.WasDestroyedForTreeUpdate() {
-                        list.at(DestroyedBoxFragmentIndex(fragment, list.size()))
-                    } else {
-                        // GetOrCreateFragmentData (pre_paint_tree_walk.cc):
-                        // one FragmentData entry per physical fragment,
-                        // established once per object and publication.
-                        self.SynchronizeBoxObjectFragmentData(object);
-                        match unsafe { fragment.GetFragmentData().as_ref() } {
-                            Some(fragment_data) => fragment_data,
-                            None => list.front(),
-                        }
-                    };
-                let sidecar = fragment_data.OwnPaintSidecar(&self.fragment_paint_allocator);
-                if std::ptr::eq(fragment_data, list.front()) {
-                    std::rc::Rc::as_ptr(sidecar)
+                let entry = if !fragment.IsBox() {
+                    list.front()
+                } else if object.WasDestroyedForTreeUpdate() {
+                    list.at(DestroyedBoxFragmentIndex(fragment, list.size()))
                 } else {
-                    self.Pin(sidecar)
+                    unsafe { fragment.GetFragmentData().as_ref() }.unwrap_or(list.front())
+                };
+                if std::ptr::eq(entry, list.front()) {
+                    list.PaintSidecar(0, &self.fragment_paint_allocator)
+                } else {
+                    self.Pin(entry.OwnPaintSidecar(&self.fragment_paint_allocator))
                 }
             }
             PaintFragmentOwner::Inline(items, index) => {
@@ -703,10 +689,8 @@ impl LayoutPaintState {
                     .get(index)
                     .and_then(|item| unsafe { item.GetLayoutObject().as_ref() })
                 {
-                    Some(object) => std::rc::Rc::as_ptr(
-                        object.PaintSidecarFragments().front()
-                            .KeyedPaintSidecar(instance, &self.fragment_paint_allocator),
-                    ),
+                    Some(object) => object.PaintSidecarFragments()
+                        .PaintSidecar(instance, &self.fragment_paint_allocator),
                     None => self.FallbackSidecar(instance),
                 }
             }
@@ -736,8 +720,8 @@ impl LayoutPaintState {
         let sidecar = unsafe { &*self.ResolveSidecar(owner) };
         let binding = sidecar.Binding();
         let publication = self.publication.get();
-        let key = owner.Key();
-        if binding.publication == publication && binding.owner == key {
+        let key = owner.ResidentOwner();
+        if binding.publication == publication && sidecar.ResidentOwner() == key {
             Self::Current(sidecar, owner, binding, display_item_fragment);
             return sidecar;
         }
@@ -755,7 +739,7 @@ impl LayoutPaintState {
             // the replacement's binding.
             let private = unsafe { &*self.FallbackSidecar(owner.InstanceId(Some(self))) };
             let binding = private.Binding();
-            if binding.publication == publication && binding.owner == key {
+            if binding.publication == publication && private.ResidentOwner() == key {
                 Self::Current(private, owner, binding, display_item_fragment);
                 return private;
             }
@@ -817,13 +801,12 @@ impl LayoutPaintState {
         }
         let previous = sidecar.Binding();
         let epoch = self.resource_epoch.get();
-        let key = owner.Key();
+        let key = owner.ResidentOwner();
         let retained = previous.publication != 0 && previous.resource_epoch == epoch;
-        let same_owner = previous.owner == key;
+        let same_owner = sidecar.ResidentOwner() == key;
         sidecar.SetBinding(FragmentPaintBinding {
             publication: self.publication.get(),
             resource_epoch: epoch,
-            owner: key,
             scope_known: match owner {
                 PaintFragmentOwner::Physical(_) => display_item_fragment.is_some(),
                 PaintFragmentOwner::Inline(..) => true,
@@ -831,12 +814,10 @@ impl LayoutPaintState {
         });
         let pointer = sidecar.Data();
         let output = unsafe { &mut *pointer };
+        output.resident_owner = key;
         match owner {
             PaintFragmentOwner::Physical(fragment) => {
                 let fragment = unsafe { &*fragment };
-                output.resident_owner = crate::boundary_types::ResidentFragmentOwner::Physical(
-                    fragment as *const PhysicalFragment as usize,
-                );
                 crate::internal::boundary::layout_boundary::InitializePhysicalFragmentPaintData(
                     &self.fragment_paint_allocator,
                     fragment,
@@ -847,11 +828,6 @@ impl LayoutPaintState {
                 );
             }
             PaintFragmentOwner::Inline(items, index) => {
-                output.resident_owner =
-                    crate::boundary_types::ResidentFragmentOwner::InlineItem {
-                        items: items as usize,
-                        index,
-                    };
                 crate::internal::boundary::layout_boundary::InitializeInlineItemPaintData(
                     &self.fragment_paint_allocator,
                     unsafe { &*items },
@@ -902,7 +878,7 @@ impl LayoutPaintState {
         let mut counts = self.fragment_data_sync.get();
         counts.box_requests += 1;
         if publication != 0
-            && object.PaintSidecarFragments().front().FragmentListSyncPublication() == publication
+            && object.PaintSidecarFragments().FragmentListSyncPublication() == publication
         {
             self.fragment_data_sync.set(counts);
             return;
@@ -914,7 +890,6 @@ impl LayoutPaintState {
         // The first entry is never removed by FragmentDataList::Shrink.
         object
             .PaintSidecarFragments()
-            .front()
             .SetFragmentListSyncPublication(publication);
         self.fragment_data_sync.set(counts);
     }
@@ -1504,8 +1479,7 @@ impl<'a> PaintFragmentCursor<'a> {
 
     pub fn SvgContextReferenceBox(self) -> Option<gfx::RectF> {
         let object = unsafe { self.source.GetLayoutObject().as_ref() }?;
-        let query = unsafe { object.FactorySet().as_ref() }?.svg_context_reference_box?;
-        Some(query(object))
+        Some(object.SvgLayout()?.ObjectBoundingBox(object))
     }
     /// IsA<SVGUseElement>(GetNode). Only an SVG container's object can be
     /// one, so every other object answers without reading its node.

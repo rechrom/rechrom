@@ -4,6 +4,7 @@
 use super::*;
 
 fn retain_invalidated_layout_result(engine: &mut LayoutEngine) {
+    engine.geometry_current_ = false;
     if let Some(fragments) = engine.fragments.take() {
         engine.invalidated_fragments_ = Some(fragments);
     }
@@ -72,18 +73,8 @@ impl LayoutEngine {
                 retain_invalidated_layout_result(self);
                 return true;
             }
-            LayoutMutation::Scroll(ScrollMutation::UpdateScrollbarsHiddenIfOverlay {
-                node_id,
-                hidden,
-            }) => {
-                return self.UpdateScrollbarsHiddenIfOverlay(node_id, hidden);
-            }
-            LayoutMutation::Scroll(ScrollMutation::SetAutoscrollController(controller)) => {
-                if let Some(tree) = &mut self.tree_ {
-                    tree.SetAutoscrollController(&controller);
-                }
-                self.autoscroll_controller_ = Some(controller);
-                return false;
+            LayoutMutation::Scroll(mutation) => {
+                return self.ScrollEngineMut().is_some_and(|(engine, pass)| engine.Apply(pass, mutation));
             }
             // Blink core/editing/layout_selection.cc:948-972. Binding the
             // FrameSelection owner does not change fragment identities or
@@ -97,9 +88,9 @@ impl LayoutEngine {
                 return true;
             }
             LayoutMutation::Selection(mutation) => {
-                return apply_selection_mutation(self, mutation);
+                return self.SelectionEngineMut().is_some_and(|(engine, pass)| engine.Apply(pass, mutation));
             }
-            LayoutMutation::Pointer(pointer) => return self.ApplyPointerMutation(pointer),
+            LayoutMutation::Pointer(pointer) => return self.PointerEngine().is_some_and(|(engine, pass)| engine.Apply(pass, pointer)),
             LayoutMutation::SVGResourceInvalidation(invalidation) => {
                 return apply_svg_resource_invalidation(self, invalidation);
             }
@@ -286,10 +277,9 @@ impl LayoutEngine {
                 if self.fragments.is_none() {
                     return false;
                 }
-                let update = self
-                    .tree_
-                    .as_mut()
-                    .and_then(|tree| tree.SetPaintOnlyStyleForNode(node_id, style, resources));
+                let update = self.registry_.paint.as_ref().and_then(|paint| {
+                    paint.UpdateStyle(self.tree_.as_mut()?, node_id, style, resources)
+                });
                 if let Some(update) = update {
                     RefreshCompatiblePaintCache(&mut self.boundary_cache_);
                     self.tree_facts_ = None;
@@ -341,8 +331,8 @@ impl LayoutEngine {
             }
             LayoutMutation::UpdateFromElement { node_id } => {
                 let _scope = crate::internal::layout_pass_scope::LayoutPassScope::new(
-                    &self.algorithms_,
-                    &self.objects_,
+                    &self.registry_.algorithms,
+                    &self.registry_.objects,
                 );
                 let objects = self
                     .tree_
@@ -377,22 +367,16 @@ impl LayoutEngine {
                     RefreshCompatiblePaintCache(&mut self.boundary_cache_);
                     self.tree_facts_ = None;
                     if let Some(fragments) = &mut self.fragments {
-                        let mut found = false;
-                        let mut updated_opacity = 0.0f32;
-                        VisitMutablePaintInputs(fragments, &self.objects_, &mut |fragment| {
-                            UpdateFragmentPaintStyle(fragment, node_id, style, &mut found);
-                            if fragment.node_id == node_id {
-                                updated_opacity = fragment
-                                    .paint
-                                    .SourceStyle()
-                                    .map_or(1.0, |style| style.Opacity());
-                            }
-                        });
-                        trace.set("fragment_opacity", updated_opacity as f64);
-                        if !found {
+                        let Some(paint) = self.registry_.paint.as_ref() else {
+                            return false;
+                        };
+                        let Some(opacity) = paint.UpdateAnimatedStyle(
+                            fragments, &self.registry_.objects, node_id, style,
+                        ) else {
                             self.fragments = None;
                             return false;
-                        }
+                        };
+                        trace.set("fragment_opacity", opacity as f64);
                     }
                     self.animated_paint_inputs_pending_ = true;
                 }
@@ -533,8 +517,8 @@ impl LayoutEngine {
             return;
         };
         let _scope = crate::internal::layout_pass_scope::LayoutPassScope::new(
-            &self.algorithms_,
-            &self.objects_,
+            &self.registry_.algorithms,
+            &self.registry_.objects,
         );
         let state: &FrameLayoutState = &self.frame_state_;
         let after =
@@ -556,7 +540,11 @@ impl LayoutEngine {
             PreviousFrameFact::Canvases(canvases) => before.canvases = &canvases[..],
             PreviousFrameFact::Fonts(fonts) => before.fonts = fonts,
         }
-        tree.InvalidatePaintResourceClients(&before, &after);
+        if let Some(paint) = &self.registry_.paint {
+            paint.InvalidateResources(tree, &before, &after);
+        } else {
+            tree.InvalidateGeometryClients(&before, &after);
+        }
     }
 
     /// `LayoutMutation::SetLayoutSize`: LocalFrameView::SetLayoutSizeInternal
@@ -621,8 +609,8 @@ impl LayoutEngine {
         // SVGImage container environment: the document-image clients
         // re-resolve their per-container frames (dark mode, device scale).
         if document_image_environment_changed {
-            if let Some(tree) = self.tree_.as_mut() {
-                let invalidated = tree.InvalidateDocumentImageClients(&self.frame_state_.images);
+            if let (Some(paint), Some(tree)) = (&self.registry_.paint, &mut self.tree_) {
+                let invalidated = paint.InvalidateDocumentImages(tree, &self.frame_state_.images);
                 let mut trace = crate::layout_invalidation::trace_span(
                     crate::layout_invalidation::TracePhase::ImageInvalidation,
                 );
@@ -682,8 +670,9 @@ impl LayoutEngine {
         // The clients' dirty bits are read by the next PrePaint visit
         // (pre_paint_tree_walk.cc:418-436).
         PaintFragmentCursor::AdvancePrePaintInvalidationEpoch();
-        let images = Arc::clone(&self.frame_state_.images);
-        self.refresh_resident_document_resources(|resources| resources.images = images);
+        self.refresh_resident_document_resources(|resources| {
+            resources.images = Arc::clone(&self.frame_state_.images);
+        });
         true
     }
 
@@ -703,8 +692,9 @@ impl LayoutEngine {
             std::mem::replace(&mut Rc::make_mut(&mut self.frame_state_).canvases, canvases);
         self.notify_frame_fact_clients(PreviousFrameFact::Canvases(previous));
         PaintFragmentCursor::AdvancePrePaintInvalidationEpoch();
-        let canvases = Arc::clone(&self.frame_state_.canvases);
-        self.refresh_resident_document_resources(|resources| resources.canvases = canvases);
+        self.refresh_resident_document_resources(|resources| {
+            resources.canvases = Arc::clone(&self.frame_state_.canvases);
+        });
         true
     }
 
@@ -714,24 +704,11 @@ impl LayoutEngine {
     /// FragmentData stay. A layout-only publication carries no catalogs.
     fn refresh_resident_document_resources(
         &self,
-        update: impl FnOnce(&mut crate::fragment_tree::PaintResources),
+        mut update: impl FnMut(&mut crate::fragment_tree::PaintResources),
     ) {
-        if self.output_kind != LayoutUpdateKind::Paint {
-            return;
+        if let (Some(paint), Some(fragments)) = (&self.registry_.paint, &self.fragments) {
+            paint.UpdateResources(fragments, &mut update);
         }
-        let Some(state) = self
-            .fragments
-            .as_ref()
-            .and_then(|fragments| fragments.PaintState::<LayoutPaintState>())
-        else {
-            return;
-        };
-        let Some(current) = state.DocumentResources() else {
-            return;
-        };
-        let mut next = (**current).clone();
-        update(&mut next);
-        state.SetDocumentResources(Arc::new(next));
     }
 
     /// Whether the last accepted `ImagesChanged` needed layout (the image
@@ -752,7 +729,7 @@ fn apply_svg_resource_invalidation(
     if engine.tree_.is_none() {
         return false;
     }
-    let Some(hooks) = engine.objects_.svg_resources else {
+    let Some(hooks) = engine.registry_.objects.svg_resources else {
         return false;
     };
     let Some(document) = crate::layout_engine::document_lease::LeasedDocument() else {
@@ -760,8 +737,8 @@ fn apply_svg_resource_invalidation(
     };
     let applied = {
         let _scope = crate::internal::layout_pass_scope::LayoutPassScope::new(
-            &engine.algorithms_,
-            &engine.objects_,
+            &engine.registry_.algorithms,
+            &engine.registry_.objects,
         );
         (hooks.resource_invalidation)(document, invalidation)
     };
@@ -782,38 +759,6 @@ fn apply_svg_resource_invalidation(
     true
 }
 
-// Wave E: selection. Exactly the former direct engine calls.
-fn apply_selection_mutation(
-    engine: &mut LayoutEngine,
-    mutation: crate::layout_selection::SelectionMutation<'_>,
-) -> bool {
-    use crate::layout_selection::SelectionMutation;
-    match mutation {
-        SelectionMutation::CommitLayoutSelection { range, hidden } => {
-            engine.CommitLayoutSelection(range, hidden)
-        }
-        SelectionMutation::MarkSelectionEndpointPaintingLayerNeedsRepaint { node_id } => {
-            engine.MarkSelectionEndpointPaintingLayerNeedsRepaint(node_id);
-            false
-        }
-        SelectionMutation::InvalidateBlockCaretText { anchors } => {
-            engine.InvalidateBlockCaretText(anchors);
-            false
-        }
-        SelectionMutation::InvalidateTextOverflowLayoutForNode { node_id } => {
-            engine.InvalidateTextOverflowLayoutForNode(node_id)
-        }
-        SelectionMutation::InvalidateDocumentMarkerPaint { id } => {
-            engine.InvalidateDocumentMarkerPaint(id)
-        }
-        SelectionMutation::MomentarilyRevealLastTypedCharacterIfSecure {
-            node_id,
-            offset,
-            settings,
-            scheduler,
-        } => engine.MomentarilyRevealLastTypedCharacterIfSecure(node_id, offset, settings, scheduler),
-    }
-}
 
 // The operations of one `LayoutMutation::TreeUpdate` transaction. Blink's DOM
 // calls these directly on the Node/Element/Document during
@@ -851,7 +796,7 @@ impl LayoutTreeUpdate<'_> {
         // do not build a duplicate font catalog while creating inputs.
         let device_scale_factor = engine.frame_state_.device_pixel_ratio;
         let autoscroll_controller = &engine.autoscroll_controller_;
-        let objects = &engine.objects_;
+        let registry = &engine.registry_;
         let tree = engine.tree_.get_or_insert_with(|| {
             // Keep the deferred font resolver while retaining this frame's
             // allocator for the object tree and all future attachment updates.
@@ -859,7 +804,7 @@ impl LayoutTreeUpdate<'_> {
                 object_tree_allocator: engine.frame_state_.object_tree_allocator.clone(),
                 ..FrameLayoutState::new(engine.frame_state_.font_components.clone())
             };
-            let mut tree = LayoutObjectTree::new_with_factories(&construction, objects);
+            let mut tree = LayoutObjectTree::from_registry(&construction, Arc::clone(registry));
             if let Some(controller) = autoscroll_controller {
                 tree.SetAutoscrollController(controller);
             }
@@ -910,6 +855,7 @@ impl LayoutTreeUpdate<'_> {
             })
         });
         if applied {
+            engine.geometry_current_ = false;
             engine.pending_subtree_layout_id_ =
                 match (engine.pending_subtree_layout_id_, engine.fragments.is_some()) {
                     (None, true) => {
@@ -992,6 +938,7 @@ impl LayoutTreeUpdate<'_> {
         self.BeginOperation(false);
         let engine = &mut *self.engine;
         let _scope = engine.NativeScrollPassScope();
+        engine.geometry_current_ = false;
         engine.fragments = None;
         engine.invalidated_fragments_ = None;
         if let Some(mut tree) = engine.tree_.take() {

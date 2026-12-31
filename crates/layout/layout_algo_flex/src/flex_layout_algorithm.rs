@@ -1023,14 +1023,9 @@ impl FlexLayoutAlgorithm {
             if !is_main_axis_inline_axis && !is_used_flex_basis_indefinite.get() && child.IsTable()
             {
                 let table_child = TableNode::new(child.GetLayoutBox());
-                let algorithms = LayoutPassScope::Algorithms();
-                let caption_size = if algorithms.is_null() {
-                    None
-                } else {
-                    unsafe { &*algorithms }.table_support.caption_block_size
-                }
-                .expect("table caption sizing support was not assembled");
-                main_size += caption_size(&table_child, &child_space);
+                main_size += LayoutPassScope::WithAlgorithms(|set| {
+                    set.RequireTable().CaptionBlockSize(&table_child, &child_space)
+                });
             }
             main_size
         };

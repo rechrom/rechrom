@@ -2223,13 +2223,10 @@ impl OutOfFlowLayoutPart {
                 !algorithms.is_null(),
                 "LayoutNG algorithm set was not installed"
             );
-            let support = unsafe { &*algorithms }.fragmentainer_support;
+            let fragmentation = unsafe { &*algorithms }.RequireFragmentation();
             let new_fragmentainer = if node.IsPaginatedRoot() {
-                let empty_page = support
-                    .empty_page
-                    .expect("paged fragmentainer support was not assembled");
                 let mut needs_total_page_count = false;
-                let page = empty_page(
+                let page = fragmentation.EmptyPage(
                     &node,
                     self.GetConstraintSpace(),
                     index
@@ -2242,10 +2239,7 @@ impl OutOfFlowLayoutPart {
                 self.additional_pages_were_added_ = true;
                 page
             } else {
-                let empty_column = support
-                    .empty_column
-                    .expect("multicol fragmentainer support was not assembled");
-                empty_column(&node, self.GetConstraintSpace(), unsafe {
+                fragmentation.EmptyColumn(&node, self.GetConstraintSpace(), unsafe {
                     &*previous_fragmentainer
                 })
             };

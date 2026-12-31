@@ -21,7 +21,7 @@ use super::super::layout_object::{
     PaintInvalidatorContext, RecalcScrollableOverflowResult, StyleChangeContext,
 };
 use super::super::layout_object_child_list::LayoutObjectChildList;
-use super::super::layout_object_factory_set::AnonymousLayoutBlockFactory;
+use super::super::layout_object_factory_set::IAnonymousLayoutBlockFactory;
 use super::super::layout_pass_scope::{LayoutObjectFactoryScope, LayoutPassScope};
 use super::super::loader::resource::image_resource_observer::{
     CanDeferInvalidation, WrappedImagePtr,
@@ -286,47 +286,31 @@ impl LayoutBlock {
         parent_ref.UpdateAnonymousChildStyle(std::ptr::null_mut(), &mut new_style_builder);
         let new_style = new_style_builder.TakeStyle();
 
-        let factories = LayoutPassScope::Objects();
-        let require_factory = |factory: Option<AnonymousLayoutBlockFactory>, capability: &str| {
+        let factories = unsafe { LayoutPassScope::Objects().as_ref() };
+        let require_factory = |factory: Option<&dyn IAnonymousLayoutBlockFactory>, capability: &str| {
             let Some(factory) = factory else {
                 panic!("{capability} anonymous layout factory was not assembled");
             };
-            factory()
+            factory.CreateAnonymous()
         };
         let layout_block = if new_display == EDisplay::kFlex {
             require_factory(
-                if factories.is_null() {
-                    None
-                } else {
-                    unsafe { &*factories }.anonymous_flex
-                },
+                factories.and_then(|f| f.anonymous_flex.as_deref()),
                 "flex",
             )
         } else if new_display == EDisplay::kGrid {
             require_factory(
-                if factories.is_null() {
-                    None
-                } else {
-                    unsafe { &*factories }.anonymous_grid
-                },
+                factories.and_then(|f| f.anonymous_grid.as_deref()),
                 "grid",
             )
         } else if new_display == EDisplay::kGridLanes {
             require_factory(
-                if factories.is_null() {
-                    None
-                } else {
-                    unsafe { &*factories }.anonymous_grid_lanes
-                },
+                factories.and_then(|f| f.anonymous_grid_lanes.as_deref()),
                 "grid-lanes",
             )
         } else if new_display == EDisplay::kBlockMath {
             require_factory(
-                if factories.is_null() {
-                    None
-                } else {
-                    unsafe { &*factories }.anonymous_mathml
-                },
+                factories.and_then(|f| f.anonymous_mathml.as_deref()),
                 "mathml",
             )
         } else {

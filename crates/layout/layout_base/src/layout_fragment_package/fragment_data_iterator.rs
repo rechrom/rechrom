@@ -242,8 +242,6 @@ mod tests {
 
     fn list_with_three_fragments() -> FragmentDataList {
         let mut list = FragmentDataList::default();
-        #[cfg(debug_assertions)]
-        list.SetIsFirst();
         list.front_mut().SetPaintOffset(&offset(1, 2));
         list.AppendNewFragment().SetPaintOffset(&offset(3, 4));
         list.AppendNewFragment().SetPaintOffset(&offset(5, 6));

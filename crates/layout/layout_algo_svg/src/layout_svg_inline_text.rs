@@ -6,12 +6,11 @@ use std::ops::{Deref, DerefMut};
 use font_engine::description::{Font, TextRenderingMode};
 use foundation::{
     DowncastFrom, MakeGarbageCollected, Member, String as BlinkString, Traceable,
-    UnsupportedLayout, Visitor, WritingMode,
+    Visitor, WritingMode,
 };
 use layout_base::internal::layout_font_resolver::{CurrentFontResolver, FontRequest};
 use layout_base::internal::layout_input::WritingMode as InputWritingMode;
 use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass};
-use layout_base::internal::layout_pass_scope::LayoutPassScope;
 use layout_base::internal::layout_text::LayoutText;
 
 // cpp: layoutng_svg/svg_layout_objects.cc:22-26
@@ -103,15 +102,7 @@ impl LayoutSVGInlineText {
         {
             return 1.0;
         }
-        let algorithms = LayoutPassScope::Algorithms();
-        let callback = unsafe { algorithms.as_ref() }
-            .and_then(|algorithms| algorithms.svg_support.screen_font_scale)
-            .unwrap_or_else(|| {
-                std::panic::panic_any(UnsupportedLayout::new(
-                    "SVG font scaling module is not installed",
-                ))
-            });
-        let factor = callback(object);
+        let factor = crate::svg_text_scale::CalculateScreenFontSizeScalingFactor(object);
         if factor > 0.0 && factor.is_finite() {
             factor
         } else {

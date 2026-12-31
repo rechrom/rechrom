@@ -4,14 +4,17 @@ use crate::internal::layout_algorithm_set::LayoutAlgorithmSet;
 use crate::internal::layout_object_factory_set::LayoutObjectFactorySet;
 
 // cpp: layoutng/layout_assembly.h:9-15
-// The base boundary (layout environment, constraint and tree preparation,
-// result publication) is called directly: it lives in this crate.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub struct LayoutRegistry {
     pub algorithms: LayoutAlgorithmSet,
     pub objects: LayoutObjectFactorySet,
-    pub shape_coverage:
-        Option<&'static dyn layout_geometry::shape_coverage::ShapeCoverageRasterizer>,
+    pub pointer: Option<std::sync::Arc<dyn crate::layout_engine::ILayoutPointerEngine>>,
+    pub selection: Option<std::sync::Arc<dyn crate::layout_engine::ILayoutSelectionEngine>>,
+    pub scroll: Option<std::sync::Arc<dyn crate::layout_engine::ILayoutScrollEngine>>,
+    pub intersection: Option<std::sync::Arc<dyn crate::layout_engine::ILayoutIntersectionEngine>>,
+    pub geometry: layout_geometry::LayoutGeometry,
+    /// Omit when the consumer only reads resident geometry.
+    pub paint: Option<std::sync::Arc<dyn crate::layout_engine::ILayoutPaintEngine>>,
 }
 
 // cpp: layoutng/layout_assembly.h:17-17

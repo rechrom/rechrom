@@ -84,14 +84,7 @@ pub(crate) fn VisualRect(object: &LayoutObject) -> gfx::RectF {
         return crate::svg_resources::DecoratedBoundingBox(object);
     }
     if object.IsSVGText() || object.IsSVGInline() || object.IsSVGInlineText() {
-        let algorithms =
-            layout_base::internal::layout_pass_scope::LayoutPassScope::Algorithms();
-        if let Some(query) = unsafe { algorithms.as_ref() }
-            .and_then(|algorithms| algorithms.svg_support.text_visual_rect)
-        {
-            return query(object);
-        }
-        return gfx::RectF::default();
+        return crate::svg_text_visual_rect::VisualRectInLocalSVGCoordinates(object);
     }
     if !object.IsSVGContainer() {
         return gfx::RectF::default();

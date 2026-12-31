@@ -640,11 +640,9 @@ pub extern "Rust" fn DispatchLayoutObjectLocalToSVGParentTransform(
             | LayoutObjectClass::SvgForeignObject
             | LayoutObjectClass::SvgRoot
     ) {
-        let algorithms = crate::internal::layout_pass_scope::LayoutPassScope::Algorithms();
-        if let Some(query) =
-            unsafe { algorithms.as_ref() }.and_then(|a| a.svg_support.local_to_parent_transform)
-        {
-            return query(unsafe { &*object });
+        let object = unsafe { &*object };
+        if let Some(svg) = object.SvgLayout() {
+            return svg.LocalToParentTransform(object);
         }
     }
     unsafe { &*object }.LocalToSVGParentTransformBase()
@@ -1517,14 +1515,7 @@ pub extern "Rust" fn DispatchLayoutObjectRecalcVisualOverflow(object: *mut Layou
     ) {
         unsafe { &mut *object.cast::<LayoutReplaced>() }.RecalcVisualOverflow();
         if runtime_class == LayoutObjectClass::SvgRoot {
-            // Visual overflow recalc runs after layout as well (Chromium's
-            // LocalFrameView::UpdateLifecyclePhasesInternal recalculates it
-            // outside the layout pass), so read the resident SVG support: the
-            // active pass's set, else the one that laid the document out.
-            let add = crate::internal::layout_pass_scope::LayoutPassScope::ResidentSvgSupport()
-                .root_add_visual_overflow
-                .expect("native SVGRoot overflow owner is installed");
-            add(unsafe { &mut *object });
+            unsafe { &mut *object }.UpdateSvg(|svg, root| svg.AddRootVisualOverflow(root));
         }
         return;
     }
@@ -1592,10 +1583,7 @@ pub extern "Rust" fn LayoutBoxModelObjectVisualOverflowRectIncludingFilters(
     object: &LayoutBoxModelObject,
 ) -> PhysicalRect {
     if object.IsSVGRoot() {
-        let algorithms = crate::internal::layout_pass_scope::LayoutPassScope::Algorithms();
-        return unsafe { algorithms.as_ref() }
-            .and_then(|a| a.svg_support.root_visual_overflow_including_filters)
-            .expect("native SVGRoot filtered overflow owner is installed")(object);
+        return object.RequireSvgLayout().RootVisualOverflowIncludingFilters(object);
     }
     LayoutBoxModelObjectApplyFiltersToRect(object, &object.VisualOverflowRect())
 }
@@ -2590,12 +2578,7 @@ pub extern "Rust" fn LayoutBoxStitchedSizeProvider(box_: &LayoutBox) -> Physical
 }
 pub extern "Rust" fn LayoutBoxPhysicalLocationProvider(box_: &LayoutBox) -> PhysicalOffset {
     if box_.IsSVGForeignObject() {
-        // LayoutSVGForeignObject::PhysicalLocation is also read after layout
-        // (paint's fragment walk, hit testing): use the active pass's SVG
-        // support, else the one the last pass installed on this thread.
-        return crate::internal::layout_pass_scope::LayoutPassScope::ResidentSvgSupport()
-            .foreign_object_physical_location
-            .expect("native foreignObject physical location is installed")(box_);
+        return box_.RequireSvgLayout().ForeignObjectLocation(box_);
     }
     if box_.RuntimeClass().IsTableClass() {
         (table_virtuals(box_ as *const LayoutBox as *const LayoutObject).physical_location)(box_)

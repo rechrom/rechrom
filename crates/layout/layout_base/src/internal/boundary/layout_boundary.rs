@@ -2,7 +2,7 @@
 
 use crate::layout_boundary_support::{
     LayoutBoundaryCache,
-    LayoutBoundaryStyleSourceEntry, LayoutUpdateKind,
+    LayoutBoundaryStyleSourceEntry,
 };
 use std::cell::UnsafeCell;
 use std::collections::{HashMap, HashSet};
@@ -83,8 +83,7 @@ use crate::internal::layout_invalidation_reason::{kFontsChanged, kStyleChange};
 use crate::internal::layout_object::ApplyStyleChanges;
 use crate::internal::layout_object::LayoutObject;
 use crate::internal::layout_object_builder::NodeInputUpdate;
-use crate::internal::layout_object_factory_set::{LayoutObjectFactory, LayoutObjectFactorySet};
-use crate::internal::layout_pass_scope::LayoutPassScope;
+use crate::internal::layout_object_factory_set::{ILayoutObjectFactory, LayoutObjectFactorySet};
 use crate::internal::layout_replaced::LayoutReplaced;
 use crate::internal::layout_text::LayoutText;
 use crate::internal::layout_text_combine::LayoutTextCombine;
@@ -285,7 +284,6 @@ pub fn PublishLayoutResult(
         root,
         result,
         space,
-        LayoutUpdateKind::Paint,
         cache,
     )
 }

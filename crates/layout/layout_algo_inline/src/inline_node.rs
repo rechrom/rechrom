@@ -26,7 +26,7 @@ use crate::break_token::BreakToken;
 use crate::inline_break_token::InlineBreakToken;
 use crate::inline_items_data::{InlineItemsData, InlineItemsDataWithOffsetMap};
 use crate::layout_result::LayoutResult;
-use layout_base::internal::algorithm_forward::InlineChildLayoutContext as ForwardInlineChildLayoutContext;
+use layout_base::internal::layout_algorithm_set::InlineChildLayoutContext as ForwardInlineChildLayoutContext;
 use layout_base::internal::block_node::BlockNode;
 use layout_base::internal::column_spanner_path::ColumnSpannerPath;
 use layout_base::internal::constraint_space::ConstraintSpace;
@@ -37,14 +37,12 @@ use layout_base::internal::inline_item::{InlineItem, InlineItemType, InlineItems
 use layout_base::internal::inline_item_segment::{InlineItemSegment, InlineItemSegments};
 use layout_base::internal::inline_node::{FloatingObject, InlineNode};
 use layout_base::internal::inline_node_data::InlineNodeData;
-use layout_base::internal::layout_algorithm_set::ListLayoutSupport;
 use layout_base::internal::layout_block_flow::LayoutBlockFlow;
 use layout_base::internal::layout_box::LayoutBox;
 use layout_base::internal::layout_inline::LayoutInline;
 use layout_base::internal::layout_input::TextDirection as InputTextDirection;
 use layout_base::internal::layout_input_node::MinMaxSizesFloatInput;
 use layout_base::internal::layout_object::LayoutObject;
-use layout_base::internal::layout_pass_scope::LayoutPassScope;
 use layout_base::internal::layout_text::LayoutText;
 use layout_base::internal::layout_text_combine::LayoutTextCombine;
 use layout_base::internal::length_utils::{ComputeMarginsFor, ComputeMinAndMaxContentContribution};
@@ -80,25 +78,6 @@ unsafe extern "Rust" {
     // cpp: foundation/blink_base/wtf/text/wtf_string.h:321-321
     // StringImpl storage width affects incremental shape reuse context.
     fn StringIs8BitForInline(text: &String) -> bool;
-}
-
-// cpp: layoutng_inline/inline_node.cc:138-150
-// CollectInlines also runs outside a layout pass: InlineNode::GetOffsetMapping
-// (inline_node.cc:1128-1145) computes a clean block's OffsetMapping lazily for
-// editing (TextIterator, plain-text and find runs) and selection paint, and a
-// list item's IFC reads ListMarker there. Chromium calls ListMarker directly;
-// the registry stand-in must therefore resolve as the other post-layout
-// readers do (the active pass's set, else the resident one), never only the
-// active pass's set.
-fn list_support() -> ListLayoutSupport {
-    let support = LayoutPassScope::ResidentListSupport();
-    if support.update_marker_text.is_none()
-        || support.symbol_marker_text.is_none()
-        || support.symbol_width.is_none()
-    {
-        panic!("list layout module is not installed");
-    }
-    support
 }
 
 // cpp: layoutng_inline/inline_node.cc:226-398
@@ -363,7 +342,8 @@ fn collect_inlines_internal<MappingMode: InlineItemsMappingMode>(
 
     let symbol =
         if unsafe { &*block }.IsListItem() || unsafe { &*block }.IsLayoutOutsideListMarker() {
-            list_support().symbol_marker_text.unwrap()(block.cast())
+            let object = unsafe { &*block };
+            object.ListLayout().SymbolMarkerText(object)
         } else {
             std::ptr::null()
         };
@@ -450,9 +430,9 @@ fn collect_inlines_internal<MappingMode: InlineItemsMappingMode>(
             let layout_inline = DynamicTo::<LayoutInline>(node);
             if !layout_inline.is_null() {
                 if unsafe { &*node }.IsInlineListItem() {
-                    let support = list_support();
-                    support.update_marker_text.unwrap()(unsafe { &mut *node });
-                    inline_list_item_marker = support.symbol_marker_text.unwrap()(node);
+                    let item = unsafe { &mut *node };
+                    item.UpdateListMarkerText();
+                    inline_list_item_marker = item.ListLayout().SymbolMarkerText(item);
                 }
                 builder.UpdateShouldCreateBoxFragment(layout_inline);
                 builder.EnterInline(layout_inline);
@@ -528,17 +508,11 @@ pub fn InlineNodeCollectInlines(
         InlineItemsBuilder::new(block, &mut data_ref.items, &previous_text, chunk_offsets);
     collect_inlines_internal(&mut builder, previous_data);
     if unsafe { &*block }.IsSVGText() && data_ref.svg_node_data_.Get().is_null() {
-        let algorithms = LayoutPassScope::Algorithms();
-        let callback = if algorithms.is_null() {
-            None
-        } else {
-            unsafe { &*algorithms }.svg_support.build_text_attributes
-        };
-        let callback = callback.expect("SVG text module is not installed");
+        let svg = unsafe { &*block }.RequireSvgLayout();
         let text = builder.ToString();
         let request = SvgTextAttributesBuildRequest::new(this, &text, &data_ref.items);
         let mut result = SvgTextAttributesBuildResult::default();
-        callback(&request, &mut result);
+        svg.BuildTextAttributes(&request, &mut result);
         data_ref.svg_node_data_ = Member::from_ptr(result.data);
     }
     builder.DidFinishCollectInlines(data_ref);
@@ -565,13 +539,7 @@ pub fn InlineNodeFindSvgTextChunks(
     collect_inlines_internal(&mut items_builder, std::ptr::null());
     let ifc_text_content = items_builder.ToString();
 
-    let algorithms = LayoutPassScope::Algorithms();
-    let callback = if algorithms.is_null() {
-        None
-    } else {
-        unsafe { &*algorithms }.svg_support.build_text_attributes
-    };
-    let callback = callback.expect("SVG text module is not installed");
+    let svg = block.RequireSvgLayout();
     let request = SvgTextAttributesBuildRequest {
         node: this,
         text: &ifc_text_content,
@@ -579,7 +547,7 @@ pub fn InlineNodeFindSvgTextChunks(
         include_ifc_offsets: true,
     };
     let mut result = SvgTextAttributesBuildResult::default();
-    callback(&request, &mut result);
+    svg.BuildTextAttributes(&request, &mut result);
     data.svg_node_data_ = Member::from_ptr(result.data);
 
     let mapping_builder = items_builder.GetOffsetMappingBuilder();
@@ -1652,13 +1620,9 @@ pub fn InlineNodeShapeText(
             let mut end_offset = start_item.EndOffset();
 
             if start_item.IsSymbolMarker() {
-                let support = list_support();
-                let list_style =
-                    LayoutCounter::ListStyle(start_item.GetLayoutObject(), start_style);
-                let symbol_width = support.symbol_width.expect("installed list symbol width")(
-                    start_style,
-                    &list_style,
-                );
+                let object = start_item.GetLayoutObject();
+                let list_style = LayoutCounter::ListStyle(object, start_style);
+                let symbol_width = unsafe { &*object }.ListLayout().SymbolWidth(start_style, &list_style);
                 debug_assert!(symbol_width >= foundation::LayoutUnit::default());
                 start_item.SetTextShapeResultForInline(ShapeResult::CreateForSpaces(
                     font,

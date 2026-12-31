@@ -2,7 +2,7 @@
 
 use font_engine::description::FontBaseline;
 use foundation::{
-    LayoutUnit, RuntimeEnabledFeatures, TextDirection, To, UnsupportedLayout,
+    LayoutUnit, RuntimeEnabledFeatures, TextDirection, To,
 };
 use layout_base::box_fragment_builder::BoxFragmentBuilder;
 use layout_base::layout_result::LayoutResult;
@@ -12,7 +12,6 @@ use layout_base::physical_fragment::PhysicalFragment;
 use layout_base::physical_line_box_fragment::PhysicalLineBoxFragment;
 use layout_base::internal::block_node::BlockNode;
 use layout_base::internal::constraint_space::{BaselineAlgorithmType, ConstraintSpace};
-use layout_base::internal::layout_pass_scope::LayoutPassScope;
 use layout_base::internal::unpositioned_list_marker::UnpositionedListMarker;
 use layout_geometry::geometry::bfc_offset::BfcOffset;
 use layout_geometry::geometry::box_strut::{BoxStrut, LineBoxStrut};
@@ -45,20 +44,8 @@ pub fn UnpositionedListMarkerInlineOffsetFromBlock(
 ) -> LayoutUnit {
     let object = marker.MarkerLayoutObject();
     debug_assert!(!object.is_null());
-    let algorithms = LayoutPassScope::Algorithms();
-    let callback = if algorithms.is_null() {
-        None
-    } else {
-        unsafe { &*algorithms }
-            .list_support
-            .outside_marker_inline_offset
-    };
-    let callback = callback.unwrap_or_else(|| {
-        std::panic::panic_any(UnsupportedLayout::new(
-            "list layout module is not installed",
-        ))
-    });
-    callback(unsafe { &*object }, marker_inline_size)
+    let object = unsafe { &*object };
+    object.ListLayout().OutsideMarkerInlineOffset(object, marker_inline_size)
 }
 
 // cpp: layoutng_block/unpositioned_list_marker.cc:39-53

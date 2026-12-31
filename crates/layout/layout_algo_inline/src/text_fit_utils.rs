@@ -285,21 +285,7 @@ pub fn ShouldApplyTextFit(node: &InlineNode) -> bool {
     ShouldApplyTextFitFromInline(node)
 }
 
-// cpp: layoutng_inline/text_fit_utils.h:20-27
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ParagraphScale {
-    pub scale: f32,
-    pub additional_paint_time_scale: f32,
-}
-
-impl Default for ParagraphScale {
-    fn default() -> Self {
-        Self {
-            scale: 1.0,
-            additional_paint_time_scale: 1.0,
-        }
-    }
-}
+pub use layout_base::internal::layout_algorithm_set::ParagraphScale;
 
 // cpp: layoutng_inline/text_fit_utils.h:34-36
 // The definition is source-mapped below with the other .cc bodies.

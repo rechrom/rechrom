@@ -3,7 +3,7 @@
 use std::ops::{Deref, DerefMut};
 
 use foundation::{DynamicTo, LayoutUnit, PhysicalRect, PhysicalSize, Traceable, Visitor};
-use layout_base::internal::layout_algorithm_set::SvgRootSizingInfo;
+use layout_base::internal::svg_layout_engine::SvgRootSizingInfo;
 use layout_base::internal::layout_box_model_object::LayoutBoxModelObject;
 use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass};
 use layout_base::internal::layout_object_child_list::LayoutObjectChildList;

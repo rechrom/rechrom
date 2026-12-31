@@ -8,7 +8,7 @@ use foundation::To;
 use layout_algo_replaced as _;
 use layout_base::internal::{
     layout_box::LayoutBox, layout_object::LayoutObject,
-    layout_object_factory_set::LayoutObjectFactorySet, layout_pass_scope::LayoutObjectFactoryScope,
+    layout_pass_scope::LayoutObjectFactoryScope,
     table_layout_algorithm_types::TableGroupedChildren, table_node::TableNode,
 };
 use layout_base::{layout_registry::LayoutRegistry, layout_engine::LayoutEngine};
@@ -54,19 +54,15 @@ fn objects_body() {
             n.FindAttribute("id").map(|a| (n.Id(), a.value.clone()))
         })
         .collect();
-    let mut factories = LayoutObjectFactorySet::default();
-    crate::registration::RegisterTableObjects(&mut factories);
-    let registry = LayoutRegistry {
-        objects: factories,
-        ..LayoutRegistry::default()
-    };
+    let mut registry = LayoutRegistry::default();
+    crate::registration::RegisterTableObjects(&mut registry.objects);
     let mut engine = LayoutEngine::new(&registry);
     let root = BuildDOMProjection(
         &mut owner,
         &dom::UserInteractionState::default(),
         &mut engine,
     );
-    let _scope = LayoutObjectFactoryScope::new(&factories);
+    let _scope = LayoutObjectFactoryScope::new(&registry.objects);
     let mut objects = BTreeMap::new();
     fn gather(
         o: &LayoutObject,

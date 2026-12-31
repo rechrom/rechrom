@@ -200,40 +200,53 @@ impl PointerQueries for LayoutEngine {
     }
     #[inline]
     fn MouseCoordinateLayout(&self, id: u64) -> Option<NativeMouseCoordinateLayout> {
-        self.engine.MouseCoordinateLayout(id)
+        let (engine, pass) = self.engine.PointerEngine()?;
+        engine.MouseCoordinateLayout(pass, id)
     }
     #[inline]
     fn MouseLayoutViewportScrollOffset(&self) -> Option<(f32, f32)> {
-        self.engine.MouseLayoutViewportScrollOffset()
+        let (engine, pass) = self.engine.PointerEngine()?;
+        engine.MouseLayoutViewportScrollOffset(pass)
     }
     #[inline]
     fn MouseLayoutViewportScrollOffsetInt(&self) -> Option<(i32, i32)> {
-        self.engine.MouseLayoutViewportScrollOffsetInt()
+        let (engine, pass) = self.engine.PointerEngine()?;
+        engine.MouseLayoutViewportScrollOffsetInt(pass)
     }
     #[inline]
     fn RegisteredScrollableAreas(&self) -> Vec<NativeRegisteredScrollableArea> {
-        self.engine.RegisteredScrollableAreas()
+        self.engine
+            .PointerEngine()
+            .map_or_else(Default::default, |(engine, pass)| {
+                engine.RegisteredScrollableAreas(pass)
+            })
     }
     #[inline]
     fn SimulatedClickRootFrameCenter(
         &self,
         object: &NativeMouseCoordinateLayout,
     ) -> Option<(PhysicalOffset, f32)> {
-        object.SimulatedClickRootFrameCenter(&self.engine)
+        let (engine, pass) = self.engine.PointerEngine()?;
+        engine.SimulatedClickRootFrameCenter(pass, object)
     }
     #[inline]
     fn AbsoluteBoundingBoxIncludingDescendants(
         &self,
         object: &NativeMouseCoordinateLayout,
     ) -> gfx::Rect {
-        object.AbsoluteBoundingBoxIncludingDescendants(&self.engine)
+        self.engine
+            .PointerEngine()
+            .map_or_else(Default::default, |(engine, pass)| {
+                engine.AbsoluteBoundingBoxIncludingDescendants(pass, object)
+            })
     }
     #[inline]
     fn DragNodeImageGeometry(
         &self,
         object: &NativeMouseCoordinateLayout,
     ) -> Option<NativeDragNodeImageGeometry> {
-        object.DragNodeImageGeometry(&self.engine)
+        let (engine, pass) = self.engine.PointerEngine()?;
+        engine.DragNodeImageGeometry(pass, object)
     }
     #[inline]
     fn PointerScrollbarInteraction(
@@ -242,8 +255,8 @@ impl PointerQueries for LayoutEngine {
         interaction: NativeScrollbarInteraction,
         is_popup: bool,
     ) -> Option<(NativePointerResizeArea, NativeOverlayVisibilityUpdate)> {
-        self.engine
-            .PointerScrollbarInteraction(scrollbar, interaction, is_popup)
+        let (engine, pass) = self.engine.PointerEngine()?;
+        engine.PointerScrollbarInteraction(pass, scrollbar, interaction, is_popup)
     }
     #[inline]
     fn PublishPointerMacScrollbarAnimation(
@@ -256,7 +269,9 @@ impl PointerQueries for LayoutEngine {
         track_dirty: bool,
         hidden: Option<bool>,
     ) -> Option<NativeMacScrollbarAnimationUpdate> {
-        self.engine.PublishPointerMacScrollbarAnimation(
+        let (engine, pass) = self.engine.PointerEngine()?;
+        engine.PublishPointerMacScrollbarAnimation(
+            pass,
             scrollbar,
             thumb,
             track,
@@ -273,7 +288,10 @@ impl PointerQueries for LayoutEngine {
         target: gfx::Vector2dF,
     ) -> (i32, i32) {
         self.engine
-            .PointerScrollbarTargetThumbGeometry(scrollbar, target)
+            .PointerEngine()
+            .map_or_else(Default::default, |(engine, pass)| {
+                engine.PointerScrollbarTargetThumbGeometry(pass, scrollbar, target)
+            })
     }
     #[inline]
     fn PointerScrollbarPointFromRootFrame(
@@ -281,20 +299,33 @@ impl PointerQueries for LayoutEngine {
         scrollbar: &Scrollbar,
         point_in_containing_frame: gfx::Point,
     ) -> gfx::Point {
-        self.engine
-            .PointerScrollbarPointFromRootFrame(scrollbar, point_in_containing_frame)
+        self.engine.PointerEngine().map_or_else(
+            || point_in_containing_frame,
+            |(engine, pass)| {
+                engine.PointerScrollbarPointFromRootFrame(
+                    pass,
+                    scrollbar,
+                    point_in_containing_frame,
+                )
+            },
+        )
     }
     #[inline]
     fn PointerResizeAreaForNode(&self, node: u64) -> Option<NativePointerResizeArea> {
-        self.engine.PointerResizeAreaForNode(node)
+        let (engine, pass) = self.engine.PointerEngine()?;
+        engine.PointerResizeAreaForNode(pass, node)
     }
     #[inline]
     fn PointerResizeAreaInResizeMode(&self, area: &NativePointerResizeArea) -> bool {
-        self.engine.PointerResizeAreaInResizeMode(area)
+        self.engine
+            .PointerEngine()
+            .is_some_and(|(engine, pass)| engine.PointerResizeAreaInResizeMode(pass, area))
     }
     #[inline]
     fn PointerResizeAreaHasLayerAndLayoutBox(&self, area: &NativePointerResizeArea) -> bool {
-        self.engine.PointerResizeAreaHasLayerAndLayoutBox(area)
+        self.engine
+            .PointerEngine()
+            .is_some_and(|(engine, pass)| engine.PointerResizeAreaHasLayerAndLayoutBox(pass, area))
     }
     #[inline]
     fn PointerResizeAreaContainsPoint(
@@ -303,8 +334,9 @@ impl PointerQueries for LayoutEngine {
         point: gfx::Point,
         hit_test_type: layout_base::internal::layout_scrollable_area::ResizerHitTestType,
     ) -> bool {
-        self.engine
-            .PointerResizeAreaContainsPoint(area, point, hit_test_type)
+        self.engine.PointerEngine().is_some_and(|(engine, pass)| {
+            engine.PointerResizeAreaContainsPoint(pass, area, point, hit_test_type)
+        })
     }
     #[inline]
     fn InitializePointerResizeTransform(
@@ -312,7 +344,11 @@ impl PointerQueries for LayoutEngine {
         area: &NativePointerResizeArea,
         point: gfx::Point,
     ) -> gfx::Transform {
-        self.engine.InitializePointerResizeTransform(area, point)
+        self.engine
+            .PointerEngine()
+            .map_or_else(Default::default, |(engine, pass)| {
+                engine.InitializePointerResizeTransform(pass, area, point)
+            })
     }
     #[inline]
     fn PlanPointerResize(
@@ -321,7 +357,7 @@ impl PointerQueries for LayoutEngine {
         point_in_containing_frame: gfx::Point,
         transform: &gfx::Transform,
     ) -> Option<NativeResizePlan> {
-        self.engine
-            .PlanPointerResize(area, point_in_containing_frame, transform)
+        let (engine, pass) = self.engine.PointerEngine()?;
+        engine.PlanPointerResize(pass, area, point_in_containing_frame, transform)
     }
 }

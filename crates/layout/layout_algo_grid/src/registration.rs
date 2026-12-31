@@ -57,8 +57,8 @@ fn CreateGridObjectVirtuals() -> GridObjectVirtuals {
 // cpp: layoutng_grid/assembly.h:3-3
 // cpp: layoutng_grid/assembly.cc:17-21
 pub fn Register(registry: &mut LayoutRegistry) {
-    registry.objects.grid = Some(CreateGridObject);
-    registry.objects.anonymous_grid = Some(CreateAnonymousGridObject);
+    registry.objects.grid = Some(std::sync::Arc::new(CreateGridObject));
+    registry.objects.anonymous_grid = Some(std::sync::Arc::new(CreateAnonymousGridObject));
     registry.objects.grid_virtuals = Some(CreateGridObjectVirtuals());
-    registry.algorithms.grid = LayoutAlgorithmEntryFor::<GridLayoutAlgorithm>("layout_algo_grid");
+    registry.algorithms.grid = Some(LayoutAlgorithmEntryFor::<GridLayoutAlgorithm>("layout_algo_grid"));
 }

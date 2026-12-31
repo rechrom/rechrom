@@ -149,6 +149,7 @@ pub(super) fn place(
         if let Some(view) = unsafe {
             foundation::DynamicTo::<crate::internal::layout_view::LayoutView>(object).as_mut()
         } {
+            view.registry = Some(storage.registry.clone());
             view.BindEditingSelection(&storage.editing);
             view.BindAutoscrollController(storage.autoscroll_controller.clone());
         }
@@ -164,7 +165,7 @@ pub(super) fn place(
         || unsafe { &*object }.Parent().is_null()
     {
         storage.stats.moved += 1;
-        let _factory_scope = LayoutObjectFactoryScope::new(&storage.factories);
+        let _factory_scope = LayoutObjectFactoryScope::new(&storage.registry.objects);
         let mut before = if previous.is_null() {
             first_attached_child(storage, parent)
         } else {
@@ -307,7 +308,7 @@ pub(super) fn detach_element_layout_tree(
             affected.extend_from_slice(storage.ChildKeys(record.object));
         }
     }
-    let _factory_scope = LayoutObjectFactoryScope::new(&storage.factories);
+    let _factory_scope = LayoutObjectFactoryScope::new(&storage.registry.objects);
     // Derived destruction owns native children/anonymous objects and its
     // existing child-before-parent ElementLayoutDetached notification queue.
     // Keep every allocation/input root pinned until all destruction finishes.
@@ -366,7 +367,7 @@ pub(super) fn complete_update<T>(
     // LayoutObjects retain this exact source vtable set by reference. Point at
     // the tree-owned storage, never a stack copy whose address would expire at
     // the end of this attachment transaction.
-    let factories: *const LayoutObjectFactorySet = &storage.factories;
+    let factories: *const LayoutObjectFactorySet = &storage.registry.objects;
     let _heap = LayoutHeapScope::new();
     // One RebuildLayoutTree transaction owns the construction environment.
     let _font_scope = unsafe { FontResolverScope::new_from_raw(fonts) };
@@ -379,7 +380,7 @@ pub(super) fn complete_update<T>(
         Err(error) => {
             let _heap = LayoutHeapScope::new();
             let storage = unsafe { &mut *tree.storage_ };
-            let _factories = LayoutObjectFactoryScope::new(&storage.factories);
+            let _factories = LayoutObjectFactoryScope::new(&storage.registry.objects);
             for object in storage.objects.values() {
                 let object = unsafe { &mut *object.Get() };
                 if !object.WasDestroyedForTreeUpdate() {
@@ -428,7 +429,7 @@ pub(super) fn finish_update(tree: &mut LayoutObjectTree) {
     let _heap_scope = LayoutHeapScope::new();
     let storage = unsafe { &mut *tree.storage_ };
     assert!(storage.updating, "layout tree update is not active");
-    let _factory_scope = LayoutObjectFactoryScope::new(&storage.factories);
+    let _factory_scope = LayoutObjectFactoryScope::new(&storage.registry.objects);
     let mut retire_trace =
         crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::RetireObjects);
     retire_trace.set("objects", storage.pending.len() as f64);

@@ -7,7 +7,7 @@ impl LayoutEngine {
         &self,
         anchor_node: Option<u64>,
     ) -> SuppressScrollAnchorScope {
-        let _scope = LayoutPassScope::new(&self.algorithms_, &self.objects_);
+        let _scope = LayoutPassScope::new(&self.registry_.algorithms, &self.registry_.objects);
         let area = anchor_node
             .and_then(|id| self.GetLayoutTree()?.GetLayoutObjectForNode(id))
             .and_then(|object| unsafe { object.ContainingScrollContainerAnyAxisDefault().as_ref() })

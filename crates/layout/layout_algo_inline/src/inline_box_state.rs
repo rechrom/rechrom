@@ -137,19 +137,9 @@ impl InlineBoxState {
             self.font = Member::from_ptr(style.GetFont());
             return;
         }
-        let algorithms = LayoutPassScope::Algorithms();
-        let compute_scaled_font = if algorithms.is_null() {
-            None
-        } else {
-            unsafe { &*algorithms }.svg_support.compute_scaled_font
-        };
-        let Some(compute_scaled_font) = compute_scaled_font else {
-            std::panic::panic_any(UnsupportedLayout::new(
-                "SVG font scaling module is not installed",
-            ));
-        };
-        self.scaled_font =
-            Member::from_ptr(compute_scaled_font(object, &mut self.scaling_factor).cast_mut());
+        self.scaled_font = Member::from_ptr(
+            object.RequireSvgLayout().ComputeScaledFont(object, &mut self.scaling_factor).cast_mut(),
+        );
         self.font = self.scaled_font;
         self.alignment_type = match style.AlignmentBaseline() {
             EAlignmentBaseline::kAuto | EAlignmentBaseline::kBaseline => style.GetFontBaseline(),
@@ -1155,19 +1145,14 @@ impl InlineLayoutStateStack {
                     let font = unsafe { &*self.stack_[box_index].font.Get() };
                     let computed_font_size = font.GetFontDescription().ComputedPixelSize() as f32
                         / self.stack_[box_index].scaling_factor;
-                    let algorithms = LayoutPassScope::Algorithms();
-                    let resolve_length = if algorithms.is_null() {
-                        None
-                    } else {
-                        unsafe { &*algorithms }.svg_support.resolve_length
-                    };
-                    let Some(resolve_length) = resolve_length else {
-                        std::panic::panic_any(UnsupportedLayout::new(
+                    // The line root has no InlineItem. Use the current layout pass.
+                    let svg = unsafe { LayoutPassScope::Objects().as_ref() }
+                        .and_then(|set| set.svg.as_deref())
+                        .unwrap_or_else(|| std::panic::panic_any(UnsupportedLayout::new(
                             "SVG length module is not installed",
-                        ));
-                    };
+                        )));
                     baseline_shift = LayoutUnit::from_f32(
-                        -resolve_length(style.BaselineShift(), style, computed_font_size)
+                        -svg.ResolveLength(style.BaselineShift(), style, computed_font_size)
                             * self.stack_[box_index].scaling_factor,
                     );
                 }

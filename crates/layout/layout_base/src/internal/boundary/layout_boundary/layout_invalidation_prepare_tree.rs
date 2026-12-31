@@ -522,23 +522,13 @@ pub(super) fn prepare_layout_object_tree(
                             LayoutUnit::from_f64(container.size.height),
                         )
                     });
-                let algorithms = LayoutPassScope::Algorithms();
-                let set_container = unsafe { &*algorithms }
-                    .svg_support
-                    .set_root_container_size
-                    .expect("SVG layout module has a root container setter");
-                set_container(unsafe { &mut *object }, size);
                 let scale = space
                     .document_image_container
                     .filter(|container| node == Some(container.root_node_id))
                     .map_or([1.0, 1.0], |container| container.scale);
-                unsafe { &*algorithms }
-                    .svg_support
-                    .set_root_container_scale
-                    .expect("SVG layout module has a root container-scale setter")(
-                    unsafe { &mut *object },
-                    gfx::Vector2dF::new(scale[0], scale[1]),
-                );
+                unsafe { &mut *object }.UpdateSvg(|svg, root| {
+                    svg.SetRootContainer(root, size, gfx::Vector2dF::new(scale[0], scale[1]));
+                });
             }
             object = next;
         }

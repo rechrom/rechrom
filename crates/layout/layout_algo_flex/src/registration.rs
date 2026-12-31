@@ -24,8 +24,8 @@ fn CreateAnonymousFlexObject() -> *mut LayoutBlock {
 // cpp: layoutng_flex/assembly.h:3-3
 // cpp: layoutng_flex/assembly.cc:19-23
 pub fn Register(registry: &mut LayoutRegistry) {
-    registry.objects.flex = Some(CreateFlexObject);
-    registry.objects.anonymous_flex = Some(CreateAnonymousFlexObject);
+    registry.objects.flex = Some(std::sync::Arc::new(CreateFlexObject));
+    registry.objects.anonymous_flex = Some(std::sync::Arc::new(CreateAnonymousFlexObject));
     registry.objects.flex_stitched_row_gap_index = Some(DispatchFlexStitchedRowGapIndex);
-    registry.algorithms.flex = LayoutAlgorithmEntryFor::<FlexLayoutAlgorithm>("layout_algo_flex");
+    registry.algorithms.flex = Some(LayoutAlgorithmEntryFor::<FlexLayoutAlgorithm>("layout_algo_flex"));
 }

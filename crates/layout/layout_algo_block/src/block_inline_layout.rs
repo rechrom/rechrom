@@ -1,26 +1,31 @@
 #![allow(non_snake_case)]
 
-use foundation::{LayoutUnit, RuntimeEnabledFeatures, To};
-use style_values::{TextWrapStyle};
-use layout_algo_inline::inline_child_layout_context::{
-    OptimalInlineChildLayoutContext, SimpleInlineChildLayoutContext,
-};
-use layout_algo_inline::score_line_break_context::{kMaxLinesForBalance, kMaxLinesForOptimal};
-use layout_algo_inline::text_fit_utils::{MeasurePerBlockScale, ParagraphScale};
-use layout_base::fragment_items::FragmentItems;
+use foundation::{RuntimeEnabledFeatures, To};
+use layout_base::box_fragment_builder::BoxFragmentBuilder;
 use layout_base::inline_break_token::InlineBreakToken;
-use layout_base::layout_result::{EStatus, LayoutResult};
-use layout_base::physical_box_fragment::PhysicalBoxFragment;
-use layout_base::internal::algorithm_forward::InlineChildLayoutContext;
 use layout_base::internal::disable_layout_side_effects_scope::DisableLayoutSideEffectsScope;
 use layout_base::internal::inline_node::InlineNode;
 use layout_base::internal::layout_algorithm::LayoutAlgorithmParams;
+use layout_base::internal::layout_algorithm_set::{
+    IInlineContainer, InlineChildLayoutContext, ParagraphScale,
+};
 use layout_base::internal::layout_block_flow::LayoutBlockFlow;
-use layout_base::layout_registry::LayoutRegistry;
-use layout_style::css::white_space::ShouldWrapLineGreedy;
+use layout_base::internal::layout_pass_scope::LayoutPassScope;
+use layout_base::layout_result::{EStatus, LayoutResult};
+use layout_base::physical_box_fragment::PhysicalBoxFragment;
 use layout_style::style::text_fit::{TextFitTarget, TextFitType};
 
 use crate::block_layout_algorithm::{BlockLayoutAlgorithm, PreviousInflowPosition};
+
+impl IInlineContainer for BlockLayoutAlgorithm {
+    fn Builder(&mut self) -> &mut BoxFragmentBuilder {
+        &mut self.container_builder_
+    }
+
+    fn LayoutLines(&mut self, context: *mut InlineChildLayoutContext) -> *const LayoutResult {
+        self.LayoutWithInlineChildContext(context)
+    }
+}
 
 impl BlockLayoutAlgorithm {
     // cpp: layoutng_block/block_layout_algorithm.h:182
@@ -29,7 +34,15 @@ impl BlockLayoutAlgorithm {
         // The standalone boundary enters this block algorithm without Blink's
         // earlier intrinsic-size preparation. FragmentItemsBuilder reads the
         // prepared InlineItemsData while constructing the child context.
-        layout_algo_inline::inline_node::InlineNodePrepareLayoutIfNeeded(node);
+        LayoutPassScope::WithAlgorithms(|set| self.LayoutParagraph(node, set.RequireInline()))
+    }
+
+    fn LayoutParagraph(
+        &mut self,
+        node: &InlineNode,
+        inline: &layout_base::internal::layout_algorithm_set::InlineAlgorithm,
+    ) -> *const LayoutResult {
+        inline.PrepareLayoutIfNeeded(node);
         let mut paragraph_scale = ParagraphScale::default();
         if !self.is_measuring_text_fit_ && RuntimeEnabledFeatures::CssTextFitEnabled() {
             let text_fit = self.Style().GetTextFit();
@@ -63,7 +76,7 @@ impl BlockLayoutAlgorithm {
                 cloned_algorithm.pending_margin_end_trim_child_ =
                     self.pending_margin_end_trim_child_.clone();
                 cloned_algorithm.is_measuring_text_fit_ = true;
-                let result = cloned_algorithm.LayoutInlineChildWithScale(node, None);
+                let result = inline.LayoutParagraph(&mut cloned_algorithm, node, None);
                 let result_ref = unsafe { &*result };
                 if result_ref.Status() != EStatus::kSuccess {
                     if result_ref.Status() == EStatus::kBfcBlockOffsetResolved {
@@ -79,7 +92,7 @@ impl BlockLayoutAlgorithm {
                     }
                     return self.container_builder_.Abort(result_ref.Status());
                 }
-                paragraph_scale = MeasurePerBlockScale(
+                paragraph_scale = inline.MeasureParagraphScale(
                     &InlineNode::new(To::<LayoutBlockFlow>(self.Node().GetLayoutBox())),
                     result_ref.GetPhysicalFragment(),
                     self.ChildAvailableSize().inline_size,
@@ -91,63 +104,9 @@ impl BlockLayoutAlgorithm {
                 }
             }
         }
-        self.LayoutInlineChildWithScale(node, Some(&paragraph_scale))
+        inline.LayoutParagraph(self, node, Some(&paragraph_scale))
     }
 
-    // cpp: layoutng_block/block_layout_algorithm.h:188-190
-    // cpp: layoutng_block/block_inline_layout.cc:107-130
-    #[inline(never)]
-    pub(crate) fn LayoutInlineChildWithScale(
-        &mut self,
-        node: &InlineNode,
-        paragraph_scale: Option<&ParagraphScale>,
-    ) -> *const LayoutResult {
-        let wrap = node.Style().GetTextWrapStyle();
-        if wrap == TextWrapStyle::kPretty {
-            if !node.IsScoreLineBreakDisabled() {
-                return self
-                    .LayoutWithOptimalInlineChildLayoutContext::<{ kMaxLinesForOptimal as usize }>(
-                        node,
-                        paragraph_scale,
-                    );
-            }
-        } else if wrap == TextWrapStyle::kBalance {
-            if !node.IsScoreLineBreakDisabled() {
-                return self
-                    .LayoutWithOptimalInlineChildLayoutContext::<{ kMaxLinesForBalance as usize }>(
-                        node,
-                        paragraph_scale,
-                    );
-            }
-        } else {
-            debug_assert!(ShouldWrapLineGreedy(wrap));
-        }
-        // The context keeps a pointer into this algorithm while Layout also
-        // mutates the builder, mirroring the C++ stack object's lifetime.
-        let builder = &mut self.container_builder_ as *mut _;
-        let mut context = SimpleInlineChildLayoutContext::new(node, unsafe { &mut *builder });
-        context.BindStorage();
-        context.EnableMeasuringModeIfNecessary(paragraph_scale);
-        self.LayoutWithInlineChildContext(&mut context as *mut _ as *mut InlineChildLayoutContext)
-    }
-
-    // cpp: layoutng_block/block_layout_algorithm.h:192-195
-    // cpp: layoutng_block/block_inline_layout.cc:132-142
-    #[inline(never)]
-    pub(crate) fn LayoutWithOptimalInlineChildLayoutContext<const CAPACITY: usize>(
-        &mut self,
-        child: &InlineNode,
-        paragraph_scale: Option<&ParagraphScale>,
-    ) -> *const LayoutResult {
-        let builder = &mut self.container_builder_ as *mut _;
-        let mut context =
-            OptimalInlineChildLayoutContext::<CAPACITY>::new(child, unsafe { &mut *builder });
-        context.BindStorage();
-        context.EnableMeasuringModeIfNecessary(paragraph_scale);
-        self.LayoutWithInlineChildContext(&mut context as *mut _ as *mut InlineChildLayoutContext)
-    }
-
-    // cpp: layoutng_block/block_layout_algorithm.h:282-285
     // cpp: layoutng_block/block_inline_layout.cc:142-221
     pub(crate) fn TryReuseFragmentsFromCache(
         &mut self,
@@ -162,62 +121,38 @@ impl BlockLayoutAlgorithm {
         let previous_fragment = unsafe {
             &*To::<PhysicalBoxFragment>((&*self.previous_result_).GetPhysicalFragment() as *const _)
         };
-        let previous_items = previous_fragment.Items();
-        debug_assert!(!previous_items.is_null());
-        let previous_items = unsafe { &*previous_items };
-        FragmentItems::DirtyLinesFromNeedsLayout(unsafe { &*inline_node.GetLayoutBlockFlow() });
-        let end_item = previous_items.EndOfReusableItems(previous_fragment);
-        debug_assert!(!end_item.is_null());
-        if end_item.is_null() || end_item == previous_items.front() as *const _ {
-            return false;
-        }
-
-        let mut max_lines = 0u32;
-        if let Some(lines_until_clamp) = self.line_clamp_data_.LinesUntilClamp(false) {
-            if lines_until_clamp <= 1 {
-                return false;
-            }
-            max_lines = (lines_until_clamp - 1) as u32;
-        }
-
+        let lines_until_clamp = self.line_clamp_data_.LinesUntilClamp(false);
         let children_before = self.container_builder_.Children().len();
-        let items_builder = self.container_builder_.ItemsBuilder();
-        let space = self.GetConstraintSpace();
-        debug_assert_eq!(
-            unsafe { &*items_builder }.GetWritingDirection(),
-            space.GetWritingDirection()
-        );
-        let result = unsafe { &mut *items_builder }.AddPreviousItems(
-            previous_fragment,
-            previous_items,
-            unsafe { &*end_item },
-            &mut self.container_builder_,
-            max_lines,
-        );
-        if !result.succeeded {
+        let result = LayoutPassScope::WithAlgorithms(|set| {
+            set.RequireInline().ReuseLines(
+                &inline_node,
+                previous_fragment,
+                &mut self.container_builder_,
+                lines_until_clamp,
+            )
+        });
+        let Some(result) = result else {
             debug_assert_eq!(self.container_builder_.Children().len(), children_before);
-            debug_assert_eq!(result.used_block_size, LayoutUnit::default());
-            debug_assert!(result.inline_break_token.is_null());
             return false;
-        }
+        };
 
         debug_assert!(!self.abort_when_bfc_block_offset_updated_);
         let success = self.ResolveBfcBlockOffset(unsafe { &mut *previous_inflow_position });
         debug_assert!(success);
         debug_assert!(self.container_builder_.BfcBlockOffset().is_some());
         debug_assert!(result.line_count > 0);
-        if max_lines != 0 {
-            debug_assert!(result.line_count <= max_lines);
+        if let Some(lines) = lines_until_clamp {
+            debug_assert!(lines > 1 && result.line_count < lines as u32);
             debug_assert!(self.line_clamp_data_.data.IsClampByLines());
             self.line_clamp_data_.data.lines_until_clamp -= result.line_count as i32;
         } else if self.line_clamp_data_.data.IsCountLines() {
             self.line_clamp_data_.data.lines_until_clamp += result.line_count as i32;
         }
-        let new_children: Vec<_> = self.container_builder_.Children()[children_before..]
-            .iter()
-            .map(|child| (child.fragment.Get(), child.offset.block_offset))
-            .collect();
-        for (fragment, block_offset) in new_children {
+        // Baseline propagation changes the builder, but never adds children.
+        // End each child borrow before mutating the builder.
+        for index in children_before..self.container_builder_.Children().len() {
+            let child = &self.container_builder_.Children()[index];
+            let (fragment, block_offset) = (child.fragment.Get(), child.offset.block_offset);
             let fragment = unsafe { &*fragment };
             debug_assert!(fragment.IsLineBox());
             self.PropagateBaselineFromLineBox(fragment, block_offset);
@@ -228,21 +163,4 @@ impl BlockLayoutAlgorithm {
         }
         true
     }
-}
-
-// cpp: layoutng_block/inline_assembly.h:3-5
-// cpp: layoutng_block/block_layout_algorithm.h:26
-// cpp: layoutng_block/block_layout_algorithm.h:178
-// cpp: layoutng_block/block_inline_layout.cc:225-238
-pub fn RegisterInlineSupport(registry: &mut LayoutRegistry) {
-    registry.algorithms.inline_support.layout_block_child = Some(|block, child| {
-        unsafe { &mut *(block as *mut BlockLayoutAlgorithm) }.LayoutInlineChild(child)
-    });
-    registry.algorithms.inline_support.reuse_fragments = Some(|block, child, position, token| {
-        unsafe { &mut *(block as *mut BlockLayoutAlgorithm) }.TryReuseFragmentsFromCache(
-            child,
-            position as *mut PreviousInflowPosition,
-            token,
-        )
-    });
 }

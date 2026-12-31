@@ -4,7 +4,9 @@ use foundation::MakeGarbageCollected;
 use layout_base::internal::algorithm_entry::LayoutAlgorithmEntryFor;
 use layout_base::internal::layout_input::{DOMInputType, NodeKind};
 use layout_base::internal::layout_object::LayoutObject;
-use layout_base::internal::layout_object_factory_set::LayoutObjectCreation;
+use layout_base::internal::layout_object_factory_set::{
+    IFormLayoutEngine, ILayoutObjectFactory, LayoutObjectCreation,
+};
 use layout_base::layout_registry::LayoutRegistry;
 use layout_style::style::computed_style::ComputedStyle;
 
@@ -65,8 +67,7 @@ fn CreateFormsObject(
 // cpp: layoutng_forms/assembly.h:3-3
 // cpp: layoutng_forms/assembly.cc:52-61
 pub fn Register(registry: &mut LayoutRegistry) {
-    registry.algorithms.forms_support.performance_owner = Some("layout_algo_forms");
-    registry.objects.forms = Some(CreateFormsObject);
+    registry.objects.forms = Some(std::sync::Arc::new(FormLayoutEngine));
     registry.objects.remove_inner_editor_child = Some(RemoveInnerEditorChild);
     registry.objects.inner_editor_allows_inline_children = Some(InnerEditorAllowsInlineChildren);
     registry.objects.inner_editor_add_child = Some(InnerEditorAddChild);
@@ -78,8 +79,38 @@ pub fn Register(registry: &mut LayoutRegistry) {
     registry.objects.fieldset_content_layout_box = Some(FieldsetContentLayoutBox);
     registry.objects.fieldset_scroll_width = Some(FieldsetScrollWidth);
     registry.objects.fieldset_scroll_height = Some(FieldsetScrollHeight);
-    registry.algorithms.fieldset =
-        LayoutAlgorithmEntryFor::<FieldsetLayoutAlgorithm>("layout_algo_forms");
-    registry.algorithms.forms_support.intrinsic_inline_size = Some(ControlIntrinsicInlineSize);
-    registry.algorithms.forms_support.intrinsic_block_size = Some(ControlIntrinsicBlockSize);
+    registry.algorithms.fieldset = Some(LayoutAlgorithmEntryFor::<FieldsetLayoutAlgorithm>(
+        "layout_algo_forms",
+    ));
+}
+
+pub struct FormLayoutEngine;
+
+impl ILayoutObjectFactory for FormLayoutEngine {
+    fn Create(
+        &self,
+        creation: &LayoutObjectCreation<'_>,
+        style: &ComputedStyle,
+    ) -> *mut LayoutObject {
+        CreateFormsObject(creation, style)
+    }
+}
+
+impl IFormLayoutEngine for FormLayoutEngine {
+    fn PerformanceOwner(&self) -> &'static str {
+        "layout_algo_forms"
+    }
+    fn IntrinsicInlineSize(
+        &self,
+        control: &layout_base::internal::layout_box::LayoutBox,
+    ) -> foundation::LayoutUnit {
+        ControlIntrinsicInlineSize(control)
+    }
+    fn IntrinsicBlockSize(
+        &self,
+        control: &layout_base::internal::layout_box::LayoutBox,
+        children_have_geometry: bool,
+    ) -> foundation::LayoutUnit {
+        ControlIntrinsicBlockSize(control, children_have_geometry)
+    }
 }

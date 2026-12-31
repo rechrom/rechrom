@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::ops::{Deref, DerefMut};
 
 use font_engine::description::FontBaseline;
-use foundation::{kIndefiniteSize, DynamicTo, IsHorizontalWritingMode, IsParallelWritingMode, IsRtl, LayoutUnit, LogicalToLogical, MakeGarbageCollected, MarginStrut, RuntimeEnabledFeatures, TextDirection, To, UnsupportedLayout};
+use foundation::{kIndefiniteSize, DynamicTo, IsHorizontalWritingMode, IsParallelWritingMode, IsRtl, LayoutUnit, LogicalToLogical, MakeGarbageCollected, MarginStrut, RuntimeEnabledFeatures, TextDirection, To};
 use style_values::{EBlockEllipsis, EBreakBetween, EClear, EFloat, EOverflow, ETextAlign};
 use foundation::{Length};
 use layout_base::block_break_token::BlockBreakToken;
@@ -20,10 +20,7 @@ use layout_base::physical_fragment::BoxType;
 use layout_base::physical_fragment::PhysicalFragment;
 use layout_base::physical_line_box_fragment::PhysicalLineBoxFragment;
 use layout_base::internal::algorithm_entry::LayoutAlgorithmImplementation;
-use layout_base::internal::algorithm_forward::{
-    BlockLayoutAlgorithm as ForwardBlockLayoutAlgorithm, InlineChildLayoutContext,
-    PreviousInflowPosition as ForwardPreviousInflowPosition,
-};
+use layout_base::internal::layout_algorithm_set::InlineChildLayoutContext;
 use layout_base::internal::block_node::BlockNode;
 use layout_base::internal::break_appeal::BreakAppeal;
 use layout_base::internal::column_spanner_path::ColumnSpannerPath;
@@ -173,24 +170,16 @@ fn LayoutInflow(
 ) -> *const LayoutResult {
     if node.IsInline() {
         let inline_node = InlineNode::from(node.clone());
-        let algorithms = LayoutPassScope::Algorithms();
-        let callback = if algorithms.is_null() {
-            None
-        } else {
-            unsafe { &*algorithms }.inline_support.layout
-        };
-        let callback = callback.unwrap_or_else(|| {
-            std::panic::panic_any(UnsupportedLayout::new(
-                "inline layout module is not installed",
-            ))
+        use layout_base::internal::layout_algorithm_set::InlineLayoutParams;
+        return LayoutPassScope::WithAlgorithms(|algorithms| {
+            algorithms.RequireInline().Layout(InlineLayoutParams {
+                node: &inline_node,
+                space,
+                break_token,
+                column_spanner_path,
+                context,
+            })
         });
-        return callback(
-            &inline_node,
-            space,
-            break_token,
-            column_spanner_path,
-            context,
-        );
     }
     let mut block_node = BlockNode::from(node.clone());
     LayoutBlockChild(
@@ -882,23 +871,15 @@ impl BlockLayoutAlgorithm {
                             - self.BorderScrollbarPadding().InlineSum())
                         .ClampNegativeToZero();
                 }
-                let algorithms = LayoutPassScope::Algorithms();
-                let callback = if algorithms.is_null() {
-                    None
-                } else {
-                    unsafe { &*algorithms }.inline_support.measure
-                };
-                let callback = callback.unwrap_or_else(|| {
-                    std::panic::panic_any(UnsupportedLayout::new(
-                        "inline layout module is not installed",
-                    ))
-                });
-                callback(
-                    &InlineNode::from(child.clone()),
-                    self.Style().GetWritingMode(),
-                    &space,
-                    &child_float_input,
-                )
+                use layout_base::internal::layout_algorithm_set::InlineMeasureParams;
+                LayoutPassScope::WithAlgorithms(|algorithms| {
+                    algorithms.RequireInline().Measure(InlineMeasureParams {
+                        node: &InlineNode::from(child.clone()),
+                        writing_mode: self.Style().GetWritingMode(),
+                        space: &space,
+                        float_input: &child_float_input,
+                    })
+                })
             } else {
                 ComputeMinAndMaxContentContribution(
                     self.Style(),
@@ -1007,21 +988,7 @@ impl BlockLayoutAlgorithm {
     pub fn Layout(&mut self) -> *const LayoutResult {
         let mut inline_child = InlineNode::null();
         let result = if self.Node().IsInlineFormattingContextRoot(&mut inline_child) {
-            let algorithms = LayoutPassScope::Algorithms();
-            let callback = if algorithms.is_null() {
-                None
-            } else {
-                unsafe { &*algorithms }.inline_support.layout_block_child
-            };
-            let callback = callback.unwrap_or_else(|| {
-                std::panic::panic_any(UnsupportedLayout::new(
-                    "inline layout module is not installed",
-                ))
-            });
-            callback(
-                self as *mut Self as *mut ForwardBlockLayoutAlgorithm,
-                &inline_child,
-            )
+            self.LayoutInlineChild(&inline_child)
         } else {
             self.LayoutWithInlineChildContext(std::ptr::null_mut())
         };
@@ -1645,21 +1612,9 @@ impl BlockLayoutAlgorithm {
             self.base.container_builder_.CheckNoBlockFragmentation();
         }
         if constraint_space.IsTableCell() {
-            let algorithms = LayoutPassScope::Algorithms();
-            let callback = if algorithms.is_null() {
-                None
-            } else {
-                unsafe { &*algorithms }.table_support.finalize_cell
-            };
-            let callback = callback.unwrap_or_else(|| {
-                std::panic::panic_any(UnsupportedLayout::new(
-                    "table cell finalization module is not installed",
-                ))
+            LayoutPassScope::WithAlgorithms(|set| {
+                set.RequireTable().FinalizeCell(self.intrinsic_block_size_, &mut self.base.container_builder_);
             });
-            callback(
-                self.intrinsic_block_size_,
-                &mut self.base.container_builder_,
-            );
         } else {
             let style = self.Style() as *const ComputedStyle;
             AlignBlockContent(
@@ -1863,14 +1818,9 @@ impl BlockLayoutAlgorithm {
                 self.abort_when_bfc_block_offset_updated_ = true;
             }
         }
-        let float_support = LayoutPassScope::RequireFloatSupport();
-        let position = unsafe { &*float_support }
-            .position
-            .expect("float position callback");
-        let positioned_float = position(
-            &mut unpositioned_float,
-            self.base.container_builder_.GetExclusionSpace(),
-        );
+        let positioned_float = LayoutPassScope::WithFloat(|engine| {
+            engine.Position(&mut unpositioned_float, self.base.container_builder_.GetExclusionSpace())
+        });
         if positioned_float.minimum_space_shortage > LayoutUnit::default() {
             self.base
                 .container_builder_
@@ -2440,22 +2390,8 @@ impl BlockLayoutAlgorithm {
             && !self.previous_result_.is_null()
         {
             debug_assert!(previous_inline_break_token.is_null());
-            let algorithms = LayoutPassScope::Algorithms();
-            let callback = if algorithms.is_null() {
-                None
-            } else {
-                unsafe { &*algorithms }.inline_support.reuse_fragments
-            };
-            let callback = callback.unwrap_or_else(|| {
-                std::panic::panic_any(UnsupportedLayout::new(
-                    "inline layout module is not installed",
-                ))
-            });
-            if callback(
-                self as *mut Self as *mut ForwardBlockLayoutAlgorithm,
-                InlineNode::from(child.clone()),
-                previous as *mut PreviousInflowPosition as *mut ForwardPreviousInflowPosition,
-                previous_inline_break_token,
+            if self.TryReuseFragmentsFromCache(
+                InlineNode::from(child.clone()), previous, previous_inline_break_token,
             ) {
                 return EStatus::kSuccess;
             }
@@ -2743,8 +2679,8 @@ impl BlockLayoutAlgorithm {
                     return EStatus::kNeedsEarlierBreak;
                 }
             }
-            if !inline_child_layout_context.is_null() {
-                for token in unsafe { &*inline_child_layout_context }.ParallelFlowBreakTokens() {
+            if let Some(context) = unsafe { inline_child_layout_context.as_ref() } {
+                for token in &context.parallel_flow_break_tokens {
                     self.base
                         .container_builder_
                         .AddBreakToken(token.Get(), true);

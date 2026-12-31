@@ -71,6 +71,7 @@ impl LayoutEngine {
                 input.SetShouldDoFullPaintInvalidation();
             }
         }
+        self.geometry_current_ = false;
         if let Some(fragments) = self.fragments.take() {
             self.invalidated_fragments_ = Some(fragments);
         }

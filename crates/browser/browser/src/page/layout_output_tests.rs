@@ -1,5 +1,7 @@
 use super::*;
 mod engine_lifecycle;
+mod layout_geometry;
+mod layout_packages;
 mod interaction_components;
 use crate::page::{Page, WebViewClient, WebLocalFrameClient, PageState};
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
@@ -618,7 +620,10 @@ fn snapshot_keeps_selected_layout_and_painters_across_documents() {
 
         let context = crate::BrowserContext::with_script_provider(None);
         let frames = Rc::new(Cell::new(0));
-        let mut layout = layout::LayoutRegistry::default();
+        let mut layout = layout::LayoutRegistry {
+            paint: Some(Arc::new(layout::registry::LayoutPaintEngine)),
+            ..Default::default()
+        };
         layout::registry::RegisterBlock(&mut layout);
         layout::registry::RegisterInline(&mut layout);
         let mut painters = paint::registry::PainterRegistry::default();

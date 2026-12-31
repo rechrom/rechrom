@@ -149,15 +149,18 @@ impl LayoutEngine {
 impl ScrollQueries for LayoutEngine {
     #[inline]
     fn AutoscrollLayoutFor(&self, node_id: u64) -> Option<NativeAutoscrollLayout> {
-        self.engine.AutoscrollLayoutFor(node_id)
+        let (engine, pass) = self.engine.ScrollEngine()?;
+        engine.AutoscrollLayoutFor(pass, node_id)
     }
     #[inline]
     fn LogicalScrollLayoutFor(&self, node_id: u64) -> Option<NativeAutoscrollLayout> {
-        self.engine.LogicalScrollLayoutFor(node_id)
+        let (engine, pass) = self.engine.ScrollEngine()?;
+        engine.LogicalScrollLayoutFor(pass, node_id)
     }
     #[inline]
     fn LogicalScrollLayoutView(&self) -> Option<NativeAutoscrollLayout> {
-        self.engine.LogicalScrollLayoutView()
+        let (engine, pass) = self.engine.ScrollEngine()?;
+        engine.LogicalScrollLayoutView(pass)
     }
     #[inline]
     fn ScrollOffset(&self, node_id: u64) -> Option<Offset> {
@@ -188,11 +191,13 @@ impl ScrollQueries for LayoutEngine {
         &self,
         node_id: u64,
     ) -> Option<layout_base::engine::scroll::scroll_source::NativeScrollMarkerScroller> {
-        self.engine.ScrollMarkerScroller(node_id)
+        let (engine, pass) = self.engine.ScrollEngine()?;
+        engine.ScrollMarkerScroller(pass, node_id)
     }
     #[inline]
     fn ScrollMarkerTargetOffset(&self, scroller_id: u64, target_id: u64) -> Option<Offset> {
-        self.engine.ScrollMarkerTargetOffset(scroller_id, target_id)
+        let (engine, pass) = self.engine.ScrollEngine()?;
+        engine.ScrollMarkerTargetOffset(pass, scroller_id, target_id)
     }
     #[inline]
     fn SuppressScrollAnchoringForNode(
@@ -206,14 +211,16 @@ impl ScrollQueries for LayoutEngine {
 impl ScrollQueriesMut for LayoutEngine {
     #[inline]
     fn NativeScrollSource(&mut self, id: u64) -> Option<NativeScrollSource<'_>> {
-        self.engine.NativeScrollSource(id)
+        let (engine, pass) = self.engine.ScrollEngineMut()?;
+        engine.NativeScrollSource(pass, id)
     }
     #[inline]
     fn NativeUserScrollSource<'b>(
         &'b mut self,
         native: &'b NativeLogicalScrollArea,
     ) -> Option<NativeUserScrollSource<'b>> {
-        self.engine.NativeUserScrollSource(native)
+        let (engine, pass) = self.engine.ScrollEngineMut()?;
+        engine.NativeUserScrollSource(pass, native)
     }
     #[inline]
     fn NativeAutoscrollSource<'b>(
@@ -221,7 +228,8 @@ impl ScrollQueriesMut for LayoutEngine {
         object: &'b NativeAutoscrollLayout,
         frame: NativeScrollFrameGeometry,
     ) -> Option<NativeAutoscrollSource<'b>> {
-        self.engine.NativeAutoscrollSource(object, frame)
+        let (engine, pass) = self.engine.ScrollEngineMut()?;
+        engine.NativeAutoscrollSource(pass, object, frame)
     }
     #[inline]
     fn DidCompositorScroll(
@@ -230,8 +238,8 @@ impl ScrollQueriesMut for LayoutEngine {
         position: Offset,
         source_type: scroll_snap::scroll_source_type::ScrollSourceType,
     ) -> Option<NativeCompositorScrollUpdate> {
-        self.engine
-            .DidCompositorScroll(expected, position, source_type)
+        let (engine, pass) = self.engine.ScrollEngineMut()?;
+        engine.DidCompositorScroll(pass, expected, position, source_type)
     }
     #[inline]
     fn SetScrollOffset(
@@ -249,11 +257,15 @@ impl ScrollQueriesMut for LayoutEngine {
         marker_id: u64,
         apply_snap_alignment: bool,
     ) -> Option<layout_base::engine::scroll::scroll_source::NativeScrollResult> {
-        self.engine
-            .ScrollSelectedScrollMarkerIntoView(group_id, marker_id, apply_snap_alignment)
+        let (engine, pass) = self.engine.ScrollEngineMut()?;
+        engine.ScrollSelectedScrollMarkerIntoView(pass, group_id, marker_id, apply_snap_alignment)
     }
     #[inline]
     fn TakeNativeScrollbarActivities(&mut self) -> Vec<NativeScrollbarActivity> {
-        self.engine.TakeNativeScrollbarActivities()
+        self.engine
+            .ScrollEngineMut()
+            .map_or_else(Default::default, |(engine, pass)| {
+                engine.TakeNativeScrollbarActivities(pass)
+            })
     }
 }

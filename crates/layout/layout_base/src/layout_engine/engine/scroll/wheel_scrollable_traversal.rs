@@ -108,7 +108,7 @@ impl NativeWheelScrollableAreaTraversal {
             )),
         }
     }
-    fn Empty() -> Self {
+    pub fn Empty() -> Self {
         Self { current: None }
     }
 }

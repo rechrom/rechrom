@@ -1,12 +1,14 @@
 #![allow(non_snake_case)]
 
 use foundation::{AtomicString, LayoutUnit, MakeGarbageCollected};
-use style_values::{EListStylePosition};
 use layout_base::internal::layout_input::NodeKind;
-use layout_base::internal::layout_object_factory_set::LayoutObjectCreation;
 use layout_base::internal::layout_object::LayoutObject;
+use layout_base::internal::layout_object_factory_set::{
+    ILayoutObjectFactory, IListLayoutEngine, LayoutObjectCreation,
+};
 use layout_base::layout_registry::LayoutRegistry;
 use layout_style::style::computed_style::ComputedStyle;
+use style_values::EListStylePosition;
 
 use crate::layout_inline_list_item::LayoutInlineListItem;
 use crate::layout_inside_list_marker::LayoutInsideListMarker;
@@ -59,7 +61,10 @@ fn OutsideMarkerInlineOffset(object: &LayoutObject, marker_inline_size: LayoutUn
 }
 
 // cpp: layoutng_list/assembly.cc:48-71
-fn CreateListObject(creation: &LayoutObjectCreation<'_>, _style: &ComputedStyle) -> *mut LayoutObject {
+fn CreateListObject(
+    creation: &LayoutObjectCreation<'_>,
+    _style: &ComputedStyle,
+) -> *mut LayoutObject {
     let _trace = browser_tracing::span("layout", "layout_algo_list.CreateObject");
     let element = creation.node;
     if creation.kind == NodeKind::kListMarker {
@@ -67,9 +72,9 @@ fn CreateListObject(creation: &LayoutObjectCreation<'_>, _style: &ComputedStyle)
         // style (`parentElement()->ComputedStyleRef()`), the style of the
         // LayoutObject the marker attaches under.
         let parent = unsafe { creation.parent.as_ref() };
-        let marker = if parent
-            .is_some_and(|parent| parent.StyleRef().ListStylePosition() == EListStylePosition::kInside)
-        {
+        let marker = if parent.is_some_and(|parent| {
+            parent.StyleRef().ListStylePosition() == EListStylePosition::kInside
+        }) {
             MakeGarbageCollected(LayoutInsideListMarker::new(element)) as *mut LayoutObject
         } else {
             MakeGarbageCollected(LayoutOutsideListMarker::new(element)) as *mut LayoutObject
@@ -111,16 +116,44 @@ fn SubtreeDidChange(object: &mut LayoutObject) {
 // cpp: layoutng_list/assembly.h:2-2
 // cpp: layoutng_list/assembly.cc:73-79
 pub fn Register(registry: &mut LayoutRegistry) {
-    registry.algorithms.list_support.performance_owner = Some("layout_algo_list");
-    registry.objects.list = Some(CreateListObject);
-    registry.objects.list_subtree_did_change = Some(SubtreeDidChange);
-    registry.algorithms.list_support.update_marker_text = Some(UpdateMarkerText);
-    registry.algorithms.list_support.marker_occupies_whole_line = Some(MarkerOccupiesWholeLine);
-    registry.algorithms.list_support.symbol_marker_text = Some(SymbolMarkerText);
-    registry.algorithms.list_support.symbol_width = Some(SymbolWidth);
-    registry
-        .algorithms
-        .list_support
-        .outside_marker_inline_offset = Some(OutsideMarkerInlineOffset);
-    registry.algorithms.list_support.list_item_value = Some(crate::LayoutEditingListItemValue);
+    registry.objects.list = Some(std::sync::Arc::new(ListLayoutEngine));
+}
+
+pub struct ListLayoutEngine;
+
+impl ILayoutObjectFactory for ListLayoutEngine {
+    fn Create(
+        &self,
+        creation: &LayoutObjectCreation<'_>,
+        style: &ComputedStyle,
+    ) -> *mut LayoutObject {
+        CreateListObject(creation, style)
+    }
+}
+
+impl IListLayoutEngine for ListLayoutEngine {
+    fn PerformanceOwner(&self) -> &'static str {
+        "layout_algo_list"
+    }
+    fn SubtreeDidChange(&self, object: &mut LayoutObject) {
+        SubtreeDidChange(object)
+    }
+    fn UpdateMarkerText(&self, object: &mut LayoutObject) {
+        UpdateMarkerText(object)
+    }
+    fn MarkerOccupiesWholeLine(&self, marker: &LayoutObject) -> bool {
+        MarkerOccupiesWholeLine(marker)
+    }
+    fn SymbolMarkerText(&self, item: &LayoutObject) -> *const LayoutObject {
+        SymbolMarkerText(item)
+    }
+    fn SymbolWidth(&self, style: &ComputedStyle, list_style: &AtomicString) -> LayoutUnit {
+        SymbolWidth(style, list_style)
+    }
+    fn OutsideMarkerInlineOffset(&self, object: &LayoutObject, width: LayoutUnit) -> LayoutUnit {
+        OutsideMarkerInlineOffset(object, width)
+    }
+    fn ListItemValue(&self, object: &LayoutObject) -> Option<i32> {
+        crate::LayoutEditingListItemValue(object)
+    }
 }

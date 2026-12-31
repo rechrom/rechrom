@@ -2,7 +2,7 @@
 
 use foundation::blink_geometry::transforms::affine_transform::AffineTransform;
 use foundation::graphics_types;
-use foundation::{Color, CompositingReasons, DynamicTo, IsFullPaintInvalidationReason, IsLayoutHeapSweepingOnOwningThread, MakeGarbageCollected, Member, PaintInvalidationReason, PhysicalOffset, PhysicalRect, RuntimeEnabledFeatures, StringBuilder, SubtreePaintPropertyUpdateReason, ThreadAffinity, ThreadingTrait, TouchAction, TransformState, UniqueObjectId, Vector, Visitor};
+use foundation::{Color, CompositingReasons, DynamicTo, IsFullPaintInvalidationReason, IsLayoutHeapSweepingOnOwningThread, Member, PaintInvalidationReason, PhysicalOffset, PhysicalRect, RuntimeEnabledFeatures, StringBuilder, SubtreePaintPropertyUpdateReason, ThreadAffinity, ThreadingTrait, TouchAction, TransformState, UniqueObjectId, Vector, Visitor};
 use style_values::{EBackfaceVisibility, EColumnSpan, EDisplay, EOverflow, EOverscrollContainerType, EPosition, EVisibility};
 use graphics_types::graphics::paint::display_item_client::DisplayItemClient;
 use graphics_types::graphics::visual_rect_flags::VisualRectFlags;
@@ -24,7 +24,7 @@ use layout_style::style::outline_type::OutlineType;
 use layout_style::style::shape_value::ShapeValue;
 use layout_style::style::style_difference::StyleDifference;
 use layout_style::style::style_image::StyleImage;
-use std::cell::Cell;
+use std::cell::{Cell, UnsafeCell};
 use std::ffi::c_char;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -650,7 +650,10 @@ pub struct LayoutObject {
     parent_: Member<LayoutObject>,
     previous_: Member<LayoutObject>,
     next_: Member<LayoutObject>,
-    fragment_: Member<FragmentDataList>,
+    // The non-moving LayoutObject owns its first fragment directly. Only
+    // subsequent fragments need independent GC storage. The paint lifecycle
+    // updates the list through MutableForPainting on the document sequence.
+    fragment_: UnsafeCell<FragmentDataList>,
     // Rechrom's resident document-order position: the 1-based preorder index
     // among LayoutObjects with a Node (0 for anonymous objects, or before the
     // first index build). Chromium compares positions directly through the
@@ -1213,20 +1216,20 @@ impl MutableForPainting {
 
     // cpp: layoutng/internal/layout_object_fragment_data.cc:72-72
     pub fn FirstFragment(&mut self) -> &mut FragmentData {
-        let owner = unsafe { &mut *self.layout_object_ };
-        unsafe { &mut *owner.fragment_.Get() }
+        let owner = unsafe { &*self.layout_object_ };
+        unsafe { &mut *owner.fragment_.get() }
     }
 
     // cpp: layoutng/internal/layout_object_fragment_data.cc:74-74
     pub fn EnsureId(&mut self) {
-        let owner = unsafe { &mut *self.layout_object_ };
-        unsafe { &mut *owner.fragment_.Get() }.EnsureId();
+        let owner = unsafe { &*self.layout_object_ };
+        unsafe { &mut *owner.fragment_.get() }.EnsureId();
     }
 
     // cpp: layoutng/internal/layout_object.h:3051-3051
     pub fn FragmentList(&mut self) -> &mut FragmentDataList {
-        let owner = unsafe { &mut *self.layout_object_ };
-        unsafe { &mut *owner.fragment_.Get() }
+        let owner = unsafe { &*self.layout_object_ };
+        unsafe { &mut *owner.fragment_.get() }
     }
 }
 
@@ -1980,7 +1983,7 @@ impl LayoutObject {
         visitor.Trace(&self.parent_);
         visitor.Trace(&self.previous_);
         visitor.Trace(&self.next_);
-        visitor.Trace(&self.fragment_);
+        visitor.Trace(unsafe { &*self.fragment_.get() });
         self.display_item_client_.Trace(visitor);
     }
 
@@ -2505,9 +2508,6 @@ impl LayoutObject {
     // for; None constructs an anonymous object.
     // cpp: layoutng/internal/layout_object_fragment_data.cc:35-43
     pub(crate) fn new_base(node: Option<dom_node::Node>) -> Self {
-        let fragment = MakeGarbageCollected(FragmentDataList::default());
-        #[cfg(debug_assertions)]
-        unsafe { &mut *fragment }.SetIsFirst();
         let mut bitfields = LayoutObjectBitfields::default();
         bitfields.is_anonymous_ = node.is_none();
         Self {
@@ -2532,7 +2532,7 @@ impl LayoutObject {
             parent_: Member::default(),
             previous_: Member::default(),
             next_: Member::default(),
-            fragment_: Member::from_ptr(fragment),
+            fragment_: UnsafeCell::new(FragmentDataList::default()),
             logical_tree_order_: Cell::new(0),
             #[cfg(debug_assertions)]
             is_destroyed_: false,
@@ -2548,6 +2548,24 @@ impl LayoutObject {
         self.runtime_class_.get()
     }
 
+    /// Post-layout queries follow the document that owns the object, even
+    /// when another document has run a nested pass on this thread.
+    pub(crate) fn LayoutAlgorithms(&self) -> Option<&super::layout_algorithm_set::LayoutAlgorithmSet> {
+        let view = unsafe { self.View().as_ref() }?;
+        Some(&view.registry.as_deref()?.algorithms)
+    }
+
+    pub fn ListLayout(&self) -> &dyn super::layout_object_factory_set::IListLayoutEngine {
+        unsafe { self.FactorySet().as_ref() }.and_then(|set| set.list.as_deref()).unwrap_or_else(|| {
+            std::panic::panic_any(foundation::UnsupportedLayout::new("list layout module is not installed"))
+        })
+    }
+
+    pub fn UpdateListMarkerText(&mut self) {
+        let factories = unsafe { self.FactorySet().as_ref() }.expect("list item factory");
+        factories.list.as_deref().expect("list layout module").UpdateMarkerText(self);
+    }
+
     pub fn FactorySet(&self) -> *const LayoutObjectFactorySet {
         self.factory_set_
     }
@@ -2555,7 +2573,7 @@ impl LayoutObject {
     // cpp: layoutng/internal/layout_object_fragment_data.cc:52-55
     pub fn EnsureIdForTesting(&mut self) {
         self.CheckIsNotDestroyed();
-        unsafe { &mut *self.fragment_.Get() }.EnsureId();
+        self.fragment_.get_mut().EnsureId();
     }
 
     // cpp: layoutng/internal/layout_object_fragment_data.cc:57-60
@@ -2564,26 +2582,26 @@ impl LayoutObject {
     /// cannot make a reattached object look like the recorded object.
     pub fn PaintTimingIdentity(&self) -> UniqueObjectId {
         self.CheckIsNotDestroyed();
-        let fragment = unsafe { &mut *self.fragment_.Get() };
+        let fragment = unsafe { &mut *self.fragment_.get() };
         fragment.EnsureId();
         fragment.UniqueId()
     }
 
     pub fn UniqueId(&self) -> UniqueObjectId {
         self.CheckIsNotDestroyed();
-        unsafe { &*self.fragment_.Get() }.UniqueId()
+        unsafe { &*self.fragment_.get() }.UniqueId()
     }
 
     // cpp: layoutng/internal/layout_object_fragment_data.cc:62-65
     pub fn FirstFragment(&self) -> &FragmentData {
         self.CheckIsNotDestroyed();
-        unsafe { &*self.fragment_.Get() }
+        unsafe { &*self.fragment_.get() }
     }
 
     // cpp: layoutng/internal/layout_object.h:2868-2871
     pub fn FragmentList(&self) -> &FragmentDataList {
         self.CheckIsNotDestroyed();
-        unsafe { &*self.fragment_.Get() }
+        unsafe { &*self.fragment_.get() }
     }
 
     /// Rust-only: the FragmentData list carrying this object's fragment Paint
@@ -2591,7 +2609,7 @@ impl LayoutObject {
     /// fragments still reach the object through their Member edges, so its
     /// managed memory (and this list) lives until no such result remains.
     pub(crate) fn PaintSidecarFragments(&self) -> &FragmentDataList {
-        unsafe { &*self.fragment_.Get() }
+        unsafe { &*self.fragment_.get() }
     }
 
     // cpp: layoutng/internal/layout_object_fragment_data.cc:67-70

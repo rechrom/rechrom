@@ -38,18 +38,14 @@ pub(super) fn refresh_retained_scroll_geometry(
     }
     engine.EnsureScrollPaintIndex(fragments);
     let mut heap = LayoutHeapScope::new();
-    let _pass = LayoutPassScope::new(&engine.algorithms_, &engine.objects_);
+    let _pass = LayoutPassScope::new(&engine.registry_.algorithms, &engine.registry_.objects);
     let refreshed = engine
         .scroll_paint_index_
         .as_ref()
         .is_some_and(|index| index.refresh(unsafe { &mut *root }, &engine.pending_scroll_ids_));
     PrepareLayoutHeapForPointerQueries();
     if !refreshed {
-        let registry = LayoutRegistry {
-            algorithms: engine.algorithms_,
-            objects: engine.objects_,
-            shape_coverage: engine.shape_coverage_,
-        };
+        let registry = &engine.registry_;
         registry.RefreshScrollPaintProperties(unsafe { &mut *root }, fragments, true);
         let reuse = engine
             .scroll_paint_index_

@@ -20,7 +20,6 @@ use foundation::PhysicalRect;
 use crate::boundary_types::FieldsetPaintData;
 use crate::internal::frame_set_layout_data::FrameSetLayoutData;
 use crate::internal::layout_replaced::{LayoutReplaced, LayoutVideo};
-use crate::internal::layout_pass_scope::LayoutPassScope;
 use crate::internal::mathml_paint_info::MathMLPaintInfo;
 use crate::internal::table_borders::TableBorders;
 use crate::internal::table_fragment_data::{
@@ -167,47 +166,28 @@ impl<'a> PaintFragmentCursor<'a> {
     }
 }
 
-/// MathAxisHeight (core/layout/mathml/math_layout_utils.cc), the paint-time
-/// call MathMLPainter::PaintFractionBar makes on the fragment's style.
-pub fn MathMLAxisHeight(style: &ComputedStyle) -> LayoutUnit {
-    let support = LayoutPassScope::ResidentMathMLSupport();
-    let Some(axis_height) = support.axis_height else {
-        std::panic::panic_any(foundation::UnsupportedLayout::new(
-            "MathML fraction paint module is not installed",
-        ));
-    };
-    axis_height(style)
-}
+impl PhysicalBoxFragment {
+    /// MathMLPainter reads the metrics of this fragment's own document.
+    fn MathLayout(&self) -> &dyn crate::internal::layout_algorithm_set::IMathMLLayoutEngine {
+        unsafe { self.GetLayoutObject().as_ref() }
+            .and_then(|object| object.LayoutAlgorithms())
+            .and_then(|set| set.mathml.as_deref())
+            .unwrap_or_else(|| std::panic::panic_any(foundation::UnsupportedLayout::new(
+                "MathML paint module is not installed",
+            )))
+    }
 
-/// FractionLineThickness (math_layout_utils.cc), read by
-/// MathMLPainter::PaintFractionBar.
-pub fn MathMLFractionLineThickness(style: &ComputedStyle) -> LayoutUnit {
-    let support = LayoutPassScope::ResidentMathMLSupport();
-    let Some(fraction_rule_thickness) = support.fraction_rule_thickness else {
-        std::panic::panic_any(foundation::UnsupportedLayout::new(
-            "MathML fraction paint module is not installed",
-        ));
-    };
-    fraction_rule_thickness(style)
-}
+    pub fn MathMLAxisHeight(&self) -> LayoutUnit {
+        self.MathLayout().AxisHeight(self.Style())
+    }
 
-/// GetRadicalVerticalParameters(style, has_index) (math_layout_utils.cc):
-/// the vertical gap and rule thickness MathMLPainter::PaintRadicalSymbol
-/// reads. `has_index` is MathMLRadicalElement::HasIndex (an mroot).
-pub fn MathMLRadicalVerticalGapAndRuleThickness(
-    style: &ComputedStyle,
-    has_index: bool,
-) -> (LayoutUnit, LayoutUnit) {
-    let support = LayoutPassScope::ResidentMathMLSupport();
-    let Some(radical_metrics) = support.radical_metrics else {
-        std::panic::panic_any(foundation::UnsupportedLayout::new(
-            "MathML radical paint module is not installed",
-        ));
-    };
-    let mut vertical_gap = LayoutUnit::default();
-    let mut rule_thickness = LayoutUnit::default();
-    radical_metrics(style, has_index, &mut vertical_gap, &mut rule_thickness);
-    (vertical_gap, rule_thickness)
+    pub fn MathMLFractionLineThickness(&self) -> LayoutUnit {
+        self.MathLayout().FractionRuleThickness(self.Style())
+    }
+
+    pub fn MathMLRadicalVerticalGapAndRuleThickness(&self, has_index: bool) -> (LayoutUnit, LayoutUnit) {
+        self.MathLayout().RadicalMetrics(self.Style(), has_index)
+    }
 }
 
 /// The text run MathMLPainter::PaintStretchyOrLargeOperator hands

@@ -595,6 +595,20 @@ old `layoutng_*` source-package names at the repository boundary.
   ...) and keeps its behaviour as inherent methods with Chromium's names.
   Paint and Interaction name the result through the facade's `layout::result`
   module. The former `layout_fragment` crate is gone.
+  Each LayoutObject embeds its FragmentDataList head. Additional fragments
+  are individually traced so resizing the list keeps existing addresses
+  stable. Geometry-only layouts leave the paint sidecar empty. The first
+  paint occurrence stores its key on the sidecar itself. An object needs a
+  key map only for further occurrences. Key zero belongs to the first
+  physical fragment, and inline items and fragmentainers use their existing
+  nonzero identities. Old result leases pin sidecars removed by shrinking.
+  A PhysicalBoxFragment indexes its optional fields by presence bits and
+  rank. The ordered vector stores only live values, including traced
+  references. Container layout can insert margins or update overflow
+  without a second geometry tree. The box builder transfers its column and
+  reading-flow buffers to the fragment. Table, grid, flex, math and custom
+  results share a single tagged field in the builder and LayoutResult's
+  rare data. Their public queries keep the same defaults for absent values.
   The fragment area owns the source-result lifetime handle and fragment-local
   revision policy, plus engine-neutral retained-paint boundary values such as
   fragment identity/geometry, sticky and scroll geometry, inline client
@@ -923,14 +937,22 @@ old `layoutng_*` source-package names at the repository boundary.
   Table column geometry and collapsed-border geometry retained by physical
   fragments are owned by `table_fragment_data.rs`, rather than being
   grouped with the table algorithm merely because their names are table-specific.
-  CSS motion-path geometry over the platform Path (Blink
-  core/style/computed_style.cc CalculatePointAndTangentOnBasicShape / OnPath)
-  is the Skia path value service `paint_skia::motion_path`: contour
-  measurement, point sampling, rounded-polygon construction and normalized
-  command traversal in `motion_path/motion_path_geometry_helpers.rs`,
-  basic-shape resolution, circle/ellipse/inset construction, zoom handling
-  and final distance sampling in `motion_path.rs`. Layout passes the style's
-  shape and receives a `PointAndTangent`; it names no Skia type.
+  The embedding supplies `LayoutGeometry` through `LayoutOptions`. Each
+  engine retains its service instances across document replacement and
+  makes them available on the resident `LayoutView`, including during
+  transform updates outside the layout pass.
+  For compiled CSS shape-outside paths, `IShapeCoverageEngine` fills
+  Layout's borrowed, zero-initialized A8 rows. The browser registers
+  `paint_skia::shape_coverage::ShapeCoverageEngine`, which invokes the
+  Skia path scan converter directly. Logical axes, exclusion intervals
+  and shape margins stay with the float algorithm.
+  CSS motion-path geometry (Blink core/style/computed_style.cc
+  CalculatePointAndTangentOnBasicShape / OnPath) lives in
+  `internal/transform_utils/motion_path.rs`. Layout resolves the reference
+  box, builds a neutral `ShapePath` and handles zoom and distance wrapping.
+  `IPathMeasureEngine` measures the borrowed path once. Its `IPathMeasure`
+  provides contour length, closure and point/tangent samples. The browser
+  registers the platform-independent `PathMeasureEngine`.
   Transform reference-box selection, child-fragment transform construction,
   motion-path box projection, and transform-state accumulation live in
   `transform_utils.rs`. The two fragment-dependent projection entries
@@ -1010,42 +1032,95 @@ and LayoutEnvironment. They keep their trace names, and the base modules
 named `layout_<owner>_*` call their trace API, so profiles still attribute
 the work to the lifecycle owner.
 
-`layout_algo_inline` is a real crate above base, like the other algorithm
-packages: it depends on `layout_base` and registers through
-`registration::Register`. Base reaches it only through registry slots and
-never names the crate; there is no `extern "Rust"`/`#[no_mangle]` coupling
-(R5 part 2). The facade depends on it, and registers it, under
-`inline_layout`. Inline slots, all filled by
-`layout_algo_inline::registration::Register`:
+### Algorithm engines and object construction
 
-| slot | signature | read through |
+`LayoutEngine::new(&registry)` takes one snapshot of the selected packages.
+An immutable `Arc<LayoutRegistry>` keeps the table addresses stable for
+the resident tree, including LayoutObject virtual calls outside a pass.
+Document replacement shares that registry and starts with fresh tree and
+cache state. Layout, measurement and scroll publication borrow the table.
+A package can be called recursively, so its node-specific work stays on
+the invocation, as in Blink's per-node LayoutAlgorithm construction.
+
+Block and Inline both implement the same
+`ILayoutAlgorithmEngine<L, M>` contract. Each slot selects the borrowed
+inputs to `Layout` and `Measure` at compile time. A generic decorator
+can intercept these calls for either input pair. A specialized slot also
+requires the operations that belong to that algorithm, so replacing it
+cannot silently leave the previous algorithm's sizing or reuse code installed.
+
+| Registry slot | Contract | Responsibility |
 |---|---|---|
-| `LayoutAlgorithmSet::inline_support.is_block_level` | `fn(&InlineNode) -> bool` | `LayoutPassScope::Algorithms()` |
-| `inline_support.layout` | `fn(&InlineNode, &ConstraintSpace, *const BreakToken, *const ColumnSpannerPath, *mut InlineChildLayoutContext) -> *const LayoutResult` | active pass |
-| `inline_support.measure` | `fn(&InlineNode, WritingMode, &ConstraintSpace, &MinMaxSizesFloatInput) -> MinMaxSizesResult` | active pass |
-| `inline_support.parallel_flow_break_tokens` | `fn(&InlineChildLayoutContext) -> &HeapVector<Member<BreakToken>>` | active pass |
-| `inline_support.get_offset_mapping` | `fn(*mut LayoutBlockFlow) -> *const OffsetMapping` | `LayoutPassScope::ResidentInlineSupport()` (active pass, else the last set a pass installed on this thread: editing/selection query after layout) |
-| `inline_support.layout_block_child` / `.reuse_fragments` | block-owned (`block_inline_layout::RegisterInlineSupport`) | active pass |
+| `algorithms.block` | `IBlockLayoutEngine` | Block layout, intrinsic sizing and simplified layout on the previous result |
+| `algorithms.inline` | `IInlineFormattingEngine` | Inline layout, intrinsic sizing, input preparation and lazy offset mapping |
+| `algorithms.flex`, `grid`, `table_row`, `table_section`, `fieldset`, `multicol` | `ILayoutAlgorithmEngine<BlockLayoutParams, BlockMeasureParams>` | Layout and intrinsic sizing with block inputs |
+| `algorithms.table` | `ITableLayoutEngine` | Table layout and measurement, borders, caption sizing and cell finalization |
+| `algorithms.replaced` | `IReplacedLayoutEngine` | Replaced layout, measurement and natural dimensions |
+| `algorithms.mathml`, `grid_lanes` | `IMathMLLayoutEngine`, `IGridLanesLayoutEngine` | Optional math metrics and recursive subgrid operations on the corresponding algorithm |
+| `algorithms.fragmentation` | `IFragmentationEngine` | Optional repeated roots and empty fragmentainers |
+| `objects.list`, `forms` | `IListLayoutEngine`, `IFormLayoutEngine` | Construct the native objects and provide marker, ordinal and control metrics |
+| `objects.svg` | `ISvgLayoutEngine` | Construct SVG objects, lay out SVG roots and text, lend geometry and resolve resources |
+| `algorithms.float` | `IFloatLayoutEngine` | Float sizing, placement, shape creation and updates |
+| `algorithms.out_of_flow` | `IOutOfFlowLayoutEngine` | Process positioned descendants on the current fragment builder |
+| `paint` | `ILayoutPaintEngine` | Publish and refresh PrePaint inputs on the resident result |
+| `pointer` | `ILayoutPointerEngine` | Mouse coordinates, drag images, scrollbar interaction and resizing |
+| `selection` | `ILayoutSelectionEngine` | Commit selections, invalidate style and paint, resolve bounds and hard wraps |
+| `scroll` | `ILayoutScrollEngine` | Wheel and autoscroll sources, zoom, scroll markers and compositor interaction |
+| `intersection` | `ILayoutIntersectionEngine` | Resolve observer geometry against the resident layout |
+| `objects.replaced` | `IReplacedLayoutObjectFactory` | Create replaced objects and dispatch image, poster, video and overflow updates |
+| Named object factories | `ILayoutObjectFactory` | Create the selected subtype from the attachment facts and computed style |
+| Anonymous block factories | `IAnonymousLayoutBlockFactory` | Create an anonymous block without DOM attachment inputs |
+
+A host can replace individual instances on a registry before construction.
+For selective linking, start with `LayoutRegistry::default()` and call only
+the required package registrations from `layout::registry`. Each registration
+also installs the package's object virtuals. A replacement factory must
+preserve the concrete subtype expected by those virtuals.
+
+`CreateLayoutRegistry` installs `LayoutPaintEngine`. A selective registry
+starts without it. Geometry consumers read `Query().Output()` directly from
+the root LayoutBox. To provide fragment inputs to PrePaint, install
+`registry.paint = Some(std::sync::Arc::new(layout::registry::LayoutPaintEngine))`
+before constructing the engine. LayoutClean needs no paint lease. Publishing a
+clean result later borrows the same physical fragments. Each document owns
+its own caches, scroll index and retained leases.
+
+The full registry installs all four query engines. A selective registry can
+install them independently. `LayoutRead` lends the current tree and completed
+geometry. `LayoutWrite` lends exclusive access for mutations and scroll sources.
+Direct queries and published geometry use the same document's engines.
+Omitting them leaves the resident tree, viewport dimensions, CSS scroll offsets,
+anchoring, sticky constraints and SVG paint resource resolution available.
+Input queries return empty results when their engine is absent. An intersection
+request without an engine returns `RequiredIntersectionMechanism::LayoutGeometry`.
+
+The active layout pass borrows algorithms for recursive dispatch. Outside a
+pass, inline editing and MathML paint follow the owning LayoutView's frozen
+registry. List and SVG queries follow the object's construction table, even
+when another page has since run layout on the same thread. SVG hit testing
+borrows `ISvgShape` on the actual LayoutSVGShape. Its path and paint data
+remain on that object. The resource resolver borrows the tree only for the
+current query. See `../browser/browser/src/page/layout_output_tests/layout_packages.rs`
+for instance sharing, delegation and cross-document editing queries.
+
+`layout_algo_inline` registers one formatting engine through
+`registration::Register`. The block package lends its builder through
+`IInlineContainer` and lays out the lines. The inline engine selects the
+stack context, measures paragraph scaling and reuses eligible lines.
+Block reads the parallel break tokens from the shared context prefix.
+There is no Cargo edge from Block to Inline.
+
+| Slot | Contract | Read through |
+|---|---|---|
 | `LayoutObjectFactorySet::{inline_box, inline_text, inline_line_break, inline_word_break, block_ruby, insert_inline_text_child, update_inline_style, update_anonymous_text_combine_style, adjust_combined_text_style, is_text_fragment_selected, text_fragment_selection_facts, adjust_text_combine_bounding_box, recalc_text_combine_contents_ink_overflow}` | existing factory signatures | `LayoutObjectFactoryScope` (tree building) / pass |
 
-The `inline_support` readers raise `UnsupportedLayout` when inline is not
-installed, and `validate_performance_ownership` requires the slots and
-`performance_owner` to be installed together.
+`layout_algo_replaced::registration::Register` shares one `ReplacedLayoutEngine`
+between `algorithms.replaced` and `objects.replaced`. The first slot supplies
+layout, measurement and natural dimensions. The second owns construction,
+overflow behavior and image and video updates. A replacement factory implements
+all of these object operations together so each downcast matches its constructor.
+The retained tree borrows the factory for each resource update.
 
-`layout_algo_replaced` holds only `ReplacedLayoutAlgorithm` (Chromium
-`core/layout/replaced_layout_algorithm.cc`) and its registration. LayoutReplaced,
-LayoutImage, LayoutMedia and LayoutVideo are object-model classes in base
-(`layout_base/src/replaced/`, R7a); base never names the replaced crate and there
-is no `extern "Rust"`/`#[no_mangle]` coupling. Replaced slots, all filled by
-`layout_algo_replaced::registration::Register`:
-
-| slot | signature | read through |
-|---|---|---|
-| `LayoutAlgorithmSet::replaced` | `LayoutAlgorithmEntry` (`ReplacedLayoutAlgorithm`) | active pass |
-| `replaced_sizing.natural_sizing_info` | `fn(&LayoutInputNode) -> PhysicalNaturalSizingInfo` | active pass (out of line for `layout_algo_replaced.NaturalSizingInfo` attribution) |
-| `LayoutObjectFactorySet::replaced` | `fn(&mut Node, &ComputedStyle) -> *mut LayoutObject` | `LayoutObjectFactoryScope` (tree building) |
-| `replaced_respects_css_overflow` | `fn(&LayoutReplaced) -> bool` (base body `layout_replaced_core::LayoutReplacedRespectsCSSOverflow`) | the object's retained `FactorySet()` |
-| `replaced_image_state_updater`, `replaced_image_resource_updater`, `replaced_video_poster_resource_updater`, `replaced_broken_image_resource_updater`, `replaced_image_resource_facts`, `replaced_video_state_updater` | existing factory signatures | factory set (resource/state updates) |
 `layout_algo_table` has no `extern "Rust"`/`#[no_mangle]` coupling with base
 either (R7a). Members of base-declared table types that only table code calls
 (`TableNode`, `TableBorders`, `TableTypes`, `CellInlineConstraint`, `Column`,
@@ -1056,16 +1131,11 @@ every table module. Table slots, all filled by
 
 | slot | signature | read through |
 |---|---|---|
-| `LayoutAlgorithmSet::{table, table_row, table_section}` | `LayoutAlgorithmEntry` | active pass |
-| `table_support.inline_size` | `fn(&TableNode, &ConstraintSpace, &BoxStrut) -> LayoutUnit` | active pass (`length_utils`) |
-| `table_support.caption_block_size` | `fn(&TableNode, &ConstraintSpace) -> LayoutUnit` | active pass (flex) |
-| `table_support.borders` | `fn(&TableNode) -> *const BoxStrut` | active pass (`length_utils`) |
-| `table_support.finalize_cell` | `fn(LayoutUnit, *mut BoxFragmentBuilder)` | active pass (block) |
+| `LayoutAlgorithmSet::table` | `ITableLayoutEngine` | `length_utils` borrows the borders and asks for inline size, Flex asks for caption size and Block passes the current builder to `FinalizeCell` |
+| `LayoutAlgorithmSet::{table_row, table_section}` | `Arc<BlockAlgorithm>` | active pass |
 | `LayoutObjectFactorySet::{table, insert_table_child}` | existing factory signatures | `LayoutObjectFactoryScope` |
 | `LayoutObjectFactorySet::table_virtuals` (`TableObjectVirtuals`, every field required) | existing virtual signatures, plus `inner_text_row_needs_newline: fn(&LayoutObject) -> bool` and `text_iterator_table_facts: fn(&LayoutObject) -> (bool, bool, bool)` (R7a) | the object's own `FactorySet()`: valid outside a layout pass (editing queries after layout) |
 
-`table_support` is validated by `validate_performance_ownership` like the
-other support groups.
 The grid, flex, block, out-of-flow, float, forms and list packages have no
 link-time coupling with base either (R7a). Members of
 base-declared types whose bodies are those packages' algorithms are extension
@@ -1079,7 +1149,7 @@ function. Slots base dispatches to:
 | `LayoutObjectFactorySet::grid_virtuals` | `Option<GridObjectVirtuals>`: `add_child: fn(*mut LayoutObject, *mut LayoutObject, *mut LayoutObject)`, `remove_child: fn(*mut LayoutObject, *mut LayoutObject)`, `style_did_change: fn(*mut LayoutObject, StyleDifference, *const ComputedStyle, &ComputedStyle, &StyleChangeContext)`, `stitched_row_gap_index: StitchedRowGapIndex`, `adjust_anchor_containing_block: fn(&LayoutBox, *const GridLayoutData, &ComputedStyle, &LogicalRect, &LayoutBox) -> LogicalRect` | `layout_algo_grid::registration::Register` | the object's own factory set (`LayoutObject::FactorySet()`, its "vptr"; valid outside a pass) |
 | `LayoutObjectFactorySet::flex_stitched_row_gap_index` | `StitchedRowGapIndex = fn(*const LayoutObject, &PhysicalBoxFragment, usize, Option<usize>) -> usize` | `layout_algo_flex::registration::Register` | the object's factory set |
 | `LayoutObjectFactorySet::svg_root_children`, `svg_inline_text_scaled_font`, `svg_inline_text_scaling_factor` | existing factory signatures | `layout_algo_svg::registration::Register` | active `LayoutObjectFactoryScope`, else the object's factory set |
-| `ListLayoutSupport::list_item_value` | `fn(*const LayoutObject) -> Option<i32>` | `layout_algo_list::registration::Register` | `LayoutPassScope::ResidentListSupport()` (editing, after layout) |
+| `LayoutObjectFactorySet::list` | `IListLayoutEngine::ListItemValue` | `layout_algo_list::registration::Register` | the object’s factory set, including editing after layout |
 | `BreakTokenAlgorithmData::total_row_gap_count_` | `TotalRowGapCountOverride = fn(*const BreakTokenAlgorithmData) -> u32` | the flex/grid data constructors (`NewWithTotalRowGapCount`) | the data value itself (a per-object vptr) |
 
 `LayoutEngine::new` runs `LayoutObjectFactorySet::validate_virtual_overrides`:

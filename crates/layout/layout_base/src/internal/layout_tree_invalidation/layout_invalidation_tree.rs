@@ -143,10 +143,10 @@ impl LayoutObject {
     pub fn SubtreeDidChange(&mut self) {
         self.CheckIsNotDestroyed();
         if self.IsListItem() {
-            let callback = unsafe { self.FactorySet().as_ref() }
-                .and_then(|factory| factory.list_subtree_did_change)
-                .expect("native list class retains its installed SubtreeDidChange virtual");
-            callback(self);
+            let engine = unsafe { self.FactorySet().as_ref() }
+                .and_then(|set| set.list.as_deref())
+                .expect("list object retains its factory");
+            engine.SubtreeDidChange(self);
         }
     }
 

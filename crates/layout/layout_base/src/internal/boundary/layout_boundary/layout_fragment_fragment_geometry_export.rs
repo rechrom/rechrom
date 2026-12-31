@@ -48,10 +48,8 @@ pub(crate) fn ComputeSvgTextPaintData(
     // fragment's pre-textPath box (core/paint/text_fragment_painter.cc:422-431).
     let parent = unsafe { &*item.GetLayoutObject() }.Parent();
     assert!(!parent.is_null());
-    // The SVG queries stay callable after the pass (ResidentSvgSupport).
-    let visual_rect = LayoutPassScope::ResidentSvgSupport()
-        .text_visual_rect
-        .expect("SVG text visual bounds query is not installed")(unsafe { &*parent });
+    let parent = unsafe { &*parent };
+    let visual_rect = parent.RequireSvgLayout().TextVisualRect(parent);
     let mut output = SvgTextPaintData {
         visual_rect: FragmentPaintRect {
             offset: Offset {

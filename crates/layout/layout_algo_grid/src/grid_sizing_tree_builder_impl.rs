@@ -42,19 +42,11 @@ pub fn AppendSubgriddedItems(node: &GridNode, items: &mut GridItems) {
         }
         let mut invalidate = false;
         let sub = if item.node.IsGridLanes() {
-            let algorithms = LayoutPassScope::Algorithms();
-            let callback = if algorithms.is_null() {
-                None
-            } else {
-                unsafe { &*algorithms }
-                    .grid_lanes_support
-                    .construct_subgridded_items
-            }
-            .unwrap_or_else(|| {
-                std::panic::panic_any(UnsupportedLayout::new(
-                    "Grid-lanes subgrid requires the grid-lanes package",
-                ))
-            });
+            let engine = unsafe { LayoutPassScope::Algorithms().as_ref() }
+                .and_then(|set| set.grid_lanes.as_deref())
+                .unwrap_or_else(|| {
+                    std::panic::panic_any(UnsupportedLayout::new("Grid-lanes subgrid requires the grid-lanes package"))
+                });
             let request = GridLanesSubgriddedItemsRequest {
                 node: &item.node,
                 root_grid_style: root,
@@ -63,7 +55,7 @@ pub fn AppendSubgriddedItems(node: &GridNode, items: &mut GridItems) {
                 must_invalidate_placement_cache: &mut invalidate,
                 parent_is_auto_placed: item.is_auto_placed,
             };
-            callback((&request as *const GridLanesSubgriddedItemsRequest).cast())
+            engine.ConstructSubgriddedItems((&request as *const GridLanesSubgriddedItemsRequest).cast())
         } else {
             let grid = GridNode::new(item.node.GetLayoutBox());
             grid.ConstructGridItemsWithStyles(
@@ -207,19 +199,11 @@ pub fn BuildGridSizingSubtree(
             CalculateInitialFragmentGeometryForSubgrid(item, &child_space, &NoGridSizingSubtree());
         let inherit = !(style.IsDisplayGridLanes() && item.is_auto_placed);
         if item.node.IsGridLanes() {
-            let algorithms = LayoutPassScope::Algorithms();
-            let callback = if algorithms.is_null() {
-                None
-            } else {
-                unsafe { &*algorithms }
-                    .grid_lanes_support
-                    .build_sizing_subtree
-            }
-            .unwrap_or_else(|| {
-                std::panic::panic_any(UnsupportedLayout::new(
-                    "Grid-lanes subgrid requires the grid-lanes package",
-                ))
-            });
+            let engine = unsafe { LayoutPassScope::Algorithms().as_ref() }
+                .and_then(|set| set.grid_lanes.as_deref())
+                .unwrap_or_else(|| {
+                    std::panic::panic_any(UnsupportedLayout::new("Grid-lanes subgrid requires the grid-lanes package"))
+                });
             let child_area = SubgriddedAreaInParent(&data);
             let request = GridLanesSizingSubtreeRequest {
                 node: &item.node,
@@ -232,7 +216,7 @@ pub fn BuildGridSizingSubtree(
                 sizing_tree: tree,
                 must_invalidate_placement_cache: invalidate,
             };
-            callback((&request as *const GridLanesSizingSubtreeRequest).cast());
+            engine.BuildSizingSubtree((&request as *const GridLanesSizingSubtreeRequest).cast());
         } else {
             assert!(item.node.IsGrid());
             let params = LayoutAlgorithmParams::new(item.node.clone(), &geometry, &child_space);

@@ -107,7 +107,10 @@ pub fn CreateLayoutRegistry() -> LayoutRegistry {
     }
     layout::CreateLayoutRegistry(layout::LayoutOptions {
         svg: foundation::WEB_MODULES.svg.map(|_| register_svg as _),
-        shape_coverage: Some(&paint_skia::shape_coverage::SkiaShapeCoverageRasterizer),
+        geometry: layout::registry::LayoutGeometry {
+            shape_coverage: Some(std::sync::Arc::new(paint_skia::shape_coverage::ShapeCoverageEngine)),
+            path_measure: Some(std::sync::Arc::new(layout::registry::PathMeasureEngine)),
+        },
     })
 }
 
@@ -115,95 +118,37 @@ pub fn CreateLayoutRegistry() -> LayoutRegistry {
 #[test]
 fn installed_layout_algorithms_keep_their_performance_owner() {
     let registry = CreateLayoutRegistry();
+    let algorithms = &registry.algorithms;
+    let objects = &registry.objects;
     let entries = [
-        ("block", registry.algorithms.block, "layout_algo_block"),
-        ("flex", registry.algorithms.flex, "layout_algo_flex"),
-        ("grid", registry.algorithms.grid, "layout_algo_grid"),
-        ("table", registry.algorithms.table, "layout_algo_table"),
-        (
-            "table_row",
-            registry.algorithms.table_row,
-            "layout_algo_table",
-        ),
-        (
-            "table_section",
-            registry.algorithms.table_section,
-            "layout_algo_table",
-        ),
-        (
-            "replaced",
-            registry.algorithms.replaced,
-            "layout_algo_replaced",
-        ),
-        (
-            "fieldset",
-            registry.algorithms.fieldset,
-            "layout_algo_forms",
-        ),
-        (
-            "multicol",
-            registry.algorithms.multicol,
-            "layout_algo_multicol",
-        ),
-    ];
-    for (slot, entry, owner) in entries {
-        assert_eq!(entry.performance_owner, Some(owner), "{slot} owner");
-        assert!(entry.layout.is_some(), "{slot} layout entry");
-        assert!(entry.measure.is_some(), "{slot} measure entry");
-    }
-
-    let mut support_owners = vec![
-        (
-            "table_support",
-            registry.algorithms.table_support.performance_owner,
-            "layout_algo_table",
-        ),
-        (
-            "float_support",
-            registry.algorithms.float_support.performance_owner,
-            "layout_algo_float",
-        ),
-        (
-            "replaced_sizing",
-            registry.algorithms.replaced_sizing.performance_owner,
-            "layout_algo_replaced",
-        ),
-        (
-            "list_support",
-            registry.algorithms.list_support.performance_owner,
-            "layout_algo_list",
-        ),
-        (
-            "forms_support",
-            registry.algorithms.forms_support.performance_owner,
-            "layout_algo_forms",
-        ),
+        (algorithms.block.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_block"),
+        (algorithms.flex.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_flex"),
+        (algorithms.grid.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_grid"),
+        (algorithms.table.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_table"),
+        (algorithms.table_row.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_table"),
+        (algorithms.table_section.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_table"),
+        (algorithms.replaced.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_replaced"),
+        (algorithms.fieldset.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_forms"),
+        (algorithms.multicol.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_multicol"),
+        (algorithms.float.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_float"),
+        (objects.list.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_list"),
+        (objects.forms.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_forms"),
     ];
     if foundation::WEB_MODULES.svg.is_some() {
-        support_owners.push((
-            "svg_support",
-            registry.algorithms.svg_support.performance_owner,
-            "layout_algo_svg",
-        ));
+        assert_eq!(objects.svg.as_ref().unwrap().PerformanceOwner(), "layout_algo_svg");
     } else {
-        assert!(registry.algorithms.svg_support.performance_owner.is_none());
-        assert!(registry.objects.svg_shape_path.is_none());
+        assert!(objects.svg.is_none());
+        assert!(objects.svg_shape_path.is_none());
+    }
+    for (actual, expected) in entries {
+        assert_eq!(actual, Some(expected));
     }
     #[cfg(feature = "inline_layout")]
-    support_owners.extend([
-        (
-            "inline_support",
-            registry.algorithms.inline_support.performance_owner,
-            "layout_algo_inline",
-        ),
-        (
-            "out_of_flow_support",
-            registry.algorithms.out_of_flow_support.performance_owner,
-            "layout_algo_out_of_flow",
-        ),
-    ]);
-    for (slot, actual, expected) in support_owners {
-        assert_eq!(actual, Some(expected), "{slot} owner");
+    for (actual, expected) in [
+        (algorithms.inline.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_inline"),
+        (algorithms.out_of_flow.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_out_of_flow"),
+    ] {
+        assert_eq!(actual, Some(expected));
     }
 }
 

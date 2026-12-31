@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use super::super::algorithm_forward::CSSLayoutDefinition;
-use foundation::{kIndefiniteSize, DynamicTo, IsParallelWritingMode, LayoutUnit, PhysicalRect, PhysicalSize, StrCat, String as BlinkString, TextDirection, To, UnsupportedLayout, WritingDirectionMode, WritingMode};
+use foundation::{kIndefiniteSize, DynamicTo, IsParallelWritingMode, LayoutUnit, PhysicalRect, PhysicalSize, StrCat, String as BlinkString, TextDirection, To, WritingDirectionMode, WritingMode};
 use style_values::{EAspectRatioType, EBoxSizing, EDisplay, EOverflowAnchor};
 use foundation::{MinimumValueForLength};
 use crate::internal::mathml_node_metadata::MathScriptType;
@@ -39,7 +39,7 @@ use super::super::fragmentation_utils::{
 };
 use super::super::inline_node::InlineNode;
 use super::super::layout_algorithm::LayoutAlgorithmParams;
-use super::super::layout_algorithm_set::LayoutAlgorithmEntry;
+use super::super::layout_algorithm_set::{BlockAlgorithm, BlockMeasureParams, LayoutAlgorithmSet};
 use super::super::layout_block::LayoutBlock;
 use super::super::layout_block_flow::LayoutBlockFlow;
 use super::super::layout_box::LayoutBox;
@@ -236,8 +236,9 @@ impl BlockNode {
         {
             let algorithms = LayoutPassScope::Algorithms();
             unsafe { algorithms.as_ref() }
-                .and_then(|algorithms| algorithms.block.root_trace)
-                .map(|trace| trace())
+                .and_then(|algorithms| algorithms.block.as_deref().map(|engine| engine as &BlockAlgorithm))
+                .and_then(|engine| engine.RootTraceName())
+                .map(|name| browser_tracing::span("layout", name))
         } else {
             None
         };
@@ -635,38 +636,12 @@ impl BlockNode {
         constraint_space: &ConstraintSpace,
         break_token: *const BlockBreakToken,
     ) -> *const LayoutResult {
-        let algorithms = LayoutPassScope::Algorithms();
-        let callback = if algorithms.is_null() {
-            None
-        } else {
-            unsafe { &*algorithms }
-                .fragmentainer_support
-                .layout_repeatable_root
-        };
-        let callback = callback.unwrap_or_else(|| {
-            std::panic::panic_any(UnsupportedLayout::new(
-                "fragment repetition module is not installed",
-            ))
-        });
-        callback(self, constraint_space, break_token)
+        LayoutPassScope::WithAlgorithms(|set| set.RequireFragmentation().LayoutRepeatableRoot(self, constraint_space, break_token))
     }
 
     // cpp: layoutng/internal/block_node.cc:66-76
     pub fn FinishRepeatableRoot(&self) {
-        let algorithms = LayoutPassScope::Algorithms();
-        let callback = if algorithms.is_null() {
-            None
-        } else {
-            unsafe { &*algorithms }
-                .fragmentainer_support
-                .finish_repeatable_root
-        };
-        let callback = callback.unwrap_or_else(|| {
-            std::panic::panic_any(UnsupportedLayout::new(
-                "fragment repetition module is not installed",
-            ))
-        });
-        callback(self);
+        LayoutPassScope::WithAlgorithms(|set| set.RequireFragmentation().FinishRepeatableRoot(self))
     }
 
     // cpp: layoutng/internal/block_node.cc:843-868
@@ -792,19 +767,8 @@ impl BlockNode {
                     MarkingBehavior::kMarkOnlyThis,
                 );
             }
-            let algorithms = LayoutPassScope::Algorithms();
-            let callback = if algorithms.is_null() {
-                None
-            } else {
-                unsafe { &*algorithms }.svg_support.layout_root
-            };
-            let callback = callback.unwrap_or_else(|| {
-                std::panic::panic_any(UnsupportedLayout::new("SVG layout module is not installed"))
-            });
-            callback(
-                unsafe { &mut *self.GetLayoutBox().cast::<LayoutObject>() },
-                &content_rect,
-            );
+            unsafe { &mut *self.GetLayoutBox().cast::<LayoutObject>() }
+                .UpdateSvg(|svg, root| svg.LayoutRoot(root, &content_rect));
         }
         let clear_trailing_results =
             !break_token.is_null() || unsafe { &*box_ }.PhysicalFragmentCount() > 1;
@@ -978,10 +942,10 @@ impl BlockNode {
         if algorithms.is_null() {
             return std::ptr::null();
         }
-        let callback = unsafe { &*algorithms }.simplified_support.layout;
+        let block = unsafe { &*algorithms }.block.as_deref();
         let mut trace = browser_tracing::span("layout", "LayoutEngine.SimplifiedLayout");
-        let result = if let Some(callback) = callback {
-            callback(params, previous_result)
+        let result = if let Some(engine) = block {
+            engine.LayoutSimplified(params, previous_result)
         } else {
             std::ptr::null()
         };
@@ -1004,18 +968,12 @@ impl BlockNode {
         if layout_result.Status() != EStatus::kSuccess {
             return;
         }
-        let algorithms = LayoutPassScope::Algorithms();
-        let callback = if algorithms.is_null() {
-            None
-        } else {
-            unsafe { &*algorithms }.float_support.update_shape_outside
-        };
-        let callback = callback.unwrap_or_else(|| {
-            std::panic::panic_any(UnsupportedLayout::new(
-                "float layout module is not installed",
-            ))
-        });
-        callback(self, layout_result, constraint_space);
+        use super::super::layout_algorithm_set::FloatShapeUpdate;
+        LayoutPassScope::WithFloat(|engine| engine.UpdateShapeOutside(FloatShapeUpdate {
+            node: self,
+            result: layout_result,
+            space: constraint_space,
+        }));
     }
 
     // cpp: layoutng/internal/block_node.cc:968-1018
@@ -1096,18 +1054,7 @@ impl BlockNode {
             return self.Style().LogicalAspectRatio();
         }
         if !unsafe { &*self.GetLayoutBox() }.ShouldApplyAnySizeContainment() {
-            let algorithms = LayoutPassScope::Algorithms();
-            let callback = if algorithms.is_null() {
-                None
-            } else {
-                unsafe { &*algorithms }.replaced_sizing.natural_sizing_info
-            };
-            let callback = callback.unwrap_or_else(|| {
-                std::panic::panic_any(UnsupportedLayout::new(
-                    "replaced layout module is not installed",
-                ))
-            });
-            let sizing_info = callback(&self.base);
+            let sizing_info = self.base.ReplacedNaturalSizingInfo();
             if !sizing_info.aspect_ratio.IsEmpty() {
                 return ToLogicalSize(sizing_info.aspect_ratio, self.Style().GetWritingMode());
             }
@@ -1172,77 +1119,64 @@ fn HasInlineChildren(block_flow: *const LayoutBlockFlow) -> bool {
 
 // cpp: layoutng/internal/block_node.cc:82-87
 fn UpdateListMarkerText(item: &mut LayoutObject) {
-    let algorithms = LayoutPassScope::Algorithms();
-    let callback = if algorithms.is_null() {
-        None
-    } else {
-        unsafe { &*algorithms }.list_support.update_marker_text
-    };
-    let callback = callback.unwrap_or_else(|| {
-        std::panic::panic_any(UnsupportedLayout::new(
-            "list layout module is not installed",
-        ))
-    });
-    callback(item);
+    item.UpdateListMarkerText();
 }
 
 // cpp: layoutng/internal/block_node.cc:91-112
-fn SelectAlgorithm(params: &LayoutAlgorithmParams) -> LayoutAlgorithmEntry {
-    let algorithms = LayoutPassScope::Algorithms();
-    assert!(
-        !algorithms.is_null(),
-        "LayoutNG algorithm set was not installed"
-    );
-    let algorithms = unsafe { &*algorithms };
+fn SelectAlgorithm<'a>(
+    algorithms: &'a LayoutAlgorithmSet,
+    params: &LayoutAlgorithmParams<'_>,
+) -> Option<&'a BlockAlgorithm> {
     let box_ = unsafe { &*params.node.GetLayoutBox() };
     if box_.IsFlexibleBox() {
-        return algorithms.flex;
+        return algorithms.flex.as_deref();
     }
     if box_.IsTable() {
-        return algorithms.table;
+        return algorithms.table.as_deref().map(|engine| engine as &BlockAlgorithm);
     }
     if box_.IsTableRow() {
-        return algorithms.table_row;
+        return algorithms.table_row.as_deref();
     }
     if box_.IsTableSection() {
-        return algorithms.table_section;
+        return algorithms.table_section.as_deref();
     }
     if box_.IsLayoutCustom() {
-        return algorithms.custom;
+        return algorithms.custom.as_deref();
     }
     if box_.IsMathML() {
-        return algorithms.mathml;
+        return algorithms.mathml.as_deref().map(|engine| engine as &BlockAlgorithm);
     }
     if box_.IsLayoutGrid() {
-        return algorithms.grid;
+        return algorithms.grid.as_deref();
     }
     if box_.IsLayoutGridLanes() {
-        return algorithms.grid_lanes;
+        return algorithms.grid_lanes.as_deref().map(|engine| engine as &BlockAlgorithm);
     }
     if box_.IsLayoutReplaced() {
-        return algorithms.replaced;
+        return algorithms.replaced.as_deref().map(|engine| engine as &BlockAlgorithm);
     }
     if box_.IsFieldset() {
-        return algorithms.fieldset;
+        return algorithms.fieldset.as_deref();
     }
     if box_.IsFrameSet() {
-        return algorithms.frameset;
+        return algorithms.frameset.as_deref();
     }
     if box_.IsMulticolContainer() {
-        return algorithms.multicol;
+        return algorithms.multicol.as_deref();
     }
     if box_.Parent().is_null() && params.node.IsPaginatedRoot() {
-        return algorithms.paged;
+        return algorithms.paged.as_deref();
     }
-    algorithms.block
+    algorithms.block.as_deref().map(|engine| engine as &BlockAlgorithm)
 }
 
 // cpp: layoutng/internal/block_node.cc:114-120
 fn LayoutWithAlgorithm(params: &LayoutAlgorithmParams) -> *const LayoutResult {
-    let run = SelectAlgorithm(params)
-        .layout
-        .expect("LayoutNG algorithm for this node was not assembled");
-    run(params)
+    LayoutPassScope::WithAlgorithms(|algorithms| {
+        SelectAlgorithm(algorithms, params)
+            .expect("LayoutNG algorithm for this node was not assembled")
+            .Layout(params)
+    })
 }
 
 // cpp: layoutng/internal/block_node.cc:122-129
@@ -1250,10 +1184,11 @@ fn ComputeMinMaxSizesWithAlgorithm(
     params: &LayoutAlgorithmParams,
     float_input: &MinMaxSizesFloatInput,
 ) -> MinMaxSizesResult {
-    let measure = SelectAlgorithm(params)
-        .measure
-        .expect("LayoutNG intrinsic-size algorithm was not assembled");
-    measure(params, float_input)
+    LayoutPassScope::WithAlgorithms(|algorithms| {
+        SelectAlgorithm(algorithms, params)
+            .expect("LayoutNG intrinsic-size algorithm was not assembled")
+            .Measure(BlockMeasureParams { params, float_input })
+    })
 }
 
 // cpp: layoutng/internal/block_node.cc:131-190
