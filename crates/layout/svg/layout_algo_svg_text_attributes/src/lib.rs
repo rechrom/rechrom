@@ -17,7 +17,7 @@ pub struct SvgTextAttributesEngine;
 
 impl ISvgTextAttributesEngine for SvgTextAttributesEngine {
     fn Build(&self, request: &SvgTextAttributesBuildRequest<'_>) -> SvgTextAttributesBuildResult {
-        let _trace = browser_tracing::span("layout", "layout_algo_svg.BuildTextAttributes");
+        let _trace = browser_tracing::span("layout", "layout_algo_svg_text_attributes.BuildTextAttributes");
         // core/layout/svg/svg_text_layout_attributes_builder.cc:234-417.
         let mut builder = SvgTextLayoutAttributesBuilder::new(request.node);
         builder.Build(request.text, request.items);

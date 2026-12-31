@@ -161,3 +161,14 @@ include its pointer and inline APIs. A build of the base with no features
 still lacks those APIs. The family boundary, module and link checks pass.
 The workspace-wide source check reports the same five pre-existing
 `#[path]` attributes in Browser, Document, Viz and the ladder tests.
+
+## Trace ownership
+
+The package check now resolves a source file's nearest Cargo manifest and
+walks the grouping directories when comparing package names and dependency
+keys. This exposed two SVG child spans still attributed to the parent.
+The follow-up changes their names to
+`layout_algo_svg_text.TextLayout` and
+`layout_algo_svg_text_attributes.BuildTextAttributes`.
+The table size comparison above ends at `47cadffc2`, before these labels
+changed.

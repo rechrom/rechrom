@@ -26,7 +26,7 @@ impl ISvgTextLayoutEngine for SvgTextLayoutEngine {
         input: SvgTextLayoutInput<'_>,
         items: &mut [FragmentItemWithOffset],
     ) -> PhysicalSize {
-        let _trace = browser_tracing::span("layout", "layout_algo_svg.TextLayout");
+        let _trace = browser_tracing::span("layout", "layout_algo_svg_text.TextLayout");
         // core/layout/svg/svg_text_layout_algorithm.cc:25-89,818-885.
         SvgTextLayoutAlgorithm::new(input.node, input.writing_mode).Layout(&input, items)
     }
