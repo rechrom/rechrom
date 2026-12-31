@@ -886,6 +886,7 @@ impl DocumentResourceFetcher {
             return Ok(());
         }
         if CSS_REGISTRY.Contains(CSSModule::Fonts) && d.StyleSheetCanBeActivated(&sheet) {
+            let previous_count = self.FontContext().pending_fonts.borrow().len();
             // RuleSet order: @import children's faces precede the sheet's own.
             for import in style::CSSStyleSheetImportRequests(&sheet) {
                 for rule in &import.ImportedFontFaces() {
@@ -894,6 +895,12 @@ impl DocumentResourceFetcher {
             }
             for rule in sheet.font_faces.iter() {
                 self.QueueCompiledFontFaceInDocument(rule, base, d)?;
+            }
+            // A DOM style insertion can synchronously force layout before the
+            // next loader poll. Publish descriptors once for this sheet while
+            // we still hold its Document. Font requests remain demand-driven.
+            if self.FontContext().pending_fonts.borrow().len() != previous_count {
+                self.RegisterDocumentFontFaces(&d.FontLoading().FontFaceSet());
             }
         }
         crate::ResolveCSSStyleSheetURLs(&mut sheet, base)?;
@@ -1354,7 +1361,9 @@ impl DocumentResourceFetcher {
         if !WEB_FONT_RESOURCES {
             return;
         }
-        let set = self.FontLoadingDocument().FontFaceSet();
+        self.RegisterDocumentFontFaces(&self.FontLoadingDocument().FontFaceSet());
+    }
+    fn RegisterDocumentFontFaces(&self, set: &dom::font_loading::FontFaceSet) {
         let faces = self.FontContext().pending_fonts.borrow();
         let metadata = faces
             .iter()
