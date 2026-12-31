@@ -125,6 +125,7 @@ impl ClientLayerTreeHostImpl {
                 tree_id,
                 property_owner,
                 host.owner_id_,
+                host.tree_draw_.clone(),
                 host.CurrentBeginFrameArgs().clone(),
                 active.SharedPageScaleFactor(),
                 active.SharedTopControlsShownRatio(),

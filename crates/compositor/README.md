@@ -15,7 +15,7 @@ outer boundary is `CompositorEngine` (AGENTS.md 1.3 Compositor).
   `Rc::new(ImageDecodeCacheEngine)`, `Rc::new(ResourcePoolEngine)`,
   `Rc::new(SharedImageEngine)`, `Rc::new(RasterBufferProviderEngine)`,
   `Rc::new(TileEngine::default())`,
-  `DrawEngine::new(Box::new(RenderPassEngine))` and `FrameEngine`.
+  `DrawEngine::new(Rc::new(TreeDrawEngines::default()), Box::new(RenderPassEngine))` and `FrameEngine`.
 - `Initialize(services, init, to_main)` constructs ProxyImpl from the posted
   `ProxyImplInit`. `Shutdown()` releases the active host and scheduler.
 - `RunMainThreadTask(MainToImplTask)`: every ProxyMain -> ProxyImpl task
@@ -275,6 +275,17 @@ engine writes into that same FrameData. DrawLayers handles no-damage
 cleanup before calling the frame engine. The scheduler receives SubmitInfo
 only after submission. The host still runs DidDrawAllLayers and animation
 updates on aborted draws. Component dispatch is outside layer and quad loops.
+
+At assembly, `IDrawEngine::tree_engines()` supplies one `Rc<TreeDrawEngines>`.
+The host shares it with every tree it creates. Hit tests, pending tree
+updates and draws use the same `IDrawPropertiesEngine`. The tree checks
+dirty bits and computes occlusion. The default engine updates property
+trees, finds visible layers, computes their draw properties and builds
+the surface list. `IRenderSurfaceEngine` decides which surfaces and layer
+contributors to prune using borrowed candidates from `frame::drawing`.
+The tree applies each plan and owns the resulting list. Early damage
+checks and render pass preparation call the same `IDamageTrackingEngine`.
+Per-surface histories stay on the surfaces through draw completion.
 
 Outside code (only `browser` and `browser_app`) names the engine and its
 construction values at the crate root (`CompositorConfig`,

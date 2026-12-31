@@ -475,6 +475,7 @@ pub struct LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.h:1182.
     pub browser_controls_offset_manager_: Option<Box<dyn IBrowserControlsEngine>>,
     // Source: cc/trees/layer_tree_host_impl.h:1179.
+    pub(super) tree_draw_: Rc<super::draw_property_utils::engines::TreeDrawEngines>,
     tile_engine_: std::rc::Rc<dyn tile_engine::ITileEngine>,
     pub tile_manager_: Box<dyn tile_engine::ITileManager>,
     // Source: cc/trees/layer_tree_host_impl.h:1177.
@@ -638,6 +639,7 @@ impl LayerTreeHostImpl {
                 !settings.single_thread_proxy_scheduler,
                 settings.ToTileManagerSettings(),
             ),
+            tree_draw_: host_engines.draw,
             tile_engine_: tile_engine,
             browser_controls_offset_manager_: host_engines.controls,
             page_scale_animation_: PageScalePlayback::new(host_engines.page_scale),
@@ -830,6 +832,7 @@ impl LayerTreeHostImpl {
             tree_id,
             property_owner,
             owner,
+            result.tree_draw_.clone(),
             BeginFrameArgs::default(),
             Rc::new(RefCell::new(Default::default())),
             Rc::new(RefCell::new(Default::default())),
@@ -955,6 +958,7 @@ impl LayerTreeHostImpl {
         }
         self.viewport_.Detach();
         HostEngines {
+            draw: self.tree_draw_,
             viewport: self.viewport_,
             page_scale: self.page_scale_animation_.detach(),
             images: self.image_animation_controller_.take(),
@@ -3476,7 +3480,6 @@ use layerize_commit::geometry::RectF;
 use layerize_commit::geometry::Transform;
 use crate::cc::{
     base::region::Region, scheduler::scheduler::FrameSkippedReason,
-    trees::damage_tracker::DamageTracker,
 };
 impl LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.cc:3493-3514.
@@ -3696,9 +3699,7 @@ impl LayerTreeHostImpl {
                 tree.UpdateDrawProperties(true, true, None, c)
             });
             debug_assert!(ok);
-            self.WithActiveTreeDamage(context, |damage| {
-                DamageTracker::UpdateDamageTracking(damage)
-            });
+            self.WithActiveTreeDamage(context, |damage| damage.UpdateDamageTracking());
             let has_damage = self.HasDamage(context);
             if !has_damage {
                 self.UpdateAnimationState(true, context);
@@ -4369,6 +4370,7 @@ impl LayerTreeHostImpl {
             memory_history_,
             page_scale_animation_,
             browser_controls_offset_manager_,
+            tree_draw_: _,
             tile_engine_: _,
             tile_manager_,
             cached_managed_memory_policy_,

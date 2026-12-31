@@ -259,6 +259,28 @@ impl<'a> DamageContext<'a> {
     pub fn new(tree: &'a LayerTreeImpl, _host: &'a HostImplTreeHostFacade<'_, '_>) -> Self {
         Self { tree }
     }
+
+    pub(crate) fn UpdateDamageTracking(&self) {
+        self.tree.tree_draw.damage.UpdateDamageTracking(self);
+    }
+
+    pub fn surfaces(&self) -> &[i32] {
+        self.tree.GetRenderSurfaceList()
+    }
+
+    pub fn content_rect(&self, id: i32) -> Rect {
+        self.surface(id).content_rect()
+    }
+
+    pub fn damage_rect(&self, id: i32) -> Option<Rect> {
+        let mut rect = Rect::default();
+        self.damage_tracker(id).GetDamageRectIfValid(&mut rect).then_some(rect)
+    }
+
+    /// Queue extra damage before delegating to the retained tracker.
+    pub fn AddDamageNextUpdate(&self, id: i32, rect: Rect) {
+        self.damage_tracker(id).AddDamageNextUpdate(rect);
+    }
 }
 impl DamageTrackerContext for DamageContext<'_> {
     type LayerIterator<'a>

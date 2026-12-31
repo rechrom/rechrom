@@ -34,7 +34,6 @@
         },
         scheduler::draw_result::DrawResult,
         trees::{
-            damage_tracker::DamageTracker,
             frame_data::{FrameData, TrackedElementStatus},
             layer_tree_host_impl::LayerTreeHostImpl,
             layer_tree_impl::LayerTreeImpl,
@@ -904,7 +903,7 @@
 
         fn update_damage_tracking(&mut self) {
             self.host.WithActiveTreeDamage(self.context, |damage| {
-                DamageTracker::UpdateDamageTracking(damage);
+                damage.UpdateDamageTracking();
                 let root = damage
                     .GetRenderSurface(kContentsRootPropertyNodeId)
                     .unwrap();
@@ -1552,6 +1551,7 @@
                 id,
                 property_owner,
                 self.owner_id_,
+                self.tree_draw_.clone(),
                 self.CurrentBeginFrameArgs().clone(),
                 page_scale,
                 top_controls,

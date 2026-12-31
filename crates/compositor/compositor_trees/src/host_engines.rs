@@ -19,6 +19,7 @@ use compositor_input::{
 use std::collections::HashMap;
 
 pub struct HostEngines {
+    pub draw: std::rc::Rc<crate::cc::trees::draw_property_utils::engines::TreeDrawEngines>,
     pub viewport: Box<dyn IViewportEngine>,
     pub page_scale: Option<Box<dyn IPageScaleAnimationEngine>>,
     pub images: Option<Box<dyn IImageAnimationEngine>>,

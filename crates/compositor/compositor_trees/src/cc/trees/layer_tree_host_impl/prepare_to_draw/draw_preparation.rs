@@ -1,4 +1,6 @@
 //! LayerTreeHostImpl::PrepareToDraw (cc/trees/layer_tree_host_impl.cc:1809-1960).
+use crate::cc::trees::draw_property_utils::engines::TreeDrawEngines;
+use std::rc::Rc;
 use super::{DrawContext, IRenderPassEngine, RenderPassContext};
 use crate::cc::scheduler::draw_result::DrawResult;
 
@@ -6,20 +8,27 @@ use crate::cc::scheduler::draw_result::DrawResult;
 /// decision and always runs DidDrawAllLayers, including after an abort.
 // Kept: cc::LayerTreeHostImpl::PrepareToDraw, selected per impl compositor.
 pub trait IDrawEngine {
+    /// Bound once at compositor construction, including trees updated outside PrepareToDraw.
+    fn tree_engines(&self) -> Rc<TreeDrawEngines>;
     fn PrepareToDraw(&self, context: DrawContext<'_, '_>, expects_to_draw: bool) -> DrawResult;
 }
 
 pub struct DrawEngine {
+    trees: Rc<TreeDrawEngines>,
     passes: Box<dyn IRenderPassEngine>,
 }
 
 impl DrawEngine {
-    pub fn new(passes: Box<dyn IRenderPassEngine>) -> Self {
-        Self { passes }
+    pub fn new(trees: Rc<TreeDrawEngines>, passes: Box<dyn IRenderPassEngine>) -> Self {
+        Self { trees, passes }
     }
 }
 
 impl IDrawEngine for DrawEngine {
+    fn tree_engines(&self) -> Rc<TreeDrawEngines> {
+        self.trees.clone()
+    }
+
     fn PrepareToDraw(&self, mut context: DrawContext<'_, '_>, expects_to_draw: bool) -> DrawResult {
         let mut trace = browser_tracing::span("compositor.draw", "Compositor.Draw.PrepareToDraw");
         context.UpdateDrawProperties();

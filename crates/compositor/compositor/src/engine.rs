@@ -409,7 +409,10 @@ impl Default for CompositorEngine {
             Rc::new(crate::frame::SharedImageEngine),
             Rc::new(crate::frame::RasterBufferProviderEngine),
             Rc::new(TileEngine::default()),
-            Rc::new(DrawEngine::new(Box::new(RenderPassEngine))),
+            Rc::new(DrawEngine::new(
+                Rc::new(crate::frame::TreeDrawEngines::default()),
+                Box::new(RenderPassEngine),
+            )),
             Rc::new(FrameEngine),
         )
     }
@@ -462,6 +465,7 @@ impl CompositorEngine {
             input,
             animations: layerize_commit::mutator_host::MutatorHost::new(animations),
             host_engines: Some(compositor_trees::host_engines::HostEngines {
+                draw: draw.tree_engines(),
                 images: image_animations,
                 scrollbars,
                 controls,

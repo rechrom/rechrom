@@ -724,6 +724,9 @@ mod injection_tests {
     fn synchronous_display_uses_supplied_renderer_across_commits() {
         use crate::compositing::{
             ActivationContext, CommitContext, CompositorFrame, DrawContext, DrawEngine, DrawResult,
+            drawing, DamageTrackingContext, DamageTrackingEngine, DrawPropertiesContext,
+            DrawPropertiesEngine, IDamageTrackingEngine, IDrawPropertiesEngine,
+            IRenderSurfaceEngine, RenderSurfaceEngine, TreeDrawEngines,
             FrameContext, FrameEngine, IDrawEngine, IFrameEngine, IRenderPassEngine, ITreeSyncEngine,
             BeginImplFrameDeadlineMode, ISchedulerEngine, RenderPassContext, RenderPassEngine,
             SchedulerAction, SchedulerContext, SchedulerEngine, TreeSyncEngine,
@@ -1195,8 +1198,54 @@ mod injection_tests {
             }
         }
 
+        #[derive(Default)]
+        struct DrawCalls {
+            properties: Cell<u32>,
+            surfaces: Cell<u32>,
+            damage: Cell<u32>,
+        }
+
+        struct Properties(DrawPropertiesEngine, Rc<DrawCalls>);
+        impl IDrawPropertiesEngine for Properties {
+            fn CalculateDrawProperties(&self, input: DrawPropertiesContext<'_, '_>) -> Vec<i32> {
+                self.1.properties.set(self.1.properties.get() + 1);
+                self.0.CalculateDrawProperties(input)
+            }
+        }
+
+        struct SurfacePolicy(Rc<DrawCalls>);
+        impl IRenderSurfaceEngine for SurfacePolicy {
+            fn PlanRenderSurfacePruning(
+                &self,
+                candidates: &[drawing::RenderSurfacePruneCandidate],
+            ) -> drawing::RenderSurfacePrunePlan {
+                self.0.surfaces.set(self.0.surfaces.get() + 1);
+                RenderSurfaceEngine.PlanRenderSurfacePruning(candidates)
+            }
+
+            fn PlanLayerContributorPruning(
+                &self,
+                removed: &[i32],
+                candidates: &[drawing::LayerContributorCandidate],
+            ) -> drawing::LayerContributorPrunePlan {
+                RenderSurfaceEngine.PlanLayerContributorPruning(removed, candidates)
+            }
+        }
+
+        struct Damage(Rc<DrawCalls>);
+        impl IDamageTrackingEngine for Damage {
+            fn UpdateDamageTracking(&self, input: &DamageTrackingContext<'_>) {
+                self.0.damage.set(self.0.damage.get() + 1);
+                DamageTrackingEngine.UpdateDamageTracking(input);
+            }
+        }
+
         struct Prepare(DrawEngine, Rc<Cell<u32>>);
         impl IDrawEngine for Prepare {
+            fn tree_engines(&self) -> Rc<TreeDrawEngines> {
+                self.0.tree_engines()
+            }
+
             fn PrepareToDraw(&self, context: DrawContext<'_, '_>, expected: bool) -> DrawResult {
                 self.1.set(self.1.get() + 1);
                 self.0.PrepareToDraw(context, expected)
@@ -1278,7 +1327,15 @@ mod injection_tests {
             let preparations = Rc::new(Cell::new(0));
             let passes = Rc::new(Cell::new(0));
             let generated = Rc::new(Cell::new(0));
-            let draw = DrawEngine::new(Box::new(Passes(passes.clone())));
+            let calls = Rc::new(DrawCalls::default());
+            let properties = DrawPropertiesEngine::new(Box::new(SurfacePolicy(calls.clone())));
+            let draw = DrawEngine::new(
+                Rc::new(TreeDrawEngines::new(
+                    Box::new(Properties(properties, calls.clone())),
+                    Box::new(Damage(calls.clone())),
+                )),
+                Box::new(Passes(passes.clone())),
+            );
             let presentation = crate::SynchronousEngines {
                 compositor: Box::new(ObservedImpl {
                     native: crate::ImplCompositorEngine::new(
@@ -1315,6 +1372,8 @@ mod injection_tests {
                 let before_frames = frames.get();
                 let before_generation = generated.get();
                 let before_passes = passes.get();
+                let before_properties = calls.properties.get();
+                let before_damage = calls.damage.get();
                 let before_actions = scheduling.actions.get();
                 let before_subscriptions = scheduling.subscriptions.get();
                 let before_deadlines = scheduling.deadlines.get();
@@ -1374,6 +1433,9 @@ mod injection_tests {
                 assert!(sync.activations.get() > before_activations);
                 assert!(generated.get() > before_generation);
                 assert!(passes.get() > before_passes);
+                assert!(calls.properties.get() > before_properties);
+                assert_eq!(calls.surfaces.get(), calls.properties.get());
+                assert!(calls.damage.get() > before_damage);
                 assert_eq!(passes.get(), preparations.get());
                 assert!(generated.get() <= passes.get());
                 assert!(layerize.borrow().Query().HasResidentPaintArtifact());

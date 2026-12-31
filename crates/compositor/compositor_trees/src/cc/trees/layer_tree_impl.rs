@@ -128,6 +128,7 @@ pub struct LayerTreeContext<'a, 'f, 'c> {
 }
 // Source: cc/trees/layer_tree_impl.h:895-1064.
 pub struct LayerTreeImpl {
+    pub(crate) tree_draw: Rc<super::draw_property_utils::engines::TreeDrawEngines>,
     pub id: LayerTreeId,
     host_impl_: LayerTreeHostId,
     pub last_frame_begin_frame_args: BeginFrameArgs,
@@ -202,6 +203,7 @@ impl LayerTreeImpl {
         id: LayerTreeId,
         property_owner: PropertyTreesOwnerId,
         host: LayerTreeHostId,
+        tree_draw: Rc<super::draw_property_utils::engines::TreeDrawEngines>,
         begin_frame_args: BeginFrameArgs,
         page_scale_factor: Rc<RefCell<SyncedScale>>,
         top_controls_shown_ratio: Rc<RefCell<SyncedBrowserControls>>,
@@ -211,6 +213,7 @@ impl LayerTreeImpl {
             id,
             host_impl_: host,
             last_frame_begin_frame_args: BeginFrameArgs::default(),
+            tree_draw,
             created_begin_frame_args_: begin_frame_args,
             source_frame_number_: -1,
             trace_id_: compositor_tree::commit_types::BeginMainFrameTraceId(0),
@@ -3328,6 +3331,7 @@ impl LayerTreeImpl {
                 host,
             );
             crate::cc::trees::draw_property_utils::CalculateDrawProperties(
+                &*self.tree_draw.properties,
                 &mut draw,
                 &mut self.property_trees_,
                 &mut self.render_surface_list_,

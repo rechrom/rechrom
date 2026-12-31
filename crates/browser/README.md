@@ -254,7 +254,8 @@ use browser::compositing::{
     TileReuseEngine, TileInvalidationEngine, TileRequirementEngine, TileOcclusionEngine,
     TileRankingEngine, TilePredecodeEngine,
     TilingPriorityGeometryEngine, TileEngine, TilePriorityEngine, TileStoreEngine,
-    TileTaskEngine, TreeSyncEngine,
+    TileTaskEngine, TreeSyncEngine, TreeDrawEngines,
+    DrawPropertiesEngine, RenderSurfaceEngine, DamageTrackingEngine,
 };
 let tiles = TileEngine::new(
     Rc::new(PictureLayerEngines::new(
@@ -278,7 +279,13 @@ let tiles = TileEngine::new(
     Box::new(TileAssignmentEngine),
     Box::new(TileTaskEngine),
 );
-let draw = DrawEngine::new(Box::new(RenderPassEngine));
+let draw = DrawEngine::new(
+    Rc::new(TreeDrawEngines::new(
+        Box::new(DrawPropertiesEngine::new(Box::new(RenderSurfaceEngine))),
+        Box::new(DamageTrackingEngine),
+    )),
+    Box::new(RenderPassEngine),
+);
 let compositor = browser::ImplCompositorEngine::new(
     Rc::new(SchedulerEngine),
     Rc::new(TreeSyncEngine),
@@ -354,6 +361,9 @@ that implement the following contracts from `browser::compositing`.
 | `ITileAssignmentEngine` | Tile manager | Select candidates within the memory and raster task limits. |
 | `ITileTaskEngine` | Tile manager | Schedule raster and decode batches with their completion dependencies. |
 | `IDrawEngine` | Impl compositor | Prepare draw properties, resident tiles and viewport damage. Return the draw result to the scheduler. |
+| `IDrawPropertiesEngine` | Active and pending trees | Update properties, compute visible layers and assemble the render surface list. |
+| `IRenderSurfaceEngine` | `DrawPropertiesEngine` | Plan surface pruning and contributor cleanup. |
+| `IDamageTrackingEngine` | Early damage checks and render passes | Update damage for the current tree before testing or drawing it. |
 | `IRenderPassEngine` | `DrawEngine` | Check damage, construct passes and decide how missing tiles affect this draw. |
 | `IFrameEngine` | Frame submission | Assemble metadata and return the owned `CompositorFrame` when the draw produces a frame. |
 

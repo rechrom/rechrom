@@ -779,8 +779,13 @@ tracker engine. Each receives the same `IImageDecodeRequests` endpoint.
 `Destroy` releases both trackers before the controller. A store-only manager returns `None` from `images()`. The default
 manager binds raster resources in `SetResources`. The host dispatches queued
 work after the manager call releases its borrows and the execution lock.
-`DrawEngine::new` receives a boxed `IRenderPassEngine`. The `frame` topic exposes these components
-and their call-scoped contexts. The host owns the trees and submission.
+`DrawEngine::new` takes `Rc<TreeDrawEngines>` and a boxed `IRenderPassEngine`.
+Bind `IDrawEngine::tree_engines()` once at compositor assembly. Active,
+pending and replacement trees share the same `IDrawPropertiesEngine`
+and `IDamageTrackingEngine`, including hit testing and early damage checks.
+`DrawPropertiesEngine::new` receives a boxed `IRenderSurfaceEngine` for
+surface pruning and contributor cleanup. The `frame` topic exposes the
+engines and call-scoped contexts. The host owns the trees and submission.
 `Initialize(services, init, to_main)` constructs ProxyImpl from the posted
 `ProxyImplInit`. `Shutdown()` retains the selected engines for reattachment.
 The command doors return `Result<CompositorOutput, CompositorError>`.

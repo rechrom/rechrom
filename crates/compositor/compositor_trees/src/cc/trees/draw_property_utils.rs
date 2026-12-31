@@ -3,6 +3,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 // Source: cc/trees/draw_property_utils.h:1-124; cc/trees/draw_property_utils.cc:1-51.
+pub mod engines;
 mod initial_render_surface_list;
 use initial_render_surface_list::{
     CaptureChainSurface, CaptureSurfaceDescriptor, LayerDrawCandidate, LayerEligibility,
@@ -1140,14 +1141,14 @@ fn ComputeSurfaceContentRects(
 }
 // Source: cc/trees/draw_property_utils.cc:1329-1385.
 fn ComputeListOfNonEmptySurfaces(
+    engine: &dyn engines::IRenderSurfaceEngine,
     context: &mut DrawContext<'_>,
     p: &mut DrawPropertyTrees,
     initial: &[i32],
     final_list: &mut Vec<i32>,
 ) {
     use compositor_draw::render_surface_pruning::{
-        LayerContributorCandidate, PlanLayerContributorPruning, PlanRenderSurfacePruning,
-        RenderSurfacePruneCandidate,
+        LayerContributorCandidate, RenderSurfacePruneCandidate,
     };
 
     let candidates = initial
@@ -1176,7 +1177,7 @@ fn ComputeListOfNonEmptySurfaces(
             }
         })
         .collect::<Vec<_>>();
-    let plan = PlanRenderSurfacePruning(&candidates);
+    let plan = engine.PlanRenderSurfacePruning(&candidates);
 
     for &id in &plan.nonmember_surfaces {
         p.effect_tree_mutable()
@@ -1204,7 +1205,7 @@ fn ComputeListOfNonEmptySurfaces(
                     })
             })
             .collect::<Vec<_>>();
-        let layer_plan = PlanLayerContributorPruning(&plan.nonmember_surfaces, &layer_candidates);
+        let layer_plan = engine.PlanLayerContributorPruning(&plan.nonmember_surfaces, &layer_candidates);
         for (&layer_index, &target_id) in layer_plan
             .dropped_layer_indices
             .iter()
@@ -1220,10 +1221,11 @@ fn ComputeListOfNonEmptySurfaces(
                 .decrement_num_contributors();
         }
     }
-    final_list.extend_from_slice(&plan.final_surfaces);
+    *final_list = plan.final_surfaces;
 }
 // Source: cc/trees/draw_property_utils.cc:1387-1417.
 fn CalculateRenderSurfaceLayerList(
+    engine: &dyn engines::IRenderSurfaceEngine,
     context: &mut DrawContext<'_>,
     p: &mut DrawPropertyTrees,
     list: &mut Vec<i32>,
@@ -1246,7 +1248,7 @@ fn CalculateRenderSurfaceLayerList(
         &content_layers,
         &mut content_rects,
     );
-    ComputeListOfNonEmptySurfaces(context, p, &initial, list);
+    ComputeListOfNonEmptySurfaces(engine, context, p, &initial, list);
     for (id, rect) in content_rects {
         context.SetViewTransitionContentRect(id, rect);
     }
@@ -1528,6 +1530,7 @@ pub fn UpdatePageScaleFactor(
 }
 // Source: cc/trees/draw_property_utils.h:77-80; cc/trees/draw_property_utils.cc:1748-1809.
 pub fn CalculateDrawProperties(
+    engine: &dyn engines::IDrawPropertiesEngine,
     context: &mut DrawContext<'_>,
     p: &mut DrawPropertyTrees,
     list: &mut Vec<i32>,
@@ -1540,37 +1543,7 @@ pub fn CalculateDrawProperties(
     let clip_nodes = p.clip_tree().size();
 
     list.clear();
-    UpdatePageScaleFactor(
-        p,
-        context.PageScaleTransformNodeId(),
-        context.current_page_scale_factor(),
-    );
-    p.clip_tree_mutable()
-        .SetViewportClip(RectF::from(context.GetDeviceViewport()));
-    {
-        let (tree, mut view) = p.transform_tree_with_context();
-        tree.SetRootScaleAndTransform(
-            context.device_scale_factor(),
-            &context.DrawTransform(),
-            &mut view,
-        );
-        tree.set_external_page_scale_factor(context.external_page_scale_factor());
-    }
-    UpdatePropertyTreesAndRenderSurfaces(context, p);
-
-    context.TraceScope("draw_property_utils::FindLayersThatNeedUpdates", None);
-    let mut visible = Vec::new();
-    FindLayersThatNeedUpdates(context, p, &mut visible);
-
-    context.TraceScope(
-        "draw_property_utils::ComputeDrawPropertiesOfVisibleLayers",
-        Some(visible.len()),
-    );
-    ComputeDrawPropertiesOfVisibleLayers(context, &visible, p);
-
-    context.TraceScope("CalculateRenderSurfaceLayerList", None);
-    let max_texture_size = context.max_texture_size();
-    CalculateRenderSurfaceLayerList(context, p, list, max_texture_size);
+    let visible = engine.CalculateDrawProperties(engines::DrawPropertiesContext { context, p, list });
 
     #[cfg(debug_assertions)]
     if context.log_on_ui_double_background_blur() {

@@ -303,6 +303,12 @@ pub use compositor_trees::tree_sync::{
 
 /// Impl-side drawing components. The contexts lend only the current phase's
 /// operations. The cc host, trees, scheduler and frame sink remain private.
+pub use compositor_trees::cc::trees::draw_property_utils::engines as drawing;
+pub use drawing::{
+    DamageTrackingContext, DamageTrackingEngine, DrawPropertiesContext, DrawPropertiesEngine,
+    IDamageTrackingEngine, IDrawPropertiesEngine, IRenderSurfaceEngine, RenderSurfaceEngine,
+    TreeDrawEngines,
+};
 pub use compositor_trees::cc::trees::layer_tree_host_impl::{
     DrawContext, DrawEngine, FrameContext, FrameEngine, IDrawEngine, IFrameEngine,
     IRenderPassEngine, RenderPassContentResult, RenderPassContext, RenderPassEngine,
