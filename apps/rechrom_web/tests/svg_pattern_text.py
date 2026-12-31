@@ -1,4 +1,4 @@
-"""Check opaque system glyphs, advances and repeated SVG pattern tiles on Web."""
+"""Check SVG text transforms, system glyphs and repeated pattern tiles on Web."""
 
 import os
 import sys
@@ -8,11 +8,14 @@ from playwright.sync_api import sync_playwright
 
 PAGE = """<!doctype html><meta charset="utf-8"><style>
 body { margin: 0; background: white }
-</style><svg width="640" height="200">
+</style><svg width="640" height="280">
 <defs><pattern id="p" patternUnits="userSpaceOnUse" width="320" height="96">
 <text x="20" y="64" font-family="sans-serif" font-size="38" fill="#24a855">表格 Main 123</text>
 </pattern></defs>
-<rect width="640" height="200" fill="url(#p)"/></svg>"""
+<rect width="640" height="200" fill="url(#p)"/>
+<text transform="translate(120 300)" fill="#1640db" font-size="38"
+      font-family="sans-serif"><tspan x="-60" y="-44">Text</tspan></text>
+</svg>"""
 
 
 def check(browser, url):
@@ -27,11 +30,15 @@ def check(browser, url):
           if (error) return error[0];
           const ctx = document.querySelector('canvas')?.getContext('2d');
           if (!ctx) return;
-          const {data} = ctx.getImageData(0, 0, 640, 350);
-          const coverage = [0, 0, 0, 0];
+          const {data} = ctx.getImageData(0, 0, 640, 380);
+          const coverage = [0, 0, 0, 0, 0];
           for (let i=0; i<data.length; i+=4) {
-            if (data[i+1] - data[i] < 64 || data[i+1] - data[i+2] < 32) continue;
             const x = (i / 4) % 640;
+            // The blue tspan starts outside the viewport. Its parent text
+            // translates it to (60, 256) once, below the pattern.
+            if (i >= 210 * 640 * 4 && x >= 60 && x < 150 &&
+                data[i+2] - data[i+1] > 96 && data[i+2] - data[i] > 128) coverage[4]++;
+            if (data[i+1] - data[i] < 64 || data[i+1] - data[i+2] < 32) continue;
             const local = x % 320;
             if (local < 20 || (local > 60 && local < 135)) continue;
             coverage[(x >= 320 ? 2 : 0) + (local >= 135 ? 1 : 0)]++;
@@ -39,7 +46,7 @@ def check(browser, url):
           if (coverage.every(n => n > 50)) return coverage;
         }""", timeout=60000).json_value()
         assert isinstance(result, list), result
-        print("SVG pattern ink coverage", result)
+        print("SVG pattern and translated text ink coverage", result)
     finally:
         page.close()
 
