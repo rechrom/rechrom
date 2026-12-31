@@ -30,28 +30,38 @@ was 112,174 bytes. The full default probe shrank by only 6,664 bytes.
 
 ## The assembly contract
 
-**Assemble every level through its own `new(...)`.** Draw one ownership
-tree for interfaces, constructors, packages and modules before moving files.
-Apply these rules at every branch, including branches inside a child.
+**Prefer one `new(...)` per base wherever children can vary independently.**
+Draw the ownership tree before moving files. At each branch, ask what a
+caller should be able to replace and how long that choice should live.
+Use the following defaults as far down the tree as those choices go.
 
 1. **Build from the leaves up.** The embedding may choose all the concrete
-   implementations in one place. Each base receives its direct children
-   as live instances through one `new(...)` and stores them for its lifetime.
-   Pass the assembled base to its parent through its interface. Replacing a
-   grandchild must leave the grandparent's constructor and workflow unchanged.
-2. **Call the stored instances through their interfaces.** The local base
+   implementations in one place. A base normally receives its direct
+   children as live instances and stores them for their intended lifetime.
+   Pass the assembled base to its parent through its interface. Aim to
+   replace a grandchild without changing the grandparent's workflow or API.
+2. **Call the selected instances through their interfaces.** The local base
    owns the order, borrowed inputs, skip decisions, failure recovery and
    teardown. Fast paths and retries use the same selected instances. Keep
-   default selection in assembly. A branch's `Default` calls its `new(...)`.
+   default selection in assembly. Prefer routing `Default` through `new(...)`.
    A stateless leaf can be a unit value. Shared data and private helpers
    need no engine constructor.
 3. **Trace the direction of each call.** A parent calls a child through a
    trait object or a generic trait bound. The nearest common parent routes
    work between siblings. For feedback, return a value or use a narrow
-   output interface that the caller supplies. A child must never retain
-   its parent, look up a sibling or use a callback to inspect either one's
-   internal state. Keep the [data-flow rules](../../../AGENTS.md#16-data-flow-rules)
-   in force in both directions.
+   output interface that the caller supplies. Keep each engine's internal
+   state private and follow the [data-flow rules](../../../AGENTS.md#16-data-flow-rules)
+   in both directions.
+
+**Adapt the pattern to the actual lifetime.** For example, a display keeps
+its window renderer across frames. To isolate thumbnail storage, the
+[embedding](../../../crates/browser/browser/src/display_engines.rs) supplies
+`create_copy_renderer` once. The [thumbnail path](../../../crates/browser/browser_app/src/display/tab_frames.rs)
+calls it for each copy. The embedding still chooses the implementation.
+
+When departing from the default, briefly explain why the design fits,
+who controls the choice and how to verify it. If an intended replacement
+is still blocked, record that gap in the status table.
 
 ### Trace three levels of renderer assembly
 
@@ -188,9 +198,9 @@ move alone proves only the new location.
    state, normal and incremental calls, error handling and teardown together.
    Check for bypasses in callbacks, retries, caches and default constructors.
    Keep the default composition working throughout.
-4. **Prove the replacement at each changed level.** Exercise a whole branch
-   and a nested child independently through the public constructors. Drive
-   them from the real caller. Check results, ordering, identity and release.
+4. **Prove the replacement you claim.** Where both a branch and a nested
+   child are replaceable, exercise them independently through the public
+   API. Check results, ordering, identity and release from the real caller.
    Update the affected rows with [execution evidence](#trace-three-levels-of-renderer-assembly).
 5. **Measure and hand off.** Compare equivalent builds and list the unresolved
    edges. Refresh the full table before a handoff or when asked for the big
@@ -470,8 +480,8 @@ implementation `XxxEngine`. Keep a child's dependencies in its own
 constructor. A caller that accepts `IDrawEngine` never needs a separate
 quad parameter just because one implementation uses quads.
 
-Use `new(...)` for the chosen **instances**. Let `Default` assemble the
-normal set through the same path. Keep a required child replaceable. Use
+Prefer `new(...)` for the chosen **instances** and let `Default` assemble
+the normal set through the same path. Keep a required child replaceable. Use
 `Option` only where absence has defined behavior. For example, a compositor
 without input still draws and returns an unhandled gesture disposition.
 Replacing a required viewport and omitting input are different operations.
@@ -622,11 +632,10 @@ moves, pending moves and any deliberate exceptions. A working injection
 path alone gives no evidence that a package or file moved.
 
 Show the package dependencies behind each changed branch. Identify who
-selects the implementation, which parent's `new(...)` receives it, where
-it is stored and which interface the parent calls. Show any feedback path
-and what the child can send through it. Include the capability each package
-gives its caller.
-Label grouping directories, engine packages, shared packages and private
+selects the implementation, how the parent receives it, how long it lives
+and which interface the parent calls. Show any feedback path and what the
+child can send through it. Include the capability each package gives its
+caller. Label grouping directories, engine packages, shared packages and private
 modules as in the [Style example](#worked-example-with-style).
 
 Use one row per responsibility, indented by ownership. Track runtime
@@ -831,13 +840,14 @@ For the next engine, repeat the following comparison.
 ```text
 Work on <engine> at <revision>. Trace <operation> in Rechrom and Chromium.
 Draw the nested I…Engine tree. Map each slot to its default implementation,
-parent new(...) call, directory, crate, modules and resident state.
+assembly site, directory, crate, modules and resident state.
 Send the full traffic-light table before editing. Pick a concrete coupling.
-Inject live instances bottom up via one new(...) per parent at every level.
+Prefer bottom-up injection via one new(...) per base with replaceable children.
+Explain exceptions in terms of ownership, lifetime and caller choice.
 Trace calls through stored interfaces and identify narrow feedback paths.
 Keep sibling coordination, failure handling and teardown with the local base.
-Preserve default behavior and object identity. Verify branch and nested
-child replacement from the real caller, including a second update.
+Preserve default behavior and object identity. Verify the replacements
+you claim from the real caller, including a second update where applicable.
 Report changed rows after each cut. Send the full table periodically,
 before changing branches, on request and at handoff. Give evidence and gaps.
 Compare the base, smallest working composition and all defaults in bytes.
