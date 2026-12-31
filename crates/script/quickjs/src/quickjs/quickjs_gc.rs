@@ -206,6 +206,34 @@ pub(crate) unsafe fn close_lexical_var(
         *(*sf).var_refs.add(var_ref_idx) = ptr::null_mut();
     }
 }
+// V8 module.cc:128-178,217-233 and source-text-module.cc:1567-1591.
+// Reset the bindings of modules still on the failed link stack. QuickJS
+// keeps their closures for a retry, so writes in js_inner_module_linking
+// (quickjs.c:30627-30671) would otherwise overwrite owned references.
+pub(crate) unsafe fn js_reset_module_bindings(rt: *mut JSRuntime, m: *mut JSModuleDef) {
+    if (*m).init_func.is_some() {
+        return;
+    }
+    let func = JS_VALUE_GET_OBJ((*m).func_obj);
+    let refs = (*func).u.func.var_refs;
+    for i in 0..(*m).import_entries_count {
+        let entry = &*(*m).import_entries.add(i as usize);
+        // Namespace imports have a preallocated local cell. QuickJS uses
+        // set_value on that cell (quickjs.c:30608-30615), not a new ref.
+        if entry.is_star == 0 {
+            let slot = refs.add(entry.var_idx as usize);
+            free_var_ref(rt, ptr::replace(slot, ptr::null_mut()));
+        }
+    }
+    for i in 0..(*m).export_entries_count {
+        let entry = (*m).export_entries.add(i as usize);
+        if (*entry).export_type == JS_EXPORT_TYPE_LOCAL {
+            let slot = ptr::addr_of_mut!((*entry).u.local.var_ref);
+            free_var_ref(rt, ptr::replace(slot, ptr::null_mut()));
+        }
+    }
+}
+
 pub(crate) unsafe fn js_free_module_def(rt: *mut JSRuntime, m: *mut JSModuleDef) {
     JS_FreeAtomRT(rt, (*m).module_name);
     let mut i = 0;

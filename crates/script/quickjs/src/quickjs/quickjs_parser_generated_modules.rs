@@ -2594,6 +2594,7 @@ vm_block = 5; continue;
 }
 // C line 30723
 7 => {
+js_reset_module_bindings((*ctx).rt, m1);
 let _ = { let assigned = (((JS_MODULE_STATUS_UNLINKED as i32)) as JSModuleStatus); (*(m1)).status = (assigned) as u8; assigned };
 vm_block = 6; continue;
 }
