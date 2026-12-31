@@ -470,14 +470,16 @@ impl WindowAgent {
             did_create_window,
             navigation_slot,
         } = prepared;
-        // One realm per Document executor: the main frame's Window binds
-        // the Agent's main realm weakly, a child Window holds its realm.
+        // LocalWindowProxy::DisposeContext (local_window_proxy.cc:190-237):
+        // the child Window holds its realm, but the executor retained by
+        // WindowDocumentOwners must not. Its strong reference would close
+        // a cycle from the realm through DOMBindings back to the same realm,
+        // keeping every Context on the shared Agent heap alive after detach.
         let document_executor = DocumentScriptExecutor::new(Rc::downgrade(script));
+        document_executor.BindWeak(&realm);
         let window_realm = if main {
-            document_executor.BindWeak(&realm);
             WindowRealm::Weak(realm.Downgrade())
         } else {
-            document_executor.Commit(realm.clone());
             WindowRealm::Held(realm.clone())
         };
         let executor: ScriptExecutorHandle = document_executor;

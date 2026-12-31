@@ -21,6 +21,10 @@ def check(browser, url):
             canvas, url: 'about:blank', mainThreadPolicy: 'shared',
             onError: e => errors.push(String(e)), onTitle: t => document.title = t,
             transport: { async start({url}) {
+                if (url.endsWith('/frame-ready')) {
+                    window.frameReady = true;
+                    return new Response(null, {status: 204});
+                }
                 if (url.endsWith('/busy')) {
                     const html = '<!doctype html><title>Busy</title><script src="/block.js"></script>';
                     return new Response(html, {headers: {'content-type': 'text/html'}});
@@ -49,6 +53,8 @@ def check(browser, url):
                     '<!doctype html><title>Heap fixture</title><!--' + 't'.repeat(32768) + '--><style>p{color:navy}</style>' +
                     '<script src="/script.js"></script><script type="module">import "/dependency.js"</script>' +
                     '<img src="/tile.svg" width="100" height="100">' +
+                    '<iframe style="display:none" srcdoc="<body><script>document.body.offsetWidth;' +
+                    `fetch('https://fixture.test/frame-ready')</script>"></iframe>` +
                     '<a href="#target" style="position:fixed;inset:0;display:block">Link</a>' +
                     '<p id="target">Heap accounting</p><script>' +
                     '(async () => { const el = document.getElementById("target");' +
@@ -146,6 +152,10 @@ def check(browser, url):
         # A retained mutation record and its target have crossed the observer
         # callback, and a MessagePort delivered the attribute value.
         page.wait_for_function("typeof window.runEdits === 'function'")
+        # A child realm retaining its own executor keeps every context on
+        # the shared QuickJS heap alive. Require a real child script turn
+        # before checking that the Page disappears on close.
+        page.wait_for_function("window.frameReady === true")
         # An external SVG must reach compositor playback before closing. A
         # thread-local record cache used to retain the closed Page's CompositorPaint.
         page.wait_for_function("""() => document.querySelector('canvas').getContext('2d')
