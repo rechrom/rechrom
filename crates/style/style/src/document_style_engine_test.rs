@@ -139,7 +139,7 @@ fn document_transition_samples_reach_translated_cascade_with_transition_priority
             .Get()
     };
     assert_eq!(transitioned.Width().Pixels(), 59.0);
-    use style_match::cascade_origin::CascadeOrigin::{kAnimation, kTransition};
+    use matching::cascade_origin::CascadeOrigin::{kAnimation, kTransition};
     assert_eq!(cascade.samples.take(), [kAnimation, kTransition]);
     let subject = owner.GetDocument().ElementHandle(target).unwrap();
     let phases = cascade.adjustments.take().into_iter()
@@ -312,7 +312,7 @@ struct CascadeCalls {
     replacement: std::cell::RefCell<Option<crate::embedder::CSSValueRef>>,
     full: std::cell::Cell<usize>,
     adjustments: std::cell::RefCell<Vec<(dom::Element, Adjustment)>>,
-    samples: std::cell::RefCell<Vec<style_match::cascade_origin::CascadeOrigin>>,
+    samples: std::cell::RefCell<Vec<matching::cascade_origin::CascadeOrigin>>,
     inline: std::cell::RefCell<Vec<dom::Element>>,
     reject: std::cell::Cell<bool>,
 }

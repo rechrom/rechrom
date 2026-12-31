@@ -1,15 +1,16 @@
 [package]
 name = "html_parser"
+description = "Expose document and fragment parsing to DOM clients"
 version = "0.0.1"
 edition = "2021"
 
 [dependencies]
-loader_document_parser = { path = "../loader_document_parser" }
+document_parser = { path = "../document_parser" }
 dom = { path = "../../../../../dom/dom" }
 foundation = { path = "../../../../../base/foundation" }
-loader_html_parser = { path = "../loader_html_parser" }
-loader_parser_base = { path = "../loader_parser_base" }
-loader_xml_parser = { path = "../loader_xml_parser" }
+html = { path = "../html" }
+parser_contracts = { path = "../parser_contracts" }
+xml_parser = { path = "../xml_parser" }
 
 # Standalone DOM tests use the layout object destructor.
 [dev-dependencies]

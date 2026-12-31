@@ -1,8 +1,0 @@
-[package]
-name = "loader_parser_base"
-version = "0.0.1"
-edition = "2021"
-
-[dependencies]
-dom = { path = "../../../../../dom/dom" }
-foundation = { path = "../../../../../base/foundation" }

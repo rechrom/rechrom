@@ -1,4 +1,4 @@
-//! Message channel for the Web host. Like loader_network's native backend
+//! Message channel for the Web host. Like transport's native backend
 //! (services/network/websocket.cc), post one wake per queued network event.
 //! The UI worker receives messages for all renderer threads in this instance.
 use platform::{

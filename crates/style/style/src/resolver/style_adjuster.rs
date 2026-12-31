@@ -1,2 +1,2 @@
-pub use crate::document_style_engine::text_control_inner_elements::AdjustStyleForEditingValues;
-pub use style_resolve::style_adjuster::*;
+pub use crate::document_style_engine::controls::AdjustStyleForEditingValues;
+pub use ::resolver::style_adjuster::*;

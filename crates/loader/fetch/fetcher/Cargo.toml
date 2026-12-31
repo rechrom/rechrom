@@ -1,0 +1,18 @@
+[package]
+name = "fetcher"
+description = "Fetch document resources, reuse requests and cancel unneeded transfers"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+resources = { path = "../resources" }
+decode_jobs = { path = "../../decode/decode_jobs" }
+url_loader = { path = "../../network/url_loader" }
+browser_tracing = { path = "../../../base/tracing" }
+foundation = { path = "../../../base/foundation" }
+memory_allocator = { path = "../../../base/memory_allocator" }
+weborigin = { path = "../../../base/weborigin" }
+
+[dev-dependencies]
+image_codec = { path = "../../decode/image_codec" }
+image_resource = { path = "../../../base/image_resource" }

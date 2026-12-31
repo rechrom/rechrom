@@ -32,7 +32,7 @@ pub mod css_selector;
 pub mod css_selector_list;
 pub mod css_syntax_component;
 pub mod css_syntax_predicates;
-pub mod css_value_clamping_utils;
+pub use layout_style::css::css_value_clamping_utils;
 pub mod css_value_keywords;
 pub mod device_posture_provider;
 pub mod display_mode;

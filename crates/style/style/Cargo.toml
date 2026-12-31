@@ -4,7 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [features]
-inspector = ["style_resolve/inspector"]
+inspector = ["resolver/inspector"]
 
 [dependencies]
 style_variables = { path = "../style_variables" }
@@ -15,12 +15,12 @@ style_model = { path = "../style_model" }
 style_parser = { path = "../style_parser" }
 style_computed_declaration = { path = "../style_computed_declaration" }
 style_sheets = { path = "../style_sheets" }
-style_sheet_engine = { path = "../sheets/style_sheet_engine" }
-style_invalidation_engine = { path = "../invalidation/style_invalidation_engine" }
+sheet_update = { path = "../sheets/sheet_update" }
+invalidator = { path = "../invalidation/invalidator" }
 style_invalidation = { path = "../style_invalidation" }
-style_recalc = { path = "../style_recalc" }
-style_match = { path = "../style_match" }
-style_resolve = { path = "../resolve/style_resolve" }
+recalc = { path = "../recalc" }
+matching = { path = "../matching" }
+resolver = { path = "../resolve/resolver" }
 browser_tracing = { path = "../../base/tracing" }
 foundation = { path = "../../base/foundation" }
 layout_style = { path = "../../layout/layout_style" }

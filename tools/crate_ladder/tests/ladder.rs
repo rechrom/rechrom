@@ -69,7 +69,7 @@ const ROOTS: &[(&str, Root)] = &[
     // depends on it, so it is a platform root (a Platform root may not
     // name a Value root).
     ("text_break", Root::Platform),
-    ("image_decoder_base", Root::Platform),
+    ("image_codec", Root::Platform),
     ("image_decoders", Root::Platform),
     ("image_resource", Root::Platform),
     ("web_font_base", Root::Platform),
@@ -165,22 +165,22 @@ const ENGINES: &[Engine] = &[
             "style_parser",
             "style_computed_declaration",
             "style_sheets",
-            "style_active_sheets",
-            "style_rule_set_sync",
-            "style_sheet_engine",
+            "active_sheets",
+            "rule_sync",
+            "sheet_update",
             "style_invalidation",
-            "style_invalidation_engine",
-            "style_invalidation_traversal",
-            "style_rule_set_invalidation",
-            "style_recalc",
+            "invalidator",
+            "traversal",
+            "rule_changes",
+            "recalc",
             "style_variables",
-            "style_match",
+            "matching",
             "style_computed",
-            "style_control_appearance",
-            "style_adjuster",
+            "appearance",
+            "adjuster",
             "style_builder",
-            "style_cascade",
-            "style_resolve",
+            "cascade",
+            "resolver",
         ],
         // StyleResolver::ApplyAnimatedStyle -> CSSAnimations::CalculateAnimationUpdate
         // (core/animation/css/css_animations.cc): Style computes each element's
@@ -296,12 +296,12 @@ const ENGINES: &[Engine] = &[
         // Fragment and SVG parsing are public even for standalone callers.
         facades: &["loader", "html_parser"],
         internals: &[
-            "loader_parser_base", "loader_document_parser", "loader_html_parser",
-            "loader_html_tokenizer", "loader_xml_parser",
-            "loader_cookies", "loader_net_filename",
-            "loader_page_base", "loader_page", "loader_frame_base", "loader_frame", "loader_engine_base", "loader_engine",
-            "loader_document", "loader_document_base",
-            "loader_fetch_base", "loader_fetch", "loader_network_base", "loader_network", "loader_decode_base", "loader_decode",
+            "parser_contracts", "document_parser", "html",
+            "tokenizer", "xml_parser",
+            "cookies", "filename",
+            "page_contracts", "page", "frame_contracts", "frame", "loader_contracts", "load_loop",
+            "document_loader", "document_state",
+            "resources", "fetcher", "url_loader", "transport", "decode_jobs", "decoder",
         ],
         uses: &["dom"],
     },
@@ -822,11 +822,11 @@ fn runtime_consumers_use_injected_platform_services() {
 fn network_providers_depend_on_kernel_contracts() {
     let graph = graph();
     assert!(graph["network_transport"].is_empty());
-    for name in ["loader_network", "platform_http", "platform_web"] {
+    for name in ["transport", "platform_http", "platform_web"] {
         assert!(graph[name].contains("network_transport"), "{name} bypasses the transport contract");
     }
     assert!(graph["platform_system"].contains("platform_http"));
-    assert!(!graph["loader_network"].contains("platform_http"));
+    assert!(!graph["transport"].contains("platform_http"));
     assert!(!graph["platform_web"].contains("platform_http"));
     assert_eq!(graph["platform_http"].len(), 1);
 }
@@ -1625,21 +1625,21 @@ const STYLE_ORDER: &[&str] = &[
     "style_computed_declaration",
     "style_invalidation",
     "style_sheets",
-    "style_active_sheets",
-    "style_rule_set_sync",
-    "style_sheet_engine",
+    "active_sheets",
+    "rule_sync",
+    "sheet_update",
     "style_variables",
-    "style_match",
+    "matching",
     "style_computed",
-    "style_control_appearance",
-    "style_adjuster",
+    "appearance",
+    "adjuster",
     "style_builder",
-    "style_cascade",
-    "style_resolve",
-    "style_recalc",
-    "style_invalidation_traversal",
-    "style_rule_set_invalidation",
-    "style_invalidation_engine",
+    "cascade",
+    "resolver",
+    "recalc",
+    "traversal",
+    "rule_changes",
+    "invalidator",
     "style",
 ];
 
@@ -1739,8 +1739,8 @@ fn style_three_doors() {
         .map(|manifest| (normalize(manifest.parent().unwrap()), manifest_path_deps(manifest).0))
         .collect();
     let facade_dir = packages.iter().find(|(_, name)| *name == "style").expect("style facade").0.clone();
-    let resolver_dir = packages.iter().find(|(_, name)| *name == "style_resolve").expect("style resolver").0;
-    let collector = packages.iter().find(|(_, name)| *name == "style_match").expect("style matcher").0.join("src/element_rule_collector.rs");
+    let resolver_dir = packages.iter().find(|(_, name)| *name == "resolver").expect("style resolver").0;
+    let collector = packages.iter().find(|(_, name)| *name == "matching").expect("style matcher").0.join("src/element_rule_collector.rs");
     let mut on_disk: Vec<_> = packages.values().cloned().collect();
     on_disk.sort();
     let mut listed: Vec<String> = STYLE_ORDER.iter().map(|name| name.to_string()).collect();
@@ -1756,36 +1756,36 @@ fn style_three_doors() {
         for to in deps.iter().filter_map(|dep| packages.get(dep)) {
             // Only the local composition root selects a collector or
             // synchronizer. Other Style crates borrow the assembled service.
-            if matches!(to.as_str(), "style_active_sheets" | "style_rule_set_sync")
-                && name != "style_sheet_engine"
+            if matches!(to.as_str(), "active_sheets" | "rule_sync")
+                && name != "sheet_update"
             {
-                violations.push(format!("{name} -> {to}: enter the sheet branch through style_sheet_engine"));
+                violations.push(format!("{name} -> {to}: enter the sheet branch through sheet_update"));
             }
-            if matches!(to.as_str(), "style_invalidation_traversal" | "style_rule_set_invalidation")
-                && name != "style_invalidation_engine"
+            if matches!(to.as_str(), "traversal" | "rule_changes")
+                && name != "invalidator"
             {
-                violations.push(format!("{name} -> {to}: enter the invalidation branch through style_invalidation_engine"));
+                violations.push(format!("{name} -> {to}: enter the invalidation branch through invalidator"));
             }
-            if to == "style_control_appearance" && name != "style_adjuster" {
-                violations.push(format!("{name} -> {to}: select control appearance through style_adjuster"));
+            if to == "appearance" && name != "adjuster" {
+                violations.push(format!("{name} -> {to}: select control appearance through adjuster"));
             }
-            if to == "style_adjuster" && name != "style_resolve" {
-                violations.push(format!("{name} -> {to}: select adjustment through style_resolve"));
+            if to == "adjuster" && name != "resolver" {
+                violations.push(format!("{name} -> {to}: select adjustment through resolver"));
             }
             // The document selects sibling engines. Borrow rule indexes,
             // matching evidence and recalc marks from the lower packages.
             if matches!(to.as_str(),
-                "style_sheet_engine" | "style_invalidation_engine" | "style_recalc" | "style_resolve"
+                "sheet_update" | "invalidator" | "recalc" | "resolver"
             ) && name != "style" {
                 violations.push(format!("{name} -> {to}: only the document assembles this Style branch"));
             }
             if to == "style_computed_declaration" && name != "style" {
                 violations.push(format!("{name} -> {to}: read computed declarations through style"));
             }
-            if to == "style_cascade" && name != "style_resolve" {
-                violations.push(format!("{name} -> {to}: select the cascade through style_resolve"));
+            if to == "cascade" && name != "resolver" {
+                violations.push(format!("{name} -> {to}: select the cascade through resolver"));
             }
-            if to == "style_builder" && !matches!(name.as_str(), "style_cascade" | "style_resolve") {
+            if to == "style_builder" && !matches!(name.as_str(), "cascade" | "resolver") {
                 violations.push(format!("{name} -> {to}: shared property application belongs to the resolution branch"));
             }
             match STYLE_ORDER.iter().position(|other| *other == to.as_str()) {
@@ -3281,7 +3281,7 @@ fn loader_three_doors() {
             found.insert(dir, from.clone());
         }
         // Only DecodeEngine's standalone constructors select the WOFF codec.
-        if (inside || from == "web_font_base") && from != "loader_decode"
+        if (inside || from == "web_font_base") && from != "decoder"
             && deps.contains(&web_font) {
             violations.push(format!("{from} -> web_font"));
         }
@@ -3290,40 +3290,40 @@ fn loader_three_doors() {
             let allowed = if inside {
                 match from.as_str() {
                     "loader" => matches!(to.as_str(),
-                        "loader_page" | "loader_frame" | "loader_engine" | "loader_engine_base" |
-                        "loader_document" | "loader_document_base" | "loader_decode" | "loader_decode_base" |
-                        "loader_fetch" | "loader_fetch_base" | "loader_network" | "html_parser" | "image_decoder_base"),
+                        "page" | "frame" | "load_loop" | "loader_contracts" |
+                        "document_loader" | "document_state" | "decoder" | "decode_jobs" |
+                        "fetcher" | "resources" | "transport" | "html_parser" | "image_codec"),
                     "html_parser" => matches!(to.as_str(),
-                        "loader_document_parser" | "loader_parser_base" | "loader_html_parser" | "loader_xml_parser"),
-                    "loader_document_parser" => matches!(to.as_str(),
-                        "loader_parser_base" | "loader_html_parser" | "loader_xml_parser"),
-                    "loader_html_parser" => matches!(to.as_str(), "loader_html_tokenizer" | "loader_parser_base"),
-                    "loader_xml_parser" => to == "loader_parser_base",
-                    "loader_page" => matches!(to.as_str(),
-                        "loader_page_base" | "loader_frame" | "loader_fetch" | "loader_fetch_base" |
-                        "loader_decode" | "loader_decode_base" | "loader_network_base"),
-                    "loader_frame" => matches!(to.as_str(),
-                        "loader_frame_base" | "loader_engine" | "loader_engine_base" | "loader_document" |
-                        "loader_document_base" | "loader_document_parser" | "loader_fetch_base" | "loader_network_base"),
-                    "loader_page_base" => matches!(to.as_str(),
-                        "loader_frame_base" | "loader_fetch_base" | "loader_decode_base" | "loader_network_base"),
-                    "loader_frame_base" => matches!(to.as_str(),
-                        "loader_engine_base" | "loader_document_base" | "loader_fetch_base" | "loader_network_base"),
-                    "loader_engine" => matches!(to.as_str(),
-                        "loader_engine_base" | "loader_document_base" | "loader_fetch_base" | "loader_network_base"),
-                    "loader_engine_base" => matches!(to.as_str(),
-                        "loader_document_base" | "loader_fetch_base" | "loader_network_base"),
-                    "loader_document" => matches!(to.as_str(),
-                        "loader_document_base" | "loader_parser_base" | "loader_fetch_base" | "loader_network_base"),
-                    "loader_document_base" => matches!(to.as_str(),
-                        "loader_parser_base" | "loader_fetch_base" | "loader_network_base"),
-                    "loader_fetch" => matches!(to.as_str(),
-                        "loader_fetch_base" | "loader_decode_base" | "image_decoder_base" | "loader_network_base"),
-                    "loader_fetch_base" => matches!(to.as_str(), "loader_decode_base" | "image_decoder_base" | "loader_network_base"),
-                    "loader_network" => matches!(to.as_str(),
-                        "loader_network_base" | "loader_cookies" | "loader_net_filename"),
-                    "loader_decode" => matches!(to.as_str(), "loader_decode_base" | "image_decoder_base"),
-                    "loader_decode_base" | "image_decoders" => to == "image_decoder_base",
+                        "document_parser" | "parser_contracts" | "html" | "xml_parser"),
+                    "document_parser" => matches!(to.as_str(),
+                        "parser_contracts" | "html" | "xml_parser"),
+                    "html" => matches!(to.as_str(), "tokenizer" | "parser_contracts"),
+                    "xml_parser" => to == "parser_contracts",
+                    "page" => matches!(to.as_str(),
+                        "page_contracts" | "frame" | "fetcher" | "resources" |
+                        "decoder" | "decode_jobs" | "url_loader"),
+                    "frame" => matches!(to.as_str(),
+                        "frame_contracts" | "load_loop" | "loader_contracts" | "document_loader" |
+                        "document_state" | "document_parser" | "resources" | "url_loader"),
+                    "page_contracts" => matches!(to.as_str(),
+                        "frame_contracts" | "resources" | "decode_jobs" | "url_loader"),
+                    "frame_contracts" => matches!(to.as_str(),
+                        "loader_contracts" | "document_state" | "resources" | "url_loader"),
+                    "load_loop" => matches!(to.as_str(),
+                        "loader_contracts" | "document_state" | "resources" | "url_loader"),
+                    "loader_contracts" => matches!(to.as_str(),
+                        "document_state" | "resources" | "url_loader"),
+                    "document_loader" => matches!(to.as_str(),
+                        "document_state" | "parser_contracts" | "resources" | "url_loader"),
+                    "document_state" => matches!(to.as_str(),
+                        "parser_contracts" | "resources" | "url_loader"),
+                    "fetcher" => matches!(to.as_str(),
+                        "resources" | "decode_jobs" | "image_codec" | "url_loader"),
+                    "resources" => matches!(to.as_str(), "decode_jobs" | "image_codec" | "url_loader"),
+                    "transport" => matches!(to.as_str(),
+                        "url_loader" | "cookies" | "filename"),
+                    "decoder" => matches!(to.as_str(), "decode_jobs" | "image_codec"),
+                    "decode_jobs" | "image_decoders" => to == "image_codec",
                     _ => false,
                 }
             } else {

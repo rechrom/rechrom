@@ -6,8 +6,8 @@
 //! crate `document_resources`; Page owns script execution, render readiness,
 //! layout and frame scheduling.
 
-pub use loader_document::{document_loader_with_parser, DocumentLoader};
-pub use loader_document_base::{
+pub use ::document_loader::{document_loader_with_parser, DocumentLoader};
+pub use document_state::{
     document_load_timing, DocumentLoadBudget, DocumentLoadProgress, DocumentLoadTiming,
     DocumentLoaderNavigationState, DocumentLoaderStatus, DocumentParserDriver, HistoryCommitType,
     IDocumentLoaderEngine, InitialScrollState, SameDocumentCommit, SameDocumentCommitNotification,
@@ -18,15 +18,15 @@ pub use loader_document_base::{
 
 pub use crate::font_resource;
 use crate::import_map;
-pub use crate::url_reference::{RebaseCSSURLs, ResolveCSSURLs, ResolveURLUTF16, ResolveUrl};
-pub use loader_fetch_base::{
+pub use crate::urls::{RebaseCSSURLs, ResolveCSSURLs, ResolveURLUTF16, ResolveUrl};
+pub use resources::{
     AwaitResource, LoadResponse, RequireResponse, ResourceLoadResult, ResourceLoadStatus,
     ResourceLoader, StartResource,
 };
-pub use loader_frame::default_document_loader_engine;
+pub use frame::default_document_loader_engine;
 
 /// Whole text subresources share the document decoder's label and BOM policy.
-pub fn DecodeText(response: &loader_network::URLResponse) -> std::io::Result<String> {
+pub fn DecodeText(response: &transport::URLResponse) -> std::io::Result<String> {
     html_parser::DecodeTextResource(&response.text_encoding, &response.body)
 }
 
@@ -41,7 +41,7 @@ pub fn ResolveModuleReference(base: &[u8], reference: &[u8]) -> Vec<u8> {
 
 #[cfg(test)]
 pub(crate) fn standalone(
-    loader: std::rc::Rc<std::cell::RefCell<dyn loader_network::URLLoader>>,
+    loader: std::rc::Rc<std::cell::RefCell<dyn transport::URLLoader>>,
 ) -> DocumentLoader {
     DocumentLoader::WithParserEngine(
         crate::fetch::resource_fetch_engine_with_transport(loader, String::new()),
@@ -49,7 +49,7 @@ pub(crate) fn standalone(
     )
 }
 
-pub use loader_network::fetch_policy::{
+pub use transport::fetch_policy::{
     DeriveRawLocalNetworkClientSecurityState, RawFetchAddressSpace, RawFetchAddressSpaceOverrides,
     RawFetchContentSettingsClient, RawFetchFrameSecurity, RawFetchFrameSettings,
     RawFetchLocalNetworkAccessPolicy, RawFetchSecurityContext, RawKeepaliveRedirectFrame,

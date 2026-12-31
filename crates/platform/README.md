@@ -25,7 +25,7 @@ cookie access, CORS, CSP, redirects and response limits.
 ```text
              browser_app
                   |
-             loader_network
+             transport
                   |
           network_transport
              ^         ^

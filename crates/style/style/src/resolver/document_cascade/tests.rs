@@ -26,7 +26,7 @@ use crate::{
 use foundation::{AtomicString, String};
 use style_values::{CSSPropertyID};
 use layout_style::style::computed_style_constants::PseudoId;
-use style_resolve::style_cascade::InterpolationKind;
+use ::resolver::style_cascade::InterpolationKind;
 use style_values::{EDisplay, EPosition};
 
 
@@ -81,7 +81,7 @@ fn inputs<'a>(
         root_font_size: 16.0,
         color_scheme_settings: style_builder::ColorSchemeSettings::default(),
         system_colors:
-            style_resolve::layout_theme::SystemColorContext::default(),
+            ::resolver::layout_theme::SystemColorContext::default(),
         text_link_text_color: None,
         link_color: None,
         visited_link_color: None,

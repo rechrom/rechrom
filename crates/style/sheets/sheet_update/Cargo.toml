@@ -1,0 +1,9 @@
+[package]
+name = "sheet_update"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+active_sheets = { path = "../active_sheets" }
+rule_sync = { path = "../rule_sync" }
+dom = { package = "dom_node", path = "../../../dom/dom_node" }

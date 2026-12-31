@@ -1,20 +1,20 @@
 # Style engine assembly
 
-Start with [StyleComponents](style/src/document_style_engine/assembly.rs).
+Start with [StyleComponents](style/src/engine/assembly.rs).
 The [browser](../browser/browser/src/page/lifecycle/assembly.rs) supplies
 instances to the document. The same instances can serve another document.
 Each document owns its DOM, pending mutations, retained rules and styles.
 
 ## Construction
 
-[StyleEngine::new](style/src/document_style_engine/doors.rs) takes the DOM
+[StyleEngine::new](style/src/engine.rs) takes the DOM
 and one `StyleComponents` value. Pass `StyleComponents::default()` for the
 normal assembly. Pass named fields for selected implementations. For
 example, use `StyleComponents { resolver, matching, ..Default::default() }`
 to supply a resolver and the matcher shared across the document. If every
 field is supplied, no default assembly runs.
 
-[Document replacement](style/src/document_style_engine/engine_lifecycle.rs)
+[Document replacement](style/src/engine.rs)
 calls the same constructor with the chosen services. Each new document
 owns its selector, pending mutations and caches. Attach the document's
 font cache through `StyleMutation::AttachFontEngine` when one is available.
@@ -25,19 +25,19 @@ or module that implements the default. Use the [embedder exports](style/src/lib.
 to select instances from outside Style.
 
 ```text
-IStyleEngine = StyleEngine                       style/
-├── IStyleSheetEngine                           sheets/style_sheet_engine/
-│   ├── IActiveStyleSheetsEngine                sheets/style_active_sheets/
-│   └── IRuleSetSynchronizationEngine           sheets/style_rule_set_sync/
-├── IStyleInvalidationEngine                    invalidation/style_invalidation_engine/
-│   ├── IInvalidationTraversalEngine            invalidation/style_invalidation_traversal/
-│   └── IRuleSetInvalidationEngine              invalidation/style_rule_set_invalidation/
-├── IStyleRecalcEngine                          style_recalc/
-├── IStyleResolverEngine                        resolve/style_resolve/src/style_resolver/engine.rs
-│   ├── IStyleCascadeEngine                     resolve/style_cascade/src/style_cascade/engine.rs
-│   └── IStyleAdjusterEngine                    resolve/adjustment/style_adjuster/src/engine.rs
-│       └── IControlAppearanceEngine            resolve/adjustment/style_control_appearance/src/lib.rs
-├── IStyleRuleMatchingEngine                    style_match/
+IStyleEngine = StyleEngine                       style/src/engine.rs
+├── IStyleSheetEngine                           sheets/sheet_update/src/engine.rs
+│   ├── IActiveStyleSheetsEngine                sheets/active_sheets/src/engine.rs
+│   └── IRuleSetSynchronizationEngine           sheets/rule_sync/src/engine.rs
+├── IStyleInvalidationEngine                    invalidation/invalidator/src/engine.rs
+│   ├── IInvalidationTraversalEngine            invalidation/traversal/src/engine.rs
+│   └── IRuleSetInvalidationEngine              invalidation/rule_changes/src/engine.rs
+├── IStyleRecalcEngine                          recalc/src/engine.rs
+├── IStyleResolverEngine                        resolve/resolver/src/engine.rs
+│   ├── IStyleCascadeEngine                     resolve/cascade/src/engine.rs
+│   └── IStyleAdjusterEngine                    resolve/adjustment/adjuster/src/engine.rs
+│       └── IControlAppearanceEngine            resolve/adjustment/appearance/src/engine.rs
+├── IStyleRuleMatchingEngine                    matching/src/engine.rs
 └── CSSFontSelector                             style/src/css_font_selector.rs
     ├── IFontMetricsEngine                      optional
     └── ITextMeasurementEngine                  optional
@@ -54,40 +54,72 @@ Both use [property application and conversion](resolve/style_builder/src/lib.rs)
 The adjustment base selects the control appearance engine. Shared computed
 style operations live below all three consumers.
 
+## Source layout
+
+Read the paths in the tree from this directory. The directory immediately
+above `src/` is the Cargo package name. For example, the cascade package
+is `cascade` and its tests run with `cargo test -p cascade --lib`.
+Each engine package lists its public API in `src/lib.rs` and defines its
+interface and default implementation in `src/engine.rs`. The document
+keeps the algorithms that borrow its private state together under
+[`style/src/engine/`](style/src/engine/). These modules share one owner.
+
+| Responsibility | Module |
+| --- | --- |
+| Dispatch mutations and coordinate fast paths and retries | [update](style/src/engine/update.rs) |
+| Walk marked paths and commit each element in order | [recalc](style/src/engine/recalc.rs) |
+| Bind requests and cascade inputs | [resolve](style/src/engine/resolve.rs) |
+| Collect scoped rules for pseudos and serialization | [rules](style/src/engine/rules.rs) |
+| Resolve generated boxes and nested markers | [pseudo](style/src/engine/pseudo.rs) |
+| Keep highlights on the originating style | [highlights](style/src/engine/highlights.rs) |
+| Answer uncached part and corner requests | [scrollbar](style/src/engine/scrollbar.rs) |
+| Publish SVG resource lengths after the walk | [svg](style/src/engine/svg.rs) |
+
+The eight shared packages serve more than one part of the update.
+[`style_model`](style_model/src/lib.rs) and [`style_parser`](style_parser/src/lib.rs)
+supply CSS values and parsing. [`style_sheets`](style_sheets/src/lib.rs)
+and [`style_invalidation`](style_invalidation/src/lib.rs) own rule indexes
+and invalidation data. Resolution shares
+[`style_variables`](style_variables/src/lib.rs),
+[`style_builder`](resolve/style_builder/src/lib.rs) and
+[`style_computed`](resolve/style_computed/src/lib.rs).
+[`style_computed_declaration`](style_computed_declaration/src/lib.rs)
+reads computed properties for CSSOM.
+
 ## One update
 
-1. The [document](style/src/document_style_engine/sheets.rs) synchronizes
+1. The [document](style/src/engine/sheets.rs) synchronizes
    CSSOM owners. The sheet base selects cached or freshly collected lists.
    The document keeps the previous rule sets for invalidation, prepares
    typed contents and calls the selected rule synchronizer.
-2. [Invalidation](invalidation/style_invalidation_engine/src/invalidate_style.rs)
+2. [Invalidation](invalidation/invalidator/src/engine.rs)
    schedules pending sets, collects DOM marks and adds subjects affected
    by changed rule sets. The document finishes the pass once. The
-   [recalc walk](style_recalc/src/traversal.rs) uses the selected
+   [recalc walk](recalc/src/traversal.rs) uses the selected
    scheduler to limit the elements visited.
-3. [Resolution](resolve/style_resolve/src/style_resolver/engine.rs) borrows the
-   document's [matcher](style_match/src/selector_checker/rule_matching.rs).
-   The [document's resolver state](resolve/style_resolve/src/style_resolver/document_state.rs)
+3. [Resolution](resolve/resolver/src/engine.rs) borrows the
+   document's [matcher](matching/src/engine.rs).
+   The [document's resolver state](resolve/resolver/src/style_resolver/document_state.rs)
    stores caches only when the built-in resolver handles a request. The
    resolver controls reuse, applies the chosen cascade and runs adjustment
    with the selected control appearance service.
-4. The [document](style/src/document_style_engine/commit.rs) commits the
+4. The [document](style/src/engine/commit.rs) commits the
    element results. Both the ordinary and empty-path updates ask the
-   selected resolver for the [viewport style](resolve/style_resolve/src/style_resolver/viewport.rs).
+   selected resolver for the [viewport style](resolve/resolver/src/style_resolver/viewport.rs).
    The document keeps the previous viewport object if its value is equal.
-   [Detach](style/src/document_style_engine/doors.rs) releases document state
+   [Detach](style/src/engine.rs) releases document state
    and notifies the same instances.
 
 ## Shared matching
 
-[ElementRuleCollector](style_match/src/element_rule_collector.rs) borrows the
-selected matcher. [Invalidation](invalidation/style_rule_set_invalidation/src/rule_set_invalidation.rs)
-tests changed rules until the first match. [Resolution](resolve/style_resolve/src/style_resolver/match_rules.rs)
-collects every admitted declaration. [Retained signatures](style_match/src/retained_rule_signature.rs)
+[ElementRuleCollector](matching/src/element_rule_collector.rs) borrows the
+selected matcher. [Invalidation](invalidation/rule_changes/src/rule_set_invalidation.rs)
+tests changed rules until the first match. [Resolution](resolve/resolver/src/style_resolver/match_rules.rs)
+collects every admitted declaration. [Retained signatures](matching/src/retained_rule_signature.rs)
 let later updates compare rule identity, specificity and scope proximity.
 An incomplete signature always requires resolution.
 
-The [container evaluator](style_match/src/container_query_evaluator.rs)
+The [container evaluator](matching/src/container_query_evaluator.rs)
 and cascade read [custom properties](style_variables/src/custom_properties.rs).
 The [persistent trie](style_variables/src/persistent_hash_trie.rs) preserves
 the previous values across clones. A document still owns the live style.
@@ -95,8 +127,8 @@ The collector, signatures and variables carry no independent engine selection.
 
 ## Text control styles
 
-The [document walk](style/src/document_style_engine/recalc.rs) identifies
-an [inner editor or editing viewport](style/src/document_style_engine/text_control_inner_elements.rs)
+The [document walk](style/src/engine/recalc.rs) identifies
+an [inner editor or editing viewport](style/src/engine/controls.rs)
 once per visited element. It uses the host's computed style for inheritance
 when available. The selected resolver runs before these elements apply
 their own styles, as in [EditingViewPortElement](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/third_party/blink/renderer/core/html/forms/text_control_inner_elements.cc#L50-L71)

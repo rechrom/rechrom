@@ -1726,5 +1726,5 @@ pub fn RequestorOriginFor(
 }
 
 /// HistoryItem request replay and the referrer-policy mapping are FrameLoader
-/// values owned by the Loader (crates/loader/frame/loader_frame/src/navigation.rs).
+/// values owned by the Loader (crates/loader/frame/src/navigation.rs).
 pub use loader::{LoaderReferrerPolicy, RestoreHistoryRequest};

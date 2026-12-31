@@ -1,0 +1,17 @@
+[package]
+name = "resources"
+description = "Share resource handles, request context and timing across document clients"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+decode_jobs = { path = "../../decode/decode_jobs" }
+memory_allocator = { path = "../../../base/memory_allocator" }
+weborigin = { path = "../../../base/weborigin" }
+image_codec = { path = "../../decode/image_codec" }
+executor = { path = "../../../base/executor" }
+web_font_base = { path = "../../../text/web_font_base" }
+foundation = { path = "../../../base/foundation" }
+browser_tracing = { path = "../../../base/tracing" }
+url_loader = { path = "../../network/url_loader" }
+image_resource = { path = "../../../base/image_resource" }

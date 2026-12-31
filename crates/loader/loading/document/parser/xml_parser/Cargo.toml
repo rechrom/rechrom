@@ -1,0 +1,13 @@
+[package]
+name = "xml_parser"
+description = "Build XML and SVG documents from parser events"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+dom = { path = "../../../../../dom/dom" }
+dom_values = { path = "../../../../../base/dom_values" }
+foundation = { path = "../../../../../base/foundation" }
+parser_contracts = { path = "../parser_contracts" }
+# Pinned XML reader used by Blink xml_ffi.rs.
+xml = { path = "../../../../../../vendor/xml" }

@@ -1,6 +1,6 @@
 //! Cross-package checks for the default decoder installed in a fetch context.
 use crate::fetch::{decode::*, ResourceFetchContext};
-use image_decoder_base::{DecodedImage, ImageDecodeInput, ImageDecoder};
+use image_codec::{DecodedImage, ImageDecodeInput, ImageDecoder};
 use image_resource::{
     ContainerKey, CreatedDocumentImage, DocumentImage, DocumentImageDecoder, DocumentImageEffect,
     DocumentImageFrame, DocumentImageMutation, ImageId, IntrinsicSize, MutationCause,
@@ -93,7 +93,7 @@ impl DocumentImageDecoder for DocumentDecoder {
 fn context(engine: Rc<dyn IDecodeEngine>) -> ResourceFetchContext {
     ResourceFetchContext::new(
         Rc::new(RefCell::new(
-            loader_network::DefaultURLLoader::new(Default::default()).unwrap(),
+            transport::DefaultURLLoader::new(Default::default()).unwrap(),
         )),
         engine,
         "https://example.test/".into(),

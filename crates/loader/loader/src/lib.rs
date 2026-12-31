@@ -12,14 +12,14 @@
 //! The Loader owns it as an opaque `LoaderDocumentPipeline` and
 //! decides when it is pumped, polled and completed.
 
+mod context;
 pub mod document_loader;
-mod fetch_context;
 pub mod font_resource;
 mod import_map;
-mod url_reference;
+mod urls;
 
-pub use loader_frame as frame_loader;
-pub use loader_page::{
+pub use frame as frame_loader;
+pub use page::{
     page_decode_engine, page_resource_fetch_engine, BrowserLoader, IPageLoaderEngine,
     PageLoadServices, PageLoading,
 };
@@ -32,9 +32,9 @@ pub mod fetch;
 /// loaders, fetch security policy, content disposition and the cookie store
 /// (net/cookies, RestrictedCookieManager).
 pub mod network {
-    pub use loader_network::http_transport::{HTTPTransport, NetworkTransport};
-    pub use loader_network::websocket::WebSocketTransport;
-    pub use loader_network::{
+    pub use transport::http_transport::{HTTPTransport, NetworkTransport};
+    pub use transport::websocket::WebSocketTransport;
+    pub use transport::{
         cookies, cors, fetch_policy, net_filename, websocket, DecodeStaticDataURL,
         DefaultURLLoader, DefaultURLLoaderOptions, FetchCredentialsMode,
         FetchKeepaliveMetricsSnapshot, FetchMode, FetchOrigin, FetchRedirectMode,
@@ -44,30 +44,30 @@ pub mod network {
         PRODUCT_VERSION,
     };
 }
-pub use document_loader::{
+pub use crate::document_loader::{
     default_document_loader_engine, document_loader_with_parser, DocumentParserDriver,
     IDocumentLoaderEngine,
+};
+pub use document_state::{HistoryReferrerPolicy, LoaderReferrerPolicy};
+pub use frame::{
+    ChildFrameNavigation, HistoryItemRequest, RestoreChildFrameNavigation, RestoreHistoryRequest,
 };
 pub use frame_loader::{
     default_loader_engine, loader_engine_with_document, DecodeJavaScriptURL, FrameAttachmentEngine,
     FrameLoader, FrameLoaderQueries, FrameLoaderQuery, IFrameAttachmentEngine, IFrameLoaderEngine,
     ILoaderEngine, LocalFrameClient, ProvisionalFrameOwner, ProvisionalNavigation,
 };
-pub use loader_document_base::{HistoryReferrerPolicy, LoaderReferrerPolicy};
-pub use loader_engine::{
+pub use load_loop::{
     ChildNavigationDocumentInputs, CreateChildFrameDocument, CreateNavigationDocument,
     FrameCredentialless, LoaderEngine,
 };
-pub use loader_engine_base::{
+pub use loader_contracts::{
     ChildFrameOwner, ImageDownloadId, ImageDownloadResult, LoaderCommitReason, LoaderCommitRequest,
     LoaderCommittedDocument, LoaderDocumentLifecycle, LoaderDocumentLifecycleState,
     LoaderDocumentOwners, LoaderDocumentPipeline, LoaderDocumentServices,
     LoaderDocumentWindowInstallation, LoaderEffect, LoaderMutation, LoaderParserServices,
     LoaderResourceCompletionScope, LoaderResourceReport, LoaderScriptExecutor, LoaderStatus,
     LoaderUpdate, ModuleTaskClient, NavigationDocument, ParserServices, ScriptExecutor, ScriptHost,
-};
-pub use loader_frame::{
-    ChildFrameNavigation, HistoryItemRequest, RestoreChildFrameNavigation, RestoreHistoryRequest,
 };
 
 #[cfg(test)]

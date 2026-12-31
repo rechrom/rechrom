@@ -1,0 +1,15 @@
+[package]
+name = "document_loader"
+description = "Apply response policy and stream the document body into the selected parser"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+browser_tracing = { path = "../../../../base/tracing" }
+dom = { path = "../../../../dom/dom" }
+parser_contracts = { path = "../parser/parser_contracts" }
+document_state = { path = "../document_state" }
+resources = { path = "../../../fetch/resources" }
+url_loader = { path = "../../../network/url_loader" }
+navigation_history = { path = "../../../../base/navigation_history" }
+url = "2"

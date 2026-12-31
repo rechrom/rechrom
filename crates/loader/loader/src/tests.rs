@@ -1,9 +1,9 @@
 use super::*;
-use document_loader::DocumentLoadBudget;
+use crate::document_loader::DocumentLoadBudget;
 use dom::DOM;
-use loader_fetch_base::IResourceFetchEngine;
-use loader_network::{URLLoadOperation, URLLoader, URLResponse};
-use loader_network::{URLRequest, URLWakeCallback};
+use resources::IResourceFetchEngine;
+use transport::{URLLoadOperation, URLLoader, URLResponse};
+use transport::{URLRequest, URLWakeCallback};
 use std::io;
 use std::{cell::RefCell, rc::Rc};
 

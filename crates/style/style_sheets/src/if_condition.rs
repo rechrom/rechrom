@@ -5,7 +5,7 @@
 //! tests retain a real `MediaQuerySet`, style tests retain the production
 //! container-query expression, and supports/else tests carry their source
 //! Boolean result. StyleCascade's if() handler evaluates the nodes
-//! (style_resolve::style_cascade), keeping Kleene short-circuit order.
+//! (::resolver::style_cascade), keeping Kleene short-circuit order.
 #![allow(non_snake_case)]
 
 use crate::{
