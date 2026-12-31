@@ -8,6 +8,34 @@
 use super::*;
 
 impl DOMJavaScriptBindings {
+    /// CSSStyleDeclaration.idl:26-36,50 and style_attribute_mutation_scope.cc:
+    /// 80-115. Flush the style attribute reaction before the setter returns.
+    /// Otherwise two successive writes can replay stale values indefinitely
+    /// when an observed style is reflected back through PutForwards.
+    pub(super) fn PrepareStyleMutation(&mut self, call: &HostCall<'_>) -> Option<HostContinuation> {
+        if call.operation != HostOperation::kCall || call.symbol != HostSymbol::kNone {
+            return None;
+        }
+        let (id, member) = if call.receiver != 0 && call.member == NAMED_SETTER {
+            (call.receiver, NAMED_SETTER)
+        } else {
+            let binding = webapi_bindings::binding_member::BindingMemberRef::Of(call)?;
+            if binding.interface.name != "CSSStyleDeclaration" || !binding.CEReactions() {
+                return None;
+            }
+            let [HostValue::Object(HostObjectRef { id }), ..] = call.arguments else {
+                return None;
+            };
+            (*id, binding.HostMember())
+        };
+        if !self.IsStyleDeclarationWrapper(id)
+            || !self.document.borrow().GetDocument().HasCustomElementDefinitions()
+        {
+            return None;
+        }
+        self.PrepareScopedMutation(call, member)
+    }
+
     /// The continuation that emits `member`'s mutation, or `None` when the
     /// call emits none (or needs no scope).
     pub(super) fn PrepareScopedMutation(
@@ -91,6 +119,8 @@ impl DOMJavaScriptBindings {
                     | "replaceData"
                     | NAMED_SETTER
                     | NAMED_DELETER
+                    | "setProperty"
+                    | "removeProperty"
                     | "setAttribute"
                     | "setAttributeNS"
                     | "removeAttribute"

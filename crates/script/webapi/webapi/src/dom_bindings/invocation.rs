@@ -106,6 +106,11 @@ impl DOMJavaScriptBindings {
         if let Some(prepared) = self.PrepareNodeBindingMember(call) {
             return prepared;
         }
+        // CSSStyleDeclaration wrappers have no Node receiver. Enter their
+        // [CEReactions] scope before either the fast or general wrapper path.
+        if let Some(prepared) = self.PrepareStyleMutation(call) {
+            return Some(prepared);
+        }
         // A generated member of a DOMTokenList or CSSStyleDeclaration
         // wrapper, or a named property callback on a CSSStyleDeclaration:
         // no branch below but the animation and IndexedDB bindings can

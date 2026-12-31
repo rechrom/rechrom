@@ -820,3 +820,30 @@ fn generic_sequence_domstring_failure_does_not_close_the_pinned_iterator() {
         customElements.define('x-iterator-no-close', FailedIterator);
     "#);
 }
+
+#[test]
+fn inline_style_reactions_run_before_the_next_write() {
+    run(r#"
+        const events = [];
+        class StyledBox extends HTMLElement {
+            static get observedAttributes() { return ['style']; }
+            attributeChangedCallback(name, oldValue, value) {
+                events.push([oldValue, value, this.getAttribute(name)]);
+                if (oldValue !== value && events.length < 10) this.style = value;
+            }
+        }
+        customElements.define('x-styled-box', StyledBox);
+        const box = document.createElement('x-styled-box');
+        box.style.cssText = 'width: 10px';
+        same(events, [
+            [null, 'width: 10px;', 'width: 10px;'],
+            ['width: 10px;', 'width: 10px;', 'width: 10px;']
+        ], 'the forwarding setter runs a nested reaction before returning');
+        box.style.width = '20px';
+        check(events.length === 4, 'named property setter');
+        box.style.setProperty('width', '30px');
+        check(events.length === 6, 'setProperty');
+        box.style.removeProperty('width');
+        check(events.length === 8, 'removeProperty');
+    "#);
+}
