@@ -4,6 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+loader_parser_base = { path = "../parsing/loader_parser_base" }
 memory_allocator = { path = "../../base/memory_allocator" }
 browser_tracing = { path = "../../base/tracing" }
 dom_values = { path = "../../base/dom_values" }

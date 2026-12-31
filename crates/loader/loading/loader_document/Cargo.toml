@@ -6,7 +6,7 @@ edition = "2021"
 [dependencies]
 browser_tracing = { path = "../../../base/tracing" }
 dom = { path = "../../../dom/dom" }
-html_parser = { path = "../../html_parser" }
+loader_parser_base = { path = "../../parsing/loader_parser_base" }
 loader_document_base = { path = "../loader_document_base" }
 loader_fetch = { path = "../../loader_fetch" }
 loader_network = { path = "../../loader_network" }

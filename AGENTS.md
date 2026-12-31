@@ -66,7 +66,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | Folder | Packages |
 |---|---|
 | `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values`, `display_values` and `dom_values`, `browser_tracing`, `memory_allocator`, `executor`, `skia`, `icu`, `image_resource`, `navigation_history`, `record_log` (the checksummed append log under the profile's IndexedDB and cookie files), `liburlpattern` (third_party/liburlpattern, under URLPattern) |
-| `loader/` | `loader`, `loader_engine`, `loader_document_base`, `loader_document`, `html_parser`, `loader_fetch`, `loader_network`, `loader_decode_base`, `loader_decode`, `image_decoders` |
+| `loader/` | `loader`, `loader_engine`, `loader_document_base`, `loader_document`, `loader_parser_base`, `html_parser`, `loader_fetch`, `loader_network`, `loader_decode_base`, `loader_decode`, `image_decoders` |
 | `dom/` | `dom`, `dom_node`, `cssom`, `css_parser` |
 | `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |
 | `viz/` | `viz`, `viz_common` |
@@ -288,7 +288,7 @@ a trace category named after it, so profiles identify the stage before
 lower-level investigation. A facade may aggregate those values but must not
 collapse them into one opaque timer.
 
-**Loader** (`crates/loader/`, ten packages). A page load follows
+**Loader** (`crates/loader/`, eleven packages). A page load follows
 network → fetch → DocumentLoader → parser → DOM, with
 `<script>` going to `script_runner` and `<link>`/`<img>` to the resource
 clients.
@@ -308,6 +308,8 @@ loading/
                         history, timing, scroll and static commit policy
   loader_document       response stream, policy, IDocumentParserEngine and
                         one resident ScriptableDocumentParser per document
+parsing/
+  loader_parser_base    parser selection, script borrows and scanner protocols
 html_parser      core/html/parser + core/xml: the real parser, building into
                  the live DOM
 image_decoders   platform/image-decoders: codecs only
@@ -344,6 +346,10 @@ for navigation transitions, the retained owners and the parser driver.
 Only the document implementation owns response bytes and parser lifetime.
 The loading engine orders detach, replacement, policy and history transfer.
 `document_loader_with_parser` supplies a frame's `IDocumentParserEngine`.
+Only the facade chooses the default parser. Both document packages use
+`loader_parser_base` for script turns, parser results and host notifications.
+Keep the tokenizer, XML reader and diagnostic scanner out of their dependency
+trees. Ask the installed parser for its scanning capabilities.
 Carry the same engine across navigation and static commits. Each document
 gets one fresh parser. The document loader selects MIME and synchronization
 policy, limits input and delivers preload candidates. The parser owns its

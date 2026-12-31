@@ -340,10 +340,34 @@ fn resident_document_parser_keeps_identity_script_pause_and_input_between_turns(
         HTMLParserStatus::kWaitingForScript
     );
     assert!(!has_id(owner.GetDocument(), "later"));
-    loader
-        .InsertFromScript("<b id=written>written</b>")
-        .unwrap();
-    loader.ResumeAfterScript().unwrap();
+    // The script borrow must unwind without resuming the tokenizer or
+    // replacing the parser's persistent document (html_document_parser.cc:
+    // 664–684, 1146–1150). A later task still owns the insertion point.
+    let lifecycle = owner.GetDocument().GetDocumentParser().unwrap();
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        loader.RunParserTask(owner.GetDocumentMut(), &mut |parser| {
+            parser.WithPausedDocument(|document| {
+                assert_eq!(document.RootHandle(), root);
+                assert!(lifecycle.IsExecutingScript());
+                std::panic::panic_any("interrupted script")
+            })
+        }).unwrap();
+    }));
+    assert_eq!(interrupted.unwrap_err().downcast_ref::<&str>(), Some(&"interrupted script"));
+    assert!(!lifecycle.IsExecutingScript());
+    assert!(lifecycle.IsWaitingForScripts());
+    loader.RunParserTask(owner.GetDocumentMut(), &mut |parser| {
+        parser.WithPausedDocument(|document| {
+            assert_eq!(document.RootHandle(), root);
+            assert!(Rc::ptr_eq(&lifecycle, &document.GetDocumentParser().unwrap()));
+            assert!(lifecycle.IsExecutingScript());
+        });
+        assert!(!lifecycle.IsExecutingScript());
+        parser.InsertFromScript("<b id=written>written</b>");
+        parser.ResumeAfterScript();
+        Ok(())
+    }).unwrap();
+    assert!(!lifecycle.IsWaitingForScripts());
     loop {
         if loader
             .Pump(owner.GetDocumentMut(), &mut host, 1)
@@ -360,6 +384,15 @@ fn resident_document_parser_keeps_identity_script_pause_and_input_between_turns(
     assert!(has_id(owner.GetDocument(), "written"));
     assert!(has_id(owner.GetDocument(), "later"));
     assert!(loader.Append("tail").is_err());
+    // Deferred scripts still borrow the same arena after parser EOF.
+    loader.RunParserTask(owner.GetDocumentMut(), &mut |parser| {
+        parser.WithDocument(|document| {
+            assert_eq!(document.RootHandle(), root);
+            assert!(!lifecycle.IsExecutingScript());
+            assert!(has_id(document, "written"));
+        });
+        Ok(())
+    }).unwrap();
 
     // A static replacement has another arena and a synchronous body. The
     // selected engine remains the same. No second transport is started.

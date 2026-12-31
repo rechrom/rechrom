@@ -8,6 +8,36 @@ Layout, Paint, tiles, Renderer or native windows.
 See [engine refactoring](../../docs/logs/architecture/engine-refactoring.md)
 for the ownership and replacement checks used here.
 
+## Assembly tree
+
+The rows follow constructor ownership. Module means an identifiable source
+owner, package means the caller can depend on the contract independently
+of the default, and injection means a selected instance reaches execution.
+✅ verified · 🟡 partial · ❌ coupled. See [evidence](#assembly-checks).
+
+| Selected instance | Module | Package | Injection |
+|---|:---:|:---:|:---:|
+| `PageLoader` | ✅ | 🟡 | ✅ |
+| `├─ IFrameLoaderEngine` | ✅ | 🟡 | ✅ |
+| `│  └─ ILoaderEngine` | ✅ | ✅ | ✅ |
+| `│     ├─ IDocumentLoaderEngine` | ✅ | ✅ | ✅ |
+| `│     │  └─ IDocumentParserEngine` | ✅ | ✅ | ✅ |
+| `│     │     ├─ HTMLDocumentParserState` | ✅ | 🟡 | 🟡 |
+| `│     │     └─ IXMLParserEngine` | ✅ | ❌ | ✅ |
+| `│     └─ LoaderDocumentPipeline` | ✅ | ✅ | ✅ |
+| `├─ IResourceFetchEngine` | ✅ | ❌ | ✅ |
+| `├─ URLLoader` | ✅ | ❌ | ✅ |
+| `└─ IDecodeEngine` | ✅ | ✅ | ✅ |
+| `   ├─ ImageDecoder` | ✅ | ✅ | ✅ |
+| `   ├─ DocumentImageDecoder` | ✅ | ✅ | ✅ |
+| `   └─ IWebFontEngine` | ✅ | ✅ | ✅ |
+
+The Page owns assembly in `browser`. The frame contract still lives with
+FrameLoader in `loader`. Fetch and URL contracts still share packages
+with their defaults. The first parser boundary to cut is the directly
+constructed HTML state. XML selection is already injectable but the XML
+reader is compiled with the HTML tokenizer.
+
 ## Packages
 
 A page load follows network → fetch → DocumentLoader → parser → DOM.
@@ -18,6 +48,7 @@ A page load follows network → fetch → DocumentLoader → parser → DOM.
 | [`loading/loader_engine`](loading/loader_engine/src/lib.rs) | core/loader | ILoaderEngine orders navigation, commit, script turns, resource updates and completion |
 | [`loading/loader_document_base`](loading/loader_document_base/src/lib.rs) | DocumentLoader and HistoryItem | IDocumentLoaderEngine, DocumentParserDriver, retained navigation, history, load timing, initial scroll and static commit policy |
 | [`loading/loader_document`](loading/loader_document/src/document_loader.rs) | DocumentLoader and StaticDataNavigationBodyLoader | Main response, document policy, body stream, parser selection and feeding |
+| [`parsing/loader_parser_base`](parsing/loader_parser_base/src/lib.rs) | ScriptableDocumentParser | Parser selection, host notifications, script execution scope and scanner results |
 | `html_parser` | core/html/parser, core/xml | HTMLDocumentParser, tokenizer, tree builder, preload scanner, fragment and SVG-document parsing |
 | `loader_fetch` | platform/loader/fetch | ResourceFetcher, resources, document admission and XHR transport |
 | [`decode/loader_decode_base`](decode/loader_decode_base/src/lib.rs) | platform/loader/fetch, FontResource | IDecodeEngine, decode jobs, cancellation and completion wake |
@@ -73,14 +104,14 @@ from the selected document engine, so the parent and the stream see the
 same requests. Both engines survive navigation.
 
 [Frame assembly](loader/src/frame_loader/assembly.rs) pairs the workflow
-with the [default document loader](loading/loader_document/src/assembly.rs).
+with the [default document loader](loader/src/document_loader/mod.rs).
 An embedder can supply a document engine through the same
 `loader_engine_with_document` constructor. The [navigation owner](loading/loader_document_base/src/navigation.rs)
 runs history transitions and supplies the live timing and scroll records
 to both packages. Neither sibling can import the other. Run
 `cargo tree --locked -p loader_engine -e normal,dev` to check that the
 default document implementation stays outside the workflow's dependencies.
-Standalone parsing starts with `DocumentLoader::WithResourceEngine`.
+Standalone parsing starts with `DocumentLoader::WithParserEngine`.
 Use `loader::fetch::resource_fetch_engine_with_transport` to assemble its
 initial resources from a URL loader.
 
@@ -152,6 +183,13 @@ Pass the selected `Rc<dyn IDocumentParserEngine>` and resource engine to
 the same parser engine into a fresh document loader. Standalone users can
 use `DocumentLoader::WithParserEngine`. The default uses
 [`DocumentParserEngine`](html_parser/src/document_parser.rs).
+
+[Script turns](parsing/loader_parser_base/src/script.rs) borrow a resident
+parser and its original document directly. The parser validates the arena
+and commits its encoding before the task. Its execution scope is released
+on return or unwind. Only pumping needs the HTML host. A deferred task may
+borrow the same document after EOF. Diagnostic read-ahead asks the
+installed parser for a scanner and keeps the stream queue in DocumentLoader.
 
 The response owner selects the document type before feeding any input
 (Blink `document.cc:3653–3685`). SVG requires the selected XML capability.
@@ -648,3 +686,18 @@ The default probe grew by 443 compressed bytes. The external link keeps
 document loader, HTML parser state, resource fetcher and decoder. The
 external engine supplies those responsibilities outside the probe, so
 the difference cannot predict a product size saving.
+
+
+### Isolated parser contract links
+
+These use the same frame inputs and toolchain as the loading comparison.
+Both keep the default document engine, resource fetcher, decoder and all
+34 frame methods. Only the external row supplies its own parser engine.
+Its map omits HTMLDocumentParserState, XMLDocumentParserState and
+DiagnosticHTMLScanner. The external implementation is outside the sample.
+
+| Composition | Raw bytes | Binaryen -Oz | Brotli 11 |
+|---|---:|---:|---:|
+| Default before parser separation, `8303dbe5` | 2,453,427 | 2,053,570 | 651,366 |
+| Default with shared script turns | 2,452,296 | 2,053,425 | 651,647 |
+| External document parser | 1,335,540 | 1,124,242 | 383,837 |

@@ -12,39 +12,7 @@ use crate::parser::segmented_string::SegmentedString;
 use foundation::BlinkString;
 use std::pin::Pin;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PreloadKind {
-    Image,
-    StyleSheet,
-    Script,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PreloadCandidate {
-    pub kind: PreloadKind,
-    /// Native decoded attributes, with the first duplicate winning.
-    pub attributes: Vec<(String, String)>,
-    /// Ordered direct-child <source> attributes of the current <picture>.
-    pub picture_sources: Vec<Vec<(String, String)>>,
-    /// Earlier <base href> spellings in document order. The resource owner
-    /// resolves them against the document URL, applies base-uri policy, and
-    /// chooses the first valid non-data/non-javascript URL. Keeping invalid
-    /// spellings here avoids incorrectly making an invalid first base win.
-    pub base_hrefs: Vec<String>,
-    /// Last valid meta referrer policy, normalized including legacy keywords.
-    pub referrer_policy: Option<String>,
-    /// End offset in this scanner's decoded UTF-16 input, excluding EOF.
-    pub source_utf16_end: usize,
-    pub from_insertion: bool,
-}
-
-#[derive(Debug, Default)]
-pub struct PreloadScanResult {
-    pub candidates: Vec<PreloadCandidate>,
-    pub work_pending: bool,
-    pub finished: bool,
-    pub stopped_for_csp: bool,
-}
+pub use loader_parser_base::{PreloadCandidate, PreloadKind, PreloadScanResult};
 
 /// Corresponds to HTMLPreloadScanner + TokenPreloadScanner, with request
 /// admission projected into the resource owner across the package boundary.

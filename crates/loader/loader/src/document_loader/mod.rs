@@ -6,9 +6,7 @@
 //! crate `document_resources`; Page owns script execution, render readiness,
 //! layout and frame scheduling.
 
-pub use loader_document::{
-    default_document_loader_engine, document_loader_with_parser, DocumentLoader,
-};
+pub use loader_document::{document_loader_with_parser, DocumentLoader};
 pub use loader_document_base::{
     document_load_timing, DocumentLoadBudget, DocumentLoadProgress, DocumentLoadTiming,
     DocumentLoaderNavigationState, DocumentLoaderStatus, DocumentParserDriver, HistoryCommitType,
@@ -17,6 +15,17 @@ pub use loader_document_base::{
     SameDocumentNavigationType, StaticDocumentCommit, StaticDocumentWindowChoice,
     StaticDocumentWindowDisposition, StaticDocumentWindowReuseFacts, UserNavigationInvolvement,
 };
+
+/// Frame assembly selects the built-in HTML and optional XML parser once.
+/// The implementation receives the same explicit parser argument as an embedder.
+pub fn default_document_loader_engine(
+    resources: std::rc::Rc<dyn loader_fetch::IResourceFetchEngine>,
+) -> Box<dyn IDocumentLoaderEngine> {
+    document_loader_with_parser(
+        resources,
+        std::rc::Rc::new(html_parser::document_parser::DocumentParserEngine::default()),
+    )
+}
 
 mod import_map;
 mod resource_loader;
@@ -43,10 +52,10 @@ pub fn ResolveModuleReference(base: &[u8], reference: &[u8]) -> Vec<u8> {
 fn standalone(
     loader: std::rc::Rc<std::cell::RefCell<dyn loader_network::URLLoader>>,
 ) -> DocumentLoader {
-    DocumentLoader::WithResourceEngine(crate::fetch::resource_fetch_engine_with_transport(
-        loader,
-        String::new(),
-    ))
+    DocumentLoader::WithParserEngine(
+        crate::fetch::resource_fetch_engine_with_transport(loader, String::new()),
+        std::rc::Rc::new(html_parser::document_parser::DocumentParserEngine::default()),
+    )
 }
 
 #[cfg(test)]

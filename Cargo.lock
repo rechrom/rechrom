@@ -1740,6 +1740,7 @@ dependencies = [
  "dom_values",
  "foundation",
  "layout",
+ "loader_parser_base",
  "memory_allocator",
  "xml",
 ]
@@ -3196,10 +3197,10 @@ version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "dom",
- "html_parser",
  "loader_document_base",
  "loader_fetch",
  "loader_network",
+ "loader_parser_base",
  "navigation_history",
  "url",
 ]
@@ -3212,9 +3213,9 @@ dependencies = [
  "fileapi",
  "foundation",
  "getrandom 0.4.3",
- "html_parser",
  "loader_fetch",
  "loader_network",
+ "loader_parser_base",
  "navigation_history",
  "url",
  "weborigin",
@@ -3274,6 +3275,13 @@ dependencies = [
  "url",
  "weborigin",
  "webpki-roots",
+]
+
+[[package]]
+name = "loader_parser_base"
+version = "0.0.1"
+dependencies = [
+ "dom",
 ]
 
 [[package]]

@@ -88,10 +88,9 @@ impl DocumentParserDriver for ObservedDocument {
     fn RunParserTask(
         &mut self,
         document: &mut Document,
-        host: &mut dyn HTMLParserHost,
         task: &mut dyn FnMut(&mut DocumentParser<'_, '_>) -> io::Result<()>,
     ) -> io::Result<()> {
-        self.inner.RunParserTask(document, host, task)
+        self.inner.RunParserTask(document, task)
     }
 }
 

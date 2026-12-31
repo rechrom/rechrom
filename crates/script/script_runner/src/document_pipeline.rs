@@ -279,7 +279,6 @@ fn PumpHTML(
     if progress.parser.status == html_parser::html_parser::HTMLParserStatus::kWaitingForScript {
         loader.RunParserTask(
             document.borrow_mut().GetDocumentMut(),
-            &mut host,
             &mut |parser| {
                 parser.ResumeAfterScript();
                 Ok(())

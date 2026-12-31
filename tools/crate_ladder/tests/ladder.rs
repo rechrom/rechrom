@@ -273,23 +273,16 @@ const ENGINES: &[Engine] = &[
         uses: &[],
     },
     Engine {
-        // Standalone fragment and SVG parsing also serve callers outside
-        // Loader. DocumentLoader can consume this lower facade, never the reverse.
-        name: "Loader parsing",
-        pipeline: false,
-        facades: &["html_parser"],
-        internals: &[],
-        uses: &["dom"],
-    },
-    Engine {
         name: "Loader",
         pipeline: false,
-        facades: &["loader"],
+        // Fragment and SVG parsing are public even for standalone callers.
+        facades: &["loader", "html_parser"],
         internals: &[
+            "loader_parser_base",
             "loader_engine", "loader_document", "loader_document_base",
             "loader_fetch", "loader_network", "loader_decode_base", "loader_decode",
         ],
-        uses: &["dom", "html_parser"],
+        uses: &["dom"],
     },
     Engine {
         name: "interaction",
@@ -3146,6 +3139,7 @@ fn loader_three_doors() {
         ("loading/loader_document", "loader_document"),
         ("loading/loader_engine", "loader_engine"),
         ("html_parser", "html_parser"),
+        ("parsing/loader_parser_base", "loader_parser_base"),
         ("image_decoders", "image_decoders"),
         ("loader_fetch", "loader_fetch"),
         ("loader_network", "loader_network"),
@@ -3173,12 +3167,13 @@ fn loader_three_doors() {
             let allowed = if inside {
                 match from.as_str() {
                     "loader" => true,
+                    "html_parser" => to == "loader_parser_base",
                     "loader_engine" => matches!(to.as_str(),
                         "loader_document_base" | "loader_fetch" | "loader_network"),
                     "loader_document" => matches!(to.as_str(),
-                        "loader_document_base" | "html_parser" | "loader_fetch" | "loader_network"),
+                        "loader_document_base" | "loader_parser_base" | "loader_fetch" | "loader_network"),
                     "loader_document_base" => matches!(to.as_str(),
-                        "html_parser" | "loader_fetch" | "loader_network"),
+                        "loader_parser_base" | "loader_fetch" | "loader_network"),
                     "loader_fetch" => matches!(to.as_str(), "loader_decode_base" | "image_decoders" | "loader_network"),
                     "loader_decode" => matches!(to.as_str(), "loader_decode_base" | "image_decoders"),
                     "loader_decode_base" => to == "image_decoders",

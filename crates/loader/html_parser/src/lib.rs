@@ -7,7 +7,7 @@ pub use text_decoder::DecodeTextResource;
 
 pub mod diagnostic_scanner;
 pub mod html_parser;
-pub mod html_parser_host;
+pub use loader_parser_base::html_parser_host;
 pub(crate) mod html_tag_names;
 pub mod link_style;
 pub mod parser;

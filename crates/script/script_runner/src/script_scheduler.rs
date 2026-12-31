@@ -1762,7 +1762,7 @@ impl ScriptScheduler {
                 Ok::<_, io::Error>(())
             })?;
         }
-        loader.RunParserTask(arena.owner.GetDocumentMut(), &mut host, &mut |parser| {
+        loader.RunParserTask(arena.owner.GetDocumentMut(), &mut |parser| {
             // Reserve executable parser scripts before async JS can mutate the
             // waiting element. Unsupported script types remain unstarted.
             if let Some(script)=progress.parser.script {
@@ -2290,7 +2290,7 @@ impl ParserResourceDiscovery {
         }
         if progress.parser.status == HTMLParserStatus::kWaitingForScript {
             let mut owner = document.borrow_mut();
-            loader.RunParserTask(owner.GetDocumentMut(), &mut host, &mut |parser| {
+            loader.RunParserTask(owner.GetDocumentMut(), &mut |parser| {
                 self.HandleParserScript(parser, progress.parser.script, client);
                 parser.ResumeAfterScript();
                 Ok(())

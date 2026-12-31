@@ -19,7 +19,7 @@ pub use navigation::{
 };
 pub use referrer::{HistoryReferrerPolicy, LoaderReferrerPolicy};
 
-use html_parser::html_parser::HTMLParserResult;
+use loader_parser_base::HTMLParserResult;
 
 /// Original DocumentLoader::InitialScrollState (document_loader.h:337-345).
 /// Page retains only an alias to this loader-owned state for synchronous edits.

@@ -1,6 +1,6 @@
 //! Opt-in measurement only. Holds main-response bytes while the authoritative
 //! parser is paused; it never creates requests, DOM nodes, or load blockers.
-use html_parser::diagnostic_scanner::DiagnosticHTMLScanner;
+use loader_parser_base::DiagnosticScanner;
 use std::{collections::VecDeque, io};
 use loader_network::{URLLoadEvent, URLStreamOperation};
 
@@ -8,7 +8,7 @@ const LIMIT: usize = 1024 * 1024;
 const TURN: usize = 16 * 1024;
 type Pending = Result<URLLoadEvent, (io::ErrorKind, String)>;
 pub(crate) struct DiagnosticReadAhead {
-    scanner: Option<DiagnosticHTMLScanner>,
+    scanner: Option<Box<dyn DiagnosticScanner>>,
     queue: VecDeque<Pending>,
     queued_bytes: usize,
     ahead_total: usize,
@@ -20,9 +20,9 @@ pub(crate) struct DiagnosticReadAhead {
     pub(crate) appended: usize,
 }
 impl DiagnosticReadAhead {
-    pub(crate) fn new(encoding: &str, scripting: bool) -> io::Result<Self> {
-        Ok(Self {
-            scanner: Some(DiagnosticHTMLScanner::new(encoding, scripting)?),
+    pub(crate) fn new(scanner: Box<dyn DiagnosticScanner>) -> Self {
+        Self {
+            scanner: Some(scanner),
             queue: VecDeque::new(),
             queued_bytes: 0,
             ahead_total: 0,
@@ -32,7 +32,7 @@ impl DiagnosticReadAhead {
             dropped_observations: 0,
             pumped: 0,
             appended: 0,
-        })
+        }
     }
     pub(crate) fn cancel_scan(&mut self, reason: u8) {
         self.pending_scan = false;
@@ -209,7 +209,20 @@ mod tests {
     }
     #[test]
     fn ahead_error_is_held_until_authoritative_demand() {
-        let mut diagnostic = DiagnosticReadAhead::new("utf-8", true).unwrap();
+        use loader_parser_base::DiagnosticScanResult;
+        struct Scanner;
+        impl DiagnosticScanner for Scanner {
+            fn AppendBytes(&mut self, _: &[u8]) -> io::Result<()> {
+                unreachable!("the stream failed before delivering any bytes")
+            }
+            fn FinishBytes(&mut self) -> io::Result<()> {
+                unreachable!("a failed stream must not signal EOF")
+            }
+            fn Scan(&mut self, _: usize) -> DiagnosticScanResult {
+                DiagnosticScanResult::default()
+            }
+        }
+        let mut diagnostic = DiagnosticReadAhead::new(Box::new(Scanner));
         diagnostic.read_ahead(&mut FailedStream);
         assert!(diagnostic.terminal);
         assert!(diagnostic.scanner.is_some());

@@ -19,34 +19,7 @@ const MAX_INPUT_BYTES: usize = 1024 * 1024;
 const MAX_APPEND_BYTES: usize = 16 * 1024;
 const MAX_SRC_BYTES: usize = 2048;
 
-/// An image spelling observed in source, never permission to fetch it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DiagnosticCandidate {
-    /// Native-tokenizer attribute value, including entity decoding, without
-    /// trimming or URL resolution. Values over 2048 UTF-8 bytes are omitted.
-    pub raw_src: String,
-    /// Cumulative decoded source UTF-16 units consumed through this token.
-    /// This is neither a byte offset nor an offset in normalized token text.
-    pub consumed_utf16: usize,
-    /// Lexical base/referrer/CSP boundaries, not an accepted policy version.
-    pub policy_epoch: usize,
-    pub has_base: bool,
-    pub in_picture: bool,
-}
-
-#[derive(Debug, Default)]
-pub struct DiagnosticScanResult {
-    pub observations: Vec<DiagnosticCandidate>,
-    /// Cumulative decoded source consumption, excluding the synthetic EOF.
-    pub consumed_utf16: usize,
-    /// Cumulative source bytes fed to the decoder, including any BOM.
-    pub bytes_fed: usize,
-    /// The native tokenizer has emitted EOF, not merely received final bytes.
-    pub finished: bool,
-    /// More scanning may run without additional bytes. False after the native
-    /// tokenizer asks for more input, even if an incomplete entity remains.
-    pub work_pending: bool,
-}
+pub use loader_parser_base::{DiagnosticCandidate, DiagnosticScanResult, DiagnosticScanner};
 
 /// A separate decoder/tokenizer lifetime for a bounded diagnostic read-ahead.
 /// Errors disable this diagnostic at the caller; they must not fail a document.
@@ -68,6 +41,18 @@ struct LexicalContext {
     picture_depth: usize,
     policy_epoch: usize,
     has_base: bool,
+}
+
+impl DiagnosticScanner for DiagnosticHTMLScanner {
+    fn AppendBytes(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.AppendBytes(bytes)
+    }
+    fn FinishBytes(&mut self) -> io::Result<()> {
+        self.FinishBytes()
+    }
+    fn Scan(&mut self, token_budget: usize) -> DiagnosticScanResult {
+        self.Scan(token_budget)
+    }
 }
 
 impl DiagnosticHTMLScanner {

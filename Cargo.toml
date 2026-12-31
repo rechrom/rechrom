@@ -97,6 +97,7 @@ members = [
     "crates/base/record_log",
     "crates/base/network_transport",
     "crates/base/liburlpattern",
+    "crates/loader/parsing/loader_parser_base",
     "crates/loader/html_parser",
     "vendor/xml",
     "crates/dom/css_parser",

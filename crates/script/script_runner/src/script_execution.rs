@@ -413,7 +413,7 @@ fn AppendTextContent(tree: &Document, node: usize, output: &mut String) {
 mod tests {
     use super::*;
     use crate::dom_mutation::ApplyDOMTreeMutation;
-    use html_parser::html_parser::HTMLDocumentParser;
+    use html_parser::html_parser::HTMLDocumentParserState;
     use html_parser::{HTMLParserHost, ParserElementEvent};
     use javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime;
 
@@ -448,7 +448,7 @@ mod tests {
         let mut scripts = 0;
         {
             let mut parser =
-                HTMLDocumentParser::new(parse_owner.GetDocumentMut(), &mut parser_host);
+                HTMLDocumentParserState::new(parse_owner.GetDocumentMut(), &mut parser_host);
             parser.Append("<input id=kw><div id=target><span id=old>old</span></div><table id=table></table><template id=template>old</template><script>\
                 var field = document.getElementById('kw');\
                 if (document.getElementById('later') !== null) throw new Error('parsed too far');\
@@ -478,7 +478,7 @@ mod tests {
                 </script>");
             parser.FinishInput();
             while !parser.IsFinished() {
-                let parsed = parser.Pump(64);
+                let parsed = parser.Pump(parse_owner.GetDocumentMut(), &mut parser_host, 64);
                 if parsed.status != HTMLParserStatus::kWaitingForScript {
                     continue;
                 }
@@ -486,7 +486,7 @@ mod tests {
                     "field.setAttribute('data-external','yes'); throw new Error('external failure')",
                 );
                 let result = tasks.ExecuteClassic(
-                    &mut DocumentParser::HTML(&mut parser),
+                    &mut DocumentParser::new(&mut parser, parse_owner.GetDocumentMut()),
                     parsed.script.unwrap(),
                     external_source,
                     "page.js",

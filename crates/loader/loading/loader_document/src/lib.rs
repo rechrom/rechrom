@@ -8,5 +8,5 @@ mod document_loader;
 mod document_policy;
 mod static_body;
 
-pub use assembly::{default_document_loader_engine, document_loader_with_parser};
+pub use assembly::document_loader_with_parser;
 pub use document_loader::DocumentLoader;

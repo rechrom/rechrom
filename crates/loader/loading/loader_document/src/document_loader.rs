@@ -4,10 +4,9 @@ use loader_document_base::{
     DocumentLoadBudget, DocumentLoadProgress, DocumentLoaderNavigationState, DocumentLoaderStatus,
     InitialScrollState, StaticDocumentCommit,
 };
-use html_parser::html_parser::{HTMLParserResult, HTMLParserStatus, ParserSynchronizationPolicy};
-use html_parser::{
-    document_parser::{DocumentParser, DocumentParserEngine, IDocumentParserEngine, ScriptableDocumentParser},
-    HTMLParserHost,
+use loader_parser_base::{
+    DocumentParser, HTMLParserHost, HTMLParserResult, HTMLParserStatus, IDocumentParserEngine,
+    ParserElementEvent, ParserSynchronizationPolicy, ScriptableDocumentParser,
 };
 use loader_fetch::IResourceFetchEngine;
 use std::{io, rc::Rc, time::Duration};
@@ -78,7 +77,7 @@ impl DocumentLoader {
         // ScriptForbiddenScope: no document observers or script execution.
         struct InitialEmptyDocumentHost;
         impl HTMLParserHost for InitialEmptyDocumentHost {
-            fn HandleParserElement(&mut self, _: html_parser::ParserElementEvent<'_>) {}
+            fn HandleParserElement(&mut self, _: ParserElementEvent<'_>) {}
         }
         let mut host = InitialEmptyDocumentHost;
         self.BeginParsing(document, &mut host)?;
@@ -105,10 +104,6 @@ impl DocumentLoader {
         self.navigation_state.SetSentDidFinishLoad();
         Ok(())
     }
-    pub fn WithResourceEngine(resources: Rc<dyn IResourceFetchEngine>) -> Self {
-        Self::WithParserEngine(resources, Rc::new(DocumentParserEngine::default()))
-    }
-
     pub fn WithParserEngine(
         resources: Rc<dyn IResourceFetchEngine>,
         parser_engine: Rc<dyn IDocumentParserEngine>,
@@ -164,13 +159,6 @@ impl DocumentLoader {
     }
     /// FrameLoader.cc1508-1525; WebNavigationParams.cc98-107. Static data
     /// starts a fresh loader. No URLRequest, transport, or old parser is reused.
-    pub fn ForStaticDocumentCommit(
-        resources: Rc<dyn IResourceFetchEngine>,
-        commit: &StaticDocumentCommit,
-    ) -> Self {
-        Self::WithStaticResponse(resources, Rc::new(DocumentParserEngine::default()), commit)
-    }
-
     pub(super) fn WithStaticResponse(
         resources: Rc<dyn IResourceFetchEngine>,
         parser_engine: Rc<dyn IDocumentParserEngine>,
@@ -554,13 +542,16 @@ impl DocumentLoader {
             }
         }
         if let Some(scripting) = self.diagnostic_scripting.filter(|_| !svg) {
-            let encoding = self
-                .response
-                .as_ref()
-                .map_or("utf-8", |head| head.text_encoding.as_str());
-            self.diagnostic = Some(crate::diagnostic_read_ahead::DiagnosticReadAhead::new(
-                encoding, scripting,
-            )?);
+            // Only the selected parser knows whether it supports scanning.
+            // A parser without a scanner must not pull bytes while paused.
+            if let Some(scanning) = parser.PreloadScanner() {
+                let encoding = self.response.as_ref()
+                    .map_or("utf-8", |head| head.text_encoding.as_str());
+                self.diagnostic = match scanning.CreateDiagnosticScanner(encoding, scripting) {
+                    Ok(scanner) => scanner.map(crate::diagnostic_read_ahead::DiagnosticReadAhead::new),
+                    Err(error) => return self.Fail(error),
+                };
+            }
         }
         self.parser = Some(parser);
         self.status = DocumentLoaderStatus::kParsing;
@@ -820,7 +811,6 @@ impl DocumentLoader {
     pub fn RunParserTask(
         &mut self,
         document: &mut Document,
-        host: &mut dyn HTMLParserHost,
         task: &mut dyn FnMut(&mut DocumentParser<'_, '_>) -> io::Result<()>,
     ) -> io::Result<()> {
         // EOF has been parsed, but deferred scripts may still need scoped access.
@@ -834,7 +824,7 @@ impl DocumentLoader {
             .diagnostic
             .as_ref()
             .map(|_| parser.BufferedInputCharacters());
-        let result = parser.RunParserTask(document, host, task);
+        let result = task(&mut DocumentParser::new(parser.as_mut(), document));
         if was_paused
             && input_before.is_some_and(|before| {
                 !parser.IsPaused() || parser.BufferedInputCharacters() != before

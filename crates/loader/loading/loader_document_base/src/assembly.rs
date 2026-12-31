@@ -5,9 +5,9 @@ use super::{
     StaticDocumentCommit,
 };
 use dom::{document_policy::DocumentPolicyFeatureState, Document};
-use html_parser::{document_parser::DocumentParser, HTMLParserHost};
 use loader_fetch::IResourceFetchEngine;
 use loader_network::{URLRequest, URLResponseHead, URLWakeCallback};
+use loader_parser_base::{DocumentParser, HTMLParserHost};
 use std::{io, rc::Rc};
 
 /// The parser side lent to ScriptHost. Script can feed supplied input and
@@ -35,7 +35,6 @@ pub trait DocumentParserDriver {
     fn RunParserTask(
         &mut self,
         document: &mut Document,
-        host: &mut dyn HTMLParserHost,
         task: &mut dyn FnMut(&mut DocumentParser<'_, '_>) -> io::Result<()>,
     ) -> io::Result<()>;
 }

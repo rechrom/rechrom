@@ -112,54 +112,9 @@ impl ParserPreloadScanning {
     }
 }
 
-// cpp: html/html_parser.h:17-22
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[repr(u8)]
-pub enum HTMLParserStatus {
-    /// Available input is exhausted; Append may supply the next decoded chunk.
-    #[default]
-    kNeedMoreInput,
-    /// Token budget is exhausted; schedule another turn rather than looping.
-    kYielded,
-    /// Keep the insertion point paused until the caller executes the script.
-    kWaitingForScript,
-    /// EOF has been processed. This does not imply DOMContentLoaded or load.
-    kFinished,
-}
-
-// cpp: html/html_parser.h:24-29
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct HTMLSourcePosition {
-    pub line: u32,
-    pub column: u32,
-}
-impl Default for HTMLSourcePosition {
-    fn default() -> Self {
-        Self { line: 1, column: 1 }
-    }
-}
-
-// cpp: html/html_parser.h:31-36
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ParserScript {
-    pub node_id: u64,
-    pub start_position: HTMLSourcePosition,
-}
-
-// cpp: html/html_parser.h:38-41
-/// ParserSynchronizationPolicy, parser_synchronization_policy.h:12-15;
-/// document_loader.cc3519-3523; html_document_parser.cc754-763.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ParserSynchronizationPolicy {
-    AllowDeferredParsing,
-    ForceSynchronousParsing,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct HTMLParserResult {
-    pub status: HTMLParserStatus,
-    pub script: Option<ParserScript>,
-}
+pub use loader_parser_base::{
+    HTMLParserResult, HTMLParserStatus, HTMLSourcePosition, ParserScript, ParserSynchronizationPolicy,
+};
 
 // cpp: html/html_parser.cc:23-29
 fn IsHTMLWhitespace(text: &str) -> bool {

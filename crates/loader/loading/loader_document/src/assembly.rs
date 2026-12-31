@@ -3,23 +3,14 @@
 //! Blink document_loader.cc:1694-1712, 2018-2060, 2189-2215, 3439-3528.
 use crate::DocumentLoader;
 use dom::{document_policy::DocumentPolicyFeatureState, Document};
-use html_parser::{
-    document_parser::{DocumentParser, IDocumentParserEngine},
-    HTMLParserHost,
-};
 use loader_document_base::{
     DocumentLoadBudget, DocumentLoadProgress, DocumentLoaderNavigationState, DocumentLoaderStatus,
     DocumentParserDriver, IDocumentLoaderEngine, StaticDocumentCommit,
 };
 use loader_fetch::IResourceFetchEngine;
 use loader_network::{URLRequest, URLResponseHead, URLWakeCallback};
+use loader_parser_base::{DocumentParser, HTMLParserHost, IDocumentParserEngine};
 use std::{io, rc::Rc};
-
-pub fn default_document_loader_engine(
-    resources: Rc<dyn IResourceFetchEngine>,
-) -> Box<dyn IDocumentLoaderEngine> {
-    Box::new(DocumentLoader::WithResourceEngine(resources))
-}
 
 /// Keep the selected parser engine for this frame. A committed document
 /// gets its own parser after headers, origin and document policy are known.
@@ -64,10 +55,9 @@ impl DocumentParserDriver for DocumentLoader {
     fn RunParserTask(
         &mut self,
         document: &mut Document,
-        host: &mut dyn HTMLParserHost,
         task: &mut dyn FnMut(&mut DocumentParser<'_, '_>) -> io::Result<()>,
     ) -> io::Result<()> {
-        DocumentLoader::RunParserTask(self, document, host, task)
+        DocumentLoader::RunParserTask(self, document, task)
     }
 }
 
