@@ -524,17 +524,18 @@ impl DocumentStyleEngine {
                             attributes: Some(&resolver_attributes),
                         };
                         let resolver_images = crate::resolver::element_style_resources::ElementStyleResources::new(document, index);
-                        let container_runtime = crate::container_query_evaluator::ContainerQueryEvaluator {
-                                document,
-                                media,
-                                states: &self.container_states,
-                snapped_dependencies: None,
-                                stored_custom: &self.custom_properties,
-                                current_styles: Some(&computed_style),
-                                current_custom: Some(&custom_properties),
-                                environment: environment_variables,
-                                registered: Some(&self.property_registry),
-                            };
+                        let container_runtime = ContainerQueryEvaluator {
+                            engine: self.container_query.as_ref(),
+                            document,
+                            media,
+                            states: &self.container_states,
+                            snapped_dependencies: None,
+                            stored_custom: &self.custom_properties,
+                            current_styles: Some(&computed_style),
+                            current_custom: Some(&custom_properties),
+                            environment: environment_variables,
+                            registered: Some(&self.property_registry),
+                        };
                         let mut collaborators = crate::resolver::style_resolver::StyleResolverInputs::ordinary(root_font);
                         let selector_backend = self
                             .selectors

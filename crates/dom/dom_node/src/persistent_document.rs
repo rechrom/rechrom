@@ -149,7 +149,7 @@ pub use overscroll_area_tracker::{
 use overscroll_area_tracker::{ElementOverscrollData, OverscrollDocumentData};
 
 mod form_control_state;
-pub use form_control_state::{DOMFormControlClass, DOMSelectCollection};
+pub use form_control_state::{DOMButtonType, DOMFormControlClass, DOMSelectCollection};
 
 mod focus_navigation;
 mod fragment_anchor;
@@ -696,7 +696,7 @@ pub struct DOMNode {
     // Node::SetHasCustomStyleCallbacks (node.h:1356-1358).
     has_custom_style_callbacks: bool,
     is_in_canvas_subtree: bool,
-    // HTMLOptionElement/HTMLOptGroupElement::owner_select_; updated before
+    // Owner select for option, optgroup and hr, updated before
     // post-insertion callbacks by the existing ContainerNode lifecycle walk.
     select_owner: Option<usize>,
     edit_context: Option<Rc<dyn dom_values::focus::ElementEditContextFocus>>,
@@ -1898,7 +1898,6 @@ pub struct PersistentDocument {
     // borrow (text_control_element.cc CacheSelection).
     text_control_selections: RefCell<TrustedIdMap<u64, crate::text_control_selection::TextControlSelection>>,
     should_update_selection_after_layout: bool,
-    scheduled_selectionchange_targets: TrustedIdentityHashSet<u64>,
     // CharacterData retains exact code units on the same canonical DOM node.
     // The existing DOMNode::data is the scalar rendering/parser projection.
     character_data_utf16: HashMap<u64, CharacterData, TrustedIdentityBuildHasher, MemoryAllocator>,
@@ -2186,7 +2185,6 @@ impl PersistentDocument {
             text_control_runtime: Default::default(),
             text_control_selections: RefCell::default(),
             should_update_selection_after_layout: false,
-            scheduled_selectionchange_targets: Default::default(),
             character_data_utf16: HashMap::with_hasher_in(Default::default(), allocator.clone()),
             text_control_last_change_was_user_edit: Default::default(),
             control_autofill_state: Default::default(),
@@ -3334,7 +3332,7 @@ impl PersistentDocument {
                         .is_some_and(|group| self.IsDisabledFormControl(group))
             }
             DOMNodeClass::HTMLOptGroupElement => self.HasBooleanHTMLAttribute(element, "disabled"),
-            DOMNodeClass::HTMLButtonElement
+            DOMNodeClass::HTMLButtonElement(_)
             | DOMNodeClass::HTMLInputElement
             | DOMNodeClass::MediaControlInput { .. }
             | DOMNodeClass::HTMLSelectElement(_)
@@ -3478,6 +3476,9 @@ impl PersistentDocument {
             },
         );
         let mut class = DOMNodeClass::Allocate(node_type, namespace, &name);
+        if let DOMNodeClass::HTMLButtonElement(kind) = &mut class {
+            *kind = DOMButtonType::FromAttributes(&attributes);
+        }
         if let Some(relations) = class.AnchorLinkRelationsMut() {
             *relations = dom_values::anchor_element_utils::ParseRelAttribute(
                 attributes
@@ -5048,19 +5049,30 @@ impl PersistentDocument {
     pub fn TextControlInnerEditorValue(&self, element: usize) -> String {
         String::from_utf16_lossy(&self.TextControlInnerEditorValueUTF16(element))
     }
-    pub fn TextControlInnerEditorValueUTF16(&self, element: usize) -> Rc<[u16]> {
-        let Some(editor) = self.TextControlInnerEditorElement(element) else {
-            return Rc::from([]);
-        };
-        let mut value = Vec::new();
-        for &child in &self.arena[editor].children {
+    /// TextControlElement::InnerEditorValue. Serialization and selection
+    /// offsets count exactly the same borrowed runs, including real breaks.
+    fn TextControlInnerEditorRuns(&self, element: usize) -> impl Iterator<Item = &[u16]> {
+        let children = self.TextControlInnerEditorElement(element)
+            .map_or(&[][..], |editor| self.arena[editor].children.as_slice());
+        children.iter().filter_map(move |&child| {
             if self.arena[child].node_type == DOMNodeType::kText {
-                value.extend_from_slice(&self.CharacterDataUTF16(child));
+                Some(self.CharacterDataUTF16Slice(child))
             } else if self.arena[child].IsHTMLElement("br")
                 && !self.TextControlIsPlaceholderBreak(child)
             {
-                value.push(b'\n' as u16);
+                Some(&[b'\n' as u16][..])
+            } else {
+                None
             }
+        })
+    }
+    pub fn TextControlInnerEditorLength(&self, element: usize) -> usize {
+        self.TextControlInnerEditorRuns(element).map(<[u16]>::len).sum()
+    }
+    pub fn TextControlInnerEditorValueUTF16(&self, element: usize) -> Rc<[u16]> {
+        let mut value = Vec::new();
+        for run in self.TextControlInnerEditorRuns(element) {
+            value.extend_from_slice(run);
         }
         value.into()
     }
@@ -5084,7 +5096,7 @@ impl PersistentDocument {
         let editor = self.TextControlInnerEditorElement(element)?;
         for (index, &child) in self.arena[editor].children.iter().enumerate() {
             if self.arena[child].node_type == DOMNodeType::kText {
-                let length = self.CharacterDataUTF16(child).len();
+                let length = self.CharacterDataUTF16Slice(child).len();
                 if offset <= length {
                     return Some(crate::range::DOMBoundaryPoint {
                         node_id: self.arena[child].id,
@@ -8152,6 +8164,8 @@ impl PersistentDocument {
             self.arena[element].attributes.push(attribute);
             self.arena[element].attribute_utf16.push(utf16_attribute);
         }
+        let button_type_changed = lifecycle_change.namespace.is_empty()
+            && self.arena[element].ParseButtonAttribute(&lifecycle_change.name, true);
         let lifecycle_change_is_input_type = lifecycle_change.namespace.is_empty()
             && lifecycle_change.name == "type"
             && self.arena[element].IsHTMLElement("input");
@@ -8283,7 +8297,7 @@ impl PersistentDocument {
         if datalist_id_changed {
             self.InvalidateDatalistInputs();
         }
-        if default_button_may_change {
+        if default_button_may_change || button_type_changed {
             self.InvalidateDefaultPseudoCandidates();
         }
         if radio_group_may_change
@@ -8619,6 +8633,8 @@ impl PersistentDocument {
         {
             self.SetDisplayLockHiddenUntilFound(element, false);
         }
+        let button_type_changed = lifecycle_change.namespace.is_empty()
+            && self.arena[element].ParseButtonAttribute(&lifecycle_change.name, false);
         let lifecycle_change_is_input_type = lifecycle_change.namespace.is_empty()
             && lifecycle_change.name == "type"
             && self.arena[element].IsHTMLElement("input");
@@ -8733,7 +8749,7 @@ impl PersistentDocument {
         {
             self.MarkStyleElementTextDirty(element);
         }
-        if default_button_may_change {
+        if default_button_may_change || button_type_changed {
             self.InvalidateDefaultPseudoCandidates();
         }
         if self.arena[element].IsElement("option", DOMNamespace::kHTML) {
@@ -9710,18 +9726,7 @@ impl PersistentDocument {
                 Some(DOMInputType::kSubmit | DOMInputType::kImage)
             );
         }
-        if !self.arena[element].IsElement("button", DOMNamespace::kHTML) {
-            return false;
-        }
-        let is_submit = !self.arena[element]
-            .FindAttribute("type")
-            .is_some_and(|attribute| {
-                matches!(
-                    attribute.value.to_ascii_lowercase().as_str(),
-                    "button" | "reset"
-                )
-            });
-        if !is_submit {
+        if self.arena[element].ButtonType() != Some(DOMButtonType::kSubmit) {
             return false;
         }
         // A customizable-select's slotted button is not a form submit button.
@@ -10267,12 +10272,6 @@ impl PersistentDocument {
             self.VisitOptions(child, first, selected);
         }
     }
-    pub fn MarkSelectionchangeEventScheduled(&mut self, target: u64) -> bool {
-        self.scheduled_selectionchange_targets.insert(target)
-    }
-    pub fn ClearScheduledSelectionchangeEvent(&mut self, target: u64) {
-        self.scheduled_selectionchange_targets.remove(&target);
-    }
     pub fn ShouldUpdateSelectionAfterLayout(&self) -> bool {
         self.should_update_selection_after_layout
     }
@@ -10361,14 +10360,9 @@ impl PersistentDocument {
         // output.h:51. Output's IDL override is always false.
         let class_supports =
             match class {
-                Some(DOMFormControlClass::Button) => self.arena[node]
-                    .FindAttribute("type")
-                    .is_none_or(|attribute| {
-                        !matches!(
-                            attribute.value.to_ascii_lowercase().as_str(),
-                            "button" | "reset"
-                        )
-                    }),
+                Some(DOMFormControlClass::Button) => {
+                    self.arena[node].ButtonType() == Some(DOMButtonType::kSubmit)
+                }
                 Some(DOMFormControlClass::Fieldset | DOMFormControlClass::Output) => false,
                 Some(_) => true,
                 None => self.ElementInternalsTargetIsFormAssociated(node),
@@ -10988,7 +10982,7 @@ impl PersistentDocument {
             // selection to its end, through SetSelectionRange when focused and
             // CacheSelectionInResponseToSetValue otherwise.
             if self.TextControlInnerEditorElement(node).is_some() {
-                let end = self.TextControlInnerEditorValueUTF16(node).len();
+                let end = self.TextControlInnerEditorLength(node);
                 self.SetTextControlCachedSelection(
                     self.arena[node].id,
                     crate::text_control_selection::TextControlSelection {

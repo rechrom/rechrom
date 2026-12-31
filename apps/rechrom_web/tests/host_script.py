@@ -31,6 +31,24 @@ if (this !== window || window !== globalThis || self !== window ||
     button !== document.getElementById('guest') || !(button instanceof HTMLButtonElement) || button.ownerDocument !== document ||
     button.style !== button.style) throw new Error('wrong window or wrapper');
 
+// A library can temporarily replace globalThis while installing its
+// exports. Generated bindings still belong to the original Window.
+const savedGlobal = Object.getOwnPropertyDescriptor(window, 'globalThis');
+let windowCalls = 0;
+function onProbe(event) {
+  if (this === window && event.currentTarget === window) ++windowCalls;
+}
+function removedProbe() { windowCalls += 10; }
+try {
+  window.globalThis = {};
+  window.addEventListener('click', onProbe, true);
+  window.addEventListener('click', removedProbe, true);
+  delete window.globalThis;
+  window.removeEventListener('click', removedProbe, true);
+} finally {
+  Object.defineProperty(window, 'globalThis', savedGlobal);
+}
+
 function removed() { calls += 10; }
 button.addEventListener('click', removed);
 button.removeEventListener('click', removed);
@@ -38,15 +56,23 @@ button.addEventListener('click', async function (e) {
   if (e.target !== this || e.currentTarget !== button || this !== button ||
       !(e instanceof MouseEvent) || e.type !== 'click') throw new Error('wrong event');
   const n = ++calls;
+  if (windowCalls !== n) throw new Error('wrong window event receiver');
   await Promise.resolve();
   button.textContent = 'click ' + n;
   paint(n === 1 ? '#51449c' : '#934816');
 });
-Promise.resolve().then(() => order.push(1));
+// Synchronous dispatch re-enters the Wasm host from a JS stack. A
+// checkpoint here would suspend JS frames or run the promise too early.
+window.addEventListener('probe', () => {
+  order.push(0);
+  Promise.resolve().then(() => order.push(1));
+});
+window.dispatchEvent(new Event('probe'));
+if (order.join() !== '0') throw new Error('nested microtask checkpoint');
 queueMicrotask(() => order.push(2));
 (async () => { await 0; order.push(3); })();
 setTimeout(() => requestAnimationFrame(() => {
-  if (order.join() !== '1,2,3') throw new Error('microtask order ' + order);
+  if (order.join() !== '0,1,2,3') throw new Error('microtask order ' + order);
   paint('#173a30');
 }), 1);
 </script>"""

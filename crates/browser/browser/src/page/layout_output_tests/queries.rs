@@ -34,59 +34,113 @@ fn params() -> IntersectionObserverParams {
     }
 }
 
+use layout::queries::selection::{SelectionMutation, SelectionStyleAndPaintInvalidation};
+use layout::registry::{ILayoutSelectionEngine, LayoutSelectionEngine};
+
+#[derive(Default)]
+struct SelectionProbe {
+    invalidations: std::sync::Mutex<Vec<u64>>,
+}
+impl ILayoutSelectionEngine for SelectionProbe {
+    fn Apply(&self, pass: LayoutWrite<'_>, mutation: SelectionMutation<'_>) -> bool {
+        if let SelectionMutation::InvalidateTextOverflowLayoutForNode { node_id } = &mutation {
+            self.invalidations.lock().unwrap().push(*node_id);
+        }
+        LayoutSelectionEngine.Apply(pass, mutation)
+    }
+    fn SelectionTextOverflowOwnerIdentity(&self, pass: LayoutRead<'_>, id: u64) -> Option<usize> {
+        LayoutSelectionEngine.SelectionTextOverflowOwnerIdentity(pass, id)
+    }
+    fn InvalidateStyleAndPaintForSelection(
+        &self,
+        pass: LayoutWrite<'_>,
+    ) -> SelectionStyleAndPaintInvalidation {
+        LayoutSelectionEngine.InvalidateStyleAndPaintForSelection(pass)
+    }
+    fn SetContainsSelectionFocusByIdentity(
+        &self,
+        pass: LayoutWrite<'_>,
+        owner: usize,
+        focus: bool,
+    ) -> Option<u64> {
+        LayoutSelectionEngine.SetContainsSelectionFocusByIdentity(pass, owner, focus)
+    }
+    fn AbsoluteLayoutSelectionBounds(&self, pass: LayoutRead<'_>) -> gfx::Rect {
+        LayoutSelectionEngine.AbsoluteLayoutSelectionBounds(pass)
+    }
+    fn TextControlValueWithHardLineBreaks(
+        &self,
+        pass: LayoutRead<'_>,
+        id: u64,
+    ) -> Option<Rc<[u16]>> {
+        assert!(pass.Geometry().is_some());
+        Some(Rc::from([id as u16]))
+    }
+}
+
+#[test]
+fn selection_defers_text_overflow_layout_until_the_document_task() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let probe = Arc::new(SelectionProbe::default());
+        let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
+            selection: Some(probe.clone()),
+            ..Default::default()
+        });
+        let mut rendering = PageRendering::default_in(
+            &context.memory_allocator,
+            context.options.fonts.render,
+            Some(crate::InteractionComponents::default().into()),
+        );
+        rendering.initial.layout =
+            Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
+        let config = PageConfig::new(&context, 320., 200., rendering);
+        let mut page = Page::new(config).unwrap();
+        crate::test_thread::InstallInteractionTextSettings(&mut page);
+        page.ParseDocumentSource(
+            "<!doctype html><div contenteditable id='edit' style='width:30px;overflow:hidden;\
+             text-overflow:ellipsis;white-space:nowrap'>long editable text</div>",
+        )
+        .unwrap();
+        page.RunTask().unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+
+        let mut heap = foundation::LayoutHeapScope::new();
+        heap.DeferCollection();
+        let frame = page.state.RootInteraction().unwrap();
+        let block = id(&page.state, "edit");
+        let node_id = {
+            let doc = page.MainDocument();
+            let owner = doc.engines.document.borrow();
+            let document = owner.GetDocument();
+            let index = document.FindNodeById(block).unwrap();
+            document.Node(document.Node(index).Children()[0]).Id()
+        };
+        let point = dom::DOMBoundaryPoint { node_id, offset: 1 };
+        let caret = dom::DOMStaticRange {
+            start: point,
+            end: point,
+        };
+        for range in [Some(caret), None] {
+            assert!(frame.SetDOMSelectionFromRange(range));
+            assert!(probe.invalidations.lock().unwrap().is_empty());
+            page.RunTask().unwrap();
+            let mut invalidations = probe.invalidations.lock().unwrap();
+            assert_eq!(invalidations.as_slice(), &[block]);
+            invalidations.clear();
+        }
+    });
+}
+
 #[test]
 fn resident_queries_and_published_geometry_use_the_same_optional_engines() {
-    use layout::queries::selection::{SelectionMutation, SelectionStyleAndPaintInvalidation};
-    use layout::registry::{
-        ILayoutSelectionEngine, LayoutRead, LayoutSelectionEngine, LayoutWrite,
-    };
-
-    struct SelectionProbe;
-    impl ILayoutSelectionEngine for SelectionProbe {
-        fn Apply(&self, pass: LayoutWrite<'_>, mutation: SelectionMutation<'_>) -> bool {
-            LayoutSelectionEngine.Apply(pass, mutation)
-        }
-        fn SelectionTextOverflowOwnerIdentity(
-            &self,
-            pass: LayoutRead<'_>,
-            id: u64,
-        ) -> Option<usize> {
-            LayoutSelectionEngine.SelectionTextOverflowOwnerIdentity(pass, id)
-        }
-        fn InvalidateStyleAndPaintForSelection(
-            &self,
-            pass: LayoutWrite<'_>,
-        ) -> SelectionStyleAndPaintInvalidation {
-            LayoutSelectionEngine.InvalidateStyleAndPaintForSelection(pass)
-        }
-        fn SetContainsSelectionFocusByIdentity(
-            &self,
-            pass: LayoutWrite<'_>,
-            owner: usize,
-            focus: bool,
-        ) -> Option<u64> {
-            LayoutSelectionEngine.SetContainsSelectionFocusByIdentity(pass, owner, focus)
-        }
-        fn AbsoluteLayoutSelectionBounds(&self, pass: LayoutRead<'_>) -> gfx::Rect {
-            LayoutSelectionEngine.AbsoluteLayoutSelectionBounds(pass)
-        }
-        fn TextControlValueWithHardLineBreaks(
-            &self,
-            pass: LayoutRead<'_>,
-            id: u64,
-        ) -> Option<Rc<[u16]>> {
-            assert!(pass.Geometry().is_some());
-            Some(Rc::from([id as u16]))
-        }
-    }
-
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
         let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
             scroll: None,
             pointer: None,
             intersection: None,
-            selection: Some(Arc::new(SelectionProbe)),
+            selection: Some(Arc::new(SelectionProbe::default())),
             ..Default::default()
         });
         let mut rendering = styled_engines();

@@ -1,0 +1,27 @@
+[package]
+name = "layerize_commit"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+# The boundary-6 commit vocabulary: the ProxyMain <-> ProxyImpl messages and
+# task queues, the ProtectedCommitLease, the ProxyMain state behind the
+# LayerTreeHost's cc::Proxy, and the re-exports of the main cc layer tree,
+# CommitState, property trees and AnimationHost (`layerize_layer_tree`, below
+# it) that LayerTreeHostImpl::FinishCommit names. The compositor depends on
+# this package only. It names cc shared roots, value crates and the layer
+# tree, never Blink (`paint`, `layerize_compositing`) or the facade
+# (guard: ../tests/layerize_boundary.rs).
+[dependencies]
+# cc/layers, the main LayerTreeHost, CommitState, property trees,
+# AnimationHost (cc/trees/proxy_main.h includes layer_tree_host.h).
+layerize_layer_tree = { path = "../layerize_layer_tree" }
+# cc shared values (BeginFrameArgs, CommitEarlyOutReason).
+compositor_values = { path = "../../../compositor/compositor_values" }
+# components/viz/common values carried by the proxy messages.
+viz_common = { path = "../../../viz/viz_common" }
+scroll_animation = { path = "../../../compositor/scroll_animation" }
+
+[dev-dependencies]
+# Untranslated style symbols the test binary links (as style_parser tests).
+layout_base = { path = "../../../layout/layout_base", features = ["translation_in_progress"] }

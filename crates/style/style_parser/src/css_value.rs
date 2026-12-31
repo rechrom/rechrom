@@ -250,7 +250,7 @@ pub enum CSSValuePayload {
     kScrollClass(crate::css_values::UnavailableCSSValue),
     kViewClass(crate::css_values::UnavailableCSSValue),
     kRatioClass(crate::css_values::CSSRatioValue),
-    kRelativeColorClass(crate::css_values::UnavailableCSSValue),
+    kRelativeColorClass(crate::css_values::CSSRelativeColorValue),
     kBasicShapeCircleClass(value_slot!(BasicShape, crate::css_basic_shape_values::CSSBasicShapeCircleValue)),
     kBasicShapeEllipseClass(value_slot!(BasicShape, crate::css_basic_shape_values::CSSBasicShapeEllipseValue)),
     kBasicShapePolygonClass(value_slot!(BasicShape, crate::css_basic_shape_values::CSSBasicShapePolygonValue)),

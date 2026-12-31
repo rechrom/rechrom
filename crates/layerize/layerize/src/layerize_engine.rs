@@ -5,10 +5,7 @@
 //! deferral state on the main thread (local_frame_view.cc:3253,3348;
 //! layer_tree_host.h:146-1198; proxy_main.cc:282-307,793-817). This engine owns
 //! exactly those objects and the cc::Proxy of the LayerTreeHost.
-mod artifact;
 pub mod assembly;
-mod main_host;
-mod main_paint;
 use crate::{
     commit::{
         animation_host::AnimationHostOwner,
@@ -429,8 +426,8 @@ impl LayerizeEngine {
             engine,
             paint,
             init,
-            &mut MainLayerTreeHostEngine,
-            &mut PaintArtifactCompositorEngine,
+            &mut MainLayerTreeHostEngine::default(),
+            &mut PaintArtifactCompositorEngine::default(),
         ))
     }
 }

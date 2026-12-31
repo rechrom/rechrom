@@ -85,7 +85,7 @@ pub use interaction_event_dispatch::core::events::security_policy_violation_even
 pub use interaction_event_dispatch::core::events::snap_event::SnapEvent;
 pub use interaction_event_dispatch::core::events::storage_event::StorageEvent;
 pub use interaction_event_dispatch::core::events::submit_event::{SubmitEvent, SubmitEventInit};
-pub use interaction_event_dispatch::core::events::text_event::TextEvent;
+pub use interaction_event_dispatch::core::events::text_event::{TextEvent, TextEventInputType};
 pub use interaction_event_dispatch::core::events::touch_event::{Touch, TouchEvent, TouchListValues};
 pub use interaction_event_dispatch::core::events::wheel_event::{WheelEvent, WheelEventInit};
 pub use interaction_event_dispatch::core::dom::events::event_path::{TouchListRef, TouchRef};

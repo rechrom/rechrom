@@ -88,6 +88,9 @@ impl EventInterface for GestureEvent {
     fn AsUIEvent(&self) -> Option<&crate::core::events::ui_event::UIEvent> {
         self.ui_event.AsUIEvent()
     }
+    fn AsUIEventWithKeyState(&self) -> Option<&UIEventWithKeyState> {
+        Some(&self.ui_event)
+    }
     fn BaseEvent(&self) -> &Event {
         self.ui_event.BaseEvent()
     }

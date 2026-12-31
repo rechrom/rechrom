@@ -12,13 +12,23 @@ pub use layout_style::css::css_math_expression_node::*;
 pub fn ConsumeMathFunction<T: TokenStreamTokenizer>(
     stream: &mut CSSParserTokenStream<'_, T>,
 ) -> Result<CSSMathExpressionNode, MathError> {
-    let node = Function(stream, 0)?;
+    ConsumeMathFunctionWithChannels(stream, &[])
+}
+
+// css_math_expression_node.cc:4395-4400,5023-5036. Recognize identifiers
+// only in the calling color function's channel map, including nested calc().
+pub(super) fn ConsumeMathFunctionWithChannels<T: TokenStreamTokenizer>(
+    stream: &mut CSSParserTokenStream<'_, T>,
+    channels: &[CSSValueID],
+) -> Result<CSSMathExpressionNode, MathError> {
+    let node = Function(stream, 0, channels)?;
     stream.ConsumeWhitespace();
     Ok(node)
 }
 fn Function<T: TokenStreamTokenizer>(
     stream: &mut CSSParserTokenStream<'_, T>,
     depth: usize,
+    channels: &[CSSValueID],
 ) -> Result<CSSMathExpressionNode, MathError> {
     use CSSMathOperator::*;
     if depth > 100 {
@@ -63,7 +73,7 @@ fn Function<T: TokenStreamTokenizer>(
             guard.ConsumeIncludingWhitespace();
             operands.push(None);
         } else {
-            operands.push(Some(Sum(&mut guard, depth + 1)?.0));
+            operands.push(Some(Sum(&mut guard, depth + 1, channels)?.0));
         }
     }
     let node = match id.unwrap() {
@@ -201,6 +211,7 @@ fn Function<T: TokenStreamTokenizer>(
 fn Term<T: TokenStreamTokenizer>(
     s: &mut CSSParserTokenStream<'_, T>,
     depth: usize,
+    channels: &[CSSValueID],
 ) -> Result<(CSSMathExpressionNode, bool), MathError> {
     if depth > 100 {
         return Err(MathError::DepthLimit);
@@ -208,7 +219,7 @@ fn Term<T: TokenStreamTokenizer>(
     let node = if s.Peek().GetType() == kLeftParenthesisToken {
         let mut g = BlockGuard::new(s);
         g.ConsumeWhitespace();
-        let n = Sum(&mut g, depth + 1)?.0;
+        let n = Sum(&mut g, depth + 1, channels)?.0;
         if !g.AtEnd() {
             return Err(MathError::Invalid);
         }
@@ -216,7 +227,12 @@ fn Term<T: TokenStreamTokenizer>(
         n
     } else if s.Peek().GetType() == kFunctionToken {
         // Keep whitespace information outside the block before consuming it.
-        return FunctionTerm(s, depth);
+        return FunctionTerm(s, depth, channels);
+    } else if s.Peek().GetType() == kIdentToken && channels.contains(&s.Peek().Id()) {
+        let keyword = s.Consume().Id();
+        CSSMathExpressionNode::ColorChannelKeyword(
+            style_model::css_color_channel_keywords::CSSValueIDToColorChannelKeyword(keyword),
+        )
     } else {
         let t = s.Peek().clone();
         let (v, u) = match t.GetType() {
@@ -249,8 +265,9 @@ fn Term<T: TokenStreamTokenizer>(
 fn FunctionTerm<T: TokenStreamTokenizer>(
     s: &mut CSSParserTokenStream<'_, T>,
     depth: usize,
+    channels: &[CSSValueID],
 ) -> Result<(CSSMathExpressionNode, bool), MathError> {
-    let node = Function(s, depth)?;
+    let node = Function(s, depth, channels)?;
     let ws = s.Peek().GetType() == kWhitespaceToken;
     s.ConsumeWhitespace();
     Ok((node, ws))
@@ -258,8 +275,9 @@ fn FunctionTerm<T: TokenStreamTokenizer>(
 fn Product<T: TokenStreamTokenizer>(
     s: &mut CSSParserTokenStream<'_, T>,
     depth: usize,
+    channels: &[CSSValueID],
 ) -> Result<(CSSMathExpressionNode, bool), MathError> {
-    let (mut node, mut ws) = Term(s, depth)?;
+    let (mut node, mut ws) = Term(s, depth, channels)?;
     let mut count = depth;
     loop {
         let op = if s.Peek().GetType() == kDelimiterToken {
@@ -276,7 +294,7 @@ fn Product<T: TokenStreamTokenizer>(
             return Err(MathError::DepthLimit);
         }
         s.ConsumeIncludingWhitespace();
-        let (rhs, w) = Term(s, depth)?;
+        let (rhs, w) = Term(s, depth, channels)?;
         ws = w;
         node = CSSMathExpressionNode::Operation(op, vec![node, rhs])?;
     }
@@ -285,8 +303,9 @@ fn Product<T: TokenStreamTokenizer>(
 fn Sum<T: TokenStreamTokenizer>(
     s: &mut CSSParserTokenStream<'_, T>,
     depth: usize,
+    channels: &[CSSValueID],
 ) -> Result<(CSSMathExpressionNode, bool), MathError> {
-    let (mut node, mut ws) = Product(s, depth)?;
+    let (mut node, mut ws) = Product(s, depth, channels)?;
     let mut count = depth;
     loop {
         let op = if s.Peek().GetType() == kDelimiterToken {
@@ -310,7 +329,7 @@ fn Sum<T: TokenStreamTokenizer>(
             return Err(MathError::Invalid);
         }
         s.ConsumeWhitespace();
-        let (rhs, w) = Product(s, depth)?;
+        let (rhs, w) = Product(s, depth, channels)?;
         ws = w;
         node = CSSMathExpressionNode::Operation(op, vec![node, rhs])?;
     }

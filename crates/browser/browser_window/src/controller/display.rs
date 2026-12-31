@@ -112,16 +112,16 @@ impl Display {
     pub(crate) fn New(
         target: DisplayTarget,
         output: Output,
-        config: crate::controller::presentation_runtime::Config,
+        config: crate::controller::assembly::DisplayConfig,
         font_render: platform::font::FontRenderSettings,
         raster: crate::MemoryAllocator,
     ) -> Self {
-        let engines = config.display.unwrap_or(browser::DisplayEngines::new)(font_render);
+        let engines = (config.display)(font_render);
         Self {
             target,
             visible: true,
             viz: engines.viz,
-            window: crate::controller::window_compositor::WindowCompositor::new((config.compositor.raster)(font_render, raster)),
+            window: crate::controller::window_compositor::WindowCompositor::new((config.raster)(font_render, raster)),
             renderer: engines.renderer,
             create_copy_renderer: engines.create_copy_renderer,
             pages: FlatMap::new(),
@@ -1415,9 +1415,9 @@ mod tests {
         let mut display = Display::New(
             DisplayTarget::Offscreen(Default::default()),
             output(),
-            crate::controller::presentation_runtime::Config {
+            crate::controller::assembly::DisplayConfig {
                 max_saved_frames: 1,
-                display: Some(|fonts| {
+                display: |fonts| {
                     let mut engines = browser::DisplayEngines::new(fonts);
                     engines.viz = Box::new(browser::VizEngine::new(
                         Box::new(SurfaceEngine::default()),
@@ -1427,7 +1427,7 @@ mod tests {
                         }),
                     ));
                     engines
-                }),
+                },
                 ..Default::default()
             },
             Default::default(),
@@ -1627,7 +1627,7 @@ mod tests {
                 &vec![0xff11_1111; old.width as usize * old.height as usize],
             ),
             output(),
-            crate::controller::presentation_runtime::Config { capture_frames: true, ..Default::default() },
+            crate::controller::assembly::DisplayConfig { capture_frames: true, ..Default::default() },
             Default::default(),
             Default::default(),
         );
@@ -1682,7 +1682,7 @@ mod tests {
         let mut display = Display::New(
             DisplayTarget::Offscreen(Default::default()),
             output(),
-            crate::controller::presentation_runtime::Config { capture_frames: true, ..Default::default() },
+            crate::controller::assembly::DisplayConfig { capture_frames: true, ..Default::default() },
             Default::default(),
             Default::default(),
         );

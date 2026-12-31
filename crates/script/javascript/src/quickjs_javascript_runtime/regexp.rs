@@ -6,8 +6,6 @@
 //! js_is_standard_regexp fast paths (Symbol.replace) and no substring is
 //! built until a static is read.
 use super::adapter::*;
-#[cfg(test)]
-use std::rc::Rc;
 struct Accessor {
     index: usize,
     set: bool,
@@ -31,30 +29,9 @@ impl HostCallable for Accessor {
         }
     }
 }
-struct Source;
-impl HostCallable for Source {
-    fn call(
-        &self,
-        ctx: &mut Context,
-        this: &Value,
-        args: &[Value],
-        data: &[Value],
-        _: &Value,
-    ) -> JsResult<Value> {
-        if Value::strict_equals(this, &data[1]) {
-            Ok(Value::Str(ctx.intern("function exec() { [native code] }")))
-        } else {
-            ctx.call(data[0].clone(), this.clone(), args)
-        }
-    }
-}
 pub(super) fn install(ctx: &mut Context) -> JsResult<()> {
     let ctor = ctx.global_value("RegExp");
     let constructor = ctor.as_object().expect("RegExp constructor").clone();
-    let key = PropKey::from_string(&ctx.intern("prototype"));
-    let proto = ctx.get_property(&ctor, &key)?;
-    let key = PropKey::from_string(&ctx.intern("exec"));
-    let exec = ctx.get_property(&proto, &key)?;
     let mut names = vec![
         ("input".to_owned(), 0),
         ("$_".into(), 0),
@@ -90,19 +67,6 @@ pub(super) fn install(ctx: &mut Context) -> JsResult<()> {
             Property::accessor(Some(get), Some(set), PropFlags::CONFIGURABLE),
         );
     }
-    // V8 spells the native exec source on one line; QuickJS's native
-    // Function.prototype.toString breaks it over three.
-    let function_proto = ctx.eval("Function.prototype")?;
-    let key = PropKey::from_string(&ctx.intern("toString"));
-    let original = ctx.get_property(&function_proto, &key)?;
-    let source =
-        Value::Object(ctx.new_host_function(Source, vec![original, exec], "toString", 0));
-    ctx.define_value(
-        function_proto.as_object().unwrap(),
-        "toString",
-        source,
-        PropFlags::C_W,
-    );
     Ok(())
 }
 #[cfg(test)]

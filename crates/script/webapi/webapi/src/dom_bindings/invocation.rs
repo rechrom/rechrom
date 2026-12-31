@@ -638,7 +638,7 @@ impl DOMJavaScriptBindings {
     /// the editor commands; the fetch-area raw members; the DOMException
     /// constructor; dispatchEvent; ElementInternals validation; focus /
     /// blur, select, click, checkValidity / reportValidity, submit /
-    /// requestSubmit; Document.open / close / write / writeln; the scoped
+    /// requestSubmit / reset; Document.open / close / write / writeln; the scoped
     /// mutation).
     fn PrepareReceiverMember(&mut self, call: &HostCall<'_>) -> Option<HostContinuation> {
         // Ordinary properties are resolved by the JavaScript engine. Do not
@@ -863,21 +863,25 @@ impl DOMJavaScriptBindings {
                 || self.ImplementsDOMInterface(id, "HTMLTextAreaElement"))
         {
             let store = self.native_store.clone();
-            let host = self.TextControlSelectionHost();
+            let owner = self.document.clone();
             return Some(Box::new(move |runtime| {
-                let result = webapi_html::text_control_selection::Run(
-                    webapi_html::text_control_selection::SelectionRequest::Select,
-                    id,
-                    &|id| host.as_ref().and_then(|host| (host.read)(id)),
-                    &|id, start, end, backward| {
-                        host.as_ref()
-                            .is_some_and(|host| (host.write)(id, start, end, backward))
-                    },
-                );
-                store.WithFrameInteraction(runtime, None, |engine, document| {
-                    engine.SelectFocusFromScript(document, id)
-                });
-                result
+                store
+                    .WithFrameInteraction(runtime, None, |engine, document| {
+                        if !Rc::ptr_eq(document, &owner) {
+                            return HostResult::default();
+                        }
+                        let result = webapi_html::text_control_selection::Run(
+                            webapi_html::text_control_selection::SelectionRequest::Select,
+                            id,
+                            &TextControlSelectionHost {
+                                frame: Some(engine),
+                                document,
+                            },
+                        );
+                        engine.SelectFocusFromScript(document, id);
+                        result
+                    })
+                    .unwrap_or_default()
             }));
         }
         // HTMLElement::click (html_element.cc:3689-3695, a host member of the
@@ -917,35 +921,49 @@ impl DOMJavaScriptBindings {
                 }
             }));
         }
-        if call.operation == HostOperation::kCall && matches!(member, "submit" | "requestSubmit") {
-            let arguments = member_arguments;
-            let submitter = arguments.first().and_then(|value| {
-                if let HostValue::Object(object) = value {
-                    Some(object.id)
-                } else {
-                    None
-                }
-            });
-            // HTMLFormElement::requestSubmit's submitter checks
-            // (html_form_element.cc).
-            if member == "requestSubmit" {
-                let checked = {
-                    let owner = self.document.borrow();
-                    webapi_html::form_controls::CheckSubmitter(owner.GetDocument(), id, submitter)
-                };
-                if let Err(error) = checked {
-                    return Some(Box::new(move |_| error));
-                }
+        // HTMLFormElement.reset (html_form_element.idl:48,
+        // html_form_element.cc:1077-1110) shares the frame's reset policy.
+        if call.operation == HostOperation::kCall
+            && member == "reset"
+            && binding.is_some_and(|binding| binding.interface.name == "HTMLFormElement")
+        {
+            if !self.ImplementsDOMInterface(id, "HTMLFormElement") {
+                return Some(Box::new(|_| Self::type_error("Illegal invocation")));
             }
-            // HTMLFormElement::submit / requestSubmit on the frame's form
-            // owner; the submission completes before the call returns.
             let store = self.native_store.clone();
-            let dispatch_event = member == "requestSubmit";
             return Some(Box::new(move |runtime| {
                 store.WithFrameInteraction(runtime, None, |engine, document| {
-                    let _ = engine.SubmitForm(document, id, submitter, dispatch_event);
+                    engine.ResetForm(document, id)
                 });
                 HostResult::default()
+            }));
+        }
+        if call.operation == HostOperation::kCall && matches!(member, "submit" | "requestSubmit") {
+            // The installed submission engine checks the submitter once. Direct
+            // submit() takes no arguments, even if script supplies extra ones.
+            let request = member == "requestSubmit";
+            let submitter = match member_arguments.first() {
+                Some(HostValue::Object(object)) if request => Some(object.id),
+                _ => None,
+            };
+            let store = self.native_store.clone();
+            let detached = submitter.map(|node| (self.document.clone(), node));
+            return Some(Box::new(move |runtime| {
+                use interaction::forms::{CheckSubmitter, RequestSubmitError};
+                let result = store.WithFrameInteraction(runtime, None, |engine, document| {
+                    engine.SubmitForm(document, id, submitter, request)
+                });
+                match result {
+                    Some(Ok(())) => HostResult::default(),
+                    // Windows without a frame or submission policy can still
+                    // reject an invalid submitter without starting navigation.
+                    None | Some(Err(RequestSubmitError::Unavailable)) => {
+                        let Some((document, node)) = detached else { return HostResult::default() };
+                        let checked = CheckSubmitter(document.borrow().GetDocument(), id, node);
+                        checked.err().map(webapi_html::form_controls::SubmitterError).unwrap_or_default()
+                    }
+                    Some(Err(error)) => webapi_html::form_controls::SubmitterError(error),
+                }
             }));
         }
         // Document.open / close / write / writeln (document.idl): the open

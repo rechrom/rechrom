@@ -54,13 +54,16 @@ pub fn ComposeDOMBootstrap(generated: &[(&str, &str)]) -> String {
             + generated.iter().map(|(_, g)| g.len() + 1).sum::<usize>()
             + 128,
     );
-    source.push_str("(function() {\n'use strict';\n");
+    // bind_gen/interface.py:5782-5793 uses v8_context->Global() for
+    // [Global]. Capture this realm's global once for all generated callbacks.
+    // The globalThis property can be replaced or deleted by author script.
+    source.push_str("(function(globalThis) {\n'use strict';\n");
     source.push_str(IDL_RUNTIME_SOURCE);
     for (_, part) in generated {
         source.push_str(part);
         source.push('\n');
     }
-    source.push_str("\nidlCompleteBootstrap();\n})()\n");
+    source.push_str("\nidlCompleteBootstrap();\n})(globalThis)\n");
     source
 }
 

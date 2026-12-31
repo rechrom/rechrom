@@ -41,6 +41,15 @@ impl FrameViewHost {
         })
     }
 
+    /// Script can reenter layout after the lifecycle update's scope has
+    /// closed. Both caret queries and scrolling a selection into view may
+    /// allocate inline mappings or shape results during the callback.
+    fn EnterLayoutHeap() -> foundation::LayoutHeapScope {
+        let mut heap = foundation::LayoutHeapScope::new();
+        heap.DeferCollection();
+        heap
+    }
+
     /// LocalFrame::GetDocument of `frame` while the frame is attached to a
     /// live Page and that Document is its current one.
     fn Owners(
@@ -253,6 +262,19 @@ impl FrameHost for FrameViewHost {
                 .collect()
         })
     }
+    fn FrameOfNode(&self, node: &dom::Node) -> Option<InteractionFrameId> {
+        let tree = self.tree.upgrade()?;
+        let owner = |frame: &Rc<LocalFrame>| {
+            let doc = frame.CurrentDocument()?;
+            if !frame.IsCurrentRuntime(&doc) {
+                return None;
+            }
+            let dom = doc.engines.document.Cell().try_borrow().ok()?;
+            node.Index(dom.GetDocument())?;
+            Some(frame.state.Identity())
+        };
+        owner(&tree.main_frame).or_else(|| tree.frames.borrow().values().find_map(owner))
+    }
     fn OwnerElement(&self, frame: InteractionFrameId) -> Option<dom::Node> {
         self.tree.upgrade()?.Frame(frame)?.state.Owner()
     }
@@ -260,10 +282,9 @@ impl FrameHost for FrameViewHost {
         let Some(tree) = self.tree.upgrade() else {
             return FrameRef::None;
         };
-        let owner = owner.Id();
         tree.Children(parent)
             .iter()
-            .find(|child| child.state.Owner().is_some_and(|node| node.Id() == owner))
+            .find(|child| child.state.Owner() == Some(*owner))
             .map_or(FrameRef::None, |child| FrameRef::Local(child.state.Identity()))
     }
     fn Generation(&self, frame: InteractionFrameId) -> Option<u64> {
@@ -305,8 +326,8 @@ impl FrameHost for FrameViewHost {
         heap_scope.DeferCollection();
         // LayoutObject::GetNode reads the live node on the frame Document's
         // sequence for as long as the view lives.
-        let lease = layout::lifecycle::HeldDocumentLease::TryNew(doc.engines.document.Cell())
-            .ok_or(FrameViewError::Busy)?;
+        let lease = super::LeaseLayoutDocument(&doc.engines.document).ok_or(FrameViewError::Busy)?;
+        let _heap = Self::EnterLayoutHeap();
         let dom_ref = doc.engines.document.Cell().try_borrow().map_err(|_| FrameViewError::Busy)?;
         let layout = doc.Layout().try_borrow().map_err(|_| FrameViewError::Busy)?;
         let paint = page.PaintEngine().try_borrow().map_err(|_| FrameViewError::Busy)?;
@@ -413,8 +434,8 @@ impl FrameHost for FrameViewHost {
     ) -> Result<(), FrameViewError> {
         let (_, _, doc) = self.Owners(frame)?;
         // LayoutObject::GetNode reads the live node for the call.
-        let _lease = layout::lifecycle::HeldDocumentLease::TryNew(doc.engines.document.Cell())
-            .ok_or(FrameViewError::Busy)?;
+        let _lease = super::LeaseLayoutDocument(&doc.engines.document).ok_or(FrameViewError::Busy)?;
+        let _heap = Self::EnterLayoutHeap();
         let layout = doc.Layout().try_borrow().map_err(|_| FrameViewError::Busy)?;
         let document = doc.engines.document.Handle();
         // A read only: no owner door may be entered inside it.
@@ -499,6 +520,7 @@ impl FrameHost for FrameViewHost {
         // LayoutObject::GetNode reads the live node for the call, when the
         // Document is not borrowed mutably up the stack.
         let _document_lease = super::LeaseLayoutDocument(&doc.engines.document);
+        let _heap = Self::EnterLayoutHeap();
         let mut layout = doc.Layout().borrow_mut();
         write(&mut *layout);
         true

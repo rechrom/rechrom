@@ -1,0 +1,11 @@
+[package]
+name = "interest"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+dom_values = { path = "../../../../base/dom_values" }
+foundation = { path = "../../../../base/foundation" }
+interaction_event_dispatch = { path = "../../../interaction_event_dispatch" }
+popup_context = { path = "../popup_context" }

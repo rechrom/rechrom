@@ -96,7 +96,7 @@ fn IsValidNamespacePrefix(prefix: &str) -> bool {
 
 // DOM "valid element local name" (the rule Document::ParseQualifiedName
 // applies at the pinned revision; dom::custom_elements cites the same).
-fn IsValidElementLocalName(name: &str) -> bool {
+pub(crate) fn IsValidElementLocalName(name: &str) -> bool {
     let mut chars = name.chars();
     let Some(first) = chars.next() else {
         return false;
@@ -114,31 +114,11 @@ fn IsValidElementLocalName(name: &str) -> bool {
 
 /// Document::CreateQualifiedName (document.cc): ParseQualifiedName, then
 /// HasValidNamespaceForElements. `namespace` is empty for null.
-fn CreateQualifiedName(namespace: &str, qualified_name: &str) -> IDLResult<(String, String)> {
-    let (prefix, local_name) = match qualified_name.split_once(':') {
-        Some((prefix, local_name)) => (prefix, local_name),
-        None => ("", qualified_name),
-    };
-    let valid = if prefix.is_empty() && !qualified_name.contains(':') {
-        IsValidElementLocalName(local_name)
-    } else {
-        IsValidNamespacePrefix(prefix) && IsValidElementLocalName(local_name)
-    };
-    if !valid {
-        return Err(IDLException::DOM(
-            "InvalidCharacterError",
-            format!("The qualified name provided ('{qualified_name}') contains an invalid character."),
-        ));
-    }
-    if !HasValidNamespaceForElements(namespace, prefix, local_name) {
-        return Err(IDLException::DOM(
-            "NamespaceError",
-            format!(
-                "The namespace URI provided ('{namespace}') is not valid for the qualified name provided ('{qualified_name}')."
-            ),
-        ));
-    }
-    Ok((prefix.into(), local_name.into()))
+pub(crate) fn CreateQualifiedName<'a>(
+    namespace: &str,
+    qualified_name: &'a str,
+) -> IDLResult<(&'a str, &'a str)> {
+    ParseQualifiedName(namespace, qualified_name, IsValidElementLocalName)
 }
 
 // Document::HasValidNamespaceForElements (document.cc), which
@@ -164,13 +144,32 @@ pub(crate) fn IsValidAttributeLocalName(name: &str) -> bool {
 
 /// Document::createAttributeNS's name checks (document.cc:7858-7879):
 /// ParseQualifiedName in kParsingAttribute mode (document.cc:7512-7578,
-/// 7581-7620; the first colon splits, as CreateQualifiedName above), then
+/// 7581-7620), then
 /// HasValidNamespaceForAttributes. `namespace` is empty for null; answers
 /// (prefix, local name).
 pub(crate) fn ParseQualifiedAttributeName(
     namespace: &str,
     qualified_name: &str,
 ) -> IDLResult<(String, String)> {
+    let (prefix, local) = ParseQualifiedName(namespace, qualified_name, IsValidAttributeLocalName)?;
+    Ok((prefix.into(), local.into()))
+}
+
+// document.cc:7512-7547. SplitQualifiedNameOnFirstColon is experimental
+// (runtime_enabled_features.json5:5906-5908). By default a second colon
+// terminates the local name, including when creating an Attr.
+pub(crate) fn SplitQualifiedName(name: &str) -> Option<(&str, &str)> {
+    let (prefix, rest) = name.split_once(':')?;
+    Some((prefix, rest.split_once(':').map_or(rest, |(local, _)| local)))
+}
+
+// document.cc:7548-7578,7581-7620,1541-1561. Both parsing modes share
+// prefix and namespace checks, but have different local name productions.
+fn ParseQualifiedName<'a>(
+    namespace: &str,
+    qualified_name: &'a str,
+    valid_local_name: impl FnOnce(&str) -> bool,
+) -> IDLResult<(&'a str, &'a str)> {
     let invalid = |reason: &str| {
         Err(IDLException::DOM(
             "InvalidCharacterError",
@@ -183,7 +182,7 @@ pub(crate) fn ParseQualifiedAttributeName(
             "The qualified name provided is empty.",
         ));
     }
-    let (prefix, local_name) = match qualified_name.split_once(':') {
+    let (prefix, local_name) = match SplitQualifiedName(qualified_name) {
         Some(("", _)) => return invalid("has an empty namespace prefix."),
         Some((prefix, _)) if !IsValidNamespacePrefix(prefix) => {
             return invalid("contains an invalid character.");
@@ -194,7 +193,7 @@ pub(crate) fn ParseQualifiedAttributeName(
     if local_name.is_empty() {
         return invalid("has an empty local name.");
     }
-    if !IsValidAttributeLocalName(local_name) {
+    if !valid_local_name(local_name) {
         return invalid("contains an invalid character.");
     }
     if !HasValidNamespaceForElements(namespace, prefix, local_name) {
@@ -205,7 +204,7 @@ pub(crate) fn ParseQualifiedAttributeName(
             ),
         ));
     }
-    Ok((prefix.into(), local_name.into()))
+    Ok((prefix, local_name))
 }
 
 impl DOMImplementationBinding<'_> {
@@ -267,7 +266,7 @@ impl DOMImplementationImpl for DOMImplementationBinding<'_> {
                     AtomicString::from_str(text)
                 }
             };
-            Some(QualifiedName::new(atom(&prefix), atom(&local_name), atom(&namespace)))
+            Some(QualifiedName::new(atom(prefix), atom(local_name), atom(&namespace)))
         };
         let doctype = match doctype {
             None => 0,

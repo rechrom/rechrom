@@ -27,7 +27,7 @@ pub use browser_renderer::{
     BrowserRenderer, CompositorScheduler, Executor, ExecutorTask, MainScheduler, MainThreadPolicy,
 };
 pub use browser_window::{
-    layout, normalize_address, BeginFrame, BeginFrameId, BrowserMessage, CompositorFactories,
+    layout, normalize_address, BeginFrame, BeginFrameId, BrowserMessage, CompositorFactories, PageFactories,
     DisplaySchedulerEngine, FrameTiming, IDisplaySchedulerEngine, MountedPage, PageId, PageOptions,
     PendingSwapParams, UserEvent, WindowScheduler,
 };

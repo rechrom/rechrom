@@ -14,7 +14,7 @@ use crate::frame::Interaction;
 use crate::frame_attachment::{
     AttachedFrameClients, FrameAttachment, PageOutputSink, SchedulerEventClock,
 };
-use crate::frame_host::{FrameClients, FrameHostBinding};
+use crate::frame_host::{FrameClients, FrameHost, FrameHostBinding};
 use crate::interaction_contract::{
     InteractionDocument, InteractionOutputEmitter, InteractionResult,
 };
@@ -27,9 +27,10 @@ pub use crate::mutation::{InteractionFrameId, InteractionMutation, TurnScope};
 /// FrameEventHandling holds a weak link back to the source, which itself
 /// holds a frame, so scoped Interaction handles never form an Rc cycle.
 struct AttachedDocument {
-    services: FrameAttachment,
+    host: Rc<dyn FrameHost>,
     _source: Option<components::HandlerRegistration>,
     focus_attached: bool,
+    validation_attached: bool,
 }
 
 pub mod components;
@@ -106,8 +107,8 @@ impl InteractionEngine {
             Cursor(sink) => self.event_handling().Page().hit_testing.SetCursorSink(sink),
             Chrome(sink) => self.output.SetChromeEffectSink(sink),
             Validation(sink) => {
-                if let Some(actions) = &self.components.default_actions {
-                    actions.BindValidation(sink);
+                if let Some(validation) = self.components.Validation() {
+                    validation.SetSink(sink);
                 }
             }
             MarkupHost(markup_host) => *self.markup_host.borrow_mut() = Some(markup_host),
@@ -126,18 +127,18 @@ impl InteractionEngine {
                 message,
                 sub_message,
             } => {
-                if let Some(actions) = &self.components.default_actions {
-                    actions.ShowValidation(document, anchor, message, sub_message);
+                if let Some(validation) = self.components.Validation() {
+                    validation.ShowValidationMessage(document, anchor, message, sub_message);
                 }
             }
             HideValidationMessage { document, anchor } => {
-                if let Some(actions) = &self.components.default_actions {
-                    actions.HideValidation(document, anchor);
+                if let Some(validation) = self.components.Validation() {
+                    validation.HideValidationMessage(document, anchor);
                 }
             }
             HideValidationMessageImmediately => {
-                if let Some(actions) = &self.components.default_actions {
-                    actions.HideValidationImmediately();
+                if let Some(validation) = self.components.Validation() {
+                    validation.HideValidationMessageImmediately();
                 }
             }
             NotifyHistoryUserActivation(frame, now) => {
@@ -281,17 +282,23 @@ impl InteractionEngine {
     // LocalFrame can detach focus before the rest of the frame. Release
     // the attachment borrow before the engine can dispatch a listener.
     fn DetachFocus(&self, frame: InteractionFrameId) {
-        let attached = self.attachments.borrow_mut().iter_mut()
+        let Some((focus_attached, validation_attached)) = self.attachments.borrow_mut().iter_mut()
             .find(|(id, _)| *id == frame)
-            .is_some_and(|(_, doc)| std::mem::take(&mut doc.focus_attached));
-        if attached {
+            .map(|(_, doc)| (
+                std::mem::take(&mut doc.focus_attached),
+                std::mem::take(&mut doc.validation_attached),
+            ))
+        else { return };
+        if focus_attached {
             if let Some(focus) = &self.components.focus {
                 focus.Detach(frame);
             }
-            // ValidationMessageClient::DocumentDetached runs at the same
-            // early detach point, including in a Page without FocusController.
-            if let Some(actions) = &self.components.default_actions {
-                actions.DetachValidation(frame);
+        }
+        // ValidationMessageClient::DocumentDetached runs at the same early
+        // detach point, including in a Page without FocusController.
+        if validation_attached {
+            if let Some(validation) = self.components.Validation() {
+                validation.FrameDetached(frame);
             }
         }
     }
@@ -370,10 +377,7 @@ impl InteractionEngine {
         };
         self.DidBindDocument(ctx);
         // The LocalFrame's identity and its tree's owner doors.
-        interaction.Bind(InteractionBinding::FrameHost(FrameHostBinding {
-            frame,
-            host: attachment.host.clone(),
-        }));
+        interaction.Bind(InteractionBinding::FrameHost(attachment.Binding(frame)));
         // The older ChromeClient / FrameScheduler the units still reach,
         // answered by the new doors; task bodies stay in the frame's queue.
         let clients = std::rc::Rc::new(AttachedFrameClients {
@@ -406,21 +410,44 @@ impl InteractionEngine {
         if let Some(actions) = &self.components.default_actions {
             actions.AttachControls(ctx);
         }
-        if let Some(focus) = &self.components.focus {
-            focus.Attach(ctx);
+        // Both clients may detach the Document synchronously. Publish each
+        // registration before its callback and keep frame views out of it.
+        let validation = self.components.Validation();
+        let attached = AttachedDocument {
+            host: attachment.host.clone(),
+            _source: source,
+            focus_attached: false,
+            validation_attached: validation.is_some(),
+        };
+        {
+            let mut attachments = self.attachments.borrow_mut();
+            attachments.retain(|(id, _)| *id != frame);
+            attachments.push((frame, attached));
         }
-        let mut attachments = self.attachments.borrow_mut();
-        attachments.retain(|(id, _)| *id != frame);
-        attachments.push((
-            frame,
-            AttachedDocument {
-                services: attachment,
-                _source: source,
-                focus_attached: self.components.focus.is_some()
-                    || self.components.default_actions.is_some(),
-            },
-        ));
-        drop(attachments);
+        if let Some(validation) = validation {
+            let root = document.borrow().GetDocument().RootHandle();
+            validation.AttachFrame(crate::embedder::validation::ValidationMessageFrame {
+                binding: attachment.Binding(frame),
+                document: root,
+                controls: interaction.FormControlState(),
+            });
+        }
+        if let Some(focus) = &self.components.focus {
+            // A replacement can reuse the frame id while installing new owners.
+            let current = self.Frame(&frame).is_some_and(|live| Rc::ptr_eq(&live.units, &interaction.units));
+            let attach = current && self.attachments.borrow_mut().iter_mut()
+                .find(|(id, _)| *id == frame)
+                .is_some_and(|(_, doc)| {
+                    if validation.is_some() && !doc.validation_attached {
+                        return false;
+                    }
+                    doc.focus_attached = true;
+                    true
+                });
+            if attach {
+                focus.Attach(ctx);
+            }
+        }
         interaction
     }
 
@@ -552,11 +579,12 @@ impl InteractionEngine {
         if let Some(existing) = page.autoscroll_services.borrow().clone() {
             return Some(existing);
         }
+        let engine = self.components.handling.as_ref()?.AutoscrollEngine()?;
         let host = self
             .attachments
             .borrow()
             .first()
-            .map(|(_, attached)| attached.services.host.clone())?;
+            .map(|(_, attached)| attached.host.clone())?;
         let root = FrameHostBinding {
             frame: host.Root(),
             host,
@@ -567,7 +595,7 @@ impl InteractionEngine {
             Some(self.output.Emitter()),
         );
         let autoscroll = crate::event_handling_unit::mouse_autoscroll::PageMouseAutoscroll::new(
-            page.autoscroll_controller.clone(),
+            engine,
             stop,
         );
         *page.autoscroll_services.borrow_mut() = Some(autoscroll.clone());
@@ -675,9 +703,9 @@ impl InteractionEngine {
     /// run: ValidationMessageClientImpl::UpdatePrePaint's CheckAnchorStatus
     /// and LayoutOverlay). The Page's one bubble follows its anchor in
     /// whichever frame owns it.
-    pub fn DidUpdateLifecycle(&self, frame: InteractionFrameId) {
-        if let Some(actions) = &self.components.default_actions {
-            actions.DidUpdateLifecycle(frame);
+    pub fn DidUpdateLifecycle(&self, _frame: InteractionFrameId) {
+        if let Some(validation) = self.components.Validation() {
+            validation.UpdatePrePaint();
         }
     }
 }

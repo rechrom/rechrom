@@ -12,7 +12,7 @@ chromeos = ["compositor_values/chromeos", "compositor_trees/chromeos"]
 image_resource = { path = "../../base/image_resource" }
 browser_tracing = { path = "../../base/tracing" }
 gfx = { path = "../../base/gfx" }
-layerize_commit = { path = "../../layerize/layerize_commit" }
+layerize_commit = { path = "../../layerize/shared/layerize_commit" }
 compositor_trees = { path = "../compositor_trees" }
 compositor_layers = { path = "../compositor_layers" }
 compositor_tree = { path = "../compositor_tree" }

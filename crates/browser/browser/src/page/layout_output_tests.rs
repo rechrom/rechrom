@@ -2,6 +2,7 @@ use super::*;
 mod document_assembly;
 mod document_branches;
 mod engine_lifecycle;
+mod style_branches;
 mod loader_assembly;
 mod layout_geometry;
 #[cfg(feature = "inline_layout")]
@@ -141,6 +142,7 @@ fn preview_paints_without_installing_input_on_document_replacement() {
             invalidation: Rc::new(crate::StyleInvalidationEngine::default()),
             recalc: Rc::new(crate::StyleRecalcEngine),
             resolver: Rc::new(crate::StyleResolverEngine::default()),
+            container_query: Rc::new(crate::ContainerQueryEngine::default()),
             matching: matching.clone(),
         };
         let mut engines = DocumentEngines::default_in(&context.memory_allocator, components.clone());
@@ -1872,6 +1874,43 @@ fn desktop_zoom_limits_follow_the_context_and_leave_mobile_limits_alone() {
         let limit = |page: &Page| page.state.visual_viewport.zoom.borrow().Settings().maximum_scale;
         assert_eq!((limit(&first), limit(&second), limit(&mobile)), (3., 4., 5.));
         assert!(matches!(create(f32::NAN, false), Err(e) if e.kind() == io::ErrorKind::InvalidInput));
+    });
+}
+
+#[test]
+fn page_scale_limit_comes_from_the_embedding_context() {
+    crate::test_thread::run(|| {
+        let make_page = |limit: f32, viewport, pinch| {
+            let mut context = crate::BrowserContext::with_script_provider(None);
+            context.options.desktop_maximum_page_scale = limit;
+            let mut config = PageConfig::new(
+                &context,
+                320.,
+                200.,
+                PageRendering::default_in(&context.memory_allocator, context.options.fonts.render, None),
+            );
+            config.preferences.viewport_enabled = viewport;
+            config.preferences.touch_zoom = pinch;
+            Page::new(config)
+        };
+        let maximum = |page: &Page| {
+            page.state
+                .visual_viewport
+                .zoom
+                .borrow()
+                .Settings()
+                .maximum_scale
+        };
+        let first = make_page(3.0, false, true).unwrap();
+        let other = make_page(4.0, false, true).unwrap();
+        assert_eq!(maximum(&first), 3.0);
+        assert_eq!(maximum(&other), 4.0);
+        assert_eq!(maximum(&make_page(3.0, true, true).unwrap()), 5.0);
+        assert_eq!(maximum(&make_page(3.0, false, false).unwrap()), 1.0);
+        assert!(matches!(
+            make_page(f32::NAN, false, true),
+            Err(error) if error.kind() == std::io::ErrorKind::InvalidInput
+        ));
     });
 }
 

@@ -15,5 +15,5 @@ dom = { path = "../../dom/dom" }
 layout = { path = "../../layout/layout" }
 layout_style = { path = "../../layout/layout_style" }
 interaction_event_dispatch = { path = "../interaction_event_dispatch" }
-interaction_hit_testing = { path = "../interaction_hit_testing" }
+interaction_hit_testing = { path = "../hit_testing/interaction_hit_testing" }
 interaction_input = { path = "../interaction_input" }

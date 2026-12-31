@@ -171,9 +171,9 @@ fn CueShadowPseudoId() -> AtomicString {
 fn StringForUAShadowPseudoId(pseudo_id: PseudoId) -> AtomicString {
     match pseudo_id {
         PseudoId::kPseudoIdPlaceholder => AtomicString::from_str("-webkit-input-placeholder"),
-        // Unknown UA-shadow pseudo ids remain in the universal bucket.
-        // This is conservative: it can cost a selector check but cannot
-        // drop a rule.
+        // ElementRuleCollector checks this bucket before rejecting author
+        // rules from outside the UA shadow tree (element_rule_collector.cc:805-857).
+        PseudoId::kPseudoIdPickerSelect => AtomicString::from_str("picker(select)"),
         _ => AtomicString::default(),
     }
 }

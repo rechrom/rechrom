@@ -3,7 +3,7 @@
 use crate::controller::{
     engine::Viewport,
     page_presentation::Document,
-    page_runtime::{Event, Patch},
+    page::{Event, Patch},
     views::Panel,
 };
 use browser::page::Page;

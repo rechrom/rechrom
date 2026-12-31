@@ -1,0 +1,13 @@
+[package]
+name = "style_commands"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+cssom = { path = "../../../../dom/cssom" }
+dom = { path = "../../../../dom/dom" }
+foundation = { path = "../../../../base/foundation" }
+interaction_editing_core = { path = "../../interaction_editing_core" }
+interaction_event_dispatch = { path = "../../../interaction_event_dispatch" }
+style_values = { path = "../../../../base/style_values" }

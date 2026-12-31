@@ -1,0 +1,8 @@
+[package]
+name = "interaction_autoscroll"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+interaction_input = { path = "../../interaction_input" }

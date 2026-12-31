@@ -12,13 +12,10 @@
 //! `Update`, `Query`, construction and `Shutdown`), the [`mutation`] and
 //! [`queries`] topics, the ProxyMain [`host`] and [`commit`].
 //!
-//! Packages (one-way): `layerize` (this facade) -> `layerize_compositing`
-//! (Blink PaintArtifactCompositor, raster invalidation, paint bindings and
-//! services) -> `layerize_commit` (the cc commit vocabulary: proxy
-//! messages, ProtectedCommitLease, ProxyMainState) -> `layerize_layer_tree`
-//! (the main cc layer tree, LayerTreeHost, CommitState, AnimationHost,
-//! re-exported by `layerize_commit`). The compositor names only
-//! `layerize_commit`.
+//! The family root assembles layerize_paint, layerize_host and
+//! layerize_compositing. Paint and host select their own children. PAC
+//! borrows paint services. The impl side depends on layerize_commit, which
+//! re-exports the shared layerize_layer_tree storage and protocols.
 
 /// The commit vocabulary crossing ProxyMain -> ProxyImpl (boundary 6).
 pub use layerize_commit as commit;

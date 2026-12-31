@@ -19,7 +19,7 @@ base_containers = { path = "../../base/containers" }
 gfx = { path = "../../base/gfx" }
 scroll_animation = { path = "../scroll_animation" }
 browser_tracing = { path = "../../base/tracing" }
-layerize_commit = { path = "../../layerize/layerize_commit" }
+layerize_commit = { path = "../../layerize/shared/layerize_commit" }
 compositor_layers = { path = "../compositor_layers" }
 compositor_tree = { path = "../compositor_tree" }
 compositor_tile = { path = "../compositor_tile" }

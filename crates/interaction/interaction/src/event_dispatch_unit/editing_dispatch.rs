@@ -33,17 +33,20 @@ impl EditingEventDispatch for EventDispatcher<'_, '_> {
     fn Document(&self) -> &InteractionDocument {
         &self.document
     }
-    fn FrameSelection(&self) -> &Rc<PageFrameSelection> {
-        EventDispatcher::FrameSelection(self)
+    fn BoundFrameSelection(&self) -> Option<&Rc<PageFrameSelection>> {
+        self.frame_selection.as_ref()
     }
     fn EditingSelectionState(&self) -> Rc<SelectionState> {
-        self.units.editing.selections.clone()
+        self.units.editing.Selections().clone()
     }
     fn EditingOwners(&self) -> Rc<PageEditingOwners> {
         self.units.Editor().clone()
     }
+    fn ExistingEditingOwners(&self) -> Option<&PageEditingOwners> {
+        self.units.editing.ExistingEditor()
+    }
     fn InputMethodState(&self) -> Option<Rc<InputMethodControllerState>> {
-        EventDispatcher::InputMethodState(self)
+        Some(self.units.editing.InputMethodState())
     }
     fn KeyboardTargets(&self) -> Rc<DomEventTargets> {
         self.targets.clone()
@@ -127,12 +130,14 @@ impl EditingEventDispatch for EventDispatcher<'_, '_> {
     ) -> NativeDispatchEventResult {
         EventDispatcher::TypingDispatchIncrementalTextInput(self, target, data)
     }
-    fn DispatchEditorCommandTextEvent(
+    fn HandleTextInputEvent(
         &self,
         data: &[u16],
-        line_break: bool,
-    ) -> Option<NativeDispatchEventResult> {
-        EventDispatcher::EditorCommandDispatchTextInput(self, data, line_break)
+        underlying: Option<EventRef>,
+        kind: interaction_event_dispatch::core::events::text_event::TextEventInputType,
+    ) -> Result<bool, crate::editing_unit::text_input::TextInputError> {
+        use crate::editing_unit::text_input::PageEventHandlerTextInput;
+        PageEventHandlerTextInput::new(self).HandleTextInputEvent(data, underlying, kind)
     }
     fn CompositionEventQueueScope(&self) -> EventQueueScope<'_> {
         EventDispatcher::CompositionEventQueueScope(self)

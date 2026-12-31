@@ -343,39 +343,6 @@ impl DOMJavaScriptBindings {
         });
     }
 
-    /// The DOM area's DOMSelection door over the frame's FrameSelection.
-    pub(super) fn DOMSelectionHost(&self) -> Option<doors::DOMSelectionHost> {
-        let frame = self.native_store.FrameInteraction()?;
-        let (read, range, write, text) = (frame.clone(), frame.clone(), frame.clone(), frame);
-        Some(doors::DOMSelectionHost {
-            read: Rc::new(move || read.engine.Query().DOMSelectionSnapshot(&read.document)),
-            range: Rc::new(move || {
-                range.engine.Query().DOMSelectionRangeSnapshot(&range.document)
-            }),
-            write: Rc::new(move |range| write.engine.SetDOMSelectionFromRange(range)),
-            text: Rc::new(move || text.engine.Query().DOMSelectionText()),
-        })
-    }
-
-    /// TextControlElement's selection over Interaction's retained
-    /// SelectionState.
-    pub(super) fn TextControlSelectionHost(&self) -> Option<doors::TextControlSelectionHost> {
-        let frame = self.native_store.FrameInteraction()?;
-        let (read, write) = (frame.clone(), frame);
-        Some(doors::TextControlSelectionHost {
-            read: Rc::new(move |id| {
-                read.engine
-                    .Query()
-                    .TextControlSelectionSnapshot(&read.document, id)
-            }),
-            write: Rc::new(move |id, start, end, backward| {
-                write
-                    .engine
-                    .SetTextControlSelectionRange(&write.document, id, start, end, backward)
-            }),
-        })
-    }
-
     /// The frame's DOM event target of a wrapper id of this Document
     /// (Interaction's EventTarget owners; WebAPI never constructs one).
     pub(super) fn ResolveDOMEventTarget(
@@ -393,27 +360,6 @@ impl DOMJavaScriptBindings {
         }))
     }
 
-    /// Document.queryCommand* / execCommand over the frame's Editor, run in
-    /// the calling ScriptState.
-    pub(super) fn DocumentEditorCommandDoors(
-        &self,
-    ) -> Option<(doors::DocumentEditorCommandHandler, doors::DocumentEditorCommandExecutor)> {
-        self.native_store.FrameInteraction()?;
-        let (query, execute) = (self.native_store.clone(), self.native_store.clone());
-        let handler: doors::DocumentEditorCommandHandler =
-            Rc::new(move |operation, name, value, runtime| {
-                query
-                    .WithFrameInteraction(runtime, None, |engine, document| {
-                        engine.DocumentEditorCommand(document, operation, name, value)
-                    })
-                    .unwrap_or(Err(interaction::editor::EditorCommandError::RequiredPort("the Window's frame Interaction")))
-            });
-        let executor: doors::DocumentEditorCommandExecutor =
-            Rc::new(move |name, check_value, runtime| {
-                execute.ExecuteEditorCommand(name, check_value, runtime)
-            });
-        Some((handler, executor))
-    }
     pub fn SetScopedMutationEmitter(&mut self, emitter: ScopedDOMMutationEmitter) {
         let document = Rc::downgrade(&self.document);
         self.scoped_emit_mutation = Some(Rc::new(move |mutation, runtime| {
@@ -642,6 +588,10 @@ impl DOMJavaScriptBindings {
             let owner = owner.try_borrow().ok()?;
             owner.prototypes.get(name).cloned().map(HostValue::JavaScriptValue)
         })
+    }
+    pub(crate) fn ScreenWrapperSource(&self) -> Rc<dyn Fn() -> Option<HostValue>> {
+        let owner = Rc::downgrade(&self.window_store);
+        Rc::new(move || webapi_window::window_supplements::ScreenWrapper(&*owner.upgrade()?))
     }
     pub(crate) fn PerformanceWrapperSource(&self) -> Rc<dyn Fn() -> Option<HostValue>> {
         let owner = Rc::downgrade(&self.window_store);

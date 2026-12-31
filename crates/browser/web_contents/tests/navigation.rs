@@ -277,3 +277,102 @@ fn committed_snapshots_preserve_identity_across_navigation_and_traversal() {
     assert_eq!(tab.controller.history().len(), 2);
     assert!(tab.pending_generation().is_none());
 }
+
+#[test]
+fn navigation_preparation_is_one_shot_and_follows_the_committed_page() {
+    let mut tab: WebContents<_, (), _> = WebContents::new(
+        Some("primary"),
+        PageStatus::default(),
+        NavigationController::default(),
+        SessionStorageNamespace::new(),
+    );
+    let request = || loader::network::URLRequest::default();
+    let first = tab.prepare_navigation(7, request(), "first");
+    let latest = tab.prepare_navigation(7, request(), "latest");
+    assert!(tab.resume_navigation(7, Some(first)).is_none());
+    assert_eq!(tab.retarget_preparation(7), None);
+    assert_eq!(tab.retarget_preparation(8), Some(latest));
+    assert!(tab.resume_navigation(7, None).is_none());
+    assert!(tab.resume_navigation(7, Some(latest)).is_none());
+    assert_eq!(tab.resume_navigation(8, Some(latest)).unwrap().1, "latest");
+    assert!(tab.resume_navigation(8, Some(latest)).is_none());
+
+    let cancelled = tab.prepare_navigation(8, request(), "cancel");
+    assert!(tab.cancel_preparation());
+    assert!(tab.resume_navigation(8, Some(cancelled)).is_none());
+    tab.prepare_navigation(8, request(), "failed page");
+    assert_eq!(tab.resume_navigation(8, None).unwrap().1, "failed page");
+}
+
+#[test]
+fn deferred_request_lives_only_as_long_as_its_page_reservation() {
+    let mut tab: WebContents<_> = WebContents::new(
+        Some(11),
+        PageStatus::default(),
+        NavigationController::default(),
+        SessionStorageNamespace::new(),
+    );
+    let request = loader::network::URLRequest::default();
+    let first = tab.begin_navigation(&request, "first".into(), String::new());
+    assert!(tab.defer_pending_request(first, request.clone()).is_ok());
+    let second = tab.begin_navigation(&request, "second".into(), String::new());
+    assert!(tab.take_pending_request().is_none());
+    assert!(tab.defer_pending_request(first, request.clone()).is_err());
+    assert!(tab.defer_pending_request(second, request.clone()).is_ok());
+    assert_eq!(tab.take_pending_request().unwrap().0, second);
+    assert!(tab.take_pending_request().is_none());
+    tab.attach_pending_page(second, 12).unwrap();
+    assert!(tab.defer_pending_request(second, request.clone()).is_err());
+    assert_eq!(tab.commit_pending_navigation(second), Some(11));
+
+    let third = tab.begin_navigation(&request, "third".into(), String::new());
+    assert!(tab.defer_pending_request(third, request).is_ok());
+    assert!(tab.discard_pending_navigation(third));
+    assert!(tab.take_pending_request().is_none());
+    assert_eq!(tab.primary_page(), Some(&12));
+}
+
+#[test]
+fn outgoing_metadata_survives_cancel_without_overwriting_the_pending_address() {
+    use web_contents::StatusChange;
+    let mut tab: WebContents<_> = WebContents::new(
+        Some(0),
+        PageStatus {
+            location: "about:home".into(),
+            title: "New tab".into(),
+            ..Default::default()
+        },
+        NavigationController::default(),
+        SessionStorageNamespace::new(),
+    );
+    assert_eq!(
+        tab.update_primary_status("data:text/html,home".into(), "Internal".into(), false),
+        StatusChange::Updated
+    );
+    assert_eq!(tab.status.location, "about:home");
+    assert_eq!(tab.status.title, "New tab");
+    tab.status.location = "https://example.test/".into();
+    assert_eq!(
+        tab.update_primary_status("https://example.test/a".into(), "A".into(), true),
+        StatusChange::LocationChanged
+    );
+    assert_eq!(tab.update_load_progress(35).unwrap().load_progress, 35);
+    assert_eq!(tab.update_load_progress(25).unwrap().load_progress, 35);
+
+    let request = loader::network::URLRequest::default();
+    let generation = tab.begin_navigation(&request, "https://new.test/".into(), "New".into());
+    assert_eq!(
+        tab.update_primary_status("https://example.test/b".into(), "B".into(), false),
+        StatusChange::Outgoing
+    );
+    assert!(tab.update_load_progress(100).is_none());
+    assert_eq!(tab.status.location, "https://new.test/");
+    assert!(tab.status.loading);
+    assert_eq!(tab.status.title, "New");
+    assert_eq!(tab.status.load_progress, 10);
+    assert!(tab.discard_pending_navigation(generation));
+    assert_eq!(tab.status.location, "https://example.test/b");
+    assert_eq!(tab.status.title, "B");
+    assert_eq!(tab.status.load_progress, 100);
+    assert!(!tab.status.loading);
+}

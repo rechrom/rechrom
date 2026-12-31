@@ -26,6 +26,9 @@ pub(crate) struct FrameEventTasks {
     window: RefCell<Option<FrameEventWindow>>,
     image: RefCell<HashMap<u64, Rc<Cell<bool>>>>,
     style_sheet: RefCell<HashMap<u64, Rc<Cell<bool>>>>,
+    // SelectionEditor can post from a synchronous DOM mutation observer.
+    // Keep the per-target scheduled bits here so posting never reborrows DOM.
+    selectionchange: RefCell<foundation::TrustedIdentityHashSet<u64>>,
 }
 
 impl FrameEventTasks {
@@ -111,21 +114,20 @@ fn ResourceElementEvent(
     ))
 }
 
-// The flags the compatibility Event gave selectionchange (bubbling,
-// cancelable, composed) are kept until the Blink creator (FrameSelection /
-// TextControlElement selectionchange scheduling) is translated.
-fn SelectionchangeEvent(engine: &::interaction::Interaction<'_>) -> ::interaction::events::EventRef {
-    use ::interaction::events::{Event, EventInit, EventRef};
+// Document::ScheduleSelectionchangeEvent uses Event::Create.
+// TextControlElement::ScheduleSelectionchangeEvent uses Event::CreateBubble
+// (text_control_element.cc:1357-1368). Neither is cancelable or composed.
+fn SelectionchangeEvent(
+    engine: &::interaction::Interaction<'_>,
+    on_document: bool,
+) -> ::interaction::events::EventRef {
+    use ::interaction::events::{Event, EventRef};
     let clock = engine.Query().EventClock();
-    EventRef::new(Event::CreateWithInitializer(
-        "selectionchange",
-        &EventInit {
-            bubbles: true,
-            cancelable: true,
-            composed: true,
-        },
-        clock.as_ref(),
-    ))
+    EventRef::new(if on_document {
+        Event::CreateWithType("selectionchange", clock.as_ref())
+    } else {
+        Event::CreateBubble("selectionchange", clock.as_ref())
+    })
 }
 
 impl FrameDocument {
@@ -294,33 +296,23 @@ impl FrameDocument {
         FrameEventTasks::CancelAll(&self.events.style_sheet);
     }
 
-    // Document::ScheduleSelectionchangeEvent / TextControlElement::
-    // ScheduleSelectionchangeEvent post `selectionchange` on the
-    // user-interaction task source. Keep the DOM's scheduled-target bit until
-    // the queued task begins so synchronous selection mutations coalesce
-    // exactly once.
+    /// Coalesce on the Document's Window task runner until dispatch starts.
+    /// A listener can schedule the next event for this very same target.
     pub(crate) fn QueueSelectionchangeEvent(self: &Rc<Self>, target: u64) {
-        if !self.HasEventWindow() {
-            return;
-        }
-        if !self.engines
-            .document
-            .borrow_mut()
-            .GetDocumentMut()
-            .MarkSelectionchangeEventScheduled(target)
-        {
+        if !self.HasEventWindow() || !self.events.selectionchange.borrow_mut().insert(target) {
             return;
         }
         self.PostEventTask(move |turn| {
-            let connected = {
-                let mut owner = turn.doc.engines.document.borrow_mut();
-                let document = owner.GetDocumentMut();
-                document.ClearScheduledSelectionchangeEvent(target);
-                document.IsActive() && document.FindNodeById(target).is_some()
+            turn.doc.events.selectionchange.borrow_mut().remove(&target);
+            let on_document = {
+                let owner = turn.doc.engines.document.borrow();
+                let document = owner.GetDocument();
+                if !document.IsActive() || document.FindNodeById(target).is_none() {
+                    return;
+                }
+                target == document.Node(document.Root()).Id()
             };
-            if connected {
-                turn.DispatchEvent(target, SelectionchangeEvent);
-            }
+            turn.DispatchEvent(target, |engine| SelectionchangeEvent(engine, on_document));
         });
     }
 }

@@ -175,7 +175,7 @@ impl CdpEndpoint {
             backend.sampling_profiler_handler = self.profiler.clone();
         }
         #[cfg(not(target_arch = "wasm32"))]
-        tracing::install(&mut backend, crate::controller::page_runtime::CONTENT_TRACE_TARGET);
+        tracing::install(&mut backend, crate::controller::page::CONTENT_TRACE_TARGET);
         if let Some(mailbox) = &self.mailbox {
             attach_screenshots(&mut backend, mailbox.clone(), commands.clone());
         } else {

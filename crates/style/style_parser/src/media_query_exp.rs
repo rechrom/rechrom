@@ -105,6 +105,7 @@ fn NumericUnitFlags(value: &crate::css_numeric_literal_value::CSSNumericLiteralV
 fn MathUnitFlags(expression: &crate::css_math_expression_node::CSSMathExpressionNode) -> u32 {
     use crate::css_math_expression_node::CSSMathExpressionNode;
     match expression {
+        CSSMathExpressionNode::ColorChannelKeyword(_) => 0,
         CSSMathExpressionNode::Numeric(value) => NumericUnitFlags(value),
         CSSMathExpressionNode::Operation { operands, .. } => operands
             .iter()

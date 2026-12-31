@@ -91,6 +91,9 @@ pub trait AttributeLifecycle {
 }
 /// SelectType's current per-Document lifecycle owner, independent of Script.
 pub trait SelectControlLifecycle {
+    /// HTMLSelectElement::OptionInserted/Removed, OptGroupInsertedOrRemoved
+    /// and HrInsertedOrRemoved. Only a departing option needs its identity.
+    fn ListItemsChanged(&self, select: u64, removed_option: Option<u64>);
     fn TextStyleAndContentChanged(&self, select: u64);
     fn FinishedParsingChildren(&self, select: u64);
 }
@@ -106,6 +109,7 @@ enum LifecycleChange {
     DetailsInsertedInto(u64),
     DialogInsertedInto(u64, bool),
     SelectTextStyleAndContentChanged(u64),
+    SelectListItemsChanged(u64, Option<u64>),
     SelectFinishedParsingChildren(u64),
     SelectSlottedButtonChanged(u64),
     OptionMutationObserverChanged(u64, bool),
@@ -433,6 +437,22 @@ impl AttributeLifecycleQueue {
                 .push_back(LifecycleChange::SelectTextStyleAndContentChanged(node));
         }
     }
+    pub(crate) fn RecordSelectListItemsChanged(&self, select: u64, removed_option: Option<u64>) {
+        if self.SelectControl().is_none() {
+            return;
+        }
+        let mut pending = self.pending.borrow_mut();
+        // A run of parser insertions invalidates one selection snapshot.
+        if removed_option.is_none()
+            && matches!(pending.back(), Some(LifecycleChange::SelectListItemsChanged(id, None)) if *id == select)
+        {
+            return;
+        }
+        pending.push_back(LifecycleChange::SelectListItemsChanged(
+            select,
+            removed_option,
+        ));
+    }
     pub fn RecordSelectFinishedParsingChildren(&self, node: u64) {
         if self.HasOwner() || self.SelectControl().is_some() {
             self.pending
@@ -647,6 +667,10 @@ impl AttributeLifecycleQueue {
                         select.TextStyleAndContentChanged(*node);
                         true
                     }
+                    LifecycleChange::SelectListItemsChanged(node, removed) => {
+                        select.ListItemsChanged(*node, *removed);
+                        true
+                    }
                     LifecycleChange::SelectFinishedParsingChildren(node) => {
                         select.FinishedParsingChildren(*node);
                         true
@@ -711,6 +735,8 @@ impl AttributeLifecycleQueue {
                     LifecycleChange::SelectTextStyleAndContentChanged(node) => {
                         owner.SelectTextStyleAndContentChanged(node)
                     }
+                    // The selection snapshot belongs exclusively to SelectType.
+                    LifecycleChange::SelectListItemsChanged(..) => {}
                     LifecycleChange::SelectFinishedParsingChildren(node) => {
                         owner.SelectFinishedParsingChildren(node)
                     }

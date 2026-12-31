@@ -34,10 +34,17 @@ IStyleEngine = StyleEngine                       style/src/engine.rs
 │   └── IRuleSetInvalidationEngine              invalidation/rule_changes/src/engine.rs
 ├── IStyleRecalcEngine                          recalc/src/engine.rs
 ├── IStyleResolverEngine                        resolve/resolver/src/engine.rs
-│   ├── IStyleCascadeEngine                     resolve/cascade/src/engine.rs
+│   ├── IStyleCascadeEngine                     resolve/cascade/cascade/src/engine.rs
+│   │   ├── IVariableSubstitutionEngine         resolve/cascade/substitution/src/engine.rs
+│   │   └── IInterpolationApplicationEngine     resolve/cascade/interpolation/src/engine.rs
 │   └── IStyleAdjusterEngine                    resolve/adjustment/adjuster/src/engine.rs
 │       └── IControlAppearanceEngine            resolve/adjustment/appearance/src/engine.rs
-├── IStyleRuleMatchingEngine                    matching/src/engine.rs
+├── IStyleRuleMatchingEngine                    matching/matching/src/engine.rs
+│   ├── IEasySelectorEngine                     matching/easy_selector/src/engine.rs
+│   └── ISelectorCheckingEngine                 matching/selector_checking/src/engine.rs
+├── IContainerQueryEngine                       container/container_query/src/engine.rs
+│   ├── IContainerSelectionEngine               container/container_selection/src/engine.rs
+│   └── IContainerEvaluationEngine              container/container_evaluation/src/engine.rs
 └── CSSFontSelector                             style/src/css_font_selector.rs
     ├── IFontMetricsEngine                      optional
     └── ITextMeasurementEngine                  optional
@@ -75,7 +82,9 @@ keeps the algorithms that borrow its private state together under
 | Answer uncached part and corner requests | [scrollbar](style/src/engine/scrollbar.rs) |
 | Publish SVG resource lengths after the walk | [svg](style/src/engine/svg.rs) |
 
-The eight shared packages serve more than one part of the update.
+The nine shared packages serve more than one part of the update.
+[Selector state](matching/selector_core/src/lib.rs) supplies the same live
+DOM, checking context and caches to rule matching and DOM selector queries.
 [`style_model`](style_model/src/lib.rs) and [`style_parser`](style_parser/src/lib.rs)
 supply CSS values and parsing. [`style_sheets`](style_sheets/src/lib.rs)
 and [`style_invalidation`](style_invalidation/src/lib.rs) own rule indexes
@@ -98,7 +107,7 @@ reads computed properties for CSSOM.
    [recalc walk](recalc/src/traversal.rs) uses the selected
    scheduler to limit the elements visited.
 3. [Resolution](resolve/resolver/src/engine.rs) borrows the
-   document's [matcher](matching/src/engine.rs).
+   document's [matcher](matching/matching/src/engine.rs).
    The [document's resolver state](resolve/resolver/src/style_resolver/document_state.rs)
    stores caches only when the built-in resolver handles a request. The
    resolver controls reuse, applies the chosen cascade and runs adjustment
@@ -112,14 +121,37 @@ reads computed properties for CSSOM.
 
 ## Shared matching
 
-[ElementRuleCollector](matching/src/element_rule_collector.rs) borrows the
+[ElementRuleCollector](matching/matching/src/element_rule_collector.rs) borrows the
 selected matcher. [Invalidation](invalidation/rule_changes/src/rule_set_invalidation.rs)
 tests changed rules until the first match. [Resolution](resolve/resolver/src/style_resolver/match_rules.rs)
-collects every admitted declaration. [Retained signatures](matching/src/retained_rule_signature.rs)
+collects every admitted declaration. [Retained signatures](matching/matching/src/retained_rule_signature.rs)
 let later updates compare rule identity, specificity and scope proximity.
 An incomplete signature always requires resolution.
 
-The [container evaluator](matching/src/container_query_evaluator.rs)
+The [matching base](matching/matching/src/engine.rs) takes the easy and full
+engines in that order. A rule entirely covered by bucketing can succeed
+without either call. A scoped rule always takes the full path to obtain
+scope proximity. The full checker retains subject flags even on a miss.
+
+## Container queries
+
+The document supplies one [query engine](container/container_query/src/engine.rs)
+to rule collection, resolution, and container unit conversion. The same
+instance serves element, pseudo, highlight, scrollbar, rule-only, serialization
+and SVG requests. Each request borrows the current document maps for its
+lifetime. The query engine walks flat-tree candidates and asks the
+[selection engine](container/container_selection/src/engine.rs) which one
+qualifies. A name-only query can stop there. The
+[evaluation engine](container/container_evaluation/src/engine.rs) returns a
+three-valued result and unit flags. The collector retains selector dependencies
+on a miss and its cache only lasts for the current request.
+
+The [Page test](../browser/browser/src/page/layout_output_tests/style_branches.rs)
+replaces the query branch, each of its children, both matching children and
+both cascade children separately. It checks committed widths and detach
+notifications across document replacement.
+
+The [container evaluator](container/container_query/src/engine.rs)
 and cascade read [custom properties](style_variables/src/custom_properties.rs).
 The [persistent trie](style_variables/src/persistent_hash_trie.rs) preserves
 the previous values across clones. A document still owns the live style.

@@ -29,11 +29,11 @@ use platform::host::{Reply, WindowServices};
 pub(crate) fn run(
     request: RunFileChooserRequest,
     services: &WindowServices,
-    reply: TaskRunner<crate::controller::page_runtime::Command>,
+    reply: TaskRunner<crate::controller::page::Command>,
 ) {
     let request_id = request.request_id;
     let completion = Reply::new(move |result| {
-        let _ = reply.send(crate::controller::page_runtime::Command::FileChooserCompleted(
+        let _ = reply.send(crate::controller::page::Command::FileChooserCompleted(
             FileChooserCompletion { request_id, result },
         ));
     });
@@ -51,10 +51,10 @@ pub(crate) fn enumerate_for_input(
     frame: Option<u64>,
     input: u64,
     directory: String,
-    reply: TaskRunner<crate::controller::page_runtime::Command>,
+    reply: TaskRunner<crate::controller::page::Command>,
 ) {
     let send = move |result| {
-        let _ = reply.send(crate::controller::page_runtime::Command::FileInputDirectoryFiles {
+        let _ = reply.send(crate::controller::page::Command::FileInputDirectoryFiles {
             frame,
             input,
             result,

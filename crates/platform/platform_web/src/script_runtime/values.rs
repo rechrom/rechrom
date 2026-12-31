@@ -5,6 +5,7 @@ use std::any::Any;
 
 #[link(wasm_import_module = "scriptruntime")]
 extern "C" {
+    fn checkpoint_pending() -> bool;
     fn checkpoint();
     fn run(realm: u32, name: *const u8, len: usize, args: *const Js, count: usize) -> i32;
     fn argument(index: usize) -> i32;
@@ -23,7 +24,11 @@ extern "C" {
 }
 
 pub(super) fn microtask_checkpoint() {
-    unsafe { checkpoint() }
+    unsafe {
+        if checkpoint_pending() {
+            checkpoint();
+        }
+    }
 }
 
 // Zero is undefined. A negative return transfers an exception handle.

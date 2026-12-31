@@ -3,6 +3,16 @@
 version = 4
 
 [[package]]
+name = "activation"
+version = "0.0.1"
+dependencies = [
+ "checkable_activation",
+ "keyboard_activation",
+ "label_activation",
+ "summary_activation",
+]
+
+[[package]]
 name = "active_sheets"
 version = "0.0.1"
 dependencies = [
@@ -114,6 +124,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e76a019e91224d279006ff972f1e984179a6e9feb050adba6ce8274aef23195"
 dependencies = [
  "alloc-no-stdlib",
+]
+
+[[package]]
+name = "anchor"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "dom_values",
+ "interaction_event_dispatch",
+ "interaction_input",
+ "navigation_request",
+ "url",
+ "weborigin",
 ]
 
 [[package]]
@@ -478,6 +501,7 @@ name = "browser_renderer"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
+ "event_loop",
  "executor",
  "platform",
 ]
@@ -507,7 +531,6 @@ dependencies = [
  "devtools_client",
  "dom",
  "event_loop",
- "executor",
  "foundation",
  "gfx",
  "image_decoders",
@@ -656,6 +679,7 @@ dependencies = [
  "font_engine",
  "foundation",
  "gfx",
+ "interpolation",
  "layout_style",
  "layout_style_paint",
  "matching",
@@ -667,6 +691,7 @@ dependencies = [
  "style_sheets",
  "style_values",
  "style_variables",
+ "substitution",
 ]
 
 [[package]]
@@ -765,6 +790,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "checkable_activation"
+version = "0.0.1"
+
+[[package]]
 name = "cipher"
 version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -773,6 +802,36 @@ dependencies = [
  "crypto-common",
  "inout",
  "zeroize",
+]
+
+[[package]]
+name = "clipboard_commands"
+version = "0.0.1"
+dependencies = [
+ "base64 0.22.1",
+ "dom",
+ "dom_values",
+ "interaction_editing_core",
+ "interaction_event_dispatch",
+]
+
+[[package]]
+name = "close_watcher"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "dom_values",
+ "interaction_event_dispatch",
+ "interaction_input",
+]
+
+[[package]]
+name = "color_picker"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "interaction_event_dispatch",
+ "interaction_output",
 ]
 
 [[package]]
@@ -1012,6 +1071,47 @@ name = "const-oid"
 version = "0.9.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2459377285ad874054d797f3ccebf984978aa39129f6eafde5cdc8315b612f8"
+
+[[package]]
+name = "container_evaluation"
+version = "0.0.1"
+dependencies = [
+ "cssom",
+ "dom_node",
+ "foundation",
+ "layout_style",
+ "style_model",
+ "style_parser",
+ "style_sheets",
+ "style_values",
+ "style_variables",
+]
+
+[[package]]
+name = "container_query"
+version = "0.0.1"
+dependencies = [
+ "container_evaluation",
+ "container_selection",
+ "dom_node",
+ "foundation",
+ "layout_style",
+ "style_model",
+ "style_sheets",
+ "style_variables",
+]
+
+[[package]]
+name = "container_selection"
+version = "0.0.1"
+dependencies = [
+ "dom_node",
+ "foundation",
+ "layout_style",
+ "style_model",
+ "style_parser",
+ "style_sheets",
+]
 
 [[package]]
 name = "cookies"
@@ -1276,6 +1376,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "delete_commands"
+version = "0.0.1"
+dependencies = [
+ "interaction_editing_core",
+ "interaction_event_dispatch",
+]
+
+[[package]]
 name = "der"
 version = "0.7.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1284,6 +1392,14 @@ dependencies = [
  "const-oid",
  "pem-rfc7468",
  "zeroize",
+]
+
+[[package]]
+name = "details_toggle"
+version = "0.0.1"
+dependencies = [
+ "dom_values",
+ "popup_context",
 ]
 
 [[package]]
@@ -1299,6 +1415,20 @@ dependencies = [
 [[package]]
 name = "devtools_client"
 version = "0.0.1"
+
+[[package]]
+name = "dialog"
+version = "0.0.1"
+dependencies = [
+ "close_watcher",
+ "dom",
+ "dom_values",
+ "foundation",
+ "interaction_event_dispatch",
+ "interaction_focus",
+ "layout_style",
+ "popup_context",
+]
 
 [[package]]
 name = "digest"
@@ -1712,6 +1842,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "edf234dd1594d6dd434a8fb8cada51ddbbc593e40e4a01556a0b31c62da2775b"
 
 [[package]]
+name = "easy_selector"
+version = "0.0.1"
+dependencies = [
+ "dom_node",
+ "foundation",
+ "layout_style",
+ "selector_core",
+ "style_model",
+ "style_sheets",
+]
+
+[[package]]
 name = "ecdsa"
 version = "0.16.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1747,6 +1889,22 @@ dependencies = [
  "sha2",
  "subtle",
  "zeroize",
+]
+
+[[package]]
+name = "editor_commands"
+version = "0.0.1"
+dependencies = [
+ "clipboard_commands",
+ "delete_commands",
+ "format_commands",
+ "fragment_commands",
+ "interaction_editing_core",
+ "interaction_event_dispatch",
+ "list_commands",
+ "move_commands",
+ "selection_commands",
+ "style_commands",
 ]
 
 [[package]]
@@ -1873,6 +2031,15 @@ dependencies = [
  "layout_geometry",
  "layout_style",
  "style_values",
+]
+
+[[package]]
+name = "file_picker"
+version = "0.0.1"
+dependencies = [
+ "fileapi",
+ "foundation",
+ "interaction_output",
 ]
 
 [[package]]
@@ -2038,12 +2205,48 @@ dependencies = [
 ]
 
 [[package]]
+name = "form_data"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "fileapi",
+]
+
+[[package]]
+name = "form_history"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "fileapi",
+ "foundation",
+ "navigation_history",
+]
+
+[[package]]
+name = "form_reset"
+version = "0.0.1"
+dependencies = [
+ "dom",
+]
+
+[[package]]
 name = "form_urlencoded"
 version = "1.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cb4cb245038516f5f85277875cdaa4f7d2c9a0fa0468de06ed190163b1581fcf"
 dependencies = [
  "percent-encoding",
+]
+
+[[package]]
+name = "format_commands"
+version = "0.0.1"
+dependencies = [
+ "cssom",
+ "dom",
+ "foundation",
+ "interaction_editing_core",
+ "style_values",
 ]
 
 [[package]]
@@ -2057,6 +2260,13 @@ dependencies = [
  "memory_allocator",
  "smallvec",
  "web_capabilities",
+]
+
+[[package]]
+name = "fragment_commands"
+version = "0.0.1"
+dependencies = [
+ "interaction_editing_core",
 ]
 
 [[package]]
@@ -3107,6 +3317,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "input_method"
+version = "0.0.1"
+dependencies = [
+ "interaction_editing_core",
+ "interaction_input",
+]
+
+[[package]]
+name = "input_values"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "foundation",
+]
+
+[[package]]
 name = "interaction"
 version = "0.0.1"
 dependencies = [
@@ -3134,47 +3360,115 @@ dependencies = [
  "navigation_history",
  "paint",
  "paint_artifact",
- "paint_shape",
  "style",
  "style_values",
- "text_break",
  "url",
+]
+
+[[package]]
+name = "interaction_autoscroll"
+version = "0.0.1"
+dependencies = [
+ "interaction_input",
+]
+
+[[package]]
+name = "interaction_cursor"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "gfx",
+ "image_resource",
+ "interaction_hit_testing",
+ "interaction_output",
+ "interaction_scrolling",
+ "layout",
+ "layout_style",
+ "style_values",
 ]
 
 [[package]]
 name = "interaction_default"
 version = "0.0.1"
 dependencies = [
+ "activation",
+ "anchor",
  "browser_tracing",
  "dom",
  "dom_values",
  "fileapi",
  "font_engine",
+ "form_data",
+ "form_history",
+ "form_reset",
  "foundation",
  "gfx",
  "icu",
  "image_resource",
+ "input_values",
  "interaction_editing",
  "interaction_event_dispatch",
  "interaction_focus",
+ "interaction_form_submission",
+ "interaction_form_validation",
  "interaction_hit_testing",
  "interaction_input",
  "interaction_output",
+ "interaction_validation_message",
  "intersection_observer",
  "layout_geometry",
  "layout_style",
  "navigation_history",
+ "navigation_request",
+ "picker",
+ "popup",
  "resize_observer",
+ "select_control",
+ "spin_button",
  "style_values",
+ "temporal_input",
  "url",
  "weborigin",
+]
+
+[[package]]
+name = "interaction_drag"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "interaction_event_dispatch",
+ "interaction_input",
+]
+
+[[package]]
+name = "interaction_drag_source"
+version = "0.0.1"
+dependencies = [
+ "interaction_input",
 ]
 
 [[package]]
 name = "interaction_editing"
 version = "0.0.1"
 dependencies = [
- "base64 0.22.1",
+ "dom",
+ "editor_commands",
+ "foundation",
+ "input_method",
+ "interaction_editing_core",
+ "interaction_event_dispatch",
+ "interaction_focus",
+ "interaction_hit_testing",
+ "interaction_input",
+ "interaction_selection",
+ "layout",
+ "text_input",
+]
+
+[[package]]
+name = "interaction_editing_core"
+version = "0.0.1"
+dependencies = [
  "cssom",
  "dom",
  "dom_values",
@@ -3221,21 +3515,38 @@ dependencies = [
  "fileapi",
  "foundation",
  "gfx",
- "image_resource",
+ "interaction_autoscroll",
+ "interaction_cursor",
  "interaction_default",
+ "interaction_drag",
+ "interaction_drag_source",
  "interaction_editing",
  "interaction_event_dispatch",
+ "interaction_gesture_input",
  "interaction_hit_testing",
+ "interaction_hover",
  "interaction_input",
- "interaction_output",
+ "interaction_keyboard_input",
+ "interaction_mouse_input",
+ "interaction_pointer_input",
  "interaction_scrolling",
+ "interaction_wheel_input",
  "layout",
- "layout_style",
  "style_values",
 ]
 
 [[package]]
 name = "interaction_focus"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "interaction_event_dispatch",
+ "interaction_focus_controller",
+ "interaction_hit_testing",
+]
+
+[[package]]
+name = "interaction_focus_controller"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
@@ -3250,7 +3561,65 @@ dependencies = [
 ]
 
 [[package]]
+name = "interaction_form_submission"
+version = "0.0.1"
+
+[[package]]
+name = "interaction_form_validation"
+version = "0.0.1"
+
+[[package]]
+name = "interaction_fragment_hit_testing"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "gfx",
+ "interaction_hit_testing_core",
+ "layout",
+ "layout_style",
+ "style_values",
+]
+
+[[package]]
+name = "interaction_gesture_input"
+version = "0.0.1"
+dependencies = [
+ "interaction_event_dispatch",
+ "interaction_input",
+]
+
+[[package]]
+name = "interaction_hit_test_traversal"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "foundation",
+ "gfx",
+ "interaction_hit_testing_core",
+ "paint",
+ "paint_artifact",
+]
+
+[[package]]
 name = "interaction_hit_testing"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "foundation",
+ "gfx",
+ "interaction_fragment_hit_testing",
+ "interaction_hit_test_traversal",
+ "interaction_hit_testing_core",
+ "interaction_output",
+ "interaction_touch_adjustment",
+ "layout",
+ "paint",
+ "paint_shape",
+ "text_break",
+]
+
+[[package]]
+name = "interaction_hit_testing_core"
 version = "0.0.1"
 dependencies = [
  "cssom",
@@ -3276,11 +3645,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "interaction_hover"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "foundation",
+ "interaction_hit_testing",
+ "interaction_input",
+]
+
+[[package]]
 name = "interaction_input"
 version = "0.0.1"
 dependencies = [
  "foundation",
  "gfx",
+]
+
+[[package]]
+name = "interaction_keyboard_input"
+version = "0.0.1"
+dependencies = [
+ "interaction_event_dispatch",
+ "interaction_input",
+]
+
+[[package]]
+name = "interaction_mouse_input"
+version = "0.0.1"
+dependencies = [
+ "interaction_event_dispatch",
+ "interaction_input",
 ]
 
 [[package]]
@@ -3294,6 +3689,14 @@ dependencies = [
  "image_resource",
  "url",
  "weborigin",
+]
+
+[[package]]
+name = "interaction_pointer_input"
+version = "0.0.1"
+dependencies = [
+ "interaction_event_dispatch",
+ "interaction_input",
 ]
 
 [[package]]
@@ -3312,6 +3715,77 @@ dependencies = [
  "scroll_animation",
  "scroll_snap",
  "style_values",
+]
+
+[[package]]
+name = "interaction_selection"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "dom_values",
+ "foundation",
+ "interaction_editing_core",
+ "interaction_focus",
+ "interaction_hit_testing",
+ "layout",
+ "style",
+]
+
+[[package]]
+name = "interaction_touch_adjustment"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "foundation",
+ "gfx",
+ "interaction_hit_testing_core",
+]
+
+[[package]]
+name = "interaction_type_ahead"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "icu",
+ "interaction_input",
+ "interaction_output",
+]
+
+[[package]]
+name = "interaction_validation_message"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "gfx",
+ "interaction_hit_testing",
+]
+
+[[package]]
+name = "interaction_wheel_input"
+version = "0.0.1"
+dependencies = [
+ "interaction_event_dispatch",
+ "interaction_input",
+ "interaction_scrolling",
+]
+
+[[package]]
+name = "interest"
+version = "0.0.1"
+dependencies = [
+ "dom_values",
+ "foundation",
+ "interaction_event_dispatch",
+ "popup_context",
+]
+
+[[package]]
+name = "interpolation"
+version = "0.0.1"
+dependencies = [
+ "dom_node",
+ "style_model",
+ "style_parser",
 ]
 
 [[package]]
@@ -3530,17 +4004,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "keyboard_activation"
+version = "0.0.1"
+dependencies = [
+ "radio_navigation",
+]
+
+[[package]]
+name = "label_activation"
+version = "0.0.1"
+
+[[package]]
 name = "layerize"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
- "canvas",
  "compositor_animation",
  "compositor_tree",
  "compositor_values",
  "foundation",
  "layerize_commit",
  "layerize_compositing",
+ "layerize_host",
+ "layerize_paint",
  "memory_allocator",
  "paint",
  "paint_artifact",
@@ -3559,22 +4045,44 @@ dependencies = [
 ]
 
 [[package]]
+name = "layerize_commit_preparation"
+version = "0.0.1"
+dependencies = [
+ "layerize_commit",
+]
+
+[[package]]
 name = "layerize_compositing"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
+ "canvas",
  "cc_paint",
  "compositor_tree",
  "compositor_values",
  "foundation",
  "gfx",
  "layerize_commit",
+ "layerize_paint",
  "memory_allocator",
  "paint",
  "paint_artifact",
  "paint_chunk_conversion",
  "paint_input_types",
  "serde_json",
+]
+
+[[package]]
+name = "layerize_host"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "compositor_values",
+ "layerize_commit",
+ "layerize_commit_preparation",
+ "layerize_layer_update",
+ "paint_artifact",
+ "scroll_animation",
 ]
 
 [[package]]
@@ -3598,6 +4106,43 @@ dependencies = [
  "serde_json",
  "skia",
  "viz_common",
+]
+
+[[package]]
+name = "layerize_layer_update"
+version = "0.0.1"
+dependencies = [
+ "layerize_commit",
+]
+
+[[package]]
+name = "layerize_paint"
+version = "0.0.1"
+dependencies = [
+ "layerize_commit",
+ "layerize_picture_recording",
+ "layerize_scrollbar_raster",
+ "memory_allocator",
+ "paint",
+ "paint_chunk_conversion",
+]
+
+[[package]]
+name = "layerize_picture_recording"
+version = "0.0.1"
+dependencies = [
+ "compositor_values",
+ "layerize_commit",
+]
+
+[[package]]
+name = "layerize_scrollbar_raster"
+version = "0.0.1"
+dependencies = [
+ "compositor_values",
+ "layerize_commit",
+ "paint_artifact",
+ "skia",
 ]
 
 [[package]]
@@ -3833,6 +4378,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
+name = "list_box_selection"
+version = "0.0.1"
+
+[[package]]
+name = "list_commands"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "interaction_editing_core",
+]
+
+[[package]]
 name = "list_markers"
 version = "0.0.1"
 dependencies = [
@@ -3938,18 +4495,19 @@ name = "matching"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
- "cssom",
+ "container_query",
  "dom_node",
- "dom_values",
+ "easy_selector",
  "foundation",
  "html_parser",
  "layout_style",
  "memory_allocator",
+ "selector_checking",
+ "selector_core",
  "style_model",
  "style_parser",
  "style_sheets",
  "style_values",
- "style_variables",
 ]
 
 [[package]]
@@ -3983,6 +4541,24 @@ name = "memory_allocator"
 version = "0.0.1"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "menu_list_selection"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "layout_style",
+]
+
+[[package]]
+name = "menu_triangle"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "dom_values",
+ "gfx",
+ "popup_context",
 ]
 
 [[package]]
@@ -4029,6 +4605,13 @@ dependencies = [
  "libc",
  "wasi",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "move_commands"
+version = "0.0.1"
+dependencies = [
+ "interaction_editing_core",
 ]
 
 [[package]]
@@ -4083,6 +4666,18 @@ dependencies = [
  "fileapi",
  "getrandom 0.4.3",
  "sha2",
+]
+
+[[package]]
+name = "navigation_request"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "interaction_event_dispatch",
+ "interaction_input",
+ "interaction_output",
+ "navigation_history",
+ "weborigin",
 ]
 
 [[package]]
@@ -4549,6 +5144,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "option_selection"
+version = "0.0.1"
+dependencies = [
+ "gfx",
+]
+
+[[package]]
 name = "opus-decoder"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5009,6 +5611,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
+name = "picker"
+version = "0.0.1"
+dependencies = [
+ "color_picker",
+ "file_picker",
+]
+
+[[package]]
 name = "picture_playback"
 version = "0.0.1"
 dependencies = [
@@ -5325,6 +5935,59 @@ dependencies = [
 ]
 
 [[package]]
+name = "popover"
+version = "0.0.1"
+dependencies = [
+ "close_watcher",
+ "dom_values",
+ "foundation",
+ "interaction_event_dispatch",
+ "interaction_focus",
+ "popup_context",
+]
+
+[[package]]
+name = "popover_invoker"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "popup_context",
+]
+
+[[package]]
+name = "popup"
+version = "0.0.1"
+dependencies = [
+ "close_watcher",
+ "details_toggle",
+ "dialog",
+ "dom",
+ "dom_values",
+ "interaction_event_dispatch",
+ "interaction_input",
+ "interest",
+ "menu_triangle",
+ "popover",
+ "popover_invoker",
+ "popup_context",
+]
+
+[[package]]
+name = "popup_context"
+version = "0.0.1"
+dependencies = [
+ "close_watcher",
+ "dom",
+ "dom_values",
+ "foundation",
+ "gfx",
+ "interaction_event_dispatch",
+ "interaction_focus",
+ "interaction_hit_testing",
+ "interaction_input",
+]
+
+[[package]]
 name = "portable-atomic"
 version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5489,6 +6152,10 @@ name = "r-efi"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+
+[[package]]
+name = "radio_navigation"
+version = "0.0.1"
 
 [[package]]
 name = "rand"
@@ -6194,6 +6861,68 @@ dependencies = [
 ]
 
 [[package]]
+name = "select_control"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "foundation",
+ "interaction_hit_testing",
+ "interaction_output",
+ "interaction_type_ahead",
+ "layout_style",
+ "list_box_selection",
+ "menu_list_selection",
+ "option_selection",
+ "select_popup",
+ "style_values",
+]
+
+[[package]]
+name = "select_popup"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "foundation",
+ "interaction_output",
+]
+
+[[package]]
+name = "selection_commands"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "interaction_editing_core",
+ "interaction_event_dispatch",
+ "layout",
+]
+
+[[package]]
+name = "selector_checking"
+version = "0.0.1"
+dependencies = [
+ "dom_node",
+ "selector_core",
+ "style_model",
+]
+
+[[package]]
+name = "selector_core"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "cssom",
+ "dom_node",
+ "dom_values",
+ "foundation",
+ "html_parser",
+ "layout_style",
+ "memory_allocator",
+ "style_model",
+ "style_parser",
+ "style_sheets",
+]
+
+[[package]]
 name = "semver"
 version = "1.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6490,6 +7219,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3763264f6b73151db08c50ff20d7d8a0b8796e021cdea7ceedad07b80155fa0e"
 
 [[package]]
+name = "spin_button"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "dom",
+ "foundation",
+ "gfx",
+]
+
+[[package]]
 name = "spki"
 version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6543,6 +7282,7 @@ version = "0.0.1"
 dependencies = [
  "animation",
  "browser_tracing",
+ "container_query",
  "cssom",
  "dom_node",
  "font_engine",
@@ -6585,6 +7325,18 @@ dependencies = [
  "style_values",
  "text_break",
  "url",
+]
+
+[[package]]
+name = "style_commands"
+version = "0.0.1"
+dependencies = [
+ "cssom",
+ "dom",
+ "foundation",
+ "interaction_editing_core",
+ "interaction_event_dispatch",
+ "style_values",
 ]
 
 [[package]]
@@ -6690,10 +7442,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "substitution"
+version = "0.0.1"
+dependencies = [
+ "dom_node",
+ "foundation",
+ "style_model",
+ "style_parser",
+]
+
+[[package]]
 name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
+
+[[package]]
+name = "summary_activation"
+version = "0.0.1"
 
 [[package]]
 name = "surface_data"
@@ -6962,6 +7728,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "temporal_input"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "foundation",
+ "input_values",
+ "interaction_output",
+ "interaction_type_ahead",
+]
+
+[[package]]
 name = "text_break"
 version = "0.0.1"
 dependencies = [
@@ -6969,6 +7746,14 @@ dependencies = [
  "harfrust",
  "icu",
  "icu_properties",
+]
+
+[[package]]
+name = "text_input"
+version = "0.0.1"
+dependencies = [
+ "interaction_editing_core",
+ "interaction_event_dispatch",
 ]
 
 [[package]]

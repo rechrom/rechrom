@@ -68,7 +68,7 @@ impl StyleResolverEngine {
 impl Default for StyleResolverEngine {
     fn default() -> Self {
         Self::new(
-            Box::new(StyleCascadeEngine),
+            Box::new(StyleCascadeEngine::default()),
             Box::new(StyleAdjusterEngine::default()),
         )
     }

@@ -7,7 +7,7 @@ use super::{
 };
 use crate::layout::{AddressLayout, NavigationButton, TabStripLayout};
 use crate::controller::chrome::escape;
-use crate::controller::{page_runtime::Patch, tabs::Tab};
+use crate::controller::{page::Patch, tabs::Tab};
 use std::fmt::Write;
 
 impl BrowserView {

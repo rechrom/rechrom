@@ -6,7 +6,7 @@
 
 
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
-use dom::persistent_document::{DOMAttribute, DOMNamespace, DOMNode, DOMNodeType};
+use dom::persistent_document::{DOMAttribute, DOMNodeType};
 use dom::Document;
 use javascript::javascript_runtime::{HostObjectRef, HostResult, HostValue, JavaScriptNull};
 use webapi_bindings::host_result::{type_error, value};
@@ -14,10 +14,17 @@ use webapi_bindings::idl_conversion::dom_string_argument;
 
 use crate::operations::DOMOperation;
 
-/// Element.className / id / tagName / localName / namespaceURI. `None` for
+// element.h:747-748. The namespace enum only classifies built-in
+// namespaces. The qualified name retains the original URI and prefix.
+pub(crate) fn NullableName(atom: &foundation::AtomicString) -> Option<String> {
+    (!atom.empty()).then(|| atom.Utf8())
+}
+
+/// Element.className / id / tagName / localName / namespaceURI / prefix. `None` for
 /// non-elements and other members.
 // cpp: webapi/dom_bindings.cc:412-442
-pub fn GetElementAttribute(node: &DOMNode, member: &str) -> Option<HostResult> {
+pub fn GetElementAttribute(document: &Document, index: usize, member: &str) -> Option<HostResult> {
+    let node = document.Node(index);
     if node.Type() != DOMNodeType::kElement {
         return None;
     }
@@ -29,23 +36,13 @@ pub fn GetElementAttribute(node: &DOMNode, member: &str) -> Option<HostResult> {
                 .map_or("", |attribute| &attribute.value);
             value(HostValue::String(text.into()))
         }
-        "tagName" => {
-            let name = if node.Namespace() == DOMNamespace::kHTML {
-                node.Name().to_ascii_uppercase()
-            } else {
-                node.Name().into()
-            };
-            value(HostValue::String(name))
-        }
+        "tagName" => value(HostValue::String(crate::node::NodeName(document, index))),
         "localName" => value(HostValue::String(node.Name().into())),
-        "namespaceURI" => value(match node.Namespace() {
-            DOMNamespace::kHTML => HostValue::String("http://www.w3.org/1999/xhtml".into()),
-            DOMNamespace::kSVG => HostValue::String("http://www.w3.org/2000/svg".into()),
-            DOMNamespace::kMathML => {
-                HostValue::String("http://www.w3.org/1998/Math/MathML".into())
-            }
-            DOMNamespace::kNone => HostValue::Null(JavaScriptNull),
-        }),
+        "namespaceURI" | "prefix" => {
+            let name = node.TagQName();
+            let atom = if member == "prefix" { name.Prefix() } else { name.NamespaceURI() };
+            value(NullableName(atom).map_or(HostValue::Null(JavaScriptNull), HostValue::String))
+        }
         _ => return None,
     })
 }

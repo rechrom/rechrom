@@ -61,7 +61,7 @@ impl Controller {
                 if let Some(entry) = self.mounted.get(&id) {
                     entry
                         .page
-                        .send(crate::controller::page_runtime::Command::HostMessage(message));
+                        .send(crate::controller::page::Command::HostMessage(message));
                 }
                 return Ok(());
             }

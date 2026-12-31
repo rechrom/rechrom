@@ -7,11 +7,13 @@
 // Rust modules replace includes/namespaces/GC annotations. Shared handles keep
 // the same frame, target, scroll manager and scrollable identities.
 
-use std::cell::RefCell;
+use super::event_handler::EventHandlerScrollRouting;
+use super::scroll_manager::ScrollManager;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
-use foundation::{ PhysicalOffset};
+use foundation::PhysicalOffset;
 use interaction_event_dispatch::core::dom::events::event::{EventRef, EventTargetRef};
 use interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult;
 use interaction_event_dispatch::core::dom::events::node_event_targets::{
@@ -75,10 +77,6 @@ pub trait WheelTargetQuery {
         target: &EventTargetRef,
         event: &WebMouseWheelEvent,
     ) -> Option<WebInputEventResult>;
-    /// subframe->GetEventHandler().GetMouseWheelEventManager()
-    /// .UpdateWheelTarget(nullptr) (mouse_wheel_event_manager.cc:167-171);
-    /// false when `target` is not the owner of a local child frame.
-    fn ClearSubframeWheelTarget(&self, target: &EventTargetRef) -> bool;
 }
 
 // Source: mouse_wheel_event_manager.cc:190-193,238-240
@@ -98,11 +96,128 @@ pub struct MouseWheelEventManagerContext {
 }
 
 impl MouseWheelEventManagerContext {
-    pub fn new(scrollables: Rc<FrameWheelScrollableTraversal>, features: MouseWheelFeatures) -> Self {
+    pub fn new(
+        scrollables: Rc<FrameWheelScrollableTraversal>,
+        features: MouseWheelFeatures,
+    ) -> Self {
         Self {
             scrollables,
             features,
         }
+    }
+}
+
+impl EventHandlerScrollRouting {
+    /// mouse_wheel_event_manager.cc:81-85,167-185. Remember only the
+    /// managers on this target path. A later DOM removal can clear it
+    /// outside the input turn, without retaining a borrowed frame query.
+    pub fn LatchWheelChild(self: &Rc<Self>, child: &Rc<Self>) {
+        let parent_manager = self.GetMouseWheelEventManager();
+        let child_manager = child.GetMouseWheelEventManager();
+        let previous = parent_manager.child_.replace(Rc::downgrade(child));
+        if previous.as_ptr() == Rc::as_ptr(child) {
+            return;
+        }
+        if let Some(old) = previous.upgrade() {
+            old.GetMouseWheelEventManager().parent_.take();
+            old.ClearMouseWheelEventManager();
+        }
+        if let Some(old) = child_manager.parent_.replace(Rc::downgrade(self)).upgrade() {
+            old.GetMouseWheelEventManager().child_.take();
+            old.ClearMouseWheelEventManager();
+        }
+    }
+}
+
+/// One frame's borrowed wheel transaction. The input engine chooses the
+/// phase transitions. The manager owns the target and scrollbar state.
+pub struct WheelInput<'a> {
+    manager: &'a MouseWheelEventManager<ScrollManager>,
+    event: &'a WebMouseWheelEvent,
+    query: &'a dyn WheelTargetQuery,
+}
+
+impl<'a> WheelInput<'a> {
+    pub fn new(
+        manager: &'a MouseWheelEventManager<ScrollManager>,
+        event: &'a WebMouseWheelEvent,
+        query: &'a dyn WheelTargetQuery,
+    ) -> Self {
+        Self {
+            manager,
+            event,
+            query,
+        }
+    }
+
+    pub fn Event(&self) -> &WebMouseWheelEvent {
+        self.event
+    }
+
+    pub fn HasLayoutView(&self) -> bool {
+        self.query.HasLayoutView()
+    }
+    pub fn HasTarget(&self) -> bool {
+        self.manager.HasWheelTarget()
+    }
+    pub fn ClearTarget(&self) {
+        self.manager.Clear();
+    }
+
+    pub fn UsePointerLockedTarget(&self) -> bool {
+        let Some(locked) = self.manager.frame_.PointerLockedElement() else {
+            return false;
+        };
+        self.manager.UpdateWheelTarget(Some(locked));
+        true
+    }
+
+    pub fn HitTestTarget(&self) {
+        let target = self.manager.FindTargetNode(self.event, self.query);
+        self.manager.UpdateWheelTarget(target);
+    }
+
+    pub fn HandleSubframe(&self) -> Option<WebInputEventResult> {
+        let target = self.manager.wheel_target_.borrow().clone()?;
+        self.query.HandleSubframeWheelEvent(&target, self.event)
+    }
+
+    pub fn FadeInChainedScrollbarsAndDeferFadeOut(&self) {
+        self.manager.FadeInChainedScrollbarsAndDeferFadeOut();
+    }
+
+    pub fn FadeOutScrollbarsIfNeeded(&self) {
+        self.manager.FadeOutScrollbarsIfNeeded();
+    }
+
+    // Source: mouse_wheel_event_manager.cc:98-125.
+    pub fn DispatchToTarget(&self) -> WebInputEventResult {
+        let event = self.event;
+        let target_query = self.query;
+        // Read the current target after fade-out, just as the source member is
+        // read here. No RefCell borrow crosses the synchronous DOM dispatch.
+        let target = self.manager.wheel_target_.borrow().clone();
+        if let Some(target) = target {
+            let dom_event = Rc::new(RefCell::new(WheelEvent::CreateFromNative(
+                event,
+                &target_query.TargetWindow(&target),
+            )));
+            let dispatch_event = EventRef::FromShared(Rc::clone(&dom_event));
+            // This fact must survive removal of the target by its listener.
+            let should_enforce_vertical_scroll = target_query.IsVerticalScrollEnforced(&target);
+            let result = target_query.DispatchEvent(&target, &dispatch_event);
+            if result != DispatchEventResult::kNotCanceled {
+                self.ClearTarget();
+                let is_vertical =
+                    dom_event.borrow().NativeEvent().event_action == EventAction::kScrollVertical;
+                return if should_enforce_vertical_scroll && is_vertical {
+                    WebInputEventResult::kNotHandled
+                } else {
+                    ToWebInputEventResult(result)
+                };
+            }
+        }
+        WebInputEventResult::kNotHandled
     }
 }
 
@@ -112,6 +227,9 @@ impl MouseWheelEventManagerContext {
 pub struct MouseWheelEventManager<M: ?Sized> {
     frame_: LocalRootWheelFrame,
     wheel_target_: RefCell<Option<EventTargetRef>>,
+    // Only the latched path is retained. Neither edge keeps a frame alive.
+    parent_: Cell<Weak<EventHandlerScrollRouting>>,
+    child_: Cell<Weak<EventHandlerScrollRouting>>,
     _scroll_manager: Rc<M>,
     fade_out_deferred_scrollables_: RefCell<HashMap<usize, Weak<FrameWheelScrollableArea>>>,
     context_: MouseWheelEventManagerContext,
@@ -130,6 +248,8 @@ impl<M: ?Sized> MouseWheelEventManager<M> {
         Self {
             frame_: frame,
             wheel_target_: RefCell::new(None),
+            parent_: Cell::default(),
+            child_: Cell::default(),
             _scroll_manager: scroll_manager,
             fade_out_deferred_scrollables_: RefCell::new(HashMap::new()),
             context_: context,
@@ -142,81 +262,6 @@ impl<M: ?Sized> MouseWheelEventManager<M> {
     }
     pub fn Clear(&self) {
         self.UpdateWheelTarget(None);
-    }
-
-    /// The Page lends its Document, view and resident fragments for the
-    /// synchronous transaction (`target_query`); the manager retains only the
-    /// selected EventTarget across wheel phases.
-    // Source: mouse_wheel_event_manager.cc:41-125
-    pub fn HandleWheelEvent(
-        &self,
-        event: &WebMouseWheelEvent,
-        target_query: &dyn WheelTargetQuery,
-    ) -> WebInputEventResult {
-        if !target_query.HasLayoutView() {
-            return WebInputEventResult::kNotHandled;
-        }
-        let ended_mask = WebMouseWheelEvent::kPhaseEnded.0 | WebMouseWheelEvent::kPhaseCancelled.0;
-        if event.phase.0 & ended_mask != 0 || event.momentum_phase.0 & ended_mask != 0 {
-            self.UpdateWheelTargetIn(None, Some(target_query));
-            return WebInputEventResult::kNotHandled;
-        }
-
-        if let Some(locked) = self.frame_.PointerLockedElement() {
-            self.UpdateWheelTargetIn(Some(locked), Some(target_query));
-        } else {
-            let has_phase_info = event.phase != WebMouseWheelEvent::kPhaseNone
-                || event.momentum_phase != WebMouseWheelEvent::kPhaseNone;
-            let started_mask =
-                WebMouseWheelEvent::kPhaseBegan.0 | WebMouseWheelEvent::kPhaseMayBegin.0;
-            let needs_target = event.phase.0 & started_mask != 0
-                || self.wheel_target_.borrow().is_none()
-                || !has_phase_info;
-            if needs_target {
-                self.UpdateWheelTargetIn(self.FindTargetNode(event, target_query), Some(target_query));
-            }
-        }
-
-        // Source: mouse_wheel_event_manager.cc:81-85. A target owning a
-        // child LocalFrame routes the event to that frame's EventHandler,
-        // which hit tests its own Document.
-        let target = self.wheel_target_.borrow().clone();
-        if let Some(target) = target {
-            if let Some(result) = target_query.HandleSubframeWheelEvent(&target, event) {
-                return result;
-            }
-        }
-
-        if event.phase == WebMouseWheelEvent::kPhaseMayBegin {
-            self.FadeInChainedScrollbarsAndDeferFadeOut();
-            return WebInputEventResult::kNotHandled;
-        }
-        self.FadeOutScrollbarsIfNeeded();
-
-        // Read the current target after fade-out, just as the source member is
-        // read here. No RefCell borrow crosses the synchronous DOM dispatch.
-        let target = self.wheel_target_.borrow().clone();
-        if let Some(target) = target {
-            let dom_event = Rc::new(RefCell::new(WheelEvent::CreateFromNative(
-                event,
-                &target_query.TargetWindow(&target),
-            )));
-            let dispatch_event = EventRef::FromShared(Rc::clone(&dom_event));
-            // This fact must survive removal of the target by its listener.
-            let should_enforce_vertical_scroll = target_query.IsVerticalScrollEnforced(&target);
-            let result = target_query.DispatchEvent(&target, &dispatch_event);
-            if result != DispatchEventResult::kNotCanceled {
-                self.UpdateWheelTarget(None);
-                let is_vertical =
-                    dom_event.borrow().NativeEvent().event_action == EventAction::kScrollVertical;
-                return if should_enforce_vertical_scroll && is_vertical {
-                    WebInputEventResult::kNotHandled
-                } else {
-                    ToWebInputEventResult(result)
-                };
-            }
-        }
-        WebInputEventResult::kNotHandled
     }
 
     // Source: mouse_wheel_event_manager.cc:127-131
@@ -241,8 +286,7 @@ impl<M: ?Sized> MouseWheelEventManager<M> {
         let root = event.PositionInRootFrame();
         let floored = gfx::Point::new(root.x().floor() as i32, root.y().floor() as i32);
         let point = target_query.ConvertFromRootFrame(floored);
-        let request =
-            HitTestRequest::<(), ()>::new(HitTestRequest::<(), ()>::kReadOnly, None);
+        let request = HitTestRequest::<(), ()>::new(HitTestRequest::<(), ()>::kReadOnly, None);
         let location = HitTestLocation::FromPhysicalOffset(point);
         let result = target_query.HitTest(&location, &request);
         let mut node = result.inner_node;
@@ -268,17 +312,6 @@ impl<M: ?Sized> MouseWheelEventManager<M> {
 
     // Source: mouse_wheel_event_manager.cc:162-187
     fn UpdateWheelTarget(&self, target: Option<EventTargetRef>) {
-        self.UpdateWheelTargetIn(target, None);
-    }
-
-    /// UpdateWheelTarget with the frame's lent Document and frame tree
-    /// (`target_query`), which reaches the old target's child LocalFrame.
-    /// Without it (Clear, ElementRemoved) only this frame's state changes.
-    fn UpdateWheelTargetIn(
-        &self,
-        target: Option<EventTargetRef>,
-        target_query: Option<&dyn WheelTargetQuery>,
-    ) {
         let old_target = self.wheel_target_.borrow().clone();
         let unchanged = match (&old_target, &target) {
             (None, None) => true,
@@ -291,17 +324,24 @@ impl<M: ?Sized> MouseWheelEventManager<M> {
         // Source: mouse_wheel_event_manager.cc:167-176: clear the subframe's
         // wheel target first; otherwise begin the deferred fade-out of this
         // leaf of the wheel target chain.
-        // TODO(rechrom): mouse_wheel_event_manager.cc:180-185 (clearing the
-        // parent LocalFrame's target when this one is cleared) needs the
-        // parent's manager, which a child's input does not lend.
-        let cleared_subframe = match (old_target.as_ref(), target_query) {
-            (Some(old), Some(query)) => query.ClearSubframeWheelTarget(old),
-            _ => false,
-        };
-        if !cleared_subframe {
+        let clearing = target.is_none();
+        if let Some(child) = self.child_.take().upgrade() {
+            // Unlink first. Clearing the old subtree must not undo a new
+            // target when this frame switches to a different element.
+            child.GetMouseWheelEventManager().parent_.take();
+            child.ClearMouseWheelEventManager();
+        } else {
             self.FadeOutScrollbarsIfNeeded();
         }
         *self.wheel_target_.borrow_mut() = target;
+        // Source: mouse_wheel_event_manager.cc:180-185. A canceled event
+        // or removal in a child releases the enclosing iframe latch too.
+        if clearing {
+            if let Some(parent) = self.parent_.take().upgrade() {
+                parent.GetMouseWheelEventManager().child_.take();
+                parent.ClearMouseWheelEventManager();
+            }
+        }
     }
 
     // Source: mouse_wheel_event_manager.cc:189-243

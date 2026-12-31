@@ -1,0 +1,1502 @@
+// Copyright 2016 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the Chromium LICENSE file.
+// Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
+// Source: third_party/blink/renderer/core/input/mouse_event_manager.h:30-268
+// Source: third_party/blink/renderer/core/input/mouse_event_manager.cc:58-777,811-1301
+// Scope: all mouse-manager definitions. Includes/GC Trace (cc:159-165)
+// are replaced by Rust imports and retained Rc owners. Gesture drag synthesis
+// preserves the source synthetic-event then resident-hit-test ordering.
+//
+// Ports borrow the actual DOM, SelectionController, DragController, and resident
+// Layout owners. They are not a retained input tree or a facade adapter. Every
+// dispatch is synchronous and uses the same EventRef handed to listeners.
+// Cells are borrowed only for individual state reads/writes, never across a
+// callback: removal, navigation, and nested mouse input can reenter this owner.
+//
+// Lifecycle calls at cc:545,690,719-722,759-762,886-889,909-910,1066 belong to
+// the embedding. Entry to focus/selection/password queries below requires the
+// corresponding prepared canonical geometry, including after synchronous
+// focus/selection/dragstart dispatch. This module cannot drive rendering.
+
+#![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use interaction_event_dispatch::core::dom::events::event::{
+    EventClock, EventRef, EventTargetKind, EventTargetRef,
+};
+use interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult;
+use interaction_event_dispatch::core::dom::events::node_event_targets::DomEventTargets;
+use interaction_event_dispatch::core::events::mouse_event::{
+    MouseCoordinateContext, MouseEvent, MouseEventInit, SyntheticEventType,
+};
+use interaction_event_dispatch::core::events::pointer_event::{PointerEvent, PointerEventInit};
+use interaction_event_dispatch::core::events::ui_event::{AbstractViewRef, InputDeviceCapabilitiesRef};
+use interaction_event_dispatch::core::events::ui_event_with_key_state::UIEventWithKeyState;
+use interaction_event_dispatch::core::input::boundary_event_dispatcher::{
+    BoundaryEventDOM, BoundaryEventDispatch, BoundaryEventDispatcher,
+};
+use interaction_event_dispatch::core::input::event_handling_util::{
+    ToWebInputEventResult, WebInputEventResult,
+};
+use interaction_input::base::time::time::TimeTicks;
+use interaction_input::public::common::input::pointer_id::PointerId;
+use interaction_input::public::common::input::web_input_event::{Type, WebInputEvent};
+use interaction_input::public::common::input::web_mouse_event::WebMouseEvent;
+use interaction_input::public::common::input::web_pointer_properties::{
+    Button, PointF, PointerType,
+};
+
+pub use interaction_drag_source::{DragAndDropToolType, DragHandlingResult};
+use interaction_drag_source::{DragSourceInput, IDragSourceFrame};
+
+/// The exact DOM relation subset consumed by NodeWillBeRemoved. Keeping this
+/// narrow lets Document notify the retained source mouse owner synchronously
+/// while its canonical tree is still linked, without assembling drag/focus or
+/// frame services that the removal algorithm never reads.
+// Kept: two impls (the frame Document's DomEventTargets here and the
+// facade's removal relations read under the DOM mutation borrow).
+pub trait MouseRemovalNodeRelations {
+    fn ParentNode(&self, node: &EventTargetRef) -> Option<EventTargetRef>;
+    fn ParentOrShadowHostElement(&self, node: &EventTargetRef) -> Option<EventTargetRef>;
+    fn IsElement(&self, node: &EventTargetRef) -> bool;
+    /// Node::IsPseudoElement, read through the relations' Document: the
+    /// removal callbacks run while the DOM owner is mutably borrowed, so
+    /// `EventTarget::IsPseudoElement` (which reborrows it) must not be used.
+    fn IsPseudoElement(&self, node: &EventTargetRef) -> bool;
+    fn IsShadowIncludingInclusiveAncestorOf(
+        &self,
+        ancestor: &EventTargetRef,
+        node: &EventTargetRef,
+    ) -> bool;
+}
+
+/// The frame Document's own Node relations, read on its live Document.
+impl MouseRemovalNodeRelations for DomEventTargets {
+    fn ParentNode(&self, node: &EventTargetRef) -> Option<EventTargetRef> {
+        DomEventTargets::ParentNode(self, node)
+    }
+    fn ParentOrShadowHostElement(&self, node: &EventTargetRef) -> Option<EventTargetRef> {
+        DomEventTargets::ParentOrShadowHostElement(self, node)
+    }
+    fn IsElement(&self, node: &EventTargetRef) -> bool {
+        DomEventTargets::IsElement(self, node)
+    }
+    fn IsPseudoElement(&self, node: &EventTargetRef) -> bool {
+        DomEventTargets::IsPseudoElement(self, node)
+    }
+    fn IsShadowIncludingInclusiveAncestorOf(
+        &self,
+        ancestor: &EventTargetRef,
+        node: &EventTargetRef,
+    ) -> bool {
+        DomEventTargets::IsShadowIncludingInclusiveAncestorOf(self, ancestor, node)
+    }
+}
+
+/// The frame Document's event dispatch for MouseEventManager's and
+/// PointerEventManager's mouse, click, boundary and compatibility pointer
+/// events (mouse_event_manager.cc:77-112,197-374; pointer_event_manager.cc:
+/// 1103-1305,1327-1410): the frame's Window, Node relations, listeners and
+/// EventTarget::DispatchEvent. The retained managers own the factory,
+/// compatibility suppression and capture; this only projects the frame's
+/// current DOM dispatcher.
+// Kept: upward facet (MouseEventManager / PointerEventManager -> the frame's
+// EventDispatcher in the facade's event dispatch unit), one per direction for
+// its one implementing type.
+pub trait MouseFrameDispatch {
+    // node->GetDocument().domWindow().
+    fn DocumentWindow(&self, node: &EventTargetRef) -> Option<AbstractViewRef>;
+    // frame_->GetDocument()->domWindow() (pointer_event_manager.cc).
+    fn View(&self) -> Option<AbstractViewRef>;
+    fn CoordinateContext(&self) -> MouseCoordinateContext;
+    fn SourceCapabilities(
+        &self,
+        window: &AbstractViewRef,
+        from_touch: bool,
+    ) -> InputDeviceCapabilitiesRef;
+    fn HasEventListeners(&self, target: &EventTargetRef, event_type: &str) -> bool;
+    fn HasPointerEventListeners(&self, target: &EventTargetRef, event_type: &str) -> bool;
+    fn DispatchEvent(&self, target: &EventTargetRef, event: &EventRef) -> DispatchEventResult;
+    // Source: mouse_event_manager.cc:248-289,327-374 (the click branch).
+    fn IsConnected(&self, node: &EventTargetRef) -> bool;
+    fn IsInDocument(&self, target: &EventTargetRef) -> bool;
+    fn OwnerDocument(&self, target: &EventTargetRef) -> EventTargetRef;
+    fn SameDocument(&self, a: &EventTargetRef, b: &EventTargetRef) -> bool;
+    fn CommonAncestorForClick(
+        &self,
+        a: &EventTargetRef,
+        b: &EventTargetRef,
+    ) -> Option<EventTargetRef>;
+    fn LightDismissFromClickEnabled(&self) -> bool;
+    fn HandlePopoverLightDismissForClick(&self, down: &EventTargetRef, up: &EventTargetRef);
+    fn HandleDialogLightDismissForClick(&self, down: &PointerTargetRef, up: &PointerTargetRef);
+    // Source: pointer_event_manager.cc:1103-1305,1327-1410 (the mouse
+    // pointer down/up transaction and its compatibility mouse events).
+    fn DispatchPointerEvent(
+        &self,
+        target: &EventTargetRef,
+        event: &interaction_event_dispatch::core::events::pointer_event::PointerEventRef,
+    ) -> WebInputEventResult;
+    fn DispatchMouseEvent(
+        &self,
+        mouse: &Rc<MouseEventManagerState>,
+        target: &EventTargetRef,
+        event_type: &str,
+        event: &WebMouseEvent,
+        last_position: PointF,
+    ) -> WebInputEventResult;
+    fn SetElementUnderMouse(
+        &self,
+        mouse: &Rc<MouseEventManagerState>,
+        target: Option<&EventTargetRef>,
+        event: &WebMouseEvent,
+    );
+    fn DispatchMouseClickIfNeeded(
+        &self,
+        mouse: &Rc<MouseEventManagerState>,
+        target: Option<&EventTargetRef>,
+        captured_target: Option<&EventTargetRef>,
+        event: &WebMouseEvent,
+        pointer_id: PointerId,
+        pointer_type: &str,
+        down_target: Option<&PointerTargetRef>,
+        up_target: Option<&PointerTargetRef>,
+    );
+}
+
+// Source: mouse_event_manager.cc:248-265
+// PointerTarget's existing owner (pointer_event_factory.h:117-122) carries
+// dialog/popover-specific details: its weak node and its double-precision
+// client coordinates. The node is read live, since preceding synchronous
+// events can detach it. This is not a second PointerEventFactory target store.
+fn PointerTargetNode(target: &PointerTargetRef) -> Option<EventTargetRef> {
+    target.borrow().node.as_ref().and_then(std::rc::Weak::upgrade)
+}
+
+
+// Source: mouse_event_manager.cc:388-429,648-650,699-707,811-815,1234-1239,1260-1261
+// The frame's view and Page leaves are FrameMouseView
+// (event_handler_managers.rs): a projection of the live frame view, not
+// another frame model. IsLocalRoot and the synthetic move's EventHandler are
+// the turn's LocalFrame.
+use super::event_handler_managers::{FrameMouseView, MouseDefaultEvent};
+use super::mouse_drag_frame::FrameMouseDrag;
+use super::mouse_focus::{FrameMouseFocus, MouseFocusScrollbarHit};
+use super::mouse_selection_frame::FrameMouseDefaults;
+use interaction_event_dispatch::core::events::pointer_event_factory::PointerTargetRef;
+
+// Source: mouse_event_manager.cc:684-748,1256-1263:
+// frame_->GetDocument()->IsSVGDocument() &&
+// To<SVGDocument>(frame_->GetDocument())->ZoomAndPanEnabled(), and its
+// StartPan / UpdatePan (svg_document_extensions.cc), on the frame's live
+// Document.
+fn IsSVGDocumentWithZoomAndPan(document: &DomEventTargets) -> bool {
+    document.ReadDocument(|document| {
+        document.DocumentType(document.Root()) == dom::persistent_document::DOMDocumentType::kSVG
+            && document.SVGZoomAndPanEnabled()
+    })
+}
+fn StartSVGPan(document: &DomEventTargets, point: PointF) {
+    document
+        .DocumentOwner()
+        .borrow_mut()
+        .GetDocumentMut()
+        .StartSVGPan([point.x(), point.y()]);
+}
+fn UpdateSVGPan(document: &DomEventTargets, point: PointF) {
+    document
+        .DocumentOwner()
+        .borrow_mut()
+        .GetDocumentMut()
+        .UpdateSVGPan([point.x(), point.y()]);
+}
+
+// Source: mouse_event_manager.cc:541-639,727,811-815
+// HandleMouseFocus runs over FrameMouseFocus (mouse_focus.rs): the focus
+// controller owns the focused node and synchronous focus events, and
+// prepared focusability is read from the canonical style/layout owner.
+// It takes a HitTestResult rather than a MouseEventWithHitTestResults and
+// reads only its scrollbar facts (MouseFocusScrollbarHit).
+//
+// The press/release/drag defaults (mouse_event_manager.cc:684-939) run over
+// the hit's MouseDefaultEvent and the frame's FrameMouseDefaults
+// (mouse_selection_frame.rs); geometry and selection are read live again
+// after every synchronous callback, and retained layout identities are
+// dropped before lifecycle/selection callbacks and looked up again at the
+// source sites. HandleMousePressEvent's other frame leaves (ResetDragSource
+// and FocusDocumentView) are FrameMousePress (event_handler_managers.rs).
+use super::event_handler_managers::FrameMousePress;
+
+// Source: mouse_event_manager.cc:743-744,866-881,901-917
+// This retained projection denotes the very same resident LayoutObject. It is
+// discarded before dispatch and reread afterward at the source's lookup sites.
+pub type MouseDragLayoutRef = Rc<super::mouse_selection_frame::FrameDragLayout>;
+
+// Source: mouse_event_manager.cc:936-950,1021-1024,1033-1084,1139-1153,1174-1190
+// The source's DataTransfer and DragState remain with DragController. The
+// manager only retains shared identity handles across synchronous dispatch.
+pub use interaction_event_dispatch::core::clipboard::data_transfer::{
+    DataTransfer as MouseDataTransfer, DragOperation,
+};
+pub type MouseDataTransferRef = Rc<MouseDataTransfer>;
+
+/// MouseEventManager's drag transaction (mouse_event_manager.cc:936-1198)
+/// over the frame's FrameMouseDrag (mouse_drag_frame.rs): its node, event
+/// dispatch, view and selection leaves and the Page DragController's
+/// DragState and DataTransfer, which remain the canonical source owners.
+pub struct MouseDragTransactionPorts<'a, 'd, 'scope> {
+    pub drag: &'a FrameMouseDrag<'d, 'scope>,
+    pub suppress_pointer_stream_after_drag: bool,
+}
+// Source: mouse_event_manager.h:224-267
+pub struct MouseEventManagerState {
+    preferences: Cell<interaction_input::host::input_preferences::InputPreferences>,
+    element_under_mouse_: RefCell<Option<EventTargetRef>>,
+    original_element_under_mouse_removed_: Cell<bool>,
+    last_known_mouse_position_in_root_frame_: Cell<PointF>,
+    last_known_mouse_position_: Cell<PointF>,
+    last_known_mouse_screen_position_: Cell<PointF>,
+    is_mouse_position_unknown_: Cell<bool>,
+    mouse_pressed_: Cell<bool>,
+    mouse_down_may_start_autoscroll_: Cell<bool>,
+    svg_pan_: Cell<bool>,
+    mouse_down_may_start_drag_: Cell<bool>,
+    mousedown_element_: RefCell<Option<EventTargetRef>>,
+    mouse_press_node_: RefCell<Option<EventTargetRef>>,
+    click_count_: Cell<i32>,
+    mouse_down_pos_: Cell<PointF>,
+    mouse_down_timestamp_: Cell<TimeTicks>,
+    mouse_down_: RefCell<WebMouseEvent>,
+    drag_start_pos_in_root_frame_: Cell<PointF>,
+    hover_state_dirty_: Cell<bool>,
+    drag_initiator_: Cell<DragAndDropToolType>,
+}
+
+// Rust ownership refinement: the facade and full manager retain this same
+// source state owner. There is no separate cursor-state projection.
+impl MouseEventManagerState {
+    pub fn SetInputPreferences(&self, preferences: interaction_input::host::input_preferences::InputPreferences) {
+        self.preferences.set(preferences);
+    }
+
+    // Source: mouse_event_manager.cc:528-530. Both full and borrowed manager
+    // assembly read the same retained EventTarget identity.
+    pub fn GetElementUnderMouse(&self) -> Option<EventTargetRef> {
+        self.element_under_mouse_.borrow().clone()
+    }
+    // Source: mouse_event_manager.cc:127-133 (field initialization).
+    pub fn new() -> Self {
+        Self {
+            preferences: Cell::default(),
+            element_under_mouse_: RefCell::new(None),
+            original_element_under_mouse_removed_: Cell::new(false),
+            last_known_mouse_position_in_root_frame_: Cell::new(PointF::default()),
+            last_known_mouse_position_: Cell::new(PointF::default()),
+            last_known_mouse_screen_position_: Cell::new(PointF::default()),
+            is_mouse_position_unknown_: Cell::new(true),
+            mouse_pressed_: Cell::new(false),
+            mouse_down_may_start_autoscroll_: Cell::new(false),
+            svg_pan_: Cell::new(false),
+            mouse_down_may_start_drag_: Cell::new(false),
+            mousedown_element_: RefCell::new(None),
+            mouse_press_node_: RefCell::new(None),
+            click_count_: Cell::new(0),
+            mouse_down_pos_: Cell::new(PointF::default()),
+            mouse_down_timestamp_: Cell::new(TimeTicks::new()),
+            mouse_down_: RefCell::new(WebMouseEvent::default()),
+            drag_start_pos_in_root_frame_: Cell::new(PointF::default()),
+            hover_state_dirty_: Cell::new(false),
+            drag_initiator_: Cell::new(DragAndDropToolType::kUnknown),
+        }
+    }
+}
+impl Default for MouseEventManagerState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+pub struct MouseEventManager {
+    state: Rc<MouseEventManagerState>,
+}
+impl std::ops::Deref for MouseEventManager {
+    type Target = MouseEventManagerState;
+    fn deref(&self) -> &Self::Target {
+        &self.state
+    }
+}
+
+// Source: mouse_event_manager.cc:58-75
+fn UpdateMouseMovementXY(
+    mouse_event: &WebMouseEvent,
+    last_position: Option<PointF>,
+    initializer: &mut MouseEventInit,
+) {
+    if !mouse_event.pointer_properties.is_raw_movement_event
+        && mouse_event.GetType() == Type::kMouseMove
+    {
+        if let Some(last) = last_position {
+            // Rust's float-to-int cast saturates/truncates like saturated_cast.
+            initializer.movement_x = (mouse_event.pointer_properties.PositionInScreen().x() as i32)
+                .wrapping_sub(last.x() as i32);
+            initializer.movement_y = (mouse_event.pointer_properties.PositionInScreen().y() as i32)
+                .wrapping_sub(last.y() as i32);
+        }
+    }
+}
+
+// Source: mouse_event_manager.cc:77-112
+fn SetMouseEventAttributes(
+    dispatch: &dyn MouseFrameDispatch,
+    initializer: &mut MouseEventInit,
+    target_node: &EventTargetRef,
+    event_type: &str,
+    event: &WebMouseEvent,
+    last_position: Option<PointF>,
+    related_target: Option<&EventTargetRef>,
+    click_count: i32,
+) {
+    let enter_or_leave = matches!(event_type, "mouseenter" | "mouseleave");
+    let window = dispatch.DocumentWindow(target_node);
+    let context = dispatch.CoordinateContext();
+    MouseEvent::SetCoordinatesFromWebPointerProperties(
+        &event.FlattenTransform().pointer_properties,
+        window.as_ref(),
+        context.views.as_deref(),
+        initializer,
+    );
+    UpdateMouseMovementXY(event, last_position, initializer);
+    initializer.button = event.pointer_properties.button as i16;
+    initializer.buttons = MouseEvent::WebInputEventModifiersToButtons(event.GetModifiers() as u32);
+    initializer.related_target = related_target.cloned();
+    UIEventWithKeyState::SetFromWebInputEventModifiers(
+        &mut initializer.event_modifier_init,
+        event.GetModifiers(),
+    );
+    let ui = &mut initializer.event_modifier_init.ui_event_init;
+    ui.event_init.bubbles = !enter_or_leave;
+    ui.event_init.cancelable = !enter_or_leave;
+    ui.event_init.composed = !enter_or_leave;
+    ui.detail = click_count;
+    ui.source_capabilities = window
+        .as_ref()
+        .map(|window| dispatch.SourceCapabilities(window, event.FromTouch()));
+    ui.view = window;
+}
+
+impl MouseEventManager {
+
+    /// Attach the full source algorithms to the same live input state. This
+    /// does not reset input already admitted by the facade.
+    pub fn WithState(state: Rc<MouseEventManagerState>) -> Self {
+        Self { state }
+    }
+
+    /// Same source Clear over only the drag transaction services it consumes.
+    pub fn ClearWithDragPorts(
+        &self,
+        ports: &MouseDragTransactionPorts<'_, '_, '_>,
+    ) {
+        self.state.ClearSourceInputState();
+        Self::ResetDragSourceWithDragPorts(ports);
+        self.ClearDragDataTransferWithPorts(ports);
+    }
+}
+
+impl MouseEventManagerState {
+    // Source mouse_event_manager.cc:135-154. Borrowed PointerManager assembly
+    // clears this same retained owner; DragController cleanup stays with its
+    // separately assembled ports in MouseEventManager::Clear above.
+    pub fn ClearSourceInputState(&self) {
+        self.element_under_mouse_.replace(None);
+        self.original_element_under_mouse_removed_.set(false);
+        self.mouse_press_node_.replace(None);
+        self.mouse_down_may_start_autoscroll_.set(false);
+        self.mouse_down_may_start_drag_.set(false);
+        self.mouse_pressed_.set(false);
+        self.click_count_.set(0);
+        self.mousedown_element_.replace(None);
+        self.mouse_down_pos_.set(PointF::default());
+        self.mouse_down_timestamp_.set(TimeTicks::new());
+        self.mouse_down_.replace(WebMouseEvent::default());
+        self.svg_pan_.set(false);
+        self.drag_start_pos_in_root_frame_.set(PointF::default());
+        self.hover_state_dirty_.set(false);
+    }
+}
+
+// Source: mouse_event_manager.cc:167-185
+struct MouseEventBoundaryEventDispatcher<'a> {
+    manager: &'a MouseEventManager,
+    dispatch: &'a dyn MouseFrameDispatch,
+    event: &'a WebMouseEvent,
+}
+impl BoundaryEventDispatch for MouseEventBoundaryEventDispatcher<'_> {
+    fn Dispatch(
+        &self,
+        target: &EventTargetRef,
+        related_target: Option<&EventTargetRef>,
+        event_type: &str,
+        check_for_listener: bool,
+    ) {
+        self.manager.DispatchMouseEventWithDispatch(
+            self.dispatch,
+            Some(target),
+            event_type,
+            self.event,
+            None,
+            related_target,
+            check_for_listener,
+        );
+    }
+}
+
+impl MouseEventManager {
+
+    // Source: mouse_event_manager.h:177-194
+    // Source: mouse_event_manager.cc:167-195
+    pub fn SendBoundaryEventsWithDispatch(
+        &self,
+        boundary_dom: &dyn BoundaryEventDOM,
+        dispatch: &dyn MouseFrameDispatch,
+        exited: Option<&EventTargetRef>,
+        original_exited_target_removed: bool,
+        entered: Option<&EventTargetRef>,
+        event: &WebMouseEvent,
+    ) {
+        let sender = MouseEventBoundaryEventDispatcher {
+            manager: self,
+            dispatch,
+            event,
+        };
+        BoundaryEventDispatcher::new("mouseover", "mouseout", "mouseenter", "mouseleave")
+            .SendBoundaryEvents(
+                boundary_dom,
+                &sender,
+                exited,
+                original_exited_target_removed,
+                entered,
+            );
+    }
+
+    /// Source contextmenu dispatch uses PointerEvent, but consumes none of the
+    /// click light-dismiss services. Keep it on the
+    /// same native initializer/canonical dispatcher as mouse dispatch.
+    // Source: mouse_event_manager.cc:197-229,267-289
+    pub fn DispatchContextMenuEventWithDispatch(
+        &self,
+        dispatch: &dyn MouseFrameDispatch,
+        target: Option<&EventTargetRef>,
+        mouse_event: &WebMouseEvent,
+        last_position: Option<PointF>,
+        pointer_id: PointerId,
+        pointer_type: &str,
+    ) -> (Option<EventRef>, WebInputEventResult) {
+        let Some(target) = target.filter(|target| target.Kind() == EventTargetKind::Node) else {
+            return (None, WebInputEventResult::kNotHandled);
+        };
+        let mut initializer = MouseEventInit::default();
+        SetMouseEventAttributes(
+            dispatch,
+            &mut initializer,
+            target,
+            "contextmenu",
+            mouse_event,
+            last_position,
+            None,
+            0,
+        );
+        let synthetic = if mouse_event.FromTouch() {
+            SyntheticEventType::kFromTouch
+        } else {
+            SyntheticEventType::kRealOrIndistinguishable
+        };
+        let initializer = PointerEventInit {
+            mouse_event_init: initializer,
+            pointer_id: Some(pointer_id),
+            pointer_type: Some(pointer_type.to_owned()),
+            ..PointerEventInit::default()
+        };
+        let event = EventRef::new(PointerEvent::new(
+            "contextmenu",
+            &initializer,
+            mouse_event.TimeStamp(),
+            synthetic,
+            mouse_event.menu_source_type,
+            false,
+            dispatch.CoordinateContext(),
+        ));
+        let result = ToWebInputEventResult(dispatch.DispatchEvent(target, &event));
+        (Some(event), result)
+    }
+
+    /// The source's ordinary MouseEvent branch over only the services it reads.
+    /// Full mouse dispatch and boundary dispatch both construct and synchronously
+    /// deliver the same native event through this entry.
+    // Source: mouse_event_manager.h:51-65
+    // Source: mouse_event_manager.cc:197-229,274-295
+    pub fn DispatchMouseEventWithDispatch(
+        &self,
+        dispatch: &dyn MouseFrameDispatch,
+        target: Option<&EventTargetRef>,
+        event_type: &str,
+        mouse_event: &WebMouseEvent,
+        last_position: Option<PointF>,
+        related_target: Option<&EventTargetRef>,
+        check_for_listener: bool,
+    ) -> (Option<EventRef>, WebInputEventResult) {
+        debug_assert!(matches!(
+            event_type,
+            "mouseup"
+                | "mousedown"
+                | "mousemove"
+                | "mouseout"
+                | "mouseover"
+                | "mouseleave"
+                | "mouseenter"
+        ));
+        let Some(target) = target.filter(|target| target.Kind() == EventTargetKind::Node) else {
+            return (None, WebInputEventResult::kNotHandled);
+        };
+        let click_count = if matches!(event_type, "mouseup" | "mousedown") {
+            self.click_count_.get()
+        } else {
+            0
+        };
+        let should_dispatch = !check_for_listener || dispatch.HasEventListeners(target, event_type);
+        let mut initializer = MouseEventInit::default();
+        SetMouseEventAttributes(
+            dispatch,
+            &mut initializer,
+            target,
+            event_type,
+            mouse_event,
+            last_position,
+            related_target,
+            click_count,
+        );
+        let synthetic = if mouse_event.FromTouch() {
+            SyntheticEventType::kFromTouch
+        } else {
+            SyntheticEventType::kRealOrIndistinguishable
+        };
+        let event = EventRef::new(MouseEvent::new(
+            event_type,
+            &initializer,
+            mouse_event.TimeStamp(),
+            synthetic,
+            mouse_event.menu_source_type,
+            None,
+            dispatch.CoordinateContext(),
+        ));
+        // TODO: UIEventTiming instrumentation (cc:284).
+        if should_dispatch {
+            let result = ToWebInputEventResult(dispatch.DispatchEvent(target, &event));
+            (Some(event), result)
+        } else {
+            (None, WebInputEventResult::kNotHandled)
+        }
+    }
+
+    /// Call-scoped production entry for PointerEventManager's mouse-release
+    /// transaction. It is the same source click algorithm and same retained
+    /// MouseEventManagerState as mouse dispatch.
+    // Source: mouse_event_manager.cc:248-289,327-374
+    pub fn DispatchMouseClickIfNeededWithDispatch(
+        &self,
+        ports: &dyn MouseFrameDispatch,
+        mouse_release_target: Option<&EventTargetRef>,
+        captured_click_target: Option<&EventTargetRef>,
+        event: &WebMouseEvent,
+        pointer_id: PointerId,
+        pointer_type: &str,
+        pointer_down_target: Option<&PointerTargetRef>,
+        pointer_up_target: Option<&PointerTargetRef>,
+    ) -> WebInputEventResult {
+        let context_menu_event = self.preferences.get().control_click_context_menu
+            && event.pointer_properties.button == Button::kLeft
+            && event.GetModifiers() & WebInputEvent::kControlKey != 0;
+        let down = self.mousedown_element_.borrow().clone();
+        let Some((down, release)) = down.as_ref().zip(mouse_release_target) else {
+            return WebInputEventResult::kNotHandled;
+        };
+        if self.click_count_.get() <= 0 || context_menu_event || !ports.IsConnected(down) {
+            return WebInputEventResult::kNotHandled;
+        }
+        let click_target = if let Some(target) = captured_click_target {
+            Some(target.clone())
+        } else if ports.SameDocument(down, release) {
+            ports.CommonAncestorForClick(release, down)
+        } else {
+            None
+        };
+        let Some(target) = click_target else {
+            return WebInputEventResult::kNotHandled;
+        };
+        let event_type = if event.pointer_properties.button == Button::kLeft {
+            "click"
+        } else {
+            "auxclick"
+        };
+        let mut initializer = MouseEventInit::default();
+        SetMouseEventAttributes(
+            ports,
+            &mut initializer,
+            &target,
+            event_type,
+            event,
+            None,
+            None,
+            self.click_count_.get(),
+        );
+        let synthetic = if event.FromTouch() {
+            SyntheticEventType::kFromTouch
+        } else {
+            SyntheticEventType::kRealOrIndistinguishable
+        };
+        let initializer = PointerEventInit {
+            mouse_event_init: initializer,
+            pointer_id: Some(pointer_id),
+            pointer_type: Some(pointer_type.to_owned()),
+            ..PointerEventInit::default()
+        };
+        let click = EventRef::new(PointerEvent::new(
+            event_type,
+            &initializer,
+            event.TimeStamp(),
+            synthetic,
+            event.menu_source_type,
+            false,
+            ports.CoordinateContext(),
+        ));
+        let down = pointer_down_target.and_then(PointerTargetNode);
+        let up = pointer_up_target.and_then(PointerTargetNode);
+        if ports.LightDismissFromClickEnabled()
+            && event_type == "click"
+            && down.as_ref().is_some_and(|node| ports.IsConnected(node))
+            && up.as_ref().is_some_and(|node| ports.IsConnected(node))
+        {
+            ports.HandlePopoverLightDismissForClick(down.as_ref().unwrap(), up.as_ref().unwrap());
+            ports.HandleDialogLightDismissForClick(
+                pointer_down_target.unwrap(),
+                pointer_up_target.unwrap(),
+            );
+        }
+        ToWebInputEventResult(ports.DispatchEvent(&target, &click))
+    }
+
+    // Source: mouse_event_manager.h:177-194
+    // Source: mouse_event_manager.cc:167-185,442-465
+    pub fn SetElementUnderMouseWithDispatch(
+        &self,
+        boundary_dom: &dyn BoundaryEventDOM,
+        dispatch: &dyn MouseFrameDispatch,
+        in_frame_document: &dyn Fn(&EventTargetRef) -> bool,
+        boundary_event_dispatch_tracks_node_removal: bool,
+        target: Option<&EventTargetRef>,
+        event: &WebMouseEvent,
+    ) {
+        let sender = MouseEventBoundaryEventDispatcher {
+            manager: self,
+            dispatch,
+            event,
+        };
+        self.SetElementUnderMouseWithBoundaryDispatch(
+            boundary_dom,
+            &sender,
+            in_frame_document,
+            boundary_event_dispatch_tracks_node_removal,
+            target,
+        );
+    }
+
+    /// Source SetElementUnderMouse over the exact boundary-state inputs it
+    /// consumes. The full manager entry delegates here; Page's synchronous
+    /// transaction can connect the same retained state before unrelated drag,
+    /// focus and autoscroll ports are assembled.
+    pub fn SetElementUnderMouseWithBoundaryDispatch(
+        &self,
+        boundary_dom: &dyn BoundaryEventDOM,
+        sender: &dyn BoundaryEventDispatch,
+        in_frame_document: &dyn Fn(&EventTargetRef) -> bool,
+        boundary_event_dispatch_tracks_node_removal: bool,
+        target: Option<&EventTargetRef>,
+    ) {
+        assert!(
+            !self.original_element_under_mouse_removed_.get()
+                || boundary_event_dispatch_tracks_node_removal
+        );
+        let mut last = self.element_under_mouse_.replace(target.cloned());
+        let removed = self.original_element_under_mouse_removed_.replace(false);
+        if last.as_ref().is_some_and(|node| !in_frame_document(node)) {
+            last = None;
+        }
+        let entered = self.GetElementUnderMouse();
+        BoundaryEventDispatcher::new("mouseover", "mouseout", "mouseenter", "mouseleave")
+            .SendBoundaryEvents(
+                boundary_dom,
+                sender,
+                last.as_ref(),
+                removed,
+                entered.as_ref(),
+            );
+    }
+
+    pub fn NodeChildrenWillBeRemovedWithRelations<N: MouseRemovalNodeRelations + ?Sized>(
+        &self,
+        nodes: &N,
+        boundary_event_dispatch_tracks_node_removal: bool,
+        node: &EventTargetRef,
+    ) {
+        self.HandleRemoveSubtree(
+            nodes,
+            boundary_event_dispatch_tracks_node_removal,
+            node,
+            false,
+        );
+    }
+
+    /// Source NodeWillBeRemoved over its actual consumed ports. Document uses
+    /// this at the pre-unlink callback; the full manager entry above delegates
+    /// to the same implementation.
+    pub fn NodeWillBeRemovedWithRelations<N: MouseRemovalNodeRelations + ?Sized>(
+        &self,
+        nodes: &N,
+        boundary_event_dispatch_tracks_node_removal: bool,
+        node: &EventTargetRef,
+    ) {
+        self.HandleRemoveSubtree(
+            nodes,
+            boundary_event_dispatch_tracks_node_removal,
+            node,
+            true,
+        );
+    }
+
+    pub fn HandlePseudoElementRemovalWithRelations<N: MouseRemovalNodeRelations + ?Sized>(
+        &self,
+        nodes: &N,
+        boundary_event_dispatch_tracks_node_removal: bool,
+        pseudo: &EventTargetRef,
+    ) {
+        let parent = nodes.ParentOrShadowHostElement(pseudo);
+        for field in [&self.mousedown_element_, &self.mouse_press_node_] {
+            let target = field.borrow().clone();
+            if target.as_ref().is_some_and(|node| {
+                nodes.IsPseudoElement(node) && nodes.IsShadowIncludingInclusiveAncestorOf(pseudo, node)
+            }) {
+                field.replace(parent.clone());
+            }
+        }
+        let target = self.GetElementUnderMouse();
+        if target.as_ref().is_some_and(|node| {
+            nodes.IsPseudoElement(node) && nodes.IsShadowIncludingInclusiveAncestorOf(pseudo, node)
+        }) {
+            self.element_under_mouse_.replace(parent);
+            if boundary_event_dispatch_tracks_node_removal {
+                self.original_element_under_mouse_removed_.set(true);
+            }
+        }
+    }
+
+    // Source: mouse_event_manager.cc:495-526
+    fn HandleRemoveSubtree<N: MouseRemovalNodeRelations + ?Sized>(
+        &self,
+        nodes: &N,
+        boundary_event_dispatch_tracks_node_removal: bool,
+        node: &EventTargetRef,
+        include_root: bool,
+    ) {
+        let remaining = if include_root {
+            nodes.ParentNode(node)
+        } else {
+            Some(node.clone())
+        };
+        let affected = |target: &EventTargetRef| {
+            (include_root || !Rc::ptr_eq(target, node))
+                && nodes.IsShadowIncludingInclusiveAncestorOf(node, target)
+        };
+        let down = self.mousedown_element_.borrow().clone();
+        if down.as_ref().is_some_and(affected) {
+            self.mousedown_element_.replace(if nodes.IsPseudoElement(node) {
+                nodes.ParentOrShadowHostElement(node)
+            } else {
+                None
+            });
+        }
+        let press = self.MousePressNode();
+        if press.as_ref().is_some_and(affected) {
+            self.mouse_press_node_.replace(remaining.clone());
+        }
+        let under = self.GetElementUnderMouse();
+        if boundary_event_dispatch_tracks_node_removal && under.as_ref().is_some_and(affected) {
+            let remaining_element = remaining.as_ref().and_then(|node| {
+                if nodes.IsElement(node) {
+                    Some(node.clone())
+                } else {
+                    nodes.ParentOrShadowHostElement(node)
+                }
+            });
+            self.element_under_mouse_.replace(remaining_element);
+            self.original_element_under_mouse_removed_.set(true);
+        }
+    }
+
+    // Source: mouse_event_manager.cc:541-639.
+    pub fn HandleMouseFocusWithPorts(
+        &self,
+        focus: &FrameMouseFocus<'_, '_>,
+        hit: &MouseFocusScrollbarHit,
+        capabilities: Option<&InputDeviceCapabilitiesRef>,
+    ) -> WebInputEventResult {
+        if hit.ScrollbarIsFrameViewScrollbar() {
+            return WebInputEventResult::kNotHandled;
+        }
+        let mut element = self.GetElementUnderMouse();
+        while let Some(current) = element.as_ref() {
+            if focus.IsMouseFocusable(current)
+                && focus.IsFocusedElementInDocument(current)
+            {
+                return WebInputEventResult::kNotHandled;
+            }
+            if focus.IsMouseFocusable(current)
+                || focus.IsShadowHostWithDelegatesFocus(current)
+            {
+                break;
+            }
+            element = focus.FlatTreeParentElement(current);
+        }
+        if let Some(element) = element.as_ref().filter(|_| focus.IsRange()) {
+            if focus.PseudoElementsFocusableEnabled()
+                && focus.IsScrollControlPseudoElement(element)
+            {
+                focus.Clear();
+            } else if focus.IsNodeFullyContainedInSelection(element)
+                && focus.IsDescendantOfFocusedElement(element)
+            {
+                return WebInputEventResult::kNotHandled;
+            }
+        }
+        if element.is_none() && hit.HasScrollbar() {
+            return WebInputEventResult::kHandledSystem;
+        }
+        if !focus.HasPage() {
+            return WebInputEventResult::kNotHandled;
+        }
+        if let Some(element) = element
+            .as_ref()
+            .filter(|node| !focus.IsMouseFocusable(node))
+        {
+            if let Some(target) = focus.GetFocusableArea(element) {
+                if focus.IsFocusedElementInDocument(&target) {
+                    return WebInputEventResult::kNotHandled;
+                }
+                focus
+                    .FocusDelegatedTargetWithMouseAndResetSelection(&target);
+                return if focus.IsTextControl(&target) {
+                    WebInputEventResult::kHandledSystem
+                } else {
+                    WebInputEventResult::kNotHandled
+                };
+            }
+        }
+        if !focus
+            .SetFocusedElementWithMouse(element.as_ref(), capabilities)
+        {
+            WebInputEventResult::kHandledSystem
+        } else {
+            WebInputEventResult::kNotHandled
+        }
+    }
+
+    // Source: mouse_event_manager.cc:684-748.
+    pub(crate) fn HandleMousePressEventWithDefaultPorts(
+        &self,
+        frame: &FrameMousePress<'_, '_>,
+        document: &DomEventTargets,
+        event: &MouseDefaultEvent<'_>,
+        select: impl FnOnce() -> (bool, bool),
+    ) -> WebInputEventResult {
+        // TODO: TRACE_EVENT instrumentation (cc:686).
+        frame.ResetDragSource();
+        let single_click = event.DefaultEvent().click_count <= 1;
+        self.state.HandleMousePressEventState(
+            event.DefaultEvent(),
+            event.DefaultIsSelectionOverLink(),
+            event.DefaultIsExtendingSelection(),
+        );
+        if IsSVGDocumentWithZoomAndPan(document)
+            && event.DefaultEvent().GetModifiers() & WebInputEvent::kShiftKey != 0
+            && single_click
+        {
+            self.svg_pan_.set(true);
+            StartSVGPan(
+                document,
+                frame.ConvertFromRootFrame(Floored(event.DefaultEvent().PositionInRootFrame())),
+            );
+            return WebInputEventResult::kHandledSystem;
+        }
+        if single_click {
+            frame.FocusDocumentView();
+        }
+        let inner = event.DefaultInnerNode();
+        self.mouse_press_node_.replace(inner.clone());
+        frame.SetSequentialFocusNavigationStartingPoint(inner.as_ref());
+        self.drag_start_pos_in_root_frame_
+            .set(Floored(event.DefaultEvent().PositionInRootFrame()));
+        self.mouse_pressed_.set(true);
+        let (swallowed, may_autoscroll) = select();
+        self.mouse_down_may_start_autoscroll_.set(may_autoscroll);
+        if swallowed {
+            WebInputEventResult::kHandledSystem
+        } else {
+            WebInputEventResult::kNotHandled
+        }
+    }
+
+    // Source: mouse_event_manager.cc:750-769.
+    pub fn HandleMouseReleaseEventWithDefaultPorts(
+        &self,
+        ports: &FrameMouseDefaults<'_, '_>,
+        event: &MouseDefaultEvent<'_>,
+    ) -> WebInputEventResult {
+        ports.StopSelectionAutoscrollIfNeeded();
+        if ports.HandleSelectionMouseRelease(event, self.drag_start_pos_in_root_frame_.get()) {
+            WebInputEventResult::kHandledSystem
+        } else {
+            WebInputEventResult::kNotHandled
+        }
+    }
+
+    // Source: mouse_event_manager.cc:778-797. The embedding performs the
+    // source read-only mouse hit test on this returned synthetic event, then
+    // immediately calls HandleDragDropIfPossible with that same event/result.
+    pub fn PrepareDragDropMouseEvent(
+        &self,
+        clock: &dyn EventClock,
+        gesture: &interaction_input::public::common::input::web_gesture_event::WebGestureEvent,
+        pointer_id: PointerId,
+    ) -> WebMouseEvent {
+        let modifiers = gesture.GetModifiers()
+            | WebInputEvent::kLeftButtonDown
+            | WebInputEvent::kIsCompatibilityEventForTouch;
+        self.mouse_down_.replace(WebMouseEvent::FromGesture(
+            Type::kMouseDown,
+            gesture,
+            Button::kLeft,
+            1,
+            modifiers,
+            clock.Now(),
+            WebMouseEvent::kMousePointerId,
+        ));
+        WebMouseEvent::FromGesture(
+            Type::kMouseMove,
+            gesture,
+            Button::kLeft,
+            1,
+            modifiers,
+            clock.Now(),
+            pointer_id,
+        )
+    }
+    // Source: mouse_event_manager.cc:798-809. Splitting only at the existing
+    // resident hit-test boundary avoids publishing/copying the stack hit result.
+    pub fn HandleDragDropIfPossibleWithPorts(
+        &self,
+        ports: &MouseDragTransactionPorts<'_, '_, '_>,
+        event: &WebMouseEvent,
+        primary_pointer_type: PointerType,
+    ) -> DragHandlingResult {
+        self.mouse_down_may_start_drag_.set(true);
+        Self::ResetDragSourceWithDragPorts(ports);
+        self.mouse_down_pos_.set(
+            ports
+                .drag
+                .ConvertIntPointFromRootFrame(Floored(event.PositionInRootFrame())),
+        );
+        self.HandleDragWithPorts(
+            ports,
+            event,
+            if primary_pointer_type == PointerType::kPen {
+                DragAndDropToolType::kStylusViaGesture
+            } else {
+                DragAndDropToolType::kFinger
+            },
+        )
+    }
+
+    // mouse_event_manager.cc:818-858. Only the fallback needs to bind
+    // SelectionController and the selection autoscroll services.
+    pub fn HandleMouseDraggedEvent(
+        &self,
+        ports: &MouseDragTransactionPorts<'_, '_, '_>,
+        mouse: &WebMouseEvent,
+        select: impl FnOnce() -> WebInputEventResult,
+    ) -> WebInputEventResult {
+        let is_pen = matches!(
+            mouse.pointer_properties.pointer_type,
+            PointerType::kPen | PointerType::kEraser
+        );
+        // Settings.json5:354-355. BarrelButtonForDragEnabled defaults off.
+        if mouse.pointer_properties.button != Button::kLeft {
+            self.mouse_down_may_start_drag_.set(false);
+            return WebInputEventResult::kNotHandled;
+        }
+        if !self.mouse_pressed_.get() || mouse.GetType() == Type::kMouseLeave {
+            return WebInputEventResult::kNotHandled;
+        }
+        let should_handle_drag = self.preferences.get().pen_drag_enabled || !is_pen;
+        if should_handle_drag
+            && self.HandleDragWithPorts(
+                ports,
+                mouse,
+                if is_pen {
+                    DragAndDropToolType::kStylusViaButton
+                } else {
+                    DragAndDropToolType::kMouse
+                },
+            ) != DragHandlingResult::kNotHandled
+        {
+            return WebInputEventResult::kHandledApplication;
+        }
+        select()
+    }
+
+    // mouse_event_manager.cc:858-922.
+    pub fn HandleSelectionDrag(
+        &self,
+        ports: &FrameMouseDefaults<'_, '_>,
+        event: &MouseDefaultEvent<'_>,
+    ) -> WebInputEventResult {
+        let Some(target) = event.DefaultInnerNode() else {
+            return WebInputEventResult::kNotHandled;
+        };
+        if ports.GetLayoutObject(&target).is_none() {
+            let Some(parent) = ports.FlatTreeParent(&target) else {
+                return WebInputEventResult::kNotHandled;
+            };
+            if ports.GetLayoutObject(&parent).is_none() || ports.IsMenuListSelect(&parent) {
+                return WebInputEventResult::kNotHandled;
+            }
+        }
+        ports.PrepareForMouseDrag();
+        self.mouse_down_may_start_drag_.set(false);
+        let result = ports.HandleSelectionMouseDragged(
+            event,
+            self.mouse_down_pos_.get(),
+            self.last_known_mouse_position_in_root_frame_.get(),
+        );
+        // Selection dispatch may have replaced the resident LayoutObject.
+        let layout = ports.GetLayoutObject(&target);
+        if let Some(layout) = layout.filter(|_| {
+            self.mouse_down_may_start_autoscroll_.get()
+                && !ports.MiddleClickAutoscrollInProgress()
+                && !ports.SelectedHtmlForClipboardIsEmpty()
+                && ports.HasAutoscrollController()
+        }) {
+            ports.PrepareForSelectionAutoscroll(&layout);
+            // The source lifecycle update may have replaced this object.
+            if let Some(layout) = ports.GetLayoutObject(&target) {
+                ports.StartAutoscrollForSelection(&layout);
+                self.mouse_down_may_start_autoscroll_.set(false);
+            }
+        }
+        result
+    }
+
+    fn HandleDragWithPorts(
+        &self,
+        ports: &MouseDragTransactionPorts<'_, '_, '_>,
+        event: &WebMouseEvent,
+        initiator: DragAndDropToolType,
+    ) -> DragHandlingResult {
+        debug_assert_eq!(event.GetType(), Type::kMouseMove);
+        if !ports.drag.HasPage() {
+            return DragHandlingResult::kNotHandled;
+        }
+        let Some(engine) = ports.drag.SourceEngine() else {
+            return DragHandlingResult::kNotHandled;
+        };
+        let settings = self.preferences.get();
+        engine.HandleInput(&DragSourceInput {
+            frame: &FrameDragSource { manager: self, ports },
+            event,
+            initiator,
+            origin: self.mouse_down_pos_.get(),
+            pressed_at: self.mouse_down_timestamp_.get(),
+            threshold: settings.drag_threshold,
+            text_drag_delay: settings.text_drag_delay,
+            suppress_pointer_stream: ports.suppress_pointer_stream_after_drag,
+        })
+    }
+
+    // Source: mouse_event_manager.cc:1094-1105
+    pub fn DispatchDragSrcEventWithPorts(
+        &self,
+        ports: &MouseDragTransactionPorts<'_, '_, '_>,
+        event_type: &str,
+        event: &WebMouseEvent,
+    ) -> WebInputEventResult {
+        assert!(matches!(event_type, "drag" | "dragend" | "dragstart"));
+        let source = ports.drag.DragSource();
+        let transfer = ports.drag.DataTransfer();
+        self.DispatchDragEventWithPorts(
+            ports,
+            event_type,
+            source.as_ref(),
+            None,
+            event,
+            transfer.as_ref(),
+        )
+    }
+
+    // Source: mouse_event_manager.cc:1107-1172
+    pub fn DispatchDragEventWithPorts(
+        &self,
+        ports: &MouseDragTransactionPorts<'_, '_, '_>,
+        event_type: &str,
+        target: Option<&EventTargetRef>,
+        related_target: Option<&EventTargetRef>,
+        event: &WebMouseEvent,
+        transfer: Option<&MouseDataTransferRef>,
+    ) -> WebInputEventResult {
+        if !ports.drag.HasView() {
+            return WebInputEventResult::kNotHandled;
+        }
+        let target = target.expect("drag dispatch requires a live drag target");
+        let related = related_target.filter(|related| ports.drag.SameDocument(related, target));
+        let mut initializer = MouseEventInit::default();
+        let window = ports.drag.FrameDocumentWindow();
+        let context = ports.drag.CoordinateContext();
+        MouseEvent::SetCoordinatesFromWebPointerProperties(
+            &event.FlattenTransform().pointer_properties,
+            window.as_ref(),
+            context.views.as_deref(),
+            &mut initializer,
+        );
+        initializer.button = 0;
+        initializer.buttons =
+            MouseEvent::WebInputEventModifiersToButtons(event.GetModifiers() as u32);
+        initializer.related_target = related.cloned();
+        if matches!(event_type, "dragenter" | "dragover") {
+            transfer
+                .expect("drag target event has DataTransfer")
+                .SetDestinationOperationFromEffectAllowed();
+        } else if event_type == "dragleave" {
+            transfer
+                .expect("dragleave has DataTransfer")
+                .SetDestinationOperationNone();
+        }
+        UIEventWithKeyState::SetFromWebInputEventModifiers(
+            &mut initializer.event_modifier_init,
+            event.GetModifiers(),
+        );
+        let ui = &mut initializer.event_modifier_init.ui_event_init;
+        ui.event_init.bubbles = true;
+        ui.event_init.cancelable = !matches!(event_type, "dragleave" | "dragend");
+        ui.event_init.composed = true;
+        ui.source_capabilities = window
+            .as_ref()
+            .map(|window| ports.drag.SourceCapabilities(window, event.FromTouch()));
+        ui.view = window;
+        let synthetic = if event.FromTouch() {
+            SyntheticEventType::kFromTouch
+        } else {
+            SyntheticEventType::kRealOrIndistinguishable
+        };
+        let dispatched = ports.drag.CreateDragEvent(
+            event_type,
+            &initializer,
+            transfer,
+            event.TimeStamp(),
+            synthetic,
+        );
+        let result = ToWebInputEventResult(ports.drag.DispatchEvent(target, &dispatched));
+        if event_type == "dragleave" {
+            transfer
+                .expect("dragleave retains DataTransfer")
+                .ResetDropEffect();
+        }
+        result
+    }
+
+    // Source: mouse_event_manager.cc:1174-1182
+    pub fn ClearDragDataTransferWithPorts(
+        &self,
+        ports: &MouseDragTransactionPorts<'_, '_, '_>,
+    ) {
+        if !ports.drag.HasPage() {
+            return;
+        }
+        if let Some(transfer) = ports.drag.DataTransfer() {
+            transfer.ClearDragImage();
+            transfer.SetAccessPolicyNumb();
+        }
+    }
+
+    // Source: mouse_event_manager.cc:1184-1198
+    pub fn DragSourceEndedAtWithPorts(
+        &self,
+        ports: &MouseDragTransactionPorts<'_, '_, '_>,
+        event: &WebMouseEvent,
+        operation: DragOperation,
+    ) {
+        if ports.drag.DragSource().is_some() {
+            ports.drag.SetDestinationOperation(operation);
+            self.DispatchDragSrcEventWithPorts(ports, "dragend", event);
+        }
+        self.ReportDragEnd();
+        self.ClearDragDataTransferWithPorts(ports);
+        Self::ResetDragSourceWithDragPorts(ports);
+        self.mouse_down_may_start_drag_.set(false);
+    }
+
+    /// Source: mouse_event_manager.cc:1205-1230. All source entry points use
+    /// this algorithm; the default-action package owns only DragState storage.
+    pub fn ResetDragSourceWithDragPorts(ports: &MouseDragTransactionPorts<'_, '_, '_>) {
+        let drag = ports.drag;
+        if !drag.HasPage() {
+            return;
+        }
+        let Some(source) = drag.DragSource() else {
+            return;
+        };
+        if !drag.DragSourceHasFrame(&source) || drag.DragSourceFrameIsDescendantOfFrame(&source) {
+            drag.SetDragSource(None);
+        }
+    }
+
+    // Source: mouse_event_manager.cc:1256-1263
+    pub fn HandleSvgPanIfNeeded(
+        &self,
+        view: &FrameMouseView<'_, '_>,
+        document: &DomEventTargets,
+        is_release: bool,
+    ) -> bool {
+        if !self.svg_pan_.get() {
+            return false;
+        }
+        self.svg_pan_.set(!is_release);
+        UpdateSVGPan(
+            document,
+            view.ViewportToFrame(self.last_known_mouse_position_.get()),
+        );
+        true
+    }
+}
+
+/// Borrow the live mouse state and the frame's drag transaction. No DOM
+/// or mouse-event borrow is held while a drag listener can run.
+struct FrameDragSource<'call, 'd, 'scope> {
+    manager: &'call MouseEventManager,
+    ports: &'call MouseDragTransactionPorts<'call, 'd, 'scope>,
+}
+impl IDragSourceFrame for FrameDragSource<'_, '_, '_> {
+    fn MayStartDrag(&self) -> bool {
+        self.manager.MouseDownMayStartDrag()
+    }
+    fn StopTrackingDrag(&self) {
+        self.manager.mouse_down_may_start_drag_.set(false);
+    }
+    fn MaySelectOrAutoscroll(&self) -> bool {
+        self.ports.drag.MouseDownMayStartSelect()
+            || self.manager.mouse_down_may_start_autoscroll_.get()
+    }
+    fn ResolveSource(&self, origin: PointF, delayed: bool) -> bool {
+        let drag = self.ports.drag;
+        if let Some(node) = drag.HitTestMouseDownReadOnly(origin) {
+            let source = drag.DraggableNode(&node, origin, delayed);
+            drag.SetDragSource(source.as_ref());
+        } else {
+            self.ResetSource();
+        }
+        drag.DragSource().is_some()
+    }
+    fn ResetSource(&self) {
+        MouseEventManager::ResetDragSourceWithDragPorts(self.ports);
+    }
+    fn LocalPosition(&self, root: PointF) -> Option<PointF> {
+        self.ports.drag.HasView().then(|| self.ports.drag.ConvertIntPointFromRootFrame(Floored(root)))
+    }
+    fn ClearTransfer(&self) {
+        self.manager.ClearDragDataTransferWithPorts(self.ports);
+    }
+    fn PrepareTransfer(&self, origin: PointF, current: PointF) -> bool {
+        let drag = self.ports.drag;
+        drag.SetDataTransfer(&drag.CreateWritableDragAndDropDataTransfer());
+        drag.HasView() && drag.PopulateDragDataTransfer(origin, current)
+    }
+    fn DispatchDragStart(&self) -> bool {
+        // A listener may replace the saved mouse-down event on reentry.
+        let down = self.manager.mouse_down_.borrow().clone();
+        self.manager.DispatchDragSrcEventWithPorts(self.ports, "dragstart", &down)
+            == WebInputEventResult::kNotHandled
+    }
+    fn HasLiveSource(&self) -> bool {
+        self.ports.drag.HasPage() && self.ports.drag.DragSource().is_some()
+    }
+    fn IsPasswordSelection(&self) -> bool {
+        self.ports.drag.DragTypeIsSelection() && self.ports.drag.IsInPasswordField()
+    }
+    fn ProtectTransfer(&self) {
+        self.ports.drag.DataTransfer()
+            .expect("dragstart retains its DataTransfer owner")
+            .SetAccessPolicyTypesReadable();
+    }
+    fn StartSystemDrag(&self, event: &WebMouseEvent, origin: PointF) -> bool {
+        self.ports.drag.StartDrag(event, origin)
+    }
+    fn DispatchDragEnd(&self, event: &WebMouseEvent) {
+        self.manager.DispatchDragSrcEventWithPorts(self.ports, "dragend", event);
+    }
+    fn DragStarted(
+        &self, initiator: DragAndDropToolType, interrupt: Option<PointerType>, at: TimeTicks,
+    ) {
+        self.manager.InvalidateClick();
+        if let Some(pointer) = interrupt {
+            self.ports.drag.HandlePointerCausesUaAction(pointer, at);
+        }
+        self.manager.drag_initiator_.set(initiator);
+    }
+}
+
+// Source: mouse_event_manager.cc:650,675,706,729,973,1040
+// Mechanical projection of gfx::ToFlooredPoint at the source call sites.
+fn Floored(point: PointF) -> PointF {
+    PointF::new(
+        point.x().floor() as i32 as f32,
+        point.y().floor() as i32 as f32,
+    )
+}
+// Preserve the native assembly path while the factory owns pointer spelling.
+pub use interaction_event_dispatch::core::events::pointer_event_factory::PointerTypeName;
+
+impl MouseEventManagerState {
+    // Source: mouse_event_manager.cc:432-435 (the caller asserts the local root).
+    pub fn MarkHoverStateDirty(&self) {
+        self.hover_state_dirty_.set(true);
+    }
+    // Source: mouse_event_manager.cc:376-383. Clear before any listener
+    // can force layout and mark this frame dirty for the next update.
+    pub(super) fn TakeHoverStateDirty(&self) -> bool {
+        self.hover_state_dirty_.replace(false)
+    }
+    // Source: mouse_event_manager.cc:437-440 (HoverStateDirty).
+    pub fn HoverStateDirty(&self) -> bool {
+        self.hover_state_dirty_.get()
+    }
+    // Source: mouse_event_manager.cc:659-661
+    pub fn IsMousePositionUnknown(&self) -> bool {
+        self.is_mouse_position_unknown_.get()
+    }
+    // Source: mouse_event_manager.cc:663-665
+    pub fn LastKnownMousePositionInViewport(&self) -> PointF {
+        self.last_known_mouse_position_.get()
+    }
+    pub fn LastKnownMousePositionInRootFrame(&self) -> PointF {
+        self.last_known_mouse_position_in_root_frame_.get()
+    }
+    // Source: mouse_event_manager.cc:667-669
+    pub fn LastKnownMouseScreenPosition(&self) -> PointF {
+        self.last_known_mouse_screen_position_.get()
+    }
+    // Source: mouse_event_manager.cc:671-678
+    pub fn SetLastKnownMousePosition(&self, event: &WebMouseEvent) {
+        self.is_mouse_position_unknown_
+            .set(event.GetType() == Type::kMouseLeave);
+        self.last_known_mouse_position_in_root_frame_
+            .set(Floored(event.PositionInRootFrame()));
+        self.last_known_mouse_position_
+            .set(*event.pointer_properties.PositionInWidget());
+        self.last_known_mouse_screen_position_
+            .set(*event.pointer_properties.PositionInScreen());
+    }
+    // Source: mouse_event_manager.cc:680-682
+    pub fn SetLastMousePositionAsUnknown(&self) {
+        self.is_mouse_position_unknown_.set(true);
+    }
+    // Source: mouse_event_manager.cc:1248-1254
+    pub fn ClearDragHeuristicState(&self) {
+        self.mouse_pressed_.set(false);
+        self.mouse_down_may_start_drag_.set(false);
+        self.mouse_down_may_start_autoscroll_.set(false);
+    }
+    // Source: mouse_event_manager.cc:1265-1268
+    pub fn InvalidateClick(&self) {
+        self.click_count_.set(0);
+        self.mousedown_element_.replace(None);
+    }
+    // Source: mouse_event_manager.cc:1270-1272
+    pub fn MousePressed(&self) -> bool {
+        self.mouse_pressed_.get()
+    }
+    // Source: mouse_event_manager.cc:1274-1276
+    pub fn ReleaseMousePress(&self) {
+        self.mouse_pressed_.set(false);
+    }
+    // Source: mouse_event_manager.cc:1278-1280
+    pub fn MousePressNode(&self) -> Option<EventTargetRef> {
+        self.mouse_press_node_.borrow().clone()
+    }
+    // Source: mouse_event_manager.cc:1282-1284
+    pub fn SetMousePressNode(&self, node: Option<&EventTargetRef>) {
+        self.mouse_press_node_.replace(node.cloned());
+    }
+    // Source: mouse_event_manager.cc:1286-1288
+    pub fn SetMouseDownElement(&self, node: Option<&EventTargetRef>) {
+        self.mousedown_element_.replace(node.cloned());
+    }
+    // Source: mouse_event_manager.cc:1290-1292
+    pub fn SetClickCount(&self, count: i32) {
+        self.click_count_.set(count);
+    }
+    // Source: mouse_event_manager.cc:1294-1296
+    pub fn MouseDownMayStartDrag(&self) -> bool {
+        self.mouse_down_may_start_drag_.get()
+    }
+    // Source: mouse_event_manager.cc:1298-1301
+    pub fn ReportDragEnd(&self) {
+        // TODO: UmaHistogramEnumeration("Event.DragDrop.Tool", drag_initiator_).
+        self.drag_initiator_.set(DragAndDropToolType::kUnknown);
+    }
+    // Source: mouse_event_manager.h:155-157
+    pub fn SetMouseDownMayStartAutoscroll(&self) {
+        self.mouse_down_may_start_autoscroll_.set(true);
+    }
+}
+
+impl MouseEventManagerState {
+    // Source: mouse_event_manager.cc:640-657; the frame projection supplies
+    // the same converted integer point, or the source's absent-view branch.
+    pub fn HandleMousePressEventUpdateStates(
+        &self,
+        event: &WebMouseEvent,
+        mouse_down: Option<PointF>,
+    ) {
+        self.mouse_pressed_.set(true);
+        self.SetLastKnownMousePosition(event);
+        self.mouse_down_may_start_drag_.set(false);
+        self.mouse_down_may_start_autoscroll_.set(false);
+        self.mouse_down_timestamp_.set(event.TimeStamp());
+        if let Some(point) = mouse_down {
+            self.mouse_down_pos_.set(point);
+        } else {
+            self.InvalidateClick();
+        }
+    }
+    // Source: mouse_event_manager.cc:687-693. Shared by the full source press
+    // handler and its call-scoped Page ports.
+    pub fn HandleMousePressEventState(
+        &self,
+        event: &WebMouseEvent,
+        selection_over_link: bool,
+        extending_selection: bool,
+    ) {
+        self.mouse_down_may_start_drag_
+            .set(event.click_count <= 1 && !selection_over_link && !extending_selection);
+        self.mouse_down_.replace(event.clone());
+    }
+}
+

@@ -1,0 +1,19 @@
+[package]
+name = "interaction_editing"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+dom = { path = "../../../dom/dom" }
+editor_commands = { path = "../commands/editor_commands" }
+foundation = { path = "../../../base/foundation" }
+input_method = { path = "../input_method" }
+interaction_editing_core = { path = "../interaction_editing_core" }
+interaction_event_dispatch = { path = "../../interaction_event_dispatch" }
+interaction_focus = { path = "../../focus/interaction_focus" }
+interaction_hit_testing = { path = "../../hit_testing/interaction_hit_testing" }
+interaction_input = { path = "../../interaction_input" }
+interaction_selection = { path = "../interaction_selection" }
+layout = { path = "../../../layout/layout" }
+text_input = { path = "../text_input" }

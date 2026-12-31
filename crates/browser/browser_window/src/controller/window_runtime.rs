@@ -4,7 +4,7 @@ use crate::controller::{
     begin_frame_source::{BeginFrame, LogicalBeginFrameSource},
     display::{self, Display},
     engine::{Output, UserEvent},
-    presentation_runtime::{Config, DisplayExecutor},
+    assembly::{DisplayConfig, DisplayExecutor},
     window_surface::DisplayTarget,
 };
 use base_containers::FlatMap;
@@ -297,7 +297,7 @@ pub(crate) fn spawn(
     initialize_thread: platform::ThreadInitializer,
     font_render: platform::font::FontRenderSettings,
     raster: crate::MemoryAllocator,
-    config: Config,
+    config: DisplayConfig,
     mut scheduler: crate::WindowScheduler,
     target: DisplayTarget,
     output: Output,
@@ -420,7 +420,7 @@ fn run(
     initialize_thread: platform::ThreadInitializer,
     font_render: platform::font::FontRenderSettings,
     raster: crate::MemoryAllocator,
-    config: Config,
+    config: DisplayConfig,
     scheduler: &mut dyn viz::IDisplaySchedulerEngine<BeginFrame>,
     mut target: DisplayTarget,
     output: Output,

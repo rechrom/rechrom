@@ -39,19 +39,20 @@ impl IDisplayListEngine for Lists {
 
 fn picture_frame(rect: DeviceRect) -> CompositorFrame {
     let init = layerize::host::CreateMainHostParams(&Default::default()).unwrap();
-    let services = layerize::host::assembly::MainLayerServices::Create(
-        init.paint_features,
-        init.paint_diagnostics,
-        Default::default(),
-    )
-    .ok()
-    .unwrap();
-    let mut child = services.CreateDisplayItemList();
+    use layerize::host::assembly::{IMainPaintEngine, MainPaintEngine, MainPaintInit};
+    let services = MainPaintEngine::default()
+        .CreatePaintServices(MainPaintInit {
+            features: init.paint_features,
+            diagnostics: init.paint_diagnostics,
+            allocator: Default::default(),
+        })
+        .unwrap();
+    let mut child = services.CcServices().CreateDisplayItemList();
     child.StartPaint();
     child.push(CpuPaintOp::DrawTransparentColorSrc);
     child.EndPaintOfUnpaired(rect);
     child.Finalize();
-    let mut list = services.CreateDisplayItemList();
+    let mut list = services.CcServices().CreateDisplayItemList();
     list.StartPaint();
     list.push(CpuPaintOp::DrawColor {
         color: Color4f {

@@ -1,0 +1,11 @@
+[package]
+name = "menu_triangle"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+dom = { path = "../../../../dom/dom" }
+dom_values = { path = "../../../../base/dom_values" }
+gfx = { path = "../../../../base/gfx" }
+popup_context = { path = "../popup_context" }

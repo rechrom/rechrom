@@ -100,7 +100,9 @@ fn CreateWatcher(
                 watcher: watcher.clone(),
                 host: host.clone(),
             });
-            *watcher.abort_handle.borrow_mut() = signal.AddScopedAlgorithm(algorithm);
+            *watcher.abort_handle.borrow_mut() = signal
+                .AddScopedAlgorithm(algorithm)
+                .map(|handle| handle as Rc<dyn ScriptNativeObject>);
         }
         bindings.PublishChange(HostObjectTraceChange::Root {
             id,

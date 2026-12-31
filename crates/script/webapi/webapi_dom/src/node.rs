@@ -55,14 +55,30 @@ pub fn NodeTypeNumber(node_type: DOMNodeType) -> f64 {
 }
 
 // cpp: webapi/dom_bindings.cc:163-191
-pub fn NodeName(node_type: DOMNodeType, name: &str, namespace: DOMNamespace) -> String {
-    match node_type {
+// element.h:721, element.cc:4153-4155, html_element.cc:263-274.
+// tagName and nodeName both expose the qualified name. Only an HTML
+// element in an HTML document uppercases the entire name.
+pub fn NodeName(document: &Document, index: usize) -> String {
+    let node = document.Node(index);
+    match node.Type() {
         DOMNodeType::kDocument => "#document".into(),
+        DOMNodeType::kText if node.IsCDATASection() => "#cdata-section".into(),
         DOMNodeType::kText => "#text".into(),
         DOMNodeType::kComment => "#comment".into(),
         DOMNodeType::kDocumentFragment => "#document-fragment".into(),
-        DOMNodeType::kElement if namespace == DOMNamespace::kHTML => name.to_ascii_uppercase(),
-        _ => name.into(),
+        DOMNodeType::kElement => {
+            let prefix = node.TagQName().Prefix();
+            let mut name = if prefix.empty() {
+                node.Name().to_owned()
+            } else {
+                format!("{}:{}", prefix.Utf8(), node.Name())
+            };
+            if node.Namespace() == DOMNamespace::kHTML && document.IsInHTMLDocument(index) {
+                name.make_ascii_uppercase();
+            }
+            name
+        }
+        _ => node.Name().into(),
     }
 }
 
@@ -113,11 +129,7 @@ pub fn GetNodeAttribute(
         } else {
             NodeTypeNumber(node.Type())
         })),
-        "nodeName" => value(HostValue::String(if node.IsCDATASection() {
-            "#cdata-section".into()
-        } else {
-            NodeName(node.Type(), node.Name(), node.Namespace())
-        })),
+        "nodeName" => value(HostValue::String(NodeName(document, index))),
         "textContent"
             if matches!(
                 node.Type(),

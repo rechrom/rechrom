@@ -86,6 +86,11 @@ fn input_preferences() -> platform::InputPreferences {
     let mut input = platform::InputPreferences::default();
     // runtime_enabled_features.json5 and the PagePopup dependency gate.
     input.page_popup_copy_paste = !cfg!(any(target_os = "android", target_os = "ios"));
+    // ui/base/ui_base_features.cc:276-284 and chrome_content_browser_client.cc:4893-4899.
+    input.touch_drag_drop_enabled = cfg!(any(
+        target_os = "android", target_os = "linux", target_os = "windows",
+    ));
+    input.touch_drag_end_context_menu = cfg!(any(target_os = "linux", target_os = "windows"));
     input.scroll.handle_wheel_modifiers = cfg!(any(
         target_os = "windows",
         target_os = "linux",

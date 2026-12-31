@@ -10,7 +10,7 @@ mod page;
 mod tab_strip;
 
 use crate::layout::BrowserLayout;
-use crate::controller::{page_runtime::Patch, tabs::Tabs};
+use crate::controller::{page::Patch, tabs::Tabs};
 pub(crate) use frame::FrameLayout;
 pub(crate) use menu::{Menu, MenuKind};
 pub(crate) use panel::{Panel, PanelView};

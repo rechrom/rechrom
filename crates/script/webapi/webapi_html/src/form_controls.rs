@@ -2,7 +2,7 @@
 //! HTMLLabelElement (Blink core/html/forms) behind their generated
 //! `<Name>Impl` traits, the HTMLFormControlElement form submission
 //! attributes shared with HTMLInputElement, and HTMLFormElement::
-//! requestSubmit's submitter checks. The [Reflect] attributes are the
+//! requestSubmit's exception mapping. The [Reflect] attributes are the
 //! generated defaults; the control value, validity and selection members
 //! use the same DOM owner, deferred validity work and selection door as
 //! HTMLInputElement (`input_element`). Form submission itself (submit /
@@ -10,7 +10,6 @@
 //! facade (the SubmitFormHandler door, the live collection table).
 
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
-use dom::{DOMInputType, Document};
 use javascript::javascript_runtime::{HostObjectRef, HostResult};
 use webapi_bindings::host_result::type_error;
 use webapi_bindings::idl::{DOMString, IDLResult, Reflection};
@@ -382,24 +381,10 @@ impl HTMLButtonElementImpl for HTMLElementBinding<'_> {
     fn setFormMethod(&mut self, value: DOMString) -> IDLResult<()> {
         self.SetAttribute("formmethod", value)
     }
-    // cpp: html_button_element.cc:82-125 type: the type attribute's
-    // reset / button / submit keyword, submit for any other value (button
-    // when a command / commandfor attribute is present).
+    // cpp: HTMLButtonElement::FormControlTypeAsString, html_button_element.cc:86-98.
     fn r#type(&self) -> IDLResult<DOMString> {
-        let value = self.AttributeText("type").unwrap_or_default();
-        let keyword = ["reset", "button", "submit"]
-            .into_iter()
-            .find(|keyword| keyword.eq_ignore_ascii_case(&value))
-            .unwrap_or_else(|| {
-                if self.Node().AttributeValueUTF16("command").is_some()
-                    || self.Node().AttributeValueUTF16("commandfor").is_some()
-                {
-                    "button"
-                } else {
-                    "submit"
-                }
-            });
-        Ok(DOMString::Text(keyword.into()))
+        let kind = self.Node().ButtonType().expect("HTMLButtonElement");
+        Ok(DOMString::Text(kind.AsStr().into()))
     }
     fn setType(&mut self, value: DOMString) -> IDLResult<()> {
         self.SetAttribute("type", value)
@@ -516,44 +501,14 @@ impl HTMLLabelElementImpl for HTMLElementBinding<'_> {
     }
 }
 
-/// Whether `node` can be a successful submit button
-/// (HTMLFormControlElement::CanBeSuccessfulSubmitButton): a submit-type
-/// button, or an input of type submit or image.
-fn CanBeSuccessfulSubmitButton(document: &Document, node: usize) -> bool {
-    let element = document.Node(node);
-    if element.IsHTMLElement("button") {
-        let value = element
-            .AttributeValueUTF16("type")
-            .map(|value| String::from_utf16_lossy(&value))
-            .unwrap_or_default();
-        return !value.eq_ignore_ascii_case("button") && !value.eq_ignore_ascii_case("reset");
+/// Map the typed result of HTMLFormElement::requestSubmit back to WebIDL.
+pub fn SubmitterError(error: interaction::forms::RequestSubmitError) -> HostResult {
+    use interaction::forms::RequestSubmitError;
+    match error {
+        RequestSubmitError::NotOwnedByForm => {
+            webapi_bindings::dom_exception::DOMExceptionRecord("NotFoundError", error.message())
+        }
+        RequestSubmitError::NotSubmitButton => type_error(error.message()),
+        RequestSubmitError::Unavailable => HostResult::default(),
     }
-    element.IsHTMLElement("input")
-        && matches!(
-            document.InputType(node),
-            Some(DOMInputType::kSubmit | DOMInputType::kImage)
-        )
-}
-
-/// HTMLFormElement::requestSubmit's submitter checks
-/// (html_form_element.cc requestSubmit): a submitter must be a submit
-/// button (TypeError) owned by this form (NotFoundError).
-pub fn CheckSubmitter(document: &Document, form: u64, submitter: Option<u64>) -> Result<(), HostResult> {
-    let Some(submitter) = submitter else {
-        return Ok(());
-    };
-    let Some(index) = document.FindNodeById(submitter) else {
-        return Err(type_error("The specified element is not a submit button."));
-    };
-    if !CanBeSuccessfulSubmitButton(document, index) {
-        return Err(type_error("The specified element is not a submit button."));
-    }
-    let owner = document.FormOwner(index).map(|owner| document.Node(owner).Id());
-    if owner != Some(form) {
-        return Err(webapi_bindings::dom_exception::DOMExceptionRecord(
-            "NotFoundError",
-            "The specified element is not owned by this form element.",
-        ));
-    }
-    Ok(())
 }

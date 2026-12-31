@@ -1,0 +1,11 @@
+[package]
+name = "form_history"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+dom = { path = "../../../dom/dom" }
+fileapi = { path = "../../../script/webapi/fileapi" }
+foundation = { path = "../../../base/foundation" }
+navigation_history = { path = "../../../base/navigation_history" }

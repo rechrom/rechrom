@@ -136,22 +136,4 @@ pub struct FrameClients {
     pub scheduler: Rc<dyn FrameScheduler>,
 }
 
-/// What `InteractionBinding::FrameHost` hands a frame: its identity and the
-/// frame tree's host.
-#[derive(Clone)]
-pub struct FrameHostBinding {
-    pub frame: InteractionFrameId,
-    pub host: Rc<dyn FrameHost>,
-}
-
-impl FrameHostBinding {
-    /// The frame's view for one read.
-    pub fn ReadView<T>(&self, read: impl FnOnce(&FrameView<'_>) -> T) -> Result<T, FrameViewError> {
-        (*self.host).ReadFrameView(self.frame, read)
-    }
-    /// The frame's lifecycle door.
-    pub fn UpdateLifecycle(&self, target: LifecycleTarget) -> Result<(), FrameViewError> {
-        AssertNoFrameViewOpen("FrameHost::UpdateLifecycle");
-        self.host.UpdateLifecycle(self.frame, target)
-    }
-}
+pub use interaction_hit_testing::FrameHostBinding;

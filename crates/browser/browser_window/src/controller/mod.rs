@@ -15,8 +15,10 @@ mod input_surface_routing;
 mod page_dom;
 mod page_error;
 mod page_presentation;
-mod page_runtime;
-pub(super) mod presentation_runtime;
+mod document;
+mod page;
+mod widget;
+pub(super) mod assembly;
 #[cfg(all(feature = "cdp", not(target_arch = "wasm32")))]
 mod screencast;
 mod tabs;
@@ -46,7 +48,7 @@ use self::{
     engine::PageInsets,
     input_surface_routing::{InputSurfaceRouting, SurfaceRoute},
     page_presentation::{Document, Placement, Scene, SurfaceUpdate, Thumbnail},
-    page_runtime::{self as page, Event, Handle, Patch},
+    page::{Event, Handle, Patch},
     views::{BrowserView, FrameLayout, Menu, MenuKind, Panel, EMBEDDED_VIEWS},
 };
 use interaction::input_events::*;
@@ -332,7 +334,7 @@ enum HandleCapture {
 /// Lives on the browser sequence. The UI loop owns the corresponding
 /// BrowserWindow and keeps the native PlatformWindow on the UI sequence.
 pub(crate) struct Controller {
-    compositor: crate::CompositorFactories,
+    pages: page::Host,
     mounted: FlatMap<crate::PageId, mounted_pages::Entry>,
     mounted_focus: Option<crate::PageId>,
     sidebar: sidebar::Divider,
@@ -342,7 +344,6 @@ pub(crate) struct Controller {
     cdp: crate::CdpEndpoint,
     #[cfg(feature = "cdp")]
     picker: std::sync::Weak<crate::inspection::dom::Picker>,
-    renderer: BrowserRenderer,
     target_drag: Option<NativeDropRoute>,
     display: engine::DisplayProperties,
     widget_screen_origin: Option<(i32, i32, f64)>,
@@ -363,17 +364,11 @@ pub(crate) struct Controller {
     text_input_owner: Option<Document>,
     active: bool,
     visible: bool,
-    routes: page::FrameRoutes,
     source: Arc<begin_frame_source::LogicalBeginFrameSource>,
     frames: mpsc::Sender<window_runtime::Command>,
-    events: Arc<dyn Fn(Document, Event) + Send + Sync>,
-    context: Arc<browser::BrowserContext>,
-    preferences: browser::PagePreferences,
     services: Arc<platform::host::WindowServices>,
     input_regions: chrome::controls::InputRegions,
     wheel_input: browser::mouse_wheel_phase_handler::MouseWheelPhaseHandler,
-    next_navigation_preparation: u64,
-    navigation_preparations: FlatMap<u64, NavigationPreparation>,
     auxiliary_navigation_targets: FlatMap<u64, AuxiliaryNavigationTarget>,
 }
 
@@ -384,16 +379,6 @@ struct AuxiliaryNavigationTarget {
     source: Document,
     tab_id: u64,
     host: browser::page::NavigationHostMetadata,
-}
-
-/// The host retains the UI continuation while the outgoing document
-/// publishes UpdateState. Only an acknowledgement token crosses to that Page.
-struct NavigationPreparation {
-    document: Document,
-    token: u64,
-    request: loader::network::URLRequest,
-    record: bool,
-    focus_address: bool,
 }
 
 #[cfg(test)]
@@ -638,7 +623,7 @@ impl Connection {
         options: WindowOptions,
         target: Surface,
     ) -> io::Result<Self> {
-        let WindowOptions { address, preferences, compositor, display: engines, max_saved_frames, scheduler } = options;
+        let WindowOptions { address, preferences, pages, display: engines, max_saved_frames, scheduler } = options;
         let Surface {
             services,
             layout,
@@ -648,8 +633,8 @@ impl Connection {
             frame_source,
             display,
         } = target;
-        let config = presentation_runtime::Config::new(
-            &target, compositor, engines, max_saved_frames,
+        let config = assembly::DisplayConfig::new(
+            &target, pages.compositor.raster, engines, max_saved_frames,
         );
         if !viewport.valid() {
             return Err(io::Error::other("invalid window viewport"));
@@ -732,10 +717,25 @@ impl Connection {
             handle.cdp = Some(cdp.clone());
             (handle, cdp)
         };
+        let initialize_host = context.options.presentation_thread.clone();
+        let scroll = context.options.input.scroll;
+        let pages = page::Host {
+            renderer,
+            routes,
+            source: source.clone(),
+            frames: frames.clone(),
+            window: document::Window {
+                assembly: pages,
+                preferences,
+                context,
+                services: services.clone(),
+                events,
+            },
+        };
         let toolbar = if let Some(layout) = layout {
             let view = BrowserView::new(layout, &tabs);
             let toolbar_document = view.document();
-            let page = page::spawn(&renderer, page::Params {
+            let page = Handle::new(&pages, page::Params {
                 #[cfg(feature = "cdp")]
                 inspector: Default::default(),
                 document: TOOLBAR,
@@ -746,14 +746,8 @@ impl Connection {
                     url: engine::data_url(&toolbar_document),
                     ..Default::default()
                 },
-                scripting: false,
-                preferences,
                 screen: display.screen,
                 insets: PageInsets { safe_area: display.safe_area, ..Default::default() },
-                page_services: services.page_services()?,
-                compositor: config.compositor,
-                context: context.clone(),
-                services: services.clone(),
                 session_storage: None,
                 load_favicon: false,
                 // BrowserView owns the tab-strip/navigation backdrops in the root Viz
@@ -761,10 +755,6 @@ impl Connection {
                 // views above those quads, so its own background must preserve alpha.
                 transparent: true,
                 controls: true,
-                source: source.clone(),
-                routes: routes.clone(),
-                frames: frames.clone(),
-                events: events.clone(),
             })?;
             Some(BrowserRoot {
                 page,
@@ -787,13 +777,13 @@ impl Connection {
         std::thread::Builder::new()
             .name("browser-host".into())
             .spawn(move || {
-                (context.options.presentation_thread)();
+                initialize_host();
                 let _trace_scope = browser_tracing::scope(browser_tracing::Context {
                     target_id: 1,
                     ..Default::default()
                 });
                 let window = Controller {
-                    compositor: config.compositor,
+                    pages,
                     mounted: FlatMap::new(),
                     mounted_focus: None,
                     sidebar: Default::default(),
@@ -803,7 +793,6 @@ impl Connection {
                     cdp,
                     #[cfg(feature = "cdp")]
                     picker: Default::default(),
-                    renderer,
                     target_drag: None,
                     display,
                     widget_screen_origin: None,
@@ -824,19 +813,13 @@ impl Connection {
                     text_input_owner: None,
                     active: true,
                     visible: true,
-                    routes,
                     source,
                     frames,
-                    events,
                     wheel_input: browser::mouse_wheel_phase_handler::MouseWheelPhaseHandler::new(
-                        context.options.input.scroll,
+                        scroll,
                     ),
-                    context,
-                    preferences,
                     services,
                     input_regions: Default::default(),
-                    next_navigation_preparation: 0,
-                    navigation_preparations: FlatMap::new(),
                     auxiliary_navigation_targets: FlatMap::new(),
                 };
                 window.run(address, inbox);
@@ -1033,7 +1016,7 @@ impl Controller {
             .ordered()
             .into_iter()
             .find(|tab| tab.id == document.0);
-        let page = page::spawn(&self.renderer, page::Params {
+        let page = Handle::new(&self.pages, page::Params {
             #[cfg(feature = "cdp")]
             inspector: tab.map(|tab| tab.inspector.clone()).unwrap_or_default(),
             session_storage: tab.map(|tab| tab.contents.session_storage().clone()),
@@ -1043,20 +1026,10 @@ impl Controller {
             initial_title,
             viewport,
             request,
-            scripting: (!controls || document.0 == crate::mount::MOUNTED) && self.context.script.is_some(),
-            preferences: self.preferences,
             screen: self.display.screen,
             insets: if controls { self.overlay_insets() } else { self.tab_insets(viewport) },
-            page_services: self.services.page_services()?,
-            compositor: self.compositor,
-            context: self.context.clone(),
-            services: self.services.clone(),
             controls,
             transparent,
-            source: self.source.clone(),
-            routes: self.routes.clone(),
-            frames: self.frames.clone(),
-            events: self.events.clone(),
         })?;
         self.send_widget_geometry(&page, if controls { self.overlay_origin() } else { self.content_origin() });
         Ok(page)
@@ -1291,23 +1264,14 @@ impl Controller {
         focus_address: bool,
     ) -> io::Result<()> {
         crate::normalize_address(&request.url)?;
-        let Some(tab) = self.tabs.get(tab_id) else { return Ok(()) };
+        let Some(tab) = self.tabs.get_mut(tab_id) else { return Ok(()) };
         let Some(page) = tab.contents.primary_page().filter(|page| !page.failed()) else {
             return self.navigate_prepared(tab_id, request, record, focus_address);
         };
-        self.next_navigation_preparation += 1;
-        let token = self.next_navigation_preparation;
-        self.navigation_preparations.insert(
-            tab_id,
-            NavigationPreparation {
-                document: page.document,
-                token,
-                request,
-                record,
-                focus_address,
-            },
+        let token = tab.contents.prepare_navigation(
+            page.document.1, request, tabs::NavigationIntent { record, focus_address },
         );
-        page.send(page::Command::PrepareNavigation { token });
+        tab.contents.primary_page().unwrap().send(page::Command::PrepareNavigation { token });
         Ok(())
     }
     fn continue_prepared_navigation(
@@ -1315,23 +1279,11 @@ impl Controller {
         document: Document,
         token: Option<u64>,
     ) -> io::Result<()> {
-        if !self
-            .navigation_preparations
-            .get(&document.0)
-            .is_some_and(|preparation| {
-                preparation.document == document
-                    && token.is_none_or(|token| token == preparation.token)
-            })
-        {
+        let Some(tab) = self.tabs.get_mut(document.0) else { return Ok(()) };
+        let Some((request, intent)) = tab.contents.resume_navigation(document.1, token) else {
             return Ok(());
-        }
-        let preparation = self.navigation_preparations.remove(&document.0).unwrap();
-        self.navigate_prepared(
-            document.0,
-            preparation.request,
-            preparation.record,
-            preparation.focus_address,
-        )
+        };
+        self.navigate_prepared(document.0, request, intent.record, intent.focus_address)
     }
 
     fn navigate_prepared(
@@ -1377,8 +1329,9 @@ impl Controller {
         let Some(viewport) = self.tab_viewport() else {
             // The root is already visible and can lay out an empty slot.
             // Keep the pending navigation without inventing a first viewport.
-            self.tabs.get_mut(tab_id).unwrap().awaiting_layout = Some(request);
-            return Ok(());
+            return self.tabs.get_mut(tab_id).unwrap().contents
+                .defer_pending_request(generation, request)
+                .map_err(|_| io::Error::other("navigation no longer pending"));
         };
         self.start_pending_page((tab_id, generation), viewport, request)
     }
@@ -1569,7 +1522,6 @@ impl Controller {
                 ..Default::default()
             }, false)?;
         }
-        self.navigation_preparations.remove(&id);
         self.auxiliary_navigation_targets
             .retain(|_, target| target.source.0 != id && target.tab_id != id);
         if let Some(document) = self
@@ -1647,7 +1599,8 @@ impl Controller {
     }
 
     fn cancel_pending_navigation(&mut self, tab_id: u64) -> bool {
-        let cancelled_preparation = self.navigation_preparations.remove(&tab_id).is_some();
+        let cancelled_preparation = self.tabs.get_mut(tab_id)
+            .is_some_and(|tab| tab.contents.cancel_preparation());
         self.discard_pending_navigation(tab_id) || cancelled_preparation
     }
     fn discard_pending_navigation(&mut self, tab_id: u64) -> bool {
@@ -1658,7 +1611,6 @@ impl Controller {
         if let Some(page) = tab.contents.pending_page() {
             page.send(page::Command::StopLoading);
         }
-        tab.awaiting_layout = None;
         tab.contents.discard_pending_navigation(generation);
         if let Some(page) = tab.contents.primary_page() {
             page.send(page::Command::StopLoading);
@@ -1995,8 +1947,8 @@ impl Controller {
         let pending: Vec<_> = std::iter::once(&mut self.tabs.active)
             .chain(&mut self.tabs.background)
             .filter_map(|tab| {
-                let document = (tab.id, tab.contents.pending_generation()?);
-                Some((document, tab.awaiting_layout.take()?))
+                let (generation, request) = tab.contents.take_pending_request()?;
+                Some(((tab.id, generation), request))
             })
             .collect();
         for (document, request) in pending {
@@ -3662,18 +3614,11 @@ impl Controller {
             Event::HistoryCommitted { item, load_type } if !toolbar && !popup => {
                 let Some(tab) = self.tabs.get_mut(document.0) else { return Ok(()) };
                 let commit = tab.contents.commit_history(item, load_type);
+                let token = tab.contents.retarget_preparation(document.1);
                 self.history_committed(document.0, commit);
-                // A newer request can be waiting for the outgoing Page's
-                // UpdateState when an earlier navigation commits. Dropping
-                // that Page stops its queue, including PrepareNavigation.
-                // Save the newly committed entry instead. The document and
-                // token check rejects any late reply from its predecessor.
-                if let Some(preparation) = self.navigation_preparations.get_mut(&document.0) {
-                    if preparation.document != document {
-                        preparation.document = document;
-                        if let Some(page) = self.tabs.get(document.0).and_then(|t| t.contents.primary_page()) {
-                            page.send(page::Command::PrepareNavigation { token: preparation.token });
-                        }
+                if let Some(token) = token {
+                    if let Some(page) = self.tabs.get(document.0).and_then(|tab| tab.contents.primary_page()) {
+                        page.send(page::Command::PrepareNavigation { token });
                     }
                 }
             }
@@ -3705,11 +3650,10 @@ impl Controller {
             }
             Event::LoadProgress(progress) if !toolbar && !popup => {
                 let Some(tab) = self.tabs.get_mut(document.0) else { return Ok(()) };
-                let status = tab.contents.primary_status_mut();
-                status.load_progress = status.load_progress.max(progress);
-                if active && tab.contents.pending_generation().is_none() {
-                    if let Some(chrome) = &mut self.toolbar {
-                        chrome.update_progress(&tab.contents.status);
+                let visible = tab.contents.update_load_progress(progress);
+                if active {
+                    if let (Some(chrome), Some(status)) = (&mut self.toolbar, visible) {
+                        chrome.update_progress(status);
                     }
                 }
             }
@@ -3726,36 +3670,13 @@ impl Controller {
                     self.scene();
                 }
             }
-            Event::Status {
-                url,
-                title,
-                loading,
-            } if !toolbar && !popup => {
-                let tab = if active {
-                    &mut self.tabs.active
-                } else {
-                    self.tabs
-                        .background
-                        .iter_mut()
-                        .find(|t| t.id == document.0)
-                        .unwrap()
+            Event::Status { url, title, loading } if !toolbar && !popup => {
+                let Some(tab) = self.tabs.get_mut(document.0) else { return Ok(()) };
+                let changed = match tab.contents.update_primary_status(url, title, loading) {
+                    web_contents::StatusChange::Outgoing => return Ok(()),
+                    web_contents::StatusChange::Updated => false,
+                    web_contents::StatusChange::LocationChanged => true,
                 };
-                let pending = tab.contents.pending_generation().is_some();
-                let status = tab.contents.primary_status_mut();
-                status.loading = loading;
-                let changed = !status.location.starts_with("about:")
-                    && !url.starts_with("data:")
-                    && !url.is_empty()
-                    && status.location != url;
-                if changed {
-                    status.location = url;
-                }
-                if !title.is_empty() && status.location != "about:home" {
-                    status.title = title;
-                }
-                if pending {
-                    return Ok(());
-                }
                 if changed && tab.omnibox.location_changed() && active {
                     self.address();
                 }

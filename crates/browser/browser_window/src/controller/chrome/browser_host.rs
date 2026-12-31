@@ -2,7 +2,7 @@
 //! subscriptions. Tab and mounted-page Windows never receive this object.
 use super::idl::BrowserHostImpl;
 use crate::controller::TOOLBAR;
-use crate::controller::{page_presentation::Document, page_runtime::Event};
+use crate::controller::{page_presentation::Document, page::Event};
 use std::sync::Arc;
 use webapi_bindings::idl::{DOMString, IDLResult};
 

@@ -176,7 +176,5 @@ untranslated!(
     UnresolvedContrastColorConstruct,
     UnresolvedContrastColorResolve,
     UnresolvedContrastColorToCSSValue,
-    UnresolvedRelativeColorConstruct,
-    UnresolvedRelativeColorResolve,
     UnresolvedRelativeColorToCSSValue,
 );

@@ -290,7 +290,6 @@ pub struct NodeBinding<'a> {
     pub(crate) catch_dom_exception: bool,
 }
 
-const HTML_NAMESPACE: &str = "http://www.w3.org/1999/xhtml";
 const XML_NAMESPACE: &str = "http://www.w3.org/XML/1998/namespace";
 const XMLNS_NAMESPACE: &str = "http://www.w3.org/2000/xmlns/";
 
@@ -376,21 +375,6 @@ impl<'a> NodeBinding<'a> {
 
     fn Mutate(&mut self, mutation: DOMMutation) {
         self.mutation = Some(mutation);
-    }
-
-    fn Sibling(&self, reverse: bool, elements: bool) -> Option<HostObjectRef> {
-        let parent = self.Node().Parent()?;
-        let siblings = self.document.Node(parent).Children();
-        let position = siblings.iter().position(|&sibling| sibling == self.index)?;
-        let matches = |sibling: &usize| {
-            !elements || self.document.Node(*sibling).Type() == DOMNodeType::kElement
-        };
-        let sibling = if reverse {
-            siblings[..position].iter().rev().copied().find(matches)
-        } else {
-            siblings[position + 1..].iter().copied().find(matches)
-        };
-        self.Reference(sibling)
     }
 
     fn ElementChildren(&self) -> impl Iterator<Item = usize> + '_ {
@@ -597,6 +581,25 @@ impl<'a> NodeBinding<'a> {
         name: DOMString,
         options: Option<HostValue>,
     ) -> IDLResult<HostObjectRef> {
+        // document.cc:734-740,1415-1424,1499-1517,1563-1608. Validate
+        // before allocating a node. The NS overload first validates the
+        // prefix and local name, then checks the entire name with options.
+        let name_text = match name {
+            DOMString::Text(text) => text,
+            DOMString::Units(units) => String::from_utf16_lossy(&units),
+        };
+        if let Some(uri) = &namespace {
+            let uri = uri.as_ref().map(DOMString::ToText);
+            crate::dom_parsing::CreateQualifiedName(uri.as_deref().unwrap_or_default(), &name_text)?;
+        }
+        if (namespace.is_none() || options.is_some())
+            && !crate::dom_parsing::IsValidElementLocalName(&name_text)
+        {
+            return Err(IDLException::DOM(
+                "InvalidCharacterError",
+                format!("The tag name provided ('{name_text}') is not a valid name."),
+            ));
+        }
         let is = match options {
             Some(HostValue::Record(fields)) => fields.into_iter().find_map(|(key, value)| {
                 (key == "is").then_some(value)
@@ -612,13 +615,6 @@ impl<'a> NodeBinding<'a> {
             }
             None => "createElement",
         };
-        let name_text = name.ToText();
-        if name_text.is_empty() {
-            return Err(IDLException::DOM(
-                "InvalidCharacterError",
-                "The tag name provided ('') is not a valid name.",
-            ));
-        }
         arguments.push(HostValue::String(name_text));
         if let Some(is) = is {
             arguments.push(is);
@@ -782,14 +778,7 @@ impl NodeImpl for NodeBinding<'_> {
     }
 
     fn nodeName(&self) -> IDLResult<DOMString> {
-        let node = self.Node();
-        Ok(Text(if node.IsCDATASection() {
-            "#cdata-section".into()
-        } else if node.Type() == DOMNodeType::kDocumentFragment {
-            "#document-fragment".into()
-        } else {
-            crate::node::NodeName(node.Type(), node.Name(), node.Namespace())
-        }))
+        Ok(Text(crate::node::NodeName(self.document, self.index)))
     }
 
     // node.cc Node::baseURI: GetDocument().BaseURL().GetString(), the
@@ -835,12 +824,14 @@ impl NodeImpl for NodeBinding<'_> {
         Ok(self.Reference(self.Node().Children().last().copied()))
     }
 
+    // core/dom/node.h:231-234 and element.h:2808-2816. The persistent
+    // tree already stores null at both ends of the sibling chain.
     fn previousSibling(&self) -> IDLResult<Option<HostObjectRef>> {
-        Ok(self.Sibling(true, false))
+        Ok(self.Reference(self.Node().PreviousSibling()))
     }
 
     fn nextSibling(&self) -> IDLResult<Option<HostObjectRef>> {
-        Ok(self.Sibling(false, false))
+        Ok(self.Reference(self.Node().NextSibling()))
     }
 
     fn getRootNode(&mut self, options: GetRootNodeOptions) -> IDLResult<HostObjectRef> {
@@ -943,13 +934,25 @@ impl NodeImpl for NodeBinding<'_> {
         if common == this_path.len() {
             return Ok(CONTAINED_BY | FOLLOWING);
         }
-        let siblings = self.document.Node(this_path[common - 1]).Children();
-        let position = |node| siblings.iter().position(|&child| child == node);
-        Ok(if position(other_path[common]) < position(this_path[common]) {
-            PRECEDING
-        } else {
-            FOLLOWING
-        })
+        // core/dom/node.cc:2577-2594. At the first differing children,
+        // test for the last sibling, then walk back from the second
+        // child. Only ordinary DOM children are in these two paths.
+        let first = this_path[common];
+        let second = other_path[common];
+        if self.document.Node(second).NextSibling().is_none() {
+            return Ok(FOLLOWING);
+        }
+        if self.document.Node(first).NextSibling().is_none() {
+            return Ok(PRECEDING);
+        }
+        let mut child = self.document.Node(second).PreviousSibling();
+        while let Some(current) = child {
+            if current == first {
+                return Ok(FOLLOWING);
+            }
+            child = self.document.Node(current).PreviousSibling();
+        }
+        Ok(PRECEDING)
     }
 
     fn contains(&mut self, other: Option<HostObjectRef>) -> IDLResult<bool> {
@@ -1387,18 +1390,11 @@ impl ElementImpl for NodeBinding<'_> {
         Ok(false)
     }
     fn namespaceURI(&self) -> IDLResult<Option<DOMString>> {
-        Ok(match self.Node().Namespace() {
-            DOMNamespace::kHTML => Some(Text(HTML_NAMESPACE)),
-            DOMNamespace::kSVG => Some(Text("http://www.w3.org/2000/svg")),
-            DOMNamespace::kMathML => Some(Text("http://www.w3.org/1998/Math/MathML")),
-            DOMNamespace::kNone => None,
-        })
+        Ok(crate::element::NullableName(self.Node().TagQName().NamespaceURI()).map(Text))
     }
 
-    // The arena keeps elements' prefixes only on attributes; parsed and
-    // created elements carry their local name.
     fn prefix(&self) -> IDLResult<Option<DOMString>> {
-        Ok(None)
+        Ok(crate::element::NullableName(self.Node().TagQName().Prefix()).map(Text))
     }
 
     fn localName(&self) -> IDLResult<DOMString> {
@@ -1406,12 +1402,7 @@ impl ElementImpl for NodeBinding<'_> {
     }
 
     fn tagName(&self) -> IDLResult<DOMString> {
-        let node = self.Node();
-        Ok(Text(if node.Namespace() == DOMNamespace::kHTML {
-            node.Name().to_ascii_uppercase()
-        } else {
-            node.Name().to_owned()
-        }))
+        Ok(Text(crate::node::NodeName(self.document, self.index)))
     }
 
     // aria_attributes.idl: [Reflect=aria_*] DOMString? attributes (Blink
@@ -1789,11 +1780,11 @@ impl ElementImpl for NodeBinding<'_> {
     }
 
     fn previousElementSibling(&self) -> IDLResult<Option<HostObjectRef>> {
-        Ok(self.Sibling(true, true))
+        Ok(self.Reference(self.document.PreviousElementSibling(self.index)))
     }
 
     fn nextElementSibling(&self) -> IDLResult<Option<HostObjectRef>> {
-        Ok(self.Sibling(false, true))
+        Ok(self.Reference(self.document.NextElementSibling(self.index)))
     }
 
     // Wave B2: element.cc Element::attachShadow /
@@ -1874,11 +1865,11 @@ impl CharacterDataImpl for NodeBinding<'_> {
     }
 
     fn previousElementSibling(&self) -> IDLResult<Option<HostObjectRef>> {
-        Ok(self.Sibling(true, true))
+        Ok(self.Reference(self.document.PreviousElementSibling(self.index)))
     }
 
     fn nextElementSibling(&self) -> IDLResult<Option<HostObjectRef>> {
-        Ok(self.Sibling(false, true))
+        Ok(self.Reference(self.document.NextElementSibling(self.index)))
     }
 }
 

@@ -7,7 +7,7 @@ use layout_style::css::{
     color_scheme_flags::{ColorSchemeFlag as F, ColorSchemeFlags},
     style_auto_color::StyleAutoColor,
     style_caret_color::StyleCaretColor,
-    style_color::{UnresolvedColorFunction, UnresolvedColorMix},
+    style_color::{UnresolvedColorFunction, UnresolvedColorMix, UnresolvedRelativeColor},
 };
 use layout_style::style::color_scheme::mojom::blink::{ColorScheme, PreferredColorScheme};
 use CSSPropertyID::*;
@@ -55,13 +55,61 @@ pub(super) fn ConvertStyleColorValue(
     let scheme = b.UsedColorScheme();
     let value = ResolveLightDark(value, scheme);
     let result = ResolveColorValueImpl(id, value, scheme)?;
-    if value.IsColorMixValue() && result.IsAbsoluteColor() {
+    if (value.IsRelativeColorValue() || value.IsColorMixValue()) && result.IsAbsoluteColor() {
         let color = result.GetColor();
         if Color::IsLegacyColorSpace(color.GetColorSpace()) {
             return Ok(StyleColor::from_color(color.ConvertToColorSpace(foundation::ColorSpace::kSRGB)));
         }
     }
     Ok(result)
+}
+
+// core/css/style_color.cc:57-93. The parser has already restricted a
+// channel to numbers, percentages, hue angles or the origin's identifiers.
+// Keep calc() as an expression for the converted origin's EvaluationInput.
+fn ResolveColorChannel(
+    id: CSSPropertyID,
+    value: &Value,
+) -> std::result::Result<
+    Option<std::sync::Arc<foundation::CalculationValue>>,
+    LonghandApplicationError,
+> {
+    use foundation::{
+        CalculationExpressionNode, CalculationValue, LengthValueRange, PixelsAndPercent,
+    };
+    use layout_style::css::{
+        css_math_expression_node::MathError,
+        css_primitive_value::ConversionToCanonicalUnitsScaleFactor,
+    };
+    use style_model::css_color_channel_keywords::CSSValueIDToColorChannelKeyword;
+    let range = LengthValueRange::kAll;
+    let expression = match value.Payload() {
+        CSSValuePayload::kIdentifierClass(keyword) if keyword.0 == CSSValueID::kNone => {
+            return Ok(None)
+        }
+        CSSValuePayload::kIdentifierClass(keyword) => {
+            std::sync::Arc::new(CalculationExpressionNode::ColorChannelKeyword(
+                CSSValueIDToColorChannelKeyword(keyword.0),
+            ))
+        }
+        CSSValuePayload::kNumericLiteralClass(literal) => {
+            let number = literal.DoubleValue();
+            let components = match literal.GetType() {
+                UnitType::kPercentage => PixelsAndPercent::new(0., number as f32, false, true),
+                UnitType::kNumber => PixelsAndPercent::from_pixels(number as f32),
+                angle => PixelsAndPercent::from_pixels(
+                    (number * ConversionToCanonicalUnitsScaleFactor(angle)) as f32,
+                ),
+            };
+            return Ok(Some(CalculationValue::new(components, range)));
+        }
+        CSSValuePayload::kMathFunctionClass(math) => math
+            .expression
+            .ToCalculationExpression(&mut |_, _| Err(MathError::MissingLengthContext))
+            .map_err(|_| LonghandApplicationError::InvalidValue(id))?,
+        _ => return Err(LonghandApplicationError::InvalidValue(id)),
+    };
+    Ok(Some(CalculationValue::CreateSimplified(expression, range)))
 }
 
 fn ResolveColorValueImpl(
@@ -77,6 +125,38 @@ fn ResolveColorValueImpl(
         CSSValuePayload::kIdentifierClass(i) => crate::css_values::NamedColor(i.0)
             .map(StyleColor::from_color)
             .ok_or(LonghandApplicationError::Unsupported(id)),
+        CSSValuePayload::kRelativeColorClass(relative) => {
+            // style_builder_converter.cc:2954-2974. Resolve absolute
+            // origins now and retain currentColor dependencies for use.
+            let origin = ResolveColorValueImpl(
+                id,
+                ResolveLightDark(&relative.origin_color, scheme),
+                scheme,
+            )?;
+            let [a, b, c] = &relative.channels;
+            let unresolved = UnresolvedRelativeColor::new(
+                &origin,
+                relative.color_interpolation_space,
+                [
+                    ResolveColorChannel(id, a)?,
+                    ResolveColorChannel(id, b)?,
+                    ResolveColorChannel(id, c)?,
+                ],
+                relative
+                    .alpha
+                    .as_ref()
+                    .map(|a| ResolveColorChannel(id, a))
+                    .transpose()?,
+            );
+            if origin.IsAbsoluteColor() {
+                return Ok(StyleColor::from_color(
+                    unresolved.Resolve(&Color::default()),
+                ));
+            }
+            Ok(StyleColor::from_function(MakeGarbageCollected(
+                UnresolvedColorFunction::RelativeColor(unresolved),
+            )))
+        }
         CSSValuePayload::kColorMixClass(mix) => {
             // style_builder_converter.cc:2927-2951. Resolve absolute operands
             // once at computed-value time. Preserve currentColor dependencies.

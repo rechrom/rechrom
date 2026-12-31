@@ -1,0 +1,11 @@
+[package]
+name = "activation"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+checkable_activation = { path = "../checkable_activation" }
+keyboard_activation = { path = "../keyboard/keyboard_activation" }
+label_activation = { path = "../label_activation" }
+summary_activation = { path = "../summary_activation" }

@@ -194,8 +194,8 @@ pub fn validation_bubble_position(
     anchor: browser::page::ValidationMessageRect,
     bubble: (f64, f64),
     viewport: crate::controller::engine::Viewport,
-) -> Vec<crate::controller::page_runtime::Patch> {
-    use crate::controller::page_runtime::Patch;
+) -> Vec<crate::controller::page::Patch> {
+    use crate::controller::page::Patch;
     let height = f64::from(viewport.height) / viewport.scale;
     let (width, bubble_height) = bubble;
     let below = height - anchor.y - anchor.height >= bubble_height;

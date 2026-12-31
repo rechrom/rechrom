@@ -14,3 +14,4 @@ libc = "0.2"
 
 [features]
 allocation_diagnostics = []
+reports = []

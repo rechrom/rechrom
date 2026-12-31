@@ -248,7 +248,7 @@ mod tests {
         let mut selectors = SelectorDocumentState::default();
         let mut result = MatchResult::default();
         let collection = CollectRuleMatchesInto(
-            &StyleRuleMatchingEngine,
+            &StyleRuleMatchingEngine::default(),
             &[RuleSetInput {
                 sheet_index: 0,
                 rule_set: rule_set.clone(),
@@ -304,7 +304,7 @@ mod tests {
 
         let mut result = MatchResult::default();
         let collection = CollectRuleMatchesInto(
-            &StyleRuleMatchingEngine,
+            &StyleRuleMatchingEngine::default(),
             &[RuleSetInput {
                 sheet_index: 0,
                 rule_set: rule_set.clone(),
@@ -331,7 +331,7 @@ mod tests {
 
         let mut result = MatchResult::default();
         let collection = CollectRuleMatchesInto(
-            &StyleRuleMatchingEngine,
+            &StyleRuleMatchingEngine::default(),
             &[RuleSetInput {
                 sheet_index: 0,
                 rule_set: rule_set.clone(),
@@ -370,7 +370,7 @@ mod tests {
             let rules =
                 Rc::new(sheet.BuildRuleSet(&CachedMediaQueryEvaluator::Screen(800.0, 600.0)));
             let invalidated = InvalidateRuleSets(
-                &StyleRuleMatchingEngine,
+                &StyleRuleMatchingEngine::default(),
                 &[rules],
                 document,
                 &mut SelectorDocumentState::default(),
@@ -412,7 +412,7 @@ mod tests {
 
         let mut result = MatchResult::default();
         let collection = CollectRuleMatchesInto(
-            &StyleRuleMatchingEngine,
+            &StyleRuleMatchingEngine::default(),
             &[RuleSetInput {
                 sheet_index: 0,
                 rule_set,
@@ -491,7 +491,7 @@ mod tests {
         let mut selectors = SelectorDocumentState::default();
         let mut initial = MatchResult::default();
         let report = CollectRuleMatchesInto(
-            &StyleRuleMatchingEngine,
+            &StyleRuleMatchingEngine::default(),
             &input,
             document,
             element,
@@ -510,7 +510,7 @@ mod tests {
         document.SetResolvedStyle(element, Default::default());
         let mut subsequent = MatchResult::default();
         let report = CollectRuleMatchesInto(
-            &StyleRuleMatchingEngine,
+            &StyleRuleMatchingEngine::default(),
             &input,
             document,
             element,
@@ -562,7 +562,7 @@ mod tests {
 
         let mut result = MatchResult::default();
         let collection = CollectShadowRuleMatchesInto(
-            &StyleRuleMatchingEngine,
+            &StyleRuleMatchingEngine::default(),
             &[RuleSetInput {
                 sheet_index: 0,
                 rule_set,
@@ -627,7 +627,7 @@ mod tests {
 
         let mut result = MatchResult::default();
         let collection = CollectShadowRuleMatchesInto(
-            &StyleRuleMatchingEngine,
+            &StyleRuleMatchingEngine::default(),
             &[RuleSetInput {
                 sheet_index: 0,
                 rule_set,
@@ -684,7 +684,7 @@ mod tests {
         document.AppendChild(shadow, ordinary);
 
         let invalidated = InvalidateRuleSets(
-            &StyleRuleMatchingEngine,
+            &StyleRuleMatchingEngine::default(),
             &[rule_set],
             document,
             &mut SelectorDocumentState::default(),
@@ -714,7 +714,7 @@ mod tests {
 
         let mut result = MatchResult::default();
         let collection = CollectShadowRuleMatchesInto(
-            &StyleRuleMatchingEngine,
+            &StyleRuleMatchingEngine::default(),
             &[RuleSetInput {
                 sheet_index: 0,
                 rule_set,
@@ -807,7 +807,7 @@ mod tests {
         for (scope, names) in &scopes {
             let mut result = MatchResult::default();
             let collection = CollectShadowRuleMatchesInto(
-                &StyleRuleMatchingEngine,
+                &StyleRuleMatchingEngine::default(),
                 &[RuleSetInput {
                     sheet_index: 0,
                     rule_set: rule_set.clone(),
@@ -948,7 +948,7 @@ mod tests {
         let mut selectors = SelectorDocumentState::default();
         let mut result = MatchResult::default();
         let collection = CollectRuleMatchesInto(
-            &StyleRuleMatchingEngine,
+            &StyleRuleMatchingEngine::default(),
             &input,
             document,
             hit,
@@ -979,7 +979,7 @@ mod tests {
         for element in [blocked, outside] {
             let mut result = MatchResult::default();
             let collection = CollectRuleMatchesInto(
-                &StyleRuleMatchingEngine,
+                &StyleRuleMatchingEngine::default(),
                 &input,
                 document,
                 element,
@@ -1043,6 +1043,7 @@ mod tests {
             ..Default::default()
         };
         let runtime = ContainerQueryEvaluator {
+            engine: &matching::container_query_evaluator::ContainerQueryEngine::default(),
             document,
             media: &media,
             states: &states,
@@ -1056,7 +1057,7 @@ mod tests {
 
         let mut result = MatchResult::default();
         let collection = CollectRuleMatchesInto(
-            &StyleRuleMatchingEngine,
+            &StyleRuleMatchingEngine::default(),
             &[RuleSetInput {
                 sheet_index: 0,
                 rule_set: rule_set.clone(),
@@ -1085,7 +1086,7 @@ mod tests {
         // document-wide; the independent true container rule still matches.
         let mut ownerless_result = MatchResult::default();
         let ownerless = CollectRuleMatchesInto(
-            &StyleRuleMatchingEngine,
+            &StyleRuleMatchingEngine::default(),
             &[RuleSetInput {
                 sheet_index: 0,
                 rule_set: rule_set.clone(),
@@ -1118,7 +1119,7 @@ mod tests {
         };
         let mut narrow_result = MatchResult::default();
         let narrow = CollectRuleMatchesInto(
-            &StyleRuleMatchingEngine,
+            &StyleRuleMatchingEngine::default(),
             &[RuleSetInput {
                 sheet_index: 0,
                 rule_set: rule_set.clone(),
@@ -1156,7 +1157,7 @@ mod tests {
         assert_ne!(document.TreeScopeRoot(instance), document.Root());
         let mut result = MatchResult::default();
         let collection = CollectShadowRuleMatchesInto(
-            &StyleRuleMatchingEngine,
+            &StyleRuleMatchingEngine::default(),
             &[RuleSetInput {
                 sheet_index: 0,
                 rule_set,

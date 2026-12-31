@@ -1,0 +1,14 @@
+[package]
+name = "container_query"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+dom = { package = "dom_node", path = "../../../dom/dom_node" }
+foundation = { path = "../../../base/foundation" }
+layout_style = { path = "../../../layout/layout_style" }
+style_model = { path = "../../style_model" }
+style_sheets = { path = "../../style_sheets" }
+style_variables = { path = "../../style_variables" }
+container_selection = { path = "../container_selection" }
+container_evaluation = { path = "../container_evaluation" }

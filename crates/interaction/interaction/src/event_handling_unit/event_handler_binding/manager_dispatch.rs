@@ -16,7 +16,6 @@ use crate::core::input::event_handler::{
 use crate::core::input::event_handler_managers::*;
 use interaction_editing::core::editing::{
     frame_mouse_selection::{FrameMouseSelection, SelectionControllerServices},
-    frame_selection_positions::SelectionFrameView,
     selection_controller::SelectionControllerState,
 };
 use crate::core::input::pointer_event_manager::{PointerPanAction, PointerTouchAction};
@@ -125,25 +124,23 @@ impl<'scope> IPointerSelection<'scope> for BoundFrameDispatch<'scope> {
     fn BindMouseSelection<'a>(
         &'a self,
         state: Rc<SelectionControllerState>,
-        view: Rc<dyn SelectionFrameView + 'a>,
         services: &'a dyn SelectionControllerServices,
     ) -> Rc<FrameMouseSelection<'a>> {
         FrameMouseSelection::new(
             &self.dispatcher,
             self.dispatcher.focus_services.clone().expect("native selection requires a bound focus owner"),
             state,
-            view,
             services,
         )
     }
     fn IsRange(&self) -> bool {
-        self.dispatcher.units.Editor().DocumentSelectionIsRange(&self.dispatcher.document)
+        DispatchContext(&self.dispatcher).SelectionIsRange()
     }
     fn ClearSelection(&self) {
-        self.dispatcher.units.editing.selections.Clear();
+        self.dispatcher.FrameSelection().ClearSelection();
     }
     fn IsNodeFullyContainedInSelection(&self, element: &EventTargetRef) -> bool {
-        let Some(selection) = self.dispatcher.units.editing.selections.DOMSelection() else {
+        let Some(selection) = self.dispatcher.units.editing.Selections().DOMSelection() else {
             return false;
         };
         self.dispatcher.targets
@@ -161,15 +158,12 @@ impl<'scope> IPointerSelection<'scope> for BoundFrameDispatch<'scope> {
         };
         let Some(selection) = &self.dispatcher.frame_selection else { return false };
         match interaction_editing::core::editing::frame_selection_positions::ContainsPoint(
-            selection.clone(),
-            self.dispatcher.document.clone(),
-            &crate::core::input::mouse_selection_frame::FrameSelectionView::new(self.View(), self.GetPage()),
-            settings,
+            selection,
+            &settings,
             foundation::PhysicalOffset::new(
                 foundation::LayoutUnit::FromFloatRound(point.x()),
                 foundation::LayoutUnit::FromFloatRound(point.y()),
             ),
-            self.View().is_some(),
         ) {
             Ok(contains) => contains,
             Err(_) => {
@@ -198,6 +192,27 @@ impl<'scope> IPointerSelection<'scope> for BoundFrameDispatch<'scope> {
 }
 
 impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
+    fn DragSourceEngine(&self) -> Option<&dyn interaction_event_handling::IDragSourceEngine> {
+        self.dispatcher.units.components.handling.as_ref()?.DragSourceEngine()
+    }
+    fn DragEditingDispatch(
+        &self,
+    ) -> Option<&dyn interaction_editing::core::editing::editing_event_dispatch::EditingEventDispatch> {
+        self.dispatcher.units.components.editing.as_ref()?;
+        Some(self.PointerSelection()?.EditingDispatch())
+    }
+    fn ExecutePasteGlobalSelection(&self) -> Result<bool, &'static str> {
+        use interaction_editing::{EditingCommandType, EditorCommandContext, EditorCommandSource};
+        let Some(editor) = self.dispatcher.units.components.editing.as_deref() else {
+            return Ok(false);
+        };
+        editor.ExecutePasteGlobalSelection(&EditorCommandContext::new(
+            &self.dispatcher,
+            EditingCommandType::PasteGlobalSelection,
+            EditorCommandSource::kMenuOrKeyBinding,
+            None,
+        ))
+    }
     fn PointerSelection(&self) -> Option<&dyn IPointerSelection<'scope>> {
         self.dispatcher.units.components.selection.as_ref()?
             .BindPointerSelection(crate::engine::components::PointerSelectionContext(self))
@@ -300,17 +315,18 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
             }
         }
     }
-    fn FileInput(
+    fn ReceiveDroppedFiles(
         &self,
         target: &EventTargetRef,
-    ) -> Option<
-        Rc<dyn interaction_default::core::html::forms::file_input_type::FileInputDropOperations + '_>,
-    > {
-        let node = crate::event_dispatch_unit::dom_event::HostTargetId(target)?;
-        Some(Rc::new(crate::event_handling_unit::file_input_drop::DropFiles {
-            dispatcher: &self.dispatcher,
-            node,
-        }))
+        files: &[std::sync::Arc<fileapi::File>],
+    ) -> Result<bool, &'static str> {
+        let Some(node) = crate::event_dispatch_unit::dom_event::HostTargetId(target) else {
+            return Ok(false);
+        };
+        let Some(actions) = &self.dispatcher.units.components.default_actions else {
+            return Ok(false);
+        };
+        actions.ReceiveDroppedFiles(&DispatchContext(&self.dispatcher), node, files)
     }
     fn StopNodeAutoscroll(&self, node: u64) {
         if let Some(actions) = &self.dispatcher.units.components.default_actions {
@@ -442,7 +458,7 @@ impl BoundFrameDispatch<'_> {
         self.operations.frame.errors.Fault(error);
     }
     /// The frame's hit-test geometry over its FrameView.
-    fn Geometry(&self) -> Option<Rc<crate::hit_testing_unit::pointer_hit_test::FramePointerGeometry>> {
+    fn Geometry(&self) -> Option<crate::hit_testing_unit::pointer_hit_test::FramePointerGeometry> {
         let geometry = self.dispatcher.units.PointerGeometry();
         if geometry.is_none() {
             self.Fault(PointerInputError::MissingGeometry);
@@ -547,23 +563,10 @@ impl LocalFrameView for PageLocalFrameView<'_, '_> {
         candidate: crate::core::input::touch_adjustment::TouchAdjustmentCandidateType,
         location: &HitTestLocation,
         result: &crate::core::input::event_handler::HitTestResult,
-        facts: &crate::core::input::pointer_event_manager_frame::FramePointerFrame<'_, '_>,
-    ) -> Option<(u64, gfx::Point)> {
-        let hit = crate::hit_testing_unit::pointer_hit_test::PointerHit {
-            location: location.clone(),
-            result: result.clone(),
-        };
-        match self.bound.Geometry()?.BestTouchAdjustment(candidate, &hit, facts) {
+        facts: &dyn interaction_hit_testing::ITouchAdjustmentClient,
+    ) -> Option<(dom::Node, gfx::Point)> {
+        match self.bound.Geometry()?.BestTouchAdjustment(candidate, location, result, facts) {
             Ok(value) => value,
-            Err(error) => {
-                self.bound.Fault(PointerInputError::Geometry(error));
-                None
-            }
-        }
-    }
-    fn HitTestNode(&self, node: u64) -> Option<dom::Node> {
-        match self.bound.Geometry()?.EventHandlerHitTestNode(node) {
-            Ok(node) => node.map(|hit| hit.node),
             Err(error) => {
                 self.bound.Fault(PointerInputError::Geometry(error));
                 None
@@ -575,15 +578,9 @@ impl LocalFrameView for PageLocalFrameView<'_, '_> {
             PointerTouchAction(geometry.EffectiveTouchAction(node, stylus).bits() as u32)
         })
     }
-    fn ChildrenOrSiblingsAffectedByActiveOrHover(&self, node: u64) -> bool {
-        self.bound
-            .Geometry()
-            .is_some_and(|geometry| geometry.ChildrenOrSiblingsAffectedByActiveOrHover(node))
-    }
-    fn GetHitTestRectForAdjustment(&self, width: f32, height: f32) -> (f32, f32) {
-        self.bound.Geometry().map_or((width, height), |geometry| {
-            let size = geometry.GetHitTestRectForAdjustment(width, height);
-            (size.width.ToFloat(), size.height.ToFloat())
+    fn GetHitTestRectForAdjustment(&self, width: f32, height: f32) -> foundation::PhysicalSize {
+        self.bound.Geometry().map_or_else(foundation::PhysicalSize::default, |geometry| {
+            geometry.GetHitTestRectForAdjustment(width, height)
         })
     }
     fn LayoutViewportScrollOffset(&self) -> PointF {
@@ -608,7 +605,7 @@ impl LocalFrameView for PageLocalFrameView<'_, '_> {
     fn AutoscrollLayoutForNode(
         &self,
         node: u64,
-    ) -> Option<Rc<dyn interaction_default::core::page::autoscroll_controller::AutoscrollLayout>> {
+    ) -> Option<Rc<dyn interaction_event_handling::autoscroll::AutoscrollLayout>> {
         self.frame.AutoscrollLayoutForNode(node)
     }
 }
@@ -673,11 +670,8 @@ impl LocalFramePage for PageLocalFramePage<'_, '_> {
     ) -> Rc<interaction_default::core::page::drag_controller::DragController> {
         self.bound.dispatcher.units.event_handling.DragController()
     }
-    fn GetAutoscrollController(
-        &self,
-    ) -> Rc<interaction_default::core::page::autoscroll_controller::AutoscrollControllerState>
-    {
-        self.bound.dispatcher.units.event_handling.AutoscrollController()
+    fn GetAutoscrollController(&self) -> Option<Rc<dyn interaction_event_handling::IAutoscrollEngine>> {
+        Some(self.bound.dispatcher.units.event_handling.AutoscrollServices()?.Engine())
     }
     fn GetChromeClient(
         &self,
@@ -688,8 +682,7 @@ impl LocalFramePage for PageLocalFramePage<'_, '_> {
         Some(Rc::new(
             interaction_default::core::page::chrome_client::DragSourceChromeClient {
                 chrome: frame.chrome.clone(),
-                host: frame.host.clone(),
-                frame: frame.frame,
+                binding: frame.binding.clone(),
                 failed: Box::new(move || errors.Failed()),
             },
         ))
@@ -715,7 +708,7 @@ impl LocalFramePage for PageLocalFramePage<'_, '_> {
     }
     fn GetAutoscrollHost(
         &self,
-    ) -> Option<Rc<dyn interaction_default::core::page::autoscroll_controller::AutoscrollStopServices + '_>>
+    ) -> Option<Rc<dyn interaction_event_handling::autoscroll::AutoscrollStopServices + '_>>
     {
         Some(self.bound.dispatcher.units.event_handling.AutoscrollServices()?.StopHost())
     }

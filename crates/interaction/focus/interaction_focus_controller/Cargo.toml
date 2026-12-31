@@ -1,0 +1,27 @@
+[package]
+name = "interaction_focus_controller"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+# FocusUnit (crates/interaction/README.md, "Units"): Blink's FocusController,
+# sequential and focusgroup navigation and Document's focus transaction.
+# It never depends on interaction_default or interaction_editing; Editing
+# hears focus changes through FocusChangedObserver (README rule 4), and the
+# Editor / FrameSelection / control-state leaves of the focus transaction
+# reach the unit through `DocumentFocusClient`.
+[dependencies]
+# Sequential focus navigation's trace spans and counters (`interaction_focus_controller`).
+browser_tracing = { path = "../../../base/tracing" }
+dom_values ={ path = "../../../base/dom_values" }
+style_values = { path = "../../../base/style_values" }
+# Document and Element focus code reads the live DOM arena
+# (core/dom/document.rs, core/dom/element.rs).
+dom = { path = "../../../dom/dom" }
+foundation = { path = "../../../base/foundation" }
+interaction_event_dispatch = { path = "../../interaction_event_dispatch" }
+interaction_hit_testing = { path = "../../hit_testing/interaction_hit_testing" }
+# Focus navigation reads resident Layout facts and the grid focusgroup's
+# LayoutTable cursors through the `layout` facade only.
+layout = { path = "../../../layout/layout" }
+layout_style = { path = "../../../layout/layout_style" }

@@ -222,16 +222,20 @@ export function fontImports(memory, enabled, send) {
     if (!send) return 0;
     const font = c.font, lang = c.lang || 'und';
     const key = lang + '\0' + font;
-    if (key.length > 512) return 0;
-    let height = heights.get(key);
+    // The lifetime of a cache entry must not affect the first available
+    // font's normal line height (CSS Values §6.1.1, simple_font_data.cc:168-176).
+    const cacheable = key.length <= 512;
+    let height = cacheable ? heights.get(key) : undefined;
     if (height === undefined) {
       const result = new Int32Array(new SharedArrayBuffer(4));
       result[0] = -1;
       send({ type: 'fontLineHeight', font, lang, result });
       Atomics.wait(result, 0, -1);
       height = Atomics.load(result, 0);
-      if (heights.size >= 256) heights.delete(heights.keys().next().value);
-      heights.set(key, height);
+      if (cacheable) {
+        if (heights.size >= 256) heights.delete(heights.keys().next().value);
+        heights.set(key, height);
+      }
     }
     return height > 0 ? height - Math.round(ascent) - Math.round(descent) : 0;
   }

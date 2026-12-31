@@ -19,7 +19,6 @@ export function scriptImports(memory, instance) {
   // until the next task so native Promise reactions (including async/await
   // chains) and queued Rechrom callbacks drain in the same microtask queue.
   const checkpoint = new WebAssembly.Suspending(() => {
-    if (stack.length || !needsCheckpoint) return;
     needsCheckpoint = false;
     channel ??= new MessageChannel();
     return new Promise(resolve => {
@@ -239,6 +238,10 @@ export function scriptImports(memory, instance) {
   }
 
   return {
+    // V8 wasm-wrappers-inl.h:465-492 checks for JS frames before
+    // invoking a suspending import. Check in a regular import so a nested
+    // dispatch leaves any pending jobs for the outermost checkpoint.
+    checkpoint_pending() { return stack.length === 0 && needsCheckpoint; },
     checkpoint,
     run(realm, name, len, ptr, count) {
       // Copy the handle list before calling JS. User code can re-enter

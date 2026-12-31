@@ -7,13 +7,9 @@
 //! no dispatch traversal, DOM tree representation or copy of an Event.
 #![allow(non_snake_case, non_camel_case_types)]
 
-pub use crate::event_dispatch_unit::dispatcher::editor_target_ranges::StaticRangeForInputEvent;
+pub use interaction_editing::core::editing::commands::local_editor_commands::editor_target_ranges::StaticRangeForInputEvent;
 
-use interaction_event_dispatch::core::dom::events::{
-    event::EventRef,
-    event_dispatcher::EventDispatchHook,
-};
-use interaction_event_dispatch::core::events::mouse_event::MouseNestedDispatch;
+use interaction_event_dispatch::core::dom::events::event::EventRef;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 // cpp: interaction/event.h:21-56
@@ -156,44 +152,20 @@ pub trait EventListenerInterest {
 
 pub type EventListenerInterestRef = std::rc::Rc<dyn EventListenerInterest>;
 
-/// The dispatch-time view of one Blink Event: its source virtual dispatch
-/// hook and the listener requests applied to it. It holds the EventRef
-/// itself; nothing of the Event is copied.
-pub struct EventProjection {
-    event: EventRef,
-}
-
-impl EventProjection {
-    pub fn FromCanonical(event: EventRef) -> Self {
-        Self { event }
-    }
-
-    pub fn EventRef(&self) -> EventRef {
-        self.event.clone()
-    }
-
-    /// Prepare the source virtual dispatch hook without holding an event
-    /// RefCell borrow across synchronous JavaScript/listener reentry.
-    pub fn DispatchHook<'a>(
-        &self,
-        nested: &'a dyn MouseNestedDispatch,
-    ) -> Box<dyn EventDispatchHook + 'a> {
-        self.event.borrow().PrepareDispatchHook(nested)
-    }
-
+impl EventListenerResult {
     /// Apply listener requests on the Event while its translated
     /// passive-listener mode is active. Event::preventDefault owns cancelability
     /// and passive checks; the adapter must never set defaultPrevented directly.
-    pub fn ApplyListenerResult(&self, result: EventListenerResult) {
-        let mut owner = self.event.borrow_mut();
-        if result.prevent_default {
+    pub(crate) fn Apply(self, event: &EventRef) {
+        let mut owner = event.borrow_mut();
+        if self.prevent_default {
             owner.preventDefault();
         }
         let base = owner.BaseEventMut();
-        if result.stop_propagation {
+        if self.stop_propagation {
             base.stopPropagation();
         }
-        if result.stop_immediate_propagation {
+        if self.stop_immediate_propagation {
             base.stopImmediatePropagation();
         }
     }

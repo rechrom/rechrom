@@ -1,0 +1,15 @@
+[package]
+name = "dialog"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+close_watcher = { path = "../close_watcher" }
+dom = { path = "../../../../dom/dom" }
+dom_values = { path = "../../../../base/dom_values" }
+foundation = { path = "../../../../base/foundation" }
+interaction_event_dispatch = { path = "../../../interaction_event_dispatch" }
+interaction_focus = { path = "../../../focus/interaction_focus" }
+layout_style = { path = "../../../../layout/layout_style" }
+popup_context = { path = "../popup_context" }

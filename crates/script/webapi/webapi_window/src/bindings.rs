@@ -72,7 +72,7 @@ pub fn InterfaceOf(receiver: HostObjectId) -> Option<&'static str> {
 
 /// Whether Window-owned object `receiver` implements `interface` (Screen
 /// also implements its parent EventTarget, which the events area answers
-/// for listener records; the Window's Screen has none).
+/// using the Window store's native target).
 pub fn Implements(interface: &str, receiver: HostObjectId) -> bool {
     InterfaceOf(receiver) == Some(interface)
 }

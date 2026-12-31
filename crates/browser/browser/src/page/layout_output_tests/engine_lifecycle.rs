@@ -98,6 +98,13 @@ fn exported_engine_pairs_satisfy_their_contracts() {
     check!(IStyleAdjusterEngine, StyleAdjusterEngine);
     check!(IControlAppearanceEngine, ControlAppearanceEngine);
     check!(IStyleRuleMatchingEngine, StyleRuleMatchingEngine);
+    check!(IEasySelectorEngine, EasySelectorEngine);
+    check!(ISelectorCheckingEngine, SelectorCheckingEngine);
+    check!(IContainerQueryEngine, ContainerQueryEngine);
+    check!(IContainerSelectionEngine, ContainerSelectionEngine);
+    check!(IContainerEvaluationEngine, ContainerEvaluationEngine);
+    check!(IVariableSubstitutionEngine, VariableSubstitutionEngine);
+    check!(IInterpolationApplicationEngine, InterpolationApplicationEngine);
     check!(IInvalidationTraversalEngine, InvalidationTraversalEngine);
     check!(IRuleSetInvalidationEngine, RuleSetInvalidationEngine);
     check!(IFontMatchingEngine, FontMatchingEngine);
@@ -543,6 +550,7 @@ impl IStyleInvalidationEngine for ObservedInvalidation {
 /// all other author candidates. The host should then get the section rule.
 #[derive(Default)]
 pub(super) struct FixtureMatching {
+    inner: crate::StyleRuleMatchingEngine,
     pub(super) filtered: RefCell<Vec<dom::Node>>,
     detached: RefCell<Vec<dom::Node>>,
 }
@@ -552,14 +560,14 @@ impl crate::IStyleRuleMatchingEngine for FixtureMatching {
         let root = context.GetDocument().RootHandle();
         assert!(!self.detached.borrow().contains(&root));
         if context.IsUserAgent() {
-            return crate::IStyleRuleMatchingEngine::Match(&crate::StyleRuleMatchingEngine, context);
+            return crate::IStyleRuleMatchingEngine::Match(&self.inner, context);
         }
         if context.Selector().SelectorText().Utf8() == "#host" {
             assert_eq!(context.Purpose(), crate::RuleMatchPurpose::ResolveStyle);
             self.filtered.borrow_mut().push(root);
             return false;
         }
-        context.CheckSelector()
+        context.CheckSelector(&crate::SelectorCheckingEngine)
     }
 
     fn DidDetach(&self, document: dom::Node) {
@@ -575,14 +583,14 @@ struct CascadeLog {
     detached: RefCell<Vec<dom::Node>>,
 }
 
-struct FixtureCascade(Rc<CascadeLog>);
+struct FixtureCascade(Rc<CascadeLog>, crate::StyleCascadeEngine);
 
 impl crate::IStyleCascadeEngine for FixtureCascade {
     fn ResolveSubstitutions(
         &self,
         request: &crate::StyleValueRequest<'_, '_>,
     ) -> Option<crate::CSSValueRef> {
-        crate::IStyleCascadeEngine::ResolveSubstitutions(&crate::StyleCascadeEngine, request)
+        crate::IStyleCascadeEngine::ResolveSubstitutions(&self.1, request)
     }
 
     fn Apply(
@@ -605,11 +613,11 @@ impl crate::IStyleCascadeEngine for FixtureCascade {
             context.target.StyleBuilder().SetOpacity(0.375);
             return Ok(crate::CascadeEffects::default());
         }
-        crate::IStyleCascadeEngine::Apply(&crate::StyleCascadeEngine, context)
+        crate::IStyleCascadeEngine::Apply(&self.1, context)
     }
 
     fn ApplyInline(&self, context: &crate::InlineStyleContext<'_, '_>) -> Result<(), crate::CascadeFallback> {
-        crate::IStyleCascadeEngine::ApplyInline(&crate::StyleCascadeEngine, context)
+        crate::IStyleCascadeEngine::ApplyInline(&self.1, context)
     }
 
     fn DidDetach(&self, document: dom::Node) {
@@ -970,7 +978,7 @@ fn injected_engines_drive_updates_after_navigation() {
         let appearance = Rc::new(AppearanceLog::default());
         let resolver = Rc::new(FixtureResolver {
             inner: crate::StyleResolverEngine::new(
-                Box::new(FixtureCascade(cascade.clone())),
+                Box::new(FixtureCascade(cascade.clone(), Default::default())),
                 Box::new(FixtureAdjuster {
                     inner: crate::StyleAdjusterEngine::new(Box::new(FixtureAppearance(appearance.clone()))),
                     detached: adjuster_detached.clone(),
@@ -996,6 +1004,7 @@ fn injected_engines_drive_updates_after_navigation() {
                 invalidation: invalidation.clone(),
                 recalc: recalc.clone(),
                 resolver: resolver.clone(),
+                container_query: Rc::new(crate::ContainerQueryEngine::default()),
                 matching: matching.clone(),
             },
         );

@@ -523,14 +523,66 @@ fn mobile_without_viewport_meta_fits_the_wide_layout() {
 
 #[test]
 fn top_toolbar_touches_navigate_scroll_restore_tabs_and_pinch() {
+    // Observe execution, not just construction. The controls, the initial
+    // content and each replacement must start the loader selected at the app.
+    static LOADS: AtomicUsize = AtomicUsize::new(0);
+    static PAGES: AtomicUsize = AtomicUsize::new(0);
+    static PAINTS: AtomicUsize = AtomicUsize::new(0);
+    static STYLES: AtomicUsize = AtomicUsize::new(0);
+    static MAINS: AtomicUsize = AtomicUsize::new(0);
+    static WIDGETS: AtomicUsize = AtomicUsize::new(0);
+    struct SelectedLoader;
+    impl browser::PageLoader for SelectedLoader {
+        fn start(
+            self: Box<Self>,
+            services: browser::PageLoadServices,
+        ) -> io::Result<browser::PageLoading> {
+            LOADS.fetch_add(1, Ordering::Relaxed);
+            Box::new(browser::BrowserLoader::default()).start(services)
+        }
+    }
+
     let layout = BrowserLayout::MOBILE_TOP;
     let options = Options {
+        page: browser_app::PageFactories {
+            document: |allocator, style| {
+                PAGES.fetch_add(1, Ordering::Relaxed);
+                browser::DocumentEngines::default_in(allocator, style)
+            },
+            loader: || Box::new(SelectedLoader),
+            paint: |allocator, style| {
+                PAINTS.fetch_add(1, Ordering::Relaxed);
+                browser::default_page_paint(allocator, style)
+            },
+            interaction: || {
+                WIDGETS.fetch_add(1, Ordering::Relaxed);
+                browser::InteractionModule::default()
+            },
+            style: || {
+                STYLES.fetch_add(1, Ordering::Relaxed);
+                browser::StyleComponents::default()
+            },
+        },
+        compositor: browser_app::CompositorFactories {
+            main: |layerize, raster| {
+                MAINS.fetch_add(1, Ordering::Relaxed);
+                (browser_app::CompositorFactories::default().main)(layerize, raster)
+            },
+            ..Default::default()
+        },
         layout: Some(layout),
         viewport_enabled: true,
         viewport_meta_enabled: true,
         ..Options::default()
     };
     exercise_window(options, layout.top_height() as usize, 2);
+    let pages = PAGES.load(Ordering::Relaxed);
+    assert!(pages >= 4, "expected toolbar, initial page, navigation and new tab, got {pages}");
+    assert_eq!(STYLES.load(Ordering::Relaxed), pages);
+    assert_eq!(MAINS.load(Ordering::Relaxed), pages);
+    assert_eq!(LOADS.load(Ordering::Relaxed), pages);
+    assert_eq!(PAINTS.load(Ordering::Relaxed), pages);
+    assert_eq!(WIDGETS.load(Ordering::Relaxed), pages);
 }
 
 fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {

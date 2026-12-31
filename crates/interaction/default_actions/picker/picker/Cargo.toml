@@ -1,0 +1,9 @@
+[package]
+name = "picker"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+color_picker = { path = "../color_picker" }
+file_picker = { path = "../file_picker" }

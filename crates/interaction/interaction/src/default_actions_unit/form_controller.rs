@@ -1,282 +1,93 @@
-//! Assembly of Document's retained FormController. The source controller owns
-//! serialization, form keys, FIFO matching and restoration order; this port
-//! only accesses canonical DOM/control values and the existing dispatcher.
-use crate::{
-    interaction_contract::{InteractionDocument, ReadNode},
-    frame::Interaction,
+//! Bind the Page's selected history policy to the frame and the Document's
+//! weak controller slots. The history package owns matching and restoration.
+use crate::{frame::Interaction, interaction_contract::InteractionDocument};
+use dom::dom_mutation::{DOMMutation, DOMMutationType};
+use interaction_default::{
+    default_actions_unit::form_validation,
+    form_history::{
+        IFormHistoryController, IFormHistoryEngine, IFormHistoryFrame, StateString, StateVector,
+    },
 };
-use interaction_default::core::html::forms::{
-    form_controller::{FormController, FormStateDocument, StateString, StateVector},
-    input_type::EventQueueScope,
-};
-use std::{cell::RefCell, rc::Rc, sync::Arc};
-pub type FormStateTaskRunner = Rc<dyn Fn(Box<dyn FnOnce()>)>;
-pub struct PageFormController {
-    controller: Rc<FormController>,
-    document: Rc<FormDocument>,
+use std::rc::Rc;
+
+pub(crate) fn Install(
+    history: &dyn IFormHistoryEngine,
+    document: &InteractionDocument,
+    engine: &Interaction<'static>,
+) -> Rc<dyn IFormHistoryController> {
+    let controller = history.Attach(Rc::new(Frame {
+        document: document.clone(),
+        engine: engine.clone(),
+    }));
+    let lifecycle: Rc<dyn dom::form_controller::DocumentFormController> = controller.clone();
+    let owner = document.borrow();
+    let d = owner.GetDocument();
+    d.AttachFormController(Rc::downgrade(&lifecycle));
+    d.AttributeLifecycle()
+        .BindFormController(Rc::downgrade(&lifecycle));
+    controller
 }
-struct FormDocument {
+
+struct Frame {
     document: InteractionDocument,
     engine: Interaction<'static>,
-    task_runner: RefCell<Option<FormStateTaskRunner>>,
-    pending_tasks: RefCell<Vec<Box<dyn FnOnce()>>>,
-    file_reader: RefCell<Option<Arc<dyn fileapi::NativeFileReader>>>,
 }
-impl PageFormController {
-    pub fn Install(document: InteractionDocument, engine: Interaction<'static>) -> Rc<Self> {
-        let state = Rc::new(FormDocument {
-            document: document.clone(),
-            engine,
-            task_runner: RefCell::new(None),
-            pending_tasks: RefCell::new(Vec::new()),
-            file_reader: RefCell::new(None),
-        });
-        let owner = Rc::new(Self {
-            controller: FormController::new(state.clone()),
-            document: state,
-        });
-        let lifecycle: Rc<dyn dom::form_controller::DocumentFormController> = owner.clone();
-        let document = document.borrow();
-        document
-            .GetDocument()
-            .AttachFormController(Rc::downgrade(&lifecycle));
-        document
-            .GetDocument()
-            .AttributeLifecycle()
-            .BindFormController(Rc::downgrade(&lifecycle));
-        owner
-    }
-    pub fn SetTaskRunner(&self, runner: FormStateTaskRunner) {
-        *self.document.task_runner.borrow_mut() = Some(runner.clone());
-        let pending = std::mem::take(&mut *self.document.pending_tasks.borrow_mut());
-        for task in pending {
-            runner(task);
-        }
-    }
-    pub fn SetFileReader(&self, reader: Arc<dyn fileapi::NativeFileReader>) {
-        *self.document.file_reader.borrow_mut() = Some(reader);
-    }
-}
-impl dom::form_controller::DocumentFormController for PageFormController {
-    fn ControlStates(&self) -> Rc<dyn navigation_history::DocumentState> {
-        self.controller.ControlStates()
-    }
-    fn SetStateForNewControls(&self, state: &[StateString]) {
-        self.controller.SetStateForNewControls(state);
-    }
-    fn RestoreImmediately(&self) -> Result<(), navigation_history::FormStateRestoreError> {
-        self.controller.RestoreImmediately();
-        self.controller.RestoreError().map_or(Ok(()), Err)
-    }
-    fn SetNativeFileReader(&self, reader: Arc<dyn fileapi::NativeFileReader>) {
-        self.SetFileReader(reader);
-    }
-    fn RestoreError(&self) -> Option<navigation_history::FormStateRestoreError> {
-        self.controller.RestoreError()
-    }
 
-    fn StatefulControlConnected(&self, node: u64) {
-        self.controller.InvalidateStatefulFormControlList();
-        self.controller.RestoreControlStateFor(node);
+impl IFormHistoryFrame for Frame {
+    fn Document(&self) -> &InteractionDocument {
+        &self.document
     }
-    fn CustomElementUpgraded(&self, node: u64) {
-        self.controller.InvalidateStatefulFormControlList();
-        self.controller.RestoreControlStateOnUpgrade(node);
+    fn SaveSelect(&self, node: u64) -> StateVector {
+        let c = self.engine.Dispatcher(&self.document, None).Context();
+        c.host
+            .SelectControlEngine()
+            .map_or_else(Vec::new, |engine| {
+                engine.SaveFormControlState(&c.SelectInput(node))
+            })
     }
-    fn FinishedParsing(
-        &self,
-        node: u64,
-        kind: dom::attribute_lifecycle::FormStateParsingKind,
-        was_finished: bool,
-    ) {
-        if !was_finished {
-            return;
-        }
-        match kind {
-            dom::attribute_lifecycle::FormStateParsingKind::Control => {
-                self.controller.RestoreControlStateFor(node)
-            }
-            dom::attribute_lifecycle::FormStateParsingKind::Form => {
-                self.controller.RestoreControlStateIn(node)
-            }
+    fn RestoreSelect(&self, node: u64, state: &[StateString]) {
+        let c = self.engine.Dispatcher(&self.document, None).Context();
+        if let Some(engine) = c.host.SelectControlEngine() {
+            engine.RestoreFormControlState(&c.SelectInput(node), state);
         }
     }
-    /// Document::SetParsingState (document.cc:4785-4789): the restore task
-    /// is posted only when history supplied control states to restore.
-    fn DocumentFinishedParsing(&self) {
-        if self.controller.HasControlStates() {
-            self.controller.ScheduleRestore();
-        }
-    }
-    fn WillDeleteForm(&self, node: u64) {
-        self.controller.WillDeleteForm(node);
-    }
-}
-impl FormDocument {
-    fn Read<R>(
-        &self,
-        control: u64,
-        read: impl FnOnce(&dom::Document, &dom::persistent_document::DOMNode, usize) -> R,
-    ) -> R {
-        ReadNode(&self.document, control, read).expect("retained form-state control identity")
-    }
-}
-impl FormStateDocument for FormDocument {
-    fn StatefulControlRevision(&self) -> u64 {
-        self.document
-            .borrow()
-            .GetDocument()
-            .StatefulFormControlRevision()
-    }
-    fn StatefulControls(&self) -> Vec<u64> {
-        let owner = self.document.borrow();
-        let document = owner.GetDocument();
-        let mut node = document.NextFormStateElement(document.Root());
-        let mut result = Vec::new();
-        while let Some(index) = node {
-            if document.ClassSupportsFormStateRestore(index) {
-                result.push(document.Node(index).Id());
-            }
-            node = document.NextFormStateElement(index);
-        }
-        result
-    }
-    fn ListedControls(&self, form: u64) -> Vec<u64> {
-        self.Read(form, |document, _, index| {
-            document
-                .ListedFormControlNodeIds(index)
-                .iter()
-                .copied()
-                .filter(|&id| {
-                    document
-                        .FindNodeById(id)
-                        .is_some_and(|index| document.ClassSupportsFormStateRestore(index))
-                })
-                .collect()
-        })
-    }
-    fn OwnerFormForState(&self, control: u64) -> Option<u64> {
-        self.Read(control, |document, node, index| {
-            if node.FindAttribute("form").is_some() {
-                None
-            } else {
-                document
-                    .FormOwner(index)
-                    .map(|form| document.Node(form).Id())
-            }
-        })
-    }
-    fn FormSignature(&self, form: u64) -> StateString {
-        self.Read(form, |document, _, form| {
-            let mut signature = document.FormSignatureActionURL(form).to_vec();
-            signature.extend(" [".encode_utf16());
-            let mut named = 0;
-            for &id in document.ListedFormControlNodeIds(form).iter() {
-                let index = document.FindNodeById(id).expect("listed control");
-                let node = document.Node(index);
-                if !document.ClassSupportsFormStateRestore(index)
-                    || node.FindAttribute("form").is_some()
-                    || document.FormOwner(index).is_none()
-                {
-                    continue;
-                }
-                let name = node.AttributeValueUTF16Slice("name").unwrap_or_default();
-                if name.is_empty() {
-                    continue;
-                }
-                signature.extend_from_slice(name);
-                signature.push(32);
-                named += 1;
-                if named == 2 {
-                    break;
-                }
-            }
-            signature.push(93);
-            signature.into()
-        })
-    }
-    fn ControlName(&self, control: u64) -> StateString {
-        self.Read(control, |_, node, _| {
-            Rc::from(node.AttributeValueUTF16Slice("name").unwrap_or_default())
-        })
-    }
-    fn ControlType(&self, control: u64) -> StateString {
-        self.Read(control, |document, _, index| {
-            document.FormStateControlType(index)
-        })
-    }
-    fn ShouldSaveAndRestore(&self, control: u64) -> bool {
-        self.Read(control, |document, node, index| {
-            if document.IsFormAssociatedCustomElement(index) {
-                return document.IsConnectedToDocument(index)
-                    && !document.FormOwner(index).is_some_and(|form| {
-                        document
-                            .Node(form)
-                            .FindAttribute("autocomplete")
-                            .is_some_and(|attribute| attribute.value.eq_ignore_ascii_case("off"))
-                    });
-            }
-            use dom::DOMInputType as T;
-            document.IsConnectedToDocument(index)
-                && document.ClassSupportsFormStateRestore(index)
-                && !document.InputType(index).is_some_and(|kind| {
-                    matches!(
-                        kind,
-                        T::kButton | T::kReset | T::kSubmit | T::kImage | T::kHidden | T::kPassword
-                    )
-                })
-                && !node
-                    .FindAttribute("autocomplete")
-                    .is_some_and(|attribute| attribute.value.eq_ignore_ascii_case("off"))
-                && !document.FormOwner(index).is_some_and(|form| {
-                    document
-                        .Node(form)
-                        .FindAttribute("autocomplete")
-                        .is_some_and(|attribute| attribute.value.eq_ignore_ascii_case("off"))
-                })
-        })
-    }
-    fn SaveControlState(&self, control: u64) -> StateVector {
-        self.engine.SaveFormControlState(&self.document, control)
-    }
-    fn RestoreControlState(
-        &self,
-        control: u64,
-        state: &[StateString],
-    ) -> Result<(), navigation_history::FormStateRestoreError> {
-        self.engine.RestoreFormControlState(
-            &self.document,
-            control,
-            state,
-            self.file_reader.borrow().clone(),
+    fn SaveTemporal(&self, node: u64) -> Option<StateVector> {
+        form_validation::SaveTemporalFields(
+            &self.engine.Dispatcher(&self.document, None).Context(),
+            node,
         )
     }
-    fn IsDisabledOrReadonly(&self, control: u64) -> bool {
-        self.Read(control, |document, node, index| {
-            document.IsDisabledFormControl(index) || node.FindAttribute("readonly").is_some()
-        })
+    fn RestoreTemporal(&self, node: u64, state: &[StateString]) -> bool {
+        form_validation::RestoreTemporalFields(
+            &self.engine.Dispatcher(&self.document, None).Context(),
+            node,
+            state,
+        )
     }
-    fn IsDirtyControl(&self, control: u64) -> bool {
-        self.Read(control, |document, _, index| {
-            document.ControlUserHasEditedTheField(index)
-        })
+    fn SetChecked(&self, node: u64, checked: bool) {
+        let c = self.engine.Dispatcher(&self.document, None).Context();
+        (c.emit_mutation)(&DOMMutation {
+            mutation_type: DOMMutationType::kSetControlChecked,
+            target_node_id: node,
+            bool_value: checked,
+            ..Default::default()
+        });
     }
-    fn HasFinishedParsing(&self) -> bool {
-        self.document.borrow().GetDocument().ParsingState()
-            == dom::document_parser_lifecycle::DocumentParsingState::Finished
+    fn SetValue(&self, node: u64, value: StateString) {
+        let c = self.engine.Dispatcher(&self.document, None).Context();
+        (c.emit_mutation)(&DOMMutation {
+            mutation_type: DOMMutationType::kSetControlValue,
+            target_node_id: node,
+            utf16_value: Some(value),
+            ..Default::default()
+        });
+        c.host.DidResetControlValue(node);
     }
-    fn IsActive(&self) -> bool {
-        self.document.borrow().GetDocument().IsActive()
-    }
-    fn BeginEventQueueScope(&self) -> EventQueueScope<'_> {
-        self.engine.BeginFormStateEventQueueScope(&self.document)
-    }
-    fn PostRestoreTask(&self, task: Box<dyn FnOnce()>) {
-        let runner = self.task_runner.borrow().clone();
-        if let Some(runner) = runner {
-            runner(task);
-        } else {
-            self.pending_tasks.borrow_mut().push(task);
-        }
+    fn WithEventQueue(&self, restore: &mut dyn FnMut()) {
+        let _scope = self
+            .engine
+            .Dispatcher(&self.document, None)
+            .FormStateEventQueueScope();
+        restore();
     }
 }

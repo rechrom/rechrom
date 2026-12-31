@@ -92,19 +92,21 @@ impl TextEvent {
         event.smart_replace = smart;
         event
     }
+    /// text_event.cc:51-61. Only a menu/key paste has a beforeinput
+    /// DataTransfer to carry through the fragment's default action.
     pub fn CreateForFragmentPaste(
         view: Option<AbstractViewRef>,
         fragment: std::rc::Rc<dyn std::any::Any>,
         smart: bool,
         match_style: bool,
-        transfer: std::rc::Rc<crate::core::clipboard::data_transfer::DataTransfer>,
+        transfer: Option<std::rc::Rc<crate::core::clipboard::data_transfer::DataTransfer>>,
         clock: &dyn EventClock,
     ) -> Self {
         let mut event = Self::new(view, &[], TextEventInputType::Paste, clock);
         event.pasting_fragment = Some(fragment);
         event.smart_replace = smart;
         event.match_style = match_style;
-        event.data_transfer = Some(transfer);
+        event.data_transfer = transfer;
         event
     }
     pub fn PastingFragment<T: std::any::Any + Clone>(&self) -> Option<T> {

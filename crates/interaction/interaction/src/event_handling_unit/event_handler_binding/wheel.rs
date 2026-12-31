@@ -3,7 +3,9 @@
 //! the frame's retained wheel manager and the listener scope. It doesn't
 //! construct the gesture, keyboard, drag or editor bindings.
 use super::{DispatchEventResult, PageEventHandlerFrameDomain, PageEventHandlerSource};
-use crate::event_dispatcher::{EventTargetRef, SubframeWheelRequest};
+mod frame;
+
+use crate::event_dispatcher::EventTargetRef;
 use crate::event_handling_unit::event_handler_frame::PageEventHandlerSubframe;
 use crate::frame::Interaction;
 use crate::input_event::ConvertedWebInputEvent;
@@ -13,10 +15,15 @@ use crate::native_interaction::{
     ConvertedPacket, EnterCurrentInputEvent, InteractionError, WidgetInputView,
 };
 use interaction_event_dispatch::public::platform::web_input_event_result::WebInputEventResult;
+use interaction_event_handling::{
+    core::events::web_input_event_conversion::TransformWebMouseWheelEvent, IWheelInputEngine,
+};
 use interaction_input::public::common::input::web_mouse_wheel_event::WebMouseWheelEvent;
+use interaction_scrolling::core::input::event_handler::EventHandlerScrollRouting;
 use std::{cell::Cell, rc::Rc};
 
 pub(crate) fn DispatchWheel(
+    engine: &dyn IWheelInputEngine,
     frame: &Interaction<'_>,
     document: &InteractionDocument,
     input: &InputEvent,
@@ -66,12 +73,11 @@ pub(crate) fn DispatchWheel(
             immediate.Borrow()
         }
     };
-    let mut converted = ConvertedPacket(input, packet)?;
-    let ConvertedWebInputEvent::Wheel(event) = &mut converted else {
+    let ConvertedWebInputEvent::Wheel(mut event) = ConvertedPacket(input, packet)? else {
         return Err(InteractionError::InvalidPacket("expected a wheel packet"));
     };
     event.event_action = WebMouseWheelEvent::GetPlatformSpecificDefaultEventAction(
-        event,
+        &event,
         widget_source
             .interaction
             .units
@@ -82,21 +88,23 @@ pub(crate) fn DispatchWheel(
             .handle_wheel_modifiers,
     );
     // CurrentInputEvent retains the untransformed widget event across reentry.
-    let _current = EnterCurrentInputEvent(&converted);
-    let ConvertedWebInputEvent::Wheel(event) = &converted else {
-        unreachable!()
-    };
-    widget_source.NotifyInput(event);
+    let _current = EnterCurrentInputEvent(ConvertedWebInputEvent::Wheel(event.clone()));
+    widget_source.NotifyInput(&event);
     let turn = WheelTurn {
+        engine,
         frame,
         result: Rc::new(Cell::new(DispatchEventResult::default())),
         error: Cell::new(None),
     };
-    let input_result = if widget.HasRootView() {
-        let event = widget.TransformWheelEvent(event)?;
-        turn.Handle(&source, &domain, &event)?
-    } else {
-        WebInputEventResult::kNotHandled
+    // widget_event_handler.cc:84-88,199-205. Read the view once and
+    // transform the owned event once before descending into child frames.
+    let input_result = match widget.RootConversionView() {
+        Ok(view) => {
+            let event = TransformWebMouseWheelEvent(Some(&view), event);
+            turn.Handle(&source, &domain, &event)?
+        }
+        Err(InteractionError::DetachedFrame) => WebInputEventResult::kNotHandled,
+        Err(error) => return Err(error),
     };
     if let Some(error) = turn.error.take() {
         return Err(error);
@@ -113,6 +121,7 @@ pub(crate) fn DispatchWheel(
 /// The same DOM dispatch result follows a wheel through local child frames.
 /// MouseWheelEventManager owns the latch between packets.
 struct WheelTurn<'call, 'listener> {
+    engine: &'call dyn IWheelInputEngine,
     frame: &'call Interaction<'listener>,
     result: Rc<Cell<DispatchEventResult>>,
     error: Cell<Option<InteractionError>>,
@@ -149,14 +158,13 @@ impl WheelTurn<'_, '_> {
             self.frame.ScriptInvocation(),
             self.result.clone(),
         );
-        dispatcher
-            .DispatchNativeWheelEventWithResult(
-                routing.GetMouseWheelEventManager(),
-                event,
-                &|target, request| self.Subframe(&source.document, domain, target, request),
-            )
-            .map(|(_, input)| input)
-            .map_err(|error| InteractionError::SourceInput(format!("{error:?}")))
+        frame::Handle(
+            self.engine,
+            &dispatcher,
+            &routing,
+            event,
+            &|target, event| self.Subframe(&source.document, domain, &routing, target, event),
+        )
     }
 
     // mouse_wheel_event_manager.cc:81-85,167-171. A child without its
@@ -165,8 +173,9 @@ impl WheelTurn<'_, '_> {
         &self,
         document: &InteractionDocument,
         domain: &PageEventHandlerFrameDomain,
+        parent: &Rc<EventHandlerScrollRouting>,
         target: &EventTargetRef,
-        request: SubframeWheelRequest<'_>,
+        event: &WebMouseWheelEvent,
     ) -> Option<WebInputEventResult> {
         let node = {
             let owner = document.borrow();
@@ -181,23 +190,19 @@ impl WheelTurn<'_, '_> {
             return Some(unhandled);
         };
         let scrolling = &child.interaction.units.scrolling;
-        if scrolling.native_scroll.borrow().is_none() || scrolling.native_wheel.borrow().is_none() {
+        if scrolling.native_scroll.borrow().is_none() {
             return Some(unhandled);
         }
-        match request {
-            SubframeWheelRequest::ClearWheelTarget => {
-                child.interaction.ClearRetainedWheelTarget();
-                Some(unhandled)
-            }
-            SubframeWheelRequest::HandleWheelEvent(event) => {
-                let result = child
-                    .Domain()
-                    .and_then(|domain| self.Handle(&child, &domain, event));
-                Some(result.unwrap_or_else(|error| {
-                    self.error.set(self.error.take().or(Some(error)));
-                    unhandled
-                }))
-            }
-        }
+        let Some(routing) = scrolling.native_wheel.borrow().clone() else {
+            return Some(unhandled);
+        };
+        parent.LatchWheelChild(&routing);
+        let result = child
+            .Domain()
+            .and_then(|domain| self.Handle(&child, &domain, event));
+        Some(result.unwrap_or_else(|error| {
+            self.error.set(self.error.take().or(Some(error)));
+            unhandled
+        }))
     }
 }

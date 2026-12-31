@@ -417,6 +417,28 @@ impl WheelEvent {
             }
     }
 
+    /// Merge adjacent samples only while the hit target and scroll phase
+    /// are unchanged. A phase boundary always needs its own dispatch.
+    pub fn CoalesceForCompositor(&mut self, next: &Self) -> bool {
+        if !matches!(self.phase, WheelPhase::kNone | WheelPhase::kChanged)
+            || !self.CanCoalesce(next)
+            || self.position != next.position
+            || self.target_node_id != next.target_node_id
+        {
+            return false;
+        }
+        let x = self.delta.x + next.delta.x;
+        let y = self.delta.y + next.delta.y;
+        if !x.is_finite() || !y.is_finite() {
+            return false;
+        }
+        self.delta.x = x;
+        self.delta.y = y;
+        self.native = next.native;
+        self.timestamp = next.timestamp;
+        true
+    }
+
     /// Platform-specific default scroll action after macOS wheel railing.
     /// Keep `delta` untouched so JavaScript observes the native event.
     pub fn DefaultScrollDelta(&self) -> Offset {
@@ -1813,4 +1835,26 @@ fn WebDomKey(key: &str) -> u32 {
             }
         }
     }
+}
+
+#[test]
+fn compositor_wheels_keep_target_phase_and_finite_deltas() {
+    let mut wheel = WheelEvent::default();
+    wheel.delta.y = 4.;
+    let mut next = wheel.clone();
+    next.delta.y = -3.;
+    next.timestamp = Some(std::time::Instant::now());
+    assert!(wheel.CoalesceForCompositor(&next));
+    assert_eq!(wheel.delta.y, 1.);
+    assert_eq!(wheel.timestamp, next.timestamp);
+    next.target_node_id = Some(7);
+    assert!(!wheel.CoalesceForCompositor(&next));
+    next.target_node_id = None;
+    next.delta.x = f64::INFINITY;
+    assert!(!wheel.CoalesceForCompositor(&next));
+    assert_eq!(wheel.delta.y, 1.);
+    next.delta.x = 0.;
+    next.phase = WheelPhase::kBegan;
+    wheel.phase = WheelPhase::kBegan;
+    assert!(!wheel.CoalesceForCompositor(&next));
 }

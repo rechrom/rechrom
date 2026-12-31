@@ -25,7 +25,6 @@
 pub mod event_handler_binding;
 pub mod event_handler_frame;
 pub mod event_handler_services;
-pub(crate) mod file_input_drop;
 pub mod keyboard_event_manager;
 pub use interaction_event_handling::event_handling_unit::mouse_autoscroll;
 /// The embedding's VisualViewport / widget coordinate values for the
@@ -50,7 +49,7 @@ pub use interaction_input::platform::widget::input::frame_aligned_input_queue;
 
 use crate::frame::PointerInputBinding;
 use crate::event_handling_unit::source_input_managers::ResidentCursorOwners;
-use crate::core::frame::web_frame_widget_impl::WidgetKeyboardState;
+use interaction_event_handling::WidgetKeyboardState;
 use crate::event_handling_unit::event_handler_operations::PageEventHandlerOperations;
 use crate::core::input::event_handler_managers::EventHandlerManagerStates;
 use crate::core::input::event_handler::{
@@ -74,11 +73,6 @@ pub(crate) struct PageInputControllers {
     pub(crate) preferences: crate::embedder::InputPreferences,
     /// Page::GetDragController() (drag_controller.h).
     pub drag_controller: Rc<interaction_default::core::page::drag_controller::DragController>,
-    /// Page::GetAutoscrollController() (autoscroll_controller.h); its
-    /// algorithms borrow the calling frame's services
-    /// (`AutoscrollController::WithState`).
-    pub autoscroll_controller:
-        Rc<interaction_default::core::page::autoscroll_controller::AutoscrollControllerState>,
     /// The AutoscrollController with its host (the local root's
     /// WebFrameWidget and ChromeClient autoscroll and cursor notifications,
     /// ScrollManager's stop), created once by `InteractionEngine::
@@ -103,6 +97,12 @@ pub(crate) struct PageInputControllers {
     /// collection-membership key and revision, and the mouse point in the
     /// root frame. The same proof under the same point reuses the last hit.
     cursor_hit_test: std::cell::Cell<Option<((u64, u64, u64), (u32, u32))>>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum CursorRefresh {
+    Lifecycle { force: bool },
+    Timer,
 }
 
 /// What EventHandler::UpdateCursor did for the widget
@@ -163,11 +163,11 @@ impl PageInputControllers {
     /// Node::GetDocument().GetFrame(): the attached frame whose current
     /// Document holds `node`.
     pub(crate) fn FrameOfNode(&self, node: &dom::Node) -> Option<InteractionFrameId> {
-        let arena = node.ArenaId();
-        self.FrameIds().into_iter().find(|frame| {
-            self.Source(*frame).is_some_and(|source| {
-                source.document.borrow().GetDocument().ArenaId() == arena
-            })
+        self.frames.borrow().iter().find_map(|(frame, weak)| {
+            let source = weak.upgrade()?.Source()?;
+            let dom = source.document.try_borrow().ok()?;
+            node.Index(dom.GetDocument())?;
+            Some(*frame)
         })
     }
 
@@ -230,6 +230,12 @@ impl PageInputControllers {
         );
     }
 
+    /// Page::IsCursorVisible. Software widgets currently have no OS
+    /// cursor hiding mode. Both hover paths consult this same Page fact.
+    pub(crate) fn IsCursorVisible(&self) -> bool {
+        true
+    }
+
     /// ChromeClient::SetCursorOverridden.
     pub fn SetCursorOverridden(&self, overridden: bool) {
         self.cursor_overridden.set(overridden);
@@ -265,23 +271,18 @@ impl PageInputControllers {
         }
     }
 
-    /// EventHandler::UpdateCursor of the local root `root` (event_handler.cc:
-    /// 2184-2223), run after each lifecycle and input: the scrollbar
-    /// activity Layout recorded reaches the frame's scrollbar controls, then,
-    /// unless the autoscroll overrides the cursor, the local root hit-tests
-    /// the last known mouse position into child frame content (read-only)
-    /// and the hit frame's EventHandler selects the cursor
-    /// (EventHandler::SelectCursor, WebFrameWidgetImpl::SetCursor). A clean
-    /// tree under an unchanged point reuses the last hit (HitTestCache);
-    /// `force` re-selects anyway (a changed system cursor size).
-    pub fn UpdateCursor(
+    /// EventHandler::CursorUpdateTimerFired and UpdateCursor
+    /// (event_handler.cc:497-535). Re-hit from the local root since another
+    /// frame may now cover the one that scheduled the timer. Only lifecycle
+    /// updates consume pending scrollbar activities.
+    pub(crate) fn UpdateCursor(
         &self,
         root: InteractionFrameId,
-        force: bool,
+        refresh: CursorRefresh,
         image_failures: &mut Vec<crate::hit_testing_unit::cursor::ResidentCursorImageFailure>,
     ) -> CursorUpdate {
         use crate::hit_testing_unit::cursor::ResidentCursorError;
-        use crate::hit_testing_unit::pointer_hit_test::{FramePointerGeometry, PointerGeometryError};
+        use interaction_hit_testing::prepared::WithPreparedHitTest;
         use interaction_hit_testing::core::layout::{
             hit_test_location::HitTestLocation, hit_test_request::RequestType,
         };
@@ -291,11 +292,13 @@ impl PageInputControllers {
         let Some(host) = source.interaction.units.frame_host.borrow().clone() else {
             return CursorUpdate::Failed(ResidentCursorError::MissingFrameGeometry);
         };
-        Self::DispatchScrollbarActivities(&source.interaction, &host, root);
+        if matches!(refresh, CursorRefresh::Lifecycle { .. }) {
+            Self::DispatchScrollbarActivities(&source.interaction, &host, root);
+        }
         if self.CursorOverridden() {
             return CursorUpdate::Overridden;
         }
-        let mouse = source.interaction.units.event_handling.source_input.mouse.clone();
+        let mouse = &source.interaction.units.event_handling.source_input.mouse;
         // WebFrameWidgetImpl's cursor over a widget the mouse left is the
         // default pointer.
         if mouse.IsMousePositionUnknown() {
@@ -304,81 +307,71 @@ impl PageInputControllers {
             return CursorUpdate::Updated;
         }
         let viewport_point = mouse.LastKnownMousePositionInViewport();
+        // EventHandler::SelectCursor reads a clean tree without advancing
+        // the lifecycle. Take the cache key, transform and hit from the same
+        // FrameView, then release it before invoking the hit frame's policy.
         let read = host.ReadView(|view| {
-            let prepared = view
-                .LayoutResult()
-                .is_some_and(|result| {
-                    layout::result::PaintFragmentCursor::TryFromHandle(result.Handle()).is_some()
-                });
-            (
-                view.view.cursor_cache_key.filter(|_| prepared),
-                view.ViewportToRootFrame(viewport_point),
-                view.page.cursor_screen_info,
-            )
+            // A timer is a forced refresh. Its completed layout can be
+            // queried even when a pending frame prevents caching the hit.
+            let key = view.view.cursor_cache_key.filter(|_| view.IsPrePaintClean());
+            match refresh {
+                CursorRefresh::Lifecycle { .. } if key.is_none() => return Err(CursorUpdate::NotReady),
+                CursorRefresh::Timer if !view.layout.Query().HasCompletedLayoutForHitTest() => {
+                    return Err(CursorUpdate::NotReady);
+                }
+                _ => {}
+            }
+            let point = view.ViewportToRootFrame(viewport_point);
+            let proof = key.map(|key| (key, (point.x().to_bits(), point.y().to_bits())));
+            if matches!(refresh, CursorRefresh::Lifecycle { force: false })
+                && self.cursor_hit_test.get() == proof
+            {
+                return Err(CursorUpdate::Coalesced);
+            }
+            // Even a forced refresh at the same point must retry on failure.
+            self.cursor_hit_test.set(None);
+            let screen = view.page.cursor_screen_info.ok_or(CursorUpdate::Failed(
+                ResidentCursorError::MissingHostCursorMetrics,
+            ))?;
+            let traversal = source.interaction.units.HitTestTraversal();
+            let hit = WithPreparedHitTest(view, traversal.as_deref(), |query| {
+                query.HitTestInLocalFrame(
+                    HitTestLocation::FromPointF(point),
+                    RequestType::kReadOnly as u32 | RequestType::kAllowChildFrameContent as u32,
+                )
+            })
+            .map_err(|_| CursorUpdate::NotReady)?
+            .map_err(|error| CursorUpdate::Failed(ResidentCursorError::HitTest(error)))?;
+            Ok((proof, screen, hit))
         });
-        let Ok((key, point, screen)) = read else {
-            return CursorUpdate::Failed(ResidentCursorError::MissingFrameGeometry);
-        };
-        // EventHandler::SelectCursor is a no-lifecycle-update hit test:
-        // Blink waits for the next clean lifecycle when style, Layout or
-        // PrePaint is not current.
-        // A tree that is not clean yet says nothing about the cursor: the
-        // key counts cursor changes (LayoutObject::StyleWillChange's
-        // ScheduleCursorUpdate), so the last selection stays valid until
-        // the clean tree reports one.
-        let Some(key) = key else {
-            return CursorUpdate::NotReady;
-        };
-        let proof = (key, (point.x().to_bits(), point.y().to_bits()));
-        if !force && self.cursor_hit_test.get() == Some(proof) {
-            return CursorUpdate::Coalesced;
-        }
-        self.cursor_hit_test.set(Some(proof));
-        let Some(screen) = screen else {
-            return CursorUpdate::Failed(ResidentCursorError::MissingHostCursorMetrics);
-        };
-        let location = HitTestLocation::FromPointF(point);
-        let hit = FramePointerGeometry::new(host, None).HitTest(
-            location.clone(),
-            RequestType::kReadOnly as u32 | RequestType::kAllowChildFrameContent as u32,
-        );
-        let result = match hit {
-            Ok(hit) => hit.result,
-            Err(PointerGeometryError::NoLayout) => {
-                self.cursor_hit_test.set(None);
-                return CursorUpdate::NotReady;
-            }
-            Err(PointerGeometryError::Resident(error)) => {
-                return CursorUpdate::Failed(ResidentCursorError::HitTest(error));
-            }
-            Err(PointerGeometryError::Detached | PointerGeometryError::MissingTextSettings) => {
-                return CursorUpdate::Failed(ResidentCursorError::MissingFrameGeometry);
-            }
+        let (proof, screen, hit) = match read {
+            Ok(Ok(value)) => value,
+            Ok(Err(update)) => return update,
+            Err(_) => return CursorUpdate::Failed(ResidentCursorError::MissingFrameGeometry),
         };
         // result.InnerNodeFrame()'s EventHandler selects the cursor; with no
         // node the local root's SelectAutoCursor picks the pointer.
-        let Some(frame_source) = result
+        if let Some(frame_source) = hit.result
             .InnerNode()
             .and_then(|node| self.FrameOfNode(node))
             .and_then(|frame| self.Source(frame))
-        else {
-            self.hit_testing.SetCursor(crate::cursor::Cursor::default());
-            return CursorUpdate::Updated;
-        };
-        match self.hit_testing.SelectAndSetCursorForHitTestResult(
-            &frame_source.interaction,
-            &location,
-            &result,
-            screen,
-            image_failures,
-        ) {
-            Ok(_) => CursorUpdate::Updated,
-            Err(ResidentCursorError::PrePaintNotReady) => {
-                self.cursor_hit_test.set(None);
-                CursorUpdate::NotReady
+        {
+            match self.hit_testing.SelectAndSetCursorForHitTestResult(
+                &frame_source.interaction,
+                &hit.location,
+                &hit.result,
+                screen,
+                image_failures,
+            ) {
+                Ok(_) => {}
+                Err(ResidentCursorError::PrePaintNotReady) => return CursorUpdate::NotReady,
+                Err(error) => return CursorUpdate::Failed(error),
             }
-            Err(error) => CursorUpdate::Failed(error),
+        } else {
+            self.hit_testing.SetCursor(crate::cursor::Cursor::default());
         }
+        self.cursor_hit_test.set(proof);
+        CursorUpdate::Updated
     }
 }
 
@@ -410,9 +403,9 @@ pub(crate) struct FrameEventHandling {
             interaction_input::platform::widget::input::cursor_control_handler::WidgetCursorControl,
         >,
     >,
-    /// WebFrameWidgetImpl's keyboard state (suppressed char events, the
-    /// edit-command context); the local root's is used for the widget.
-    pub(crate) widget_keyboard: Rc<WidgetKeyboardState>,
+    /// The local root owns the suppression bit shared by key and character
+    /// events. Each invocation borrows it through the live widget binding.
+    pub(crate) widget_keyboard: WidgetKeyboardState,
     /// EventHandler's hover, cursor-update and active-interval timers
     /// (event_handler.cc:273-276,299-302), bound to the frame's task runner
     /// when its embedding binds.
@@ -479,13 +472,6 @@ impl FrameEventHandling {
         self.page.borrow().drag_controller.clone()
     }
 
-    /// Page::GetAutoscrollController().
-    pub(crate) fn AutoscrollController(
-        &self,
-    ) -> Rc<interaction_default::core::page::autoscroll_controller::AutoscrollControllerState> {
-        self.page.borrow().autoscroll_controller.clone()
-    }
-
     /// The Page's AutoscrollController host, once the embedding set it.
     pub(crate) fn AutoscrollServices(
         &self,
@@ -539,8 +525,7 @@ impl FrameEventHandling {
         *self.timers.borrow_mut() = Some(Rc::new(timers));
         *self.mouse_frame_geometry.borrow_mut() =
             Some(Rc::new(crate::event_dispatcher::MouseFrame::new(
-                attachment.host.clone(),
-                frame,
+                attachment.Binding(frame),
                 attachment.chrome.clone(),
                 attachment.client.clone(),
                 attachment.scheduler.clone(),
@@ -697,6 +682,8 @@ impl EventHandlingUnit {
         let input = &handling.source_input;
         let mut settings = input.frame_view.settings.get();
         settings.show_context_menu_on_mouse_up = self.page.preferences.context_menu_on_mouse_up;
+        settings.touch_drag_drop_enabled = self.page.preferences.touch_drag_drop_enabled;
+        settings.touch_drag_end_context_menu = self.page.preferences.touch_drag_end_context_menu;
         settings.touch_drag_on_short_press = self.page.preferences.touch_drag_on_short_press;
         settings.text_fragment_tap_opens_context_menu = self.page.preferences.text_fragment_tap_opens_context_menu;
         input.frame_view.settings.set(settings);

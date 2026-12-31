@@ -468,8 +468,12 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   operations are host members prepared by the facade's
   `PrepareEditorCommand` (the generated wrapper does the arity and
   DOMString conversion, [RaisesException] rethrows its DOMException);
-  execCommand stays script because its (DOMString or TrustedHTML) value
-  must reach the Trusted Types check unconverted.
+  `execCommand` preserves its DOMString or TrustedHTML value until the
+  editor requests it. The DOM area retains the Window store only after
+  matching a command. Its `DocumentEditorCommandHost` resolves the original
+  Document after name conversion. The Window invokes Trusted Types in the
+  calling ScriptState and propagates the original exception if conversion
+  fails.
   Wave B2 (geometry): `idl/` adds Chromium core/geometry's dom_rect,
   dom_rect_read_only, dom_rect_list and dom_rect_init `.idl` files
   (`inherit attribute` lowers to the derived interface's own accessor
@@ -1126,8 +1130,10 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   `NodeFilterHost` calls the filter in the current script invocation,
   binds the MutationObserver delivery host (record wrappers, exception
   report) and roots an observing MutationObserver's wrapper until
-  disconnect (Blink's registrations trace the observer). The Selection
-  host adapts the Page's `DOMSelectionHost` (`range_selection`). The
+  disconnect (Blink's registrations trace the observer). Only a Selection
+  receiver resolves the Window's frame through the borrowed `DOMSelectionHost`.
+  The adapter uses that frame for the whole member call and lends the Range
+  wrappers from its DOM area. The
   dom_webidl.js ShadowRoot / attachShadow / shadowRoot, StaticRange,
   TreeWalker, XMLSerializer, MutationObserver / MutationRecord and
   implementation blocks, the window_webidl.js Selection and the facade's
@@ -1462,9 +1468,11 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
     assign), `image_element` (Image()) and Audio(). Two new deferred
     operations: `HTMLOperation::MutateAll` (a factory's create + attribute
     mutations) and `HTMLOperation::TextSelection` (`text_control_selection`,
-    TextControlElement's selection setters and getters run through the
-    facade's TextControlSelectionHost door; the facade's
-    `text_control_selection.rs` is gone). `validity_state`: one
+    where `TextControlSelectionHost` borrows the frame and Document for
+    one call). `select()` sets the range and focuses the control in one
+    script invocation. `setRangeText()` shares the old UTF-16 value while
+    building the replacement and releases it before dispatching the mutation.
+    `validity_state`: one
     `NativeValidityState` per control (`ValidityStates`, held by the
     facade, wrapped by the Window's store), whose generated flags answer
     `HTMLOperation::FormValidation` on the control; ElementInternals.validity
@@ -1472,8 +1480,9 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
     The facade answers the HTML host members: HTMLElement's offsetTop /
     Left / Width / Height (the metric door), focus / blur (the focus door),
     `validity`, HTMLFormElement elements / length (the form-controls
-    collection), submit / requestSubmit (the SubmitFormHandler door, after
-    `CheckSubmitter`), HTMLIFrameElement sandbox (its DOMTokenList) and
+    collection), submit / requestSubmit (the frame's submission engine),
+    reset (the same `IFormResetEngine` used by native reset controls),
+    HTMLIFrameElement sandbox (its DOMTokenList) and
     contentWindow / contentDocument (`PrepareInvocation` over the generated
     getter call), the realm global's Window parent / top / frameElement
     (`PrepareInvocation` over the global read; all five answer through the
@@ -2029,7 +2038,8 @@ and its four submodules went from 2,275 lines to one 436-line file.
   Types state); `webapi_fetch::form_data::EntryFileObjects`;
   `webapi_html::form_data::ConstructFormData` and
   `webapi_html::close_watcher::ContextDestroyed`. The execCommand Trusted
-  Types tests are `webapi/tests/trusted_types_exec_command.rs`.
+  Types tests use an injected editor in
+  [the Page fixture](../../browser/browser/src/page/layout_output_tests/interaction_components/trusted_types_exec_command.rs).
 - Kept in the facade, each with a one-line reason: every area's port
   impl (the store's own facts); the two-area members (fetch aborts at an
   invocation's end, ProgressEvent / MediaQueryListEvent, resource timing,

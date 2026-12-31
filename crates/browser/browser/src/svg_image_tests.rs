@@ -178,19 +178,19 @@ fn document_image_timeline_publishes_immutable_changed_records_only() {
 fn document_image_timeline_respects_the_selected_matcher() {
     use std::{cell::Cell, rc::Rc};
 
-    struct RejectRect(Cell<bool>);
+    struct RejectRect(Cell<bool>, crate::StyleRuleMatchingEngine);
     impl crate::IStyleRuleMatchingEngine for RejectRect {
         fn Match(&self, context: crate::RuleMatchingContext<'_, '_>) -> bool {
             if !context.IsUserAgent() && context.Selector().SelectorText().Utf8() == "rect" {
                 self.0.set(true);
                 return false;
             }
-            crate::IStyleRuleMatchingEngine::Match(&crate::StyleRuleMatchingEngine, context)
+            crate::IStyleRuleMatchingEngine::Match(&self.1, context)
         }
     }
 
     crate::test_thread::run(|| {
-        let matching = Rc::new(RejectRect(Cell::new(false)));
+        let matching = Rc::new(RejectRect(Cell::new(false), Default::default()));
         let mut decoder = crate::CreateSVGImageDecoderWithStyle(
             &crate::CreateLayoutRegistry(),
             &crate::CreatePageHostEnvironment(64, 32),

@@ -1,8 +1,7 @@
 //! Selection (idl/selection.idl, ImplementedAs=DomSelection): Blink
 //! core/editing/dom_selection.cc at 6c1d401fcca5, over the frame's
-//! selection owner (Interaction's FrameSelection), which the facade lends
-//! as `SelectionHost` (today's `DOMSelectionHost` read / write / text
-//! closures). The area never names Interaction.
+//! selection owner. SelectionHost borrows the Window's frame and the
+//! native Range wrappers for this operation.
 //!
 //! Every method borrows the shared DOM owner only while it reads or edits
 //! the tree; the host is called with no borrow held, as the facade's
@@ -19,13 +18,7 @@ use webapi_bindings::idl::{DOMString, IDLException, IDLOperation, IDLResult};
 use crate::idl::*;
 use crate::range_binding::Exception as RangeException;
 
-/// FrameSelection's selection in the DOM tree (SelectionInDomTree): the
-/// anchor and focus boundary points.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SelectionPoints {
-    pub anchor: DOMBoundaryPoint,
-    pub focus: DOMBoundaryPoint,
-}
+pub use interaction::editor::DOMSelectionSnapshot as SelectionPoints;
 
 /// The frame's selection owner and the Range wrappers, lent by the facade.
 pub trait SelectionHost {

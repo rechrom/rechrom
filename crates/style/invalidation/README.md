@@ -45,10 +45,10 @@ style
 
 [Invalidation sets and pending batches](../style_invalidation/src/lib.rs)
 remain below the sheet model because RuleFeatureSet constructs sets.
-[Selector buckets](../matching/src/selector_bucket.rs) and
-[match signatures](../matching/src/retained_rule_signature.rs) are
+[Selector buckets](../matching/matching/src/selector_bucket.rs) and
+[match signatures](../matching/matching/src/retained_rule_signature.rs) are
 common inputs to invalidation and resolution. Both call the same
-[collector](../matching/src/element_rule_collector.rs) with the document's
+[collector](../matching/matching/src/element_rule_collector.rs) with the document's
 chosen matcher. Invalidation stops at the first relevant match. It has
 no dependency on the sheet engine, recalc walk or resolver. The
 [dependency check](../../../tools/crate_ladder/tests/ladder.rs) restricts

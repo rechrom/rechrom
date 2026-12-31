@@ -183,7 +183,7 @@ fn main() {
                 "acceptCharset", "action", "autocomplete", "enctype", "encoding", "method",
                 "name", "noValidate", "target", "rel", "checkValidity", "reportValidity",
             ],
-            host: &["elements", "length", "submit", "requestSubmit", "relList"],
+            host: &["elements", "length", "submit", "requestSubmit", "reset", "relList"],
         },
         Binding {
             interface: "HTMLLabelElement",

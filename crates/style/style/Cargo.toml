@@ -7,6 +7,7 @@ edition = "2021"
 inspector = ["resolver/inspector"]
 
 [dependencies]
+container_query = { path = "../container/container_query" }
 style_variables = { path = "../style_variables" }
 style_values = { path = "../../base/style_values" }
 weborigin = { path = "../../base/weborigin" }
@@ -19,7 +20,7 @@ sheet_update = { path = "../sheets/sheet_update" }
 invalidator = { path = "../invalidation/invalidator" }
 style_invalidation = { path = "../style_invalidation" }
 recalc = { path = "../recalc" }
-matching = { path = "../matching" }
+matching = { path = "../matching/matching" }
 resolver = { path = "../resolve/resolver" }
 browser_tracing = { path = "../../base/tracing" }
 foundation = { path = "../../base/foundation" }

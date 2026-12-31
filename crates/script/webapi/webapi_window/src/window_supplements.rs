@@ -37,6 +37,42 @@ use std::rc::Rc;
 use webapi_bindings::idl::{IDLException, IDLOperation, IDLResult};
 use webapi_bindings::wrapper_store::{GeneratedCall, NativeObjectStore};
 
+// screen.h:48-52 and local_dom_window.cc:1211-1220. Screen is the
+// Window's persistent EventTarget. Keep its existing Window object id, so
+// its geometry, orientation and inherited members share one receiver.
+struct Screen(Rc<EventTarget>);
+
+impl ScriptNativeObject for Screen {
+    fn AsAny(&self) -> &dyn Any {
+        self
+    }
+    fn ScriptInterfaceName(&self) -> &'static str {
+        "Screen"
+    }
+    fn EventTarget(&self) -> Option<Rc<EventTarget>> {
+        Some(self.0.clone())
+    }
+}
+
+/// LocalDOMWindow::screen creates the object on first read. StoreAt
+/// registers its listener target with the same hooks as the supplements.
+pub fn ScreenWrapper<S: WindowAreaStore>(store: &S) -> Option<HostValue> {
+    use crate::window_objects::SCREEN;
+    if store.IsContextDestroyed() {
+        return None;
+    }
+    if NativeObjectStore::ScriptObject(store, SCREEN).is_none() {
+        let target = WindowAreaStore::CreateEventTarget(store, SCREEN);
+        NativeObjectStore::StoreAt(store, SCREEN, Rc::new(Screen(target)));
+        NativeObjectStore::Publish(store, vec![C::Root {
+            id: SCREEN,
+            reason: WINDOW_OWNED_ROOT,
+            rooted: true,
+        }]);
+    }
+    Some(HostValue::Object(javascript::javascript_runtime::HostObjectRef { id: SCREEN }))
+}
+
 /// One of the Window's supplements.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowSupplement {

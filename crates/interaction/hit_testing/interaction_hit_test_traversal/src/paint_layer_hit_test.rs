@@ -1,0 +1,1266 @@
+/*
+ * Copyright (C) 2006, 2007, 2008, 2009, 2010, 2011, 2012 Apple Inc. All rights
+ * reserved.
+ *
+ * Portions are Copyright (C) 1998 Netscape Communications Corporation.
+ *
+ * Other contributors:
+ *   Robert O'Callahan <roc+@cs.cmu.edu>
+ *   David Baron <dbaron@dbaron.org>
+ *   Christian Biesinger <cbiesinger@web.de>
+ *   Randall Jesup <rjesup@wgate.com>
+ *   Roland Mainz <roland.mainz@informatik.med.uni-giessen.de>
+ *   Josh Soref <timeless@mac.com>
+ *   Boris Zbarsky <bzbarsky@mit.edu>
+ *
+ * This library is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ *
+ * This library is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with this library; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301, USA
+ *
+ * Alternatively, the contents of this file may be used under the terms
+ * of either the Mozilla Public License Version 1.1, found at
+ * http://www.mozilla.org/MPL/ (the "MPL") or the GNU General Public
+ * License Version 2.0, found at http://www.fsf.org/copyleft/gpl.html
+ * (the "GPL"), in which case the provisions of the MPL or the GPL are
+ * applicable instead of those above. If you wish to allow use of your
+ * version of this file only under the terms of one of those two
+ * licenses (the MPL or the GPL) and not to allow others to use your
+ * version of this file under the LGPL, indicate your decision by
+ * deleting the provisions above and replace them with the notice and
+ * other provisions required by the MPL or the GPL, as the case may be.
+ * If you do not delete the provisions above, a recipient may use your
+ * version of this file under any of the LGPL, the MPL or the GPL.
+ */
+// Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
+// Source: third_party/blink/renderer/core/paint/paint_layer.h:250-257,566-664
+// Source: third_party/blink/renderer/core/paint/paint_layer.cc:928-1116,1118-1124,1130-1275,1277-2042,2103-2193
+// Source-aligned hit testing over the existing PaintLayer/FragmentData owners.
+
+use std::{cell::Cell, sync::Arc};
+
+use foundation::{ PhysicalOffset, PhysicalRect};
+use paint::queries::ResidentPaintHitTest;
+use paint_artifact::paint_property_tree::{ClipPaintPropertyNode, PaintPropertyRole};
+
+use super::hit_testing_transform_state::{
+    HitTestingTransformState, TransformPaintPropertyNode,
+};
+use crate::HitTestTraversalEngine;
+use interaction_hit_testing_core::core::paint::paint_layer::{
+    LayerClipRect, OverflowClipBehavior, PaintLayerIteration,
+};
+use interaction_hit_testing_core::core::layout::hit_test_location::HitTestLocation;
+use interaction_hit_testing_core::core::layout::hit_test_phase::HitTestPhase;
+use interaction_hit_testing_core::core::layout::hit_test_request::HitTestRequest;
+use interaction_hit_testing_core::core::layout::hit_test_result::{HitTestNode, HitTestResult};
+// The resident PaintLayer the walk reads (paint_layer.h).
+use interaction_hit_testing_core::resident::ResidentLayer;
+
+// Source: paint_layer.cc:1039-1092,1326-1328,1576-1659,1940-1941
+// These are the small request values consumed by layer traversal.
+#[derive(Clone, Copy)]
+pub struct LayerRequest {
+    pub active: bool,
+    pub release: bool,
+    pub child_frame: bool,
+    pub ignore_clipping: bool,
+    pub ignore_zero_opacity: bool,
+    pub visual_overflow: bool,
+    pub list_based: bool,
+}
+
+impl LayerRequest {
+    // The HitTestRequest flags of the canonical HitTestResult owner.
+    pub fn Of(result: &HitTestResult<'_, ()>) -> Self {
+        let request = result.GetHitTestRequest();
+        LayerRequest {
+            active: request.Active(),
+            release: request.Release(),
+            child_frame: request.IsChildFrameHitTest(),
+            ignore_clipping: request.IgnoreClipping(),
+            ignore_zero_opacity: request.GetType()
+                & HitTestRequest::<(), dom::Node>::kIgnoreZeroOpacityObjects
+                != 0,
+            visual_overflow: request.IsHitTestVisualOverflow(),
+            list_based: request.ListBased(),
+        }
+    }
+}
+
+// Source: paint_layer.cc:1154-1204,1438-1455,2166-2187. Transforms are the
+// live Arc<TransformPaintPropertyNode> of each FragmentData; border-radius
+// clips are the live ClipPaintPropertyNode.
+
+// Source: paint_layer.cc:2166-2187 reads clip->LocalTransformSpace(); owned,
+// as the clip state is read under the document sequence proof.
+fn RadiusClipLocalTransformSpace(clip: &ClipPaintPropertyNode) -> Arc<TransformPaintPropertyNode> {
+    paint_artifact::property_cell::with_access(|a| clip.LocalTransformSpace(a).clone())
+}
+// Source: paint_layer.cc:2166-2187 (clip->PaintClipRect().IntersectsQuad).
+fn RadiusClipIntersectsQuad(clip: &ClipPaintPropertyNode, quad: &gfx::QuadF) -> bool {
+    let (rect, r) = paint_artifact::property_cell::with_access(|a| {
+        (clip.PaintClipRect(a), clip.PaintClipRadii(a))
+    });
+    let Some(rect) = rect else {
+        return true;
+    };
+    paint_artifact::contoured_rect::FloatRoundedRect::new(
+        gfx::RectF::new(
+            gfx::PointF::new(rect.x as f32, rect.y as f32),
+            gfx::SizeF::new(rect.width as f32, rect.height as f32),
+        ),
+        paint_artifact::contoured_rect::Radii([
+            gfx::SizeF::new(r.top_left.x as f32, r.top_left.y as f32),
+            gfx::SizeF::new(r.top_right.x as f32, r.top_right.y as f32),
+            gfx::SizeF::new(r.bottom_right.x as f32, r.bottom_right.y as f32),
+            gfx::SizeF::new(r.bottom_left.x as f32, r.bottom_left.y as f32),
+        ]),
+    )
+    .IntersectsQuad(quad)
+}
+// Source: object_paint_properties.h. The ObjectPaintProperties of a
+// committed FragmentData (fragment_data.h PaintProperties()), read from
+// PrePaint's resident occurrence.
+fn PaintProperties(data: ResidentPaintHitTest<'_>) -> Option<ResidentPaintHitTest<'_>> {
+    data.HasPaintProperties().then_some(data)
+}
+const CSS_TRANSFORM_ROLES: [PaintPropertyRole; 5] = [
+    PaintPropertyRole::Translate,
+    PaintPropertyRole::Rotate,
+    PaintPropertyRole::Scale,
+    PaintPropertyRole::Offset,
+    PaintPropertyRole::Transform,
+];
+// ObjectPaintProperties::HasCSSTransformPropertyNode.
+fn HasCSSTransformPropertyNode(properties: ResidentPaintHitTest<'_>) -> bool {
+    CSS_TRANSFORM_ROLES
+        .into_iter()
+        .any(|role| properties.Transform(role).is_some())
+}
+fn Perspective(properties: ResidentPaintHitTest<'_>) -> Option<&Arc<TransformPaintPropertyNode>> {
+    properties.Transform(PaintPropertyRole::Perspective)
+}
+fn HasElementCanvasTransform(properties: ResidentPaintHitTest<'_>) -> bool {
+    properties
+        .Transform(PaintPropertyRole::ElementCanvasTransform)
+        .is_some()
+}
+// ObjectPaintProperties::CSSTransformPropertiesOutsideToInside.
+fn CSSTransformPropertiesOutsideToInside(
+    properties: ResidentPaintHitTest<'_>,
+) -> impl Iterator<Item = &Arc<TransformPaintPropertyNode>> {
+    CSS_TRANSFORM_ROLES
+        .into_iter()
+        .filter_map(move |role| properties.Transform(role))
+}
+
+// Source PaintLayerFragment is already a derived, local query record. It keeps
+// the resident FragmentData and the layer at its PhysicalBoxFragment, never
+// their copies.
+#[derive(Clone, Copy)]
+pub struct LayerFragment<'l> {
+    pub fragment_data: ResidentPaintHitTest<'l>,
+    pub physical_fragment: Option<ResidentLayer<'l>>,
+    pub fragment_idx: usize,
+    pub layer_offset: PhysicalOffset,
+    pub background_rect: LayerClipRect,
+    pub foreground_rect: LayerClipRect,
+}
+
+
+/// The hit layer facts consumed by depth ordering.
+/// This call-scoped value replaces only the C++ result pointer, never a layer
+/// owner, fragment graph, or retained geometry model.
+#[derive(Clone, Copy)]
+pub struct LayerHitCandidate {
+    pub svg_foreign_object: bool,
+    pub has_3d_transform: bool,
+    pub occlusion_visual_overflow: Option<PhysicalRect>,
+}
+fn HitCandidate(
+    layer: &ResidentLayer<'_>,
+    occlusion: bool,
+) -> LayerHitCandidate {
+    let has_3d_transform = layer.Facts().has_3d_transform;
+    LayerHitCandidate {
+        svg_foreign_object: layer.LayoutFacts().svg_foreign_object,
+        has_3d_transform,
+        occlusion_visual_overflow: (occlusion && has_3d_transform)
+            .then(|| layer.VisualOverflowRect()),
+    }
+}
+
+// Source: paint_layer.h:566-569; paint_layer.cc:928-954
+pub fn AppendSingleFragmentForHitTesting<'l>(
+    layer: &ResidentLayer<'l>,
+    fragments: &mut Vec<LayerFragment<'l>>,
+    container_fragment: Option<&LayerFragment<'l>>,
+    clip: OverflowClipBehavior,
+) {
+    let (data, physical, index) = if let Some(fragment) = container_fragment {
+        (
+            fragment.fragment_data.clone(),
+            fragment.physical_fragment.clone(),
+            fragment.fragment_idx,
+        )
+    } else {
+        let physical = if layer.LayoutFacts().can_traverse_fragments && layer.HasLayoutBox() {
+            layer.PhysicalFragment(0)
+        } else {
+            None
+        };
+        (layer.FirstFragment(), physical, 0)
+    };
+    let (offset, background, foreground) =
+        layer.CalculateClipRects(layer, data.clone(), data.clone(), clip);
+    fragments.push(LayerFragment {
+        fragment_data: data,
+        physical_fragment: physical,
+        fragment_idx: index,
+        layer_offset: offset,
+        background_rect: background,
+        foreground_rect: foreground,
+    });
+}
+
+// Source: paint_layer.h:571-574; paint_layer.cc:956-1028
+pub fn CollectFragments<'l>(
+    layer: &ResidentLayer<'l>,
+    root: &ResidentLayer<'_>,
+    clip: OverflowClipBehavior,
+    root_fragment_arg: Option<ResidentPaintHitTest<'_>>,
+) -> Vec<LayerFragment<'l>> {
+    let first_root_fragment_data = root.FirstFragment();
+    let layout_box_with_fragments = layer.HasLayoutBoxWithBlockFragments();
+    let multiple_fragments_allowed = layout_box_with_fragments || layer.CanPaintMultipleFragments();
+    let mut fragments = Vec::new();
+    for (physical_fragment_idx, fragment_data) in layer.FragmentData().enumerate() {
+        let root_fragment_data = if let Some(root_fragment) = root_fragment_arg.as_ref() {
+            debug_assert_ne!(layer.Identity(), root.Identity());
+            if !layer.TransformIsAncestorOf(
+                root_fragment.ContentsTransform(),
+                fragment_data.LocalBorderTransform(),
+            )
+            {
+                continue;
+            }
+            root_fragment.clone()
+        } else if root.Identity() == layer.Identity() {
+            fragment_data.clone()
+        } else {
+            first_root_fragment_data.clone()
+        };
+        let (offset, background, foreground) =
+            layer.CalculateClipRects(root, root_fragment_data, fragment_data.clone(), clip);
+        let physical = if layout_box_with_fragments {
+            let physical = layer.PhysicalFragment(physical_fragment_idx);
+            debug_assert!(physical.is_some());
+            physical
+        } else {
+            None
+        };
+        fragments.push(LayerFragment {
+            fragment_data,
+            physical_fragment: physical,
+            fragment_idx: physical_fragment_idx,
+            layer_offset: offset,
+            background_rect: background,
+            foreground_rect: foreground,
+        });
+        if !multiple_fragments_allowed {
+            break;
+        }
+    }
+    fragments
+}
+
+// Source: paint_layer.h:576-588; paint_layer.cc:1030-1037
+pub struct HitTestRecursionData<'r> {
+    pub rect: &'r PhysicalRect,
+    pub location: &'r HitTestLocation,
+    pub original_location: &'r HitTestLocation,
+    pub intersects_location: bool,
+}
+impl<'r> HitTestRecursionData<'r> {
+    pub fn new(
+        rect: &'r PhysicalRect,
+        location: &'r HitTestLocation,
+        original: &'r HitTestLocation,
+    ) -> Self {
+        Self {
+            rect,
+            location,
+            original_location: original,
+            intersects_location: location.Intersects(rect),
+        }
+    }
+}
+
+use interaction_hit_testing_core::resident::{
+    query_services::ResidentQueryError,
+    traversal::{HitTestTraversal, IHitTestTraversalEngine},
+};
+
+// Source: paint_layer.h:250-256; paint_layer.cc:1039-1094
+impl IHitTestTraversalEngine for HitTestTraversalEngine {
+    fn HitTest(
+        &self,
+        context: &HitTestTraversal<'_>,
+        location: &HitTestLocation,
+        result: &mut HitTestResult<'_, ()>,
+    ) -> Result<bool, ResidentQueryError> {
+        let (layer, area) = match *context {
+            HitTestTraversal::PaintLayer { layer, area } => (layer, area),
+            HitTestTraversal::ReplacedNormalFlowInline { layer } => {
+                return Ok(HitTestReplacedNormalFlowInline(layer, result, location));
+            }
+        };
+        let layout = layer.LayoutFacts();
+        debug_assert!(layout.can_contain_fixed && layout.can_contain_absolute);
+        debug_assert!(!layout.layout_pending && !layout.needs_layout);
+        let request = LayerRequest::Of(result);
+        let recursion = HitTestRecursionData::new(area, location, location);
+        let mut inside = HitTestLayer(
+            layer, layer, None, result, &recursion, false, None, None, false,
+        )
+        .is_some();
+        if !inside && layer.Facts().root {
+            let fallback = area.Contains(location.BoundingBox())
+                || ((request.active || request.release) && !request.child_frame);
+            if fallback {
+                layer.UpdateHitTestResult(result, *location.Point());
+                inside = true;
+                result.SetCacheable(false);
+            }
+        }
+        if let Some(node) = result.InnerNode().and_then(|node| result.HitFor(*node)) {
+            if result.URLElement().is_none() {
+                result.SetURLElement(layer.EnclosingLinkEventParentOrSelf(&node));
+            }
+        }
+        Ok(inside)
+    }
+}
+
+// Source: paint_layer.h:257; paint_layer.cc:1096-1116
+fn HitTestReplacedNormalFlowInline(
+    layer: &ResidentLayer<'_>,
+    result: &mut HitTestResult<'_, ()>,
+    location: &HitTestLocation,
+) -> bool {
+    debug_assert!(ShouldPaintReplacedNormalFlowInline(layer));
+    fn WithContainer(
+        current: &ResidentLayer<'_>,
+        query: &mut dyn FnMut(&ResidentLayer<'_>) -> bool,
+    ) -> bool {
+        let Some(parent) = current.Parent() else {
+            return false;
+        };
+        let facts = parent.LayoutFacts();
+        if facts.can_contain_fixed && facts.can_contain_absolute {
+            query(&parent)
+        } else {
+            WithContainer(&parent, query)
+        }
+    }
+    WithContainer(layer, &mut |container| {
+        let recursion = HitTestRecursionData::new(location.BoundingBox(), location, location);
+        HitTestLayer(
+            layer, container, None, result, &recursion, false, None, None, false,
+        )
+        .is_some()
+    })
+}
+
+// Source: paint_layer.cc:1118-1124
+fn EnclosingNode(layer: &ResidentLayer<'_>) -> HitTestNode {
+    for node in layer.LayoutAncestorNodes() {
+        if let Some(node) = node {
+            return node;
+        }
+    }
+    unreachable!("a hit layer must have an enclosing DOM node")
+}
+
+// Source: paint_layer.cc:1130-1147
+pub fn ComputeZOffset(state: &HitTestingTransformState) -> f64 {
+    let transform = state.AccumulatedTransform();
+    if transform.Is2dTransform() {
+        return 0.0;
+    }
+    let point = state.MappedPoint();
+    transform.MapPoint3d([point.x(), point.y(), 0.0])[2] as f64
+}
+
+// Source: paint_layer.h:621-626; paint_layer.cc:1149-1206
+pub fn CreateLocalTransformState(
+    layer: &ResidentLayer<'_>,
+    container: &ResidentLayer<'_>,
+    container_fragment: ResidentPaintHitTest<'_>,
+    local_fragment: ResidentPaintHitTest<'_>,
+    recursion: &HitTestRecursionData<'_>,
+    container_state: Option<&HitTestingTransformState>,
+) -> HitTestingTransformState {
+    let mut state = container_state.cloned().unwrap_or_else(|| {
+        HitTestingTransformState::new(
+            *recursion.location.TransformedPoint(),
+            *recursion.location.TransformedRect(),
+            *recursion.rect,
+        )
+    });
+    if container.Identity() == layer.Identity() {
+        debug_assert!(container_state.is_none());
+        return state;
+    }
+    if container_state.is_some()
+        && (!container.Facts().preserves_3d
+            || layer.NearestAncestorElementLayoutIdentity()
+                != Some(container.LayoutFacts().layout_identity))
+    {
+        state.Flatten();
+    }
+    debug_assert_ne!(container_fragment.Identity(), local_fragment.Identity());
+    let mut container_transform = container_fragment.LocalBorderTransform();
+    if let Some(perspective) = PaintProperties(container_fragment).and_then(Perspective) {
+        state.ApplyPropertyTransform(perspective);
+        container_transform = perspective;
+    }
+    state.Translate(gfx::Vector2dF::from(-container_fragment.PaintOffset()));
+    state.ApplyTransform(&layer.Projection(&local_fragment.PreTransform(), container_transform));
+    state.Translate(gfx::Vector2dF::from(local_fragment.PaintOffset()));
+    if let Some(properties) = PaintProperties(local_fragment) {
+        for transform in CSSTransformPropertiesOutsideToInside(properties) {
+            state.ApplyPropertyTransform(transform);
+        }
+    }
+    state
+}
+
+// Source: paint_layer.cc:1208-1267
+pub fn IsHitCandidateForDepthOrder(
+    hit_layer: Option<LayerHitCandidate>,
+    can_depth_sort: bool,
+    z_offset: Option<&Cell<f64>>,
+    transform_state: Option<&HitTestingTransformState>,
+    occlusion: bool,
+) -> bool {
+    let Some(hit_layer) = hit_layer else {
+        return false;
+    };
+    if can_depth_sort {
+        return true;
+    }
+    debug_assert!(z_offset.is_none() || transform_state.is_some() || hit_layer.svg_foreign_object);
+    if let (Some(z_offset), Some(state)) = (z_offset, transform_state) {
+        let child_z = if occlusion && hit_layer.has_3d_transform {
+            let mut child_z = f64::NEG_INFINITY;
+            let quad = gfx::QuadF::from(gfx::RectF::from(
+                hit_layer
+                    .occlusion_visual_overflow
+                    .expect("occlusion candidate geometry"),
+            ));
+            let transform = state.AccumulatedTransform();
+            for point in [quad.p1(), quad.p2(), quad.p3(), quad.p4()] {
+                let z = transform.MapPoint3d([point.x(), point.y(), 0.0])[2] as f64;
+                if z > child_z {
+                    child_z = z;
+                }
+            }
+            if child_z < z_offset.get() {
+                return false;
+            }
+            child_z
+        } else {
+            ComputeZOffset(state)
+        };
+        if child_z > z_offset.get() {
+            z_offset.set(child_z);
+            return true;
+        }
+        return false;
+    }
+    true
+}
+
+// Source: paint_layer.cc:1269-1275 (IsHitCandidateForStopNode) is always true
+// here: the request never has a stop node (hit_test_request.rs), so its calls
+// in HitTestLayer and HitTestChildren are absent.
+
+// Source: paint_layer.h:590-597; paint_layer.cc:1277-1661
+pub fn HitTestLayer<'l>(
+    layer: &ResidentLayer<'l>,
+    container: &ResidentLayer<'_>,
+    container_fragment: Option<&LayerFragment<'_>>,
+    result: &mut HitTestResult<'_, ()>,
+    recursion: &HitTestRecursionData<'_>,
+    applied_transform: bool,
+    container_state: Option<&HitTestingTransformState>,
+    z_offset: Option<&Cell<f64>>,
+    overflow_controls_only: bool,
+) -> Option<LayerHitCandidate> {
+    let layout = layer.LayoutFacts();
+    let facts = layer.Facts();
+    let features = layer.Features();
+    let request = LayerRequest::Of(result);
+    let container_fragment_data = container_fragment.map(|f| f.fragment_data.clone());
+    debug_assert!({
+        let container_layout = container.LayoutFacts();
+        container_layout.can_contain_fixed && container_layout.can_contain_absolute
+    });
+    debug_assert!(layout.prepaint_clean);
+    if layout.needs_layout && !layout.child_layout_blocked {
+        return None;
+    }
+    if layout.fragment_less {
+        return None;
+    }
+    if !facts.self_painting && !facts.self_painting_descendant {
+        return None;
+    }
+    if request.ignore_zero_opacity && !layout.nonzero_effective_opacity {
+        return None;
+    }
+    if facts.invisible_for_position_visibility || facts.ancestor_invisible_for_position_visibility {
+        return None;
+    }
+    // HitTestLayer's stacking-context AncestorPositionVisibilityScope is an
+    // optimization cache only: the resident PaintLayer reports
+    // HasAncestorInvisibleForPositionVisibility exactly without it.
+    if layout.represented_by_transition_pseudo {
+        return None;
+    }
+    let clip =
+        if request.ignore_clipping || (features.unbounded_element && layout.unbounded_descendant) {
+            OverflowClipBehavior::Ignore
+        } else {
+            OverflowClipBehavior::Respect
+        };
+    if layout.global_root_scroller {
+        debug_assert!(!facts.preserves_3d && !layout.has_clip_path);
+        if facts.scrollable_area {
+            let point = layer.RootFrameToVisualViewport(recursion.location.RoundedPoint());
+            debug_assert!(layer.HasLayoutBox());
+            if layer.HitTestOverflowControl(
+                result,
+                &HitTestLocation::FromPoint(point),
+                PhysicalOffset::default(),
+            ) {
+                return Some(HitCandidate(layer, request.visual_overflow));
+            }
+        }
+    }
+    let use_transform = !layout.svg_foreign_object
+        && layout.can_contain_fixed
+        && PaintProperties(layer.FirstFragment()).is_some_and(|properties| {
+            HasCSSTransformPropertyNode(properties)
+                || Perspective(properties).is_some()
+                || HasElementCanvasTransform(properties)
+        });
+    if use_transform && !applied_transform {
+        return HitTestTransformedLayerInFragments(
+            layer,
+            container,
+            container_fragment,
+            result,
+            recursion,
+            container_state,
+            z_offset,
+            overflow_controls_only,
+            clip,
+        );
+    }
+    if !request.visual_overflow
+        && layout.has_clip_path
+        && HitTestClippedOutByClipPath(layer, container, recursion.location)
+    {
+        return None;
+    }
+    if !request.visual_overflow
+        && layout.has_border_shape
+        && layout.clips_overflow_both_axes
+        && HitTestClippedOutByBorderShape(layer, container, recursion.location)
+    {
+        return None;
+    }
+    let storage;
+    let local_state = if applied_transform {
+        debug_assert!(container_state.is_some());
+        container_state
+    } else if container_state.is_some() || facts.has_3d_descendant {
+        debug_assert!(!facts.preserves_3d);
+        let local_fragment = if let Some(data) = container_fragment_data.as_ref() {
+            let Some(local) = layer.FragmentData().find(|fragment| {
+                layer.TransformIsAncestorOf(data.ContentsTransform(), fragment.LocalBorderTransform())
+            }) else {
+                return None;
+            };
+            local
+        } else {
+            layer.FirstFragment()
+        };
+        let container_data = container_fragment_data
+            .clone()
+            .unwrap_or_else(|| container.FirstFragment());
+        storage = CreateLocalTransformState(
+            layer,
+            container,
+            container_data,
+            local_fragment,
+            recursion,
+            container_state,
+        );
+        Some(&storage)
+    } else {
+        None
+    };
+    if layout.backface_hidden
+        && local_state.is_some_and(|state| state.AccumulatedTransform().IsBackFaceVisible())
+    {
+        return None;
+    }
+    let local_z_offset = Cell::new(f64::NEG_INFINITY);
+    let depth_sort = facts.preserves_3d;
+    let descendants_z = if depth_sort {
+        Some(z_offset.unwrap_or(&local_z_offset))
+    } else {
+        None
+    };
+    let contents_z = if depth_sort {
+        Some(z_offset.unwrap_or(&local_z_offset))
+    } else {
+        z_offset
+    };
+    let mut candidate = None;
+    if layout.has_view_transition_pseudo {
+        let hit = HitTestChildren(
+            layer,
+            PaintLayerIteration::kAllChildren,
+            container,
+            container_fragment,
+            result,
+            recursion,
+            container_state,
+            descendants_z,
+            z_offset,
+            local_state,
+            depth_sort,
+            true,
+        );
+        if hit.is_some() {
+            if !depth_sort {
+                return hit;
+            }
+            candidate = hit;
+        }
+    }
+    let fragments = if recursion.intersects_location {
+        let fragments = if applied_transform {
+            debug_assert_eq!(container.Identity(), layer.Identity());
+            let mut fragments = Vec::new();
+            AppendSingleFragmentForHitTesting(layer, &mut fragments, container_fragment, clip);
+            fragments
+        } else {
+            CollectFragments(layer, container, clip, container_fragment_data)
+        };
+        if facts.scrollable_area
+            && fragments[0].background_rect.Intersects(recursion.location)
+            && layer.HitTestOverflowControl(result, recursion.location, fragments[0].layer_offset)
+        {
+            if z_offset.is_none()
+                || local_state.is_none()
+                || IsHitCandidateForDepthOrder(
+                    Some(HitCandidate(layer, request.visual_overflow)),
+                    false,
+                    z_offset,
+                    local_state,
+                    request.visual_overflow,
+                )
+            {
+                return Some(HitCandidate(layer, request.visual_overflow));
+            }
+        }
+        fragments
+    } else {
+        Vec::new()
+    };
+    if overflow_controls_only {
+        return None;
+    }
+    // Source: paint_layer.cc:1553-1574, positive z before normal flow.
+    for children in [
+        PaintLayerIteration::kPositiveZOrderChildren,
+        PaintLayerIteration::kNormalFlowChildren,
+    ] {
+        let hit = HitTestChildren(
+            layer,
+            children,
+            container,
+            container_fragment,
+            result,
+            recursion,
+            container_state,
+            descendants_z,
+            z_offset,
+            local_state,
+            depth_sort,
+            false,
+        );
+        if hit.is_some() {
+            if !depth_sort {
+                return hit;
+            }
+            candidate = hit;
+        }
+    }
+    if recursion.intersects_location && facts.self_painting && !layout.child_paint_blocked {
+        let mut temporary = HitTestResult::new(result.GetHitTestRequest(), recursion.original_location);
+        let mut inside_clip = false;
+        if HitTestForegroundForFragments(
+            layer,
+            container,
+            container_fragment,
+            &fragments,
+            &mut temporary,
+            recursion.location,
+            &mut inside_clip,
+        ) && IsHitCandidateForDepthOrder(
+            Some(HitCandidate(layer, request.visual_overflow)),
+            false,
+            contents_z,
+            if features.container_transform_for_preserve_3d {
+                container_state
+            } else {
+                local_state
+            },
+            LayerRequest::Of(&temporary).visual_overflow,
+        )
+        {
+            if request.list_based {
+                result.Append(&temporary);
+            } else {
+                result.Assign(&temporary);
+            }
+            if !depth_sort {
+                return Some(HitCandidate(layer, request.visual_overflow));
+            }
+            candidate = Some(HitCandidate(layer, request.visual_overflow));
+        } else if inside_clip
+            && request.list_based
+        {
+            result.Append(&temporary);
+        }
+    }
+    let hit = HitTestChildren(
+        layer,
+        PaintLayerIteration::kNegativeZOrderChildren,
+        container,
+        container_fragment,
+        result,
+        recursion,
+        container_state,
+        descendants_z,
+        z_offset,
+        local_state,
+        depth_sort,
+        false,
+    );
+    if hit.is_some() {
+        if !depth_sort {
+            return hit;
+        }
+        candidate = hit;
+    }
+    if recursion.intersects_location && facts.self_painting {
+        let mut temporary = HitTestResult::new(result.GetHitTestRequest(), recursion.original_location);
+        let mut inside_clip = false;
+        if HitTestFragmentsWithPhase(
+            layer,
+            container,
+            container_fragment,
+            &fragments,
+            &mut temporary,
+            recursion.location,
+            HitTestPhase::kSelfBlockBackground,
+            &mut inside_clip,
+        ) && IsHitCandidateForDepthOrder(
+            Some(HitCandidate(layer, request.visual_overflow)),
+            false,
+            contents_z,
+            if features.container_transform_for_preserve_3d {
+                container_state
+            } else {
+                local_state
+            },
+            LayerRequest::Of(&temporary).visual_overflow,
+        )
+        {
+            if request.list_based {
+                result.Append(&temporary);
+            } else {
+                result.Assign(&temporary);
+            }
+            return Some(HitCandidate(layer, request.visual_overflow));
+        }
+        if inside_clip && request.list_based
+        {
+            result.Append(&temporary);
+        }
+    }
+    candidate
+}
+
+// Source: paint_layer.h:640-646; paint_layer.cc:1663-1689
+pub fn HitTestForegroundForFragments(
+    layer: &ResidentLayer<'_>,
+    container: &ResidentLayer<'_>,
+    container_fragment: Option<&LayerFragment<'_>>,
+    fragments: &[LayerFragment<'_>],
+    result: &mut HitTestResult<'_, ()>,
+    location: &HitTestLocation,
+    inside_clip: &mut bool,
+) -> bool {
+    if HitTestFragmentsWithPhase(
+        layer,
+        container,
+        container_fragment,
+        fragments,
+        result,
+        location,
+        HitTestPhase::kForeground,
+        inside_clip,
+    ) {
+        return true;
+    }
+    if *inside_clip
+        && HitTestFragmentsWithPhase(
+            layer,
+            container,
+            container_fragment,
+            fragments,
+            result,
+            location,
+            HitTestPhase::kFloat,
+            inside_clip,
+        )
+    {
+        return true;
+    }
+    if *inside_clip
+        && HitTestFragmentsWithPhase(
+            layer,
+            container,
+            container_fragment,
+            fragments,
+            result,
+            location,
+            HitTestPhase::kDescendantBlockBackgrounds,
+            inside_clip,
+        )
+    {
+        return true;
+    }
+    false
+}
+
+// Source: paint_layer.h:633-639; paint_layer.cc:1691-1746
+pub fn HitTestFragmentsWithPhase(
+    layer: &ResidentLayer<'_>,
+    container: &ResidentLayer<'_>,
+    container_fragment: Option<&LayerFragment<'_>>,
+    fragments: &[LayerFragment<'_>],
+    result: &mut HitTestResult<'_, ()>,
+    location: &HitTestLocation,
+    phase: HitTestPhase,
+    inside_clip: &mut bool,
+) -> bool {
+    static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let trace = *TRACE.get_or_init(|| std::env::var_os("RECHROM_TRACE_HIT_LAYER").is_some());
+    if trace {
+        eprintln!(
+            "rechrom-hit-layer phase={:?} layer={:?} fragments={} location={:?}",
+            phase,
+            layer.Identity(),
+            fragments.len(),
+            location.Point(),
+        );
+    }
+    if fragments.is_empty() {
+        return false;
+    }
+    for fragment in fragments.iter().rev() {
+        let bounds = if phase == HitTestPhase::kSelfBlockBackground {
+            &fragment.background_rect
+        } else {
+            &fragment.foreground_rect
+        };
+        if trace {
+            eprintln!(
+                "rechrom-hit-layer   bounds={:?} layer_offset={:?} physical={} intersects={}",
+                bounds.rect,
+                fragment.layer_offset,
+                fragment.physical_fragment.is_some(),
+                bounds.Intersects(location),
+            );
+        }
+        if !bounds.Intersects(location) {
+            continue;
+        }
+        if layer.Features().border_radius_for_stacking_context
+            && bounds.has_radius
+            && HitTestClippedOutByBorderRadius(
+                layer,
+                container,
+                container_fragment,
+                location,
+                bounds,
+            )
+            && !LayerRequest::Of(result).visual_overflow
+        {
+            continue;
+        }
+        *inside_clip = true;
+        if layer.IsTraversableInline() {
+            let fragment_location =
+                HitTestLocation::WithFragmentIndex(location, fragment.fragment_idx);
+            if HitTestFragmentWithPhase(
+                layer,
+                result,
+                fragment.physical_fragment.as_ref(),
+                fragment.layer_offset,
+                &fragment_location,
+                phase,
+            ) {
+                return true;
+            }
+        } else if HitTestFragmentWithPhase(
+            layer,
+            result,
+            fragment.physical_fragment.as_ref(),
+            fragment.layer_offset,
+            location,
+            phase,
+        ) {
+            return true;
+        }
+    }
+    false
+}
+
+// Source: paint_layer.h:647-655; paint_layer.cc:1748-1791
+pub fn HitTestTransformedLayerInFragments<'l>(
+    layer: &ResidentLayer<'l>,
+    container: &ResidentLayer<'_>,
+    container_fragment: Option<&LayerFragment<'_>>,
+    result: &mut HitTestResult<'_, ()>,
+    recursion: &HitTestRecursionData<'_>,
+    container_state: Option<&HitTestingTransformState>,
+    z_offset: Option<&Cell<f64>>,
+    overflow_controls_only: bool,
+    clip: OverflowClipBehavior,
+) -> Option<LayerHitCandidate> {
+    let fragments = CollectFragments(
+        layer,
+        container,
+        clip,
+        container_fragment.map(|f| f.fragment_data.clone()),
+    );
+    for fragment in &fragments {
+        if !fragment.background_rect.Intersects(recursion.location) {
+            continue;
+        }
+        if layer.Features().border_radius_for_stacking_context
+            && fragment.background_rect.has_radius
+            && HitTestClippedOutByBorderRadius(
+                layer,
+                container,
+                container_fragment,
+                recursion.location,
+                &fragment.background_rect,
+            )
+            && !LayerRequest::Of(result).visual_overflow
+        {
+            continue;
+        }
+        let hit = HitTestLayerByApplyingTransform(
+            layer,
+            container,
+            container_fragment,
+            fragment,
+            result,
+            recursion,
+            container_state,
+            z_offset,
+            overflow_controls_only,
+        );
+        if hit.is_some() {
+            return hit;
+        }
+    }
+    None
+}
+
+// Source: paint_layer.h:598-607; paint_layer.cc:1793-1840
+pub fn HitTestLayerByApplyingTransform<'l>(
+    layer: &ResidentLayer<'l>,
+    container: &ResidentLayer<'_>,
+    container_fragment: Option<&LayerFragment<'_>>,
+    local_fragment: &LayerFragment<'_>,
+    result: &mut HitTestResult<'_, ()>,
+    recursion: &HitTestRecursionData<'_>,
+    root_state: Option<&HitTestingTransformState>,
+    z_offset: Option<&Cell<f64>>,
+    overflow_controls_only: bool,
+) -> Option<LayerHitCandidate> {
+    // Source's translation_offset parameter is unused in its definition.
+    let state = CreateLocalTransformState(
+        layer,
+        container,
+        container_fragment.map_or_else(|| container.FirstFragment(), |f| f.fragment_data.clone()),
+        local_fragment.fragment_data.clone(),
+        recursion,
+        root_state,
+    );
+    if !state.AccumulatedTransform().IsInvertible() {
+        return None;
+    }
+    let local_point = state.MappedPoint();
+    let bounds = state.BoundsOfMappedArea();
+    let location = if recursion.location.IsRectBasedTest() {
+        HitTestLocation::FromPointAndQuad(local_point, state.MappedQuad())
+    } else {
+        HitTestLocation::FromPointAndBoundingBox(local_point, state.BoundsOfMappedQuad())
+    };
+    let new_recursion = HitTestRecursionData::new(&bounds, &location, recursion.original_location);
+    let new_container_fragment = layer.LayoutFacts().fragmented.then_some(local_fragment);
+    HitTestLayer(
+        layer,
+        layer,
+        new_container_fragment,
+        result,
+        &new_recursion,
+        true,
+        Some(&state),
+        z_offset,
+        overflow_controls_only,
+    )
+}
+
+// Source: paint_layer.h:628-632; paint_layer.cc:1842-1888
+pub fn HitTestFragmentWithPhase(
+    layer: &ResidentLayer<'_>,
+    result: &mut HitTestResult<'_, ()>,
+    physical: Option<&ResidentLayer<'_>>,
+    offset: PhysicalOffset,
+    location: &HitTestLocation,
+    phase: HitTestPhase,
+) -> bool {
+    debug_assert!({
+        let facts = layer.Facts();
+        facts.self_painting || facts.self_painting_descendant
+    });
+    let did_hit = if let Some(physical) = physical {
+        physical.MayIntersect(result, location, offset)
+            && physical.NodeAtPoint(result, location, offset, phase)
+    } else {
+        layer.LayoutNodeAtPoint(result, location, offset, phase)
+    };
+    if !did_hit {
+        debug_assert!(
+            result.InnerNode().is_none() || (LayerRequest::Of(result).list_based && result.ListBasedTestResult().len() > 0)
+        );
+        return false;
+    }
+    if result.InnerNode().is_none() {
+        result.SetInnerNode(Some(EnclosingNode(layer)));
+    }
+    true
+}
+
+// Source: paint_layer.cc:1899-1907
+pub fn ShouldPaintReplacedNormalFlowInline(
+    layer: &ResidentLayer<'_>,
+) -> bool {
+    layer.services.ShouldPaintReplacedNormalFlowInline(layer.cursor)
+}
+
+// Source: paint_layer.h:608-619; paint_layer.cc:1909-2042
+pub fn HitTestChildren<'l>(
+    layer: &ResidentLayer<'l>,
+    children: PaintLayerIteration,
+    container: &ResidentLayer<'_>,
+    container_fragment: Option<&LayerFragment<'_>>,
+    result: &mut HitTestResult<'_, ()>,
+    recursion: &HitTestRecursionData<'_>,
+    container_state: Option<&HitTestingTransformState>,
+    descendants_z: Option<&Cell<f64>>,
+    z_offset: Option<&Cell<f64>>,
+    local_state: Option<&HitTestingTransformState>,
+    depth_sort: bool,
+    transition_pseudo_pass: bool,
+) -> Option<LayerHitCandidate> {
+    // paint_layer.cc:1921-1927. Test the descendant bit before reading
+    // anything from Layout. This runs once for each paint order group.
+    if !layer.HasSelfPaintingLayerDescendant() || layer.ChildPaintBlockedByDisplayLock() {
+        return None;
+    }
+    let facts = layer.LayoutFacts();
+    if facts.canvas
+        && (!layer.Features().canvas_draw_element
+            || !facts.canvas_layout_subtree
+            || children != PaintLayerIteration::kNormalFlowChildren)
+    {
+        return None;
+    }
+    let request = LayerRequest::Of(result);
+    let mut result_layer = None;
+    let iterator = if facts.canvas {
+        layer.CanvasReversePaintOrder()
+    } else {
+        layer.ReversePaintOrder(children)
+    };
+    // Source: paint_layer.cc:1957-2007. Closure executes each candidate against
+    // a source temporary result before committing it to the shared result.
+    let mut hit_child = |child: &ResidentLayer, controls_only: bool| -> bool {
+        if ShouldPaintReplacedNormalFlowInline(child) {
+            return false;
+        }
+        let scoped_transition =
+            !facts.view_transition_root && child.IsViewTransitionRoot();
+        if scoped_transition != transition_pseudo_pass {
+            return false;
+        }
+        // Source cc:1972-1975's stop-layer skip is absent: the request never
+        // has a stop node (hit_test_request.rs).
+        let mut temporary = HitTestResult::new(result.GetHitTestRequest(), recursion.original_location);
+        let hit = HitTestLayer(
+            child,
+            container,
+            container_fragment,
+            &mut temporary,
+            recursion,
+            false,
+            container_state,
+            descendants_z,
+            controls_only,
+        );
+        if request.list_based {
+            result.Append(&temporary);
+        }
+        if IsHitCandidateForDepthOrder(
+            hit,
+            depth_sort,
+            z_offset,
+            if layer.Features().container_transform_for_preserve_3d {
+                container_state
+            } else {
+                local_state
+            },
+            request.visual_overflow,
+        ) {
+            result_layer = hit;
+            if !request.list_based {
+                result.Assign(&temporary);
+            }
+            if !depth_sort {
+                return true;
+            }
+        }
+        false
+    };
+    for child in iterator {
+        let mut break_loop = false;
+        for controls in layer.OverlayOverflowControlsAfter(&child).rev() {
+            debug_assert!(controls.Facts().needs_reorder_overlay_controls);
+            if hit_child(&controls, true) {
+                break_loop = true;
+                break;
+            }
+        }
+        if break_loop || hit_child(&child, false) {
+            break;
+        }
+    }
+    result_layer
+}
+
+// Source: paint_layer.h:656-657; paint_layer.cc:2103-2115
+pub fn HitTestClippedOutByClipPath(
+    layer: &ResidentLayer<'_>,
+    root: &ResidentLayer<'_>,
+    location: &HitTestLocation,
+) -> bool {
+    debug_assert!(layer.LayoutFacts().has_clip_path && layer.Facts().self_painting);
+    let origin = layer.LocalOriginInAncestor(root);
+    !layer.ClipPathHitTest(&HitTestLocation::WithOffset(location, -origin))
+}
+
+// Source: paint_layer.h:658-659; paint_layer.cc:2117-2148
+pub fn HitTestClippedOutByBorderShape(
+    layer: &ResidentLayer<'_>,
+    container: &ResidentLayer<'_>,
+    location: &HitTestLocation,
+) -> bool {
+    let facts = layer.LayoutFacts();
+    debug_assert!(facts.has_border_shape && facts.clips_overflow_both_axes);
+    if !layer.HasLayoutBox() {
+        return false;
+    }
+    let origin = layer.LocalOriginInAncestor(container);
+    let location = HitTestLocation::WithOffset(location, -origin);
+    let mut border_rect = layer.BorderBoxRect();
+    if layer.ShouldApplyOverflowClipMargin() {
+        layer.ExpandByBorderOutsetsForClipping(&mut border_rect);
+    }
+    let Some(outer_path) = layer.BorderShapeOuterPath(border_rect) else {
+        return false;
+    };
+    !location.IntersectsPath(outer_path.as_ref())
+}
+
+// Source: paint_layer.h:660-664; paint_layer.cc:2150-2193
+pub fn HitTestClippedOutByBorderRadius(
+    layer: &ResidentLayer<'_>,
+    container: &ResidentLayer<'_>,
+    container_fragment: Option<&LayerFragment<'_>>,
+    location: &HitTestLocation,
+    clip: &LayerClipRect,
+) -> bool {
+    debug_assert!(clip.has_radius);
+    let data =
+        container_fragment.map_or_else(|| container.FirstFragment(), |f| f.fragment_data.clone());
+    let transform = data.LocalBorderTransform();
+    let container_id = container.LayoutFacts().layout_identity;
+    for (current_id, clip) in layer.ContainerBorderRadiusClips() {
+        let Some(clip) = clip else {
+            continue;
+        };
+        let mut hit_rect = gfx::RectF::from(*location.BoundingBox());
+        let paint_offset = gfx::Vector2dF::from(data.PaintOffset());
+        hit_rect.Offset(paint_offset.x(), paint_offset.y());
+        let projection = layer.Projection(transform, &RadiusClipLocalTransformSpace(clip));
+        let quad = gfx::QuadF::from(hit_rect);
+        let mapped = gfx::QuadF::new(
+            projection.MapPoint(*quad.p1()),
+            projection.MapPoint(*quad.p2()),
+            projection.MapPoint(*quad.p3()),
+            projection.MapPoint(*quad.p4()),
+        );
+        if !RadiusClipIntersectsQuad(clip, &mapped) {
+            return true;
+        }
+        if current_id == container_id {
+            break;
+        }
+    }
+    false
+}

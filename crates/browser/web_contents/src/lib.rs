@@ -8,6 +8,7 @@
 pub mod history;
 pub use dom_storage::SessionStorageNamespace;
 pub use history::{HistoryEntry, HistoryNavigation, NavigationController};
+use loader::network::URLRequest;
 use navigation_history::{FrameLoadType, HistoryItemSnapshot};
 use std::sync::Arc;
 
@@ -22,7 +23,24 @@ pub struct PageStatus {
     pub load_progress: u8,
 }
 
+/// A reply from the outgoing Page can update its saved state even while
+/// the embedder displays a newer pending address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StatusChange {
+    Outgoing,
+    Updated,
+    LocationChanged,
+}
+
+struct Preparation<Intent> {
+    generation: u64,
+    token: u64,
+    request: URLRequest,
+    intent: Intent,
+}
+
 struct PendingNavigation<P> {
+    deferred: Option<Box<URLRequest>>,
     generation: u64,
     page: Option<P>,
     previous: PageStatus,
@@ -37,8 +55,10 @@ pub struct HistoryCommit {
 }
 
 /// The host chooses the live Page handle and any metadata retained for
-/// an auxiliary navigation. History and storage need neither type's internals.
-pub struct WebContents<P, Host = ()> {
+/// an auxiliary navigation. Intent carries opaque UI choices across UpdateState.
+pub struct WebContents<P, Host = (), Intent = ()> {
+    next_token: u64,
+    preparation: Option<Box<Preparation<Intent>>>,
     page: Option<P>,
     pending_navigation: Option<PendingNavigation<P>>,
     document_generation: u64,
@@ -49,7 +69,7 @@ pub struct WebContents<P, Host = ()> {
     session_storage: Arc<SessionStorageNamespace>,
 }
 
-impl<P, Host> WebContents<P, Host> {
+impl<P, Host, Intent> WebContents<P, Host, Intent> {
     /// The embedder supplies the joint history and storage shared by replacements.
     pub fn new(
         page: Option<P>,
@@ -62,6 +82,8 @@ impl<P, Host> WebContents<P, Host> {
             status,
             name: String::new(),
             navigation_host: None,
+            next_token: 0,
+            preparation: None,
             pending_navigation: None,
             document_generation: 0,
             controller,
@@ -100,14 +122,97 @@ impl<P, Host> WebContents<P, Host> {
         }
     }
 
+    pub fn update_primary_status(
+        &mut self,
+        url: String,
+        title: String,
+        loading: bool,
+    ) -> StatusChange {
+        let status = self.primary_status_mut();
+        status.loading = loading;
+        // The underlying data document must not replace the browser's address.
+        let changed = !status.location.starts_with("about:")
+            && !url.starts_with("data:")
+            && !url.is_empty()
+            && status.location != url;
+        if changed {
+            status.location = url;
+        }
+        if !title.is_empty() && status.location != "about:home" {
+            status.title = title;
+        }
+        if self.pending_navigation.is_some() {
+            StatusChange::Outgoing
+        } else if changed {
+            StatusChange::LocationChanged
+        } else {
+            StatusChange::Updated
+        }
+    }
+
+    /// Return the visible status only when this progress belongs to it.
+    pub fn update_load_progress(&mut self, progress: u8) -> Option<&PageStatus> {
+        let status = self.primary_status_mut();
+        status.load_progress = status.load_progress.max(progress);
+        self.pending_navigation.is_none().then_some(&self.status)
+    }
+
+    /// Keep only the most recent request while the outgoing Page saves state.
+    /// Tokens are local to this browsing context, just like Page generations.
+    pub fn prepare_navigation(
+        &mut self,
+        generation: u64,
+        request: URLRequest,
+        intent: Intent,
+    ) -> u64 {
+        self.next_token += 1;
+        self.preparation = Some(Box::new(Preparation {
+            generation,
+            token: self.next_token,
+            request,
+            intent,
+        }));
+        self.next_token
+    }
+
+    /// A prior navigation committed before UpdateState. Its replacement Page
+    /// must save the new entry. Replies from the retired Page are now stale.
+    pub fn retarget_preparation(&mut self, generation: u64) -> Option<u64> {
+        let pending = self.preparation.as_mut()?;
+        if pending.generation == generation {
+            return None;
+        }
+        pending.generation = generation;
+        Some(pending.token)
+    }
+
+    /// A terminal Page failure can release its own request without a token.
+    pub fn resume_navigation(
+        &mut self,
+        generation: u64,
+        token: Option<u64>,
+    ) -> Option<(URLRequest, Intent)> {
+        let pending = self.preparation.as_ref()?;
+        if pending.generation != generation || token.is_some_and(|t| t != pending.token) {
+            return None;
+        }
+        let pending = self.preparation.take()?;
+        Some((pending.request, pending.intent))
+    }
+
+    pub fn cancel_preparation(&mut self) -> bool {
+        self.preparation.take().is_some()
+    }
+
     /// Reserve the destination before creating its producer. Only that
     /// generation may attach, commit or discard the pending Page.
     pub fn begin_navigation(
         &mut self,
-        request: &loader::network::URLRequest,
+        request: &URLRequest,
         location: String,
         title: String,
     ) -> u64 {
+        self.cancel_preparation();
         self.controller.begin_navigation(request);
         let status = PageStatus {
             location,
@@ -122,6 +227,7 @@ impl<P, Host> WebContents<P, Host> {
             .map_or(outgoing, |pending| pending.previous);
         self.document_generation += 1;
         self.pending_navigation = Some(PendingNavigation {
+            deferred: None,
             generation: self.document_generation,
             page: None,
             previous,
@@ -133,6 +239,29 @@ impl<P, Host> WebContents<P, Host> {
         self.document_generation
     }
 
+    /// A producer may have to wait for the first viewport. Keep its request
+    /// on the reservation so cancellation and replacement retire both.
+    pub fn defer_pending_request(
+        &mut self,
+        generation: u64,
+        request: URLRequest,
+    ) -> Result<(), URLRequest> {
+        let Some(pending) = self.pending_navigation.as_mut() else {
+            return Err(request);
+        };
+        if pending.generation != generation || pending.page.is_some() || pending.deferred.is_some()
+        {
+            return Err(request);
+        }
+        pending.deferred = Some(Box::new(request));
+        Ok(())
+    }
+
+    pub fn take_pending_request(&mut self) -> Option<(u64, URLRequest)> {
+        let pending = self.pending_navigation.as_mut()?;
+        Some((pending.generation, *pending.deferred.take()?))
+    }
+
     pub fn attach_pending_page(&mut self, generation: u64, page: P) -> Result<(), P> {
         let Some(pending) = self.pending_navigation.as_mut() else {
             return Err(page);
@@ -140,6 +269,7 @@ impl<P, Host> WebContents<P, Host> {
         if pending.generation != generation || pending.page.is_some() {
             return Err(page);
         }
+        pending.deferred = None;
         pending.page = Some(page);
         Ok(())
     }
