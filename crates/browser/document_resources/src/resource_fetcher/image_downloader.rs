@@ -98,8 +98,19 @@ impl DocumentResourceFetcher {
         if !matches!(url.scheme(), "http" | "https" | "data" | "blob") {
             return None;
         }
+        self.PrepareDocumentImageRequest(url.to_string(), None)
+    }
+
+    // MixedContentChecker::UpgradeInsecureRequest (core/loader/
+    // mixed_content_checker.cc:1117-1171) runs before the network load.
+    pub(super) fn PrepareDocumentImageRequest(
+        &self,
+        url: String,
+        referrer_policy: Option<ReferrerPolicy>,
+    ) -> Option<URLRequest> {
         let mut request = URLRequest {
-            url: url.to_string(),
+            url,
+            referrer_policy,
             destination: RequestDestination::kImage,
             ..Default::default()
         };

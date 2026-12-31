@@ -1157,6 +1157,9 @@ struct FontFaceOrder {
     font_group_length: usize,
 }
 
+// FontFamily::InferredTypeFor (platform/fonts/font_family.cc:63-74
+// at 6c1d401f). Names such as ui-sans-serif must go through family
+// matching so an unavailable face falls through to the next CSS family.
 fn FamilyQuery(family: &str, request: &FontRequest<'_>, locale: &str) -> SystemFontQuery {
     if matches!(
         family.to_ascii_lowercase().as_str(),
@@ -1166,10 +1169,6 @@ fn FamilyQuery(family: &str, request: &FontRequest<'_>, locale: &str) -> SystemF
             | "cursive"
             | "fantasy"
             | "system-ui"
-            | "ui-serif"
-            | "ui-sans-serif"
-            | "ui-monospace"
-            | "ui-rounded"
             | "math"
     ) {
         SystemFontQuery::MatchGeneric {

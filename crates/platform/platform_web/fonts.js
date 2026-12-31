@@ -133,13 +133,21 @@ export function fontImports(memory, enabled) {
     const c = context();
     if (!c || !(size > 0) || !Number.isFinite(size)) return null;
     c.resetTransform();
-    if ('lang' in c) c.lang = read(locale, len) || 'und';
+    if ('lang' in c) {
+      const lang = read(locale, len) || 'und';
+      if (c.lang !== lang) c.lang = lang;
+    }
     c.font = (italic ? 'italic ' : '') + weight + ' ' + size + 'px ' + read(p, n);
     c.textBaseline = 'alphabetic';
     c.textAlign = 'left';
     c.direction = 'ltr';
     return c;
   }
+
+  // A family probe always uses the same 48px strike. Different sizes
+  // and weights can share both hits and misses in this worker. Keep the
+  // canvas language in the key since it can affect fallback selection.
+  const probes = new Map();
 
   // Only probe requested names. FontFaceSet.check also succeeds for
   // non-existent families. Two distinct fallback stacks let us detect a
@@ -149,6 +157,18 @@ export function fontImports(memory, enabled) {
     if (!c) return false;
     const name = read(p, n);
     if (/^RechromData[0-9]+$/i.test(name)) return false;
+    const key = scalar + '\0' + (c.lang ?? '') + '\0' + name;
+    const cached = probes.get(key);
+    if (cached !== undefined) return cached;
+    const matched = probe(c, name, scalar);
+    if (key.length <= 256) {
+      if (probes.size >= 2048) probes.delete(probes.keys().next().value);
+      probes.set(key, matched);
+    }
+    return matched;
+  }
+
+  function probe(c, name, scalar) {
     const family = JSON.stringify(name);
     const text = scalar ? String.fromCodePoint(scalar) : 'Wi1m@ 0823';
     let reference;

@@ -1,0 +1,120 @@
+"""Compare HTML presentation and image loading in Chromium and the local Web build."""
+import base64
+import json
+import os
+import sys
+from urllib.parse import unquote, urlsplit
+
+from playwright.sync_api import sync_playwright
+
+
+ORIGIN = "https://render.test"
+PAGE = """<!doctype html><meta charset=utf-8>
+<style>
+body { margin:0 }
+#tile { background:url(http://render.test//icons/tile.png); height:40px }
+#menu { display:none }
+#sample { font:20px ui-sans-serif, system-ui, sans-serif }
+</style>
+<div id=tile></div>
+<div id=menu><img loading=lazy width=32 height=32 src="/badge.png"></div>
+<img loading=lazy width=32 height=32 src="/visible.png">
+<p><center>Release<p><font size="+2" id=large>Version</font>
+<p><font size="-1px" id=small>Date</font></center>
+<span id=sample>Wiim 123</span>
+<script>
+function report() {
+  const byId = id => document.getElementById(id);
+  const sample = byId('sample');
+  const width = sample.getBoundingClientRect().width;
+  sample.style.fontFamily = 'system-ui, sans-serif';
+  const result = [
+    byId('large').parentElement.parentElement.tagName,
+    getComputedStyle(byId('large')).fontSize,
+    getComputedStyle(byId('small')).fontSize,
+    width === sample.getBoundingClientRect().width
+  ];
+  fetch('/result?' + encodeURIComponent(JSON.stringify(result)));
+}
+document.addEventListener('click', () => document.getElementById('menu').style.display = 'block');
+window.addEventListener('load', report);
+</script>"""
+BLUE = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGPkijrBwMDAxMDAwMDAAAANfAEwmu8nswAAAABJRU5ErkJggg=="
+
+
+def check(browser, host):
+    page = browser.new_page(viewport={"width": 800, "height": 600})
+    requests = []
+
+    def serve(route):
+        url = route.request.url
+        requests.append(url)
+        if url == ORIGIN + "/":
+            route.fulfill(content_type="text/html", body=PAGE)
+        elif url.endswith(".png"):
+            route.fulfill(content_type="image/png", body=base64.b64decode(BLUE))
+        else:
+            route.fulfill(status=204)
+
+    try:
+        if host:
+            # Reply through the public transport so the guest has the same
+            # HTTPS URL as the reference without contacting an external site.
+            page.route("**/main.js", lambda r: r.fulfill(content_type="text/javascript", body="""
+                import {createBrowser} from './rechrom/rechrom.js';
+                window.requests = [];
+                const transport = {async start({url}) {
+                    requests.push(url);
+                    if (url === 'https://render.test/')
+                        return new Response(window.html, {headers:{'Content-Type':'text/html'}});
+                    if (url.endsWith('.png'))
+                        return new Response(window.png, {headers:{'Content-Type':'image/png'}});
+                    return new Response(null, {status:204});
+                }};
+                window.instance = await createBrowser({
+                    url:'https://render.test/', transport,
+                    canvas:document.querySelector('canvas'),
+                    onFirstFrame() { document.querySelector('output').hidden = true; }
+                });
+            """))
+            page.add_init_script(f"""
+                window.html = {json.dumps(PAGE)};
+                window.png = Uint8Array.from(atob({json.dumps(BLUE)}), c => c.charCodeAt(0));
+            """)
+            page.goto(host)
+            page.wait_for_function("""() => window.requests?.some(u => u.includes('/result?'))
+                && requests.some(u => u.endsWith('/visible.png'))
+                && document.querySelector('output').hidden""", timeout=60000)
+            requests = page.evaluate("requests")
+        else:
+            page.route("**/*", serve)
+            with page.expect_response("**/visible.png"), page.expect_response("**/result?*"):
+                page.goto(ORIGIN + "/")
+        result = next(u for u in requests if "/result?" in u)
+        metrics = json.loads(unquote(urlsplit(result).query))
+        assert ORIGIN + "//icons/tile.png" in requests, requests
+        assert ORIGIN + "/badge.png" not in requests, requests
+        if host:
+            # Transport callbacks can precede presentation. Click only after
+            # the CSS background has reached the guest viewport.
+            page.wait_for_function("""() => document.querySelector('canvas').getContext('2d')
+                .getImageData(100, 105, 1, 1).data.slice(0, 3).join() === '10,90,200'""")
+            assert not page.evaluate("requests.includes('https://render.test/badge.png')")
+            page.mouse.click(100, 105)
+            page.wait_for_function("requests.includes('https://render.test/badge.png')")
+        else:
+            with page.expect_request("**/badge.png"):
+                page.mouse.click(100, 30)
+        return metrics
+    finally:
+        page.close()
+
+
+if __name__ == "__main__":
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM"))
+        reference = check(browser, None)
+        actual = check(browser, sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8080/")
+        assert actual == reference, (actual, reference)
+        print("Image requests and presentation match Chromium", actual)
+        browser.close()

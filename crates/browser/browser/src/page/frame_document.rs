@@ -67,11 +67,6 @@ pub(crate) struct FrameDocument {
         RefCell<std::collections::VecDeque<interaction::output::PreparedFormSubmission>>,
     /// FileChooser directory requests of this Document's file inputs.
     pub(super) directory_drop_requests: RefCell<HashMap<u64, u64>>,
-    /// LazyLoadImageObserver's retained HTML image candidates.
-    /// DocumentResourceFetcher announces loader monitoring transitions;
-    /// lifecycle visibility checks must not rediscover them with a
-    /// document-wide geometry walk.
-    pub(super) lazy_image_nodes: RefCell<std::collections::HashSet<u64>>,
     /// HTMLVideoElement's original decoded planes. Layout and software
     /// Paint consume the separate PaintImage fallback; Browser retains this
     /// producer value for VideoFrameSubmitter/compositor publication.
@@ -156,7 +151,6 @@ impl FrameDocument {
             bindings: RefCell::new(Weak::new()),
             pending_form_submissions: Default::default(),
             directory_drop_requests: Default::default(),
-            lazy_image_nodes: Default::default(),
             video_frame_resources: Default::default(),
             window_bindings: Default::default(),
             window: Default::default(),

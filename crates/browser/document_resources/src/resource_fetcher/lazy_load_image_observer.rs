@@ -1,25 +1,13 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
-//! LazyLoadImageObserver (third_party/blink/renderer/core/html/
-//! lazy_load_image_observer.cc at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15):
-//! the Document's one observer of `loading=lazy` images near the viewport.
-//! LazyImageHelper::StartMonitoring / StopMonitoring register an
-//! HTMLImageElement with it (ImageLoader::DoUpdateFromElement); when the
-//! element comes within the lazy-load margin of the viewport, LoadIfNearViewport
-//! starts the deferred load (ImageLoader::LoadDeferredImage).
-//!
-//! The observer is owned with the Document's ImageLoader fetch state (Blink's
-//! Document::EnsureLazyLoadImageObserver), so every frame's Document has its
-//! own. Its intersection step runs after the frame's lifecycle, with the
-//! frame's resident Layout, as IntersectionObserver's ComputeIntersections
-//! runs in LocalFrameView::UpdateAllLifecyclePhasesInternal
-//! (local_frame_view.cc RunPostLifecycleSteps). The same step admits and
-//! prioritises the CSS images of visible style consumers (ImageResourceContent
-//! of StyleImage clients near the viewport).
+//! Image targets of Blink's LazyLoadMediaObserver (core/html/media/
+//! lazy_load_media_observer.cc:40-64,97-140 at 6c1d401f). Each frame
+//! evaluates its monitored elements against its resident layout after
+//! lifecycle updates. CSS image clients share this pass for prioritization.
 use super::*;
 use std::collections::BTreeSet;
 
 /// The lazy-load margin when the effective connection type is unknown
-/// (core/frame/settings.json5 lazyImageLoadingDistanceThresholdPxUnknown).
+/// (core/frame/settings.json5:1101-1103 lazyLoadingImageMarginPxUnknown).
 /// Rechrom exposes no ECT estimate yet.
 const LAZY_IMAGE_LOADING_DISTANCE_THRESHOLD_PX_UNKNOWN: f64 = 3000.0;
 
@@ -33,7 +21,7 @@ pub struct LazyLoadImageObserver {
 
 impl LazyLoadImageObserver {
     /// LazyLoadImageObserver::StartMonitoringNearViewport
-    /// (lazy_load_image_observer.cc).
+    /// (lazy_load_media_observer.cc:40-58).
     pub fn StartMonitoringNearViewport(&self, node_id: u64) {
         self.monitored.borrow_mut().insert(node_id);
     }
@@ -61,15 +49,12 @@ impl DocumentResourceFetcher {
     /// LoadIfNearViewport -> ImageLoader::LoadDeferredImage). `layout` is
     /// the frame's resident Layout, `viewport` its layout viewport size in
     /// CSS pixels and `load_event_finished` whether the Document's load
-    /// event has fired: before load the margin is zero, so near-viewport
-    /// images do not compete with render-blocking resources; after it the
-    /// margin is the effective-connection-type threshold
-    /// (lazy_load_image_observer.cc, settings.json5).
+    /// event has fired, used for CSS image priority.
     ///
     /// Returns the number of image loads started or reprioritised.
     pub fn UpdateLazyLoadIntersections(
         &self,
-        layout: &dyn layout::lifecycle::ILayoutEngine,
+        layout: &RefCell<dyn layout::lifecycle::ILayoutEngine>,
         viewport: (f64, f64),
         load_event_finished: bool,
     ) -> io::Result<usize> {
@@ -87,6 +72,9 @@ impl DocumentResourceFetcher {
             let owner = self.document.borrow();
             let document = owner.GetDocument();
             let _document_lease = layout::lifecycle::DocumentLease::new(document);
+            // A shared, already loaded resource can synchronously update a
+            // LayoutImage on admission. Release this borrow before dispatch.
+            let layout = layout.borrow();
             let Some(output) = layout.Query().Output() else {
                 return Ok(0);
             };
@@ -140,11 +128,38 @@ impl DocumentResourceFetcher {
                         .cloned(),
                 );
             }
+            // IntersectionGeometry::GetTargetLayoutObject (core/intersection_observer/
+            // intersection_geometry.cc:325-347) requires the target's own box.
+            // A display:none subtree must not inherit a visible CSS owner's rect.
+            // LazyLoadMediaObserver uses half the vertical margin horizontally.
+            let vertical = LAZY_IMAGE_LOADING_DISTANCE_THRESHOLD_PX_UNKNOWN;
+            let horizontal = vertical / 2.0;
             for node_id in lazy_image_nodes {
                 let Some(index) = document.FindNodeById(node_id) else {
                     continue;
                 };
-                if is_visible(index) {
+                if !document.IsConnectedToDocument(index) {
+                    continue;
+                }
+                let Some(target) = output.Node(node_id) else {
+                    continue;
+                };
+                if target.ClientRects().iter().any(|rect| {
+                    // intersection_geometry.cc:647-673. An empty target
+                    // inside the root intersects even before it has intrinsic
+                    // dimensions. Nonempty targets require positive overlap.
+                    if rect.width == 0.0 || rect.height == 0.0 {
+                        rect.x <= viewport_width + horizontal
+                            && rect.y <= viewport_height + vertical
+                            && rect.x + rect.width >= -horizontal
+                            && rect.y + rect.height >= -vertical
+                    } else {
+                        rect.x < viewport_width + horizontal
+                            && rect.y < viewport_height + vertical
+                            && rect.x + rect.width > -horizontal
+                            && rect.y + rect.height > -vertical
+                    }
+                }) {
                     visible_images.push(node_id);
                 }
             }

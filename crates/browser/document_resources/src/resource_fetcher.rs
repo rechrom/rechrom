@@ -163,10 +163,9 @@ pub struct StyleSheetImportPoll {
 }
 
 struct DeferredImage {
-    request: Option<URLRequest>,
+    request: URLRequest,
     source: String,
     url: String,
-    referrer_policy: Option<ReferrerPolicy>,
 }
 
 struct ReferencedImageOwners {
@@ -437,6 +436,7 @@ impl DocumentResourceFetcher {
             font_loading: Default::default(),
             modulator: RefCell::new(None),
         };
+        crate::frame_fetch_context::InstallFrameFetchSecurity(&fetcher, fetcher.document.clone());
         fetcher.SetFrameEnvironment(environment);
         fetcher
     }
@@ -1434,9 +1434,9 @@ impl DocumentResourceFetcher {
     }
 
     /// Chromium's ImageLoader neither starts a deferred lazy image immediately
-    /// nor holds the document load event for it.  Keep the request dormant
-    /// until the document has loaded; an eager consumer of the same source
-    /// promotes it immediately without creating a duplicate request.
+    /// nor holds the document load event for it. Keep the request dormant
+    /// until it approaches the viewport. An eager consumer of the same
+    /// source promotes it immediately without creating a duplicate request.
     pub fn QueueImageWithLoadBlocking(
         &self,
         source: &str,
@@ -1477,15 +1477,7 @@ impl DocumentResourceFetcher {
                     .position(|image| image.source == source);
                 if let Some(index) = deferred {
                     let image = self.deferred_images.borrow_mut().remove(index);
-                    let (resource, content) = self.StartImageRequest(
-                        &image.source,
-                        image.request.unwrap_or_else(|| URLRequest {
-                            url: image.url.clone(),
-                            referrer_policy: image.referrer_policy,
-                            destination: RequestDestination::kImage,
-                            ..Default::default()
-                        }),
-                    );
+                    let (resource, content) = self.StartImageRequest(&image.source, image.request);
                     self.pending_images.borrow_mut().push(PendingImage {
                         source: image.source,
                         url: image.url,
@@ -1501,24 +1493,22 @@ impl DocumentResourceFetcher {
             }
             return Ok(());
         }
+        // CSSImageValue::CacheImage uses the document fetch context too.
+        // Keep the authored source as the paint key, but retain the prepared
+        // request (including automatic HTTPS upgrade) across deferral.
+        let Some(request) = self.PrepareDocumentImageRequest(url, referrer_policy) else {
+            return Ok(());
+        };
+        let url = request.url.clone();
         if !blocks_load {
             self.deferred_images.borrow_mut().push(DeferredImage {
-                request: None,
+                request,
                 source: source.into(),
                 url,
-                referrer_policy,
             });
             return Ok(());
         }
-        let (resource, content) = self.StartImageRequest(
-            source,
-            URLRequest {
-                url: url.clone(),
-                referrer_policy,
-                destination: RequestDestination::kImage,
-                ..Default::default()
-            },
-        );
+        let (resource, content) = self.StartImageRequest(source, request);
         self.pending_images.borrow_mut().push(PendingImage {
             source: source.into(),
             url,
@@ -1565,15 +1555,7 @@ impl DocumentResourceFetcher {
             }
         }
         for image in promoted {
-            let (mut resource, content) = self.StartImageRequest(
-                &image.source,
-                image.request.unwrap_or_else(|| URLRequest {
-                    url: image.url.clone(),
-                    referrer_policy: image.referrer_policy,
-                    destination: RequestDestination::kImage,
-                    ..Default::default()
-                }),
-            );
+            let (mut resource, content) = self.StartImageRequest(&image.source, image.request);
             resource.SetPriority(loader::network::ResourceLoadPriority::High);
             self.pending_images.borrow_mut().push(PendingImage {
                 source: image.source,
