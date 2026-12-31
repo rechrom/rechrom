@@ -1,0 +1,75 @@
+// Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
+// Source: third_party/blink/renderer/core/dom/element.h:231-235 (the value is
+// FocusUnit's, interaction_focus::core::dom::element)
+pub use interaction_focus::core::dom::element::SelectionBehaviorOnFocus;
+
+/// Element's live FrameSelection and LayoutObject leaves. Selection values
+/// retain canonical DOM positions; the Element algorithm owns neither a range
+/// cache nor a second selection owner. The subclass override for text controls
+/// is separate from this ordinary Element implementation.
+// Kept: Blink Element::UpdateSelectionOnFocus's FrameSelection (element.cc), implemented by the selection focus view.
+pub trait ElementSelectionOnFocus {
+    type Selection;
+    fn IsRootEditableElement(&self) -> bool;
+    fn HasFrame(&self) -> bool;
+    fn VisibleSelectionRootEditableElementIsThis(&self) -> bool;
+    fn SelectionAtFirstPositionInOrBeforeNode(&self) -> Self::Selection;
+    fn RemoveVisibleSelectionInDOMSelectionEnabled(&self) -> bool;
+    fn CreateVisibleSelection(&self, selection: Self::Selection) -> Self::Selection;
+    fn SetSelection(
+        &self,
+        selection: Self::Selection,
+        options: interaction_editing_core::core::editing::set_selection_options::SetSelectionOptions,
+    );
+    fn RevealSelection(&self);
+    fn HasLayoutObject(&self) -> bool;
+    fn IsLayoutEmbeddedContent(&self) -> bool;
+    /// ScrollRectToVisible(BoundingBoxForScrollIntoView), with the default
+    /// CenterIfNeeded alignment and align_x.rect_partial = kNoScroll.
+    fn ScrollBoundingBoxForFocusIntoView(&self);
+}
+
+// Source: third_party/blink/renderer/core/dom/element.cc:8696-8760.
+pub fn UpdateSelectionOnFocus<E: ElementSelectionOnFocus>(
+    element: &E,
+    selection_behavior: SelectionBehaviorOnFocus,
+    options: &dom_values::FocusOptions,
+) {
+    use interaction_editing_core::core::editing::set_selection_options::SetSelectionOptions;
+    if selection_behavior == SelectionBehaviorOnFocus::kNone {
+        return;
+    }
+    if element.IsRootEditableElement() {
+        if !element.HasFrame() {
+            return;
+        }
+        if element.VisibleSelectionRootEditableElementIsThis() {
+            if !options.prevent_scroll {
+                element.RevealSelection();
+            }
+            return;
+        }
+        let selection = element.SelectionAtFirstPositionInOrBeforeNode();
+        let selection = if element.RemoveVisibleSelectionInDOMSelectionEnabled() {
+            element.CreateVisibleSelection(selection)
+        } else {
+            selection
+        };
+        element.SetSelection(
+            selection,
+            SetSelectionOptions {
+                should_close_typing: true,
+                should_clear_typing_style: true,
+                do_not_set_focus: true,
+                ..SetSelectionOptions::default()
+            },
+        );
+        if !options.prevent_scroll {
+            element.RevealSelection();
+        }
+    } else if element.HasLayoutObject() && !element.IsLayoutEmbeddedContent() {
+        if !options.prevent_scroll {
+            element.ScrollBoundingBoxForFocusIntoView();
+        }
+    }
+}

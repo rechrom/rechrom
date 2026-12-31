@@ -1,0 +1,19 @@
+[package]
+name = "interaction_hit_testing"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+interaction_fragment_hit_testing = { path = "../interaction_fragment_hit_testing" }
+interaction_hit_test_traversal = { path = "../interaction_hit_test_traversal" }
+interaction_touch_adjustment = { path = "../interaction_touch_adjustment" }
+interaction_hit_testing_core = { path = "../interaction_hit_testing_core" }
+dom = { path = "../../../dom/dom" }
+interaction_output = { path = "../../interaction_output" }
+text_break = { path = "../../../text/text_break" }
+foundation = { path = "../../../base/foundation" }
+gfx = { path = "../../../base/gfx" }
+layout = { path = "../../../layout/layout" }
+paint = { path = "../../../paint/paint" }
+paint_shape = { path = "../../../paint/paint_shape" }

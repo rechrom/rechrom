@@ -4,17 +4,13 @@ version = "0.0.1"
 edition = "2021"
 publish = false
 
-# Main-thread compositor half, the facade: LayerizeEngine and its doors,
-# mutation, queries and the ProxyMain host. Packages, one way:
-# layerize -> layerize_compositing (Blink) -> layerize_commit (cc commit
-# vocabulary) -> layerize_layer_tree (main cc layer tree, LayerTreeHost,
-# CommitState; re-exported by layerize_commit). None names `compositor` or an impl
-# package; the impl half depends on `layerize_commit` only
-# (guard: tests/layerize_boundary.rs).
+# The main-thread composition root. The impl side sees only layerize_commit.
 [dependencies]
+layerize_host = { path = "../main_layer_tree_host/layerize_host" }
+layerize_paint = { path = "../main_paint/layerize_paint" }
 memory_allocator = { path = "../../base/memory_allocator" }
-layerize_commit = { path = "../layerize_commit" }
-layerize_compositing = { path = "../layerize_compositing" }
+layerize_commit = { path = "../shared/layerize_commit" }
+layerize_compositing = { path = "../paint_artifact_compositor/layerize_compositing" }
 compositor_tree = { path = "../../compositor/compositor_tree" }
 compositor_values = { path = "../../compositor/compositor_values" }
 compositor_animation = { path = "../../compositor/compositor_animation" }
@@ -25,6 +21,4 @@ scroll_animation = { path = "../../compositor/scroll_animation" }
 paint = { path = "../../paint/paint" }
 paint_artifact = { path = "../../paint/paint_artifact" }
 foundation = { path = "../../base/foundation" }
-# canvas::CanvasRecordReadLease, implemented by the canvas child raster input.
-canvas = { path = "../../graphics/canvas/canvas" }
 browser_tracing = { path = "../../base/tracing" }

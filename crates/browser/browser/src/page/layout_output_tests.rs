@@ -1297,6 +1297,43 @@ fn opacity_queries_retain_geometry_but_frame_exports_current_paint() {
 }
 
 #[test]
+fn page_scale_limit_comes_from_the_embedding_context() {
+    crate::test_thread::run(|| {
+        let make_page = |limit: f32, viewport, pinch| {
+            let mut context = crate::BrowserContext::with_script_provider(None);
+            context.options.desktop_maximum_page_scale = limit;
+            let mut config = PageConfig::new(
+                &context,
+                320.,
+                200.,
+                PageRendering::new(&context.memory_allocator),
+            );
+            config.preferences.viewport_enabled = viewport;
+            config.preferences.touch_zoom = pinch;
+            Page::new(config)
+        };
+        let maximum = |page: &Page| {
+            page.state
+                .visual_viewport
+                .zoom
+                .borrow()
+                .Settings()
+                .maximum_scale
+        };
+        let first = make_page(3.0, false, true).unwrap();
+        let other = make_page(4.0, false, true).unwrap();
+        assert_eq!(maximum(&first), 3.0);
+        assert_eq!(maximum(&other), 4.0);
+        assert_eq!(maximum(&make_page(3.0, true, true).unwrap()), 5.0);
+        assert_eq!(maximum(&make_page(3.0, false, false).unwrap()), 1.0);
+        assert!(matches!(
+            make_page(f32::NAN, false, true),
+            Err(error) if error.kind() == std::io::ErrorKind::InvalidInput
+        ));
+    });
+}
+
+#[test]
 fn page_scale_constraints_resize_fixed_objects_without_resizing_css_layout() {
     crate::test_thread::run(|| {
         let page = state(r#"<!doctype html>

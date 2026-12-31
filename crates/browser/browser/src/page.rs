@@ -665,6 +665,13 @@ pub trait WebViewClient {
     fn OpenPopupMenu(&mut self, _request: &interaction::embedder::popup::PopupMenuRequest) -> bool {
         false
     }
+    /// Refresh an existing menu without reporting a selection or cancellation.
+    /// Hosts with an in-place update can override the surface replacement.
+    /// False means the host no longer shows a menu.
+    fn UpdatePopupMenu(&mut self, request: &interaction::embedder::popup::PopupMenuRequest) -> bool {
+        self.ClosePopupMenu(request.document, request.select);
+        self.OpenPopupMenu(request)
+    }
     /// WebViewImpl::ClosePagePopup / CancelPagePopup: the content Page closed
     /// the popup of `document`'s select `select`.
     fn ClosePopupMenu(&mut self, _document: u128, _select: u64) {}
@@ -1304,25 +1311,6 @@ impl PageState {
         }
     }
 
-    /// SelectionEditor posts this invalidation to the internal-default task
-    /// runner so the synchronous selection/hit-test transaction has fully
-    /// unwound before LayoutNG is dirtied. Page owns only task routing; the
-    /// source invalidation walk remains in Layout. Each local frame's
-    /// SelectionEditor posts to its own Document's runner; one task turn
-    /// runs them for every frame, the main frame's included.
-    fn RunTextOverflowLayoutInvalidationTasks(&self) {
-        for frame in self.FrameTree().FramesInTreeOrder() {
-            let Some(doc) = frame.CurrentDocument() else {
-                continue;
-            };
-            if self.ApplyFrameTextOverflowLayoutInvalidations(&doc) {
-                // LayoutObject::SetNeedsLayout: the frame's resident result
-                // is no longer current for its next layout.
-                frame.ScheduleVisualUpdate();
-            }
-        }
-    }
-
     fn ResizeLayoutViewport(&self, m: document::ViewportMutation) {
         let main = self.MainFrame();
         main.EndAnimationPaintBatch();
@@ -1486,7 +1474,7 @@ impl PageState {
 
 // ValidationMessageClientImpl's overlay values (the Page's client lives in
 // Interaction).
-pub use interaction::embedder::focus::{
+pub use interaction::embedder::validation::{
     ValidationMessageRect, ValidationMessageUpdate, ValidationMessageVisibility,
 };
 

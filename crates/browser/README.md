@@ -289,6 +289,34 @@ fresh paint services, a main host and a paint artifact compositor. The host
 owns the protected commit lease protocol. The compositor borrows the layer
 context for each call.
 
+Supply an `ILayerizationEngine` to replace the full update's paint chunk
+walk. To change only which layers may merge, pass an `ILayerMergeEngine`
+to `LayerizationEngine::new`. The default walk owns paint order, overlap
+barriers and scroll bookkeeping. The compositor still decides when a
+repaint can reuse the previous layers.
+
+The second argument to `PaintArtifactCompositorEngine::new` selects an
+`IPropertyTreeEngine`. Each full update calls `BeginUpdate` once to borrow
+the main host, clip cache and layer list for the duration of the build.
+The compositor controls viewport registration, layer order and publication.
+Direct changes and scroll queries go to the same engine without starting
+another build.
+
+`PropertyTreeEngine::new` accepts four node converters, a render surface
+policy and a synthetic clip engine. To change only how an aligned clip
+uses rounded corners or a picture mask, pass your `IClipMaskEngine` to
+`ClipSynthesisEngine::new`. The manager still creates parents first,
+assigns IDs, links the trees and walks effects from descendants to parents.
+The same converters handle local matrix, opacity and cull rectangle writes
+during direct updates.
+
+`MainLayerTreeHostEngine::new(updates, preparation)` selects two
+document-thread instances. The host updates draw properties, asks for
+layer IDs in paint order and dispatches content painting on the live
+tree. During commit it collects damage before activation. The host owns
+frame numbering, rollback and the protected lease. The same selected
+instances serve the next attachment.
+
 The layerizer keeps an `Rc<dyn IMainPaintEngine>` on the document thread.
 It calls that engine for setup and for drag-image and video recording.
 `MainPaintEngine::new` selects picture recording and scrollbar rasterization
@@ -302,8 +330,11 @@ standalone record conversion to the same engine.
 ```rust
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 use browser::layerization::{
+    ClipMaskEngine, ClipNodeEngine, ClipSynthesisEngine, EffectNodeEngine,
+    CommitPreparationEngine, LayerMergeEngine, LayerUpdateEngine, LayerizationEngine,
     MainLayerTreeHostEngine, MainPaintEngine, PaintArtifactCompositorEngine,
-    PictureRecordingEngine, ScrollbarRasterEngine,
+    PictureRecordingEngine, PropertyTreeEngine, RenderSurfaceReasonEngine,
+    ScrollNodeEngine, ScrollbarRasterEngine, TransformNodeEngine,
 };
 let fonts = context.options.fonts.render;
 let raster = browser::NewPageRasterEngine(fonts, context.memory_allocator.child("Raster"));
@@ -379,10 +410,25 @@ let main_paint = MainPaintEngine::new(
     Arc::new(PictureRecordingEngine),
     Arc::new(ScrollbarRasterEngine),
 );
+let layerization = LayerizationEngine::new(Box::new(LayerMergeEngine));
+let property_trees = PropertyTreeEngine::new(
+    Box::new(TransformNodeEngine),
+    Box::new(ClipNodeEngine),
+    Box::new(EffectNodeEngine),
+    Box::new(ScrollNodeEngine),
+    Box::new(RenderSurfaceReasonEngine),
+    Box::new(ClipSynthesisEngine::new(Box::new(ClipMaskEngine))),
+);
 let layerize = browser::LayerizeEngine::new(
     Rc::new(main_paint),
-    Box::new(MainLayerTreeHostEngine),
-    Box::new(PaintArtifactCompositorEngine),
+    Box::new(MainLayerTreeHostEngine::new(
+        Rc::new(LayerUpdateEngine),
+        Rc::new(CommitPreparationEngine),
+    )),
+    Box::new(PaintArtifactCompositorEngine::new(
+        Rc::new(layerization),
+        Rc::new(property_trees),
+    )),
 );
 let output = browser::MainCompositor::new(
     Rc::new(RefCell::new(layerize)),
@@ -1462,11 +1508,11 @@ selection, focus and layout-task rows.
 | page.rs:640 `DidApplyStyleSheet`, 2889 `SetStyleSheetReceiver` | `InvalidateStylePreservingGeometry`; receiver appends to the parser-lent Document then sets `layout_revision`, `styles_resolved`, resource dirty, `dirty` | StyleEngine::AddPendingBlockingSheet / SetNeedsActiveStyleUpdate | `DocumentEngine::AppendStyleSheetTo` returns invalidation | `style`+`active_style_sheets`+`image_sources`, `layout` if geometry |
 | page.rs:1240 `DragTargetStateChanged`, drag_image.rs:119 | `InvalidateStylePreservingGeometry` | DragController sets drag-over state on Element (`:-webkit-drag`) -> SetNeedsStyleRecalc | DOM setter for drag state | `style` |
 | page.rs:6373 `UpdateCaret` (6570-6585) | `LayoutMutation::SelectionPaint`, `document.InvalidatePaint()`, `editing_paint_dirty`, flags | FrameCaret / LayoutSelection::SetHasPendingSelection -> SetShouldDoFullPaintInvalidation | interaction editing owner marks Layout selection paint itself | `paint` |
-| frame_selection_host.rs:102-160 `RootApplyEffect`, 241 `MarkDirty` | `LayoutMutation::FormControl/Selection` paint invalidations, DOM display-lock notification, then `dirty` | FrameSelection / Editor -> LayoutObject paint invalidation | already owner-marked; return value only | `visual_update` |
+| `FrameSelection::UpdateAppearance` | Marks LayoutSelection pending and schedules a visual update | FrameSelection → FrameCaret and LayoutSelection | Interaction updates the selection owners directly and asks the frame scheduler for a visual update | `visual_update` |
 | local_frame_focus.rs:488, 529 | `page.dirty` / `MarkNavigationDirty` on focus change | FocusController::SetFocusedElement | Document focus setter | `visual_update` (style via setter) |
 | opening.rs:161 focus effect emitter | `dirty` for custom-scrollbar active-state | FocusController::FocusedFrameChanged -> scrollbar invalidation | Layout scrollbar owner marks paint | `visual_update` |
 | select_control_host.rs:170 | `LayoutMutation::FormControl(SetInputModifiedStyleOutsideStyleRecalc)`, `dirty`, `scroll_only=false` | LayoutObject::SetModifiedStyleOutsideStyleRecalc | Layout method returns invalidation | `paint` |
-| page.rs:2295 `RunTextOverflowLayoutInvalidationTasks` | `LayoutMutation::Selection(InvalidateTextOverflowLayoutForNode)`, `InvalidateLayoutOutput`, flags | SelectionEditor posted task -> SetNeedsLayout | Layout method returns invalidation (posted task stays Page routing) | `layout` |
+| `SelectionEditor::SetContainsSelectionFocus` | `LayoutMutation::Selection(InvalidateTextOverflowLayoutForNode)` | SelectionEditor posted task → SetNeedsLayout | The Document runner delivers the task to Interaction. Layout resolves the block and returns the invalidation to LocalFrame. | `layout` |
 
 ### (B4) Resources
 

@@ -4,11 +4,7 @@ use super::*;
 use interaction_default::core::html::forms::password_input_type::{self, PasswordCapsLockContext};
 
 struct Context<'scope> {
-    document: &'scope InteractionDocument,
     host: &'scope interaction_editing::core::editing::local_frame_selection::FrameSelectionHost,
-    /// The frame's FrameHost (LocalFrame::View()); None for a frame without
-    /// a LocalFrameView.
-    frame: Option<&'scope interaction_editing::core::editing::frame_selection_view::FrameHostRef>,
     frame_focused_and_active: bool,
     node: u64,
 }
@@ -18,7 +14,7 @@ impl PasswordCapsLockContext for Context<'_> {
         self.frame_focused_and_active
     }
     fn IsFocusedElement(&self) -> bool {
-        ReadNode(self.document, self.node, |document, _, node| {
+        ReadNode(self.host.DocumentOwner(), self.node, |document, _, node| {
             document.IsElementFocused(node)
         })
         .unwrap_or(false)
@@ -29,14 +25,14 @@ impl PasswordCapsLockContext for Context<'_> {
         })
     }
     fn ShouldDrawCapsLockIndicator(&self) -> bool {
-        let owner = self.document.borrow();
+        let owner = self.host.DocumentOwner().borrow();
         let document = owner.GetDocument();
         document
             .FindNodeById(self.node)
             .is_some_and(|node| document.InputShouldDrawCapsLockIndicator(node))
     }
     fn SetShouldDrawCapsLockIndicator(&self, value: bool) {
-        let mut owner = self.document.borrow_mut();
+        let mut owner = self.host.DocumentOwner().borrow_mut();
         let document = owner.GetDocumentMut();
         if let Some(node) = document.FindNodeById(self.node) {
             document.SetInputShouldDrawCapsLockIndicator(node, value);
@@ -46,11 +42,11 @@ impl PasswordCapsLockContext for Context<'_> {
     /// control (password_input_type.cc:144), through the frame's Layout door.
     fn SetShouldDoFullPaintInvalidation(&self) {
         use layout::queries::form_control::FormControlMutation;
-        if let Some(frame) = self.frame {
-            frame.ApplyLayout(layout::mutation::LayoutMutation::FormControl(
+        self.host
+            .Binding()
+            .ApplyLayout(layout::mutation::LayoutMutation::FormControl(
                 FormControlMutation::InvalidateInputCapsLockIndicatorPaint { node_id: self.node },
             ));
-        }
     }
 }
 
@@ -90,27 +86,23 @@ pub fn NotifyCapsLockStateMayHaveChanged(
         focused
     };
     UpdatePasswordCapsLockIndicator(
-        document,
         focused,
         frame.FrameIsFocusedAndActive(),
         frame.Host().as_ref(),
-        frame.FrameHost().as_ref(),
     )
 }
 
 /// Shared by KeyboardEventManager and FrameSelection focus/activation changes.
 /// All decisions stay in the translated PasswordInputType source function.
 pub fn UpdatePasswordCapsLockIndicator(
-    document: &InteractionDocument,
     focused: Option<u64>,
     frame_focused_and_active: bool,
     host: &interaction_editing::core::editing::local_frame_selection::FrameSelectionHost,
-    frame: Option<&interaction_editing::core::editing::frame_selection_view::FrameHostRef>,
 ) -> Result<(), &'static str> {
     let Some(node) = focused else {
         return Ok(());
     };
-    let is_password = ReadNode(document, node, |document, _, node| {
+    let is_password = ReadNode(host.DocumentOwner(), node, |document, _, node| {
         document.InputType(node) == Some(dom::DOMInputType::kPassword)
     })
     .unwrap_or(false);
@@ -118,9 +110,7 @@ pub fn UpdatePasswordCapsLockIndicator(
         return Ok(());
     }
     password_input_type::CapsLockStateMayHaveChanged(&Context {
-        document,
         host,
-        frame,
         frame_focused_and_active,
         node,
     })

@@ -1,7 +1,6 @@
 //! History restoration requires the frame's live FocusController and
 //! FrameSelection. Use the same attachment as a scriptless browser Page.
 use super::Page;
-use dom::form_controller::DocumentFormController as _;
 use dom::{
     custom_elements::{
         CustomElementCallbacks, CustomElementDescriptor, CustomElementOptions,
@@ -10,11 +9,11 @@ use dom::{
     element_internals::ElementInternalsValue as V,
     persistent_document::{DOMAttribute, DOMNamespace},
 };
-use interaction::embedder::forms::PageFormController;
+use crate::IFormHistoryController;
 use interaction::mutation::InteractionDocument;
 use std::rc::Rc;
 
-fn document() -> (Page, InteractionDocument, Rc<PageFormController>, usize) {
+fn document() -> (Page, InteractionDocument, Rc<dyn IFormHistoryController>, usize) {
     let page = Page::ForTesting(crate::CreatePageHostEnvironment(320, 200));
     let frame = page.state.MainFrame().CurrentDocument().unwrap();
     let controller = frame.form_controller.get().unwrap().clone();

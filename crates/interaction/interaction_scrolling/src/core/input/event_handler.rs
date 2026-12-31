@@ -39,11 +39,8 @@ use std::rc::Rc;
 
 use gfx::PointF;
 use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
-use interaction_input::public::common::input::web_mouse_wheel_event::WebMouseWheelEvent;
 
-use super::mouse_wheel_event_manager::{
-    MouseWheelEventManager, MouseWheelEventManagerContext, WebInputEventResult, WheelTargetQuery,
-};
+use super::mouse_wheel_event_manager::{MouseWheelEventManager, MouseWheelEventManagerContext};
 use super::scroll_manager::{ScrollDirection, ScrollGranularity, ScrollManager, ScrollNodeRef};
 use crate::core::frame::local_frame_scroll::{LocalRootViewportCoordinates, LocalRootWheelFrame};
 
@@ -142,19 +139,6 @@ impl EventHandlerScrollRouting {
         }
     }
 
-    // Source: event_handler.h:170; event_handler.cc:1671-1674.
-    // The manager owns DOM cancellation, subframe target routing and scrollbar
-    // fade order. EventHandler returns its result without a second decision.
-    // The frame lends its Document, view and resident layout for the call.
-    pub fn HandleWheelEvent(
-        &self,
-        event: &WebMouseWheelEvent,
-        target_query: &dyn WheelTargetQuery,
-    ) -> WebInputEventResult {
-        self.mouse_wheel_event_manager_
-            .HandleWheelEvent(event, target_query)
-    }
-
     // Source: event_handler.h:142; event_handler.cc:2414-2416.
     pub fn ResizeScrollableAreaDestroyed(&self) {
         self.scroll_manager_.ClearResizeScrollableArea(true);
@@ -165,4 +149,3 @@ impl EventHandlerScrollRouting {
         &self.mouse_wheel_event_manager_
     }
 }
-

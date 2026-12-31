@@ -9,7 +9,7 @@ use std::cell::{Cell, RefCell};
 pub enum PointerInputError {
     MissingGeometry,
     Geometry(crate::hit_testing_unit::pointer_hit_test::PointerGeometryError),
-    DOM(interaction_default::default_actions_unit::popup_lifecycle::PointerDomError),
+    DOM(interaction_default::popup::PointerDomError),
     SourceLeaf(&'static str),
     GestureSelection(String),
 }

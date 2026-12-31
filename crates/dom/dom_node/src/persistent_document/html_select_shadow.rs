@@ -112,7 +112,7 @@ impl PersistentDocument {
             C::HTMLOptionElement { .. } => K::Option,
             C::HTMLSelectedContentElement(_) => K::SelectedContent,
             C::HTMLOptGroupElement => K::OptGroup,
-            C::HTMLButtonElement => K::Button,
+            C::HTMLButtonElement(_) => K::Button,
             C::HTMLDivElement | C::HTMLSelectUAPart { .. } => K::Div,
             C::HTMLSpanElement => K::Span,
             C::HTMLNoScriptElement => K::NoScript,
@@ -501,7 +501,7 @@ impl PersistentDocument {
             .iter()
             .copied()
             .find(|&node| self.arena[node].node_type == DOMNodeType::kElement)
-            .filter(|&node| matches!(self.arena[node].class, C::HTMLButtonElement))
+            .filter(|&node| matches!(self.arena[node].class, C::HTMLButtonElement(_)))
     }
     // select_type.cc:654-715,1975-2006. Only manual assignment's existing
     // forward/reverse owner is mutated; flat traversal consumes those maps.
@@ -530,7 +530,7 @@ impl PersistentDocument {
                 }
                 if !after_first_element && self.arena[child].node_type == DOMNodeType::kElement {
                     after_first_element = true;
-                    if matches!(self.arena[child].class, C::HTMLButtonElement) {
+                    if matches!(self.arena[child].class, C::HTMLButtonElement(_)) {
                         button = Some(child);
                         continue;
                     }
@@ -637,23 +637,45 @@ impl PersistentDocument {
         }
         (None, None)
     }
+    // html_select_element.cc:938-1046. A detached subtree can still contain
+    // its own select. Notify only when the item's actual owner changes.
+    fn UpdateSelectItemOwner(&mut self, node: usize, owner: Option<usize>) {
+        let old = std::mem::replace(&mut self.arena[node].select_owner, owner);
+        if old == owner {
+            return;
+        }
+        if let Some(select) = old {
+            let removed = matches!(self.arena[node].class, C::HTMLOptionElement { .. })
+                .then_some(self.arena[node].id);
+            self.attribute_lifecycle
+                .RecordSelectListItemsChanged(self.arena[select].id, removed);
+        }
+        if let Some(select) = owner {
+            self.attribute_lifecycle
+                .RecordSelectListItemsChanged(self.arena[select].id, None);
+        }
+    }
     pub(super) fn SelectCountedElementInserted(&mut self, node: usize) {
         let input = self.arena[node].class.IsHTMLInputElement();
         let option = matches!(self.arena[node].class, C::HTMLOptionElement { .. });
-        let optgroup = matches!(self.arena[node].class, C::HTMLOptGroupElement);
-        if !input && !option && !optgroup {
+        let list_item = option
+            || matches!(
+                self.arena[node].class,
+                C::HTMLOptGroupElement | C::HTMLHRElement
+            );
+        if !input && !list_item {
             return;
         }
-        let related = if option || optgroup || self.select_source_features.filterable_select {
+        let related = if list_item || self.select_source_features.filterable_select {
             self.SelectRelatedPartsFor(node)
         } else {
             (None, None)
         };
-        if option || optgroup {
-            self.arena[node].select_owner = related.0.map(|p| p.select);
-        }
-        if optgroup {
-            return;
+        if list_item {
+            self.UpdateSelectItemOwner(node, related.0.map(|p| p.select));
+            if !option {
+                return;
+            }
         }
         if option {
             if let C::HTMLOptionElement {
@@ -716,17 +738,21 @@ impl PersistentDocument {
                 .RecordSelectMutationObserverChanged(self.arena[node].id);
         }
         let option = matches!(self.arena[node].class, C::HTMLOptionElement { .. });
-        let optgroup = matches!(self.arena[node].class, C::HTMLOptGroupElement);
-        let related = if option || optgroup || self.arena[node].select_related_parts.is_some() {
+        let list_item = option
+            || matches!(
+                self.arena[node].class,
+                C::HTMLOptGroupElement | C::HTMLHRElement
+            );
+        let related = if list_item || self.arena[node].select_related_parts.is_some() {
             self.SelectRelatedPartsFor(node)
         } else {
             (None, None)
         };
-        if option || optgroup {
-            self.arena[node].select_owner = related.0.map(|p| p.select);
-        }
-        if optgroup {
-            return;
+        if list_item {
+            self.UpdateSelectItemOwner(node, related.0.map(|p| p.select));
+            if !option {
+                return;
+            }
         }
         if let C::HTMLOptionElement {
             nearest_ancestor_datalist,

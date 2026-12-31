@@ -15,8 +15,6 @@ use dom::InteractionStateMutation;
 use interaction_scrolling::core::input::event_handler::EventHandlerScrollRouting;
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
-pub use interaction_hit_testing::resident::point_queries::ResidentFragmentSource as InteractionFragmentSource;
-
 // cpp: interaction/interaction_engine.cc:88-118
 fn ExplicitTarget(input: &InputEvent) -> Option<u64> {
     match input {
@@ -58,7 +56,10 @@ pub(crate) struct FrameUnits {
     pub(crate) event_handling: Rc<crate::event_handling_unit::FrameEventHandling>,
     pub(crate) event_dispatch: Rc<crate::event_dispatch_unit::FrameEventDispatch>,
     pub(crate) focus: crate::focus_unit::FrameFocus,
-    pub(crate) editing: Rc<crate::editing_unit::FrameEditing>,
+    pub(crate) editing: interaction_editing::LocalFrameEditing,
+    /// Lazily shared by hit nodes. The handle points weakly back to this frame.
+    pub(crate) editing_positions:
+        std::cell::OnceCell<Rc<crate::editing_unit::frame_editing_positions::FrameEditingPositions>>,
     pub(crate) default_actions: FrameDefaultActions,
     pub(crate) scrolling: FrameScrolling,
     /// The frame's handle on the engine's OutputUnit, given when it attaches.
@@ -193,65 +194,7 @@ pub struct TextInputState {
     pub selection: Range<usize>,
     pub composition: Option<Range<usize>>,
 }
-/// Document exposes only the operation and primitive command result; the
-/// descriptor, selection, compiled declarations and Editor remain private.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DocumentEditorCommandOperation {
-    Execute,
-    Supported,
-    Enabled,
-    State,
-    Indeterm,
-    Value,
-}
-#[derive(Clone, Debug)]
-pub enum DocumentEditorCommandResult {
-    Boolean(bool),
-    Text(String),
-}
-/// Script Selection's directional endpoints projected from the canonical
-/// FrameSelection.  Range ordering remains a DOM concern.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DOMSelectionSnapshot {
-    pub anchor: dom::DOMBoundaryPoint,
-    pub focus: dom::DOMBoundaryPoint,
-}
-/// HTMLInputElement/HTMLTextAreaElement selection API value
-/// (selectionStart, selectionEnd, selectionDirection), read from the text
-/// control element's own cached selection (TextControlElement).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TextControlSelectionSnapshot {
-    pub start: usize,
-    pub end: usize,
-    pub backward: bool,
-}
-/// The original Document exec scope survives a WebAPI Trusted Types callback.
-/// Its fields remain private; the embedding only checks the sink kind and
-/// supplies the already checked value to Execute.
-pub struct PreparedDocumentEditorCommand<'a> {
-    // Drop queued events before clearing the source recursion flag.
-    _events: interaction_event_dispatch::core::dom::events::scoped_event_queue::EventQueueScope<'a>,
-    _command: interaction_editing::core::editing::editor::EditorExecCommandScope,
-    dispatcher: EventDispatcher<'a, 'a>,
-    command: interaction_editing::core::editing::commands::editor_command_table::EditingCommandType,
-}
-impl crate::engine::components::IPreparedEditorCommand for PreparedDocumentEditorCommand<'_> {
-    fn IsValueInterpretedAsHtml(&self) -> bool {
-        use interaction_editing::core::editing::commands::editor_command_table::{
-            EditingCommandType as C, EditorCommandSource as S,
-        };
-        self.command == C::InsertHTML
-            && self
-                .dispatcher
-                .EditorCommandSupported(self.command, S::kDom)
-    }
-    fn Execute(
-        &self,
-        value: &str,
-    ) -> Result<bool, crate::event_dispatch_unit::dispatcher::EditorCommandError> {
-        self.dispatcher.ExecuteEditorCommandFromSource(self.command, value, interaction_editing::core::editing::commands::editor_command_table::EditorCommandSource::kDom)
-    }
-}
+pub use interaction_editing::{DOMSelectionSnapshot, TextControlSelectionSnapshot};
 /// A constructor continuation carries no DOM/Layout borrow and no navigation
 /// parameters. Page resumes it synchronously before the binding returns.
 pub enum FormDataCreation {
@@ -323,9 +266,12 @@ impl<'a> Interaction<'a> {
                 event_handling: Rc::new(crate::event_handling_unit::FrameEventHandling::new()),
                 event_dispatch: Rc::new(crate::event_dispatch_unit::FrameEventDispatch::new(clock)),
                 focus: crate::focus_unit::FrameFocus::default(),
-                editing: Rc::new(crate::editing_unit::FrameEditing::new(selections, &components)),
+                editing: interaction_editing::LocalFrameEditing::new(selections),
+                editing_positions: Default::default(),
+                default_actions: FrameDefaultActions::new(
+                    components.default_actions.as_deref().and_then(|actions| actions.TemporalInput()),
+                ),
                 components,
-                default_actions: FrameDefaultActions::new(),
                 scrolling: FrameScrolling {
                     native_wheel: Rc::new(RefCell::new(None)),
                     native_scroll: Rc::new(RefCell::new(None)),
@@ -789,15 +735,12 @@ impl<'a> Interaction<'a> {
 
     pub(crate) fn ReadTextInputState(&self, document: &InteractionDocument) -> Option<TextInputState> {
         let focused = self.units.state.borrow().focused_element?.Id();
-        if self.units.editing.selections.ActiveControl() != Some(focused) {
+        let selections = self.units.editing.Selections();
+        if selections.ActiveControl() != Some(focused) {
             return None;
         }
-        let selection = self
-            .units
-            .editing
-            .selections
-            .Get(document.borrow().GetDocument(), focused)?;
-        let composition = self.units.editing.selections.Composition(focused);
+        let selection = selections.Get(document.borrow().GetDocument(), focused)?;
+        let composition = selections.Composition(focused);
         ReadNode(document, focused, |document, _, index| {
             let traits = TextInputTraits::ForControl(document, index)?;
             let text = document.TextControlInnerEditorValueUTF16(index);
@@ -807,7 +750,7 @@ impl<'a> Interaction<'a> {
             Some(TextInputState {
                 document_token: document.Token(),
                 node_id: focused,
-                ime_sequence: self.units.editing.ime_sequence.get(),
+                ime_sequence: self.units.editing.ImeSequence(),
                 input_type: traits.input_type,
                 mode: traits.mode,
                 virtual_keyboard_manual: traits.virtual_keyboard_manual,
@@ -828,13 +771,9 @@ impl<'a> Interaction<'a> {
         let Some(focused) = self.units.state.borrow().focused_element.map(dom::Element::Id) else {
             return false;
         };
-        if self.units.editing.selections.ActiveControl() != Some(focused)
-            || self
-                .units
-                .editing
-                .selections
-                .Get(document.borrow().GetDocument(), focused)
-                .is_none()
+        let selections = self.units.editing.Selections();
+        if selections.ActiveControl() != Some(focused)
+            || selections.Get(document.borrow().GetDocument(), focused).is_none()
         {
             return false;
         }
@@ -847,8 +786,6 @@ impl<'a> Interaction<'a> {
         self.units.components.focus.as_ref()
             .is_some_and(|focus| focus.DocumentHasFocus(self, page_active, page_focused))
     }
-    /// The same retained FrameSelection that handles focus, editing and
-    /// gesture transactions. Query services borrow this identity directly.
     /// Widget-level cursor control precedes ordinary gesture dispatch.
     pub fn WillHandleCursorControlGesture(&self, event: &WebGestureEvent) -> bool {
         let Some(selection) = &self.units.components.selection else { return false };
@@ -870,11 +807,6 @@ impl<'a> Interaction<'a> {
     ) -> Option<Rc<crate::editing_unit::frame_selection::PageFrameSelection>> {
         self.units.editing.FrameSelection()
     }
-    /// ◆ EditingUnit: this frame's editing owners, which the unit registers
-    /// when the frame attaches.
-    pub(crate) fn FrameEditing(&self) -> Rc<crate::editing_unit::FrameEditing> {
-        self.units.editing.clone()
-    }
     /// InteractionEngine::AttachFrame hands the frame its OutputUnit handle.
     pub(crate) fn SetOutput(&self, output: interaction_output::OutputEmitter) {
         *self.units.output.borrow_mut() = Some(output);
@@ -885,151 +817,17 @@ impl<'a> Interaction<'a> {
     pub(crate) fn FrameEventDispatch(&self) -> Rc<crate::event_dispatch_unit::FrameEventDispatch> {
         self.units.event_dispatch.clone()
     }
-    /// Script-facing Selection reads project the retained FrameSelection's
-    /// original DOM positions (FrameSelection::GetSelectionInDomTree, as
-    /// DomSelection::type, direction and extend read it).  WebAPI receives
-    /// boundary values only; it does not retain another selection or infer
-    /// positions from wrappers.
-    pub(crate) fn DOMSelectionSnapshot(
-        &self,
-        document: &InteractionDocument,
-    ) -> Option<DOMSelectionSnapshot> {
-        let selection = self.FrameSelectionOwner()?.Current()?;
-        Self::DOMSelectionBoundaries(document, selection)
-    }
-    /// DomSelection::PrimaryRangeOrNull's endpoints (dom_selection.cc:
-    /// 587-609, 687-706): the Selection API's cached range while its
-    /// selection is current, otherwise the visible selection's
-    /// ParentAnchoredEquivalent positions. anchorNode / anchorOffset /
-    /// focusNode / focusOffset, rangeCount, isCollapsed and getRangeAt read
-    /// this range.
-    pub(crate) fn DOMSelectionRangeSnapshot(
-        &self,
-        document: &InteractionDocument,
-    ) -> Option<DOMSelectionSnapshot> {
-        let selection = self.FrameSelectionOwner()?.SelectionForDocumentRange()?;
-        Self::DOMSelectionBoundaries(document, selection)
-    }
-    fn DOMSelectionBoundaries(
-        document: &InteractionDocument,
-        selection: layout::values::DOMSelection,
-    ) -> Option<DOMSelectionSnapshot> {
-        use layout::values::EditingPositionAnchorType as A;
-        let owner = document.borrow();
-        let document = owner.GetDocument();
-        let boundary = |position: layout::values::EditingPosition| {
-            let node = document.FindNodeById(position.node_id?)?;
-            let point = match position.anchor {
-                A::OffsetInAnchor => dom::DOMBoundaryPoint {
-                    node_id: document.Node(node).Id(),
-                    offset: position.offset,
-                },
-                A::BeforeAnchor | A::AfterAnchor => {
-                    let parent = document.Node(node).Parent()?;
-                    let offset = document
-                        .Node(parent)
-                        .Children()
-                        .iter()
-                        .position(|child| *child == node)?
-                        + usize::from(position.anchor == A::AfterAnchor);
-                    dom::DOMBoundaryPoint {
-                        node_id: document.Node(parent).Id(),
-                        offset,
-                    }
-                }
-                A::AfterChildren => dom::DOMBoundaryPoint {
-                    node_id: document.Node(node).Id(),
-                    offset: document.Node(node).Children().len(),
-                },
-            };
-            document
-                .ValidateRangeBoundaryPoints(point, point)
-                .ok()
-                .map(|_| point)
-        };
-        Some(DOMSelectionSnapshot {
-            anchor: boundary(selection.anchor)?,
-            focus: boundary(selection.focus)?,
-        })
-    }
-    /// DomSelection::UpdateFrameSelection.  The Range remains DOM-owned; this
-    /// publishes its live endpoints through the translated FrameSelection
-    /// lifecycle, including typing closure, focus and selectionchange effects.
+    /// The installed engine publishes a script Range through the same
+    /// FrameSelection that handles focus and input.
     pub fn SetDOMSelectionFromRange(&self, range: Option<dom::DOMStaticRange>) -> bool {
-        self.units.components.selection.as_ref().is_some_and(|engine|engine.SetRange(self,range))
+        self.units
+            .components
+            .selection
+            .as_ref()
+            .is_some_and(|engine| engine.SetRange(self, range))
     }
 
-    pub(crate) fn NativeSetDOMSelectionFromRange(&self, range: Option<dom::DOMStaticRange>) -> bool {
-        use interaction_editing::core::editing::set_selection_options::{
-            SetSelectionBy, SetSelectionOptions,
-        };
-        use layout::values::{EditingPosition, EditingTextAffinity};
-        let Some(frame) = self.FrameSelectionOwner() else {
-            return false;
-        };
-        let selection = range.map(|range| layout::values::DOMSelection {
-            anchor: EditingPosition::new(range.start.node_id, range.start.offset),
-            focus: EditingPosition::new(range.end.node_id, range.end.offset),
-            affinity: EditingTextAffinity::Downstream,
-        });
-        frame.SetSelection(
-            selection,
-            SetSelectionOptions {
-                should_close_typing: true,
-                should_clear_typing_style: true,
-                set_selection_by: SetSelectionBy::kSystem,
-                ..Default::default()
-            },
-        );
-        // DomSelection::UpdateFrameSelection (dom_selection.cc:76-95):
-        // CacheRangeIfSelectionOfDocument after SetSelectionDeprecated, so
-        // the Selection API reads back the range it set, not its visible
-        // canonicalization.
-        frame.CacheRangeOfDocument();
-        true
-    }
-    /// DomSelection::toString uses the same resident text iterator as copy and
-    /// editing commands, rather than walking a JavaScript-side Range model.
-    pub(crate) fn DOMSelectionText(&self) -> Vec<u16> {
-        use crate::editing_unit::frame_selection::{CompositionTextQuery as Q, CompositionTextResult as R};
-        let Some(frame) = self.FrameSelectionOwner() else {
-            return Vec::new();
-        };
-        let Some(selection) = frame.Current() else {
-            return Vec::new();
-        };
-        match frame.CompositionText(Q::SelectedTextForClipboard {
-            selection,
-            include_image_alt_text: false,
-        }) {
-            Some(R::Text(text)) => text,
-            _ => Vec::new(),
-        }
-    }
-    /// TextControlElement::selectionStart/selectionEnd/selectionDirection.
-    /// This reads the element's cached selection (text_control_element.h
-    /// cached_selection_start_/end_/direction_) and never reconstructs a range
-    /// from script or focus state.
-    pub(crate) fn TextControlSelectionSnapshot(
-        &self,
-        document: &InteractionDocument,
-        id: u64,
-    ) -> Option<TextControlSelectionSnapshot> {
-        if !crate::editing_unit::editing_owners::IsTextControl(document, id) {
-            return None;
-        }
-        let selection = self.units.Editor().SelectionFor(document, id);
-        Some(TextControlSelectionSnapshot {
-            start: selection.Start(),
-            end: selection.End(),
-            backward: selection.IsBackward(),
-        })
-    }
-    /// TextControlElement::setSelectionRangeForBinding
-    /// (text_control_element.cc:485-496), the script selection members'
-    /// door: SetSelectionRange, then ScheduleSelectEvent when the cached
-    /// selection changed. UTF-16 clamping and the focused-versus-cached
-    /// ownership split are applied inside Interaction.
+    /// TextControlElement::setSelectionRangeForBinding (text_control_element.cc:485-496).
     pub fn SetTextControlSelectionRange(
         &self,
         document: &InteractionDocument,
@@ -1038,53 +836,16 @@ impl<'a> Interaction<'a> {
         end: usize,
         backward: bool,
     ) -> bool {
-        self.units.components.selection.as_ref().is_some_and(|engine|engine.SetControlRange(self,document,id, TextControlSelectionSnapshot {start,end,backward}))
-    }
-
-    pub(crate) fn NativeSetTextControlSelectionRange(
-        &self,
-        document: &InteractionDocument,
-        id: u64,
-        start: usize,
-        end: usize,
-        backward: bool,
-    ) -> bool {
-        let focused = self.units.state.borrow().focused_element.map(dom::Element::Id) == Some(id);
-        if !self
-            .units.Editor()
-            .SetSelectionRangeForBinding(document, id, start, end, backward, focused)
-        {
-            return false;
-        }
-        if !focused {
-            return true;
-        }
-        let selection = self.units.Editor().SelectionFor(document, id);
-        let endpoints = ReadNode(document, id, |document, _, control| {
-            document
-                .TextControlInnerEditorPosition(control, selection.anchor)
-                .zip(document.TextControlInnerEditorPosition(control, selection.focus))
-        })
-        .flatten();
-        let Some((anchor, focus)) = endpoints else {
-            return false;
-        };
-        let Some(frame) = self.FrameSelectionOwner() else {
-            return false;
-        };
-        frame.SetSelection(
-            Some(layout::values::DOMSelection {
-                anchor: layout::values::EditingPosition::new(anchor.node_id, anchor.offset),
-                focus: layout::values::EditingPosition::new(focus.node_id, focus.offset),
-                affinity: layout::values::EditingTextAffinity::Downstream,
-            }),
-            interaction_editing::core::editing::set_selection_options::SetSelectionOptions {
-                should_close_typing: true,
-                do_not_set_focus: true,
-                ..Default::default()
+        self.units.SetControlRange(
+            document,
+            id,
+            TextControlSelectionSnapshot {
+                start,
+                end,
+                backward,
             },
-        );
-        true
+            interaction_editing::ControlSelectionSource::Binding,
+        )
     }
     pub(crate) fn SourceInputOwners(&self) -> &crate::event_handling_unit::source_input_managers::ResidentCursorOwners {
         &self.units.event_handling.source_input
@@ -1191,110 +952,6 @@ impl<'a> Interaction<'a> {
     }
     pub(crate) fn State(&self) -> InteractionState {
         *self.units.state.borrow()
-    }
-    /// Document command entry shares the retained Editor and synchronous
-    /// listener scope with native key/menu commands.
-    pub fn DocumentEditorCommand(
-        &self,
-        document: &InteractionDocument,
-        operation: DocumentEditorCommandOperation,
-        name: &str,
-        value: &str,
-    ) -> Result<DocumentEditorCommandResult, crate::event_dispatch_unit::dispatcher::EditorCommandError> {
-        match &self.units.components.editing {
-            Some(engine) => engine.Command(self,document,operation,name,value),
-            None => Ok(crate::engine::components::unavailable_command(operation)),
-        }
-    }
-
-    pub(crate) fn NativeDocumentEditorCommand(
-        &self,
-        document: &InteractionDocument,
-        operation: DocumentEditorCommandOperation,
-        name: &str,
-        value: &str,
-    ) -> Result<DocumentEditorCommandResult, crate::event_dispatch_unit::dispatcher::EditorCommandError> {
-        use interaction_editing::core::editing::commands::editor_command_table::{
-            EditingCommandType, EditingTriState, EditorCommandSource,
-        };
-        let command = EditingCommandType::FromCommandName(&name.encode_utf16().collect::<Vec<_>>());
-        let dispatcher = self.Dispatcher(document, None);
-        if !dispatcher.frame_selection.as_ref().is_some_and(|s| s.IsAvailable()) {
-            return Ok(if operation == DocumentEditorCommandOperation::Value {
-                DocumentEditorCommandResult::Text(String::new())
-            } else {
-                DocumentEditorCommandResult::Boolean(false)
-            });
-        }
-        let source = EditorCommandSource::kDom;
-        use DocumentEditorCommandOperation::*;
-        Ok(match operation {
-            Execute => {
-                let Some(prepared) = self.PrepareDocumentEditorCommand(document, name)? else {
-                    return Ok(DocumentEditorCommandResult::Boolean(false));
-                };
-                DocumentEditorCommandResult::Boolean(prepared.Execute(value)?)
-            }
-            Supported => DocumentEditorCommandResult::Boolean(
-                dispatcher.EditorCommandSupported(command, source),
-            ),
-            Enabled => DocumentEditorCommandResult::Boolean(
-                dispatcher.EditorCommandEnabled(command, source)?,
-            ),
-            State => DocumentEditorCommandResult::Boolean(
-                dispatcher.EditorCommandState(command, source)? == EditingTriState::kTrue,
-            ),
-            Indeterm => DocumentEditorCommandResult::Boolean(
-                dispatcher.EditorCommandState(command, source)? == EditingTriState::kMixed,
-            ),
-            Value => {
-                DocumentEditorCommandResult::Text(dispatcher.EditorCommandValue(command, source)?)
-            }
-        })
-    }
-    pub fn PrepareDocumentEditorCommand(
-        &self,
-        document: &InteractionDocument,
-        name: &str,
-    ) -> Result<
-        Option<Box<dyn crate::engine::components::IPreparedEditorCommand + 'a>>,
-        crate::event_dispatch_unit::dispatcher::EditorCommandError,
-    > {
-        match &self.units.components.editing {
-            Some(engine) => engine.PrepareCommand(self,document,name),
-            None => Ok(None),
-        }
-    }
-
-    pub(crate) fn NativePrepareDocumentEditorCommand(
-        &self,
-        document: &InteractionDocument,
-        name: &str,
-    ) -> Result<
-        Option<PreparedDocumentEditorCommand<'a>>,
-        crate::event_dispatch_unit::dispatcher::EditorCommandError,
-    > {
-        use interaction_editing::core::editing::commands::editor_command_table::EditingCommandType;
-        let dispatcher = self.Dispatcher(document, None);
-        if !dispatcher.frame_selection.as_ref().is_some_and(|s| s.IsAvailable()) {
-            return Ok(None);
-        }
-        let Some(scope) = dispatcher
-            .EditingOwners()
-            .ime_typing
-            .editor
-            .TryExecCommandScope()
-        else {
-            return Ok(None);
-        };
-        let events = dispatcher.EditorCommandEventQueueScope();
-        dispatcher.TidyUpHtmlStructure()?;
-        Ok(Some(PreparedDocumentEditorCommand {
-            _events: events,
-            _command: scope,
-            dispatcher,
-            command: EditingCommandType::FromCommandName(&name.encode_utf16().collect::<Vec<_>>()),
-        }))
     }
     pub(crate) fn Dispatcher<'frame>(
         &self,
@@ -1420,18 +1077,6 @@ impl<'a> Interaction<'a> {
     ) -> Rc<crate::event_dispatch_unit::dom_event::DomEventTargets> {
         self.units.event_dispatch.DispatchState(document).Targets()
     }
-    /// Constructs the no-submitter source entry list and synchronously emits
-    /// formdata with the same native data owner. Missing layout/payload facts
-    /// are explicit admission results; submission scheduling remains separate.
-    pub(crate) fn RunPopupTask(
-        &self,
-        document: &InteractionDocument,
-        task: interaction_default::default_actions_unit::popup_lifecycle::PopupTask,
-    ) -> Result<(), interaction_default::default_actions_unit::popup_lifecycle::PointerDomError> {
-        self.Dispatcher(document, None).PopupLifecycle().RunPopupTask(
-            task,
-        )
-    }
     /// LocalFrameView::ScrollableAreas, read from the frame's view
     /// (ScrollingUnit's `FrameViewScrollableAreas`), installed for every
     /// frame's view.
@@ -1451,9 +1096,6 @@ impl<'a> Interaction<'a> {
     }
     /// The frame's identity and FrameHost (LocalFrame / LocalFrameView).
     pub(crate) fn SetFrameHost(&self, host: crate::frame_host::FrameHostBinding) {
-        // LocalFrame::View() for the frame's editing owners (the positions a
-        // hit node hands on).
-        self.units.editing.BindFrameHost(host.clone());
         *self.units.frame_host.borrow_mut() = Some(host);
         // Every LocalFrameView owns its scrollable_areas_
         // (local_frame_view.h), and GestureManager::HandleGestureTapDown
@@ -1463,7 +1105,6 @@ impl<'a> Interaction<'a> {
     }
     /// The frame's ChromeClient, LocalFrameClient and FrameScheduler.
     pub(crate) fn SetFrameClients(&self, clients: crate::frame_host::FrameClients) {
-        self.units.editing.BindChromeClient(clients.chrome.clone());
         *self.units.frame_clients.borrow_mut() = Some(clients);
     }
     /// The frame's identity and FrameHost, once bound. Units read a view
@@ -1477,80 +1118,18 @@ impl<'a> Interaction<'a> {
     pub(crate) fn FrameClients(&self) -> Option<crate::frame_host::FrameClients> {
         self.units.frame_clients.borrow().clone()
     }
-    pub(crate) fn DirectoryFilesChosen(
-        &self,
-        document: &InteractionDocument,
-        node: u64,
-        files: Result<Vec<std::sync::Arc<fileapi::File>>, fileapi::NativeFileError>,
-    ) {
-        let _emit_state = self.ExitGuard();
-        crate::event_handling_unit::file_input_drop::DirectoryFilesChosen(
-            &self.Dispatcher(document, None),
-            node,
-            files,
-        );
-    }
-    /// FileChooser::DidChooseFiles → FileInputType::FilesChosen /
-    /// FileChooserCanceled (file_chooser.cc:113-124, file_input_type.cc:
-    /// 480-516) for the file input `input`.
-    pub(crate) fn FilesChosen(
-        &self,
-        document: &InteractionDocument,
-        input: u64,
-        result: Option<crate::embedder::file_chooser::FileChooserResult>,
-        reader: Option<&std::sync::Arc<dyn fileapi::NativeFileReader>>,
-        connected_chooser: bool,
-    ) {
-        let _emit_state = self.ExitGuard();
-        crate::event_handling_unit::file_input_drop::FilesChosen(
-            &self.Dispatcher(document, None),
-            input,
-            result,
-            reader,
-            connected_chooser,
-        );
-    }
-    /// The browser's ColorChooser reply for the color input `input`:
-    /// ColorChooserUIController::DidChooseColor → ColorInputType::
-    /// DidChooseColor, or EndChooser → ColorInputType::DidEndChooser
-    /// (color_chooser_ui_controller.cc:74-89, color_input_type.cc:341-358).
-    pub(crate) fn ColorChooserReply(
-        &self,
-        document: &InteractionDocument,
-        input: u64,
-        reply: crate::embedder::color_chooser::ColorChooserReply,
-    ) {
-        use crate::embedder::color_chooser::ColorChooserReply;
-        use interaction_default::core::html::forms::color_input_type;
-        let _emit_state = self.ExitGuard();
-        let dispatcher = self.Dispatcher(document, None);
-        let context = dispatcher.Context();
-        let element =
-            interaction_default::core::html::forms::html_input_element::HTMLInputElement::new(
-                context, input,
-            );
-        match reply {
-            ColorChooserReply::DidChooseColor(color) => {
-                color_input_type::DidChooseColor(&element, color)
-            }
-            ColorChooserReply::DidEndChooser => color_input_type::DidEndChooser(&element),
-        }
-    }
-    /// HTMLInputElement::showPicker's last steps (html_input_element.cc:
-    /// 2661-2663) once the bindings checked mutability and the transient
-    /// activation: LocalFrame::ConsumeTransientUserActivation, then
-    /// input_type_view_->OpenPopupView() of the input `input`.
+    /// HTMLInputElement::showPicker (html_input_element.cc:2661-2663).
+    /// The binding has validated mutability and activation. Consume the
+    /// activation once, even when no input view is installed.
     pub fn ShowPicker(&self, document: &InteractionDocument, input: u64) {
-        use interaction_default::core::html::forms::input_type_view::InputTypeView as _;
+        use crate::engine::components::DispatchContext;
+        use interaction_default::default_actions_unit::DefaultActionsHost as _;
         let _emit_state = self.ExitGuard();
         let dispatcher = self.Dispatcher(document, None);
-        let context = dispatcher.Context();
-        context.host.ConsumeTransientUserActivation();
-        let element =
-            interaction_default::core::html::forms::html_input_element::HTMLInputElement::new(
-                context, input,
-            );
-        element.CreateInputTypeView().OpenPopupView();
+        dispatcher.ConsumeTransientUserActivation();
+        if let Some(actions) = &self.units.components.default_actions {
+            actions.ShowPicker(&DispatchContext(&dispatcher), input);
+        }
     }
     pub(crate) fn DragCaretSelection(&self) -> Option<layout::values::DOMSelection> {
         // DragController's drag caret, while it is connected (drag_caret.cc).
@@ -1560,6 +1139,9 @@ impl<'a> Interaction<'a> {
         }
         caret.Selection()
     }
+    fn PopupEngine(&self) -> Option<&dyn interaction_default::IPopupEngine> {
+        self.units.components.default_actions.as_deref()?.Popup()
+    }
     pub fn CreateScriptCloseWatcher(
         &self,
         document: &InteractionDocument,
@@ -1567,10 +1149,12 @@ impl<'a> Interaction<'a> {
         target: Rc<interaction_event_dispatch::core::dom::events::event_target::EventTarget>,
         aborted: bool,
     ) -> Result<
-        Rc<interaction_default::core::html::closewatcher::close_watcher::NativeCloseWatcher>,
-        interaction_default::default_actions_unit::popup_lifecycle::PointerDomError,
+        Rc<interaction_default::popup::NativeCloseWatcher>,
+        interaction_default::popup::PointerDomError,
     > {
-        self.Dispatcher(document, None).PopupLifecycle().CreateScriptCloseWatcher(
+        let popup = self.PopupEngine().ok_or(interaction_default::popup::PointerDomError::MissingLifecycleService)?;
+        popup.CreateScriptCloseWatcher(
+            &self.Dispatcher(document, None).PopupContext(),
             host_id,
             target,
             aborted,
@@ -1581,8 +1165,10 @@ impl<'a> Interaction<'a> {
         document: &InteractionDocument,
         watcher: dom_values::popup_types::CloseWatcherId,
         request: bool,
-    ) -> Result<(), interaction_default::default_actions_unit::popup_lifecycle::PointerDomError> {
-        self.Dispatcher(document, None).PopupLifecycle().InvokeScriptCloseWatcher(
+    ) -> Result<(), interaction_default::popup::PointerDomError> {
+        let popup = self.PopupEngine().ok_or(interaction_default::popup::PointerDomError::MissingLifecycleService)?;
+        popup.InvokeScriptCloseWatcher(
+            &self.Dispatcher(document, None).PopupContext(),
             watcher,
             request,
         )
@@ -1592,73 +1178,35 @@ impl<'a> Interaction<'a> {
         document: &InteractionDocument,
         watcher: dom_values::popup_types::CloseWatcherId,
     ) {
-        self.Dispatcher(document, None).PopupLifecycle().DestroyScriptCloseWatcher(
-            watcher,
-        );
-    }
-    pub(crate) fn SignalCloseWatchers(
-        &self,
-        document: &InteractionDocument,
-    ) -> Result<(), interaction_default::default_actions_unit::popup_lifecycle::PointerDomError> {
-        self.Dispatcher(document, None).PopupLifecycle().SignalCloseWatchers()
+        if let Some(popup) = self.PopupEngine() {
+            popup.DestroyScriptCloseWatcher(&self.Dispatcher(document, None).PopupContext(), watcher);
+        }
     }
 
     pub fn ApplyPopupMutation(
         &self,
         document: &InteractionDocument,
         mutation: &dom::dom_mutation::DOMMutation,
-    ) -> Result<bool, interaction_default::default_actions_unit::popup_lifecycle::PointerDomError> {
+    ) -> Result<bool, interaction_default::popup::PointerDomError> {
         self.units.components.default_actions.as_ref().map_or(Ok(false), |actions| actions.ApplyPopup(self, document, mutation))
     }
 
     pub fn DrainPopupLifecycle(
         &self,
         document: &InteractionDocument,
-    ) -> Result<(), interaction_default::default_actions_unit::popup_lifecycle::PointerDomError> {
+    ) -> Result<(), interaction_default::popup::PointerDomError> {
         self.units.components.default_actions.as_ref().map_or(Ok(()), |actions| actions.DrainPopups(self, document))
     }
 
     /// The default-action engine owns form history. A document without that
     /// service has no controller to register with the DOM.
-    pub fn InstallFormController(&self, document: &InteractionDocument) -> Option<Rc<crate::embedder::forms::PageFormController>>
+    pub fn InstallFormController(&self, document: &InteractionDocument) -> Option<Rc<dyn crate::embedder::forms::IFormHistoryController>>
     where 'a: 'static {
         self.units.components.default_actions.as_ref()?.InstallFormController(self, document)
     }
 
-    pub(crate) fn SaveFormControlState(
-        &self,
-        document: &InteractionDocument,
-        node: u64,
-    ) -> Vec<Rc<[u16]>> {
-        let dispatcher = self.Dispatcher(document, None);
-        let result = crate::default_actions_unit::input_type::SaveFormControlState(&dispatcher.Context(), node);
-        result
-    }
-    pub(crate) fn RestoreFormControlState(
-        &self,
-        document: &InteractionDocument,
-        node: u64,
-        state: &[Rc<[u16]>],
-        reader: Option<std::sync::Arc<dyn fileapi::NativeFileReader>>,
-    ) -> Result<(), navigation_history::FormStateRestoreError> {
-        let dispatcher = self.Dispatcher(document, None);
-        let result = crate::default_actions_unit::input_type::RestoreFormControlState(
-            &dispatcher.Context(),
-            node,
-            state,
-            reader,
-        );
-        result
-    }
-    pub(crate) fn BeginFormStateEventQueueScope(
-        &self,
-        document: &InteractionDocument,
-    ) -> interaction_event_dispatch::core::dom::events::scoped_event_queue::EventQueueScope<'a> {
-        self.Dispatcher(document, None).FormStateEventQueueScope()
-    }
-
     pub fn DocumentAutofocusDelegate(&self, document: &InteractionDocument) -> Option<u64> {
-        self.Dispatcher(document, None).PopupLifecycle().DocumentAutofocusDelegate()
+        self.Dispatcher(document, None).PopupContext().DocumentAutofocusDelegate()
     }
     /// Starts FormData(form, submitter) with the current call's native
     /// listener scope. Lifecycle continuation is a value returned to Page;
@@ -1794,15 +1342,13 @@ impl<'a> Interaction<'a> {
         Rc<interaction_event_dispatch::core::fileapi::form_data_object::FormDataObject>,
         interaction_event_dispatch::core::fileapi::form_data_object::FormDataConstructionError,
     > {
-        let entries = self
-            .Dispatcher(document, None)
-            .FinishEntryList(pending)
-            .map_err(crate::input_type::FormDataConstructionErrorFor)?;
-        Ok(
-            interaction_event_dispatch::core::fileapi::form_data_object::FormDataObject::new(
-                Rc::unwrap_or_clone(entries),
-            ),
-        )
+        let data = crate::input_type::DispatchEntryList(
+            &self.Dispatcher(document, None).Context(),
+            pending,
+        ).map_err(crate::input_type::FormDataConstructionErrorFor)?;
+        Ok(interaction_event_dispatch::core::fileapi::form_data_object::FormDataObject::new(
+            data.IntoData(),
+        ))
     }
     pub fn ConstructFormEntryList(
         &self,
@@ -1813,8 +1359,32 @@ impl<'a> Interaction<'a> {
         Option<Rc<interaction_event_dispatch::core::fileapi::form_data_object::FormDataObject>>,
         crate::input_type::FormDataAdmission,
     > {
-        self.Dispatcher(document, None)
-            .ConstructFormEntryList(form, encoding)
+        use crate::input_type::{
+            DispatchEntryList, FormDataAdmission, PrepareFormEntryListResult, PrepareNavigationEntries,
+        };
+        // POST navigation exposes the original formdata object. As with
+        // FormData::Create, a textarea can require a fresh layout first.
+        let prepare = PrepareNavigationEntries(
+            &self.Dispatcher(document, None).Context(),
+            form,
+            encoding,
+        );
+        let prepared = match prepare {
+            Ok(Some(PrepareFormEntryListResult::NeedsLifecycle(token))) => {
+                self.ResumeEntryListAfterLifecycle(document, token)
+            }
+            result => result,
+        };
+        let result = prepared.and_then(|entries| match entries {
+            Some(PrepareFormEntryListResult::Ready(pending)) => {
+                DispatchEntryList(&self.Dispatcher(document, None).Context(), pending).map(Some)
+            }
+            _ => Ok(None),
+        });
+        match result {
+            Err(FormDataAdmission::Unavailable | FormDataAdmission::StaleSubmission { .. }) => Ok(None),
+            other => other,
+        }
     }
     /// Resume only entry construction against the embedding's current
     /// resident output. The returned owner contains no fragment lifetime.
@@ -1918,13 +1488,15 @@ impl<'a> Interaction<'a> {
         node: u64,
         report: bool,
     ) -> Result<bool, crate::default_actions_unit::form_validation::ValidationRequired> {
-        let dispatcher = self.Dispatcher(document, None);
-        let context = dispatcher.Context();
-        if ReadNode(document, node, |_, n, _| n.IsHTMLElement("form")).unwrap_or(false) {
-            crate::default_actions_unit::form_validation::CheckFormValidity(&context, node, report)
+        use interaction_default::form_validation::ValidationTarget;
+        let target = if ReadNode(document, node, |_, n, _| n.IsHTMLElement("form")).unwrap_or(false) {
+            ValidationTarget::Form(node)
         } else {
-            crate::default_actions_unit::form_validation::CheckControlValidity(&context, node, report)
-        }
+            ValidationTarget::Control(node)
+        };
+        crate::default_actions_unit::form_validation::CheckValidity(
+            &self.Dispatcher(document, None).Context(), target, report,
+        )
     }
     /// LocalDOMWindow::stop enters the current frame (local_dom_window.cc:1512-1517).
     pub fn StopLoading(&self, document: &InteractionDocument) {
@@ -1937,6 +1509,9 @@ impl<'a> Interaction<'a> {
     pub fn DispatchReadyStateChanged(&self, document: &InteractionDocument) {
         use interaction_default::default_actions_unit::DefaultActionsHost;
         self.Dispatcher(document, None).DispatchReadyStateChanged();
+    }
+    pub fn ResetForm(&self, document: &InteractionDocument, form: u64) {
+        crate::input_type::ResetForm(form, &self.Dispatcher(document, None).Context());
     }
     pub fn SubmitForm(
         &self,
@@ -2170,18 +1745,24 @@ impl<'a> Interaction<'a> {
         document: &InteractionDocument,
     ) -> interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult
     {
-        self.units.components.events.Dispatch(self, event, target, document)
-    }
-
-    pub(crate) fn DispatchBindingEvent(
-        &self,
-        event: interaction_event_dispatch::core::dom::events::event::EventRef,
-        target: u64,
-        document: &InteractionDocument,
-    ) -> interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult
-    {
         let _emit_state = self.ExitGuard();
         self.Dispatcher(document, None).DispatchNative(target, event)
+    }
+}
+
+impl crate::engine::components::DispatchContext<'_, '_, '_> {
+    /// Reenter the same frame using the current script and listener scope.
+    /// The engine only needs a frame handle when it issues a nested mutation.
+    pub fn Apply(
+        &self,
+        mutation: crate::mutation::InteractionMutation<'_>,
+    ) -> Result<InteractionResult, crate::output::InteractionError> {
+        let frame = Interaction {
+            units: self.0.units.clone(),
+            script_invocation: self.0.turn.script_invocation,
+            listeners: self.0.turn.listeners.clone(),
+        };
+        frame.Apply(mutation, crate::mutation::TurnScope::Document(self.Document()))
     }
 }
 
@@ -2309,7 +1890,7 @@ impl interaction_default::core::html::html_anchor_element::AnchorFrame for Frame
                 handle,
             }));
     }
-    fn Client(&self) -> Rc<dyn interaction_default::core::frame::local_frame_client::LocalFrameClient> {
+    fn Client(&self) -> Rc<dyn interaction_default::IAnchorNavigationClient> {
         self.client.clone()
     }
 }

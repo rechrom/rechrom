@@ -264,30 +264,7 @@ impl FrameNavigationClient {
     }
 }
 
-impl interaction::embedder::frame::doors::LocalFrameClient for FrameNavigationClient {
-    /// LocalFrame::Navigate(request, kStandard) of this frame: the request's
-    /// `_self` target resolves to this frame.
-    fn Navigate(&self, request: Rc<FrameLoadRequest>, policy: NavigationPolicy) {
-        request.navigation_policy.set(policy);
-        match self.FindOrCreateFrameForNavigation(&request, "_self") {
-            AnchorNavigationLookup::Ready(target) => target.NavigateStandard(request),
-            AnchorNavigationLookup::Pending(pending) => pending.Resume(Box::new(
-                move |target: Option<Rc<dyn AnchorNavigationTarget>>| {
-                    if let Some(target) = target {
-                        target.NavigateStandard(request);
-                    }
-                },
-            )),
-            AnchorNavigationLookup::Denied => {}
-        }
-    }
-    /// DragController::PerformDrag's navigation of the local root
-    /// (drag_controller.cc: FrameLoadRequest with no origin window).
-    fn NavigateDroppedURL(&self, url: &str, foreground: bool, user_activation: bool) {
-        if let Some(frame) = self.Frame() {
-            frame.NavigateDroppedURL(url, foreground, user_activation);
-        }
-    }
+impl IAnchorNavigationClient for FrameNavigationClient {
     fn FindOrCreateFrameForNavigation(
         &self,
         request: &Rc<FrameLoadRequest>,
@@ -409,6 +386,35 @@ impl interaction::embedder::frame::doors::LocalFrameClient for FrameNavigationCl
             .Api()
             .InformAboutCanceledNavigationDropped(invocation);
     }
+    fn InitiatorStateToken(&self) -> [u64; 2] {
+        self.DocumentLoader().InitiatorStateToken()
+    }
+}
+
+impl interaction::embedder::frame::doors::LocalFrameClient for FrameNavigationClient {
+    /// LocalFrame::Navigate(request, kStandard) of this frame: the request's
+    /// `_self` target resolves to this frame.
+    fn Navigate(&self, request: Rc<FrameLoadRequest>, policy: NavigationPolicy) {
+        request.navigation_policy.set(policy);
+        match self.FindOrCreateFrameForNavigation(&request, "_self") {
+            AnchorNavigationLookup::Ready(target) => target.NavigateStandard(request),
+            AnchorNavigationLookup::Pending(pending) => pending.Resume(Box::new(
+                move |target: Option<Rc<dyn AnchorNavigationTarget>>| {
+                    if let Some(target) = target {
+                        target.NavigateStandard(request);
+                    }
+                },
+            )),
+            AnchorNavigationLookup::Denied => {}
+        }
+    }
+    /// DragController::PerformDrag's navigation of the local root
+    /// (drag_controller.cc: FrameLoadRequest with no origin window).
+    fn NavigateDroppedURL(&self, url: &str, foreground: bool, user_activation: bool) {
+        if let Some(frame) = self.Frame() {
+            frame.NavigateDroppedURL(url, foreground, user_activation);
+        }
+    }
     fn StopAllLoaders(&self, events: &dyn interaction::embedder::navigation::DefaultActionsHost) {
         if let Some(frame) = self.Frame() {
             frame.StopAllLoaders(Some(events));
@@ -425,9 +431,6 @@ impl interaction::embedder::frame::doors::LocalFrameClient for FrameNavigationCl
             return false;
         };
         frame.PrepareFormNavigation(target, events)
-    }
-    fn InitiatorStateToken(&self) -> [u64; 2] {
-        self.DocumentLoader().InitiatorStateToken()
     }
     /// ExecutionContext::GetReferrerPolicy: the DocumentLoader's current
     /// history item policy.

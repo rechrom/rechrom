@@ -55,10 +55,7 @@ pub enum ChromeEffect {
         document: u128,
         select: u64,
     },
-    /// An AXObjectCache notification of a form control (AXObjectCache::
-    /// HandleValueChanged, ListboxActiveIndexChanged, HandleTextChanged,
-    /// HandleUpdateActiveMenuOption). Emitted only when the Document has an
-    /// existing AXObjectCache.
+    /// Editing and form notifications for an existing AXObjectCache.
     ControlAccessibility {
         document: u128,
         notification: ControlAccessibilityNotification,
@@ -125,13 +122,33 @@ pub enum ChromeEffect {
     },
 }
 
-/// The AXObjectCache notifications a form control's default actions emit.
+/// AXObjectCache notifications from FrameSelection, Editor and form controls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ControlAccessibilityNotification {
-    ControlValueChanged { control: u64 },
-    ListboxActiveIndexChanged { select: u64 },
-    TextChanged { select: u64 },
-    ActiveMenuOptionChanged { select: u64, previous: Option<u64> },
+    SelectionChanged {
+        anchor: u64,
+    },
+    EditableTextContentChanged {
+        anchor: Option<u64>,
+    },
+    /// Each boundary is a live container node ID and DOM offset.
+    TextFieldDeletion {
+        anchor: (u64, usize),
+        focus: (u64, usize),
+    },
+    ControlValueChanged {
+        control: u64,
+    },
+    ListboxActiveIndexChanged {
+        select: u64,
+    },
+    TextChanged {
+        select: u64,
+    },
+    ActiveMenuOptionChanged {
+        select: u64,
+        previous: Option<u64>,
+    },
 }
 
 /// What MouseDidMoveOverElement reads from its HitTestLocation and

@@ -271,7 +271,7 @@ impl LocalFrame {
                         .Bind(interaction::mutation::InteractionBinding::KillRing(ring));
                 }
                 if let (Some(reader), Some(controller)) = (file_reader, interaction.FormController()) {
-                    controller.SetFileReader(reader);
+                    controller.SetNativeFileReader(reader);
                 }
             })),
             // LocalDOMWindow::InstallNewDocument: the Document's element

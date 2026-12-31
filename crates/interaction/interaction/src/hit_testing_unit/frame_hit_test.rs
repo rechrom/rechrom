@@ -1,67 +1,18 @@
-//! LayoutView::HitTest's prepared resident query built from one borrowed
-//! [`FrameView`]: the generalisation of the embedder's former per-frame
-//! `QueryFrame` assembly. The view lends the Document, the LayoutView's
-//! resident output and fragments, the Page's PaintLayers, the platform path
-//! services and the frame tree (for LayoutEmbeddedContent's child frames);
-//! the query lives only inside the caller's closure.
+//! FrameHost lifecycle and input policy for pointer queries.
+//! The resident hit-test traversal is shared with FrameSelection.
+
 use super::pointer_hit_test::{
-    FramePointerFrame, InteractionTextSettings, PointerGeometryError, PointerHit,
-    PreparedPointerHitTest,
+    InteractionTextSettings, PointerGeometryError, PointerHit, PointerHitResult,
 };
 use crate::frame_host::FrameHostBinding;
-use foundation::{LayoutUnit, PhysicalSize, TouchAction};
+use foundation::{LayoutUnit, PhysicalOffset, PhysicalSize, TouchAction};
 use interaction_hit_testing::core::layout::hit_test_location::HitTestLocation;
 use interaction_hit_testing::core::layout::hit_test_result::HitTestNode;
-use interaction_hit_testing::core::page::touch_adjustment::{self, TouchAdjustmentCandidateType};
-use interaction_hit_testing::frame::{
-    FrameTreeChildFrames, FrameView, FrameViewError, LifecycleTarget,
-};
-use layout::result::PaintFragmentCursor;
+use interaction_hit_testing::core::page::touch_adjustment::TouchAdjustmentCandidateType;
+use interaction_hit_testing::frame::LifecycleTarget;
+use interaction_hit_testing::prepared::{PreparedHitTest, WithPreparedHitTest};
+use interaction_hit_testing::HitTestEngines;
 use std::rc::Rc;
-
-/// LayoutView::HitTest over `view`'s resident owners (the caller ran the
-/// `LifecycleTarget::PrePaintClean` barrier first, outside the view).
-/// `text_settings` are the Page's Settings::GetEditingBehaviorType and UI
-/// locale (touch adjustment's context-menu candidates read them).
-pub fn WithPreparedHitTest<T>(
-    view: &FrameView<'_>,
-    text_settings: Option<&InteractionTextSettings>,
-    read: impl FnOnce(&PreparedPointerHitTest<'_>) -> T,
-) -> Result<T, PointerGeometryError> {
-    let output = view.LayoutOutput().ok_or(PointerGeometryError::NoLayout)?;
-    let retained = view.LayoutResult().ok_or(PointerGeometryError::NoLayout)?;
-    // LayoutSVGShape::NodeAtPoint reads the SVG paint servers and filter
-    // resources of the resident tree (SVGResources::GetClient); hold the
-    // resource-tree lease for the whole query, as Paint does.
-    let _svg_resources = view.layout.Pointer().SVGResourceQueryScope();
-    let fragments = PaintFragmentCursor::TryFromHandle(retained.Handle())
-        .ok_or(PointerGeometryError::NoLayout)?;
-    let child_frames = FrameTreeChildFrames { tree: view.tree };
-    let query = PreparedPointerHitTest {
-        document: view.document,
-        frame_size: view.view.physical_size,
-        layout: output,
-        fragments,
-        paint: view.paint,
-        paths: view.paths,
-        child_frames: &child_frames,
-        viewport: view,
-        text_settings,
-        native_paths: view.native_paths.clone(),
-        editing_positions: view.editing_positions.clone(),
-    };
-    Ok(read(&query))
-}
-
-/// A FrameHost failure as the pointer geometry reports it.
-fn GeometryError(error: FrameViewError) -> PointerGeometryError {
-    match error {
-        FrameViewError::Detached => PointerGeometryError::Detached,
-        FrameViewError::Busy | FrameViewError::NoLayout | FrameViewError::Lifecycle => {
-            PointerGeometryError::NoLayout
-        }
-    }
-}
 
 /// LocalFrameView's hit-test entry points as EventHandler's managers and the
 /// selection reach them (event_handler.cc HitTestResultAtLocation,
@@ -71,6 +22,7 @@ fn GeometryError(error: FrameViewError) -> PointerGeometryError {
 /// before dispatch can reenter script or layout.
 #[derive(Clone)]
 pub struct FramePointerGeometry {
+    traversal: Option<Rc<HitTestEngines>>,
     /// The frame and its tree's FrameHost.
     pub host: FrameHostBinding,
     /// Settings::GetEditingBehaviorType and the UI locale (ChromeClient),
@@ -80,26 +32,42 @@ pub struct FramePointerGeometry {
 
 #[allow(non_snake_case)]
 impl FramePointerGeometry {
-    pub fn new(host: FrameHostBinding, text_settings: Option<InteractionTextSettings>) -> Self {
+    pub fn new(
+        host: FrameHostBinding,
+        text_settings: Option<InteractionTextSettings>,
+        traversal: Option<Rc<HitTestEngines>>,
+    ) -> Self {
         Self {
+            traversal,
             host,
             text_settings,
         }
+    }
+    /// EventHandler retains a LocalFrame while its host and traversal
+    /// still belong to the same binding.
+    pub(crate) fn SameBinding(&self, other: &Self) -> bool {
+        self.host.frame == other.host.frame
+            && Rc::ptr_eq(&self.host.host, &other.host.host)
+            && match (&self.traversal, &other.traversal) {
+                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
     }
     /// LayoutView::HitTestNoLifecycleUpdate's prepared query over the
     /// frame's view.
     fn Query<T>(
         &self,
-        read: impl FnOnce(&PreparedPointerHitTest<'_>) -> T,
+        read: impl FnOnce(&PreparedHitTest<'_>) -> T,
     ) -> Result<T, PointerGeometryError> {
         self.host
-            .ReadView(|view| WithPreparedHitTest(view, self.text_settings.as_ref(), read))
-            .map_err(GeometryError)?
+            .ReadView(|view| WithPreparedHitTest(view, self.traversal.as_deref(), read))
+            .map_err(PointerGeometryError::from)?
     }
     /// LayoutView::HitTest: the PrePaintClean barrier, then the query.
     fn PreparedQuery<T>(
         &self,
-        read: impl FnOnce(&PreparedPointerHitTest<'_>) -> T,
+        read: impl FnOnce(&PreparedHitTest<'_>) -> T,
     ) -> Result<T, PointerGeometryError> {
         self.PrepareLifecycleExceptPaint()?;
         self.Query(read)
@@ -108,7 +76,7 @@ impl FramePointerGeometry {
     pub fn PrepareLifecycleExceptPaint(&self) -> Result<(), PointerGeometryError> {
         self.host
             .UpdateLifecycle(LifecycleTarget::PrePaintClean)
-            .map_err(GeometryError)
+            .map_err(PointerGeometryError::from)
     }
     /// LayoutView::HitTestNoLifecycleUpdate over the already prepared
     /// resident owners. This call must not run the lifecycle.
@@ -120,15 +88,12 @@ impl FramePointerGeometry {
         self.Query(|query| query.HitTestInLocalFrame(location, request_bits))?
             .map_err(PointerGeometryError::Resident)
     }
-    pub fn EventHandlerHitTestNode(&self, node: u64) -> Result<Option<HitTestNode>, PointerGeometryError> {
-        self.Query(|query| query.EventHandlerHitTestNode(node))
-    }
-    pub fn EventHandlerAbsoluteToLocalPoint(
+    pub fn CapturedHit(
         &self,
-        node: u64,
-        location: &HitTestLocation,
-    ) -> Result<HitTestLocation, PointerGeometryError> {
-        self.Query(|query| query.EventHandlerAbsoluteToLocalPoint(node, location))
+        node: dom::Node,
+        point: PhysicalOffset,
+    ) -> Result<Option<(HitTestNode, PhysicalOffset)>, PointerGeometryError> {
+        self.Query(|query| query.CapturedHit(node, point))
     }
     /// Element::GetLayoutBox() of `node` with the box reads SpinButtonElement::
     /// CalculateUpDownStateByMouseLocation makes (spin_button_element.cc:
@@ -150,12 +115,6 @@ impl FramePointerGeometry {
     pub fn InteractionTextSettings(&self) -> Option<InteractionTextSettings> {
         self.text_settings.clone()
     }
-    /// Element::ChildrenOrSiblingsAffectedByActive / ByHover.
-    pub fn ChildrenOrSiblingsAffectedByActiveOrHover(&self, node: u64) -> bool {
-        self.host
-            .ReadView(|view| view.ChildrenOrSiblingsAffectedByActiveOrHover(node))
-            .unwrap_or(false)
-    }
     /// EventHandler's hit test: the local root's hit-tests into child frame
     /// content and forwards to the hit child frame (event_handler.cc); a
     /// child frame's own queries stay in that frame.
@@ -164,19 +123,7 @@ impl FramePointerGeometry {
         location: HitTestLocation,
         request_bits: u32,
     ) -> Result<PointerHit, PointerGeometryError> {
-        self.PrepareLifecycleExceptPaint()?;
-        self.host
-            .ReadView(|view| {
-                let main = view.IsMainFrame();
-                WithPreparedHitTest(view, self.text_settings.as_ref(), |query| {
-                    if main {
-                        query.HitTest(location, request_bits)
-                    } else {
-                        query.HitTestInLocalFrame(location, request_bits)
-                    }
-                })
-            })
-            .map_err(GeometryError)??
+        self.PreparedQuery(|query| query.HitTest(location, request_bits))?
             .map_err(PointerGeometryError::Resident)
     }
     pub fn HitTestInLocalFrame(
@@ -198,10 +145,27 @@ impl FramePointerGeometry {
     pub fn BestTouchAdjustment(
         &self,
         kind: TouchAdjustmentCandidateType,
-        hit: &PointerHit,
-        facts: &FramePointerFrame<'_, '_>,
-    ) -> Result<Option<(u64, gfx::Point)>, PointerGeometryError> {
-        self.PreparedQuery(|query| query.BestTouchAdjustment(kind, hit, facts))?
+        location: &HitTestLocation,
+        result: &PointerHitResult,
+        facts: &dyn interaction_hit_testing::ITouchAdjustmentClient,
+    ) -> Result<Option<(dom::Node, gfx::Point)>, PointerGeometryError> {
+        let Some(engines) = self.traversal.as_deref() else {
+            return Ok(None);
+        };
+        self.PrepareLifecycleExceptPaint()?;
+        self.host
+            .ReadView(|view| {
+                interaction_hit_testing::BestTouchAdjustment(
+                    view,
+                    engines,
+                    self.text_settings.as_ref(),
+                    kind,
+                    location,
+                    result,
+                    facts,
+                )
+            })
+            .map_err(PointerGeometryError::from)?
     }
     /// touch_action_util.cc ComputeEffectiveTouchAction.
     pub fn EffectiveTouchAction(&self, node: u64, stylus: bool) -> TouchAction {
@@ -222,28 +186,48 @@ impl FramePointerGeometry {
     }
     /// touch_adjustment.cc GetHitTestRectForAdjustment.
     pub fn GetHitTestRectForAdjustment(&self, width: f32, height: f32) -> PhysicalSize {
-        touch_adjustment::GetHitTestRectForAdjustment(
-            PhysicalSize::new(
-                LayoutUnit::from_f64(width as f64),
-                LayoutUnit::from_f64(height as f64),
-            ),
-            self.DeviceScaleFactor(),
+        let Some(engines) = &self.traversal else {
+            return PhysicalSize::default();
+        };
+        let (device, page) = self
+            .host
+            .ReadView(|view| (view.DeviceScaleFactor(), view.PageScaleFactor()))
+            .unwrap_or((1.0, 1.0));
+        engines.touch.GetHitTestRectForAdjustment(
+            PhysicalSize::new(LayoutUnit::from_f32(width), LayoutUnit::from_f32(height)),
+            device,
             1.0,
-            self.PageScaleFactor(),
+            page,
         )
     }
 }
 
 impl crate::frame::FrameUnits {
+    pub(crate) fn HitTestTraversal(&self) -> Option<Rc<HitTestEngines>> {
+        self.components
+            .hit_testing
+            .as_ref()
+            .map(|engine| engine.Traversal().clone())
+    }
+
+    /// EventHandler and widget queries do not read editing preferences.
+    pub(crate) fn EventHandlerGeometry(&self, host: FrameHostBinding) -> FramePointerGeometry {
+        FramePointerGeometry::new(host, None, self.HitTestTraversal())
+    }
+
     /// The frame's hit-test entry points over its bound FrameHost, with the
     /// Page's Settings::GetEditingBehaviorType and UI locale its view lends
     /// (`PageViewState::text_settings`); None until the FrameHost is bound.
-    pub(crate) fn PointerGeometry(&self) -> Option<Rc<FramePointerGeometry>> {
+    pub(crate) fn PointerGeometry(&self) -> Option<FramePointerGeometry> {
         let host = self.frame_host.borrow().clone()?;
         let text_settings = host
             .ReadView(|view| view.page.text_settings.clone())
             .ok()
             .flatten();
-        Some(Rc::new(FramePointerGeometry::new(host, text_settings)))
+        Some(FramePointerGeometry::new(
+            host,
+            text_settings,
+            self.HitTestTraversal(),
+        ))
     }
 }

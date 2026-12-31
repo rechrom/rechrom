@@ -345,6 +345,91 @@ fn parser_reports_focus_listener_error_before_enclosing_script_error() {
 }
 
 #[test]
+fn text_mutations_move_the_live_range_and_coalesce_selectionchange() {
+    crate::test_thread::run(|| {
+        let trace = Default::default();
+        let mut page = create_page(&std::env::temp_dir(), &trace, &Default::default());
+        page.ParseDocumentSource("<!doctype html><p id='p'>abcdef</p><input id='i' value='abc'>")
+            .unwrap();
+        let run = |page: &mut Page, script| {
+            let result = page.Evaluate(script, "fixture:selectionchange").unwrap();
+            assert!(result.Succeeded(), "{:?}", result.exception);
+        };
+        run(&mut page, r#"
+            var text = document.getElementById('p').firstChild, selection = window.getSelection();
+            var events = [], input = document.getElementById('i');
+            document.addEventListener('selectionchange', e => {
+                events.push([e.target === input, e.bubbles, e.cancelable, e.composed].join('/'));
+            });
+            selection.collapse(text, 5);
+        "#);
+        page.RunTask().unwrap();
+        run(&mut page, r#"
+            events.length = 0;
+            text.replaceData(0, 2, 'z');
+            var tail = text.splitText(2);
+            if (selection.anchorNode !== tail || selection.anchorOffset !== 2)
+                throw Error('stale range after split: ' + selection.anchorOffset);
+            if (events.length) throw Error('synchronous selectionchange');
+        "#);
+        page.RunTask().unwrap();
+        run(&mut page, r#"
+            if (events.join() !== 'false/false/false/false') throw Error('document: ' + events);
+            events.length = 0;
+            tail.replaceData(2, 1, 'X');
+        "#);
+        page.RunTask().unwrap();
+        run(&mut page, r#"
+            if (events.length) throw Error('unchanged endpoints: ' + events);
+            input.setSelectionRange(1, 99, 'backward');
+            if (document.activeElement === input || selection.anchorNode !== tail ||
+                input.selectionStart !== 1 || input.selectionEnd !== 3 ||
+                input.selectionDirection !== 'backward') throw Error('unfocused range');
+        "#);
+        page.RunTask().unwrap();
+        run(&mut page, r#"
+            if (events.join() !== 'true/true/false/false') throw Error('cached: ' + events);
+            events.length = 0;
+            input.focus();
+        "#);
+        page.RunTask().unwrap();
+        run(&mut page, r#"
+            if (input.selectionStart !== 1 || input.selectionEnd !== 3 ||
+                input.selectionDirection !== 'backward') throw Error('focus restore');
+            events.length = 0;
+            input.setSelectionRange(0, 2);
+        "#);
+        page.RunTask().unwrap();
+        run(&mut page, r#"
+            if (events.join() !== 'true/true/false/false') throw Error('control: ' + events);
+            events.length = 0;
+            input.setSelectionRange(0, 2);
+        "#);
+        page.RunTask().unwrap();
+        run(&mut page, r#"
+            if (events.length) throw Error('unchanged control: ' + events);
+            input.setRangeText('😀', 0, 2, 'select');
+            if (input.value !== '😀c' || input.selectionStart !== 0 || input.selectionEnd !== 2)
+                throw Error('UTF-16 splice');
+            input.setRangeText('\uD800');
+            if (input.value.charCodeAt(0) !== 0xD800 || input.value.slice(1) !== 'c' ||
+                input.selectionStart !== 0 || input.selectionEnd !== 1)
+                throw Error('preserve lone surrogate');
+            input.blur();
+            var onFocus = '';
+            input.addEventListener('focus', () => {
+                onFocus = [input.selectionStart, input.selectionEnd].join('/');
+            });
+            input.select();
+            if (onFocus !== '0/2') throw Error('select before focus: ' + onFocus);
+            selection.removeAllRanges();
+            if (selection.rangeCount !== 0) throw Error('clear selection');
+        "#);
+        assert!(reported_script_errors(&trace).is_empty());
+    });
+}
+
+#[test]
 fn source_window_document_order_and_listener_exception_reporting_survive_reentry() {
     crate::test_thread::run(|| {
         let trace = Default::default();

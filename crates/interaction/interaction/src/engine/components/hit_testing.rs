@@ -3,6 +3,8 @@ use crate::hit_testing_unit::cursor::ResidentCursorError;
 
 // Kept: hit tests over borrowed resident frame views are an independent capability.
 pub trait IHitTestingEngine: 'static {
+    /// The same traversal used by page queries, lent to input and selection.
+    fn Traversal(&self) -> &Rc<interaction_hit_testing::HitTestEngines>;
     // A hit node can outlive this query and must retain the position service.
     fn EditingPositions(
         &self,
@@ -45,7 +47,7 @@ pub trait IHitTestingEngine: 'static {
     ) -> Result<Option<foundation::CompositorElementId>, InteractionError>;
 }
 
-pub struct HitTestingEngine;
+pub use interaction_hit_testing::HitTestingEngine;
 
 impl crate::queries::PageQuery<'_> {
     pub fn ScrollableContainerAt(

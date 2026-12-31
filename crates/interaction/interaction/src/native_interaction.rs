@@ -1,34 +1,16 @@
-//! Page assembly for the translated interaction owners.
-//!
-//! This adapter deliberately has no hit-test, focus, editing, propagation, or
-//! default-action algorithm. Page supplies the live source owners, including an
-//! EventHandler constructed with its original manager factory. Clones retain
-//! those owners; no mutable facade borrow survives a synchronous callback.
-//!
-//! The old `WithSelectionState` constructor is not sufficient for this path.
-//! Page must assemble the EventHandler frame/factory, canonical DOM event
-//! targets/path/default/listener ports and its DOM state owner,
-//! then pass `InteractionAssembly` to `Interaction::new`.
+//! Widget input dispatch over the page's live handler and listener turn.
+//! The widget exists for the root packet only. Each contacted frame lends
+//! its own EventHandler to the same turn.
 
-use std::rc::Rc;
-
-use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
+use crate::event_handling_unit::event_handler_binding::BoundWidget;
 use interaction_event_dispatch::public::platform::web_input_event_result::WebInputEventResult;
-use interaction_input::platform::widget::input::widget_base_input_handler::GetCoalescedWebPointerEventForTouchValues;
-use interaction_input::public::common::input::web_input_event::WebInputEventPayload;
-use interaction_input::public::common::input::web_input_event::{Type, WebInputEvent};
+use interaction_input::public::common::input::web_input_event::WebInputEvent;
 use interaction_input::public::common::input::web_mouse_event::WebMouseEvent;
 use interaction_input::public::common::input::web_mouse_wheel_event::WebMouseWheelEvent;
-use interaction_input::public::common::input::web_pointer_event::TouchState;
 use interaction_input::public::common::input::web_pointer_event::WebPointerEvent;
-use interaction_input::public::common::input::web_pointer_properties::PointerType;
-use interaction_input::public::common::input::web_pointer_properties::Button as MouseButton;
 
-use crate::event_dispatch_unit::event::EventProjection;
 use crate::frame_aligned_input_queue::BorrowedInputPacket;
 use crate::input_event::{ConvertedWebInputEvent, InputEvent, WebInputConversionError};
-use crate::interaction_contract::InteractionResult;
-use crate::core::input::event_handler::{EventHandler, EventHandlerTurn};
 
 /// An absent source path is an integration error, never a successful no-op.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,8 +72,8 @@ impl Drop for CurrentInputScope {
 
 /// Enters `event` as the widget's CurrentInputEvent for the ingress
 /// transaction.
-pub(crate) fn EnterCurrentInputEvent(event: &ConvertedWebInputEvent) -> CurrentInputScope {
-    CurrentInputScope(CURRENT_INPUT.with(|current| current.replace(Some(event.clone()))))
+pub(crate) fn EnterCurrentInputEvent(event: ConvertedWebInputEvent) -> CurrentInputScope {
+    CurrentInputScope(CURRENT_INPUT.with(|current| current.replace(Some(event))))
 }
 
 /// WebFrameWidgetImpl::CurrentInputEvent::Get: the input the widget is
@@ -124,12 +106,6 @@ impl WidgetInputView {
         let root = self.host.host.Root();
         (*self.host.host).ReadFrameView(root, read).ok()
     }
-    /// WidgetEventHandler suppresses detached mouse input and returns
-    /// NotHandled for detached wheel/pointer input before entering a manager:
-    /// the local root has a LocalFrameView.
-    pub(crate) fn HasRootView(&self) -> bool {
-        self.RootView(|_| ()).is_some()
-    }
     /// WebFrameWidgetImpl::LocalRoot is attached.
     pub(crate) fn HasLocalRoot(&self) -> bool {
         self.RootView(|view| view.IsAttached()).unwrap_or(false)
@@ -137,7 +113,7 @@ impl WidgetInputView {
     /// LocalFrameView's input conversion facts of the local root: its
     /// InputEventsScaleFactor; it has no active VisualViewport offset or
     /// elastic overscroll.
-    fn RootConversionView(
+    pub(crate) fn RootConversionView(
         &self,
     ) -> Result<
         interaction_event_handling::core::events::web_input_event_conversion::LocalFrameRootView,
@@ -164,169 +140,20 @@ impl WidgetInputView {
             event,
         ))
     }
-    pub(crate) fn TransformPointerEvent(
-        &self,
-        event: &WebPointerEvent,
-    ) -> Result<WebPointerEvent, InteractionError> {
-        use interaction_event_handling::core::events::web_input_event_conversion as conversion;
-        Ok(conversion::TransformWebPointerEvent(
-            Some(&self.RootConversionView()?),
-            event,
-        ))
-    }
-    pub(crate) fn TransformWheelEvent(
-        &self,
-        event: &WebMouseWheelEvent,
-    ) -> Result<WebMouseWheelEvent, InteractionError> {
-        use interaction_event_handling::core::events::web_input_event_conversion as conversion;
-        Ok(conversion::TransformWebMouseWheelEvent(
-            Some(&self.RootConversionView()?),
-            event,
-        ))
-    }
-    pub(crate) fn TransformGestureEvent(
-        &self,
-        event: &crate::input_event::WebGestureEvent,
-    ) -> Result<crate::input_event::WebGestureEvent, InteractionError> {
-        let view = self.RootConversionView()?;
-        let mut event = event.clone();
-        event.SetFrameScale(view.input_events_scale_factor);
-        event.SetFrameTranslate(
-            view.visual_viewport_visible_rect_origin.OffsetFromOrigin() + view.elastic_overscroll,
-        );
-        Ok(event)
-    }
 }
 
-/// Node::DispatchEvent of an already created Blink Event at `target_owner`
-/// (a Node or the Window) inside the caller's synchronous dispatch scope,
-/// then reads the result from that same Event: its final target (Blink
-/// keeps it unless dispatch retargeted it out of a shadow tree) and
-/// defaultPrevented. WebAPI's EventTarget keeps listener registration and
-/// selection.
-pub(crate) fn DispatchWithPorts(
-    projection: &EventProjection,
-    target_owner: &EventTargetRef,
-    dispatch: impl FnOnce(&EventProjection, &EventTargetRef) -> bool,
-) -> Result<InteractionResult, InteractionError> {
-    let event = projection.EventRef();
-    event.borrow_mut().SetTarget(Some(target_owner.clone()));
-    let propagation_stopped = dispatch(projection, target_owner);
-    let (target_node_id, default_prevented) = {
-        let owner = event.borrow();
-        let base = owner.BaseEvent();
-        (
-            // The result names the target by its WebAPI host id.
-            base.target()
-                .as_ref()
-                .and_then(crate::event_dispatch_unit::dom_event::HostTargetId),
-            base.defaultPrevented(),
-        )
-    };
-    Ok(InteractionResult {
-        target_node_id,
-        default_prevented,
-        propagation_stopped,
-        input_result: None,
-    })
-}
-
-/// Settings::GetShowContextMenuOnMouseUp of the input frame's Page
-/// (web_frame_widget_impl.cc:1201,1264).
-fn ShowContextMenuOnMouseUp<'scope>(
-    owners: &InteractionAssembly<'scope>,
-    turn: &dyn EventHandlerTurn<'scope>,
-) -> bool {
-    let dispatcher = owners.handler.Dispatcher(turn);
-    let show_on_mouse_up = dispatcher
-        .GetPage()
-        .GetSettings()
-        .is_some_and(|settings| settings.show_context_menu_on_mouse_up);
-    show_on_mouse_up
-}
-
-/// The mouse-down buttons that raise the context menu
-/// (web_frame_widget_impl.cc:1202-1210).
-fn IsContextMenuMouseDown(event: &WebMouseEvent, control_click: bool) -> bool {
-    let button = event.pointer_properties.button;
-    if control_click {
-        button == MouseButton::kRight
-            || (button == MouseButton::kLeft
-                && event.GetModifiers() & WebInputEvent::kControlKey != 0)
-    } else {
-        button == MouseButton::kRight
-    }
-}
-
-/// WebFrameWidgetImpl::MouseContextMenu (web_frame_widget_impl.cc:1221-1253)
-/// over the already transformed `event`. Rechrom has no
-/// ContextMenuController to clear (cc:1222); the menu itself is the
-/// embedder's.
-fn MouseContextMenu<'scope>(
-    owners: &InteractionAssembly<'scope>,
-    turn: &dyn EventHandlerTurn<'scope>,
-    event: &WebMouseEvent,
-) {
-    let mut transformed_event = event.clone();
-    transformed_event.menu_source_type =
-        interaction_input::ui::base::mojom::menu_source_type::MenuSourceType::kMouse;
-    transformed_event.pointer_properties.id =
-        interaction_event_dispatch::core::events::pointer_event_factory::PointerEventFactory::kMouseId;
-    // cc:1229-1249: the hit node's frame's EventHandler sends it.
-    owners
-        .handler
-        .SendContextMenuEventToTargetFrame(turn, &transformed_event);
-}
-
-/// All fields are existing live owners of the input's frame, bound for one
-/// input by `event_handler_binding`.
-pub(crate) struct InteractionAssembly<'scope> {
-    pub handler: Rc<EventHandler>,
-    /// The input's turn, which lends the frame's managers to the handler.
-    pub turn: std::rc::Weak<dyn EventHandlerTurn<'scope> + 'scope>,
-    /// The local root's EventHandler source: the widget's input clock, its
-    /// input notifications and the Page's ChromeClient
-    /// (WebFrameWidgetImpl is the local root's).
-    pub widget_source: Rc<crate::event_handling_unit::event_handler_binding::PageEventHandlerSource>,
-    /// The frame's place in its Page's frame tree (the accessibility hover's
-    /// hit frame).
-    pub domain: crate::event_handling_unit::event_handler_frame::PageEventHandlerFrameDomain,
-    /// The local root's view for the root-view checks and the input
-    /// transforms.
-    pub widget: Rc<WidgetInputView>,
-    pub keyboard:
-        Rc<crate::event_handling_unit::event_handler_binding::WidgetKeyboardBinding<'scope>>,
-}
-
-pub(crate) struct Interaction<'scope> {
-    owners: Rc<InteractionAssembly<'scope>>,
-}
-
-impl Clone for Interaction<'_> {
-    fn clone(&self) -> Self {
-        Self {
-            owners: self.owners.clone(),
-        }
-    }
-}
-
-impl<'scope> Interaction<'scope> {
-    pub fn new(assembly: InteractionAssembly<'scope>) -> Self {
-        Self {
-            owners: Rc::new(assembly),
-        }
-    }
-
+impl BoundWidget<'_, '_> {
     /// Dispatches the queue's canonical packet. In particular, do not round-trip
     /// queued timestamps, dispatch type, transformed coordinates or predicted
     /// samples through the host-facing InputEvent projection.
-    pub fn DispatchPacket(
+    pub(crate) fn DispatchPacket(
         &self,
+        engine: &interaction_event_handling::EventHandlingEngine,
         input: &InputEvent,
         packet: BorrowedInputPacket<'_>,
     ) -> Result<WebInputEventResult, InteractionError> {
-        let owners = self.owners.as_ref();
-        let turn = owners.turn.upgrade().ok_or(InteractionError::DetachedFrame)?;
+        let owners = self;
+        let turn = self.turn;
         let target = match input {
             InputEvent::Mouse(event) => event.target_node_id,
             InputEvent::Pointer(event) => event.target_node_id,
@@ -339,6 +166,18 @@ impl<'scope> Interaction<'scope> {
             return Err(InteractionError::TargetedRawInput(target));
         }
         let mut converted = ConvertedPacket(input, packet)?;
+        if matches!(converted, ConvertedWebInputEvent::Pointer(_) | ConvertedWebInputEvent::Touch(_)) {
+            // Keep the original widget input visible to nested script while
+            // the selected engine borrows the queue's actual packet.
+            let _current = EnterCurrentInputEvent(converted);
+            return engine.HandlePointerInput(
+                packet,
+                self.handler,
+                turn,
+                &|event| self.widget_source.NotifyInput(event),
+                &|| self.widget.RootConversionView().ok(),
+            ).map_err(InteractionError::InvalidPacket);
+        }
         // Stamp both queued packets and direct dispatch before cloning the
         // CurrentInputEvent. Reentrant listeners see the same widget facts
         // as the default handler, even when focus moves to another frame.
@@ -346,31 +185,26 @@ impl<'scope> Interaction<'scope> {
         if let ConvertedWebInputEvent::Keyboard(event) = &mut converted {
             event.preferences = page.preferences.keyboard;
         }
-        let _current_input = EnterCurrentInputEvent(&converted);
+        let _current_input = EnterCurrentInputEvent(converted.clone());
         let result = match converted {
             ConvertedWebInputEvent::Gesture(event) => {
                 owners.widget_source.NotifyInput(&event);
-                let event = owners.widget.TransformGestureEvent(&event)?;
+                let view = owners.widget.RootConversionView()?;
                 if event.IsScrollEvent() {
                     return Err(InteractionError::SourceInput(
                         "gesture scroll requires compositor routing".into(),
                     ));
                 }
-                // WebFrameWidgetImpl::HandleGestureEvent: one adjusted hit for
-                // both the page highlight and the normal event dispatch.
                 use crate::interaction_contract::{InteractionEffect as Effect, InteractionOutput};
-                use interaction_event_handling::core::input::event_handler_cursor_owners::BestTapNode;
-                let targeted = owners.handler.TargetGestureEvent(&*turn, &event, false);
-                let effect = match event.GetType() {
-                    Type::kGestureShowPress => Some(Effect::SetTapHighlight(BestTapNode(&targeted.result))),
-                    Type::kGestureTap | Type::kGestureTapCancel
-                    | Type::kGestureShortPress | Type::kGestureLongPress => Some(Effect::FadeTapHighlight),
-                    _ => None,
-                };
-                if let Some(effect) = effect {
-                    (owners.widget_source.interaction.units.emit)(InteractionOutput::Effect(effect));
-                }
-                owners.handler.HandleTargetedGestureEvent(&*turn, &targeted)
+                let emit = &owners.widget_source.interaction.units.emit;
+                engine.HandleGestureInput(
+                    event,
+                    &view,
+                    owners.handler,
+                    turn,
+                    &|node| emit(InteractionOutput::Effect(Effect::SetTapHighlight(node))),
+                    &|| emit(InteractionOutput::Effect(Effect::FadeTapHighlight)),
+                )
             }
             ConvertedWebInputEvent::Mouse(event) => {
                 owners.widget_source.NotifyInput(&event);
@@ -396,137 +230,26 @@ impl<'scope> Interaction<'scope> {
                         }
                     }
                 }
-                // widget_event_handler.cc:57-143 has no mouse-enter branch.
-                if event.GetType() == Type::kMouseEnter {
-                    return Ok(WebInputEventResult::kNotHandled);
-                }
-                if !owners.widget.HasRootView() {
-                    return Ok(WebInputEventResult::kHandledSuppressed);
-                }
-                // WidgetEventHandler::HandleMouseDown cc:179-188 runs this
-                // cancellation before the FrameView coordinate transform.
-                if event.GetType() == Type::kMouseDown
-                    && crate::core::input::widget_event_handler::IsDoubleAltClick(&event)
-                {
-                    owners.handler.CancelDelayedNavigationTask();
-                }
-                let event = owners.widget.TransformMouseEvent(&event)?;
-                match event.GetType() {
-                    Type::kContextMenu => owners.handler.SendContextMenuEvent(&*turn, &event, None),
-                    Type::kMouseDown => {
-                        owners.handler.HandleMousePressEvent(&*turn, &event);
-                        // WebFrameWidgetImpl::HandleMouseDown
-                        // (web_frame_widget_impl.cc:1189-1211): unless the
-                        // menu shows on mouse up, dispatch the contextmenu
-                        // event regardless of if the click was swallowed.
-                        if owners.widget.HasRootView()
-                            && !ShowContextMenuOnMouseUp(owners, &*turn)
-                            && IsContextMenuMouseDown(&event, page.preferences.control_click_context_menu)
-                        {
-                            MouseContextMenu(owners, &*turn, &event);
-                        }
-                        WebInputEventResult::kHandledSystem
-                    }
-                    Type::kMouseUp => {
-                        let result = owners.handler.HandleMouseReleaseEvent(&*turn, &event);
-                        // WebFrameWidgetImpl::HandleMouseUp
-                        // (web_frame_widget_impl.cc:1255-1271): on Windows
-                        // the contextmenu event follows the right-button up.
-                        if owners.widget.HasRootView()
-                            && ShowContextMenuOnMouseUp(owners, &*turn)
-                            && event.pointer_properties.button == MouseButton::kRight
-                        {
-                            MouseContextMenu(owners, &*turn, &event);
-                        }
-                        result
-                    }
-                    Type::kMouseMove => {
-                        let coalesced = MouseSamples(packet.CoalescedEvents(), &owners.widget)?;
-                        let predicted = MouseSamples(packet.PredictedEvents(), &owners.widget)?;
-                        owners
-                            .handler
-                            .HandleMouseMoveEvent(&*turn, &event, &coalesced, &predicted);
-                        WebInputEventResult::kHandledSystem
-                    }
-                    Type::kMouseLeave => {
-                        owners.handler.HandleMouseLeaveEvent(&*turn, &event);
-                        WebInputEventResult::kHandledSystem
-                    }
-                    _ => unreachable!("mouse adapter only produces the checked source types"),
-                }
+                engine.HandleMouseInput(
+                    event,
+                    packet,
+                    owners.handler,
+                    turn,
+                    &|| owners.widget.RootConversionView().ok(),
+                    page.preferences.control_click_context_menu,
+                ).map_err(InteractionError::InvalidPacket)?
             }
-            ConvertedWebInputEvent::Pointer(event) => {
-                owners.widget_source.NotifyInput(&event);
-                if !owners.widget.HasRootView() {
-                    return Ok(WebInputEventResult::kNotHandled);
-                }
-                let event = owners.widget.TransformPointerEvent(&event)?;
-                let coalesced = PointerSamples(packet.CoalescedEvents(), &owners.widget)?;
-                let predicted = PointerSamples(packet.PredictedEvents(), &owners.widget)?;
-                owners
-                    .handler
-                    .HandlePointerEvent(&*turn, &event, &coalesced, &predicted)
-            }
-            ConvertedWebInputEvent::Touch(event) => {
-                // WidgetBaseInputHandler.cc:199-233. Touch packets do not enter
-                // WidgetEventHandler or masquerade as compatibility mouse input.
-                if event.GetType() == Type::kTouchScrollStarted {
-                    let mut pointer = WebPointerEvent::CreatePointerCausesUaActionEvent(
-                        PointerType::kUnknown,
-                        event.TimeStamp(),
-                    );
-                    pointer.SetQueuedTimeStamp(event.QueuedTimeStamp());
-                    owners.widget_source.NotifyInput(&pointer);
-                    if !owners.widget.HasRootView() {
-                        return Ok(WebInputEventResult::kNotHandled);
-                    }
-                    owners.handler.HandlePointerEvent(&*turn, &pointer, &[], &[])
-                } else {
-                    for point in &event.touches[..event.touches_length] {
-                        if point.state == TouchState::kStateStationary {
-                            continue;
-                        }
-                        let mut pointer = WebPointerEvent::FromTouch(&event, point);
-                        pointer.SetQueuedTimeStamp(event.QueuedTimeStamp());
-                        let packet = GetCoalescedWebPointerEventForTouchValues(
-                            &pointer,
-                            packet.CoalescedEvents(),
-                            packet.PredictedEvents(),
-                            &(),
-                        );
-                        let convert_pointer = |payload: &Box<dyn WebInputEventPayload>| {
-                            owners.widget.TransformPointerEvent(
-                                payload
-                                    .AsAny()
-                                    .downcast_ref::<WebPointerEvent>()
-                                    .expect("pointer sample"),
-                            )
-                        };
-                        let coalesced = packet
-                            .GetCoalescedEventsPointers()
-                            .iter()
-                            .map(convert_pointer)
-                            .collect::<Result<Vec<_>, _>>()?;
-                        let predicted = packet
-                            .GetPredictedEventsPointers()
-                            .iter()
-                            .map(convert_pointer)
-                            .collect::<Result<Vec<_>, _>>()?;
-                        owners.widget_source.NotifyInput(&pointer);
-                        if !owners.widget.HasRootView() {
-                            return Ok(WebInputEventResult::kNotHandled);
-                        }
-                        let pointer = owners.widget.TransformPointerEvent(&pointer)?;
-                        owners
-                            .handler
-                            .HandlePointerEvent(&*turn, &pointer, &coalesced, &predicted);
-                    }
-                    owners.handler.DispatchBufferedTouchEvents(&*turn, )
-                }
+            ConvertedWebInputEvent::Pointer(_) | ConvertedWebInputEvent::Touch(_) => {
+                unreachable!("pointer packets enter HandlePointerInput")
             }
             ConvertedWebInputEvent::Keyboard(event) => {
                 owners.widget_source.NotifyInput(&event);
-                owners.keyboard.HandleKeyboardEvent(&event)?
+                engine.HandleKeyboardInput(
+                    &event,
+                    &owners.widget_source.interaction.units.event_handling.widget_keyboard,
+                    &page.preferences,
+                    owners,
+                )
             }
             ConvertedWebInputEvent::Wheel(_) => unreachable!("wheel packets enter DispatchWheel"),
         };
@@ -549,36 +272,4 @@ pub(crate) fn ConvertedPacket(
         InputEvent::Key(_) => ConvertedWebInputEvent::Keyboard(payload.downcast_ref::<interaction_input::public::common::input::web_keyboard_event::WebKeyboardEvent>().ok_or_else(invalid)?.clone()),
         _ => return Err(InteractionError::InvalidPacket("host-only input has no raw packet")),
     })
-}
-
-fn MouseSamples<'a>(
-    samples: impl ExactSizeIterator<Item = &'a dyn WebInputEventPayload>,
-    host: &WidgetInputView,
-) -> Result<Vec<WebMouseEvent>, InteractionError> {
-    samples
-        .map(|payload| {
-            host.TransformMouseEvent(
-                payload
-                    .AsAny()
-                    .downcast_ref::<WebMouseEvent>()
-                    .ok_or(InteractionError::InvalidPacket("mouse sample"))?,
-            )
-        })
-        .collect()
-}
-
-fn PointerSamples<'a>(
-    samples: impl ExactSizeIterator<Item = &'a dyn WebInputEventPayload>,
-    host: &WidgetInputView,
-) -> Result<Vec<WebPointerEvent>, InteractionError> {
-    samples
-        .map(|payload| {
-            host.TransformPointerEvent(
-                payload
-                    .AsAny()
-                    .downcast_ref::<WebPointerEvent>()
-                    .ok_or(InteractionError::InvalidPacket("pointer sample"))?,
-            )
-        })
-        .collect()
 }

@@ -1,0 +1,10 @@
+[package]
+name = "file_picker"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+fileapi = { path = "../../../../script/webapi/fileapi" }
+foundation = { path = "../../../../base/foundation" }
+interaction_output = { path = "../../../interaction_output" }

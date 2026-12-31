@@ -1160,7 +1160,7 @@ impl LocalFrame {
         let document = runtime.document.Handle();
         // LocalFrame::GetFrameScheduler (the frame's task runners and
         // clocks).
-        let scheduler = super::frame_scheduler::LocalFrameScheduler::For(self);
+        let scheduler = super::frame_scheduler::LocalFrameScheduler::For(self, runtime);
         let engine = interaction.Attach(
             token,
             &document,

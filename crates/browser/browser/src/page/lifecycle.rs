@@ -371,6 +371,9 @@ impl PageLifecycle<'_> {
         loop {
             self.RunInProcessCompositorTasks()?;
             if !self.Update(deferred, &mut windows)? {
+                if !deferred {
+                    self.UpdateSelectPopup()?;
+                }
                 return Ok(());
             }
         }
@@ -826,34 +829,6 @@ impl PageState {
             return;
         };
         self.UpdateFrameStyle(&frame, &doc);
-    }
-
-    /// SelectionEditor's posted text-overflow layout invalidations for `doc`
-    /// (LayoutMutation::Selection). Returns whether layout was invalidated.
-    pub(super) fn ApplyFrameTextOverflowLayoutInvalidations(&self, doc: &FrameDocument) -> bool {
-        let pending =
-            std::mem::take(&mut *doc.pending_text_overflow_layout_invalidations.borrow_mut());
-        if pending.is_empty() {
-            return false;
-        }
-        let invalidated = {
-            let mut layout = doc.Layout().borrow_mut();
-            let owner = doc.document.borrow();
-            pending.into_iter().fold(false, |changed, node_id| {
-                layout
-                    .Apply(owner.GetDocument(), layout::mutation::LayoutMutation::Selection(
-                        layout::queries::selection::SelectionMutation::InvalidateTextOverflowLayoutForNode {
-                            node_id,
-                        },
-                    ))
-                    .layout
-                    || changed
-            })
-        };
-        if invalidated {
-            doc.document.borrow().GetDocument().Lifecycle().ScheduleLayout();
-        }
-        invalidated
     }
 
     /// Document::UpdateStyleAndLayout for frame `token`'s Document, its

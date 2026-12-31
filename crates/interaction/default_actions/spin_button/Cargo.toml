@@ -1,0 +1,11 @@
+[package]
+name = "spin_button"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+browser_tracing = { path = "../../../base/tracing" }
+dom = { path = "../../../dom/dom" }
+foundation = { path = "../../../base/foundation" }
+gfx = { path = "../../../base/gfx" }

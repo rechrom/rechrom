@@ -61,7 +61,7 @@ pub struct WindowInit {
     /// (LocalFrame::DidAttachDocument created them; the frame's
     /// InteractionEngine owns their emitter and Document bind).
     pub engine: interaction::Interaction<'static>,
-    pub form_controller: Option<Rc<interaction::embedder::forms::PageFormController>>,
+    pub form_controller: Option<Rc<dyn interaction::embedder::forms::IFormHistoryController>>,
     /// The Document's connected-resource discovery and, when it already has
     /// one, its resource fetcher.
     pub connected: Rc<document_resources::ConnectedResourceDiscovery>,

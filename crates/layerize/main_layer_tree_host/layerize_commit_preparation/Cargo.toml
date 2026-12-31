@@ -1,0 +1,8 @@
+[package]
+name = "layerize_commit_preparation"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+layerize_commit = { path = "../../shared/layerize_commit" }

@@ -165,9 +165,4 @@ pub struct LayerizeUpdateInput<'a> {
 /// (paint_artifact_compositor.h:33-42).
 pub use crate::third_party::blink::renderer::platform::graphics::compositing::pending_layer::LcdTextPreference;
 
-/// The output of `LayerizeEngine::Update`.
-pub struct LayerizeUpdateResult {
-    /// PAC's canvas-child recordings of this source frame, for the
-    /// document's drawElementImage canvases (`None` when the frame has none).
-    pub canvas_child_records: Option<Arc<canvas::CanvasChildRecordPublication>>,
-}
+pub use layerize_compositing::artifact::LayerizeUpdateResult;

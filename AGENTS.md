@@ -45,7 +45,7 @@ URL / input
   -> Style       style_*
   -> Layout      layout (facade) over layout_base, layout_*
   -> Paint       prepaint, paint_*
-  -> Layerize    layerize (facade) over layerize_compositing, layerize_layer_tree, layerize_commit
+  -> Layerize    layerize (facade) over layerize_paint, layerize_host and layerize_compositing
                                                   (cc main side: PaintArtifactCompositor, LayerTreeHost, commit)
   -> Compositor  compositor, compositor_*        (cc impl side: layers, tiles, raster scheduling, draw)
   -> Viz         viz                 (surface aggregation, display scheduling)
@@ -642,25 +642,29 @@ outlive their former packages so traces stay comparable.
   PaintArtifactCompositor update crosses to Layerize as the artifact's
   `property_tree_update_generation`, never by comparing nodes.
 
-**Layerize** (`crates/layerize/`): cc's main side. `layerize` is the facade
-and lifecycle owner (`LayerizeEngine` and its doors, `mutation`, `queries`,
-`ProxyMain` and the main-frame lifecycle) over `layerize_compositing`
-(Blink platform/graphics/compositing and raster invalidation:
-`PaintArtifactCompositor`, `PropertyTreeManager`, the cc-layer half of
-`PaintChunksToCcLayer` (UpdateLayerProperties and ConvertInto's
-under-invalidation check; its drawing half is the `paint_chunk_conversion`
-value root),
-`ContentLayerClientImpl`, `PendingLayer`, `LayersAsJSON`,
-`RasterInvalidator`, `DisplayItemRasterInvalidator`,
-`RasterInvalidationTracking`, with the Paint-value bindings and the main
-paint services) → `layerize_commit` (the commit vocabulary: the ProxyMain
-↔ ProxyImpl messages and task queues, `ProtectedCommitLease`, and
-`ProxyMainState`, the ProxyMain state behind the host's cc::Proxy) →
-`layerize_layer_tree` (cc/layers Layer side and `RecordingSource`, the main
-`LayerTreeHost` with the `CommitState` and `ThreadUnsafeCommitState` it
-owns, the cc property trees, the `AnimationHost`, and the push-target
-traits the layers call). Each package names only packages after it and
-none names the facade. The layer tree sits below the commit vocabulary as
+**Layerize** (`crates/layerize/`) is cc's main side. The `layerize` facade
+owns the three doors, attachment, ProxyMain and the main-frame lifecycle.
+Follow the selected instances down the directory tree.
+
+- `main_paint/layerize_paint` assembles `layerize_picture_recording` and
+  `layerize_scrollbar_raster`. It binds the geometry mapper, conversion
+  services and raster diagnostics to the attachment's cc values.
+- `main_layer_tree_host/layerize_host` assembles `layerize_layer_update`
+  and `layerize_commit_preparation`. Update the property trees before
+  selecting layer IDs. The resident tree dispatches PaintContent. Collect
+  dirty rects before activation. Keep unwind, frame numbering and protected
+  lease creation with the host.
+- `paint_artifact_compositor/layerize_compositing` owns the Blink PAC,
+  layerization, property tree conversion, the cc-layer part of
+  PaintChunksToCcLayer, raster invalidation and canvas publication. It
+  borrows services from `layerize_paint`. The drawing half of conversion
+  lives in the shared `paint_chunk_conversion` value root.
+- `shared/layerize_commit` owns proxy messages, task queues, the protected
+  lease and ProxyMainState. `shared/layerize_layer_tree` owns resident cc
+  layers, LayerTreeHost storage, CommitState, ThreadUnsafeCommitState,
+  property trees, AnimationHost and the layer push contracts.
+
+The layer tree sits below the commit vocabulary as
 cc/layers and cc/trees/layer_tree_host sit below cc/trees/proxy_main:
 `CommitState` holds the concrete `LayerRef` / `LayerBorrow`, layers push
 concrete values, and `LayerTreeHost` reaches ProxyMain only through its
@@ -675,6 +679,24 @@ engine instances from `layerize::host::assembly`. Each attachment asks
 a layer context to the PaintArtifactCompositor (PAC). The same paint engine
 converts drag and video records. Share one cc paint value owner across
 recording, PAC, the commit lease and ProxyImpl.
+`PaintArtifactCompositorEngine::new(layerization, property_trees)` selects the
+paint chunk walk and the Blink-to-cc property tree conversion. PAC owns
+fast path eligibility, old layer matching, transform decomposition and
+publication. Use the same `IPropertyTreeEngine` for direct updates and
+scroll queries. A full update borrows one `IPropertyTreeBuilder` until
+the late anchor passes finish. Keep viewport registration, scroll node
+ordering, sequence numbers and root child publication in PAC.
+`PropertyTreeEngine::new(transforms, clips, effects, scrolls, surfaces, synthesis)`
+selects the node converters, render surface policy and synthetic clip engine.
+`ClipSynthesisEngine::new(masks)` selects the rounded corner or picture
+mask policy. PAC owns the persistent clip cache. The manager owns parent
+traversal, ID registration, cross-tree links, the effect stack, mask
+publication after content and bottom-up propagation. Direct updates use
+the same matrix, opacity and cull rectangle implementations as full updates.
+`LayerizationEngine::new(merge)` owns effect
+group traversal, nearest-first search and overlap barriers. Its merge
+engine receives only a candidate, a guest and borrowed merge inputs.
+A rejected merge must leave the candidate unchanged.
 `MainPaintEngine::new(pictures, scrollbars)` selects the picture recorder
 and scrollbar rasterizer. Keep scroll offset resolution on PictureLayer,
 repaint and UI resource decisions on PaintedScrollbarLayer, and theme
@@ -995,13 +1017,44 @@ swap/present are host responsibilities.
   frame-aligned coalescing) → `interaction_hit_testing` (read-only target,
   cursor, caret, text-position queries over the borrowed fragment cursor) →
   `interaction_event_dispatch` (DOM Event values, paths, listener propagation) →
-  `interaction_editing` (FrameSelection, Editor, editing commands, IME) →
-  `interaction_focus` (FocusController, focus navigation) →
-  `interaction_default` (activation, controls, forms, popups) /
-  `interaction_scrolling` (blocking wheel regions, main-thread scroll update),
-  with `interaction_output` (chrome and frame client outputs) as a leaf.
-  `interaction` is the Page-facing facade and synchronous transaction owner;
-  it holds the EventHandler managers (`core/input`), the per-frame binding
+  `focus/interaction_focus_controller` (FocusController and navigation) →
+  `focus/interaction_focus` (Page and Document focus assembly) →
+  `editing/interaction_editing_core` (Blink editing algorithms) →
+  `editing/interaction_selection` (FrameSelection and focus binding),
+  `editing/commands/editor_commands` (command queries and execution,
+  assembling `editing/commands/clipboard_commands`,
+  `editing/commands/style_commands`, `editing/commands/list_commands`,
+  `editing/commands/format_commands`, `editing/commands/fragment_commands`,
+  `editing/commands/move_commands`, `editing/commands/selection_commands`
+  and `editing/commands/delete_commands`),
+  `editing/input_method` (widget composition, commit and focus changes) and
+  `editing/text_input` (DOM TextEvent defaults) →
+  `editing/interaction_editing` (frame owners, IME and caret lifecycle) →
+  `default_actions/interaction_default` (controls, forms and popups, with
+  activation, form validation, submission, entry list, reset, history, temporal
+  input, spin button, anchor, picker, popup, select control and validation message children, plus shared
+  input values and type-ahead matching. The activation branch assembles
+  `activation/activation` with `activation/checkable_activation`,
+  `activation/label_activation`, `activation/keyboard/keyboard_activation`
+  and `activation/summary_activation`.
+  The keyboard package assembles its sibling `radio_navigation`.
+  The picker branch assembles
+  `picker/picker` with `picker/file_picker` and `picker/color_picker`.
+  The select branch assembles `select/select_control` with `select/select_popup`,
+  `select/menu_list_selection`, `select/list_box_selection` and `select/option_selection`.
+  The popup branch assembles `popup/popup` with `popup/close_watcher`, `popup/dialog`,
+  `popup/popover`, `popup/popover_invoker`, `popup/interest`, `popup/menu_triangle` and `popup/details_toggle`
+  over shared `popup/popup_context` contracts) /
+  `interaction_scrolling` (blocking wheel regions, main-thread scroll update) →
+  `event_handling/interaction_event_handling` (widget dispatch and EventHandler
+  managers, with autoscroll, cursor, drag source and target, hover, pointer,
+  mouse, keyboard, gesture and wheel engines as siblings under `event_handling/`).
+  EventHandlingEngine shares one injected `IAutoscrollEngine` per Page with
+  ScrollManager, Layout destruction and Page animation. Each input turn lends
+  its frame services. A wheel-only widget can bind scroll owners independently.
+  `interaction_output` provides chrome and frame client outputs.
+  `interaction` is the Page-facing facade and synchronous transaction owner.
+  It holds the per-frame binding
   (`frame`) and one module per unit (`event_handling_unit`,
   `event_dispatch_unit`, `editing_unit`, `focus_unit`, `hit_testing_unit`,
   `scrolling_unit`, `default_actions_unit`), with no adapter layer;
@@ -1035,9 +1088,169 @@ swap/present are host responsibilities.
   navigation, forms, close_watcher, editor, pointer, performance}`, and
   depends on no internal Interaction package; the unit modules, `core` and
   `frame` are crate-private. Inside, packages depend one way in layers
-  (`interaction_input`, `interaction_output` → `_hit_testing` →
-  `_event_dispatch` → `_focus`, `_scrolling` → `_editing` → `_default` →
-  `_event_handling` → facade) and declare no adapter layer (`*Backend`,
+  (`interaction_input`, `interaction_output` → `_hit_testing_core` →
+  `_hit_test_traversal`, `_fragment_hit_testing`, `_touch_adjustment` →
+  `_hit_testing` →
+  `_event_dispatch` → `_focus_controller`, `_scrolling` → `_focus` →
+  `_editing_core` → `_selection` → `_editing` →
+  `_type_ahead`, `input_values`, `navigation_request`, `close_watcher` →
+  `popup_context`, `radio_navigation` →
+  `keyboard_activation`, `checkable_activation`, `label_activation`, `summary_activation`,
+  `select_popup`, `menu_list_selection`, `list_box_selection`, `option_selection`, `color_picker`, `file_picker`, `dialog`, `popover`, `popover_invoker`,
+  `interest`, `menu_triangle`, `details_toggle` →
+  `form_data`, `form_history`, `form_reset`, `activation`, `_form_submission`, `_form_validation`,
+  `anchor`, `picker`, `popup`, `spin_button`, `temporal_input`, `select_control`, `_validation_message` → `_default` →
+  `_autoscroll`, `_cursor`, `_drag`, `_drag_source`, `_gesture_input`, `_hover`,
+  `_keyboard_input`, `_mouse_input`, `_pointer_input`,
+  `_wheel_input` → `_event_handling` → facade).
+  Reach Hit Testing, Focus, Editing, Default Actions and Event Handling through
+  their branch roots. Only the Hit Testing branch depends directly on
+  `interaction_hit_testing_core`, `interaction_hit_test_traversal`,
+  `interaction_fragment_hit_testing` or `interaction_touch_adjustment`.
+  Only `interaction_focus` depends on
+  `interaction_focus_controller`.
+  Only the Editing branch depends directly on `interaction_editing_core`,
+  `interaction_selection`, `editor_commands`, `input_method` or `text_input`.
+  Use the same `IEditorCommandEngine` for Document queries, execution,
+  host command lists, interpreted bindings and middle-click paste. Only
+  `editor_commands` depends directly on `clipboard_commands`, `style_commands`,
+  `list_commands`, `format_commands`, `fragment_commands`, `move_commands`,
+  `selection_commands` and `delete_commands`. Route movement and extension bindings through
+  `IMoveCommandEngine`. Use `ISelectionCommandEngine` for SelectAll, Unselect,
+  granularity expansion, mark commands and transpose. Both borrow the frame's
+  live selection. Keep selection geometry and selectstart dispatch on the frame.
+  Recompute transpose text and range after cancelable beforeinput.
+  Use `IDeleteCommandEngine` for directional deletion, Delete and both Yank
+  commands. Preserve DOM caret deletion and the menu's range requirement.
+  Keep the typed `beforeinput` payload for Yank in the child. Only
+  YankAndSelect reads the native ring again after dispatch and layout.
+  Route CSS state, value and execution through one `IStyleCommandEngine`. Use one
+  `IListCommandEngine` for list state, list toggles, indent and outdent.
+  `IFormatCommandEngine` owns link edits, clear formatting, block formatting
+  and its value query. Keep list and `formatBlock` queries independent of CSS.
+  Borrow the frame's paragraph transaction for nested edits so they share
+  one undo step. Route HTML, image and rule insertion to `IFragmentCommandEngine`
+  after value conversion. Keep HTML insertion into plain text controls
+  eligible. The parent dispatches cancelable `beforeinput` where applicable
+  and rechecks the live Document before calling the selected engine.
+  Check clipboard permissions before calling `IClipboardCommandEngine` and
+  recheck them for disabled-command execution. Keep the recursion guard
+  and deferred value conversion in `EditingEngine`. Only interpreted
+  bindings carry the triggering key. Route TextEvent defaults through
+  `IEditingEngine::HandleTextEvent`. The default editor
+  keeps drag and incremental insertion with their initiators and lends
+  other events to `ITextInputEngine`. EventHandler sets `DefaultHandled`.
+  Route widget preedit, commit and the old frame's input method focus
+  change through the same `IInputMethodEngine` installed in
+  `EditingEngine::new`. Keep acknowledgement on the consuming frame and
+  preserve listener cancellation.
+  Route mouse and label range queries, label selection eligibility and
+  control value resets through the installed `ISelectionEngine`. A reset
+  updates the control's cached offsets without taking focus. Neither
+  selection binding nor these callbacks may initialize the native Editor.
+  The frame routes typing and kill-ring notifications
+  from the current FrameSelection to the installed `IEditingEngine`.
+  Only `activation` depends directly on `checkable_activation`,
+  `label_activation`, `keyboard_activation` and `summary_activation`.
+  Inject all four through `ActivationEngine::new`. Check the raw target
+  of DOMActivate against nested controls before toggling a main summary.
+  Only `keyboard_activation` depends directly on
+  `radio_navigation`. Pass its instance through `KeyboardActivationEngine::new`.
+  Use the same keyboard child for buttons, main summaries, clickable inputs,
+  checkboxes and radios. Preserve the distinction between a matching key
+  and a default-handled event. Navigate radios using live DOM traversal
+  and the frame's focusability query. Group membership has no iteration order.
+  Only `interaction_default` depends directly on `activation`,
+  `form_data`, `form_history`, `form_reset`, `interaction_form_submission`, `interaction_form_validation`,
+  `anchor`, `picker`, `popup`, `spin_button`, `temporal_input`, `select_control` or
+  `interaction_validation_message`. Build constructor, submission and POST
+  navigation entries through the installed `IFormDataEngine`. Release DOM
+  and layout borrows before dispatching formdata and keep the form guard
+  through the event. Route script and native form resets
+  through the installed `IFormResetEngine`. Keep active forms with the
+  Document and use the installed select engine to reset selects.
+  Attach a fresh `IFormHistoryController` through the Page's
+  `IFormHistoryEngine` for each Document. Use that same controller for
+  lazy history snapshots, DOM notifications and restore tasks. Keep DOM
+  attachments weak and preserve the installed select and temporal owners.
+  Attach the installed `ITemporalInputEngine` once per frame. Route focus,
+  keys, value changes, bad input and history through the same session.
+  Keep the frame borrowed during callbacks. Only `interaction_default` and
+  `temporal_input` share HTML conversion and step math in `input_values`.
+  Route popup input, invoker commands,
+  script mutations, CloseWatcher calls and deferred events through the
+  installed popup engine. Only the popup branch depends on `dialog`, `popover`,
+  `popover_invoker`, `interest`, `menu_triangle`, `details_toggle`, `popup_context`
+  and `close_watcher` directly. Send picker requests and form control
+  activation through the installed default action engine's popup input.
+  Pass the raw DOMActivate target to `IPopoverInvokerEngine`. Release the
+  document borrow before passing the result to `IPopoverEngine`.
+  Route committed details open changes and queued events through
+  `IDetailsToggleEngine`. Take the pending event before calling listeners
+  so reentrant changes can queue a new event on the same element.
+  Route dialog commands,
+  attribute changes, dismissal, focus and watcher callbacks to the installed
+  `IDialogEngine`. Route popover commands, interest changes, dismissal,
+  dialog opening and menu stack queries through `IPopoverEngine`. The popup
+  parent lends each child the live Document. Route interest scheduling
+  and replay through `IInterestEngine`. Route menu geometry, expiry and
+  deferral through `IMenuTriangleEngine`. Connect the children through
+  the parent so a reentrant callback reaches the installed instances.
+  Route native registration, script operations, Escape and platform close
+  signals through the same injected `ICloseWatcherEngine`. DocumentTasks
+  owns cancellable scheduler handles.
+  Only `picker` depends directly on `file_picker` and `color_picker`.
+  Route DOM activation, script picker requests, native replies and file
+  drops through the same installed `IPickerEngine`. Pass replies to
+  `Complete` and file drops to `ReceiveDroppedFiles`. Only the picker
+  parent selects a child. Keep request and document identity checks at
+  the Page and frame boundaries. Borrow the current selection host for
+  one turn and preserve lazy File owners.
+  Route anchor eligibility and the Node default through the same
+  `IAnchorEngine`. Keep shared frame and resource requests in
+  `navigation_request`, used by `anchor` and `interaction_default`.
+  The browser's `IAnchorNavigationClient` resolves the actual target.
+  Deferred work rechecks document and node identity and borrows no
+  previous event or script invocation.
+  Default actions route spin timers, button mouse events and the owner's
+  keyboard, wheel and focus events to the same `ISpinButtonEngine`.
+  Keep numeric constraints and value changes with the number input. Check
+  the timer handle before rearming the repeat. Keep popup tasks with the
+  popup child and lifecycle state on the live Document.
+  Only `temporal_input` and `select_control`
+  use `interaction_type_ahead` directly. The installed select engine handles
+  both menu lists and list boxes, including blur, popup completion, reset
+  and history. Keep retained select state with its frame and document.
+  Only `select_control` depends directly on `select_popup`, `menu_list_selection`,
+  `list_box_selection` and `option_selection`. Inject all four through
+  `SelectControlEngine::new`. Route customizable option activation and
+  focus navigation through the option child. Use the installed popup
+  child for dismissal and the shared focus controller for focusability.
+  Route menu opening, refresh, blur and Page replies through the popup child.
+  The menu selection child handles navigation, selection events, label style
+  and active-option notifications. The menu and list-box children use the parent’s
+  shared option traversal. Keep DOM mutations on the live select owner.
+  List-box navigation, selection ranges, Select All and mouse release use
+  the list-box child. Retain only the current subtype and keep TypeAhead
+  across subtype changes. Release DOM reads before calling the popup host.
+  EventDispatcher owns target traversal
+  and carries the activation child's click state across listeners. Activation
+  reads the current input type at each hook, including after script reentry.
+  The checkable child handles checkbox and radio transitions. The label child
+  resolves the live control after listeners and checks the original event path.
+  Keep its forwarding guard local to the Document and release event path,
+  DOM and layout borrows before focus and simulated click dispatch.
+  The dispatcher lends the installed form policies to script, button activation
+  and implicit submission. HTMLFormElement owns the reentry guards across
+  callbacks and deferred entry-list completion. Control constraints remain
+  available to style and script. The validation message child reads them
+  through `ValidationMessageSource` and owns the Page's overlay and accessibility
+  notifications, including when no focus engine is installed.
+  Only `interaction_event_handling` depends directly on
+  `interaction_autoscroll`, `interaction_cursor`, `interaction_drag`, `interaction_drag_source`,
+  `interaction_gesture_input`, `interaction_hover`, `interaction_keyboard_input`,
+  `interaction_mouse_input`, `interaction_pointer_input` or `interaction_wheel_input`.
+  Interaction packages declare no adapter layer (`*Backend`,
   `*Family`, `*Adapter`, `Production*`, `Persistent*`, `adapter`
   modules). `tools/crate_ladder` (`interaction_three_doors`) enforces it.
   The mouse state lives in MouseEventManager (last known position and
@@ -1441,6 +1654,12 @@ These apply to every boundary above.
   node.
 
 ### 1.7 Crate boundary rules
+
+- **Recursive assembly.** Follow the [engine refactoring guide](docs/logs/architecture/engine-refactoring.md#map-the-assembly-tree-to-directories).
+  Match directory nesting to the selected engine tree. Each branch may
+  have a main package that assembles its direct children. Revise names,
+  membership and the number of packages when ownership changes. Keep
+  package guards, manifests, public exports and documentation in sync.
 
 - **One-way dependencies.** A crate depends only on value roots, its own
   engine's packages and its direct upstream stage. No reverse, skip or

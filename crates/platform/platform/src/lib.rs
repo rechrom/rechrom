@@ -81,6 +81,9 @@ pub struct ContextOptions {
     pub http: NetworkTransport,
     pub fonts: font::Fonts,
     pub input: InputPreferences,
+    /// WebPreferences desktop pinch limit (web_preferences.h:320-331).
+    /// Page applies the mobile viewport constraints separately.
+    pub desktop_maximum_page_scale: f32,
     pub theme: RendererTheme,
     pub compositor: CompositorPreferences,
     pub user_agent: UserAgentPlatform,
@@ -110,6 +113,7 @@ impl ContextOptions {
             http: NetworkTransport::default(),
             fonts,
             input: Default::default(),
+            desktop_maximum_page_scale: 4.0,
             theme: Default::default(),
             compositor: Default::default(),
             user_agent: Default::default(),

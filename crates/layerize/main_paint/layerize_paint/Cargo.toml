@@ -1,0 +1,13 @@
+[package]
+name = "layerize_paint"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+layerize_scrollbar_raster = { path = "../layerize_scrollbar_raster" }
+layerize_picture_recording = { path = "../layerize_picture_recording" }
+layerize_commit = { path = "../../shared/layerize_commit" }
+memory_allocator = { path = "../../../base/memory_allocator" }
+paint = { path = "../../../paint/paint" }
+paint_chunk_conversion = { path = "../../../paint/paint_chunk_conversion" }

@@ -67,8 +67,8 @@ pub trait IFocusEngine: 'static {
     }
 }
 
-#[derive(Default)]
-pub struct FocusEngine(crate::focus_unit::FocusUnit);
+pub use interaction_focus::FocusEngine;
+
 impl IFocusEngine for FocusEngine {
     fn BindInput<'call>(
         &'call self,
@@ -82,25 +82,7 @@ impl IFocusEngine for FocusEngine {
         root: InteractionFrameId,
         main_frame_fallback: bool,
     ) -> Option<InteractionFrameId> {
-        let Some(controller) = self.0.Controller() else {
-            return main_frame_fallback.then_some(root);
-        };
-        let frame = if main_frame_fallback {
-            controller.FocusedOrMainFrame()?
-        } else {
-            controller.FocusedFrame()?
-        };
-        if !frame.IsLocalFrame() || frame.LocalFrameRoot().Id() != root {
-            return None;
-        }
-        if frame.Id() == root {
-            return Some(root);
-        }
-        // Resolve the live owner again after a listener may have replaced the subframe.
-        let child = frame
-            .Page()?
-            .ContentFrame(frame.Parent()?.Id(), frame.Owner()?.Id())?;
-        Some(child.Id())
+        self.FocusedFrameInWidget(root, main_frame_fallback)
     }
     fn ActiveElement(&self, frame: &Interaction<'_>) -> Option<u64> {
         frame.units.focus.Navigation()?.ActiveElementNode()
@@ -132,16 +114,16 @@ impl IFocusEngine for FocusEngine {
         }
     }
     fn Attach(&self, ctx: AttachedFrame<'_>) {
-        self.0.AttachFrame(ctx);
+        self.AttachFrame(&ctx);
     }
     fn Detach(&self, id: InteractionFrameId) {
-        self.0.DetachFrame(id);
+        self.DetachFrame(id);
     }
     fn IsActive(&self) -> bool {
-        self.0.Controller().is_some_and(|c| c.IsActive())
+        self.PageIsActive()
     }
     fn IsFocused(&self) -> bool {
-        self.0.Controller().is_some_and(|c| c.IsFocused())
+        self.PageIsFocused()
     }
     fn SetPageActive(&self, frame: &Interaction<'_>, document: &InteractionDocument, active: bool) {
         frame.SetPageActive(document, active)

@@ -1,17 +1,11 @@
 //! Page contract adapter for the canonical Chromium EventDispatcher.
 //! Propagation, retargeting, activation order and cleanup stay in dispatch.
 
-pub(crate) use crate::editing_unit::editor_commands::{
-    editor_target_ranges,
-};
 pub(crate) use crate::{
     event_dispatch_unit::dom_event::{DomEventPaths, DomEventTargets, HostTargetId},
 };
-use crate::input_event::{
-    CompositionEvent as HostCompositionEvent, FocusEvent, FocusEventType, TextInputEvent,
-};
+use crate::input_event::{FocusEvent, FocusEventType};
 pub(crate) use crate::{
-    editing_owners::PageEditingOwners,
     event::{
         EventListenerDispatcher, EventListenerInterestRef,
     },
@@ -179,20 +173,15 @@ pub(crate) use interaction_event_dispatch::core::{
         pointer_event::PointerEventRef,
         text_event::{TextEvent, TextEventInputType},
         ui_event::{AbstractViewRef, InputDeviceCapabilitiesRef},
-        wheel_event::WheelEventWindow,
     },
     input::boundary_event_dispatcher::{
         BoundaryAncestorChainSnapshot, BoundaryAncestorChainSnapshotRef, BoundaryEventDOM,
     },
 };
 pub(crate) use interaction_input::public::common::input::{
-    web_mouse_event::WebMouseEvent, web_mouse_wheel_event::WebMouseWheelEvent,
+    web_mouse_event::WebMouseEvent,
     web_pointer_properties::PointF,
 };
-pub(crate) use interaction_scrolling::core::input::mouse_wheel_event_manager::{
-    MouseWheelEventManager, WheelHitTestResult, WheelTargetQuery,
-};
-pub(crate) use layout::values::SelectionState;
 pub(crate) use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -257,215 +246,6 @@ impl MouseViewGeometry for PageMouseViewGeometry {
         self.IsWindow(view)
             .then(|| self.frame.PointerLockPosition())
             .flatten()
-    }
-}
-
-/// The frame's Document and LayoutView as MouseWheelEventManager reads them
-/// for one wheel event. The manager retains only its canonical EventTarget
-/// between phases; hit-test geometry never escapes this synchronous
-/// transaction.
-struct PageWheelDocumentQuery<'scope, 'listener, 'frame> {
-    dispatcher: &'scope EventDispatcher<'listener, 'frame>,
-    error: Cell<Option<crate::hit_testing_unit::pointer_hit_test::PointerGeometryError>>,
-}
-
-/// One routing request of a frame's MouseWheelEventManager to the child
-/// LocalFrame a wheel target owns (mouse_wheel_event_manager.cc:81-85,
-/// 167-171): handle the event there, or clear its wheel target.
-pub(crate) enum SubframeWheelRequest<'a> {
-    HandleWheelEvent(&'a WebMouseWheelEvent),
-    ClearWheelTarget,
-}
-/// EventHandlingUtil::SubframeForTargetNode of a frame's wheel target and the
-/// request on that subframe's EventHandler; None when the target owns no
-/// local child frame.
-pub(crate) type SubframeWheelRouting<'a> = dyn Fn(
-        &EventTargetRef,
-        SubframeWheelRequest<'_>,
-    ) -> Option<
-        interaction_event_dispatch::public::platform::web_input_event_result::WebInputEventResult,
-    > + 'a;
-
-impl PageWheelDocumentQuery<'_, '_, '_> {
-    fn FrameGeometry(&self) -> Option<MouseFrameGeometryRef> {
-        self.dispatcher.units.event_handling.mouse_frame_geometry.borrow().clone()
-    }
-}
-
-// The Document half of the wheel transaction (mouse_wheel_event_manager.cc:
-// 44,98,102-103,140-143).
-impl PageWheelDocumentQuery<'_, '_, '_> {
-    fn HasLayoutView(&self) -> bool {
-        self.FrameGeometry()
-            .is_some_and(|geometry| geometry.HasFrameView())
-    }
-
-    fn Window(&self) -> WheelEventWindow {
-        WheelEventWindow {
-            view: self.dispatcher.targets.WindowView(),
-            device_pixel_ratio: self
-                .FrameGeometry()
-                .and_then(|geometry| geometry.DevicePixelRatio())
-                .unwrap_or(1.0),
-            coordinates: self.dispatcher.MouseCoordinateContext(),
-            intervention: None,
-        }
-    }
-
-    fn IsVerticalScrollEnforced(&self) -> bool {
-        // Rechrom has no Document vertical-scroll enforcement owner. This is
-        // the source field's default value, not an adapter policy branch.
-        false
-    }
-
-    /// doc->GetLayoutView()->HitTest(location, result)
-    /// (mouse_wheel_event_manager.cc:139-143): LayoutView::HitTest of this
-    /// frame's own Document (its PrePaintClean lifecycle, then the
-    /// translated PaintLayer hit test, layout_view.cc:131-231), at the point
-    /// FindTargetNode converted into this frame (LocalFrameView::
-    /// ConvertFromRootFrame). The same entry serves the local root and a
-    /// child frame the wheel was routed to; the request has no
-    /// kAllowChildFrameContent, so the hit stays in this frame's Document.
-    fn HitTest(
-        &self,
-        location: &interaction_hit_testing::core::layout::hit_test_location::HitTestLocation,
-        request: &interaction_hit_testing::core::layout::hit_test_request::HitTestRequest<'_, (), ()>,
-    ) -> WheelHitTestResult {
-        use crate::hit_testing_unit::pointer_hit_test::PointerGeometryError;
-        let none = WheelHitTestResult {
-            inner_node: None,
-            over_scrollbar: false,
-        };
-        let Some(geometry) = self.dispatcher.units.PointerGeometry() else {
-            return none;
-        };
-        let hit = match geometry.HitTestInLocalFrame(location.clone(), request.GetType()) {
-            Ok(hit) => hit,
-            // A frame without its LayoutView or first layout hits nothing.
-            Err(PointerGeometryError::NoLayout | PointerGeometryError::Detached) => return none,
-            Err(error) => {
-                self.error.set(Some(error));
-                return none;
-            }
-        };
-        // HitTestResult::InnerNode, a Node of this Document (the scrollbar
-        // step of LayoutView::HitTestNoLifecycleUpdate already named the
-        // scrollbar's owner).
-        let inner_node = hit.result.InnerNode().and_then(|node| {
-            let same_document = {
-                let owner = self.dispatcher.document.borrow();
-                node.ArenaId() == owner.GetDocument().ArenaId()
-            };
-            if same_document {
-                self.dispatcher.targets.LiveTarget(*node)
-            } else {
-                None
-            }
-        });
-        WheelHitTestResult {
-            inner_node,
-            over_scrollbar: hit.result.GetScrollbar().is_some(),
-        }
-    }
-}
-
-struct PageWheelFrameView {
-    frame: Option<MouseFrameGeometryRef>,
-}
-
-// LocalFrameView::ConvertFromRootFrame (mouse_wheel_event_manager.cc:137-138).
-impl PageWheelFrameView {
-    fn ConvertFromRootFrame(&self, point: gfx::Point) -> foundation::PhysicalOffset {
-        let point = PointF::new(point.x() as f32, point.y() as f32);
-        let converted = self
-            .frame
-            .as_ref()
-            .and_then(|frame| frame.ConvertFromRootFrame(point))
-            .unwrap_or(point);
-        foundation::PhysicalOffset::new(
-            foundation::LayoutUnit::from_f64(f64::from(converted.x())),
-            foundation::LayoutUnit::from_f64(f64::from(converted.y())),
-        )
-    }
-}
-
-struct PageWheelTargetQuery<'scope, 'listener, 'frame> {
-    document: PageWheelDocumentQuery<'scope, 'listener, 'frame>,
-    view: PageWheelFrameView,
-    subframes: &'scope SubframeWheelRouting<'scope>,
-    result: Cell<Option<DispatchEventResult>>,
-}
-
-impl WheelTargetQuery for PageWheelTargetQuery<'_, '_, '_> {
-    fn HasLayoutView(&self) -> bool {
-        self.document.HasLayoutView()
-    }
-
-    fn HitTest(
-        &self,
-        location: &interaction_hit_testing::core::layout::hit_test_location::HitTestLocation,
-        request: &interaction_hit_testing::core::layout::hit_test_request::HitTestRequest<'_, (), ()>,
-    ) -> WheelHitTestResult {
-        self.document.HitTest(location, request)
-    }
-
-    fn ConvertFromRootFrame(&self, point: gfx::Point) -> foundation::PhysicalOffset {
-        self.view.ConvertFromRootFrame(point)
-    }
-
-    fn DOM(&self) -> &InteractionDocument {
-        &self.document.dispatcher.document
-    }
-
-    fn Targets(&self) -> &DomEventTargets {
-        &self.document.dispatcher.targets
-    }
-
-    fn HasLayoutObject(&self, node: &EventTargetRef) -> bool {
-        // The frame geometry still names LayoutObjects by node id.
-        let Some(node_id) = HostTargetId(node) else {
-            return false;
-        };
-        self.view
-            .frame
-            .as_ref()
-            .is_some_and(|geometry| geometry.HasLayoutObject(node_id))
-    }
-
-    fn TargetWindow(&self, _target: &EventTargetRef) -> WheelEventWindow {
-        self.document.Window()
-    }
-
-    fn IsVerticalScrollEnforced(&self, _target: &EventTargetRef) -> bool {
-        self.document.IsVerticalScrollEnforced()
-    }
-
-    fn DispatchEvent(
-        &self,
-        target: &EventTargetRef,
-        event: &EventRef,
-    ) -> NativeDispatchEventResult {
-        if HostTargetId(target).is_none() {
-            return NativeDispatchEventResult::kNotCanceled;
-        }
-        event.borrow_mut().BaseEventMut().SetTrusted(true);
-        let (native, result) =
-            ports::DispatchCanonicalWithResult(self.document.dispatcher, event.clone(), target);
-        self.result.set(Some(result));
-        native
-    }
-
-    fn HandleSubframeWheelEvent(
-        &self,
-        target: &EventTargetRef,
-        event: &WebMouseWheelEvent,
-    ) -> Option<interaction_event_dispatch::public::platform::web_input_event_result::WebInputEventResult>
-    {
-        (self.subframes)(target, SubframeWheelRequest::HandleWheelEvent(event))
-    }
-
-    fn ClearSubframeWheelTarget(&self, target: &EventTargetRef) -> bool {
-        (self.subframes)(target, SubframeWheelRequest::ClearWheelTarget).is_some()
     }
 }
 
@@ -705,16 +485,20 @@ impl crate::core::input::mouse_event_manager::MouseFrameDispatch
         foundation::RuntimeEnabledFeatures::LightDismissFromClickEnabled()
     }
 
-    fn HandlePopoverLightDismissForClick(&self, _: &EventTargetRef, _: &EventTargetRef) {
-        debug_assert!(!self.LightDismissFromClickEnabled());
+    fn HandlePopoverLightDismissForClick(&self, down: &EventTargetRef, up: &EventTargetRef) {
+        use crate::engine::components::PopupInput;
+        self.dispatcher.HandlePopupInput(PopupInput::PopoverClick(down, up))
+            .unwrap_or_else(|error| std::panic::panic_any(error));
     }
 
     fn HandleDialogLightDismissForClick(
         &self,
-        _: &interaction_event_dispatch::core::events::pointer_event_factory::PointerTargetRef,
-        _: &interaction_event_dispatch::core::events::pointer_event_factory::PointerTargetRef,
+        down: &interaction_event_dispatch::core::events::pointer_event_factory::PointerTargetRef,
+        up: &interaction_event_dispatch::core::events::pointer_event_factory::PointerTargetRef,
     ) {
-        debug_assert!(!self.LightDismissFromClickEnabled());
+        use crate::engine::components::PopupInput;
+        self.dispatcher.HandlePopupInput(PopupInput::DialogClick(down, up))
+            .unwrap_or_else(|error| std::panic::panic_any(error));
     }
 
     fn View(&self) -> Option<AbstractViewRef> {
@@ -925,6 +709,23 @@ impl dom::node_removal_observer::DocumentNodeRemovalObserver for FrameDocumentOb
         }
     }
 
+    fn UserActionTargetsDetached(&self, document: &dom::Document, hovered: bool) {
+        let Some(units) = self.units.upgrade() else { return };
+        // Publish the surviving ancestors before any later hit test. This
+        // runs inside the document mutation, with no dispatcher turn.
+        {
+            let mut state = units.state.borrow_mut();
+            state.hover_element = document.HoverElement().and_then(|i| document.ElementHandle(i));
+            state.active_element = document.ActiveElementForUserAction()
+                .and_then(|i| document.ElementHandle(i));
+        }
+        if hovered && document.IsActive() {
+            if let Some(handling) = &units.components.handling {
+                handling.HoveredElementDetached(&self.Observed(document, &units));
+            }
+        }
+    }
+
     // Element::RemovedFrom → EventHandler::ElementRemoved
     // (event_handler.cc:1642-1648), for every removed element of the subtree:
     // PointerEventManager first (the DOM does not call this during a
@@ -1122,11 +923,6 @@ pub struct DispatchTurn<'listener, 'frame> {
     pub(crate) event_handler_turn: RefCell<
         Option<std::rc::Weak<dyn crate::core::input::event_handler::EventHandlerTurn<'frame> + 'frame>>,
     >,
-    pub(crate) editing_command_event: RefCell<Option<EventRef>>,
-    /// The in-flight dispatch stack: one entry per EventDispatcher::Dispatch
-    /// running in this turn (a nested dispatch pushes above its caller and
-    /// pops before control returns to it).
-    pub(crate) in_flight: RefCell<Vec<ports::InFlightDispatch<'frame>>>,
     /// The listener scope outlives the turn's frame borrows.
     pub(crate) _scopes: std::marker::PhantomData<&'frame &'listener ()>,
 }
@@ -1149,8 +945,6 @@ impl<'listener, 'frame> DispatchTurn<'listener, 'frame> {
             editing_geometry_revision,
             input_dispatch_result: RefCell::new(None),
             event_handler_turn: RefCell::new(None),
-            editing_command_event: RefCell::new(None),
-            in_flight: RefCell::new(Vec::new()),
             _scopes: std::marker::PhantomData,
         }
     }
@@ -1176,8 +970,6 @@ impl std::ops::Deref for EventDispatcher<'_, '_> {
         &self.frame
     }
 }
-/// Editor::Command execution failures (`interaction_editing`).
-pub use interaction_editing::core::editing::editing_event_dispatch::EditorCommandError;
 impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     pub(crate) fn HandlePopupInput(
         &self,
@@ -1259,88 +1051,11 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         }
     }
 
-    /// Native IME input is owned by the retained InputMethodController state
-    /// already installed on this dispatcher. The result is projected once at
-    /// the Page boundary; there is no second facade editing transaction.
-    pub(crate) fn DispatchHostComposition(
-        &self,
-        event: &HostCompositionEvent,
-    ) -> DispatchEventResult {
-        let prepare = |_: u32| {
-            if let Some(geometry) = self.turn.editing_geometry {
-                geometry.AssertPrepared();
-            }
-        };
-        let result = crate::editing_unit::input_method_controller::DispatchPageCompositionEvent(
-            self.document.clone(),
-            self,
-            self.units.Editor().clone(),
-            self.units.editing.selections.clone(),
-            self.units.state.clone(),
-            self.emit.clone(),
-            self.InputMethodState()
-                .clone()
-                .expect("native dispatcher has InputMethodController state"),
-            self.frame_selection.clone(),
-            event,
-            &crate::editing_unit::input_method_controller::PageCompositionGeometry(&prepare),
-        );
-        if event.ime_sequence != 0 {
-            self.units.editing.ime_sequence.set(event.ime_sequence);
-        }
-        DispatchEventResult {
-            target_node_id: result.target_node_id,
-            default_prevented: result.default_prevented,
-            ..Default::default()
-        }
-    }
-
-    pub(crate) fn DispatchHostTextInput(&self, event: &TextInputEvent) -> DispatchEventResult {
-        let prepare = |_: u32| {
-            if let Some(geometry) = self.turn.editing_geometry {
-                geometry.AssertPrepared();
-            }
-        };
-        let result = crate::editing_unit::input_method_controller::DispatchPageTextInputEvent(
-            self.document.clone(),
-            self,
-            self.units.Editor().clone(),
-            self.units.editing.selections.clone(),
-            self.units.state.clone(),
-            self.emit.clone(),
-            self.InputMethodState()
-                .clone()
-                .expect("native dispatcher has InputMethodController state"),
-            self.frame_selection.clone(),
-            event,
-            &crate::editing_unit::input_method_controller::PageCompositionGeometry(&prepare),
-        );
-        if event.ime_sequence != 0 {
-            self.units.editing.ime_sequence.set(event.ime_sequence);
-        }
-        DispatchEventResult {
-            target_node_id: result.target_node_id,
-            default_prevented: result.default_prevented,
-            ..Default::default()
-        }
-    }
-
     pub(crate) fn BindInputDispatchResult(&self, result: Rc<Cell<DispatchEventResult>>) {
         *self.turn.input_dispatch_result.borrow_mut() = Some(result);
     }
     pub(crate) fn FrameSelection(&self) -> &Rc<crate::editing_unit::frame_selection::PageFrameSelection> {
         self.frame_selection.as_ref().expect("native editing requires a bound selection")
-    }
-    /// The canonical descriptor selects source execution; native selectors
-    /// never create a second name-to-operation table in the dispatcher.
-    pub(crate) fn EditingSelectionState(&self) -> Rc<SelectionState> {
-        self.units.editing.selections.clone()
-    }
-    pub(crate) fn EditingOwners(&self) -> Rc<PageEditingOwners> {
-        self.units.Editor().clone()
-    }
-    pub(crate) fn EditorCommandMutationEmitter(&self) -> InteractionDOMMutationEmitter {
-        self.emit.clone()
     }
     pub(crate) fn EditorCommandEventQueueScope<'scope>(&self) -> EventQueueScope<'scope>
     where
@@ -1353,104 +1068,6 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     /// of `interaction_editing`'s Editor::Command execution.
     pub(crate) fn Editing(&self) -> &dyn interaction_editing::core::editing::editing_event_dispatch::EditingEventDispatch {
         self
-    }
-    // Editor::Command entry points (`interaction_editing`
-    // commands::local_editor_commands, editor_command.cc).
-    pub(crate) fn ExecuteEditorCommand(
-        &self,
-        command: interaction_editing::core::editing::commands::editor_command_table::EditingCommandType,
-    ) -> Result<bool, EditorCommandError> {
-        self.Editing().ExecuteEditorCommand(command)
-    }
-    pub(crate) fn ExecuteEditorCommandWithValue(
-        &self,
-        command: interaction_editing::core::editing::commands::editor_command_table::EditingCommandType,
-        value: &str,
-    ) -> Result<bool, EditorCommandError> {
-        self.Editing().ExecuteEditorCommandWithValue(command, value)
-    }
-    pub(crate) fn ExecuteEditorCommandFromSource(
-        &self,
-        command: interaction_editing::core::editing::commands::editor_command_table::EditingCommandType,
-        value: &str,
-        source: interaction_editing::core::editing::commands::editor_command_table::EditorCommandSource,
-    ) -> Result<bool, EditorCommandError> {
-        self.Editing()
-            .ExecuteEditorCommandFromSource(command, value, source)
-    }
-    pub(crate) fn EditorCommandSupported(
-        &self,
-        command: interaction_editing::core::editing::commands::editor_command_table::EditingCommandType,
-        source: interaction_editing::core::editing::commands::editor_command_table::EditorCommandSource,
-    ) -> bool {
-        self.Editing().EditorCommandSupported(command, source)
-    }
-    pub(crate) fn EditorCommandEnabled(
-        &self,
-        command: interaction_editing::core::editing::commands::editor_command_table::EditingCommandType,
-        source: interaction_editing::core::editing::commands::editor_command_table::EditorCommandSource,
-    ) -> Result<bool, EditorCommandError> {
-        self.Editing().EditorCommandEnabled(command, source)
-    }
-    pub(crate) fn EditorCommandState(
-        &self,
-        command: interaction_editing::core::editing::commands::editor_command_table::EditingCommandType,
-        source: interaction_editing::core::editing::commands::editor_command_table::EditorCommandSource,
-    ) -> Result<
-        interaction_editing::core::editing::commands::editor_command_table::EditingTriState,
-        EditorCommandError,
-    > {
-        self.Editing().EditorCommandState(command, source)
-    }
-    pub(crate) fn EditorCommandValue(
-        &self,
-        command: interaction_editing::core::editing::commands::editor_command_table::EditingCommandType,
-        source: interaction_editing::core::editing::commands::editor_command_table::EditorCommandSource,
-    ) -> Result<String, EditorCommandError> {
-        self.Editing().EditorCommandValue(command, source)
-    }
-    pub(crate) fn TidyUpHtmlStructure(&self) -> Result<(), EditorCommandError> {
-        self.Editing().TidyUpHtmlStructure()
-    }
-    // Source: editor_key_bindings.cc:51-62; editing_utilities.cc:1006-1016.
-    pub(crate) fn EditingKeyboardWritingMode(
-        &self,
-    ) -> Result<foundation::WritingMode, &'static str> {
-        use crate::editing_unit::frame_selection::{CompositionTextQuery, CompositionTextResult};
-        let Some(selection) = &self.frame_selection else {
-            return Ok(foundation::WritingMode::kHorizontalTb);
-        };
-        let node = selection
-            .Current()
-            .and_then(|selection| selection.focus.node_id)
-            .or(self.units.state.borrow().focused_element.map(dom::Element::Id));
-        let Some(node) = node else {
-            return Ok(foundation::WritingMode::kHorizontalTb);
-        };
-        {
-            let owner = self.document.borrow();
-            let document = owner.GetDocument();
-            let Some(index) = document.FindNodeById(node) else {
-                return Ok(foundation::WritingMode::kHorizontalTb);
-            };
-            if document.Node(index).Type() == dom::persistent_document::DOMNodeType::kElement {
-                return Ok(document
-                    .ResolvedStyleFor(index)
-                    .and_then(|style| style.ComputedStyle())
-                    .map_or(foundation::WritingMode::kHorizontalTb, |style| {
-                        style.GetWritingMode()
-                    }));
-            }
-        }
-        // Text/Document nodes use their own native LayoutObject style. An
-        // ancestor's CSSOM style is not a replacement for that source owner.
-        match selection.CompositionText(CompositionTextQuery::NodeWritingMode(node))
-        {
-            Some(CompositionTextResult::NodeWritingMode(mode)) => {
-                Ok(mode.unwrap_or(foundation::WritingMode::kHorizontalTb))
-            }
-            _ => Err("Editor keyboard resident writing-mode geometry"),
-        }
     }
     pub(crate) fn EventClock(
         &self,
@@ -1481,12 +1098,6 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
 
     // The frame's durable owners, read from their units at the point of use
     // (each unit rebinds its slot when a Document is bound).
-    pub(crate) fn InputMethodState(
-        &self,
-    ) -> Option<Rc<interaction_editing::core::editing::ime::input_method_controller::InputMethodControllerState>>
-    {
-        Some(self.units.editing.InputMethodState())
-    }
     pub(crate) fn InputFrame(&self) -> Option<Rc<crate::event_handling_unit::source_input_managers::PointerFrameInputState>> {
         Some(self.units.event_handling.source_input.pointer_frame.clone())
     }
@@ -1520,10 +1131,6 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         let turn = self.turn.event_handler_turn.borrow().as_ref()?.upgrade()?;
         let handler = self.units.event_handling.CurrentEventHandler()?;
         Some((handler, turn))
-    }
-
-    pub(crate) fn ReplaceEditingCommandEvent(&self, event: Option<EventRef>) -> Option<EventRef> {
-        self.turn.editing_command_event.replace(event)
     }
 
     /// Source EventTarget::GetAttributeEventListener read against the original
@@ -1650,11 +1257,6 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             });
     }
 
-    pub(crate) fn KeyboardFrameHasComposition(&self) -> Option<bool> {
-        let focused = self.units.state.borrow().focused_element?.Id();
-        Some(self.units.Editor().HasComposition(focused))
-    }
-
     pub(crate) fn CompositionDispatchEvent(
         &self,
         target: &EventTargetRef,
@@ -1705,29 +1307,6 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         event.BaseEventMut().SetTrusted(true);
         self.DispatchCanonicalEventTarget(target, EventRef::new(event))
             .0
-    }
-
-    // Source editing_utilities.cc:1750-1779.
-    pub(crate) fn KeyboardBeforeInputInsertText(
-        &self,
-        target: Option<&EventTargetRef>,
-        data: &[u16],
-    ) -> Result<NativeDispatchEventResult, EditorCommandError> {
-        let Some(target) = target else {
-            return Ok(NativeDispatchEventResult::kNotCanceled);
-        };
-        let ranges = self.Editing().TextInputTargetRanges(target)?;
-        let mut event = NativeInputEvent::CreateBeforeInputUTF16(
-            NativeInputType::kInsertText,
-            Rc::from(data),
-            EventIsComposing::kNotComposing,
-            ranges.as_deref(),
-            self.units.event_dispatch.clock.as_ref(),
-        );
-        event.BaseEventMut().SetTrusted(true);
-        Ok(self
-            .DispatchCanonicalEventTarget(target, EventRef::new(event))
-            .0)
     }
 
     pub(crate) fn CompositionEventQueueScope<'scope>(&self) -> EventQueueScope<'scope>
@@ -1827,36 +1406,6 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             .0
     }
 
-    pub(crate) fn EditorCommandDispatchTextInput(
-        &self,
-        data: &[u16],
-        line_break: bool,
-    ) -> Option<NativeDispatchEventResult> {
-        let underlying = self.turn.editing_command_event.borrow().clone();
-        let target = if let Some(event) = underlying.as_ref() {
-            event.borrow().BaseEvent().RawTarget()
-        } else {
-            self.targets
-                .EventTargetNodeForDocument(self.units.state.borrow().focused_element)
-        }?;
-        let mut event = TextEvent::new(
-            Some(self.targets.WindowView()),
-            data,
-            if line_break {
-                TextEventInputType::LineBreak
-            } else {
-                TextEventInputType::Keyboard
-            },
-            self.units.event_dispatch.clock.as_ref(),
-        );
-        event.BaseEventMut().SetTrusted(true);
-        event.BaseEventMut().SetUnderlyingEvent(underlying);
-        Some(
-            self.DispatchCanonicalEventTarget(&target, EventRef::new(event))
-                .0,
-        )
-    }
-
     /// The DefaultActionsUnit's borrow of this frame's dispatcher for the
     /// current turn: the live DOM owner, the unit state, the turn's script
     /// invocation and form continuation, and this dispatcher as its host.
@@ -1866,12 +1415,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
                 .InputFrame()
                 .as_ref()
                 .and_then(|frame| frame.anchor_navigation.borrow().clone()),
-            frame_host: self.units.frame_host.borrow().as_ref().map(|binding| {
-                interaction_editing::core::editing::frame_selection_view::FrameHostRef {
-                    frame: binding.frame,
-                    host: binding.host.clone(),
-                }
-            }),
+            frame_host: self.units.frame_host.borrow().clone(),
             event_targets: self.targets.clone(),
             script_invocation: self.turn.script_invocation,
             selection_controller_state: self.units.event_handling.source_input.SelectionController().clone(),
@@ -1923,17 +1467,6 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             }),
         )
     }
-    pub fn PrepareFormEntryList(
-        &self,
-        form: u64,
-        submitter: Option<u64>,
-        encoding: &str,
-    ) -> Result<
-        Option<crate::input_type::PrepareFormEntryListResult>,
-        crate::input_type::FormDataAdmission,
-    > {
-        crate::input_type::PrepareFormEntryList(&self.Context(), form, submitter, encoding)
-    }
     pub fn ResumeFormEntryList(
         &self,
         token: crate::input_type::FormSubmissionToken,
@@ -1952,16 +1485,6 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     > {
         crate::input_type::FinishEntryList(&self.Context(), pending)
     }
-    pub fn ConstructFormEntryList(
-        &self,
-        form: u64,
-        encoding: &str,
-    ) -> Result<
-        Option<Rc<interaction_event_dispatch::core::fileapi::form_data_object::FormDataObject>>,
-        crate::input_type::FormDataAdmission,
-    > {
-        crate::input_type::ConstructFormEntryList(&self.Context(), form, encoding)
-    }
     pub fn SubmitForm(
         &self,
         form: u64,
@@ -1971,39 +1494,8 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         if dispatch_event {
             crate::input_type::RequestSubmit(&self.Context(), form, submitter)
         } else {
-            crate::input_type::SubmitForm(&self.Context(), form, submitter, false);
-            Ok(())
+            crate::input_type::SubmitFromScript(&self.Context(), form, submitter)
         }
-    }
-    pub(crate) fn DispatchNativeWheelEventWithResult<M: ?Sized>(
-        &self,
-        manager: &MouseWheelEventManager<M>,
-        event: &WebMouseWheelEvent,
-        subframes: &SubframeWheelRouting<'_>,
-    ) -> Result<
-        (
-            DispatchEventResult,
-            interaction_event_dispatch::public::platform::web_input_event_result::WebInputEventResult,
-        ),
-        crate::hit_testing_unit::pointer_hit_test::PointerGeometryError,
-    > {
-        let frame_geometry = self.units.event_handling.mouse_frame_geometry.borrow().clone();
-        let query = PageWheelTargetQuery {
-            document: PageWheelDocumentQuery {
-                dispatcher: self,
-                error: Cell::new(None),
-            },
-            view: PageWheelFrameView {
-                frame: frame_geometry,
-            },
-            subframes,
-            result: Cell::new(None),
-        };
-        let input_result = manager.HandleWheelEvent(event, &query);
-        if let Some(error) = query.document.error.get() {
-            return Err(error);
-        }
-        Ok((query.result.get().unwrap_or_default(), input_result))
     }
 }
 
@@ -2069,11 +1561,15 @@ impl crate::core::input::event_handler::LocalFrameDOMDispatch for EventDispatche
         node.IsElementNode(self.targets.DocumentOwner().borrow().GetDocument())
     }
     fn NodeHasLayoutObject(&self, node: dom::Node) -> bool {
-        let geometry = self.units.PointerGeometry();
-        // No resident layout yet: the node has no LayoutObject.
-        geometry
-            .and_then(|geometry| geometry.EventHandlerHitTestNode(node.Id()).ok().flatten())
-            .is_some_and(|hit| hit.layout_object.is_some())
+        // The event target may have outlived its Document. Check its owner
+        // before using the frame-local layout index. No hit traversal needed.
+        let Some(host) = self.units.frame_host.borrow().clone() else {
+            return false;
+        };
+        host.ReadView(|view| {
+            node.Index(view.dom.GetDocument()).is_some() && view.HasLayoutObject(node.Id())
+        })
+        .unwrap_or(false)
     }
     fn HoverElement(&self) -> Option<dom::Node> {
         let element = self.units.state.borrow().hover_element?;

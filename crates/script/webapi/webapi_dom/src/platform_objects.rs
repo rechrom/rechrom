@@ -216,7 +216,7 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
         member: &str,
         arguments: &[HostValue],
         static_node_list: StaticNodeListFactory<'_>,
-        selection: Option<&DOMSelectionHost>,
+        selection: &DOMSelectionHost<'_>,
     ) -> Option<HostResult> {
         let interface = self.DOMObjectInterface(receiver)?;
         Some(
@@ -227,7 +227,7 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
                 member,
                 arguments,
                 static_node_list,
-                selection,
+                Some(selection),
             )
             .unwrap_or_else(unhandled),
         )
@@ -241,7 +241,7 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
         member: &str,
         arguments: &[HostValue],
         static_node_list: StaticNodeListFactory<'_>,
-        selection: Option<&DOMSelectionHost>,
+        selection: Option<&DOMSelectionHost<'_>>,
     ) -> Option<HostResult> {
         let store: &S = self.store;
         match interface {
@@ -404,7 +404,7 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
                 )
             }
             "Selection" => {
-                let Some(host) = selection.cloned() else {
+                let Some(host) = selection.and_then(|resolve| resolve()) else {
                     return Some(type_error("Selection host is unavailable"));
                 };
                 let host = SelectionHostAdapter { area: self, host };
@@ -1082,38 +1082,35 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
     }
 }
 
-/// The frame's selection owner (the Page's DOMSelectionHost) and this
+/// The Window's frame and this
 /// store's Range wrappers, lent to the generated Selection
 /// (`selection_binding`).
 struct SelectionHostAdapter<'a, 'b, S> {
     area: &'a DOMArea<'b, S>,
-    host: DOMSelectionHost,
+    host: interaction::Interaction<'static>,
 }
 
 impl<S: DOMObjectStore + ObserverHost> crate::selection_binding::SelectionHost
     for SelectionHostAdapter<'_, '_, S>
 {
     fn Read(&self) -> Option<crate::selection_binding::SelectionPoints> {
-        (self.host.read)().map(|selection| crate::selection_binding::SelectionPoints {
-            anchor: selection.anchor,
-            focus: selection.focus,
-        })
+        self.host.Query().DOMSelectionSnapshot(self.area.document)
     }
     fn ReadRange(&self) -> Option<crate::selection_binding::SelectionPoints> {
-        (self.host.range)().map(|selection| crate::selection_binding::SelectionPoints {
-            anchor: selection.anchor,
-            focus: selection.focus,
-        })
+        self.host
+            .Query()
+            .DOMSelectionRangeSnapshot(self.area.document)
     }
     fn Write(&self, selection: Option<crate::selection_binding::SelectionPoints>) {
         // The FrameSelection write keeps the anchor / focus order.
-        (self.host.write)(selection.map(|selection| dom::DOMStaticRange {
-            start: selection.anchor,
-            end: selection.focus,
-        }));
+        self.host
+            .SetDOMSelectionFromRange(selection.map(|selection| dom::DOMStaticRange {
+                start: selection.anchor,
+                end: selection.focus,
+            }));
     }
     fn Text(&self) -> Vec<u16> {
-        (self.host.text)()
+        self.host.Query().DOMSelectionText()
     }
     /// DomSelection::CreateRange: a new live Range wrapper.
     fn NewRange(&self, range: dom::DOMStaticRange) -> IDLResult<HostObjectRef> {

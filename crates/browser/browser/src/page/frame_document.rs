@@ -60,8 +60,7 @@ pub(crate) struct FrameDocument {
     /// Document::GetFormController: the Document's FormController, created
     /// with the frame's Interaction (LocalFrame::DidAttachDocument).
     pub(crate) form_controller:
-        std::cell::OnceCell<Rc<interaction::embedder::forms::PageFormController>>,
-    pub(crate) pending_text_overflow_layout_invalidations: RefCell<Vec<u64>>,
+        std::cell::OnceCell<Rc<dyn interaction::embedder::forms::IFormHistoryController>>,
     /// The element event tasks the Document posts to its Window (ImageLoader,
     /// HTMLLinkElement and selectionchange tasks; `frame_events`).
     pub(crate) events: super::frame_events::FrameEventTasks,
@@ -157,7 +156,6 @@ impl FrameDocument {
             interaction: Default::default(),
             native_scripts: Default::default(),
             form_controller: Default::default(),
-            pending_text_overflow_layout_invalidations: Default::default(),
             events: Default::default(),
             bindings: RefCell::new(Weak::new()),
             pending_form_submissions: Default::default(),

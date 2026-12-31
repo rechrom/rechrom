@@ -156,7 +156,7 @@ impl ScrollingUnit {
         &self,
         frame: InteractionFrameId,
         interaction: &crate::Interaction<'_>,
-        autoscroll: &Rc<crate::event_handling_unit::mouse_autoscroll::PageMouseAutoscroll>,
+        autoscroll: Option<&Rc<crate::event_handling_unit::mouse_autoscroll::PageMouseAutoscroll>>,
     ) -> Option<Rc<LocalFrameScrollOwners>> {
         let state = self.State(frame)?;
         let identity = (*state.doors.host)
@@ -182,12 +182,14 @@ impl ScrollingUnit {
             }
         }
         // Page::GetAutoscrollController() for the frame's LayoutObjects.
-        state.doors.host.ApplyLayout(
-            frame,
-            layout::mutation::LayoutMutation::Scroll(
-                layout::mutation::ScrollMutation::SetAutoscrollController(autoscroll.clone()),
-            ),
-        );
+        if let Some(autoscroll) = autoscroll {
+            state.doors.host.ApplyLayout(
+                frame,
+                layout::mutation::LayoutMutation::Scroll(
+                    layout::mutation::ScrollMutation::SetAutoscrollController(autoscroll.clone()),
+                ),
+            );
+        }
         let animators = Rc::new(LocalFrameScrollOwners::UserScrollAnimators(
             state.doors.clone(),
         ));

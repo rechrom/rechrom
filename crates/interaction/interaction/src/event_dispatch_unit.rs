@@ -9,7 +9,9 @@
 //! queue, the DOM mutation emitter, the Document's focus owner and FrameSelection) is
 //! constructed once per Document and kept here. A call borrows it with that
 //! input's `DispatchTurn` (listener scope, script invocation, editing
-//! geometry, form-submission continuation, in-flight dispatch stack).
+//! geometry, form-submission continuation and the input result). Each
+//! delivery lends its own FrameDispatch to the installed event engine.
+//! Propagation and activation state end with that call.
 
 /// The frame's dispatcher (`FrameEventDispatcher`, `DispatchTurn`,
 /// `EventDispatcher`) and its ports; re-exported as

@@ -1,12 +1,9 @@
 //! TextControlElement's selection API (Blink
 //! core/html/forms/text_control_element.cc) for HTMLInputElement and
-//! HTMLTextAreaElement, moved from the bootstrap's selection block and the
-//! facade's `PrepareTextControlSelection`. Interaction's retained editing
-//! state owns the selection: the generated members record a
-//! [`SelectionRequest`], and the facade runs it through its
-//! TextControlSelectionHost door with [`Run`] once the document borrow is
-//! released. WebAPI never stores a second selection.
+//! HTMLTextAreaElement. The generated member records a request. Run it
+//! after releasing the DOM borrow, using the Window's frame for this call.
 
+use std::{cell::RefCell, rc::Rc};
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use interaction::editor::TextControlSelectionSnapshot;
 
@@ -14,6 +11,27 @@ pub use crate::idl::SelectionMode;
 use javascript::javascript_runtime::{HostResult, HostValue, JavaScriptNull};
 use webapi_bindings::host_result::value;
 use webapi_bindings::idl::{DOMString, IDLException};
+
+/// One call can run inside a script invocation or on the Window's
+/// persistent frame. Both reach the installed selection engine.
+pub struct TextControlSelectionHost<'call, 'scope> {
+    pub frame: Option<&'call interaction::Interaction<'scope>>,
+    pub document: &'call Rc<RefCell<dom::DOM>>,
+}
+
+impl TextControlSelectionHost<'_, '_> {
+    fn Read(&self, id: u64) -> Option<TextControlSelectionSnapshot> {
+        self.frame?
+            .Query()
+            .TextControlSelectionSnapshot(self.document, id)
+    }
+
+    fn Write(&self, id: u64, start: usize, end: usize, backward: bool) -> bool {
+        self.frame.is_some_and(|frame| {
+            frame.SetTextControlSelectionRange(self.document, id, start, end, backward)
+        })
+    }
+}
 
 /// A selection attribute of the generated members.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,22 +89,20 @@ pub fn CheckRangeTextBounds(start: u32, end: u32) -> Result<(), IDLException> {
 }
 
 /// TextControlElement::setRangeText (text_control_element.cc:413-479) on
-/// the text control `receiver` whose value (InnerEditorValue) is `value`:
+/// the text control `receiver`. Borrow its UTF-16 value through the splice.
 /// the replaced value is set without events (SetValue(kDispatchNoEvent,
 /// kDoNotSet), the DOM owner's kSetControlValue emitted through `emit`),
 /// then the selection follows `mode` (setSelectionRangeForBinding with no
 /// direction, through the door's `write`).
 pub fn RunSetRangeText(
-    replacement: &[u16],
+    replacement: &DOMString,
     range: Option<(u32, u32)>,
     mode: SelectionMode,
     receiver: u64,
-    value: &[u16],
-    read: &dyn Fn(u64) -> Option<TextControlSelectionSnapshot>,
-    write: &dyn Fn(u64, usize, usize, bool) -> bool,
+    host: &TextControlSelectionHost<'_, '_>,
     emit: &mut dyn FnMut(&DOMMutation),
 ) -> HostResult {
-    let selection = read(receiver).unwrap_or(TextControlSelectionSnapshot {
+    let selection = host.Read(receiver).unwrap_or(TextControlSelectionSnapshot {
         start: 0,
         end: 0,
         backward: false,
@@ -96,13 +112,26 @@ pub fn RunSetRangeText(
     let (start, end) = range.map_or((selection_start, selection_end), |(start, end)| {
         (start as usize, end as usize)
     });
+    let value = {
+        let owner = host.document.borrow();
+        let document = owner.GetDocument();
+        document
+            .FindNodeById(receiver)
+            .map(|index| document.ControlValueUTF16(index))
+            .unwrap_or_default()
+    };
     let text_length = value.len();
     let start = start.min(text_length);
     let end = end.min(text_length);
-    let mut text = Vec::with_capacity(start + replacement.len() + (text_length - end.max(start)));
+    let replacement_length = replacement.Length();
+    let mut text = Vec::with_capacity(start + replacement_length + (text_length - end.max(start)));
     text.extend_from_slice(&value[..start]);
-    text.extend_from_slice(replacement);
+    match replacement {
+        DOMString::Text(s) => text.extend(s.encode_utf16()),
+        DOMString::Units(units) => text.extend_from_slice(units),
+    }
     text.extend_from_slice(&value[end.max(start)..]);
+    drop(value);
     emit(&DOMMutation {
         mutation_type: DOMMutationType::kSetControlValue,
         target_node_id: receiver,
@@ -110,7 +139,6 @@ pub fn RunSetRangeText(
         utf16_value: Some(text.into()),
         ..Default::default()
     });
-    let replacement_length = replacement.len();
     let (mut new_start, mut new_end) = (selection_start, selection_end);
     match mode {
         SelectionMode::Select => {
@@ -139,7 +167,7 @@ pub fn RunSetRangeText(
             }
         }
     }
-    write(receiver, new_start, new_end, false);
+    host.Write(receiver, new_start, new_end, false);
     HostResult::default()
 }
 
@@ -160,15 +188,13 @@ fn Direction(snapshot: &TextControlSelectionSnapshot) -> &'static str {
 pub fn Run(
     request: SelectionRequest,
     receiver: u64,
-    read: &dyn Fn(u64) -> Option<TextControlSelectionSnapshot>,
-    write: &dyn Fn(u64, usize, usize, bool) -> bool,
+    host: &TextControlSelectionHost<'_, '_>,
 ) -> HostResult {
-    let snapshot = read(receiver);
     // select() on an input whose type does not support selection does
     // nothing (HTMLInputElement::select raises no exception).
     let is_select = request == SelectionRequest::Select;
     let current = || {
-        snapshot.unwrap_or(TextControlSelectionSnapshot {
+        host.Read(receiver).unwrap_or(TextControlSelectionSnapshot {
             start: 0,
             end: 0,
             backward: false,
@@ -176,7 +202,7 @@ pub fn Run(
     };
     let (start, end, backward) = match request {
         SelectionRequest::Get { field, nullable } => {
-            let Some(snapshot) = snapshot else {
+            let Some(snapshot) = host.Read(receiver) else {
                 return if nullable {
                     value(HostValue::Null(JavaScriptNull))
                 } else {
@@ -222,7 +248,7 @@ pub fn Run(
             return webapi_bindings::host_result::type_error("Illegal invocation")
         }
     };
-    if write(receiver, start, end, backward) {
+    if host.Write(receiver, start, end, backward) {
         return HostResult::default();
     }
     if is_select {

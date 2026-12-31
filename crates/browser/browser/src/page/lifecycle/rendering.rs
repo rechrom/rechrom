@@ -103,7 +103,6 @@ impl PageState {
 /// A Document can outlive its Page. Keep its detach and environment updates
 /// with its own layout instance, independent of the current local root.
 pub(in crate::page) trait FrameLayout {
-    fn run_tasks(&self, page: &PageState);
     fn update(&self, page: &PageState, token: u64) -> io::Result<()>;
     fn layout(&self) -> &RefCell<dyn layout::lifecycle::ILayoutEngine>;
     fn Apply(
@@ -116,9 +115,6 @@ pub(in crate::page) trait FrameLayout {
 }
 
 impl<T: layout::lifecycle::ILayoutEngine> FrameLayout for RefCell<T> {
-    fn run_tasks(&self, page: &PageState) {
-        page.RunTextOverflowLayoutInvalidationTasks()
-    }
     fn update(&self, page: &PageState, token: u64) -> io::Result<()> {
         page.RunLayoutForFrame(token)
     }

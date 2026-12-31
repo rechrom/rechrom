@@ -25,25 +25,29 @@ use interaction::embedder::frame::InteractionFrameId;
 pub(crate) struct LocalFrameScheduler {
     frame: Weak<LocalFrame>,
     document: Weak<FrameDocument>,
+    root: dom::Node,
+    lifecycle: Weak<dom::document_lifecycle::DocumentLifecycle>,
 }
 
 #[allow(non_snake_case)]
 impl LocalFrameScheduler {
-    /// The scheduler of `frame` for its current Document.
-    pub(crate) fn For(frame: &Rc<LocalFrame>) -> Rc<Self> {
-        let document = frame
-            .CurrentDocument()
-            .map_or_else(Weak::new, |document| Rc::downgrade(&document));
+    /// Bind the document identity once. Document::HoveredElementDetached
+    /// posts while mutating the DOM, so posting must not borrow it again.
+    pub(crate) fn For(frame: &Rc<LocalFrame>, document: &Rc<FrameDocument>) -> Rc<Self> {
+        let owner = document.document.borrow();
+        let dom = owner.GetDocument();
         Rc::new(Self {
             frame: Rc::downgrade(frame),
-            document,
+            document: Rc::downgrade(document),
+            root: dom.RootHandle(),
+            lifecycle: Rc::downgrade(dom.Lifecycle()),
         })
     }
-    /// The bound Document while it is the frame's current one.
-    fn Document(&self) -> Option<Rc<FrameDocument>> {
-        let current = self.frame.upgrade()?.CurrentDocument()?;
-        let bound = self.document.upgrade()?;
-        Rc::ptr_eq(&bound, &current).then_some(bound)
+    fn IsCurrent(&self, frame: &LocalFrame) -> bool {
+        frame.CurrentDocument().is_some_and(|current| {
+            self.document.ptr_eq(&Rc::downgrade(&current))
+                && self.lifecycle.upgrade().is_some_and(|lifecycle| lifecycle.IsActive())
+        })
     }
 }
 
@@ -60,18 +64,14 @@ impl interaction::embedder::frame::doors::FrameScheduler for LocalFrameScheduler
         let detached = || io::Error::other("frame task runner: the frame left its Page");
         let frame_owner = self.frame.upgrade().ok_or_else(detached)?;
         let page = frame_owner.Page().ok_or_else(detached)?;
-        let doc = self.Document().ok_or_else(detached)?;
-        let key = {
-            let owner = doc.document.borrow();
-            let document = owner.GetDocument();
-            document.IsActive().then(|| document.RootHandle())
+        if !self.IsCurrent(&frame_owner) {
+            return Err(detached());
         }
-        .ok_or_else(detached)?;
         let id = page.chrome_client.popup_tasks.Reserve();
         let handle = FrameTaskHandle(id.0);
         page.chrome_client.popup_tasks.PostReserved(
             id,
-            key,
+            self.root,
             delay.as_secs_f64(),
             PageInteractionTask::Interaction { frame, handle },
         );

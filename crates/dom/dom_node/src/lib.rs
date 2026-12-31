@@ -35,7 +35,7 @@ pub mod element_internals;
 pub mod error;
 pub mod event_path;
 pub mod lazy_load_frame_observer;
-pub use persistent_document::{DOMFormControlClass, DOMSelectCollection};
+pub use persistent_document::{DOMButtonType, DOMFormControlClass, DOMSelectCollection};
 pub mod tree_mutation;
 pub use event_path::{DOMEventPath, DOMEventPathEntry};
 pub mod image_resource;

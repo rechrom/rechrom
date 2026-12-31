@@ -1,0 +1,12 @@
+[package]
+name = "temporal_input"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+dom = { path = "../../../dom/dom" }
+foundation = { path = "../../../base/foundation" }
+interaction_output = { path = "../../interaction_output" }
+interaction_type_ahead = { path = "../interaction_type_ahead" }
+input_values = { path = "../input_values" }

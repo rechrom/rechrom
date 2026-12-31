@@ -1,10 +1,26 @@
 # How do we refactor an engine into replaceable subsystems?
 
+**Treat every package as a product.** Start with its caller. Describe in
+one sentence what that caller can do with the package. Give it a clear
+name, a small public API and a working example. Verify the promised
+behavior through that API. This applies to internal packages too. Their
+customers are the other packages that depend on them.
+
+**Nest products through [package dependencies](#nest-engines-through-package-dependencies).
+Keep the files inside each package flat.** A parent combines smaller
+products into a capability that its own caller can use as a unit.
+
 **Give each level a small base that does real work.** To its parent, the
 subsystem is one `IXxxEngine`. Inside, `XxxEngine` owns the decisions that
 coordinate its children and accepts their instances through interfaces.
 Apply the same design inside a child when it has independent choices of
 its own. Stop at a cohesive concrete algorithm.
+
+**Design each crate like a small, polished JavaScript package.** A reader
+should be able to tell what it owns from the directory tree, discover its
+public API in `lib.rs` and find a responsibility by its filename. Apply
+this [package design standard](#prefer-short-names-and-flat-rust-packages)
+when drawing the engine tree and when reviewing the finished change.
 
 At `675f8f86`, Rechrom can replace a single quad walk, the entire render
 pass calculation, or the draw engine that uses it. The compositor base
@@ -14,13 +30,65 @@ was 112,174 bytes. The full default probe shrank by only 6,664 bytes.
 
 ## The assembly contract
 
-**Use one ownership tree for interfaces, constructors, packages and modules.**
-Draw it before moving files. At every branch, the parent holds a direct
-child through `IXxxEngine`. The default `XxxEngine` is the base for the next
-level. Give it one `new(...)` that takes its direct children as already
-constructed instances through their interfaces. Build bottom up. At runtime,
-the parent decides which child to call, in what order, with which borrowed
-state, and how to handle failure and teardown.
+**Prefer one `new(...)` per base wherever children can vary independently.**
+Draw the ownership tree before moving files. At each branch, ask what a
+caller should be able to replace and how long that choice should live.
+Use the following defaults as far down the tree as those choices go.
+
+1. **Build from the leaves up.** The embedding may choose all the concrete
+   implementations in one place. A base normally receives its direct
+   children as live instances and stores them for their intended lifetime.
+   Pass the assembled base to its parent through its interface. Aim to
+   replace a grandchild without changing the grandparent's workflow or API.
+2. **Call the selected instances through their interfaces.** The local base
+   owns the order, borrowed inputs, skip decisions, failure recovery and
+   teardown. Fast paths and retries use the same selected instances. Keep
+   default selection in assembly. Prefer routing `Default` through `new(...)`.
+   A stateless leaf can be a unit value. Shared data and private helpers
+   need no engine constructor.
+3. **Trace the direction of each call.** A parent calls a child through a
+   trait object or a generic trait bound. The nearest common parent routes
+   work between siblings. For feedback, return a value or use a narrow
+   output interface that the caller supplies. Keep each engine's internal
+   state private and follow the [data-flow rules](../../../AGENTS.md#16-data-flow-rules)
+   in both directions.
+
+**Adapt the pattern to the actual lifetime.** For example, a display keeps
+its window renderer across frames. To isolate thumbnail storage, the
+[embedding](../../../crates/browser/browser/src/display_engines.rs) supplies
+`create_copy_renderer` once. The [thumbnail path](../../../crates/browser/browser_app/src/display/tab_frames.rs)
+calls it for each copy. The embedding still chooses the implementation.
+
+When departing from the default, briefly explain why the design fits,
+who controls the choice and how to verify it. If an intended replacement
+is still blocked, record that gap in the status table.
+
+### Trace three levels of renderer assembly
+
+The [browser display](../../../crates/browser/browser/src/display_engines.rs)
+chooses the defaults. Read the table from the bottom up for construction
+and from the top down for execution.
+
+| Base and constructor | Direct children | Decisions the base keeps |
+| --- | --- | --- |
+| [`RendererEngine::new`](../../../crates/renderer/renderer/src/engine.rs) | `IOcclusionEngine`, `IDirectRendererEngine<T>` | Validate the target before culling, then draw the same aggregate |
+| [`DirectRendererEngine::new`](../../../crates/renderer/direct/direct_renderer/src/engine.rs) | `B: RendererBackend`, `IRenderPassPlanningEngine`, `IQuadOrderEngine` | Decide which passes need backings, when to skip and when to abort |
+| [`SoftwareRenderer::new`](../../../crates/renderer/software/software_renderer/src/engine.rs) | `IPicturePlaybackEngine`, `IRenderPassFilterEngine`, `IVideoSamplingEngine` | Bind the target, flush the draw queue and invalidate retained pixels on failure |
+
+During a draw, the direct renderer lends the quad walk a
+[`QuadSink`](../../../crates/renderer/render_contracts/src/engines.rs).
+The walk emits indices and optional fragments. The direct renderer's
+closure applies the scissor and calls the selected backend. The walk
+needs no reference to the backend or the direct renderer.
+
+**Verify each level from the real caller.** Follow a constructor argument
+to its stored field, then to a production call and an observable result.
+The [display tests](../../../crates/browser/browser/src/display_engines/tests.rs)
+replace the planner for a 4 × 2 pass and observe its 8 × 4 backing during
+both retention and filtering. A filter failure triggers cache cleanup.
+The retry uses the same Picture list and the next submission exercises a
+backdrop filter. This checks that the supplied instances control execution
+across levels and updates.
 
 ### Worked example — inject the widget's children
 
@@ -122,20 +190,21 @@ move alone proves only the new location.
    borrows and finally releases each resident object. Compare those points
    with the [pinned Chromium revision](../../../AGENTS.md#4-build). Record
    file and line references for the behavior being moved.
-2. **Publish the first status table.** Start with the
-   [assembly tree](#map-the-assembly-tree-to-directories). Group rows by owner. Mark the first
+2. **Locate the first coupling.** Trace the relevant branch of the
+   [assembly tree](#map-the-assembly-tree-to-directories). Mark the first
    hard-coded dependency that prevents replacing a whole subsystem as P0.
    Prioritize the next row by measured cost or an actual coupling problem.
 3. **Cut one boundary through to execution.** Change construction, stored
    state, normal and incremental calls, error handling and teardown together.
    Check for bypasses in callbacks, retries, caches and default constructors.
    Keep the default composition working throughout.
-4. **Prove the replacement.** Inject an observable implementation through
-   the public constructor. Drive it from the real parent. Check results,
-   ordering, identity and release. Update the affected rows with evidence.
+4. **Prove the replacement you claim.** Where both a branch and a nested
+   child are replaceable, exercise them independently through the public
+   API. Check results, ordering, identity and release from the real caller.
+   Update the affected rows with [execution evidence](#trace-three-levels-of-renderer-assembly).
 5. **Measure and hand off.** Compare equivalent builds and list the unresolved
-   edges. Refresh the full table before a handoff or when asked for the big
-   picture. Pick the next cut from the remaining red and yellow rows.
+   edges. Explain which responsibility moved and what the parent still
+   controls. Use the remaining red and yellow rows to choose the next cut.
 
 Use the [data-flow rules](../../../AGENTS.md#16-data-flow-rules) and
 [crate boundaries](../../../AGENTS.md#17-crate-boundary-rules) throughout.
@@ -158,6 +227,96 @@ subsystems, turn that branch into a directory with its own main crate and
 children. A path can be `family/branch/subbranch/leaf_package`. A grouping
 directory needs no manifest of its own. Shared data and protocols belong
 at the lowest common dependency of their consumers.
+
+### Nest engines through package dependencies
+
+**Put the hierarchy in the dependencies between packages.** Group related
+packages in directories. Give each package its own `Cargo.toml` and a
+short, readable `src/lib.rs`. The manifest shows which packages it uses.
+The constructor shows which instances it owns. A reader can follow a
+branch by opening the next package without descending through layers of
+private modules.
+
+For example, the [Loader](../../../crates/loader/README.md#package-composition)
+builds a frame loader from smaller products. These are selected direct
+Cargo dependencies in the default assembly.
+
+```text
+page
+├── frame
+│   ├── load_loop
+│   ├── document_loader
+│   └── document_parser
+│       ├── html
+│       │   └── tokenizer
+│       └── xml_parser
+├── fetcher
+└── decoder
+```
+
+The runtime ownership tree can go deeper than the concrete package
+dependencies. For example, `frame` chooses the default document loader
+and passes it to `load_loop` as a `Box<dyn IDocumentLoaderEngine>`.
+The loop depends on the interface in `document_state`. A caller can
+therefore replace the document loader without pulling the default
+implementation into the loop.
+
+At review time, pick a package and name its caller, the operation it
+offers and the result the caller observes. Trace the dependency in
+`Cargo.toml`, the public entry in `lib.rs` and the call that exercises it.
+For a contract package, show how a consumer can implement the interface
+without depending on its default provider.
+
+### Prefer short names and flat Rust packages
+
+**Give every package the clarity of a standalone open-source library.**
+Name directories after domains, packages after recognizable concepts
+and files after the responsibilities they contain. Express hierarchy
+through directories and composition. Read the whole path and drop words
+that only repeat the surrounding context.
+
+The example below shows the [frame package](../../../crates/loader/frame/src/lib.rs)
+beside the same design expressed in JavaScript.
+
+```text
+JavaScript                 Rust
+loader/frame/              loader/frame/
+├── package.json           ├── Cargo.toml
+├── index.js               └── src/
+├── loader.js                  ├── lib.rs
+├── navigation.js              ├── loader.rs
+└── attachment.js              ├── navigation.rs
+                               └── attachment.rs
+```
+
+Treat `lib.rs` like `index.js`. Show the public API and how the pieces
+fit together. In this example, `lib.rs` exports `FrameAttachmentEngine`
+from `attachment.rs` and `ChildFrameNavigation` from `navigation.rs`.
+The type names stay precise at the call site. The filenames stay short
+inside `frame/`.
+
+**Avoid repeating the family name or adding `_base` by default.**
+When clients need contracts without the default implementation, keep
+that dependency boundary and name the package for what it provides.
+For example, `frame_contracts` publishes `IFrameLoaderEngine` and
+`IFrameAttachmentEngine` independently of `frame`.
+
+Use lowercase `snake_case` for directory names, Cargo package names,
+Rust module names and `.rs` file stems. Separate words with underscores.
+Match the package directory to its Cargo name. Keep Rust types in
+`UpperCamelCase`.
+
+Prefer a **single word** for a Rust filename when the package or directory
+already makes its meaning clear. This is a preference. Keep a descriptive
+compound when it distinguishes siblings. For example, `entity_search.rs`
+and `entity_table.rs` tell readers where to look for the lookup algorithm
+and where to find its data.
+
+Prefer one crate root (`src/lib.rs` for a library or `src/main.rs` for a
+binary) and a few sibling `.rs` files directly in `src/`. Keep the engine
+hierarchy visible in the package directories. If a package grows, look
+for independently owned children to extract. Keep tightly coupled code
+together and use judgment about the file count.
 
 ### Follow one constructor at a time
 
@@ -182,6 +341,107 @@ accepts that assembled engine and controls attachment order. The browser
 can select a different recorder through the family exports without
 importing a leaf crate. At each level ask who needs to know how the
 children work together. That owner is the local composition root.
+
+**Distinguish ownership from call order.** Trace the second caller before
+making one algorithm a child of another. A layer walk enters a fragment
+walk, but block and inline layout can also enter it directly. All three
+need the same selected implementation. Their common owner
+[`HitTestingEngine`](../../../crates/interaction/hit_testing/interaction_hit_testing/src/page.rs)
+installs the two walks as siblings. A recursive call borrows that choice
+with its own coordinates. Neither algorithm needs to construct the other.
+
+### Worked example with Style
+
+**Label the directories, then follow the constructors.** [Style](../../../crates/style/README.md)
+has 20 engine packages and nine shared packages. The tree marks grouping directories with 📁 and Cargo
+packages with 📦. Each package has its own `Cargo.toml` and an entry in
+the [workspace](../../../Cargo.toml). The right column identifies the
+engine interface or shared capability.
+
+```text
+📁 crates/style/
+├── 📦 style/                        IStyleEngine
+├── 📁 sheets/
+│   ├── 📦 sheet_update/             IStyleSheetEngine
+│   ├── 📦 active_sheets/            IActiveStyleSheetsEngine
+│   └── 📦 rule_sync/                IRuleSetSynchronizationEngine
+├── 📁 invalidation/
+│   ├── 📦 invalidator/              IStyleInvalidationEngine
+│   ├── 📦 traversal/                IInvalidationTraversalEngine
+│   └── 📦 rule_changes/             IRuleSetInvalidationEngine
+├── 📦 recalc/                       IStyleRecalcEngine
+├── 📁 matching/
+│   ├── 📦 matching/                 IStyleRuleMatchingEngine
+│   ├── 📦 easy_selector/            IEasySelectorEngine
+│   ├── 📦 selector_checking/        ISelectorCheckingEngine
+│   └── 📦 selector_core/            Shared selector state and DOM queries
+├── 📁 container/
+│   ├── 📦 container_query/          IContainerQueryEngine
+│   ├── 📦 container_selection/      IContainerSelectionEngine
+│   └── 📦 container_evaluation/     IContainerEvaluationEngine
+├── 📁 resolve/
+│   ├── 📦 resolver/                 IStyleResolverEngine
+│   ├── 📁 cascade/
+│   │   ├── 📦 cascade/              IStyleCascadeEngine
+│   │   ├── 📦 substitution/         IVariableSubstitutionEngine
+│   │   └── 📦 interpolation/        IInterpolationApplicationEngine
+│   ├── 📁 adjustment/
+│   │   ├── 📦 adjuster/             IStyleAdjusterEngine
+│   │   └── 📦 appearance/           IControlAppearanceEngine
+│   ├── 📦 style_builder/            Shared property application
+│   └── 📦 style_computed/           Shared computed style operations
+├── 📦 style_model/                  Shared CSS values
+├── 📦 style_parser/                 Shared CSS parsing
+├── 📦 style_sheets/                 Shared rule indexes
+├── 📦 style_invalidation/           Shared invalidation data
+├── 📦 style_variables/              Shared custom properties
+└── 📦 style_computed_declaration/   Shared computed property reads
+```
+
+**Which package owns the branch?** The two packages in `adjustment/` are
+siblings on disk. Only [`adjuster`](../../../crates/style/resolve/adjustment/adjuster/Cargo.toml)
+depends directly on `appearance`. To change how a checkbox looks, assemble
+the branch from the leaf up through the [Style exports](../../../crates/style/style/src/lib.rs).
+
+| Assembly step | Decision the base keeps |
+| --- | --- |
+| [`StyleAdjusterEngine::new(appearance)`](../../../crates/style/resolve/adjustment/adjuster/src/engine.rs) | Skip the appearance call when there is no concrete element or its appearance is `none`. Otherwise lend the leaf the current builder. |
+| [`StyleResolverEngine::new(cascade, adjuster)`](../../../crates/style/resolve/resolver/src/engine.rs) | Decide which work a cache hit can skip. Run uncacheable adjustment on the current element even on a hit. |
+| [`StyleEngine::new(owner, components)`](../../../crates/style/style/src/engine.rs) | Accept the assembled resolver in `components.resolver`. Reuse the selected services across documents and give each document fresh state. |
+
+**Which dependencies need a slot?** The resolver depends on `matching`,
+but the [document](../../../crates/style/style/src/engine/assembly.rs)
+selects one matcher for resolution, invalidation and rule queries. Each
+[resolution request](../../../crates/style/style/src/engine/resolve.rs)
+borrows it. Giving the resolver a second matcher would let two paths
+disagree about the same rule.
+
+The same rule applies to [container queries](../../../crates/style/container/container_query/src/engine.rs).
+The document selects a shared query engine for matching and the cascade.
+`ContainerQueryEngine::new(selection, evaluation)` chooses its direct
+children. The caller lends current styles and container observations per
+request. The [Page test](../../../crates/browser/browser/src/page/layout_output_tests/style_branches.rs)
+replaces the query branch and each leaf in separate runs.
+
+**Where does the split stop?** Inside [`adjuster/src/`](../../../crates/style/resolve/adjustment/adjuster/src/),
+`lib.rs` exports the API, `engine.rs` coordinates the two passes and
+`rules.rs` holds concrete adjustment rules. Only the appearance algorithm
+has its own constructor slot.
+
+The same distinction explains two paths named `recalc`. The
+[`recalc` package](../../../crates/style/recalc/src/engine.rs) lets the
+caller choose which elements need work. The private
+[`style/src/engine/recalc.rs`](../../../crates/style/style/src/engine/recalc.rs)
+walks the document and commits each result in order. Keep that work with
+the owner of the live state.
+
+**Check the two claims separately.** [`style_three_doors`](../../../tools/crate_ladder/tests/ladder.rs)
+checks the package list and rejects a direct dependency from `resolver`
+to `appearance`. The [browser test](../../../crates/browser/browser/src/page/layout_output_tests/engine_lifecycle.rs)
+`injected_engines_drive_updates_after_navigation` supplies `FixtureAppearance`.
+In two successive documents it checks the checkbox's committed width
+(23 px) and effective appearance (`none`). It also verifies that the
+selected engines receive detach notifications for the previous document.
 
 ### Revise the package list when the design changes
 
@@ -230,6 +490,46 @@ measurement-only path or an omitted callback cannot stand in for it.
 If moving a responsibility back to its proper owner costs bytes, accept
 the cost and report it. A size target never changes the architecture.
 
+**Compare callers before merging similar paths.** Decide separately who
+can advance the lifecycle and which documents an operation may enter.
+A pointer press can prepare layout. Cursor feedback must wait for a clean
+view. Both can enter a child frame. Selection inside the parent stays
+local. Test the same point through each caller and observe which frame
+runs the query. Preserve document identity with the node. Borrow one view
+for related facts such as target and local position, then release it
+before dispatch can reenter layout.
+
+Preserve the caller's policy when sharing an implementation. A script
+and a spin button can set the same range through the same selection
+engine. Only the script setter queues a `select` event for that change.
+Check the result and the events separately. Drain pending tasks between
+focus and the write so an event from focus cannot mask a missing one.
+
+**Test what the fast path remembers.** Identify the result a cache entry
+promises. Inject a failure during a refresh, then repeat the same request.
+The retry must reach the child. Follow each invalidation to the write
+that clears the entry. When the same key can recur, try A → B → A with
+no read at B. For example, a script can supply a Range with the same
+endpoints as a later Select All command. The later command must derive
+its visible range again. Clearing the cached Range belongs in the
+selection editor's commit, before it publishes the new endpoints.
+
+When two results can have identical values but different lifetimes,
+record how each was obtained. A Range supplied by script follows its
+endpoints through a text split. A range derived from visible positions
+needs a fresh layout query after the endpoints move. Comparing the two
+sets of offsets cannot tell you which rule to apply.
+
+**Follow a notification to the state it changes.** Name the result that
+would stay stale if you dropped its payload. Then check which owner can
+change that result and when it is safe to do so. For example, moving a
+caret into editable text can suppress an ellipsis. Requesting a frame
+alone leaves the cached line layout intact. SelectionEditor changes the
+focus flag during input and posts the block's node ID to the current
+Document's task runner. After hit testing returns, Layout can invalidate
+the block and its children. Test both sides of this boundary at the
+receiving engine. A test that counts frame requests would miss a lost ID.
+
 ## Where a base ends
 
 | Decision | Owner | A useful review question |
@@ -245,18 +545,86 @@ implementation `XxxEngine`. Keep a child's dependencies in its own
 constructor. A caller that accepts `IDrawEngine` never needs a separate
 quad parameter just because one implementation uses quads.
 
-Use `new(...)` for the chosen **instances**. Let `Default` assemble the
-normal set through the same path. Keep a required child replaceable. Use
+Prefer `new(...)` for the chosen **instances** and let `Default` assemble
+the normal set through the same path. Keep a required child replaceable. Use
 `Option` only where absence has defined behavior. For example, a compositor
 without input still draws and returns an unhandled gesture disposition.
 Replacing a required viewport and omitting input are different operations.
+
+For a host preference that stays fixed during a call, pass the value the
+engine consumes. For example, the system embedding chooses a desktop
+pinch limit. Page decides whether desktop limits apply. Create two Pages
+in one process with different limits to expose any remaining assumption
+about the build target or a process-wide default.
+
+**Separate optional assembly from temporary unavailability.** Ask when
+the answer can change. A parent can omit selection entirely. Once installed,
+selection always has a frame binding, even while the frame has no layout.
+Check for layout at the point of use. A constructor flag cannot track a
+view that disappears during a callback. When a saved position outlives the
+call, retain the selection that identifies its Document and check that
+identity before using live geometry.
 
 Borrow a phase context for synchronous work. Move a unique owner or a
 commit lease when responsibility changes. Share the existing `Rc` on one
 sequence or a thread-safe `Arc` where identity must survive the call. Copy
 small independent values or a snapshot when the protocol requires it.
-Keep a borrow out of a reentrant client call. Never clone the whole tree
-to make a trait signature convenient.
+Never clone the whole tree to make a trait signature convenient.
+
+**Find the last reader of each argument.** Sometimes a parent needs a
+borrow to order work and its children need different data. During input,
+the presented frame admits the turn and delays form submission until
+dispatch returns. A pointer query needs the target frame's current
+geometry, which can change after a listener runs. Keep the first borrow
+at the turn boundary and take the second inside the query. Delete
+forwarding parameters once their last reader has moved.
+
+**Share the binding and keep decisions with the caller.** When several
+children pass the same owner and ID together, bind them once at assembly.
+Borrow the binding for synchronous calls. Establish each operation's
+preconditions where the owner lends access. For example, a script can
+restore focus after layout has finished. Revealing the selection may
+allocate a shape result while computing its bounds. The frame host keeps
+a layout heap scope open for the entire callback, including mutable
+access. Selection decides when to scroll. Exercise the operation from
+a fresh script task so an outer input scope cannot hide a missing guard.
+
+**Keep the scope of each identifier.** A hit list may span Documents
+whose node numbers overlap. Pass the DOM handle through the interface.
+Resolve its current frame before asking for layout or listeners, then
+convert the result to the caller's coordinates. An offset iframe makes
+an effective regression case because using the caller's origin changes
+the answer even when the node number happens to match.
+
+**Check whether a callback can outlive its caller.** For synchronous
+dispatch, borrow the resolver and wait until the receiver needs the
+capability. For example, a generic DOM property read used to construct
+four reference-counted selection callbacks. Resolving the Window's frame
+inside the Selection branch gives all four operations the same instance.
+Other receivers pay no selection setup cost.
+
+When two calls bracket a synchronous callback, find the owner of the
+state that spans them. For `execCommand`, the editor knows when to block
+recursive execution and when to drain events. WebAPI knows how to check
+the value. Passing a borrowed check to the editor keeps both obligations
+in one call. Test the boundary by throwing during conversion, then issue
+another command. The first error must survive and the second command
+must see a released guard.
+
+A saved result can refer back to its owner through a weak link. Define
+the answer after release. A hit on a discarded frame, for example, has
+no caret position. If a consumer must finish work after release, keep
+the required data alive through completion.
+
+Treat a synchronous callback as a possible change of owner. Publish the
+state that a nested call needs, release the borrow, then call the client.
+A script selection write must cache its Range before focus listeners
+run. A listener may install a different selection, and caching on return
+would misidentify it as the original script Range.
+On return, check identity against the live parent before doing more work.
+For example, a focus listener can replace a Document while the frame ID
+stays the same. Holding a reference proves that the old Document is alive.
+Only the frame's current binding tells you whether it still owns the turn.
 
 Keep sibling coordination in their nearest common base. A leaf should
 not need a Page, its parent's concrete host or a registry of unrelated
@@ -343,6 +711,28 @@ and assert the counter advanced **and** the pixels match. Change the
 document and repaint retained content. A constructor count alone would
 miss a fast path that silently creates its own default engine.
 
+When several callers share a child, observe each route separately.
+A single counter can pass after the first call even if every later
+caller constructs a private default. In the
+[Interaction test](../../../crates/browser/browser/src/page/layout_output_tests/interaction_components.rs),
+one traversal records the requests from a page query, mouse movement
+and touch adjustment. **Check the next consumer.** The injected touch
+engine moves the contact point from (16, 16) to (24, 16). Both points
+hit the same button, so checking only the button would miss a discarded
+adjustment. The test observes the coordinates of the next point query
+and verifies that the frame view closes before returning.
+
+**Follow recursion through the same interface.** A child frame can
+reenter the walk with another document while the parent's call is still
+active. Borrow the selected engine again and give the child its own layer,
+coordinates and resource scope. Keep generation checks and cache decisions
+with the child. Test both a request that must stay local and one that
+must reach the nested layer. Change one child's answer at a time. For
+example, allow the layer walk to enter an SVG `foreignObject` but make
+the fragment walk miss. The inner element should disappear from the
+result and return when the walk resumes. This catches a parent that
+calls an injected child and then retries through a private default.
+
 The [integration test](../../../crates/browser/browser/src/page/synchronous_presenter/present.rs)
 `synchronous_display_uses_supplied_renderer_across_commits` goes further.
 Its `PassStage` checks surface, quad and pruning order. Its `ObservedHost`
@@ -389,6 +779,20 @@ the full table again after a group of related cuts, before switching to a
 different branch, and at handoff. Show it immediately when requested.
 Keep stable row names and include unchanged siblings and open dependencies.
 
+**Show the directory design with every full table.** Include the
+[preferred layout](#prefer-short-names-and-flat-rust-packages), the current
+on-disk layout and the target design side by side. Use actual Cargo names,
+directories and Rust filenames for the branch being changed. Mark completed
+moves, pending moves and any deliberate exceptions. A working injection
+path alone gives no evidence that a package or file moved.
+
+Show the package dependencies behind each changed branch. Identify who
+selects the implementation, how the parent receives it, how long it lives
+and which interface the parent calls. Show any feedback path and what the
+child can send through it. Include the capability each package gives its
+caller. Label grouping directories, engine packages, shared packages and private
+modules as in the [Style example](#worked-example-with-style).
+
 Use one row per responsibility, indented by ownership. Track runtime
 injection, package ownership and real execution independently. Give each
 yellow or red cell a concrete next check. Reopen a green cell if a bypass
@@ -413,135 +817,15 @@ Example progress report for a hypothetical widget refactor
 - ⚪ **Shared by design** — data, protocol or a local helper has no independent
   replacement requirement. Explain why it stays.
 
-### Example review at `675f8f86`
+Track one responsibility per row. A green parent can still have a
+coupled child. In the [Layerize case study](layerize-assembly.md), the
+test for host attachment checks identity and order. Replacing the layer
+merging policy needs different evidence. It must change the resulting
+layers on the same input.
 
-The status applies to one responsibility at a time. A green parent can
-have red children. Record size separately as measured bytes or *unmeasured*.
-A counting wrapper delegates to the default and therefore keeps its code
-linked. Use a separate substitution to test whether the default drops out.
-
-The Layerize rows below describe **proposed cuts**. The names of proposed
-interfaces do not imply that those interfaces already exist.
-
-| Parent / responsibility | Status | Evidence or remaining dependency | Next action |
-| --- | --- | --- | --- |
-| Compositor / host attachment | 🟢 Verified | `ObservedHost` checks rejection and instance identity on retry | Retain the restart regression test |
-| Draw / render passes / quads | 🟢 Verified | `PassStage` observes ordered calls and the test checks pixels | Preserve early exits |
-| Layerize / overall assembly | 🟡 Partial | [ILayerizeEngine](../../../crates/layerize/layerize/src/layerize_engine/lifecycle.rs) exists, but [CreateThreaded](../../../crates/layerize/layerize/src/runtime/main_host_params.rs) selects the concrete internals | Trace startup through the first commit |
-| Layerize / main host | 🔴 Coupled | [WithPaintServices](../../../crates/layerize/layerize/src/layerize_engine.rs) constructs `LayerTreeHost` directly | P0 — inject the main host and verify the commit lease |
-| Layerize / PaintArtifactCompositor (PAC) | 🔴 Coupled | The same owner stores a concrete PAC | P0 — replace PAC across full update, repaint and destruction |
-| Layerize / paint artifact | ⚪ Shared by design | The previous artifact shares identity with the producer's immutable record | Preserve identity on a frame without repaint |
-
-### Follow-up on the Layerize review
-
-[LayerizeEngine::new](../../../crates/layerize/layerize/src/layerize_engine/lifecycle.rs)
-takes three [engine instances](../../../crates/layerize/layerize/src/layerize_engine/assembly.rs).
-The widget selects them once. On each attachment the paint engine binds
-the cc values, then the host creates a fresh tree and lends a layer
-context to the new PAC. See the
-[browser assembly example](../../../crates/browser/README.md).
-
-| Responsibility | Status | Evidence |
-| --- | --- | --- |
-| Attachment and main host | 🟢 Verified | [Host test](../../../crates/layerize/layerize/src/layerize_engine/assembly_tests.rs) changes the committed color, retries after rejected initialization, exercises completed and abandoned leases, and attaches again. |
-| PAC lifecycle | 🟢 Verified | [Presenter test](../../../crates/browser/browser/src/page/synchronous_presenter/present.rs) observes one root request, previous artifact identity, repaint, scroll input and destruction with the root still attached. It checks pixels with and without compositor input. |
-| Commit data | ⚪ Shared by design | The main host still supplies the cc tree used by `LayerContext` and `ProtectedCommitLease`. A custom host must preserve the allocation and wait for release. |
-| Paint services | 🟢 Verified | [RebindPaint](../../../crates/layerize/layerize/src/layerize_engine/assembly_tests.rs) rejects the first initialization, binds an existing value owner on retry and checks pointer identity in ProxyImpl initialization, recording and the commit lease. |
-| Layer pictures | 🟢 Separated | The picture layer resolves live offsets. The solid-color layer selects its background. Both send a borrowed source or a color to [IPictureRecordingEngine](../../../crates/layerize/layerize_layer_tree/src/runtime/paint/picture_recording.rs). |
-| Scrollbar rasterization | 🟢 Separated | [PaintedScrollbarLayer](../../../crates/layerize/layerize_layer_tree/src/cc/layers/painted_scrollbar_layer.rs) decides when to rasterize and owns UI resource replacement. The delegate clears its repaint flags and the selected canvas returns the finished bitmap. |
-| Shared Skia code | 🟡 Partial | Both default backends reach Skia. Replacing only one saves much less than replacing both. |
-
-#### First measurement with two engines
-
-The link probe compared the Layerize sources at `bd931e29` and after the
-change against identical cached dependencies. It exported `create` and
-`destroy` for a boxed `dyn ILayerizeEngine` on `wasm32-wasip1-threads`
-(Rust 1.98.0, opt-level 1, 16 codegen units, LTO off). The map retained
-all seven layerizer methods. Each default host or PAC implementation
-disappeared when its engine was supplied externally. The probe excludes
-the caller's implementation. The tests above exercised the native path.
-
-| Layerize composition | Raw bytes | Brotli 11 on raw bytes |
-| --- | ---: | ---: |
-| Before, both defaults | 2,692,650 | 694,696 |
-| After, both defaults | 2,694,144 | 695,179 |
-| Default host, external PAC | 2,078,309 | 555,162 |
-| External host, default PAC | 2,610,775 | 673,317 |
-| External host and PAC | 1,921,191 | 517,545 |
-
-This isolated module includes shared dependencies. With both engines
-external, the link map attributes 1,152,523 code bytes to Skia and 17,469
-to the `layerize` crate. Measuring the browser's incremental cost requires
-a separate browser link.
-
-#### Second measurement after injecting main paint
-
-[IMainPaintEngine](../../../crates/layerize/layerize/src/layerize_engine/main_paint.rs)
-owns setup and standalone record conversion. The current
-`MainPaintEngine::BindPaintValues` lets an implementation supply the existing cc value owner. Both recorders
-and the main layer services obtain that owner from the same platform.
-
-Both sides of this comparison rebuilt the four Layerize crates with the
-flags above. The cached Wasm dependencies predate the animated image
-metadata argument from `6516b7c1`. The probe used the matching older
-signature and call in both temporary source trees. Native tests used
-the current sources. Compare rows within this table only.
-
-| Layerize composition | Raw bytes | Brotli 11 on raw bytes |
-| --- | ---: | ---: |
-| Before, external host and PAC | 1,924,361 | 520,462 |
-| After, external host and PAC, default paint | 1,924,357 | 520,074 |
-| After, all three engines external | 312,979 | 94,871 |
-| After, external host and PAC, shared cc values and default conversion | 672,271 | 201,831 |
-| After, external paint engine, default host and PAC | 2,645,297 | 687,010 |
-| After, shared cc values and default conversion, default host and PAC | 2,648,981 | 687,537 |
-| Before, all defaults | 2,722,796 | 704,459 |
-| After, all defaults | 2,722,982 | 705,506 |
-
-The smallest probe retains all seven `ILayerizeEngine` methods and
-excludes the supplied implementations. It contains 3,651 code bytes
-attributed to Skia. Adding only the default host brings Skia to 5,797
-bytes. Adding only the default PAC instead brings it to 1,182,502 bytes.
-The default paint engine alone brings it to 1,152,523 bytes. These paths
-share code. Removing either one by itself from the full assembly frees
-only the code the other path can do without.
-
-#### Keep the default host and PAC in the comparison
-
-The third measurement isolates two children of
-[MainPaintEngine](../../../crates/layerize/layerize/src/layerize_engine/main_paint.rs).
-A call from PAC into a cc layer can retain the layer's virtual methods.
-Here, `GetPicture` reached the recording canvas and the scrollbar update
-reached a raster target. That explains why removing the default cc paint
-value owner alone had little effect.
-
-The parent still prepares the input and controls frame order. PAC still
-chooses full update, repaint or reuse. The children implement picture
-recording and drawing into a scaled bitmap. They receive neither a host
-nor a callback that can run the rest of the frame. The scrollbar canvas
-moves its pixel buffer into the UI bitmap on completion.
-
-The table uses the second measurement's toolchain and dependency versions.
-All rows retain the default host, default PAC and Blink record conversion.
-The first five rows share an externally supplied cc value owner. An
-external implementation contributes no bytes to these isolated link
-measurements. All required operations still have a receiver.
-
-| cc values | Picture recording | Scrollbar rasterization | Raw bytes | Brotli 11 |
-| --- | --- | --- | ---: | ---: |
-| Shared, before | Built in | Built in | 2,648,981 | 687,537 |
-| Shared | External | External | 1,481,751 | 399,535 |
-| Shared | Default | External | 2,596,427 | 674,063 |
-| Shared | External | Default | 2,599,868 | 677,322 |
-| Shared | Default | Default | 2,647,727 | 687,625 |
-| Default, before | Built in | Built in | 2,722,982 | 705,506 |
-| Default, after | Default | Default | 2,721,295 | 704,551 |
-
-The map still contains all seven Layerize methods, `UpdateCompositor`,
-`TryFastPathUpdate` and the layer picture entry points. With both children
-external, the map attributes 133,478 code bytes to Skia. With both defaults,
-it attributes 1,182,502. The all-default raw module shrank by 1,687 bytes.
-Report that change separately from the difference between configurations.
+Record size separately as measured bytes or *unmeasured*. A counting
+wrapper that delegates to the default keeps its code linked. To check
+whether the default drops out, supply an independent implementation.
 
 ## Measure the base and the system separately
 
@@ -591,11 +875,14 @@ For the next engine, repeat the following comparison.
 ```text
 Work on <engine> at <revision>. Trace <operation> in Rechrom and Chromium.
 Draw the nested I…Engine tree. Map each slot to its default implementation,
-parent new(...) call, directory, crate, modules and resident state.
+assembly site, directory, crate, modules and resident state.
 Send the full traffic-light table before editing. Pick a concrete coupling.
-Inject live instances via one new(...) per parent. Keep the real workflow,
-default behavior, object identity, failure handling and teardown in place.
-Prove substitution from the real caller, including a second update.
+Prefer bottom-up injection via one new(...) per base with replaceable children.
+Explain exceptions in terms of ownership, lifetime and caller choice.
+Trace calls through stored interfaces and identify narrow feedback paths.
+Keep sibling coordination, failure handling and teardown with the local base.
+Preserve default behavior and object identity. Verify the replacements
+you claim from the real caller, including a second update where applicable.
 Report changed rows after each cut. Send the full table periodically,
 before changing branches, on request and at handoff. Give evidence and gaps.
 Compare the base, smallest working composition and all defaults in bytes.

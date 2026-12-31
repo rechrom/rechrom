@@ -25,8 +25,9 @@ use crate::frame_tasks::FrameTaskQueue;
 use crate::interaction_contract::InteractionOutput;
 use interaction_default::core::frame::local_frame_client::LocalFrameClient;
 use interaction_hit_testing::frame::{
-    ChromeClient as FrameChromeClient, FrameHost, FrameScheduler as FrameTaskScheduler,
-    InteractionFrameId, InteractionTextSettings, ScrollbarGesture,
+    ChromeClient as FrameChromeClient, FrameHost, FrameHostBinding,
+    FrameScheduler as FrameTaskScheduler, InteractionFrameId, InteractionTextSettings,
+    ScrollbarGesture,
 };
 use interaction_input::base::time::time::TimeTicks;
 
@@ -58,6 +59,15 @@ pub struct FrameAttachment {
     /// which EventTarget listener changes update and EventHandler reaches
     /// through its LocalFrame.
     pub event_handler_registry: Rc<crate::events::EventHandlerRegistryTargets>,
+}
+
+impl FrameAttachment {
+    pub(crate) fn Binding(&self, frame: InteractionFrameId) -> FrameHostBinding {
+        FrameHostBinding {
+            frame,
+            host: self.host.clone(),
+        }
+    }
 }
 
 /// The facade's older per-frame ChromeClient and FrameScheduler of a frame

@@ -63,11 +63,9 @@ pub use frame::Interaction;
 // Crate-internal names the units reach through the crate root.
 pub(crate) use engine::InteractionFrameId;
 pub(crate) use interaction_contract::{
-    InteractionDocument, InteractionEffect, InteractionOutput, InteractionResult,
-    InteractionState,
+    InteractionDocument, InteractionEffect, InteractionOutput,
 };
 pub(crate) use event_handling_unit::{frame_aligned_input_queue, host_event_clock, input_event};
-pub(crate) use editing_unit::editing_owners;
 pub(crate) use default_actions_unit::input_type;
 pub(crate) use event_dispatch_unit::{dispatcher as event_dispatcher, event};
 

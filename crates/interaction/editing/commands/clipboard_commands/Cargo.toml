@@ -1,0 +1,14 @@
+[package]
+name = "clipboard_commands"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+# ClipboardCommands' PNG paste builds Blink's data: image markup
+# (clipboard_utilities.cc PNGToImageMarkup).
+base64 = "0.22"
+dom = { path = "../../../../dom/dom" }
+dom_values = { path = "../../../../base/dom_values" }
+interaction_editing_core = { path = "../../interaction_editing_core" }
+interaction_event_dispatch = { path = "../../../interaction_event_dispatch" }

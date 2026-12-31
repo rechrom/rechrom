@@ -35,7 +35,7 @@ use crate::{
 use compositor_values::compositor_config::CompositorConfig;
 use foundation::{CompositingReason, PaintColor};
 use paint_artifact::paint_property_tree::{PaintPropertyChangeType, PropertyTreeState};
-use std::sync::Arc;
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 /// The main task runner of a fixture that never runs main tasks
 /// (base::TestSimpleTaskRunner, never drained).
@@ -54,6 +54,17 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::assemble(Rc::new(LayerizationEngine::default()))
+    }
+
+    fn assemble(layerization: Rc<dyn ILayerizationEngine>) -> Self {
+        Self::build(layerization, Rc::new(PropertyTreeEngine::default()))
+    }
+
+    fn build(
+        layerization: Rc<dyn ILayerizationEngine>,
+        property_trees: Rc<dyn IPropertyTreeEngine>,
+    ) -> Self {
         let params = CreateMainHostParams(&CompositorConfig::default()).expect("main host params");
         let endpoint = ProxyMainState::new(
             Default::default(),
@@ -67,7 +78,7 @@ impl Fixture {
                 allocator: Default::default(),
             })
             .expect("CPU paint services");
-        let mut host = MainLayerTreeHostEngine.CreateLayerTreeHost(MainLayerTreeHostInit {
+        let mut host = MainLayerTreeHostEngine::default().CreateLayerTreeHost(MainLayerTreeHostInit {
             paint: paint.CcServices().clone(),
             params: MainHostInit {
                 id: params.id,
@@ -83,7 +94,13 @@ impl Fixture {
         // The Blink fixture exercises concrete PAC methods directly. Borrow
         // the same layer context as the production engine without downcasts.
         let callbacks = PacScrollCallbacks::new(Default::default());
-        let mut pac = paint.CreateCompositor(Arc::downgrade(&callbacks), &mut host.Layers());
+        let mut pac = PaintArtifactCompositor::new(
+            layerization,
+            property_trees,
+            Arc::downgrade(&callbacks),
+            &mut host.Layers(),
+            &paint,
+        );
         pac.SetLCDTextPreference(LcdTextPreference::kStronglyPreferred);
         host.SetRootLayer(pac.RootLayer().cloned());
         Self {
@@ -340,6 +357,115 @@ fn one_scroll_node_composited() {
     });
 }
 
+#[derive(Default)]
+struct ObservePropertyTrees {
+    inner: PropertyTreeEngine,
+    sequences: RefCell<Vec<i32>>,
+    queries: std::cell::Cell<usize>,
+    direct_scrolls: std::cell::Cell<usize>,
+}
+
+impl IPropertyTreeEngine for ObservePropertyTrees {
+    fn BeginUpdate<'a, 'context, 'client>(
+        &'a self,
+        init: PropertyTreeInit<'a, 'context, 'client>,
+    ) -> Box<dyn IPropertyTreeBuilder<'context, 'client> + 'a> {
+        assert_eq!(init.root.host_id(), Some(init.host));
+        self.sequences.borrow_mut().push(init.sequence);
+        self.inner.BeginUpdate(init)
+    }
+
+    fn Apply(
+        &self,
+        host: MainLayerHostId,
+        layer: &mut LayerContext<'_>,
+        mutation: PropertyTreeMutation<'_>,
+    ) -> bool {
+        if matches!(mutation, PropertyTreeMutation::ScrollOffsetTransform(_)) {
+            self.direct_scrolls.set(self.direct_scrolls.get() + 1);
+            // Request a full update even when the underlying tree supports a direct write.
+            return false;
+        }
+        self.inner.Apply(host, layer, mutation)
+    }
+
+    fn UsesCompositedScrolling(
+        &self, host: &dyn MainLayerHostRead, scroll: &ScrollPaintPropertyNode,
+    ) -> bool {
+        self.queries.set(self.queries.get() + 1);
+        self.inner.UsesCompositedScrolling(host, scroll)
+    }
+
+    fn UsesRasterInducingScroll(
+        &self, host: &dyn MainLayerHostRead, scroll: &ScrollPaintPropertyNode,
+    ) -> bool {
+        self.inner.UsesRasterInducingScroll(host, scroll)
+    }
+
+    fn GetMainThreadRepaintReasons(
+        &self, host: &dyn MainLayerHostRead, scroll: &ScrollPaintPropertyNode,
+    ) -> MainThreadRepaintReasons {
+        self.inner.GetMainThreadRepaintReasons(host, scroll)
+    }
+}
+
+#[test]
+fn selected_property_tree_engine_handles_scroll_queries_and_rejected_writes() {
+    let trees = Rc::new(ObservePropertyTrees::default());
+    let mut f = Fixture::build(Rc::new(LayerizationEngine::default()), trees.clone());
+    let container = rect(3., 5., 11., 13.);
+    let state = create_scroll_translation_state(
+        &root(), 7., 9., container, 27., 31., &[CompositingReason::kOverflowScrolling],
+    );
+    let translation = super::assembly::PropertyTreeState::from_source(&state).TransformNode();
+    let scroll = translation.ScrollNode().unwrap();
+    let artifact = TestPaintArtifact::new()
+        .scroll_hit_test_chunk(&root(), &state.transform, container)
+        .chunk(&state)
+        .rect_drawing(rect(-110., 12., 170., 19.), white())
+        .build();
+    f.update(&artifact);
+    {
+        let pac = f.pac.as_mut().unwrap();
+        let mut layer = f.host.Layers();
+        assert!(pac.UsesCompositedScrolling(&scroll, &layer));
+        assert_eq!(trees.queries.get(), 1);
+        assert!(!pac.DirectlyUpdateScrollOffsetTransform(&translation, &mut layer));
+        assert_eq!(trees.direct_scrolls.get(), 1);
+        pac.SetNeedsUpdate();
+        // PAC rejects the next write before reaching the backend.
+        assert!(!pac.DirectlyUpdateScrollOffsetTransform(&translation, &mut layer));
+        assert_eq!(trees.direct_scrolls.get(), 1);
+    }
+    f.update(&artifact);
+    assert_eq!(&*trees.sequences.borrow(), &[1, 2]);
+    assert_eq!(f.layer_count(), 2);
+}
+
+#[test]
+fn unpainted_scroll_preserves_scroll_node_without_creating_a_transform() {
+    let mut f = Fixture::new();
+    let state = create_scroll_translation_state(
+        &root(), 0., 0., rect(0., 0., 20., 20.), 100., 100., &[],
+    );
+    let translation = super::assembly::PropertyTreeState::from_source(&state).TransformNode();
+    let scroll = translation.ScrollNode().unwrap();
+    let mut layer = f.host.Layers();
+    let pac = f.pac.as_mut().unwrap();
+    pac.SetNeedsUpdate();
+    pac.Update(
+        Arc::new(PaintArtifact::default()),
+        &ViewportProperties::default(),
+        vec![translation.clone()],
+        Vec::new(),
+        &mut PaintArtifactCompositorContext { layer: &mut layer, services: &f.paint },
+    );
+    let id = pac.RootLayer().unwrap().host_id().unwrap();
+    let sequence = layer.Host(id).property_trees().sequence_number();
+    assert_eq!(scroll.CcNodeId(sequence), 2);
+    assert_eq!(translation.CcNodeId(sequence), crate::cc::trees::property_ids::kInvalidPropertyNodeId);
+}
+
 // Source: paint_artifact_compositor_test.cc:1774-1795 (MergeSimpleChunks).
 #[test]
 fn merge_simple_chunks() {
@@ -354,6 +480,52 @@ fn merge_simple_chunks() {
     f.with_layers(|layers, c| {
         assert_eq!(layers.len(), 1);
         assert_eq!(*layers[0].bounds(c), Size::new(200, 300));
+    });
+}
+
+#[test]
+fn rejected_merges_stop_at_the_nearest_overlapping_layer() {
+    struct KeepSeparate(Rc<RefCell<Vec<f32>>>);
+    impl ILayerMergeEngine for KeepSeparate {
+        fn CanMergeWithDecompositedBlendMode(
+            &self, _: &PendingLayer, _: &PendingLayer, _: &super::assembly::PropertyTreeState,
+            _: &LayerMergeContext<'_>,
+        ) -> bool {
+            false
+        }
+
+        fn Merge(
+            &self, candidate: &mut PendingLayer, guest: &PendingLayer, _: &LayerMergeContext<'_>,
+        ) -> MergeResult {
+            assert!(Arc::ptr_eq(candidate.Chunks().artifact(), guest.Chunks().artifact()));
+            self.0.borrow_mut().push(candidate.BoundsForTesting().width());
+            MergeResult::default()
+        }
+    }
+
+    let artifact = TestPaintArtifact::new()
+        .chunk(&root())
+        .rect_drawing(rect(0., 0., 100., 100.), white())
+        .chunk(&root())
+        .rect_drawing(rect(0., 0., 150., 100.), gray())
+        .chunk(&root())
+        .rect_drawing(rect(0., 0., 200., 100.), black())
+        .build();
+    let mut normal = Fixture::new();
+    normal.update(&artifact);
+    assert_eq!(normal.layer_count(), 1);
+
+    let attempts = Rc::new(RefCell::new(Vec::new()));
+    let mut separate = Fixture::assemble(Rc::new(LayerizationEngine::new(Box::new(
+        KeepSeparate(attempts.clone()),
+    ))));
+    separate.update(&artifact);
+    assert_eq!(&*attempts.borrow(), &[100., 150.]);
+    separate.with_layers(|layers, c| {
+        assert_eq!(layers.len(), 3);
+        for (layer, width) in layers.iter().zip([100, 150, 200]) {
+            assert_eq!(*layer.bounds(c), Size::new(width, 100));
+        }
     });
 }
 
@@ -582,7 +754,24 @@ fn clear_changed_state_with_indirect_transform() {
 // chunk bound needs the full update.
 #[test]
 fn repaint_takes_the_fast_path_unless_bounds_change() {
-    let mut f = Fixture::new();
+    #[derive(Default)]
+    struct ObserveFullUpdates {
+        inner: LayerizationEngine,
+        previous_counts: RefCell<Vec<usize>>,
+    }
+    impl ILayerizationEngine for ObserveFullUpdates {
+        fn Layerize(&self, context: LayerizationContext<'_>) -> LayerizationResult {
+            self.previous_counts.borrow_mut().push(context.previous_layer_count);
+            let artifact = context.artifact;
+            let result = self.inner.Layerize(context);
+            assert!(Arc::ptr_eq(artifact, result.pending_layers[0].Chunks().artifact()));
+            result
+        }
+    }
+
+    let engine = Rc::new(ObserveFullUpdates::default());
+    let trees = Rc::new(ObservePropertyTrees::default());
+    let mut f = Fixture::build(engine.clone(), trees.clone());
     let frame = |width: f64, fill: PaintColor| {
         TestPaintArtifact::new()
             .chunk_with_id(100, paint_artifact::display_item_id::DisplayItemIdType::kLayerChunk, &root())
@@ -601,10 +790,359 @@ fn repaint_takes_the_fast_path_unless_bounds_change() {
     assert_eq!(f.pac().NeedsUpdate(), UpdateType::kNone);
     assert_eq!(f.layer_count(), 1);
 
+    assert_eq!(&*engine.previous_counts.borrow(), &[0]);
+    assert_eq!(&*trees.sequences.borrow(), &[1]);
     let resized = frame(200., black());
     f.set_needs_update_after_repaint(&repainted, &resized);
     assert_eq!(f.pac().NeedsUpdate(), UpdateType::kFull);
     assert!(!f.try_fast_path_update(&resized));
     f.update(&resized);
+    assert_eq!(&*engine.previous_counts.borrow(), &[0, 1]);
+    assert_eq!(&*trees.sequences.borrow(), &[1, 2]);
     assert_eq!(f.pac().PreviousUpdateForTesting(), UpdateType::kFull);
+}
+
+#[test]
+fn selected_node_engines_share_the_same_scroll_and_transform_ids() {
+    #[derive(Default)]
+    struct Calls {
+        transforms: RefCell<Vec<i32>>,
+        clips: std::cell::Cell<usize>,
+        scrolls: std::cell::Cell<usize>,
+    }
+    struct Observe(Rc<Calls>);
+    impl ITransformNodeEngine for Observe {
+        fn UpdateLocalMatrix(
+            &self,
+            node: &mut CcTransformNode,
+            source: &TransformPaintPropertyNode,
+        ) {
+            TransformNodeEngine.UpdateLocalMatrix(node, source);
+        }
+        fn Populate(
+            &self,
+            source: &TransformPaintPropertyNode,
+            id: i32,
+            context: TransformNodeContext<'_>,
+        ) {
+            self.0.transforms.borrow_mut().push(id);
+            TransformNodeEngine.Populate(source, id, context);
+        }
+    }
+    impl IClipNodeEngine for Observe {
+        fn Convert(&self, source: &ClipPaintPropertyNode) -> ClipNodeData {
+            self.0.clips.set(self.0.clips.get() + 1);
+            ClipNodeEngine.Convert(source)
+        }
+    }
+    impl IScrollNodeEngine for Observe {
+        fn Populate(&self, source: &ScrollPaintPropertyNode, target: &mut ScrollNode) {
+            self.0.scrolls.set(self.0.scrolls.get() + 1);
+            ScrollNodeEngine.Populate(source, target);
+            target.user_scrollable_horizontal = false;
+        }
+        fn UpdateCullRect(&self, tree: &mut ScrollTree, source: &ScrollPaintPropertyNode) {
+            ScrollNodeEngine.UpdateCullRect(tree, source);
+        }
+    }
+    let calls = Rc::new(Calls::default());
+    let trees = PropertyTreeEngine::new(
+        Box::new(Observe(calls.clone())),
+        Box::new(Observe(calls.clone())),
+        Box::new(EffectNodeEngine),
+        Box::new(Observe(calls.clone())),
+        Box::new(RenderSurfaceReasonEngine),
+        Box::new(ClipSynthesisEngine::default()),
+    );
+    let mut f = Fixture::build(Rc::new(LayerizationEngine::default()), Rc::new(trees));
+    let rect = rect(0., 0., 20., 20.);
+    let state = create_scroll_translation_state(
+        &root(),
+        0.,
+        0.,
+        rect,
+        90.,
+        120.,
+        &[CompositingReason::kOverflowScrolling],
+    );
+    let artifact = TestPaintArtifact::new()
+        .scroll_hit_test_chunk(&root(), &state.transform, rect)
+        .chunk(&state)
+        .rect_drawing(rect, white())
+        .build();
+    f.update(&artifact);
+    f.with_layers(|layers, c| {
+        assert_eq!(layers.len(), 2);
+        let contents = &layers[1];
+        let trees = c.Host(contents.host_id().unwrap()).property_trees();
+        let scroll = trees.scroll_tree().Node(contents.scroll_tree_index(c));
+        assert_eq!(scroll.transform_id, contents.transform_tree_index(c));
+        assert_eq!(layers[0].scroll_tree_index(c), scroll.id);
+        assert!(!scroll.user_scrollable_horizontal);
+        assert!(scroll.user_scrollable_vertical);
+        assert_eq!(&*calls.transforms.borrow(), &[scroll.transform_id]);
+        assert_eq!(calls.clips.get(), 1);
+        assert_eq!(calls.scrolls.get(), 1);
+    });
+}
+
+#[test]
+fn selected_effect_engine_handles_full_and_direct_opacity_writes() {
+    struct Opacity(std::rc::Rc<std::cell::Cell<f32>>);
+    impl IEffectNodeEngine for Opacity {
+        fn Populate(&self, source: &EffectPaintPropertyNode, target: &mut CcEffectNode) {
+            EffectNodeEngine.Populate(source, target);
+        }
+        fn UpdateOpacity(&self, source: &EffectPaintPropertyNode, target: &mut CcEffectNode) {
+            target.opacity = source.Opacity() * self.0.get();
+        }
+    }
+    struct PreserveSurface;
+    impl IRenderSurfaceReasonEngine for PreserveSurface {
+        fn ForEffect(&self, effect: &EffectPaintPropertyNode) -> RenderSurfaceReason {
+            RenderSurfaceReasonEngine.ForEffect(effect)
+        }
+        fn IsConditional(&self, reason: RenderSurfaceReason) -> bool {
+            RenderSurfaceReasonEngine.IsConditional(reason)
+        }
+        fn Resolve(
+            &self,
+            node: &CcEffectNode,
+            counts: &EffectContributions,
+        ) -> RenderSurfaceReason {
+            assert_eq!(counts.layers, 1);
+            assert_eq!(
+                RenderSurfaceReasonEngine.Resolve(node, counts),
+                RenderSurfaceReason::kNone
+            );
+            node.render_surface_reason
+        }
+    }
+    let factor = Rc::new(std::cell::Cell::new(0.5));
+    let trees = PropertyTreeEngine::new(
+        Box::new(TransformNodeEngine),
+        Box::new(ClipNodeEngine),
+        Box::new(Opacity(factor.clone())),
+        Box::new(ScrollNodeEngine),
+        Box::new(PreserveSurface),
+        Box::new(ClipSynthesisEngine::default()),
+    );
+    let mut f = Fixture::build(Rc::new(LayerizationEngine::default()), Rc::new(trees));
+    let state = with_effect(&create_opacity_effect(
+        &root().effect,
+        0.5,
+        &[CompositingReason::kWillChangeOpacity],
+    ));
+    let artifact = TestPaintArtifact::new()
+        .chunk(&state)
+        .rect_drawing(rect(0., 0., 100., 100.), white())
+        .build();
+    f.update(&artifact);
+    let effect = super::assembly::PropertyTreeState::from_source(&state).EffectNode();
+    let check = |f: &mut Fixture, opacity: f32| {
+        f.with_layers(|layers, c| {
+            let layer = &layers[0];
+            let trees = c.Host(layer.host_id().unwrap()).property_trees();
+            let node = trees.effect_tree().Node(layer.effect_tree_index(c));
+            assert_eq!(node.opacity, opacity);
+            assert_eq!(node.render_surface_reason, RenderSurfaceReason::kOpacity);
+            assert_eq!(trees.sequence_number(), 1);
+        });
+    };
+    check(&mut f, 0.25);
+    factor.set(1.0);
+    assert!(f
+        .pac
+        .as_ref()
+        .unwrap()
+        .DirectlyUpdateCompositedOpacityValue(&effect, &mut f.host.Layers()));
+    check(&mut f, 0.5);
+}
+
+#[test]
+fn conditional_surfaces_respect_video_text_and_child_surfaces() {
+    use RenderSurfaceReason::*;
+    let mut node = CcEffectNode::default();
+    node.needs_effect_for_2d_scale_transform = true;
+    let mut counts = EffectContributions {
+        layers: 2,
+        ..Default::default()
+    };
+    let policy = RenderSurfaceReasonEngine;
+    assert_eq!(
+        policy.Resolve(&node, &counts),
+        k2DScaleTransformWithCompositedDescendants
+    );
+    counts.has_text = true;
+    assert_eq!(policy.Resolve(&node, &counts), kNone);
+    counts.has_text = false;
+    counts.has_video = true;
+    assert_eq!(policy.Resolve(&node, &counts), kNone);
+    counts.layers = 1;
+    node.render_surface_reason = kBlendModeDstIn;
+    assert_eq!(policy.Resolve(&node, &counts), kNone);
+    counts.has_child_surface = true;
+    assert_eq!(policy.Resolve(&node, &counts), kBlendModeDstIn);
+    counts.has_child_surface = false;
+    node.is_fast_rounded_corner = true;
+    assert_eq!(policy.Resolve(&node, &counts), kBlendModeDstIn);
+}
+
+fn rounded_clip_artifact(state: &PropertyTreeState, size: f64) -> Arc<PaintArtifact> {
+    TestPaintArtifact::new()
+        .chunk(state)
+        .rect_drawing(rect(0., 0., size, size), black())
+        .build()
+}
+
+fn rounded_clip_state() -> PropertyTreeState {
+    let mut state = root();
+    state.clip = create_clip(
+        &state.clip,
+        &state.transform,
+        rect(50., 50., 300., 200.),
+        5.,
+    );
+    state
+}
+
+// Source: paint_artifact_compositor_test.cc:3010-3047 (SynthesizedClipSimple).
+#[test]
+fn synthesized_clip_simple_reuses_isolation_without_a_picture() {
+    let mut f = Fixture::new();
+    let artifact = rounded_clip_artifact(&rounded_clip_state(), 100.);
+    let mut first = None;
+    for _ in 0..2 {
+        f.update(&artifact);
+        let cache = f.pac().SynthesizedClipLayersForTesting();
+        assert_eq!(cache.len(), 1);
+        assert!(cache[0].is_none());
+        f.with_layers(|layers, c| {
+            assert_eq!(layers.len(), 1);
+            let layer = &layers[0];
+            let trees = c.Host(layer.host_id().unwrap()).property_trees();
+            let clip = trees.clip_tree().Node(layer.clip_tree_index(c));
+            let isolation = trees.effect_tree().Node(layer.effect_tree_index(c));
+            assert_eq!(clip.parent_id, 1);
+            assert_eq!(isolation.parent_id, 1);
+            assert!(isolation.is_fast_rounded_corner);
+            assert!(!isolation.HasRenderSurface());
+            assert_eq!(
+                isolation.mask_filter_info.clip_id,
+                Some(layer.clip_tree_index(c))
+            );
+            let rounded = &isolation.mask_filter_info.rounded_corner_bounds;
+            assert_eq!(rounded.rect, clip.clip);
+            assert_eq!(rounded.corner_radii, [Vector2dF::new(5., 5.); 4]);
+            assert!(isolation.element_id.IsValid());
+            assert_eq!(
+                *first.get_or_insert(isolation.element_id),
+                isolation.element_id
+            );
+        });
+    }
+}
+
+// Source: property_tree_manager.cc:1161-1182. A quad can carry one fast
+// rounded clip. Its enclosing rounded clip needs an isolation surface.
+#[test]
+fn nested_synthetic_clips_promote_only_the_enclosing_corner() {
+    let mut state = rounded_clip_state();
+    state.clip = create_clip(&state.clip, &state.transform, rect(60., 60., 80., 80.), 8.);
+    let mut f = Fixture::new();
+    f.update(&rounded_clip_artifact(&state, 120.));
+    let cache = f.pac().SynthesizedClipLayersForTesting();
+    assert_eq!(cache.len(), 2);
+    assert!(cache.iter().all(Option::is_none));
+    f.with_layers(|layers, c| {
+        assert_eq!(layers.len(), 1);
+        let layer = &layers[0];
+        let effects = c
+            .Host(layer.host_id().unwrap())
+            .property_trees()
+            .effect_tree();
+        let inner = effects.Node(layer.effect_tree_index(c));
+        let outer = effects.Node(inner.parent_id);
+        assert!(inner.is_fast_rounded_corner && outer.is_fast_rounded_corner);
+        assert!(!inner.HasRenderSurface());
+        assert_eq!(
+            outer.render_surface_reason,
+            RenderSurfaceReason::kRoundedCorner
+        );
+    });
+}
+
+struct PictureMasks;
+impl IClipMaskEngine for PictureMasks {
+    fn Select(&self, _: &ClipPaintPropertyNode, _: bool) -> ClipMask {
+        ClipMask::Picture
+    }
+}
+
+fn picture_mask_fixture() -> Fixture {
+    let trees = PropertyTreeEngine::new(
+        Box::new(TransformNodeEngine),
+        Box::new(ClipNodeEngine),
+        Box::new(EffectNodeEngine),
+        Box::new(ScrollNodeEngine),
+        Box::new(RenderSurfaceReasonEngine),
+        Box::new(ClipSynthesisEngine::new(Box::new(PictureMasks))),
+    );
+    Fixture::build(Rc::new(LayerizationEngine::default()), Rc::new(trees))
+}
+
+// Source: property_tree_manager.cc:756-806, paint_artifact_compositor.cc:1055-1103.
+#[test]
+fn picture_mask_follows_content_and_is_reused_until_the_clip_disappears() {
+    let mut f = picture_mask_fixture();
+    let artifact = rounded_clip_artifact(&rounded_clip_state(), 100.);
+    let mut first = None;
+    for _ in 0..2 {
+        f.update(&artifact);
+        let cache = f.pac().SynthesizedClipLayersForTesting();
+        assert_eq!(cache.len(), 1);
+        let mask = cache[0].as_ref().expect("picture mask");
+        assert_eq!(*first.get_or_insert(mask.id()), mask.id());
+        f.with_layers(|layers, c| {
+            assert_eq!(layers.len(), 2);
+            assert_eq!(layers[1].id(), mask.id());
+            let trees = c.Host(mask.host_id().unwrap()).property_trees();
+            let isolation = trees.effect_tree().Node(layers[0].effect_tree_index(c));
+            let effect = trees.effect_tree().Node(mask.effect_tree_index(c));
+            assert!(!isolation.is_fast_rounded_corner);
+            assert_eq!(
+                isolation.render_surface_reason,
+                RenderSurfaceReason::kRoundedCorner
+            );
+            assert_eq!(effect.parent_id, layers[0].effect_tree_index(c));
+            assert_eq!(
+                effect.blend_mode,
+                crate::commit::property_types::BlendMode::kDstIn
+            );
+            assert_eq!(mask.clip_tree_index(c), isolation.clip_id);
+            assert_eq!(
+                mask.property_tree_sequence_number(c),
+                trees.sequence_number()
+            );
+            assert!(mask.draws_content(c));
+        });
+        let picture = mask
+            .GetPicture(&mut f.host.Layers())
+            .expect("mask recording");
+        assert!(picture.record.buffer().is_some());
+    }
+    f.update(&rounded_clip_artifact(&root(), 100.));
+    assert_eq!(f.layer_count(), 1);
+    assert!(f.pac().SynthesizedClipLayersForTesting().is_empty());
+}
+
+// Source: paint_artifact_compositor_test.cc:3314-3341 (SynthesizedClipIsNotDrawable).
+#[test]
+fn empty_group_does_not_materialize_a_picture_mask() {
+    let mut f = picture_mask_fixture();
+    f.update(&rounded_clip_artifact(&rounded_clip_state(), 0.));
+    assert_eq!(f.layer_count(), 1);
+    let cache = f.pac().SynthesizedClipLayersForTesting();
+    assert_eq!(cache.len(), 1);
+    assert!(cache[0].is_none());
 }

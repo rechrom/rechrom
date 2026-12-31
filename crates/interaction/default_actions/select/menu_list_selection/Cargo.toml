@@ -1,0 +1,9 @@
+[package]
+name = "menu_list_selection"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+foundation = { path = "../../../../base/foundation" }
+layout_style = { path = "../../../../layout/layout_style" }

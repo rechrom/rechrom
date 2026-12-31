@@ -226,7 +226,7 @@ impl Page {
         for frame in self.state.FrameTree().FramesInTreeOrder() {
             if let Some(runtime) = frame.runtime.borrow().as_ref() {
                 if let Some(controller) = runtime.form_controller.get() {
-                    controller.SetFileReader(reader.clone());
+                    controller.SetNativeFileReader(reader.clone());
                 }
                 if let Some(controller) = runtime.document.borrow().GetDocument().FormController() {
                     controller.SetNativeFileReader(reader.clone());
@@ -465,10 +465,7 @@ impl WidgetInputHandler<'_, '_> {
                     mutation,
                     interaction::mutation::TurnScope {
                         document,
-                        fragments: Some(interaction::mutation::InteractionFragmentSource::new(
-                            fragments,
-                            &paint_skia::path_hit_test::SkiaPathHitTestFactory,
-                        )),
+                        fragments: Some(fragments),
                         script,
                     },
                 );
@@ -690,7 +687,7 @@ impl WidgetInputHandler<'_, '_> {
             )
             .map_err(|error| io::Error::other(format!("native input: {error:?}")))?;
         if let Some(hidden) = hidden_popup {
-            let reopened = *self.lifecycle.state.chrome_client.page_popup.borrow();
+            let reopened = self.lifecycle.state.chrome_client.PopupOwner();
             if reopened.is_some_and(|popup| popup == hidden) {
                 self.CancelPagePopup()?;
             }

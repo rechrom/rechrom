@@ -1,0 +1,10 @@
+[package]
+name = "interaction_wheel_input"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+interaction_input = { path = "../../interaction_input" }
+interaction_event_dispatch = { path = "../../interaction_event_dispatch" }
+interaction_scrolling = { path = "../../interaction_scrolling" }

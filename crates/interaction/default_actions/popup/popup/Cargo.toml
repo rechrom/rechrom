@@ -1,0 +1,19 @@
+[package]
+name = "popup"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+close_watcher = { path = "../close_watcher" }
+details_toggle = { path = "../details_toggle" }
+dialog = { path = "../dialog" }
+dom = { path = "../../../../dom/dom" }
+dom_values = { path = "../../../../base/dom_values" }
+interaction_event_dispatch = { path = "../../../interaction_event_dispatch" }
+interaction_input = { path = "../../../interaction_input" }
+interest = { path = "../interest" }
+menu_triangle = { path = "../menu_triangle" }
+popover = { path = "../popover" }
+popover_invoker = { path = "../popover_invoker" }
+popup_context = { path = "../popup_context" }

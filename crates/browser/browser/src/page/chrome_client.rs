@@ -39,7 +39,7 @@ pub(crate) struct ChromeClientImpl {
         Cell<Option<interaction::embedder::event_handler::NativeContextMenuWidgetGeometry>>,
     /// WebViewImpl::page_popup_: the select popup the embedder shows for
     /// this Page now (one at a time, WebViewImpl::HasOpenedPopup).
-    pub(super) page_popup: RefCell<Option<OpenPagePopup>>,
+    page_popup: RefCell<Option<Rc<ShownSelectPopup>>>,
     /// ChromeClientImpl::file_chooser_queue_ (chrome_client_impl.h): the
     /// FileChoosers OpenFileChooser queued; the front one is shown.
     pub(super) file_chooser_queue: RefCell<std::collections::VecDeque<RunFileChooserRequest>>,
@@ -62,8 +62,20 @@ pub(super) struct OpenPagePopup {
     pub(super) select: u64,
 }
 
+/// Retain the request that was actually shown. The popup document is owned
+/// by the embedder. No frame, layout view or DOM borrow survives the call.
+struct ShownSelectPopup {
+    owner: OpenPagePopup,
+    request: interaction::embedder::popup::PopupMenuRequest,
+    version: Cell<Option<(u64, u64)>>,
+}
+
 #[allow(non_snake_case)]
 impl ChromeClientImpl {
+    pub(super) fn PopupOwner(&self) -> Option<OpenPagePopup> {
+        self.page_popup.borrow().as_ref().map(|shown| shown.owner)
+    }
+
     pub(crate) fn new(page: super::frame_api::WeakPage) -> Rc<Self> {
         Rc::new(Self {
             page,
@@ -347,7 +359,11 @@ impl interaction::embedder::frame::doors::ChromeClient for ChromeClientImpl {
             return false;
         }
         drop(client);
-        *self.page_popup.borrow_mut() = Some(popup);
+        *self.page_popup.borrow_mut() = Some(Rc::new(ShownSelectPopup {
+            owner: popup,
+            request,
+            version: Cell::new(None),
+        }));
         true
     }
     /// probe::FileChooserOpened (file_input_type.cc:200-201) reaches the
@@ -464,8 +480,7 @@ impl interaction::embedder::frame::doors::ChromeClient for ChromeClientImpl {
     /// WebViewImpl::ClosePagePopup (chrome_client_impl.cc:1035-1038).
     fn ClosePopupMenu(&self, _frame: InteractionFrameId, document: u128, select: u64) {
         let open = self
-            .page_popup
-            .borrow()
+            .PopupOwner()
             .is_some_and(|popup| popup.document == document && popup.select == select);
         if !open {
             return;
@@ -494,7 +509,7 @@ impl Page {
         select: u64,
         close: interaction::embedder::popup::PopupMenuClose,
     ) -> io::Result<()> {
-        let popup = *self.state.chrome_client.page_popup.borrow();
+        let popup = self.state.chrome_client.PopupOwner();
         let Some(popup) =
             popup.filter(|popup| popup.document == document && popup.select == select)
         else {
@@ -507,15 +522,80 @@ impl Page {
 
 }
 
+impl super::lifecycle::PageLifecycle<'_> {
+    /// InternalPopupMenu::UpdateFromElement. Coalesce notifications until
+    /// layout settles, including DOM edits that did not dispatch input.
+    pub(super) fn UpdateSelectPopup(&mut self) -> io::Result<()> {
+        use interaction::mutation::{InteractionMutation, TurnScope};
+        use interaction::output::InteractionError;
+
+        let slot = &self.state.chrome_client.page_popup;
+        let Some(shown) = slot.borrow().clone() else {
+            return Ok(());
+        };
+        let owner = shown.owner;
+        let document = self.state.FrameTree().FrameOrMain(owner.frame)
+            .and_then(|local| local.CurrentDocument())
+            .map(|doc| doc.document.Handle());
+        let version = document.as_ref().and_then(|handle| {
+            let dom = handle.borrow();
+            let doc = dom.GetDocument();
+            (doc.RootHandle().Identity() == owner.document)
+                .then(|| (doc.DomTreeVersion(), doc.StyleVersion()))
+        });
+        let result = Cell::new(None);
+        if let (Some(version), Some(document), Some(engine)) =
+            (version, document, self.state.InteractionEngine())
+        {
+            if shown.version.get() == Some(version) {
+                return Ok(());
+            }
+            let mutation = InteractionMutation::UpdateSelectPopup {
+                previous: &shown.request,
+                result: &result,
+            };
+            match engine.Apply(owner.frame, mutation, TurnScope::Document(&document)) {
+                Ok(_) => shown.version.set(Some(version)),
+                Err(InteractionError::DetachedFrame) => {}
+                Err(error) => return Err(io::Error::other(error.to_string())),
+            }
+        }
+        if !slot.borrow().as_ref().is_some_and(|current| Rc::ptr_eq(current, &shown)) {
+            return Ok(());
+        }
+        let Some(request) = result.take() else {
+            slot.borrow_mut().take();
+            self.state.view_client.borrow_mut().ClosePopupMenu(owner.document, owner.select);
+            return Ok(());
+        };
+        if request == shown.request {
+            return Ok(());
+        }
+        let updated = self.state.view_client.borrow_mut().UpdatePopupMenu(&request);
+        if updated {
+            *slot.borrow_mut() = Some(Rc::new(ShownSelectPopup {
+                owner,
+                request,
+                version: Cell::new(version),
+            }));
+            Ok(())
+        } else {
+            slot.borrow_mut().take();
+            self.Input()?.ApplyPopupMenuClose(owner, interaction::embedder::popup::PopupMenuClose::Cancel)
+        }
+    }
+}
+
 impl super::input::WidgetInputHandler<'_, '_> {
     /// WebViewImpl::CancelPagePopup (WebFrameWidgetImpl::HandleMouseDown,
     /// web_frame_widget_impl.cc:1154-1161,1193-1198): the browser closes the
     /// popup, then its PagePopupClient's CancelPopup and DidClosePopup run.
     /// Returns the popup that was open.
     pub(super) fn CancelPagePopup(&mut self) -> io::Result<Option<OpenPagePopup>> {
-        let Some(popup) = self.lifecycle.state.chrome_client.page_popup.borrow_mut().take() else {
+        let Some(shown) = self.lifecycle.state.chrome_client.page_popup.borrow_mut().take() else {
             return Ok(None);
         };
+        let popup = shown.owner;
         if let Ok(mut client) = self.lifecycle.state.view_client.try_borrow_mut() {
             client.ClosePopupMenu(popup.document, popup.select);
         }
@@ -585,11 +665,15 @@ impl PageState {
                     .borrow_mut()
                     .DidChangeSelectionInSelectControl(document, select);
             }
-            // No native popup menu, AXObjectCache or script form tool is
-            // attached to this embedding, so these notifications have no
-            // receiver (the source's null-client branches).
-            ChromeEffect::UpdatePopupFromElement { .. }
-            | ChromeEffect::ControlAccessibility { .. }
+            ChromeEffect::UpdatePopupFromElement { document, select } => {
+                if let Some(shown) = self.chrome_client.page_popup.borrow().as_ref() {
+                    if shown.owner.document == document && shown.owner.select == select {
+                        shown.version.set(None);
+                    }
+                }
+            }
+            // No AXObjectCache or script form tool is attached.
+            ChromeEffect::ControlAccessibility { .. }
             | ChromeEffect::CancelActiveScriptTool { .. } => {}
             ChromeEffect::DidResetFormElement { document, form } => {
                 self.view_client.borrow_mut().DidResetFormElement(document, form);
@@ -647,15 +731,15 @@ impl PageState {
         engine: &dyn interaction::embedder::IInteractionEngine,
     ) {
         let state = Rc::downgrade(page);
-        engine.Bind(interaction::mutation::PageBinding::Validation(Rc::new(move |output: interaction::embedder::focus::ValidationMessageOutput| {
+        engine.Bind(interaction::mutation::PageBinding::Validation(Rc::new(move |output: interaction::embedder::validation::ValidationMessageOutput| {
                 let Some(state) = state.upgrade() else {
                     return;
                 };
                 match output {
-                    interaction::embedder::focus::ValidationMessageOutput::Update(update) => {
+                    interaction::embedder::validation::ValidationMessageOutput::Update(update) => {
                         state.view_client.borrow_mut().DidChangeValidationMessage(update)
                     }
-                    interaction::embedder::focus::ValidationMessageOutput::Visibility(event) => {
+                    interaction::embedder::validation::ValidationMessageOutput::Visibility(event) => {
                         state
                             .view_client
                             .borrow_mut()

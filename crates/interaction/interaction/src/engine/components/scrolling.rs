@@ -72,13 +72,12 @@ impl IScrollingEngine for ScrollingEngine {
         self.0.DetachFrame(id);
     }
     fn EnsureScrollOwners(&self, page: &crate::InteractionEngine) {
-        let Some(autoscroll) = page.EnsureAutoscrollController() else {
-            return;
-        };
+        // Wheel-only widgets still own their viewport and scroll animators.
+        let autoscroll = page.EnsureAutoscrollController();
         // The callback can detach the frame. Do not keep the frame tree borrowed.
         let frames = Rc::clone(&page.frames.borrow());
         for (id, frame) in frames.iter() {
-            self.0.EnsureFrameScroll(*id, frame, &autoscroll);
+            self.0.EnsureFrameScroll(*id, frame, autoscroll.as_ref());
         }
     }
     fn SetProgrammaticScrollOffset(
