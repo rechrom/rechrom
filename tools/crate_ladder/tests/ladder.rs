@@ -277,7 +277,7 @@ const ENGINES: &[Engine] = &[
         pipeline: true,
         // Only the backend depends on raster. The display assembles it
         // with the renderer through render_contracts (AGENTS.md 1.3).
-        facades: &["renderer", "renderer_skia"],
+        facades: &["renderer", "software_renderer"],
         internals: &["render_contracts", "occlusion", "direct_renderer", "quad_order"],
         // Picture playback goes through the raster replay service.
         uses: &["viz", "raster"],
@@ -904,7 +904,7 @@ fn desktop_window_dependencies_stay_at_the_platform_boundary() {
             }
         }
     }
-    for engine in ["layout", "paint", "renderer_skia"] {
+    for engine in ["layout", "paint", "software_renderer"] {
         assert!(!graph["platform"].contains(engine), "platform directly depends on {engine}");
     }
     for provider in providers {
@@ -989,7 +989,7 @@ const CC_PACKAGES_NAMED_BELOW_CC: &[(&str, &[&str])] = &[
     ("occlusion", &["cc_base"]),
     ("direct_renderer", &["cc_base"]),
     ("quad_order", &["cc_base"]),
-    ("renderer_skia", &["cc_base"]),
+    ("software_renderer", &["cc_base"]),
     // The cc/raster interfaces it implements and the cc/paint records it
     // replays.
     ("raster", &["cc_raster", "cc_paint"]),
@@ -1039,7 +1039,7 @@ fn renderer_packages_follow_assembly() {
             &["quad_order", "render_contracts"],
         ),
         ("direct/quad_order", &["render_contracts"]),
-        ("renderer_skia", &["render_contracts"]),
+        ("software/software_renderer", &["render_contracts"]),
         ("render_contracts", &[]),
     ];
     let expected: BTreeMap<_, _> = packages
@@ -1098,7 +1098,7 @@ fn renderer_packages_follow_assembly() {
                 children.iter().copied().collect(),
                 "dependencies of {name}"
             );
-            if name != "renderer_skia" {
+            if name != "software_renderer" {
                 assert!(
                     !deps.contains("skia") && !deps.contains("raster"),
                     "{name} selects playback"
@@ -1109,7 +1109,7 @@ fn renderer_packages_follow_assembly() {
         } else {
             for dep in local {
                 assert!(
-                    matches!(dep, "renderer" | "renderer_skia"),
+                    matches!(dep, "renderer" | "software_renderer"),
                     "{name} reaches into {dep}"
                 );
             }

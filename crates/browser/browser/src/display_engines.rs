@@ -3,9 +3,9 @@
 use renderer::{
     DirectRendererEngine, OcclusionEngine, QuadOrderEngine, RendererEngine, RendererSettings,
 };
-use renderer_skia::RendererSkiaBackend;
+use software_renderer::SoftwareRenderer;
 
-pub type DisplayRenderer = Box<dyn renderer::IRendererEngine<renderer_skia::RenderTarget>>;
+pub type DisplayRenderer = Box<dyn renderer::IRendererEngine<software_renderer::RenderTarget>>;
 
 pub struct DisplayEngines {
     pub viz: Box<dyn viz::adapter::engine::IVizEngine>,
@@ -34,7 +34,7 @@ fn software_renderer(fonts: raster::FontRenderSettings) -> DisplayRenderer {
     let occlusion = OcclusionEngine::new(settings.occlusion_culler_settings.clone());
     let direct = DirectRendererEngine::new(
         settings,
-        RendererSkiaBackend::new(fonts),
+        SoftwareRenderer::new(fonts),
         Box::new(QuadOrderEngine),
     );
     Box::new(RendererEngine::new(Box::new(occlusion), Box::new(direct)))

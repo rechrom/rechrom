@@ -12,9 +12,10 @@ owns `renderer_` as a [`DirectRenderer`](https://github.com/chromium/chromium/bl
 and owns the occlusion culler separately. `SoftwareRenderer` and
 `SkiaRenderer` derive from that base. Rechrom splits the display path at
 [`VizOutput`](../viz/README.md). The `viz` package aggregates surfaces and
-`renderer` coordinates drawing. Here `renderer_skia` implements the CPU
-`SoftwareRenderer` path using Skia Canvas. Chromium's renderer process
-has a much broader scope.
+`renderer` coordinates drawing. The `software_renderer` package follows
+[SoftwareRenderer](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/components/viz/service/display/software_renderer.h#L30-L48)
+and draws on the CPU through Skia Canvas. Chromium uses `SkiaRenderer` for
+the GPU path. Its renderer process has a much broader scope.
 
 ## Assembly
 
@@ -22,7 +23,7 @@ has a much broader scope.
 IRendererEngine<T> = RendererEngine<T>
 ├─ IOcclusionEngine = OcclusionEngine
 └─ IDirectRendererEngine<T> = DirectRendererEngine<B>
-   ├─ RendererBackend<Target = T> = RendererSkiaBackend
+   ├─ RendererBackend<Target = T> = SoftwareRenderer
    └─ IQuadOrderEngine = QuadOrderEngine
 ```
 
@@ -32,7 +33,7 @@ IRendererEngine<T> = RendererEngine<T>
 | [occlusion](occlusion/src/lib.rs) | `render_contracts` | In-place reduction of overdraw using the selected thresholds |
 | [direct_renderer](direct/direct_renderer/src/lib.rs) | `quad_order`, `render_contracts` | Damage tracking, pass allocation, clipping and recovery across draws |
 | [quad_order](direct/quad_order/src/lib.rs) | `render_contracts` | Back-to-front pass-local indices and optional borrowed BSP fragments |
-| [renderer_skia](renderer_skia/src/lib.rs) | `render_contracts` | Software playback, retained pass bitmaps, filters and host storage |
+| [software_renderer](software/software_renderer/src/lib.rs) | `render_contracts` | Software playback, retained pass bitmaps, filters and host storage |
 | [render_contracts](render_contracts/src/lib.rs) | None | Engine and backend interfaces, settings, shared geometry and output values |
 
 The [browser display](../browser/browser/src/display_engines.rs) chooses
@@ -46,7 +47,7 @@ use renderer::{
     DirectRendererEngine, IQuadOrderEngine, IRendererEngine, OcclusionEngine,
     QuadOrderEngine, RendererEngine, RendererSettings,
 };
-use renderer_skia::{RenderTarget, RendererSkiaBackend};
+use software_renderer::{RenderTarget, SoftwareRenderer};
 
 fn display(order: Box<dyn IQuadOrderEngine>) -> Box<dyn IRendererEngine<RenderTarget>> {
     let settings = RendererSettings {
@@ -54,7 +55,7 @@ fn display(order: Box<dyn IQuadOrderEngine>) -> Box<dyn IRendererEngine<RenderTa
         ..Default::default()
     };
     let culler = OcclusionEngine::new(settings.occlusion_culler_settings.clone());
-    let direct = DirectRendererEngine::new(settings, RendererSkiaBackend::default(), order);
+    let direct = DirectRendererEngine::new(settings, SoftwareRenderer::default(), order);
     Box::new(RendererEngine::new(Box::new(culler), Box::new(direct)))
 }
 
@@ -63,7 +64,7 @@ let renderer = display(Box::new(QuadOrderEngine));
 
 Calls to `Renderer::new(backend)` migrate to this assembly. The public
 renderer type parameter changes from the backend to its target. For the
-visible window, supply `RendererSkiaBackend::new(fonts)` with the same
+visible window, supply `SoftwareRenderer::new(fonts)` with the same
 font settings as the raster service. The copy path keeps its original
 default font settings and creates fresh pass storage per copy.
 
@@ -116,11 +117,11 @@ compresses the optimized module. All sizes are bytes.
 | Direct renderer and Skia, external culler and order | 3,449,609 | 2,727,168 | 796,591 |
 | Direct renderer, Skia and quad order, external culler | 3,467,553 | 2,742,211 | 801,917 |
 | Previous defaults | 3,491,316 | 2,760,739 | 808,474 |
-| Current defaults | 3,492,583 | 2,761,612 | 807,907 |
+| Defaults after the management split | 3,492,583 | 2,761,612 | 807,907 |
 | Change with defaults | +1,267 | +873 | -567 |
 
 The base link map keeps `Render` and excludes `OcclusionEngine`,
-`DirectRendererEngine`, `QuadOrderEngine` and `TranslatedSoftwareRenderer`.
+`DirectRendererEngine`, `QuadOrderEngine` and `SoftwareRenderer`.
 External rows omit the supplied implementations. The full set is the
 smallest self-contained software renderer shipped here. Replacing services
 changes which shared dependencies remain reachable, so individual size

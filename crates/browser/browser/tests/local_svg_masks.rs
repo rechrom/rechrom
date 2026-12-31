@@ -74,7 +74,7 @@ fn artifact_pixels(
         80,
         1.,
         &mut p,
-        renderer_skia::PixelFormat::Rgba8888,
+        software_renderer::PixelFormat::Rgba8888,
         140,
     )
     .unwrap();

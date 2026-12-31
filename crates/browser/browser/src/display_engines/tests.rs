@@ -5,7 +5,7 @@ use renderer::{
     IDirectRendererEngine, IOcclusionEngine, IQuadOrderEngine, OcclusionCullStats, QuadSink,
     RenderUpdate,
 };
-use renderer_skia::{PixelFormat, PixelStorage, RenderTarget};
+use software_renderer::{PixelFormat, PixelStorage, RenderTarget};
 use std::{cell::Cell, io, rc::Rc};
 use viz::adapter::{
     AggregatedFrame, AggregatedRenderPass, Color4f, DeviceRect as Rect, SurfaceId,
@@ -72,7 +72,7 @@ struct Calls {
     walks: Cell<usize>,
 }
 
-struct Direct(DirectRendererEngine<RendererSkiaBackend>, Rc<Calls>);
+struct Direct(DirectRendererEngine<SoftwareRenderer>, Rc<Calls>);
 
 impl IDirectRendererEngine<RenderTarget> for Direct {
     fn ValidateTarget(&self, input: &VizOutput, target: &RenderTarget) -> io::Result<Size> {
@@ -139,7 +139,7 @@ fn renderer_reuses_supplied_stages_and_recovers_the_bound_target() {
             partial_swap_enabled: true,
             ..Default::default()
         },
-        RendererSkiaBackend::default(),
+        SoftwareRenderer::default(),
         Box::new(Order(calls.clone())),
     );
     display.renderer = Box::new(RendererEngine::new(

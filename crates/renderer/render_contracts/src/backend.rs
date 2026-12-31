@@ -14,7 +14,7 @@ pub struct RenderPassRequirements {
 }
 
 /// Drawing and backing storage for one direct renderer.
-// Kept: DirectRenderer virtual drawing operations, impl in renderer_skia.
+// Kept: DirectRenderer virtual drawing operations, impl in software_renderer.
 pub trait RendererBackend {
     /// Embedding adapter: the target's concrete storage belongs to the backend.
     /// Borrowed targets do not escape Render and require no pixel snapshot.

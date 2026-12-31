@@ -1,7 +1,7 @@
 //! Render-surface selection boundary corresponding to Chromium Viz output
 //! surface selection.
 //!
-//! `TranslatedSoftwareRenderer` remains the CPU Canvas playback owner. The
+//! `SoftwareRenderer` remains the CPU Canvas playback owner. The
 //! optional Metal backing is a real GPU resource and command target, but is not
 //! selected for Canvas playback until the translated Ganesh/Graphite device can
 //! consume it. Keeping that distinction explicit prevents a GPU allocation

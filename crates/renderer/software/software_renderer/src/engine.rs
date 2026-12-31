@@ -100,7 +100,7 @@ fn CanDrawRootDirect(
 }
 
 #[derive(Default)]
-pub struct TranslatedSoftwareRenderer {
+pub struct SoftwareRenderer {
     render_pass_bitmaps: IdMap<RenderPassId, PassBacking>,
     backdrops: IdMap<RenderPassId, BlurredBackdrop>,
     video_bypass_passes: FlatSet<RenderPassId>,
@@ -121,7 +121,7 @@ pub struct TranslatedSoftwareRenderer {
     font_render_settings: raster::FontRenderSettings,
 }
 
-impl TranslatedSoftwareRenderer {
+impl SoftwareRenderer {
     /// The embedding supplies the same text rendering settings it gives the
     /// Page's RasterEngine, so Picture quads replay text as tiles do.
     pub fn new(font_render_settings: raster::FontRenderSettings) -> Self {
@@ -1663,7 +1663,7 @@ impl TranslatedSoftwareRenderer {
     }
 }
 
-impl RendererBackend for TranslatedSoftwareRenderer {
+impl RendererBackend for SoftwareRenderer {
     type Target = RenderTarget;
 
     fn Configure(&mut self, settings: &RendererSettings) {

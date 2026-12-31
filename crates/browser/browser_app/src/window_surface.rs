@@ -371,7 +371,7 @@ fn readback_region(
         if row_stride == width {
             let start = start_y as usize * row_stride;
             let end = start + width * height as usize;
-            if !renderer_skia::swizzle_bgra_to_rgba(&pixels[start..end], &mut rgba) {
+            if !software_renderer::swizzle_bgra_to_rgba(&pixels[start..end], &mut rgba) {
                 return Err(io::Error::other("readback swizzle dimensions mismatch"));
             }
         } else {
@@ -379,7 +379,7 @@ fn readback_region(
                 (start_y..start_y + height).zip(rgba.chunks_exact_mut(width * 4))
             {
                 let start = source_y as usize * row_stride;
-                if !renderer_skia::swizzle_bgra_to_rgba(&pixels[start..start + width], target) {
+                if !software_renderer::swizzle_bgra_to_rgba(&pixels[start..start + width], target) {
                     return Err(io::Error::other("readback swizzle dimensions mismatch"));
                 }
             }

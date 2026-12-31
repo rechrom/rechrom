@@ -350,12 +350,12 @@ dependencies = [
  "platform_system",
  "raster",
  "renderer",
- "renderer_skia",
  "resize_observer",
  "script_runner",
  "scroll_animation",
  "serde",
  "serde_json",
+ "software_renderer",
  "style",
  "style_values",
  "url",
@@ -397,8 +397,8 @@ dependencies = [
  "platform",
  "png",
  "renderer",
- "renderer_skia",
  "serde_json",
+ "software_renderer",
  "url",
  "viz",
  "webapi_bindings",
@@ -5320,23 +5320,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "renderer_skia"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
- "bytemuck",
- "cc_base",
- "foundation",
- "gfx",
- "paint_artifact",
- "raster",
- "render_contracts",
- "skia",
- "viz",
- "viz_common",
-]
-
-[[package]]
 name = "resize_observer"
 version = "0.0.1"
 
@@ -5904,6 +5887,23 @@ dependencies = [
  "web-sys",
  "windows-sys 0.61.2",
  "x11rb",
+]
+
+[[package]]
+name = "software_renderer"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "bytemuck",
+ "cc_base",
+ "foundation",
+ "gfx",
+ "paint_artifact",
+ "raster",
+ "render_contracts",
+ "skia",
+ "viz",
+ "viz_common",
 ]
 
 [[package]]

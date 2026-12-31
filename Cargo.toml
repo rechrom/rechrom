@@ -109,7 +109,7 @@ members = [
     "crates/renderer/occlusion",
     "crates/renderer/direct/direct_renderer",
     "crates/renderer/direct/quad_order",
-    "crates/renderer/renderer_skia",
+    "crates/renderer/software/software_renderer",
     "crates/dom/dom",
     "crates/dom/dom_node",
     "crates/base/navigation_history",
@@ -278,7 +278,7 @@ opt-level = 3
 [profile.dev.package.render_contracts]
 opt-level = 3
 
-[profile.dev.package.renderer_skia]
+[profile.dev.package.software_renderer]
 opt-level = 3
 
 [patch.crates-io]

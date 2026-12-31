@@ -49,7 +49,7 @@ URL / input
                                                   (cc main side: PaintArtifactCompositor, LayerTreeHost, commit)
   -> Compositor  compositor, compositor_*        (cc impl side: layers, tiles, raster scheduling, draw)
   -> Viz         viz                 (surface aggregation, display scheduling)
-  -> Renderer    renderer (facade) over occlusion and direct_renderer, with renderer_skia
+  -> Renderer    renderer (facade) over occlusion and direct_renderer, with software_renderer
   -> host render target / display
 ```
 
@@ -70,7 +70,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | `dom/` | `dom`, `dom_node`, `cssom`, `css_parser` |
 | `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |
 | `viz/` | `viz`, `viz_common` |
-| `renderer/` | `renderer`, `render_contracts`, `occlusion`, `direct_renderer`, `quad_order`, `renderer_skia` |
+| `renderer/` | `renderer`, `render_contracts`, `occlusion`, `direct_renderer`, `quad_order`, `software_renderer` |
 | `interaction/` | Interaction packages |
 | `animation/` | core/animation |
 | `text/` | `font_engine`, `text_break`, `web_font_base`, `web_font` |
@@ -1279,7 +1279,7 @@ Validate the target before culling the borrowed aggregate in place.
 `DirectRendererEngine::new` takes settings, a `RendererBackend` and an
 `IQuadOrderEngine`. It coordinates damage, allocation, clipping, submission
 and error recovery. The quad walk owns sorting contexts and BSP traversal.
-Only `renderer_skia` owns CPU backings, Canvas playback, filters and output
+Only `software_renderer` owns CPU backings, Canvas playback, filters and output
 pixels. The platform and backend depend on `render_contracts` for shared
 values. The management crates never depend on Skia, Raster or native windows
 and never drive Page, DOM, Style, Layout or Paint backward. Each copy uses

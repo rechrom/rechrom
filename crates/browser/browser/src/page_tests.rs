@@ -1103,7 +1103,7 @@ fn scrolling_preserves_old_fragment_snapshots_caret_and_late_resource_discovery(
             96,
             1.0,
             &mut target,
-            renderer_skia::PixelFormat::Rgba8888,
+            software_renderer::PixelFormat::Rgba8888,
             160,
         )
         .unwrap();
@@ -1113,7 +1113,7 @@ fn scrolling_preserves_old_fragment_snapshots_caret_and_late_resource_discovery(
             96,
             1.0,
             &mut target,
-            renderer_skia::PixelFormat::Rgba8888,
+            software_renderer::PixelFormat::Rgba8888,
             160,
         )
         .unwrap();
@@ -1140,7 +1140,7 @@ fn scrolling_preserves_old_fragment_snapshots_caret_and_late_resource_discovery(
             96,
             1.0,
             &mut target,
-            renderer_skia::PixelFormat::Rgba8888,
+            software_renderer::PixelFormat::Rgba8888,
             160,
         )
         .unwrap();

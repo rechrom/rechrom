@@ -678,7 +678,7 @@ fn RenderPagePng(page: &mut page::Page, width: u32, height: u32) -> io::Result<V
         height,
         1.0,
         &mut pixels,
-        renderer_skia::PixelFormat::Rgba8888,
+        software_renderer::PixelFormat::Rgba8888,
         width as usize,
     )?;
     // Rgba8888 is packed as host N32 with red in the low byte; serialize the

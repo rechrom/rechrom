@@ -603,7 +603,7 @@ fn classic_root_canvas_background_reaches_compositor_with_matching_clip() {
                 200,
                 1.0,
                 &mut pixels,
-                renderer_skia::PixelFormat::Rgba8888,
+                software_renderer::PixelFormat::Rgba8888,
                 300,
             )
             .unwrap();
@@ -633,7 +633,7 @@ fn canvas_scroll_and_fixed_layers_keep_clip_parity_after_scroll() {
                     200,
                     1.0,
                     &mut pixels,
-                    renderer_skia::PixelFormat::Rgba8888,
+                    software_renderer::PixelFormat::Rgba8888,
                     300,
                 )
                 .unwrap();
@@ -662,7 +662,7 @@ fn canvas_scroll_and_fixed_layers_keep_clip_parity_after_scroll() {
                     200,
                     1.0,
                     &mut pixels,
-                    renderer_skia::PixelFormat::Rgba8888,
+                    software_renderer::PixelFormat::Rgba8888,
                     300,
                 )
                 .unwrap();
@@ -679,7 +679,7 @@ fn paint_fixed_control(page: &Page, width: u32, height: u32, x: usize, y: usize)
         height,
         1.0,
         &mut pixels,
-        renderer_skia::PixelFormat::Rgba8888,
+        software_renderer::PixelFormat::Rgba8888,
         width as usize,
     )
     .unwrap();
@@ -724,7 +724,7 @@ fn overlapping_fixed_layers_cover_the_visual_viewport_after_dpr_change() {
             400,
             2.0,
             &mut pixels,
-            renderer_skia::PixelFormat::Rgba8888,
+            software_renderer::PixelFormat::Rgba8888,
             600,
         )
         .unwrap();

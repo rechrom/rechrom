@@ -335,7 +335,7 @@ fn late_clipped_image_repaints_inside_a_cached_fixed_layer() {
                 600,
                 2.0,
                 &mut pixels,
-                renderer_skia::PixelFormat::Rgba8888,
+                software_renderer::PixelFormat::Rgba8888,
                 800,
             )
             .unwrap();
