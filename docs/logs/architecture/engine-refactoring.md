@@ -19,7 +19,8 @@ was 112,174 bytes. The full default probe shrank by only 6,664 bytes.
    borrows and finally releases each resident object. Compare those points
    with the [pinned Chromium revision](../../../AGENTS.md#4-build). Record
    file and line references for the behavior being moved.
-2. **Publish the first status table.** Group rows by owner. Mark the first
+2. **Publish the first status table.** Start with the
+   [assembly tree](#map-the-assembly-tree-to-directories). Group rows by owner. Mark the first
    hard-coded dependency that prevents replacing a whole subsystem as P0.
    Prioritize the next row by measured cost or an actual coupling problem.
 3. **Cut one boundary through to execution.** Change construction, stored
@@ -37,6 +38,93 @@ Use the [data-flow rules](../../../AGENTS.md#16-data-flow-rules) and
 [crate boundaries](../../../AGENTS.md#17-crate-boundary-rules) throughout.
 Batch checks at the end of a coherent change. Updating the table does not
 require a build.
+
+## Map the assembly tree to directories
+
+**Draw the `I…Engine` tree first. Use it as the directory map.** Trace the
+actual constructor calls from the product down to each selected instance.
+Each directory can have a main crate that assembles its direct children
+and exposes the resulting engine to its parent. Repeat at any depth.
+A leaf crate implements one cohesive capability. Use the same shape for a
+subtree of Rust modules when the algorithms share private state and cannot
+form independent packages yet.
+
+A typical family starts with a main crate and roughly one package per
+second-level engine. When a child grows its own independently assembled
+subsystems, turn that branch into a directory with its own main crate and
+children. A path can be `family/branch/subbranch/leaf_package`. A grouping
+directory needs no manifest of its own. Shared data and protocols belong
+at the lowest common dependency of their consumers.
+
+### Example target for Layerize
+
+Read each indentation as one level of ownership. The two entries under
+`shared/` are dependencies, outside the tree of selected engines.
+
+```text
+crates/layerize/
+├── layerize/                          LayerizeEngine
+├── main_paint/
+│   ├── layerize_paint/                MainPaintEngine
+│   ├── layerize_picture_recording/     IPictureRecordingEngine
+│   └── layerize_scrollbar_raster/      IScrollbarRasterEngine
+├── main_layer_tree_host/
+│   ├── layerize_host/                 MainLayerTreeHostEngine
+│   ├── layerize_layer_update/          ILayerUpdateEngine
+│   └── layerize_commit_preparation/    ICommitPreparationEngine
+├── paint_artifact_compositor/
+│   └── layerize_compositing/           PaintArtifactCompositorEngine
+└── shared/
+    ├── layerize_layer_tree/            Resident cc layer and tree state
+    └── layerize_commit/                Proxy messages and protected lease
+```
+
+For example, `MainPaintEngine::new(pictures, scrollbars)` binds the two
+selected backends to one paint service owner. The next constructor,
+`LayerizeEngine::new(paint, host, compositor)`, takes the assembled paint
+engine. It binds services before attaching the host and lends the host's
+layer context to PAC. The browser assembles the family engines through
+their public entry points. A product can select a different recorder
+through the family exports without importing its leaf package.
+
+The same rule applies inside PAC. Follow `IPropertyTreeEngine` →
+`IClipSynthesisEngine` → `IClipMaskEngine` into
+`property_tree/clip_synthesis/clip_mask.rs`. Each parent owns the decisions
+that coordinate its children. Chromium source paths and line references
+still identify the implementation being translated.
+
+### Revise the package list when the design changes
+
+1. Record the current and proposed **directory, crate, owning interface,
+   constructor, resident state, direct dependencies and public caller**.
+   Trace a real operation through both maps, including the return path.
+2. **Keep, rename, split, merge, add or retire crates as needed.** Names,
+   counts and package lists can change. Split independently selected
+   engines that share a large parent implementation. Merge a forwarding-only
+   package into its owner. Keep helpers together when they share one invariant.
+3. Move executable behavior with its owner. Let each local main crate
+   assemble its own direct children. Keep shared contracts below their
+   consumers to avoid cycles. Expose the types needed for customization
+   through the parent. Keep external consumers on the family facade.
+4. Update workspace members, manifests, lockfiles, exports, examples,
+   architecture inventories and dependency checks in the same change.
+   Check every nested package, reject reverse edges and verify that a
+   parent cannot silently reach past a child to its concrete defaults.
+5. Rate **package ownership** and **runtime replacement** separately.
+   Inspect Cargo edges and the production call path. A successful
+   injection test alone says nothing about where the implementation
+   lives. Measure linked bytes separately.
+
+### Audit existing engines
+
+| Family | Start at | First ownership check |
+| --- | --- | --- |
+| Compositor | [CompositorEngine](../../../crates/compositor/compositor/src/engine.rs) | Follow host, draw and tile assembly into their nested children. Keep shared cc values below both threads. |
+| Layout | [LayoutEngine](../../../crates/layout/layout/src/engine.rs) | Trace registry construction to the algorithm packages. Keep traversal and shared geometry with their owners. |
+| Interaction | [InteractionEngine](../../../crates/interaction/interaction/src/engine.rs) | Follow the component constructor into input, focus, dispatch and editing. Check for direct calls across sibling implementations. |
+
+These are review targets. Mark a row green only after checking the
+current package graph and observing the selected implementation at work.
 
 ## The base owns the workflow
 
