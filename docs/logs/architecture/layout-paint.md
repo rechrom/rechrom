@@ -84,3 +84,27 @@ External retained style removes `RefreshObjectPaintStyle`. External scroll
 removes the directory's construction and refresh code. Its storage can
 still be dropped with a document. Supplying all three children externally
 reduces the raw link by 77,002 bytes before counting their replacements.
+
+## Lifecycle regressions found during verification
+
+The [SVG filter tests](../../../crates/browser/browser/tests/svg_clip_resource_lifecycle.rs)
+repeatedly attach an engine to the same DOM. On `c072fb234` two filter
+cases notified a destroyed client. A tree dropped outside a document
+lease cannot clear the DOM slot. Its object now clears the reverse node
+binding at the end of destruction, so the next lookup rejects that
+address even if the heap still holds it. This preserves the ordering in
+`core/dom/node.cc:1981-1984`.
+
+The [scroll frame test](../../../crates/browser/browser/tests/scroll_frame_lifecycle.rs)
+also failed on that baseline after a height change and a 500 px scroll.
+The root had moved 500 px while its sticky descendant still had a zero
+offset. The scrollable area now updates the consumed axes directly on
+a clean box. A dirty box or an area queued by `UpdateAfterLayout` waits
+for its constraints. This follows `paint_layer_scrollable_area.cc:491,569-570,2417-2440`
+and `local_frame_view.cc:5557-5578`. The injected scroll test reads the
+sticky offset after `Apply`, before any PrePaint traversal.
+
+The tables above isolate the constructor change at `ccaa4d061`. With both
+lifecycle fixes, the same default probe measures 5,447,956 raw bytes,
+4,503,828 optimized bytes and 1,332,122 Brotli bytes. Compared with
+`c072fb234`, those sizes changed by −2,230, −4,074 and +2 bytes.

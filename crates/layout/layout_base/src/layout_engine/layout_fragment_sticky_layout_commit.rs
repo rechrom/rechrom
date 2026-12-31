@@ -18,11 +18,9 @@ pub(super) fn execute_pending_sticky_updates_after_layout(root: &mut LayoutObjec
 }
 
 // Source: LocalFrameView::ExecutePendingStickyUpdates (core/frame/
-// local_frame_view.cc:5566-5578). A scroll queues its area
-// (PaintLayerScrollableArea::UpdateScrollOffset ->
-// EnqueueForStickyUpdateIfNeeded) on a layout-clean tree; when the update
-// then reuses the resident result, the queued areas still recompute their
-// sticky offsets so geometry reads see the new scroll position.
+// local_frame_view.cc:5565-5578). A layout-clean pass can still have work
+// queued by UpdateAfterLayout. Offset-only scrolls already updated their
+// consumed descendants in InvalidatePaintForStickyDescendants.
 #[inline(never)]
 pub(super) fn execute_pending_sticky_updates_for_clean_layout(engine: &LayoutEngine) {
     let Some(tree) = engine.tree_.as_ref() else {

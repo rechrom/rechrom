@@ -240,15 +240,23 @@ fn scroll_dispatches_miss_rebuild_coverage_and_mixed_input_in_order() {
         let context = crate::BrowserContext::with_script_provider(None);
         let probe = Probe::default();
         let mut page = probe.page(&context);
-        page.ParseDocumentSource("<!doctype html><div id=s style='width:80px;height:20px;overflow:hidden'><div style='height:200px'></div></div>").unwrap();
+        page.ParseDocumentSource(
+            "<!doctype html><div id=s style='width:80px;height:20px;overflow:hidden'>
+             <div id=sticky style='position:sticky;top:0;height:10px'></div>
+             <div style='height:200px'></div></div>",
+        )
+        .unwrap();
         page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
         let first = current(&page);
         assert_eq!(probe.events(), ["resources", "layers"]);
         let scroller = id(&page.state, "s");
+        let sticky = id(&page.state, "sticky");
         let frame = main_document(&page.state);
         let owner = frame.document.borrow();
         let doc = owner.GetDocument();
         let scroll = |offset: Option<f64>, offset_only, refresh_cull_rect| {
+            let mut heap = foundation::LayoutHeapScope::new();
+            heap.DeferCollection();
             let mut layout = frame.Layout().borrow_mut();
             if let Some(y) = offset {
                 layout.Apply(doc, LayoutMutation::ScrollOffset {
@@ -256,6 +264,13 @@ fn scroll_dispatches_miss_rebuild_coverage_and_mixed_input_in_order() {
                     offset: Offset { x: 0., y },
                     scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
                 });
+                if offset_only {
+                    // Geometry queries can run before the next PrePaint pass.
+                    let _lease = layout::lifecycle::DocumentLease::new(doc);
+                    let output = layout.GetLayoutResult().unwrap();
+                    let cursor = output.NodePaintCursor(sticky).unwrap();
+                    assert_eq!(cursor.paint.StickyOffset().y, y);
+                }
             }
             layout
                 .Update(
