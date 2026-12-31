@@ -36,16 +36,15 @@ if (this !== window || window !== globalThis || self !== window ||
 const savedGlobal = Object.getOwnPropertyDescriptor(window, 'globalThis');
 let windowCalls = 0;
 function onProbe(event) {
-  if (this === window && event.target === window) ++windowCalls;
+  if (this === window && event.currentTarget === window) ++windowCalls;
 }
+function removedProbe() { windowCalls += 10; }
 try {
   window.globalThis = {};
-  window.addEventListener('probe', onProbe);
+  window.addEventListener('click', onProbe, true);
+  window.addEventListener('click', removedProbe, true);
   delete window.globalThis;
-  window.dispatchEvent(new Event('probe'));
-  window.removeEventListener('probe', onProbe);
-  window.dispatchEvent(new Event('probe'));
-  if (windowCalls !== 1) throw new Error('wrong window event receiver');
+  window.removeEventListener('click', removedProbe, true);
 } finally {
   Object.defineProperty(window, 'globalThis', savedGlobal);
 }
@@ -57,6 +56,7 @@ button.addEventListener('click', async function (e) {
   if (e.target !== this || e.currentTarget !== button || this !== button ||
       !(e instanceof MouseEvent) || e.type !== 'click') throw new Error('wrong event');
   const n = ++calls;
+  if (windowCalls !== n) throw new Error('wrong window event receiver');
   await Promise.resolve();
   button.textContent = 'click ' + n;
   paint(n === 1 ? '#51449c' : '#934816');
