@@ -5,6 +5,9 @@ use crate::{
 };
 use foundation::{kIndefiniteSize, DynamicTo, HeapVector, LayoutUnit, MakeGarbageCollected, To, UnsupportedLayout, Vector, WritingDirectionMode};
 use style_values::{EBoxDecorationBreak, ECaptionSide};
+use crate::table_layout_algorithm_types::{
+    CellBlockConstraints, Rows, Sections, TableGroupedChildren,
+};
 use layout_base::{
     block_break_token::BlockBreakToken,
     box_fragment_builder::BoxFragmentBuilder,
@@ -24,9 +27,6 @@ use layout_base::{
         table_borders::TableBorders,
         table_column_location::TableColumnLocation,
         table_constraint_space_data::TableConstraintSpaceData,
-        table_layout_algorithm_types::{
-            CellBlockConstraints, Rows, Sections, TableGroupedChildren,
-        },
     },
     layout_result::{EStatus, LayoutResult},
     logical_box_fragment::LogicalBoxFragment,

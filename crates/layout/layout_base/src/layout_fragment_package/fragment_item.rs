@@ -382,11 +382,9 @@ impl FragmentItem {
                 self.RecalcInkOverflowForDescendantsOf(cursor, &mut scoped_line_box);
             let layout_object = self.GetLayoutObject();
             if !layout_object.is_null() && unsafe { &*layout_object }.IsLayoutTextCombine() {
-                let objects = unsafe { &*layout_object }.FactorySet();
-                let adjust = unsafe { objects.as_ref() }
-                    .and_then(|objects| objects.adjust_text_combine_bounding_box)
-                    .expect("source text-combine bounding-box dispatch is not installed");
-                contents_rect = adjust(unsafe { &*layout_object }, &contents_rect);
+                let inline = unsafe { &*layout_object }.ObjectEngines().Inline();
+                contents_rect =
+                    inline.AdjustTextCombineBoundingBox(unsafe { &*layout_object }, &contents_rect);
             }
             let mut combined = self.LocalRect();
             combined.Unite(&contents_rect);

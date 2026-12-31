@@ -537,11 +537,9 @@ impl LayoutSVGShape {
             self.shape = None;
             return;
         };
-        let factory = unsafe { self.FactorySet().as_ref() }
-            .and_then(|f| f.svg_shape_path)
-            .expect("SVG Layout requires a native platform Path factory");
+        let path = self.RequireSvgLayout().CreateShapePath(shape);
         self.stroke_path_cache.get_mut().take();
-        self.path = Some(factory(shape));
+        self.path = Some(path);
         self.shape = Some(Arc::new(shape.clone()));
     }
 

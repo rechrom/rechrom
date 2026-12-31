@@ -1,7 +1,7 @@
 #![allow(non_snake_case)]
 // Source: text_iterator.cc:628-640,689-695. Keep table traversal and grouped
 // section ordering in their existing owning package, behind scalar results.
-// Registered as TableObjectVirtuals::text_iterator_table_facts.
+// Registered as ITableLayoutObjectEngine::TextIteratorTableFacts.
 pub(crate) fn LayoutTextIteratorTableFacts(
     object: &layout_base::internal::layout_object::LayoutObject,
 ) -> (bool, bool, bool) {
@@ -31,6 +31,7 @@ use foundation::{
 };
 use foundation::{LayoutUnit, MakeGarbageCollected, Member, OverlayScrollbarClipBehavior, PhysicalOffset, PhysicalRect, To, Traceable, Visitor};
 use style_values::{EBorderCollapse, EDisplay};
+use crate::table_layout_algorithm_types::{Columns, TableGroupedChildren};
 use layout_base::internal::{
     block_node::BlockNode,
     layout_block::LayoutBlock,
@@ -38,7 +39,6 @@ use layout_base::internal::{
     layout_invalidation_reason,
     layout_object::{LayoutObject, LayoutObjectClass, StyleChangeContext},
     table_borders::TableBorders,
-    table_layout_algorithm_types::{Columns, TableGroupedChildren},
 };
 use layout_geometry::geometry::box_strut::PhysicalBoxStrut;
 use layout_geometry::geometry::physical_rect::PhysicalRectExt;
@@ -185,7 +185,9 @@ impl LayoutTable {
         if result.is_null() {
             0
         } else {
-            unsafe { &*result }.TableColumnCount()
+            let fragment = unsafe { &*result }.GetPhysicalFragment();
+            unsafe { &*To::<layout_base::physical_box_fragment::PhysicalBoxFragment>(fragment) }
+                .TableColumnCount()
         }
     }
     // cpp: layoutng_table/layout_table.h:115-118
@@ -452,7 +454,7 @@ impl Traceable for LayoutTable {
 
 // Source element_inner_text.cc:180-211. Table grouping remains on the original
 // LayoutTable/Section/Row owners, not DOM sibling guesses in the collector.
-// Registered as TableObjectVirtuals::inner_text_row_needs_newline.
+// Registered as ITableLayoutObjectEngine::InnerTextRowNeedsNewline.
 pub(crate) fn LayoutInnerTextTableRowNeedsNewline(object: &LayoutObject) -> bool {
     let row = unsafe {
         &*foundation::To::<crate::layout_table_row::LayoutTableRow>(object as *const LayoutObject)

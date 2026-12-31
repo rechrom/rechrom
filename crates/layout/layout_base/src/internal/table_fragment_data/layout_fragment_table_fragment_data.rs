@@ -1,4 +1,7 @@
-use foundation::{GCedHeapVector, LayoutUnit, Visitor};
+use super::super::table_borders::TableBorders;
+use foundation::{GCedHeapVector, LayoutUnit, Member, Visitor};
+use layout_geometry::geometry::logical_rect::LogicalRect;
+use std::rc::Rc;
 
 use super::super::layout_input_node::LayoutInputNode;
 
@@ -56,5 +59,80 @@ pub struct CollapsedTableBordersGeometry {
 impl CollapsedTableBordersGeometry {
     pub fn CheckSameForSimplifiedLayout(&self, other: &Self) {
         debug_assert!(self.columns == other.columns);
+    }
+}
+
+/// Final table geometry shared by a physical fragment and its simplified
+/// successors. The column count includes anonymous columns without a col node.
+pub struct TableGridGeometry {
+    pub rect: LogicalRect,
+    pub column_count: u32,
+    pub columns: GCedTableColumnGeometries,
+    pub borders: Member<TableBorders>,
+    pub collapsed: Option<CollapsedTableBordersGeometry>,
+}
+
+/// Only the table root and sections own arrays. A cell carries its index
+/// inline. Cloning the record for simplified layout shares immutable storage.
+#[derive(Clone)]
+pub(crate) enum TableFragmentData {
+    Grid(Rc<TableGridGeometry>),
+    Section {
+        start: u32,
+        offsets: Rc<Vec<LayoutUnit>>,
+    },
+    Cell(u32),
+}
+
+impl TableFragmentData {
+    pub(crate) fn grid(&self) -> Option<&TableGridGeometry> {
+        match self {
+            Self::Grid(grid) => Some(grid),
+            _ => None,
+        }
+    }
+}
+
+impl foundation::Traceable for TableFragmentData {
+    fn Trace(&self, visitor: &mut Visitor<'_>) {
+        if let Self::Grid(grid) = self {
+            visitor.Trace(&grid.borders);
+            visitor.Trace(&grid.columns);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn simplified_fragments_share_grid_and_row_storage() {
+        let original = TableFragmentData::Grid(Rc::new(TableGridGeometry {
+            rect: Default::default(),
+            column_count: 3,
+            columns: Default::default(),
+            borders: Default::default(),
+            collapsed: None,
+        }));
+        let next = original.clone();
+        assert!(std::ptr::eq(original.grid().unwrap(), next.grid().unwrap()));
+        drop(original);
+        assert_eq!(next.grid().unwrap().column_count, 3);
+
+        let offsets = Rc::new(vec![LayoutUnit::default(), LayoutUnit::from_signed(10)]);
+        let section = TableFragmentData::Section {
+            start: 5,
+            offsets: offsets.clone(),
+        };
+        let TableFragmentData::Section {
+            start,
+            offsets: reused,
+        } = section.clone()
+        else {
+            unreachable!()
+        };
+        assert_eq!(start, 5);
+        assert!(Rc::ptr_eq(&offsets, &reused));
     }
 }

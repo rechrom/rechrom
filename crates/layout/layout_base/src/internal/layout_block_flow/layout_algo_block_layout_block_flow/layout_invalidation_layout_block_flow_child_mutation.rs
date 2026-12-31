@@ -180,18 +180,13 @@ pub(super) fn LayoutBlockFlowRemoveChildBase(
     }
     block.block_.RemoveChildBase(old_child);
     if block.IsAnonymous() && is_inner_editor_child(block) && !block.BeingDestroyed() {
-        let factories = LayoutObjectFactoryScope::Objects();
-        let remove = if factories.is_null() {
-            None
-        } else {
-            unsafe { &*factories }.remove_inner_editor_child
-        };
-        let Some(remove) = remove else {
+        let forms = unsafe { block.FactorySet().as_ref() }.and_then(|f| f.forms.as_deref());
+        let Some(forms) = forms else {
             std::panic::panic_any(UnsupportedLayout::new(
                 "forms layout module is not installed",
             ));
         };
-        remove(block, unsafe { &mut *old_child });
+        forms.RemoveInnerEditorChild(block, unsafe { &mut *old_child });
         return;
     }
     if block.FirstChild() == block.LastChild() {

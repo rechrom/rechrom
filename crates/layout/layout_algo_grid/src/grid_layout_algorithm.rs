@@ -1,3 +1,5 @@
+use crate::gap_segment_state_aggregator::GapSegmentStateAggregator;
+use crate::grid_layout_data::{GridLayoutData, GridLayoutSubtree, GridLayoutTree};
 use foundation::StableSort;
 use crate::{
     grid_baseline_accumulator::GridBaselineAccumulator,
@@ -16,6 +18,11 @@ use crate::{
 };
 use foundation::{kIndefiniteSize, HeapVector, IsParallelWritingMode, LayoutUnit, MakeGarbageCollected, Member, To};
 use style_values::{EBoxDecorationBreak, EBreakBetween, EReadingFlow};
+use crate::grid_item::{GridItemData, GridItemIndices, GridItems};
+use crate::grid_lanes_item_group::VirtualItems;
+use crate::grid_track_collection::{
+    GridLayoutTrackCollection, GridRangeBuilder, GridSizingTrackCollection,
+};
 use layout_base::{
     block_break_token::BlockBreakToken,
     box_fragment_builder::BoxFragmentBuilder,
@@ -25,16 +32,7 @@ use layout_base::{
         constraint_space::{ConstraintSpace, LayoutResultCacheSlot},
         constraint_space_builder::ConstraintSpaceBuilder,
         fragmentation_utils::*,
-        gap::{
-            gap_geometry::{ContainerType, GapGeometry},
-            gap_utils::GapSegmentStateAggregator,
-        },
-        grid_item::{GridItemData, GridItemIndices, GridItems},
-        grid_lanes_item_group::VirtualItems,
-        grid_layout_data::{GridLayoutData, GridLayoutSubtree, GridLayoutTree},
-        grid_track_collection::{
-            GridLayoutTrackCollection, GridRangeBuilder, GridSizingTrackCollection,
-        },
+        gap::gap_geometry::{ContainerType, GapGeometry},
         layout_algorithm::{
             LayoutAlgorithm, LayoutAlgorithmParams, RelayoutAlgorithm,
         },
@@ -206,7 +204,7 @@ impl GridLayoutAlgorithm {
         if override_size != kIndefiniteSize {
             return self.FixedMinMaxSizes(override_size);
         }
-        let subtree = self.GetConstraintSpace().GetGridLayoutSubtree();
+        let subtree = self.GetConstraintSpace().AlgorithmConstraint::<GridLayoutSubtree>();
         if !subtree.is_null() {
             return self.FixedMinMaxSizes(
                 unsafe { &*(*(*subtree).LayoutData()).Columns() }.CalculateSetSpanSize(),
@@ -302,7 +300,7 @@ impl GridLayoutAlgorithm {
         let node = self.Node().clone();
         let space = self.GetConstraintSpace() as *const ConstraintSpace;
         let bsp = *self.BorderScrollbarPadding();
-        let layout_subtree = unsafe { &*space }.GetGridLayoutSubtree();
+        let layout_subtree = unsafe { &*space }.AlgorithmConstraint::<GridLayoutSubtree>();
         if !layout_subtree.is_null() {
             let data = unsafe { &*(*layout_subtree).LayoutData() };
             if !node.ChildLayoutBlockedByDisplayLock() {
@@ -1352,7 +1350,7 @@ impl GridLayoutAlgorithm {
         if !subtree.is_null() {
             debug_assert!(item.IsSubgrid());
             debug_assert!(!unsafe { &*subtree }.HasUnresolvedGeometry());
-            builder.SetGridLayoutSubtree(subtree);
+            unsafe { builder.SetAlgorithmConstraint(subtree) };
         }
         builder.SetPercentageResolutionSize(*area);
         builder.SetInlineAutoBehavior(item.column_auto_behavior);
@@ -2013,7 +2011,7 @@ impl GridLayoutAlgorithm {
                     continue;
                 }
             }
-            if space.GetGridLayoutSubtree().is_null()
+            if space.AlgorithmConstraint::<GridLayoutSubtree>().is_null()
                 && encompass
                 && row <= state.expansion_row
                 && (previous_expansion_row == u32::MAX || row > previous_expansion_row)
@@ -2534,7 +2532,9 @@ impl GridLayoutAlgorithm {
             self.PlaceOutOfFlowItems(data, block_size, &mut oofs);
         }
         self.container_builder_
-            .SetGridLayoutData(data as *const GridLayoutData);
+            .SetAlgorithmData(unsafe {
+                layout_base::algorithm_data::LayoutAlgorithmData::FromHeap(data as *const GridLayoutData)
+            });
         self.SetReadingFlowNodes(unsafe { &*items });
         if space.HasBlockFragmentation() {
             let token_data = MakeGarbageCollected(GridBreakTokenData::new(

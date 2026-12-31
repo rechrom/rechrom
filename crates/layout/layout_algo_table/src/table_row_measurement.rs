@@ -6,6 +6,10 @@ use crate::table_layout_utils::{
 };
 use foundation::{kIndefiniteSize, IsParallelWritingMode, LayoutUnit, To, Vector};
 use style_values::{EBoxSizing, EVisibility};
+use crate::table_layout_algorithm_types::{
+    CellBlockConstraint, CellBlockConstraints, Row, Rows, RowspanCell, RowspanCells, Sections,
+    TableTypes,
+};
 use layout_base::{
     box_fragment_builder::BoxFragmentBuilder,
     internal::{
@@ -17,10 +21,6 @@ use layout_base::{
         length_utils::ComputePadding,
         table_borders::TableBorders,
         table_column_location::TableColumnLocation,
-        table_layout_algorithm_types::{
-            CellBlockConstraint, CellBlockConstraints, Row, Rows, RowspanCell, RowspanCells,
-            Sections, TableTypes,
-        },
     },
     logical_box_fragment::LogicalBoxFragment,
     physical_box_fragment::PhysicalBoxFragment,

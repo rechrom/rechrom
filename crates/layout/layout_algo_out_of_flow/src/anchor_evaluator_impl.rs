@@ -15,7 +15,6 @@ use foundation::{
 use layout_base::internal::anchor_map::{AnchorMap, PhysicalAnchorReference};
 use layout_base::internal::anchor_scope::ToAnchorScopedName;
 use layout_base::internal::css::out_of_flow_data::{RememberedScrollOffsets, ScrollOffsetPair};
-use layout_base::internal::grid_layout_data::GridLayoutData;
 use layout_base::internal::layout_box::LayoutBox;
 use layout_base::internal::anchor_map::DisplayLockElementSet;
 use layout_base::internal::layout_object::LayoutObject;
@@ -100,7 +99,7 @@ pub struct AnchorEvaluatorImpl {
     implicit_anchor_: *const LayoutObject,
     containing_block_: *const LayoutObject,
     query_box_actual_containing_block_: *const LayoutObject,
-    grid_layout_data_: *const GridLayoutData,
+    algorithm_data_: layout_base::algorithm_data::LayoutAlgorithmData,
     container_writing_direction_: WritingDirectionMode,
     container_size_: LogicalSize,
     container_rect_: LogicalRect,
@@ -124,7 +123,7 @@ impl AnchorEvaluatorImpl {
         implicit_anchor: *const LayoutObject,
         containing_block: *const LayoutObject,
         actual_containing_block: *const LayoutObject,
-        grid_layout_data: *const GridLayoutData,
+        algorithm_data: layout_base::algorithm_data::LayoutAlgorithmData,
         container_writing_direction: WritingDirectionMode,
         container_size: LogicalSize,
         container_rect: LogicalRect,
@@ -137,7 +136,7 @@ impl AnchorEvaluatorImpl {
             implicit_anchor_: implicit_anchor,
             containing_block_: containing_block,
             query_box_actual_containing_block_: actual_containing_block,
-            grid_layout_data_: grid_layout_data,
+            algorithm_data_: algorithm_data,
             container_writing_direction_: container_writing_direction,
             container_size_: container_size,
             container_rect_: container_rect,
@@ -423,7 +422,7 @@ impl AnchorEvaluatorImpl {
         let containing_box = DynamicTo::<LayoutBox>(self.containing_block_ as *mut LayoutObject);
         if !containing_box.is_null() {
             rect = unsafe { &*containing_box }.AdjustOutOfFlowContainingBlockForAnchor(
-                self.grid_layout_data_,
+                self.algorithm_data_,
                 style,
                 &rect,
                 unsafe { &*self.query_box_ },

@@ -1,16 +1,6 @@
 #![allow(non_snake_case, non_upper_case_globals)]
 
-use foundation::{HashMap, IntWithZeroKeyHashTraits, String, Vector};
-
-#[repr(i32)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CellState {
-    kEmpty = 0,
-    kOccupied = 1,
-    kSpanner = 2,
-}
-
-pub type CellStates = Vector<CellState>;
+use foundation::{String, Vector};
 
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,29 +130,5 @@ impl<'a> GapSegmentStateCursor<'a> {
         }
         self.current_gap_index_ = self.current_gap_index_.wrapping_add(1);
         GapSegmentState::new(GapSegmentState::kNone as u32)
-    }
-}
-
-pub struct GapSegmentStateAggregator {
-    pub cell_count_: u32,
-    pub track_to_cell_states_: HashMap<u32, CellStates, IntWithZeroKeyHashTraits<i32>>,
-}
-
-impl Default for GapSegmentStateAggregator {
-    fn default() -> Self {
-        Self::new(0)
-    }
-}
-
-impl GapSegmentStateAggregator {
-    pub fn new(cell_count: u32) -> Self {
-        Self {
-            cell_count_: cell_count,
-            track_to_cell_states_: HashMap::default(),
-        }
-    }
-
-    pub fn GetCellCount(&self) -> u32 {
-        self.cell_count_
     }
 }

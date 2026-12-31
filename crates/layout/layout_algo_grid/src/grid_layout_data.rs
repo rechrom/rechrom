@@ -4,8 +4,8 @@ use foundation::{HashMap, HeapVector, LayoutUnit, MakeGarbageCollected, Member, 
 use layout_style::style::grid_enums::GridTrackSizingDirection::{self, kForColumns, kForRows};
 use layout_style::style::grid_track_size::{GridTrackSize, GridTrackSizeHashTraits};
 
-use super::super::grid_subtree::{GridSubtree, GridSubtreeTree};
-use super::super::grid_track_collection::{
+use crate::grid_subtree::{GridSubtree, GridSubtreeTree};
+use crate::grid_track_collection::{
     GridLayoutTrackCollection, GridSizingTrackCollection, GridTrackBaselines,
 };
 
@@ -494,5 +494,35 @@ impl PartialEq for GridLayoutSubtree {
                 other.base.subtree_root_,
             )
         }
+    }
+}
+
+impl foundation::Traceable for GridLayoutData {
+    fn Trace(&self, visitor: &mut Visitor<'_>) {
+        Self::Trace(self, visitor);
+    }
+}
+
+impl foundation::Traceable for GridTreeNode {
+    fn Trace(&self, visitor: &mut Visitor<'_>) {
+        Self::Trace(self, visitor);
+    }
+}
+
+impl foundation::Traceable for GridLayoutTree {
+    fn Trace(&self, visitor: &mut Visitor<'_>) {
+        Self::Trace(self, visitor);
+    }
+}
+
+impl foundation::Traceable for GridLayoutSubtree {
+    fn Trace(&self, visitor: &mut Visitor<'_>) {
+        Self::Trace(self, visitor);
+    }
+}
+
+impl layout_base::algorithm_data::ILayoutAlgorithmData for GridLayoutData {
+    fn SimplifiedLayoutReuse(&self) -> layout_base::algorithm_data::SimplifiedLayoutReuse {
+        layout_base::algorithm_data::SimplifiedLayoutReuse::Retain
     }
 }

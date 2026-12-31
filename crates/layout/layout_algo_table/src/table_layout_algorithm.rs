@@ -9,6 +9,9 @@ use crate::{
     },
 };
 use foundation::{kIndefiniteSize, DynamicTo, HeapVector, LayoutUnit, Vector};
+use crate::table_layout_algorithm_types::{
+    CellBlockConstraints, Rows, Sections, TableGroupedChildren, TableTypes,
+};
 use layout_base::{
     block_break_token::BlockBreakToken,
     box_fragment_builder::BoxFragmentBuilder,
@@ -23,10 +26,7 @@ use layout_base::{
         min_max_sizes::{MinMaxSizes, MinMaxSizesResult},
         table_borders::TableBorders,
         table_column_location::TableColumnLocation,
-        table_fragment_data::CollapsedTableBordersGeometry,
-        table_layout_algorithm_types::{
-            CellBlockConstraints, Rows, Sections, TableGroupedChildren, TableTypes,
-        },
+        table_fragment_data::{CollapsedTableBordersGeometry, TableGridGeometry},
         table_node::TableNode,
     },
     layout_result::{EStatus, LayoutResult},
@@ -372,31 +372,34 @@ impl TableLayoutAlgorithm {
         block_size: LayoutUnit,
     ) {
         let builder = &mut self.base.container_builder_;
-        builder.SetTableGridRect(grid);
-        builder.SetTableColumnCount(locations.len() as u32);
+        let mut geometry = TableGridGeometry {
+            rect: grid,
+            column_count: locations.len() as u32,
+            columns: Default::default(),
+            borders: Default::default(),
+            collapsed: None,
+        };
         builder.SetHasCollapsedBorders(borders.IsCollapsed());
         if !grouped.columns.is_empty() {
-            let mut geometry = ColumnGeometriesBuilder {
+            let mut columns = ColumnGeometriesBuilder {
                 geometries: Vector::new(),
                 locations,
                 table_column_block_size: block_size,
             };
-            VisitLayoutTableColumn(&grouped.columns, locations.len() as u32, &mut geometry);
-            geometry.Sort();
-            builder.SetTableColumnGeometries(geometry.geometries);
+            VisitLayoutTableColumn(&grouped.columns, locations.len() as u32, &mut columns);
+            columns.Sort();
+            geometry.columns = columns.geometries.into();
         }
         if !borders.IsEmpty() {
-            let mut geometry = Box::new(CollapsedTableBordersGeometry::default());
-            for column in locations {
-                geometry.columns.push(column.offset);
-            }
-            debug_assert!(!locations.is_empty());
-            let last = locations.last().unwrap();
-            geometry.columns.push(last.offset + last.size);
-            debug_assert!(borders.EdgesPerRow() as usize / 2 <= geometry.columns.len());
-            builder.SetTableCollapsedBorders(borders);
-            builder.SetTableCollapsedBordersGeometry(geometry);
+            let mut columns = Vec::with_capacity(locations.len() + 1);
+            columns.extend(locations.iter().map(|column| column.offset));
+            let last = locations.last().expect("collapsed table needs a column");
+            columns.push(last.offset + last.size);
+            debug_assert!(borders.EdgesPerRow() as usize / 2 <= columns.len());
+            geometry.borders = foundation::Member::from_ptr(std::ptr::from_ref(borders).cast_mut());
+            geometry.collapsed = Some(CollapsedTableBordersGeometry { columns });
         }
+        builder.SetTableGridGeometry(geometry);
     }
 }
 impl LayoutAlgorithmImplementation for TableLayoutAlgorithm {

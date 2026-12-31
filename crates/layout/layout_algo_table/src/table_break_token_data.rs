@@ -1,10 +1,10 @@
 #![allow(non_snake_case)]
 use foundation::{DowncastFrom, LayoutUnit, Traceable, Visitor};
+use crate::table_layout_algorithm_types::{CellBlockConstraints, Rows, Sections};
 use layout_base::{
     break_token_algorithm_data::{
         BreakTokenAlgorithmData, BreakTokenAlgorithmDataType, BreakTokenAlgorithmDataVirtual,
     },
-    internal::table_layout_algorithm_types::{CellBlockConstraints, Rows, Sections},
 };
 
 // cpp: layoutng_table/table_break_token_data.h:13-47

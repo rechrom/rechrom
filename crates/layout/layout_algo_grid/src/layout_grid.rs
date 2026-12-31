@@ -1,15 +1,15 @@
+use crate::grid_layout_data::GridLayoutData;
 use crate::{
     grid_data::GridPlacementData, grid_oof_placement::ComputeGridOutOfFlowItemContainingRect,
     subgrid_min_max_sizes_cache::SubgridMinMaxSizesCache,
 };
 use foundation::{LayoutUnit, MakeGarbageCollected, Member, Traceable, Visitor};
+use crate::grid_item::GridItemData;
+use crate::grid_track_collection::GridLayoutTrackCollection;
 use layout_base::{
     internal::{
         block_node::BlockNode,
         fragmentation_utils::FindPreviousBreakToken,
-        grid_item::GridItemData,
-        grid_layout_data::GridLayoutData,
-        grid_track_collection::GridLayoutTrackCollection,
         layout_block::LayoutBlock,
         layout_box::LayoutBox,
         layout_object::{LayoutObject, LayoutObjectClass, StyleChangeContext},
@@ -232,7 +232,9 @@ impl LayoutGrid {
         if count == 0 {
             return std::ptr::null();
         }
-        unsafe { &*block.GetLayoutResult(count - 1) }.GetGridLayoutData()
+        unsafe { &*block.GetLayoutResult(count - 1) }
+            .AlgorithmDataAs::<GridLayoutData>()
+            .map_or(std::ptr::null(), std::ptr::from_ref)
     }
     // cpp: layoutng_grid/layout_grid.cc:230-240
     pub fn ComputeGridGap(

@@ -19,8 +19,10 @@ impl<'a> TableFocusgroupCursor<'a> {
     }
     pub fn Facts(self) -> Option<TableFocusgroupFacts<Self>> {
         let _scope = self.output.engine.NativeScrollPassScope();
-        let virtuals = unsafe { self.object.FactorySet().as_ref() }?.table_virtuals?;
-        (virtuals.focusgroup_facts)(self.object).map(|facts| {
+        let table = unsafe { self.object.FactorySet().as_ref() }?
+            .table
+            .as_deref()?;
+        table.FocusgroupFacts(self.object).map(|facts| {
             facts.Map(|pointer| Self {
                 output: self.output,
                 // The table-package vtable returns only owners in this borrowed

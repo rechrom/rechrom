@@ -15,8 +15,6 @@ use crate::internal::document_marker::DocumentMarker;
 use crate::internal::early_break::EarlyBreak;
 use crate::internal::fragmentation_utils::FlexColumnBreakInfo;
 use crate::internal::gap::gap_geometry::GapGeometry;
-use crate::internal::grid_item::{GridItemData, GridItemDataVirtualItemContributions, GridItems};
-use crate::internal::grid_lanes_item_group::{GridLanesItemGroup, VirtualItems};
 use crate::internal::hyphen_result::HyphenResult;
 use crate::internal::inline_item_result::{InlineItemResult, OptionalPositionedFloat};
 use crate::internal::inline_item_segment::InlineItemSegment;
@@ -50,7 +48,6 @@ use crate::internal::shapes::shape_outside_info::ShapeOutsideInfo;
 use crate::internal::sticky_position_scrolling_constraints::PerAxisData;
 use crate::internal::table_borders::{Edge, TableBorders};
 use crate::internal::table_fragment_data::TableColumnGeometry;
-use crate::internal::table_layout_algorithm_types::TableGroupedChildren;
 use crate::internal::text_overflow_post_layout_snapshot::TextOverflowPostLayoutSnapshot;
 use crate::internal::unpositioned_list_marker::UnpositionedListMarker;
 use crate::internal::variable_length_transform_result::VariableLengthTransformResult;
@@ -92,11 +89,6 @@ trace_source_method!(
     DocumentMarker,
     FlexColumnBreakInfo,
     GapGeometry,
-    GridItemData,
-    GridItemDataVirtualItemContributions,
-    GridItems,
-    GridLanesItemGroup,
-    VirtualItems,
     HyphenResult,
     InlineItemResult,
     OptionalPositionedFloat,
@@ -115,7 +107,6 @@ trace_source_method!(
     Edge,
     TableBorders,
     TableColumnGeometry,
-    TableGroupedChildren,
     TextOverflowPostLayoutSnapshot,
     UnpositionedListMarker,
     LayoutInputNode,

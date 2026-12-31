@@ -299,13 +299,9 @@ impl LayoutSelection {
     /// LayoutSelection::ComputeSelectionStatus(LayoutText), source cc:542-655.
     /// This range is local to the exact LayoutText, including first-letter parts.
     pub fn TextSelectionRange(&self, text: &LayoutText) -> std::ops::Range<u32> {
-        use crate::internal::layout_pass_scope::LayoutObjectFactoryScope;
         let fragment = if text.IsTextFragment() {
-            let factories = LayoutObjectFactoryScope::Objects();
-            let read = unsafe { factories.as_ref() }
-                .and_then(|f| f.text_fragment_selection_facts)
-                .expect("source inline text-fragment selection facts installed");
-            Some(read(text))
+            let inline = text.ObjectEngines().Inline();
+            Some(inline.TextFragmentSelectionFacts(text))
         } else {
             None
         };
@@ -365,13 +361,9 @@ impl LayoutSelection {
         end: u32,
         before_soft_line_break: bool,
     ) -> InlineSelectionStatus {
-        use crate::internal::layout_pass_scope::LayoutObjectFactoryScope;
         let state = if text.IsTextFragment() {
-            let factories = LayoutObjectFactoryScope::Objects();
-            let facts = unsafe { factories.as_ref() }
-                .and_then(|f| f.text_fragment_selection_facts)
-                .expect("source first-letter selection facts");
-            facts(text).state
+            let inline = text.ObjectEngines().Inline();
+            inline.TextFragmentSelectionFacts(text).state
         } else {
             text.GetSelectionState()
         };

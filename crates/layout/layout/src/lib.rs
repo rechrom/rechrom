@@ -70,8 +70,8 @@ pub mod registry {
             IGridLanesLayoutEngine, IMathMLLayoutEngine, IFragmentationEngine,
             InlineAlgorithm, InlineLayoutParams, InlineMeasureParams, LayoutAlgorithmSet,
         },
-        algorithm_forward::{GridLanesSizingSubtreeRequest, GridLanesSubgriddedItemsRequest},
-        block_node::BlockNode, constraint_space::ConstraintSpace, grid_item::GridItems,
+        algorithm_forward::{GridItems, GridLanesSizingSubtreeRequest, GridLanesSubgriddedItemsRequest},
+        block_node::BlockNode, constraint_space::ConstraintSpace,
         inline_node::InlineNode, layout_block_flow::LayoutBlockFlow,
         layout_input_node::LayoutInputNode, table_node::TableNode,
         layout_box_model_object::LayoutBoxModelObject, layout_input::{SvgShapeData, SvgImagePaintData},
@@ -89,11 +89,18 @@ pub mod registry {
         layout_object::LayoutObject,
         layout_object_factory_set::{
             AnonymousLayoutBlockFactory, IAnonymousLayoutBlockFactory, ILayoutObjectFactory,
+            IAnonymousLayoutObjectFactory, IColumnSpannerEngine, ICustomLayoutObjectEngine,
+            IFieldsetLayout, IFlexLayoutObjectEngine, IGridLayoutObjectEngine, IInnerEditorLayout,
+            IInlineLayoutObjectEngine, ISvgLayoutTree, ITableLayoutObjectEngine,
+            TextFragmentSelectionFacts,
             IFormLayoutEngine, IListLayoutEngine, IReplacedLayoutObjectFactory, ReplacedImageResourceFacts,
             LayoutObjectCreation, LayoutObjectFactory, LayoutObjectFactorySet,
         },
         min_max_sizes::MinMaxSizesResult,
     };
+    pub use layout_base::internal::{layout_text::LayoutText, svg_resource_hooks::ISvgResources};
+    pub use layout_base::inline_cursor::InlineCursor;
+    pub use layout_style::style::computed_style::ComputedStyleBuilder;
     pub use layout_base::physical_fragment::PhysicalFragment;
     pub use layout_base::fragment_items_builder::{AddPreviousItemsResult, FragmentItemsBuilder};
     pub use layout_base::{block_break_token::BlockBreakToken, offset_mapping::OffsetMapping, physical_box_fragment::PhysicalBoxFragment};
@@ -102,6 +109,9 @@ pub mod registry {
     pub use layout_base::box_fragment_builder::BoxFragmentBuilder;
     pub use layout_geometry::geometry::logical_size::LogicalSize;
     pub use foundation::LayoutUnit;
+    pub use layout_base::algorithm_data::{
+        ILayoutAlgorithmData, LayoutAlgorithmData, SimplifiedLayoutReuse,
+    };
     pub use layout_base::layout_result::LayoutResult;
     pub use layout_style::style::computed_style::ComputedStyle;
     pub use layout_geometry::{
@@ -520,8 +530,7 @@ impl LayoutOptions {
             &layout_base::internal::layout_input::SvgShapeData,
         ) -> std::sync::Arc<dyn foundation::native_path::NativePath>,
     ) {
-        layout_algo_svg::registration::Register(registry);
-        registry.objects.svg_shape_path = Some(create_path);
+        layout_algo_svg::registration::Register(registry, create_path);
     }
 }
 

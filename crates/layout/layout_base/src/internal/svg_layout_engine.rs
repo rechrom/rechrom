@@ -106,7 +106,17 @@ pub trait ISvgResourceQueries {
 }
 
 // Kept: LayoutSVG construction, UpdateSVGLayout, root sizing and SVG text layout.
-pub trait ISvgLayoutEngine: ILayoutObjectFactory + ISvgGeometry + ISvgResourceQueries {
+pub trait ISvgLayoutEngine:
+    ILayoutObjectFactory
+    + ISvgGeometry
+    + ISvgResourceQueries
+    + super::layout_object_factory_set::ISvgLayoutTree
+    + super::svg_resource_hooks::ISvgResources
+{
+    fn CreateShapePath(
+        &self,
+        shape: &super::layout_input::SvgShapeData,
+    ) -> std::sync::Arc<dyn foundation::native_path::NativePath>;
     fn PerformanceOwner(&self) -> &'static str;
     fn UpdateObject(&self, object: &mut LayoutObject, info: &SVGLayoutInfo) -> SVGLayoutResult;
     fn ImageChanged(&self, object: &mut LayoutObject);

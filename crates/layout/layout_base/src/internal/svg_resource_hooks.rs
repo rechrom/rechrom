@@ -7,10 +7,8 @@
 //! (GetSVGResourceAsType). The LayoutSVGResource* classes live in
 //! `layout_algo_svg`, which `layout_base` (fragment_tree.rs, the fragment
 //! property export) cannot name, as Blink's core/layout calls them directly
-//! inside one target. `layout_algo_svg::registration::Register` fills this
-//! record; base code reads it through the object's own factory set
-//! (`LayoutObject::FactorySet()`), like `TableObjectVirtuals` and
-//! `GridObjectVirtuals`. Every entry is required once installed.
+//! inside one target. The SVG engine implements resource access alongside
+//! object creation. A lookup borrows that same instance from the tree.
 //!
 //! Each entry borrows the client LayoutObject and its live ComputedStyle;
 //! the resource is resolved from the client's TreeScope at the call, never
@@ -56,8 +54,8 @@ pub enum SvgMarkerSlot {
 }
 
 /// The installed SVG resource entry points (see the module comment).
-#[derive(Clone, Copy)]
-pub struct SvgResourceHooks {
+// Kept: SVGResources, impl in layout_algo_svg.
+pub trait ISvgResources: Send + Sync {
     /// SVGResources::UpdateEffects + UpdatePaints + UpdateMarkers
     /// (svg_resources.cc): register the client with every resource its new
     /// style references and unregister it from the old style's resources
@@ -66,52 +64,81 @@ pub struct SvgResourceHooks {
     /// observers of StyleMaskSourceImage::AddClient for a non-SVG client.
     /// Called from LayoutObject::SetStyle after StyleDidChange for every
     /// element LayoutObject; registers on the id's `(TreeScope, id)`.
-    pub client_style_did_change: fn(&LayoutObject, *const ComputedStyle, &ComputedStyle),
+    fn ClientStyleDidChange(
+        &self,
+        object: &LayoutObject,
+        old_style: *const ComputedStyle,
+        new_style: &ComputedStyle,
+    );
     /// SVGResources::ClearEffects + ClearPaints + ClearMarkers before the
     /// client LayoutObject is destroyed or its style reset, and for a
     /// resource container LayoutSVGResourceContainer::WillBeDestroyed
     /// (layout_svg_resource_container.cc:189-194). Called from
     /// LayoutObject::Destroy and ResetStyle.
-    pub client_will_be_destroyed: fn(&LayoutObject),
+    fn ClientWillBeDestroyed(&self, object: &LayoutObject);
     /// Document::InvalidatePendingSVGResources (core/dom/document.cc:
     /// 3279-3285) for one pending entry the DOM scheduled: the resource
     /// LayoutObject's InvalidateCache / RemoveAllClientsFromCache /
     /// PrimitiveAttributeChanged, or LocalSVGResource::TargetChanged. Returns
     /// whether a LayoutObject took it.
-    pub resource_invalidation: fn(&SVGResourceDocument, &SVGResourceInvalidation) -> bool,
+    fn ResourceInvalidation(
+        &self,
+        document: &SVGResourceDocument,
+        invalidation: &SVGResourceInvalidation,
+    ) -> bool;
     /// LayoutSVGResourceClipper content for the client's `clip-path: url()`
     /// (GetSVGResourceAsType<LayoutSVGResourceClipper>, clipper.h:96-111),
     /// resolved against `reference_box`. None when the resource is missing,
     /// of another class, in a cycle, or not built yet.
-    pub clip_path_content:
-        fn(&LayoutObject, &ReferenceClipPathOperation, gfx::RectF) -> Option<Arc<SvgClipPathGraph>>,
+    fn ClipPathContent(
+        &self,
+        client: &LayoutObject,
+        reference: &ReferenceClipPathOperation,
+        reference_box: gfx::RectF,
+    ) -> Option<Arc<SvgClipPathGraph>>;
     /// LayoutSVGResourceMasker content for one local mask-image layer
     /// (StyleMaskSourceImage::GetSVGResource, ImageObserver client identity).
-    pub mask_content:
-        fn(&LayoutObject, &StyleMaskSourceImage, gfx::RectF) -> Option<Arc<SvgMaskGraph>>,
+    fn MaskContent(
+        &self,
+        client: &LayoutObject,
+        mask: &StyleMaskSourceImage,
+        reference_box: gfx::RectF,
+    ) -> Option<Arc<SvgMaskGraph>>;
     /// The LayoutSVGResourceClipper itself for the client's `clip-path:
     /// url()` (GetSVGResourceAsType<LayoutSVGResourceClipper>); null when
     /// absent. PrePaint reads the container's own identity and viewport
     /// (ClipPathClipper resolves the clipPath content in the resource
     /// element's SVGLengthContext).
-    pub clip_path_resource: fn(&LayoutObject, &ReferenceClipPathOperation) -> *const LayoutObject,
+    fn ClipPathResource(
+        &self,
+        client: &LayoutObject,
+        reference: &ReferenceClipPathOperation,
+    ) -> *const LayoutObject;
     /// The LayoutSVGResourceMasker itself for one local mask-image layer;
     /// null when absent (SVGMaskPainter reads the resource's viewport).
-    pub mask_resource: fn(&LayoutObject, &StyleMaskSourceImage) -> *const LayoutObject,
+    fn MaskResource(
+        &self,
+        client: &LayoutObject,
+        mask: &StyleMaskSourceImage,
+    ) -> *const LayoutObject;
     /// LayoutSVGResourceFilter data for one `filter: url()` operation
     /// (SVGElementResourceClient::UpdateFilterData).
-    pub filter_data:
-        fn(&LayoutObject, &ReferenceFilterOperation, gfx::RectF) -> Option<Arc<SvgFilterGraph>>,
+    fn FilterData(
+        &self,
+        client: &LayoutObject,
+        reference: &ReferenceFilterOperation,
+        reference_box: gfx::RectF,
+    ) -> Option<Arc<SvgFilterGraph>>;
     /// LayoutSVGResourcePaintServer::ApplyShader for the client's fill or
     /// stroke `url()` (layout_svg_resource_paint_server.h:35-41).
-    pub paint_server_shader:
-        fn(&LayoutObject, SvgPaintSlot, gfx::RectF, f32) -> Option<Arc<PaintShader>>,
+    fn PaintServerShader(
+        &self,
+        client: &LayoutObject,
+        slot: SvgPaintSlot,
+        reference_box: gfx::RectF,
+        opacity: f32,
+    ) -> Option<Arc<PaintShader>>;
     /// The LayoutSVGResourceMarker for one `marker-*` reference
     /// (GetSVGResourceAsType<LayoutSVGResourceMarker>); null when absent.
-    pub marker: fn(&LayoutObject, SvgMarkerSlot) -> *const LayoutObject,
-}
-
-/// The hooks installed for `object`'s layout pass, if SVG is assembled.
-pub fn SvgResourceHooksFor(object: &LayoutObject) -> Option<SvgResourceHooks> {
-    unsafe { object.FactorySet().as_ref() }?.svg_resources
+    fn Marker(&self, client: &LayoutObject, slot: SvgMarkerSlot) -> *const LayoutObject;
 }

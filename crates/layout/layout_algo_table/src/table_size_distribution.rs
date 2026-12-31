@@ -1,7 +1,7 @@
 #![allow(non_snake_case)]
 use foundation::StableSort;
 use foundation::{kIndefiniteSize, LayoutUnit, Vector};
-use layout_base::internal::table_layout_algorithm_types::{
+use crate::table_layout_algorithm_types::{
     CellBlockConstraint, ColspanCell, ColspanCells, Column, Columns, Row, Rows, RowspanCell,
     Sections,
 };
@@ -24,7 +24,7 @@ pub fn EnsureDistributableColumnExists(start: u32, count: u32, columns: &mut Col
 }
 // cpp: layoutng_table/table_layout_utils.cc:87-168
 pub fn ApplyCellConstraintsToColumnConstraints(
-    cells: &layout_base::internal::table_layout_algorithm_types::CellInlineConstraints,
+    cells: &crate::table_layout_algorithm_types::CellInlineConstraints,
     spacing: LayoutUnit,
     fixed: bool,
     colspan: &mut ColspanCells,
@@ -92,9 +92,8 @@ pub(crate) fn ComputeGridInlineMinMaxWithAllowance(
     fixed: bool,
     allow_percentages: impl FnOnce() -> bool,
 ) -> layout_base::internal::min_max_sizes::MinMaxSizes {
-    use layout_base::internal::{
-        min_max_sizes::MinMaxSizes, table_layout_algorithm_types::TableTypes,
-    };
+    use crate::table_layout_algorithm_types::TableTypes;
+    use layout_base::internal::min_max_sizes::MinMaxSizes;
     let zero = LayoutUnit::default();
     let mut sizes = MinMaxSizes::default();
     let (mut percent_estimate, mut nonpercent_max) = (zero, zero);
@@ -764,7 +763,7 @@ pub fn DistributeTableBlockSizeToSections(
     }
     let zero = LayoutUnit::default();
     let distributable = (size - spacing * (sections.len() as i32 + 1)).ClampNegativeToZero();
-    let percentage = |s: &layout_base::internal::table_layout_algorithm_types::Section| {
+    let percentage = |s: &crate::table_layout_algorithm_types::Section| {
         max(
             s.block_size,
             LayoutUnit::from_f32(s.percent.unwrap() * distributable / 100.0),

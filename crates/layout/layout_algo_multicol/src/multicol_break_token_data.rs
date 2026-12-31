@@ -3,11 +3,12 @@
 use std::ops::Deref;
 
 use foundation::LayoutUnit;
-use crate::break_token_algorithm_data::{
+use layout_base::break_token_algorithm_data::{
     BreakTokenAlgorithmData, BreakTokenAlgorithmDataType, BreakTokenAlgorithmDataVirtual,
 };
 
 // cpp: layoutng/internal/multicol_break_token_data.h:12-21
+#[repr(C)]
 pub struct MulticolBreakTokenData {
     base: BreakTokenAlgorithmData,
     pub consumed_row_block_size: LayoutUnit,

@@ -1,3 +1,4 @@
+use crate::grid_layout_data::{GridLayoutData, GridLayoutSubtree, GridLayoutTree};
 use crate::{
     grid_lanes_extension::{GridLanesSizingSubtreeRequest, GridLanesSubgriddedItemsRequest},
     grid_layout_algorithm::GridLayoutAlgorithm,
@@ -11,11 +12,10 @@ use crate::{
     grid_track_sizing_algorithm::SizingConstraint,
 };
 use foundation::{HeapVector, MakeGarbageCollected, Member, UnsupportedLayout};
+use crate::grid_item::{GridItemData, GridItems};
+use crate::grid_lanes_item_group::VirtualItems;
 use layout_base::internal::{
     constraint_space::ConstraintSpace,
-    grid_item::{GridItemData, GridItems},
-    grid_lanes_item_group::VirtualItems,
-    grid_layout_data::{GridLayoutData, GridLayoutTree},
     layout_algorithm::LayoutAlgorithmParams,
     layout_box::LayoutBox,
     layout_pass_scope::LayoutPassScope,
@@ -55,7 +55,8 @@ pub fn AppendSubgriddedItems(node: &GridNode, items: &mut GridItems) {
                 must_invalidate_placement_cache: &mut invalidate,
                 parent_is_auto_placed: item.is_auto_placed,
             };
-            engine.ConstructSubgriddedItems((&request as *const GridLanesSubgriddedItemsRequest).cast())
+            // Both ends use Grid's concrete types. The registry only forwards pointers.
+            engine.ConstructSubgriddedItems((&request as *const GridLanesSubgriddedItemsRequest).cast()).cast::<GridItems>()
         } else {
             let grid = GridNode::new(item.node.GetLayoutBox());
             grid.ConstructGridItemsWithStyles(
@@ -277,7 +278,7 @@ pub fn BuildGridSizingTree(
 ) -> GridSizingTree {
     debug_assert!(algorithm
         .GetConstraintSpace()
-        .GetGridLayoutSubtree()
+        .AlgorithmConstraint::<GridLayoutSubtree>()
         .is_null());
     let mut tree = GridSizingTree::default();
     BuildGridSizingSubtree(
@@ -303,7 +304,7 @@ pub fn BuildGridSizingTreeIgnoringChildren(
 ) -> GridSizingTree {
     debug_assert!(algorithm
         .GetConstraintSpace()
-        .GetGridLayoutSubtree()
+        .AlgorithmConstraint::<GridLayoutSubtree>()
         .is_null());
     let mut tree = GridSizingTree::default();
     BuildGridSizingSubtree(

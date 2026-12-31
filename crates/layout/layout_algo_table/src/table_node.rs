@@ -57,9 +57,9 @@ pub fn TableNodeGetTableBordersStrutFromTable(
 // cpp: layoutng_table/table_node.cc:36-49
 pub fn TableNodeGetColumnConstraintsFromTable(
     node: &TableNode,
-    grouped: &layout_base::internal::table_layout_algorithm_types::TableGroupedChildren,
+    grouped: &crate::table_layout_algorithm_types::TableGroupedChildren,
     border_padding: &layout_geometry::geometry::box_strut::BoxStrut,
-) -> Option<std::sync::Arc<layout_base::internal::table_layout_algorithm_types::Columns>> {
+) -> Option<std::sync::Arc<crate::table_layout_algorithm_types::Columns>> {
     let _trace = browser_tracing::span("layout", "layout_algo_table.ResolveColumnConstraints");
     let table =
         unsafe { &mut *foundation::To::<crate::layout_table::LayoutTable>(node.GetLayoutBox()) };

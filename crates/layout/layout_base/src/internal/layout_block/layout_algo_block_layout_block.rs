@@ -21,8 +21,7 @@ use super::super::layout_object::{
     PaintInvalidatorContext, RecalcScrollableOverflowResult, StyleChangeContext,
 };
 use super::super::layout_object_child_list::LayoutObjectChildList;
-use super::super::layout_object_factory_set::IAnonymousLayoutBlockFactory;
-use super::super::layout_pass_scope::{LayoutObjectFactoryScope, LayoutPassScope};
+use super::super::layout_pass_scope::LayoutObjectFactoryScope;
 use super::super::loader::resource::image_resource_observer::{
     CanDeferInvalidation, WrappedImagePtr,
 };
@@ -286,36 +285,21 @@ impl LayoutBlock {
         parent_ref.UpdateAnonymousChildStyle(std::ptr::null_mut(), &mut new_style_builder);
         let new_style = new_style_builder.TakeStyle();
 
-        let factories = unsafe { LayoutPassScope::Objects().as_ref() };
-        let require_factory = |factory: Option<&dyn IAnonymousLayoutBlockFactory>, capability: &str| {
-            let Some(factory) = factory else {
-                panic!("{capability} anonymous layout factory was not assembled");
-            };
-            factory.CreateAnonymous()
-        };
-        let layout_block = if new_display == EDisplay::kFlex {
-            require_factory(
-                factories.and_then(|f| f.anonymous_flex.as_deref()),
-                "flex",
-            )
-        } else if new_display == EDisplay::kGrid {
-            require_factory(
-                factories.and_then(|f| f.anonymous_grid.as_deref()),
-                "grid",
-            )
-        } else if new_display == EDisplay::kGridLanes {
-            require_factory(
-                factories.and_then(|f| f.anonymous_grid_lanes.as_deref()),
-                "grid-lanes",
-            )
-        } else if new_display == EDisplay::kBlockMath {
-            require_factory(
-                factories.and_then(|f| f.anonymous_mathml.as_deref()),
-                "mathml",
-            )
-        } else {
-            debug_assert!(new_display == EDisplay::kBlock || new_display == EDisplay::kFlowRoot);
-            MakeGarbageCollected(LayoutBlockFlow::new(None)).cast::<LayoutBlock>()
+        // Anonymous descendants inherit the parent's registry even during a
+        // nested attachment that temporarily installed another document.
+        let factories = parent_ref.ObjectEngines();
+        let _scope = LayoutObjectFactoryScope::new(factories);
+        let layout_block = match new_display {
+            EDisplay::kFlex => factories.Flex().CreateAnonymous(),
+            EDisplay::kGrid => factories.Grid().CreateAnonymous(),
+            EDisplay::kGridLanes => factories.GridLanes().CreateAnonymous(),
+            EDisplay::kBlockMath => factories.MathML().CreateAnonymous(),
+            _ => {
+                debug_assert!(
+                    new_display == EDisplay::kBlock || new_display == EDisplay::kFlowRoot
+                );
+                MakeGarbageCollected(LayoutBlockFlow::new(None)).cast::<LayoutBlock>()
+            }
         };
         unsafe { &mut *layout_block }.SetInputOwnerForAnonymous(parent_ref);
         unsafe { &mut *layout_block }.SetStyle(new_style);

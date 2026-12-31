@@ -4,8 +4,8 @@ use layout_base::break_token_algorithm_data::{
     BreakTokenAlgorithmData, BreakTokenAlgorithmDataType, BreakTokenAlgorithmDataVirtual,
 };
 use layout_base::internal::gap::gap_geometry::GapGeometry;
-use layout_base::internal::grid_item::GridItems;
-use layout_base::internal::grid_layout_data::GridLayoutSubtree;
+use crate::grid_item::GridItems;
+use crate::grid_layout_data::GridLayoutSubtree;
 use layout_base::internal::layout_box::LayoutBox;
 use layout_geometry::geometry::logical_offset::LogicalOffset;
 

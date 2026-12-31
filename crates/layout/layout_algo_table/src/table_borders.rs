@@ -7,12 +7,12 @@ use crate::{
 };
 use foundation::{HeapVector, LayoutUnit, MakeGarbageCollected, Member, PhysicalToLogical, Vector, WritingDirectionMode};
 use style_values::{EBorderCollapse, EBorderStyle};
+use crate::table_layout_algorithm_types::TableGroupedChildren;
 use layout_base::internal::{
     block_node::BlockNode,
     constraint_space_builder::ConstraintSpaceBuilder,
     length_utils::{ComputeBorders, ComputeNonCollapsedTableBorders, ComputePadding},
     table_borders::{Edge, EdgeSide, EdgeSource, TableBorders},
-    table_layout_algorithm_types::TableGroupedChildren,
 };
 use layout_geometry::geometry::box_strut::BoxStrut;
 use layout_style::style::computed_style::ComputedStyle;

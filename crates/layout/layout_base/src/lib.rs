@@ -66,10 +66,6 @@ pub mod internal {
         pub use layout_algo_custom_custom_layout_payload::*;
     }
     pub mod custom_scrollbar;
-    pub mod devtools_flex_info {
-        mod layout_algo_flex_devtools_flex_info;
-        pub use layout_algo_flex_devtools_flex_info::*;
-    }
     pub mod disable_layout_side_effects_scope;
     pub mod document_marker;
     pub mod early_break;
@@ -124,20 +120,6 @@ pub mod internal {
             mod layout_fragment_main_gap;
             pub use layout_fragment_main_gap::*;
         }
-    }
-    pub mod grid_item;
-    pub mod grid_lanes_item_group;
-    pub mod grid_layout_data {
-        mod layout_algo_grid_grid_layout_data;
-        pub use layout_algo_grid_grid_layout_data::*;
-    }
-    pub mod grid_subtree {
-        mod layout_algo_grid_grid_subtree;
-        pub use layout_algo_grid_grid_subtree::*;
-    }
-    pub mod grid_track_collection {
-        mod layout_algo_grid_grid_track_collection_types;
-        pub use layout_algo_grid_grid_track_collection_types::*;
     }
     pub mod hit_test_phase;
     pub mod hyphen_result;
@@ -226,7 +208,6 @@ pub mod internal {
     pub mod measure_cache;
     pub mod min_max_sizes;
     pub mod min_max_sizes_cache;
-    pub mod multicol_break_token_data;
     pub mod naming_scope;
     pub mod node_rare_data_field;
     pub mod non_overflowing_scroll_range {
@@ -287,7 +268,6 @@ pub mod internal {
         pub use layout_algo_table_table_constraint_space_data::*;
     }
     pub mod table_fragment_data;
-    pub mod table_layout_algorithm_types;
     pub mod table_node;
     pub mod text_combine_style_service;
     pub mod text_decoration_offset;
@@ -325,15 +305,8 @@ pub mod boundary_types;
 pub mod layout_result_handle;
 // Traceable bindings of the fragment data types in `internal`.
 mod fragment_data_trace_bindings;
-// Method bodies of fragment data types whose declarations live in the type's
-// file; that file imports them directly (they were link-time symbols before R7a).
-// cpp: layoutng_grid/grid_track_collection.cc
-pub mod grid_track_collection_implementation;
 // cpp: layoutng_inline/used_font.cc
 mod used_font_implementation;
-// Gap segment-state aggregation over the gap types in `internal::gap`;
-// `layout_algo_grid` re-exports it.
-pub mod grid_gap_segment_state_aggregator;
 
 // The per-box cached-result lookup is base code (`reuse/`); the module name
 // keeps its reuse profiler attribution.

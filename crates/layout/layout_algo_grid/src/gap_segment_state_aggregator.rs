@@ -1,11 +1,44 @@
-#![allow(non_snake_case)]
-#![allow(non_snake_case)]
-use crate::internal::gap::cross_gap::CrossGap;
-use crate::internal::gap::gap_utils::{
-    CellState, CellStates, GapSegmentState, GapSegmentStateAggregator, GapSegmentStateRange,
+use foundation::{HashMap, IntWithZeroKeyHashTraits, Vector};
+use layout_base::internal::gap::cross_gap::CrossGap;
+use layout_base::internal::gap::gap_utils::{
+    GapSegmentState, GapSegmentStateRange,
 };
-use crate::internal::gap::main_gap::MainGap;
+use layout_base::internal::gap::main_gap::MainGap;
 use layout_style::style::grid_area::GridSpan;
+
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CellState {
+    kEmpty = 0,
+    kOccupied = 1,
+    kSpanner = 2,
+}
+
+pub type CellStates = Vector<CellState>;
+
+pub struct GapSegmentStateAggregator {
+    pub cell_count_: u32,
+    pub track_to_cell_states_: HashMap<u32, CellStates, IntWithZeroKeyHashTraits<i32>>,
+}
+
+impl Default for GapSegmentStateAggregator {
+    fn default() -> Self {
+        Self::new(0)
+    }
+}
+
+impl GapSegmentStateAggregator {
+    pub fn new(cell_count: u32) -> Self {
+        Self {
+            cell_count_: cell_count,
+            track_to_cell_states_: HashMap::default(),
+        }
+    }
+
+    pub fn GetCellCount(&self) -> u32 {
+        self.cell_count_
+    }
+}
 
 impl GapSegmentStateAggregator {
     // cpp: layoutng_grid/gap_segment_state_aggregator.cc:14-24

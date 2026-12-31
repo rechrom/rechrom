@@ -1,5 +1,6 @@
 use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
 use layout_style::style::style_difference::StyleDifference;
+use std::sync::Arc;
 
 use super::layout_block::LayoutBlock;
 use super::layout_block_flow::LayoutBlockFlow;
@@ -113,7 +114,7 @@ pub trait IListLayoutEngine: ILayoutObjectFactory {
 }
 
 // Kept: the package constructing a control supplies LayoutBox intrinsic sizes.
-pub trait IFormLayoutEngine: ILayoutObjectFactory {
+pub trait IFormLayoutEngine: ILayoutObjectFactory + IInnerEditorLayout + IFieldsetLayout {
     fn PerformanceOwner(&self) -> &'static str;
     fn IntrinsicInlineSize(&self, control: &LayoutBox) -> foundation::LayoutUnit;
     fn IntrinsicBlockSize(
@@ -125,31 +126,6 @@ pub trait IFormLayoutEngine: ILayoutObjectFactory {
 
 pub type LayoutObjectFactory = std::sync::Arc<dyn ILayoutObjectFactory>;
 pub type AnonymousLayoutBlockFactory = std::sync::Arc<dyn IAnonymousLayoutBlockFactory>;
-pub type TableChildInserter = fn(&mut LayoutObject, &mut LayoutObject, *mut LayoutObject);
-pub type InlineTextChildInserter =
-    fn(&mut LayoutObject, &mut LayoutObject, *mut LayoutObject) -> bool;
-pub type InnerEditorChildRemoval = fn(&mut LayoutBlockFlow, &mut LayoutObject);
-// Rust's base-first object representation dispatches these out-of-package
-// virtual overrides through the installed forms module.
-pub type InnerEditorAllowsInlineChildren = fn(&LayoutBlockFlow) -> bool;
-pub type InnerEditorChildInserter = fn(&mut LayoutBlockFlow, *mut LayoutObject, *mut LayoutObject);
-pub type InnerEditorStyleUpdater = fn(
-    &mut LayoutBlockFlow,
-    StyleDifference,
-    *const ComputedStyle,
-    &ComputedStyle,
-    &super::layout_object::StyleChangeContext,
-);
-pub type FieldsetChildInserter = fn(&mut LayoutBlockFlow, *mut LayoutObject, *mut LayoutObject);
-pub type FieldsetTreeInserter = fn(&mut LayoutBlockFlow);
-pub type FieldsetAnonymousStyleUpdater =
-    fn(&LayoutBlockFlow, *const LayoutObject, &mut ComputedStyleBuilder);
-pub type FieldsetContentBox = fn(&mut LayoutBlockFlow) -> *mut LayoutBox;
-pub type FieldsetScrollExtent = fn(&LayoutBlockFlow) -> foundation::LayoutUnit;
-pub type CustomLayoutChildFactory = fn(&mut LayoutBox);
-pub type InlineObjectStyleUpdater = fn(&mut LayoutBlockFlow, *const ComputedStyle, &ComputedStyle);
-pub type AnonymousTextCombineStyleUpdater = fn(&mut LayoutObject, &mut ComputedStyleBuilder);
-pub type CombinedTextStyleAdjuster = fn(&mut ComputedStyleBuilder);
 #[derive(Clone, Copy)]
 pub struct TextFragmentSelectionFacts {
     pub node_length: Option<u32>,
@@ -157,33 +133,6 @@ pub struct TextFragmentSelectionFacts {
     pub start: u32,
     pub length: u32,
 }
-pub type TextFragmentSelectionFactsQuery =
-    fn(&super::layout_text::LayoutText) -> TextFragmentSelectionFacts;
-pub type TextFragmentSelectionQuery = fn(&super::layout_text::LayoutText) -> bool;
-pub type TextCombineBoundingBoxAdjuster =
-    fn(&LayoutObject, &foundation::PhysicalRect) -> foundation::PhysicalRect;
-// InlineCursor belongs to the reciprocal fragment package, so the factory
-// boundary carries its borrowed pointer opaquely and the inline owner restores
-// the concrete type without moving or retaining it.
-pub type TextCombineContentsInkOverflowRecalculator =
-    fn(&LayoutObject, *const ()) -> foundation::PhysicalRect;
-pub type SvgBlockTextScale = fn(&LayoutBlock) -> f64;
-pub type SvgBlockStyleUpdater = fn(&mut LayoutBlock, f64, *const ComputedStyle, &ComputedStyle);
-// Rust callback for LayoutSVGGroup::AddChild's C++ virtual override.
-pub type SvgGroupChildInserter = fn(&mut LayoutBlockFlow, *mut LayoutObject, *mut LayoutObject);
-pub type SvgChildAllowed = fn(&LayoutObject, *mut LayoutObject, &ComputedStyle) -> bool;
-pub type SvgTextChildChange = fn(&mut LayoutBlockFlow, *mut LayoutObject, *mut LayoutObject);
-pub type SvgTextChildRemoval = fn(&mut LayoutBlockFlow, *mut LayoutObject);
-pub type SvgTextTreeChange = fn(&mut LayoutBlockFlow);
-pub type SvgTextMetricsInvalidator = fn(&mut LayoutObject);
-pub type SvgInlineTextFontUpdater = fn(&mut LayoutObject);
-pub type SvgInlineTextScaledFont = fn(&LayoutObject) -> *const font_engine::description::Font;
-pub type SvgInlineTextScalingFactor = fn(&LayoutObject) -> f32;
-pub type SvgRootChildInserter = fn(&mut LayoutObject, *mut LayoutObject, *mut LayoutObject);
-pub type SvgRootChildRemover = fn(&mut LayoutObject, *mut LayoutObject);
-pub type SvgRootChildren =
-    fn(&LayoutObject) -> *mut super::layout_object_child_list::LayoutObjectChildList;
-pub type ColumnSpannerInvalidator = fn(&mut LayoutBox);
 /// The factory owns every downcast to its concrete image and video objects.
 // Kept: LayoutReplaced virtuals must match the installed object constructor.
 pub trait IReplacedLayoutObjectFactory: ILayoutObjectFactory {
@@ -216,199 +165,387 @@ pub struct ReplacedImageResourceFacts {
     pub device_pixel_ratio: f32,
 }
 
-/// Source quad virtual on an out-of-package SVG object. The override is
-/// supplied by the object's existing factory owner, never synthesized as a CSS box.
-pub type ObjectQuadEnumerator = fn(
-    &LayoutObject,
-    &mut foundation::Vector<gfx::QuadF>,
-    *const super::layout_box_model_object::LayoutBoxModelObject,
-    super::map_coordinates_flags::MapCoordinatesFlags,
-    super::layout_object::BoxQuadType,
-);
-
-// C++ derived table vtables live in the table package. This typed callback
-// record preserves those overrides without a Cargo dependency cycle. Every
-// entry is required when the table object owner is installed.
-#[derive(Clone, Copy)]
-pub struct TableObjectVirtuals {
-    pub focusgroup_facts: fn(
-        &LayoutObject,
-    ) -> Option<
-        dom_values::table_focusgroup::TableFocusgroupFacts<*const LayoutObject>,
-    >,
-    pub quads_in_ancestor: ObjectQuadEnumerator,
-    pub add_child: fn(&mut LayoutObject, *mut LayoutObject, *mut LayoutObject),
-    pub remove_child: fn(&mut LayoutObject, *mut LayoutObject),
-    pub style_did_change: fn(
-        &mut LayoutObject,
-        StyleDifference,
-        *const ComputedStyle,
-        &ComputedStyle,
-        &super::layout_object::StyleChangeContext,
-    ),
-    pub inserted_into_tree: fn(&mut LayoutObject),
-    pub will_be_removed_from_tree: fn(&mut LayoutObject),
-    pub virtual_children:
-        fn(&LayoutObject) -> *mut super::layout_object_child_list::LayoutObjectChildList,
-    pub create_anonymous: fn(&LayoutBox, *const LayoutObject) -> *mut LayoutBox,
-    pub border_outsets: fn(&LayoutBox) -> layout_geometry::geometry::box_strut::PhysicalBoxStrut,
-    pub padding_outsets: fn(&LayoutBox) -> layout_geometry::geometry::box_strut::PhysicalBoxStrut,
-    pub sticky_container: fn(&LayoutBox) -> *mut LayoutBlock,
-    pub invalidate_after_measure: fn(&LayoutBox),
-    pub intrinsic_borders: fn(&LayoutBox) -> *const layout_geometry::geometry::box_strut::BoxStrut,
-    pub set_intrinsic_borders: fn(&mut LayoutBox, &layout_geometry::geometry::box_strut::BoxStrut),
-    pub stitched_size: fn(&LayoutBox) -> foundation::PhysicalSize,
-    pub physical_location: fn(&LayoutBox) -> foundation::PhysicalOffset,
-    pub overflow_clip_rect:
-        fn(&LayoutBox, foundation::OverlayScrollbarClipBehavior) -> foundation::PhysicalRect,
-    pub computed_row_span: fn(&LayoutBox) -> u32,
-    pub update_from_element: fn(&mut LayoutObject),
-    // cpp: core/editing/element_inner_text.cc:180-211
-    // Whether a LayoutTableRow is followed by another row of its table (next
-    // row, or a later section with rows). Base editing (InnerTextLayoutFacts)
-    // calls it on a table row after layout; the object's own FactorySet()
-    // carries the record, so no layout pass needs to be active.
-    pub inner_text_row_needs_newline: fn(&LayoutObject) -> bool,
-    // cpp: core/editing/iterators/text_iterator.cc:628-640,689-695
-    // For a LayoutTableCell / LayoutTableRow: (has table, is the table's
-    // first cell, table is inline). Called by base editing's
-    // EditingTextIteratorObjectFacts like `inner_text_row_needs_newline`.
-    pub text_iterator_table_facts: fn(&LayoutObject) -> (bool, bool, bool),
+// Kept: LayoutTable and its subclasses, impl in layout_algo_table.
+pub trait ITableLayoutObjectEngine: ILayoutObjectFactory {
+    fn FocusgroupFacts(
+        &self,
+        object: &LayoutObject,
+    ) -> Option<dom_values::table_focusgroup::TableFocusgroupFacts<*const LayoutObject>>;
+    fn QuadsInAncestor(
+        &self,
+        object: &LayoutObject,
+        quads: &mut foundation::Vector<gfx::QuadF>,
+        ancestor: *const super::layout_box_model_object::LayoutBoxModelObject,
+        mode: super::map_coordinates_flags::MapCoordinatesFlags,
+        box_type: super::layout_object::BoxQuadType,
+    );
+    fn AddChild(
+        &self,
+        object: &mut LayoutObject,
+        child: *mut LayoutObject,
+        before: *mut LayoutObject,
+    );
+    fn RemoveChild(&self, object: &mut LayoutObject, child: *mut LayoutObject);
+    fn StyleDidChange(
+        &self,
+        object: &mut LayoutObject,
+        difference: StyleDifference,
+        old_style: *const ComputedStyle,
+        new_style: &ComputedStyle,
+        context: &super::layout_object::StyleChangeContext,
+    );
+    fn InsertedIntoTree(&self, object: &mut LayoutObject);
+    fn WillBeRemovedFromTree(&self, object: &mut LayoutObject);
+    fn VirtualChildren(
+        &self,
+        object: &LayoutObject,
+    ) -> *mut super::layout_object_child_list::LayoutObjectChildList;
+    fn CreateAnonymous(&self, object: &LayoutBox, parent: *const LayoutObject) -> *mut LayoutBox;
+    fn BorderOutsets(
+        &self,
+        object: &LayoutBox,
+    ) -> layout_geometry::geometry::box_strut::PhysicalBoxStrut;
+    fn PaddingOutsets(
+        &self,
+        object: &LayoutBox,
+    ) -> layout_geometry::geometry::box_strut::PhysicalBoxStrut;
+    fn StickyContainer(&self, object: &LayoutBox) -> *mut LayoutBlock;
+    fn InvalidateAfterMeasure(&self, object: &LayoutBox);
+    fn IntrinsicBorders(
+        &self,
+        object: &LayoutBox,
+    ) -> *const layout_geometry::geometry::box_strut::BoxStrut;
+    fn SetIntrinsicBorders(
+        &self,
+        object: &mut LayoutBox,
+        borders: &layout_geometry::geometry::box_strut::BoxStrut,
+    );
+    fn StitchedSize(&self, object: &LayoutBox) -> foundation::PhysicalSize;
+    fn PhysicalLocation(&self, object: &LayoutBox) -> foundation::PhysicalOffset;
+    fn OverflowClipRect(
+        &self,
+        object: &LayoutBox,
+        behavior: foundation::OverlayScrollbarClipBehavior,
+    ) -> foundation::PhysicalRect;
+    fn ComputedRowSpan(&self, object: &LayoutBox) -> u32;
+    fn UpdateFromElement(&self, object: &mut LayoutObject);
+    fn InnerTextRowNeedsNewline(&self, object: &LayoutObject) -> bool;
+    fn TextIteratorTableFacts(&self, object: &LayoutObject) -> (bool, bool, bool);
+    fn InsertTableChild(
+        &self,
+        parent: &mut LayoutObject,
+        child: &mut LayoutObject,
+        before: *mut LayoutObject,
+    );
 }
 
-// C++ LayoutGrid overrides these LayoutObject/LayoutBox virtuals; the class
-// lives in the grid package. Filled by `layout_algo_grid::registration::Register`
-// and read through the object's own factory set (`LayoutObject::FactorySet()`).
-// cpp: layoutng_grid/layout_grid.h:87-96,108-109
-#[derive(Clone, Copy)]
-pub struct GridObjectVirtuals {
-    pub add_child: fn(*mut LayoutObject, *mut LayoutObject, *mut LayoutObject),
-    pub remove_child: fn(*mut LayoutObject, *mut LayoutObject),
-    pub style_did_change: fn(
-        *mut LayoutObject,
-        StyleDifference,
-        *const ComputedStyle,
-        &ComputedStyle,
-        &super::layout_object::StyleChangeContext,
-    ),
-    pub stitched_row_gap_index: StitchedRowGapIndex,
-    pub adjust_anchor_containing_block: fn(
-        &LayoutBox,
-        *const super::grid_layout_data::GridLayoutData,
-        &ComputedStyle,
-        &layout_geometry::geometry::logical_rect::LogicalRect,
-        &LayoutBox,
-    )
-        -> layout_geometry::geometry::logical_rect::LogicalRect,
-    /// LayoutGrid::TrackSizesForComputedStyle (layout_grid.cc:281-320) for
-    /// columns (`true`) or rows; `None` without grid layout data.
-    pub track_sizes_for_computed_style:
-        fn(*const LayoutObject, bool) -> Option<Vec<foundation::LayoutUnit>>,
+// Kept: LayoutFlexibleBox, impl in layout_algo_flex.
+pub trait IFlexLayoutObjectEngine: ILayoutObjectFactory + IAnonymousLayoutBlockFactory {
+    fn StitchedRowGapIndex(
+        &self,
+        o: *const LayoutObject,
+        fragment: &crate::physical_box_fragment::PhysicalBoxFragment,
+        gap: usize,
+        line: Option<usize>,
+    ) -> usize;
 }
 
-// LayoutObject::StitchedRowGapIndex, overridden by LayoutFlexibleBox and
-// LayoutGrid. cpp: layoutng/internal/layout_object.h:2023-2029
-pub type StitchedRowGapIndex = fn(
-    *const LayoutObject,
-    &crate::physical_box_fragment::PhysicalBoxFragment,
-    usize,
-    Option<usize>,
-) -> usize;
+// Kept: LayoutGrid, impl in layout_algo_grid.
+pub trait IGridLayoutObjectEngine: ILayoutObjectFactory + IAnonymousLayoutBlockFactory {
+    fn AddChild(&self, o: *mut LayoutObject, child: *mut LayoutObject, before: *mut LayoutObject);
+    fn RemoveChild(&self, o: *mut LayoutObject, child: *mut LayoutObject);
+    fn StyleDidChange(
+        &self,
+        o: *mut LayoutObject,
+        difference: StyleDifference,
+        old_style: *const ComputedStyle,
+        new_style: &ComputedStyle,
+        context: &super::layout_object::StyleChangeContext,
+    );
+    fn StitchedRowGapIndex(
+        &self,
+        o: *const LayoutObject,
+        fragment: &crate::physical_box_fragment::PhysicalBoxFragment,
+        gap: usize,
+        line: Option<usize>,
+    ) -> usize;
+    fn AdjustAnchorContainingBlock(
+        &self,
+        o: &LayoutBox,
+        data: crate::algorithm_data::LayoutAlgorithmData,
+        style: &ComputedStyle,
+        padding: &layout_geometry::geometry::logical_rect::LogicalRect,
+        query: &LayoutBox,
+    ) -> layout_geometry::geometry::logical_rect::LogicalRect;
+    fn TrackSizesForComputedStyle(
+        &self,
+        o: *const LayoutObject,
+        columns: bool,
+    ) -> Option<Vec<foundation::LayoutUnit>>;
+}
 
-// cpp: layoutng/internal/layout_object_factory_set.h:45-85
+// Kept: LayoutTextControlInnerEditor, impl in layout_algo_forms.
+pub trait IInnerEditorLayout: Send + Sync {
+    fn RemoveInnerEditorChild(&self, editor: &mut LayoutBlockFlow, child: &mut LayoutObject);
+    fn InnerEditorAllowsInlineChildren(&self, editor: &LayoutBlockFlow) -> bool;
+    fn InnerEditorAddChild(
+        &self,
+        editor: &mut LayoutBlockFlow,
+        child: *mut LayoutObject,
+        before: *mut LayoutObject,
+    );
+    fn InnerEditorStyleDidChange(
+        &self,
+        editor: &mut LayoutBlockFlow,
+        difference: StyleDifference,
+        old_style: *const ComputedStyle,
+        new_style: &ComputedStyle,
+        context: &super::layout_object::StyleChangeContext,
+    );
+}
+
+// Kept: LayoutFieldset, impl in layout_algo_forms.
+pub trait IFieldsetLayout: Send + Sync {
+    fn FieldsetAddChild(
+        &self,
+        fieldset: &mut LayoutBlockFlow,
+        child: *mut LayoutObject,
+        before: *mut LayoutObject,
+    );
+    fn FieldsetInsertedIntoTree(&self, fieldset: &mut LayoutBlockFlow);
+    fn FieldsetUpdateAnonymousChildStyle(
+        &self,
+        fieldset: &LayoutBlockFlow,
+        child: *const LayoutObject,
+        builder: &mut ComputedStyleBuilder,
+    );
+    fn FieldsetContentLayoutBox(&self, fieldset: &mut LayoutBlockFlow) -> *mut LayoutBox;
+    fn FieldsetScrollWidth(&self, fieldset: &LayoutBlockFlow) -> foundation::LayoutUnit;
+    fn FieldsetScrollHeight(&self, fieldset: &LayoutBlockFlow) -> foundation::LayoutUnit;
+}
+
+// Kept: LayoutInline and LayoutText subclasses, impl in layout_algo_inline.
+pub trait IInlineLayoutObjectEngine: ILayoutObjectFactory {
+    fn InsertInlineTextChild(
+        &self,
+        parent: &mut LayoutObject,
+        child: &mut LayoutObject,
+        before: *mut LayoutObject,
+    ) -> bool;
+    fn UpdateInlineStyle(
+        &self,
+        block: &mut LayoutBlockFlow,
+        old_style: *const ComputedStyle,
+        new_style: &ComputedStyle,
+    );
+    fn UpdateAnonymousTextCombineStyle(
+        &self,
+        child: &mut LayoutObject,
+        builder: &mut ComputedStyleBuilder,
+    );
+    fn AdjustCombinedTextStyle(&self, builder: &mut ComputedStyleBuilder);
+    fn IsTextFragmentSelected(&self, text: &super::layout_text::LayoutText) -> bool;
+    fn TextFragmentSelectionFacts(
+        &self,
+        text: &super::layout_text::LayoutText,
+    ) -> TextFragmentSelectionFacts;
+    fn AdjustTextCombineBoundingBox(
+        &self,
+        object: &LayoutObject,
+        rect: &foundation::PhysicalRect,
+    ) -> foundation::PhysicalRect;
+    fn RecalcTextCombineContentsInkOverflow(
+        &self,
+        object: &LayoutObject,
+        cursor: &crate::inline_cursor::InlineCursor,
+    ) -> foundation::PhysicalRect;
+}
+
+// Kept: LayoutSVG root, container and text overrides, impl in layout_algo_svg.
+pub trait ISvgLayoutTree: Send + Sync {
+    fn SvgQuadsInAncestor(
+        &self,
+        object: &LayoutObject,
+        quads: &mut foundation::Vector<gfx::QuadF>,
+        ancestor: *const super::layout_box_model_object::LayoutBoxModelObject,
+        mode: super::map_coordinates_flags::MapCoordinatesFlags,
+        box_type: super::layout_object::BoxQuadType,
+    );
+    fn SvgBlockTextScale(&self, block: &LayoutBlock) -> f64;
+    fn UpdateSvgBlockStyle(
+        &self,
+        block: &mut LayoutBlock,
+        scale: f64,
+        old_style: *const ComputedStyle,
+        new_style: &ComputedStyle,
+    );
+    fn SvgGroupAddChild(
+        &self,
+        group: &mut LayoutBlockFlow,
+        child: *mut LayoutObject,
+        before: *mut LayoutObject,
+    );
+    fn SvgShapeStyleDidChange(
+        &self,
+        shape: &mut LayoutBlockFlow,
+        difference: StyleDifference,
+        old_style: *const ComputedStyle,
+        new_style: &ComputedStyle,
+        context: &super::layout_object::StyleChangeContext,
+    );
+    fn SvgImageStyleDidChange(
+        &self,
+        image: &mut LayoutBlockFlow,
+        difference: StyleDifference,
+        old_style: *const ComputedStyle,
+        new_style: &ComputedStyle,
+        context: &super::layout_object::StyleChangeContext,
+    );
+    fn SvgContainerStyleDidChange(
+        &self,
+        container: &mut LayoutBlockFlow,
+        difference: StyleDifference,
+        old_style: *const ComputedStyle,
+        new_style: &ComputedStyle,
+        context: &super::layout_object::StyleChangeContext,
+    );
+    fn SvgIsChildAllowed(
+        &self,
+        object: &LayoutObject,
+        child: *mut LayoutObject,
+        style: &ComputedStyle,
+    ) -> bool;
+    fn SvgTextAddChild(
+        &self,
+        text: &mut LayoutBlockFlow,
+        child: *mut LayoutObject,
+        before: *mut LayoutObject,
+    );
+    fn SvgTextRemoveChild(&self, text: &mut LayoutBlockFlow, child: *mut LayoutObject);
+    fn SvgTextInsertedIntoTree(&self, text: &mut LayoutBlockFlow);
+    fn SvgTextWillBeRemovedFromTree(&self, text: &mut LayoutBlockFlow);
+    fn SvgTextNeedsMetricsUpdate(&self, object: &mut LayoutObject);
+    fn SvgInlineTextUpdateScaledFont(&self, object: &mut LayoutObject);
+    fn SvgInlineTextScaledFont(
+        &self,
+        object: &LayoutObject,
+    ) -> *const font_engine::description::Font;
+    fn SvgInlineTextScalingFactor(&self, object: &LayoutObject) -> f32;
+    fn SvgRootAddChild(
+        &self,
+        root: &mut LayoutObject,
+        child: *mut LayoutObject,
+        before: *mut LayoutObject,
+    );
+    fn SvgRootRemoveChild(&self, root: &mut LayoutObject, child: *mut LayoutObject);
+    fn SvgRootChildren(
+        &self,
+        root: &LayoutObject,
+    ) -> *mut super::layout_object_child_list::LayoutObjectChildList;
+    fn SvgMarkerPaints(
+        &self,
+        object: &LayoutObject,
+    ) -> Vec<(super::paint_input::SvgMarkerPaint, *const LayoutObject)>;
+}
+
+// Kept: LayoutCustom, supplied by the embedding.
+pub trait ICustomLayoutObjectEngine: ILayoutObjectFactory {
+    fn CreateCustomChild(&self, child: &mut LayoutBox);
+}
+
+// Kept: LayoutBox spanner invalidation, impl in layout_algo_multicol.
+pub trait IColumnSpannerEngine: Send + Sync {
+    fn InvalidateColumnSpanners(&self, container: &mut LayoutBox);
+}
+
+// Kept: LayoutBlock anonymous child and element constructors.
+pub trait IAnonymousLayoutObjectFactory:
+    ILayoutObjectFactory + IAnonymousLayoutBlockFactory
+{
+}
+impl<T: ILayoutObjectFactory + IAnonymousLayoutBlockFactory> IAnonymousLayoutObjectFactory for T {}
+
+/// One instance per family owns construction and every override for that
+/// concrete representation. The registry owns the handles, never each object.
 #[derive(Clone, Default)]
 pub struct LayoutObjectFactorySet {
-    /// SVG resource access (SVGResources, LayoutSVGResource* classes) for base
-    /// readers that cannot name the SVG package; see `svg_resource_hooks`.
-    pub svg_resources: Option<super::svg_resource_hooks::SvgResourceHooks>,
-    /// Each painted marker with its LayoutSVGResourceMarker (svg_shape_painter.cc:256-280).
-    pub svg_marker_paints:
-        Option<fn(&LayoutObject) -> Vec<(super::paint_input::SvgMarkerPaint, *const LayoutObject)>>,
-    /// Injected platform Path construction; SVG Layout owns the returned path.
-    pub svg_shape_path: Option<
-        fn(
-            &super::layout_input::SvgShapeData,
-        ) -> std::sync::Arc<dyn foundation::native_path::NativePath>,
-    >,
-
-    pub table_virtuals: Option<TableObjectVirtuals>,
-    pub svg_quads_in_ancestor: Option<ObjectQuadEnumerator>,
-    pub block_ruby: Option<LayoutObjectFactory>,
-    pub inline_box: Option<LayoutObjectFactory>,
-    pub inline_line_break: Option<LayoutObjectFactory>,
-    pub inline_text: Option<LayoutObjectFactory>,
-    pub inline_word_break: Option<LayoutObjectFactory>,
-    pub replaced: Option<std::sync::Arc<dyn IReplacedLayoutObjectFactory>>,
-    pub flex: Option<LayoutObjectFactory>,
-    /// LayoutFlexibleBox::StitchedRowGapIndex (layoutng_flex/layout_flexible_box.h:33-37).
-    pub flex_stitched_row_gap_index: Option<StitchedRowGapIndex>,
-    pub grid: Option<LayoutObjectFactory>,
-    pub grid_virtuals: Option<GridObjectVirtuals>,
-    pub grid_lanes: Option<LayoutObjectFactory>,
-    pub table: Option<LayoutObjectFactory>,
-    pub custom: Option<LayoutObjectFactory>,
-    pub forms: Option<std::sync::Arc<dyn IFormLayoutEngine>>,
+    pub inline: Option<Arc<dyn IInlineLayoutObjectEngine>>,
+    pub replaced: Option<Arc<dyn IReplacedLayoutObjectFactory>>,
+    pub flex: Option<Arc<dyn IFlexLayoutObjectEngine>>,
+    pub grid: Option<Arc<dyn IGridLayoutObjectEngine>>,
+    pub grid_lanes: Option<Arc<dyn IAnonymousLayoutObjectFactory>>,
+    pub table: Option<Arc<dyn ITableLayoutObjectEngine>>,
+    pub custom: Option<Arc<dyn ICustomLayoutObjectEngine>>,
+    pub forms: Option<Arc<dyn IFormLayoutEngine>>,
     pub frameset: Option<LayoutObjectFactory>,
-    pub list: Option<std::sync::Arc<dyn IListLayoutEngine>>,
-    pub mathml: Option<LayoutObjectFactory>,
-    pub svg: Option<std::sync::Arc<dyn super::svg_layout_engine::ISvgLayoutEngine>>,
-
-    pub anonymous_flex: Option<AnonymousLayoutBlockFactory>,
-    pub anonymous_grid: Option<AnonymousLayoutBlockFactory>,
-    pub anonymous_grid_lanes: Option<AnonymousLayoutBlockFactory>,
-    pub anonymous_mathml: Option<AnonymousLayoutBlockFactory>,
-    pub insert_table_child: Option<TableChildInserter>,
-    pub insert_inline_text_child: Option<InlineTextChildInserter>,
-    pub remove_inner_editor_child: Option<InnerEditorChildRemoval>,
-    pub inner_editor_allows_inline_children: Option<InnerEditorAllowsInlineChildren>,
-    pub inner_editor_add_child: Option<InnerEditorChildInserter>,
-    pub inner_editor_style_did_change: Option<InnerEditorStyleUpdater>,
-    pub fieldset_add_child: Option<FieldsetChildInserter>,
-    pub fieldset_inserted_into_tree: Option<FieldsetTreeInserter>,
-    pub fieldset_update_anonymous_child_style: Option<FieldsetAnonymousStyleUpdater>,
-    pub fieldset_content_layout_box: Option<FieldsetContentBox>,
-    pub fieldset_scroll_width: Option<FieldsetScrollExtent>,
-    pub fieldset_scroll_height: Option<FieldsetScrollExtent>,
-    pub create_custom_child: Option<CustomLayoutChildFactory>,
-    pub update_inline_style: Option<InlineObjectStyleUpdater>,
-    pub update_anonymous_text_combine_style: Option<AnonymousTextCombineStyleUpdater>,
-    pub adjust_combined_text_style: Option<CombinedTextStyleAdjuster>,
-    pub is_text_fragment_selected: Option<TextFragmentSelectionQuery>,
-    pub text_fragment_selection_facts: Option<TextFragmentSelectionFactsQuery>,
-    pub adjust_text_combine_bounding_box: Option<TextCombineBoundingBoxAdjuster>,
-    pub recalc_text_combine_contents_ink_overflow:
-        Option<TextCombineContentsInkOverflowRecalculator>,
-    pub svg_block_text_scale: Option<SvgBlockTextScale>,
-    pub update_svg_block_style: Option<SvgBlockStyleUpdater>,
-    pub svg_group_add_child: Option<SvgGroupChildInserter>,
-    pub svg_container_style_did_change: Option<InnerEditorStyleUpdater>,
-    pub svg_shape_style_did_change: Option<InnerEditorStyleUpdater>,
-    /// LayoutSVGImage::StyleDidChange (core/layout/svg/layout_svg_image.cc:62-85).
-    pub svg_image_style_did_change: Option<InnerEditorStyleUpdater>,
-    pub svg_is_child_allowed: Option<SvgChildAllowed>,
-    pub svg_text_add_child: Option<SvgTextChildChange>,
-    pub svg_text_remove_child: Option<SvgTextChildRemoval>,
-    pub svg_text_inserted_into_tree: Option<SvgTextTreeChange>,
-    pub svg_text_will_be_removed_from_tree: Option<SvgTextTreeChange>,
-    pub svg_text_needs_metrics_update: Option<SvgTextMetricsInvalidator>,
-    pub svg_inline_text_update_scaled_font: Option<SvgInlineTextFontUpdater>,
-    pub svg_inline_text_scaled_font: Option<SvgInlineTextScaledFont>,
-    pub svg_inline_text_scaling_factor: Option<SvgInlineTextScalingFactor>,
-    pub svg_root_add_child: Option<SvgRootChildInserter>,
-    pub svg_root_remove_child: Option<SvgRootChildRemover>,
-    pub svg_root_children: Option<SvgRootChildren>,
-    pub invalidate_column_spanners: Option<ColumnSpannerInvalidator>,
+    pub list: Option<Arc<dyn IListLayoutEngine>>,
+    pub mathml: Option<Arc<dyn IAnonymousLayoutObjectFactory>>,
+    pub svg: Option<Arc<dyn super::svg_layout_engine::ISvgLayoutEngine>>,
+    pub multicol: Option<Arc<dyn IColumnSpannerEngine>>,
 }
 
 impl LayoutObjectFactorySet {
-    pub(crate) fn Replaced(&self) -> &dyn IReplacedLayoutObjectFactory {
-        self.replaced.as_deref().expect("resident LayoutReplaced requires its factory")
+    pub(crate) fn Inline(&self) -> &dyn IInlineLayoutObjectEngine {
+        self.inline
+            .as_deref()
+            .expect("inline layout module is not installed")
     }
-
-    /// Reject an object factory installed without the virtual overrides its
-    /// objects dispatch to. A missing override would otherwise surface only
-    /// when the first such object reaches that virtual call.
-    pub fn validate_virtual_overrides(&self) {
+    pub(crate) fn List(&self) -> &dyn IListLayoutEngine {
+        self.list
+            .as_deref()
+            .expect("list layout module is not installed")
+    }
+    pub(crate) fn GridLanes(&self) -> &dyn IAnonymousLayoutObjectFactory {
+        self.grid_lanes
+            .as_deref()
+            .expect("grid-lanes layout module is not installed")
+    }
+    pub(crate) fn Custom(&self) -> &dyn ICustomLayoutObjectEngine {
+        self.custom
+            .as_deref()
+            .expect("custom layout module is not installed")
+    }
+    pub(crate) fn MathML(&self) -> &dyn IAnonymousLayoutObjectFactory {
+        self.mathml
+            .as_deref()
+            .expect("mathml layout module is not installed")
+    }
+    pub(crate) fn FrameSet(&self) -> &dyn ILayoutObjectFactory {
+        self.frameset
+            .as_deref()
+            .expect("frameset layout module is not installed")
+    }
+    pub(crate) fn Flex(&self) -> &dyn IFlexLayoutObjectEngine {
+        self.flex
+            .as_deref()
+            .expect("flex layout module is not installed")
+    }
+    pub(crate) fn Grid(&self) -> &dyn IGridLayoutObjectEngine {
+        self.grid
+            .as_deref()
+            .expect("grid layout module is not installed")
+    }
+    pub(crate) fn Table(&self) -> &dyn ITableLayoutObjectEngine {
+        self.table
+            .as_deref()
+            .expect("table layout module is not installed")
+    }
+    pub(crate) fn Forms(&self) -> &dyn IFormLayoutEngine {
+        self.forms
+            .as_deref()
+            .expect("forms layout module is not installed")
+    }
+    pub(crate) fn Replaced(&self) -> &dyn IReplacedLayoutObjectFactory {
+        self.replaced
+            .as_deref()
+            .expect("replaced layout module is not installed")
+    }
+    pub(crate) fn Svg(&self) -> &dyn super::svg_layout_engine::ISvgLayoutEngine {
+        self.svg
+            .as_deref()
+            .expect("svg layout module is not installed")
+    }
+    pub fn validate_performance_owners(&self) {
         for (slot, owner) in [
             ("list", self.list.as_ref().map(|e| e.PerformanceOwner())),
             ("forms", self.forms.as_ref().map(|e| e.PerformanceOwner())),
@@ -418,29 +555,31 @@ impl LayoutObjectFactorySet {
                 super::layout_algorithm_set::validate_algorithm(slot, owner, None);
             }
         }
-        let grid_objects = self.grid.is_some() || self.anonymous_grid.is_some();
-        assert_eq!(
-            grid_objects,
-            self.grid_virtuals.is_some(),
-            "LayoutGrid factories and grid_virtuals must be installed together"
-        );
-        let flex_objects = self.flex.is_some() || self.anonymous_flex.is_some();
-        assert_eq!(
-            flex_objects,
-            self.flex_stitched_row_gap_index.is_some(),
-            "LayoutFlexibleBox factories and flex_stitched_row_gap_index must be installed together"
-        );
-        if self.svg.is_some() {
-            assert!(
-                self.svg_root_children.is_some()
-                    && self.svg_inline_text_scaled_font.is_some()
-                    && self.svg_inline_text_scaling_factor.is_some(),
-                "the SVG factory requires svg_root_children and the SVG inline text font overrides"
-            );
-            assert!(
-                self.svg_resources.is_some(),
-                "the SVG factory requires the svg_resources hooks"
-            );
-        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::internal::layout_pass_scope::LayoutObjectFactoryScope;
+    use foundation::{LayoutHeapScope, MakeGarbageCollected};
+
+    #[test]
+    fn resident_object_keeps_its_constructor_during_another_document_pass() {
+        let mut heap = LayoutHeapScope::new();
+        heap.DeferCollection();
+        let first = LayoutObjectFactorySet::default();
+        let second = LayoutObjectFactorySet::default();
+        let style = MakeGarbageCollected(ComputedStyle::default());
+        let mut object = {
+            let _scope = LayoutObjectFactoryScope::new(&first);
+            LayoutBox::new(None)
+        };
+        object.SetStyleInternal(style);
+        let original = std::ptr::eq(object.ObjectEngines(), &first);
+        let _other = LayoutObjectFactoryScope::new(&second);
+        let nested = std::ptr::eq(object.ObjectEngines(), &first);
+        object.Destroy();
+        assert!(original && nested);
     }
 }

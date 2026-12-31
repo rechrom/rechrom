@@ -23,3 +23,35 @@ impl CustomLayoutPayload {
 
 // cpp: layoutng/internal/custom_layout_payload.h:33-36
 pub type SerializedScriptValue = CustomLayoutPayload;
+
+struct CustomLayoutDataResult(foundation::ScopedRefPtr<SerializedScriptValue>);
+impl foundation::Traceable for CustomLayoutDataResult {
+    fn Trace(&self, _: &mut foundation::Visitor<'_>) {}
+}
+impl crate::algorithm_data::ILayoutAlgorithmData for CustomLayoutDataResult {
+    fn SimplifiedLayoutReuse(&self) -> crate::algorithm_data::SimplifiedLayoutReuse {
+        crate::algorithm_data::SimplifiedLayoutReuse::RequireFullLayout
+    }
+
+    #[cfg(debug_assertions)]
+    fn SimplifiedLayoutIdentity(&self) -> Option<*const ()> {
+        Some(self.0.get().cast::<()>())
+    }
+}
+impl crate::box_fragment_builder::BoxFragmentBuilder {
+    pub fn SetCustomLayoutData(&mut self, data: foundation::ScopedRefPtr<SerializedScriptValue>) {
+        let payload = if data.IsNull() {
+            Default::default()
+        } else {
+            let data = foundation::MakeGarbageCollected(CustomLayoutDataResult(data));
+            unsafe { crate::algorithm_data::LayoutAlgorithmData::FromHeap(data) }
+        };
+        self.SetAlgorithmData(payload);
+    }
+}
+impl crate::layout_result::LayoutResult {
+    pub fn CustomLayoutData(&self) -> *mut SerializedScriptValue {
+        self.AlgorithmDataAs::<CustomLayoutDataResult>()
+            .map_or(std::ptr::null_mut(), |data| data.0.get().cast_mut())
+    }
+}

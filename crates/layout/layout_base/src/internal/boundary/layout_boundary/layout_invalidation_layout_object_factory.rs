@@ -19,10 +19,7 @@ pub(crate) fn CreateLayoutObject(
     style: &StyleComputedStyle,
     factories: &LayoutObjectFactorySet,
 ) -> *mut LayoutObject {
-    let require = |factory: Option<&dyn ILayoutObjectFactory>, capability: &str| {
-        let Some(factory) = factory else {
-            panic!("{capability} layout module is not installed");
-        };
+    let create = |factory: &dyn ILayoutObjectFactory, capability: &str| {
         let object = factory.Create(creation, style);
         if object.is_null() {
             panic!("{capability} layout factory rejected its selected node");
@@ -37,11 +34,11 @@ pub(crate) fn CreateLayoutObject(
         let mut ancestor = creation.parent;
         while let Some(object) = unsafe { ancestor.as_ref() } {
             if object.IsSVGText() {
-                return require(factories.svg.as_deref().map(|engine| engine as &dyn ILayoutObjectFactory), "svg");
+                return create(factories.Svg(), "svg");
             }
             ancestor = object.Parent() as *const LayoutObject;
         }
-        return require(factories.inline_text.as_deref(), "inline");
+        return create(factories.Inline(), "inline");
     }
 
     let node = creation.node;
@@ -72,20 +69,16 @@ pub(crate) fn CreateLayoutObject(
             .TextControlInnerEditorHost(node.Index())
             .is_some()
     }) {
-        return require(factories.forms.as_deref().map(|engine| engine as &dyn ILayoutObjectFactory), "forms");
+        return create(factories.Forms(), "forms");
     }
     match creation.kind {
-        NodeKind::kLineBreak => return require(factories.inline_line_break.as_deref(), "inline"),
-        NodeKind::kWordBreak => return require(factories.inline_word_break.as_deref(), "inline"),
-        NodeKind::kListMarker => return require(factories.list.as_deref().map(|engine| engine as &dyn ILayoutObjectFactory), "list"),
+        NodeKind::kLineBreak | NodeKind::kWordBreak => return create(factories.Inline(), "inline"),
+        NodeKind::kListMarker => return create(factories.List(), "list"),
         NodeKind::kReplaced | NodeKind::kFrame => {
-            return require(factories.replaced.as_deref().map(|engine| engine as &dyn ILayoutObjectFactory), "replaced");
+            return create(factories.Replaced(), "replaced");
         }
         NodeKind::kFormControl => {
-            let Some(factory) = factories.forms.as_deref() else {
-                panic!("forms layout module is not installed");
-            };
-            let control = factory.Create(creation, style);
+            let control = factories.Forms().Create(creation, style);
             if !control.is_null() {
                 return control;
             }
@@ -97,7 +90,7 @@ pub(crate) fn CreateLayoutObject(
             if let Some(select) = live.filter(|node| node.IsHTMLElement("select")) {
                 if !select.SupportsBaseAppearance(style.EffectiveAppearance()) {
                     if select.UsesMenuList() {
-                        return require(factories.flex.as_deref(), "flex");
+                        return create(factories.Flex(), "flex");
                     }
                     return MakeGarbageCollected(LayoutBlockFlow::new(node)) as *mut LayoutObject;
                 }
@@ -107,13 +100,14 @@ pub(crate) fn CreateLayoutObject(
             // display, so FlexLayoutAlgorithm's IsSlider branch
             // (flex_layout_algorithm.cc:2085-2089) owns its baseline.
             if live.is_some_and(|node| {
-                node.IsHTMLElement("input") && node.InputType() == Some(dom_node::DOMInputType::kRange)
+                node.IsHTMLElement("input")
+                    && node.InputType() == Some(dom_node::DOMInputType::kRange)
             }) {
-                return require(factories.flex.as_deref(), "flex");
+                return create(factories.Flex(), "flex");
             }
         }
-        NodeKind::kFieldset => return require(factories.forms.as_deref().map(|engine| engine as &dyn ILayoutObjectFactory), "forms"),
-        NodeKind::kFrameSet => return require(factories.frameset.as_deref(), "frameset"),
+        NodeKind::kFieldset => return create(factories.Forms(), "forms"),
+        NodeKind::kFrameSet => return create(factories.FrameSet(), "frameset"),
         NodeKind::kSvgRoot
         | NodeKind::kSvgViewportContainer
         | NodeKind::kSvgGroup
@@ -130,13 +124,13 @@ pub(crate) fn CreateLayoutObject(
         | NodeKind::kSvgTSpan
         | NodeKind::kSvgTextPath
         | NodeKind::kSvgShape
-        | NodeKind::kSvgImage => return require(factories.svg.as_deref().map(|engine| engine as &dyn ILayoutObjectFactory), "svg"),
+        | NodeKind::kSvgImage => return create(factories.Svg(), "svg"),
         _ => {}
     }
 
     match style.Display() {
         EDisplay::kInline | EDisplay::kRuby | EDisplay::kRubyText => {
-            require(factories.inline_box.as_deref(), "inline")
+            create(factories.Inline(), "inline")
         }
         EDisplay::kBlock | EDisplay::kFlowRoot | EDisplay::kInlineBlock => {
             MakeGarbageCollected(LayoutBlockFlow::new(node)) as *mut LayoutObject
@@ -148,7 +142,7 @@ pub(crate) fn CreateLayoutObject(
         EDisplay::kListItem
         | EDisplay::kFlowRootListItem
         | EDisplay::kInlineFlowRootListItem
-        | EDisplay::kInlineListItem => require(factories.list.as_deref().map(|engine| engine as &dyn ILayoutObjectFactory), "list"),
+        | EDisplay::kInlineListItem => create(factories.List(), "list"),
         EDisplay::kTable
         | EDisplay::kInlineTable
         | EDisplay::kTableRowGroup
@@ -158,21 +152,21 @@ pub(crate) fn CreateLayoutObject(
         | EDisplay::kTableColumnGroup
         | EDisplay::kTableColumn
         | EDisplay::kTableCell
-        | EDisplay::kTableCaption => require(factories.table.as_deref(), "table"),
+        | EDisplay::kTableCaption => create(factories.Table(), "table"),
         // cpp: layout_object.cc LayoutObject::CreateObject: -webkit-box and
         // -webkit-inline-box are LayoutFlexibleBox, like flex / inline-flex.
         EDisplay::kFlex
         | EDisplay::kInlineFlex
         | EDisplay::kWebkitBox
-        | EDisplay::kWebkitInlineBox => require(factories.flex.as_deref(), "flex"),
-        EDisplay::kGrid | EDisplay::kInlineGrid => require(factories.grid.as_deref(), "grid"),
+        | EDisplay::kWebkitInlineBox => create(factories.Flex(), "flex"),
+        EDisplay::kGrid | EDisplay::kInlineGrid => create(factories.Grid(), "grid"),
         EDisplay::kGridLanes | EDisplay::kInlineGridLanes => {
-            require(factories.grid_lanes.as_deref(), "grid-lanes")
+            create(factories.GridLanes(), "grid-lanes")
         }
-        EDisplay::kMath | EDisplay::kBlockMath => require(factories.mathml.as_deref(), "mathml"),
-        EDisplay::kBlockRuby => require(factories.block_ruby.as_deref(), "inline"),
+        EDisplay::kMath | EDisplay::kBlockMath => create(factories.MathML(), "mathml"),
+        EDisplay::kBlockRuby => create(factories.Inline(), "inline"),
         EDisplay::kLayoutCustom | EDisplay::kInlineLayoutCustom => {
-            require(factories.custom.as_deref(), "custom")
+            create(factories.Custom(), "custom")
         }
         // cpp: CreateObject returns nullptr for display:none / contents; the
         // LayoutTreeBuilder never asks for them.

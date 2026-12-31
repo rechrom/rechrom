@@ -11,12 +11,13 @@ use layout_style::style::computed_style::ComputedStyle;
 use layout_style::style::natural_sizing_info::PhysicalNaturalSizingInfo;
 use std::sync::Arc;
 
-use super::algorithm_forward::{GridLanesSizingSubtreeRequest, GridLanesSubgriddedItemsRequest};
+use super::algorithm_forward::{
+    GridItems, GridLanesSizingSubtreeRequest, GridLanesSubgriddedItemsRequest,
+};
 use super::block_node::BlockNode;
 use super::column_spanner_path::ColumnSpannerPath;
 use super::constraint_space::ConstraintSpace;
 use super::exclusions::exclusion_space::ExclusionSpace;
-use super::grid_item::GridItems;
 use super::inline_node::InlineNode;
 use super::layout_algorithm::LayoutAlgorithmParams;
 use super::layout_block_flow::LayoutBlockFlow;

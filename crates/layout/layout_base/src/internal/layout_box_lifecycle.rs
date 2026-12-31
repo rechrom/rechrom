@@ -8,7 +8,6 @@ use super::layout_box::LayoutBox;
 use super::layout_box_model_object::{LayoutBoxModelObject, PaintLayerType};
 use super::layout_invalidation_reason;
 use super::layout_object::StyleChangeContext;
-use super::layout_pass_scope::LayoutObjectFactoryScope;
 use super::shapes::shape_outside_info::ShapeOutsideInfo;
 
 mod layout_invalidation_layout_box_style_change;

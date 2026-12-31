@@ -43,7 +43,6 @@ use super::early_break::EarlyBreak;
 use super::editing::forward::PositionWithAffinity;
 use super::fragmentation_utils::{BoxFragmentIndex, FragmentIndex};
 use super::gap::gap_geometry::GapGeometry;
-use super::grid_layout_data::GridLayoutData;
 use super::hit_test_phase::HitTestPhase;
 use super::layout_block::LayoutBlock;
 use super::layout_block_flow::LayoutBlockFlow;
@@ -64,7 +63,6 @@ use super::layout_object::{
     MutableForPainting as LayoutObjectMutableForPainting, PaintInfo, PaintInvalidatorContext,
     PositionedState, RecalcScrollableOverflowResult,
 };
-use super::layout_pass_scope::LayoutObjectFactoryScope;
 use super::layout_replaced::LayoutReplaced;
 use super::layout_utils::LayoutCacheStatus;
 use super::layout_view::LayoutView;
@@ -1184,7 +1182,7 @@ impl LayoutBox {
     // cpp: layoutng/internal/layout_box_geometry.cc:61-67
     pub fn AdjustOutOfFlowContainingBlockForAnchor(
         &self,
-        grid_layout_data: *const GridLayoutData,
+        algorithm_data: crate::algorithm_data::LayoutAlgorithmData,
         style: &ComputedStyle,
         padding_box_rect: &LogicalRect,
         box_: &LayoutBox,
@@ -1192,7 +1190,7 @@ impl LayoutBox {
         unsafe {
             LayoutBoxAdjustOutOfFlowContainingBlockForAnchorProvider(
                 self,
-                grid_layout_data,
+                algorithm_data,
                 style,
                 padding_box_rect,
                 box_,
@@ -1610,15 +1608,10 @@ impl LayoutBox {
         if !self.IsCustomItem() {
             return;
         }
-        let factories = LayoutObjectFactoryScope::Objects();
-        assert!(
-            !factories.is_null(),
-            "custom layout factory set is required"
-        );
-        let create = unsafe { &*factories }
-            .create_custom_child
+        let custom = unsafe { self.FactorySet().as_ref() }
+            .and_then(|set| set.custom.as_deref())
             .expect("custom layout child factory is required");
-        create(self);
+        custom.CreateCustomChild(self);
     }
 
     // cpp: layoutng/internal/layout_box_geometry.cc:551-563

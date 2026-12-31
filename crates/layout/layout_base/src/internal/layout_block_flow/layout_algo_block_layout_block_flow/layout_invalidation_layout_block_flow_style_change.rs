@@ -22,10 +22,10 @@ pub(super) fn LayoutBlockFlowStyleDidChange(
     {
         block.SetNeedsLayout(&raw const layout_invalidation_reason::kStyleChange);
     }
-    let factories = LayoutObjectFactoryScope::Objects();
+    let factories = block.FactorySet();
     if diff.needs_reshape() && !factories.is_null() {
-        if let Some(update_inline_style) = unsafe { &*factories }.update_inline_style {
-            update_inline_style(block, old_style, new_style);
+        if let Some(inline) = unsafe { &*factories }.inline.as_deref() {
+            inline.UpdateInlineStyle(block, old_style, new_style);
         }
     }
 }

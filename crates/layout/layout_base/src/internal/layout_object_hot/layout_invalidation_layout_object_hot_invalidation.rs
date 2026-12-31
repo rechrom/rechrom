@@ -5,7 +5,6 @@ use layout_style::style::anonymous_style::CreateAnonymousStyleBuilderWithDisplay
 use layout_style::style::computed_style_constants::PseudoId;
 
 use super::super::layout_object::{LayoutObject, OverflowRecalcType};
-use super::super::layout_pass_scope::LayoutObjectFactoryScope;
 
 impl LayoutObject {
     // cpp: layoutng/internal/layout_object_hot.cc:20-36
@@ -83,18 +82,14 @@ impl LayoutObject {
                 self.StyleRef().AppliedTextDecorationData(),
             );
             if child_ref.IsLayoutTextCombine() {
-                let factories = LayoutObjectFactoryScope::Objects();
-                let update = if factories.is_null() {
-                    None
-                } else {
-                    unsafe { &*factories }.update_anonymous_text_combine_style
-                };
-                let Some(update) = update else {
+                let inline =
+                    unsafe { child_ref.FactorySet().as_ref() }.and_then(|f| f.inline.as_deref());
+                let Some(inline) = inline else {
                     std::panic::panic_any(UnsupportedLayout::new(
                         "inline layout module is not installed",
                     ));
                 };
-                update(child_ref, &mut new_style_builder);
+                inline.UpdateAnonymousTextCombineStyle(child_ref, &mut new_style_builder);
             }
             self.UpdateAnonymousChildStyle(child, &mut new_style_builder);
             child_ref.SetStyle(new_style_builder.TakeStyle());

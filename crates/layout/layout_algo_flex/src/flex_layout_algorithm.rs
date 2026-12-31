@@ -21,7 +21,7 @@ use layout_base::internal::constraint_space::{
 };
 use layout_base::internal::constraint_space_builder::ConstraintSpaceBuilder;
 use layout_base::internal::constraint_space_builder_style::MinMaxConstraintSpaceBuilder;
-use layout_base::internal::devtools_flex_info::{
+use crate::devtools_flex_info::{
     DevtoolsFlexInfo, DevtoolsFlexInfoItem, DevtoolsFlexInfoLine,
 };
 use layout_base::internal::disable_layout_side_effects_scope::DisableLayoutSideEffectsScope;
@@ -464,7 +464,9 @@ impl FlexLayoutAlgorithm {
         if !self.layout_info_for_devtools_.is_null() {
             self.base
                 .container_builder_
-                .SetFlexLayoutData(self.layout_info_for_devtools_);
+                .SetAlgorithmData(unsafe {
+                    layout_base::algorithm_data::LayoutAlgorithmData::FromHeap(self.layout_info_for_devtools_)
+                });
         }
         if fragmented {
             match FinishFragmentation(&mut self.base.container_builder_) {

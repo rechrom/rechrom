@@ -1,12 +1,11 @@
 use foundation::StableSort;
 use foundation::{kIndefiniteSize, LayoutUnit};
 use foundation::{MinimumValueForLength};
-use layout_base::internal::{
-    grid_item::{GridItemData, GridItems},
-    grid_track_collection::{
-        GridLayoutTrackCollection, GridSet, GridSizingTrackCollection, PropertyId, SetIterator,
-    },
+use crate::grid_item::{GridItemData, GridItems};
+use crate::grid_track_collection::{
+    GridLayoutTrackCollection, GridSet, GridSizingTrackCollection, PropertyId, SetIterator,
 };
+
 use layout_geometry::geometry::{box_strut::BoxStrut, logical_size::LogicalSize};
 use layout_style::style::{
     computed_style::ComputedStyle,

@@ -400,7 +400,7 @@ fn ReferenceFilterOf<'a>(
 /// is an ExternalSVGResource whose document is not loaded: no clipper.
 ///
 /// The live LayoutSVGResourceClipper (GetSVGResourceAsType through the
-/// installed SvgResourceHooks) is read and its content shared by `Arc`.
+/// installed ISvgResources) is read and its content shared by `Arc`.
 pub(crate) fn BindClipPathResource(
     object: &LayoutObject,
     style: &StyleComputedStyle,
@@ -426,10 +426,10 @@ fn BindLiveClipPathResource(
     clip: &mut crate::internal::paint_input::ClipPathPaint,
     reference_box: gfx::RectF,
 ) -> Option<bool> {
-    let hooks = crate::internal::svg_resource_hooks::SvgResourceHooksFor(object)?;
+    let hooks = object.SvgLayout()?;
     let reference = ReferenceClipPathOf(style)?;
-    let graph = (hooks.clip_path_content)(object, reference, reference_box)?;
-    let resource = unsafe { (hooks.clip_path_resource)(object, reference).as_ref() }?;
+    let graph = hooks.ClipPathContent(object, reference, reference_box)?;
+    let resource = unsafe { hooks.ClipPathResource(object, reference).as_ref() }?;
     clip.reference_target_id = resource.SourceId();
     clip.reference_error = graph.unsupported.clone();
     clip.reference_graph = Some(graph);
@@ -453,9 +453,9 @@ pub(crate) fn BindMaskResources(
     layers: &mut [crate::internal::paint_input::PaintMaskLayer],
     reference_box: gfx::RectF,
 ) {
-    let hooks = crate::internal::svg_resource_hooks::SvgResourceHooksFor(object);
+    let hooks = object.SvgLayout();
     let mut bindings = layout_style_paint::style_paint_values::MaskReferences(style);
-    if let Some(hooks) = hooks.as_ref() {
+    if let Some(hooks) = hooks {
         for reference in &mut bindings {
             BindLiveMaskReference(object, style, hooks, reference, reference_box);
         }
@@ -488,17 +488,17 @@ pub(crate) fn BindMaskResources(
 fn BindLiveMaskReference(
     object: &LayoutObject,
     style: &StyleComputedStyle,
-    hooks: &crate::internal::svg_resource_hooks::SvgResourceHooks,
+    hooks: &dyn crate::internal::svg_resource_hooks::ISvgResources,
     reference: &mut crate::internal::paint_input::SvgMaskReference,
     reference_box: gfx::RectF,
 ) -> bool {
     let Some(mask) = LocalMaskSourceOf(style, &reference.id, reference.scope) else {
         return false;
     };
-    let Some(graph) = (hooks.mask_content)(object, mask, reference_box) else {
+    let Some(graph) = hooks.MaskContent(object, mask, reference_box) else {
         return false;
     };
-    let Some(resource) = (unsafe { (hooks.mask_resource)(object, mask).as_ref() }) else {
+    let Some(resource) = (unsafe { hooks.MaskResource(object, mask).as_ref() }) else {
         return false;
     };
     reference.target_id = resource.SourceId();
@@ -529,7 +529,7 @@ pub(crate) fn BindFilterResources(
     filters: &mut [crate::internal::paint_input::PaintFilterOperation],
     reference_box: gfx::RectF,
 ) {
-    let hooks = object.and_then(crate::internal::svg_resource_hooks::SvgResourceHooksFor);
+    let hooks = object.and_then(|o| o.SvgLayout());
     let mut client_paints = None;
     let mut references = 0usize;
     let mut bound = 0usize;
@@ -541,9 +541,9 @@ pub(crate) fn BindFilterResources(
         let Some(url) = filter.reference_url.as_deref() else {
             continue;
         };
-        let live_data = match (object, hooks.as_ref()) {
+        let live_data = match (object, hooks) {
             (Some(object), Some(hooks)) => ReferenceFilterOf(operations, url)
-                .and_then(|reference| (hooks.filter_data)(object, reference, reference_box)),
+                .and_then(|reference| hooks.FilterData(object, reference, reference_box)),
             _ => None,
         };
         if let Some(graph) = live_data {

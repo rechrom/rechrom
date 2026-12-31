@@ -20,6 +20,7 @@ use layout_base::internal::text_combine_style_service::{
 };
 use layout_base::layout_registry::LayoutRegistry;
 use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
+use std::sync::Arc;
 
 use crate::layout_br::LayoutBR;
 use crate::layout_ruby_as_block::LayoutRubyAsBlock;
@@ -134,135 +135,130 @@ impl IInlineFormattingEngine for InlineLayoutEngine {
     }
 }
 
-// cpp: layoutng_inline/assembly.cc:38-42
-fn CreateBlockRubyObject(
-    creation: &LayoutObjectCreation<'_>,
-    _style: &ComputedStyle,
-) -> *mut LayoutObject {
-    MakeGarbageCollected(LayoutRubyAsBlock::new(creation.node)) as *mut LayoutObject
-}
-
-// cpp: layoutng_inline/assembly.cc:44-48
-fn CreateInlineObject(
-    creation: &LayoutObjectCreation<'_>,
-    _style: &ComputedStyle,
-) -> *mut LayoutObject {
-    MakeGarbageCollected(LayoutInline::new(creation.node)) as *mut LayoutObject
-}
-
-// cpp: layoutng_inline/assembly.cc:50-54
-fn CreateLineBreakObject(
-    creation: &LayoutObjectCreation<'_>,
-    _style: &ComputedStyle,
-) -> *mut LayoutObject {
-    MakeGarbageCollected(LayoutBR::new(creation.node)) as *mut LayoutObject
-}
-
-// cpp: layoutng_inline/assembly.cc:56-60
-// Text::CreateTextLayoutObject: `LayoutText(this, data())`.
-fn CreateTextObject(
-    creation: &LayoutObjectCreation<'_>,
-    _style: &ComputedStyle,
-) -> *mut LayoutObject {
-    MakeGarbageCollected(LayoutText::new(creation.node, creation.text.clone())) as *mut LayoutObject
-}
-
-// cpp: layoutng_inline/assembly.cc:62-66
-fn CreateWordBreakObject(
-    creation: &LayoutObjectCreation<'_>,
-    _style: &ComputedStyle,
-) -> *mut LayoutObject {
-    MakeGarbageCollected(LayoutWordBreak::new(creation.node)) as *mut LayoutObject
-}
-
-// cpp: layoutng_inline/assembly.cc:68-79
-fn UpdateInlineStyle(
-    block: &mut LayoutBlockFlow,
-    old_style: *const ComputedStyle,
-    new_style: &ComputedStyle,
-) {
-    block.SetNeedsCollectInlines();
-    if !old_style.is_null()
-        && unsafe { &*old_style }.InitialLetter().IsNormal() != new_style.InitialLetter().IsNormal()
-    {
-        let parent = block.Parent();
-        if !parent.is_null() {
-            unsafe { &mut *parent }.SetNeedsCollectInlines();
+impl layout_base::internal::layout_object_factory_set::ILayoutObjectFactory for InlineLayoutEngine {
+    fn Create(
+        &self,
+        creation: &LayoutObjectCreation<'_>,
+        style: &ComputedStyle,
+    ) -> *mut LayoutObject {
+        use layout_base::internal::layout_input::NodeKind;
+        match creation.kind {
+            NodeKind::kText => {
+                MakeGarbageCollected(LayoutText::new(creation.node, creation.text.clone())).cast()
+            }
+            NodeKind::kLineBreak => MakeGarbageCollected(LayoutBR::new(creation.node)).cast(),
+            NodeKind::kWordBreak => {
+                MakeGarbageCollected(LayoutWordBreak::new(creation.node)).cast()
+            }
+            _ if style.Display() == style_values::EDisplay::kBlockRuby => {
+                MakeGarbageCollected(LayoutRubyAsBlock::new(creation.node)).cast()
+            }
+            _ => MakeGarbageCollected(LayoutInline::new(creation.node)).cast(),
         }
     }
 }
-
-// cpp: layoutng_inline/assembly.cc:81-91
-fn UpdateAnonymousTextCombineStyle(child: &mut LayoutObject, builder: &mut ComputedStyleBuilder) {
-    if !LayoutTextCombine::IsSupportedMode(builder.GetWritingMode()) {
-        let first_child = child.SlowFirstChild();
-        debug_assert!(
-            unsafe { &*first_child }.IsBR()
-                || unsafe { &*To::<LayoutText>(first_child) }.IsWordBreak()
-                || unsafe { &*first_child }.DOMNodeHandle().is_none()
-        );
-        return;
+impl layout_base::internal::layout_object_factory_set::IInlineLayoutObjectEngine
+    for InlineLayoutEngine
+{
+    fn InsertInlineTextChild(
+        &self,
+        parent: &mut LayoutObject,
+        child: &mut LayoutObject,
+        before: *mut LayoutObject,
+    ) -> bool {
+        InsertInlineTextChild(parent, child, before)
     }
-    AdjustStyleForTextCombine(builder);
-}
-
-// cpp: core/css/resolver/style_adjuster.cc:414-431
-fn AdjustCombinedTextStyle(builder: &mut ComputedStyleBuilder) {
-    AdjustStyleForCombinedText(builder);
-}
-
-fn TextFragmentSelectionFacts(
-    text: &LayoutText,
-) -> layout_base::internal::layout_object_factory_set::TextFragmentSelectionFacts {
-    let fragment = unsafe { &*To::<crate::layout_text_fragment::LayoutTextFragment>(text) };
-    // The associated real Text node: its LayoutObject's selection state
-    // (Node::GetLayoutObject) and its CharacterData length in UTF-16 units.
-    let node = fragment.AssociatedTextNode();
-    let state = node
-        .and_then(|n| unsafe {
-            layout_base::internal::layout_object::LayoutObjectFromNode(n).as_ref()
-        })
-        .map_or(SelectionState::kNone, |o| o.GetSelectionState());
-    layout_base::internal::layout_object_factory_set::TextFragmentSelectionFacts {
-        node_length: node.map(|n| n.DataUTF16().len() as u32),
-        state,
-        start: fragment.Start(),
-        length: fragment.FragmentLength(),
+    // cpp: layoutng_inline/assembly.cc:68-79
+    fn UpdateInlineStyle(
+        &self,
+        block: &mut LayoutBlockFlow,
+        old_style: *const ComputedStyle,
+        new_style: &ComputedStyle,
+    ) {
+        block.SetNeedsCollectInlines();
+        if !old_style.is_null()
+            && unsafe { &*old_style }.InitialLetter().IsNormal()
+                != new_style.InitialLetter().IsNormal()
+        {
+            let parent = block.Parent();
+            if !parent.is_null() {
+                unsafe { &mut *parent }.SetNeedsCollectInlines();
+            }
+        }
     }
-}
-fn IsTextFragmentSelected(text: &LayoutText) -> bool {
-    debug_assert!(text.IsTextFragment());
-    layout_text_is_selected(text)
-}
 
-fn AdjustTextCombineBoundingBox(object: &LayoutObject, rect: &PhysicalRect) -> PhysicalRect {
-    debug_assert!(object.IsLayoutTextCombine());
-    unsafe { &*To::<LayoutTextCombine>(object) }.AdjustRectForBoundingBox(rect)
-}
+    // cpp: layoutng_inline/assembly.cc:81-91
+    fn UpdateAnonymousTextCombineStyle(
+        &self,
+        child: &mut LayoutObject,
+        builder: &mut ComputedStyleBuilder,
+    ) {
+        if !LayoutTextCombine::IsSupportedMode(builder.GetWritingMode()) {
+            let first_child = child.SlowFirstChild();
+            debug_assert!(
+                unsafe { &*first_child }.IsBR()
+                    || unsafe { &*To::<LayoutText>(first_child) }.IsWordBreak()
+                    || unsafe { &*first_child }.DOMNodeHandle().is_none()
+            );
+            return;
+        }
+        AdjustStyleForTextCombine(builder);
+    }
 
-fn RecalcTextCombineContentsInkOverflow(object: &LayoutObject, cursor: *const ()) -> PhysicalRect {
-    debug_assert!(object.IsLayoutTextCombine());
-    debug_assert!(!cursor.is_null());
-    unsafe { &*To::<LayoutTextCombine>(object) }
-        .RecalcContentsInkOverflow(unsafe { &*cursor.cast::<InlineCursor>() })
+    // cpp: core/css/resolver/style_adjuster.cc:414-431
+    fn AdjustCombinedTextStyle(&self, builder: &mut ComputedStyleBuilder) {
+        AdjustStyleForCombinedText(builder);
+    }
+
+    fn TextFragmentSelectionFacts(
+        &self,
+        text: &LayoutText,
+    ) -> layout_base::internal::layout_object_factory_set::TextFragmentSelectionFacts {
+        let fragment = unsafe { &*To::<crate::layout_text_fragment::LayoutTextFragment>(text) };
+        // The associated real Text node: its LayoutObject's selection state
+        // (Node::GetLayoutObject) and its CharacterData length in UTF-16 units.
+        let node = fragment.AssociatedTextNode();
+        let state = node
+            .and_then(|n| unsafe {
+                layout_base::internal::layout_object::LayoutObjectFromNode(n).as_ref()
+            })
+            .map_or(SelectionState::kNone, |o| o.GetSelectionState());
+        layout_base::internal::layout_object_factory_set::TextFragmentSelectionFacts {
+            node_length: node.map(|n| n.DataUTF16().len() as u32),
+            state,
+            start: fragment.Start(),
+            length: fragment.FragmentLength(),
+        }
+    }
+    fn IsTextFragmentSelected(&self, text: &LayoutText) -> bool {
+        debug_assert!(text.IsTextFragment());
+        layout_text_is_selected(text)
+    }
+
+    fn AdjustTextCombineBoundingBox(
+        &self,
+        object: &LayoutObject,
+        rect: &PhysicalRect,
+    ) -> PhysicalRect {
+        debug_assert!(object.IsLayoutTextCombine());
+        unsafe { &*To::<LayoutTextCombine>(object) }.AdjustRectForBoundingBox(rect)
+    }
+
+    fn RecalcTextCombineContentsInkOverflow(
+        &self,
+        object: &LayoutObject,
+        cursor: &InlineCursor,
+    ) -> PhysicalRect {
+        debug_assert!(object.IsLayoutTextCombine());
+
+        unsafe { &*To::<LayoutTextCombine>(object) }.RecalcContentsInkOverflow(cursor)
+    }
 }
 
 // cpp: layoutng_inline/assembly.h:4-4
 // cpp: layoutng_inline/assembly.cc:95-112
 pub fn Register(registry: &mut LayoutRegistry) {
-    registry.objects.block_ruby = Some(std::sync::Arc::new(CreateBlockRubyObject));
-    registry.objects.inline_box = Some(std::sync::Arc::new(CreateInlineObject));
-    registry.objects.inline_line_break = Some(std::sync::Arc::new(CreateLineBreakObject));
-    registry.objects.inline_text = Some(std::sync::Arc::new(CreateTextObject));
-    registry.objects.insert_inline_text_child = Some(InsertInlineTextChild);
-    registry.objects.inline_word_break = Some(std::sync::Arc::new(CreateWordBreakObject));
-    registry.objects.update_inline_style = Some(UpdateInlineStyle);
-    registry.objects.update_anonymous_text_combine_style = Some(UpdateAnonymousTextCombineStyle);
-    registry.objects.adjust_combined_text_style = Some(AdjustCombinedTextStyle);
-    registry.objects.is_text_fragment_selected = Some(IsTextFragmentSelected);
-    registry.objects.text_fragment_selection_facts = Some(TextFragmentSelectionFacts);
-    registry.objects.adjust_text_combine_bounding_box = Some(AdjustTextCombineBoundingBox);
-    registry.objects.recalc_text_combine_contents_ink_overflow =
-        Some(RecalcTextCombineContentsInkOverflow);
-    registry.algorithms.inline = Some(std::sync::Arc::new(InlineLayoutEngine));
+    let inline = Arc::new(InlineLayoutEngine);
+    registry.objects.inline = Some(inline.clone());
+    registry.algorithms.inline = Some(inline);
 }

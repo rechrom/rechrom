@@ -1,18 +1,14 @@
 use foundation::{
-    AtomicString, GCedHeapVector, LayoutUnit, MakeGarbageCollected, Member, PhysicalOffset,
-    PhysicalRect, Visitor,
+    AtomicString, GCedHeapVector, MakeGarbageCollected, Member, PhysicalOffset, PhysicalRect,
+    Visitor,
 };
 use layout_geometry::geometry::box_strut::PhysicalBoxStrut;
-use layout_geometry::geometry::logical_rect::LogicalRect;
 
 use crate::box_fragment_builder::BoxFragmentBuilder;
 use crate::internal::frame_set_layout_data::FrameSetLayoutData;
 use crate::internal::gap::gap_geometry::GapGeometry;
 use crate::internal::mathml_paint_info::MathMLPaintInfo;
-use crate::internal::table_borders::TableBorders;
-use crate::internal::table_fragment_data::{
-    CollapsedTableBordersGeometry, GCedTableColumnGeometries,
-};
+use crate::internal::table_fragment_data::TableFragmentData;
 
 // cpp: layoutng_fragment_tree/physical_fragment_rare_data.h:62-163
 // One declaration supplies both the bit index and the typed payload. Rust
@@ -53,16 +49,11 @@ rare_fields! {
     Padding(PhysicalBoxStrut),
     InflowBounds(PhysicalRect),
     FrameSet(Box<FrameSetLayoutData>),
-    TableGridRect(LogicalRect),
-    TableCollapsedBordersGeometry(Box<CollapsedTableBordersGeometry>),
-    TableCellColumnIndex(u32),
-    TableSectionRows((u32, Vec<LayoutUnit>)),
     PageName(AtomicString),
     Margins(PhysicalBoxStrut),
     OffsetFromRootFragmentationContext(PhysicalOffset),
     // Keep traced members at the end so tracing skips all plain values.
-    TableCollapsedBorders(Member<TableBorders>),
-    TableColumnGeometries(Member<GCedTableColumnGeometries>),
+    TableGeometry(TableFragmentData),
     GapGeometry(Member<GapGeometry>),
     MathMLPaintInfo(Member<MathMLPaintInfo>),
     ReadingFlowNodes(Member<GCedHeapVector<dom_node::Node>>),
@@ -108,13 +99,8 @@ impl PhysicalFragmentRareData {
             + padding.is_some() as usize
             + inflow_bounds.is_some() as usize
             + builder.frame_set_layout_data_.is_some() as usize
-            + builder.table_grid_rect_.is_some() as usize
-            + builder.table_collapsed_borders_geometry_.is_some() as usize
-            + builder.table_cell_column_index_.is_some() as usize
-            + (!builder.table_section_row_offsets_.is_empty()) as usize
+            + builder.table_geometry_.is_some() as usize
             + (!builder.page_name_.IsNull()) as usize
-            + (!builder.table_collapsed_borders_.is_null()) as usize
-            + (!builder.table_column_geometries_.is_empty()) as usize
             + (!builder.gap_geometry_.is_null()) as usize
             + (!builder.mathml_paint_info_.is_null()) as usize
             + (!builder.reading_flow_nodes_.is_empty()) as usize;
@@ -142,34 +128,11 @@ impl PhysicalFragmentRareData {
         if let Some(value) = builder.frame_set_layout_data_.take() {
             result.push(RareField::FrameSet(value));
         }
-        if let Some(value) = builder.table_grid_rect_ {
-            result.push(RareField::TableGridRect(value));
-        }
-        if let Some(value) = builder.table_collapsed_borders_geometry_.take() {
-            result.push(RareField::TableCollapsedBordersGeometry(value));
-        }
-        if let Some(value) = builder.table_cell_column_index_ {
-            result.push(RareField::TableCellColumnIndex(value));
-        }
-        if !builder.table_section_row_offsets_.is_empty() {
-            result.push(RareField::TableSectionRows((
-                builder.table_section_start_row_index_,
-                std::mem::take(&mut builder.table_section_row_offsets_),
-            )));
-        }
         if !builder.page_name_.IsNull() {
             result.push(RareField::PageName(builder.page_name_.clone()));
         }
-        if !builder.table_collapsed_borders_.is_null() {
-            result.push(RareField::TableCollapsedBorders(Member::from_ptr(
-                builder.table_collapsed_borders_.cast_mut(),
-            )));
-        }
-        if !builder.table_column_geometries_.is_empty() {
-            let columns = std::mem::take(&mut builder.table_column_geometries_).into();
-            result.push(RareField::TableColumnGeometries(Member::from_ptr(
-                MakeGarbageCollected(columns),
-            )));
+        if let Some(table) = builder.table_geometry_.take() {
+            result.push(RareField::TableGeometry(table));
         }
         if !builder.gap_geometry_.is_null() {
             result.push(RareField::GapGeometry(Member::from_ptr(
@@ -203,14 +166,13 @@ impl PhysicalFragmentRareData {
     }
 
     pub fn Trace(&self, visitor: &mut Visitor) {
-        let plain = FieldId::TableCollapsedBorders.bit() - 1;
+        let plain = FieldId::TableGeometry.bit() - 1;
         if self.mask & !plain == 0 {
             return;
         }
         for field in &self.fields[(self.mask & plain).count_ones() as usize..] {
             match field {
-                RareField::TableCollapsedBorders(value) => visitor.Trace(value),
-                RareField::TableColumnGeometries(value) => visitor.Trace(value),
+                RareField::TableGeometry(value) => visitor.Trace(value),
                 RareField::GapGeometry(value) => visitor.Trace(value),
                 RareField::MathMLPaintInfo(value) => visitor.Trace(value),
                 RareField::ReadingFlowNodes(value) => visitor.Trace(value),

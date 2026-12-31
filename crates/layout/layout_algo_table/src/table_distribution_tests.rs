@@ -1,6 +1,6 @@
 use crate::{table_size_distribution::*, test_thread};
 use foundation::LayoutUnit;
-use layout_base::internal::table_layout_algorithm_types::{
+use crate::table_layout_algorithm_types::{
     CellBlockConstraint, CellInlineConstraint, ColspanCell, Column, Columns, Row, RowspanCell,
     Section,
 };

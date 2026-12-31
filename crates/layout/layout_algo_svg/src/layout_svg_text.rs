@@ -137,11 +137,8 @@ impl LayoutSVGText {
             let this = (self as *mut Self).cast::<LayoutObject>();
             while !child.is_null() {
                 if unsafe { &*child }.IsSVGInlineText() {
-                    let objects = self.FactorySet();
-                    let update = unsafe { objects.as_ref() }
-                        .and_then(|objects| objects.svg_inline_text_update_scaled_font)
-                        .expect("SVG inline text font update is not installed");
-                    update(unsafe { &mut *child });
+                    self.RequireSvgLayout()
+                        .SvgInlineTextUpdateScaledFont(unsafe { &mut *child });
                 }
                 child = unsafe { &*child }.NextInPreOrder(this);
             }

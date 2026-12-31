@@ -1,4 +1,7 @@
 #![allow(non_snake_case)]
+mod data;
+pub use data::*;
+
 use foundation::{kIndefiniteSize, IsHorizontalWritingMode, IsParallelWritingMode, LayoutUnit, WritingDirectionMode};
 use style_values::{EBoxSizing, EVisibility};
 use layout_base::internal::{
@@ -8,7 +11,6 @@ use layout_base::internal::{
     layout_input_node::{LayoutInputNode, MinMaxSizesFloatInput},
     length_utils::SizeType,
     min_max_sizes::MinMaxSizes,
-    table_layout_algorithm_types::*,
 };
 use layout_geometry::geometry::{box_strut::BoxStrut, logical_size::LogicalSize};
 use layout_style::style::computed_style::ComputedStyle;
@@ -228,7 +230,7 @@ pub fn TableTypesCreateSectionFromTable(
 mod tests {
     use super::*;
     use foundation::{LayoutHeapScope, WritingMode};
-use foundation::{CalculationValue, Length, LengthValueRange, PixelsAndPercent};
+    use foundation::{CalculationValue, Length, LengthValueRange, PixelsAndPercent};
     use layout_style::style::computed_style::ComputedStyleBuilder;
     fn unit(s: &str) -> Option<LayoutUnit> {
         if s == "none" {

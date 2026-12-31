@@ -6,10 +6,11 @@ use crate::{
 use dom::DOMLayoutMutations as _;
 use foundation::To;
 use layout_algo_replaced as _;
+use crate::table_layout_algorithm_types::TableGroupedChildren;
 use layout_base::internal::{
     layout_box::LayoutBox, layout_object::LayoutObject,
     layout_pass_scope::LayoutObjectFactoryScope,
-    table_layout_algorithm_types::TableGroupedChildren, table_node::TableNode,
+    table_node::TableNode,
 };
 use layout_base::{layout_registry::LayoutRegistry, layout_engine::LayoutEngine};
 use std::collections::BTreeMap;
@@ -256,6 +257,9 @@ pub(crate) fn BuildDOMProjection(
     interaction: &dom::UserInteractionState,
     engine: &mut layout_base::layout_engine::LayoutEngine,
 ) -> *mut layout_base::internal::layout_object::LayoutObject {
-    owner.EmitLayoutMutations(interaction, |mutation| engine.ApplyMutation(mutation));
+    owner.EmitLayoutMutations(interaction, |document, mutation| {
+        let _lease = layout_base::layout_engine::DocumentLease::new(document);
+        engine.ApplyMutation(mutation)
+    });
     engine.GetLayoutTree().expect("projected tree").Root() as *const _ as *mut _
 }

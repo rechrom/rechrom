@@ -28,7 +28,7 @@ use crate::internal::pagination_utils::{GetPageArea, GetPageBorderBox};
 use crate::internal::scrollable_overflow_calculator::ScrollableOverflowCalculator;
 use crate::internal::table_borders::TableBorders;
 use crate::internal::table_fragment_data::{
-    CollapsedTableBordersGeometry, GCedTableColumnGeometries,
+    CollapsedTableBordersGeometry, GCedTableColumnGeometries, TableFragmentData, TableGridGeometry,
 };
 use layout_geometry::geometry::box_sides::PhysicalBoxSides;
 use layout_geometry::geometry::box_strut::PhysicalBoxStrut;
@@ -433,10 +433,7 @@ impl PhysicalBoxFragment {
         let mut ink_overflow = self.LocalRect();
         if self.IsTableRow() {
             let owner = self.GetSelfOrContainerLayoutObject();
-            let objects = unsafe { &*owner }.FactorySet();
-            let table_virtuals = unsafe { objects.as_ref() }
-                .and_then(|objects| objects.table_virtuals)
-                .expect("source table virtual dispatch is not installed");
+            let table = unsafe { &*owner }.ObjectEngines().Table();
             for child in self.PostLayoutChildren().iter() {
                 let child_fragment = DynamicTo::<PhysicalBoxFragment>(child.get());
                 debug_assert!(!child_fragment.is_null());
@@ -446,7 +443,7 @@ impl PhysicalBoxFragment {
                 }
                 let child_layout_object = To::<LayoutBox>(child_fragment.GetLayoutObject());
                 debug_assert!(!child_layout_object.is_null());
-                if (table_virtuals.computed_row_span)(unsafe { &*child_layout_object }) == 1 {
+                if table.ComputedRowSpan(unsafe { &*child_layout_object }) == 1 {
                     continue;
                 }
                 let mut child_rect = if child_fragment.CanUseFragmentsForInkOverflow() {
@@ -788,11 +785,8 @@ impl PhysicalBoxFragment {
                         continue;
                     };
                     if let Some(text_combine) = text_combine {
-                        let objects = unsafe { &*text_combine }.FactorySet();
-                        let adjust = unsafe { objects.as_ref() }
-                            .and_then(|objects| objects.adjust_text_combine_bounding_box)
-                            .expect("source text-combine bounding-box dispatch is not installed");
-                        rect = adjust(text_combine, &rect);
+                        let inline = unsafe { &*text_combine }.ObjectEngines().Inline();
+                        rect = inline.AdjustTextCombineBoundingBox(text_combine, &rect);
                     }
                     rect.offset += additional_offset;
                     collector.AddRect(&rect);
@@ -1112,7 +1106,12 @@ impl PhysicalBoxFragment {
                     ),
                 );
             }
-            if !builder.table_collapsed_borders_.is_null() {
+            if builder
+                .table_geometry_
+                .as_ref()
+                .and_then(TableFragmentData::grid)
+                .is_some_and(|grid| !grid.borders.Get().is_null())
+            {
                 calculator.AddTableSelfRect();
             }
             scrollable_overflow = calculator.Result(inflow_bounds);
@@ -1427,6 +1426,7 @@ impl PhysicalBoxFragment {
         debug_assert_eq!(self.LastBaseline(), other.LastBaseline());
 
         if self.IsTable() {
+            debug_assert_eq!(self.TableColumnCount(), other.TableColumnCount());
             debug_assert_eq!(self.TableGridRect(), other.TableGridRect());
             let columns = self.TableColumnGeometries();
             let other_columns = other.TableColumnGeometries();
@@ -1618,41 +1618,61 @@ impl PhysicalBoxFragment {
             .map_or(std::ptr::null(), |member| member.Get())
     }
 
+    pub(crate) fn TableGeometry(&self) -> Option<&TableFragmentData> {
+        self.rare_data()
+            .and_then(PhysicalFragmentRareData::TableGeometry)
+    }
+
+    fn table_grid(&self) -> Option<&TableGridGeometry> {
+        self.TableGeometry().and_then(TableFragmentData::grid)
+    }
+
     pub fn TableGridRect(&self) -> LogicalRect {
-        *self.rare_data().and_then(PhysicalFragmentRareData::TableGridRect)
-            .expect("missing table grid rect")
+        self.table_grid().expect("missing table grid rect").rect
+    }
+
+    pub fn TableColumnCount(&self) -> u32 {
+        self.table_grid().map_or(0, |grid| grid.column_count)
     }
 
     pub fn TableColumnGeometries(&self) -> *const GCedTableColumnGeometries {
-        self.rare_data().and_then(PhysicalFragmentRareData::TableColumnGeometries)
-            .map_or(std::ptr::null(), |member| member.Get())
+        self.table_grid()
+            .filter(|grid| !grid.columns.is_empty())
+            .map_or(std::ptr::null(), |grid| &grid.columns)
     }
 
     pub fn TableCollapsedBorders(&self) -> *const TableBorders {
-        self.rare_data().and_then(PhysicalFragmentRareData::TableCollapsedBorders)
-            .map_or(std::ptr::null(), |member| member.Get())
+        self.table_grid()
+            .map_or(std::ptr::null(), |grid| grid.borders.Get())
     }
 
     pub fn TableCollapsedBordersGeometry(&self) -> *const CollapsedTableBordersGeometry {
-        self.rare_data().and_then(PhysicalFragmentRareData::TableCollapsedBordersGeometry)
-            .map_or(std::ptr::null(), |value| &**value as *const _)
+        self.table_grid()
+            .and_then(|grid| grid.collapsed.as_ref())
+            .map_or(std::ptr::null(), std::ptr::from_ref)
     }
 
     pub fn TableCellColumnIndex(&self) -> u32 {
-        *self.rare_data().and_then(PhysicalFragmentRareData::TableCellColumnIndex)
-            .expect("missing table column index")
+        match self.TableGeometry() {
+            Some(TableFragmentData::Cell(index)) => *index,
+            _ => panic!("missing table column index"),
+        }
     }
 
     pub fn TableSectionStartRowIndex(&self) -> Option<u32> {
         debug_assert!(self.IsTableSection());
-        self.rare_data().and_then(PhysicalFragmentRareData::TableSectionRows)
-            .map(|rows| rows.0)
+        match self.TableGeometry()? {
+            TableFragmentData::Section { start, .. } => Some(*start),
+            _ => None,
+        }
     }
 
     pub fn TableSectionRowOffsets(&self) -> Option<&[LayoutUnit]> {
         debug_assert!(self.IsTableSection());
-        self.rare_data().and_then(PhysicalFragmentRareData::TableSectionRows)
-            .map(|rows| rows.1.as_slice())
+        match self.TableGeometry()? {
+            TableFragmentData::Section { offsets, .. } => Some(offsets.as_slice()),
+            _ => None,
+        }
     }
 
     pub fn PropagatedPageName(&self) -> AtomicString {
@@ -2089,14 +2109,11 @@ impl PhysicalBoxFragment {
             if !layout_object.is_null()
                 && unsafe { &*layout_object }.RuntimeClass() == LayoutObjectClass::TextCombine
             {
-                let mut text_combine_cursor = InlineCursor::from_fragment(self);
-                let objects = unsafe { &*layout_object }.FactorySet();
-                let recalc = unsafe { objects.as_ref() }
-                    .and_then(|objects| objects.recalc_text_combine_contents_ink_overflow)
-                    .expect("source text-combine ink-overflow dispatch is not installed");
-                let combined = recalc(
+                let text_combine_cursor = InlineCursor::from_fragment(self);
+                let inline = unsafe { &*layout_object }.ObjectEngines().Inline();
+                let combined = inline.RecalcTextCombineContentsInkOverflow(
                     unsafe { &*layout_object },
-                    (&mut text_combine_cursor as *mut InlineCursor).cast(),
+                    &text_combine_cursor,
                 );
                 contents_rect.Unite(&combined);
             }

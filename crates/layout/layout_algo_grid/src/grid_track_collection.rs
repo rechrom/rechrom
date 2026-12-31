@@ -2,8 +2,9 @@
 // cpp: layoutng_grid/grid_track_collection.cc:14-19
 const _: () = assert!(std::mem::size_of::<GridRange>() == 7 * std::mem::size_of::<u32>());
 
-// Compiled once in base beside the shared header's owning types.
-use crate::internal::grid_track_collection::*;
+mod types;
+pub use types::*;
+
 use foundation::{kIndefiniteSize, LayoutUnit, MakeGarbageCollected};
 use foundation::{Length, MinimumValueForLength};
 use layout_geometry::geometry::box_strut::BoxStrut;

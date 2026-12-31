@@ -798,7 +798,7 @@ impl OutOfFlowLayoutPart {
         let anchor_map: *const AnchorMap;
         let containing_block: *const LayoutObject;
         let mut actual_containing_block: *const LayoutObject = std::ptr::null();
-        let mut grid_layout_data = std::ptr::null();
+        let mut algorithm_data = Default::default();
         if is_inside_fragmentation_context && !RuntimeEnabledFeatures::FragmentedOofInCbEnabled() {
             debug_assert!(builder.IsBlockFragmentationContextRoot());
             let child_count = self.ChildCount();
@@ -848,7 +848,7 @@ impl OutOfFlowLayoutPart {
         } else {
             anchor_map = builder.GetAnchorMap();
             containing_block = builder.Node().GetLayoutBox() as *const LayoutObject;
-            grid_layout_data = builder.GetGridLayoutData();
+            algorithm_data = builder.AlgorithmData();
         }
 
         AnchorEvaluatorImpl::new(
@@ -857,7 +857,7 @@ impl OutOfFlowLayoutPart {
             implicit_anchor,
             containing_block,
             actual_containing_block,
-            grid_layout_data,
+            algorithm_data,
             container_info.writing_direction,
             container_size,
             container_rect,

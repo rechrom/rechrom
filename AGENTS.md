@@ -469,8 +469,9 @@ internal.
 - Synchronous geometry queries read the same resident fragments and must not
   materialize or cache a parallel document-wide tree.
 - Algorithm packages stay separate crates. Each exposes one
-  `registration::Register(&mut LayoutRegistry)`; `layout::CreateLayoutRegistry`
-  calls them once, in a fixed order, and `LayoutEngine::new` takes the
+  registration function taking the mutable registry. SVG also receives the
+  native path factory that its engine retains. The embedding registers each
+  selected package once in a fixed order, and `LayoutEngine::new` takes the
   registry. The engine freezes it once and shares the same registry with
   the resident tree and successor documents. Borrow the installed engines
   for each dispatch. Per-node algorithm state belongs to each invocation.
@@ -479,7 +480,9 @@ internal.
   of borrowed input types. Float positioning and out-of-flow processing
   have their own contracts. Object construction uses `ILayoutObjectFactory`
   and `IAnonymousLayoutBlockFactory`.
-  Keep each object's concrete subtype consistent with its virtual overrides.
+  The object engine for a family pairs its constructors with the virtual
+  methods that depend on the returned subtype. Existing objects dispatch
+  through the set retained by their tree, including during nested layout.
   Package-specific sizing and reuse belong on the installed algorithm.
   After a pass, use the object's construction table or its own LayoutView's
   registry for queries. Never retain the last pass's dispatch on a thread.

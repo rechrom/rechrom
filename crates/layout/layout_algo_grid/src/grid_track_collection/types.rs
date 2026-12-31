@@ -10,7 +10,7 @@ use layout_style::style::grid_track_list::GridTrackList;
 use layout_style::style::grid_track_size::GridTrackSize;
 
 // Definitions of these non-inline methods belong to //src/layoutng_grid.
-use crate::grid_track_collection_implementation::{
+use super::{
     GridLayoutTrackCollectionAdjustSetOffsets,
     GridLayoutTrackCollectionAdjustSingleSetOffset,
     GridLayoutTrackCollectionCalculateSetSpanSize,
@@ -855,5 +855,17 @@ impl GridSizingTrackCollection {
 impl foundation::Traceable for GridSizingTrackCollection {
     fn Trace(&self, visitor: &mut foundation::Visitor<'_>) {
         self.base.Trace(visitor);
+    }
+}
+
+impl foundation::Traceable for GridLayoutTrackCollection {
+    fn Trace(&self, visitor: &mut Visitor<'_>) {
+        Self::Trace(self, visitor);
+    }
+}
+
+impl foundation::Traceable for GridTrackBaselines {
+    fn Trace(&self, visitor: &mut Visitor<'_>) {
+        Self::Trace(self, visitor);
     }
 }

@@ -25,7 +25,14 @@ pub struct DevtoolsFlexInfoLine {
 }
 
 #[allow(non_snake_case)]
-impl DevtoolsFlexInfo {
+impl foundation::Traceable for DevtoolsFlexInfo {
     // cpp: layoutng/internal/devtools_flex_info.h:26-26
-    pub fn Trace(&self, _visitor: &mut Visitor) {}
+    fn Trace(&self, _visitor: &mut Visitor) {}
+}
+
+impl layout_base::algorithm_data::ILayoutAlgorithmData for DevtoolsFlexInfo {
+    fn SimplifiedLayoutReuse(&self) -> layout_base::algorithm_data::SimplifiedLayoutReuse {
+        // A simplified pass does not rebuild DevTools line metrics.
+        layout_base::algorithm_data::SimplifiedLayoutReuse::Discard
+    }
 }

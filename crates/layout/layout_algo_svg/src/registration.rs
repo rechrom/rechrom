@@ -6,18 +6,22 @@ use foundation::MakeGarbageCollected;
 use layout_base::fragment_items_builder::FragmentItemsBuilder;
 use layout_base::internal::fragment_item_with_offset_fwd::FragmentItemWithOffsetList;
 use layout_base::internal::inline_node::InlineNode;
+use layout_base::internal::layout_block::LayoutBlock;
+use layout_base::internal::layout_block_flow::LayoutBlockFlow;
 use layout_base::internal::layout_input::NodeKind;
+use layout_base::internal::layout_object::StyleChangeContext;
 use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass};
 use layout_base::internal::layout_object_factory_set::{
     ILayoutObjectFactory, LayoutObjectCreation,
 };
 use layout_base::internal::svg_layout_info::{SVGLayoutInfo, SVGLayoutResult};
-use layout_base::internal::svg_resource_hooks::SvgResourceHooks;
+use layout_base::internal::svg_resource_hooks::ISvgResources;
 use layout_base::internal::svg_text_attributes_request::{
     SvgTextAttributesBuildRequest, SvgTextAttributesBuildResult,
 };
 use layout_base::layout_registry::LayoutRegistry;
 use layout_style::style::computed_style::ComputedStyle;
+use layout_style::style::style_difference::StyleDifference;
 
 use crate::block_style::{SquaredLocalSvgTextScale, UpdateSvgBlockStyle};
 use crate::layout_svg_foreign_object::LayoutSVGForeignObject;
@@ -286,80 +290,233 @@ fn SvgIsChildAllowed(
 
 // cpp: layoutng_svg/assembly.h:2-2
 // cpp: layoutng_svg/assembly.cc:107-120
-pub fn Register(registry: &mut LayoutRegistry) {
-    registry.objects.svg_marker_paints = Some(|object| {
+pub fn Register(registry: &mut LayoutRegistry, create_path: SvgPathFactory) {
+    registry.objects.svg = Some(Arc::new(SvgLayoutEngine { create_path }));
+}
+
+impl layout_base::internal::layout_object_factory_set::ISvgLayoutTree for SvgLayoutEngine {
+    fn SvgQuadsInAncestor(
+        &self,
+        object: &LayoutObject,
+        quads: &mut foundation::Vector<gfx::QuadF>,
+        ancestor: *const LayoutBoxModelObject,
+        mode: layout_base::internal::map_coordinates_flags::MapCoordinatesFlags,
+        box_type: layout_base::internal::layout_object::BoxQuadType,
+    ) {
+        crate::svg_resources::QuadsInAncestor(object, quads, ancestor, mode, box_type)
+    }
+    fn SvgBlockTextScale(&self, block: &LayoutBlock) -> f64 {
+        SquaredLocalSvgTextScale(block)
+    }
+    fn UpdateSvgBlockStyle(
+        &self,
+        block: &mut LayoutBlock,
+        scale: f64,
+        old_style: *const ComputedStyle,
+        new_style: &ComputedStyle,
+    ) {
+        UpdateSvgBlockStyle(block, scale, old_style, new_style)
+    }
+    fn SvgGroupAddChild(
+        &self,
+        group: &mut LayoutBlockFlow,
+        child: *mut LayoutObject,
+        before: *mut LayoutObject,
+    ) {
+        SvgGroupAddChild(group, child, before)
+    }
+    fn SvgShapeStyleDidChange(
+        &self,
+        shape: &mut LayoutBlockFlow,
+        difference: StyleDifference,
+        old_style: *const ComputedStyle,
+        new_style: &ComputedStyle,
+        context: &StyleChangeContext,
+    ) {
+        crate::layout_svg_shape::SvgShapeStyleDidChange(
+            shape, difference, old_style, new_style, context,
+        )
+    }
+    fn SvgImageStyleDidChange(
+        &self,
+        image: &mut LayoutBlockFlow,
+        difference: StyleDifference,
+        old_style: *const ComputedStyle,
+        new_style: &ComputedStyle,
+        context: &StyleChangeContext,
+    ) {
+        crate::layout_svg_image::SvgImageStyleDidChange(
+            image, difference, old_style, new_style, context,
+        )
+    }
+    fn SvgContainerStyleDidChange(
+        &self,
+        container: &mut LayoutBlockFlow,
+        difference: StyleDifference,
+        old_style: *const ComputedStyle,
+        new_style: &ComputedStyle,
+        context: &StyleChangeContext,
+    ) {
+        crate::layout_svg_group::SvgContainerStyleDidChange(
+            container, difference, old_style, new_style, context,
+        )
+    }
+    fn SvgIsChildAllowed(
+        &self,
+        object: &LayoutObject,
+        child: *mut LayoutObject,
+        style: &ComputedStyle,
+    ) -> bool {
+        SvgIsChildAllowed(object, child, style)
+    }
+    fn SvgTextAddChild(
+        &self,
+        text: &mut LayoutBlockFlow,
+        child: *mut LayoutObject,
+        before: *mut LayoutObject,
+    ) {
+        SvgTextAddChild(text, child, before)
+    }
+    fn SvgTextRemoveChild(&self, text: &mut LayoutBlockFlow, child: *mut LayoutObject) {
+        SvgTextRemoveChild(text, child)
+    }
+    fn SvgTextInsertedIntoTree(&self, text: &mut LayoutBlockFlow) {
+        SvgTextInsertedIntoTree(text)
+    }
+    fn SvgTextWillBeRemovedFromTree(&self, text: &mut LayoutBlockFlow) {
+        SvgTextWillBeRemovedFromTree(text)
+    }
+    fn SvgTextNeedsMetricsUpdate(&self, object: &mut LayoutObject) {
+        SvgTextSetNeedsMetricsUpdate(object)
+    }
+    fn SvgInlineTextUpdateScaledFont(&self, object: &mut LayoutObject) {
+        SvgInlineTextUpdateScaledFont(object)
+    }
+    fn SvgInlineTextScaledFont(
+        &self,
+        object: &LayoutObject,
+    ) -> *const font_engine::description::Font {
+        SvgInlineTextScaledFont(object)
+    }
+    fn SvgInlineTextScalingFactor(&self, object: &LayoutObject) -> f32 {
+        SvgInlineTextScalingFactor(object)
+    }
+    fn SvgRootAddChild(
+        &self,
+        root: &mut LayoutObject,
+        child: *mut LayoutObject,
+        before: *mut LayoutObject,
+    ) {
+        SvgRootAddChild(root, child, before)
+    }
+    fn SvgRootRemoveChild(&self, root: &mut LayoutObject, child: *mut LayoutObject) {
+        SvgRootRemoveChild(root, child)
+    }
+    fn SvgRootChildren(
+        &self,
+        root: &LayoutObject,
+    ) -> *mut layout_base::internal::layout_object_child_list::LayoutObjectChildList {
+        SvgRootChildren(root)
+    }
+    fn SvgMarkerPaints(
+        &self,
+        object: &LayoutObject,
+    ) -> Vec<(
+        layout_base::internal::paint_input::SvgMarkerPaint,
+        *const LayoutObject,
+    )> {
         if object.RuntimeClass() != LayoutObjectClass::SvgShape {
             return Vec::new();
         }
         unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGShape>() }.MarkerPaints()
-    });
-    // SVGResources and the LayoutSVGResource* classes for base readers
-    // (layout_base::internal::svg_resource_hooks).
-    registry.objects.svg_resources = Some(SvgResourceHooks {
-        client_style_did_change: crate::svg_resources::ClientStyleDidChange,
-        client_will_be_destroyed: crate::svg_resources::ClientWillBeDestroyed,
-        resource_invalidation: crate::svg_resources::ApplySVGResourceInvalidation,
-        clip_path_content: |client, reference, reference_box| {
-            crate::svg_resources::GetClipper(client, reference)?.ClipContent(reference_box)
-        },
-        clip_path_resource: |client, reference| {
-            crate::svg_resources::GetClipper(client, reference).map_or(
-                std::ptr::null(),
-                |clipper| {
-                    let object: &LayoutObject = clipper;
-                    object as *const LayoutObject
-                },
-            )
-        },
-        mask_resource: |client, mask| {
-            crate::svg_resources::GetMasker(client, mask).map_or(std::ptr::null(), |masker| {
-                let object: &LayoutObject = masker;
-                object as *const LayoutObject
-            })
-        },
-        mask_content: |client, mask, reference_box| {
-            crate::svg_resources::GetMasker(client, mask)?.CreatePaintRecord(client, reference_box)
-        },
-        filter_data: |client, reference, reference_box| {
-            crate::svg_resources::GetFilter(client, reference)?.FilterData(client, reference_box)
-        },
-        paint_server_shader: |client, slot, reference_box, opacity| {
-            crate::svg_resources::GetPaintServer(client, slot)?.ShaderFor(
-                client,
-                reference_box,
-                opacity,
-            )
-        },
-        marker: |client, slot| {
-            crate::svg_resources::GetMarker(client, slot).map_or(std::ptr::null(), |marker| {
-                let object: &LayoutObject = marker;
-                object as *const LayoutObject
-            })
-        },
-    });
-    registry.objects.svg = Some(std::sync::Arc::new(SvgLayoutEngine));
-    registry.objects.svg_quads_in_ancestor = Some(crate::svg_resources::QuadsInAncestor);
-    registry.objects.svg_block_text_scale = Some(SquaredLocalSvgTextScale);
-    registry.objects.update_svg_block_style = Some(UpdateSvgBlockStyle);
-    registry.objects.svg_group_add_child = Some(SvgGroupAddChild);
-    registry.objects.svg_shape_style_did_change =
-        Some(crate::layout_svg_shape::SvgShapeStyleDidChange);
-    registry.objects.svg_image_style_did_change =
-        Some(crate::layout_svg_image::SvgImageStyleDidChange);
-    registry.objects.svg_container_style_did_change =
-        Some(crate::layout_svg_group::SvgContainerStyleDidChange);
-    registry.objects.svg_is_child_allowed = Some(SvgIsChildAllowed);
-    registry.objects.svg_text_add_child = Some(SvgTextAddChild);
-    registry.objects.svg_text_remove_child = Some(SvgTextRemoveChild);
-    registry.objects.svg_text_inserted_into_tree = Some(SvgTextInsertedIntoTree);
-    registry.objects.svg_text_will_be_removed_from_tree = Some(SvgTextWillBeRemovedFromTree);
-    registry.objects.svg_text_needs_metrics_update = Some(SvgTextSetNeedsMetricsUpdate);
-    registry.objects.svg_inline_text_update_scaled_font = Some(SvgInlineTextUpdateScaledFont);
-    registry.objects.svg_inline_text_scaled_font = Some(SvgInlineTextScaledFont);
-    registry.objects.svg_inline_text_scaling_factor = Some(SvgInlineTextScalingFactor);
-    registry.objects.svg_root_add_child = Some(SvgRootAddChild);
-    registry.objects.svg_root_remove_child = Some(SvgRootRemoveChild);
-    registry.objects.svg_root_children = Some(SvgRootChildren);
+    }
+}
+impl ISvgResources for SvgLayoutEngine {
+    fn ClientStyleDidChange(
+        &self,
+        object: &LayoutObject,
+        old_style: *const ComputedStyle,
+        new_style: &ComputedStyle,
+    ) {
+        crate::svg_resources::ClientStyleDidChange(object, old_style, new_style)
+    }
+    fn ClientWillBeDestroyed(&self, object: &LayoutObject) {
+        crate::svg_resources::ClientWillBeDestroyed(object)
+    }
+    fn ResourceInvalidation(
+        &self,
+        document: &layout_base::internal::svg_resource_hooks::SVGResourceDocument,
+        invalidation: &layout_base::internal::svg_resource_hooks::SVGResourceInvalidation,
+    ) -> bool {
+        crate::svg_resources::ApplySVGResourceInvalidation(document, invalidation)
+    }
+    fn ClipPathContent(
+        &self,
+        client: &LayoutObject,
+        reference: &ReferenceClipPathOperation,
+        reference_box: gfx::RectF,
+    ) -> Option<Arc<layout_base::internal::paint_input::SvgClipPathGraph>> {
+        crate::svg_resources::GetClipper(client, reference)?.ClipContent(reference_box)
+    }
+    fn ClipPathResource(
+        &self,
+        client: &LayoutObject,
+        reference: &ReferenceClipPathOperation,
+    ) -> *const LayoutObject {
+        crate::svg_resources::GetClipper(client, reference).map_or(std::ptr::null(), |clipper| {
+            let object: &LayoutObject = clipper;
+            object as *const LayoutObject
+        })
+    }
+    fn MaskResource(
+        &self,
+        client: &LayoutObject,
+        mask: &layout_style::style::style_mask_source_image::StyleMaskSourceImage,
+    ) -> *const LayoutObject {
+        crate::svg_resources::GetMasker(client, mask).map_or(std::ptr::null(), |masker| {
+            let object: &LayoutObject = masker;
+            object as *const LayoutObject
+        })
+    }
+    fn MaskContent(
+        &self,
+        client: &LayoutObject,
+        mask: &layout_style::style::style_mask_source_image::StyleMaskSourceImage,
+        reference_box: gfx::RectF,
+    ) -> Option<Arc<layout_base::internal::paint_input::SvgMaskGraph>> {
+        crate::svg_resources::GetMasker(client, mask)?.CreatePaintRecord(client, reference_box)
+    }
+    fn FilterData(
+        &self,
+        client: &LayoutObject,
+        reference: &layout_style::style::filter_operation::ReferenceFilterOperation,
+        reference_box: gfx::RectF,
+    ) -> Option<Arc<layout_base::internal::paint_input::SvgFilterGraph>> {
+        crate::svg_resources::GetFilter(client, reference)?.FilterData(client, reference_box)
+    }
+    fn PaintServerShader(
+        &self,
+        client: &LayoutObject,
+        slot: layout_base::internal::svg_resource_hooks::SvgPaintSlot,
+        reference_box: gfx::RectF,
+        opacity: f32,
+    ) -> Option<Arc<layout_base::internal::paint_input::PaintShader>> {
+        crate::svg_resources::GetPaintServer(client, slot)?.ShaderFor(
+            client,
+            reference_box,
+            opacity,
+        )
+    }
+    fn Marker(
+        &self,
+        client: &LayoutObject,
+        slot: layout_base::internal::svg_resource_hooks::SvgMarkerSlot,
+    ) -> *const LayoutObject {
+        crate::svg_resources::GetMarker(client, slot).map_or(std::ptr::null(), |marker| {
+            let object: &LayoutObject = marker;
+            object as *const LayoutObject
+        })
+    }
 }
 
 fn SvgLocalToParentTransform(
@@ -470,7 +627,11 @@ fn SvgPaintGeometry(
     }
 }
 
-pub struct SvgLayoutEngine;
+pub type SvgPathFactory = fn(&SvgShapeData) -> Arc<dyn NativePath>;
+
+pub struct SvgLayoutEngine {
+    create_path: SvgPathFactory,
+}
 
 impl ILayoutObjectFactory for SvgLayoutEngine {
     fn Create(
@@ -633,6 +794,9 @@ impl ISvgResourceQueries for SvgLayoutEngine {
 }
 
 impl ISvgLayoutEngine for SvgLayoutEngine {
+    fn CreateShapePath(&self, shape: &SvgShapeData) -> Arc<dyn NativePath> {
+        (self.create_path)(shape)
+    }
     fn PerformanceOwner(&self) -> &'static str {
         "layout_algo_svg"
     }

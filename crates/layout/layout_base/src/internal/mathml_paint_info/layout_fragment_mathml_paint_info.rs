@@ -66,3 +66,30 @@ impl MathMLPaintInfo {
         self.radical_operator_inline_offset.is_some()
     }
 }
+
+struct MathItalicCorrectionResult(foundation::LayoutUnit);
+impl foundation::Traceable for MathItalicCorrectionResult {
+    fn Trace(&self, _: &mut foundation::Visitor<'_>) {}
+}
+impl crate::algorithm_data::ILayoutAlgorithmData for MathItalicCorrectionResult {
+    fn SimplifiedLayoutReuse(&self) -> crate::algorithm_data::SimplifiedLayoutReuse {
+        crate::algorithm_data::SimplifiedLayoutReuse::Discard
+    }
+}
+impl crate::box_fragment_builder::BoxFragmentBuilder {
+    pub fn SetMathItalicCorrection(&mut self, value: foundation::LayoutUnit) {
+        let payload = if value == foundation::LayoutUnit::default() {
+            Default::default()
+        } else {
+            let data = foundation::MakeGarbageCollected(MathItalicCorrectionResult(value));
+            unsafe { crate::algorithm_data::LayoutAlgorithmData::FromHeap(data) }
+        };
+        self.SetAlgorithmData(payload);
+    }
+}
+impl crate::layout_result::LayoutResult {
+    pub fn MathItalicCorrection(&self) -> foundation::LayoutUnit {
+        self.AlgorithmDataAs::<MathItalicCorrectionResult>()
+            .map_or(foundation::LayoutUnit::default(), |data| data.0)
+    }
+}

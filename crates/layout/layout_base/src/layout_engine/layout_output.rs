@@ -1524,9 +1524,9 @@ impl<'a> PaintFragmentCursor<'a> {
         if !object.IsSVGShape() {
             return Some(Vec::new());
         }
-        let query = unsafe { object.FactorySet().as_ref() }?.svg_marker_paints?;
+        let svg = object.SvgLayout()?;
         Some(
-            query(object)
+            svg.SvgMarkerPaints(object)
                 .into_iter()
                 .map(|(paint, resource)| {
                     // The resource LayoutObject lives in this result's tree

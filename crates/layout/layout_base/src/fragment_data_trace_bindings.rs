@@ -5,17 +5,12 @@
 use foundation::{Traceable, Visitor};
 
 use crate::internal::constraint_space::{ConstraintSpace, RareData};
-use crate::internal::devtools_flex_info::DevtoolsFlexInfo;
 use crate::internal::exclusions::exclusion_area::{ExclusionArea, ExclusionShapeData};
 use crate::internal::exclusions::exclusion_space::{
     ClosedArea, DerivedGeometry, ExclusionSpace, ExclusionSpaceInternal, Shelf,
 };
 use crate::internal::exclusions::layout_opportunity::LayoutOpportunity;
 use crate::internal::exclusions::shape_exclusions::ShapeExclusions;
-use crate::internal::grid_layout_data::{
-    GridLayoutData, GridLayoutSubtree, GridLayoutTree, GridTreeNode,
-};
-use crate::internal::grid_track_collection::{GridLayoutTrackCollection, GridTrackBaselines};
 use crate::internal::line_clamp_data::LineClampAncestorChain;
 use crate::internal::mathml_paint_info::MathMLPaintInfo;
 use crate::internal::naming_scope::NamingScope;
@@ -48,13 +43,6 @@ trace_source_method!(
     LayoutOpportunity,
     ShapeExclusions,
     LineClampAncestorChain,
-    DevtoolsFlexInfo,
-    GridLayoutData,
-    GridLayoutSubtree,
-    GridLayoutTree,
-    GridTreeNode,
-    GridLayoutTrackCollection,
-    GridTrackBaselines,
     MathMLPaintInfo,
     NamingScope,
     NonOverflowingScrollRange,

@@ -3,6 +3,7 @@ use crate::{layout_table::LayoutTable, table_break_token_data::TableBreakTokenDa
 use foundation::paint_invalidation_reason::PaintInvalidationReason;
 use foundation::{DynamicTo, LayoutUnit, PhysicalOffset, PhysicalRect, PhysicalSize, To, Traceable, Vector, Visitor};
 use style_values::{EDisplay};
+use crate::table_layout_algorithm_types::{TableGroupedChildren, TableTypes};
 use layout_base::{
     internal::{
         block_node::BlockNode,
@@ -12,7 +13,6 @@ use layout_base::{
         layout_object::{LayoutObject, LayoutObjectClass, StyleChangeContext},
         layout_object_child_list::LayoutObjectChildList,
         map_coordinates_flags::MapCoordinatesFlags,
-        table_layout_algorithm_types::{TableGroupedChildren, TableTypes},
     },
     physical_box_fragment::PhysicalBoxFragment,
 };

@@ -6,10 +6,10 @@ use foundation::LayoutUnit;
 // the `text_iterator_table_facts` table-virtual slot (filled by
 // layout_algo_table registration) on the object's own factory set.
 fn TableFacts(object: &LayoutObject) -> (bool, bool, bool) {
-    let virtuals = unsafe { object.FactorySet().as_ref() }
-        .and_then(|objects| objects.table_virtuals)
+    let table = unsafe { object.FactorySet().as_ref() }
+        .and_then(|objects| objects.table.as_deref())
         .expect("a LayoutTableCell/Row was created by the registered table package");
-    (virtuals.text_iterator_table_facts)(object)
+    table.TextIteratorTableFacts(object)
 }
 pub struct EditingTextIteratorObjectFacts {
     pub visible: bool,

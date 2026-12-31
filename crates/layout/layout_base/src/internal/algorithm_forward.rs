@@ -5,6 +5,8 @@
 // cpp: layoutng/internal/layout_algorithm_set.h:26-31,45-46
 pub enum GridLanesSizingSubtreeRequest {}
 pub enum GridLanesSubgriddedItemsRequest {}
+// The Grid Lanes engine returns a layout_algo_grid::grid_item::GridItems pointer.
+pub enum GridItems {}
 
 pub use crate::offset_mapping::OffsetMapping;
 pub enum TextDiffRange {}

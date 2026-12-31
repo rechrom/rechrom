@@ -2478,8 +2478,8 @@ impl LayoutObject {
         if self.IsText() || self.IsAnonymous() || self.StylePtr().is_null() {
             return;
         }
-        if let Some(hooks) = crate::internal::svg_resource_hooks::SvgResourceHooksFor(self) {
-            (hooks.client_will_be_destroyed)(self);
+        if let Some(hooks) = self.SvgLayout() {
+            hooks.ClientWillBeDestroyed(self);
         }
     }
 
@@ -2564,6 +2564,13 @@ impl LayoutObject {
     pub fn UpdateListMarkerText(&mut self) {
         let factories = unsafe { self.FactorySet().as_ref() }.expect("list item factory");
         factories.list.as_deref().expect("list layout module").UpdateMarkerText(self);
+    }
+
+    /// The owning tree keeps this immutable set alive through object destruction.
+    /// The current thread may be servicing a different document.
+    pub(crate) fn ObjectEngines(&self) -> &LayoutObjectFactorySet {
+        unsafe { self.factory_set_.as_ref() }
+            .expect("a package object must retain its construction registry")
     }
 
     pub fn FactorySet(&self) -> *const LayoutObjectFactorySet {

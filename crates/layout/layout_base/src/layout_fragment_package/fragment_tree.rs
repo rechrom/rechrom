@@ -18,7 +18,7 @@
 //     FragmentPaintData::SvgResources(), ClipPath(), FilterOperations(),
 //     BackdropFilterOperations() and MaskLayers(), bound when PrePaint
 //     updates the object's property nodes. Each `url()` reference reads the
-//     live LayoutSVGResource* container through the SvgResourceHooks and
+//     live LayoutSVGResource* container through the ISvgResources and
 //     shares its content by `Arc`; a missing container supplies no
 //     resource, as in Chromium.
 //   - the PrePaint-applied auto-dark pause (GraphicsContext state, not a

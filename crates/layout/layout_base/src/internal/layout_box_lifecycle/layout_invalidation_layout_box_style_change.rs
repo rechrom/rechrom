@@ -82,18 +82,14 @@ pub(super) fn LayoutBoxStyleDidChange(
         let should_prevent_now =
             box_.IsInsideMulticol() && box_.ShouldPreventColumnSpannerDescendants();
         if style_change_context.did_prevent_spanner_descendants != should_prevent_now {
-            let factories = LayoutObjectFactoryScope::Objects();
-            let invalidate = if factories.is_null() {
-                None
-            } else {
-                unsafe { &*factories }.invalidate_column_spanners
-            };
-            let Some(invalidate) = invalidate else {
+            let multicol =
+                unsafe { box_.FactorySet().as_ref() }.and_then(|f| f.multicol.as_deref());
+            let Some(multicol) = multicol else {
                 std::panic::panic_any(UnsupportedLayout::new(
                     "multicol layout module is not installed",
                 ));
             };
-            invalidate(box_);
+            multicol.InvalidateColumnSpanners(box_);
         }
     }
     if diff.transform_changed() && box_.TransformsChangeMayRequireLayout() {

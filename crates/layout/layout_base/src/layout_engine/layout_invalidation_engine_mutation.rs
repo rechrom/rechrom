@@ -729,7 +729,7 @@ fn apply_svg_resource_invalidation(
     if engine.tree_.is_none() {
         return false;
     }
-    let Some(hooks) = engine.registry_.objects.svg_resources else {
+    let Some(hooks) = engine.registry_.objects.svg.as_deref() else {
         return false;
     };
     let Some(document) = crate::layout_engine::document_lease::LeasedDocument() else {
@@ -740,7 +740,7 @@ fn apply_svg_resource_invalidation(
             &engine.registry_.algorithms,
             &engine.registry_.objects,
         );
-        (hooks.resource_invalidation)(document, invalidation)
+        hooks.ResourceInvalidation(document, invalidation)
     };
     if !applied {
         return false;

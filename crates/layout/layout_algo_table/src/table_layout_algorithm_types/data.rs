@@ -5,15 +5,9 @@ use foundation::{HeapVector, LayoutUnit, Vector, Visitor};
 use style_values::{EDisplay};
 use layout_geometry::geometry::box_strut::BoxStrut;
 
-use super::super::block_node::BlockNode;
-use super::super::layout_input_node::LayoutInputNode;
-use super::super::min_max_sizes::MinMaxSizes;
-
-// The value members below (CellInlineConstraint and Column ::Encompass,
-// TableGroupedChildren construction and iteration) read only these records and
-// the BlockNode, so their table_layout_algorithm_types.cc bodies live with the
-// declarations. TableTypes::Create* need the table algorithm and stay in
-// `layout_algo_table::table_layout_algorithm_types`.
+use layout_base::internal::block_node::BlockNode;
+use layout_base::internal::layout_input_node::LayoutInputNode;
+use layout_base::internal::min_max_sizes::MinMaxSizes;
 
 // cpp: layoutng/internal/table_layout_algorithm_types.h:24-28
 pub struct TableTypes;
@@ -544,5 +538,11 @@ impl TableGroupedChildrenIterator {
                 }
             }
         }
+    }
+}
+
+impl foundation::Traceable for TableGroupedChildren {
+    fn Trace(&self, visitor: &mut Visitor<'_>) {
+        Self::Trace(self, visitor);
     }
 }

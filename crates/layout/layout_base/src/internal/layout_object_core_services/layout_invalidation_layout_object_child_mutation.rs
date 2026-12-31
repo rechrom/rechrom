@@ -39,32 +39,23 @@ impl LayoutObject {
             return;
         }
 
-        let factories = LayoutObjectFactoryScope::Objects();
         let new_child_ref = unsafe { &mut *new_child };
         if new_child_ref.IsTablePart() {
-            let insert_table_child = if factories.is_null() {
-                None
-            } else {
-                unsafe { &*factories }.insert_table_child
-            };
-            let Some(insert_table_child) = insert_table_child else {
+            let table = unsafe { self.FactorySet().as_ref() }.and_then(|f| f.table.as_deref());
+            let Some(table) = table else {
                 std::panic::panic_any(UnsupportedLayout::new(
                     "table layout module is not installed",
                 ));
             };
-            insert_table_child(self, new_child_ref, before_child);
+            table.InsertTableChild(self, new_child_ref, before_child);
         } else if new_child_ref.IsText()
             && !IsHorizontalTypographicMode(new_child_ref.StyleRef().GetWritingMode())
         {
-            let insert_inline_text_child = if factories.is_null() {
-                None
-            } else {
-                unsafe { &*factories }.insert_inline_text_child
-            };
-            if !insert_inline_text_child
-                .is_some_and(|insert| insert(self, new_child_ref, before_child))
-            {
-                if insert_inline_text_child.is_none()
+            let inline = unsafe { self.FactorySet().as_ref() }.and_then(|f| f.inline.as_deref());
+            if !inline.is_some_and(|engine| {
+                engine.InsertInlineTextChild(self, new_child_ref, before_child)
+            }) {
+                if inline.is_none()
                     && !new_child_ref.IsSVGInlineText()
                     && new_child_ref.StyleRef().HasTextCombine()
                 {

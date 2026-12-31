@@ -146,15 +146,14 @@ impl LayoutObject {
                 pseudo_style,
                 IsAtShadowBoundary::kNotAtShadowBoundary,
             );
-            let factories = LayoutObjectFactoryScope::Objects();
-            let adjust = unsafe { factories.as_ref() }
-                .and_then(|factories| factories.adjust_combined_text_style)
+            let inline = unsafe { self.FactorySet().as_ref() }
+                .and_then(|f| f.inline.as_deref())
                 .unwrap_or_else(|| {
                     std::panic::panic_any(UnsupportedLayout::new(
                         "inline combined-text style adjustment is not installed",
                     ))
                 });
-            adjust(&mut builder);
+            inline.AdjustCombinedTextStyle(&mut builder);
             self.SetStyle(builder.TakeStyle());
             return;
         }
@@ -672,11 +671,11 @@ fn SVGResourceClientStyleDidChange(object: &LayoutObject, old_style: *const Comp
     if object.IsText() || object.IsAnonymous() {
         return;
     }
-    let Some(hooks) = crate::internal::svg_resource_hooks::SvgResourceHooksFor(object) else {
+    let Some(hooks) = object.SvgLayout() else {
         return;
     };
     let Some(new_style) = (unsafe { object.StylePtr().as_ref() }) else {
         return;
     };
-    (hooks.client_style_did_change)(object, old_style, new_style);
+    hooks.ClientStyleDidChange(object, old_style, new_style);
 }

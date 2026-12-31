@@ -2,10 +2,10 @@
 use crate::layout_table_column_visitor::{ColumnVisitor, VisitLayoutTableColumn};
 pub use crate::table_size_distribution::*;
 use foundation::{HeapVector, Vector};
+use crate::table_layout_algorithm_types::{Column, Columns, TableTypes};
 use layout_base::internal::{
     block_node::BlockNode,
     layout_object::LayoutObject,
-    table_layout_algorithm_types::{Column, Columns, TableTypes},
 };
 
 // cpp: layoutng_table/table_layout_utils.h:111-132
@@ -311,8 +311,8 @@ pub fn ComputeSectionInlineConstraints(
     borders: &layout_base::internal::table_borders::TableBorders,
     section_index: u32,
     row_index: &mut u32,
-    cells: &mut layout_base::internal::table_layout_algorithm_types::CellInlineConstraints,
-    colspan: &mut layout_base::internal::table_layout_algorithm_types::ColspanCells,
+    cells: &mut crate::table_layout_algorithm_types::CellInlineConstraints,
+    colspan: &mut crate::table_layout_algorithm_types::ColspanCells,
 ) {
     let mut tabulator = ColspanCellTabulator::default();
     let mut first_row = true;
@@ -354,7 +354,7 @@ pub fn ComputeSectionInlineConstraints(
                     }
                 } else {
                     colspan.push(
-                        layout_base::internal::table_layout_algorithm_types::ColspanCell::new(
+                        crate::table_layout_algorithm_types::ColspanCell::new(
                             &constraint,
                             tabulator.CurrentColumn(),
                             span,
@@ -374,7 +374,7 @@ pub fn ComputeSectionInlineConstraints(
 // cpp: layoutng_table/table_layout_utils.cc:1450-1485
 pub fn ComputeColumnConstraints(
     table: &BlockNode,
-    grouped: &layout_base::internal::table_layout_algorithm_types::TableGroupedChildren,
+    grouped: &crate::table_layout_algorithm_types::TableGroupedChildren,
     borders: &layout_base::internal::table_borders::TableBorders,
     _border_padding: &layout_geometry::geometry::box_strut::BoxStrut,
 ) -> std::sync::Arc<Columns> {

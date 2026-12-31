@@ -10,7 +10,7 @@
 //! SVGElementResourceClient::UpdateFilterData the LayoutSVGResourceFilter
 //! (core/layout/svg/svg_resources.cc). Each accessor here resolves the
 //! occurrence's live ComputedStyle reference against the client's TreeScope
-//! through the installed `SvgResourceHooks` and returns the resource
+//! through the installed `ISvgResources` and returns the resource
 //! container's own payload, shared by `Arc`.
 //!
 //! A reference whose container is missing, of the wrong kind or without
@@ -22,9 +22,7 @@ use std::sync::Arc;
 use super::FragmentPaintData;
 use crate::internal::layout_object::LayoutObject;
 use crate::internal::paint_input::{PaintShader, SvgClipPathGraph, SvgFilterGraph, SvgMaskGraph};
-use crate::internal::svg_resource_hooks::{
-    SvgMarkerSlot, SvgPaintSlot, SvgResourceHooks, SvgResourceHooksFor,
-};
+use crate::internal::svg_resource_hooks::{ISvgResources, SvgMarkerSlot, SvgPaintSlot};
 use layout_style::style::filter_operation::ReferenceFilterOperation;
 use layout_style::style::reference_clip_path_operation::ReferenceClipPathOperation;
 use layout_style::style::style_mask_source_image::StyleMaskSourceImage;
@@ -34,7 +32,7 @@ use layout_style::style::style_mask_source_image::StyleMaskSourceImage;
 #[derive(Clone, Copy)]
 pub struct SvgResourceAccess<'a> {
     client: &'a LayoutObject,
-    hooks: SvgResourceHooks,
+    hooks: &'a dyn ISvgResources,
 }
 
 impl FragmentPaintData {
@@ -45,7 +43,7 @@ impl FragmentPaintData {
         let client = self.GetLayoutObject()?;
         Some(SvgResourceAccess {
             client,
-            hooks: SvgResourceHooksFor(client)?,
+            hooks: client.SvgLayout()?,
         })
     }
 }
@@ -57,7 +55,7 @@ impl<'a> super::SvgTextDecorationSource<'a> {
     pub fn SvgResources(&self) -> Option<SvgResourceAccess<'a>> {
         Some(SvgResourceAccess {
             client: self.object,
-            hooks: SvgResourceHooksFor(self.object)?,
+            hooks: self.object.SvgLayout()?,
         })
     }
 }
@@ -69,12 +67,9 @@ impl<'a> SvgResourceAccess<'a> {
     }
 
     /// `fill: url()` shader (LayoutSVGResourcePaintServer::ApplyShader).
-    pub fn FillShader(
-        &self,
-        reference_box: gfx::RectF,
-        opacity: f32,
-    ) -> Option<Arc<PaintShader>> {
-        (self.hooks.paint_server_shader)(self.client, SvgPaintSlot::kFill, reference_box, opacity)
+    pub fn FillShader(&self, reference_box: gfx::RectF, opacity: f32) -> Option<Arc<PaintShader>> {
+        self.hooks
+            .PaintServerShader(self.client, SvgPaintSlot::kFill, reference_box, opacity)
     }
 
     /// `stroke: url()` shader (LayoutSVGResourcePaintServer::ApplyShader).
@@ -83,13 +78,14 @@ impl<'a> SvgResourceAccess<'a> {
         reference_box: gfx::RectF,
         opacity: f32,
     ) -> Option<Arc<PaintShader>> {
-        (self.hooks.paint_server_shader)(self.client, SvgPaintSlot::kStroke, reference_box, opacity)
+        self.hooks
+            .PaintServerShader(self.client, SvgPaintSlot::kStroke, reference_box, opacity)
     }
 
     /// The LayoutSVGResourceMarker for one `marker-*` reference, borrowed
     /// from the resident LayoutObject tree.
     pub fn Marker(&self, slot: SvgMarkerSlot) -> Option<&'a LayoutObject> {
-        unsafe { (self.hooks.marker)(self.client, slot).as_ref() }
+        unsafe { self.hooks.Marker(self.client, slot).as_ref() }
     }
 
     /// LayoutSVGResourceClipper content for `clip-path: url()`.
@@ -98,7 +94,8 @@ impl<'a> SvgResourceAccess<'a> {
         reference: &ReferenceClipPathOperation,
         reference_box: gfx::RectF,
     ) -> Option<Arc<SvgClipPathGraph>> {
-        (self.hooks.clip_path_content)(self.client, reference, reference_box)
+        self.hooks
+            .ClipPathContent(self.client, reference, reference_box)
     }
 
     /// LayoutSVGResourceMasker content for one local mask-image layer.
@@ -107,7 +104,7 @@ impl<'a> SvgResourceAccess<'a> {
         mask: &StyleMaskSourceImage,
         reference_box: gfx::RectF,
     ) -> Option<Arc<SvgMaskGraph>> {
-        (self.hooks.mask_content)(self.client, mask, reference_box)
+        self.hooks.MaskContent(self.client, mask, reference_box)
     }
 
     /// LayoutSVGResourceFilter data for one `filter: url()` operation.
@@ -116,7 +113,7 @@ impl<'a> SvgResourceAccess<'a> {
         reference: &ReferenceFilterOperation,
         reference_box: gfx::RectF,
     ) -> Option<Arc<SvgFilterGraph>> {
-        (self.hooks.filter_data)(self.client, reference, reference_box)
+        self.hooks.FilterData(self.client, reference, reference_box)
     }
 }
 
@@ -136,7 +133,7 @@ impl super::PaintProperties {
         let client = SvgTextDecorationObject(self.SourceObject()?, fragment_style)?;
         Some(SvgResourceAccess {
             client,
-            hooks: SvgResourceHooksFor(client)?,
+            hooks: client.SvgLayout()?,
         })
     }
 }

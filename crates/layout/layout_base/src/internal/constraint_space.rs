@@ -16,7 +16,6 @@ use super::break_appeal::BreakAppeal;
 use super::constraint_space_custom_data::CustomData;
 use super::custom_layout_payload::SerializedScriptValue;
 use super::exclusions::exclusion_space::ExclusionSpace;
-use super::grid_layout_data::GridLayoutSubtree;
 use super::line_clamp_data::{LineClampAncestorChain, LineClampData, State as LineClampState};
 use super::table_constraint_space_data::TableConstraintSpaceData;
 
@@ -415,7 +414,7 @@ pub struct RareData {
     pub is_adjacent_to_paper_edge_block_start: bool,
     pub is_adjacent_to_paper_edge_block_end: bool,
     pub line_clamp_ancestor_chain_: Member<LineClampAncestorChain>,
-    pub grid_layout_subtree_: Member<GridLayoutSubtree>,
+    algorithm_constraint_: Member<dyn ILayoutConstraintData>,
     payload: RareDataPayload,
 }
 
@@ -464,7 +463,7 @@ impl Default for RareData {
             is_adjacent_to_paper_edge_block_start: false,
             is_adjacent_to_paper_edge_block_end: false,
             line_clamp_ancestor_chain_: Member::default(),
-            grid_layout_subtree_: Member::default(),
+            algorithm_constraint_: Member::default(),
             payload: RareDataPayload::None,
         }
     }
@@ -474,7 +473,7 @@ impl RareData {
     // cpp: layoutng/internal/constraint_space.h:1007-1010
     pub fn Trace(&self, visitor: &mut Visitor) {
         visitor.Trace(&self.line_clamp_ancestor_chain_);
-        visitor.Trace(&self.grid_layout_subtree_);
+        visitor.Trace(&self.algorithm_constraint_);
     }
 
     // cpp: layoutng/internal/constraint_space.h:1012-1084
@@ -523,10 +522,7 @@ impl RareData {
                 self.line_clamp_ancestor_chain_.Get(),
                 other.line_clamp_ancestor_chain_.Get(),
             )
-            || !values_equivalent(
-                self.grid_layout_subtree_.Get(),
-                other.grid_layout_subtree_.Get(),
-            )
+            || !same_algorithm_constraint(self.algorithm_constraint_, other.algorithm_constraint_)
         {
             return false;
         }
@@ -582,7 +578,7 @@ impl RareData {
             || self.is_adjacent_to_paper_edge_block_start
             || self.is_adjacent_to_paper_edge_block_end
             || !self.line_clamp_ancestor_chain_.Get().is_null()
-            || !self.grid_layout_subtree_.Get().is_null()
+            || self.algorithm_constraint_.GetNonNull().is_some()
         {
             return false;
         }
@@ -954,13 +950,8 @@ impl RareData {
         self.EnsureStretchData().target_stretch_block_sizes = Some(sizes);
     }
 
-    // cpp: layoutng/internal/constraint_space.h:1332-1338
-    pub fn GetGridLayoutSubtree(&self) -> *const GridLayoutSubtree {
-        self.grid_layout_subtree_.Get()
-    }
-
-    pub fn SetGridLayoutSubtree(&mut self, subtree: *const GridLayoutSubtree) {
-        self.grid_layout_subtree_ = Member::from_ptr(subtree.cast_mut());
+    pub(super) fn SetAlgorithmConstraint(&mut self, data: *const dyn ILayoutConstraintData) {
+        self.algorithm_constraint_ = Member::from_ptr(data.cast_mut());
     }
 }
 
@@ -996,14 +987,16 @@ mod layout_algo_fragmentation_constraint_space_fragmentation;
 mod layout_algo_inline_constraint_space_block_in_inline;
 
 impl ConstraintSpace {
-    // cpp: layoutng/internal/constraint_space.h:806-808
-    pub fn GetGridLayoutSubtree(&self) -> *const GridLayoutSubtree {
-        let data = self.rare_data_.Get();
-        if data.is_null() {
-            std::ptr::null()
-        } else {
-            unsafe { &*data }.GetGridLayoutSubtree()
-        }
+    pub fn AlgorithmConstraint<T: ILayoutConstraintData>(&self) -> *const T {
+        let Some(rare) = (unsafe { self.rare_data_.Get().as_ref() }) else {
+            return std::ptr::null();
+        };
+        let Some(data) = rare.algorithm_constraint_.GetNonNull() else {
+            return std::ptr::null();
+        };
+        (unsafe { data.as_ref() } as &dyn std::any::Any)
+            .downcast_ref::<T>()
+            .map_or(std::ptr::null(), std::ptr::from_ref)
     }
 
     // cpp: layoutng/internal/constraint_space.h:1665-1668
@@ -1768,5 +1761,55 @@ impl ConstraintSpace {
 impl std::fmt::Display for ConstraintSpace {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         out.write_str(&self.ToString().Utf8())
+    }
+}
+
+// Kept: algorithm-specific ConstraintSpace equality, implemented by grid subtrees.
+pub trait ILayoutConstraintData: foundation::Traceable + std::any::Any {
+    fn Equivalent(&self, other: &dyn ILayoutConstraintData) -> bool;
+}
+
+impl<T: foundation::Traceable + std::any::Any + PartialEq> ILayoutConstraintData for T {
+    fn Equivalent(&self, other: &dyn ILayoutConstraintData) -> bool {
+        (other as &dyn std::any::Any).downcast_ref::<T>() == Some(self)
+    }
+}
+
+// ValuesEquivalent fast path, followed by the producer's structural comparison.
+fn same_algorithm_constraint(
+    left: Member<dyn ILayoutConstraintData>,
+    right: Member<dyn ILayoutConstraintData>,
+) -> bool {
+    match (left.GetNonNull(), right.GetNonNull()) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            std::ptr::addr_eq(a.as_ptr(), b.as_ptr())
+                || unsafe { a.as_ref().Equivalent(b.as_ref()) }
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod algorithm_constraint_tests {
+    use super::*;
+    use foundation::{LayoutHeapScope, MakeGarbageCollected};
+
+    #[derive(PartialEq)]
+    struct Subtree(u32);
+    impl foundation::Traceable for Subtree {
+        fn Trace(&self, _: &mut Visitor<'_>) {}
+    }
+    #[test]
+    fn reuse_compares_distinct_subtree_allocations_by_value() {
+        let _scope = LayoutHeapScope::new();
+        let subtree = |n| {
+            Member::from_ptr(MakeGarbageCollected(Subtree(n)) as *mut dyn ILayoutConstraintData)
+        };
+        let a = subtree(2);
+        assert!(same_algorithm_constraint(a, a));
+        assert!(same_algorithm_constraint(a, subtree(2)));
+        assert!(!same_algorithm_constraint(a, subtree(3)));
+        assert!(!same_algorithm_constraint(a, Member::default()));
     }
 }

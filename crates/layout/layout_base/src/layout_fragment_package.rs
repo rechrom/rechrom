@@ -12,6 +12,7 @@
 pub mod block_break_token;
 pub mod box_fragment_builder;
 pub mod break_token;
+pub mod algorithm_data;
 pub mod break_token_algorithm_data;
 pub mod fragment_builder;
 pub mod fragment_data;

@@ -138,7 +138,6 @@ fn installed_layout_algorithms_keep_their_performance_owner() {
         assert_eq!(objects.svg.as_ref().unwrap().PerformanceOwner(), "layout_algo_svg");
     } else {
         assert!(objects.svg.is_none());
-        assert!(objects.svg_shape_path.is_none());
     }
     for (actual, expected) in entries {
         assert_eq!(actual, Some(expected));

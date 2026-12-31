@@ -74,12 +74,10 @@ impl<'a> LayoutTreeBuilder<'a> {
         if !object.IsLayoutImage() {
             return false;
         }
-        let factories = crate::internal::layout_pass_scope::LayoutObjectFactoryScope::Objects();
-        assert!(
-            !factories.is_null(),
-            "LayoutObjectFactoryScope is not active"
-        );
-        unsafe { &*factories }.Replaced().UseBrokenImageResource(
+        let engine = unsafe { object.FactorySet().as_ref() }
+            .expect("attached image or video retains its object engines")
+            .Replaced();
+        engine.UseBrokenImageResource(
             unsafe {
                 &mut *std::ptr::from_mut(object)
                     .cast::<crate::internal::layout_replaced::LayoutReplaced>()
@@ -102,12 +100,10 @@ impl<'a> LayoutTreeBuilder<'a> {
         if !object.IsLayoutImage() || object.DOMNodeHandle().is_none() {
             return false;
         }
-        let factories = crate::internal::layout_pass_scope::LayoutObjectFactoryScope::Objects();
-        assert!(
-            !factories.is_null(),
-            "LayoutObjectFactoryScope is not active"
-        );
-        unsafe { &*factories }.Replaced().UpdateImageResource(
+        let engine = unsafe { object.FactorySet().as_ref() }
+            .expect("attached image or video retains its object engines")
+            .Replaced();
+        engine.UpdateImageResource(
             unsafe {
                 &mut *std::ptr::from_mut(object)
                     .cast::<crate::internal::layout_replaced::LayoutReplaced>()
@@ -123,12 +119,10 @@ impl<'a> LayoutTreeBuilder<'a> {
         if !object.IsVideo() {
             return false;
         }
-        let factories = crate::internal::layout_pass_scope::LayoutObjectFactoryScope::Objects();
-        assert!(
-            !factories.is_null(),
-            "LayoutObjectFactoryScope is not active"
-        );
-        unsafe { &*factories }.Replaced().UpdateVideoPosterResource(
+        let engine = unsafe { object.FactorySet().as_ref() }
+            .expect("attached image or video retains its object engines")
+            .Replaced();
+        engine.UpdateVideoPosterResource(
             unsafe {
                 &mut *std::ptr::from_mut(object)
                     .cast::<crate::internal::layout_replaced::LayoutReplaced>()

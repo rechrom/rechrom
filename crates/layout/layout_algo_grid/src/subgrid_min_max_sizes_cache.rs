@@ -1,6 +1,6 @@
 use foundation::{Member, Traceable, Visitor};
-use layout_base::internal::grid_layout_data::GridLayoutData;
-use layout_base::internal::grid_track_collection::GridLayoutTrackCollection;
+use crate::grid_layout_data::GridLayoutData;
+use crate::grid_track_collection::GridLayoutTrackCollection;
 use layout_base::internal::min_max_sizes::MinMaxSizes;
 
 // cpp: layoutng_grid/subgrid_min_max_sizes_cache.h:14-43

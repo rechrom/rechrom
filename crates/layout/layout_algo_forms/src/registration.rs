@@ -2,13 +2,19 @@
 
 use foundation::MakeGarbageCollected;
 use layout_base::internal::algorithm_entry::LayoutAlgorithmEntryFor;
+use layout_base::internal::layout_block_flow::LayoutBlockFlow;
+use layout_base::internal::layout_box::LayoutBox;
 use layout_base::internal::layout_input::{DOMInputType, NodeKind};
 use layout_base::internal::layout_object::LayoutObject;
+use layout_base::internal::layout_object::StyleChangeContext;
 use layout_base::internal::layout_object_factory_set::{
     IFormLayoutEngine, ILayoutObjectFactory, LayoutObjectCreation,
 };
 use layout_base::layout_registry::LayoutRegistry;
 use layout_style::style::computed_style::ComputedStyle;
+use layout_style::style::computed_style::ComputedStyleBuilder;
+use layout_style::style::style_difference::StyleDifference;
+use std::sync::Arc;
 
 use crate::control_intrinsic_size::{ControlIntrinsicBlockSize, ControlIntrinsicInlineSize};
 use crate::fieldset_layout_algorithm::FieldsetLayoutAlgorithm;
@@ -67,18 +73,7 @@ fn CreateFormsObject(
 // cpp: layoutng_forms/assembly.h:3-3
 // cpp: layoutng_forms/assembly.cc:52-61
 pub fn Register(registry: &mut LayoutRegistry) {
-    registry.objects.forms = Some(std::sync::Arc::new(FormLayoutEngine));
-    registry.objects.remove_inner_editor_child = Some(RemoveInnerEditorChild);
-    registry.objects.inner_editor_allows_inline_children = Some(InnerEditorAllowsInlineChildren);
-    registry.objects.inner_editor_add_child = Some(InnerEditorAddChild);
-    registry.objects.inner_editor_style_did_change = Some(InnerEditorStyleDidChange);
-    registry.objects.fieldset_add_child = Some(FieldsetAddChild);
-    registry.objects.fieldset_inserted_into_tree = Some(FieldsetInsertedIntoTree);
-    registry.objects.fieldset_update_anonymous_child_style =
-        Some(FieldsetUpdateAnonymousChildStyle);
-    registry.objects.fieldset_content_layout_box = Some(FieldsetContentLayoutBox);
-    registry.objects.fieldset_scroll_width = Some(FieldsetScrollWidth);
-    registry.objects.fieldset_scroll_height = Some(FieldsetScrollHeight);
+    registry.objects.forms = Some(Arc::new(FormLayoutEngine));
     registry.algorithms.fieldset = Some(LayoutAlgorithmEntryFor::<FieldsetLayoutAlgorithm>(
         "layout_algo_forms",
     ));
@@ -100,17 +95,70 @@ impl IFormLayoutEngine for FormLayoutEngine {
     fn PerformanceOwner(&self) -> &'static str {
         "layout_algo_forms"
     }
-    fn IntrinsicInlineSize(
-        &self,
-        control: &layout_base::internal::layout_box::LayoutBox,
-    ) -> foundation::LayoutUnit {
+    fn IntrinsicInlineSize(&self, control: &LayoutBox) -> foundation::LayoutUnit {
         ControlIntrinsicInlineSize(control)
     }
     fn IntrinsicBlockSize(
         &self,
-        control: &layout_base::internal::layout_box::LayoutBox,
+        control: &LayoutBox,
         children_have_geometry: bool,
     ) -> foundation::LayoutUnit {
         ControlIntrinsicBlockSize(control, children_have_geometry)
+    }
+}
+impl layout_base::internal::layout_object_factory_set::IInnerEditorLayout for FormLayoutEngine {
+    fn RemoveInnerEditorChild(&self, editor: &mut LayoutBlockFlow, child: &mut LayoutObject) {
+        RemoveInnerEditorChild(editor, child)
+    }
+    fn InnerEditorAllowsInlineChildren(&self, editor: &LayoutBlockFlow) -> bool {
+        InnerEditorAllowsInlineChildren(editor)
+    }
+    fn InnerEditorAddChild(
+        &self,
+        editor: &mut LayoutBlockFlow,
+        child: *mut LayoutObject,
+        before: *mut LayoutObject,
+    ) {
+        InnerEditorAddChild(editor, child, before)
+    }
+    fn InnerEditorStyleDidChange(
+        &self,
+        editor: &mut LayoutBlockFlow,
+        difference: StyleDifference,
+        old_style: *const ComputedStyle,
+        new_style: &ComputedStyle,
+        context: &StyleChangeContext,
+    ) {
+        InnerEditorStyleDidChange(editor, difference, old_style, new_style, context)
+    }
+}
+impl layout_base::internal::layout_object_factory_set::IFieldsetLayout for FormLayoutEngine {
+    fn FieldsetAddChild(
+        &self,
+        fieldset: &mut LayoutBlockFlow,
+        child: *mut LayoutObject,
+        before: *mut LayoutObject,
+    ) {
+        FieldsetAddChild(fieldset, child, before)
+    }
+    fn FieldsetInsertedIntoTree(&self, fieldset: &mut LayoutBlockFlow) {
+        FieldsetInsertedIntoTree(fieldset)
+    }
+    fn FieldsetUpdateAnonymousChildStyle(
+        &self,
+        fieldset: &LayoutBlockFlow,
+        child: *const LayoutObject,
+        builder: &mut ComputedStyleBuilder,
+    ) {
+        FieldsetUpdateAnonymousChildStyle(fieldset, child, builder)
+    }
+    fn FieldsetContentLayoutBox(&self, fieldset: &mut LayoutBlockFlow) -> *mut LayoutBox {
+        FieldsetContentLayoutBox(fieldset)
+    }
+    fn FieldsetScrollWidth(&self, fieldset: &LayoutBlockFlow) -> foundation::LayoutUnit {
+        FieldsetScrollWidth(fieldset)
+    }
+    fn FieldsetScrollHeight(&self, fieldset: &LayoutBlockFlow) -> foundation::LayoutUnit {
+        FieldsetScrollHeight(fieldset)
     }
 }

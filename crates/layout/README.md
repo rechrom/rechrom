@@ -449,26 +449,21 @@ old `layoutng_*` source-package names at the repository boundary.
   implemented by `grid_track_list_input.rs`; public value-type methods
   inline into package-qualified Grid sampling functions, and the shared
   `layout_input.rs` retains only the input schema and owner-module loader.
-  Grid layout data, baseline state, subgrid projection, and retained subtree
-  comparison are physically owned by
-  `layout_base/src/internal/grid_layout_data/layout_algo_grid_grid_layout_data.rs`; subtree-sized equality work
-  retains a Grid sampling frame. Grid item/candidate state and track/range/set
-  collections are physically owned by `grid_item_data.rs` and
-  `grid_track_collection_types.rs`; their non-inline computation remains
-  in the existing Grid provider modules while small accessors stay inlineable.
-  Grid-lanes grouping and the retained subtree cursor are colocated in
-  `grid_lanes_item_group.rs` and `grid_subtree.rs`.
+  `layout_algo_grid` owns the grid tree, subtree cursors, track and baseline
+  storage, item groups and gap aggregation. `grid_track_collection.rs` and
+  its `types` module live beside the sizing algorithms. The Grid Lanes
+  registry forwards opaque request and item pointers. Only the algorithms
+  interpret them. Constraint-space reuse checks pointer identity first and
+  delegates structural equality to the producer for distinct subtrees.
   Table constraint-space rows, sections, cells, and reuse admission are owned by
   `layout_base/src/internal/table_constraint_space_data/layout_algo_table_table_constraint_space_data.rs`; row-cell and
   section-row scans retain distinct table sampling frames. Collapsed-border
   state and column locations are colocated in `table_borders_types.rs`
   and `table_column_location.rs`; the border computation itself is the table
-  crate's `TableBordersAlgorithms` extension trait. Cell/column/row/section
-  records, the grouped-children record (with its Trace) and the typed
-  `TableNode` wrapper live in `table_layout_algorithm_types_interface.rs` and
-  `table_node_interface.rs`; their algorithm members (construction, iteration,
-  Encompass, `TableTypes::Create*`, `TableNode` border/column/size queries)
-  are extension traits in `layout_algo_table::algorithms`.
+  crate's `TableBordersAlgorithms` extension trait. The table algorithm owns
+  its cell, column, row, section and grouped-child records in
+  `layout_algo_table/src/table_layout_algorithm_types/data.rs`. `TableNode`
+  remains a shared input to sizing, flex and table layout.
   `shape-outside` contour, radius, inset, and reference-box validation is owned
   by `layout_base/src/internal/boundary/input/layout_invalidation_input/layout_algo_float_shape_style_projection.rs`; author-sized shape
   projection has a float-algorithm sampling frame rather than core input self time.
@@ -498,7 +493,7 @@ old `layoutng_*` source-package names at the repository boundary.
   tiny accessors inlineable while exclusion search and placement stay visible in
   float-qualified frames.
   Flex diagnostic line/item geometry is physically owned by
-  `layout_base/src/internal/devtools_flex_info/layout_algo_flex_devtools_flex_info.rs`; exporting diagnostic data
+  `layout_algo_flex/src/devtools_flex_info.rs`; exporting diagnostic data
   no longer makes flex-specific state appear as generic core ownership.
   SVG path commands, shape transforms, and textPath point validation are owned
   by `layout_base/src/internal/layout_node_metadata/layout_algo_svg_metadata_validation.rs`; ordinary element
@@ -529,7 +524,7 @@ old `layoutng_*` source-package names at the repository boundary.
   sizing keeps its package-qualified `layout_algo_replaced.NaturalSizingInfo`
   sampling entry.
   Multicol break-token state is physically owned by
-  `layout_base/src/internal/multicol_break_token_data/layout_algo_multicol_multicol_break_token_data.rs`, keeping retained
+  `layout_algo_multicol/src/multicol_break_token_data.rs`, keeping retained
   algorithm state adjacent to the code that creates and consumes it.
   Form-control classification, fixed-size policy, and HTML form-node metadata
   are physically owned by `layout_base/src/internal/form_control_types/layout_algo_forms_form_control_types.rs`,
@@ -606,9 +601,15 @@ old `layoutng_*` source-package names at the repository boundary.
   rank. The ordered vector stores only live values, including traced
   references. Container layout can insert margins or update overflow
   without a second geometry tree. The box builder transfers its column and
-  reading-flow buffers to the fragment. Table, grid, flex, math and custom
-  results share a single tagged field in the builder and LayoutResult's
-  rare data. Their public queries keep the same defaults for absent values.
+  reading-flow buffers to the fragment. The table root stores the column
+  count alongside its grid geometry. Simplified fragments share immutable
+  column, border and row-offset storage. Cell indices stay inline.
+  `BoxFragmentBuilder::SetAlgorithmData` takes one traced layout-heap edge.
+  Publication moves it into the result's rare data. The owning algorithm
+  reads the value through `LayoutResult::AlgorithmDataAs` and defines its
+  simplified-layout policy via `ILayoutAlgorithmData`. Grid retains its
+  tracks, Flex drops diagnostics, and custom data requires a full layout.
+  A new payload type needs no shared result variant or tracing switch.
   The fragment area owns the source-result lifetime handle and fragment-local
   revision policy, plus engine-neutral retained-paint boundary values such as
   fragment identity/geometry, sticky and scroll geometry, inline client
@@ -1073,9 +1074,20 @@ cannot silently leave the previous algorithm's sizing or reuse code installed.
 
 A host can replace individual instances on a registry before construction.
 For selective linking, start with `LayoutRegistry::default()` and call only
-the required package registrations from `layout::registry`. Each registration
-also installs the package's object virtuals. A replacement factory must
-preserve the concrete subtype expected by those virtuals.
+the required package registrations from `layout::registry`. Each family
+installs one object engine in `LayoutObjectFactorySet`. Its trait requires
+the constructor and the operations that depend on the concrete subtype.
+For example, replacing `objects.grid` replaces both constructors, child
+mutation, style changes and track queries together. The compiler checks
+that the methods are present. Implementations must still guarantee the
+concrete representation assumed by their downcasts.
+
+The construction scope binds a borrowed pointer to the immutable set when
+`LayoutObject` is created. The tree owns the registry through teardown.
+A resident object reads its own set during layout, later queries and
+destruction, including when another document has installed a nested scope.
+Anonymous block construction uses the parent’s set. The dispatch path
+borrows engine instances without cloning an `Arc` per node or virtual call.
 
 `CreateLayoutRegistry` installs `LayoutPaintEngine`. A selective registry
 starts without it. Geometry consumers read `Query().Output()` directly from
@@ -1110,9 +1122,10 @@ stack context, measures paragraph scaling and reuses eligible lines.
 Block reads the parallel break tokens from the shared context prefix.
 There is no Cargo edge from Block to Inline.
 
-| Slot | Contract | Read through |
-|---|---|---|
-| `LayoutObjectFactorySet::{inline_box, inline_text, inline_line_break, inline_word_break, block_ruby, insert_inline_text_child, update_inline_style, update_anonymous_text_combine_style, adjust_combined_text_style, is_text_fragment_selected, text_fragment_selection_facts, adjust_text_combine_bounding_box, recalc_text_combine_contents_ink_overflow}` | existing factory signatures | `LayoutObjectFactoryScope` (tree building) / pass |
+The same `InlineLayoutEngine` instance supplies `objects.inline` and
+`algorithms.inline`. Its `IInlineLayoutObjectEngine` constructs inline boxes,
+text, breaks and block ruby, and owns text-combine and selection behavior.
+Ink overflow borrows an `InlineCursor` for the duration of the call.
 
 `layout_algo_replaced::registration::Register` shares one `ReplacedLayoutEngine`
 between `algorithms.replaced` and `objects.replaced`. The first slot supplies
@@ -1133,8 +1146,7 @@ every table module. Table slots, all filled by
 |---|---|---|
 | `LayoutAlgorithmSet::table` | `ITableLayoutEngine` | `length_utils` borrows the borders and asks for inline size, Flex asks for caption size and Block passes the current builder to `FinalizeCell` |
 | `LayoutAlgorithmSet::{table_row, table_section}` | `Arc<BlockAlgorithm>` | active pass |
-| `LayoutObjectFactorySet::{table, insert_table_child}` | existing factory signatures | `LayoutObjectFactoryScope` |
-| `LayoutObjectFactorySet::table_virtuals` (`TableObjectVirtuals`, every field required) | existing virtual signatures, plus `inner_text_row_needs_newline: fn(&LayoutObject) -> bool` and `text_iterator_table_facts: fn(&LayoutObject) -> (bool, bool, bool)` (R7a) | the object's own `FactorySet()`: valid outside a layout pass (editing queries after layout) |
+| `LayoutObjectFactorySet::table` | `ITableLayoutObjectEngine` | The same table engine constructs table parts and handles child insertion, geometry, editing and focus queries |
 
 The grid, flex, block, out-of-flow, float, forms and list packages have no
 link-time coupling with base either (R7a). Members of
@@ -1146,15 +1158,18 @@ function. Slots base dispatches to:
 
 | slot | signature | filled by | read through |
 |---|---|---|---|
-| `LayoutObjectFactorySet::grid_virtuals` | `Option<GridObjectVirtuals>`: `add_child: fn(*mut LayoutObject, *mut LayoutObject, *mut LayoutObject)`, `remove_child: fn(*mut LayoutObject, *mut LayoutObject)`, `style_did_change: fn(*mut LayoutObject, StyleDifference, *const ComputedStyle, &ComputedStyle, &StyleChangeContext)`, `stitched_row_gap_index: StitchedRowGapIndex`, `adjust_anchor_containing_block: fn(&LayoutBox, *const GridLayoutData, &ComputedStyle, &LogicalRect, &LayoutBox) -> LogicalRect` | `layout_algo_grid::registration::Register` | the object's own factory set (`LayoutObject::FactorySet()`, its "vptr"; valid outside a pass) |
-| `LayoutObjectFactorySet::flex_stitched_row_gap_index` | `StitchedRowGapIndex = fn(*const LayoutObject, &PhysicalBoxFragment, usize, Option<usize>) -> usize` | `layout_algo_flex::registration::Register` | the object's factory set |
-| `LayoutObjectFactorySet::svg_root_children`, `svg_inline_text_scaled_font`, `svg_inline_text_scaling_factor` | existing factory signatures | `layout_algo_svg::registration::Register` | active `LayoutObjectFactoryScope`, else the object's factory set |
+| `objects.grid` | `IGridLayoutObjectEngine` | `layout_algo_grid` | Grid and anonymous grid creation, mutation, track sizes, gaps and anchors |
+| `objects.flex` | `IFlexLayoutObjectEngine` | `layout_algo_flex` | Flex and anonymous flex creation, stitched row gaps |
+| `objects.forms` | `IFormLayoutEngine` | `layout_algo_forms` | Intrinsic metrics, `IInnerEditorLayout` and `IFieldsetLayout` |
+| `objects.svg` | `ISvgLayoutEngine` | `layout_algo_svg` | `ISvgLayoutTree`, `ISvgResources`, geometry, text and resource queries. The engine retains the supplied native path factory. |
+| `objects.multicol` | `IColumnSpannerEngine` | `layout_algo_multicol` | Spanner invalidation on box style changes |
 | `LayoutObjectFactorySet::list` | `IListLayoutEngine::ListItemValue` | `layout_algo_list::registration::Register` | the object’s factory set, including editing after layout |
 | `BreakTokenAlgorithmData::total_row_gap_count_` | `TotalRowGapCountOverride = fn(*const BreakTokenAlgorithmData) -> u32` | the flex/grid data constructors (`NewWithTotalRowGapCount`) | the data value itself (a per-object vptr) |
 
-`LayoutEngine::new` runs `LayoutObjectFactorySet::validate_virtual_overrides`:
-a grid or flex factory requires its virtual overrides and the SVG factory its
-root-children and inline-text font overrides.
+`LayoutEngine::new` checks package performance ownership. Registering
+an engine with only a subset of its required overrides is a type error.
+The optional `grid_lanes` and `mathml` slots require both named and anonymous
+construction, and `custom` requires custom child construction as well.
 
 The public Layout/Paint writing mode is explicitly named
 `LayoutPaintWritingMode` at the foundation boundary. It intentionally differs

@@ -8,21 +8,14 @@ use foundation::{
 use layout_style::style::grid_area::{GridArea, GridSpan};
 use layout_style::style::grid_enums::GridTrackSizingDirection::{self, kForColumns, kForRows};
 
-use super::super::baseline_utils::BaselineGroup;
-use super::super::block_node::BlockNode;
-use super::super::constraint_space::AutoSizeBehavior;
-use super::super::grid_track_collection::{
+use layout_base::internal::baseline_utils::BaselineGroup;
+use layout_base::internal::block_node::BlockNode;
+use layout_base::internal::constraint_space::AutoSizeBehavior;
+use crate::grid_track_collection::{
     GridSizingTrackCollection, PropertyId, SetIterator,
     TrackSpanProperties,
 };
-use super::super::min_max_sizes::MinMaxSizes;
-
-// GridPlacementData and the non-inline GridItemData bodies are owned by
-// //src/layoutng_grid. Keep their signatures while translating this header.
-#[repr(C)]
-pub struct GridPlacementData {
-    _opaque: [u8; 0],
-}
+use layout_base::internal::min_max_sizes::MinMaxSizes;
 
 // cpp: layoutng/internal/grid_item.h:20-20
 #[repr(i32)]
@@ -655,5 +648,23 @@ impl GridItems {
     }
     pub fn Trace(&self, visitor: &mut Visitor) {
         visitor.Trace(&self.item_data_);
+    }
+}
+
+impl foundation::Traceable for GridItemData {
+    fn Trace(&self, visitor: &mut Visitor<'_>) {
+        Self::Trace(self, visitor);
+    }
+}
+
+impl foundation::Traceable for GridItemDataVirtualItemContributions {
+    fn Trace(&self, visitor: &mut Visitor<'_>) {
+        Self::Trace(self, visitor);
+    }
+}
+
+impl foundation::Traceable for GridItems {
+    fn Trace(&self, visitor: &mut Visitor<'_>) {
+        Self::Trace(self, visitor);
     }
 }

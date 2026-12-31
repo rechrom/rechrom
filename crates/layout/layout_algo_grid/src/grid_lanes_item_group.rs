@@ -5,8 +5,8 @@ use std::hash::{Hash, Hasher};
 use foundation::{HashInts, HeapHashMap, HeapVector, MakeGarbageCollected, Member, Visitor};
 use layout_style::style::grid_area::GridSpan;
 
-use super::super::baseline_utils::BaselineGroup;
-use super::super::grid_item::{
+use layout_base::internal::baseline_utils::BaselineGroup;
+use crate::grid_item::{
     GridItemDataVector, GridItemDataVirtualItemContributions, GridItems,
 };
 
@@ -157,5 +157,17 @@ impl VirtualItems {
     pub fn Trace(&self, visitor: &mut Visitor) {
         visitor.Trace(&self.items);
         visitor.Trace(&self.item_groups);
+    }
+}
+
+impl foundation::Traceable for GridLanesItemGroup {
+    fn Trace(&self, visitor: &mut Visitor<'_>) {
+        Self::Trace(self, visitor);
+    }
+}
+
+impl foundation::Traceable for VirtualItems {
+    fn Trace(&self, visitor: &mut Visitor<'_>) {
+        Self::Trace(self, visitor);
     }
 }

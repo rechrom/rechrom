@@ -9,6 +9,9 @@ use crate::{
 };
 use foundation::{kIndefiniteSize, HeapVector, LayoutUnit, Member, To, Traceable, Vector, Visitor};
 use style_values::{EBorderCollapse};
+use crate::table_layout_algorithm_types::{
+    CellBlockConstraints, Columns, Rows, Sections, TableGroupedChildren,
+};
 use layout_base::{
     block_break_token::BlockBreakToken,
     box_fragment_builder::BoxFragmentBuilder,
@@ -33,9 +36,6 @@ use layout_base::{
         table_column_location::TableColumnLocation,
         table_constraint_space_data::{self, TableConstraintSpaceData},
         table_fragment_data::{TableColumnGeometries, TableColumnGeometry},
-        table_layout_algorithm_types::{
-            CellBlockConstraints, Columns, Rows, Sections, TableGroupedChildren,
-        },
         table_node::TableNode,
     },
     layout_result::{EStatus, LayoutResult},

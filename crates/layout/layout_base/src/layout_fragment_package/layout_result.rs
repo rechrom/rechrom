@@ -1,3 +1,4 @@
+use crate::algorithm_data::LayoutAlgorithmData;
 // LayoutResult is still being translated. This module starts with the exact
 // status and packed-bit representation used by the source.
 use std::cell::{Cell, UnsafeCell};
@@ -5,16 +6,13 @@ use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::Arc;
 
-use foundation::{kIndefiniteSize, DynamicTo, GCedHeapHashSet, GCedHeapVector, HeapVector, LayoutUnit, MakeGarbageCollected, MarginStrut, Member, ScopedRefPtr, To, Traceable, Visitor, WeakMember};
+use foundation::{kIndefiniteSize, DynamicTo, GCedHeapHashSet, GCedHeapVector, HeapVector, LayoutUnit, MakeGarbageCollected, MarginStrut, Member, To, Traceable, Visitor, WeakMember};
 use style_values::{EBreakBetween};
 use crate::internal::break_appeal::BreakAppeal;
 use crate::internal::column_spanner_path::ColumnSpannerPath;
 use crate::internal::constraint_space::ConstraintSpace;
-use crate::internal::custom_layout_payload::SerializedScriptValue;
-use crate::internal::devtools_flex_info::DevtoolsFlexInfo;
 use crate::internal::early_break::EarlyBreak;
 use crate::internal::exclusions::exclusion_space::ExclusionSpace;
-use crate::internal::grid_layout_data::GridLayoutData;
 use crate::internal::anchor_map::DisplayLockElementSet;
 use crate::internal::layout_object::LayoutObject;
 use crate::internal::non_overflowing_scroll_range::NonOverflowingScrollRange;
@@ -224,37 +222,6 @@ impl LayoutResultRareFlags {
     }
 }
 
-// The box algorithm hands its own result to LayoutResult exactly once.
-// These payloads belong to different formatting contexts. Keep general
-// fragmentation, exclusion and line metrics independent of that choice.
-#[derive(Clone, Default)]
-pub(super) enum LayoutAlgorithmData {
-    #[default]
-    None,
-    Table { column_count: u32 },
-    Grid(Member<GridLayoutData>),
-    Flex(Member<DevtoolsFlexInfo>),
-    Math { italic_correction: LayoutUnit },
-    Custom(ScopedRefPtr<SerializedScriptValue>),
-}
-
-impl LayoutAlgorithmData {
-    pub(super) fn grid_data(&self) -> *const GridLayoutData {
-        match self {
-            Self::Grid(data) => data.Get(),
-            _ => std::ptr::null(),
-        }
-    }
-
-    fn trace(&self, visitor: &mut Visitor) {
-        match self {
-            Self::Grid(data) => visitor.Trace(data),
-            Self::Flex(data) => visitor.Trace(data),
-            Self::None | Self::Table { .. } | Self::Math { .. } | Self::Custom(_) => {}
-        }
-    }
-}
-
 // The C++ rare-data object is GC-allocated only when a field needs it.
 // cpp: layoutng_fragment_tree/layout_result.h:608-609
 // cpp: layoutng_fragment_tree/layout_result.h:717-763
@@ -288,7 +255,7 @@ impl Default for LayoutResultRareData {
     // cpp: layoutng_fragment_tree/layout_result.cc:289-291
     fn default() -> Self {
         Self {
-            algorithm: LayoutAlgorithmData::None,
+            algorithm: LayoutAlgorithmData::default(),
             early_break: Member::default(),
             column_spanner_path: Member::default(),
             end_margin_strut: MarginStrut::default(),
@@ -371,7 +338,7 @@ impl LayoutResultRareData {
         visitor.Trace(&self.early_break);
         visitor.Trace(&self.non_overflowing_scroll_ranges);
         visitor.Trace(&self.column_spanner_path);
-        self.algorithm.trace(visitor);
+        visitor.Trace(&self.algorithm);
         visitor.Trace(&self.exclusion_space);
         visitor.Trace(&self.line_clamp_after_layout_object);
         visitor.Trace(&self.display_locks_affected_by_anchors);
@@ -585,7 +552,7 @@ impl LayoutResult {
         );
         result.bitfields_.set(bits);
         result.intrinsic_block_size_ = builder.intrinsic_block_size_;
-        if !matches!(builder.algorithm_data_, LayoutAlgorithmData::None) {
+        if !builder.algorithm_data_.IsEmpty() {
             result.EnsureRareData().algorithm = std::mem::take(&mut builder.algorithm_data_);
         }
         if builder.annotation_overflow_ != LayoutUnit::default() {
@@ -806,7 +773,6 @@ impl LayoutResult {
             .CheckSameForSimplifiedLayout(other.GetExclusionSpace());
         debug_assert_eq!(self.EndMarginStrut(), other.EndMarginStrut());
         debug_assert_eq!(self.MinimalSpaceShortage(), other.MinimalSpaceShortage());
-        debug_assert_eq!(self.TableColumnCount(), other.TableColumnCount());
         debug_assert_eq!(self.HasForcedBreak(), other.HasForcedBreak());
         debug_assert_eq!(self.IsSelfCollapsing(), other.IsSelfCollapsing());
         debug_assert_eq!(self.IsPushedByFloats(), other.IsPushedByFloats());
@@ -818,7 +784,10 @@ impl LayoutResult {
             self.SubtreeModifiedMarginStrut(),
             other.SubtreeModifiedMarginStrut()
         );
-        debug_assert_eq!(self.CustomLayoutData(), other.CustomLayoutData());
+        debug_assert_eq!(
+            self.AlgorithmData().simplified_layout_identity(),
+            other.AlgorithmData().simplified_layout_identity()
+        );
         debug_assert_eq!(self.InitialBreakBefore(), other.InitialBreakBefore());
         debug_assert_eq!(self.FinalBreakAfter(), other.FinalBreakAfter());
         debug_assert_eq!(
@@ -1130,41 +1099,17 @@ impl LayoutResult {
         .expect("stored break appeal must be valid")
     }
 
-    fn algorithm_data(&self) -> &LayoutAlgorithmData {
-        self.rare().map_or(&LayoutAlgorithmData::None, |rare| &rare.algorithm)
+    pub fn AlgorithmData(&self) -> LayoutAlgorithmData {
+        self.rare().map_or_else(LayoutAlgorithmData::default, |rare| rare.algorithm)
     }
 
-    // cpp: layoutng_fragment_tree/layout_result.h:390-408
-    pub fn CustomLayoutData(&self) -> *mut SerializedScriptValue {
-        match self.algorithm_data() {
-            LayoutAlgorithmData::Custom(data) => data.get() as *mut SerializedScriptValue,
-            _ => std::ptr::null_mut(),
-        }
+    pub fn AlgorithmDataAs<T: crate::algorithm_data::ILayoutAlgorithmData>(&self) -> Option<&T> {
+        // The rare-data cell traces the edge for the lifetime of this result.
+        unsafe { self.rare()?.algorithm.Get::<T>() }
     }
 
-    pub fn TableColumnCount(&self) -> u32 {
-        match self.algorithm_data() {
-            LayoutAlgorithmData::Table { column_count } => *column_count,
-            _ => 0,
-        }
-    }
-
-    pub fn GetGridLayoutData(&self) -> *const GridLayoutData {
-        self.algorithm_data().grid_data()
-    }
-
-    pub fn FlexLayoutData(&self) -> *const DevtoolsFlexInfo {
-        match self.algorithm_data() {
-            LayoutAlgorithmData::Flex(data) => data.Get(),
-            _ => std::ptr::null(),
-        }
-    }
-
-    pub fn MathItalicCorrection(&self) -> LayoutUnit {
-        match self.algorithm_data() {
-            LayoutAlgorithmData::Math { italic_correction } => *italic_correction,
-            _ => LayoutUnit::default(),
-        }
+    pub fn SimplifiedLayoutReuse(&self) -> crate::algorithm_data::SimplifiedLayoutReuse {
+        self.AlgorithmData().SimplifiedLayoutReuse()
     }
 
     // cpp: layoutng_fragment_tree/layout_result.h:410-420

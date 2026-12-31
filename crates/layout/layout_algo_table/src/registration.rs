@@ -7,6 +7,8 @@ use crate::{
 };
 use foundation::LayoutUnit;
 use foundation::MakeGarbageCollected;
+#[cfg(test)]
+use layout_base::internal::layout_object_factory_set::LayoutObjectFactorySet;
 use layout_base::internal::{
     algorithm_entry::{LayoutAlgorithmImplementation, MeasureAlgorithm, RunAlgorithm},
     layout_algorithm_set::{
@@ -15,8 +17,7 @@ use layout_base::internal::{
     min_max_sizes::MinMaxSizesResult,
 };
 use layout_base::internal::{
-    layout_object::LayoutObject,
-    layout_object_factory_set::{LayoutObjectCreation, LayoutObjectFactorySet},
+    layout_object::LayoutObject, layout_object_factory_set::LayoutObjectCreation,
 };
 use layout_base::layout_result::LayoutResult;
 use layout_base::{
@@ -28,43 +29,51 @@ use layout_base::{
 };
 use layout_geometry::geometry::box_strut::BoxStrut;
 use layout_style::style::computed_style::ComputedStyle;
+use std::sync::Arc;
 use style_values::EDisplay;
 // cpp: layoutng_table/assembly.cc:22-44
-fn CreateTableObject(
-    creation: &LayoutObjectCreation<'_>,
-    style: &ComputedStyle,
-) -> *mut LayoutObject {
-    let element = creation.node;
-    match style.Display() {
-        EDisplay::kTable | EDisplay::kInlineTable => {
-            MakeGarbageCollected(LayoutTable::new(element)).cast()
+impl layout_base::internal::layout_object_factory_set::ILayoutObjectFactory for TableLayoutEngine {
+    fn Create(
+        &self,
+        creation: &LayoutObjectCreation<'_>,
+        style: &ComputedStyle,
+    ) -> *mut LayoutObject {
+        let element = creation.node;
+        match style.Display() {
+            EDisplay::kTable | EDisplay::kInlineTable => {
+                MakeGarbageCollected(LayoutTable::new(element)).cast()
+            }
+            EDisplay::kTableRowGroup
+            | EDisplay::kTableHeaderGroup
+            | EDisplay::kTableFooterGroup => {
+                MakeGarbageCollected(LayoutTableSection::new(element)).cast()
+            }
+            EDisplay::kTableRow => MakeGarbageCollected(LayoutTableRow::new(element)).cast(),
+            EDisplay::kTableColumnGroup | EDisplay::kTableColumn => {
+                MakeGarbageCollected(LayoutTableColumn::new(element)).cast()
+            }
+            EDisplay::kTableCell => MakeGarbageCollected(LayoutTableCell::new(element)).cast(),
+            EDisplay::kTableCaption => {
+                MakeGarbageCollected(LayoutTableCaption::new(element)).cast()
+            }
+            other => panic!("CreateTableObject is unreachable for {other:?}"),
         }
-        EDisplay::kTableRowGroup | EDisplay::kTableHeaderGroup | EDisplay::kTableFooterGroup => {
-            MakeGarbageCollected(LayoutTableSection::new(element)).cast()
-        }
-        EDisplay::kTableRow => MakeGarbageCollected(LayoutTableRow::new(element)).cast(),
-        EDisplay::kTableColumnGroup | EDisplay::kTableColumn => {
-            MakeGarbageCollected(LayoutTableColumn::new(element)).cast()
-        }
-        EDisplay::kTableCell => MakeGarbageCollected(LayoutTableCell::new(element)).cast(),
-        EDisplay::kTableCaption => MakeGarbageCollected(LayoutTableCaption::new(element)).cast(),
-        other => panic!("CreateTableObject is unreachable for {other:?}"),
     }
 }
 // Object-only registration is restricted to the object-construction oracle.
 // Production registers the source algorithms and objects together.
 // cpp: layoutng_table/assembly.cc:62-63
+#[cfg(test)]
 pub(crate) fn RegisterTableObjects(objects: &mut LayoutObjectFactorySet) {
-    objects.table = Some(std::sync::Arc::new(CreateTableObject));
-    objects.insert_table_child = Some(crate::table_tree_insertion::InsertTableChild);
-    objects.table_virtuals = Some(crate::table_object_virtuals::Virtuals());
+    objects.table = Some(Arc::new(TableLayoutEngine));
 }
 
 // cpp: layoutng_table/assembly.h:3-3
 // cpp: layoutng_table/assembly.cc:61-72
 pub fn Register(registry: &mut LayoutRegistry) {
-    RegisterTableObjects(&mut registry.objects);
-    registry.algorithms.table = Some(std::sync::Arc::new(TableLayoutEngine));
+    let table = Arc::new(TableLayoutEngine);
+    registry.objects.table = Some(table.clone());
+    registry.algorithms.table = Some(table);
     registry.algorithms.table_row = Some(LayoutAlgorithmEntryFor::<
         crate::table_row_layout_algorithm::TableRowLayoutAlgorithm,
     >("layout_algo_table"));

@@ -344,25 +344,13 @@ impl LayoutText {
     }
     pub fn ScaledFont(&self) -> &Font {
         if self.RuntimeClass() == super::super::layout_object::LayoutObjectClass::SvgInlineText {
-            let objects = super::super::layout_pass_scope::LayoutObjectFactoryScope::Objects();
-            let scaled = unsafe { objects.as_ref() }
-                .and_then(|objects| objects.svg_inline_text_scaled_font)
-                .or_else(|| unsafe { self.FactorySet().as_ref() }?.svg_inline_text_scaled_font)
-                .expect("SVG inline text scaled font is not installed");
-            let object = self as *const LayoutText as *const LayoutObject;
-            return unsafe { &*scaled(&*object) };
+            return unsafe { &*self.RequireSvgLayout().SvgInlineTextScaledFont(self) };
         }
         unsafe { &*self.StyleRef().GetFont() }
     }
     pub fn SvgScalingFactor(&self) -> f32 {
         if self.RuntimeClass() == super::super::layout_object::LayoutObjectClass::SvgInlineText {
-            let objects = super::super::layout_pass_scope::LayoutObjectFactoryScope::Objects();
-            let factor = unsafe { objects.as_ref() }
-                .and_then(|objects| objects.svg_inline_text_scaling_factor)
-                .or_else(|| unsafe { self.FactorySet().as_ref() }?.svg_inline_text_scaling_factor)
-                .expect("SVG inline text scaling factor is not installed");
-            let object = self as *const LayoutText as *const LayoutObject;
-            return factor(unsafe { &*object });
+            return self.RequireSvgLayout().SvgInlineTextScalingFactor(self);
         }
         1.0
     }

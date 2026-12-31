@@ -3,7 +3,7 @@
 use std::ops::{Deref, DerefMut};
 
 use foundation::{DynamicTo, LogicalToPhysical, Traceable, Visitor, WtfSizeT};
-use layout_base::internal::devtools_flex_info::DevtoolsFlexInfo;
+use crate::devtools_flex_info::DevtoolsFlexInfo;
 use layout_base::internal::fragmentation_utils::FindPreviousBreakToken;
 use layout_base::internal::gap::gap_geometry::GapGeometry;
 use layout_base::internal::layout_block::LayoutBlock;
@@ -61,7 +61,9 @@ impl LayoutFlexibleBox {
     pub fn FlexLayoutData(&self) -> *const DevtoolsFlexInfo {
         let fragment_count = self.PhysicalFragmentCount();
         debug_assert!(fragment_count >= 1);
-        unsafe { &*self.GetLayoutResult(0) }.FlexLayoutData()
+        unsafe { &*self.GetLayoutResult(0) }
+            .AlgorithmDataAs::<DevtoolsFlexInfo>()
+            .map_or(std::ptr::null(), std::ptr::from_ref)
     }
 
     // cpp: layoutng_flex/layout_flexible_box.cc:100-146

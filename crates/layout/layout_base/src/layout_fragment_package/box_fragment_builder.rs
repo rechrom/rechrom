@@ -1,13 +1,12 @@
+use crate::algorithm_data::LayoutAlgorithmData;
 use std::ops::{Deref, DerefMut};
 
-use foundation::{kIndefiniteSize, AtomicString, DynamicTo, HeapVector, LayoutUnit, MakeGarbageCollected, MarginStrut, Member, PhysicalToLogical, RuntimeEnabledFeatures, ScopedRefPtr, To, ToLineWritingMode, WritingDirectionMode, WritingMode};
+use foundation::{kIndefiniteSize, AtomicString, DynamicTo, HeapVector, LayoutUnit, MakeGarbageCollected, MarginStrut, Member, PhysicalToLogical, RuntimeEnabledFeatures, To, ToLineWritingMode, WritingDirectionMode, WritingMode};
 use style_values::{EBoxDecorationBreak, EBreakBetween, EPosition, ETextBoxTrim};
 use crate::internal::block_node::BlockNode;
 use crate::internal::break_appeal::{kBreakAppealPerfect, BreakAppeal};
 use crate::internal::column_spanner_path::ColumnSpannerPath;
 use crate::internal::constraint_space::ConstraintSpace;
-use crate::internal::custom_layout_payload::SerializedScriptValue;
-use crate::internal::devtools_flex_info::DevtoolsFlexInfo;
 use crate::internal::disable_layout_side_effects_scope::DisableLayoutSideEffectsScope;
 use crate::internal::early_break::EarlyBreak;
 use crate::internal::fragmentation_utils::{
@@ -16,7 +15,6 @@ use crate::internal::fragmentation_utils::{
 };
 use crate::internal::frame_set_layout_data::FrameSetLayoutData;
 use crate::internal::gap::gap_geometry::GapGeometry;
-use crate::internal::grid_layout_data::GridLayoutData;
 use crate::internal::inline_item_text_index::InlineItemTextIndex;
 use crate::internal::inline_node::InlineNode;
 use crate::internal::layout_input_node::LayoutInputNode;
@@ -28,10 +26,7 @@ use crate::internal::length_utils::ComputeMarginsForInlineSize;
 use crate::internal::mathml_paint_info::MathMLPaintInfo;
 use crate::internal::oof_positioned_node::{LogicalOofNodeForFragmentation, OofInlineContainer};
 use crate::internal::relative_utils::ComputeRelativeOffsetForBoxFragment;
-use crate::internal::table_borders::TableBorders;
-use crate::internal::table_fragment_data::{
-    CollapsedTableBordersGeometry, TableColumnGeometries,
-};
+use crate::internal::table_fragment_data::{TableFragmentData, TableGridGeometry};
 use layout_geometry::geometry::box_sides::{LineLogicalBoxSides, LogicalBoxSides};
 use layout_geometry::geometry::box_strut::BoxStrut;
 use layout_geometry::geometry::fragment_geometry::FragmentGeometry;
@@ -46,7 +41,7 @@ use crate::break_token::BreakToken;
 use crate::break_token_algorithm_data::BreakTokenAlgorithmData;
 use crate::fragment_builder::FragmentBuilder;
 use crate::inline_break_token::{InlineBreakToken, InlineBreakTokenFlag};
-use crate::layout_result::{EStatus, LayoutAlgorithmData, LayoutResult};
+use crate::layout_result::{EStatus, LayoutResult};
 use crate::logical_box_fragment::LogicalBoxFragment;
 use crate::logical_fragment::LogicalFragment;
 use crate::logical_fragment_link::LogicalFragmentLink;
@@ -108,13 +103,7 @@ pub struct BoxFragmentBuilder {
     pub(crate) last_baseline_: Option<LayoutUnit>,
     pub(super) algorithm_data_: LayoutAlgorithmData,
     pub(crate) gap_geometry_: *const GapGeometry,
-    pub(crate) table_grid_rect_: Option<LogicalRect>,
-    pub(crate) table_column_geometries_: TableColumnGeometries,
-    pub(crate) table_collapsed_borders_: *const TableBorders,
-    pub(crate) table_collapsed_borders_geometry_: Option<Box<CollapsedTableBordersGeometry>>,
-    pub(crate) table_cell_column_index_: Option<u32>,
-    pub(crate) table_section_start_row_index_: u32,
-    pub(crate) table_section_row_offsets_: Vec<LayoutUnit>,
+    pub(crate) table_geometry_: Option<TableFragmentData>,
     pub column_spanner_path_: *const ColumnSpannerPath,
     pub(crate) break_token_data_: *mut BreakTokenAlgorithmData,
     pub(crate) frame_set_layout_data_: Option<Box<FrameSetLayoutData>>,
@@ -302,15 +291,9 @@ impl BoxFragmentBuilder {
             page_name_: AtomicString::default(),
             first_baseline_: None,
             last_baseline_: None,
-            algorithm_data_: LayoutAlgorithmData::None,
+            algorithm_data_: LayoutAlgorithmData::default(),
             gap_geometry_: std::ptr::null(),
-            table_grid_rect_: None,
-            table_column_geometries_: TableColumnGeometries::default(),
-            table_collapsed_borders_: std::ptr::null(),
-            table_collapsed_borders_geometry_: None,
-            table_cell_column_index_: None,
-            table_section_start_row_index_: 0,
-            table_section_row_offsets_: Vec::new(),
+            table_geometry_: None,
             column_spanner_path_: std::ptr::null(),
             break_token_data_: std::ptr::null_mut(),
             frame_set_layout_data_: None,
@@ -812,22 +795,12 @@ impl BoxFragmentBuilder {
         self.sides_to_include_ = LineLogicalBoxSides::from_logical(sides, self.Direction());
     }
 
-    fn set_algorithm_data(&mut self, data: LayoutAlgorithmData) {
-        assert!(
-            matches!(self.algorithm_data_, LayoutAlgorithmData::None)
-                || matches!(data, LayoutAlgorithmData::None)
-                || std::mem::discriminant(&self.algorithm_data_) == std::mem::discriminant(&data),
-            "one box fragment cannot have two layout algorithms"
-        );
-        self.algorithm_data_ = data;
+    pub fn SetAlgorithmData(&mut self, data: LayoutAlgorithmData) {
+        self.algorithm_data_.replace(data);
     }
 
-    pub fn SetCustomLayoutData(&mut self, data: ScopedRefPtr<SerializedScriptValue>) {
-        self.set_algorithm_data(if data.get().is_null() {
-            LayoutAlgorithmData::None
-        } else {
-            LayoutAlgorithmData::Custom(data)
-        });
+    pub fn AlgorithmData(&self) -> LayoutAlgorithmData {
+        self.algorithm_data_
     }
 
     pub fn SetFirstBaseline(&mut self, baseline: LayoutUnit) {
@@ -869,56 +842,30 @@ impl BoxFragmentBuilder {
         self.gap_geometry_
     }
 
-    pub fn SetTableGridRect(&mut self, rect: LogicalRect) {
-        self.table_grid_rect_ = Some(rect);
-    }
-
-    pub fn SetTableColumnGeometries(&mut self, geometries: TableColumnGeometries) {
-        self.table_column_geometries_ = geometries;
-    }
-
-    pub fn SetTableCollapsedBorders(&mut self, borders: &TableBorders) {
-        self.table_collapsed_borders_ = borders;
-    }
-
-    pub fn SetTableCollapsedBordersGeometry(
-        &mut self,
-        geometry: Box<CollapsedTableBordersGeometry>,
-    ) {
-        self.table_collapsed_borders_geometry_ = Some(geometry);
-    }
-
-    pub fn SetTableColumnCount(&mut self, count: u32) {
-        self.set_algorithm_data(LayoutAlgorithmData::Table { column_count: count });
+    pub fn SetTableGridGeometry(&mut self, grid: TableGridGeometry) {
+        self.table_geometry_ = Some(TableFragmentData::Grid(std::rc::Rc::new(grid)));
     }
 
     pub fn SetTableCellColumnIndex(&mut self, index: u32) {
-        self.table_cell_column_index_ = Some(index);
+        self.table_geometry_ = Some(TableFragmentData::Cell(index));
     }
 
     pub fn SetTableSectionCollapsedBordersGeometry(
         &mut self,
-        start_row_index: u32,
-        row_offsets: Vec<LayoutUnit>,
+        start: u32,
+        offsets: Vec<LayoutUnit>,
     ) {
-        self.table_section_start_row_index_ = start_row_index;
-        self.table_section_row_offsets_ = row_offsets;
-    }
-
-    pub fn SetGridLayoutData(&mut self, data: *const GridLayoutData) {
-        self.set_algorithm_data(if data.is_null() {
-            LayoutAlgorithmData::None
-        } else {
-            LayoutAlgorithmData::Grid(Member::from_ptr(data.cast_mut()))
+        self.table_geometry_ = (!offsets.is_empty()).then(|| TableFragmentData::Section {
+            start,
+            offsets: std::rc::Rc::new(offsets),
         });
     }
 
-    pub fn SetFlexLayoutData(&mut self, data: *const DevtoolsFlexInfo) {
-        self.set_algorithm_data(if data.is_null() {
-            LayoutAlgorithmData::None
-        } else {
-            LayoutAlgorithmData::Flex(Member::from_ptr(data.cast_mut()))
-        });
+    pub fn ReuseTableGeometry(&mut self, fragment: &crate::physical_box_fragment::PhysicalBoxFragment) {
+        self.table_geometry_ = fragment.TableGeometry().cloned();
+        if fragment.IsTable() {
+            self.SetHasCollapsedBorders(fragment.HasCollapsedBorders());
+        }
     }
 
     pub fn TransferFrameSetLayoutData(&mut self, data: Box<FrameSetLayoutData>) {
@@ -927,19 +874,6 @@ impl BoxFragmentBuilder {
 
     pub fn SetReadingFlowNodes(&mut self, nodes: HeapVector<dom_node::Node>) {
         self.reading_flow_nodes_ = nodes;
-    }
-
-    pub fn GetGridLayoutData(&self) -> *const GridLayoutData {
-        self.algorithm_data_.grid_data()
-    }
-
-    // cpp: layoutng_fragment_tree/box_fragment_builder.h:753-755
-    pub fn SetMathItalicCorrection(&mut self, italic_correction: LayoutUnit) {
-        self.set_algorithm_data(if italic_correction == LayoutUnit::default() {
-            LayoutAlgorithmData::None
-        } else {
-            LayoutAlgorithmData::Math { italic_correction }
-        });
     }
 
     // cpp: layoutng_fragment_tree/box_fragment_builder.h:615-629

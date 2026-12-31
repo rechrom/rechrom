@@ -1,9 +1,7 @@
 use font_engine::description::FontBaseline;
 use foundation::LayoutUnit;
-use layout_base::internal::grid_item::GridItemData;
-use layout_base::internal::grid_track_collection::{
-    GridLayoutTrackCollection, GridTrackBaselines,
-};
+use crate::grid_item::GridItemData;
+use crate::grid_track_collection::{GridLayoutTrackCollection, GridTrackBaselines};
 use layout_base::logical_box_fragment::LogicalBoxFragment;
 use layout_style::style::grid_area::GridArea;
 use layout_style::style::grid_enums::GridTrackSizingDirection::kForRows;

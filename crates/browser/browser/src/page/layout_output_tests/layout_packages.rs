@@ -2,7 +2,7 @@
 use super::*;
 use layout::registry::{
     ComputedStyle, ILayoutAlgorithmEngine, ILayoutObjectFactory, LayoutObject,
-    LayoutObjectCreation, LayoutObjectFactory, LayoutResult, MinMaxSizesResult,
+    LayoutObjectCreation, LayoutResult, MinMaxSizesResult,
 };
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
@@ -10,17 +10,17 @@ use std::sync::{
 };
 
 /// The same decorator accepts either slot without knowing the node type.
-struct PackageProbe<A: ?Sized> {
+struct PackageProbe<A: ?Sized, F: ?Sized> {
     algorithm: Arc<A>,
-    factory: LayoutObjectFactory,
+    factory: Arc<F>,
     creates: AtomicUsize,
     measures: AtomicUsize,
     layouts: AtomicUsize,
     mappings: AtomicUsize,
 }
 
-impl<A: ?Sized> PackageProbe<A> {
-    fn new(algorithm: Arc<A>, factory: LayoutObjectFactory) -> Self {
+impl<A: ?Sized, F: ?Sized> PackageProbe<A, F> {
+    fn new(algorithm: Arc<A>, factory: Arc<F>) -> Self {
         Self {
             algorithm,
             factory,
@@ -32,7 +32,9 @@ impl<A: ?Sized> PackageProbe<A> {
     }
 }
 
-impl<A: ?Sized + Send + Sync> ILayoutObjectFactory for PackageProbe<A> {
+impl<A: ?Sized + Send + Sync, F: ?Sized + ILayoutObjectFactory> ILayoutObjectFactory
+    for PackageProbe<A, F>
+{
     fn Create(
         &self,
         creation: &LayoutObjectCreation<'_>,
@@ -43,8 +45,8 @@ impl<A: ?Sized + Send + Sync> ILayoutObjectFactory for PackageProbe<A> {
     }
 }
 
-impl<L, M, A: ?Sized + ILayoutAlgorithmEngine<L, M>> ILayoutAlgorithmEngine<L, M>
-    for PackageProbe<A>
+impl<L, M, A: ?Sized + ILayoutAlgorithmEngine<L, M>, F: ?Sized + Send + Sync>
+    ILayoutAlgorithmEngine<L, M> for PackageProbe<A, F>
 {
     fn PerformanceOwner(&self) -> &'static str {
         self.algorithm.PerformanceOwner()
@@ -62,8 +64,86 @@ impl<L, M, A: ?Sized + ILayoutAlgorithmEngine<L, M>> ILayoutAlgorithmEngine<L, M
     }
 }
 
+type FlexProbe =
+    PackageProbe<layout::registry::BlockAlgorithm, dyn layout::registry::IFlexLayoutObjectEngine>;
+impl layout::registry::IAnonymousLayoutBlockFactory for FlexProbe {
+    fn CreateAnonymous(&self) -> *mut layout::registry::LayoutBlock {
+        self.factory.CreateAnonymous()
+    }
+}
+impl layout::registry::IFlexLayoutObjectEngine for FlexProbe {
+    fn StitchedRowGapIndex(
+        &self,
+        object: *const LayoutObject,
+        fragment: &layout::registry::PhysicalBoxFragment,
+        gap: usize,
+        line: Option<usize>,
+    ) -> usize {
+        self.factory
+            .StitchedRowGapIndex(object, fragment, gap, line)
+    }
+}
 #[cfg(feature = "inline_layout")]
-impl layout::registry::IInlineFormattingEngine for PackageProbe<layout::registry::InlineAlgorithm> {
+type InlineProbe = PackageProbe<
+    layout::registry::InlineAlgorithm,
+    dyn layout::registry::IInlineLayoutObjectEngine,
+>;
+#[cfg(feature = "inline_layout")]
+impl layout::registry::IInlineLayoutObjectEngine for InlineProbe {
+    fn InsertInlineTextChild(
+        &self,
+        parent: &mut LayoutObject,
+        child: &mut LayoutObject,
+        before: *mut LayoutObject,
+    ) -> bool {
+        self.factory.InsertInlineTextChild(parent, child, before)
+    }
+    fn UpdateInlineStyle(
+        &self,
+        block: &mut layout::registry::LayoutBlockFlow,
+        old_style: *const layout::registry::ComputedStyle,
+        new_style: &layout::registry::ComputedStyle,
+    ) {
+        self.factory.UpdateInlineStyle(block, old_style, new_style)
+    }
+    fn UpdateAnonymousTextCombineStyle(
+        &self,
+        child: &mut LayoutObject,
+        builder: &mut layout::registry::ComputedStyleBuilder,
+    ) {
+        self.factory.UpdateAnonymousTextCombineStyle(child, builder)
+    }
+    fn AdjustCombinedTextStyle(&self, builder: &mut layout::registry::ComputedStyleBuilder) {
+        self.factory.AdjustCombinedTextStyle(builder)
+    }
+    fn IsTextFragmentSelected(&self, text: &layout::registry::LayoutText) -> bool {
+        self.factory.IsTextFragmentSelected(text)
+    }
+    fn TextFragmentSelectionFacts(
+        &self,
+        text: &layout::registry::LayoutText,
+    ) -> layout::registry::TextFragmentSelectionFacts {
+        self.factory.TextFragmentSelectionFacts(text)
+    }
+    fn AdjustTextCombineBoundingBox(
+        &self,
+        object: &LayoutObject,
+        rect: &foundation::PhysicalRect,
+    ) -> foundation::PhysicalRect {
+        self.factory.AdjustTextCombineBoundingBox(object, rect)
+    }
+    fn RecalcTextCombineContentsInkOverflow(
+        &self,
+        object: &LayoutObject,
+        cursor: &layout::registry::InlineCursor,
+    ) -> foundation::PhysicalRect {
+        self.factory
+            .RecalcTextCombineContentsInkOverflow(object, cursor)
+    }
+}
+
+#[cfg(feature = "inline_layout")]
+impl layout::registry::IInlineFormattingEngine for InlineProbe {
     fn PrepareLayoutIfNeeded(&self, node: &layout::registry::InlineNode) {
         self.algorithm.PrepareLayoutIfNeeded(node)
     }
@@ -150,10 +230,10 @@ fn inline_uses_the_same_package_contract_for_measurement_and_layout() {
         let mut registry = crate::CreateLayoutRegistry();
         let probe = Arc::new(PackageProbe::new(
             registry.algorithms.inline.take().unwrap(),
-            registry.objects.inline_box.take().unwrap(),
+            registry.objects.inline.take().unwrap(),
         ));
         registry.algorithms.inline = Some(probe.clone());
-        registry.objects.inline_box = Some(probe.clone());
+        registry.objects.inline = Some(probe.clone());
         let rendering = PageRendering {
             layout: Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry)))),
             ..styled_engines()
@@ -273,9 +353,10 @@ fn editing_uses_the_document_inline_engine_after_another_page_ran_layout() {
             let mut registry = crate::CreateLayoutRegistry();
             let probe = Arc::new(PackageProbe::new(
                 registry.algorithms.inline.take().unwrap(),
-                registry.objects.inline_box.take().unwrap(),
+                registry.objects.inline.take().unwrap(),
             ));
             registry.algorithms.inline = Some(probe.clone());
+            registry.objects.inline = Some(probe.clone());
             let rendering = PageRendering {
                 layout: Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry)))),
                 ..styled_engines()
@@ -379,5 +460,56 @@ fn resident_queries_and_published_geometry_use_the_same_optional_engines() {
         assert!(output.WheelScrollableAreaTraversal(1).next().is_none());
         assert_eq!(&*query.TextControlValueWithHardLineBreaks(7).unwrap(), &[7]);
         assert_eq!(&*output.TextControlValueWithHardLineBreaks(9).unwrap(), &[9]);
+    });
+}
+
+#[test]
+fn published_grid_tracks_and_table_geometry_survive_layout_heap_collection() {
+    use layout::result::{LayoutMetric, PhysicalBoxFragment};
+
+    crate::test_thread::run(|| {
+        let mut page = page_for(
+            "<!doctype html><style>td{border:1px solid}table{border-collapse:collapse}</style>
+             <div id='grid' style='display:grid;grid-template-columns:40px 80px'><b></b><b></b></div>
+             <table><tr><td>a<td>b<tr><td>c<td>d</table>",
+            None,
+        );
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        let grid = id(&page.state, "grid");
+        foundation::CollectLayoutHeapForTesting();
+        let _lease = page.LeaseLayoutDocument().unwrap();
+        let engine = page.TryGetLayoutEngine().unwrap();
+        let query = engine.Query();
+        let output = query.Output().unwrap();
+        let node = output.Node(grid).unwrap();
+        for (index, width) in [40., 80.].into_iter().enumerate() {
+            let metric = LayoutMetric::GridTrackSize { columns: true, index };
+            assert_eq!(node.Metric(metric), Some(width));
+        }
+
+        let result = engine.GetLayoutResult().unwrap();
+        let mut walk = vec![result.FragmentCursor()];
+        let mut cells = [0; 2];
+        let mut tables = 0;
+        while let Some(cursor) = walk.pop() {
+            walk.extend(cursor.Children());
+            let Some(fragment) = cursor.PhysicalFragment() else { continue };
+            if !fragment.IsBox() || !(fragment.IsTable() || fragment.IsTableCell()) {
+                continue;
+            }
+            let table_box = unsafe {
+                &*foundation::DynamicTo::<PhysicalBoxFragment>(fragment as *const _)
+            };
+            if fragment.IsTableCell() {
+                cells[table_box.TableCellColumnIndex() as usize] += 1;
+            } else {
+                tables += 1;
+                // No explicit col elements. The count still includes both columns.
+                assert_eq!(table_box.TableColumnCount(), 2);
+                assert!(!table_box.TableCollapsedBordersGeometry().is_null());
+            }
+        }
+        assert_eq!(tables, 1);
+        assert_eq!(cells, [2, 2]);
     });
 }

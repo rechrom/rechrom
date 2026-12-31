@@ -12,10 +12,10 @@ use crate::inline_cursor::InlineCursor;
 // the `inner_text_row_needs_newline` table-virtual slot (filled by
 // layout_algo_table registration) on the object's own factory set.
 fn TableRowNeedsNewline(object: &LayoutObject) -> bool {
-    let virtuals = unsafe { object.FactorySet().as_ref() }
-        .and_then(|objects| objects.table_virtuals)
+    let table = unsafe { object.FactorySet().as_ref() }
+        .and_then(|objects| objects.table.as_deref())
         .expect("a LayoutTableRow was created by the registered table package");
-    (virtuals.inner_text_row_needs_newline)(object)
+    table.InnerTextRowNeedsNewline(object)
 }
 #[derive(Clone, Copy)]
 pub struct InnerTextLayoutFacts {

@@ -18,7 +18,7 @@ use super::constraint_space::{
     MathTargetStretchBlockSizes, RareData,
 };
 use super::exclusions::exclusion_space::ExclusionSpace;
-use super::grid_layout_data::GridLayoutSubtree;
+use super::constraint_space::ILayoutConstraintData;
 use super::line_clamp_data::{LineClampAncestorChain, LineClampData};
 use super::table_constraint_space_data::TableConstraintSpaceData;
 
@@ -69,7 +69,7 @@ pub struct ConstraintSpaceBuilder {
     #[cfg(debug_assertions)]
     is_table_section_data_set_: bool,
     #[cfg(debug_assertions)]
-    is_grid_layout_subtree_set_: bool,
+    is_algorithm_constraint_set_: bool,
     #[cfg(debug_assertions)]
     to_constraint_space_called_: bool,
 }
@@ -210,7 +210,7 @@ impl ConstraintSpaceBuilder {
             #[cfg(debug_assertions)]
             is_table_section_data_set_: false,
             #[cfg(debug_assertions)]
-            is_grid_layout_subtree_set_: false,
+            is_algorithm_constraint_set_: false,
             #[cfg(debug_assertions)]
             to_constraint_space_called_: false,
         }
@@ -804,13 +804,15 @@ impl ConstraintSpaceBuilder {
     }
 
     // cpp: layoutng/internal/constraint_space_builder.h:638-645
-    pub fn SetGridLayoutSubtree(&mut self, subtree: *const GridLayoutSubtree) {
+    /// # Safety
+    /// A non-null pointer must refer to a live allocation in this layout heap.
+    pub unsafe fn SetAlgorithmConstraint<T: ILayoutConstraintData>(&mut self, data: *const T) {
         #[cfg(debug_assertions)]
         {
-            debug_assert!(!self.is_grid_layout_subtree_set_);
-            self.is_grid_layout_subtree_set_ = true;
+            debug_assert!(!self.is_algorithm_constraint_set_);
+            self.is_algorithm_constraint_set_ = true;
         }
-        unsafe { &mut *self.EnsureRareData() }.SetGridLayoutSubtree(subtree);
+        unsafe { &mut *self.EnsureRareData() }.SetAlgorithmConstraint(data);
     }
 
     // cpp: layoutng/internal/constraint_space_builder.h:647-664

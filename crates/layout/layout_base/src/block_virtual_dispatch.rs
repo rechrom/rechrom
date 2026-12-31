@@ -12,8 +12,6 @@ use crate::internal::layout_inline::LayoutInline;
 use crate::internal::layout_object::{LayoutObject, LayoutObjectClass, LayoutObjectTypeTags};
 use crate::internal::layout_object::{RecalcScrollableOverflowResult, StyleChangeContext};
 use crate::internal::layout_object_child_list::LayoutObjectChildList;
-use crate::internal::layout_object_factory_set::{GridObjectVirtuals, LayoutObjectFactorySet};
-use crate::internal::layout_pass_scope::LayoutObjectFactoryScope;
 use crate::internal::layout_replaced::{
     LayoutInputReplaced, LayoutMedia, LayoutReplaced, LayoutVideo, VideoDisplayMode,
 };
@@ -31,22 +29,6 @@ use layout_style::style::outline_type::OutlineType;
 use layout_style::style::style_difference::StyleDifference;
 
 // The flex, grid and SVG objects live in downstream crates, while
-// LayoutObject's virtual call sites live here. Their overrides are
-// LayoutObjectFactorySet fields filled by each package's
-// `registration::Register`; every object keeps the factory set it was
-// created with (`LayoutObject::FactorySet()`), as a C++ object keeps its vptr,
-// so these calls also work outside a layout pass. LayoutReplaced, LayoutImage
-// and LayoutVideo are base objects, so their overrides are direct calls.
-
-// The factory set the object was created with (its "vptr"): package objects
-// are created by their factory under a LayoutObjectFactoryScope. An object
-// constructed outside one falls back to the active scope's set.
-fn object_factories<'a>(object: *const LayoutObject) -> &'a LayoutObjectFactorySet {
-    unsafe { (&*object).FactorySet().as_ref() }
-        .or_else(|| unsafe { LayoutObjectFactoryScope::Objects().as_ref() })
-        .expect("LayoutObject has no factory set and no LayoutObjectFactoryScope is active")
-}
-
 // cpp: layoutng/internal/layout_object.h:2023-2029
 // cpp: layoutng_flex/layout_flexible_box.h:33-37
 pub extern "Rust" fn DispatchLayoutObjectStitchedRowGapIndex(
@@ -56,12 +38,15 @@ pub extern "Rust" fn DispatchLayoutObjectStitchedRowGapIndex(
     line_index: Option<usize>,
 ) -> usize {
     if class(object) == LayoutObjectClass::FlexibleBox {
-        let callback = object_factories(object)
-            .flex_stitched_row_gap_index
-            .expect("flex stitched row-gap virtual dispatch is not registered");
-        callback(object, fragment, gap_index, line_index)
+        unsafe { &*object }
+            .ObjectEngines()
+            .Flex()
+            .StitchedRowGapIndex(object, fragment, gap_index, line_index)
     } else if class(object) == LayoutObjectClass::Grid {
-        (grid_virtuals(object).stitched_row_gap_index)(object, fragment, gap_index, line_index)
+        unsafe { &*object }
+            .ObjectEngines()
+            .Grid()
+            .StitchedRowGapIndex(object, fragment, gap_index, line_index)
     } else {
         unsafe { &*object }.StitchedRowGapIndexBase(fragment, gap_index, line_index)
     }
@@ -348,9 +333,7 @@ fn IsLayoutImage(object: *const LayoutObject) -> bool {
     }
     // HTMLImageElement / ImageInputType::CreateLayoutObject, recorded on the
     // object at creation.
-    let image_element = object
-        .TypeTags()
-        .Has(LayoutObjectTypeTags::kImageElement);
+    let image_element = object.TypeTags().Has(LayoutObjectTypeTags::kImageElement);
     IsLayoutImageIdentity(runtime_class, false, image_element, false)
 }
 
@@ -467,9 +450,7 @@ pub extern "Rust" fn LayoutObjectAdditionalCompositingReasonsProvider(
 // dispatch in `inline/layout_object_editing_queries.rs`. It was an exported
 // symbol nobody declared; kept as the source-aligned override set.
 #[allow(dead_code)]
-pub fn DispatchLayoutObjectCanBeSelectionLeafInternal(
-    object: *const LayoutObject,
-) -> bool {
+pub fn DispatchLayoutObjectCanBeSelectionLeafInternal(object: *const LayoutObject) -> bool {
     match class(object) {
         LayoutObjectClass::Text | LayoutObjectClass::SvgInlineText => {
             unsafe { &*object.cast::<LayoutText>() }.CanBeSelectionLeafInternal()
@@ -650,11 +631,10 @@ pub extern "Rust" fn DispatchLayoutObjectLocalToSVGParentTransform(
 
 pub extern "Rust" fn DispatchLayoutObjectSetNeedsTextMetricsUpdate(object: *mut LayoutObject) {
     if class(object) == LayoutObjectClass::SvgText {
-        let objects = LayoutObjectFactoryScope::Objects();
-        let update = unsafe { objects.as_ref() }
-            .and_then(|objects| objects.svg_text_needs_metrics_update)
-            .expect("SVG text metrics invalidation is not installed");
-        update(unsafe { &mut *object });
+        unsafe { &*object }
+            .ObjectEngines()
+            .Svg()
+            .SvgTextNeedsMetricsUpdate(unsafe { &mut *object });
     } else {
         unsafe { &mut *object }.SetNeedsTextMetricsUpdateBase();
     }
@@ -736,7 +716,8 @@ pub extern "Rust" fn DispatchLayoutObjectCanHaveChildren(object: *const LayoutOb
         return true;
     }
     if class(object) == LayoutObjectClass::TableColumn {
-        return unsafe { &*object }.StyleRef().Display() == style_values::EDisplay::kTableColumnGroup;
+        return unsafe { &*object }.StyleRef().Display()
+            == style_values::EDisplay::kTableColumnGroup;
     }
 
     if matches!(
@@ -778,13 +759,10 @@ pub extern "Rust" fn DispatchLayoutObjectIsChildAllowed(
         | LayoutObjectClass::SvgInline
         | LayoutObjectClass::SvgTSpan
         | LayoutObjectClass::SvgTextPath
-        | LayoutObjectClass::SvgText => {
-            let objects = LayoutObjectFactoryScope::Objects();
-            let allowed = unsafe { objects.as_ref() }
-                .and_then(|objects| objects.svg_is_child_allowed)
-                .expect("SVG IsChildAllowed is not installed");
-            allowed(unsafe { &*object }, child, style)
-        }
+        | LayoutObjectClass::SvgText => unsafe { &*object }
+            .ObjectEngines()
+            .Svg()
+            .SvgIsChildAllowed(unsafe { &*object }, child, style),
         LayoutObjectClass::View => {
             unsafe { &*object.cast::<LayoutView>() }.IsChildAllowed(child, style)
         }
@@ -992,7 +970,11 @@ pub extern "Rust" fn DispatchLayoutObjectAddChild(
         return;
     }
     if class(object).IsTableClass() {
-        (table_virtuals(object).add_child)(unsafe { &mut *object }, child, before_child);
+        unsafe { &*object }.ObjectEngines().Table().AddChild(
+            unsafe { &mut *object },
+            child,
+            before_child,
+        );
         return;
     }
 
@@ -1007,26 +989,24 @@ pub extern "Rust" fn DispatchLayoutObjectAddChild(
             unsafe { &mut *object.cast::<LayoutInline>() }.AddChild(child, before_child)
         }
         LayoutObjectClass::TextControlInnerEditor => {
-            let objects = LayoutObjectFactoryScope::Objects();
-            let insert = unsafe { objects.as_ref() }
-                .and_then(|objects| objects.inner_editor_add_child)
-                .expect("forms inner-editor AddChild is not installed");
-            insert(
-                unsafe { &mut *object.cast::<LayoutBlockFlow>() },
-                child,
-                before_child,
-            );
+            unsafe { &*object }
+                .ObjectEngines()
+                .Forms()
+                .InnerEditorAddChild(
+                    unsafe { &mut *object.cast::<LayoutBlockFlow>() },
+                    child,
+                    before_child,
+                );
         }
         LayoutObjectClass::Fieldset => {
-            let objects = LayoutObjectFactoryScope::Objects();
-            let insert = unsafe { objects.as_ref() }
-                .and_then(|objects| objects.fieldset_add_child)
-                .expect("forms fieldset AddChild is not installed");
-            insert(
-                unsafe { &mut *object.cast::<LayoutBlockFlow>() },
-                child,
-                before_child,
-            );
+            unsafe { &*object }
+                .ObjectEngines()
+                .Forms()
+                .FieldsetAddChild(
+                    unsafe { &mut *object.cast::<LayoutBlockFlow>() },
+                    child,
+                    before_child,
+                );
         }
         LayoutObjectClass::SvgGroup
         | LayoutObjectClass::SvgViewportContainer
@@ -1039,33 +1019,25 @@ pub extern "Rust" fn DispatchLayoutObjectAddChild(
         | LayoutObjectClass::SvgResourceMarker
         | LayoutObjectClass::SvgResourceClipper
         | LayoutObjectClass::SvgForeignObject => {
-            let objects = LayoutObjectFactoryScope::Objects();
-            let insert = unsafe { objects.as_ref() }
-                .and_then(|objects| objects.svg_group_add_child)
-                .expect("SVG group child insertion is not installed");
-            insert(
+            unsafe { &*object }.ObjectEngines().Svg().SvgGroupAddChild(
                 unsafe { &mut *object.cast::<LayoutBlockFlow>() },
                 child,
                 before_child,
             );
         }
         LayoutObjectClass::SvgText => {
-            let objects = LayoutObjectFactoryScope::Objects();
-            let insert = unsafe { objects.as_ref() }
-                .and_then(|objects| objects.svg_text_add_child)
-                .expect("SVG text child insertion is not installed");
-            insert(
+            unsafe { &*object }.ObjectEngines().Svg().SvgTextAddChild(
                 unsafe { &mut *object.cast::<LayoutBlockFlow>() },
                 child,
                 before_child,
             );
         }
         LayoutObjectClass::SvgRoot => {
-            let objects = LayoutObjectFactoryScope::Objects();
-            let insert = unsafe { objects.as_ref() }
-                .and_then(|objects| objects.svg_root_add_child)
-                .expect("SVG root child insertion is not installed");
-            insert(unsafe { &mut *object }, child, before_child);
+            unsafe { &*object }.ObjectEngines().Svg().SvgRootAddChild(
+                unsafe { &mut *object },
+                child,
+                before_child,
+            );
         }
         LayoutObjectClass::View => {
             unsafe { &mut *object.cast::<LayoutView>() }.AddChild(child, before_child)
@@ -1078,7 +1050,12 @@ pub extern "Rust" fn DispatchLayoutObjectAddChild(
         | LayoutObjectClass::TextControlMultiLine => {
             unsafe { &mut *object.cast::<LayoutBlockFlow>() }.AddChild(child, before_child)
         }
-        LayoutObjectClass::Grid => (grid_virtuals(object).add_child)(object, child, before_child),
+        LayoutObjectClass::Grid => {
+            unsafe { &*object }
+                .ObjectEngines()
+                .Grid()
+                .AddChild(object, child, before_child)
+        }
         LayoutObjectClass::Block | LayoutObjectClass::FlexibleBox => {
             unsafe { &mut *object.cast::<LayoutBlock>() }.AddChildBase(child, before_child)
         }
@@ -1094,18 +1071,17 @@ pub extern "Rust" fn DispatchLayoutObjectVirtualChildren(
         return unsafe { &*object.cast::<LayoutMedia>() }.Children();
     }
     if class(object).IsTableClass() {
-        return (table_virtuals(object).virtual_children)(unsafe { &*object });
+        return unsafe { &*object }
+            .ObjectEngines()
+            .Table()
+            .VirtualChildren(unsafe { &*object });
     }
 
     match class(object) {
-        LayoutObjectClass::SvgRoot => {
-            let objects = LayoutObjectFactoryScope::Objects();
-            let children = unsafe { objects.as_ref() }
-                .and_then(|objects| objects.svg_root_children)
-                .or_else(|| object_factories(object).svg_root_children)
-                .expect("SVG root children are not installed");
-            children(unsafe { &*object })
-        }
+        LayoutObjectClass::SvgRoot => unsafe { &*object }
+            .ObjectEngines()
+            .Svg()
+            .SvgRootChildren(unsafe { &*object }),
         LayoutObjectClass::Inline
         | LayoutObjectClass::SvgInline
         | LayoutObjectClass::SvgTSpan
@@ -1160,7 +1136,8 @@ pub extern "Rust" fn DispatchLayoutObjectGetName(object: *const LayoutObject) ->
         LayoutObjectClass::TableRow => return "LayoutTableRow",
         LayoutObjectClass::TableSection => return "LayoutTableSection",
         LayoutObjectClass::TableColumn => {
-            return if unsafe { &*object }.StyleRef().Display() == style_values::EDisplay::kTableColumn
+            return if unsafe { &*object }.StyleRef().Display()
+                == style_values::EDisplay::kTableColumn
             {
                 "LayoutTableCol"
             } else {
@@ -1220,11 +1197,10 @@ pub extern "Rust" fn DispatchLayoutBlockFlowAllowsInlineChildren(
 ) -> bool {
     assert!(!flow.is_null());
     if class(flow.cast::<LayoutObject>()) == LayoutObjectClass::TextControlInnerEditor {
-        let objects = LayoutObjectFactoryScope::Objects();
-        let allows = unsafe { objects.as_ref() }
-            .and_then(|objects| objects.inner_editor_allows_inline_children)
-            .expect("forms inner-editor AllowsInlineChildren is not installed");
-        return allows(unsafe { &*flow });
+        return unsafe { &*flow }
+            .ObjectEngines()
+            .Forms()
+            .InnerEditorAllowsInlineChildren(unsafe { &*flow });
     }
     unsafe { &*flow }.AllowsInlineChildrenBase()
 }
@@ -1423,9 +1399,10 @@ pub extern "Rust" fn DispatchLayoutBoxModelObjectStickyContainer(
     owner: *const LayoutBoxModelObject,
 ) -> *mut LayoutBlock {
     if class(owner.cast()).IsTableClass() {
-        return (table_virtuals(owner.cast()).sticky_container)(unsafe {
-            &*owner.cast::<LayoutBox>()
-        });
+        return unsafe { &*owner }
+            .ObjectEngines()
+            .Table()
+            .StickyContainer(unsafe { &*owner.cast::<LayoutBox>() });
     }
 
     class(owner.cast::<LayoutObject>());
@@ -1583,7 +1560,9 @@ pub extern "Rust" fn LayoutBoxModelObjectVisualOverflowRectIncludingFilters(
     object: &LayoutBoxModelObject,
 ) -> PhysicalRect {
     if object.IsSVGRoot() {
-        return object.RequireSvgLayout().RootVisualOverflowIncludingFilters(object);
+        return object
+            .RequireSvgLayout()
+            .RootVisualOverflowIncludingFilters(object);
     }
     LayoutBoxModelObjectApplyFiltersToRect(object, &object.VisualOverflowRect())
 }
@@ -1603,12 +1582,7 @@ pub extern "Rust" fn LayoutBoxModelObjectApplyFiltersToRect(
     }
 
     debug_assert!(object.IsSVGChild());
-    PhysicalRect::EnclosingRect(
-        &object
-            .StyleRef()
-            .Filter()
-            .MapRect(&gfx::RectF::from(*rect)),
-    )
+    PhysicalRect::EnclosingRect(&object.StyleRef().Filter().MapRect(&gfx::RectF::from(*rect)))
 }
 
 // cpp: core/layout/layout_object.h:2812-2816. The concrete methods retain
@@ -1685,15 +1659,14 @@ pub extern "Rust" fn DispatchLayoutObjectUpdateAnonymousChildStyle(
     builder: &mut ComputedStyleBuilder,
 ) {
     if class(object) == LayoutObjectClass::Fieldset {
-        let objects = LayoutObjectFactoryScope::Objects();
-        let update = unsafe { objects.as_ref() }
-            .and_then(|objects| objects.fieldset_update_anonymous_child_style)
-            .expect("forms fieldset anonymous style updater is not installed");
-        update(
-            unsafe { &*object.cast::<LayoutBlockFlow>() },
-            child,
-            builder,
-        );
+        unsafe { &*object }
+            .ObjectEngines()
+            .Forms()
+            .FieldsetUpdateAnonymousChildStyle(
+                unsafe { &*object.cast::<LayoutBlockFlow>() },
+                child,
+                builder,
+            );
         return;
     }
     unsafe { &*object }.UpdateAnonymousChildStyleBase(child, builder)
@@ -1703,22 +1676,23 @@ pub extern "Rust" fn DispatchLayoutObjectUpdateAnonymousChildStyle(
 // cpp: layoutng_forms/layout_fieldset.cc:68-114
 pub extern "Rust" fn DispatchLayoutObjectInsertedIntoTree(object: *mut LayoutObject) {
     if class(object).IsTableClass() {
-        (table_virtuals(object).inserted_into_tree)(unsafe { &mut *object });
+        unsafe { &*object }
+            .ObjectEngines()
+            .Table()
+            .InsertedIntoTree(unsafe { &mut *object });
         return;
     }
 
     if class(object) == LayoutObjectClass::SvgText {
-        let objects = LayoutObjectFactoryScope::Objects();
-        let insert = unsafe { objects.as_ref() }
-            .and_then(|objects| objects.svg_text_inserted_into_tree)
-            .expect("SVG text tree insertion is not installed");
-        insert(unsafe { &mut *object.cast::<LayoutBlockFlow>() });
+        unsafe { &*object }
+            .ObjectEngines()
+            .Svg()
+            .SvgTextInsertedIntoTree(unsafe { &mut *object.cast::<LayoutBlockFlow>() });
     } else if class(object) == LayoutObjectClass::Fieldset {
-        let objects = LayoutObjectFactoryScope::Objects();
-        let insert = unsafe { objects.as_ref() }
-            .and_then(|objects| objects.fieldset_inserted_into_tree)
-            .expect("forms fieldset tree insertion is not installed");
-        insert(unsafe { &mut *object.cast::<LayoutBlockFlow>() });
+        unsafe { &*object }
+            .ObjectEngines()
+            .Forms()
+            .FieldsetInsertedIntoTree(unsafe { &mut *object.cast::<LayoutBlockFlow>() });
     } else {
         unsafe { &mut *object }.InsertedIntoTreeBase();
     }
@@ -1726,16 +1700,18 @@ pub extern "Rust" fn DispatchLayoutObjectInsertedIntoTree(object: *mut LayoutObj
 
 pub extern "Rust" fn DispatchLayoutObjectWillBeRemovedFromTree(object: *mut LayoutObject) {
     if class(object).IsTableClass() {
-        (table_virtuals(object).will_be_removed_from_tree)(unsafe { &mut *object });
+        unsafe { &*object }
+            .ObjectEngines()
+            .Table()
+            .WillBeRemovedFromTree(unsafe { &mut *object });
         return;
     }
 
     if class(object) == LayoutObjectClass::SvgText {
-        let objects = LayoutObjectFactoryScope::Objects();
-        let remove = unsafe { objects.as_ref() }
-            .and_then(|objects| objects.svg_text_will_be_removed_from_tree)
-            .expect("SVG text tree removal is not installed");
-        remove(unsafe { &mut *object.cast::<LayoutBlockFlow>() });
+        unsafe { &*object }
+            .ObjectEngines()
+            .Svg()
+            .SvgTextWillBeRemovedFromTree(unsafe { &mut *object.cast::<LayoutBlockFlow>() });
     } else {
         unsafe { &mut *object }.WillBeRemovedFromTreeBase();
     }
@@ -1744,11 +1720,12 @@ pub extern "Rust" fn DispatchLayoutObjectWillBeRemovedFromTree(object: *mut Layo
 // cpp: layoutng_forms/layout_fieldset.h:30-35
 pub extern "Rust" fn LayoutBoxContentLayoutBoxProvider(box_: &mut LayoutBox) -> *mut LayoutBox {
     if class(box_ as *mut LayoutBox as *mut LayoutObject) == LayoutObjectClass::Fieldset {
-        let objects = LayoutObjectFactoryScope::Objects();
-        let content = unsafe { objects.as_ref() }
-            .and_then(|objects| objects.fieldset_content_layout_box)
-            .expect("forms fieldset content box is not installed");
-        content(unsafe { &mut *(box_ as *mut LayoutBox as *mut LayoutBlockFlow) })
+        let forms = unsafe { box_.FactorySet().as_ref() }
+            .expect("resident fieldset")
+            .Forms();
+        forms.FieldsetContentLayoutBox(unsafe {
+            &mut *(box_ as *mut LayoutBox as *mut LayoutBlockFlow)
+        })
     } else {
         box_.ContentLayoutBoxBase()
     }
@@ -1758,11 +1735,9 @@ pub extern "Rust" fn LayoutBoxContentLayoutBoxProvider(box_: &mut LayoutBox) -> 
 // cpp: layoutng_forms/layout_fieldset.cc:214-226
 pub extern "Rust" fn LayoutBoxScrollWidthProvider(box_: &LayoutBox) -> LayoutUnit {
     if class(box_ as *const LayoutBox as *const LayoutObject) == LayoutObjectClass::Fieldset {
-        let objects = LayoutObjectFactoryScope::Objects();
-        let scroll_width = unsafe { objects.as_ref() }
-            .and_then(|objects| objects.fieldset_scroll_width)
-            .expect("forms fieldset scroll width is not installed");
-        scroll_width(unsafe { &*(box_ as *const LayoutBox as *const LayoutBlockFlow) })
+        box_.ObjectEngines()
+            .Forms()
+            .FieldsetScrollWidth(unsafe { &*(box_ as *const LayoutBox as *const LayoutBlockFlow) })
     } else {
         box_.ScrollWidthBase()
     }
@@ -1770,11 +1745,9 @@ pub extern "Rust" fn LayoutBoxScrollWidthProvider(box_: &LayoutBox) -> LayoutUni
 
 pub extern "Rust" fn LayoutBoxScrollHeightProvider(box_: &LayoutBox) -> LayoutUnit {
     if class(box_ as *const LayoutBox as *const LayoutObject) == LayoutObjectClass::Fieldset {
-        let objects = LayoutObjectFactoryScope::Objects();
-        let scroll_height = unsafe { objects.as_ref() }
-            .and_then(|objects| objects.fieldset_scroll_height)
-            .expect("forms fieldset scroll height is not installed");
-        scroll_height(unsafe { &*(box_ as *const LayoutBox as *const LayoutBlockFlow) })
+        box_.ObjectEngines()
+            .Forms()
+            .FieldsetScrollHeight(unsafe { &*(box_ as *const LayoutBox as *const LayoutBlockFlow) })
     } else {
         box_.ScrollHeightBase()
     }
@@ -1822,34 +1795,36 @@ pub extern "Rust" fn DispatchLayoutObjectStyleDidChange(
     context: &StyleChangeContext,
 ) {
     match class(object) {
-        LayoutObjectClass::Grid => (grid_virtuals(object).style_did_change)(
-            object, difference, old_style, new_style, context,
-        ),
+        LayoutObjectClass::Grid => unsafe { &*object }
+            .ObjectEngines()
+            .Grid()
+            .StyleDidChange(object, difference, old_style, new_style, context),
         LayoutObjectClass::Table
         | LayoutObjectClass::TableCaption
         | LayoutObjectClass::TableCell
         | LayoutObjectClass::TableColumn
         | LayoutObjectClass::TableRow
-        | LayoutObjectClass::TableSection => (table_virtuals(object).style_did_change)(
-            unsafe { &mut *object },
-            difference,
-            old_style,
-            new_style,
-            context,
-        ),
-
-        LayoutObjectClass::TextControlInnerEditor => {
-            let objects = LayoutObjectFactoryScope::Objects();
-            let update = unsafe { objects.as_ref() }
-                .and_then(|objects| objects.inner_editor_style_did_change)
-                .expect("forms inner-editor StyleDidChange is not installed");
-            update(
-                unsafe { &mut *object.cast::<LayoutBlockFlow>() },
+        | LayoutObjectClass::TableSection => {
+            unsafe { &*object }.ObjectEngines().Table().StyleDidChange(
+                unsafe { &mut *object },
                 difference,
                 old_style,
                 new_style,
                 context,
-            );
+            )
+        }
+
+        LayoutObjectClass::TextControlInnerEditor => {
+            unsafe { &*object }
+                .ObjectEngines()
+                .Forms()
+                .InnerEditorStyleDidChange(
+                    unsafe { &mut *object.cast::<LayoutBlockFlow>() },
+                    difference,
+                    old_style,
+                    new_style,
+                    context,
+                );
         }
         #[cfg(feature = "translation_in_progress")]
         LayoutObjectClass::Text | LayoutObjectClass::SvgInlineText => {
@@ -1899,41 +1874,40 @@ pub extern "Rust" fn DispatchLayoutObjectStyleDidChange(
         | LayoutObjectClass::SvgResourceFilter
         | LayoutObjectClass::SvgResourceMarker
         | LayoutObjectClass::SvgResourceClipper => {
-            let factories = LayoutObjectFactoryScope::Objects();
-            let update = unsafe { factories.as_ref() }
-                .and_then(|f| f.svg_container_style_did_change)
-                .expect("SVG container style lifecycle is not installed");
-            update(
-                unsafe { &mut *object.cast::<LayoutBlockFlow>() },
-                difference,
-                old_style,
-                new_style,
-                context,
-            );
+            unsafe { &*object }
+                .ObjectEngines()
+                .Svg()
+                .SvgContainerStyleDidChange(
+                    unsafe { &mut *object.cast::<LayoutBlockFlow>() },
+                    difference,
+                    old_style,
+                    new_style,
+                    context,
+                );
         }
         LayoutObjectClass::SvgShape => {
-            let update = unsafe { LayoutObjectFactoryScope::Objects().as_ref() }
-                .and_then(|f| f.svg_shape_style_did_change)
-                .expect("SVG shape owns its style/stroke cache lifecycle");
-            update(
-                unsafe { &mut *object.cast::<LayoutBlockFlow>() },
-                difference,
-                old_style,
-                new_style,
-                context,
-            );
+            unsafe { &*object }
+                .ObjectEngines()
+                .Svg()
+                .SvgShapeStyleDidChange(
+                    unsafe { &mut *object.cast::<LayoutBlockFlow>() },
+                    difference,
+                    old_style,
+                    new_style,
+                    context,
+                );
         }
         LayoutObjectClass::SvgImage => {
-            let update = unsafe { LayoutObjectFactoryScope::Objects().as_ref() }
-                .and_then(|f| f.svg_image_style_did_change)
-                .expect("LayoutSVGImage owns its style lifecycle");
-            update(
-                unsafe { &mut *object.cast::<LayoutBlockFlow>() },
-                difference,
-                old_style,
-                new_style,
-                context,
-            );
+            unsafe { &*object }
+                .ObjectEngines()
+                .Svg()
+                .SvgImageStyleDidChange(
+                    unsafe { &mut *object.cast::<LayoutBlockFlow>() },
+                    difference,
+                    old_style,
+                    new_style,
+                    context,
+                );
         }
         LayoutObjectClass::SvgForeignObject | LayoutObjectClass::SvgText => {
             unsafe { &mut *object.cast::<LayoutBlockFlow>() }
@@ -2068,25 +2042,29 @@ pub extern "Rust" fn DispatchLayoutObjectRemoveChild(
         return;
     }
     if class(object).IsTableClass() {
-        (table_virtuals(object).remove_child)(unsafe { &mut *object }, old_child);
+        unsafe { &*object }
+            .ObjectEngines()
+            .Table()
+            .RemoveChild(unsafe { &mut *object }, old_child);
         return;
     }
 
     match class(object) {
-        LayoutObjectClass::Grid => (grid_virtuals(object).remove_child)(object, old_child),
+        LayoutObjectClass::Grid => unsafe { &*object }
+            .ObjectEngines()
+            .Grid()
+            .RemoveChild(object, old_child),
         LayoutObjectClass::SvgRoot => {
-            let objects = LayoutObjectFactoryScope::Objects();
-            let remove = unsafe { objects.as_ref() }
-                .and_then(|objects| objects.svg_root_remove_child)
-                .expect("SVG root child removal is not installed");
-            remove(unsafe { &mut *object }, old_child);
+            unsafe { &*object }
+                .ObjectEngines()
+                .Svg()
+                .SvgRootRemoveChild(unsafe { &mut *object }, old_child);
         }
         LayoutObjectClass::SvgText => {
-            let objects = LayoutObjectFactoryScope::Objects();
-            let remove = unsafe { objects.as_ref() }
-                .and_then(|objects| objects.svg_text_remove_child)
-                .expect("SVG text child removal is not installed");
-            remove(unsafe { &mut *object.cast::<LayoutBlockFlow>() }, old_child);
+            unsafe { &*object }
+                .ObjectEngines()
+                .Svg()
+                .SvgTextRemoveChild(unsafe { &mut *object.cast::<LayoutBlockFlow>() }, old_child);
         }
         LayoutObjectClass::BlockFlow
         | LayoutObjectClass::ListItem
@@ -2170,9 +2148,7 @@ pub extern "Rust" fn LayoutBoxCreateAnonymousBoxWithSameTypeAsProvider(
     parent: *const LayoutObject,
 ) -> *mut LayoutBox {
     if class(box_ as *const LayoutBox as *const LayoutObject).IsTableClass() {
-        return (table_virtuals(box_ as *const LayoutBox as *const LayoutObject).create_anonymous)(
-            box_, parent,
-        );
+        return box_.ObjectEngines().Table().CreateAnonymous(box_, parent);
     }
 
     match class(box_ as *const LayoutBox as *const LayoutObject) {
@@ -2212,9 +2188,7 @@ pub extern "Rust" fn LayoutBoxCreateAnonymousBoxWithSameTypeAsProvider(
 // cpp: layoutng/internal/layout_box.h:909-921
 pub extern "Rust" fn InvalidateLayoutResultCacheAfterMeasureProvider(box_: &LayoutBox) {
     if class(box_ as *const LayoutBox as *const LayoutObject).IsTableClass() {
-        (table_virtuals(box_ as *const LayoutBox as *const LayoutObject).invalidate_after_measure)(
-            box_,
-        );
+        box_.ObjectEngines().Table().InvalidateAfterMeasure(box_);
         return;
     }
 
@@ -2228,9 +2202,7 @@ pub extern "Rust" fn LayoutBoxIntrinsicLogicalWidthsBorderSizesProvider(
     box_: &LayoutBox,
 ) -> *const BoxStrut {
     if class(box_ as *const LayoutBox as *const LayoutObject).IsTableClass() {
-        return (table_virtuals(box_ as *const LayoutBox as *const LayoutObject).intrinsic_borders)(
-            box_,
-        );
+        return box_.ObjectEngines().Table().IntrinsicBorders(box_);
     }
 
     assert!(is_box_class(class(
@@ -2244,9 +2216,10 @@ pub extern "Rust" fn LayoutBoxSetIntrinsicLogicalWidthsBorderSizesProvider(
     borders: &BoxStrut,
 ) {
     if class(box_ as *mut LayoutBox as *mut LayoutObject).IsTableClass() {
-        (table_virtuals(box_ as *mut LayoutBox as *mut LayoutObject).set_intrinsic_borders)(
-            box_, borders,
-        );
+        let table = unsafe { box_.FactorySet().as_ref() }
+            .expect("resident table cell")
+            .Table();
+        table.SetIntrinsicBorders(box_, borders);
         return;
     }
 
@@ -2261,9 +2234,10 @@ pub extern "Rust" fn DispatchLayoutBoxModelObjectPaddingOutsets(
     owner: *const LayoutBoxModelObject,
 ) -> PhysicalBoxStrut {
     if class(owner.cast()).IsTableClass() {
-        return (table_virtuals(owner.cast()).padding_outsets)(unsafe {
-            &*owner.cast::<LayoutBox>()
-        });
+        return unsafe { &*owner }
+            .ObjectEngines()
+            .Table()
+            .PaddingOutsets(unsafe { &*owner.cast::<LayoutBox>() });
     }
 
     class(owner.cast::<LayoutObject>());
@@ -2274,9 +2248,10 @@ pub extern "Rust" fn DispatchLayoutBoxModelObjectBorderOutsets(
     owner: *const LayoutBoxModelObject,
 ) -> PhysicalBoxStrut {
     if class(owner.cast()).IsTableClass() {
-        return (table_virtuals(owner.cast()).border_outsets)(unsafe {
-            &*owner.cast::<LayoutBox>()
-        });
+        return unsafe { &*owner }
+            .ObjectEngines()
+            .Table()
+            .BorderOutsets(unsafe { &*owner.cast::<LayoutBox>() });
     }
 
     class(owner.cast::<LayoutObject>());
@@ -2562,16 +2537,9 @@ pub extern "Rust" fn DispatchLayoutObjectRespectsCSSOverflow(object: &LayoutObje
     }
 }
 
-fn table_virtuals(
-    object: *const LayoutObject,
-) -> crate::internal::layout_object_factory_set::TableObjectVirtuals {
-    unsafe { (&*object).FactorySet().as_ref() }
-        .and_then(|o| o.table_virtuals)
-        .expect("source table virtual dispatch is not installed")
-}
 pub extern "Rust" fn LayoutBoxStitchedSizeProvider(box_: &LayoutBox) -> PhysicalSize {
     if box_.RuntimeClass().IsTableClass() {
-        (table_virtuals(box_ as *const LayoutBox as *const LayoutObject).stitched_size)(box_)
+        box_.ObjectEngines().Table().StitchedSize(box_)
     } else {
         box_.StitchedSizeBase()
     }
@@ -2581,7 +2549,7 @@ pub extern "Rust" fn LayoutBoxPhysicalLocationProvider(box_: &LayoutBox) -> Phys
         return box_.RequireSvgLayout().ForeignObjectLocation(box_);
     }
     if box_.RuntimeClass().IsTableClass() {
-        (table_virtuals(box_ as *const LayoutBox as *const LayoutObject).physical_location)(box_)
+        box_.ObjectEngines().Table().PhysicalLocation(box_)
     } else {
         box_.PhysicalLocationBase()
     }
@@ -2595,9 +2563,9 @@ pub extern "Rust" fn LayoutBoxOverflowClipRectProvider(
             .OverflowClipRectWithBehavior(behavior);
     }
     if box_.RuntimeClass().IsTableClass() {
-        (table_virtuals(box_ as *const LayoutBox as *const LayoutObject).overflow_clip_rect)(
-            box_, behavior,
-        )
+        box_.ObjectEngines()
+            .Table()
+            .OverflowClipRect(box_, behavior)
     } else {
         box_.OverflowClipRectWithBehaviorBase(behavior)
     }
@@ -2623,18 +2591,16 @@ pub extern "Rust" fn DispatchLayoutObjectUpdateFromElement(object: *mut LayoutOb
         return;
     }
     if class(object).IsTableClass() {
-        (table_virtuals(object).update_from_element)(unsafe { &mut *object });
+        unsafe { &*object }
+            .ObjectEngines()
+            .Table()
+            .UpdateFromElement(unsafe { &mut *object });
     } else {
         unsafe { &mut *object }.UpdateFromElementBase();
     }
 }
 
 // cpp: layoutng_grid/layout_grid.h:87-96,108-109
-fn grid_virtuals(object: *const LayoutObject) -> GridObjectVirtuals {
-    object_factories(object)
-        .grid_virtuals
-        .expect("grid virtual dispatch is not registered")
-}
 /// LayoutGrid::TrackSizesForComputedStyle (layout_grid.cc:281-320) of a
 /// grid container; `None` for any other object or before grid layout.
 pub(crate) fn GridTrackSizesForComputedStyle(
@@ -2644,7 +2610,10 @@ pub(crate) fn GridTrackSizesForComputedStyle(
     if class(object) != LayoutObjectClass::Grid {
         return None;
     }
-    (grid_virtuals(object).track_sizes_for_computed_style)(object, columns)
+    unsafe { &*object }
+        .ObjectEngines()
+        .Grid()
+        .TrackSizesForComputedStyle(object, columns)
 }
 // cpp: layoutng_grid/layout_grid.h:102-105
 pub extern "Rust" fn DispatchLayoutObjectIsLayoutGrid(object: *const LayoutObject) -> bool {
@@ -2660,14 +2629,15 @@ pub extern "Rust" fn DispatchLayoutObjectIsLayoutGridOrGridLanes(
 // cpp: layoutng_grid/layout_grid.cc:27-38
 pub extern "Rust" fn LayoutBoxAdjustOutOfFlowContainingBlockForAnchorProvider(
     box_: &LayoutBox,
-    data: *const crate::internal::grid_layout_data::GridLayoutData,
+    data: crate::algorithm_data::LayoutAlgorithmData,
     style: &ComputedStyle,
     padding: &layout_geometry::geometry::logical_rect::LogicalRect,
     query: &LayoutBox,
 ) -> layout_geometry::geometry::logical_rect::LogicalRect {
     if box_.RuntimeClass() == LayoutObjectClass::Grid {
-        let object = box_ as *const LayoutBox as *const LayoutObject;
-        (grid_virtuals(object).adjust_anchor_containing_block)(box_, data, style, padding, query)
+        box_.ObjectEngines()
+            .Grid()
+            .AdjustAnchorContainingBlock(box_, data, style, padding, query)
     } else {
         *padding
     }
@@ -2705,7 +2675,10 @@ pub extern "Rust" fn DispatchLayoutObjectQuadsInAncestorInternal(
                 .QuadsInAncestorInternal(quads, ancestor, mode, box_type);
         }
         LayoutObjectClass::TableColumn => {
-            (table_virtuals(object).quads_in_ancestor)(object, quads, ancestor, mode, box_type);
+            object
+                .ObjectEngines()
+                .Table()
+                .QuadsInAncestor(object, quads, ancestor, mode, box_type);
         }
         LayoutObjectClass::SvgHiddenContainer
         | LayoutObjectClass::SvgResourceMasker
@@ -2725,10 +2698,10 @@ pub extern "Rust" fn DispatchLayoutObjectQuadsInAncestorInternal(
         | LayoutObjectClass::SvgInline
         | LayoutObjectClass::SvgTSpan
         | LayoutObjectClass::SvgTextPath => {
-            let enumerate = unsafe { object.FactorySet().as_ref() }
-                .and_then(|factory| factory.svg_quads_in_ancestor)
-                .expect("source SVG quad virtual is not installed");
-            enumerate(object, quads, ancestor, mode, box_type);
+            object
+                .ObjectEngines()
+                .Svg()
+                .SvgQuadsInAncestor(object, quads, ancestor, mode, box_type);
         }
         _ if object.IsBox() => {
             unsafe { &*(object as *const LayoutObject).cast::<LayoutBox>() }

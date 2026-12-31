@@ -1,14 +1,16 @@
+mod data;
+pub use data::*;
+
 use foundation::StableSort;
 use crate::{grid_data::GridPlacementData, grid_placement::GridPlacement};
 use foundation::{
     IsParallelWritingMode, LayoutUnit, LogicalToLogical, LogicalToPhysical, PhysicalToLogical,
 };
+use crate::grid_track_collection::GridLayoutTrackCollection;
 use layout_base::internal::{
     baseline_utils::{BaselineGroup, DetermineBaselineGroupDefault, DetermineBaselineWritingMode},
     block_node::BlockNode,
     constraint_space::AutoSizeBehavior,
-    grid_item::{AxisEdge, GridItemData, GridItems, GridPlacementData as OpaquePlacementData},
-    grid_track_collection::GridLayoutTrackCollection,
 };
 use layout_style::style::{
     computed_style::ComputedStyle,
@@ -397,17 +399,6 @@ pub fn ComputeOutOfFlowItemPlacement(
             *end -= tracks.RangeStartLine(*end_range);
         }
     }
-}
-// The layoutng header intentionally forward-declares GridPlacementData. This
-// typed Rust provider connects that pointer to its actual Grid package owner.
-pub fn GridItemDataComputeOutOfFlowItemPlacementProvider(
-    item: &mut GridItemData,
-    tracks: &GridLayoutTrackCollection,
-    placement: &OpaquePlacementData,
-    style: &ComputedStyle,
-) {
-    let data = unsafe { &*(placement as *const OpaquePlacementData).cast::<GridPlacementData>() };
-    ComputeOutOfFlowItemPlacement(item, tracks, data, style);
 }
 // cpp: layoutng_grid/grid_item.cc:454-469
 pub fn GridItemDataCalculateAvailableSizeProvider(

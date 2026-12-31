@@ -12,6 +12,7 @@
 // containing block is marked NeedsSimplifiedLayout by
 // LayoutObject::MarkContainerChainForLayout.
 
+use layout_base::algorithm_data::SimplifiedLayoutReuse;
 use foundation::{kIndefiniteSize, LayoutUnit, MarginStrut, PhysicalSize, To, WritingDirectionMode};
 use layout_base::block_break_token::BlockBreakToken;
 use layout_base::box_fragment_builder::BoxFragmentBuilder;
@@ -110,7 +111,6 @@ impl<'a> SimplifiedLayoutAlgorithm<'a> {
 
             if is_table_cell {
                 builder.SetHasCollapsedBorders(physical_fragment.HasCollapsedBorders());
-                builder.SetTableCellColumnIndex(physical_fragment.TableCellColumnIndex());
             } else {
                 debug_assert!(!physical_fragment.HasCollapsedBorders());
             }
@@ -131,47 +131,14 @@ impl<'a> SimplifiedLayoutAlgorithm<'a> {
             if physical_fragment.IsMathMLFraction() {
                 builder.SetIsMathMLFraction();
             }
-            // SetCustomLayoutData(result.CustomLayoutData()): RunSimplifiedLayout
-            // declines results that carry custom layout data (see below).
-            debug_assert!(result.CustomLayoutData().is_null());
         }
 
         let builder = &mut base_.container_builder_;
-        if physical_fragment.IsTable() {
-            builder.SetTableColumnCount(result.TableColumnCount());
-            builder.SetTableGridRect(physical_fragment.TableGridRect());
-            builder.SetHasCollapsedBorders(physical_fragment.HasCollapsedBorders());
-
-            let table_column_geometries = physical_fragment.TableColumnGeometries();
-            if !table_column_geometries.is_null() {
-                builder.SetTableColumnGeometries(unsafe { &*table_column_geometries }.to_vec());
-            }
-            let table_collapsed_borders = physical_fragment.TableCollapsedBorders();
-            if !table_collapsed_borders.is_null() {
-                builder.SetTableCollapsedBorders(unsafe { &*table_collapsed_borders });
-            }
-            let table_collapsed_borders_geometry =
-                physical_fragment.TableCollapsedBordersGeometry();
-            if !table_collapsed_borders_geometry.is_null() {
-                builder.SetTableCollapsedBordersGeometry(Box::new(
-                    unsafe { &*table_collapsed_borders_geometry }.clone(),
-                ));
-            }
-        } else if physical_fragment.IsTableSection() {
-            if let Some(section_start_row_index) = physical_fragment.TableSectionStartRowIndex() {
-                let section_row_offsets = physical_fragment
-                    .TableSectionRowOffsets()
-                    .map_or_else(Vec::new, |offsets| offsets.to_vec());
-                builder.SetTableSectionCollapsedBordersGeometry(
-                    section_start_row_index,
-                    section_row_offsets,
-                );
-            }
+        if result.SimplifiedLayoutReuse() == SimplifiedLayoutReuse::Retain {
+            builder.SetAlgorithmData(result.AlgorithmData());
         }
-
-        if physical_fragment.IsGrid() || physical_fragment.IsGridLanes() {
-            builder.SetGridLayoutData(result.GetGridLayoutData());
-        } else if physical_fragment.IsFrameSet() {
+        builder.ReuseTableGeometry(physical_fragment);
+        if physical_fragment.IsFrameSet() {
             let frame_set_layout_data = physical_fragment.GetFrameSetLayoutData();
             if !frame_set_layout_data.is_null() {
                 builder.TransferFrameSetLayoutData(Box::new(
@@ -394,10 +361,7 @@ pub fn RunSimplifiedLayout(
     if previous_box_fragment.HasItems() {
         return std::ptr::null();
     }
-    // CSS Layout API results carry a script value the builder retains by
-    // reference count; this port's builder takes an owned reference that the
-    // LayoutResult does not hand out. Such boxes take the full layout.
-    if !previous_result.CustomLayoutData().is_null() {
+    if previous_result.SimplifiedLayoutReuse() == SimplifiedLayoutReuse::RequireFullLayout {
         return std::ptr::null();
     }
     SimplifiedLayoutAlgorithm::new(params, previous_result, false).Layout()

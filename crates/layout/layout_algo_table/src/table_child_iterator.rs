@@ -1,11 +1,11 @@
 #![allow(non_snake_case)]
 use foundation::{To};
 use style_values::{ECaptionSide};
+use crate::table_layout_algorithm_types::{TableGroupedChildren, TableGroupedChildrenIterator};
 use layout_base::{
     block_break_token::BlockBreakToken,
     internal::{
         block_node::BlockNode,
-        table_layout_algorithm_types::{TableGroupedChildren, TableGroupedChildrenIterator},
     },
 };
 

@@ -19,7 +19,6 @@ use super::super::layout_box::LayoutBox;
 use super::super::layout_box_model_object::LayoutBoxModelObject;
 use super::super::layout_invalidation_reason;
 use super::super::layout_object::{LayoutObject, StyleChangeContext};
-use super::super::layout_pass_scope::LayoutObjectFactoryScope;
 use super::super::outline_info::LayoutOutlineInfo;
 use super::super::outline_rect_collector::OutlineRectCollector;
 
