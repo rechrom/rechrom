@@ -4,9 +4,8 @@
 //
 // Source: Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15,
 // third_party/blink/renderer/core/layout/column_layout_algorithm.{cc,h}.
-// Nested columns resume via the container's child break token. A spanner
-// inside a nested multicol requires a separate sequence of part tokens.
 use crate::geometry::ColumnGeometry;
+use crate::parts::{MulticolPart, MulticolPartWalker};
 use crate::token::MulticolBreakTokenData;
 use foundation::{
     kIndefiniteSize, HeapVector, LayoutUnit, MakeGarbageCollected, Member, To, Traceable,
@@ -24,12 +23,14 @@ use layout_base::{
         constraint_space_builder::ConstraintSpaceBuilder,
         constraint_space_builder_style::MinMaxConstraintSpaceBuilder,
         fragmentation_utils::{
-            BlockSizeForFragmentation, ClampedToValidFragmentainerCapacity,
-            CreateConstraintSpaceForFragmentainer, CreateConstraintSpaceForFragmentainerDefault,
+            AdjustMarginsForFragmentation, BlockSizeForFragmentation, BreakStatus,
+            ClampedToValidFragmentainerCapacity, CreateConstraintSpaceForFragmentainer,
+            CreateConstraintSpaceForFragmentainerDefault, EnterEarlyBreakInChild,
             FinishFragmentation, InvolvedInBlockFragmentationForBuilder, IsBreakInside,
+            IsEarlyBreakTarget, SetupSpaceBuilderForFragmentationFromBuilder,
             UpdateMinimalSpaceShortage,
         },
-        layout_algorithm::{LayoutAlgorithm, LayoutAlgorithmParams},
+        layout_algorithm::{LayoutAlgorithm, LayoutAlgorithmParams, RelayoutType},
         layout_algorithm_set::{BlockAlgorithm, BlockLayoutParams, BlockMeasureParams},
         layout_alignment_utils::AlignBlockContent,
         layout_input_node::MinMaxSizesFloatInput,
@@ -93,6 +94,14 @@ pub(super) fn CreateEmptyColumn(
     let mut params = LayoutAlgorithmParams::new(node, &geometry, &space);
     params.break_token = token;
     layout(&params)
+}
+
+// column_layout_algorithm.cc:550-563,1234-1249,1433-1443. Adjacent
+// parts share their margin strut and position within this fragment.
+struct ColumnFlow {
+    offset: LayoutUnit,
+    margins: MarginStrut,
+    processed_child: bool,
 }
 
 // A line can be empty before a leading spanner. Its fragment still
@@ -176,7 +185,15 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
             unsafe { self.GetBreakToken().as_ref() },
         );
         self.container_builder_.SetIsBlockFragmentationContextRoot();
-        let end = geometry.EndOffset(self.LayoutChildren(&geometry));
+        let mut flow = ColumnFlow {
+            offset: self.BorderScrollbarPadding().block_start,
+            margins: MarginStrut::default(),
+            processed_child: false,
+        };
+        if self.LayoutChildren(&geometry, &mut flow) == BreakStatus::kNeedsEarlierBreak {
+            return self.RelayoutAtEarlierBreak();
+        }
+        let end = geometry.EndOffset(flow.offset);
         let unconstrained = end + self.BorderScrollbarPadding().block_end;
         let intrinsic = ClampIntrinsicBlockSize(
             self.GetConstraintSpace(),
@@ -224,48 +241,113 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
         self.container_builder_.ToBoxFragment()
     }
 
-    // column_layout_algorithm.cc:550-704,709-777. Each line ends at a
-    // spanner, a row boundary or the end of the container.
-    // Always lay out the first line, even before a leading spanner, so
-    // the column algorithm can produce the token for following content.
-    fn LayoutChildren(&mut self, geometry: &ColumnGeometry) -> LayoutUnit {
-        let mut offset = self.BorderScrollbarPadding().block_start;
-        let mut margins = MarginStrut::default();
+    // column_layout_algorithm.cc:335-342 and layout_algorithm.h:227-281.
+    // A fresh builder starts at the same incoming token. Retain the
+    // parent's injected content algorithm when discarding the first try.
+    fn RelayoutAtEarlierBreak(&self) -> *const LayoutResult {
+        assert!(self.early_break_.is_null());
+        let mut params = LayoutAlgorithmParams::new(
+            self.Node().clone(),
+            self.container_builder_.InitialFragmentGeometry(),
+            self.GetConstraintSpace(),
+        );
+        params.break_token = self.GetBreakToken();
+        params.early_break = self.container_builder_.GetEarlyBreak();
+        let mut retry = Self::new(&params, self.content);
+        let mode = RelayoutType::kRelayoutForEarlyBreak;
+        retry.base.relayout_mode_ = self.relayout_mode_ | mode as i32;
+        retry.base.SetupRelayoutData(&self.base, mode);
+        retry.Layout()
+    }
+
+    // column_layout_algorithm.cc:550-704. Always enter the column
+    // algorithm first, even when a leading spanner splits off an empty
+    // column. The column result supplies the token after the spanners.
+    fn LayoutChildren(&mut self, geometry: &ColumnGeometry, flow: &mut ColumnFlow) -> BreakStatus {
         let trim = self.Style().MarginTrim();
-        margins.trim_leading_margins =
+        flow.margins.trim_leading_margins =
             trim & EMarginTrim::kMarginTrimBlockStart.value() as u32 != 0;
-        // column_layout_algorithm.cc:63-77,157-177,688-696. A tall
-        // fixed-size box may resume after all its children have finished.
-        let mut next_column = std::ptr::null();
-        if IsBreakInside(self.GetBreakToken()) {
-            let parent = unsafe { &*self.GetBreakToken() };
-            match parent.ChildBreakTokens() {
-                [] if parent.HasSeenAllChildren() => {
-                    self.container_builder_.SetHasSeenAllChildren();
-                    return offset;
+        let mut parts = MulticolPartWalker::new(self.Node().clone(), unsafe {
+            self.GetBreakToken().as_ref()
+        });
+        while let Some(part) = parts.next() {
+            match part {
+                MulticolPart::Columns(token) => {
+                    let Some(line) = self.LayoutFragmentationContext(geometry, flow, token) else {
+                        MulticolPart::Columns(token).Defer(&mut self.container_builder_);
+                        break;
+                    };
+                    if let Some(spanner) = line.spanner {
+                        if self.Node().FirstChild().GetLayoutBox() != spanner.GetLayoutBox() {
+                            self.container_builder_.ClearShouldTextBoxTrimNodeStart();
+                            flow.margins.trim_leading_margins = false;
+                        }
+                        parts.MoveToSpanner(spanner, line.continuation);
+                        continue;
+                    }
+                    if !line.continuation.is_null() {
+                        MulticolPart::Columns(line.continuation)
+                            .Defer(&mut self.container_builder_);
+                    }
+                    break;
                 }
-                [] => {}
-                [child] if unsafe { &*child.Get() }.IsBlockType() => {
-                    next_column = To::<BlockBreakToken>(child.Get());
-                    if unsafe { &*next_column }.InputNode().GetLayoutBox()
-                        != self.Node().GetLayoutBox()
+                MulticolPart::Spanner(spanner, token) => {
+                    if unsafe { self.early_break_.as_ref() }.is_some_and(|early| {
+                        IsEarlyBreakTarget(early, &self.container_builder_, &spanner.base)
+                    }) {
+                        MulticolPart::Spanner(spanner, token).Defer(&mut self.container_builder_);
+                        break;
+                    }
+                    self.container_builder_.HandleColumnFragmentation(None);
+                    parts.UpdateNextColumnBreakToken(&self.container_builder_);
+                    let status = self.LayoutSpanner(geometry, flow, &spanner, token);
+                    self.container_builder_.ClearShouldTextBoxTrimNodeStart();
+                    if status == BreakStatus::kNeedsEarlierBreak {
+                        return status;
+                    }
+                    if status == BreakStatus::kBrokeBefore
+                        || self.container_builder_.HasInflowChildBreakInside()
                     {
-                        unsupported("multicol: nested descendant tokens are not translated");
+                        break;
                     }
                 }
-                _ => unsupported("multicol: nested parallel flows are not translated"),
             }
         }
-        let mut wrapped = false;
+        // A break before or inside the last spanner has already produced
+        // its token. Append only the parts we have not visited yet.
+        for part in parts {
+            part.Defer(&mut self.container_builder_);
+        }
+        if self.container_builder_.HasInflowChildBreakInside() {
+            flow.offset = flow.offset.max(self.FragmentainerSpaceLeftForChildren());
+        } else {
+            self.container_builder_.SetHasSeenAllChildren();
+            if trim & EMarginTrim::kMarginTrimBlockEnd.value() as u32 == 0 {
+                flow.offset += flow.margins.Sum();
+            }
+        }
+        BreakStatus::kContinue
+    }
+
+    // column_layout_algorithm.cc:709-777. The last accepted line owns
+    // the continuation if a subsequent row cannot fit in this fragment.
+    fn LayoutFragmentationContext(
+        &mut self,
+        geometry: &ColumnGeometry,
+        flow: &mut ColumnFlow,
+        mut next_column: *const BlockBreakToken,
+    ) -> Option<ColumnLine> {
+        let mut previous = None;
         loop {
-            let line_offset = geometry.LineOffset(offset + margins.Sum(), wrapped);
+            let wrapped = previous.is_some();
+            let line_offset = geometry.LineOffset(flow.offset + flow.margins.Sum(), wrapped);
             if wrapped && !geometry.FitsNextRow(line_offset) {
-                return self.BreakInColumnFlow(next_column, offset);
+                return previous;
             }
             let Some(line) =
                 self.LayoutLine(geometry, next_column, line_offset, LayoutUnit::default())
             else {
-                return self.BreakInColumnFlow(next_column, offset);
+                return previous;
             };
             if geometry.wrap && !wrapped {
                 if let Some(progress) = geometry.SplitRowProgress(line_offset) {
@@ -275,103 +357,82 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
                 }
             }
             if let Some(height) = line.height {
-                offset = line_offset + height;
-                margins = MarginStrut::default();
+                flow.processed_child = true;
+                flow.offset = line_offset + height;
+                flow.margins = MarginStrut::default();
                 self.container_builder_
                     .SetPreviousBreakAfter(EBreakBetween::kAuto);
             }
             next_column = line.continuation;
-            let Some(mut spanner) = line.spanner else {
-                if next_column.is_null() {
-                    break;
-                }
-                if !geometry.wrap {
-                    return self.BreakInColumnFlow(next_column, offset);
-                }
-                wrapped = true;
-                continue;
-            };
-            if self.GetConstraintSpace().HasBlockFragmentation() {
-                unsupported("multicol: nested spanners are not translated");
+            if next_column.is_null() || !geometry.wrap || line.spanner.is_some() {
+                return Some(line);
             }
-            if self.Node().FirstChild().GetLayoutBox() != spanner.GetLayoutBox() {
-                self.container_builder_.ClearShouldTextBoxTrimNodeStart();
-                margins.trim_leading_margins = false;
-            }
-            wrapped = false;
-            loop {
-                // Positioned content can append a column and replace the
-                // token used to resume after this group of spanners.
-                self.container_builder_.HandleColumnFragmentation(None);
-                if let Some(last) = self.container_builder_.Children().last() {
-                    if last.IsColumnBox() && !last.GetBreakToken().is_null() {
-                        next_column = To::<BlockBreakToken>(last.GetBreakToken());
-                    }
-                }
-                offset = self.LayoutSpanner(geometry, &spanner, offset, &mut margins);
-                let sibling = spanner.NextSibling();
-                if sibling.IsNull() || !sibling.IsColumnSpanAll() {
-                    break;
-                }
-                spanner = BlockNode::from(sibling);
-            }
-            if next_column.is_null() {
-                break;
-            }
+            previous = Some(line);
         }
-        self.container_builder_.SetHasSeenAllChildren();
-        if trim & EMarginTrim::kMarginTrimBlockEnd.value() as u32 == 0 {
-            offset += margins.Sum();
-        }
-        offset
     }
 
-    // column_layout_algorithm.cc:660-675,1194-1214. The column token
-    // belongs inside the container token. Fill the available outer space
-    // when leaving the current fragment, even for a forced break.
-    fn BreakInColumnFlow(
-        &mut self,
-        token: *const BlockBreakToken,
-        offset: LayoutUnit,
-    ) -> LayoutUnit {
-        debug_assert!(self.GetConstraintSpace().HasBlockFragmentation());
-        if token.is_null() {
-            let node = self.Node().clone();
-            self.container_builder_.AddBreakBeforeChild(
-                node.into(),
-                Some(BreakAppeal::kBreakAppealLastResort),
-                false,
-                LogicalOffset::default(),
-            );
-        } else {
-            self.container_builder_.AddBreakToken(token.cast(), false);
-        }
-        offset.max(self.FragmentainerSpaceLeftForChildren())
-    }
-
-    // column_layout_algorithm.cc:1333-1445. Spanners use their own node
-    // algorithms in the multicol content box. Only adjacent margins collapse.
+    // column_layout_algorithm.cc:1333-1445. A spanner has its own node,
+    // break token and outer constraint space, independent of the columns.
     fn LayoutSpanner(
         &mut self,
         geometry: &ColumnGeometry,
+        flow: &mut ColumnFlow,
         spanner: &BlockNode,
-        offset: LayoutUnit,
-        strut: &mut MarginStrut,
-    ) -> LayoutUnit {
+        token: *const BlockBreakToken,
+    ) -> BreakStatus {
         let direction = self.GetConstraintSpace().GetWritingDirection();
         let available = self.ChildAvailableSize().inline_size;
         let mut margins = ComputeMarginsForInlineSize(spanner.Style(), available, direction);
-        strut.Append(&margins.block_start, false);
-        let space = self.CreateConstraintSpaceForSpanner(spanner);
-        let result = spanner.Layout(&space, std::ptr::null(), std::ptr::null(), std::ptr::null());
-        let result = unsafe { result.as_ref() }.expect("spanner must return a layout result");
+        AdjustMarginsForFragmentation(token, &mut margins);
+        flow.margins.Append(&margins.block_start, false);
+        let early = unsafe { self.early_break_.as_ref() }.map_or(std::ptr::null(), |early| {
+            EnterEarlyBreakInChild(spanner, early)
+        });
+        let layout = |offset| {
+            let space = self.CreateConstraintSpaceForSpanner(spanner, offset);
+            let result = spanner.Layout(&space, token, early, std::ptr::null());
+            unsafe { result.as_ref() }.expect("spanner must return a layout result")
+        };
+        let mut block_offset = flow.offset + flow.margins.Sum();
+        let mut result = layout(block_offset);
+        if geometry.wrap && result.Status() == EStatus::kSuccess {
+            let logical = LogicalFragment::new(direction, result.GetPhysicalFragment());
+            let start =
+                geometry.SpannerOffset(flow.offset, flow.margins.Sum(), logical.BlockSize());
+            if start != block_offset {
+                block_offset = start;
+                flow.offset = start - flow.margins.Sum();
+                if !geometry.FitsNextRow(flow.offset) {
+                    self.container_builder_.AddBreakBeforeChild(
+                        spanner.base.clone(),
+                        Some(kBreakAppealPerfect),
+                        false,
+                        LogicalOffset::default(),
+                    );
+                    return BreakStatus::kBrokeBefore;
+                }
+                // The offset changes the outer space available to the child.
+                if self.GetConstraintSpace().HasBlockFragmentation() {
+                    result = layout(block_offset);
+                }
+            }
+        }
+        if self.GetConstraintSpace().HasBlockFragmentation() && self.early_break_.is_null() {
+            let offset = self.FragmentainerOffsetForChildren() + block_offset;
+            let status = self.BreakBeforeChildIfNeeded(
+                spanner.base.clone(),
+                result,
+                offset,
+                flow.processed_child,
+            );
+            if status != BreakStatus::kContinue {
+                return status;
+            }
+        }
         assert_eq!(result.Status(), EStatus::kSuccess);
         let fragment =
             unsafe { &*To::<PhysicalBoxFragment>(result.GetPhysicalFragment() as *const _) };
         let logical = LogicalFragment::new(direction, fragment);
-        // Without outer fragmentation a move to the next row changes
-        // placement only. The spanner space is independent of its offset.
-        let block_offset = geometry.SpannerOffset(offset, strut.Sum(), logical.BlockSize());
         ResolveInlineAutoMargins(
             spanner.Style(),
             self.Style(),
@@ -386,13 +447,19 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
         self.container_builder_
             .AddResult(result, position, None, None, std::ptr::null());
         self.PropagateBaselineFromChild(fragment, block_offset);
-        *strut = MarginStrut::default();
-        strut.Append(&margins.block_end, false);
-        block_offset + logical.BlockSize()
+        flow.margins = MarginStrut::default();
+        flow.margins.Append(&margins.block_end, false);
+        flow.offset = block_offset + logical.BlockSize();
+        flow.processed_child = true;
+        BreakStatus::kContinue
     }
 
-    // column_layout_algorithm.cc:1864-1894, without outer fragmentation.
-    fn CreateConstraintSpaceForSpanner(&self, spanner: &BlockNode) -> ConstraintSpace {
+    // column_layout_algorithm.cc:1864-1894.
+    fn CreateConstraintSpaceForSpanner(
+        &self,
+        spanner: &BlockNode,
+        offset: LayoutUnit,
+    ) -> ConstraintSpace {
         let parent = self.GetConstraintSpace();
         let direction = spanner.Style().GetWritingDirection();
         let mut builder = ConstraintSpaceBuilder::new(parent, direction, true);
@@ -412,6 +479,14 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
             SetTextBoxTrimOnChildSpaceBuilderWithKnownContent(
                 &self.container_builder_,
                 spanner.NextSibling().is_non_null(),
+                &mut builder,
+            );
+        }
+        if parent.HasBlockFragmentation() {
+            SetupSpaceBuilderForFragmentationFromBuilder(
+                &self.container_builder_,
+                &spanner.base,
+                offset,
                 &mut builder,
             );
         }
@@ -491,7 +566,7 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
                 size.block_size = limit;
             }
         }
-        let (columns, contribution) = loop {
+        let (columns, contribution, appeal) = loop {
             let mut contribution;
             let mut min_appeal = None;
             let mut columns = HeapVector::<ResultWithOffset>::default();
@@ -623,14 +698,14 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
                     && count <= geometry.count as usize
                     && (token.is_null() || found_spanner))
             {
-                break (columns, contribution);
+                break (columns, contribution, min_appeal);
             }
             // column_layout_algorithm.cc:1150-1189. Forced breaks
             // inside an outer fragmentainer still consume its capacity.
             let mut new_size = size.block_size;
             if geometry.count <= forced_break_count + 1 {
                 if available.is_none() {
-                    break (columns, contribution);
+                    break (columns, contribution, min_appeal);
                 }
                 new_size = LayoutUnit::Max();
             } else if shortage > LayoutUnit::default() {
@@ -639,7 +714,7 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
             new_size = self.ConstrainColumnBlockSize(&line, new_size);
             if new_size <= size.block_size {
                 self.PropagateShortage(shortage);
-                break (columns, contribution);
+                break (columns, contribution, min_appeal);
             }
             size.block_size = new_size;
         };
@@ -676,6 +751,11 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
             }
             path.GetBlockNode()
         });
+        // column_layout_algorithm.cc:1327-1329. The outer context must
+        // see the weakest break among the accepted columns.
+        if let Some(appeal) = appeal {
+            self.container_builder_.ClampBreakAppeal(appeal);
+        }
         Some(ColumnLine {
             height: (!empty).then_some(contribution),
             spanner,

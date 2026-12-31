@@ -411,3 +411,67 @@ fn three_column_contexts_keep_separate_row_progress_after_a_height_change() {
         }
     });
 }
+
+#[test]
+fn an_earlier_break_reuses_the_injected_columns_and_keeps_adjacent_spanners_together() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let calls = Arc::new(ColumnCalls::default());
+        let engine = Arc::new(MulticolLayoutEngine::new(Box::new(WiderColumn(
+            calls.clone(),
+        ))));
+        let mut page = multicol_page(&context, engine);
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>
+            body{margin:0}
+            #outer,#inner{column-count:2;column-fill:auto}
+            #outer{height:60px;width:max-content;column-gap:20px}
+            #inner{column-gap:8px}
+            .item{width:48px;height:20px}
+            #s,#t{column-span:all;height:14px}
+            #t{height:45px}
+            </style><div id=outer><div id=inner><div class=item></div><div class=item></div><div class=item></div><div id=s></div><div id=t></div><div id=d class=item></div><div class=item></div><div class=item></div></div></div>"#,
+        )
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        let first = id(&page.state, "s");
+        let second = id(&page.state, "t");
+        let following = id(&page.state, "d");
+        let position = |page: &Page| {
+            let rect = geometry(&page.state, first)[0];
+            (rect.x, rect.y, rect.width)
+        };
+        // The injected 3 px at both levels yields 113 px inner fragments.
+        assert_eq!(position(&page), (0., 30., 113.));
+        assert_eq!(geometry(&page.state, second).len(), 2);
+        let before = calls.continuations.load(Relaxed);
+        let update = |page: &mut Page, style: &str| {
+            page.ApplyDOMMutation(DOMMutation {
+                mutation_type: DOMMutationType::kSetAttribute,
+                target_node_id: second,
+                name: "style".into(),
+                value: style.into(),
+                ..Default::default()
+            })
+            .unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        };
+        update(&mut page, "break-before:avoid;break-inside:avoid");
+        assert_eq!(position(&page), (133., 0., 113.));
+        let rects = geometry(&page.state, second);
+        assert_eq!(rects.len(), 1);
+        assert_eq!((rects[0].x, rects[0].y, rects[0].height), (133., 14., 45.));
+        let resumed = geometry(&page.state, following);
+        assert_eq!(resumed.len(), 3);
+        assert_eq!((resumed[2].x, resumed[2].height), (266., 18.));
+        assert!(calls.continuations.load(Relaxed) > before);
+        let layouts = calls.layouts.load(Relaxed);
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(calls.layouts.load(Relaxed), layouts);
+        update(&mut page, "");
+        assert_eq!(position(&page), (0., 30., 113.));
+        assert_eq!(geometry(&page.state, second).len(), 2);
+        drop(page);
+        assert_eq!(Arc::strong_count(&calls), 1);
+    });
+}

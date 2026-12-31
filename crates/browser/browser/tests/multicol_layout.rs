@@ -335,29 +335,20 @@ fn column_layout_survives_style_content_and_width_mutations() {
 }
 
 #[test]
-fn untranslated_column_branches_fail_explicitly() {
+fn untranslated_column_rules_fail_explicitly() {
     test_thread::run(|| {
-        for (css, children, reason) in [
-            ("column-rule:1px solid red", ITEMS, "gap decorations"),
-            (
-                "",
-                "<div style='column-count:2'><div style='column-span:all;height:10px'></div></div>",
-                "nested spanners",
-            ),
-        ] {
-            let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let _heap = foundation::LayoutHeapScope::new();
-                fixture(css, children)
-            }));
-            let payload = match failure {
-                Err(value) => value,
-                Ok(_) => panic!("{reason} silently accepted"),
-            };
-            let failure = payload
-                .downcast_ref::<foundation::UnsupportedLayout>()
-                .expect("typed capability error");
-            assert!(failure.to_string().contains(reason), "{failure}");
-        }
+        let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _heap = foundation::LayoutHeapScope::new();
+            fixture("column-rule:1px solid red", ITEMS)
+        }));
+        let payload = match failure {
+            Err(value) => value,
+            Ok(_) => panic!("gap decorations silently accepted"),
+        };
+        let failure = payload
+            .downcast_ref::<foundation::UnsupportedLayout>()
+            .expect("typed capability error");
+        assert!(failure.to_string().contains("gap decorations"), "{failure}");
     });
 }
 
@@ -606,5 +597,64 @@ fn nested_fixed_height_continues_without_repeating_completed_content() {
             assert_eq!(inner.Children().count(), usize::from(i == 0));
         }
         assert_eq!(item(&page, "after").0, Offset { x: 440., y: 15. });
+    });
+}
+
+fn nested_spanners(inner: &str, spanners: &str) -> Page {
+    fixture(
+        "width:420px;height:60px;column-fill:auto",
+        &format!(
+            "<div style='column-count:2;column-gap:8px;column-fill:auto;{inner}'>\
+             <div class=item></div><div class=item></div><div class=item></div>\
+             {spanners}<div class=item id=d></div><div class=item></div><div class=item></div>\
+             </div><div id=end style='height:6px'></div>"
+        ),
+    )
+}
+
+#[test]
+fn a_split_spanner_resumes_before_its_sibling_and_the_remaining_columns() {
+    test_thread::run(|| {
+        let _heap = foundation::LayoutHeapScope::new();
+        let page = nested_spanners(
+            "",
+            "<div id=s style='column-span:all;height:105px'></div>\
+             <div id=t style='column-span:all;height:14px'></div>",
+        );
+        let (offset, size) = item(&page, "s");
+        assert_eq!(offset, Offset { x: 0., y: 30. });
+        assert_eq!((size.width, size.height), (200., 30.));
+        assert_eq!(item(&page, "t").0, Offset { x: 440., y: 15. });
+        assert_eq!(item(&page, "d").0, Offset { x: 440., y: 29. });
+        assert_eq!(item(&page, "end").0, Offset { x: 660., y: 0. });
+    });
+}
+
+#[test]
+fn resumed_spanner_discards_start_margin_and_keeps_end_margin() {
+    test_thread::run(|| {
+        let _heap = foundation::LayoutHeapScope::new();
+        let page = nested_spanners(
+            "",
+            "<div id=s style='column-span:all;height:65px;margin:5px 4px 3px'></div>",
+        );
+        let (offset, size) = item(&page, "s");
+        assert_eq!(offset, Offset { x: 4., y: 35. });
+        assert_eq!((size.width, size.height), (192., 25.));
+        assert_eq!(item(&page, "d").0, Offset { x: 220., y: 43. });
+    });
+}
+
+#[test]
+fn moving_a_spanner_to_another_row_can_require_an_outer_break() {
+    test_thread::run(|| {
+        let _heap = foundation::LayoutHeapScope::new();
+        let page = nested_spanners(
+            "column-height:38px;row-gap:6px",
+            "<div id=s style='column-span:all;height:14px'></div>",
+        );
+        assert_eq!(item(&page, "s").0, Offset { x: 220., y: 0. });
+        assert_eq!(item(&page, "d").0, Offset { x: 220., y: 14. });
+        assert_eq!(item(&page, "end").0, Offset { x: 440., y: 38. });
     });
 }

@@ -16,6 +16,7 @@
 
 mod algorithm;
 mod geometry;
+mod parts;
 mod spanners;
 mod token;
 

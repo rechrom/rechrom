@@ -1407,7 +1407,12 @@ Spanners contribute once to intrinsic width after the ordinary column
 widths and gaps have been combined. When the column algorithm reports a
 spanner path, the parent balances that line, lays out consecutive
 spanners through their own nodes and resumes the column algorithm at
-the returned token. See [column spanners](../../docs/logs/architecture/layout-spanners.md).
+the returned token. The private [part walker](multicol/multicol_layout/src/parts.rs)
+reads the container's ordered child tokens on resumption. A spanner uses
+the outer fragmentation constraints and its own token. If a break moves
+earlier, the new builder uses the same column algorithm. See
+[column spanners](../../docs/logs/architecture/layout-spanners.md) and
+[nested spanners](../../docs/logs/architecture/layout-column-parts.md).
 
 An absolutely positioned descendant can start beyond the last column
 built for in-flow content. The positioning pass calls

@@ -941,8 +941,10 @@ internal.
   lines restart inline progression with the outgoing column token.
   In a nested multicol the container's break token carries the inner
   column token. Only an unfinished row contributes private progress
-  data. The same document selection handles both levels. Nested spanners
-  still require a separate sequence of descendant tokens.
+  data. The same document selection handles both levels. The private
+  `multicol_layout/src/parts.rs` walker resumes each split spanner before
+  its siblings and the remaining column content. Earlier-break retries
+  use the same injected column algorithm.
   The multicol parent measures spanners separately after combining the
   regular column widths. It follows the path and token returned by column
   layout, lays out each spanner through its own node, then resumes flow.
