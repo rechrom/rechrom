@@ -11,8 +11,9 @@ use dom::{
 use std::{cell::RefCell, rc::Rc};
 
 pub use html_parser::{
-    DOMParserEngine, HTMLFragmentParserEngine, IDOMParserEngine, IHTMLFragmentParserEngine,
-    IMarkupParserEngine, MarkupParserEngine,
+    DOMParserEngine, HTMLDocumentParserEngine, HTMLFragmentParserEngine, IDOMParserEngine,
+    IHTMLDocumentParserEngine, IHTMLFragmentParserEngine, IMarkupParserEngine, IXMLParserEngine,
+    MarkupParserEngine, ScriptableDocumentParser, XMLParserEngine,
 };
 
 // Kept: embedders select the document mutation service for each Page.

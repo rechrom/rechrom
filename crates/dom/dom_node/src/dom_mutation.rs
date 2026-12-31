@@ -270,6 +270,27 @@ pub struct DOMMutation {
     pub insertion: DOMNodeInsertion,
 }
 
+impl DOMMutation {
+    /// DOMParser and static SVG resources both build a detached document
+    /// in this arena. Reserve the next ID without allocating a node.
+    pub fn ParseFromString(
+        document: &PersistentDocument,
+        mime_type: &str,
+        value: String,
+        utf16_value: Option<Rc<[u16]>>,
+    ) -> Self {
+        Self {
+            mutation_type: DOMMutationType::kParseFromString,
+            target_node_id: document.RootHandle().Id(),
+            child_node_id: document.NextNodeId(),
+            name: mime_type.to_owned(),
+            value,
+            utf16_value,
+            ..Default::default()
+        }
+    }
+}
+
 // cpp: dom/dom_mutation.h:53-54
 pub type DOMMutationList = Vec<DOMMutation>;
 pub type DOMMutationEmitter = Box<dyn FnMut(&DOMMutation)>;

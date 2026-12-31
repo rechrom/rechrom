@@ -2063,7 +2063,6 @@ dependencies = [
  "html",
  "layout",
  "parser_contracts",
- "xml_parser",
 ]
 
 [[package]]

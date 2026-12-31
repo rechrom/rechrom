@@ -38,3 +38,15 @@ pub trait IDOMParserEngine {
         mutation: &DOMMutation,
     ) -> Result<dom::Node, DOMMutationError>;
 }
+
+/// Document::SetContentFromDOMParser (document.cc:1978-2024). Fill the
+/// supplied detached HTML document synchronously, without executing scripts.
+// Kept: the caller can replace the inert parser independently of navigation and fragments.
+pub trait IHTMLDocumentParserEngine {
+    fn ParseInto(
+        &self,
+        document: &mut Document,
+        target: dom::Node,
+        html: &[u16],
+    ) -> Result<(), DOMMutationError>;
+}

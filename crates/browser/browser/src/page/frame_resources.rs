@@ -313,7 +313,15 @@ impl FrameDocument {
         };
         let svg_documents = {
             let _trace = browser_tracing::span("lifecycle", "Page.PollSVGResourceDocuments");
-            resources.PollPendingSVGResourceDocuments(&mut client)
+            let responses = resources.PollPendingSVGResourceDocuments();
+            let completed = responses.len();
+            for (url, markup) in responses {
+                let invalidation = self.document.DidLoadSVGResourceDocument(&url, markup);
+                if let Some(frame) = self.CurrentFrame() {
+                    frame.ApplyInvalidation(invalidation);
+                }
+            }
+            completed
         };
         trace.set("svg_document_completions", svg_documents as f64);
         trace.set("image_completions", images as f64);

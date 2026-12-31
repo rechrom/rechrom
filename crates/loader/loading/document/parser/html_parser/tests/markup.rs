@@ -43,8 +43,10 @@ fn fragment_result_must_belong_to_the_target_arena() {
         ..Default::default()
     };
     for invalid in [handle, document.NodeHandle(target)] {
-        let parser =
-            MarkupParserEngine::new(Box::new(Supplied(invalid)), Box::new(DOMParserEngine));
+        let parser = MarkupParserEngine::new(
+            Box::new(Supplied(invalid)),
+            Box::new(DOMParserEngine::default()),
+        );
         let error = parser.Parse(document, &mutation).unwrap_err();
         assert_eq!(error.message, "invalid parser fragment");
     }
@@ -76,4 +78,48 @@ fn detached_document_must_match_the_reserved_id_in_the_same_arena() {
         let error = parser.Parse(document, &mutation).unwrap_err();
         assert_eq!(error.message, "invalid DOMParser document");
     }
+}
+
+#[test]
+fn detached_parsers_reject_foreign_targets_and_leave_navigation_installed() {
+    use html_parser::{
+        HTMLDocumentParserEngine, IHTMLDocumentParserEngine, IXMLParserEngine, XMLParserEngine,
+    };
+    let mut owner = DOM::new();
+    let mut foreign = DOM::new();
+    let document = owner.GetDocumentMut();
+    let other = foreign.GetDocumentMut();
+    let navigation = XMLParserEngine
+        .CreateParser(document, document.RootHandle())
+        .unwrap();
+    let html = document.CreateXMLDocument(DOMDocumentType::kHTML);
+    let remote = other.CreateXMLDocument(DOMDocumentType::kXML);
+    let target = other.NodeHandle(remote);
+    assert_eq!(document.Node(html).Id(), target.Id());
+    assert!(HTMLDocumentParserEngine
+        .ParseInto(document, target, &[])
+        .is_err());
+    assert!(XMLParserEngine.CreateParser(document, target).is_err());
+    assert!(XMLParserEngine
+        .CreateParser(document, document.NodeHandle(html))
+        .is_err());
+    let request =
+        DOMMutation::ParseFromString(document, "application/xml", "<broken>".into(), None);
+    let result = DOMParserEngine::default().ParseFromString(document, &request);
+    if html_parser::document_parser::XML_PARSER.is_some() {
+        let created = result.unwrap().Index(document).unwrap();
+        let root = document.DocumentElementOf(created).unwrap();
+        assert_eq!(
+            document.Node(document.Node(root).Children()[0]).Name(),
+            "parsererror"
+        );
+    } else {
+        assert!(result.is_err());
+        assert_eq!(document.NextNodeId(), request.child_node_id);
+    }
+    assert!(std::rc::Rc::ptr_eq(
+        &document.GetDocumentParser().unwrap(),
+        &navigation.Lifecycle()
+    ));
+    assert!(navigation.Lifecycle().IsParsing());
 }

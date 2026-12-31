@@ -10,15 +10,38 @@ use dom::{
     error::{DOMException, DOMExceptionKind},
     persistent_document::{DOMAttribute, DOMDocumentType, DOMNamespace, PersistentDocument},
 };
-use html::document::{InertHTMLParserHost, ParseHTMLIntoDocument};
-use parser_contracts::{HTMLParserStatus, IDOMParserEngine, XMLParserFactory};
+use html::document::InertHTMLParserHost;
+pub use html::HTMLDocumentParserEngine;
+use parser_contracts::{HTMLParserStatus, IDOMParserEngine};
+pub use parser_contracts::{IHTMLDocumentParserEngine, IXMLParserEngine, ScriptableDocumentParser};
 use std::time::Duration;
+pub use xml_parser::XMLParserEngine;
 use xml_parser::XML_PARSER;
 
 const XHTML_NAMESPACE: &str = "http://www.w3.org/1999/xhtml";
 
-#[derive(Default)]
-pub struct DOMParserEngine;
+pub struct DOMParserEngine {
+    html: Box<dyn IHTMLDocumentParserEngine>,
+    xml: Option<Box<dyn IXMLParserEngine>>,
+}
+
+impl DOMParserEngine {
+    pub fn new(
+        html: Box<dyn IHTMLDocumentParserEngine>,
+        xml: Option<Box<dyn IXMLParserEngine>>,
+    ) -> Self {
+        Self { html, xml }
+    }
+}
+
+impl Default for DOMParserEngine {
+    fn default() -> Self {
+        Self::new(
+            Box::new(HTMLDocumentParserEngine),
+            XML_PARSER.map(|engine| Box::new(engine) as Box<dyn IXMLParserEngine>),
+        )
+    }
+}
 
 impl IDOMParserEngine for DOMParserEngine {
     fn ParseFromString(
@@ -26,87 +49,60 @@ impl IDOMParserEngine for DOMParserEngine {
         document: &mut PersistentDocument,
         mutation: &DOMMutation,
     ) -> Result<dom::Node, DOMMutationError> {
-        let index = ParseFromString(document, mutation)?;
-        Ok(document.NodeHandle(index))
-    }
-}
-
-/// The `kParseFromString` mutation (`dom::dom_mutation`): DOMParser::
-/// ParseFromStringWithoutTrustedTypes for SupportedType `mutation.name` and
-/// markup `mutation.value`. DocumentInit::WithTypeFrom selects an
-/// HTMLDocument for text/html, an SVG XMLDocument for image/svg+xml and an
-/// XMLDocument otherwise (document_init.cc ComputeDocumentType); then
-/// Document::SetContentFromDOMParser parses the markup and Document::
-/// SetMimeType records the type. Returns the new Document node.
-pub fn ParseFromString(
-    document: &mut PersistentDocument,
-    mutation: &DOMMutation,
-) -> Result<usize, DOMMutationError> {
-    let mime_type = mutation.name.as_str();
-    if !dom::dom_mutation::DOM_PARSER_SUPPORTED_TYPES.contains(&mime_type) {
-        return Err(DOMException {
-            kind: DOMExceptionKind::InvalidArgument,
-            message: "invalid DOMParser SupportedType",
-        });
-    }
-    let kind = match mime_type {
-        "text/html" => DOMDocumentType::kHTML,
-        "image/svg+xml" => DOMDocumentType::kSVG,
-        _ => DOMDocumentType::kXML,
-    };
-    // Reject unavailable types before allocating a node in the caller's arena.
-    let xml = if kind == DOMDocumentType::kHTML {
-        None
-    } else {
-        Some(XML_PARSER.ok_or(DOMException {
-            kind: DOMExceptionKind::NotSupportedError,
-            message: "XML parsing unavailable",
-        })?)
-    };
-    let created = document.CreateXMLDocument(kind);
-    debug_assert_eq!(document.Node(created).Id(), mutation.child_node_id);
-    // cpp: dom_parser.cc:43: DOMParser never parses declarative shadow
-    // roots (Document.parseHTMLUnsafe sets true, document.cc:10234).
-    let created_handle = document.NodeHandle(created);
-    document.setAllowDeclarativeShadowRoots(created_handle, false);
-    if let Some(create) = xml {
-        let decoded = mutation
-            .utf16_value
-            .as_ref()
-            .map(|units| String::from_utf16_lossy(units));
-        ParseXMLIntoDocument(
-            document,
-            created,
-            decoded.as_deref().unwrap_or(&mutation.value),
-            create,
-        );
-    } else {
-        // Document::SetContentFromDOMParser (document.cc:1978-2024): the
-        // fast path is an optimization of SetContent, whose result it must
-        // equal (document.cc:2005-2010); the full parser is used here.
-        let units = match &mutation.utf16_value {
-            Some(units) => units.to_vec(),
-            None => mutation.value.encode_utf16().collect(),
+        let mime_type = mutation.name.as_str();
+        if !dom::dom_mutation::DOM_PARSER_SUPPORTED_TYPES.contains(&mime_type)
+            || mutation.child_node_id != document.NextNodeId()
+        {
+            return Err(DOMException {
+                kind: DOMExceptionKind::InvalidArgument,
+                message: "invalid DOMParser document mutation",
+            });
+        }
+        // DocumentInit::ComputeDocumentType. Resolve availability before
+        // consuming the ID reserved by the Window or resource client.
+        let kind = match mime_type {
+            "text/html" => DOMDocumentType::kHTML,
+            "image/svg+xml" => DOMDocumentType::kSVG,
+            _ => DOMDocumentType::kXML,
         };
-        ParseHTMLIntoDocument(document, created, &units);
+        let xml = if kind == DOMDocumentType::kHTML {
+            None
+        } else {
+            Some(self.xml.as_deref().ok_or(DOMException {
+                kind: DOMExceptionKind::NotSupportedError,
+                message: "XML parsing unavailable",
+            })?)
+        };
+        let created = document.CreateXMLDocument(kind);
+        let target = document.NodeHandle(created);
+        // dom_parser.cc:43-46: no declarative shadow roots. Set the MIME
+        // type only after the selected parser has populated this document.
+        document.setAllowDeclarativeShadowRoots(target, false);
+        if let Some(xml) = xml {
+            let decoded = mutation
+                .utf16_value
+                .as_deref()
+                .map(String::from_utf16_lossy);
+            ParseXMLIntoDocument(
+                document,
+                target,
+                decoded.as_deref().unwrap_or(&mutation.value),
+                xml,
+            )?;
+        } else {
+            let encoded;
+            let units = match mutation.utf16_value.as_deref() {
+                Some(units) => units,
+                None => {
+                    encoded = mutation.value.encode_utf16().collect::<Vec<_>>();
+                    &encoded
+                }
+            };
+            self.html.ParseInto(document, target, units)?;
+        }
+        document.SetMimeType(created, mime_type.to_owned());
+        Ok(target)
     }
-    document.SetMimeType(created, mime_type.to_owned());
-    Ok(created)
-}
-
-/// SVGResourceDocumentContent::UpdateDocument's static resource Document
-/// (svg_resource_document_content.cc:123-146: IsolatedSVGDocumentHost
-/// builds an SVG XMLDocument whose content is the response data). The
-/// Document is a node of `document`'s arena with no browsing context, as a
-/// DOMParser Document is; its scripts never run. Returns the Document node.
-pub fn ParseSVGResourceDocument(document: &mut PersistentDocument, markup: &str) -> Option<usize> {
-    let create = XML_PARSER?;
-    let created = document.CreateXMLDocument(DOMDocumentType::kSVG);
-    let created_handle = document.NodeHandle(created);
-    document.setAllowDeclarativeShadowRoots(created_handle, false);
-    ParseXMLIntoDocument(document, created, markup, create);
-    document.SetMimeType(created, "image/svg+xml".to_owned());
-    Some(created)
 }
 
 /// Document::SetContent for an XMLDocument (XMLDocumentParser over the new
@@ -115,12 +111,24 @@ pub fn ParseSVGResourceDocument(document: &mut PersistentDocument, markup: &str)
 /// (xml_document_parser.cc EndDocument -> InsertErrorMessageBlock).
 fn ParseXMLIntoDocument(
     document: &mut PersistentDocument,
-    target: usize,
+    target: dom::Node,
     markup: &str,
-    create: XMLParserFactory,
-) {
+    engine: &dyn IXMLParserEngine,
+) -> Result<(), DOMMutationError> {
     let mut host = InertHTMLParserHost;
-    let mut parser = create(document, Some(target));
+    let mut parser = engine
+        .CreateParser(document, target)
+        .map_err(|_| DOMException {
+            kind: DOMExceptionKind::NotSupportedError,
+            message: "could not create XML parser",
+        })?;
+    if parser.Lifecycle().Document() != Some(target) {
+        parser.Detach();
+        return Err(DOMException {
+            kind: DOMExceptionKind::LogicError,
+            message: "XML parser belongs to another document",
+        });
+    }
     parser.Append(markup);
     parser.FinishInput();
     let mut error = None;
@@ -133,14 +141,22 @@ fn ParseXMLIntoDocument(
             }
             Err(failure) => {
                 error = Some(failure.to_string());
-                parser.StopParsing();
                 break;
             }
         }
     }
-    if let Some(error) = error {
-        InsertErrorMessageBlock(document, target, &ErrorMessage(&error));
+    if !parser.Lifecycle().IsStopped() {
+        parser.StopParsing();
     }
+    parser.Detach();
+    if let Some(error) = error {
+        let index = target.Index(document).ok_or(DOMException {
+            kind: DOMExceptionKind::LogicError,
+            message: "XML document no longer exists",
+        })?;
+        InsertErrorMessageBlock(document, index, &ErrorMessage(&error));
+    }
+    Ok(())
 }
 
 /// XMLErrors::AppendErrorMessage (xml_errors.cc:82-93): "error on line L at

@@ -67,6 +67,8 @@ pub trait IDocumentEngine: 'static {
     /// The streaming parser lends the live Document while the facade is
     /// swapped out. Use this borrow directly, without borrowing arena().
     fn AppendStyleSheetTo(&self, document: &mut Document, sheet: CSSStyleSheet) -> DocumentEffects;
+    /// Finish one external SVG use request. Failed loads have no markup.
+    fn DidLoadSVGResourceDocument(&self, url: &str, markup: Option<String>) -> LifecycleInvalidation;
     fn ApplyAnimationMutation(&self, mutation: animation::DocumentMutation) -> DocumentEffects;
     fn EnqueueCSSAnimationEvents(
         &self,

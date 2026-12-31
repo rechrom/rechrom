@@ -2,9 +2,11 @@
 use super::*;
 use crate::{
     CSSAnimationEventEngine, DOMParserEngine, DocumentAnimationEngine, DocumentComponents,
-    DocumentMutationEngine, DocumentScrollEngine, HTMLFragmentParserEngine,
-    ICSSAnimationEventEngine, IDOMParserEngine, IDocumentMutationEngine, IHTMLFragmentParserEngine,
-    IMarkupParserEngine, IScrollEventEngine, MarkupParserEngine, ScrollEventEngine,
+    DocumentMutationEngine, DocumentScrollEngine, HTMLDocumentParserEngine,
+    HTMLFragmentParserEngine, ICSSAnimationEventEngine, IDOMParserEngine, IDocumentMutationEngine,
+    IHTMLDocumentParserEngine, IHTMLFragmentParserEngine, IMarkupParserEngine, IScrollEventEngine,
+    IXMLParserEngine, MarkupParserEngine, ScriptableDocumentParser, ScrollEventEngine,
+    XMLParserEngine,
 };
 use document::DocumentEffects;
 use dom::{dom_mutation::DOMMutationError, node_removal_observer::MutationFocusTurn};
@@ -15,6 +17,9 @@ struct Calls {
     parses: RefCell<Vec<dom::Node>>,
     contexts: RefCell<Vec<dom::Node>>,
     detached: RefCell<Vec<dom::Node>>,
+    html: RefCell<Vec<dom::Node>>,
+    xml: RefCell<Vec<dom::Node>>,
+    omit_xml: bool,
     turns: RefCell<Vec<bool>>,
     events: Cell<usize>,
     redirect: Cell<Option<u64>>,
@@ -60,7 +65,7 @@ impl IHTMLFragmentParserEngine for Fragments {
     }
 }
 
-struct Detached(Rc<Calls>);
+struct Detached(DOMParserEngine, Rc<Calls>);
 
 impl IDOMParserEngine for Detached {
     fn ParseFromString(
@@ -68,15 +73,45 @@ impl IDOMParserEngine for Detached {
         document: &mut Document,
         mutation: &DOMMutation,
     ) -> Result<dom::Node, DOMMutationError> {
-        self.0.detached.borrow_mut().push(document.RootHandle());
-        DOMParserEngine.ParseFromString(
+        self.1.detached.borrow_mut().push(document.RootHandle());
+        self.0.ParseFromString(document, mutation)
+    }
+}
+
+struct HTML(Rc<Calls>);
+
+impl IHTMLDocumentParserEngine for HTML {
+    fn ParseInto(
+        &self,
+        document: &mut Document,
+        target: dom::Node,
+        html: &[u16],
+    ) -> Result<(), DOMMutationError> {
+        self.0.html.borrow_mut().push(target);
+        assert_eq!(String::from_utf16_lossy(html), "replace");
+        HTMLDocumentParserEngine.ParseInto(
             document,
-            &DOMMutation {
-                value: "<p>selected document</p>".into(),
-                utf16_value: None,
-                ..mutation.clone()
-            },
+            target,
+            &"<p>selected document</p>"
+                .encode_utf16()
+                .collect::<Vec<_>>(),
         )
+    }
+}
+
+struct XML(Rc<Calls>);
+
+impl IXMLParserEngine for XML {
+    fn CreateParser(
+        &self,
+        document: &Document,
+        target: dom::Node,
+    ) -> io::Result<Box<dyn ScriptableDocumentParser>> {
+        self.0.xml.borrow_mut().push(target);
+        assert_ne!(target, document.RootHandle());
+        let mut parser = XMLParserEngine.CreateParser(document, target)?;
+        parser.Append("<!--selected XML-->");
+        Ok(parser)
     }
 }
 
@@ -147,9 +182,13 @@ impl IScrollEventEngine for Calls {
 }
 
 fn install(rendering: &mut PageRendering, calls: &Rc<Calls>) {
+    let detached = DOMParserEngine::new(
+        Box::new(HTML(calls.clone())),
+        (!calls.omit_xml).then(|| Box::new(XML(calls.clone())) as Box<dyn IXMLParserEngine>),
+    );
     let parser = MarkupParserEngine::new(
         Box::new(Fragments(calls.clone())),
-        Box::new(Detached(calls.clone())),
+        Box::new(Detached(detached, calls.clone())),
     );
     let mutations = DocumentMutationEngine::new(Box::new(Parser(parser, calls.clone())));
     let components = DocumentComponents {
@@ -191,6 +230,8 @@ fn script_and_parser_borrows_follow_the_selected_document_across_commits() {
             let before = calls.parses.borrow().len();
             calls.contexts.borrow_mut().clear();
             calls.detached.borrow_mut().clear();
+            calls.html.borrow_mut().clear();
+            calls.xml.borrow_mut().clear();
             assert!(page
                 .Evaluate(
                     "document.getElementById('target').innerHTML = 'replace'",
@@ -217,23 +258,152 @@ fn script_and_parser_borrows_follow_the_selected_document_across_commits() {
                     r#"
                         const parsed = new DOMParser().parseFromString('replace', 'text/html');
                         if (parsed.body.textContent !== 'selected document') throw Error('wrong detached parser');
+                        const xml = new DOMParser().parseFromString('<root/>', 'application/xml');
+                        if (xml.firstChild.data !== 'selected XML' || xml.documentElement.nodeName !== 'root')
+                            throw Error('wrong XML parser');
                         if (document.getElementById('target').textContent !== 'selected') throw Error('wrong fragment');
                     "#,
                     "selected-document-parser",
                 )
                 .unwrap()
                 .Succeeded());
-            assert_eq!(&calls.parses.borrow()[before..], &[root, root, root]);
-            assert_eq!(&*calls.detached.borrow(), &[root]);
+            assert_eq!(&calls.parses.borrow()[before..], &[root; 4]);
+            assert_eq!(&*calls.detached.borrow(), &[root; 2]);
+            let dom = page.Document();
+            let tree = dom.GetDocument();
+            for targets in [&calls.html, &calls.xml] {
+                let targets = targets.borrow();
+                assert_eq!(targets.len(), 1);
+                assert_ne!(targets[0], root);
+                assert!(targets[0].Index(tree).is_some());
+            }
+            assert_ne!(calls.html.borrow()[0], calls.xml.borrow()[0]);
             let contexts = calls.contexts.borrow();
             assert_eq!(contexts.len(), 2);
             assert!(contexts.iter().all(|node| node.Id() == target));
-            let dom = page.Document();
-            let tree = dom.GetDocument();
             assert!(tree.IsConnectedToDocument(tree.FindNodeById(selected).unwrap()));
         }
         drop(page);
         assert_eq!(Rc::strong_count(&calls), 1);
+    });
+}
+
+#[test]
+fn missing_xml_throws_before_allocating_and_html_still_works() {
+    crate::test_thread::run(|| {
+        let calls = Rc::new(Calls {
+            omit_xml: true,
+            ..Default::default()
+        });
+        let mut page = scripted_page(&calls);
+        page.ParseDocumentSource("<p>active</p>").unwrap();
+        let next = page.Document().GetDocument().NextNodeId();
+        let result = page
+            .Evaluate(
+                r#"
+            let name;
+            try { new DOMParser().parseFromString('<root/>', 'text/xml'); }
+            catch (error) { name = error.name; }
+            if (name !== 'NotSupportedError') throw Error('wrong XML exception: ' + name);
+        "#,
+                "unavailable-xml",
+            )
+            .unwrap();
+        assert!(result.Succeeded(), "{:?}", result.exception);
+        assert_eq!(page.Document().GetDocument().NextNodeId(), next);
+        assert_eq!(calls.detached.borrow().len(), 1);
+        assert!(calls.html.borrow().is_empty());
+        let result = page
+            .Evaluate(
+                "new DOMParser().parseFromString('replace', 'text/html')",
+                "html-after-xml",
+            )
+            .unwrap();
+        assert!(result.Succeeded(), "{:?}", result.exception);
+        assert_eq!(calls.html.borrow()[0].Id(), next);
+    });
+}
+
+#[test]
+fn external_use_parses_the_resource_with_the_committed_document() {
+    if foundation::SVG_DOCUMENTS.is_none() {
+        return;
+    }
+    crate::test_thread::run(|| {
+        use loader::network::{URLLoadOperation, URLResponse};
+        struct Response(Option<URLResponse>);
+        impl URLLoadOperation for Response {
+            fn Poll(&mut self) -> io::Result<Option<URLResponse>> {
+                Ok(self.0.take())
+            }
+        }
+        struct Transport;
+        impl URLLoader for Transport {
+            fn Load(&mut self, request: &URLRequest) -> io::Result<Box<dyn URLLoadOperation>> {
+                let (mime, body) = match request.url.as_str() {
+                    "https://fixture.test/page" => (
+                        "text/html",
+                        "<svg><use id='use' href='asset.svg#shape'/><use id='bad' href='bad.svg#shape'/></svg>",
+                    ),
+                    "https://fixture.test/asset.svg" => (
+                        "image/svg+xml",
+                        "<svg xmlns='http://www.w3.org/2000/svg'><rect id='shape' width='10' height='8'/></svg>",
+                    ),
+                    "https://fixture.test/bad.svg" => ("text/plain", "<svg/>"),
+                    url => panic!("unexpected resource {url}"),
+                };
+                Ok(Box::new(Response(Some(URLResponse {
+                    status_code: 200,
+                    final_url: request.url.clone(),
+                    mime_type: mime.into(),
+                    text_encoding: "utf-8".into(),
+                    body: body.as_bytes().to_vec(),
+                    ..Default::default()
+                }))))
+            }
+        }
+        let context = crate::BrowserContext::with_script_provider(None);
+        let calls = Rc::new(Calls::default());
+        let mut rendering = layout_engines();
+        rendering.loader = Box::new(BrowserLoader::new(
+            Box::new(loader::FrameAttachmentEngine::default()),
+            crate::page_resource_fetch_engine(),
+            crate::page_decode_engine(Default::default()),
+            Some(Rc::new(RefCell::new(Transport))),
+        ));
+        install(&mut rendering, &calls);
+        let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
+        for _ in 0..2 {
+            calls.xml.borrow_mut().clear();
+            page.Navigate("https://fixture.test/page").unwrap();
+            for _ in 0..100 {
+                page.RunTask().unwrap();
+                if !page.IsLoading() {
+                    page.UpdateLayout(LayoutUpdateKind::Layout).unwrap();
+                    page.MainDocument().LoadResources(100, true, false).unwrap();
+                    if !calls.xml.borrow().is_empty() {
+                        break;
+                    }
+                }
+            }
+            page.UpdateLayout(LayoutUpdateKind::Layout).unwrap();
+            let host = id(&page.state, "use");
+            let owner = page.Document();
+            let tree = owner.GetDocument();
+            let targets = calls.xml.borrow();
+            assert_eq!(targets.len(), 1);
+            let resource = targets[0].Index(tree).unwrap();
+            let source = tree.FindElementByIdInTreeScope(resource, "shape").unwrap();
+            let instance = tree
+                .SVGUseInstanceRoot(tree.FindNodeById(host).unwrap())
+                .unwrap();
+            assert_eq!(tree.CorrespondingSVGElement(instance), Some(source));
+            let bad = tree.FindElementByIdInTreeScope(tree.Root(), "bad").unwrap();
+            assert_eq!(
+                tree.AttachedSVGUseInstanceStatus(bad),
+                Some(dom::persistent_document::SVGUseInstanceStatus::MissingTarget)
+            );
+        }
     });
 }
 

@@ -6,6 +6,7 @@
 pub mod construction;
 pub use html_scanner::{diagnostics, preload};
 pub mod document;
+pub use document::HTMLDocumentParserEngine;
 mod fragment;
 pub use fragment::HTMLFragmentParserEngine;
 pub mod policy;

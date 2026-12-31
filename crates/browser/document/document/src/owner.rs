@@ -127,6 +127,38 @@ impl IDocumentEngine for DocumentEngine {
         self.components.mutations.Apply(&self.dom, mutation, turn)
     }
 
+    // SVGResourceDocumentContent::UpdateDocument (123-146) and
+    // SVGUseElement::ResourceNotifyFinished (636-660). Parse into this
+    // arena without holding a borrow across the selected mutation service.
+    fn DidLoadSVGResourceDocument(
+        &self,
+        url: &str,
+        markup: Option<String>,
+    ) -> LifecycleInvalidation {
+        use dom::persistent_document::{DOMDocumentType, DOMNodeType};
+        let created = markup.and_then(|markup| {
+            let mutation = DOMMutation::ParseFromString(
+                self.dom.borrow().GetDocument(),
+                "image/svg+xml",
+                markup,
+                None,
+            );
+            self.ApplyDOMMutation(&mutation).ok()?;
+            Some(mutation.child_node_id)
+        });
+        let mut owner = self.dom.borrow_mut();
+        let document = owner.GetDocumentMut();
+        let parsed = created
+            .and_then(|id| document.FindNodeById(id))
+            .filter(|&index| {
+                index != document.Root()
+                    && document.Node(index).Type() == DOMNodeType::kDocument
+                    && document.DocumentType(index) == DOMDocumentType::kSVG
+            });
+        document.DidLoadSVGResourceDocument(url, parsed);
+        LifecycleInvalidation::STYLE
+    }
+
     fn ApplyAnimationMutation(&self, mutation: animation::DocumentMutation) -> DocumentEffects {
         let mut dom = self.dom.borrow_mut();
         let invalidation = if self.components.animation.Apply(&mut dom, mutation) {

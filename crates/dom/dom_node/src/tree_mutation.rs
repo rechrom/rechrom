@@ -136,7 +136,19 @@ pub fn ApplyMutation(
     ) -> Result<(usize, usize), DOMMutationError>,
     turn: Option<&mut dyn MutationFocusTurn>,
 ) -> Result<(), DOMMutationError> {
-    let mut tree = SharedTree(owner, turn);
+    ApplyToTree(&mut SharedTree(owner, turn), mutation, parse_fragment)
+}
+
+/// A standalone host already has exclusive access to its arena. It uses
+/// the same validation, parser dispatch and replace steps as a Window.
+pub(crate) fn ApplyToTree(
+    tree: &mut impl TreeMutation,
+    mutation: &DOMMutation,
+    parse_fragment: impl FnOnce(
+        &mut PersistentDocument,
+        &DOMMutation,
+    ) -> Result<(usize, usize), DOMMutationError>,
+) -> Result<(), DOMMutationError> {
     tree.Read(|d| ValidateDOMMutation(d, mutation, true))?;
     let target = tree.Read(|d| {
         d.FindNodeById(mutation.target_node_id)
@@ -222,10 +234,10 @@ pub fn ApplyMutation(
         }
         DOMMutationType::kSetTextContent => {
             if let Some(units) = &mutation.utf16_value {
-                SetTextContent(&mut tree, target, units);
+                SetTextContent(tree, target, units);
             } else {
                 let units = mutation.value.encode_utf16().collect::<Vec<_>>();
-                SetTextContent(&mut tree, target, &units);
+                SetTextContent(tree, target, &units);
             }
         }
         DOMMutationType::kSetInnerHTML => {
@@ -244,9 +256,9 @@ pub fn ApplyMutation(
             // insertion performs no connected removal lifecycle.
             tree.Write(|d| d.TakeAllChildren(fragment, target));
         }
-        DOMMutationType::kReplaceChild => ReplaceChild(&mut tree, target, mutation)?,
-        DOMMutationType::kInsertNodes => InsertNodes(&mut tree, target, mutation)?,
-        DOMMutationType::kNormalize => Normalize(&mut tree, target)?,
+        DOMMutationType::kReplaceChild => ReplaceChild(tree, target, mutation)?,
+        DOMMutationType::kInsertNodes => InsertNodes(tree, target, mutation)?,
+        DOMMutationType::kNormalize => Normalize(tree, target)?,
         DOMMutationType::kSetOuterHTML => {
             // Element::setOuterHTML (element.cc): parse with the parent as
             // context, then ReplaceChild(fragment, this).
@@ -326,7 +338,7 @@ pub fn ApplyMutation(
             });
         }
         DOMMutationType::kDeleteRangeContents => {
-            crate::range::DeleteContents(&mut tree, mutation.range.as_ref().unwrap())?;
+            crate::range::DeleteContents(tree, mutation.range.as_ref().unwrap())?;
         }
         // DOMParser::ParseFromStringWithoutTrustedTypes (dom_parser.cc:34-61):
         // the lent parser service creates the Document and builds its tree
@@ -337,7 +349,7 @@ pub fn ApplyMutation(
         }
         DOMMutationType::kInsertRangeNode => {
             crate::range::InsertNode(
-                &mut tree,
+                tree,
                 mutation.range.as_ref().unwrap(),
                 mutation.child_node_id,
             )?;

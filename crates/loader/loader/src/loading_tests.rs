@@ -201,14 +201,19 @@ fn document_failures_and_cancelled_loads_do_not_enter_parsing() {
         calls: Rc<RefCell<Vec<dom::Node>>>,
     }
     impl IXMLParserEngine for XML {
-        fn CreateParser(&self, document: &Document) -> io::Result<Box<dyn ScriptableDocumentParser>> {
+        fn CreateParser(
+            &self,
+            document: &Document,
+            target: dom::Node,
+        ) -> io::Result<Box<dyn ScriptableDocumentParser>> {
+            assert_eq!(target, document.RootHandle());
             let mut calls = self.calls.borrow_mut();
             calls.push(document.RootHandle());
             if calls.len() == 1 {
                 return Err(io::Error::other("rejected XML parser"));
             }
             drop(calls);
-            XMLParserEngine.CreateParser(document)
+            XMLParserEngine.CreateParser(document, target)
         }
     }
     let url = "https://test/page.svg";

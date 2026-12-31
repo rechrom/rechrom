@@ -29,7 +29,7 @@ impl Default for MarkupParserEngine {
     fn default() -> Self {
         Self::new(
             Box::new(HTMLFragmentParserEngine),
-            Box::new(DOMParserEngine),
+            Box::new(DOMParserEngine::default()),
         )
     }
 }

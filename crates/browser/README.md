@@ -190,6 +190,8 @@ for the frame, document loader, parser, fetch, decode and transport slots.
 | `│  │  │  └─ IMarkupParserEngine` | `loader/loading/document/parser/parser_contracts/src/markup.rs` | `loader/loading/document/parser/html_parser/src/markup.rs` | `MarkupParserEngine` |
 | `│  │  │     ├─ IHTMLFragmentParserEngine` | `loader/loading/document/parser/parser_contracts/src/markup.rs` | `loader/loading/document/parser/html/src/fragment.rs` | `HTMLFragmentParserEngine` |
 | `│  │  │     └─ IDOMParserEngine` | `loader/loading/document/parser/parser_contracts/src/markup.rs` | `loader/loading/document/parser/dom_parser/src/lib.rs` | `DOMParserEngine` |
+| `│  │  │        ├─ IHTMLDocumentParserEngine` | `loader/loading/document/parser/parser_contracts/src/markup.rs` | `loader/loading/document/parser/html/src/document.rs` | `HTMLDocumentParserEngine` |
+| `│  │  │        └─ IXMLParserEngine` | `loader/loading/document/parser/parser_contracts/src/lib.rs` | `loader/loading/document/parser/xml_parser/src/lib.rs` | `XMLParserEngine` |
 | `│  │  ├─ IDocumentAnimationEngine` | `browser/document/animation/document_animation/src/lib.rs` | `browser/document/animation/document_animation/src/lib.rs` | `DocumentAnimationEngine` |
 | `│  │  │  └─ ICSSAnimationEventEngine` | `browser/document/animation/animation_events/src/lib.rs` | `browser/document/animation/animation_events/src/lib.rs` | `CSSAnimationEventEngine` |
 | `│  │  └─ IDocumentScrollEngine` | `browser/document/scroll/document_scroll/src/lib.rs` | `browser/document/scroll/document_scroll/src/lib.rs` | `DocumentScrollEngine` |
@@ -323,17 +325,48 @@ The markup parser owns target validation, ShadowRoot and Range context
 selection and template insertion. The HTML parser borrows the context
 by node handle. The markup engine verifies the arena and node type of
 each result before replacing children. DOMParser builds a detached
-document with its own MIME type. Replace either parser without changing navigation parsing.
+document with its own MIME type. Replacing either parser leaves navigation
+parsing unchanged.
 
 ```rust
 use browser::{DOMParserEngine, IHTMLFragmentParserEngine, MarkupParserEngine};
 
 fn replace_fragments(fragment: Box<dyn IHTMLFragmentParserEngine>) -> MarkupParserEngine {
-    MarkupParserEngine::new(fragment, Box::new(DOMParserEngine))
+    MarkupParserEngine::new(fragment, Box::new(DOMParserEngine::default()))
 }
 ```
 
 Use `MarkupParserEngine::default()` for both built-ins.
+`DOMParserEngine::default()` replaces the former unit value. The caller
+can also select the two backends independently.
+
+```rust
+use browser::{DOMParserEngine, HTMLDocumentParserEngine, IXMLParserEngine};
+
+fn detached(xml: Option<Box<dyn IXMLParserEngine>>) -> DOMParserEngine {
+    DOMParserEngine::new(Box::new(HTMLDocumentParserEngine), xml)
+}
+```
+
+The HTML engine borrows UTF-16 input for one synchronous parse. XML engines
+receive the target `dom::Node` in `CreateParser`. Only the frame root installs
+a navigation lifecycle. The built-in `XML_PARSER` now holds an optional
+engine instance. The former `XMLParserFactory` and standalone detached parsing
+functions have been removed.
+
+An absent XML engine rejects non-HTML input before allocating a node. The
+Window reports `NotSupportedError`. External SVG `<use>` responses pass
+through the same document mutation service after MIME and status checks.
+The fetcher returns each URL and its optional decoded markup. Implement
+`IDocumentEngine::DidLoadSVGResourceDocument` to publish success or failure
+in the same arena and return the style invalidation for observers.
+SVG image decoding retains its separate image document.
+
+For standalone hosts, `browser::dom_mutation` re-exports the script runner's
+exclusive-borrow helper. `DOM::ApplyMutationWithFragmentParser` now accepts
+a parser returning the target and fragment indices. Both borrowed and
+frame-owned arenas use the same validation and tree transaction.
+
 A streaming stylesheet reaches `IDocumentEngine::AppendStyleSheetTo`
 with the parser's existing mutable borrow. The
 [Page tests](browser/src/page/layout_output_tests/document_assembly.rs)
@@ -346,13 +379,14 @@ The size probe exports `create`, `ready` and `destroy` for an
 `Rc<dyn IDocumentEngine>`, plus WASI startup and shared memory. It takes
 a live DOM handle and any external services from the caller. The first
 two measurements used the same shared dependencies. The scroll change at
-`0bc1b7aec` removed the second queue from DOM and Layout. The current
-builds allow separate selection of the two markup parsers. The link maps
-retain all 22 document methods, including `AppendStyleSheetTo` for the
-parser's existing borrow and `DidLayoutScroll` for layout changes.
+`0bc1b7aec` removed the second queue from DOM and Layout. The link at
+`ef38c09ad` separated fragment and detached parsing. The current builds
+also allow separate selection of the detached HTML and XML engines. Their
+link maps retain all 23 document methods, including
+`DidLoadSVGResourceDocument` for static SVG use responses.
 
 Replacing just one leaf removes its default implementation and keeps its
-parent in the link map. Supplying all three services removes all eight
+parent in the link map. Supplying all three services removes all ten
 implementations. The base still handles frame adoption, viewport changes,
 scroll markers and lifecycle invalidation.
 
@@ -361,21 +395,25 @@ scroll markers and lifecycle invalidation.
 | Defaults at `ce9b5fa8b` | 3,851,067 | 2,771,191 | 754,687 |
 | Defaults at `adb93b952` | 3,856,021 | 2,775,163 | 756,484 |
 | Defaults at `0bc1b7aec` | 3,856,477 | 2,776,047 | 756,196 |
-| Current defaults | 3,843,944 | 2,767,831 | 754,189 |
-| External markup parser only | 3,173,633 | 2,241,276 | 616,851 |
-| External fragment parser only | 3,840,625 | 2,764,904 | 752,557 |
-| External DOMParser only | 3,489,155 | 2,490,697 | 684,428 |
-| External CSS event delegate only | 3,843,789 | 2,767,692 | 753,396 |
-| External scroll event policy only | 3,843,756 | 2,767,682 | 753,280 |
-| Built-in mutations and parser only | 3,774,483 | 2,717,356 | 741,861 |
-| Built-in animation only | 628,819 | 407,077 | 100,049 |
-| Built-in scroll only | 534,032 | 308,243 | 70,796 |
-| All services external | 526,664 | 303,832 | 69,986 |
+| Defaults at `ef38c09ad` | 3,843,944 | 2,767,831 | 754,189 |
+| Current defaults | 3,852,048 | 2,774,861 | 755,297 |
+| External markup parser only | 3,178,729 | 2,245,289 | 618,674 |
+| External fragment parser only | 3,848,196 | 2,771,412 | 754,737 |
+| External DOMParser only | 3,494,237 | 2,494,691 | 685,518 |
+| External detached HTML parser only | 3,850,145 | 2,773,038 | 755,064 |
+| External XML parser only | 3,515,149 | 2,511,352 | 688,404 |
+| XML slot absent | 3,515,128 | 2,511,331 | 688,746 |
+| External CSS event delegate only | 3,851,894 | 2,774,722 | 754,594 |
+| External scroll event policy only | 3,851,863 | 2,774,711 | 754,951 |
+| Built-in mutations and parser only | 3,782,576 | 2,724,204 | 744,074 |
+| Built-in animation only | 638,293 | 408,385 | 100,139 |
+| Built-in scroll only | 552,130 | 310,088 | 71,137 |
+| All services external | 544,865 | 305,614 | 70,424 |
 
-With all defaults, separate fragment and DOMParser selection measured
--12,533 raw bytes, -8,216 optimized bytes and -2,007 Brotli bytes relative to
-`0bc1b7aec`. The cumulative changes from `ce9b5fa8b` were -7,123, -3,360 and -498
-bytes. These are individual links. Compression can vary with symbol placement.
+With all defaults the change from `ef38c09ad` measured +8,104 raw bytes,
++7,030 optimized bytes and +1,108 Brotli bytes. The cumulative changes
+from `ce9b5fa8b` were +981, +3,670 and +610 bytes. These are individual
+links. Compression can vary with symbol placement.
 
 Rust 1.98.0 targeted `wasm32-wasip1-threads` with the WASI reactor,
 a 16 MiB stack, 16 codegen units, LTO off, panic abort, tail calls,
@@ -386,11 +424,11 @@ used opt-level 1. Shared dependencies used opt-level 0. Binaryen 134 ran
 11 on the optimized output. Sizes exclude the caller and external services.
 
 Separate Wasm execution probes ran two document replacements each in
-Node 24.22.3 with the defaults, three parser substitutions (both
-operations together, fragments only, detached documents only) and a
-scroll policy redirecting viewport events to the scroller. Each checked
-arena identity, the mutation result, post-layout event targeting,
-coalescing and release. Full browser size and performance remain unmeasured.
+Node 24.22.3 with the defaults, five individual parser substitutions,
+an absent XML engine and a scroll policy redirecting viewport events
+to the scroller. The probes check arena identity, mutation results, SVG
+completion, post-layout event targeting, coalescing and release. Full
+browser size and performance remain unmeasured.
 
 #### Instance lifetimes
 
@@ -421,6 +459,8 @@ The names below refer to the public exports of `browser`.
 | `IMarkupParserEngine` | `MarkupParserEngine` |
 | `IHTMLFragmentParserEngine` | `HTMLFragmentParserEngine` |
 | `IDOMParserEngine` | `DOMParserEngine` |
+| `IHTMLDocumentParserEngine` | `HTMLDocumentParserEngine` |
+| `IXMLParserEngine` | `XMLParserEngine` when XML is available |
 | `IDocumentAnimationEngine` | `DocumentAnimationEngine` |
 | `ICSSAnimationEventEngine` | `CSSAnimationEventEngine` |
 | `IDocumentScrollEngine` | `DocumentScrollEngine` |
@@ -2044,7 +2084,7 @@ selection, focus and layout-task rows.
 | page.rs:5779 `Page::Apply` | public entry: kParseDocument special case, then scripts or state `ApplyMutation`, then `UpdateFrameIfNeeded` | n/a | removed; tests/apps call the typed entries | n/a |
 | page.rs:3901-3977 InteractionStateMutation arm | validates node ids, compares old/new `UserInteractionState`, writes `self.interaction`, `bindings.SetFocusedNode`, `document.InvalidatePaint()`, pushes `StyleStateMut().paint_style_nodes`, sets flags | Document::SetFocusedElement, SetHoverElement, SetActiveElement, `:focus-visible` (Element::SetNeedsStyleRecalc for user-action pseudo classes; LayoutTheme appearance repaint) | `dom` Document setters `SetFocusedElement`/`SetHoveredElement`/`SetActiveElement`/`SetFocusVisible`/`SetMultiSelectFocusedOption` record pseudo-class invalidation and paint nodes themselves; Interaction owns `UserInteractionState` | `style` if selector state changed; `paint` if `InteractionStateNeedsPaint` |
 | interaction_services.rs:872 `ApplyInteractionStateMutation` (called 304, 770) | second copy of the same arm for the interaction frame owner: writes state, bindings, `StyleStateMut().impact.paint`, `styles_resolved`, `dirty` | same | same setters; delete this copy | same |
-| interaction_services.rs:298 InteractionOutput::DocumentMutation | `dom_mutation::ApplyDOMTreeMutation` + `styles_resolved=false`, `dirty=true` | same as DOM | DOM method | from DOM method |
+| Standalone WindowInteraction::Install, InteractionOutput::DocumentMutation | `script_runner::dom_mutation::ApplyDOMTreeMutation` + `styles_resolved=false`, `dirty=true` | same as DOM | DOM method | from DOM method |
 | page.rs:614 `DidPumpParser` | `InvalidateLayoutOutput`, `InvalidateStyle`, drains attribute + popup lifecycle | HTMLDocumentParser appends nodes; each insertion marks its own style | parser's DOM insertions return invalidation; attribute/popup drains are DOM's own post-insertion steps | `style`+resources, `layout` |
 | page.rs:640 `DidApplyStyleSheet`, 2889 `SetStyleSheetReceiver` | `InvalidateStylePreservingGeometry`; receiver appends to the parser-lent Document then sets `layout_revision`, `styles_resolved`, resource dirty, `dirty` | StyleEngine::AddPendingBlockingSheet / SetNeedsActiveStyleUpdate | `IDocumentEngine::AppendStyleSheetTo` returns invalidation | `style`+`active_style_sheets`+`image_sources`, `layout` if geometry |
 | page.rs:1240 `DragTargetStateChanged`, drag_image.rs:119 | `InvalidateStylePreservingGeometry` | DragController sets drag-over state on Element (`:-webkit-drag`) -> SetNeedsStyleRecalc | DOM setter for drag state | `style` |

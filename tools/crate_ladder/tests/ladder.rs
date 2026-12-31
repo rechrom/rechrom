@@ -3312,7 +3312,7 @@ fn loader_three_doors() {
                         "document_loader" | "document_state" | "decoder" | "decode_jobs" |
                         "fetcher" | "resources" | "document_fetch" | "transport" | "html_parser" | "image_codec"),
                     "html_parser" => matches!(to.as_str(),
-                        "document_parser" | "dom_parser" | "parser_contracts" | "html" | "xml_parser"),
+                        "document_parser" | "dom_parser" | "parser_contracts" | "html"),
                     "dom_parser" => matches!(to.as_str(), "parser_contracts" | "html" | "xml_parser"),
                     "document_parser" => matches!(to.as_str(),
                         "parser_contracts" | "html" | "xml_parser"),

@@ -7,10 +7,10 @@
 use parser_contracts::{
     text_decoder::TextDecoder, HTMLParserHost, HTMLParserResult, HTMLParserStatus, HTMLSourcePosition,
     IXMLParserEngine, ParserElementEvent, ParserElementPhase, ParserPreloadScanner, ParserScript,
-    ScriptableDocumentParser, XMLParserFactory,
+    ScriptableDocumentParser,
 };
 use dom::{
-    persistent_document::{DOMAttribute, DOMDocumentType, DOMNamespace, DOM},
+    persistent_document::{DOMAttribute, DOMDocumentType, DOMNamespace, DOMNodeType, DOM},
     Document,
 };
 use foundation::{AtomicString, QualifiedName};
@@ -50,42 +50,47 @@ struct XMLDocumentParserState {
     /// The Document node the tree is built into: the frame Document, or a
     /// DOMParser Document of the same arena (`ForDocumentNode`).
     document_node: usize,
-    detached_document: bool,
 }
-/// Detached DOMParser and SVG image documents keep their own target node.
-pub const XML_PARSER: Option<XMLParserFactory> = match foundation::WEB_MODULES.xml {
-    Some(_) => Some(CreateParser),
+/// The build selects the default capability. Embedders can supply their own.
+pub const XML_PARSER: Option<XMLParserEngine> = match foundation::WEB_MODULES.xml {
+    Some(_) => Some(XMLParserEngine),
     None => None,
 };
 
 pub struct XMLParserEngine;
 
 impl IXMLParserEngine for XMLParserEngine {
-    fn CreateParser(&self, document: &Document) -> io::Result<Box<dyn ScriptableDocumentParser>> {
-        Ok(CreateParser(document, None))
+    fn CreateParser(
+        &self,
+        document: &Document,
+        target: dom::Node,
+    ) -> io::Result<Box<dyn ScriptableDocumentParser>> {
+        let index = target
+            .Index(document)
+            .filter(|&index| {
+                document.Node(index).Type() == DOMNodeType::kDocument
+                    && (index == document.Root()
+                        || document.DocumentType(index) != DOMDocumentType::kHTML)
+            })
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid XML document"))?;
+        Ok(Box::new(XMLDocumentParserState::WithDocumentNode(
+            document, index,
+        )))
     }
 }
 
-fn CreateParser(
-    document: &Document,
-    target: Option<usize>,
-) -> Box<dyn ScriptableDocumentParser> {
-    Box::new(XMLDocumentParserState::WithDocumentNode(document, target))
-}
-
 impl XMLDocumentParserState {
-    fn WithDocumentNode(document: &Document, target: Option<usize>) -> Self {
+    fn WithDocumentNode(document: &Document, document_node: usize) -> Self {
         let config = ParserConfig::new()
             .override_encoding(Some(Encoding::Utf8))
             .ignore_invalid_encoding_declarations(true)
             .ignore_comments(false)
             .ignore_end_of_stream(true)
             .allow_multiple_root_elements(false);
-        let document_node = target.unwrap_or_else(|| document.Root());
         let lifecycle = dom::document_parser_lifecycle::DocumentParserLifecycle::new(
             document.NodeHandle(document_node),
         );
-        if target.is_none() {
+        if document_node == document.Root() {
             document.InstallDocumentParser(lifecycle.clone());
         }
         let last_event_line = Rc::new(Cell::new(-1));
@@ -110,7 +115,6 @@ impl XMLDocumentParserState {
             consumed: 0,
             last_event_line,
             document_node,
-            detached_document: target.is_some(),
         }
     }
     fn FlushText(&mut self, document: &mut Document) {
@@ -139,8 +143,10 @@ impl ScriptableDocumentParser for XMLDocumentParserState {
     }
     fn CommitDecodedEncodingData(&self, document: &mut Document) {
         assert_eq!(document.RootHandle(), self.document);
-        if let Some(decoder) = &self.decoder {
-            document.SetDocumentEncoding(decoder.Encoding());
+        if self.document_node == document.Root() {
+            if let Some(decoder) = &self.decoder {
+                document.SetDocumentEncoding(decoder.Encoding());
+            }
         }
     }
     fn AppendBytes(&mut self, bytes: &[u8]) -> io::Result<()> {
@@ -574,12 +580,12 @@ impl XMLDocumentParserState {
 /// SVGImage's source XMLDocument constructor/parser, over the same original
 /// arena. No HTML wrapper or HTML tokenizer participates.
 pub fn ParseSVGDocumentBytes(bytes: &[u8]) -> io::Result<DOM> {
-    let create = XML_PARSER.ok_or(io::ErrorKind::Unsupported)?;
+    let engine = XML_PARSER.ok_or(io::ErrorKind::Unsupported)?;
     let mut owner = DOM::new();
     let document = owner.GetDocumentMut();
     document.SetDocumentType(document.Root(), DOMDocumentType::kSVG);
     document.SetScriptingEnabled(false);
-    let mut parser = create(document, None);
+    let mut parser = engine.CreateParser(document, document.RootHandle())?;
     parser.AppendBytes(bytes)?;
     parser.FinishBytes()?;
     struct Inert;

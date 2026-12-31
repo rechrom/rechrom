@@ -13137,21 +13137,17 @@ impl DOM {
         )
     }
 
-    /// HTML depends on DOM, so its fragment parser is injected by the owner.
-    /// Only innerHTML invokes it; all other mutations use ApplyMutation.
+    /// An exclusively borrowed arena has no frame focus turn. Its caller
+    /// supplies the markup parser. TreeMutation owns replacement and removal.
     pub fn ApplyMutationWithFragmentParser(
         &mut self,
         mutation: &crate::dom_mutation::DOMMutation,
         parser: impl FnOnce(
             &mut PersistentDocument,
             &crate::dom_mutation::DOMMutation,
-        ) -> Result<(), crate::dom_mutation::DOMMutationError>,
+        ) -> Result<(usize, usize), crate::dom_mutation::DOMMutationError>,
     ) -> Result<(), crate::dom_mutation::DOMMutationError> {
-        if mutation.mutation_type != crate::dom_mutation::DOMMutationType::kSetInnerHTML {
-            return self.ApplyMutation(mutation);
-        }
-        crate::dom_mutation::ValidateDOMMutation(&self.document, mutation, true)?;
-        parser(&mut self.document, mutation)
+        crate::tree_mutation::ApplyToTree(&mut self.document, mutation, parser)
     }
 
     // A paused HTML parser owns an exclusive Rust borrow of its Document.

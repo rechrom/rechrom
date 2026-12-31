@@ -144,6 +144,11 @@ fn page_engine_modules_follow_the_assembly_tree() {
         ),
         ("│  │  │     └─ IDOMParserEngine", "DOMParserEngine"),
         (
+            "│  │  │        ├─ IHTMLDocumentParserEngine",
+            "HTMLDocumentParserEngine",
+        ),
+        ("│  │  │        └─ IXMLParserEngine", "XMLParserEngine"),
+        (
             "│  │  ├─ IDocumentAnimationEngine",
             "DocumentAnimationEngine",
         ),

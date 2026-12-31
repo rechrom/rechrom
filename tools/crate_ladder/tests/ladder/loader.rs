@@ -100,6 +100,8 @@ const TREE: &[&str] = &[
     "IMarkupParserEngine",
     "├─ IHTMLFragmentParserEngine",
     "└─ IDOMParserEngine",
+    "   ├─ IHTMLDocumentParserEngine",
+    "   └─ IXMLParserEngine",
 ];
 
 fn rows<'a>(readme: &'a str, heading: &str) -> impl Iterator<Item = &'a str> {
@@ -298,7 +300,14 @@ fn check_binding(interface: &str, implementation: &str, entry: &str) {
             ],
         ),
         "IHTMLFragmentParserEngine" => ("HTMLFragmentParserEngine", &[]),
-        "IDOMParserEngine" => ("DOMParserEngine", &[]),
+        "IDOMParserEngine" => (
+            "DOMParserEngine",
+            &[
+                "Box<dyn IHTMLDocumentParserEngine>",
+                "Option<Box<dyn IXMLParserEngine>>",
+            ],
+        ),
+        "IHTMLDocumentParserEngine" => ("HTMLDocumentParserEngine", &[]),
         "IHTMLParserEngine" => ("HTMLParserEngine", &[]),
         "IXMLParserEngine" => ("XMLParserEngine", &[]),
         "IResourceFetchEngine" => (
@@ -372,7 +381,7 @@ fn check_binding(interface: &str, implementation: &str, entry: &str) {
     let source = items(module);
     if matches!(
         interface,
-        "IPageLoaderEngine" | "IFrameAttachmentEngine" | "IMarkupParserEngine"
+        "IPageLoaderEngine" | "IFrameAttachmentEngine" | "IMarkupParserEngine" | "IDOMParserEngine"
     ) {
         assert_eq!(method, "::new");
         super::page::check_slots(&source, owner, args);

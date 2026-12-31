@@ -10,7 +10,6 @@ dom_parser = { path = "../dom_parser" }
 dom = { path = "../../../../../dom/dom" }
 html = { path = "../html" }
 parser_contracts = { path = "../parser_contracts" }
-xml_parser = { path = "../xml_parser" }
 
 # Standalone DOM tests use the layout object destructor.
 [dev-dependencies]

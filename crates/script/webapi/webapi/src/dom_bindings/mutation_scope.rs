@@ -216,6 +216,12 @@ impl DOMJavaScriptBindings {
                 drop(emit_trace);
                 match emitted {
                     Ok(Ok(())) => {}
+                    // DOMParser selects its XML capability after the binding
+                    // releases the arena. Preserve its named exception.
+                    Ok(Err(error)) if mutation.mutation_type == DOMMutationType::kParseFromString => {
+                        outcome = webapi_dom::dom_exception::ThrowDOMException(&error);
+                        break;
+                    }
                     Ok(Err(error)) if catches_errors => {
                         outcome = if popup_method {
                             Self::popup_error(&error)

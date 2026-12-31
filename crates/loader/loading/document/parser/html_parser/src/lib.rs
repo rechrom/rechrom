@@ -3,7 +3,10 @@
 
 pub use document_parser;
 pub use dom_parser;
-pub use dom_parser::DOMParserEngine;
+pub use dom_parser::{
+    DOMParserEngine, HTMLDocumentParserEngine, IHTMLDocumentParserEngine, IXMLParserEngine,
+    ScriptableDocumentParser, XMLParserEngine,
+};
 pub use html::HTMLFragmentParserEngine;
 pub mod link_style;
 pub mod markup_fragment;
@@ -17,4 +20,4 @@ pub use parser_contracts::{
     html_parser_host, text_decoder::DecodeTextResource, HTMLParserHost, IDOMParserEngine,
     IHTMLFragmentParserEngine, IMarkupParserEngine, ParserElementEvent, ParserElementPhase,
 };
-pub use xml_parser as xml_document_parser;
+pub use document_parser::xml_document_parser;

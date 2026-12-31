@@ -12,9 +12,8 @@ pub enum SVGUseInstanceStatus {
     UnsupportedReference,
     /// A structurally external href (svg_use_element.cc
     /// IsStructurallyExternal): the target lives in an
-    /// SVGResourceDocumentContent. Rechrom does not fetch resource documents
-    /// yet, so the document stays unloaded and ResolveTargetElement returns
-    /// null: an empty instance, as Blink has before the load completes.
+    /// SVGResourceDocumentContent. Before the resource is available,
+    /// ResolveTargetElement returns null and the instance stays empty.
     ExternalDocumentNotLoaded,
     UnsupportedViewport,
     UnsupportedSwitch,

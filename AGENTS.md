@@ -357,7 +357,12 @@ frame or commit shares its mutation and animation services and asks the
 selected scroll engine for empty queues. `DocumentMutationEngine::new(parser)`
 lends its markup parser to DOM mutations. The fragment parser and DOMParser
 are selected through `MarkupParserEngine::new(fragment, detached)` independently
-of navigation. A streaming stylesheet goes through the same selected mutation
+of navigation. `DOMParserEngine::new(html, xml)` fills a detached document
+through the supplied inert HTML parser or optional XML engine. Check XML
+availability before allocation. For XML only the root target installs the frame
+parser. Static external SVG use resources follow the document's selected
+detached parser after the fetcher validates the response.
+A streaming stylesheet goes through the same selected mutation
 service using the parser's mutable Document borrow. Never reborrow the swapped-out facade.
 `DocumentAnimationEngine::new(events)` filters missing targets before
 asking `animation_events` to create each record. The scroll engine shares
@@ -440,7 +445,8 @@ Keep the [Loader assembly tree](crates/loader/README.md#assembly-tree)
 aligned with the modules checked by `loader_assembly_matches_modules`.
 The parser owns its decoder and pause state. Require the selected
 `IXMLParserEngine` for SVG.
-Only a detached XML document uses the standalone factory directly.
+Pass the frame root to the navigation parser. The detached parser instead
+receives the new document node in the same arena through the same contract.
 For child `about:` navigations, `OpenAbout` hands the original request and
 local body to `IDocumentLoaderEngine::StartLoadingAbout`. The engine owns
 the bounded parser, resource turn and completion decision for local and
