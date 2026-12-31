@@ -336,6 +336,12 @@ gets one fresh parser. The document loader selects MIME and synchronization
 policy, limits input and delivers preload candidates. The parser owns its
 decoder and pause state. Require the selected `IXMLParserEngine` for SVG.
 Only a detached XML document uses the standalone factory directly.
+For child `about:` navigations, `OpenAbout` hands the original request and
+local body to `IDocumentLoaderEngine::StartLoadingAbout`. The engine owns
+the bounded parser, resource turn and completion decision for local and
+network responses. Reserve `ParseSuppliedDocument` for a host supplying
+complete source. Callers report resource completions and pending images.
+They cannot set readiness or force a frame's load event.
 Keep concrete DocumentLoader creation out of the browser. The committed
 document supplies `LoaderParserServices`. The services create exactly one
 `LoaderDocumentPipeline`, including its synchronous `ScriptHost`. The
@@ -363,7 +369,8 @@ intervening navigations. A primitive string goes to the frame's
 `CommitJavaScriptURL`. The loading engine creates a fresh DOM with the
 original token and inherited policies, then commits through the ordinary
 effect and reply. The client publishes replacement history locally and
-keeps the browser navigation callback for ordinary commits. Loader packages
+keeps the browser navigation callback for ordinary commits. The inspector
+observes document installation on both paths. Loader packages
 never mutate Layout, Paint, tiles, Renderer or native windows.
 
 **DOM** (`dom_node`, `dom`, `cssom`): `dom_node` is the node tree below

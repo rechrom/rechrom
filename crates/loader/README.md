@@ -108,6 +108,26 @@ history with `ReplaceCurrentItem`. The browser's normal navigation
 notification is skipped (`document_loader.cc:3401–3417`). The reply must
 name the very same DOM and current Window. The pipeline synchronously
 parses the body in this task and can wait for an external blocking script.
+The [frame client](../browser/browser/src/page/local_frame_client.rs)
+still announces the installed frame to the inspector. Replacing the main
+document retires the old DOM node table. Replacing a child retains the
+parent's nodes and replaces the child's execution context.
+
+### Loading a local frame response
+
+`FrameLoader` reads the owner's srcdoc attribute once, then releases the
+parent DOM borrow before submitting `OpenAbout`. The selected document
+loader admits the original navigation request and installs an empty or
+UTF-8 HTML response (`document_loader.cc:2080–2102`,
+`render_frame_impl.cc:3004–3008`). Its static data stream shares the
+ordinary parser budget, stylesheet polling, image delivery and completion
+path. The initial empty document still has its own synchronous setup.
+
+`LoaderEngine::ShouldComplete` combines the host's resource report with
+the live parser, task budget, dynamic scripts, load delays and pending
+JavaScript URLs (`document.cc:4392–4398`). The frame cannot force a finish.
+For example, a nested frame with a pending response keeps its srcdoc
+parent and the outer document at `interactive` until the response arrives.
 
 ### Selecting the navigation parser
 
@@ -223,6 +243,14 @@ The frame routes document resource effects to its resource clients
 The DocumentEngine never calls the Loader directly (AGENTS.md §1.6).
 
 ### Script requests
+
+The [module map](../browser/document_resources/src/module_resources.rs)
+publishes terminal errors for unfinished modules before cancelling their
+requests. A [resource client](loader_fetch/src/resource_loader.rs) can
+withdraw while other clients read the same transfer. On explicit
+cancellation the last client releases the operation and its blocking
+membership. Cache entries and fetcher control handles do not count as
+clients. A subsequent request skips the cancelled cache entry.
 
 `webapi_fetch` owns the JavaScript objects, promises and XHR events.
 At send time `loader::fetch::FetchClientSettings` captures the initiator
@@ -400,7 +428,8 @@ The size probes below supply each replacement as an opaque input instead.
 |---|---|---|
 | PageLoader → per-frame instance | 🟢 | `navigation_reaches_child_frames` observes separate main and child instances and both drops. |
 | FrameLoader → loading engine | 🟢 | The [outer observer](../browser/browser/src/page/layout_output_tests/loader_assembly.rs) stops a borrowed engine and sees the next navigation. |
-| Child initial document | 🟢 | The initial owner records the suppressed finish. The srcdoc call supplies the exact body and starts no network load. |
+| Child initial document | 🟢 | The initial owner records the suppressed finish. The srcdoc observer receives the exact body, sees resource replies and records no transport or host-supplied parsing call. |
+| Module request cancellation | 🟢 | `graph_failure_is_terminal_and_cancellation_releases_pending_operations` checks final release. `identical_get_subresources_share_one_transport_operation` checks the remaining clients. |
 | Loading engine → document load and parsing | 🟢 | The [document observer](../browser/browser/src/page/layout_output_tests/loader_assembly/document.rs) rejects a request, then sees new fetch contexts and parser work on retry and later navigation. |
 | Document loader → navigation parser | 🟢 | [Parser observer](../browser/browser/src/page/layout_output_tests/loader_assembly/document.rs) records the child’s two arenas and rejects one main-frame parser before a successful retry. [Document tests](loader/src/document_loader/loading_tests.rs) cover optional XML, script insertion and synchronous static replacement with no transport. |
 | Module tasks in main and child frames | 🟢 | [Compilation wake tests](../browser/browser/tests/module_compile_wake.rs) drain eight roots on owner wakes. Streaming tests cover deferred sheets, dynamic imports and cancellation. The crate guard excludes concrete pipelines from the browser. |
@@ -536,11 +565,11 @@ revised default costs 3,564 compressed bytes over the original baseline.
 Both external maps contain all 34 frame methods and omit the concrete
 `DecodeEngine`. The probes precede the stateful XML parser change.
 
-### Isolated XML and navigation owner links
+### Isolated XML, local response and client ownership links
 
-The three probes link the default decoder and the same 34 frame methods.
+The five probes link the default decoder and the same 34 frame methods.
 Only `html_parser`, `loader_fetch` and `loader` are rebuilt at each revision.
-All three use the same lower libraries, including a `navigation_history`
+All five use the same lower libraries, including a `navigation_history`
 that still declares the unused static commit marker.
 
 | Frame | Raw | Optimized | Brotli |
@@ -548,6 +577,11 @@ that still declares the unused static commit marker.
 | Default decoder, `adad1973` | 2,450,405 | 2,051,717 | 650,799 |
 | Selected XML parser, `21dd64cb` | 2,450,733 | 2,051,839 | 651,423 |
 | Single navigation owner, `7e8797c1` | 2,450,521 | 2,051,788 | 651,013 |
+| Local frame responses, `7f4a154a` | 2,448,374 | 2,050,710 | 651,184 |
+| Resource client cancellation, `c94336ff` | 2,449,993 | 2,052,170 | 651,415 |
 
 The optional XML parser adds 624 compressed bytes. Adopting the commit's
 navigation state directly recovers 410 bytes in the same probe.
+Bounded local response handling adds 171 compressed bytes. Distinguishing
+clients from cache references adds another 231. The module map and script
+scheduler live in the embedding and are outside this frame probe.
