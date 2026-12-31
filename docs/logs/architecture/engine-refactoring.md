@@ -56,42 +56,29 @@ children. A path can be `family/branch/subbranch/leaf_package`. A grouping
 directory needs no manifest of its own. Shared data and protocols belong
 at the lowest common dependency of their consumers.
 
-### Example target for Layerize
+### Follow one constructor at a time
 
-Read each indentation as one level of ownership. The two entries under
-`shared/` are dependencies, outside the tree of selected engines.
+For a parent with two children, draw two sibling branches. If a child
+assembles its own engines, repeat the pattern inside that branch. Follow
+ownership even when the source directory in Chromium uses a different
+grouping. Preserve the upstream path and line references in the code.
 
 ```text
-crates/layerize/
-├── layerize/                          LayerizeEngine
-├── main_paint/
-│   ├── layerize_paint/                MainPaintEngine
-│   ├── layerize_picture_recording/     IPictureRecordingEngine
-│   └── layerize_scrollbar_raster/      IScrollbarRasterEngine
-├── main_layer_tree_host/
-│   ├── layerize_host/                 MainLayerTreeHostEngine
-│   ├── layerize_layer_update/          ILayerUpdateEngine
-│   └── layerize_commit_preparation/    ICommitPreparationEngine
-├── paint_artifact_compositor/
-│   └── layerize_compositing/           PaintArtifactCompositorEngine
-└── shared/
-    ├── layerize_layer_tree/            Resident cc layer and tree state
-    └── layerize_commit/                Proxy messages and protected lease
+family/
+├── family/                 assembles A and B
+├── a/
+│   ├── a/                  assembles X and Y
+│   ├── x/                  implements IXEngine
+│   └── y/                  implements IYEngine
+└── b/                      implements IBEngine
 ```
 
 For example, `MainPaintEngine::new(pictures, scrollbars)` binds the two
-selected backends to one paint service owner. The next constructor,
-`LayerizeEngine::new(paint, host, compositor)`, takes the assembled paint
-engine. It binds services before attaching the host and lends the host's
-layer context to PAC. The browser assembles the family engines through
-their public entry points. A product can select a different recorder
-through the family exports without importing its leaf package.
-
-The same rule applies inside PAC. Follow `IPropertyTreeEngine` →
-`IClipSynthesisEngine` → `IClipMaskEngine` into
-`property_tree/clip_synthesis/clip_mask.rs`. Each parent owns the decisions
-that coordinate its children. Chromium source paths and line references
-still identify the implementation being translated.
+backends to one service owner. `LayerizeEngine::new(paint, host, compositor)`
+accepts that assembled engine and controls attachment order. The browser
+can select a different recorder through the family exports without
+importing a leaf crate. At each level ask who needs to know how the
+children work together. That owner is the local composition root.
 
 ### Revise the package list when the design changes
 
@@ -114,17 +101,6 @@ still identify the implementation being translated.
    Inspect Cargo edges and the production call path. A successful
    injection test alone says nothing about where the implementation
    lives. Measure linked bytes separately.
-
-### Audit existing engines
-
-| Family | Start at | First ownership check |
-| --- | --- | --- |
-| Compositor | [CompositorEngine](../../../crates/compositor/compositor/src/engine.rs) | Follow host, draw and tile assembly into their nested children. Keep shared cc values below both threads. |
-| Layout | [LayoutEngine](../../../crates/layout/layout/src/engine.rs) | Trace registry construction to the algorithm packages. Keep traversal and shared geometry with their owners. |
-| Interaction | [InteractionEngine](../../../crates/interaction/interaction/src/engine.rs) | Follow the component constructor into input, focus, dispatch and editing. Check for direct calls across sibling implementations. |
-
-These are review targets. Mark a row green only after checking the
-current package graph and observing the selected implementation at work.
 
 ## The base owns the workflow
 
