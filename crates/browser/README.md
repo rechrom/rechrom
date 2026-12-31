@@ -779,6 +779,7 @@ let svg = SvgLayoutEngine::new(
     Box::new(SvgTextLayoutEngine),
 );
 let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
+    paint: Some(Arc::new(layout::registry::LayoutPaintEngine::default())),
     svg: Some(Arc::new(svg)),
     geometry: LayoutGeometry {
         shape_coverage: Some(Arc::new(paint_skia::shape_coverage::ShapeCoverageEngine)),
@@ -796,6 +797,11 @@ leaves SVG absent. This replaces the old `LayoutOptions::RegisterSVG`
 callback. Custom SVG engines return owned attribute buffers and receive
 a borrowed `SvgTextLayoutInput` plus a mutable fragment item slice.
 
+The browser supplies Layout's PrePaint producer independently of the Paint
+engine that records display items. Use [the Layout publication constructor](../layout/README.md#prepaint-publication)
+to replace resource projection, retained style updates or scroll properties.
+For geometry-only consumers set `LayoutOptions.paint` to `None`.
+
 ### Restricting layout and paint for known documents
 
 `PageRendering::new` uses the full layout and paint registries.
@@ -808,7 +814,7 @@ let context = browser::BrowserContext::with_script_provider(None);
 let mut layout = layout::LayoutRegistry::default();
 layout::registry::RegisterBlock(&mut layout);
 layout::registry::RegisterInline(&mut layout);
-layout.paint = Some(std::sync::Arc::new(layout::registry::LayoutPaintEngine));
+layout.paint = Some(std::sync::Arc::new(layout::registry::LayoutPaintEngine::default()));
 let mut painters = paint::registry::PainterRegistry::default();
 paint::registry::RegisterBox(&mut painters);
 let owner = context.memory_allocator.child("Paint");

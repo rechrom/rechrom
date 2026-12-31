@@ -165,6 +165,7 @@ pub fn CreateLayoutRegistry() -> LayoutRegistry {
     use layout::registry::{SvgLayoutEngine, SvgTextAttributesEngine, SvgTextLayoutEngine};
 
     layout::CreateLayoutRegistry(layout::LayoutOptions {
+        paint: Some(std::sync::Arc::new(layout::registry::LayoutPaintEngine::default())),
         svg: foundation::WEB_MODULES.svg.map(|_| {
             std::sync::Arc::new(SvgLayoutEngine::new(
                 Box::new(paint_skia::svg_shape_path::CreateSvgShapePath),

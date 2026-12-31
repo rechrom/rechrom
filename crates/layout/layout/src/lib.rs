@@ -58,7 +58,12 @@ pub mod registry {
         ILayoutScrollEngine, LayoutScrollEngine,
         ILayoutIntersectionEngine, LayoutIntersectionEngine,
     };
-    pub use layout_base::layout_engine::{ILayoutPaintEngine, LayoutPaintEngine, LayoutPaintPass};
+    pub use layout_base::layout_engine::{
+        ILayoutPaintEngine, LayoutPaintEngine, LayoutPaintPass,
+        ILayoutPublicationEngine, LayoutPublicationEngine, LayoutPublication,
+        IRetainedPaintEngine, RetainedPaintEngine, RetainedPaintInputs,
+        IScrollPaintPropertyEngine, ScrollPaintPropertyEngine, ScrollPaintUpdate,
+    };
     pub use layout_base::internal::{
         layout_algorithm::LayoutAlgorithmParams,
         exclusions::exclusion_space::ExclusionSpace,
@@ -490,8 +495,9 @@ pub mod testing {
     // production code never names it (it reaches Layout through the doors).
     pub use layout_base::internal::layout_input::{FrameLayoutState, StyleResourceData};
     pub use layout_base::internal::boundary::layout_boundary::{
-        LayoutEnvironment, PrepareLayoutObjectTree, PublishLayoutResult,
+        LayoutEnvironment, PrepareLayoutObjectTree,
     };
+    pub use layout_base::layout_engine::PublishLayoutResult;
     pub use layout_base::layout_boundary_support::LayoutBoundaryCache;
     pub use layout_base::internal::block_node::BlockNode;
     pub use layout_base::internal::hit_test_phase::HitTestPhase;
@@ -522,12 +528,24 @@ pub mod testing {
 
 /// Optional layout capabilities. The embedding supplies geometry services
 /// so Layout can use them without depending on the paint implementation.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct LayoutOptions {
+    /// None leaves only geometry. The default includes PrePaint publication.
+    pub paint: Option<std::sync::Arc<dyn registry::ILayoutPaintEngine>>,
     /// An assembled SVG engine. None leaves the SVG object slot absent.
     pub svg: Option<std::sync::Arc<dyn registry::ISvgLayoutEngine>>,
     /// Host instances for compiled shape coverage and motion path measurement.
     pub geometry: layout_geometry::LayoutGeometry,
+}
+
+impl Default for LayoutOptions {
+    fn default() -> Self {
+        Self {
+            paint: Some(std::sync::Arc::new(registry::LayoutPaintEngine::default())),
+            svg: None,
+            geometry: Default::default(),
+        }
+    }
 }
 
 /// Build the registry the core [`LayoutEngine`] is constructed from: every
@@ -553,15 +571,15 @@ pub struct LayoutOptions {
 ///     `registration::Register` (the `layout_algo_inline` crate), then
 ///     `layout_algo_out_of_flow::registration::Register`
 ///
-/// The base boundary (layout environment, constraint and tree preparation,
-/// result publication) is base code that `layout_base` calls directly.
+/// Layout owns its environment, constraint and tree preparation, and result
+/// leases. The selected paint engine supplies the PrePaint work.
 pub fn CreateLayoutRegistry(options: LayoutOptions) -> LayoutRegistry {
     let mut registry = LayoutRegistry {
         pointer: Some(std::sync::Arc::new(registry::LayoutPointerEngine)),
         selection: Some(std::sync::Arc::new(registry::LayoutSelectionEngine)),
         scroll: Some(std::sync::Arc::new(registry::LayoutScrollEngine)),
         intersection: Some(std::sync::Arc::new(registry::LayoutIntersectionEngine)),
-        paint: Some(std::sync::Arc::new(registry::LayoutPaintEngine)),
+        paint: options.paint,
         ..Default::default()
     };
     registry::RegisterBlock(&mut registry);

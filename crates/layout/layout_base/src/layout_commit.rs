@@ -17,6 +17,7 @@ use crate::internal::layout_input::FrameLayoutState;
 use crate::internal::layout_object::LayoutObject;
 use crate::layout_boundary_support::LayoutBoundaryCache;
 use crate::layout_result::LayoutResult;
+use crate::layout_engine::{ILayoutPublicationEngine, PublishLayoutResult as PublishFragments};
 
 pub mod trace;
 pub use trace::{span as trace_span, TracePhase};
@@ -70,6 +71,7 @@ impl LayoutCommitTransaction {
     #[inline(never)]
     pub fn Publish(
         mut self,
+        publication: &dyn ILayoutPublicationEngine,
         root: &mut LayoutObject,
         result: &LayoutResult,
         space: &FrameLayoutState,
@@ -77,9 +79,7 @@ impl LayoutCommitTransaction {
     ) -> LayoutResultHandle {
         let output = {
             let _phase = fragment_trace::publish_fragment_tree();
-            crate::internal::boundary::layout_boundary::PublishLayoutResult(
-                root, result, space, cache,
-            )
+            PublishFragments(publication, root, result, space, cache)
         };
         {
             let _phase = trace_span(TracePhase::CommitEnvironment);
@@ -100,6 +100,7 @@ impl LayoutCommitTransaction {
 /// layout environment.
 #[inline(never)]
 pub fn PublishLayoutResult(
+    publication: &dyn ILayoutPublicationEngine,
     root: &mut LayoutObject,
     result: &LayoutResult,
     space: &FrameLayoutState,
@@ -107,5 +108,5 @@ pub fn PublishLayoutResult(
 ) -> LayoutResultHandle {
     let mut trace = trace_span(TracePhase::PublishLayoutResult);
     trace.set("cached_objects", cache.objects.len() as f64);
-    LayoutCommitTransaction::Begin(root, space).Publish(root, result, space, cache)
+    LayoutCommitTransaction::Begin(root, space).Publish(publication, root, result, space, cache)
 }

@@ -16,7 +16,7 @@ pub(super) fn Number(value: LayoutUnit) -> f64 {
     f64::from(value.RawValue()) / LayoutUnit::kFixedPointDenominator as f64
 }
 
-pub(super) fn InputId(object: *const LayoutObject) -> u64 {
+pub(crate) fn InputId(object: *const LayoutObject) -> u64 {
     unsafe { object.as_ref() }
         .and_then(LayoutObject::DOMNodeHandle)
         .map_or(0, dom_node::Node::Id)

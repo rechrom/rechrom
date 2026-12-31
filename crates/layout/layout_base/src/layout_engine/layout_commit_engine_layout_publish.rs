@@ -18,12 +18,9 @@ fn run_layout_without_publication_impl(
     paint_lifecycle: bool,
 ) {
     let _trace = crate::layout_commit::trace_span(crate::layout_commit::TracePhase::RunLayoutWithoutPublication);
-    if let Some(index) = engine.scroll_paint_index_.take() {
-        engine.scroll_paint_index_spare_ = Some(index);
-    }
+    engine.scroll_paint_cache_.Invalidate();
     engine.pending_scroll_ids_.clear();
     engine.scrolled_ids_.clear();
-    engine.scroll_paint_index_replay_pending_ = false;
     let root = engine.RootPointer();
     if let Some(previous) = engine.fragments.take() {
         engine.invalidated_fragments_ = Some(previous);
