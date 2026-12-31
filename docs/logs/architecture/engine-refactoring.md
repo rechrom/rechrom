@@ -12,6 +12,109 @@ still assembles a host and starts scheduling. Its isolated Wasm probe
 was 112,174 bytes. The full default probe shrank by only 6,664 bytes.
 **Replaceability and shipped size need separate evidence.**
 
+## The assembly contract
+
+**Use one ownership tree for interfaces, constructors, packages and modules.**
+Draw it before moving files. At every branch, the parent holds a direct
+child through `IXxxEngine`. The default `XxxEngine` is the base for the next
+level. Give it one `new(...)` that takes its direct children as already
+constructed instances through their interfaces. Build bottom up. At runtime,
+the parent decides which child to call, in what order, with which borrowed
+state, and how to handle failure and teardown.
+
+### Worked example — inject the widget's children
+
+This reduced example shows the two-child design. The constructor call is
+the dependency map. A box owns an instance and the trait defines the
+operations the parent can use.
+
+```rust
+let handling = EventHandlingEngine::new(
+    Box::new(PointerInputEngine),
+    Box::new(MouseInputEngine),
+);
+```
+
+The corresponding parent stores exactly those choices.
+
+```rust
+pub struct EventHandlingEngine {
+    pointer: Box<dyn IPointerInputEngine>,
+    mouse: Box<dyn IMouseInputEngine>,
+}
+
+impl EventHandlingEngine {
+    pub fn new(
+        pointer: Box<dyn IPointerInputEngine>,
+        mouse: Box<dyn IMouseInputEngine>,
+    ) -> Self {
+        Self { pointer, mouse }
+    }
+}
+```
+
+Pass the assembled `handling` to the next parent as a
+`Box<dyn IEventHandlingEngine>`. Only the local assembly needs to know how
+many children it has. For example, extending the design to four children
+changes the local constructor and its callers while the outer interface stays
+the same. Here the caller supplies its own `mouse: Box<dyn IMouseInputEngine>`.
+
+```rust
+let handling = EventHandlingEngine::new(
+    Box::new(PointerInputEngine),
+    mouse,
+    Box::new(KeyboardInputEngine),
+    Box::new(GestureInputEngine),
+);
+let interaction = InteractionEngine::new(InteractionComponents {
+    handling: Some(Box::new(handling)),
+    ..InteractionComponents::default()
+});
+```
+
+The examples illustrate successive designs. Each revision has **one**
+constructor. A large set of named slots may travel in one typed value such
+as `InteractionComponents`. Each slot still carries a live implementation.
+`Default` chooses the full set and calls the same constructor. Avoid chains
+of `with_*` calls, preset constructors, type selectors, factories or
+registries that let a parent secretly choose a child's implementation.
+Keep a registry when registration itself is the algorithm's responsibility.
+Use `Rc<dyn …>` only when multiple owners need the same instance. Borrow
+inputs for the call and move ownership when the consumer retains a value.
+
+### Map each constructor slot to a package
+
+The four-child example gives the following target layout. Read a row
+across to find the interface, the concrete owner and its home.
+
+| Parent slot | Interface | Default implementation | Path below `crates/interaction/` |
+| --- | --- | --- | --- |
+| Page interaction | `IInteractionEngine` | `InteractionEngine` | `interaction/` |
+| └─ handling | `IEventHandlingEngine` | `EventHandlingEngine` | `event_handling/interaction_event_handling/` |
+| 　 ├─ pointer | `IPointerInputEngine` | `PointerInputEngine` | `event_handling/interaction_pointer_input/` |
+| 　 ├─ mouse | `IMouseInputEngine` | `MouseInputEngine` | `event_handling/interaction_mouse_input/` |
+| 　 ├─ keyboard | `IKeyboardInputEngine` | `KeyboardInputEngine` | `event_handling/interaction_keyboard_input/` |
+| 　 └─ gesture | `IGestureInputEngine` | `GestureInputEngine` | `event_handling/interaction_gesture_input/` |
+
+- **Layer.** The parent owns coordination. A mouse move needs one view
+  transform for its samples. The selected mouse engine owns delivery and
+  the decision to send a context menu after a button event.
+- **Package.** The family crate depends on the event-handling branch root.
+  That root depends on its four direct child crates and exposes their
+  public contracts. External callers use those exports. Check Cargo edges
+  for a parent importing grandchildren or a leaf importing its parent.
+- **Module.** Inside a crate, group modules by the state and behavior they
+  own. Keep private algorithms there. When a module gains independently
+  selected children, repeat the branch pattern with its own directory,
+  main crate, child crates and `new(...)`. Rename, split or merge packages
+  to keep this mapping accurate.
+
+**Review the real call.** Substitute a mouse engine that forwards the move
+to the original DOM target and changes the event result. Observe both at
+the Page. Follow queued input, reentry and cleanup as well. A parameter
+that is accepted but bypassed on a fast path leaves the row open. A crate
+move alone proves only the new location.
+
 ## How to run a refactor
 
 1. **Trace one real operation.** Start at the caller. Follow initialization,
@@ -279,10 +382,28 @@ work may start, route it and recover from failure? A wrapper that forwards
 
 ## Keep a traffic-light table
 
-Show the table **before editing, after each meaningful cut and at handoff**.
-Keep row names stable. During a long refactor show changed rows frequently,
-then roll them back into the full table. Give every yellow or red row a
-specific next check. Reopen a green row when a bypass appears.
+**Send the full traffic-light table to the user regularly, without waiting
+for a request.** Start with the whole engine before the first cut. Update
+affected rows after each meaningful change. During longer work, publish
+the full table again after a group of related cuts, before switching to a
+different branch, and at handoff. Show it immediately when requested.
+Keep stable row names and include unchanged siblings and open dependencies.
+
+Use one row per responsibility, indented by ownership. Track runtime
+injection, package ownership and real execution independently. Give each
+yellow or red cell a concrete next check. Reopen a green cell if a bypass
+appears. Record measured bytes separately or mark them unmeasured.
+
+Example progress report for a hypothetical widget refactor
+
+| Engine / child | Injected via `new` | Crate boundary | Real caller | Evidence or next check | Wasm |
+| --- | --- | --- | --- | --- | --- |
+| Event handling | 🟢 | 🟢 | 🟡 | Check queued input after document replacement | Unmeasured |
+| ├─ Pointer | 🟢 | 🟢 | 🟢 | Injected policy consumed pen input and preserved touch delivery | Unmeasured |
+| ├─ Mouse | 🟢 | 🟢 | 🟡 | Verify the move result and DOM target together | Unmeasured |
+| ├─ Keyboard | 🔴 | 🔴 | 🔴 | Move the hard-coded key path behind the keyboard slot | Unmeasured |
+| ├─ Gesture | 🟡 | 🟢 | 🟡 | Trace highlight and dispatch through one adjusted target | Unmeasured |
+| └─ Input packet | ⚪ | ⚪ | ⚪ | The queue owns the packet and lends it for the call | Shared |
 
 - 🟢 **Verified** — the stated contract works through the real caller, with
   a test or trace that can distinguish the injected implementation.
@@ -469,11 +590,14 @@ For the next engine, repeat the following comparison.
 
 ```text
 Work on <engine> at <revision>. Trace <operation> in Rechrom and Chromium.
-Show the ownership tree and a traffic-light table before editing.
-Choose one coupled boundary. Preserve the local base's real assembly,
-default behavior, object identity and teardown order. Inject instances.
-Prove replacement through the real caller, including a second update.
-Refresh the table after each cut. Link each green claim to evidence.
+Draw the nested I…Engine tree. Map each slot to its default implementation,
+parent new(...) call, directory, crate, modules and resident state.
+Send the full traffic-light table before editing. Pick a concrete coupling.
+Inject live instances via one new(...) per parent. Keep the real workflow,
+default behavior, object identity, failure handling and teardown in place.
+Prove substitution from the real caller, including a second update.
+Report changed rows after each cut. Send the full table periodically,
+before changing branches, on request and at handoff. Give evidence and gaps.
 Compare the base, smallest working composition and all defaults in bytes.
-End with the full table, open risks and the next boundary worth changing.
+Identify the next boundary worth changing.
 ```

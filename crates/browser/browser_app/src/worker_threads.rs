@@ -50,8 +50,14 @@ impl browser::page::WorkerThreadHost for WorkerThreads {
             .map(|_| ())
     }
     fn CreateWorkerRuntime(&self) -> Box<dyn javascript::javascript_runtime::JavaScriptRuntime> {
+        let memory_allocator = self.runtime_options.memory_allocator.child("Worker");
+        // This backing thread owns its own call frames, just as the
+        // renderer's document sequence owns its shared arena.
+        if memory_allocator.is_enabled() {
+            javascript::InitializeQuickJsCallFrames(memory_allocator.child("QuickJSCallFrames"));
+        }
         self.provider.create_runtime(RuntimeOptions {
-            memory_allocator: self.runtime_options.memory_allocator.child("Worker"),
+            memory_allocator,
             max_stack_size: Some(crate::thread_stack::VM),
             ..self.runtime_options.clone()
         })

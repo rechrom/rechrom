@@ -329,6 +329,15 @@ pub extern "C" fn start(
     }
 }
 
+/// Drop the UI thread's ownership of the application. Window shutdown
+/// alone leaves the renderer schedulers and the browser context alive.
+#[no_mangle]
+pub extern "C" fn shutdown() {
+    if let Some(mut browser) = BROWSER.take() {
+        browser.app.handle_event(&browser.window, WindowEvent::Exiting);
+    }
+}
+
 // The UI worker copies the report before the next input event. Like the
 // scroll probe, pack length:address in an i64 without exporting a Rust layout.
 #[no_mangle]
