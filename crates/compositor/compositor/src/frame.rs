@@ -306,8 +306,14 @@ pub use compositor_trees::tree_sync::{
 pub use compositor_trees::cc::trees::draw_property_utils::engines as drawing;
 pub use drawing::{
     DamageTrackingContext, DamageTrackingEngine, DrawPropertiesContext, DrawPropertiesEngine,
-    IDamageTrackingEngine, IDrawPropertiesEngine, IRenderSurfaceEngine, RenderSurfaceEngine,
-    TreeDrawEngines,
+    IDamageTrackingEngine, IDrawPropertiesEngine, IOcclusionEngine, IRenderSurfaceEngine,
+    InitialRenderSurfaces, OcclusionContext, OcclusionEngine, RenderSurfaceContext,
+    RenderSurfaceEngine, TreeDrawEngines,
+};
+pub use compositor_trees::cc::trees::layer_tree_host_impl::passes;
+pub use passes::{
+    IQuadEngine, IRenderPassPruningEngine, ISurfacePassEngine, QuadContext, QuadEngine,
+    RenderPassPruningContext, RenderPassPruningEngine, SurfacePassContext, SurfacePassEngine,
 };
 pub use compositor_trees::cc::trees::layer_tree_host_impl::{
     DrawContext, DrawEngine, FrameContext, FrameEngine, IDrawEngine, IFrameEngine,

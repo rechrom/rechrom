@@ -1,6 +1,20 @@
 //! LayerTreeHostImpl::CalculateRenderPasses (cc/trees/layer_tree_host_impl.cc:1124-1500).
-use super::RenderPassContext;
+pub use super::{
+    render_pass_build::{
+        ISurfacePassEngine, SurfacePassEngine, SurfacePassInfo, SurfacePassResult,
+    },
+    render_pass_pruning::{
+        IRenderPassPruningEngine, QuadMaterial, RenderPassPruningEngine, RenderPassPruningStats,
+    },
+    render_pass_quad_walk::{
+        IQuadEngine, QuadEngine, QuadEntry, QuadOptions, QuadResult, TrackedElementClass,
+    },
+    QuadContext, RenderPassContext, RenderPassPruningContext, SurfacePassContext,
+};
+pub use crate::cc::layers::append_quads_data::AppendQuadsData;
 use crate::cc::scheduler::draw_result::DrawResult;
+pub use crate::runtime::{frame::RenderPassId, types::SurfaceId};
+pub use layerize_commit::property_types::ViewTransitionElementResourceId;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RenderPassContentResult {
@@ -19,7 +33,35 @@ pub trait IRenderPassEngine {
     ) -> DrawResult;
 }
 
-pub struct RenderPassEngine;
+pub struct RenderPassEngine {
+    surfaces: Box<dyn ISurfacePassEngine>,
+    quads: Box<dyn IQuadEngine>,
+    pruning: Box<dyn IRenderPassPruningEngine>,
+}
+
+impl RenderPassEngine {
+    pub fn new(
+        surfaces: Box<dyn ISurfacePassEngine>,
+        quads: Box<dyn IQuadEngine>,
+        pruning: Box<dyn IRenderPassPruningEngine>,
+    ) -> Self {
+        Self {
+            surfaces,
+            quads,
+            pruning,
+        }
+    }
+}
+
+impl Default for RenderPassEngine {
+    fn default() -> Self {
+        Self::new(
+            Box::new(SurfacePassEngine),
+            Box::new(QuadEngine),
+            Box::new(RenderPassPruningEngine),
+        )
+    }
+}
 
 impl IRenderPassEngine for RenderPassEngine {
     fn CalculateRenderPasses(
@@ -37,7 +79,7 @@ impl IRenderPassEngine for RenderPassEngine {
             trace.set("no_damage_early_out", 1.0);
             return DrawResult::kSuccess;
         }
-        let content = context.BuildRenderPasses();
+        let content = context.BuildRenderPasses(&*self.surfaces, &*self.quads);
         let mut result = DrawResult::kSuccess;
         let animated = content.have_missing_animated_tiles && !context.commits_to_active_tree();
         if animated {
@@ -61,7 +103,7 @@ impl IRenderPassEngine for RenderPassEngine {
         if forced {
             result = DrawResult::kSuccess;
         }
-        context.FinishRenderPasses(result, content.num_missing_tiles);
+        context.FinishRenderPasses(&*self.pruning, result, content.num_missing_tiles);
         trace.set("missing_tiles", content.num_missing_tiles as f64);
         trace.set(
             "aborted_checkerboard_animation",
@@ -103,21 +145,30 @@ impl RenderPassContext<'_, '_> {
         }
     }
 
-    pub fn BuildRenderPasses(&mut self) -> RenderPassContentResult {
+    pub fn BuildRenderPasses(
+        &mut self,
+        surfaces: &dyn ISurfacePassEngine,
+        quads: &dyn IQuadEngine,
+    ) -> RenderPassContentResult {
         self.begin_render_pass_trace();
         self.reset_handle_visibility_changed();
-        self.update_view_transition_save_state();
-        self.build_render_surface_passes();
+        let tokens = self.update_view_transition_save_state();
+        let passes = self.build_render_surface_passes(surfaces, &tokens);
         self.damage_root_pass_for_hud();
         self.prepare_compositing_throttling();
-        self.append_render_pass_quads()
+        self.append_render_pass_quads(quads, &passes.known_resource_ids, &tokens)
     }
 
-    pub fn FinishRenderPasses(&mut self, result: DrawResult, num_missing_tiles: i32) {
+    pub fn FinishRenderPasses(
+        &mut self,
+        pruning: &dyn IRenderPassPruningEngine,
+        result: DrawResult,
+        num_missing_tiles: i32,
+    ) {
         self.validate_render_passes();
         self.fill_root_background(num_missing_tiles);
         if self.outputs_frame_data() {
-            self.prune_render_passes();
+            self.prune_render_passes(pruning);
         }
         self.finish_render_pass_trace(result, num_missing_tiles);
         self.validate_final_result(result);

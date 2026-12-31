@@ -9,7 +9,7 @@
     mod frame_damage;
     pub(super) mod metadata_geometry;
     mod render_pass_build;
-    mod render_pass_pipeline;
+    pub mod render_pass_pipeline;
     mod render_pass_pruning;
     mod render_pass_quad_walk;
     // Source: cc/trees/layer_tree_host_impl.cc:987-1807.
@@ -104,28 +104,27 @@
             .map(HostRenderPassLocation::Unbounded)
     }
 
-    struct RenderSurfacePassBuildWork<'a, 'services> {
+    /// Borrow the surface list in target-first order and append to the current frame.
+    pub struct SurfacePassContext<'a, 'services> {
         host: &'a mut LayerTreeHostImpl,
         frame: &'a mut FrameData,
         context: &'a mut HostImplContext<'services>,
         capture_tokens: &'a BTreeSet<ViewTransitionToken>,
     }
 
-    impl RenderSurfacePassBuildWork<'_, '_> {
+    impl SurfacePassContext<'_, '_> {
 
-        fn render_surface_count(&self) -> usize {
+        pub fn render_surface_count(&self) -> usize {
             self.frame
                 .RenderSurfaceList(self.host.active_tree_.as_ref().unwrap().as_ref())
                 .unwrap()
                 .len()
         }
 
-        fn surface_info(
-            &mut self,
+        pub fn surface_info(
+            &self,
             index: usize,
-        ) -> render_pass_build::RenderSurfacePassInfo<
-            ViewTransitionElementResourceId,
-        > {
+        ) -> render_pass_build::SurfacePassInfo {
             let tree = self.host.active_tree_.as_ref().unwrap();
             let effect_id = self.frame.RenderSurfaceList(tree.as_ref()).unwrap()[index];
             let surface = tree.GetRenderSurface(effect_id).unwrap();
@@ -140,15 +139,15 @@
                 self.host.settings_.enable_unbounded_element,
             );
             let resource_id = surface.ViewTransitionElementResourceIdForPropertyTrees(tree.property_trees());
-            render_pass_build::RenderSurfacePassInfo {
+            render_pass_build::SurfacePassInfo {
                 should_draw,
                 unbounded,
                 has_capture_contributions: surface.has_view_transition_capture_contributions(),
-                resource_id: resource_id.IsValid().then(|| resource_id.clone()),
+                resource_id: resource_id.IsValid().then_some(*resource_id),
             }
         }
 
-        fn create_capture_render_pass(&mut self, index: usize, unbounded: bool) {
+        pub fn create_capture_render_pass(&mut self, index: usize, unbounded: bool) {
             let tree = self.host.active_tree_.as_ref().unwrap();
             let effect_id = self.frame.RenderSurfaceList(tree.as_ref()).unwrap()[index];
             let surface = tree.GetRenderSurface(effect_id).unwrap();
@@ -174,7 +173,7 @@
             );
         }
 
-        fn create_render_pass(&mut self, index: usize, unbounded: bool) {
+        pub fn create_render_pass(&mut self, index: usize, unbounded: bool) {
             let tree = self.host.active_tree_.as_ref().unwrap();
             let effect_id = self.frame.RenderSurfaceList(tree.as_ref()).unwrap()[index];
             let surface = tree.GetRenderSurface(effect_id).unwrap();
@@ -196,28 +195,29 @@
         }
     }
 
-    struct RenderPassQuadWalkWork<'a, 'services> {
+    /// The iterator and append contexts live only for this frame's quad walk.
+    pub struct QuadContext<'a, 'services> {
         host: &'a mut LayerTreeHostImpl,
         frame: &'a mut FrameData,
         host_context: &'a mut HostImplContext<'services>,
         iterator: EffectTreeLayerListIterator,
         known_resource_ids: &'a BTreeSet<ViewTransitionElementResourceId>,
-        append_context: AppendQuadsContext,
-        capture_context: AppendQuadsContext,
+        append_context: AppendQuadsContext<'a>,
+        capture_context: AppendQuadsContext<'a>,
     }
 
-    impl<'a, 'services> RenderPassQuadWalkWork<'a, 'services> {
+    impl<'a, 'services> QuadContext<'a, 'services> {
         fn new(
             host: &'a mut LayerTreeHostImpl,
             frame: &'a mut FrameData,
             host_context: &'a mut HostImplContext<'services>,
             known_resource_ids: &'a BTreeSet<ViewTransitionElementResourceId>,
             draw_mode: DrawMode,
-            capture_tokens: BTreeSet<ViewTransitionToken>,
+            capture_tokens: &'a BTreeSet<ViewTransitionToken>,
         ) -> Self {
             let iterator =
                 EffectTreeLayerListIterator::new(host.active_tree_.as_ref().unwrap().as_ref());
-            let append_context = AppendQuadsContext::new(draw_mode, capture_tokens.clone(), false);
+            let append_context = AppendQuadsContext::new(draw_mode, capture_tokens, false);
             let capture_context = AppendQuadsContext::new(draw_mode, capture_tokens, true);
             Self {
                 host,
@@ -258,40 +258,35 @@
         }
     }
 
-    impl RenderPassQuadWalkWork<'_, '_> {
+    impl QuadContext<'_, '_> {
 
-        fn current_entry(
-            &mut self,
-        ) -> Option<render_pass_quad_walk::RenderPassQuadWalkEntry<i32, i32>>
-        {
-            use render_pass_quad_walk::{
-                RenderPassQuadWalkEntry, RenderPassQuadWalkState,
-            };
+        pub fn current_entry(&self) -> Option<render_pass_quad_walk::QuadEntry> {
+            use render_pass_quad_walk::QuadEntry;
             if self.iterator.state() == State::kEnd {
                 return None;
             }
-            let position = self
-                .iterator
-                .position(self.host.active_tree_.as_ref().unwrap().as_ref());
-            Some(RenderPassQuadWalkEntry {
-                state: match position.state {
-                    State::kLayer => RenderPassQuadWalkState::Layer,
-                    State::kTargetSurface => RenderPassQuadWalkState::TargetSurface,
-                    State::kContributingSurface => RenderPassQuadWalkState::ContributingSurface,
-                    State::kEnd => unreachable!(),
+            let position = self.iterator.position(self.host.active_tree_.as_deref().unwrap());
+            let target = position.target_render_surface.unwrap();
+            Some(match position.state {
+                State::kLayer => QuadEntry::Layer {
+                    layer: position.current_layer.unwrap(),
+                    target,
                 },
-                target_surface: position.target_render_surface.unwrap(),
-                current_surface: position.current_render_surface,
-                current_layer: position.current_layer,
+                State::kTargetSurface => QuadEntry::TargetSurface { target },
+                State::kContributingSurface => QuadEntry::ContributingSurface {
+                    surface: position.current_render_surface.unwrap(),
+                    target,
+                },
+                State::kEnd => unreachable!(),
             })
         }
 
-        fn advance(&mut self) {
+        pub fn advance(&mut self) {
             self.iterator
                 .Increment(self.host.active_tree_.as_ref().unwrap().as_ref());
         }
 
-        fn target_has_copy_request(&mut self, target: i32) -> bool {
+        pub fn target_has_copy_request(&mut self, target: i32) -> bool {
             let tree = self.host.active_tree_.as_ref().unwrap();
             tree.property_trees()
                 .effect_tree()
@@ -300,7 +295,7 @@
                 .HasCopyRequestForPropertyTrees(tree.property_trees())
         }
 
-        fn take_target_copy_requests(&mut self, target: i32) {
+        pub fn take_target_copy_requests(&mut self, target: i32) {
             let pass_id = self.target_render_pass_id(target);
             let pass = FindRenderPassById(self.frame, pass_id)
                 .unwrap()
@@ -313,7 +308,7 @@
                 .TakeCopyRequestsAndTransformToSurface(target, pass.copy_requests_mut());
         }
 
-        fn process_target_for_throttling(&mut self, target: i32) {
+        pub fn process_target_for_throttling(&mut self, target: i32) {
             let pass_id = self.target_render_pass_id(target);
             if let Some(location) = FindRenderPassById(self.frame, pass_id) {
                 self.host
@@ -322,7 +317,7 @@
             }
         }
 
-        fn contributing_surface_should_append(&mut self, surface: i32) -> bool {
+        pub fn contributing_surface_should_append(&mut self, surface: i32) -> bool {
             let tree = self.host.active_tree_.as_ref().unwrap();
             let surface = tree
                 .property_trees()
@@ -337,7 +332,7 @@
                 )
         }
 
-        fn append_contributing_surface(
+        pub fn append_contributing_surface(
             &mut self,
             surface: i32,
             target: i32,
@@ -382,7 +377,7 @@
             data
         }
 
-        fn classify_tracked_elements(
+        pub fn classify_tracked_elements(
             &mut self,
             layer_id: i32,
         ) -> render_pass_quad_walk::TrackedElementClass {
@@ -403,6 +398,16 @@
                 }
             }
             TrackedElementClass::Present
+        }
+
+        /// Pair a successful WillDraw with DidDraw and notify the layer before append.
+        pub fn prepare_layer(&mut self, layer_id: i32) -> bool {
+            if !self.layer_will_draw(layer_id) {
+                return false;
+            }
+            self.record_will_draw_layer(layer_id);
+            self.notify_layer_known_resources(layer_id);
+            true
         }
 
         fn layer_will_draw(&mut self, layer_id: i32) -> bool {
@@ -440,7 +445,7 @@
                 });
         }
 
-        fn append_layer(&mut self, layer_id: i32, target: i32) -> AppendQuadsData<crate::runtime::types::SurfaceId> {
+        pub fn append_layer(&mut self, layer_id: i32, target: i32) -> AppendQuadsData<crate::runtime::types::SurfaceId> {
             let target_pass_id = self.target_render_pass_id(target);
             let capture_pass_id = self.capture_render_pass_id(target);
             let frame = &mut *self.frame;
@@ -481,7 +486,7 @@
                 })
         }
 
-        fn layer_is_animating(&mut self, layer: i32) -> bool {
+        pub fn layer_is_animating(&mut self, layer: i32) -> bool {
             compositor_layers::cc::layers::layer_impl::context::LayerImplOwner::impl_base(
                 self.host
                     .active_tree_
@@ -493,7 +498,7 @@
             .screen_space_transform_is_animating()
         }
 
-        fn layer_has_missing_tiles(&mut self, layer_id: i32) -> bool {
+        pub fn layer_has_missing_tiles(&mut self, layer_id: i32) -> bool {
             self.host
                 .WithActiveTree(self.host_context, |tree, tree_context| {
                     crate::runtime::layer_context::WithPictureLayersContext(
@@ -509,7 +514,7 @@
                 })
         }
 
-        fn layer_checkerboarded_needs_record(&mut self, layer_id: i32) -> bool {
+        pub fn layer_checkerboarded_needs_record(&mut self, layer_id: i32) -> bool {
             if self.append_context.draw_mode == DrawMode::DRAW_MODE_RESOURCELESS_SOFTWARE {
                 return false;
             }
@@ -528,7 +533,7 @@
                 })
         }
 
-        fn process_layer_not_to_draw(&mut self, layer: i32) {
+        pub fn process_layer_not_to_draw(&mut self, layer: i32) {
             let layer = self
                 .host
                 .active_tree_
@@ -539,7 +544,7 @@
             self.host.throttle_decider_.ProcessLayerNotToDraw(layer);
         }
 
-        fn record_visible_content(&mut self, visible_area: i64, approximated_visible_area: i64) {
+        pub fn record_visible_content(&mut self, visible_area: i64, approximated_visible_area: i64) {
             self.host_context
                 .services
                 .AddVisibleContentArea(self.host.rendering_stats_instrumentation_, visible_area);
@@ -551,7 +556,7 @@
                 );
         }
 
-        fn accumulate_invalidated_area(&mut self, layer: i32) {
+        pub fn accumulate_invalidated_area(&mut self, layer: i32) {
             let tree = self.host.active_tree_.as_ref().unwrap();
             AccumulateInvalidatedArea(
                 tree.LayerById(layer).unwrap(),
@@ -561,22 +566,23 @@
         }
     }
 
-    struct RenderPassPruningWork<'a> {
+    /// Indices refer to the current pass and quad lists and change after removal.
+    pub struct RenderPassPruningContext<'a> {
         frame: &'a mut FrameData,
     }
 
-    impl RenderPassPruningWork<'_> {
+    impl RenderPassPruningContext<'_> {
 
-        fn pass_count(&self) -> usize {
+        pub fn pass_count(&self) -> usize {
             self.frame.render_passes.len()
         }
-        fn pass_id(&self, pass: usize) -> crate::runtime::frame::RenderPassId {
+        pub fn pass_id(&self, pass: usize) -> crate::runtime::frame::RenderPassId {
             self.frame.render_passes[pass].id
         }
-        fn quad_count(&self, pass: usize) -> usize {
+        pub fn quad_count(&self, pass: usize) -> usize {
             self.frame.render_passes[pass].quad_count()
         }
-        fn quad_material(
+        pub fn quad_material(
             &self,
             pass: usize,
             quad: usize,
@@ -591,41 +597,41 @@
                 _ => render_pass_pruning::QuadMaterial::Other,
             }
         }
-        fn quad_shared_resource_id(
+        pub fn quad_shared_resource_id(
             &self,
             pass: usize,
             quad: usize,
         ) -> ViewTransitionElementResourceId {
             self.frame.render_passes[pass].quad_shared_element_resource_id(quad)
         }
-        fn quad_render_pass_id(&self, pass: usize, quad: usize) -> Option<crate::runtime::frame::RenderPassId> {
+        pub fn quad_render_pass_id(&self, pass: usize, quad: usize) -> Option<crate::runtime::frame::RenderPassId> {
             self.frame.render_passes[pass].quad_render_pass_id(quad)
         }
-        fn erase_quad(&mut self, pass: usize, quad: usize) {
+        pub fn erase_quad(&mut self, pass: usize, quad: usize) {
             self.frame.render_passes[pass].EraseQuadAndInvalidateAllPointers(quad);
         }
-        fn pass_has_copy_requests(&self, pass: usize) -> bool {
+        pub fn pass_has_copy_requests(&self, pass: usize) -> bool {
             !self.frame.render_passes[pass].copy_requests().is_empty()
         }
-        fn pass_has_subtree_capture(&self, pass: usize) -> bool {
+        pub fn pass_has_subtree_capture(&self, pass: usize) -> bool {
             self.frame.render_passes[pass].subtree_capture_id_is_valid()
         }
-        fn pass_has_filters(&self, pass: usize) -> bool {
+        pub fn pass_has_filters(&self, pass: usize) -> bool {
             !self.frame.render_passes[pass].filters_is_empty()
         }
-        fn pass_has_backdrop_filters(&self, pass: usize) -> bool {
+        pub fn pass_has_backdrop_filters(&self, pass: usize) -> bool {
             !self.frame.render_passes[pass].backdrop_filters_is_empty()
         }
-        fn pass_view_transition_resource_id(&self, pass: usize) -> ViewTransitionElementResourceId {
+        pub fn pass_view_transition_resource_id(&self, pass: usize) -> ViewTransitionElementResourceId {
             self.frame.render_passes[pass].view_transition_element_resource_id()
         }
-        fn resource_id_is_valid(&self, id: ViewTransitionElementResourceId) -> bool {
+        pub fn resource_id_is_valid(&self, id: ViewTransitionElementResourceId) -> bool {
             id.IsValid()
         }
-        fn has_view_transition_save_directive(&self) -> bool {
+        pub fn has_view_transition_save_directive(&self) -> bool {
             self.frame.has_view_transition_save_directive
         }
-        fn remove_pass(&mut self, pass: usize) {
+        pub fn remove_pass(&mut self, pass: usize) {
             self.frame.render_passes.remove(pass);
         }
     }
@@ -855,8 +861,6 @@
         host: &'a mut LayerTreeHostImpl,
         frame: &'a mut FrameData,
         context: &'a mut HostImplContext<'services>,
-        capture_tokens: Option<BTreeSet<ViewTransitionToken>>,
-        known_resource_ids: BTreeSet<ViewTransitionElementResourceId>,
         output_frame_data: bool,
         draw_mode: Option<DrawMode>,
         commits_to_active_tree: bool,
@@ -875,8 +879,6 @@
                 host,
                 frame,
                 context,
-                capture_tokens: None,
-                known_resource_ids: BTreeSet::new(),
                 output_frame_data: false,
                 draw_mode: None,
                 commits_to_active_tree: false,
@@ -1079,28 +1081,27 @@
                 .ResetHandleVisibilityChanged();
         }
 
-        fn update_view_transition_save_state(&mut self) {
+        fn update_view_transition_save_state(&mut self) -> BTreeSet<ViewTransitionToken> {
             self.frame.has_view_transition_save_directive = self
                 .host
                 .active_tree_
                 .as_ref()
                 .unwrap()
                 .HasViewTransitionSaveRequest();
-            self.capture_tokens = Some(self.host.WithActiveTree(self.context, |tree, c| {
-                tree.GetCaptureViewTransitionTokens(c)
-            }));
+            self.host.WithActiveTree(self.context, |tree, c| tree.GetCaptureViewTransitionTokens(c))
         }
 
-        fn build_render_surface_passes(&mut self) {
-            self.known_resource_ids = render_pass_build::BuildRenderSurfacePasses(
-                &mut RenderSurfacePassBuildWork {
-                    host: self.host,
-                    frame: self.frame,
-                    context: self.context,
-                    capture_tokens: self.capture_tokens.as_ref().unwrap(),
-                },
-            )
-            .known_resource_ids;
+        fn build_render_surface_passes(
+            &mut self,
+            engine: &dyn render_pass_build::ISurfacePassEngine,
+            capture_tokens: &BTreeSet<ViewTransitionToken>,
+        ) -> render_pass_build::SurfacePassResult {
+            engine.BuildRenderSurfacePasses(&mut SurfacePassContext {
+                host: self.host,
+                frame: self.frame,
+                context: self.context,
+                capture_tokens,
+            })
         }
 
         fn damage_root_pass_for_hud(&mut self) {
@@ -1149,19 +1150,22 @@
 
         fn append_render_pass_quads(
             &mut self,
+            engine: &dyn render_pass_quad_walk::IQuadEngine,
+            known_resource_ids: &BTreeSet<ViewTransitionElementResourceId>,
+            capture_tokens: &BTreeSet<ViewTransitionToken>,
         ) -> render_pass_pipeline::RenderPassContentResult {
             let throttling_enabled = self.host.settings_.enable_compositing_based_throttling;
             let ui_tree = self.host.settings_.is_layer_tree_for_ui;
-            let quad_walk = render_pass_quad_walk::AppendRenderPassQuads(
-                &mut RenderPassQuadWalkWork::new(
+            let quad_walk = engine.AppendRenderPassQuads(
+                &mut QuadContext::new(
                     self.host,
                     self.frame,
                     self.context,
-                    &self.known_resource_ids,
+                    known_resource_ids,
                     self.draw_mode.unwrap(),
-                    self.capture_tokens.take().unwrap(),
+                    capture_tokens,
                 ),
-                render_pass_quad_walk::RenderPassQuadWalkOptions {
+                render_pass_quad_walk::QuadOptions {
                     output_frame_data: self.output_frame_data,
                     throttling_enabled,
                     ui_tree,
@@ -1304,8 +1308,8 @@
             self.output_frame_data
         }
 
-        fn prune_render_passes(&mut self) {
-            self.host.RemoveRenderPasses(self.frame);
+        fn prune_render_passes(&mut self, engine: &dyn render_pass_pruning::IRenderPassPruningEngine) {
+            engine.RemoveUnreachableRenderPasses(&mut RenderPassPruningContext { frame: self.frame });
         }
 
         fn finish_render_pass_trace(&mut self, result: DrawResult, num_missing_tiles: i32) {
@@ -1514,12 +1518,6 @@
         ) -> DrawResult {
             debug_assert!(!expects_to_draw || self.settings_.trees_in_viz_in_viz_process);
             engine.PrepareToDraw(DrawContext { host: self, frame, context }, expects_to_draw)
-        }
-        // Source: cc/trees/layer_tree_host_impl.cc:1663-1766.
-        pub fn RemoveRenderPasses(&mut self, frame: &mut FrameData) {
-            render_pass_pruning::RemoveUnreachableRenderPasses(
-                &mut RenderPassPruningWork { frame },
-            );
         }
         // Source: cc/trees/layer_tree_host_impl.cc:1768-1770.
         pub fn EvictTexturesForTesting(&mut self, context: &mut HostImplContext<'_>) {

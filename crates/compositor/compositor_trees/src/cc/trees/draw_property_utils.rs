@@ -5,6 +5,7 @@
 // Source: cc/trees/draw_property_utils.h:1-124; cc/trees/draw_property_utils.cc:1-51.
 pub mod engines;
 mod initial_render_surface_list;
+mod occlusion;
 use initial_render_surface_list::{
     CaptureChainSurface, CaptureSurfaceDescriptor, LayerDrawCandidate, LayerEligibility,
     SurfaceDescriptor, SurfaceIdentity,
@@ -31,7 +32,6 @@ use crate::runtime::draw::DrawContext;
 
 /// gfx::Transform, the concrete transform value of the impl property trees.
 type GfxTransform = layerize_commit::transform::Transform;
-use base_containers::FlatMap;
 // The property-tree updates and clip mapping shared with the main
 // LayerTreeHost (UpdatePropertyTrees(LayerTreeHost*)) live with the shared
 // property trees; this module keeps the impl-only draw-property walk.
@@ -800,12 +800,15 @@ fn AdjustLayerDrawPropertiesForPixelAlignmentOffset(
     }
     ComputeLayerDrawableContentRect(context, id, p);
 }
-struct InitialRenderSurfaceWork<'a, 'c> {
+/// Live surface and layer state for one draw update. Transition rectangles
+/// are published only after the final surface membership has been applied.
+pub struct RenderSurfaceContext<'a, 'c> {
     context: &'a mut DrawContext<'c>,
     p: &'a mut DrawPropertyTrees,
+    content_rects: Vec<(ViewTransitionElementResourceId, RectF)>,
 }
 
-impl InitialRenderSurfaceWork<'_, '_> {
+impl RenderSurfaceContext<'_, '_> {
     fn effect_node_count(&self) -> i32 {
         self.p.effect_tree().size() as i32
     }
@@ -818,7 +821,7 @@ impl InitialRenderSurfaceWork<'_, '_> {
         }
     }
 
-    fn root_surface_id(&self) -> i32 {
+    pub fn root_surface_id(&self) -> i32 {
         self.p
             .effect_tree()
             .GetRenderSurface(kContentsRootPropertyNodeId)
@@ -1058,38 +1061,32 @@ impl InitialRenderSurfaceWork<'_, '_> {
     }
 }
 
-// Source: cc/trees/draw_property_utils.cc:1264-1327. Propagates accumulated
-// content bottom-up, in the reverse surface-list order target content bounds
-// require.
-fn ComputeSurfaceContentRects(
-    context: &mut DrawContext<'_>,
-    p: &mut DrawPropertyTrees,
-    list: &[i32],
-    max_texture_size: i32,
-    content_layers: &FlatMap<ViewTransitionElementResourceId, i32>,
-    content_rects: &mut Vec<(ViewTransitionElementResourceId, RectF)>,
-) {
-    let mut trace = browser_tracing::span(
-        "compositor.draw",
-        "Compositor.Draw.ComputeSurfaceContentRects",
-    );
-    let mut root_surfaces = 0usize;
-    let mut contributing_surfaces = 0usize;
-    let mut view_transition_surfaces = 0usize;
-    for &id in list.iter().rev() {
-        if p.effect_tree().GetRenderSurface(id).unwrap().EffectTreeIndex()
-            == kContentsRootPropertyNodeId
-        {
-            root_surfaces += 1;
-            let viewport_clip = p.clip_tree().ViewportClip();
-            p.effect_tree_mutable()
-                .GetRenderSurfaceMutable(id)
-                .unwrap()
-                .SetContentRectToViewportForClip(viewport_clip);
-            continue;
-        }
+impl RenderSurfaceContext<'_, '_> {
+    /// The engine selects contributing layers. Reset state, target insertion
+    /// and capture propagation stay paired with this walk.
+    pub fn BuildInitialList(
+        &mut self,
+        include: impl FnMut(i32, LayerEligibility) -> bool,
+    ) -> engines::InitialRenderSurfaces {
+        initial_render_surface_list::ComputeInitialRenderSurfaceList(self, include)
+    }
 
-        contributing_surfaces += 1;
+    pub fn max_texture_size(&self) -> i32 {
+        self.context.max_texture_size()
+    }
+
+    // Source: cc/trees/draw_property_utils.cc:1264-1327.
+    pub fn SetRootContentRectToViewport(&mut self) {
+        let viewport_clip = self.p.clip_tree().ViewportClip();
+        self.p.effect_tree_mutable()
+            .GetRenderSurfaceMutable(kContentsRootPropertyNodeId)
+            .unwrap()
+            .SetContentRectToViewportForClip(viewport_clip);
+    }
+
+    pub fn AccumulateSurfaceContentRect(&mut self, id: i32, max_texture_size: i32) {
+        let p = &mut *self.p;
+        let context = &mut *self.context;
         context.CalculateContentRectFromAccumulatedContentRect(p, id, max_texture_size);
         let target_id = p
             .effect_tree()
@@ -1107,12 +1104,20 @@ fn ComputeSurfaceContentRects(
             .GetRenderSurfaceMutable(target_id)
             .unwrap()
             .increment_num_contributors();
+    }
 
+    /// Returns whether the surface contributed a view-transition rectangle.
+    pub fn UpdateViewTransitionContentRect(
+        &mut self,
+        initial: &engines::InitialRenderSurfaces,
+        id: i32,
+    ) -> bool {
+        let p = &*self.p;
+        let context = &mut *self.context;
         let resource = p.effect_tree().Node(id).view_transition_element_resource_id;
         if !resource.IsValid() {
-            continue;
+            return false;
         }
-        view_transition_surfaces += 1;
         let rect = {
             let surface = p.effect_tree().GetRenderSurface(id).unwrap();
             let output = if context.MatchesCaptureViewTransitionToken(resource) {
@@ -1125,19 +1130,16 @@ fn ComputeSurfaceContentRects(
                 .InverseOrIdentity()
                 .MapRectInt(output)
         };
-        content_rects.push((resource, RectF::from(rect)));
-        if let Some(&layer) = content_layers.get(&resource) {
+        self.content_rects.push((resource, RectF::from(rect)));
+        if let Some(&layer) = initial.content_layers.get(&resource) {
             context
                 .layer_mut(layer)
                 .AsViewTransitionContentLayer()
                 .expect("source valid resource requires VT content subtype")
                 .SetOriginatingSurfaceContentRect(rect);
         }
+        true
     }
-    trace.set("surfaces", list.len() as f64);
-    trace.set("root_surfaces", root_surfaces as f64);
-    trace.set("contributing_surfaces", contributing_surfaces as f64);
-    trace.set("view_transition_surfaces", view_transition_surfaces as f64);
 }
 // Source: cc/trees/draw_property_utils.cc:1329-1385.
 fn ComputeListOfNonEmptySurfaces(
@@ -1205,7 +1207,8 @@ fn ComputeListOfNonEmptySurfaces(
                     })
             })
             .collect::<Vec<_>>();
-        let layer_plan = engine.PlanLayerContributorPruning(&plan.nonmember_surfaces, &layer_candidates);
+        let layer_plan =
+            engine.PlanLayerContributorPruning(&plan.nonmember_surfaces, &layer_candidates);
         for (&layer_index, &target_id) in layer_plan
             .dropped_layer_indices
             .iter()
@@ -1229,26 +1232,16 @@ fn CalculateRenderSurfaceLayerList(
     context: &mut DrawContext<'_>,
     p: &mut DrawPropertyTrees,
     list: &mut Vec<i32>,
-    max_texture_size: i32,
 ) {
-    // Source: cc/trees/draw_property_utils.cc:909-1009,1141-1262.
-    let initial_render_surface_list::InitialRenderSurfaceResult {
-        surface_list: initial,
-        content_layers,
-        ..
-    } = initial_render_surface_list::ComputeInitialRenderSurfaceList(
-        &mut InitialRenderSurfaceWork { context, p },
-    );
-    let mut content_rects = Vec::new();
-    ComputeSurfaceContentRects(
+    let mut input = RenderSurfaceContext {
         context,
         p,
-        &initial,
-        max_texture_size,
-        &content_layers,
-        &mut content_rects,
-    );
-    ComputeListOfNonEmptySurfaces(engine, context, p, &initial, list);
+        content_rects: Vec::new(),
+    };
+    let initial = engine.ComputeInitialRenderSurfaceList(&mut input);
+    engine.ComputeSurfaceContentRects(&mut input, &initial);
+    let content_rects = input.content_rects;
+    ComputeListOfNonEmptySurfaces(engine, context, p, initial.surfaces(), list);
     for (id, rect) in content_rects {
         context.SetViewTransitionContentRect(id, rect);
     }

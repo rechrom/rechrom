@@ -780,12 +780,19 @@ tracker engine. Each receives the same `IImageDecodeRequests` endpoint.
 manager binds raster resources in `SetResources`. The host dispatches queued
 work after the manager call releases its borrows and the execution lock.
 `DrawEngine::new` takes `Rc<TreeDrawEngines>` and a boxed `IRenderPassEngine`.
+`RenderPassEngine::new` takes boxed `ISurfacePassEngine`, `IQuadEngine`
+and `IRenderPassPruningEngine` instances. Dispatch once per applicable
+phase over the same frame. Borrow transition tokens for both ordinary and
+capture quads. Keep WillDraw paired with the host's DidDraw cleanup.
 Bind `IDrawEngine::tree_engines()` once at compositor assembly. Active,
-pending and replacement trees share the same `IDrawPropertiesEngine`
-and `IDamageTrackingEngine`, including hit testing and early damage checks.
-`DrawPropertiesEngine::new` receives a boxed `IRenderSurfaceEngine` for
-surface pruning and contributor cleanup. The `frame` topic exposes the
-engines and call-scoped contexts. The host owns the trees and submission.
+pending and replacement trees share the same `IDrawPropertiesEngine`,
+`IOcclusionEngine` and `IDamageTrackingEngine`, including hit testing
+and early damage checks. `DrawPropertiesEngine::new` receives a boxed
+`IRenderSurfaceEngine` for the initial list, bottom-up content bounds,
+surface pruning and contributor cleanup. Run whole-tree occlusion after
+surface publication and before tile priorities. `ITileOcclusionEngine`
+consumes the resulting occlusion at tiling time. The `frame` topic exposes
+the engines and call-scoped contexts. The host owns the trees and submission.
 `Initialize(services, init, to_main)` constructs ProxyImpl from the posted
 `ProxyImplInit`. `Shutdown()` retains the selected engines for reattachment.
 The command doors return `Result<CompositorOutput, CompositorError>`.

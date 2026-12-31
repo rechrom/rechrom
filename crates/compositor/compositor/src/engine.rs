@@ -411,7 +411,7 @@ impl Default for CompositorEngine {
             Rc::new(TileEngine::default()),
             Rc::new(DrawEngine::new(
                 Rc::new(crate::frame::TreeDrawEngines::default()),
-                Box::new(RenderPassEngine),
+                Box::new(RenderPassEngine::default()),
             )),
             Rc::new(FrameEngine),
         )

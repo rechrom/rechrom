@@ -4126,6 +4126,7 @@ fn RequestInvalidationForAnimatedImagesForHost(
 
 // Integrated HostImpl source chunks B/C/G.
 mod prepare_to_draw;
+pub use prepare_to_draw::render_pass_pipeline as passes;
 pub use prepare_to_draw::{
     DrawContext, DrawEngine, IDrawEngine, IRenderPassEngine, RenderPassContext, RenderPassEngine,
     RenderPassContentResult,

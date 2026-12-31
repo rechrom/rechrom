@@ -1,10 +1,10 @@
 //! Initial render-surface list construction
 //! (cc/trees/draw_property_utils.cc:909-1009,1141-1262): traversal,
 //! inclusion, capture propagation and layer contribution decisions over the
-//! resident RenderSurfaceImpls and LayerImpls. `InitialRenderSurfaceWork`
+//! resident RenderSurfaceImpls and LayerImpls. `RenderSurfaceContext`
 //! is the borrow split of the draw context and the live property trees.
 
-use super::InitialRenderSurfaceWork;
+use super::RenderSurfaceContext;
 use layerize_commit::property_types::ViewTransitionElementResourceId;
 use base_containers::FlatMap;
 
@@ -68,14 +68,21 @@ pub struct InitialRenderSurfaceStats {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct InitialRenderSurfaceResult<R: Ord, L> {
-    pub surface_list: Vec<i32>,
-    pub content_layers: FlatMap<R, L>,
+pub struct InitialRenderSurfaces {
+    pub(super) surface_list: Vec<i32>,
+    pub(super) content_layers: FlatMap<ViewTransitionElementResourceId, i32>,
     pub stats: InitialRenderSurfaceStats,
 }
 
+impl InitialRenderSurfaces {
+    /// Target-first order. Content bounds propagate in reverse order.
+    pub fn surfaces(&self) -> &[i32] {
+        &self.surface_list
+    }
+}
+
 fn AddSurface(
-    context: &mut InitialRenderSurfaceWork<'_, '_>,
+    context: &mut RenderSurfaceContext<'_, '_>,
     id: i32,
     list: &mut Vec<i32>,
     captures: &mut Vec<i32>,
@@ -121,7 +128,7 @@ fn AddSurface(
 }
 
 fn PropagateCaptureContributions(
-    context: &mut InitialRenderSurfaceWork<'_, '_>,
+    context: &mut RenderSurfaceContext<'_, '_>,
     captures: &[i32],
     root_id: i32,
     stats: &mut InitialRenderSurfaceStats,
@@ -158,9 +165,10 @@ fn PropagateCaptureContributions(
 
 /// Builds the initial render-surface list and the deferred view-transition
 /// content-layer map in one Draw-owned traversal.
-pub fn ComputeInitialRenderSurfaceList(
-    context: &mut InitialRenderSurfaceWork<'_, '_>,
-) -> InitialRenderSurfaceResult<ViewTransitionElementResourceId, i32> {
+pub(super) fn ComputeInitialRenderSurfaceList(
+    context: &mut RenderSurfaceContext<'_, '_>,
+    mut include: impl FnMut(i32, LayerEligibility) -> bool,
+) -> InitialRenderSurfaces {
     let mut trace = browser_tracing::span(
         "compositor.draw",
         "Compositor.Draw.ComputeInitialRenderSurfaceList",
@@ -190,14 +198,13 @@ pub fn ComputeInitialRenderSurfaceList(
         let layer = context.layer_at(index);
         context.prepare_layer(layer);
         let eligibility = context.layer_eligibility(layer);
-        let skip_layer =
-            !eligibility.is_root && (eligibility.skip_draw || eligibility.skip_invertibility);
+        let included = include(layer, eligibility);
         context.set_layer_raster_even_if_not_drawn(
             layer,
             (eligibility.skip_invertibility && !eligibility.skip_draw)
                 || eligibility.will_change_transform,
         );
-        if skip_layer {
+        if !included {
             stats.skipped_layers += 1;
             continue;
         }
@@ -247,7 +254,7 @@ pub fn ComputeInitialRenderSurfaceList(
     trace.set("capture_surfaces", stats.capture_surfaces as f64);
     trace.set("capture_links_marked", stats.capture_links_marked as f64);
 
-    InitialRenderSurfaceResult {
+    InitialRenderSurfaces {
         surface_list,
         content_layers: content_layers.into_iter().collect(),
         stats,

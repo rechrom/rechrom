@@ -1,17 +1,18 @@
 use crate::{draw_mode::DrawMode, ViewTransitionToken};
 use std::collections::BTreeSet;
 
-#[derive(Clone, Debug, Default)]
-pub struct AppendQuadsContext {
+/// The regular and capture walks borrow the same token set for this frame.
+#[derive(Clone, Copy, Debug)]
+pub struct AppendQuadsContext<'a> {
     pub draw_mode: DrawMode,
-    pub capture_view_transition_tokens: BTreeSet<ViewTransitionToken>,
+    pub capture_view_transition_tokens: &'a BTreeSet<ViewTransitionToken>,
     pub for_view_transition_capture: bool,
 }
 
-impl AppendQuadsContext {
+impl<'a> AppendQuadsContext<'a> {
     pub fn new(
         draw_mode: DrawMode,
-        capture_view_transition_tokens: BTreeSet<ViewTransitionToken>,
+        capture_view_transition_tokens: &'a BTreeSet<ViewTransitionToken>,
         for_view_transition_capture: bool,
     ) -> Self {
         Self {

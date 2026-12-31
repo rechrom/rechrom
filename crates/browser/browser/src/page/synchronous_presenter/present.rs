@@ -726,9 +726,13 @@ mod injection_tests {
             ActivationContext, CommitContext, CompositorFrame, DrawContext, DrawEngine, DrawResult,
             drawing, DamageTrackingContext, DamageTrackingEngine, DrawPropertiesContext,
             DrawPropertiesEngine, IDamageTrackingEngine, IDrawPropertiesEngine,
-            IRenderSurfaceEngine, RenderSurfaceEngine, TreeDrawEngines,
+            IOcclusionEngine, IRenderSurfaceEngine, InitialRenderSurfaces, OcclusionContext,
+            OcclusionEngine, RenderSurfaceContext, RenderSurfaceEngine, TreeDrawEngines,
             FrameContext, FrameEngine, IDrawEngine, IFrameEngine, IRenderPassEngine, ITreeSyncEngine,
             BeginImplFrameDeadlineMode, ISchedulerEngine, RenderPassContext, RenderPassEngine,
+            passes, IQuadEngine, IRenderPassPruningEngine, ISurfacePassEngine, QuadContext,
+            QuadEngine, RenderPassPruningContext, RenderPassPruningEngine, SurfacePassContext,
+            SurfacePassEngine,
             SchedulerAction, SchedulerContext, SchedulerEngine, TreeSyncEngine,
             EvictionTilePriorityQueue, ITileAssignmentEngine, ITileEngine, ITilePriorityEngine,
             ITileManager, TileEvent, TileEventResult, TileImages, TileManagerContext, TileManagerInit,
@@ -1201,8 +1205,14 @@ mod injection_tests {
         #[derive(Default)]
         struct DrawCalls {
             properties: Cell<u32>,
+            initial_surfaces: Cell<u32>,
+            content_rects: Cell<u32>,
             surfaces: Cell<u32>,
+            occlusion: Cell<u32>,
             damage: Cell<u32>,
+            surface_passes: Cell<u32>,
+            quad_walks: Cell<u32>,
+            pruned_frames: Cell<u32>,
         }
 
         struct Properties(DrawPropertiesEngine, Rc<DrawCalls>);
@@ -1215,11 +1225,32 @@ mod injection_tests {
 
         struct SurfacePolicy(Rc<DrawCalls>);
         impl IRenderSurfaceEngine for SurfacePolicy {
+            fn ComputeInitialRenderSurfaceList(
+                &self,
+                input: &mut RenderSurfaceContext<'_, '_>,
+            ) -> InitialRenderSurfaces {
+                self.0.initial_surfaces.set(self.0.initial_surfaces.get() + 1);
+                assert_eq!(self.0.initial_surfaces.get(), self.0.properties.get());
+                RenderSurfaceEngine.ComputeInitialRenderSurfaceList(input)
+            }
+
+            fn ComputeSurfaceContentRects(
+                &self,
+                input: &mut RenderSurfaceContext<'_, '_>,
+                initial: &InitialRenderSurfaces,
+            ) {
+                self.0.content_rects.set(self.0.content_rects.get() + 1);
+                assert_eq!(self.0.content_rects.get(), self.0.initial_surfaces.get());
+                assert_eq!(initial.surfaces().first(), Some(&input.root_surface_id()));
+                RenderSurfaceEngine.ComputeSurfaceContentRects(input, initial);
+            }
+
             fn PlanRenderSurfacePruning(
                 &self,
                 candidates: &[drawing::RenderSurfacePruneCandidate],
             ) -> drawing::RenderSurfacePrunePlan {
                 self.0.surfaces.set(self.0.surfaces.get() + 1);
+                assert_eq!(self.0.surfaces.get(), self.0.content_rects.get());
                 RenderSurfaceEngine.PlanRenderSurfacePruning(candidates)
             }
 
@@ -1229,6 +1260,15 @@ mod injection_tests {
                 candidates: &[drawing::LayerContributorCandidate],
             ) -> drawing::LayerContributorPrunePlan {
                 RenderSurfaceEngine.PlanLayerContributorPruning(removed, candidates)
+            }
+        }
+
+        struct OcclusionWalk(Rc<DrawCalls>);
+        impl IOcclusionEngine for OcclusionWalk {
+            fn ComputeOcclusion(&self, input: OcclusionContext<'_>) -> drawing::ScreenRegion {
+                self.0.occlusion.set(self.0.occlusion.get() + 1);
+                assert_eq!(self.0.occlusion.get(), self.0.surfaces.get());
+                OcclusionEngine.ComputeOcclusion(input)
             }
         }
 
@@ -1252,15 +1292,58 @@ mod injection_tests {
             }
         }
 
-        struct Passes(Rc<Cell<u32>>);
+        struct PassStage(Rc<DrawCalls>);
+
+        impl ISurfacePassEngine for PassStage {
+            fn BuildRenderSurfacePasses(
+                &self,
+                input: &mut SurfacePassContext<'_, '_>,
+            ) -> passes::SurfacePassResult {
+                let result = SurfacePassEngine.BuildRenderSurfacePasses(input);
+                assert_eq!(result.surfaces_visited, input.render_surface_count());
+                assert!(result.bounded_passes > 0);
+                self.0.surface_passes.set(self.0.surface_passes.get() + 1);
+                result
+            }
+        }
+
+        impl IQuadEngine for PassStage {
+            fn AppendRenderPassQuads(
+                &self,
+                input: &mut QuadContext<'_, '_>,
+                options: passes::QuadOptions,
+            ) -> passes::QuadResult {
+                assert_eq!(self.0.surface_passes.get(), self.0.quad_walks.get() + 1);
+                let result = QuadEngine.AppendRenderPassQuads(input, options);
+                assert!(input.current_entry().is_none());
+                self.0.quad_walks.set(self.0.quad_walks.get() + 1);
+                result
+            }
+        }
+
+        impl IRenderPassPruningEngine for PassStage {
+            fn RemoveUnreachableRenderPasses(
+                &self,
+                input: &mut RenderPassPruningContext<'_>,
+            ) -> passes::RenderPassPruningStats {
+                assert_eq!(self.0.quad_walks.get(), self.0.pruned_frames.get() + 1);
+                let root = input.pass_id(input.pass_count() - 1);
+                let stats = RenderPassPruningEngine.RemoveUnreachableRenderPasses(input);
+                assert_eq!(input.pass_id(input.pass_count() - 1), root);
+                self.0.pruned_frames.set(self.0.pruned_frames.get() + 1);
+                stats
+            }
+        }
+
+        struct Passes(RenderPassEngine, Rc<Cell<u32>>);
         impl IRenderPassEngine for Passes {
             fn CalculateRenderPasses(
                 &self,
                 context: &mut RenderPassContext<'_, '_>,
                 expected: bool,
             ) -> DrawResult {
-                self.0.set(self.0.get() + 1);
-                RenderPassEngine.CalculateRenderPasses(context, expected)
+                self.1.set(self.1.get() + 1);
+                self.0.CalculateRenderPasses(context, expected)
             }
         }
 
@@ -1329,12 +1412,18 @@ mod injection_tests {
             let generated = Rc::new(Cell::new(0));
             let calls = Rc::new(DrawCalls::default());
             let properties = DrawPropertiesEngine::new(Box::new(SurfacePolicy(calls.clone())));
+            let render_passes = RenderPassEngine::new(
+                Box::new(PassStage(calls.clone())),
+                Box::new(PassStage(calls.clone())),
+                Box::new(PassStage(calls.clone())),
+            );
             let draw = DrawEngine::new(
                 Rc::new(TreeDrawEngines::new(
                     Box::new(Properties(properties, calls.clone())),
+                    Box::new(OcclusionWalk(calls.clone())),
                     Box::new(Damage(calls.clone())),
                 )),
-                Box::new(Passes(passes.clone())),
+                Box::new(Passes(render_passes, passes.clone())),
             );
             let presentation = crate::SynchronousEngines {
                 compositor: Box::new(ObservedImpl {
@@ -1372,6 +1461,7 @@ mod injection_tests {
                 let before_frames = frames.get();
                 let before_generation = generated.get();
                 let before_passes = passes.get();
+                let before_pruning = calls.pruned_frames.get();
                 let before_properties = calls.properties.get();
                 let before_damage = calls.damage.get();
                 let before_actions = scheduling.actions.get();
@@ -1433,8 +1523,11 @@ mod injection_tests {
                 assert!(sync.activations.get() > before_activations);
                 assert!(generated.get() > before_generation);
                 assert!(passes.get() > before_passes);
+                assert!(calls.pruned_frames.get() > before_pruning);
+                assert_eq!(calls.pruned_frames.get(), calls.surface_passes.get());
+                assert!(calls.surface_passes.get() <= passes.get());
                 assert!(calls.properties.get() > before_properties);
-                assert_eq!(calls.surfaces.get(), calls.properties.get());
+                assert_eq!(calls.occlusion.get(), calls.properties.get());
                 assert!(calls.damage.get() > before_damage);
                 assert_eq!(passes.get(), preparations.get());
                 assert!(generated.get() <= passes.get());

@@ -1,4 +1,12 @@
 //! Draw decisions shared by active, pending and recycled trees on the impl sequence.
+pub use super::initial_render_surface_list::{
+    InitialRenderSurfaceStats, InitialRenderSurfaces, LayerEligibility,
+};
+pub use super::occlusion::{
+    IOcclusionEngine, Occlusion, OcclusionContext, OcclusionEngine, OcclusionPosition,
+    OcclusionState, ScreenRegion, SimpleEnclosedRegion,
+};
+pub use super::RenderSurfaceContext;
 use super::{DrawContext, DrawPropertyTrees, RectF};
 pub use crate::runtime::draw::DamageContext as DamageTrackingContext;
 use compositor_draw::render_surface_pruning;
@@ -9,15 +17,21 @@ pub use compositor_draw::render_surface_pruning::{
 
 pub struct TreeDrawEngines {
     pub(crate) properties: Box<dyn IDrawPropertiesEngine>,
+    pub(crate) occlusion: Box<dyn IOcclusionEngine>,
     pub(crate) damage: Box<dyn IDamageTrackingEngine>,
 }
 
 impl TreeDrawEngines {
     pub fn new(
         properties: Box<dyn IDrawPropertiesEngine>,
+        occlusion: Box<dyn IOcclusionEngine>,
         damage: Box<dyn IDamageTrackingEngine>,
     ) -> Self {
-        Self { properties, damage }
+        Self {
+            properties,
+            occlusion,
+            damage,
+        }
     }
 }
 
@@ -25,6 +39,7 @@ impl Default for TreeDrawEngines {
     fn default() -> Self {
         Self::new(
             Box::new(DrawPropertiesEngine::default()),
+            Box::new(OcclusionEngine),
             Box::new(DamageTrackingEngine),
         )
     }
@@ -119,21 +134,25 @@ impl DrawPropertiesContext<'_, '_> {
     pub fn CalculateRenderSurfaceLayerList(&mut self, engine: &dyn IRenderSurfaceEngine) {
         self.context
             .TraceScope("CalculateRenderSurfaceLayerList", None);
-        let max_texture_size = self.context.max_texture_size();
-        super::CalculateRenderSurfaceLayerList(
-            engine,
-            self.context,
-            self.p,
-            self.list,
-            max_texture_size,
-        );
+        super::CalculateRenderSurfaceLayerList(engine, self.context, self.p, self.list);
     }
 }
 
-/// Decide membership in target order. Keep the root, and provide matching
-/// contributor decrements for each removal. Only the tree applies the plan.
-// Kept: cc::draw_property_utils::ComputeListOfNonEmptySurfaces (cc/trees/draw_property_utils.cc).
+/// Build in target order, propagate bounds back to targets, then prune.
+/// Keep the root and provide matching contributor decrements for each removal.
+// Kept: cc::draw_property_utils::CalculateRenderSurfaceLayerList (cc/trees/draw_property_utils.cc).
 pub trait IRenderSurfaceEngine {
+    fn ComputeInitialRenderSurfaceList(
+        &self,
+        input: &mut RenderSurfaceContext<'_, '_>,
+    ) -> InitialRenderSurfaces;
+
+    fn ComputeSurfaceContentRects(
+        &self,
+        input: &mut RenderSurfaceContext<'_, '_>,
+        initial: &InitialRenderSurfaces,
+    );
+
     fn PlanRenderSurfacePruning(
         &self,
         candidates: &[RenderSurfacePruneCandidate],
@@ -149,6 +168,48 @@ pub trait IRenderSurfaceEngine {
 pub struct RenderSurfaceEngine;
 
 impl IRenderSurfaceEngine for RenderSurfaceEngine {
+    // Source: cc/trees/draw_property_utils.cc:909-1009,1141-1262.
+    fn ComputeInitialRenderSurfaceList(
+        &self,
+        input: &mut RenderSurfaceContext<'_, '_>,
+    ) -> InitialRenderSurfaces {
+        input.BuildInitialList(|_, layer| {
+            layer.is_root || !(layer.skip_draw || layer.skip_invertibility)
+        })
+    }
+
+    // Source: cc/trees/draw_property_utils.cc:1264-1327.
+    fn ComputeSurfaceContentRects(
+        &self,
+        input: &mut RenderSurfaceContext<'_, '_>,
+        initial: &InitialRenderSurfaces,
+    ) {
+        let mut trace = browser_tracing::span(
+            "compositor.draw",
+            "Compositor.Draw.ComputeSurfaceContentRects",
+        );
+        let root = input.root_surface_id();
+        let max_texture_size = input.max_texture_size();
+        let mut root_surfaces = 0usize;
+        let mut view_transition_surfaces = 0usize;
+        for &id in initial.surfaces().iter().rev() {
+            if id == root {
+                root_surfaces += 1;
+                input.SetRootContentRectToViewport();
+                continue;
+            }
+            input.AccumulateSurfaceContentRect(id, max_texture_size);
+            if input.UpdateViewTransitionContentRect(initial, id) {
+                view_transition_surfaces += 1;
+            }
+        }
+        let count = initial.surfaces().len();
+        trace.set("surfaces", count as f64);
+        trace.set("root_surfaces", root_surfaces as f64);
+        trace.set("contributing_surfaces", (count - root_surfaces) as f64);
+        trace.set("view_transition_surfaces", view_transition_surfaces as f64);
+    }
+
     fn PlanRenderSurfacePruning(
         &self,
         candidates: &[RenderSurfacePruneCandidate],

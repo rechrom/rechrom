@@ -394,14 +394,23 @@ impl LayerTreeImpl {
     pub fn RenderPassState(
         &mut self,
     ) -> crate::cc::trees::layer_tree_host_impl::services::RenderPassState<'_> {
+        self.draw_state().1
+    }
+
+    // The occlusion and pass walks borrow the same fields, at different stages.
+    fn draw_state(&mut self) -> (
+        &super::draw_property_utils::engines::TreeDrawEngines,
+        super::layer_tree_host_impl::services::RenderPassState<'_>,
+    ) {
         debug_assert!(!self.needs_update_draw_properties_);
-        crate::cc::trees::layer_tree_host_impl::services::RenderPassState {
+        let state = super::layer_tree_host_impl::services::RenderPassState {
             tree_id: self.id,
             layer_list: &mut self.layer_list_,
             property_trees: &mut self.property_trees_,
             render_surface_list: &self.render_surface_list_,
             unoccluded_screen_space_region: &self.unoccluded_screen_space_region_,
-        }
+        };
+        (&self.tree_draw, state)
     }
     // Source scoped_refptr getters used by ResetTreesForTesting. These clone
     // only the shared source value, never a tree or a property snapshot.
@@ -2076,122 +2085,6 @@ impl crate::tree_sync::property_push::PropertyPushContext
     }
 }
 
-// Source: cc/trees/layer_tree_impl.cc:1882-1932 (LayerTreeImpl::UpdateDrawProperties
-// occlusion loop): one EffectTreeLayerListIterator walk feeding the
-// OcclusionTracker, assigning each drawn layer's and contributing surface's
-// occlusion_in_content_space, then the unoccluded screen-space region.
-fn ComputeOcclusion(tree: &mut LayerTreeImpl, minimum_tracking_size: Size) {
-    use crate::cc::layers::effect_tree_layer_list_iterator::{EffectTreeLayerListIterator, State};
-    let mut trace = browser_tracing::span("compositor.draw", "Compositor.Draw.OcclusionWalk");
-    let mut positions = 0usize;
-    let mut layers = 0usize;
-    let mut target_surfaces = 0usize;
-    let mut contributing_surfaces = 0usize;
-    let content_rect = tree.RootRenderSurface().unwrap().content_rect();
-    let mut occlusion_tracker = super::occlusion_tracker::OcclusionTracker::new(content_rect);
-    occlusion_tracker.set_minimum_tracking_size(minimum_tracking_size);
-    let mut it = EffectTreeLayerListIterator::new(&*tree);
-    while it.state() != State::kEnd {
-        let position = it.position(&*tree);
-        positions += 1;
-        {
-            let occlusion = crate::runtime::layer_factory::MakeOcclusionContext(
-                &tree.layer_list_,
-                &tree.property_trees_,
-                &tree.render_surface_list_,
-            );
-            occlusion_tracker.EnterLayer(&position, &occlusion);
-        }
-        match position.state {
-            State::kLayer => {
-                layers += 1;
-                let layer_id = position.current_layer.expect("layer walk position");
-                let transform = tree
-                    .layer_list_
-                    .LayerById(layer_id)
-                    .unwrap()
-                    .DrawTransform(&tree.property_trees_);
-                let occlusion = occlusion_tracker.GetCurrentOcclusionForLayer(&transform);
-                tree.layer_list_
-                    .LayerByIdMut(layer_id)
-                    .unwrap()
-                    .SetOcclusionInContentSpace(occlusion);
-            }
-            State::kTargetSurface => {
-                target_surfaces += 1;
-            }
-            State::kContributingSurface => {
-                contributing_surfaces += 1;
-                let surface_id = position
-                    .current_render_surface
-                    .expect("contributing surface walk position");
-                let surface = tree
-                    .property_trees_
-                    .effect_tree()
-                    .GetRenderSurface(surface_id)
-                    .unwrap();
-                let mut transform = layerize_commit::transform::Transform::default();
-                if let Some(occlusion_id) =
-                    occlusion_tracker.OcclusionSurfaceForContributingSurface()
-                {
-                    let target = tree
-                        .property_trees_
-                        .effect_tree()
-                        .GetRenderSurface(occlusion_id)
-                        .unwrap();
-                    tree.property_trees_.GetToTarget(
-                        surface.TransformTreeIndexForPropertyTrees(&tree.property_trees_),
-                        target.EffectTreeIndex(),
-                        &mut transform,
-                    );
-                    let node = tree
-                        .property_trees_
-                        .effect_tree()
-                        .Node(surface.EffectTreeIndex());
-                    crate::cc::trees::draw_property_utils::ConcatInverseSurfaceContentsScale(
-                        node,
-                        &mut transform,
-                    );
-                    layerize_commit::property_tree_services::PropertyTreeTransform::PostTranslate(
-                        &mut transform,
-                        *target.pixel_alignment_offset(),
-                    );
-                }
-                let occlusion =
-                    occlusion_tracker.GetCurrentOcclusionForContributingSurface(&transform);
-                tree.property_trees_
-                    .effect_tree_mutable()
-                    .GetRenderSurfaceMutable(surface_id)
-                    .unwrap()
-                    .set_occlusion_in_content_space(&occlusion);
-            }
-            State::kEnd => unreachable!(),
-        }
-        {
-            let occlusion = crate::runtime::layer_factory::MakeOcclusionContext(
-                &tree.layer_list_,
-                &tree.property_trees_,
-                &tree.render_surface_list_,
-            );
-            occlusion_tracker.LeaveLayer(&position, &occlusion);
-        }
-        it.Increment(&*tree);
-    }
-    let unoccluded = {
-        let occlusion = crate::runtime::layer_factory::MakeOcclusionContext(
-            &tree.layer_list_,
-            &tree.property_trees_,
-            &tree.render_surface_list_,
-        );
-        occlusion_tracker.ComputeVisibleRegionInScreen(&occlusion)
-    };
-    tree.unoccluded_screen_space_region_ = unoccluded;
-    trace.set("positions", positions as f64);
-    trace.set("layers", layers as f64);
-    trace.set("target_surfaces", target_surfaces as f64);
-    trace.set("contributing_surfaces", contributing_surfaces as f64);
-}
-
 struct ResidentPictureLayerUpdateWork<'a, 'context> {
     layer: &'a mut crate::cc::layers::picture_layer_impl::PictureLayerImpl,
     context: &'a mut crate::runtime::layer_context::PictureContext<'context>,
@@ -3338,7 +3231,13 @@ impl LayerTreeImpl {
                 output_updates,
             );
         }
-        ComputeOcclusion(self, host.settings().minimum_occlusion_tracking_size());
+        let (engines, state) = self.draw_state();
+        self.unoccluded_screen_space_region_ = engines.occlusion.ComputeOcclusion(
+            super::draw_property_utils::engines::OcclusionContext {
+                state,
+                minimum_tracking_size: host.settings().minimum_occlusion_tracking_size(),
+            },
+        );
         // Resourceless draw do not need tiles and should not affect existing
         // tile priorities.
         let tile_update_requested = !host.IsResourcelessSoftwareDraw();

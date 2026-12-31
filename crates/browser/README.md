@@ -255,7 +255,8 @@ use browser::compositing::{
     TileRankingEngine, TilePredecodeEngine,
     TilingPriorityGeometryEngine, TileEngine, TilePriorityEngine, TileStoreEngine,
     TileTaskEngine, TreeSyncEngine, TreeDrawEngines,
-    DrawPropertiesEngine, RenderSurfaceEngine, DamageTrackingEngine,
+    DrawPropertiesEngine, RenderSurfaceEngine, OcclusionEngine, DamageTrackingEngine,
+    SurfacePassEngine, QuadEngine, RenderPassPruningEngine,
 };
 let tiles = TileEngine::new(
     Rc::new(PictureLayerEngines::new(
@@ -282,9 +283,14 @@ let tiles = TileEngine::new(
 let draw = DrawEngine::new(
     Rc::new(TreeDrawEngines::new(
         Box::new(DrawPropertiesEngine::new(Box::new(RenderSurfaceEngine))),
+        Box::new(OcclusionEngine),
         Box::new(DamageTrackingEngine),
     )),
-    Box::new(RenderPassEngine),
+    Box::new(RenderPassEngine::new(
+        Box::new(SurfacePassEngine),
+        Box::new(QuadEngine),
+        Box::new(RenderPassPruningEngine),
+    )),
 );
 let compositor = browser::ImplCompositorEngine::new(
     Rc::new(SchedulerEngine),
@@ -362,9 +368,13 @@ that implement the following contracts from `browser::compositing`.
 | `ITileTaskEngine` | Tile manager | Schedule raster and decode batches with their completion dependencies. |
 | `IDrawEngine` | Impl compositor | Prepare draw properties, resident tiles and viewport damage. Return the draw result to the scheduler. |
 | `IDrawPropertiesEngine` | Active and pending trees | Update properties, compute visible layers and assemble the render surface list. |
-| `IRenderSurfaceEngine` | `DrawPropertiesEngine` | Plan surface pruning and contributor cleanup. |
+| `IRenderSurfaceEngine` | `DrawPropertiesEngine` | Build the initial list, propagate content bounds and plan surface and contributor pruning. |
+| `IOcclusionEngine` | Active and pending trees | Update layer and surface occlusion and return the visible screen region before tile priorities. |
 | `IDamageTrackingEngine` | Early damage checks and render passes | Update damage for the current tree before testing or drawing it. |
 | `IRenderPassEngine` | `DrawEngine` | Check damage, construct passes and decide how missing tiles affect this draw. |
+| `ISurfacePassEngine` | `RenderPassEngine` | Emit surface and capture passes and collect known transition resources. |
+| `IQuadEngine` | `RenderPassEngine` | Traverse layers and surfaces, append quads and report dependencies and missing tiles. |
+| `IRenderPassPruningEngine` | `RenderPassEngine` | Remove invalid references and unreachable passes while preserving the root, copy requests and transition dependencies. |
 | `IFrameEngine` | Frame submission | Assemble metadata and return the owned `CompositorFrame` when the draw produces a frame. |
 
 For a layered display without compositor gestures, pass `None` as the third

@@ -844,7 +844,7 @@ impl RenderSurfaceImpl {
             && (context.for_view_transition_capture
                 || !self
                     .ViewTransitionElementResourceId(c)
-                    .MatchesToken(&context.capture_view_transition_tokens))
+                    .MatchesToken(context.capture_view_transition_tokens))
         {
             return;
         }
