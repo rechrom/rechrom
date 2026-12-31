@@ -204,7 +204,7 @@ const ENGINES: &[Engine] = &[
             "layout_algo_multicol",
             "layout_algo_float",
             "layout_algo_out_of_flow",
-            "layout_algo_replaced",
+            "replaced_layout",
             "layout_algo_svg",
             "layout_algo_svg_text",
             "layout_algo_svg_text_attributes",
@@ -2894,7 +2894,7 @@ fn layout_three_doors() {
     );
     let layout_engine = engine_packages("Layout");
     let is_algo = |name: &str| name.starts_with("layout_algo_")
-        || matches!(name, "flex_layout" | "grid_layout" | "table_layout" | "table_row" | "table_section");
+        || matches!(name, "flex_layout" | "grid_layout" | "replaced_layout" | "table_layout" | "table_row" | "table_section");
     let is_query = |name: &str| LAYOUT_QUERIES.contains(&name);
     let is_internal = |name: &str| name == LAYOUT_BASE || is_algo(name) || is_query(name);
 

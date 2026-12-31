@@ -46,7 +46,7 @@ pub fn MeasureAlgorithm<A: LayoutAlgorithmImplementation>(
 
 pub(super) fn IsAlgorithmPackage(package: &str) -> bool {
     package.starts_with("layout_algo_")
-        || matches!(package, "flex_layout" | "grid_layout" | "table_layout" | "table_row" | "table_section")
+        || matches!(package, "flex_layout" | "grid_layout" | "replaced_layout" | "table_layout" | "table_row" | "table_section")
 }
 
 // cpp: layoutng/internal/algorithm_entry.h:22-27

@@ -213,7 +213,7 @@ fn installed_layout_algorithms_keep_their_performance_owner() {
         (algorithms.table.as_deref().map(|e| e.PerformanceOwner()), "table_layout"),
         (algorithms.table.as_deref().map(|e| e.Row().PerformanceOwner()), "table_row"),
         (algorithms.table.as_deref().map(|e| e.Section().PerformanceOwner()), "table_section"),
-        (algorithms.replaced.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_replaced"),
+        (algorithms.replaced.as_deref().map(|e| e.PerformanceOwner()), "replaced_layout"),
         (algorithms.fieldset.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_forms"),
         (algorithms.multicol.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_multicol"),
         (algorithms.float.as_deref().map(|e| e.PerformanceOwner()), "layout_algo_float"),

@@ -19,7 +19,7 @@ use super::column_spanner_path::ColumnSpannerPath;
 use super::constraint_space::ConstraintSpace;
 use super::exclusions::exclusion_space::ExclusionSpace;
 use super::inline_node::InlineNode;
-use super::layout_object_factory_set::{IFlexLayoutEngine, IGridLayoutEngine};
+use super::layout_object_factory_set::{IFlexLayoutEngine, IGridLayoutEngine, IReplacedLayoutObjectFactory};
 use super::layout_algorithm::LayoutAlgorithmParams;
 use super::layout_block_flow::LayoutBlockFlow;
 use super::layout_box::LayoutBox;
@@ -234,7 +234,8 @@ pub trait IFloatLayoutEngine: Send + Sync {
 
 // Kept: LayoutReplaced::GetNaturalDimensions during intrinsic sizing.
 pub trait IReplacedLayoutEngine:
-    for<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>
+    IReplacedLayoutObjectFactory
+    + for<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>
 {
     fn NaturalSizingInfo(&self, node: &LayoutInputNode) -> PhysicalNaturalSizingInfo;
 }

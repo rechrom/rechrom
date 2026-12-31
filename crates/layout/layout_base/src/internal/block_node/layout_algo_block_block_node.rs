@@ -454,6 +454,16 @@ impl BlockNode {
         layout_result
     }
 
+    // Blink block_node.cc:1010-1018, shared by the direct replaced
+    // measurement and the general block intrinsic sizing path.
+    pub fn DependsOnBlockConstraints(&self, constraint_space: &ConstraintSpace) -> bool {
+        let style = self.Style();
+        style.LogicalHeight().HasPercentOrStretch()
+            || style.LogicalMinHeight().HasPercentOrStretch()
+            || style.LogicalMaxHeight().HasPercentOrStretch()
+            || (style.LogicalHeight().HasAuto() && constraint_space.IsBlockAutoBehaviorStretch())
+    }
+
     // cpp: layoutng/internal/block_node.cc:662-841
     pub fn ComputeMinMaxSizes(
         &self,
@@ -522,23 +532,15 @@ impl BlockNode {
             );
         }
 
-        let depends_on_block_constraints = || {
-            let style = self.Style();
-            style.LogicalHeight().HasPercentOrStretch()
-                || style.LogicalMinHeight().HasPercentOrStretch()
-                || style.LogicalMaxHeight().HasPercentOrStretch()
-                || (style.LogicalHeight().HasAuto()
-                    && constraint_space.IsBlockAutoBehaviorStretch())
-        };
-
+        // Blink block_node.cc:1020-1026. Replaced intrinsic sizes bypass
+        // the general cache, content minimum and aspect-ratio corrections.
         if self.IsReplaced() {
-            let inline_size =
-                IntrinsicFragmentGeometry(&mut cached_fragment_geometry, constraint_space, self)
-                    .border_box_size
-                    .inline_size;
-            let mut sizes = MinMaxSizes::default();
-            sizes.Assign(inline_size);
-            return MinMaxSizesResult::new(sizes, depends_on_block_constraints());
+            let geometry =
+                IntrinsicFragmentGeometry(&mut cached_fragment_geometry, constraint_space, self);
+            let params = LayoutAlgorithmParams::new(self.clone(), geometry, constraint_space);
+            return self.base.WithReplacedEngine(|engine| {
+                engine.Measure(BlockMeasureParams { params: &params, float_input: &float_input })
+            });
         }
 
         let has_aspect_ratio = !self.Style().AspectRatio().IsAuto();
@@ -558,7 +560,7 @@ impl BlockNode {
                         min_size: inline_size_from_ar,
                         max_size: inline_size_from_ar,
                     },
-                    depends_on_block_constraints(),
+                    self.DependsOnBlockConstraints(constraint_space),
                     true,
                 );
             }
@@ -624,7 +626,7 @@ impl BlockNode {
         }
 
         let result = result.as_mut().expect("measured sizes");
-        result.depends_on_block_constraints = (depends_on_block_constraints()
+        result.depends_on_block_constraints = (self.DependsOnBlockConstraints(constraint_space)
             || self.UseParentPercentageResolutionBlockSizeForChildren())
             && (result.depends_on_block_constraints || has_aspect_ratio);
         *result

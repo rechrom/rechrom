@@ -36,7 +36,7 @@ members = [
     "crates/layout/table/table_section",
     "crates/layout/layout_algo_float",
     "crates/layout/layout_algo_forms",
-    "crates/layout/layout_algo_replaced",
+    "crates/layout/replaced_layout",
     "crates/layout/svg/layout_algo_svg",
     "crates/layout/svg/layout_algo_svg_text",
     "crates/layout/svg/layout_algo_svg_text_attributes",

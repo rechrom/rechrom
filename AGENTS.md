@@ -739,7 +739,7 @@ applied by the base crate `layout_base` (attach, style binding) → invalidation
 (LayoutObject dirty bits and their container-chain walks) → cache reuse
 (LayoutBox::CachedLayoutResult) → algorithms
 (`layout_algo_block`, `_inline`, `flex_layout`, `grid_layout`, `_multicol`,
-`_float`, `_out_of_flow`, `_replaced`, `_svg`, `_forms`, `_list`,
+`_float`, `_out_of_flow`, `replaced_layout`, `_svg`, `_forms`, `_list`,
 `table_layout`, `table_row`, `table_section`) →
 the resident fragment tree (base modules of `layout_base`;
 published to Paint and Interaction through `layout::result`) →
@@ -776,7 +776,11 @@ internal.
   The defaults live in `grid_layout` and `flex_layout`. Both registry
   views of a family must share one instance. Grid auto-placement, track
   sizing and subgrid sizing operate on private Grid state. Grid Lanes
-  retains its own optional dispatch. Under `crates/layout/table/`,
+  retains its own optional dispatch. The `replaced_layout` engine in
+  `LayoutOptions.replaced` owns creation, image and video updates,
+  natural sizing, Measure and Layout. BlockNode passes the intrinsic
+  geometry to Measure before its general width cache. Only Layout
+  constructs the fragment builder. Under `crates/layout/table/`,
   `table_layout` supplies `TableLayoutEngine::new(row, section)`. The host
   passes this engine in `LayoutOptions.table`. Its object and algorithm slots
   share one instance. BlockNode borrows each child from that instance on

@@ -5,15 +5,12 @@ use std::ops::{Deref, DerefMut};
 use foundation::PhysicalSize;
 use layout_base::block_break_token::BlockBreakToken;
 use layout_base::box_fragment_builder::BoxFragmentBuilder;
-use layout_base::internal::algorithm_entry::LayoutAlgorithmImplementation;
 use layout_base::internal::block_node::BlockNode;
 use layout_base::internal::constraint_space_builder::ConstraintSpaceBuilder;
 use layout_base::internal::layout_algorithm::{LayoutAlgorithm, LayoutAlgorithmParams};
 use layout_base::internal::layout_input::MediaChildKind;
-use layout_base::internal::layout_input_node::MinMaxSizesFloatInput;
 use layout_base::internal::layout_replaced::LayoutMedia;
 use layout_base::internal::length_utils::ShrinkLogicalSize;
-use layout_base::internal::min_max_sizes::MinMaxSizesResult;
 use layout_base::layout_result::LayoutResult;
 use layout_geometry::geometry::{
     logical_rect::LogicalRect, writing_mode_converter::WritingModeConverter,
@@ -114,29 +111,5 @@ impl ReplacedLayoutAlgorithm {
                 .AddResultAtOffset(result, offset);
             child = child.NextSibling();
         }
-    }
-
-    // cpp: layoutng_replaced/replaced_layout_algorithm.h:23-23
-    // cpp: layoutng_replaced/replaced_layout_algorithm.cc:25-28
-    pub fn ComputeMinMaxSizes(&mut self, _input: &MinMaxSizesFloatInput) -> MinMaxSizesResult {
-        unreachable!("ReplacedLayoutAlgorithm::ComputeMinMaxSizes is NOTREACHED in C++")
-    }
-}
-
-// cpp: layoutng_replaced/replaced_layout_algorithm.h:18-28
-impl LayoutAlgorithmImplementation for ReplacedLayoutAlgorithm {
-    const LAYOUT_TRACE_NAME: &'static str = "layout_algo_replaced.Layout";
-    const MEASURE_TRACE_NAME: &'static str = "layout_algo_replaced.Measure";
-
-    fn new(params: &LayoutAlgorithmParams) -> Self {
-        ReplacedLayoutAlgorithm::new(params)
-    }
-
-    fn layout(&mut self) -> *const LayoutResult {
-        self.Layout()
-    }
-
-    fn compute_min_max_sizes(&mut self, input: &MinMaxSizesFloatInput) -> MinMaxSizesResult {
-        self.ComputeMinMaxSizes(input)
     }
 }

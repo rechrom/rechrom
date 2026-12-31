@@ -3087,7 +3087,6 @@ dependencies = [
  "layout_algo_list",
  "layout_algo_multicol",
  "layout_algo_out_of_flow",
- "layout_algo_replaced",
  "layout_algo_svg",
  "layout_base",
  "layout_geometry",
@@ -3095,6 +3094,7 @@ dependencies = [
  "layout_style_paint",
  "memory_allocator",
  "paint_input_types",
+ "replaced_layout",
  "scroll_snap",
  "table_layout",
 ]
@@ -3191,18 +3191,6 @@ dependencies = [
  "layout_geometry",
  "layout_style",
  "style_values",
-]
-
-[[package]]
-name = "layout_algo_replaced"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
- "foundation",
- "image_resource",
- "layout_base",
- "layout_geometry",
- "layout_style",
 ]
 
 [[package]]
@@ -5162,6 +5150,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "replaced_layout"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "foundation",
+ "image_resource",
+ "layout_base",
+ "layout_geometry",
+ "layout_style",
+]
+
+[[package]]
 name = "resize_observer"
 version = "0.0.1"
 
@@ -6150,7 +6150,6 @@ dependencies = [
  "foundation",
  "gfx",
  "html_parser",
- "layout_algo_replaced",
  "layout_base",
  "layout_geometry",
  "layout_style",

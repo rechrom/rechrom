@@ -28,7 +28,7 @@ grid_layout = { path = "../grid_layout" }
 table_layout = { path = "../table/table_layout" }
 layout_algo_float = { path = "../layout_algo_float" }
 layout_algo_forms = { path = "../layout_algo_forms" }
-layout_algo_replaced = { path = "../layout_algo_replaced" }
+replaced_layout = { path = "../replaced_layout" }
 layout_algo_svg = { path = "../svg/layout_algo_svg" }
 layout_algo_list = { path = "../layout_algo_list" }
 # Inline formatting (registration behind `inline_layout`). Base has no

@@ -147,7 +147,7 @@ pub mod registry {
     pub use table_layout::{Register as RegisterTable, TableLayoutEngine, TableRowEngine, TableSectionEngine};
     pub use layout_algo_float::registration::Register as RegisterFloat;
     pub use layout_algo_forms::registration::Register as RegisterForms;
-    pub use layout_algo_replaced::registration::Register as RegisterReplaced;
+    pub use replaced_layout::{Register as RegisterReplaced, ReplacedLayoutEngine};
     pub use layout_algo_list::registration::Register as RegisterList;
 
     #[cfg(feature = "inline_layout")]
@@ -547,6 +547,8 @@ pub struct LayoutOptions {
     pub flex: Option<std::sync::Arc<dyn registry::IFlexLayoutEngine>>,
     /// One instance creates grid boxes, measures them and lays them out.
     pub grid: Option<std::sync::Arc<dyn registry::IGridLayoutEngine>>,
+    /// One instance creates replaced boxes and owns their resource updates and sizing.
+    pub replaced: Option<std::sync::Arc<dyn registry::IReplacedLayoutEngine>>,
     /// One table instance supplies the object factory, sizing, row and section algorithms.
     pub table: Option<std::sync::Arc<dyn registry::ITableLayoutEngine>>,
     /// An assembled SVG engine. None leaves the SVG object slot absent.
@@ -565,6 +567,7 @@ impl Default for LayoutOptions {
             paint: Some(std::sync::Arc::new(registry::LayoutPaintEngine::default())),
             flex: Some(std::sync::Arc::new(registry::FlexLayoutEngine)),
             grid: Some(std::sync::Arc::new(registry::GridLayoutEngine)),
+            replaced: Some(std::sync::Arc::new(registry::ReplacedLayoutEngine)),
             table: Some(std::sync::Arc::new(registry::TableLayoutEngine::default())),
             svg: None,
             geometry: Default::default(),
@@ -587,7 +590,7 @@ impl Default for LayoutOptions {
 /// 5. the optional `ITableLayoutEngine` instance
 /// 6. `layout_algo_float::registration::Register`
 /// 7. `layout_algo_forms::registration::Register`
-/// 8. `layout_algo_replaced::registration::Register`
+/// 8. the optional `IReplacedLayoutEngine` instance
 /// 9. `layout_algo_list::registration::Register`
 /// 10. the embedding's optional `ISvgLayoutEngine` instance
 /// 11. the embedding's geometry services
@@ -619,7 +622,9 @@ pub fn CreateLayoutRegistry(options: LayoutOptions) -> LayoutRegistry {
     }
     registry::RegisterFloat(&mut registry);
     registry::RegisterForms(&mut registry);
-    registry::RegisterReplaced(&mut registry);
+    if let Some(replaced) = options.replaced {
+        registry::RegisterReplaced(&mut registry, replaced);
+    }
     registry::RegisterList(&mut registry);
     registry.objects.svg = options.svg;
     registry.geometry = options.geometry;

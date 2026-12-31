@@ -1,10 +1,9 @@
 #![allow(non_snake_case)]
 use layout_base::internal::{
-    algorithm_entry::{LayoutAlgorithmImplementation, MeasureAlgorithm, RunAlgorithm},
     layout_algorithm_set::{
         BlockLayoutParams, BlockMeasureParams, ILayoutAlgorithmEngine, IReplacedLayoutEngine,
     },
-    min_max_sizes::MinMaxSizesResult,
+    min_max_sizes::{MinMaxSizes, MinMaxSizesResult},
 };
 use layout_base::layout_result::LayoutResult;
 
@@ -22,9 +21,10 @@ use layout_base::layout_registry::LayoutRegistry;
 use layout_style::style::computed_style::ComputedStyle;
 use layout_style::style::natural_sizing_info::PhysicalNaturalSizingInfo;
 
-use crate::replaced_layout_algorithm::ReplacedLayoutAlgorithm;
+use crate::algorithm::ReplacedLayoutAlgorithm;
 use layout_base::internal::layout_replaced::layout_replaced_core::LayoutReplacedRespectsCSSOverflow;
 use layout_base::internal::layout_replaced::layout_video;
+use std::sync::Arc;
 
 impl ILayoutObjectFactory for ReplacedLayoutEngine {
     // cpp: layoutng_replaced/assembly.cc:14-18
@@ -56,7 +56,10 @@ impl ILayoutObjectFactory for ReplacedLayoutEngine {
 // cpp: layoutng_replaced/assembly.cc:19-23
 #[inline(never)]
 fn NaturalSizingInfo(node: &LayoutInputNode) -> PhysicalNaturalSizingInfo {
-    let _trace = browser_tracing::span("layout", "layout_algo_replaced.NaturalSizingInfo");
+    let _trace = browser_tracing::span(
+        "layout",
+        concat!(env!("CARGO_PKG_NAME"), ".NaturalSizingInfo"),
+    );
     let replaced = To::<LayoutReplaced>(node.GetLayoutBox().cast::<LayoutObject>());
     unsafe { &*replaced }.ComputeNaturalSizingInfo()
 }
@@ -179,28 +182,38 @@ impl IReplacedLayoutObjectFactory for ReplacedLayoutEngine {
 
 // cpp: layoutng_replaced/assembly.h:3-3
 // cpp: layoutng_replaced/assembly.cc:26-30
-pub fn Register(registry: &mut LayoutRegistry) {
-    let engine = std::sync::Arc::new(ReplacedLayoutEngine);
+pub fn Register(registry: &mut LayoutRegistry, engine: Arc<dyn IReplacedLayoutEngine>) {
     registry.objects.replaced = Some(engine.clone());
     registry.algorithms.replaced = Some(engine);
 }
 
+#[derive(Default)]
 pub struct ReplacedLayoutEngine;
 
 impl<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>
     for ReplacedLayoutEngine
 {
     fn PerformanceOwner(&self) -> &'static str {
-        "layout_algo_replaced"
+        env!("CARGO_PKG_NAME")
     }
-    fn RootTraceName(&self) -> Option<&'static str> {
-        ReplacedLayoutAlgorithm::ROOT_TRACE_NAME
-    }
+
+    #[inline(never)]
     fn Layout(&self, params: BlockLayoutParams<'a>) -> *const LayoutResult {
-        RunAlgorithm::<ReplacedLayoutAlgorithm>(params)
+        let _trace = browser_tracing::span("layout", concat!(env!("CARGO_PKG_NAME"), ".Layout"));
+        ReplacedLayoutAlgorithm::new(params).Layout()
     }
+
+    // Blink block_node.cc:1020-1026 handles replaced widths before caching.
+    // replaced_layout_algorithm.cc:40-43 never constructs a builder for this call.
+    #[inline(never)]
     fn Measure(&self, input: BlockMeasureParams<'a>) -> MinMaxSizesResult {
-        MeasureAlgorithm::<ReplacedLayoutAlgorithm>(input.params, input.float_input)
+        let _trace = browser_tracing::span("layout", concat!(env!("CARGO_PKG_NAME"), ".Measure"));
+        let params = input.params;
+        // BlockNode retains the intrinsic geometry for the entire measurement.
+        let geometry = unsafe { &*params.fragment_geometry };
+        let mut sizes = MinMaxSizes::default();
+        sizes.Assign(geometry.border_box_size.inline_size);
+        MinMaxSizesResult::new(sizes, params.node.DependsOnBlockConstraints(params.space))
     }
 }
 

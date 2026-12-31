@@ -330,6 +330,8 @@ old `layoutng_*` source-package names at the repository boundary.
   Query packages depend only on the base and shared roots.
 - [Grid](grid_layout/src/lib.rs) and [Flex](flex_layout/src/lib.rs) each
   supply a single engine for their native boxes, measurement and layout.
+- [Replaced](replaced_layout/src/lib.rs) supplies the algorithm, box creation
+  and resource handling for images and media.
 - [Table](table/table_layout/src/lib.rs) supplies the table algorithm and its
   objects. Its [row](table/table_row/src/lib.rs) and
   [section](table/table_section/src/lib.rs) algorithms are independent packages.
@@ -530,11 +532,11 @@ old `layoutng_*` source-package names at the repository boundary.
   accessor and non-scaling-stroke summary bit are colocated there as inlineable
   SVG-owned state.
   The typed `LayoutReplaced`/`LayoutInputReplaced` interface is likewise owned by
-  `layout_base/src/internal/layout_replaced/layout_algo_replaced_layout_replaced_interface.rs`, and its member bodies
+  `layout_base/src/internal/layout_replaced/objects.rs`, and its member bodies
   (Chromium `layout_replaced.cc`, `layout_image.cc`, `layout_video.cc`,
   `layout_media.cc`) by the sibling `layout_replaced_core.rs`, `layout_video.rs`
   and `layout_media.rs` (R7a); they are direct calls. Cross-algorithm natural
-  sizing keeps its package-qualified `layout_algo_replaced.NaturalSizingInfo`
+  sizing keeps its package-qualified `replaced_layout.NaturalSizingInfo`
   sampling entry.
   Multicol break-token state is physically owned by
   `layout_algo_multicol/src/multicol_break_token_data.rs`, keeping retained
@@ -1083,7 +1085,7 @@ cannot silently leave the previous algorithm's sizing or reuse code installed.
 | `selection` | `ILayoutSelectionEngine` | Commit selections, invalidate style and paint, resolve bounds and hard wraps |
 | `scroll` | `ILayoutScrollEngine` | Wheel and autoscroll sources, zoom, scroll markers and compositor interaction |
 | `intersection` | `ILayoutIntersectionEngine` | Resolve observer geometry against the resident layout |
-| `objects.replaced` | `IReplacedLayoutObjectFactory` | Create replaced objects and dispatch image, poster, video and overflow updates |
+| `objects.replaced` | `IReplacedLayoutEngine` | Create replaced objects and dispatch image, poster, video and overflow updates |
 | Named object factories | `ILayoutObjectFactory` | Create the selected subtype from the attachment facts and computed style |
 | Anonymous block factories | `IAnonymousLayoutBlockFactory` | Create an anonymous block without DOM attachment inputs |
 
@@ -1151,12 +1153,34 @@ The same `InlineLayoutEngine` instance supplies `objects.inline` and
 text, breaks and block ruby, and owns text-combine and selection behavior.
 Ink overflow borrows an `InlineCursor` for the duration of the call.
 
-`layout_algo_replaced::registration::Register` shares one `ReplacedLayoutEngine`
-between `algorithms.replaced` and `objects.replaced`. The first slot supplies
-layout, measurement and natural dimensions. The second owns construction,
-overflow behavior and image and video updates. A replacement factory implements
-all of these object operations together so each downcast matches its constructor.
-The retained tree borrows the factory for each resource update.
+### Replaced elements
+
+A host supplies a single `IReplacedLayoutEngine` for image and media boxes.
+
+```rust
+use layout::{CreateLayoutRegistry, LayoutEngine, LayoutOptions};
+use layout::registry::ReplacedLayoutEngine;
+use std::sync::Arc;
+
+let registry = CreateLayoutRegistry(LayoutOptions {
+    replaced: Some(Arc::new(ReplacedLayoutEngine)),
+    ..Default::default()
+});
+let engine = LayoutEngine::new(&registry);
+```
+
+Selective hosts can use `layout::registry::RegisterReplaced(&mut registry, engine)`.
+The object and algorithm slots retain the same allocation. A host can omit
+both with `replaced: None`. A missing half or two separate allocations
+fail when `LayoutEngine::new` freezes the registry.
+
+`IReplacedLayoutEngine` extends the image and video operations in
+`IReplacedLayoutObjectFactory` and pairs `Measure` with `Layout`.
+For the direct intrinsic-width branch in Blink's `BlockNode`, the engine
+reads the initial border box before the generic width cache. Only
+`Layout` builds a new fragment. Natural dimensions come from the box's
+current image or media resource. See the
+[call paths and checks](../../docs/logs/architecture/layout-replaced.md).
 
 ### Grid and Flex
 
@@ -1376,7 +1400,7 @@ TLS scope, and current-resolver contract are colocated in
   callback. A deliberately unsupported slot must remain fully empty. This
   prevents partially assembled algorithms or support paths from producing
   unowned samples. Cross-algorithm replaced-content sizing enters through the
-  out-of-line `layout_algo_replaced.NaturalSizingInfo` callback, so its CPU
+  out-of-line `replaced_layout.NaturalSizingInfo` callback, so its CPU
   time is not charged to the outer block, flex, or grid algorithm.
   The generic source layout/measure trampolines are also kept out of line and
   monomorphized with the concrete algorithm type; demangled sampling symbols

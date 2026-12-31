@@ -1,8 +1,11 @@
 //! A host can supply one stateful package for construction, sizing and layout.
 use super::*;
+use layout::object::LayoutReplaced;
 use layout::registry::{
     ComputedStyle, FlexLayoutEngine, GridLayoutEngine, IAnonymousLayoutBlockFactory,
     IFlexLayoutEngine, IGridLayoutEngine, ILayoutAlgorithmEngine, ILayoutObjectFactory,
+    IReplacedLayoutEngine, IReplacedLayoutObjectFactory, LayoutInputNode, PhysicalNaturalSizingInfo,
+    ReplacedImageResourceFacts, ReplacedLayoutEngine,
     LayoutAlgorithmData, LayoutBox, LayoutObject, LayoutObjectCreation, LayoutResult, LayoutUnit,
     LogicalRect, MinMaxSizesResult, PhysicalBoxFragment, StyleChangeContext, StyleDifference,
 };
@@ -19,6 +22,7 @@ struct PackageProbe<A: ?Sized, F: ?Sized> {
     measures: AtomicUsize,
     layouts: AtomicUsize,
     reads: AtomicUsize,
+    updates: AtomicUsize,
 }
 
 impl<A: ?Sized, F: ?Sized> PackageProbe<A, F> {
@@ -30,6 +34,7 @@ impl<A: ?Sized, F: ?Sized> PackageProbe<A, F> {
             measures: AtomicUsize::new(0),
             layouts: AtomicUsize::new(0),
             reads: AtomicUsize::new(0),
+            updates: AtomicUsize::new(0),
         }
     }
 }
@@ -80,6 +85,51 @@ impl<E> PackageProbe<E, E> {
 impl<E: IAnonymousLayoutBlockFactory> IAnonymousLayoutBlockFactory for PackageProbe<E, E> {
     fn CreateAnonymous(&self) -> *mut layout::registry::LayoutBlock {
         self.factory.CreateAnonymous()
+    }
+}
+
+impl IReplacedLayoutEngine for PackageProbe<ReplacedLayoutEngine, ReplacedLayoutEngine> {
+    fn NaturalSizingInfo(&self, node: &LayoutInputNode) -> PhysicalNaturalSizingInfo {
+        self.reads.fetch_add(1, Ordering::Relaxed);
+        self.algorithm.NaturalSizingInfo(node)
+    }
+}
+
+impl IReplacedLayoutObjectFactory for PackageProbe<ReplacedLayoutEngine, ReplacedLayoutEngine> {
+    fn RespectsCSSOverflow(&self, object: &LayoutReplaced) -> bool {
+        self.factory.RespectsCSSOverflow(object)
+    }
+    fn ImageResourceFacts(&self, object: &LayoutReplaced) -> ReplacedImageResourceFacts {
+        self.factory.ImageResourceFacts(object)
+    }
+    fn UpdateImageState(&self, object: &mut LayoutReplaced) -> ReplacedImageResourceFacts {
+        self.factory.UpdateImageState(object)
+    }
+    fn UpdateImageResource(
+        &self,
+        object: &mut LayoutReplaced,
+        update: image_resource::ImageResourceContentUpdate,
+    ) -> bool {
+        self.updates.fetch_add(1, Ordering::Relaxed);
+        self.factory.UpdateImageResource(object, update)
+    }
+    fn UpdateVideoPosterResource(
+        &self,
+        object: &mut LayoutReplaced,
+        update: image_resource::ImageResourceContentUpdate,
+    ) -> bool {
+        self.factory.UpdateVideoPosterResource(object, update)
+    }
+    fn UseBrokenImageResource(
+        &self,
+        object: &mut LayoutReplaced,
+        variants: image_resource::platform_resources::BrokenImageResourceVariants,
+        scale: f64,
+    ) -> bool {
+        self.factory.UseBrokenImageResource(object, variants, scale)
+    }
+    fn UpdateVideoState(&self, object: &mut LayoutReplaced) {
+        self.factory.UpdateVideoState(object);
     }
 }
 
@@ -237,6 +287,65 @@ impl layout::registry::IInlineFormattingEngine for InlineProbe {
         self.reads.fetch_add(1, Ordering::Relaxed);
         self.algorithm.GetOffsetMapping(block)
     }
+}
+
+#[cfg(feature = "inline_layout")]
+#[test]
+fn replaced_measurement_and_image_updates_use_the_same_engine() {
+    use std::sync::atomic::Ordering::Relaxed;
+
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let image = PackageProbe::observe(ReplacedLayoutEngine);
+        let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
+            replaced: Some(image.clone()),
+            ..Default::default()
+        });
+        // The page paint service supplies the SVG document image decoder.
+        let mut rendering = PageRendering::default_in(&context.memory_allocator, None);
+        rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
+        drop(registry);
+        let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
+        let src = |w: usize| format!(
+            "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='{w}' height='12'/%3E"
+        );
+        for width in [36, 52] {
+            let before = image.counts();
+            page.ParseDocumentSource(&format!(
+                r#"<!doctype html><div style="display:flex;align-items:start">
+                    <img id="hero" style="flex:0 0 min-content" src="{}">
+                </div>"#, src(width)
+            )).unwrap();
+            let hero = id(&page.state, "hero");
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            assert_eq!(geometry(&page.state, hero)[0].width, width as f64);
+            let first = image.counts();
+            assert!(before.into_iter().zip(first).all(|(a, b)| b > a), "{before:?} -> {first:?}");
+            let updates = image.updates.load(Relaxed);
+            let reads = image.reads.load(Relaxed);
+            assert!(updates > 0 && reads > 0);
+            page.ApplyDOMMutation(DOMMutation {
+                mutation_type: DOMMutationType::kSetAttribute,
+                target_node_id: hero,
+                name: "src".into(),
+                value: src(width + 16),
+                ..Default::default()
+            }).unwrap();
+            page.FinishSuppliedDocumentResources().unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            assert_eq!(geometry(&page.state, hero)[0].width, (width + 16) as f64);
+            assert!(image.updates.load(Relaxed) > updates);
+            assert!(image.reads.load(Relaxed) > reads);
+            let next = image.counts();
+            assert_eq!(first[0], next[0], "src change must reuse the image box");
+            assert!(next[1] > first[1] && next[2] > first[2]);
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            assert_eq!(image.counts(), next);
+            assert_eq!(Arc::strong_count(&image), 3);
+        }
+        drop(page);
+        assert_eq!(Arc::strong_count(&image), 1);
+    });
 }
 
 #[test]

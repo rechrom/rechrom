@@ -42,6 +42,10 @@ impl LayoutRegistry {
             "grid algorithms and objects must share the same engine"
         );
         assert!(
+            paired(self.algorithms.replaced.as_deref(), self.objects.replaced.as_deref()),
+            "replaced algorithms and objects must share the same engine"
+        );
+        assert!(
             paired(self.algorithms.table.as_deref(), self.objects.table.as_deref()),
             "table algorithms and objects must share the same engine"
         );

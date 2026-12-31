@@ -2,7 +2,7 @@ use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
 use layout_style::style::style_difference::StyleDifference;
 use std::sync::Arc;
 
-use super::layout_algorithm_set::{BlockLayoutParams, BlockMeasureParams, ILayoutAlgorithmEngine};
+use super::layout_algorithm_set::{BlockLayoutParams, BlockMeasureParams, ILayoutAlgorithmEngine, IReplacedLayoutEngine};
 use super::layout_block::LayoutBlock;
 use super::layout_block_flow::LayoutBlockFlow;
 use super::layout_box::LayoutBox;
@@ -480,7 +480,7 @@ impl<T: ILayoutObjectFactory + IAnonymousLayoutBlockFactory> IAnonymousLayoutObj
 #[derive(Clone, Default)]
 pub struct LayoutObjectFactorySet {
     pub inline: Option<Arc<dyn IInlineLayoutObjectEngine>>,
-    pub replaced: Option<Arc<dyn IReplacedLayoutObjectFactory>>,
+    pub replaced: Option<Arc<dyn IReplacedLayoutEngine>>,
     pub flex: Option<Arc<dyn IFlexLayoutEngine>>,
     pub grid: Option<Arc<dyn IGridLayoutEngine>>,
     pub grid_lanes: Option<Arc<dyn IAnonymousLayoutObjectFactory>>,
@@ -545,7 +545,7 @@ impl LayoutObjectFactorySet {
             .as_deref()
             .expect("forms layout module is not installed")
     }
-    pub(crate) fn Replaced(&self) -> &dyn IReplacedLayoutObjectFactory {
+    pub(crate) fn Replaced(&self) -> &dyn IReplacedLayoutEngine {
         self.replaced
             .as_deref()
             .expect("replaced layout module is not installed")

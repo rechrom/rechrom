@@ -11,6 +11,7 @@ use layout_geometry::geometry::axis::{
 
 use super::block_node::BlockNode;
 use super::inline_node::InlineNode;
+use super::layout_algorithm_set::IReplacedLayoutEngine;
 use super::layout_box::LayoutBox;
 use super::layout_pass_scope::LayoutPassScope;
 use super::layout_view::LayoutView;
@@ -66,12 +67,22 @@ impl PartialEq for LayoutInputNode {
 impl Eq for LayoutInputNode {}
 
 impl LayoutInputNode {
-    pub(super) fn ReplacedNaturalSizingInfo(&self) -> layout_style::style::natural_sizing_info::PhysicalNaturalSizingInfo {
+    pub(super) fn WithReplacedEngine<R>(&self, call: impl FnOnce(&dyn IReplacedLayoutEngine) -> R) -> R {
+        // An attached box can be measured outside a pass or while another
+        // document is active. A detached invocation borrows its pass registry.
+        let object = unsafe { &*self.GetLayoutBox() };
+        if let Some(factories) = unsafe { object.FactorySet().as_ref() } {
+            return call(factories.Replaced());
+        }
         LayoutPassScope::WithAlgorithms(|set| {
-            set.replaced.as_deref().unwrap_or_else(|| {
+            call(set.replaced.as_deref().unwrap_or_else(|| {
                 std::panic::panic_any(UnsupportedLayout::new("replaced layout module is not installed"))
-            }).NaturalSizingInfo(self)
+            }))
         })
+    }
+
+    pub(super) fn ReplacedNaturalSizingInfo(&self) -> layout_style::style::natural_sizing_info::PhysicalNaturalSizingInfo {
+        self.WithReplacedEngine(|engine| engine.NaturalSizingInfo(self))
     }
 
     // cpp: layoutng/internal/layout_input_node.h:55-59,247-248
