@@ -853,15 +853,11 @@ fn ParseVariableDataWithArgumentGrammar(
     if text.length() as usize > values::CSSVariableData::MAX_VARIABLE_BYTES {
         return Err(invalid(CSSPropertyID::kVariable));
     }
-    let mut tokenizer = CSSTokenizer::new(StringView::from(text), 0);
     let mut tokens = Vec::new_in(text.allocator());
     let mut depth = 0usize;
     let mut annotation = None;
-    loop {
-        let token = tokenizer.TokenizeSingleWithComments();
-        if token.GetType() == kEOFToken {
-            break;
-        }
+    for item in values::CSSVariableData::Tokenize(text) {
+        let token = &item.token;
         if depth == 0 && token.GetType() == kDelimiterToken && token.Delimiter() == b'!' as u16 {
             annotation = Some(tokens.len());
         }
@@ -870,14 +866,7 @@ fn ParseVariableDataWithArgumentGrammar(
             BlockType::kBlockEnd => depth = depth.saturating_sub(1),
             _ => {}
         }
-        let start = tokenizer.PreviousOffset();
-        let lexeme = StringView::from(text)
-            .Substring(start, tokenizer.Offset() - start)
-            .ToString();
-        tokens.push(values::VariableToken {
-            token,
-            text: lexeme,
-        });
+        tokens.push(item);
     }
     let mut important = false;
     if let Some(index) = annotation {

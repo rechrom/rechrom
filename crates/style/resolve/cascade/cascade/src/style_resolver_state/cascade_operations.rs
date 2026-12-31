@@ -759,7 +759,7 @@ impl<'a> StyleResolverState<'a> {
 }
 impl<'a> StyleResolverState<'a> {
     pub(crate) fn VariableText(&self, data: &CSSVariableData) -> String {
-        data.Serialize()
+        data.original_text.clone()
     }
     pub(crate) fn VariableFeatures(&self, data: &CSSVariableData) -> u32 {
         data.features as u32
@@ -783,28 +783,12 @@ impl<'a> StyleResolverState<'a> {
         attr_tainted: bool,
         features: u32,
     ) -> Variable {
-        if let Ok(property) = ParseCustomProperty(
-            "--rechrom-cascade-value",
-            &text,
-            false,
-            CSSParserMode::kHTMLStandardMode,
-        ) {
-            if let CSSValuePayload::kUnparsedDeclarationClass(value) = property.Value().Payload() {
-                let mut data = (*value.data).clone();
-                data.features = features as u8;
-                data.is_animation_tainted = animation_tainted;
-                data.is_attr_tainted = attr_tainted;
-                return Rc::new(data);
-            }
-        }
-        self.unsupported("variable-data-tokenization");
-        Rc::new(CSSVariableData {
-            tokens: Vec::new_in(Default::default()),
-            original_text: text,
-            features: features as u8,
-            is_animation_tainted: animation_tainted,
-            is_attr_tainted: attr_tainted,
-        })
+        Rc::new(CSSVariableData::Create(
+            text,
+            animation_tainted,
+            attr_tainted,
+            features as u8,
+        ))
     }
     pub(crate) fn StripTrailingWhitespaceAndComments(&self, text: StringView) -> StringView {
         text
@@ -896,45 +880,13 @@ impl<'a> StyleResolverState<'a> {
     pub(crate) fn ConsumeCSSWideKeyword(
         &self,
         stream: &mut TokenStream<'_>,
-        context: &ParserContext,
+        _context: &ParserContext,
     ) -> Option<ValueRef> {
-        // cpp: css_parsing_utils::ConsumeCSSWideKeyword reads the ident token
-        // in place; compare the remaining text's code units directly instead
-        // of copying it to a String, trimming and lowercasing a second copy
-        // for every substituted value.
-        let text = stream.RemainingText();
-        let units = text.Span16();
-        let is_space =
-            |unit: &u16| char::from_u32(u32::from(*unit)).is_some_and(char::is_whitespace);
-        let start = units.iter().position(|unit| !is_space(unit)).unwrap_or(units.len());
-        let end = units
-            .iter()
-            .rposition(|unit| !is_space(unit))
-            .map_or(start, |index| index + 1);
-        let trimmed = &units[start..end];
-        let is = |keyword: &str| {
-            trimmed.len() == keyword.len()
-                && trimmed
-                    .iter()
-                    .zip(keyword.bytes())
-                    .all(|(unit, byte)| *unit < 0x80 && (*unit as u8).to_ascii_lowercase() == byte)
-        };
-        let keyword = if is("inherit") {
-            CSSValueID::kInherit
-        } else if is("initial") {
-            CSSValueID::kInitial
-        } else if is("unset") {
-            CSSValueID::kUnset
-        } else if is("revert") {
-            CSSValueID::kRevert
-        } else if is("revert-layer") {
-            CSSValueID::kRevertLayer
-        } else if is("revert-rule") {
-            CSSValueID::kRevertRule
-        } else {
-            return None;
-        };
-        css_values::wide(keyword)
+        // css_parsing_utils.cc:4456-4479. Consume the identifier so
+        // StyleCascade::ParseAsCSSWideKeyword can check for trailing tokens.
+        let value = css_values::wide(stream.Peek().Id())?;
+        stream.ConsumeIncludingWhitespace();
+        Some(value)
     }
     pub(crate) fn ParseSingleValue(
         &self,

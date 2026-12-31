@@ -1699,6 +1699,46 @@ impl CSSVariableData {
     pub const HAS_DASHED_FUNCTIONS: u8 = 8;
     pub const HAS_REFERENCES: u8 = 16;
     pub const HAS_RANDOM_FUNCTIONS: u8 = 32;
+    // css_variable_data.h:51-70 and style_cascade.cc:1170-1175.
+    // The sequence already has its features and taint flags. It is not a
+    // declaration: a substituted CSS-wide keyword must reach the cascade.
+    pub fn Create(
+        original_text: String,
+        is_animation_tainted: bool,
+        is_attr_tainted: bool,
+        features: u8,
+    ) -> Self {
+        let mut tokens = Vec::new_in(original_text.allocator());
+        tokens.extend(Self::Tokenize(&original_text));
+        Self {
+            tokens,
+            original_text,
+            features,
+            is_animation_tainted,
+            is_attr_tainted,
+        }
+    }
+
+    // This port retains tokens for ParsePropertyTokens. Preserve comments
+    // and exact source spans for both declared and substituted sequences.
+    pub(crate) fn Tokenize(text: &String) -> impl Iterator<Item = VariableToken> + '_ {
+        use crate::css_parser_token::CSSParserTokenType::kEOFToken;
+        use crate::css_tokenizer::CSSTokenizer;
+        use foundation::StringView;
+        let mut tokenizer = CSSTokenizer::new(StringView::from(text), 0);
+        std::iter::from_fn(move || {
+            let token = tokenizer.TokenizeSingleWithComments();
+            if token.GetType() == kEOFToken {
+                return None;
+            }
+            let start = tokenizer.PreviousOffset();
+            let lexeme = StringView::from(text)
+                .Substring(start, tokenizer.Offset() - start)
+                .ToString();
+            Some(VariableToken { token, text: lexeme })
+        })
+    }
+
     pub fn NeedsVariableResolution(&self) -> bool {
         self.features & Self::HAS_REFERENCES != 0
     }

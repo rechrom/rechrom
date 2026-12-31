@@ -19,6 +19,9 @@ body { margin:0 }
 #poster { position:absolute; left:500px; top:100px }
 #spectrum { position:absolute; left:500px; top:200px; width:120px; height:50px;
   background:-webkit-linear-gradient(0deg, red 30%, blue 70%) }
+#generated { --size:17px }
+#generated::after { --size:var(--missing, inherit); content:""; display:block;
+  height:var(--size, 3px) }
 </style>
 <div id=tile></div>
 <div id=menu><img loading=lazy width=32 height=32 src="/badge.png"></div>
@@ -31,6 +34,7 @@ body { margin:0 }
   <track id=captions kind=captions label=English srclang=en>
 </video>
 <div id=spectrum></div>
+<div id=generated></div>
 <script>
 function report() {
   const byId = id => document.getElementById(id);
@@ -57,7 +61,8 @@ function report() {
     byId('lines').getBoundingClientRect().height,
     byId('poster').offsetWidth, byId('poster').offsetHeight,
     getComputedStyle(byId('poster')).aspectRatio,
-    getComputedStyle(byId('spectrum')).backgroundImage, tracks
+    getComputedStyle(byId('spectrum')).backgroundImage, tracks,
+    byId('generated').offsetHeight
   ];
   fetch('/result?' + encodeURIComponent(JSON.stringify(result)));
 }
