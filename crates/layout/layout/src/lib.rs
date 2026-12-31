@@ -58,7 +58,12 @@ pub mod registry {
         ILayoutScrollEngine, LayoutScrollEngine,
         ILayoutIntersectionEngine, LayoutIntersectionEngine,
     };
-    pub use layout_base::layout_engine::{ILayoutPaintEngine, LayoutPaintEngine, LayoutPaintPass};
+    pub use layout_base::layout_engine::{
+        ILayoutPaintEngine, LayoutPaintEngine, LayoutPaintPass,
+        ILayoutPublicationEngine, LayoutPublicationEngine, LayoutPublication,
+        IRetainedPaintEngine, RetainedPaintEngine, RetainedPaintInputs,
+        IScrollPaintPropertyEngine, ScrollPaintPropertyEngine, ScrollPaintUpdate,
+    };
     pub use layout_base::internal::{
         layout_algorithm::LayoutAlgorithmParams,
         exclusions::exclusion_space::ExclusionSpace,
@@ -76,10 +81,14 @@ pub mod registry {
         layout_input_node::LayoutInputNode, table_node::TableNode,
         layout_box_model_object::LayoutBoxModelObject, layout_input::{SvgShapeData, SvgImagePaintData},
         layout_object_builder::{LayoutObjectTree, PaintInputUpdate, PaintResourceFacts},
-        fragment_item_with_offset_fwd::FragmentItemWithOffsetList,
+        svg_character_data::SvgCharacterData,
+        svg_inline_node_data::{SvgInlineNodeData, SvgTextContentRange},
         svg_layout_info::{SVGLayoutInfo, SVGLayoutResult},
         svg_text_attributes_request::{SvgTextAttributesBuildRequest, SvgTextAttributesBuildResult},
-        svg_layout_engine::{ISvgGeometry, ISvgLayoutEngine, ISvgResourceQueries, ISvgShape, SvgRootSizingInfo, SvgPaintGeometry},
+        svg_layout_engine::{
+            ISvgGeometry, ISvgLayoutEngine, ISvgResourceQueries, ISvgShape, SvgPaintGeometry,
+            SvgRootSizingInfo, SvgTextLayoutInput,
+        },
         layout_box::LayoutBox,
         positioned_float::PositionedFloat,
         shapes::shape::Shape,
@@ -102,7 +111,13 @@ pub mod registry {
     pub use layout_base::inline_cursor::InlineCursor;
     pub use layout_style::style::computed_style::ComputedStyleBuilder;
     pub use layout_base::physical_fragment::PhysicalFragment;
-    pub use layout_base::fragment_items_builder::{AddPreviousItemsResult, FragmentItemsBuilder};
+    pub use layout_base::fragment_items_builder::{
+        AddPreviousItemsResult, FragmentItemWithOffset, FragmentItemsBuilder,
+    };
+    pub use layout_algo_svg::{
+        ISvgShapePathEngine, ISvgTextAttributesEngine, ISvgTextLayoutEngine,
+        SvgLayoutEngine, SvgTextAttributesEngine, SvgTextLayoutEngine,
+    };
     pub use layout_base::{block_break_token::BlockBreakToken, offset_mapping::OffsetMapping, physical_box_fragment::PhysicalBoxFragment};
     pub use layout_geometry::geometry::box_strut::BoxStrut;
     pub use layout_style::style::natural_sizing_info::PhysicalNaturalSizingInfo;
@@ -480,8 +495,9 @@ pub mod testing {
     // production code never names it (it reaches Layout through the doors).
     pub use layout_base::internal::layout_input::{FrameLayoutState, StyleResourceData};
     pub use layout_base::internal::boundary::layout_boundary::{
-        LayoutEnvironment, PrepareLayoutObjectTree, PublishLayoutResult,
+        LayoutEnvironment, PrepareLayoutObjectTree,
     };
+    pub use layout_base::layout_engine::PublishLayoutResult;
     pub use layout_base::layout_boundary_support::LayoutBoundaryCache;
     pub use layout_base::internal::block_node::BlockNode;
     pub use layout_base::internal::hit_test_phase::HitTestPhase;
@@ -512,25 +528,23 @@ pub mod testing {
 
 /// Optional layout capabilities. The embedding supplies geometry services
 /// so Layout can use them without depending on the paint implementation.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct LayoutOptions {
-    /// Assemble the SVG algorithms and the platform path factory together.
-    pub svg: Option<fn(&mut LayoutRegistry)>,
+    /// None leaves only geometry. The default includes PrePaint publication.
+    pub paint: Option<std::sync::Arc<dyn registry::ILayoutPaintEngine>>,
+    /// An assembled SVG engine. None leaves the SVG object slot absent.
+    pub svg: Option<std::sync::Arc<dyn registry::ISvgLayoutEngine>>,
     /// Host instances for compiled shape coverage and motion path measurement.
     pub geometry: layout_geometry::LayoutGeometry,
 }
 
-impl LayoutOptions {
-    // Only the embedding's SVG registration callback references this entry.
-    // A runtime test of a path factory inside CreateLayoutRegistry would keep
-    // all SVG algorithms reachable from the core registry.
-    pub fn RegisterSVG(
-        registry: &mut LayoutRegistry,
-        create_path: fn(
-            &layout_base::internal::layout_input::SvgShapeData,
-        ) -> std::sync::Arc<dyn foundation::native_path::NativePath>,
-    ) {
-        layout_algo_svg::registration::Register(registry, create_path);
+impl Default for LayoutOptions {
+    fn default() -> Self {
+        Self {
+            paint: Some(std::sync::Arc::new(registry::LayoutPaintEngine::default())),
+            svg: None,
+            geometry: Default::default(),
+        }
     }
 }
 
@@ -551,21 +565,21 @@ impl LayoutOptions {
 /// 7. `layout_algo_forms::registration::Register`
 /// 8. `layout_algo_replaced::registration::Register`
 /// 9. `layout_algo_list::registration::Register`
-/// 10. the embedding's optional SVG registration (including `svg_shape_path`)
+/// 10. the embedding's optional `ISvgLayoutEngine` instance
 /// 11. the embedding's geometry services
 /// 12. only with feature `inline_layout`: `layout_algo_inline`'s
 ///     `registration::Register` (the `layout_algo_inline` crate), then
 ///     `layout_algo_out_of_flow::registration::Register`
 ///
-/// The base boundary (layout environment, constraint and tree preparation,
-/// result publication) is base code that `layout_base` calls directly.
+/// Layout owns its environment, constraint and tree preparation, and result
+/// leases. The selected paint engine supplies the PrePaint work.
 pub fn CreateLayoutRegistry(options: LayoutOptions) -> LayoutRegistry {
     let mut registry = LayoutRegistry {
         pointer: Some(std::sync::Arc::new(registry::LayoutPointerEngine)),
         selection: Some(std::sync::Arc::new(registry::LayoutSelectionEngine)),
         scroll: Some(std::sync::Arc::new(registry::LayoutScrollEngine)),
         intersection: Some(std::sync::Arc::new(registry::LayoutIntersectionEngine)),
-        paint: Some(std::sync::Arc::new(registry::LayoutPaintEngine)),
+        paint: options.paint,
         ..Default::default()
     };
     registry::RegisterBlock(&mut registry);
@@ -577,9 +591,7 @@ pub fn CreateLayoutRegistry(options: LayoutOptions) -> LayoutRegistry {
     registry::RegisterForms(&mut registry);
     registry::RegisterReplaced(&mut registry);
     registry::RegisterList(&mut registry);
-    if let Some(register) = options.svg {
-        register(&mut registry);
-    }
+    registry.objects.svg = options.svg;
     registry.geometry = options.geometry;
     #[cfg(feature = "inline_layout")]
     {

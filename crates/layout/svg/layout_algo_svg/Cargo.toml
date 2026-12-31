@@ -1,0 +1,20 @@
+[package]
+name = "layout_algo_svg"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+style_values = { path = "../../../base/style_values" }
+gfx = { path = "../../../base/gfx" }
+browser_tracing = { path = "../../../base/tracing" }
+foundation = { path = "../../../base/foundation" }
+font_engine = { path = "../../../text/font_engine" }
+layout_base = { path = "../../layout_base" }
+layout_geometry = { path = "../../layout_geometry" }
+layout_style = { path = "../../layout_style" }
+# Shared roots the resource content builders name (svg_clip_content.rs,
+# the paint-server shaders and pattern records).
+layout_style_paint = { path = "../../layout_style_paint" }
+paint_input_types = { path = "../../paint_input_types" }
+layout_algo_svg_text = { path = "../layout_algo_svg_text" }
+layout_algo_svg_text_attributes = { path = "../layout_algo_svg_text_attributes" }

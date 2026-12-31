@@ -2982,12 +2982,34 @@ dependencies = [
  "font_engine",
  "foundation",
  "gfx",
+ "layout_algo_svg_text",
+ "layout_algo_svg_text_attributes",
  "layout_base",
  "layout_geometry",
  "layout_style",
  "layout_style_paint",
  "paint_input_types",
  "style_values",
+]
+
+[[package]]
+name = "layout_algo_svg_text"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "foundation",
+ "gfx",
+ "layout_base",
+ "style_values",
+]
+
+[[package]]
+name = "layout_algo_svg_text_attributes"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "foundation",
+ "layout_base",
 ]
 
 [[package]]

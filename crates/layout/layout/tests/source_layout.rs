@@ -332,12 +332,18 @@ fn walk_module_file(
 }
 
 fn layout_packages() -> Vec<PathBuf> {
-    let mut packages: Vec<PathBuf> = std::fs::read_dir(layout_root())
-        .expect("read crates/layout")
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.join("Cargo.toml").is_file())
-        .collect();
+    fn collect(dir: &Path, packages: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("read Layout group") {
+            let path = entry.unwrap().path();
+            if path.join("Cargo.toml").is_file() {
+                packages.push(path);
+            } else if path.is_dir() && !path.ends_with("target") {
+                collect(&path, packages);
+            }
+        }
+    }
+    let mut packages = Vec::new();
+    collect(&layout_root(), &mut packages);
     packages.sort();
     packages
 }

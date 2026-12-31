@@ -27192,7 +27192,7 @@
           "lines": [
             [40, 171]
           ],
-          "note": "crates/paint/paint_painter_svg/src/svg_image_painter.rs (SVGImagePainter::Paint / PaintForeground, SVGPreserveAspectRatio::TransformRect) over the LayoutSVGImage paint data (crates/layout/layout_algo_svg/src/layout_svg_image.rs). The transformed cull-rect test is not recorded."
+          "note": "crates/paint/paint_painter_svg/src/svg_image_painter.rs (SVGImagePainter::Paint / PaintForeground, SVGPreserveAspectRatio::TransformRect) over the LayoutSVGImage paint data (crates/layout/svg/layout_algo_svg/src/layout_svg_image.rs). The transformed cull-rect test is not recorded."
         },
         {
           "status": "unsupported",

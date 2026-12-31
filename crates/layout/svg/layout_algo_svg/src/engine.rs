@@ -3,9 +3,8 @@
 use font_engine::description::Font;
 use foundation::Length;
 use foundation::MakeGarbageCollected;
-use layout_base::fragment_items_builder::FragmentItemsBuilder;
-use layout_base::internal::fragment_item_with_offset_fwd::FragmentItemWithOffsetList;
-use layout_base::internal::inline_node::InlineNode;
+use layout_base::fragment_items_builder::FragmentItemWithOffset;
+use layout_base::internal::svg_layout_engine::SvgTextLayoutInput;
 use layout_base::internal::layout_block::LayoutBlock;
 use layout_base::internal::layout_block_flow::LayoutBlockFlow;
 use layout_base::internal::layout_input::NodeKind;
@@ -19,7 +18,6 @@ use layout_base::internal::svg_resource_hooks::ISvgResources;
 use layout_base::internal::svg_text_attributes_request::{
     SvgTextAttributesBuildRequest, SvgTextAttributesBuildResult,
 };
-use layout_base::layout_registry::LayoutRegistry;
 use layout_style::style::computed_style::ComputedStyle;
 use layout_style::style::style_difference::StyleDifference;
 
@@ -55,8 +53,7 @@ use crate::layout_svg_text_path::LayoutSVGTextPath;
 use crate::layout_svg_tspan::LayoutSVGTSpan;
 use crate::layout_svg_viewport_container::LayoutSVGViewportContainer;
 use crate::svg_length_functions::ValueForLengthWithStyle;
-use crate::svg_text_layout_algorithm::SvgTextLayoutAlgorithm;
-use crate::svg_text_layout_attributes_builder::SvgTextLayoutAttributesBuilder;
+use crate::{ISvgTextAttributesEngine, ISvgTextLayoutEngine};
 
 // cpp: layoutng_svg/assembly.cc:26-57
 // Text::CreateTextLayoutObject inside SVG text and the SVG element classes'
@@ -136,40 +133,6 @@ fn CreateSvgObject(
 // cpp: layoutng_svg/assembly.cc:58-62
 fn ResolveSvgLength(length: &Length, style: &ComputedStyle, dimension: f32) -> f32 {
     ValueForLengthWithStyle(length, style, dimension)
-}
-
-// cpp: layoutng_svg/assembly.cc:72-87
-fn BuildSvgTextAttributes(
-    request: &SvgTextAttributesBuildRequest<'_>,
-    result: &mut SvgTextAttributesBuildResult,
-) {
-    let _trace = browser_tracing::span("layout", "layout_algo_svg.BuildTextAttributes");
-    let mut builder = SvgTextLayoutAttributesBuilder::new(request.node);
-    builder.Build(request.text, request.items);
-    if request.include_ifc_offsets {
-        result
-            .ifc_text_content_offsets
-            .reserve(builder.ResolvedCharacterCount());
-        for index in 0..builder.ResolvedCharacterCount() {
-            result
-                .ifc_text_content_offsets
-                .push(builder.IfcTextContentOffsetAt(index));
-        }
-    }
-    result.data = builder.CreateSvgInlineNodeData();
-}
-
-// cpp: layoutng_svg/assembly.cc:99-104
-fn LayoutSvgText(
-    node: *const InlineNode,
-    builder: *const FragmentItemsBuilder,
-    items: *mut FragmentItemWithOffsetList,
-) -> foundation::PhysicalSize {
-    let _trace = browser_tracing::span("layout", "layout_algo_svg.TextLayout");
-    let node = unsafe { &*node };
-    let builder = unsafe { &*builder };
-    let items = unsafe { &mut *items };
-    SvgTextLayoutAlgorithm::new(node.clone(), builder.GetWritingMode()).Layout(builder, items)
 }
 
 // The C++ vtable owns this selection. Rust's base-first object representation
@@ -286,12 +249,6 @@ fn SvgIsChildAllowed(
         }
         other => panic!("SVG IsChildAllowed is not installed for {other:?}"),
     }
-}
-
-// cpp: layoutng_svg/assembly.h:2-2
-// cpp: layoutng_svg/assembly.cc:107-120
-pub fn Register(registry: &mut LayoutRegistry, create_path: SvgPathFactory) {
-    registry.objects.svg = Some(Arc::new(SvgLayoutEngine { create_path }));
 }
 
 impl layout_base::internal::layout_object_factory_set::ISvgLayoutTree for SvgLayoutEngine {
@@ -627,10 +584,38 @@ fn SvgPaintGeometry(
     }
 }
 
-pub type SvgPathFactory = fn(&SvgShapeData) -> Arc<dyn NativePath>;
+/// LayoutSVGShape retains the returned native path until its geometry changes
+/// (core/layout/svg/layout_svg_shape.cc:141-152,365-380).
+// Kept: embedder service for SVGGeometryElement::AsPath, impl in paint_skia.
+pub trait ISvgShapePathEngine: Send + Sync {
+    fn CreateShapePath(&self, shape: &SvgShapeData) -> Arc<dyn NativePath>;
+}
 
+impl<F> ISvgShapePathEngine for F
+where
+    F: Fn(&SvgShapeData) -> Arc<dyn NativePath> + Send + Sync,
+{
+    fn CreateShapePath(&self, shape: &SvgShapeData) -> Arc<dyn NativePath> {
+        self(shape)
+    }
+}
+
+/// Shared by the objects it constructs, including during nested layout.
+/// Document state stays on those objects and the collecting InlineNode.
 pub struct SvgLayoutEngine {
-    create_path: SvgPathFactory,
+    paths: Box<dyn ISvgShapePathEngine>,
+    attributes: Box<dyn ISvgTextAttributesEngine>,
+    text: Box<dyn ISvgTextLayoutEngine>,
+}
+
+impl SvgLayoutEngine {
+    pub fn new(
+        paths: Box<dyn ISvgShapePathEngine>,
+        attributes: Box<dyn ISvgTextAttributesEngine>,
+        text: Box<dyn ISvgTextLayoutEngine>,
+    ) -> Self {
+        Self { paths, attributes, text }
+    }
 }
 
 impl ILayoutObjectFactory for SvgLayoutEngine {
@@ -795,7 +780,7 @@ impl ISvgResourceQueries for SvgLayoutEngine {
 
 impl ISvgLayoutEngine for SvgLayoutEngine {
     fn CreateShapePath(&self, shape: &SvgShapeData) -> Arc<dyn NativePath> {
-        (self.create_path)(shape)
+        self.paths.CreateShapePath(shape)
     }
     fn PerformanceOwner(&self) -> &'static str {
         "layout_algo_svg"
@@ -838,16 +823,14 @@ impl ISvgLayoutEngine for SvgLayoutEngine {
     fn BuildTextAttributes(
         &self,
         request: &SvgTextAttributesBuildRequest<'_>,
-        result: &mut SvgTextAttributesBuildResult,
-    ) {
-        BuildSvgTextAttributes(request, result)
+    ) -> SvgTextAttributesBuildResult {
+        self.attributes.Build(request)
     }
     fn LayoutText(
         &self,
-        node: *const InlineNode,
-        builder: *const FragmentItemsBuilder,
-        items: *mut FragmentItemWithOffsetList,
+        input: SvgTextLayoutInput<'_>,
+        items: &mut [FragmentItemWithOffset],
     ) -> PhysicalSize {
-        LayoutSvgText(node, builder, items)
+        self.text.Layout(input, items)
     }
 }

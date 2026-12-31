@@ -1,15 +1,13 @@
 //! Chromium directory from scroll/sticky dirty objects to retained fragments.
 //!
-//! This source is compiled as a child of the LayoutNG boundary module. The
-//! directory is valid for one completed layout and owns neither source objects
-//! nor fragments; it only provides package-attributed targeted refresh.
+//! Valid for one completed layout. The directory owns neither source
+//! objects nor fragments and never survives a topology change as active.
 
-use super::layout_fragment_scroll_paint_property_refresh::{
-    refresh_fragment_pre_paint_invalidation, refresh_fragment_scroll_paint_properties,
-};
-use super::{
-    FragmentPaintData, InputId, LayoutObject, LayoutResultHandle, Position, UpdateStickyOffsets,
-};
+use super::{refresh_fragment_pre_paint_invalidation, refresh_fragment_scroll_paint_properties};
+use crate::fragment_tree::{FragmentPaintData, LayoutResultHandle};
+use crate::internal::boundary::layout_boundary::{InputId, UpdateStickyOffsets};
+use crate::internal::layout_input::Position;
+use crate::internal::layout_object::LayoutObject;
 use crate::layout_engine::PaintFragmentCursor;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -23,7 +21,7 @@ struct FragmentEntry {
     logical_tree_order: u64,
 }
 
-pub(crate) struct ScrollPaintPropertyIndex {
+pub(super) struct ScrollPaintPropertyIndex {
     root: *mut LayoutObject,
     // Preorder is required for nested sticky constraints, just as in the full
     // refresh. Include anonymous source sticky objects even without an output.
@@ -39,17 +37,17 @@ pub(crate) struct ScrollPaintPropertyIndex {
 
 impl ScrollPaintPropertyIndex {
     #[inline(never)]
-    pub(crate) fn new(
+    pub(super) fn new(
         root: &mut LayoutObject,
         fragments: &LayoutResultHandle,
-        cached_objects: Option<(Arc<Vec<*mut LayoutObject>>, Arc<Vec<*mut LayoutObject>>)>,
+        cached_sticky: Option<Arc<Vec<*mut LayoutObject>>>,
         reuse: Option<Self>,
     ) -> Self {
         let root = root as *mut LayoutObject;
         // Fragments name their source through the bound LayoutObject, so only
         // the cached sticky list is needed from the boundary object index.
-        let sticky_objects = match cached_objects {
-            Some((_, sticky_objects)) => sticky_objects,
+        let sticky_objects = match cached_sticky {
+            Some(sticky_objects) => sticky_objects,
             None => {
                 let mut sticky_objects = Vec::new();
                 let mut object = root;
@@ -108,7 +106,7 @@ impl ScrollPaintPropertyIndex {
     /// Its resident tree roots all borrowed source pointers for this layout.
     /// All admission checks precede updates; failure keeps the full refresh.
     #[inline(never)]
-    pub(crate) fn refresh(&self, root: &mut LayoutObject, changed_ids: &HashSet<u64>) -> bool {
+    pub(super) fn refresh(&self, root: &mut LayoutObject, changed_ids: &HashSet<u64>) -> bool {
         let mut trace = crate::layout_commit::fragment_trace::span(
             crate::layout_commit::fragment_trace::TracePhase::RefreshScrollPaintIndex,
         );

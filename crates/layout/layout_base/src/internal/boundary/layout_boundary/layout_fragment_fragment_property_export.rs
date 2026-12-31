@@ -155,7 +155,7 @@ pub(crate) fn PropertyFragmentUniqueId(
     fragment_data.UniqueId()
 }
 
-pub(super) fn ExportPrePaintInvalidation(
+pub(crate) fn ExportPrePaintInvalidation(
     object: *const LayoutObject,
 ) -> crate::fragment_tree::PrePaintInvalidation {
     if object.is_null() {

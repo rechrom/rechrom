@@ -580,6 +580,16 @@ impl LayoutView {
             .borrow_mut()
             .remove(&(area as usize));
     }
+    // LocalFrameView::HasPendingStickyUpdate, local_frame_view.cc:5557-5563.
+    pub(crate) fn HasPendingStickyUpdate(
+        &self,
+        area: &super::layout_scrollable_area::PaintLayerScrollableArea,
+    ) -> bool {
+        self.pending_sticky_updates_
+            .borrow()
+            .contains_key(&(std::ptr::from_ref(area) as usize))
+    }
+
     // LocalFrameView's pending_sticky_updates_ is non-empty.
     pub(crate) fn HasPendingStickyUpdates(&self) -> bool {
         !self.pending_sticky_updates_.borrow().is_empty()

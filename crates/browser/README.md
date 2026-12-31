@@ -1050,6 +1050,47 @@ for text on Web. Snapshots require a passive Page without interaction or
 scripts and cannot use an external compositor or delegated video surfaces.
 Use composited output for incremental presentation.
 
+### Assembling SVG layout
+
+Supply the SVG object engine once when building the registry. For example,
+the browser's SVG-enabled configuration uses the following instances.
+
+```rust
+use layout::registry::{
+    LayoutGeometry, PathMeasureEngine, SvgLayoutEngine, SvgTextAttributesEngine,
+    SvgTextLayoutEngine,
+};
+use std::sync::Arc;
+
+let svg = SvgLayoutEngine::new(
+    Box::new(paint_skia::svg_shape_path::CreateSvgShapePath),
+    Box::new(SvgTextAttributesEngine),
+    Box::new(SvgTextLayoutEngine),
+);
+let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
+    paint: Some(Arc::new(layout::registry::LayoutPaintEngine::default())),
+    svg: Some(Arc::new(svg)),
+    geometry: LayoutGeometry {
+        shape_coverage: Some(Arc::new(paint_skia::shape_coverage::ShapeCoverageEngine)),
+        path_measure: Some(Arc::new(PathMeasureEngine)),
+    },
+});
+let layout = browser::LayoutEngine::new(&registry);
+```
+
+Replace any argument with a boxed implementation of `ISvgShapePathEngine`,
+`ISvgTextAttributesEngine` or `ISvgTextLayoutEngine`. A closure that takes
+`&SvgShapeData` and returns an `Arc<dyn NativePath>` can also supply paths.
+The browser gates construction on `WEB_MODULES.svg`. Passing `svg: None`
+leaves SVG absent. This replaces the old `LayoutOptions::RegisterSVG`
+callback. Custom SVG engines return owned attribute buffers and receive
+a borrowed `SvgTextLayoutInput` plus a mutable fragment item slice.
+
+The browser supplies Layout's PrePaint producer independently of the Paint
+engine that records display items. Use [the Layout publication constructor](../layout/README.md#prepaint-publication)
+to replace resource projection, retained style updates or scroll properties.
+For geometry-only consumers set `LayoutOptions.paint` to `None`.
+
 ### Restricting layout and paint for known documents
 
 `PageRendering::new` uses the full layout and paint registries.
@@ -1062,7 +1103,7 @@ let context = browser::BrowserContext::with_script_provider(None);
 let mut layout = layout::LayoutRegistry::default();
 layout::registry::RegisterBlock(&mut layout);
 layout::registry::RegisterInline(&mut layout);
-layout.paint = Some(std::sync::Arc::new(layout::registry::LayoutPaintEngine));
+layout.paint = Some(std::sync::Arc::new(layout::registry::LayoutPaintEngine::default()));
 let mut painters = paint::registry::PainterRegistry::default();
 paint::registry::RegisterBox(&mut painters);
 let owner = context.memory_allocator.child("Paint");

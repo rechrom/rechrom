@@ -5,7 +5,6 @@ use crate::layout_boundary_support::{
     LayoutBoundaryStyleSourceEntry,
 };
 use std::cell::UnsafeCell;
-use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::sync::Arc;
 
@@ -34,14 +33,13 @@ use crate::fragment_tree::{
     ColumnRule, ColumnRulePaintData,
     FieldsetPaintData, FormControlPaintData, FragmentPaintData,
     FragmentPaintRect, GapRule, GapRulePaintData, GapRuleSide,
-    LayoutResultHandle, PaintGlyph, PaintGlyphRun,
+    PaintGlyph, PaintGlyphRun,
     PaintProperties, PaintResources, PrePaintInvalidation,
     ReplacedContentPaintData, ScrollContainerPaintData, ScrollSnapAxisPaintData,
     ScrollSnapStrictnessPaintData, ScrollSnapTypePaintData, ScrollbarPaintAxis, ScrollbarPaintData,
     SelfOutlinePaintData, StickyAxisPaintData, StickyPositionPaintData, StitchedDecorationData,
     SvgTextPaintData, TextCombineEmphasisPaintData,
 };
-use crate::layout_result::LayoutResult;
 use crate::logical_fragment::LogicalFragment;
 use crate::physical_box_fragment::PhysicalBoxFragment;
 use crate::physical_fragment::PhysicalFragment;
@@ -76,7 +74,7 @@ use crate::internal::layout_inline::LayoutInline;
 use crate::internal::layout_input::{
     BorderLineStyle, FrameLayoutState, Edges,
     FontSmoothing, FontVariation,
-    NodeKind, Offset, PaintImage, Position, Size,
+    NodeKind, Offset, PaintImage, Size,
     TransformMatrix, WritingMode,
 };
 use crate::internal::layout_invalidation_reason::{kFontsChanged, kStyleChange};
@@ -109,8 +107,8 @@ use layout_reuse_font_resolver::EngineFontResolver;
 mod layout_invalidation_layout_object_factory;
 pub(crate) use layout_invalidation_layout_object_factory::CreateLayoutObject;
 mod layout_fragment_fragment_export_support;
+pub(crate) use layout_fragment_fragment_export_support::InputId;
 use layout_fragment_fragment_export_support::{
-    InputId,
     Number, PublicWritingMode, StyleSourceEntry,
 };
 mod layout_fragment_fragment_property_export;
@@ -132,8 +130,9 @@ pub(crate) use layout_fragment_fragment_property_export::{
     LiveTextHitTestBounds,
     PropertyFragmentUniqueId,
 };
+pub(crate) use layout_fragment_fragment_property_export::ExportPrePaintInvalidation;
 use layout_fragment_fragment_property_export::{
-    ExportPrePaintInvalidation, ExportProperties, RetainedStyleBindingOf,
+    ExportProperties, RetainedStyleBindingOf,
 };
 mod layout_fragment_fragment_paint_data_init;
 use layout_fragment_fragment_paint_data_init::ReadyPrePaintInvalidation;
@@ -189,26 +188,6 @@ pub(crate) fn UpdateStickyOffsets(
     crate::layout_fragment_sticky_offsets::update_sticky_offsets(objects, reuse_constraints)
 }
 
-// Scroll-only paint-property update, corresponding to Blink's scroll translation
-// and sticky property update. The caller has verified unchanged LayoutResult;
-// styles, fragments, clips and resources keep their existing owned snapshot.
-mod layout_fragment_scroll_paint_property_refresh;
-
-pub fn RefreshScrollPaintProperties(
-    root: &mut LayoutObject,
-    fragments: crate::layout_engine::PaintFragmentCursor<'_>,
-    reuse_sticky_constraints: bool,
-) {
-    layout_fragment_scroll_paint_property_refresh::refresh_scroll_paint_properties(
-        root,
-        fragments,
-        reuse_sticky_constraints,
-    )
-}
-
-mod layout_fragment_scroll_paint_property_index;
-pub(crate) use layout_fragment_scroll_paint_property_index::ScrollPaintPropertyIndex;
-
 mod layout_invalidation_prepare_tree;
 
 mod layout_algo_inline_initial_letter_style;
@@ -245,25 +224,9 @@ pub fn PrepareLayoutObjectTreeDefault(
     PrepareLayoutObjectTree(root, space, layout_space, false, true, true, true, None)
 }
 
-mod layout_fragment_layout_result_publish;
 mod layout_fragment_retained_paint_refresh;
+pub(crate) use layout_fragment_retained_paint_refresh::RefreshObjectPaintStyle;
 
-/// Refresh local paint inputs from existing source objects, retaining layout
-/// geometry, shaping, physical fragment identities and resource ownership.
-/// Special geometry clients retain ordinary export until its proof is available.
-pub(crate) fn RefreshRetainedPaintInputs(
-    tree: &crate::internal::layout_object_builder::LayoutObjectTree,
-    fragments: &crate::layout_result_handle::LayoutResultHandle,
-    changed: &HashSet<u64>,
-    inline_ink_changes: &HashSet<u64>,
-) -> bool {
-    layout_fragment_retained_paint_refresh::refresh_retained_paint_inputs(
-        tree,
-        fragments,
-        changed,
-        inline_ink_changes,
-    )
-}
 /// Refresh the style a deferred transform node update of `object` reads
 /// (LocalFrameView::ExecuteAllPendingUpdates hand-off).
 pub(crate) fn RefreshDeferredTransformPaintStyle(
@@ -271,21 +234,6 @@ pub(crate) fn RefreshDeferredTransformPaintStyle(
     object: &crate::internal::layout_object::LayoutObject,
 ) {
     layout_fragment_retained_paint_refresh::refresh_deferred_transform_paint_style(state, object)
-}
-// cpp: layoutng/internal/boundary/layout_boundary.h:41-43
-// cpp: layoutng/internal/boundary/layout_boundary.cc:2822-2858
-pub fn PublishLayoutResult(
-    root: &mut LayoutObject,
-    result: &LayoutResult,
-    space: &FrameLayoutState,
-    cache: &mut LayoutBoundaryCache,
-) -> LayoutResultHandle {
-    layout_fragment_layout_result_publish::install_layout_result_paint_state(
-        root,
-        result,
-        space,
-        cache,
-    )
 }
 
 mod layout_fragment_paint_cache_refresh;

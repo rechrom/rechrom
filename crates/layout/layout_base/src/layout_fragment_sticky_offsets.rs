@@ -61,6 +61,31 @@ impl PaintLayerScrollableArea {
         }
     }
 
+    // PaintLayerScrollableArea::InvalidatePaintForStickyDescendants,
+    // core/paint/paint_layer_scrollable_area.cc:2417-2440. A clean scroll
+    // changes offsets immediately, including when no PrePaint walk follows.
+    // Dirty containers will construct constraints after layout.
+    pub(crate) fn InvalidatePaintForStickyDescendants(&self) {
+        let layout_box = unsafe { &*self.GetLayoutBox() };
+        if layout_box.NeedsLayout()
+            || self.StickyUpdateView().is_some_and(|view| view.HasPendingStickyUpdate(self))
+        {
+            return;
+        }
+        let position = self.ScrollPosition();
+        for fragment in layout_box.PhysicalFragments() {
+            for item in fragment.StickyDescendants() {
+                let Some(descendant) = (unsafe { item.GetIfConsumed().as_mut() }) else {
+                    continue;
+                };
+                descendant.SetNeedsPaintPropertyUpdate();
+                let mut constraints = descendant.StickyConstraints();
+                debug_assert!(constraints.HasAnyConstraint());
+                constraints.ComputeStickyOffset(&position, item.ConsumedAxes());
+            }
+        }
+    }
+
     // GetLayoutBox()->GetFrameView(). The root area can be allocated before
     // its LayoutView is reachable from the global input owner, so fall back
     // to the same attached-ancestor alias the snap queue uses.
