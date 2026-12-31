@@ -7,10 +7,15 @@
 use crate::tile::Tile;
 
 mod images;
+mod resident_tiles;
 mod store;
-pub use images::TileImages;
-pub use store::TileStore;
-pub(crate) use store::TileReleaseContext;
+pub use images::{
+    CheckerImageClient, ICheckerImageTrackerEngine, IDecodedImageTrackerEngine,
+    IImageControllerEngine, IImageDecodeRequests, ImageControllerInit, ImageTracking, TileImages,
+};
+pub use resident_tiles::ResidentTiles;
+pub use store::{ITileStore, ITileStoreEngine, TileStore, TileStoreEngine};
+pub(crate) use resident_tiles::TileReleaseContext;
 use compositor_resource::resource_pool::InUsePoolResource;
 use compositor_raster::completion_stats::{
     RasterCompletionTokenError,
@@ -76,7 +81,7 @@ use crate::{
 use compositor_resource::resource_pool_boundary::{PoolClockId, ResourcePoolId};
 use crate::tile_types::{TileId, TileIdAllocator, TileManagerId, TileTraceContext};
 use crate::tile_manager_services::{
-    CheckerImageTrackerId, DecodedImageTrackerId, ImageControllerId, RasterBufferProviderId,
+    RasterBufferProviderId,
     RasterQueryQueueId, TileManagerClientId,
 };
 use scroll_animation::TimeTicks;
@@ -94,7 +99,7 @@ pub use crate::tile_manager_completion::{RasterCompletion, RasterCompletionToken
 // name externally-owned image services as required by the package boundary.
 // Reverse member order retains native owned-field destruction order.
 pub struct TileManager {
-    store: TileStore,
+    resident: ResidentTiles,
     images: TileImages,
     ready_to_draw_callback_weak_ptr_factory_: Arc<()>,
     task_set_finished_weak_ptr_factory_: Arc<()>,
@@ -322,7 +327,7 @@ impl<C: TileManagerRuntime> TileAssignmentContext
             .draw_info_mut()
             .set_solid_color(&color);
         self.context.NotifyTileStateChangedById(
-            self.manager.store.client_,
+            self.manager.resident.client_,
             tile,
             true,
             false,
@@ -349,7 +354,7 @@ impl<C: TileManagerRuntime> TileAssignmentContext
             GetContentColorUsageForPrioritizedTile(&prioritized_tile, self.context);
         let target_color_params = self
             .context
-            .GetTargetColorParams(self.manager.store.client_, content_color_usage);
+            .GetTargetColorParams(self.manager.resident.client_, content_color_usage);
         PreparedRasterCandidate {
             prioritized_tile,
             target_color_params,
@@ -395,7 +400,7 @@ impl<C: TileManagerRuntime> TileAssignmentContext
             return MemoryUsage::default();
         }
         let size = self.context.TileById(tile).desired_texture_size();
-        let format = self.context.GetTileFormat(self.manager.store.client_);
+        let format = self.context.GetTileFormat(self.manager.resident.client_);
         MemoryUsage::FromEstimatedBytes(format.EstimatedSizeInBytes(&size))
     }
 
@@ -498,7 +503,7 @@ impl<C: TileManagerRuntime> TileAssignmentContext
             GetContentColorUsageForPrioritizedTile(&prioritized_tile, self.context);
         let target_color_params = self
             .context
-            .GetTargetColorParams(self.manager.store.client_, content_color_usage);
+            .GetTargetColorParams(self.manager.resident.client_, content_color_usage);
         if !self.context.TileById(tile).draw_info().is_checker_imaged()
             && !self
                 .context
@@ -533,9 +538,9 @@ impl TileManager {
     // Source: cc/tiles/tile_manager.h:93-103
     // Source: cc/tiles/tile_manager.cc:368-413
     pub fn new(
-        store: TileStore,
+        resident: ResidentTiles,
         origin_task_runner: Arc<dyn SequencedTaskRunner>,
-        image_worker_task_runner: Arc<dyn SequencedTaskRunner>,
+        images: TileImages,
         scheduled_raster_task_limit: usize,
         running_on_renderer_process: bool,
         tile_manager_settings: TileManagerSettings,
@@ -544,14 +549,7 @@ impl TileManager {
     ) -> Self {
         // Tokens carry lifetime only, not a callable owner, and cannot provide
         // access to manager state. Source weak-factory invalidation stays local.
-        let identity = store.identity();
-        let images = TileImages::new(
-            identity,
-            &origin_task_runner,
-            image_worker_task_runner,
-            &tile_manager_settings,
-            context,
-        );
+        let identity = resident.identity();
         let owner_lifetime = Arc::new(());
         let task_set_finished_lifetime = Arc::new(());
         let ready_to_draw_lifetime = Arc::new(());
@@ -572,7 +570,7 @@ impl TileManager {
             ),
         );
         let result = Self {
-            store,
+            resident,
             images,
             task_runner_: origin_task_runner,
             raster_diagnostics_: raster_diagnostics,
@@ -617,11 +615,11 @@ impl TileManager {
     pub fn images(&self) -> &TileImages {
         &self.images
     }
-    pub fn store(&self) -> &TileStore {
-        &self.store
+    pub fn resident(&self) -> &ResidentTiles {
+        &self.resident
     }
-    pub fn store_mut(&mut self) -> &mut TileStore {
-        &mut self.store
+    pub fn resident_mut(&mut self) -> &mut ResidentTiles {
+        &mut self.resident
     }
     // Source: cc/tiles/tile_manager.h:199
     // Source: cc/tiles/tile_manager.cc:1702-1704
@@ -663,7 +661,7 @@ impl TileManager {
     }
     // Source: cc/tiles/tile_manager.h:222-224
     pub fn num_of_tiles_with_checker_images(&self) -> i32 {
-        self.store.num_of_tiles_with_checker_images_
+        self.resident.num_of_tiles_with_checker_images_
     }
     // Source: cc/tiles/tile_manager.h:383
     // Source: cc/tiles/tile_manager.cc:2328-2331
@@ -707,17 +705,15 @@ impl TileManager {
     // Source explicitly returns a vector of non-owning Tile*. Identity values
     // name those same resident objects; no Tile or mutable metadata is copied.
     pub fn AllTilesForTesting(&self) -> Vec<TileId> {
-        let mut tiles = Vec::new();
-        for tile in self.store.tiles_.values() {
-            tiles.push(*tile);
-        }
+        let mut tiles = Vec::with_capacity(self.resident.store.len());
+        self.resident.store.ForEach(&mut |tile| tiles.push(tile));
         tiles
     }
     // Source: cc/tiles/tile_manager.h:152-153
     // Source: cc/tiles/tile_manager.cc:785-791
     pub fn BasicStateAsValue(&self) -> TracedValueJSON {
         let mut value = TracedValueJSON::default();
-        self.store.BasicStateAsValueInto(&mut value);
+        self.resident.BasicStateAsValueInto(&mut value);
         value
     }
     // Source: cc/tiles/tile_manager.h:372-373
@@ -743,7 +739,7 @@ impl TileManager {
     // Source: cc/tiles/tile_manager.h:382
     // Source: cc/tiles/tile_manager.cc:2323-2326
     fn ShouldRasterOccludedTiles(&self) -> bool {
-        ShouldRasterOccludedTilesForPolicy(self.store.global_state_.memory_limit_policy)
+        ShouldRasterOccludedTilesForPolicy(self.resident.global_state_.memory_limit_policy)
     }
     // Source: cc/tiles/tile_manager.h:233-235
     pub fn decode_tasks_for_testing(&mut self, id: Id) -> &Vec<crate::tile_types::DrawImage> {
@@ -751,7 +747,7 @@ impl TileManager {
     }
 }
 
-use compositor_resource::resource_pool::ResourcePool;
+use compositor_resource::resource_pool::IResourcePool;
 // Source: cc/tiles/tile_manager.cc:1706-1779
 // Borrow-only view of the actual owner fields needed by native completion. Both
 // the public callback and TileTaskManagerImpl::CheckForCompletedTasks execute
@@ -759,13 +755,13 @@ use compositor_resource::resource_pool::ResourcePool;
 pub(crate) struct TileManagerCompletionParts<'m, 'c, C: TileManagerRuntime> {
     identity: TileManagerId,
     prepare_tiles_count: u64,
-    tiles: &'m HashMap<Id, TileId>,
+    tiles: &'m dyn ITileStore,
     scheduled_draw_images: &'m mut HashMap<Id, Vec<crate::tile_types::DrawImage>>,
     num_checker: &'m mut i32,
     completion_stats: &'m mut RasterTaskCompletionStats,
     pending_gpu_work_tiles: &'m mut HashSet<TileId>,
     global_state: &'m GlobalStateThatImpactsTilePriority,
-    image_controller: ImageControllerId,
+    images: TileImages,
     pool: Option<ResourcePoolId>,
     provider: Option<RasterBufferProviderId>,
     client: TileManagerClientId,
@@ -775,10 +771,10 @@ impl<C: TileManagerRuntime> TileManagerCompletionParts<'_, '_, C> {
     fn OnRasterTaskCompleted(
         &mut self,
         tile_id: Id,
+        tile: Option<TileId>,
         resource: InUsePoolResource,
         was_canceled: bool,
     ) {
-        let tile = self.tiles.get(&tile_id).copied();
         let mut raster_task_was_scheduled_with_checker_images = false;
         if let Some(tile) = tile {
             let tile = self.context.TileByIdMutable(tile);
@@ -794,7 +790,7 @@ impl<C: TileManagerRuntime> TileManagerCompletionParts<'_, '_, C> {
             .get(&tile_id)
             .expect("source CHECK(images_it != end)");
         self.context
-            .ImageController(self.image_controller)
+            .Images(self.images).controller
             .UnrefImages(images);
         self.scheduled_draw_images.remove(&tile_id);
         if was_canceled {
@@ -873,8 +869,9 @@ impl<C: TileManagerRuntime> TileManagerCompletionParts<'_, '_, C> {
                 panic!("completion generation cannot be from a future prepare")
             }
         }
-        if let Some(tile) = self.tiles.get(&completion.token.tile_id) {
-            let tile = self.context.TileById(*tile);
+        let locator = self.tiles.Get(completion.token.tile_id);
+        if let Some(tile) = locator {
+            let tile = self.context.TileById(tile);
             assert_eq!(
                 tile.raster_task().map(|task| task.task().trace_task_id()),
                 Some(completion.token.trace_task_id),
@@ -883,6 +880,7 @@ impl<C: TileManagerRuntime> TileManagerCompletionParts<'_, '_, C> {
         }
         self.OnRasterTaskCompleted(
             completion.token.tile_id,
+            locator,
             completion.resource,
             completion.was_canceled,
         );
@@ -891,7 +889,7 @@ impl<C: TileManagerRuntime> TileManagerCompletionParts<'_, '_, C> {
     // Invoked synchronously at TileTaskManager's original callback.Run point.
     pub(crate) fn ExternalDependencyCompleted(&mut self, dependent: TileTaskRef<RasterCompletion>) {
         self.context
-            .ImageController(self.image_controller)
+            .Images(self.images).controller
             .ExternalDependencyCompletedForTask(dependent);
     }
 }
@@ -899,7 +897,7 @@ impl<C: TileManagerRuntime> TileManagerCompletionParts<'_, '_, C> {
 // The owner method and iteration/split callers share exactly one source body.
 fn FreeResourcesForTile(
     tile: &mut Tile,
-    pool: &mut ResourcePool,
+    pool: &mut dyn IResourcePool,
     num_checker: &mut i32,
     pending_gpu_work_tiles: &mut HashSet<TileId>,
 ) {
@@ -924,26 +922,27 @@ impl TileManager {
         was_canceled: bool,
         context: &mut impl TileManagerRuntime,
     ) {
+        let locator = self.resident.store.Get(tile);
         self.CompletionParts(context)
-            .OnRasterTaskCompleted(tile, resource, was_canceled);
+            .OnRasterTaskCompleted(tile, locator, resource, was_canceled);
     }
     fn CompletionParts<'m, 'c, C: TileManagerRuntime>(
         &'m mut self,
         context: &'c mut C,
     ) -> TileManagerCompletionParts<'m, 'c, C> {
         TileManagerCompletionParts {
-            identity: self.store.identity_,
+            identity: self.resident.identity_,
             prepare_tiles_count: self.prepare_tiles_count_,
-            tiles: &self.store.tiles_,
+            tiles: &*self.resident.store,
             scheduled_draw_images: &mut self.scheduled_draw_images_,
-            num_checker: &mut self.store.num_of_tiles_with_checker_images_,
+            num_checker: &mut self.resident.num_of_tiles_with_checker_images_,
             completion_stats: &mut self.raster_task_completion_stats_,
-            pending_gpu_work_tiles: &mut self.store.pending_gpu_work_tiles_,
-            global_state: &self.store.global_state_,
-            image_controller: self.images.image_controller_,
-            pool: self.store.resource_pool_,
+            pending_gpu_work_tiles: &mut self.resident.pending_gpu_work_tiles_,
+            global_state: &self.resident.global_state_,
+            images: self.images,
+            pool: self.resident.resource_pool_,
             provider: self.raster_buffer_provider_,
-            client: self.store.client_,
+            client: self.resident.client_,
             context,
         }
     }
@@ -959,15 +958,15 @@ impl TileManager {
         let was_ready_to_draw = context.TileById(tile).draw_info().IsReadyToDraw();
         {
             let (tile, pool) =
-                context.TileAndPool(tile, self.store.resource_pool_.expect("source resource_pool_"));
+                context.TileAndPool(tile, self.resident.resource_pool_.expect("source resource_pool_"));
             FreeResourcesForTile(
                 tile,
                 pool,
-                &mut self.store.num_of_tiles_with_checker_images_,
-                &mut self.store.pending_gpu_work_tiles_,
+                &mut self.resident.num_of_tiles_with_checker_images_,
+                &mut self.resident.pending_gpu_work_tiles_,
             );
         }
-        context.NotifyTileStateChangedById(self.store.client_, tile, was_ready_to_draw, false);
+        context.NotifyTileStateChangedById(self.resident.client_, tile, was_ready_to_draw, false);
         context.TileById(tile).required_for_draw()
     }
     // Source: cc/tiles/tile_manager.h:348-349
@@ -1006,7 +1005,7 @@ impl TileManager {
         &mut self,
         context: &mut impl TileManagerRuntime,
     ) {
-        context.RequestImplSideInvalidationForCheckerImagedTiles(self.store.client_);
+        context.RequestImplSideInvalidationForCheckerImagedTiles(self.resident.client_);
     }
 }
 
@@ -1016,18 +1015,18 @@ impl TileManager {
     // consumer. No owned object is taken out or replaced for borrowing.
     fn CheckForCompletedTasks(&mut self, context: &mut impl TileManagerRuntime) {
         let mut parts = TileManagerCompletionParts {
-            identity: self.store.identity_,
+            identity: self.resident.identity_,
             prepare_tiles_count: self.prepare_tiles_count_,
-            tiles: &self.store.tiles_,
+            tiles: &*self.resident.store,
             scheduled_draw_images: &mut self.scheduled_draw_images_,
-            num_checker: &mut self.store.num_of_tiles_with_checker_images_,
+            num_checker: &mut self.resident.num_of_tiles_with_checker_images_,
             completion_stats: &mut self.raster_task_completion_stats_,
-            pending_gpu_work_tiles: &mut self.store.pending_gpu_work_tiles_,
-            global_state: &self.store.global_state_,
-            image_controller: self.images.image_controller_,
-            pool: self.store.resource_pool_,
+            pending_gpu_work_tiles: &mut self.resident.pending_gpu_work_tiles_,
+            global_state: &self.resident.global_state_,
+            images: self.images,
+            pool: self.resident.resource_pool_,
             provider: self.raster_buffer_provider_,
-            client: self.store.client_,
+            client: self.resident.client_,
             context,
         };
         self.tile_task_manager_
@@ -1039,7 +1038,7 @@ impl TileManager {
     // Source: cc/tiles/tile_manager.cc:421-451
     pub fn FinishTasksAndCleanUp(&mut self, context: &mut impl TileManagerRuntime) {
         if let Some(manager) = self.tile_task_manager_.as_ref() {
-            self.store.global_state_ = GlobalStateThatImpactsTilePriority::default();
+            self.resident.global_state_ = GlobalStateThatImpactsTilePriority::default();
             manager.Shutdown();
             context
                 .RasterBufferProvider(
@@ -1065,10 +1064,10 @@ impl TileManager {
         self.raster_buffer_provider_ = None;
         let can_clear_decode_policy_tracking = false;
         context
-            .CheckerImageTracker(self.images.checker_image_tracker_)
+            .Images(self.images).checker
             .ClearTracker(can_clear_decode_policy_tracking);
         context
-            .ImageController(self.images.image_controller_)
+            .Images(self.images).controller
             .SetImageDecodeCache(None);
         self.locked_image_tasks_.clear();
     }
@@ -1079,7 +1078,7 @@ impl TileManager {
     // image objects are disposed in the same native reverse-member order.
     pub fn Destroy(&mut self, context: &mut impl TileManagerRuntime) {
         assert!(!self.destroyed_, "TileManager destructor runs once");
-        context.UnregisterDumpProvider(self.store.identity_);
+        context.UnregisterDumpProvider(self.resident.identity_);
         self.FinishTasksAndCleanUp(context);
         // Source h425-474 reverse-member destruction. These are true moves of
         // owned slots during teardown, not copied state or borrow workarounds.
@@ -1087,14 +1086,14 @@ impl TileManager {
         self.task_set_finished_weak_ptr_factory_ = Arc::new(());
         self.check_pending_tile_queries_callback_ = None;
         drop(self.task_runner_for_testing_.take());
-        drop(std::mem::take(&mut self.store.active_url_));
+        drop(std::mem::take(&mut self.resident.active_url_));
         drop(std::mem::take(&mut self.locked_image_tasks_));
         drop(std::mem::take(&mut self.scheduled_draw_images_));
-        drop(std::mem::take(&mut self.store.pending_gpu_work_tiles_));
+        drop(std::mem::take(&mut self.resident.pending_gpu_work_tiles_));
         drop(self.signals_check_notifier_.take());
         drop(self.more_tiles_need_prepare_check_notifier_.take());
         drop(std::mem::take(&mut self.graph_));
-        self.images.Destroy(context);
+        context.DestroyTileImages(self.images);
         self.owner_lifetime_ = Arc::new(());
         self.destroyed_ = true;
     }
@@ -1102,7 +1101,7 @@ impl TileManager {
     // Source: cc/tiles/tile_manager.cc:582-601
     pub fn SetResources(
         &mut self,
-        image_decode_cache: Option<crate::tile_manager_services::ImageDecodeCacheId>,
+        image_decode_cache: Option<crate::tile_manager_services::ImageDecodeCache>,
         task_graph_runner: Arc<
             dyn compositor_raster::task_graph_runner::TaskGraphRunner<RasterCompletion>,
         >,
@@ -1116,7 +1115,7 @@ impl TileManager {
         self.use_gpu_rasterization_ = use_gpu_rasterization;
         self.pending_raster_queries_ = pending_raster_queries;
         context
-            .ImageController(self.images.image_controller_)
+            .Images(self.images).controller
             .SetImageDecodeCache(image_decode_cache);
         // The source bound ExternalDependencyCompletedForNonRasterTask is
         // TileManagerCompletionParts::ExternalDependencyCompleted, not stored
@@ -1136,7 +1135,7 @@ impl TileManager {
             context.TraceScope("TileManager::DidFinishRunningTileTasksRequiredForActivation");
         context.TraceInstantOnTrack(
             "ScheduledTasksState",
-            GetTracingTrack(self.store.identity_),
+            GetTracingTrack(self.resident.identity_),
             || Some(self.ScheduledTasksStateAsValue()),
         );
         assert!(self.tile_task_manager_.is_some());
@@ -1155,7 +1154,7 @@ impl TileManager {
         let _trace = context.TraceScope("TileManager::DidFinishRunningTileTasksRequiredForDraw");
         context.TraceInstantOnTrack(
             "ScheduledTasksState",
-            GetTracingTrack(self.store.identity_),
+            GetTracingTrack(self.resident.identity_),
             || Some(self.ScheduledTasksStateAsValue()),
         );
         assert!(self.tile_task_manager_.is_some());
@@ -1174,8 +1173,8 @@ impl TileManager {
         context: &mut impl TileManagerRuntime,
     ) {
         let _trace = context.TraceScope("TileManager::DidFinishRunningAllTileTasks");
-        context.TraceEndOnTrack(GetTracingTrack(self.store.identity_));
-        debug_assert!(self.store.resource_pool_.is_some());
+        context.TraceEndOnTrack(GetTracingTrack(self.resident.identity_));
+        debug_assert!(self.resident.resource_pool_.is_some());
         debug_assert!(self.tile_task_manager_.is_some());
         if !start_time.is_null() {
             context.HistogramDuration(
@@ -1190,7 +1189,7 @@ impl TileManager {
         self.has_pending_queries_ = has_pending_queries;
         if self.all_tiles_that_need_to_be_rasterized_are_scheduled_
             && !context
-                .ResourcePool(self.store.resource_pool_.unwrap())
+                .ResourcePool(self.resident.resource_pool_.unwrap())
                 .ResourceUsageTooHigh()
         {
             assert!(self.tile_task_manager_.is_some());
@@ -1214,7 +1213,7 @@ impl TileManager {
         context: &mut impl TileManagerRuntime,
     ) -> bool {
         let mut raster_priority_queue =
-            context.BuildRasterQueue(self.store.client_, self.store.global_state_.tree_priority, kind);
+            context.BuildRasterQueue(self.resident.client_, self.resident.global_state_.tree_priority, kind);
         while !raster_priority_queue.IsEmpty() {
             let prioritized_tile = raster_priority_queue.Top();
             if !prioritized_tile
@@ -1230,7 +1229,7 @@ impl TileManager {
         #[cfg(debug_assertions)]
         {
             let mut all_queue =
-                context.BuildRasterQueue(self.store.client_, self.store.global_state_.tree_priority, kind);
+                context.BuildRasterQueue(self.resident.client_, self.resident.global_state_.tree_priority, kind);
             while !all_queue.IsEmpty() {
                 let tile = all_queue
                     .Top()
@@ -1284,7 +1283,7 @@ impl TileManager {
         }
         let lifetime = Arc::new(());
         let callback = context.OnceCommand(
-            self.store.identity_,
+            self.resident.identity_,
             Arc::downgrade(&lifetime),
             TileManagerCommand::CheckRasterFinishedQueries,
         );
@@ -1324,10 +1323,10 @@ impl TileManager {
             && self.signals_.activate_gpu_work_completed
             && !self.signals_.did_notify_ready_to_activate
         {
-            if context.HasPendingTree(self.store.client_) && self.IsReadyToActivate(context) {
+            if context.HasPendingTree(self.resident.client_) && self.IsReadyToActivate(context) {
                 let _trace = context.TraceScope("TileManager::IssueSignals - ready to activate");
                 self.signals_.did_notify_ready_to_activate = true;
-                context.NotifyReadyToActivate(self.store.client_);
+                context.NotifyReadyToActivate(self.resident.client_);
             }
         }
         if self.signals_.draw_tile_tasks_completed
@@ -1338,7 +1337,7 @@ impl TileManager {
             {
                 let _trace = context.TraceScope("TileManager::IssueSignals - ready to draw");
                 self.signals_.did_notify_ready_to_draw = true;
-                context.NotifyReadyToDraw(self.store.client_);
+                context.NotifyReadyToDraw(self.resident.client_);
             }
         }
         if self.signals_.all_tile_tasks_completed
@@ -1351,20 +1350,20 @@ impl TileManager {
                     self.ScheduleCheckRasterFinishedQueries(context);
                 }
                 self.signals_.did_notify_all_tile_tasks_completed = true;
-                context.NotifyAllTileTasksCompleted(self.store.client_);
+                context.NotifyAllTileTasksCompleted(self.resident.client_);
             }
         }
         let notify_ready_to_activate_pending =
-            context.HasPendingTree(self.store.client_) && !self.signals_.did_notify_ready_to_activate;
+            context.HasPendingTree(self.resident.client_) && !self.signals_.did_notify_ready_to_activate;
         let notify_ready_to_draw_pending = self.tile_manager_settings_.needs_notify_ready_to_draw
             && !self.signals_.did_notify_ready_to_draw;
         if self.signals_.did_notify_all_tile_tasks_completed {
             context
-                .CheckerImageTracker(self.images.checker_image_tracker_)
+                .Images(self.images).checker
                 .SetMaxDecodePriorityAllowed(crate::tile_manager_services::DecodeType::kPreDecode);
         } else if !notify_ready_to_activate_pending && !notify_ready_to_draw_pending {
             context
-                .CheckerImageTracker(self.images.checker_image_tracker_)
+                .Images(self.images).checker
                 .SetMaxDecodePriorityAllowed(crate::tile_manager_services::DecodeType::kRaster);
         }
     }
@@ -1376,12 +1375,12 @@ impl TileManager {
                 vec![
                     crate::tile_manager_services::TileManagerTraceArgument::Unsigned(
                         "pending_gpu_work_tiles",
-                        self.store.pending_gpu_work_tiles_.len() as u64,
+                        self.resident.pending_gpu_work_tiles_.len() as u64,
                     ),
                     crate::tile_manager_services::TileManagerTraceArgument::String(
                         "tree_priority",
                         crate::TreePriorityToString(
-                            self.store.global_state_.tree_priority,
+                            self.resident.global_state_.tree_priority,
                         ),
                     ),
                 ]
@@ -1392,14 +1391,14 @@ impl TileManager {
         let mut required_for_activation = Vec::new();
         let mut required_for_draw = Vec::new();
         let provider = self.raster_buffer_provider_;
-        self.store.pending_gpu_work_tiles_.retain(|tile| {
+        self.resident.pending_gpu_work_tiles_.retain(|tile| {
             debug_assert!(context.TileById(*tile).draw_info().has_resource());
-            if self.store.pending_tile_requirements_dirty_ {
+            if self.resident.pending_tile_requirements_dirty_ {
                 context
                     .TilingById(tile.tiling)
                     .UpdateRequiredStatesOnTile(*tile, context);
             }
-            if self.store.global_state_.tree_priority
+            if self.resident.global_state_.tree_priority
                 != crate::TreePriority::SMOOTHNESS_TAKES_PRIORITY
                 || context.IsResourceReadyToDrawForTile(
                     provider.expect("source raster_buffer_provider_"),
@@ -1410,7 +1409,7 @@ impl TileManager {
                     .TileByIdMutable(*tile)
                     .draw_info_mut()
                     .set_resource_ready_for_draw();
-                context.NotifyTileStateChangedById(self.store.client_, *tile, true, true);
+                context.NotifyTileStateChangedById(self.resident.client_, *tile, true, true);
                 return false;
             }
             if context.TileById(*tile).required_for_activation() {
@@ -1425,7 +1424,7 @@ impl TileManager {
             self.pending_required_for_activation_callback_id_ = 0;
         } else {
             let callback = context.OnceCommand(
-                self.store.identity_,
+                self.resident.identity_,
                 Arc::downgrade(&self.ready_to_draw_callback_weak_ptr_factory_),
                 TileManagerCommand::CheckPendingGpuWorkAndIssueSignals,
             );
@@ -1441,7 +1440,7 @@ impl TileManager {
             self.pending_required_for_draw_callback_id_ = 0;
         } else {
             let callback = context.OnceCommand(
-                self.store.identity_,
+                self.resident.identity_,
                 Arc::downgrade(&self.ready_to_draw_callback_weak_ptr_factory_),
                 TileManagerCommand::CheckPendingGpuWorkAndIssueSignals,
             );
@@ -1455,7 +1454,7 @@ impl TileManager {
         self.signals_.activate_gpu_work_completed =
             self.pending_required_for_activation_callback_id_ == 0;
         self.signals_.draw_gpu_work_completed = self.pending_required_for_draw_callback_id_ == 0;
-        self.store.pending_tile_requirements_dirty_ = false;
+        self.resident.pending_tile_requirements_dirty_ = false;
         self.IssueSignals(context);
     }
     // Source: cc/tiles/tile_manager.h:376
@@ -1479,7 +1478,7 @@ impl TileManager {
         self.CheckPendingGpuWorkAndIssueSignals(context);
         let is_ready_to_draw = self.IsReadyToDraw(context);
         if is_ready_to_draw {
-            context.SetIsLikelyToRequireADraw(self.store.client_, false);
+            context.SetIsLikelyToRequireADraw(self.resident.client_, false);
         }
         context.TraceInstant("TileManager::PrepareToDrawFinished", || {
             Some(RasterTaskCompletionStatsAsValue(
@@ -1520,7 +1519,7 @@ impl TileManager {
                 line: 463,
             },
             context.OnceCommand(
-                self.store.identity_,
+                self.resident.identity_,
                 Arc::downgrade(&self.ready_to_draw_callback_weak_ptr_factory_),
                 TileManagerCommand::ReduceTileMemoryWhenIdle,
             ),
@@ -1548,7 +1547,7 @@ impl TileManager {
                 line: 482,
             },
             context.OnceCommand(
-                self.store.identity_,
+                self.resident.identity_,
                 Arc::downgrade(&self.ready_to_draw_callback_weak_ptr_factory_),
                 TileManagerCommand::TrimPrepaintTiles,
             ),
@@ -1565,7 +1564,7 @@ impl TileManager {
             return;
         }
         let limit = MemoryUsage::new(0, 0);
-        let pool = context.ResourcePool(self.store.resource_pool_.expect("source resource_pool_"));
+        let pool = context.ResourcePool(self.resident.resource_pool_.expect("source resource_pool_"));
         let mut usage = MemoryUsage::new(pool.memory_usage_bytes(), pool.resource_count());
         const kVisiblePriority: TilePriority =
             TilePriority::new(TileResolution::HIGH_RESOLUTION, PriorityBin::NOW, 0.0);
@@ -1579,15 +1578,15 @@ impl TileManager {
             context,
         );
         if freed_required_for_draw_tile {
-            context.SetNeedsRedraw(self.store.client_, false, true);
+            context.SetNeedsRedraw(self.resident.client_, false, true);
         }
     }
     // Source: cc/tiles/tile_manager.h:313
     // Source: cc/tiles/tile_manager.cc:520-580
     fn TrimPrepaintTiles(&mut self, context: &mut impl TileManagerRuntime) {
         self.has_pending_tile_trimming_task_ = false;
-        let memory_limit_policy = self.store.global_state_.memory_limit_policy;
-        let queue = context.BuildEvictionQueue(self.store.client_);
+        let memory_limit_policy = self.resident.global_state_.memory_limit_policy;
+        let queue = context.BuildEvictionQueue(self.resident.client_);
         let mut adapter = PrepaintTrimWork {
             manager: self,
             context,
@@ -1598,7 +1597,7 @@ impl TileManager {
         drop(adapter);
         drop(queue);
         if outcome.freed_required_for_draw_tile {
-            context.SetNeedsRedraw(self.store.client_, false, true);
+            context.SetNeedsRedraw(self.resident.client_, false, true);
         }
         if outcome.retry_for_deferred_tiles {
             self.ScheduleTrimPrepaintTiles(context);
@@ -1619,7 +1618,7 @@ impl TileManager {
                 break;
             }
             if eviction_priority_queue.is_none() {
-                eviction_priority_queue = Some(context.BuildEvictionQueue(self.store.client_));
+                eviction_priority_queue = Some(context.BuildEvictionQueue(self.resident.client_));
             }
             let queue = eviction_priority_queue.as_mut().unwrap();
             if queue.IsEmpty() {
@@ -1649,7 +1648,7 @@ impl TileManager {
                 break;
             }
             if eviction_priority_queue.is_none() {
-                eviction_priority_queue = Some(context.BuildEvictionQueue(self.store.client_));
+                eviction_priority_queue = Some(context.BuildEvictionQueue(self.resident.client_));
             }
             let queue = eviction_priority_queue.as_mut().unwrap();
             if queue.IsEmpty() {
@@ -1688,12 +1687,12 @@ impl TileManager {
                 continue;
             }
             context.TileByIdMutable(tile).draw_info_mut().set_oom();
-            context.NotifyTileStateChangedById(self.store.client_, tile, true, false);
+            context.NotifyTileStateChangedById(self.resident.client_, tile, true, false);
             tiles_required_for_draw |= context.TileById(tile).required_for_draw();
             queue.Pop(context);
         }
         if tiles_required_for_draw {
-            context.SetNeedsRedraw(self.store.client_, false, true);
+            context.SetNeedsRedraw(self.resident.client_, false, true);
         }
     }
 }
@@ -1719,8 +1718,8 @@ impl TileManager {
     // Source: cc/tiles/tile_manager.cc:1176-1188
     fn FreeResourcesForOccludedTiles(&mut self, context: &mut impl TileManagerRuntime) {
         context.WithTilesWithResourceIterator(
-            self.store.client_,
-            self.store.resource_pool_.expect("source resource_pool_"),
+            self.resident.client_,
+            self.resident.resource_pool_.expect("source resource_pool_"),
             |mut parts| {
                 let _ =
                     parts
@@ -1730,8 +1729,8 @@ impl TileManager {
                                 FreeResourcesForTile(
                                     tile,
                                     parts.pool,
-                                    &mut self.store.num_of_tiles_with_checker_images_,
-                                    &mut self.store.pending_gpu_work_tiles_,
+                                    &mut self.resident.num_of_tiles_with_checker_images_,
+                                    &mut self.resident.pending_gpu_work_tiles_,
                                 );
                                 // Source GetCurrent again denotes this same live Tile
                                 // after its resource release; the borrow never escapes.
@@ -1746,7 +1745,7 @@ impl TileManager {
     // Source: cc/tiles/tile_manager.cc:1217-1248
     fn PartitionImagesForCheckering(
         client: TileManagerClientId,
-        checker: CheckerImageTrackerId,
+        checker: TileImages,
         prioritized_tile: &crate::prioritized_tile::PrioritizedTile,
         target_color_params: &crate::tile_types::TargetColorParams,
         sync_decoded_images: &mut Vec<crate::tile_types::DrawImage>,
@@ -1814,8 +1813,8 @@ impl TileManager {
             source_tiling,
             tile_id,
             enclosing_rect,
-            self.store.client_,
-            self.images.checker_image_tracker_,
+            self.resident.client_,
+            self.images,
         );
         let tree = parts.tile_tiling.tree();
         for original_draw_image in parts.images {
@@ -2067,7 +2066,7 @@ impl TileManager {
             .expect("source non-null source_tiling")
             .identity();
         let msaa_sample_count = context.GetMSAASampleCountForRaster(
-            self.store.client_,
+            self.resident.client_,
             prioritized_tile
                 .raster_source(context)
                 .as_ref()
@@ -2076,7 +2075,7 @@ impl TileManager {
                 .as_deref()
                 .expect("source CHECK(display_list_)"),
         );
-        let mut format = context.GetTileFormat(self.store.client_);
+        let mut format = context.GetTileFormat(self.resident.client_);
         if crate::tile_types::IsHDR(target_color_params.color_space())
             && GetContentColorUsageForPrioritizedTile(prioritized_tile, context)
                 == crate::tile_types::HdrContentColorUsage()
@@ -2094,7 +2093,7 @@ impl TileManager {
             let (tile, source, pool) = context.TileRasterSourceAndPool(
                 tile,
                 source_tiling,
-                self.store.resource_pool_.expect("source resource_pool_"),
+                self.resident.resource_pool_.expect("source resource_pool_"),
             );
             let debug_name = source.debug_name();
             resource = pool.TryAcquireResourceForPartialRaster(
@@ -2115,7 +2114,7 @@ impl TileManager {
             let (tile, source, pool) = context.TileRasterSourceAndPool(
                 tile,
                 source_tiling,
-                self.store.resource_pool_.expect("source resource_pool_"),
+                self.resident.resource_pool_.expect("source resource_pool_"),
             );
             let debug_name = source.debug_name();
             resource = pool.AcquireResource(
@@ -2139,8 +2138,8 @@ impl TileManager {
         let mut checkered_images = Vec::new();
         let mut image_id_to_current_frame_index = Arc::new(AnimatedImageFrameIndexMap::new());
         Self::PartitionImagesForCheckering(
-            self.store.client_,
-            self.images.checker_image_tracker_,
+            self.resident.client_,
+            self.images,
             prioritized_tile,
             target_color_params,
             sync_decoded_images,
@@ -2162,7 +2161,7 @@ impl TileManager {
         };
         let mut has_at_raster_images = false;
         context
-            .ImageController(self.images.image_controller_)
+            .Images(self.images).controller
             .ConvertImagesToTasks(
                 sync_decoded_images,
                 &mut decode_tasks,
@@ -2170,14 +2169,14 @@ impl TileManager {
                 tracing_info,
             );
         context
-            .DecodedImageTracker(self.images.decoded_image_tracker_)
+            .Images(self.images).decoded
             .OnImagesUsedInDraw(sync_decoded_images);
         let has_checker_images = !checkered_images.is_empty();
         context
             .TileByIdMutable(tile)
             .set_raster_task_scheduled_with_checker_images(has_checker_images);
         if has_checker_images {
-            self.store.num_of_tiles_with_checker_images_ += 1;
+            self.resident.num_of_tiles_with_checker_images_ += 1;
         }
         if has_at_raster_images && context.TileById(tile).is_prepaint() {
             work_to_schedule
@@ -2205,7 +2204,7 @@ impl TileManager {
         let raster_buffer = context.AcquireRasterBufferForResource(
             self.raster_buffer_provider_
                 .expect("source raster_buffer_provider_"),
-            self.store.resource_pool_.expect("source resource_pool_"),
+            self.resident.resource_pool_.expect("source resource_pool_"),
             &resource,
             resource_content_id,
             invalidated_id,
@@ -2218,7 +2217,7 @@ impl TileManager {
         if self.use_gpu_rasterization_ {
             settings.use_gpu_raster_mode = true;
         }
-        let cache = context.ImageController(self.images.image_controller_).cache();
+        let cache = context.Images(self.images).controller.cache();
         let image_provider =
             context.CreatePlaybackImageProvider(cache, target_color_params, settings);
         // This is the source's deliberate immutable worklet-record copy for
@@ -2244,7 +2243,7 @@ impl TileManager {
         let dispatching_image_provider =
             DispatchingImageProvider::new(image_provider, paint_worklet_image_provider);
         Some(Arc::new(RasterTaskImpl::new(
-            self.store.identity_,
+            self.resident.identity_,
             context.TileById(tile),
             resource,
             raster_source,
@@ -2256,7 +2255,7 @@ impl TileManager {
             &mut decode_tasks,
             self.use_gpu_rasterization_,
             dispatching_image_provider,
-            self.store.active_url_.clone(),
+            self.resident.active_url_.clone(),
             raster_inducing_scroll_offsets,
             self.raster_diagnostics_.clone(),
         )))
@@ -2273,7 +2272,7 @@ impl TileManager {
         Arc::new(TaskSetFinishedTaskImpl::new(
             self.task_runner_.clone(),
             context.OnceCommand(
-                self.store.identity_,
+                self.resident.identity_,
                 Arc::downgrade(&self.task_set_finished_weak_ptr_factory_),
                 callback,
             ),
@@ -2304,7 +2303,7 @@ impl TileManager {
         });
         debug_assert!(self.did_check_for_completed_tasks_since_last_schedule_tasks_);
         if !self.has_scheduled_tile_tasks_ {
-            context.TraceBeginOnTrack("ScheduledTasks", GetTracingTrack(self.store.identity_));
+            context.TraceBeginOnTrack("ScheduledTasks", GetTracingTrack(self.resident.identity_));
         }
         self.task_set_finished_weak_ptr_factory_ = Arc::new(());
         self.has_scheduled_tile_tasks_ = true;
@@ -2317,7 +2316,7 @@ impl TileManager {
             context,
         );
         let all_done_cb = context.AllTilesDoneCommand(
-            self.store.identity_,
+            self.resident.identity_,
             Arc::downgrade(&self.task_set_finished_weak_ptr_factory_),
             start_time,
         );
@@ -2372,12 +2371,12 @@ impl TileManager {
             let content_color_usage =
                 GetContentColorUsageForPrioritizedTile(prioritized_tile, context);
             let target_color_params =
-                context.GetTargetColorParams(self.store.client_, content_color_usage);
+                context.GetTargetColorParams(self.resident.client_, content_color_usage);
             let mut sync_decoded_images = Vec::new();
             let mut checkered_images = Vec::new();
             Self::PartitionImagesForCheckering(
-                self.store.client_,
-                self.images.checker_image_tracker_,
+                self.resident.client_,
+                self.images,
                 prioritized_tile,
                 &target_color_params,
                 &mut sync_decoded_images,
@@ -2402,10 +2401,10 @@ impl TileManager {
             priority_bin: PriorityBin::SOON,
         };
         let mut new_locked_image_tasks = context
-            .ImageController(self.images.image_controller_)
+            .Images(self.images).controller
             .SetPredecodeImages(&new_locked_images, tracing_info);
         context
-            .DecodedImageTracker(self.images.decoded_image_tracker_)
+            .Images(self.images).decoded
             .OnImagesUsedInDraw(&new_locked_images);
         work_to_schedule.extra_prepaint_images.clear();
         let decode_batch = tasks.ScheduleDecodeTasks(TileDecodeTasks {
@@ -2417,10 +2416,10 @@ impl TileManager {
         completion_counts.all += decode_batch.inserted_tasks;
         std::mem::swap(&mut self.locked_image_tasks_, &mut new_locked_image_tasks);
         context
-            .ResourcePoolMutable(self.store.resource_pool_.expect("source resource_pool_"))
+            .ResourcePoolMutable(self.resident.resource_pool_.expect("source resource_pool_"))
             .ReduceResourceUsage();
         context
-            .ImageController(self.images.image_controller_)
+            .Images(self.images).controller
             .ReduceMemoryUsage();
         FinalizeCompletionGraph(
             &mut self.graph_,
@@ -2432,13 +2431,13 @@ impl TileManager {
             .expect("source tile_task_manager_")
             .ScheduleTasks(&mut self.graph_);
         context
-            .CheckerImageTracker(self.images.checker_image_tracker_)
+            .Images(self.images).checker
             .ScheduleImageDecodeQueue(work_to_schedule.checker_image_decode_queue);
         self.graph_.Reset();
         self.did_check_for_completed_tasks_since_last_schedule_tasks_ = false;
         context.TraceInstantOnTrack(
             "ScheduledTasksState",
-            GetTracingTrack(self.store.identity_),
+            GetTracingTrack(self.resident.identity_),
             || Some(self.ScheduledTasksStateAsValue()),
         );
         // Native old locked-image tasks remain owned until after scheduling.
@@ -2454,33 +2453,33 @@ impl TileManager {
         assign: impl FnOnce(&mut TileAssignmentWork<'_, C>, TileAssignmentConfig) -> TileAssignmentOutcome,
     ) -> PrioritizedWorkToSchedule {
         context.TraceBeginDefault("TileManager::AssignGpuMemoryToTiles");
-        debug_assert!(self.store.resource_pool_.is_some());
+        debug_assert!(self.resident.resource_pool_.is_some());
         debug_assert!(self.tile_task_manager_.is_some());
 
         let hard_memory_limit = MemoryUsage::new(
-            self.store.global_state_.hard_memory_limit_in_bytes,
-            self.store.global_state_.num_resources_limit,
+            self.resident.global_state_.hard_memory_limit_in_bytes,
+            self.resident.global_state_.num_resources_limit,
         );
         let soft_memory_limit = MemoryUsage::new(
-            self.store.global_state_.soft_memory_limit_in_bytes,
-            self.store.global_state_.num_resources_limit,
+            self.resident.global_state_.soft_memory_limit_in_bytes,
+            self.resident.global_state_.num_resources_limit,
         );
         let initial_memory_usage = {
-            let pool = context.ResourcePool(self.store.resource_pool_.unwrap());
+            let pool = context.ResourcePool(self.resident.resource_pool_.unwrap());
             MemoryUsage::new(pool.memory_usage_bytes(), pool.resource_count())
         };
         let raster_priority_queue = context.BuildRasterQueue(
-            self.store.client_,
-            self.store.global_state_.tree_priority,
+            self.resident.client_,
+            self.resident.global_state_.tree_priority,
             crate::raster_tile_priority_queue::Type::ALL,
         );
         let config = TileAssignmentConfig {
-            memory_limit_policy: self.store.global_state_.memory_limit_policy,
+            memory_limit_policy: self.resident.global_state_.memory_limit_policy,
             hard_memory_limit,
             soft_memory_limit,
             initial_memory_usage,
             raster_task_limit: self.scheduled_raster_task_limit_,
-            has_checker_imaged_tiles: self.store.num_of_tiles_with_checker_images_ > 0,
+            has_checker_imaged_tiles: self.resident.num_of_tiles_with_checker_images_ > 0,
         };
         let mut adapter = TileAssignmentWork {
             manager: self,
@@ -2500,7 +2499,7 @@ impl TileManager {
 
         self.all_tiles_that_need_to_be_rasterized_are_scheduled_ =
             outcome.all_tiles_scheduled;
-        self.store.did_oom_on_last_assign_ = !outcome.had_enough_memory_for_needed_tiles;
+        self.resident.did_oom_on_last_assign_ = !outcome.had_enough_memory_for_needed_tiles;
         if context.ShouldRecordSubsampledMetric(self.metrics_sampling_rate_) {
             if !self.running_on_renderer_process_ {
                 context.HistogramBoolean(
@@ -2513,7 +2512,7 @@ impl TileManager {
                         outcome.final_memory_usage.memory_bytes() / (1024 * 1024),
                     );
                 }
-                if self.store.did_oom_on_last_assign_ {
+                if self.resident.did_oom_on_last_assign_ {
                     context.HistogramMemoryMB(
                         "Compositing.TileManager.LimitWhenNotEnoughMemory.Browser",
                         hard_memory_limit.memory_bytes() / (1024 * 1024),
@@ -2530,7 +2529,7 @@ impl TileManager {
                         outcome.final_memory_usage.memory_bytes() / (1024 * 1024),
                     );
                 }
-                if self.store.did_oom_on_last_assign_ {
+                if self.resident.did_oom_on_last_assign_ {
                     context.HistogramMemoryMB(
                         "Compositing.TileManager.LimitWhenNotEnoughMemory.Renderer",
                         hard_memory_limit.memory_bytes() / (1024 * 1024),
@@ -2538,12 +2537,12 @@ impl TileManager {
                 }
             }
         }
-        self.store.memory_stats_from_last_assign_.total_budget_in_bytes =
-            self.store.global_state_.hard_memory_limit_in_bytes;
-        self.store.memory_stats_from_last_assign_.total_bytes_used =
+        self.resident.memory_stats_from_last_assign_.total_budget_in_bytes =
+            self.resident.global_state_.hard_memory_limit_in_bytes;
+        self.resident.memory_stats_from_last_assign_.total_bytes_used =
             outcome.final_memory_usage.memory_bytes();
-        debug_assert!(self.store.memory_stats_from_last_assign_.total_bytes_used >= 0);
-        self.store.memory_stats_from_last_assign_.had_enough_memory =
+        debug_assert!(self.resident.memory_stats_from_last_assign_.total_bytes_used >= 0);
+        self.resident.memory_stats_from_last_assign_.had_enough_memory =
             outcome.had_enough_memory_for_needed_tiles;
 
         context.TraceEndWithState(|| {
@@ -2559,7 +2558,7 @@ impl TileManager {
             trace_args
         });
         context
-            .ImageController(self.images.image_controller_)
+            .Images(self.images).controller
             .RecordCacheStats();
 
         // Native queue owners stay alive through the final metrics/cache calls.
@@ -2579,11 +2578,11 @@ impl TileManager {
         let likely_draw = work.tiles_to_raster.first().is_some_and(|tile| {
             context.TileById(tile.tile_id().expect("source non-null tile")).required_for_draw()
         });
-        context.SetIsLikelyToRequireADraw(self.store.client_, likely_draw);
+        context.SetIsLikelyToRequireADraw(self.resident.client_, likely_draw);
         let redraw = work.required_for_draw_tile_state_changed;
         self.ScheduleTasks(tasks, work, context);
         if redraw {
-            context.SetNeedsRedraw(self.store.client_, false, true);
+            context.SetNeedsRedraw(self.resident.client_, false, true);
         }
     }
 
@@ -2614,14 +2613,14 @@ impl TileManager {
             return false;
         }
         self.signals_ = Signals::default();
-        if self.store.global_state_.viewport_size != state.viewport_size {
+        if self.resident.global_state_.viewport_size != state.viewport_size {
             context
-                .ResourcePoolMutable(self.store.resource_pool_.expect("source resource_pool_"))
-                .NotifyOfViewportSizeChange(self.store.global_state_.viewport_size, state.viewport_size);
+                .ResourcePoolMutable(self.resident.resource_pool_.expect("source resource_pool_"))
+                .NotifyOfViewportSizeChange(self.resident.global_state_.viewport_size, state.viewport_size);
         }
-        self.store.global_state_ = state.clone();
+        self.resident.global_state_ = state.clone();
         context
-            .CheckerImageTracker(self.images.checker_image_tracker_)
+            .Images(self.images).checker
             .SetNoDecodesAllowed();
         if !self.did_check_for_completed_tasks_since_last_schedule_tasks_ {
             self.CheckForCompletedTasks(context);
@@ -2652,15 +2651,15 @@ impl TileManager {
             return;
         }
         // A drained refill signals completion directly, without another graph.
-        context.SetIsLikelyToRequireADraw(self.store.client_, false);
+        context.SetIsLikelyToRequireADraw(self.resident.client_, false);
         if work.required_for_draw_tile_state_changed {
-            context.SetNeedsRedraw(self.store.client_, false, true);
+            context.SetNeedsRedraw(self.resident.client_, false, true);
         }
-        if self.store.global_state_.tree_priority
+        if self.resident.global_state_.tree_priority
             != crate::TreePriority::SMOOTHNESS_TAKES_PRIORITY
         {
             context
-                .ImageController(self.images.image_controller_)
+                .Images(self.images).controller
                 .SetPredecodeImages(
                     &[],
                     ImageTracingInfo {
@@ -2671,10 +2670,10 @@ impl TileManager {
             self.locked_image_tasks_.clear();
         }
         context
-            .ResourcePoolMutable(self.store.resource_pool_.expect("source resource_pool_"))
+            .ResourcePoolMutable(self.resident.resource_pool_.expect("source resource_pool_"))
             .ReduceResourceUsage();
         context
-            .ImageController(self.images.image_controller_)
+            .Images(self.images).controller
             .ReduceMemoryUsage();
         assert!(self.tile_task_manager_.is_some());
         self.signals_.activate_tile_tasks_completed = true;
@@ -2685,10 +2684,10 @@ impl TileManager {
             .expect("source live notifier")
             .Schedule();
         match DecideNoRasterWorkAction(
-            self.store.global_state_.tree_priority,
-            self.store.global_state_.memory_limit_policy,
+            self.resident.global_state_.tree_priority,
+            self.resident.global_state_.memory_limit_policy,
             context.FeatureEnabled(TileManagerFeature::TileOOMFreezeMitigation),
-            self.store.did_oom_on_last_assign_,
+            self.resident.did_oom_on_last_assign_,
             self.all_tiles_that_need_to_be_rasterized_are_scheduled_,
         ) {
             NoRasterWorkAction::WaitForRequiredTiles {
@@ -2705,14 +2704,14 @@ impl TileManager {
             NoRasterWorkAction::MarkRequiredTilesOutOfMemory => {}
         }
         let required_for_activation = context.BuildRasterQueue(
-            self.store.client_,
-            self.store.global_state_.tree_priority,
+            self.resident.client_,
+            self.resident.global_state_.tree_priority,
             crate::raster_tile_priority_queue::Type::REQUIRED_FOR_ACTIVATION,
         );
         self.MarkTilesOutOfMemory(required_for_activation, context);
         let required_for_draw = context.BuildRasterQueue(
-            self.store.client_,
-            self.store.global_state_.tree_priority,
+            self.resident.client_,
+            self.resident.global_state_.tree_priority,
             crate::raster_tile_priority_queue::Type::REQUIRED_FOR_DRAW,
         );
         self.MarkTilesOutOfMemory(required_for_draw, context);
@@ -2760,15 +2759,15 @@ impl TileManager {
         use crate::TreePriorityToString;
         state.SetString(
             "tree_priority",
-            TreePriorityToString(self.store.global_state_.tree_priority),
+            TreePriorityToString(self.resident.global_state_.tree_priority),
         );
         state.SetInteger(
             "soft_memory_limit",
-            self.store.global_state_.soft_memory_limit_in_bytes as i32,
+            self.resident.global_state_.soft_memory_limit_in_bytes as i32,
         );
         state.SetInteger(
             "hard_memory_limit",
-            self.store.global_state_.hard_memory_limit_in_bytes as i32,
+            self.resident.global_state_.hard_memory_limit_in_bytes as i32,
         );
         state.SetInteger(
             "pending_required_for_activation_callback_id",
@@ -2777,13 +2776,13 @@ impl TileManager {
         state.SetInteger(
             "current_memory_usage",
             context
-                .ResourcePool(self.store.resource_pool_.expect("source resource_pool_"))
+                .ResourcePool(self.resident.resource_pool_.expect("source resource_pool_"))
                 .memory_usage_bytes() as i32,
         );
         state.SetInteger(
             "current_resource_usage",
             context
-                .ResourcePool(self.store.resource_pool_.unwrap())
+                .ResourcePool(self.resident.resource_pool_.unwrap())
                 .resource_count() as i32,
         );
         let tile_as_value = |prioritized_tile: &crate::prioritized_tile::PrioritizedTile,
@@ -2798,8 +2797,8 @@ impl TileManager {
         // The source lambda's body is in the same canonical helper below solely
         // to name the generic trace/context types; no state is materialized.
         let mut raster_priority_queue = context.BuildRasterQueue(
-            self.store.client_,
-            self.store.global_state_.tree_priority,
+            self.resident.client_,
+            self.resident.global_state_.tree_priority,
             crate::raster_tile_priority_queue::Type::ALL,
         );
         state.BeginArray("raster_tiles");
@@ -2811,8 +2810,8 @@ impl TileManager {
         }
         state.EndArray();
         let mut required_priority_queue = context.BuildRasterQueue(
-            self.store.client_,
-            self.store.global_state_.tree_priority,
+            self.resident.client_,
+            self.resident.global_state_.tree_priority,
             crate::raster_tile_priority_queue::Type::REQUIRED_FOR_ACTIVATION,
         );
         state.BeginArray("activation_tiles");
@@ -2832,16 +2831,16 @@ impl TileManager {
         context: &mut impl TileManagerRuntime,
     ) {
         for tile in tiles {
-            let format = context.GetTileFormat(self.store.client_);
-            let params = context.GetTargetColorParams(self.store.client_, crate::tile_types::SrgbContentColorUsage());
+            let format = context.GetTileFormat(self.resident.client_);
+            let params = context.GetTargetColorParams(self.resident.client_, crate::tile_types::SrgbContentColorUsage());
             let size = context.TileById(*tile).desired_texture_size();
             let resource = context
-                .ResourcePoolMutable(self.store.resource_pool_.expect("source resource_pool_"))
+                .ResourcePoolMutable(self.resident.resource_pool_.expect("source resource_pool_"))
                 .AcquireResource(&size, format, params.color_space(), "");
             context.AcquireRasterBufferForResource(
                 self.raster_buffer_provider_
                     .expect("source raster_buffer_provider_"),
-                self.store.resource_pool_.expect("source resource_pool_"),
+                self.resident.resource_pool_.expect("source resource_pool_"),
                 &resource,
                 0,
                 0,
@@ -2853,7 +2852,7 @@ impl TileManager {
                 }
             });
             let exported = context
-                .ResourcePoolMutable(self.store.resource_pool_.unwrap())
+                .ResourcePoolMutable(self.resident.resource_pool_.unwrap())
                 .PrepareForExport(&resource, crate::tile_types::TestResourceSource());
             debug_assert!(exported);
             let draw_info = context.TileByIdMutable(*tile).draw_info_mut();
@@ -2870,12 +2869,12 @@ impl TileManager {
     ) {
         for tile in tiles {
             let (tile, pool) =
-                context.TileAndPool(*tile, self.store.resource_pool_.expect("source resource_pool_"));
+                context.TileAndPool(*tile, self.resident.resource_pool_.expect("source resource_pool_"));
             FreeResourcesForTile(
                 tile,
                 pool,
-                &mut self.store.num_of_tiles_with_checker_images_,
-                &mut self.store.pending_gpu_work_tiles_,
+                &mut self.resident.num_of_tiles_with_checker_images_,
+                &mut self.resident.pending_gpu_work_tiles_,
             );
         }
     }
@@ -2924,7 +2923,7 @@ impl TileManager {
         command: TileManagerCommand,
         context: &mut impl TileManagerRuntime,
     ) -> TileEventResult {
-        if owner != self.store.identity_ || lifetime.strong_count() == 0 || self.destroyed_ {
+        if owner != self.resident.identity_ || lifetime.strong_count() == 0 || self.destroyed_ {
             return TileEventResult::Done;
         }
         let expected = match command {
@@ -2981,7 +2980,7 @@ impl TileManager {
         has_pending_queries: bool,
         context: &mut impl TileManagerRuntime,
     ) {
-        if owner != self.store.identity_
+        if owner != self.resident.identity_
             || lifetime.strong_count() == 0
             || self.destroyed_
             || !std::sync::Weak::ptr_eq(
@@ -2998,7 +2997,7 @@ impl TileManager {
         owner: TileManagerId,
         dependent: TileTaskRef<RasterCompletion>,
     ) {
-        assert_eq!(owner, self.store.identity_);
+        assert_eq!(owner, self.resident.identity_);
         self.ExternalDependencyCompletedForRasterTask(dependent);
     }
 }

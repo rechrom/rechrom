@@ -3514,13 +3514,13 @@ impl LayerTreeImpl {
     ) -> Option<&'a crate::runtime::host_owners::ClientResourceProvider> {
         c.host.resource_provider()
     }
-    pub fn tile_store<'a>(&self, c: &'a LayerTreeContext<'_, '_, '_>) -> &'a compositor_tile::tile_manager::TileStore {
-        c.host.tile_store()
+    pub fn resident_tiles<'a>(&self, c: &'a LayerTreeContext<'_, '_, '_>) -> &'a compositor_tile::tile_manager::ResidentTiles {
+        c.host.resident_tiles()
     }
     pub fn image_decode_cache<'a>(
         &self,
         c: &'a LayerTreeContext<'_, '_, '_>,
-    ) -> Option<&'a crate::runtime::host_owners::ImageDecodeCache> {
+    ) -> Option<&'a dyn compositor_tile::image_decode_cache::IImageDecodeCache> {
         c.host.GetImageDecodeCache()
     }
     pub fn image_animation_controller<'a>(

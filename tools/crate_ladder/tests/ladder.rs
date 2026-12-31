@@ -2177,8 +2177,6 @@ const COMPOSITOR_SHARED_ROOT_NAMES: &[&str] = &[
 const COMPOSITOR_ADAPTER_NAME_ALLOWANCES: &[&str] = &[
     // `*Backend` service traits of compositor_trees and the facade.
     "ClientResourceProviderBackend",      // TODO(compositor plan C3/C4): remove
-    "ImageDecodeCacheBackend",            // TODO(compositor plan C3/C4): remove
-    "ImageDecodeFactoryBackend",          // TODO(compositor plan C3/C4): remove
     "RegionBackend",                      // TODO(compositor plan C3/C4): remove (compositor_trees)
     "TraceValueBackend",                  // TODO(compositor plan C3/C4): remove
     // `CompositorError::Backend(io::Error)`: name the failing service.

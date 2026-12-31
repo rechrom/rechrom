@@ -23,7 +23,6 @@ use super::{
         HostPictureEnvironment, HostPictureFeatures,
     },
     host_services::{CpuHostServices, HostInit},
-    images::{CheckerImageClient, CpuImageServices, ImageDecodeCacheRegistry},
     latency_info_swap_promise_monitor::LatencyMonitorRegistry,
     layer_tree_frame_sink_endpoint::FrameSinkEndpoint,
     metrics::{MetricsConfig, MetricsServices},
@@ -98,7 +97,7 @@ struct CheckerDelivery {
     // Only source routing identity. No manager/host can be recovered here.
     owner: HostImplDelegateId,
 }
-impl CheckerImageClient for CheckerDelivery {
+impl compositor_tile::tile_manager::CheckerImageClient for CheckerDelivery {
     fn NeedsInvalidationForCheckerImagedTiles(&self) {
         self.commands.Push(EngineTask::CheckerNeedsInvalidation {
             delegate: self.owner,
@@ -116,6 +115,8 @@ pub(crate) fn CreateImpl(
     init: Box<ProxyImplInit>,
     to_main: layerize_commit::proxy::ProxyTaskQueue<crate::engine::ImplToMainTask>,
     scheduler_engine: std::rc::Rc<dyn crate::frame::ISchedulerEngine>,
+    image_decode: std::rc::Rc<dyn crate::frame::IImageDecodeCacheEngine>,
+    pools: std::rc::Rc<dyn crate::frame::IResourcePoolEngine>,
     tile_engine: std::rc::Rc<dyn crate::frame::ITileEngine>,
     input: Option<&mut (dyn crate::input::ICompositorInputEngine + 'static)>,
     animations: &mut MutatorHost,
@@ -177,19 +178,8 @@ pub(crate) fn CreateImpl(
         commands: commands.clone(),
         owner: HostImplDelegateId(owner),
     });
-    let caches = ImageDecodeCacheRegistry::default();
-    let image_decode = super::host_owners::ImageDecodeFactory(Box::new(
-        super::software_image_decode_cache::CpuSoftwareImageDecodeFactory::new(
-            caches.clone(),
-            Arc::new(super::raster_resources::EngineRasterFailure(
-                commands.clone(),
-            )),
-            impl_paint.PaintValues(),
-        ),
-    ));
-    let images = CpuImageServices::new(caches, checker);
     let tile_execution = Arc::new(Mutex::new(TileExecution::new(
-        images,
+        checker,
         injected.raster_provider.clone(),
         injected.compositor.clone(),
         injected.raster,
@@ -235,20 +225,6 @@ pub(crate) fn CreateImpl(
         CpuNoGpuCapabilities { sink: sink_id },
         HostImplTaskRunnerProviderId(owner),
     );
-    let g = || {
-        HostFrameSinkServices::new(
-            sink.clone(),
-            lifecycle.clone(),
-            options.events.clone(),
-            resources.clone(),
-            tile_execution.clone(),
-            runners.clone(),
-            commands.clone(),
-            options.frame_sink,
-            timing.clone(),
-            impl_animations.clone(),
-        )
-    };
     let services = CpuHostServices {
         client: Some(Box::new(ClientServices::new(capabilities.clone()))),
         client_worklet: Box::new(ClientWorkletServices::new(capabilities.clone())),
@@ -295,7 +271,12 @@ pub(crate) fn CreateImpl(
         )),
         worklet: Box::new(WorkletServices::new(capabilities.clone())),
         begin_frame: Box::new(BeginFrameServices::new(capabilities.clone())),
-        activation: Box::new(ActivationServices::new(capabilities.clone(), image_decode)),
+        activation: Box::new(ActivationServices::new(
+            capabilities.clone(),
+            image_decode,
+            Arc::new(super::raster_resources::EngineRasterFailure::new(commands.clone())),
+            impl_paint.PaintValues(),
+        )),
         lifecycle: Box::new(HostActionServices::new(capabilities.clone())),
         input_environment: Box::new(InputEnvironmentServices::new(
             options.input,
@@ -310,7 +291,19 @@ pub(crate) fn CreateImpl(
         browser_controls: Box::new(BrowserControlsServices::new(options.events.clone())),
         frame_build: Box::new(FrameBuildServices::new(capabilities.clone())),
         resources: Box::new(ResourceServices::new(capabilities.clone())),
-        frame_sink: Box::new(g()),
+        frame_sink: Box::new(HostFrameSinkServices::new(
+            sink.clone(),
+            lifecycle.clone(),
+            options.events.clone(),
+            resources.clone(),
+            tile_execution.clone(),
+            runners.clone(),
+            commands.clone(),
+            options.frame_sink,
+            pools,
+            timing.clone(),
+            impl_animations.clone(),
+        )),
         tree_environment: Box::new(TreeEnvironmentServices::new(
             capabilities.clone(),
             LayerTreeHostId(owner),
@@ -325,7 +318,6 @@ pub(crate) fn CreateImpl(
         task_runners: Box::new(TaskRunnerServices::new_threaded_on_single_executor(
             injected.compositor.clone(),
         )),
-        resource_returns: Box::new(g()),
         tile_execution,
         draw: Box::new(capabilities.render.clone()),
         surface: Box::new(capabilities.render.clone()),

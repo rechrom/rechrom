@@ -9,7 +9,7 @@ use compositor_trees::cc::trees::layer_tree_host_impl::services::HostSharedImage
 use compositor_trees::cc::trees::layer_tree_host_impl::services::HostUIResourceProvider;
 use compositor_trees::cc::trees::layer_tree_host_impl::services::HostUIResourceReleaseTask;
 use compositor_trees::cc::trees::layer_tree_impl::services::ResourceId;
-use crate::cc::resources::resource_pool::ResourcePool;
+use crate::cc::resources::resource_pool::IResourcePool;
 use compositor_resource::resource_pool_boundary::{
     ResourcePoolId, ResourcePoolReleaseCallback,
 };
@@ -168,7 +168,7 @@ impl RasterClientResources {
         &self,
         owner: ResourcePoolId,
         id: ResourceId,
-        pool: &mut ResourcePool,
+        pool: &mut dyn IResourcePool,
     ) {
         let Some(imported) = self.Remove(id) else {
             return;
@@ -183,15 +183,15 @@ impl RasterClientResources {
             callback.owner.id, owner,
             "resource released through another pool"
         );
-        pool.OnResourceReleased(
-            callback.unique_id,
+        pool.RunReleaseCallback(
+            callback,
             &imported.returned_sync_token,
             imported.returned_lost,
         );
     }
     fn RunReleases(
         releases: Vec<Imported>,
-        mut pool: Option<&mut ResourcePool>,
+        mut pool: Option<&mut dyn IResourcePool>,
         ui: &mut compositor_trees::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>,
     ) {
         // Source dependency: client_resource_provider.cc:330-341. The source
@@ -283,7 +283,7 @@ impl ClientResourceProviderBackend for RasterClientResources {
     fn ReceiveReturnsFromParent(
         &mut self,
         resources: Vec<RasterReturnedResource>,
-        pool: Option<&mut ResourcePool>,
+        pool: Option<&mut dyn IResourcePool>,
         client: &mut compositor_trees::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>,
     ) {
         // Source dependency: client_resource_provider.cc:275-341.
@@ -295,7 +295,7 @@ impl ClientResourceProviderBackend for RasterClientResources {
     }
     fn ReleaseAllExportedResources(
         &mut self,
-        pool: Option<&mut ResourcePool>,
+        pool: Option<&mut dyn IResourcePool>,
         lose: bool,
         client: &mut compositor_trees::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>,
     ) {

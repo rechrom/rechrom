@@ -4,20 +4,28 @@ use super::{engine_factory::FactoryCapabilities, host_owners::*, resource_events
 use compositor_trees::cc::trees::layer_tree_host_impl::services::*;
 use compositor_trees::cc::trees::layer_tree_impl::services::LayerTreeId;
 use crate::cc::trees::layer_tree_impl::LayerTreeImpl;
-use std::sync::Arc;
+use super::paint::{CpuPaintValueServices, EngineRasterFailure};
+use crate::frame::{IImageDecodeCacheEngine, ImageDecodeCacheInit};
+use std::{rc::Rc, sync::Arc};
 
 pub(crate) struct ActivationServices {
     capabilities: Arc<FactoryCapabilities>,
-    image_decode: ImageDecodeFactory,
+    image_decode: Rc<dyn IImageDecodeCacheEngine>,
+    failure: Arc<EngineRasterFailure>,
+    values: Arc<dyn CpuPaintValueServices>,
 }
 impl ActivationServices {
     pub(crate) fn new(
         capabilities: Arc<FactoryCapabilities>,
-        image_decode: ImageDecodeFactory,
+        image_decode: Rc<dyn IImageDecodeCacheEngine>,
+        failure: Arc<EngineRasterFailure>,
+        values: Arc<dyn CpuPaintValueServices>,
     ) -> Self {
         Self {
             capabilities,
             image_decode,
+            failure,
+            values,
         }
     }
     fn Trace(&self, event: &str) {
@@ -118,30 +126,22 @@ impl HostImplFServices for ActivationServices {
     ) {
         provider.0.SetVisible(visible);
     }
-    fn ImageDecodeFactory(&self) -> &ImageDecodeFactory {
-        &self.image_decode
-    }
-    // Source: cc/trees/layer_tree_host_impl.cc:4358-4365. CPU has no worker
-    // context. Preserve nullptr, rather than inventing a context allocation.
-    fn ImageDecodeContextProvider(
+    fn CreateImageDecodeCache(
         &self,
-        provider: Option<HostImplContextProviderId>,
-    ) -> Option<RasterContextProvider> {
-        assert!(
-            provider.is_none(),
-            "CPU activation has no GPU worker context"
-        );
-        None
-    }
-    fn ImageDecodeDarkModeFilter(
-        &self,
-        id: Option<HostImplDarkModeFilterId>,
-    ) -> Option<&DarkModeFilter> {
-        assert!(
-            id.is_none(),
-            "no dark-mode filter injected into this native assembly"
-        );
-        None
+        caps: &crate::cc::trees::raster_capabilities::RasterCapabilities,
+        worker: Option<HostImplContextProviderId>,
+        budget_bytes: usize,
+        filter: Option<HostImplDarkModeFilterId>,
+    ) -> compositor_tile::image_decode_cache::ImageDecodeCache {
+        // The CPU frame sink supplies neither a GPU context nor a dark-mode filter.
+        assert!(worker.is_none(), "CPU activation has no GPU worker context");
+        assert!(filter.is_none(), "no dark-mode filter injected into this native assembly");
+        self.image_decode.CreateCache(ImageDecodeCacheInit {
+            caps,
+            budget_bytes,
+            failure: Arc::clone(&self.failure),
+            values: Arc::clone(&self.values),
+        })
     }
     fn CreateRasterQueryQueue(
         &mut self,

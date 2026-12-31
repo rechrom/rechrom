@@ -2,13 +2,12 @@
 //! Canonical manager/queue/pool policy is not implemented by this object.
 use super::{
     execution::{EngineTask, EngineTaskQueue, ExecutorTaskGraphRunner},
-    images::CpuImageServices,
     raster_resources::{EngineRasterFailure, RasterPoolImages},
     services::EventSink,
 };
 use compositor_tile::tile_manager_services::*;
 use compositor_values::task_runner::RepeatingClosure;
-use compositor_values::task_runner::SequencedTaskRunner;
+use compositor_tile::tile_manager::{CheckerImageClient, ImageTracking, TileImages};
 use crate::cc::tiles::tile_manager::RasterCompletion;
 use crate::cc::tiles::tile_manager::TileManagerCommand;
 use crate::cc::tiles::tile_priority::TileResolution;
@@ -22,7 +21,8 @@ use std::sync::{
 };
 
 pub struct TileExecution {
-    pub images: CpuImageServices,
+    pub(crate) checker_client: Arc<dyn CheckerImageClient>,
+    images: Option<(TileImages, ImageTracking)>,
     raster_provider: Arc<dyn CompositorRasterProvider>,
     shared_images: OnceLock<Arc<RasterPoolImages>>,
     raster: Arc<dyn CompositorExecutor>,
@@ -35,7 +35,7 @@ pub struct TileExecution {
 }
 impl TileExecution {
     pub fn new(
-        images: CpuImageServices,
+        checker_client: Arc<dyn CheckerImageClient>,
         raster_provider: Arc<dyn CompositorRasterProvider>,
         origin: Arc<dyn CompositorExecutor>,
         raster: Arc<dyn CompositorExecutor>,
@@ -48,7 +48,8 @@ impl TileExecution {
             events,
         });
         Self {
-            images,
+            checker_client,
+            images: None,
             config: TileExecutionConfig::default(),
             raster_provider,
             shared_images: OnceLock::new(),
@@ -67,7 +68,7 @@ impl TileExecution {
         self.shared_images.get_or_init(|| {
             Arc::new(RasterPoolImages::new(
                 self.raster_provider.clone(),
-                Arc::new(EngineRasterFailure(self.commands.clone())),
+                Arc::new(EngineRasterFailure::new(self.commands.clone())),
             ))
         })
     }
@@ -93,31 +94,6 @@ impl TileExecution {
     }
 }
 impl TileManagerInitialization for TileExecution {
-    fn CreateImageController(
-        &mut self,
-        _origin: Arc<dyn SequencedTaskRunner>,
-        _worker: Arc<dyn SequencedTaskRunner>,
-        _owner: TileManagerId,
-    ) -> ImageControllerId {
-        self.images.CreateImageController()
-    }
-    fn CreateDecodedImageTracker(
-        &mut self,
-        controller: ImageControllerId,
-        origin: Arc<dyn SequencedTaskRunner>,
-    ) -> DecodedImageTrackerId {
-        self.images.CreateDecodedImageTracker(controller, origin)
-    }
-    fn CreateCheckerImageTracker(
-        &mut self,
-        controller: ImageControllerId,
-        _owner: TileManagerId,
-        enabled: bool,
-        minimum_bytes: usize,
-    ) -> CheckerImageTrackerId {
-        self.images
-            .CreateCheckerImageTracker(controller, enabled, minimum_bytes)
-    }
     fn HasCurrentDefaultTaskRunner(&self) -> bool {
         self.origin.RunsTasksInCurrentSequence()
     }
@@ -241,20 +217,22 @@ impl Default for TileExecutionConfig {
     }
 }
 
+impl TileExecution {
+    pub(crate) fn InstallImages(&mut self, binding: TileImages, images: ImageTracking) {
+        assert!(self.images.is_none(), "one image owner per attached tile manager");
+        self.images = Some((binding, images));
+    }
+
+    pub(crate) fn DestroyTileImages(&mut self, binding: TileImages) {
+        assert_eq!(self.images.as_ref().map(|(key, _)| *key), Some(binding));
+        self.images = None;
+    }
+}
+
 impl TileManagerImages for TileExecution {
-    fn ImageController(&mut self, id: ImageControllerId) -> &mut dyn ImageController {
-        self.images.ImageController(id)
-    }
-    fn DecodedImageTracker(
-        &mut self,
-        id: DecodedImageTrackerId,
-    ) -> &mut dyn DecodedImageTracker {
-        self.images.DecodedImageTracker(id)
-    }
-    fn CheckerImageTracker(
-        &mut self,
-        id: CheckerImageTrackerId,
-    ) -> &mut dyn CheckerImageTracker {
-        self.images.CheckerImageTracker(id)
+    fn Images(&mut self, binding: TileImages) -> &mut ImageTracking {
+        let (owner, images) = self.images.as_mut().expect("attached image tracking");
+        assert_eq!(*owner, binding);
+        images
     }
 }

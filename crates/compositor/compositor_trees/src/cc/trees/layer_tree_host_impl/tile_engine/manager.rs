@@ -4,7 +4,7 @@ use super::super::services::HostImplTaskRunnerId;
 use super::{ITileAssignmentEngine, ITileTaskEngine, Runtime, TilePrepareContext, TileResources};
 use crate::runtime::{host_services::CpuHostCoreServices, tile_execution::TileExecution};
 use compositor_tile::{
-    tile_manager::TileManager,
+    tile_manager::{IImageControllerEngine, ImageControllerInit, TileManager},
     tile_manager_services::{TileManagerClientId, TileManagerRuntime},
     tile_manager_settings::TileManagerSettings,
 };
@@ -13,14 +13,18 @@ use scroll_animation::TimeTicks;
 use std::sync::{Arc, Weak};
 
 pub use compositor_tile::{
-    tile_manager::{TileEventResult, TileImages, TileManagerCommand, TileStore},
+    tile_manager::{
+        ITileStore, ITileStoreEngine, ResidentTiles, TileEventResult, TileImages, TileManagerCommand,
+        TileStore, TileStoreEngine,
+    },
     tile_types::TileManagerId,
 };
 
-/// Consumed once on the impl sequence. A manager may take just the store
+/// Consumed once on the impl sequence. A manager may keep only resident tiles
 /// without constructing Chromium's task graph, notifiers or scheduling state.
 pub struct TileManagerInit<'a> {
-    pub(crate) store: TileStore,
+    pub(crate) owner: TileManagerId,
+    pub(crate) client: TileManagerClientId,
     pub(crate) core: &'a dyn CpuHostCoreServices,
     pub(crate) runner: HostImplTaskRunnerId,
     pub(crate) image_worker: Arc<dyn SequencedTaskRunner>,
@@ -34,20 +38,41 @@ impl TileManagerInit<'_> {
     pub fn task_limit(&self) -> usize {
         self.task_limit
     }
-    pub fn into_store(self) -> TileStore {
-        self.store
+    pub fn owner(&self) -> TileManagerId {
+        self.owner
     }
 
-    pub(crate) fn CreateDefault(self) -> Box<dyn ITileManager> {
+    pub fn into_resident_tiles(self, store: Box<dyn ITileStore>) -> ResidentTiles {
+        ResidentTiles::new(self.owner, self.client, store)
+    }
+
+    pub(crate) fn CreateDefault(
+        self,
+        store: Box<dyn ITileStore>,
+        images: &dyn IImageControllerEngine,
+    ) -> Box<dyn ITileManager> {
+        let resident = ResidentTiles::new(self.owner, self.client, store);
         let origin = self.core.ResolveSequencedTaskRunner(self.runner);
+        // Call the injected engine without holding the execution lock.
+        let client = self.execution.lock().expect("tile execution").checker_client.clone();
+        let tracking = images.CreateImages(ImageControllerInit {
+            owner: self.owner,
+            origin: &origin,
+            worker: &self.image_worker,
+            client: &client,
+            enable_checker_imaging: self.settings.enable_checker_imaging,
+            min_image_bytes_to_checker: self.settings.min_image_bytes_to_checker,
+        });
+        let binding = TileImages::new(self.owner);
         let mut execution = self
             .execution
             .lock()
             .expect("independent native tile capabilities");
+        execution.InstallImages(binding, tracking);
         Box::new(TileManager::new(
-            self.store,
+            resident,
             origin,
-            self.image_worker,
+            binding,
             self.task_limit,
             self.running_on_renderer,
             self.settings,
@@ -104,8 +129,8 @@ impl TileEvent {
 
 // Kept: cc::TileManager per-host ownership and frame-sink lifecycle.
 pub trait ITileManager {
-    fn store(&self) -> &TileStore;
-    fn store_mut(&mut self) -> &mut TileStore;
+    fn resident(&self) -> &ResidentTiles;
+    fn resident_mut(&mut self) -> &mut ResidentTiles;
     /// Borrow the same bindings across frame sinks, or return None for a
     /// manager without resident image tracking and a decode cache.
     fn images(&self) -> Option<&TileImages>;
@@ -125,23 +150,15 @@ pub trait ITileManager {
     fn Destroy(&mut self, context: TileManagerContext<'_, '_>);
 }
 
-impl dyn ITileManager + '_ {
-    pub(crate) fn checker(
-        &self,
-    ) -> Option<compositor_tile::tile_manager_services::CheckerImageTrackerId> {
-        self.images().map(TileImages::checker_image_tracker_id)
-    }
-}
-
 impl ITileManager for TileManager {
     fn images(&self) -> Option<&TileImages> {
         Some(self.images())
     }
-    fn store(&self) -> &TileStore {
-        self.store()
+    fn resident(&self) -> &ResidentTiles {
+        self.resident()
     }
-    fn store_mut(&mut self) -> &mut TileStore {
-        self.store_mut()
+    fn resident_mut(&mut self) -> &mut ResidentTiles {
+        self.resident_mut()
     }
 
     fn SetResources(&mut self, resources: TileResources, context: TileManagerContext<'_, '_>) {

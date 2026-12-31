@@ -13,7 +13,7 @@
 //! `CompositorEngine` doors and their construction values (this root) and
 //! the topics `mutation`, `input`, `output`, `frame`, `resources` and `slim`:
 //!
-//! - `new`: select scheduler, tree sync, optional input, tile, draw and frame instances (see [`input`] and [`frame`]).
+//! - `new`: select scheduler, tree sync, optional input, image decode, resource pool, tile, draw and frame instances (see [`input`] and [`frame`]).
 //! - `Initialize` / `Shutdown`: ProxyImpl construction and destruction.
 //! - `RunMainThreadTask(MainToImplTask)`: the ProxyMain -> ProxyImpl tasks
 //!   (boundary 6).

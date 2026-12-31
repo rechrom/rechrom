@@ -184,13 +184,6 @@ pub trait CpuHostCoreServices {
 
     fn SetRecordRenderingStats(&mut self, stats: HostImplRenderingStatsId, enabled: bool);
 
-    fn ResourcePoolSetResourceUsageLimits(
-        &mut self,
-        pool: &mut crate::cc::resources::resource_pool::ResourcePool,
-        bytes: usize,
-        resources: usize,
-    );
-
     fn DelegateSetNeedsPrepareTilesOnImplThread(&mut self, delegate: HostImplDelegateId);
 
     fn FrameSinkWorkerContextProvider(
@@ -328,7 +321,6 @@ pub struct CpuHostServices {
     pub tree_environment: Box<dyn HostImplTreeHostServices>,
     pub metadata: Box<dyn HostImplDServices>,
     pub task_runners: Box<dyn HostImplTaskRunnerServices>,
-    pub resource_returns: Box<dyn HostImplResourceReturnServices>,
     pub draw: Box<dyn crate::cc::trees::layer_tree_impl::services::draw_host::LayerTreeDrawServices>,
     pub surface: Box<dyn compositor_layers::cc::layers::render_surface_impl::services::RenderSurfaceServices>,
 }
@@ -428,12 +420,10 @@ impl CpuHostServices {
         running_on_renderer: bool,
         settings: crate::cc::tiles::tile_manager_settings::TileManagerSettings,
     ) -> Box<dyn crate::cc::trees::layer_tree_host_impl::tile_engine::ITileManager> {
-        use crate::cc::trees::layer_tree_host_impl::tile_engine::{TileManagerInit, TileStore};
+        use crate::cc::trees::layer_tree_host_impl::tile_engine::TileManagerInit;
         engine.CreateManager(TileManagerInit {
-            store: TileStore::new(
-                compositor_tile::tile_types::TileManagerId(owner.0),
-                compositor_tile::tile_manager_services::TileManagerClientId(owner.0),
-            ),
+            owner: compositor_tile::tile_types::TileManagerId(owner.0),
+            client: compositor_tile::tile_manager_services::TileManagerClientId(owner.0),
             core: &*self.core,
             runner,
             image_worker,
@@ -654,16 +644,6 @@ impl CpuHostServices {
 
     pub fn SetRecordRenderingStats(&mut self, stats: HostImplRenderingStatsId, enabled: bool) {
         self.core.SetRecordRenderingStats(stats, enabled)
-    }
-
-    pub fn ResourcePoolSetResourceUsageLimits(
-        &mut self,
-        pool: &mut crate::cc::resources::resource_pool::ResourcePool,
-        bytes: usize,
-        resources: usize,
-    ) {
-        self.core
-            .ResourcePoolSetResourceUsageLimits(pool, bytes, resources)
     }
 
     pub fn DelegateSetNeedsPrepareTilesOnImplThread(&mut self, delegate: HostImplDelegateId) {
@@ -1693,22 +1673,14 @@ impl HostImplFServices for CpuHostServices {
             .ResourceProviderSetVisible(provider, visible)
     }
 
-    fn ImageDecodeFactory(&self) -> &crate::runtime::host_owners::ImageDecodeFactory {
-        self.activation.ImageDecodeFactory()
-    }
-
-    fn ImageDecodeContextProvider(
+    fn CreateImageDecodeCache(
         &self,
-        provider: Option<HostImplContextProviderId>,
-    ) -> Option<crate::runtime::host_owners::RasterContextProvider> {
-        self.activation.ImageDecodeContextProvider(provider)
-    }
-
-    fn ImageDecodeDarkModeFilter(
-        &self,
-        id: Option<HostImplDarkModeFilterId>,
-    ) -> Option<&crate::runtime::host_owners::DarkModeFilter> {
-        self.activation.ImageDecodeDarkModeFilter(id)
+        caps: &crate::cc::trees::raster_capabilities::RasterCapabilities,
+        worker: Option<HostImplContextProviderId>,
+        budget_bytes: usize,
+        filter: Option<HostImplDarkModeFilterId>,
+    ) -> compositor_tile::image_decode_cache::ImageDecodeCache {
+        self.activation.CreateImageDecodeCache(caps, worker, budget_bytes, filter)
     }
 
     fn CreateRasterQueryQueue(
@@ -2190,10 +2162,6 @@ impl HostImplGServices for CpuHostServices {
             .DelegateCommitDurationSampleCountForTesting(delegate)
     }
 
-    fn ResourcePoolInvalidateResources(&mut self, pool: &mut crate::cc::resources::resource_pool::ResourcePool) {
-        self.frame_sink.ResourcePoolInvalidateResources(pool)
-    }
-
     fn RasterContextOrderingBarrier(&mut self, lock: &mut crate::runtime::host_owners::RasterContextLock) {
         self.frame_sink.RasterContextOrderingBarrier(lock)
     }
@@ -2209,7 +2177,7 @@ impl HostImplGServices for CpuHostServices {
     fn ResourceProviderReleaseAllExportedResources(
         &mut self,
         provider: &mut crate::runtime::host_owners::ClientResourceProvider,
-        pool: Option<&mut crate::cc::resources::resource_pool::ResourcePool>,
+        pool: Option<&mut dyn crate::cc::resources::resource_pool::IResourcePool>,
         lose: bool,
         client: &mut crate::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>,
     ) {
@@ -2236,15 +2204,13 @@ impl HostImplGServices for CpuHostServices {
     }
 
     fn CreateResourcePool(
-        &mut self,
-        provider: &mut crate::runtime::host_owners::ClientResourceProvider,
+        &self,
         context: Option<HostImplContextProviderId>,
         runner: HostImplTaskRunnerId,
         expiration: TimeDelta,
         disallow_non_exact_reuse: bool,
-    ) -> Box<crate::cc::resources::resource_pool::ResourcePool> {
+    ) -> Box<dyn crate::cc::resources::resource_pool::IResourcePool> {
         self.frame_sink.CreateResourcePool(
-            provider,
             context,
             runner,
             expiration,
@@ -2303,7 +2269,7 @@ impl HostImplGServices for CpuHostServices {
 
     fn UpdateCheckerImageDecodingHints(
         &mut self,
-        id: compositor_tile::tile_manager_services::CheckerImageTrackerId,
+        id: compositor_tile::tile_manager::TileImages,
         map: std::collections::BTreeMap<PaintImageId, HostImageDecodingMode>,
     ) {
         self.frame_sink
@@ -2771,7 +2737,7 @@ impl CpuHostServices {
         &self,
         sink: HostImplFrameSinkId,
     ) -> Option<HostImplContextProviderId> {
-        self.resource_returns.FrameSinkContextProvider(sink)
+        self.frame_sink.FrameSinkContextProvider(sink)
     }
 }
 impl HostImplResourceReturnServices
@@ -2781,7 +2747,7 @@ impl HostImplResourceReturnServices
         &self,
         sink: HostImplFrameSinkId,
     ) -> Option<HostImplContextProviderId> {
-        self.resource_returns.FrameSinkContextProvider(sink)
+        self.frame_sink.FrameSinkContextProvider(sink)
     }
 
     fn PostDelayedCompositorTask(
@@ -2791,7 +2757,7 @@ impl HostImplResourceReturnServices
         task: HostImplPostedCompositorTask<crate::runtime::metadata::FrameTimingDetails>,
         delay: TimeDelta,
     ) {
-        self.resource_returns
+        self.frame_sink
             .PostDelayedCompositorTask(runner, location, task, delay)
     }
 
@@ -2799,23 +2765,19 @@ impl HostImplResourceReturnServices
         &mut self,
         provider: &mut crate::runtime::host_owners::ClientResourceProvider,
         resources: Vec<crate::runtime::resources::RasterReturnedResource>,
-        pool: Option<&mut crate::cc::resources::resource_pool::ResourcePool>,
+        pool: Option<&mut dyn crate::cc::resources::resource_pool::IResourcePool>,
         client: &mut crate::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>,
     ) {
-        self.resource_returns
+        self.frame_sink
             .ReceiveReturnsFromParent(provider, resources, pool, client)
     }
 
-    fn ResourcePoolReduceResourceUsage(&mut self, pool: &mut crate::cc::resources::resource_pool::ResourcePool) {
-        self.resource_returns.ResourcePoolReduceResourceUsage(pool)
-    }
-
     fn ContextHasSupport(&self, provider: HostImplContextProviderId) -> bool {
-        self.resource_returns.ContextHasSupport(provider)
+        self.frame_sink.ContextHasSupport(provider)
     }
 
     fn ContextSupportFlushPendingWork(&mut self, provider: HostImplContextProviderId) {
-        self.resource_returns
+        self.frame_sink
             .ContextSupportFlushPendingWork(provider)
     }
 }

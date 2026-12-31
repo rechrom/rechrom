@@ -380,14 +380,6 @@ impl CpuHostCoreServices for CoreServices {
     fn SetRecordRenderingStats(&mut self, stats: HostImplRenderingStatsId, enabled: bool) {
         self.stats.SetRecordRenderingStats(stats, enabled)
     }
-    fn ResourcePoolSetResourceUsageLimits(
-        &mut self,
-        pool: &mut crate::cc::resources::resource_pool::ResourcePool,
-        bytes: usize,
-        resources: usize,
-    ) {
-        pool.SetResourceUsageLimits(bytes, resources)
-    }
     fn DelegateSetNeedsPrepareTilesOnImplThread(&mut self, _delegate: HostImplDelegateId) {
         self.lifecycle.SetNeedsPrepareTiles()
     }

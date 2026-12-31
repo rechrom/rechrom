@@ -323,16 +323,14 @@
         pub frame_tracker: &'a BeginFrameTracker,
         pub input: Option<InputHandlerView<'a>>,
         pub delegate: HostImplDelegateId,
-        pub pool: &'a mut Option<Box<crate::cc::resources::resource_pool::ResourcePool>>,
+        pub pool: &'a mut Option<Box<dyn crate::cc::resources::resource_pool::IResourcePool>>,
         pub provider: &'a mut Option<Box<crate::runtime::host_owners::ClientResourceProvider>>,
         pub layer_context: &'a mut Option<Box<crate::runtime::host_owners::LayerContext>>,
         pub monitors: &'a BTreeSet<HostImplLatencyMonitorId>,
         pub events: &'a mut crate::runtime::host_owners::EventsMetricsManager,
         pub pending_fully_painted: &'a bool,
         pub likely_draw: &'a mut bool,
-        pub image_cache: &'a mut Option<
-            Box<ImageDecodeCacheHolder>,
-        >,
+        pub image_cache: Option<&'a ImageDecodeCache>,
         pub compositor_visibility:
             &'a mut Option<Box<crate::runtime::host_owners::ContextVisibility>>,
         pub worker_visibility: &'a mut Option<Box<crate::runtime::host_owners::ContextVisibility>>,
@@ -557,10 +555,10 @@
     use compositor_tile::tile_manager_services::*;
     use compositor_values::task_runner::OnceClosure;
     use compositor_values::task_runner::RepeatingClosure;
-    use compositor_values::task_runner::SequencedTaskRunner;
+    use compositor_tile::tile_manager::{ImageTracking, TileImages};
     use compositor_scheduler::TimeDelta;
     use compositor_scheduler::TimeTicks;
-    use crate::cc::resources::resource_pool::{InUsePoolResource, ResourcePool};
+    use crate::cc::resources::resource_pool::{InUsePoolResource, IResourcePool};
     use crate::runtime::{
         execution::EngineTask,
         paint::{CpuPlaybackImageProvider, CpuWorkletProvider},
@@ -568,31 +566,6 @@
     };
     use std::sync::{Arc, Weak};
     impl TileManagerInitialization for Runtime<'_> {
-        fn CreateImageController(
-            &mut self,
-            origin: Arc<dyn SequencedTaskRunner>,
-            worker: Arc<dyn SequencedTaskRunner>,
-            owner: compositor_tile::tile_types::TileManagerId,
-        ) -> ImageControllerId {
-            self.execution.CreateImageController(origin, worker, owner)
-        }
-        fn CreateDecodedImageTracker(
-            &mut self,
-            controller: ImageControllerId,
-            origin: Arc<dyn SequencedTaskRunner>,
-        ) -> DecodedImageTrackerId {
-            self.execution.CreateDecodedImageTracker(controller, origin)
-        }
-        fn CreateCheckerImageTracker(
-            &mut self,
-            controller: ImageControllerId,
-            owner: compositor_tile::tile_types::TileManagerId,
-            enabled: bool,
-            min: usize,
-        ) -> CheckerImageTrackerId {
-            self.execution
-                .CreateCheckerImageTracker(controller, owner, enabled, min)
-        }
         fn HasCurrentDefaultTaskRunner(&self) -> bool {
             self.execution.HasCurrentDefaultTaskRunner()
         }
@@ -640,12 +613,12 @@
                 "same native source raster provider"
             );
         }
-        fn ResourcePool(&self, id: ResourcePoolId) -> &ResourcePool {
+        fn ResourcePool(&self, id: ResourcePoolId) -> &dyn IResourcePool {
             let pool = self.pool.as_deref().expect("source resource pool");
             assert_eq!(pool.identity(), id, "same native resident resource pool");
             pool
         }
-        fn ResourcePoolMutable(&mut self, id: ResourcePoolId) -> &mut ResourcePool {
+        fn ResourcePoolMutable(&mut self, id: ResourcePoolId) -> &mut dyn IResourcePool {
             let pool = self.pool.as_deref_mut().expect("source resource pool");
             assert_eq!(pool.identity(), id, "same native resident resource pool");
             pool
@@ -657,47 +630,19 @@
             self.CheckRasterProvider(id);
             self.raster_provider.as_deref_mut().unwrap().0.as_mut()
         }
-        fn ImageController(&mut self, id: ImageControllerId) -> &mut dyn ImageController {
-            self.execution.images.ImageController(id)
-        }
-        fn DecodedImageTracker(
-            &mut self,
-            id: DecodedImageTrackerId,
-        ) -> &mut dyn DecodedImageTracker {
-            self.execution.images.DecodedImageTracker(id)
-        }
-        fn CheckerImageTracker(
-            &mut self,
-            id: CheckerImageTrackerId,
-        ) -> &mut dyn CheckerImageTracker {
-            self.execution.images.CheckerImageTracker(id)
-        }
-        fn DestroyImageController(&mut self, id: ImageControllerId) {
-            self.execution.images.DestroyImageController(id)
-        }
-        fn DestroyDecodedImageTracker(&mut self, id: DecodedImageTrackerId) {
-            self.execution.images.DestroyDecodedImageTracker(id)
-        }
-        fn DestroyCheckerImageTracker(&mut self, id: CheckerImageTrackerId) {
-            self.execution.images.DestroyCheckerImageTracker(id)
-        }
         fn CreatePlaybackImageProvider(
             &mut self,
-            cache: Option<ImageDecodeCacheId>,
+            cache: Option<ImageDecodeCache>,
             target: &crate::runtime::paint::TargetColorParams,
             settings: PlaybackImageProviderSettings,
         ) -> CpuPlaybackImageProvider {
-            self.execution
-                .images
-                .CreatePlaybackImageProvider(cache, target, settings)
+            crate::runtime::images::CreatePlaybackImageProvider(cache, target, settings)
         }
         fn CreatePaintWorkletImageProvider(
             &mut self,
             records:compositor_layers::cc::layers::picture_layer_impl::context::PaintWorkletRecordMap<crate::runtime::paint::CpuWorkletInput, crate::runtime::paint::CpuPaintRecord>,
         ) -> CpuWorkletProvider {
-            self.execution
-                .images
-                .CreatePaintWorkletImageProvider(records)
+            crate::runtime::images::CreatePaintWorkletImageProvider(records)
         }
         fn AcquireRasterBufferForResource(
             &mut self,
@@ -972,7 +917,7 @@
             &mut self,
             id: TileId,
             pool: ResourcePoolId,
-        ) -> (&mut Tile, &mut ResourcePool) {
+        ) -> (&mut Tile, &mut dyn IResourcePool) {
             let pool_ref = self.pool.as_deref_mut().expect("source pool");
             assert_eq!(pool_ref.identity(), pool);
             let tiling = Self::TilingMutableIn(
@@ -986,7 +931,7 @@
             );
             (tiling.TileByIdMutable(id), pool_ref)
         }
-        fn TileRasterSourceAndPool(&mut self,id:TileId,source:PictureLayerTilingId,pool:ResourcePoolId)->(&Tile,&crate::runtime::paint::RasterSourceStorage,&mut ResourcePool){
+        fn TileRasterSourceAndPool(&mut self,id:TileId,source:PictureLayerTilingId,pool:ResourcePoolId)->(&Tile,&crate::runtime::paint::RasterSourceStorage,&mut dyn IResourcePool){
             let pool_ref = self.pool.as_deref_mut().expect("source pool");
             assert_eq!(pool_ref.identity(), pool);
             let trees = [
@@ -1007,7 +952,7 @@
             id: TileId,
             rect: Rect,
             client: TileManagerClientId,
-            checker: CheckerImageTrackerId,
+            checker: TileImages,
         ) -> ImagePartitionParts<'_> {
             self.CheckClient(client);
             let tiling = Self::FindTilingIn(
@@ -1037,7 +982,7 @@
                 tile_tiling: tiling,
                 images: picture.GetDiscardableImagesInRect(&rect),
                 client: &self.image_frame,
-                checker: self.execution.images.CheckerImageTracker(checker),
+                checker: &mut *self.execution.Images(checker).checker,
             }
         }
         fn GetTileFormat(
@@ -1451,14 +1396,8 @@
                 previous_callback_id,
             )
         }
-        fn DestroyCheckerImageTracker(&mut self, id: CheckerImageTrackerId) {
-            Runtime::DestroyCheckerImageTracker(self, id)
-        }
-        fn DestroyDecodedImageTracker(&mut self, id: DecodedImageTrackerId) {
-            Runtime::DestroyDecodedImageTracker(self, id)
-        }
-        fn DestroyImageController(&mut self, id: ImageControllerId) {
-            Runtime::DestroyImageController(self, id)
+        fn DestroyTileImages(&mut self, binding: TileImages) {
+            self.execution.DestroyTileImages(binding);
         }
         fn ImagePartitionParts(
             &mut self,
@@ -1466,7 +1405,7 @@
             tile: TileId,
             enclosing_rect: Rect,
             client: TileManagerClientId,
-            checker: CheckerImageTrackerId,
+            checker: TileImages,
         ) -> ImagePartitionParts<'_> {
             Runtime::ImagePartitionParts(
                 self,
@@ -1605,7 +1544,7 @@
         tile: TileId,
         source_tiling: compositor_tile::tile_types::PictureLayerTilingId,
         pool: ResourcePoolId,
-        ) -> (&Tile, &crate::runtime::paint::RasterSourceStorage, &mut ResourcePool){
+        ) -> (&Tile, &crate::runtime::paint::RasterSourceStorage, &mut dyn IResourcePool){
             Runtime::TileRasterSourceAndPool(self, tile, source_tiling, pool)
         }
         fn GetMSAASampleCountForRaster(
@@ -1617,7 +1556,7 @@
         }
         fn CreatePlaybackImageProvider(
             &mut self,
-            cache: Option<ImageDecodeCacheId>,
+            cache: Option<ImageDecodeCache>,
             target: &crate::cc::trees::layer_tree_host_impl::services::HostTargetColorParams<crate::runtime::resources::RasterColorSpace>,
             settings: PlaybackImageProviderSettings,
         ) -> crate::runtime::paint::CpuPlaybackImageProvider {
@@ -1633,7 +1572,7 @@
             &mut self,
             tile: TileId,
             pool: ResourcePoolId,
-        ) -> (&mut Tile, &mut ResourcePool) {
+        ) -> (&mut Tile, &mut dyn IResourcePool) {
             Runtime::TileAndPool(self, tile, pool)
         }
         fn NotifyTileStateChanged(
@@ -1695,10 +1634,10 @@
         ) {
             Runtime::RequestImplSideInvalidationForCheckerImagedTiles(self, client)
         }
-        fn ResourcePool(&self, id: ResourcePoolId) -> &ResourcePool {
+        fn ResourcePool(&self, id: ResourcePoolId) -> &dyn IResourcePool {
             Runtime::ResourcePool(self, id)
         }
-        fn ResourcePoolMutable(&mut self, id: ResourcePoolId) -> &mut ResourcePool {
+        fn ResourcePoolMutable(&mut self, id: ResourcePoolId) -> &mut dyn IResourcePool {
             Runtime::ResourcePoolMutable(self, id)
         }
         fn TileByIdMutable(&mut self, id: TileId) -> &mut Tile {
@@ -1741,19 +1680,7 @@
     }
 
     impl TileManagerImages for Runtime<'_> {
-        fn ImageController(&mut self, id: ImageControllerId) -> &mut dyn ImageController {
-            Runtime::ImageController(self, id)
-        }
-        fn DecodedImageTracker(
-            &mut self,
-            id: DecodedImageTrackerId,
-        ) -> &mut dyn DecodedImageTracker {
-            Runtime::DecodedImageTracker(self, id)
-        }
-        fn CheckerImageTracker(
-            &mut self,
-            id: CheckerImageTrackerId,
-        ) -> &mut dyn CheckerImageTracker {
-            Runtime::CheckerImageTracker(self, id)
+        fn Images(&mut self, binding: TileImages) -> &mut ImageTracking {
+            self.execution.Images(binding)
         }
     }

@@ -1,7 +1,7 @@
 //! Native image-decode owners used by the canonical TileManager.
 //!
 //! Source algorithms stay in the three owner types below. Decode storage and
-//! worker execution are injected through `ImageDecodeCacheBackend`; the service
+//! worker execution are injected through `IImageDecodeCache`; the service
 //! retains no Page, Host, Layer, TileManager, or raster-resource owner.
 use base_containers::FlatMap;
 use crate::runtime::skia::SkRegion;
@@ -9,107 +9,25 @@ use crate::cc::trees::layer_tree_host_impl::services::HostImageDecodingMode;
 use crate::cc::raster::tile_task::TileTaskRef;
 use crate::cc::tiles::tile_manager::RasterCompletion;
 use crate::cc::tiles::tile_priority::WhichTree;
+use compositor_tile::image_decode_cache::{ImageDecodeCache, ImageDecodeResult};
+use compositor_tile::tile_manager::{
+    CheckerImageClient, ICheckerImageTrackerEngine, IDecodedImageTrackerEngine,
+    IImageControllerEngine, IImageDecodeRequests, ImageControllerInit, ImageTracking,
+};
 use compositor_tile::tile_manager_services::{
-    CheckerImageTracker, CheckerImageTrackerId, DecodeQueueItem, DecodeType, DecodedImageTracker,
-    DecodedImageTrackerId, ImageController, ImageControllerId, ImageDecodeCacheId,
-    ImageTracingInfo,
+    CheckerImageTracker, DecodeQueueItem, DecodeType, DecodedImageTracker,
+    ImageController, ImageTracingInfo,
 };
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc, Mutex, RwLock,
+        Arc, Mutex,
     },
 };
 
-// Source: cc/tiles/image_decode_cache.h TaskResult.
-pub struct ImageTaskResult {
-    pub task: Option<TileTaskRef<RasterCompletion>>,
-    pub need_unref: bool,
-    pub is_at_raster_decode: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ImageDecodeResult {
-    Success,
-    DecodeNotRequired,
-    Failure,
-}
-
-/// Platform/cache half of Chromium's ImageDecodeCache boundary.
-// Kept: engine service injected by the compositor facade (cc::ImageDecodeCache
-// over the injected raster decode service).
-pub trait ImageDecodeCacheBackend: Send + Sync {
-    fn GetTaskForImageAndRef(
-        &self,
-        image: &crate::runtime::paint::CpuDrawImage,
-        tracing: ImageTracingInfo,
-    ) -> ImageTaskResult;
-    fn UnrefImage(&self, image: &crate::runtime::paint::CpuDrawImage);
-    fn ReduceCacheUsage(&self);
-    fn RecordCacheStats(&self);
-    fn MaximumMemoryLimitBytes(&self) -> usize;
-    fn QueueImageDecode(
-        &self,
-        image: crate::runtime::paint::CpuDrawImage,
-        speculative: bool,
-        completion: Box<dyn FnOnce(u64, ImageDecodeResult) + Send>,
-    ) -> u64;
-    fn UnlockImageDecode(&self, request: u64);
-    fn ExternalDependencyCompletedForTask(&self, task: TileTaskRef<RasterCompletion>);
-    fn FlushDecodeTasks(&self);
-    /// Source playback lookup. The cache applies the draw's actual frame,
-    /// scale and target color parameters and returns a scoped lease retaining
-    /// decoded pixels (or the source record) for the duration of playback.
-    fn GetRasterContent(
-        &self,
-        image: &crate::runtime::paint::CpuDrawImage,
-        use_gpu_raster_mode: bool,
-    ) -> crate::runtime::paint::CpuScopedRasterResult;
-}
-
-pub struct ImageDecodeCacheRegistry {
-    entries: Arc<RwLock<HashMap<ImageDecodeCacheId, Arc<dyn ImageDecodeCacheBackend>>>>,
-}
-impl Clone for ImageDecodeCacheRegistry {
-    fn clone(&self) -> Self {
-        Self {
-            entries: Arc::clone(&self.entries),
-        }
-    }
-}
-impl Default for ImageDecodeCacheRegistry {
-    fn default() -> Self {
-        Self {
-            entries: Arc::new(RwLock::new(HashMap::new())),
-        }
-    }
-}
-impl ImageDecodeCacheRegistry {
-    pub fn Register(&self, id: ImageDecodeCacheId, cache: Arc<dyn ImageDecodeCacheBackend>) {
-        let old = self.entries.write().unwrap().insert(id, cache);
-        assert!(old.is_none(), "image decode cache identity must be unique");
-    }
-    pub fn Unregister(&self, id: ImageDecodeCacheId) {
-        self.entries.write().unwrap().remove(&id);
-    }
-    fn Resolve(&self, id: ImageDecodeCacheId) -> Arc<dyn ImageDecodeCacheBackend> {
-        Arc::clone(
-            self.entries
-                .read()
-                .unwrap()
-                .get(&id)
-                .expect("TileManager image cache identity is not registered"),
-        )
-    }
-
-    fn TryResolve(&self, id: ImageDecodeCacheId) -> Option<Arc<dyn ImageDecodeCacheBackend>> {
-        self.entries.read().unwrap().get(&id).cloned()
-    }
-}
-
 struct CpuPlaybackImageProvider {
-    cache: Option<Arc<dyn ImageDecodeCacheBackend>>,
+    cache: Option<ImageDecodeCache>,
     target: crate::runtime::paint::TargetColorParams,
     settings: compositor_tile::tile_manager_services::PlaybackImageProviderSettings,
 }
@@ -175,9 +93,7 @@ impl crate::runtime::paint::CpuWorkletImageProvider
 }
 
 struct CpuImageControllerState {
-    caches: ImageDecodeCacheRegistry,
-    cache_id: Option<ImageDecodeCacheId>,
-    cache: Option<Arc<dyn ImageDecodeCacheBackend>>,
+    cache: Option<ImageDecodeCache>,
     predecode_locked_images: Vec<crate::runtime::paint::CpuDrawImage>,
 }
 impl Drop for CpuImageControllerState {
@@ -189,19 +105,12 @@ impl Drop for CpuImageControllerState {
         }
     }
 }
-struct CpuImageControllerHandle(Arc<Mutex<CpuImageControllerState>>);
-impl Clone for CpuImageControllerHandle {
-    fn clone(&self) -> Self {
-        Self(Arc::clone(&self.0))
-    }
-}
-pub struct CpuImageController(CpuImageControllerHandle);
+struct CpuImageControllerHandle(Mutex<CpuImageControllerState>);
+struct CpuImageController(Arc<CpuImageControllerHandle>);
 impl CpuImageController {
-    fn new(caches: ImageDecodeCacheRegistry) -> Self {
-        Self(CpuImageControllerHandle(Arc::new(Mutex::new(
+    fn new() -> Self {
+        Self(Arc::new(CpuImageControllerHandle(Mutex::new(
             CpuImageControllerState {
-                caches,
-                cache_id: None,
                 cache: None,
                 predecode_locked_images: Vec::new(),
             },
@@ -209,7 +118,7 @@ impl CpuImageController {
     }
 }
 impl CpuImageControllerHandle {
-    fn Cache(&self) -> Arc<dyn ImageDecodeCacheBackend> {
+    fn Cache(&self) -> ImageDecodeCache {
         Arc::clone(
             self.0
                 .lock()
@@ -219,6 +128,8 @@ impl CpuImageControllerHandle {
                 .expect("ImageController requires its source ImageDecodeCache"),
         )
     }
+}
+impl IImageDecodeRequests for CpuImageControllerHandle {
     fn MaximumMemoryLimitBytes(&self) -> usize {
         self.Cache().MaximumMemoryLimitBytes()
     }
@@ -237,18 +148,21 @@ impl CpuImageControllerHandle {
 }
 impl ImageController for CpuImageController {
     // Source: cc/tiles/image_controller.cc:225-249.
-    fn SetImageDecodeCache(&mut self, id: Option<ImageDecodeCacheId>) {
+    fn SetImageDecodeCache(&mut self, cache: Option<ImageDecodeCache>) {
         let mut state = self.0 .0.lock().unwrap();
-        if state.cache_id == id {
-            return;
+        match (&state.cache, &cache) {
+            (Some(old), Some(new)) if Arc::ptr_eq(old, new) => return,
+            (None, None) => return,
+            _ => {}
         }
-        if let Some(cache) = state.cache.take() {
-            for image in state.predecode_locked_images.drain(..) {
-                cache.UnrefImage(&image);
+        let previous = std::mem::replace(&mut state.cache, cache);
+        let locked = std::mem::take(&mut state.predecode_locked_images);
+        drop(state);
+        if let Some(previous) = previous {
+            for image in locked {
+                previous.UnrefImage(&image);
             }
         }
-        state.cache_id = id;
-        state.cache = id.map(|id| state.caches.Resolve(id));
     }
     fn ExternalDependencyCompletedForTask(&mut self, task: TileTaskRef<RasterCompletion>) {
         self.0.Cache().ExternalDependencyCompletedForTask(task)
@@ -270,10 +184,11 @@ impl ImageController for CpuImageController {
                 .as_ref()
                 .expect("ImageController requires its source ImageDecodeCache"),
         );
-        for image in state.predecode_locked_images.drain(..) {
+        let previous = std::mem::replace(&mut state.predecode_locked_images, images);
+        drop(state);
+        for image in previous {
             cache.UnrefImage(&image);
         }
-        state.predecode_locked_images = images;
         tasks
     }
     fn ReduceMemoryUsage(&mut self) {
@@ -315,11 +230,11 @@ impl ImageController for CpuImageController {
     fn FlushDecodeTasksForTesting(&mut self) {
         self.0.Cache().FlushDecodeTasks()
     }
-    fn cache(&self) -> Option<ImageDecodeCacheId> {
-        self.0 .0.lock().unwrap().cache_id
+    fn cache(&self) -> Option<ImageDecodeCache> {
+        self.0 .0.lock().unwrap().cache.clone()
     }
     fn RecordCacheStats(&self) {
-        if let Some(cache) = self.0 .0.lock().unwrap().cache.as_ref() {
+        if let Some(cache) = self.cache() {
             cache.RecordCacheStats();
         }
     }
@@ -333,7 +248,7 @@ struct DecodedImageLock {
 struct CpuDecodedImageTrackerState {
     locked: FlatMap<compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageId, DecodedImageLock>,
     sync_tree_frame_number: i32,
-    controller: CpuImageControllerHandle,
+    controller: Arc<dyn IImageDecodeRequests>,
 }
 pub struct CpuDecodedImageTracker {
     state: Arc<Mutex<CpuDecodedImageTrackerState>>,
@@ -347,7 +262,7 @@ impl CpuDecodedImageTracker {
         compositor_scheduler::TimeDelta::Milliseconds(4000);
 
     fn new(
-        controller: CpuImageControllerHandle,
+        controller: Arc<dyn IImageDecodeRequests>,
         origin: Arc<dyn compositor_values::task_runner::SequencedTaskRunner>,
     ) -> Self {
         Self {
@@ -588,13 +503,6 @@ impl Drop for CpuDecodedImageTracker {
     }
 }
 
-// Kept: engine service injected by the compositor facade
-// (cc::CheckerImageTrackerClient; the facade posts the invalidation onto its
-// engine task queue).
-pub trait CheckerImageClient: Send + Sync {
-    fn NeedsInvalidationForCheckerImagedTiles(&self);
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DecodePolicy {
     Async,
@@ -610,7 +518,7 @@ struct CheckerCompletion<I> {
     result: ImageDecodeResult,
 }
 pub struct CpuCheckerImageTracker {
-    controller: CpuImageControllerHandle,
+    controller: Arc<dyn IImageDecodeRequests>,
     client: Arc<dyn CheckerImageClient>,
     enable_checker_imaging: bool,
     min_image_bytes_to_checker: usize,
@@ -626,43 +534,6 @@ pub struct CpuCheckerImageTracker {
     completions: Arc<Mutex<Vec<CheckerCompletion<compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageId>>>>,
 }
 impl CpuCheckerImageTracker {
-    pub fn UpdateImageDecodingHints(
-        &mut self,
-        modes: BTreeMap<compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageId, HostImageDecodingMode>,
-    ) {
-        // Source: cc/tiles/checker_image_tracker.cc:446-484.
-        if !self.enable_checker_imaging {
-            return;
-        }
-        for (id, mode) in modes {
-            if mode == HostImageDecodingMode::kSync {
-                if let Some(state) = self.image_async_decode_state.get_mut(&id) {
-                    if state.policy == DecodePolicy::Async {
-                        state.policy = DecodePolicy::Sync;
-                        self.images_pending_invalidation.insert(id.clone());
-                    }
-                }
-            }
-            self.decoding_mode_map
-                .entry(id)
-                .and_modify(|old| {
-                    *old = if *old == mode {
-                        mode
-                    } else if *old == HostImageDecodingMode::kSync
-                        || mode == HostImageDecodingMode::kSync
-                    {
-                        HostImageDecodingMode::kSync
-                    } else if *old == HostImageDecodingMode::kUnspecified
-                        || mode == HostImageDecodingMode::kUnspecified
-                    {
-                        HostImageDecodingMode::kUnspecified
-                    } else {
-                        HostImageDecodingMode::kAsync
-                    };
-                })
-                .or_insert(mode);
-        }
-    }
     fn DrainCompletions(&mut self) {
         let completions = std::mem::take(&mut *self.completions.lock().unwrap());
         for completion in completions {
@@ -740,6 +611,43 @@ impl Drop for CpuCheckerImageTracker {
     }
 }
 impl CheckerImageTracker for CpuCheckerImageTracker {
+    fn UpdateImageDecodingHints(
+        &mut self,
+        modes: BTreeMap<compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageId, HostImageDecodingMode>,
+    ) {
+        // Source: cc/tiles/checker_image_tracker.cc:446-484.
+        if !self.enable_checker_imaging {
+            return;
+        }
+        for (id, mode) in modes {
+            if mode == HostImageDecodingMode::kSync {
+                if let Some(state) = self.image_async_decode_state.get_mut(&id) {
+                    if state.policy == DecodePolicy::Async {
+                        state.policy = DecodePolicy::Sync;
+                        self.images_pending_invalidation.insert(id.clone());
+                    }
+                }
+            }
+            self.decoding_mode_map
+                .entry(id)
+                .and_modify(|old| {
+                    *old = if *old == mode {
+                        mode
+                    } else if *old == HostImageDecodingMode::kSync
+                        || mode == HostImageDecodingMode::kSync
+                    {
+                        HostImageDecodingMode::kSync
+                    } else if *old == HostImageDecodingMode::kUnspecified
+                        || mode == HostImageDecodingMode::kUnspecified
+                    {
+                        HostImageDecodingMode::kUnspecified
+                    } else {
+                        HostImageDecodingMode::kAsync
+                    };
+                })
+                .or_insert(mode);
+        }
+    }
     // Source: cc/tiles/checker_image_tracker.cc:161-194.
     fn ClearTracker(&mut self, clear_policy: bool) {
         self.DrainCompletions();
@@ -852,145 +760,100 @@ impl CheckerImageTracker for CpuCheckerImageTracker {
     }
 }
 
-pub struct CpuImageServices {
-    caches: ImageDecodeCacheRegistry,
-    client: Arc<dyn CheckerImageClient>,
-    next: u64,
-    controllers: HashMap<ImageControllerId, CpuImageController>,
-    decoded: HashMap<DecodedImageTrackerId, CpuDecodedImageTracker>,
-    checkers: HashMap<CheckerImageTrackerId, CpuCheckerImageTracker>,
+/// The controller shares its request endpoint with both trackers. Cache
+/// replacement stays on the controller when the host changes frame sinks.
+pub struct ImageControllerEngine {
+    decoded: Box<dyn IDecodedImageTrackerEngine>,
+    checker: Box<dyn ICheckerImageTrackerEngine>,
 }
-impl CpuImageServices {
-    pub fn new(caches: ImageDecodeCacheRegistry, client: Arc<dyn CheckerImageClient>) -> Self {
-        Self {
-            caches,
-            client,
-            next: 1,
-            controllers: HashMap::new(),
-            decoded: HashMap::new(),
-            checkers: HashMap::new(),
-        }
+
+impl ImageControllerEngine {
+    pub fn new(
+        decoded: Box<dyn IDecodedImageTrackerEngine>,
+        checker: Box<dyn ICheckerImageTrackerEngine>,
+    ) -> Self {
+        Self { decoded, checker }
     }
-    fn Next(&mut self) -> u64 {
-        let id = self.next;
-        self.next = self
-            .next
-            .checked_add(1)
-            .expect("native image owner id overflow");
-        id
+}
+
+impl Default for ImageControllerEngine {
+    fn default() -> Self {
+        Self::new(Box::new(DecodedImageTrackerEngine), Box::new(CheckerImageTrackerEngine))
     }
-    pub fn CreateImageController(&mut self) -> ImageControllerId {
-        let id = ImageControllerId(self.Next());
-        self.controllers
-            .insert(id, CpuImageController::new(self.caches.clone()));
-        id
-    }
-    pub fn CreateDecodedImageTracker(
-        &mut self,
-        controller: ImageControllerId,
-        origin: Arc<dyn compositor_values::task_runner::SequencedTaskRunner>,
-    ) -> DecodedImageTrackerId {
-        let controller = self.controllers[&controller].0.clone();
-        let id = DecodedImageTrackerId(self.Next());
-        self.decoded
-            .insert(id, CpuDecodedImageTracker::new(controller, origin));
-        id
-    }
-    pub fn CreateCheckerImageTracker(
-        &mut self,
-        controller: ImageControllerId,
-        enable: bool,
-        min_bytes: usize,
-    ) -> CheckerImageTrackerId {
-        let controller = self.controllers[&controller].0.clone();
-        let id = CheckerImageTrackerId(self.Next());
-        self.checkers.insert(
-            id,
-            CpuCheckerImageTracker {
-                controller,
-                client: Arc::clone(&self.client),
-                enable_checker_imaging: enable,
-                min_image_bytes_to_checker: min_bytes,
-                force_disabled: false,
-                images_pending_invalidation: BTreeSet::new(),
-                invalidated_images_on_current_sync_tree: BTreeSet::new(),
-                image_decode_queue: Vec::new(),
-                decode_priority_allowed: None,
-                outstanding_image_decode: None,
-                image_async_decode_state: BTreeMap::new(),
-                image_id_to_decode: FlatMap::new(),
-                decoding_mode_map: BTreeMap::new(),
-                completions: Arc::new(Mutex::new(Vec::new())),
-            },
+}
+
+impl IImageControllerEngine for ImageControllerEngine {
+    fn CreateImages(&self, init: ImageControllerInit<'_>) -> ImageTracking {
+        let controller = CpuImageController::new();
+        let decoded = self.decoded.CreateTracker(controller.0.clone(), init.origin);
+        let checker = self.checker.CreateTracker(
+            controller.0.clone(),
+            init.client,
+            init.enable_checker_imaging,
+            init.min_image_bytes_to_checker,
         );
-        id
-    }
-    pub fn ImageController(&mut self, id: ImageControllerId) -> &mut dyn ImageController {
-        self.controllers
-            .get_mut(&id)
-            .expect("live ImageController identity")
-    }
-    pub fn DecodedImageTracker(
-        &mut self,
-        id: DecodedImageTrackerId,
-    ) -> &mut dyn DecodedImageTracker {
-        self.decoded
-            .get_mut(&id)
-            .expect("live DecodedImageTracker identity")
-    }
-    pub fn CheckerImageTracker(
-        &mut self,
-        id: CheckerImageTrackerId,
-    ) -> &mut dyn CheckerImageTracker {
-        self.checkers
-            .get_mut(&id)
-            .expect("live CheckerImageTracker identity")
-    }
-    pub fn UpdateCheckerImageDecodingHints(
-        &mut self,
-        id: CheckerImageTrackerId,
-        modes: BTreeMap<compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageId, HostImageDecodingMode>,
-    ) {
-        self.checkers
-            .get_mut(&id)
-            .expect("live CheckerImageTracker identity")
-            .UpdateImageDecodingHints(modes);
-    }
-    pub fn DestroyCheckerImageTracker(&mut self, id: CheckerImageTrackerId) {
-        self.checkers.remove(&id);
-    }
-    pub fn DestroyDecodedImageTracker(&mut self, id: DecodedImageTrackerId) {
-        self.decoded.remove(&id);
-    }
-    pub fn DestroyImageController(&mut self, id: ImageControllerId) {
-        self.controllers.remove(&id);
+        ImageTracking { checker, decoded, controller: Box::new(controller) }
     }
 }
 
-impl
-    CpuImageServices
-{
-    pub fn CreatePlaybackImageProvider(
-        &self,
-        cache: Option<ImageDecodeCacheId>,
-        target: &crate::runtime::paint::TargetColorParams,
-        settings: compositor_tile::tile_manager_services::PlaybackImageProviderSettings,
-    ) -> crate::runtime::paint::CpuPlaybackImageProvider {
-        let cache = cache.and_then(|id| self.caches.TryResolve(id));
-        crate::runtime::paint::CpuPlaybackImageProvider(Box::new(CpuPlaybackImageProvider {
-            cache,
-            target: target.clone(),
-            settings,
-        }))
-    }
+pub struct DecodedImageTrackerEngine;
 
-    pub fn CreatePaintWorkletImageProvider(
+impl IDecodedImageTrackerEngine for DecodedImageTrackerEngine {
+    fn CreateTracker(
         &self,
-        records: compositor_layers::cc::layers::picture_layer_impl::context::PaintWorkletRecordMap<
-            crate::runtime::paint::CpuWorkletInput,
-            crate::runtime::paint::CpuPaintRecord,
-        >,
-    ) -> crate::runtime::paint::CpuWorkletProvider {
-        crate::runtime::paint::CpuWorkletProvider(Box::new(CpuWorkletProvider { records }))
+        controller: Arc<dyn IImageDecodeRequests>,
+        origin: &Arc<dyn compositor_values::task_runner::SequencedTaskRunner>,
+    ) -> Box<dyn DecodedImageTracker + Send> {
+        Box::new(CpuDecodedImageTracker::new(controller, origin.clone()))
     }
+}
+
+pub struct CheckerImageTrackerEngine;
+
+impl ICheckerImageTrackerEngine for CheckerImageTrackerEngine {
+    fn CreateTracker(
+        &self,
+        controller: Arc<dyn IImageDecodeRequests>,
+        client: &Arc<dyn CheckerImageClient>,
+        enable_checker_imaging: bool,
+        min_image_bytes_to_checker: usize,
+    ) -> Box<dyn CheckerImageTracker + Send> {
+        Box::new(CpuCheckerImageTracker {
+            controller,
+            client: client.clone(),
+            enable_checker_imaging,
+            min_image_bytes_to_checker,
+            force_disabled: false,
+            images_pending_invalidation: BTreeSet::new(),
+            invalidated_images_on_current_sync_tree: BTreeSet::new(),
+            image_decode_queue: Vec::new(),
+            decode_priority_allowed: None,
+            outstanding_image_decode: None,
+            image_async_decode_state: BTreeMap::new(),
+            image_id_to_decode: FlatMap::new(),
+            decoding_mode_map: BTreeMap::new(),
+            completions: Arc::new(Mutex::new(Vec::new())),
+        })
+    }
+}
+
+pub(crate) fn CreatePlaybackImageProvider(
+    cache: Option<ImageDecodeCache>,
+    target: &crate::runtime::paint::TargetColorParams,
+    settings: compositor_tile::tile_manager_services::PlaybackImageProviderSettings,
+) -> crate::runtime::paint::CpuPlaybackImageProvider {
+    crate::runtime::paint::CpuPlaybackImageProvider(Box::new(CpuPlaybackImageProvider {
+        cache,
+        target: target.clone(),
+        settings,
+    }))
+}
+
+pub(crate) fn CreatePaintWorkletImageProvider(
+    records: compositor_layers::cc::layers::picture_layer_impl::context::PaintWorkletRecordMap<
+        crate::runtime::paint::CpuWorkletInput,
+        crate::runtime::paint::CpuPaintRecord,
+    >,
+) -> crate::runtime::paint::CpuWorkletProvider {
+    crate::runtime::paint::CpuWorkletProvider(Box::new(CpuWorkletProvider { records }))
 }

@@ -148,8 +148,8 @@
         pub fn ClearCaches(&mut self, context: &mut HostImplContext<'_>) {
             ClearCachesForHost(
                 &self.settings_,
-                self.tile_manager_.checker(),
-                &mut self.image_decode_cache_holder_,
+                self.tile_manager_.images().copied(),
+                self.image_decode_cache_.as_deref(),
                 &mut self.image_animation_controller_,
                 context,
             );
@@ -163,12 +163,10 @@
             debug_assert!(!self.settings_.trees_in_viz_in_viz_process);
             crate::runtime::host_types::FinishResidentTileTasks(self, context);
             self.single_thread_synchronous_task_graph_runner_ = None;
-            self.image_decode_cache_holder_ = None;
+            self.image_decode_cache_ = None;
             self.raster_buffer_provider_ = None;
             self.pending_raster_queries_ = None;
-            context
-                .services
-                .ResourcePoolInvalidateResources(self.resource_pool_.as_mut().unwrap());
+            self.resource_pool_.as_deref_mut().unwrap().InvalidateResources();
             if let Some(sink) = self.layer_tree_frame_sink_ {
                 if let Some(worker) = context.services.FrameSinkWorkerContextProvider(sink) {
                     let mut hold = context.services.LockRasterContext(worker);
@@ -285,7 +283,6 @@
                 let provider = context.services.FrameSinkContextProvider(sink);
                 let runner = self.GetTaskRunner(context);
                 self.resource_pool_ = Some(context.services.CreateResourcePool(
-                    self.resource_provider_.as_mut().unwrap(),
                     provider,
                     runner,
                     TimeDelta::Seconds(5),
@@ -451,7 +448,7 @@
             map: std::collections::BTreeMap<PaintImageId, HostImageDecodingMode>,
             context: &mut HostImplContext<'_>,
         ) {
-            if let Some(checker) = self.tile_manager_.checker() {
+            if let Some(checker) = self.tile_manager_.images().copied() {
                 context.services.UpdateCheckerImageDecodingHints(checker, map);
             }
         }

@@ -10,6 +10,7 @@
 //! These objects contain only explicit feature values and native diagnostic/
 //! resource capabilities. They retain no Host, tree, layer, tile or Page.
 
+use compositor_tile::tile_manager_services::TileManagerImages;
 use crate::runtime::skia::SkRegion;
 use super::{
     client_resources::RasterClientResources,
@@ -229,14 +230,15 @@ impl HostPictureMutationServices for CpuHostPictureMutationServices {
 
     fn UpdateCheckerImageDecodingHints(
         &mut self,
-        checker: compositor_tile::tile_manager_services::CheckerImageTrackerId,
+        checker: compositor_tile::tile_manager::TileImages,
         modes: compositor_layers::cc::layers::picture_layer_impl::context::PictureImageDecodingModeMap,
     ) {
         self.tile_execution
             .lock()
             .expect("native tile execution")
-            .images
-            .UpdateCheckerImageDecodingHints(checker, modes)
+            .Images(checker)
+            .checker
+            .UpdateImageDecodingHints(modes)
     }
 }
 

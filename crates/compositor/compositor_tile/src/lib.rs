@@ -14,6 +14,7 @@ pub use compositor_tree::{WhichTree, LAST_TREE};
 pub struct PictureLayerTilingSetId(pub u64);
 
 pub mod eviction_tile_priority_queue;
+pub mod image_decode_cache;
 pub mod index_rect;
 pub mod mipmap_util;
 pub mod picture_layer_tiling;

@@ -729,12 +729,19 @@ mod injection_tests {
             SchedulerAction, SchedulerContext, SchedulerEngine, TreeSyncEngine,
             EvictionTilePriorityQueue, ITileAssignmentEngine, ITileEngine, ITilePriorityEngine,
             ITileManager, TileEvent, TileEventResult, TileImages, TileManagerContext, TileManagerInit,
-            TileResources, TileStore,
+            TileResources, ITileStore, ITileStoreEngine, ResidentTiles, TileId, TileKey, TileManagerId,
             ITileTaskEngine, RasterQueueType, RasterTilePriorityQueue, ScheduledDecodeTasks,
             ScheduledRasterTasks, TileAssignmentConfig, TileAssignmentContext, TileAssignmentEngine,
             TileAssignmentOutcome, TileDecodeTasks, TileDrawContext, TileEngine, TilePrepareContext,
             TilePriorityContext, TilePriorityEngine, TileRasterTasks, TileTaskEngine, TreePriority,
         };
+        use crate::compositing::image_tracking::{
+            CheckerImageClient, CheckerImageTrackerEngine, DecodedImageTrackerEngine,
+            ICheckerImageTracker, ICheckerImageTrackerEngine, IDecodedImageTracker,
+            IDecodedImageTrackerEngine, IImageControllerEngine, IImageDecodeRequests,
+            ImageControllerEngine, ImageControllerInit, ImageTracking, SequencedTaskRunner,
+        };
+        use crate::compositing::resource_pool::ResourcePoolServices;
         use renderer_skia::RenderTarget;
 
         #[derive(Default)]
@@ -767,7 +774,17 @@ mod injection_tests {
         #[derive(Default)]
         struct TileCalls {
             managers: Cell<u32>,
+            stores: Cell<u32>,
+            controllers: Cell<u32>,
+            requests: RefCell<Option<std::sync::Weak<dyn IImageDecodeRequests>>>,
+            inserted: Cell<u32>,
+            lookups: Cell<u32>,
+            removed: Cell<u32>,
             bindings: Cell<u32>,
+            pools: Cell<u32>,
+            pool_services: RefCell<Option<std::sync::Weak<dyn ResourcePoolServices>>>,
+            caches: Cell<u32>,
+            cache: RefCell<Option<std::sync::Weak<dyn crate::compositing::IImageDecodeCache>>>,
             schedules: Cell<u32>,
             destroyed: Cell<u32>,
             prepares: Cell<u32>,
@@ -778,16 +795,39 @@ mod injection_tests {
             decode: Cell<u32>,
         }
 
+        impl crate::compositing::IResourcePoolEngine for TileCalls {
+            fn CreatePool(
+                &self,
+                init: crate::compositing::ResourcePoolInit,
+            ) -> Box<dyn crate::compositing::IResourcePool> {
+                self.pools.set(self.pools.get() + 1);
+                self.pool_services.replace(Some(Arc::downgrade(&init.services)));
+                crate::compositing::ResourcePoolEngine.CreatePool(init)
+            }
+        }
+
+        impl crate::compositing::IImageDecodeCacheEngine for TileCalls {
+            fn CreateCache(
+                &self,
+                init: crate::compositing::ImageDecodeCacheInit<'_>,
+            ) -> crate::compositing::image_decode::ImageDecodeCache {
+                self.caches.set(self.caches.get() + 1);
+                let cache = crate::compositing::ImageDecodeCacheEngine.CreateCache(init);
+                self.cache.replace(Some(Arc::downgrade(&cache)));
+                cache
+            }
+        }
+
         struct Manager(Box<dyn ITileManager>, Rc<TileCalls>);
         impl ITileManager for Manager {
             fn images(&self) -> Option<&TileImages> {
                 self.0.images()
             }
-            fn store(&self) -> &TileStore {
-                self.0.store()
+            fn resident(&self) -> &ResidentTiles {
+                self.0.resident()
             }
-            fn store_mut(&mut self) -> &mut TileStore {
-                self.0.store_mut()
+            fn resident_mut(&mut self) -> &mut ResidentTiles {
+                self.0.resident_mut()
             }
             fn SetResources(&mut self, resources: TileResources, context: TileManagerContext<'_, '_>) {
                 self.1.bindings.set(self.1.bindings.get() + 1);
@@ -840,6 +880,76 @@ mod injection_tests {
         }
 
         struct TilePolicy(Rc<TileCalls>);
+
+        struct OrderedTiles {
+            calls: Rc<TileCalls>,
+            entries: std::collections::BTreeMap<TileKey, TileId>,
+        }
+        impl IImageControllerEngine for TilePolicy {
+            fn CreateImages(&self, init: ImageControllerInit<'_>) -> ImageTracking {
+                self.0.controllers.set(self.0.controllers.get() + 1);
+                ImageControllerEngine::new(
+                    Box::new(TilePolicy(self.0.clone())),
+                    Box::new(TilePolicy(self.0.clone())),
+                ).CreateImages(init)
+            }
+        }
+        impl IDecodedImageTrackerEngine for TilePolicy {
+            fn CreateTracker(
+                &self,
+                requests: Arc<dyn IImageDecodeRequests>,
+                origin: &Arc<dyn SequencedTaskRunner>,
+            ) -> Box<dyn IDecodedImageTracker + Send> {
+                self.0.requests.replace(Some(Arc::downgrade(&requests)));
+                DecodedImageTrackerEngine.CreateTracker(requests, origin)
+            }
+        }
+        impl ICheckerImageTrackerEngine for TilePolicy {
+            fn CreateTracker(
+                &self,
+                requests: Arc<dyn IImageDecodeRequests>,
+                client: &Arc<dyn CheckerImageClient>,
+                enabled: bool,
+                minimum: usize,
+            ) -> Box<dyn ICheckerImageTracker + Send> {
+                let decoded = self.0.requests.borrow().as_ref().unwrap().upgrade().unwrap();
+                assert!(Arc::ptr_eq(&decoded, &requests));
+                CheckerImageTrackerEngine.CreateTracker(requests, client, enabled, minimum)
+            }
+        }
+        impl ITileStoreEngine for TilePolicy {
+            fn CreateStore(&self, _: TileManagerId) -> Box<dyn ITileStore> {
+                self.0.stores.set(self.0.stores.get() + 1);
+                Box::new(OrderedTiles {
+                    calls: self.0.clone(),
+                    entries: Default::default(),
+                })
+            }
+        }
+        impl ITileStore for OrderedTiles {
+            fn Get(&self, id: TileKey) -> Option<TileId> {
+                self.calls.lookups.set(self.calls.lookups.get() + 1);
+                self.entries.get(&id).copied()
+            }
+            fn Insert(&mut self, tile: TileId) -> Option<TileId> {
+                let previous = self.entries.insert(tile.id, tile);
+                if previous.is_none() {
+                    self.calls.inserted.set(self.calls.inserted.get() + 1);
+                }
+                previous
+            }
+            fn Remove(&mut self, id: TileKey) -> Option<TileId> {
+                self.calls.removed.set(self.calls.removed.get() + 1);
+                self.entries.remove(&id)
+            }
+            fn len(&self) -> usize {
+                self.entries.len()
+            }
+            fn ForEach(&self, visit: &mut dyn FnMut(TileId)) {
+                self.entries.values().copied().for_each(visit);
+            }
+        }
+
         impl ITilePriorityEngine for TilePolicy {
             fn BuildRasterQueue(
                 &self,
@@ -956,6 +1066,8 @@ mod injection_tests {
                 Box::new(TilePolicy(tiles.clone())),
                 Box::new(TilePolicy(tiles.clone())),
                 Box::new(TilePolicy(tiles.clone())),
+                Box::new(TilePolicy(tiles.clone())),
+                Box::new(TilePolicy(tiles.clone())),
             );
             let preparations = Rc::new(Cell::new(0));
             let passes = Rc::new(Cell::new(0));
@@ -973,6 +1085,8 @@ mod injection_tests {
                         None,
                         Box::new(crate::compositing::ViewportEngine::default()),
                         None,
+                        tiles.clone(),
+                        tiles.clone(),
                         Rc::new(Tiles(tile_engine, tiles.clone())),
                         Rc::new(Prepare(draw, preparations.clone())),
                         Rc::new(Generate(generated.clone())),
@@ -1017,7 +1131,16 @@ mod injection_tests {
                 assert!(scheduling.deadlines.get() > before_deadlines);
                 assert!(sync.commits.get() > before_commits);
                 assert_eq!(tiles.managers.get(), 1);
+                assert_eq!(tiles.stores.get(), 1);
+                assert_eq!(tiles.controllers.get(), 1);
+                assert!(tiles.requests.borrow().as_ref().unwrap().upgrade().is_some());
+                assert!(tiles.inserted.get() > 0);
+                assert!(tiles.lookups.get() > 0);
                 assert!(tiles.bindings.get() > 0);
+                assert_eq!(tiles.pools.get(), tiles.bindings.get());
+                assert!(tiles.pool_services.borrow().as_ref().unwrap().upgrade().is_some());
+                assert_eq!(tiles.caches.get(), tiles.bindings.get());
+                assert!(tiles.cache.borrow().as_ref().unwrap().upgrade().is_some());
                 assert_eq!(tiles.schedules.get(), tiles.prepares.get());
                 assert!(tiles.prepares.get() > before_prepare);
                 assert!(tiles.draws.get() > before_draw);
@@ -1038,6 +1161,10 @@ mod injection_tests {
             }
             drop(page);
             assert_eq!(tiles.destroyed.get(), 1);
+            assert!(tiles.requests.borrow().as_ref().unwrap().upgrade().is_none());
+            assert_eq!(tiles.removed.get(), tiles.inserted.get());
+            assert!(tiles.pool_services.borrow().as_ref().unwrap().upgrade().is_none());
+            assert!(tiles.cache.borrow().as_ref().unwrap().upgrade().is_none());
         });
     }
 }

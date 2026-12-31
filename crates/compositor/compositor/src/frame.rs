@@ -4,17 +4,105 @@
 //! viz::BeginFrameArgs of `CompositorEngine::BeginFrame` and the cc time
 //! values they carry.
 
+/// One cache per image-capable frame sink. Raster workers hold independent
+/// references to the same cache until their playback tasks finish.
+pub mod image_decode {
+    pub use compositor_resource::resource_types::SharedImageFormat;
+    pub use layerize_commit::geometry::{Size, SizeF, Vector2dF};
+    pub use crate::cc::raster::tile_task::TileTaskRef;
+    pub use crate::cc::trees::raster_capabilities::RasterCapabilities;
+    pub use crate::runtime::paint::{
+        CpuDecodedImageLease, CpuDrawImage, CpuFilterQuality, CpuPaintRecord, CpuPaintValueServices,
+        CpuScopedRasterResult, EngineRasterFailure,
+    };
+    pub use compositor_tile::{
+        image_decode_cache::{IImageDecodeCache, ImageDecodeCache, ImageDecodeResult, ImageTaskResult},
+        tile_manager_completion::RasterCompletion,
+        tile_manager_services::ImageTracingInfo,
+    };
+    use std::sync::Arc;
+
+    pub struct ImageDecodeCacheInit<'a> {
+        pub caps: &'a RasterCapabilities,
+        pub budget_bytes: usize,
+        pub failure: Arc<EngineRasterFailure>,
+        pub values: Arc<dyn CpuPaintValueServices>,
+    }
+
+    // Kept: cc::LayerTreeHostImpl::ImageDecodeCacheHolder (cc/trees/layer_tree_host_impl.cc:426-470).
+    pub trait IImageDecodeCacheEngine {
+        fn CreateCache(&self, init: ImageDecodeCacheInit<'_>) -> ImageDecodeCache;
+    }
+}
+pub use crate::runtime::software_image_decode_cache::ImageDecodeCacheEngine;
+pub use image_decode::{IImageDecodeCache, IImageDecodeCacheEngine, ImageDecodeCacheInit};
+
+/// Manager-scoped controllers and trackers share a request endpoint.
+pub mod image_tracking {
+    pub use super::image_decode::{
+        ImageDecodeCache, ImageDecodeResult, ImageTracingInfo, RasterCompletion, TileTaskRef,
+    };
+    pub use compositor_tile::{
+        tile_manager::{
+            CheckerImageClient, ICheckerImageTrackerEngine, IDecodedImageTrackerEngine,
+            IImageControllerEngine, IImageDecodeRequests, ImageControllerInit, ImageTracking,
+        },
+        tile_manager_services::{
+            CheckerImageTracker as ICheckerImageTracker, DecodeQueueItem, DecodeType,
+            DecodedImageTracker as IDecodedImageTracker, ImageController as IImageController,
+            ImageDecodeQueue,
+        },
+        tile_types::{DrawImage, PaintImage, PaintImageId, TileManagerId},
+        WhichTree,
+    };
+    pub use compositor_trees::runtime::images::{
+        CheckerImageTrackerEngine, DecodedImageTrackerEngine, ImageControllerEngine,
+    };
+    pub use compositor_values::{color_space::HostImageDecodingMode, task_runner::SequencedTaskRunner};
+}
+pub use image_tracking::{
+    CheckerImageTrackerEngine, DecodedImageTrackerEngine, ICheckerImageTrackerEngine,
+    IDecodedImageTrackerEngine, IImageControllerEngine, ImageControllerEngine, ImageControllerInit,
+    ImageTracking,
+};
+
+/// The frame sink owns the pool. Only move-only leases leave the pool
+/// for raster and export. Returns carry the original weak identity.
+pub mod resource_pool {
+    pub use compositor_resource::{
+        resource_pool::{
+            Backing, IResourcePool, IResourcePoolEngine, InUsePoolResource, PoolResource,
+            ResourcePool, ResourcePoolEngine, ResourcePoolInit,
+        },
+        resource_pool_boundary::{
+            ResourcePoolId, ResourcePoolReleaseCallback, ResourcePoolServices, WeakResourcePoolId,
+        },
+        resource_types::SharedImageFormat,
+        ResourceId,
+    };
+    pub use compositor_tree::geometry::{Rect, Size};
+    pub use compositor_values::color_space::RasterColorSpace;
+    pub use viz_common::{
+        returned_resource::RasterSyncToken, transferable_resource::RasterResourceSource,
+    };
+}
+pub use resource_pool::{IResourcePool, IResourcePoolEngine, ResourcePoolEngine, ResourcePoolInit};
+
 /// Tile policy and borrowed operations. The host keeps the resident trees,
 /// resource pool, task graph and worker callbacks.
 pub use compositor_trees::cc::trees::layer_tree_host_impl::tile_engine::{
     EvictionTilePriorityQueue, ITileAssignmentEngine, ITileEngine, ITilePriorityEngine,
     ITileManager, TileEvent, TileEventResult, TileImages, TileManagerCommand, TileManagerContext,
-    TileManagerId, TileManagerInit, TileResources, TileStore,
+    TileManagerId, TileManagerInit, TileResources, ITileStore, ITileStoreEngine, ResidentTiles,
+    TileStore, TileStoreEngine,
     RasterQueueType, RasterTilePriorityQueue, TileAssignmentConfig, TileAssignmentContext,
     TileAssignmentEngine, TileAssignmentOutcome, TileAssignmentQueue, TileDrawContext, TileEngine,
     TilePrepareContext, TilePriorityContext, TilePriorityEngine, TreePriority,
 };
 pub use compositor_tile::{
+    tile::Id as TileKey,
+    tile_index::TileIndex,
+    tile_types::{PictureLayerTilingId, TileId},
     tile_manager_policy::{MemoryUsage as TileMemoryUsage, TileSchedulingStats, TileSchedulingStopReason},
     tile_priority::{PriorityBin, TilePriority, TileResolution},
     tile_task_engine::{

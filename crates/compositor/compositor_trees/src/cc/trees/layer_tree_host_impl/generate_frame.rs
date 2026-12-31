@@ -725,7 +725,7 @@
 
         fn record_memory_history(&mut self) {
             self.host.memory_history_.as_deref_mut().unwrap().SaveEntry(
-                self.host.tile_manager_.store().memory_stats_from_last_assign(),
+                self.host.tile_manager_.resident().memory_stats_from_last_assign(),
             );
         }
 
@@ -1886,7 +1886,7 @@
     // SubmitFrame path cannot access or retain a tree/host/handler through this facet.
     pub struct HostUnboundedResourceReturn<'a> {
         provider: &'a mut crate::runtime::host_owners::ClientResourceProvider,
-        pool: Option<&'a mut crate::cc::resources::resource_pool::ResourcePool>,
+        pool: Option<&'a mut dyn crate::cc::resources::resource_pool::IResourcePool>,
         release: UIResourceReleaseClient<'a>,
         services: &'a mut dyn HostImplResourceReturnServices,
     }

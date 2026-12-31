@@ -7,6 +7,7 @@
 //! The endpoint and provider name the same Page-local allocations used by frame
 //! submission. Returned resources are applied directly to that resident table.
 
+use compositor_tile::tile_manager_services::TileManagerImages;
 use super::{
     execution::{EngineTask, EngineTaskQueue},
     host_lifecycle::HostLifecycle,
@@ -48,6 +49,7 @@ use crate::runtime::types::FrameSinkId;
 use crate::runtime::types::LocalSurfaceId;
 use std::{
     collections::BTreeMap,
+    rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
     sync::{Arc, Mutex},
 };
@@ -125,7 +127,7 @@ impl HostImplResourceReturnServices for HostFrameSinkCallbacks {
         &mut self,
         provider: &mut ClientResourceProvider,
         resources: Vec<RasterReturnedResource>,
-        pool: Option<&mut crate::cc::resources::resource_pool::ResourcePool>,
+        pool: Option<&mut dyn crate::cc::resources::resource_pool::IResourcePool>,
         client: &mut compositor_trees::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>,
     ) {
         provider.0.ReceiveReturnsFromParent(
@@ -133,12 +135,6 @@ impl HostImplResourceReturnServices for HostFrameSinkCallbacks {
             pool,
             client,
         )
-    }
-    fn ResourcePoolReduceResourceUsage(
-        &mut self,
-        pool: &mut crate::cc::resources::resource_pool::ResourcePool,
-    ) {
-        pool.ReduceResourceUsage()
     }
     fn ContextHasSupport(&self, _provider: HostImplContextProviderId) -> bool {
         false
@@ -170,6 +166,7 @@ pub(crate) struct HostFrameSinkServices {
     tile_execution: Arc<Mutex<TileExecution>>,
     commands: EngineTaskQueue,
     config: HostFrameSinkConfig,
+    pools: Rc<dyn crate::frame::IResourcePoolEngine>,
     timing: Arc<super::scheduler_services::TimingHistory>,
     animations: MutatorHost,
 }
@@ -184,6 +181,7 @@ impl HostFrameSinkServices {
         task_runners: Arc<TaskRunnerServices>,
         commands: EngineTaskQueue,
         config: HostFrameSinkConfig,
+        pools: Rc<dyn crate::frame::IResourcePoolEngine>,
         timing: Arc<super::scheduler_services::TimingHistory>,
         animations: MutatorHost,
     ) -> Self {
@@ -200,6 +198,7 @@ impl HostFrameSinkServices {
             tile_execution,
             commands,
             config,
+            pools,
             timing,
             animations,
         }
@@ -238,17 +237,11 @@ impl HostImplResourceReturnServices for HostFrameSinkServices {
         &mut self,
         provider: &mut ClientResourceProvider,
         resources: Vec<RasterReturnedResource>,
-        pool: Option<&mut crate::cc::resources::resource_pool::ResourcePool>,
+        pool: Option<&mut dyn crate::cc::resources::resource_pool::IResourcePool>,
         client: &mut compositor_trees::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>,
     ) {
         self.callbacks
             .ReceiveReturnsFromParent(provider, resources, pool, client)
-    }
-    fn ResourcePoolReduceResourceUsage(
-        &mut self,
-        pool: &mut crate::cc::resources::resource_pool::ResourcePool,
-    ) {
-        self.callbacks.ResourcePoolReduceResourceUsage(pool)
     }
     fn ContextHasSupport(&self, provider: HostImplContextProviderId) -> bool {
         self.callbacks.ContextHasSupport(provider)
@@ -325,12 +318,6 @@ impl HostImplGServices for HostFrameSinkServices {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .CommitDurationSampleCountForTesting()
     }
-    fn ResourcePoolInvalidateResources(
-        &mut self,
-        pool: &mut crate::cc::resources::resource_pool::ResourcePool,
-    ) {
-        pool.InvalidateResources()
-    }
     fn RasterContextOrderingBarrier(&mut self, _lock: &mut RasterContextLock) {
         panic!("CPU compositor has no raster context ordering barrier")
     }
@@ -350,7 +337,7 @@ impl HostImplGServices for HostFrameSinkServices {
     fn ResourceProviderReleaseAllExportedResources(
         &mut self,
         provider: &mut ClientResourceProvider,
-        pool: Option<&mut crate::cc::resources::resource_pool::ResourcePool>,
+        pool: Option<&mut dyn crate::cc::resources::resource_pool::IResourcePool>,
         lose: bool,
         client: &mut compositor_trees::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>,
     ) {
@@ -373,13 +360,12 @@ impl HostImplGServices for HostFrameSinkServices {
         id.client_id != 0 && id.sink_id != 0
     }
     fn CreateResourcePool(
-        &mut self,
-        _provider: &mut ClientResourceProvider,
+        &self,
         context: Option<HostImplContextProviderId>,
         runner: HostImplTaskRunnerId,
         expiration: TimeDelta,
         disallow_non_exact_reuse: bool,
-    ) -> Box<crate::cc::resources::resource_pool::ResourcePool> {
+    ) -> Box<dyn crate::cc::resources::resource_pool::IResourcePool> {
         let id = compositor_resource::resource_pool_boundary::ResourcePoolId(
             NEXT_POOL_ID.fetch_add(1, Ordering::Relaxed),
         );
@@ -398,13 +384,15 @@ impl HostImplGServices for HostFrameSinkServices {
             self.config.pool,
             self.events.clone(),
         ));
-        Box::new(crate::cc::resources::resource_pool::ResourcePool::new(
-            id,
+        let pool = self.pools.CreatePool(crate::frame::ResourcePoolInit {
+            identity: id,
             services,
-            context.is_some(),
-            expiration,
+            has_context_provider: context.is_some(),
+            expiration_delay: expiration,
             disallow_non_exact_reuse,
-        ))
+        });
+        assert_eq!(pool.identity(), id, "frame sink pool identity mismatch");
+        pool
     }
     // ProxyImpl::DidObserveFirstScrollDelay (proxy_impl.cc:768-777) posts
     // these values to ProxyMain; ImplToMain has no such task yet, so the
@@ -451,14 +439,15 @@ impl HostImplGServices for HostFrameSinkServices {
     }
     fn UpdateCheckerImageDecodingHints(
         &mut self,
-        id: compositor_tile::tile_manager_services::CheckerImageTrackerId,
+        id: compositor_tile::tile_manager::TileImages,
         map: BTreeMap<compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageId, HostImageDecodingMode>,
     ) {
         self.tile_execution
             .lock()
             .expect("native tile execution")
-            .images
-            .UpdateCheckerImageDecodingHints(id, map)
+            .Images(id)
+            .checker
+            .UpdateImageDecodingHints(map)
     }
     fn RecordAppliedScrollObservation(
         &mut self,

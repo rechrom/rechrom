@@ -180,7 +180,7 @@
             NotifyAllTileTasksCompletedForLiveParts(
                 &self.settings_,
                 &self.global_tile_state_,
-                &mut self.image_decode_cache_holder_,
+                self.image_decode_cache_.as_ref(),
                 self.layer_tree_frame_sink_,
                 &mut self.compositor_context_visibility_,
                 &mut self.worker_context_visibility_,
@@ -732,7 +732,7 @@
     pub struct HostImplResourceReturnParts<'a> {
         owner: crate::cc::trees::layer_tree_impl::services::LayerTreeHostId,
         resource_provider: &'a mut Option<Box<crate::runtime::host_owners::ClientResourceProvider>>,
-        resource_pool: &'a mut Option<Box<crate::cc::resources::resource_pool::ResourcePool>>,
+        resource_pool: &'a mut Option<Box<dyn crate::cc::resources::resource_pool::IResourcePool>>,
         deleted_ui_resources:
             &'a mut HashMap<crate::cc::trees::layer_tree_impl::services::UIResourceId, UIResourceData>,
         visible: &'a bool,
@@ -770,8 +770,8 @@
             parts.resource_pool.as_deref_mut(),
             &mut release_client,
         );
-        if let Some(pool) = parts.resource_pool.as_mut() {
-            services.ResourcePoolReduceResourceUsage(pool);
+        if let Some(pool) = parts.resource_pool.as_deref_mut() {
+            pool.ReduceResourceUsage();
         }
         MaybeFlushPendingWorkWithLiveParts(parts, services);
         let runner = GetTaskRunnerForLiveProvider(*parts.task_runner_provider, services);

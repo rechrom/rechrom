@@ -46,13 +46,6 @@ pub trait HostImplDebugServices {
     fn BeginVisibilityTrace(&self, owner_id: u64);
     fn EndVisibilityTrace(&self, owner_id: u64);
 }
-pub trait HostImplImageDecodeCache {
-    /// Safe value identity for the source non-owning ImageDecodeCache*.
-    fn ImageDecodeCacheIdentity(&self) -> compositor_tile::tile_manager_services::ImageDecodeCacheId;
-    fn ClearCache(&mut self);
-    fn SetShouldAggressivelyFreeResources(&mut self, aggressive: bool);
-}
-
 /// Stable identities replace source non-owning service pointers. Resolving a
 /// service always uses the current call's HostImplContext, never an owner copy.
 macro_rules! service_identity {
@@ -820,15 +813,13 @@ pub trait HostImplFServices {
         provider: &mut crate::runtime::host_owners::ClientResourceProvider,
         visible: bool,
     );
-    fn ImageDecodeFactory(&self) -> &crate::runtime::host_owners::ImageDecodeFactory;
-    fn ImageDecodeContextProvider(
+    fn CreateImageDecodeCache(
         &self,
-        provider: Option<HostImplContextProviderId>,
-    ) -> Option<crate::runtime::host_owners::RasterContextProvider>;
-    fn ImageDecodeDarkModeFilter(
-        &self,
-        id: Option<HostImplDarkModeFilterId>,
-    ) -> Option<&crate::runtime::host_owners::DarkModeFilter>;
+        caps: &crate::cc::trees::raster_capabilities::RasterCapabilities,
+        worker: Option<HostImplContextProviderId>,
+        budget_bytes: usize,
+        filter: Option<HostImplDarkModeFilterId>,
+    ) -> compositor_tile::image_decode_cache::ImageDecodeCache;
     fn CreateRasterQueryQueue(
         &mut self,
         worker: HostImplContextProviderId,
@@ -1316,10 +1307,9 @@ pub mod host_impl_chunk_c {
             &mut self,
             provider: &mut crate::runtime::host_owners::ClientResourceProvider,
             resources: Vec<crate::runtime::resources::RasterReturnedResource>,
-            pool: Option<&mut crate::cc::resources::resource_pool::ResourcePool>,
+            pool: Option<&mut dyn crate::cc::resources::resource_pool::IResourcePool>,
             client: &mut crate::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>,
         );
-        fn ResourcePoolReduceResourceUsage(&mut self, pool: &mut crate::cc::resources::resource_pool::ResourcePool);
         fn ContextHasSupport(&self, provider: HostImplContextProviderId) -> bool;
         fn ContextSupportFlushPendingWork(&mut self, provider: HostImplContextProviderId);
     }
@@ -1406,14 +1396,13 @@ pub mod host_impl_chunk_g {
             &self,
             delegate: HostImplDelegateId,
         ) -> usize;
-        fn ResourcePoolInvalidateResources(&mut self, pool: &mut crate::cc::resources::resource_pool::ResourcePool);
         fn RasterContextOrderingBarrier(&mut self, lock: &mut crate::runtime::host_owners::RasterContextLock);
         fn FrameTrackersClearAll(&mut self, trackers: &mut crate::runtime::host_metrics::FrameSequenceTrackers);
         fn FrameSinkAccess(&mut self, sink: HostImplFrameSinkId) -> HostFrameSinkAccess<'_>;
         fn ResourceProviderReleaseAllExportedResources(
             &mut self,
             provider: &mut crate::runtime::host_owners::ClientResourceProvider,
-            pool: Option<&mut crate::cc::resources::resource_pool::ResourcePool>,
+            pool: Option<&mut dyn crate::cc::resources::resource_pool::IResourcePool>,
             lose: bool,
             client: &mut crate::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>,
         );
@@ -1432,13 +1421,12 @@ pub mod host_impl_chunk_g {
         ) -> bool;
         // Source: cc/resources/resource_pool.h:65 (expiration is 5 seconds).
         fn CreateResourcePool(
-            &mut self,
-            provider: &mut crate::runtime::host_owners::ClientResourceProvider,
+            &self,
             context: Option<HostImplContextProviderId>,
             runner: HostImplTaskRunnerId,
             expiration: TimeDelta,
             disallow_non_exact_reuse: bool,
-        ) -> Box<crate::cc::resources::resource_pool::ResourcePool>;
+        ) -> Box<dyn crate::cc::resources::resource_pool::IResourcePool>;
         fn DelegateDidObserveFirstScrollDelay(
             &mut self,
             delegate: HostImplDelegateId,
@@ -1466,7 +1454,7 @@ pub mod host_impl_chunk_g {
         );
         fn UpdateCheckerImageDecodingHints(
             &mut self,
-            id: compositor_tile::tile_manager_services::CheckerImageTrackerId,
+            id: compositor_tile::tile_manager::TileImages,
             map: std::collections::BTreeMap<PaintImageId, HostImageDecodingMode>,
         );
         fn RecordAppliedScrollObservation(

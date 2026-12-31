@@ -4,7 +4,7 @@
 //! the injected tile execution capabilities, borrowed for the call).
 use super::{frame, metadata};
 use crate::cc::trees::layer_tree_host_impl::tile_engine::{
-    TileDrawContext, TileImages, TileManagerContext, TilePrepareContext, TileStore,
+    TileDrawContext, TileImages, TileManagerContext, TilePrepareContext, ResidentTiles,
 };
 use crate::cc::trees::layer_tree_host_impl::services::HostImplContext;
 use crate::cc::trees::layer_tree_host_impl::LayerTreeHostImpl;
@@ -35,7 +35,7 @@ pub fn DestroyResidentTileManager(host: &mut LayerTreeHostImpl, context: &mut Ho
         context,
         |manager, runtime| {
             manager.Destroy(TileManagerContext(runtime));
-            manager.store_mut().SetResourcePool(None);
+            manager.resident_mut().SetResourcePool(None);
         },
     );
 }
@@ -85,7 +85,7 @@ pub fn ResidentTileDidActivate(images: Option<&TileImages>, context: &mut HostIm
     }
 }
 pub fn ClearResidentCheckerImages(
-    checker: Option<compositor_tile::tile_manager_services::CheckerImageTrackerId>,
+    checker: Option<compositor_tile::tile_manager::TileImages>,
     can_clear: bool,
     context: &mut HostImplContext<'_>,
 ) {
@@ -121,8 +121,8 @@ pub fn FlushResidentTileImageTasks(images: Option<&TileImages>, context: &mut Ho
         images.FlushImageControllerTasksForTesting(&mut *LockTileExecution(context));
     }
 }
-pub fn ResidentTilePrioritiesModified(store: &mut TileStore) {
-    store.DidModifyTilePriorities()
+pub fn ResidentTilePrioritiesModified(tiles: &mut ResidentTiles) {
+    tiles.DidModifyTilePriorities()
 }
 pub fn PrepareResidentTiles(host: &mut LayerTreeHostImpl, context: &mut HostImplContext<'_>) -> bool {
     crate::cc::trees::layer_tree_host_impl::WithCpuTileManagerContext(
@@ -144,7 +144,7 @@ pub fn FinishResidentTileTasks(host: &mut LayerTreeHostImpl, context: &mut HostI
         context,
         |manager, runtime| {
             manager.FinishTasksAndCleanUp(TileManagerContext(runtime));
-            manager.store_mut().SetResourcePool(None);
+            manager.resident_mut().SetResourcePool(None);
         },
     )
 }

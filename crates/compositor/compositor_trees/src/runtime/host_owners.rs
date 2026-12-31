@@ -1,7 +1,6 @@
 //! External native allocations supplied to HostImpl. The wrappers expose only
 //! the precise native capability; none owns a compositor tree, Page or policy.
 use super::resources::{RasterReturnedResource, RasterSyncToken, RasterTransferableResource};
-use crate::cc::trees::layer_tree_host_impl::services::HostImplImageDecodeCache;
 use crate::cc::trees::layer_tree_host_impl::services::HostSharedImageInterfaceId;
 use crate::cc::trees::layer_tree_host_impl::services::HostUIResourceProvider;
 use crate::cc::trees::layer_tree_host_impl::services::HostUIResourceReleaseTask;
@@ -16,18 +15,6 @@ pub enum RasterContextProvider {}
 impl RasterContextProvider {
     pub fn Lock(&self) -> RasterContextLock {
         match *self {}
-    }
-}
-pub struct ImageDecodeCache(pub Box<dyn HostImplImageDecodeCache>);
-impl HostImplImageDecodeCache for ImageDecodeCache {
-    fn ImageDecodeCacheIdentity(&self) -> compositor_tile::tile_manager_services::ImageDecodeCacheId {
-        self.0.ImageDecodeCacheIdentity()
-    }
-    fn ClearCache(&mut self) {
-        self.0.ClearCache()
-    }
-    fn SetShouldAggressivelyFreeResources(&mut self, value: bool) {
-        self.0.SetShouldAggressivelyFreeResources(value)
     }
 }
 /// Native Viz client resource provider; the actual provider retains its import
@@ -50,12 +37,12 @@ pub trait ClientResourceProviderBackend: HostUIResourceProvider
     fn ReceiveReturnsFromParent(
         &mut self,
         resources: Vec<RasterReturnedResource>,
-        pool: Option<&mut crate::cc::resources::resource_pool::ResourcePool>,
+        pool: Option<&mut dyn crate::cc::resources::resource_pool::IResourcePool>,
         client: &mut crate::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>,
     );
     fn ReleaseAllExportedResources(
         &mut self,
-        pool: Option<&mut crate::cc::resources::resource_pool::ResourcePool>,
+        pool: Option<&mut dyn crate::cc::resources::resource_pool::IResourcePool>,
         lose: bool,
         client: &mut crate::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>,
     );
@@ -223,70 +210,6 @@ impl AverageLagTrackingManager {
 }
 pub struct EventsMetricsManager(pub Box<super::metrics::CpuEventsMetricsManager>);
 
-/// Native SkColorType enum value returned by the external format conversion.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SkColorType(pub u32);
-/// The dark-mode filter (cc/tiles/image_decode_cache.h DarkModeFilter). None
-/// is injected into this compositor, so the type has no value.
-pub enum DarkModeFilter {}
-impl DarkModeFilter {
-    pub fn ApplyToColor(
-        &self,
-        _color: crate::cc::trees::layer_tree_impl::services::Color4f,
-    ) -> crate::cc::trees::layer_tree_impl::services::Color4f {
-        match *self {}
-    }
-}
-// Kept: engine service injected by the compositor facade (the image decode
-// caches over the injected raster decode service).
-pub trait ImageDecodeFactoryBackend {
-    fn ToClosestSkColorType(
-        &self,
-        format: compositor_resource::resource_types::SharedImageFormat,
-    ) -> SkColorType;
-    fn CreateGpuImageDecodeCache(
-        &self,
-        provider: Option<RasterContextProvider>,
-        color: SkColorType,
-        budget: usize,
-        max_texture_size: i32,
-        filter: Option<&DarkModeFilter>,
-    ) -> Box<ImageDecodeCache>;
-    fn CreateSoftwareImageDecodeCache(
-        &self,
-        color: SkColorType,
-        budget: usize,
-    ) -> Box<ImageDecodeCache>;
-}
-pub struct ImageDecodeFactory(pub Box<dyn ImageDecodeFactoryBackend>);
-impl ImageDecodeFactory {
-    pub fn ToClosestSkColorType(
-        &self,
-        format: compositor_resource::resource_types::SharedImageFormat,
-    ) -> SkColorType {
-        self.0.ToClosestSkColorType(format)
-    }
-    // Source: cc/trees/layer_tree_host_impl.cc:426-440. The worker
-    // provider is nullable and remains unused in the software cache branch.
-    pub fn CreateGpuImageDecodeCache(
-        &self,
-        provider: Option<RasterContextProvider>,
-        color: SkColorType,
-        budget: usize,
-        max_texture_size: i32,
-        filter: Option<&DarkModeFilter>,
-    ) -> Box<ImageDecodeCache> {
-        self.0
-            .CreateGpuImageDecodeCache(provider, color, budget, max_texture_size, filter)
-    }
-    pub fn CreateSoftwareImageDecodeCache(
-        &self,
-        color: SkColorType,
-        budget: usize,
-    ) -> Box<ImageDecodeCache> {
-        self.0.CreateSoftwareImageDecodeCache(color, budget)
-    }
-}
 /// The scoped viz::RasterContextProvider lock
 /// (cc/trees/layer_tree_host_impl.cc:3537-3579 reads it). It exists only
 /// for a RasterContextProvider, which this compositor never has.

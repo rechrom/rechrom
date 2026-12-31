@@ -19,7 +19,7 @@ use compositor_trees::cc::trees::layer_tree_host_impl::services::*;
 use compositor_scheduler::settings::LayerTreeSettingsFeatures;
 use compositor_values::task_runner::TaskLocation;
 use compositor_scheduler::TimeDelta;
-use crate::cc::resources::resource_pool::ResourcePool;
+use crate::cc::resources::resource_pool::IResourcePool;
 use crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState;
 use crate::cc::tiles::tile::Tile;
 use crate::cc::trees::presentation_time_callback_buffer::PendingCallbacks;
@@ -73,13 +73,10 @@ impl HostImplResourceReturnServices for ResourceServices {
         &mut self,
         p: &mut ClientResourceProvider,
         r: Vec<RasterReturnedResource>,
-        pool: Option<&mut ResourcePool>,
+        pool: Option<&mut dyn IResourcePool>,
         client: &mut compositor_trees::cc::trees::layer_tree_host_impl::UIResourceReleaseClient<'_>,
     ) {
         self.returns.ReceiveReturnsFromParent(p, r, pool, client)
-    }
-    fn ResourcePoolReduceResourceUsage(&mut self, pool: &mut ResourcePool) {
-        self.returns.ResourcePoolReduceResourceUsage(pool)
     }
     fn ContextHasSupport(&self, id: HostImplContextProviderId) -> bool {
         self.returns.ContextHasSupport(id)

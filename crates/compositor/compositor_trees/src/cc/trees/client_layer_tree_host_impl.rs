@@ -285,7 +285,7 @@ impl ClientLayerTreeHostImpl {
         _source_id: i64,
         context: &mut ClientHostContext<'_>,
     ) {
-        self.base.tile_manager_.store_mut().set_active_url(url);
+        self.base.tile_manager_.resident_mut().set_active_url(url);
         self.base.has_observed_first_scroll_delay_ = false;
         context
             .services

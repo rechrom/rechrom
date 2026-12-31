@@ -76,7 +76,7 @@ impl ResourcePoolPlatform for RasterPoolServices {
     fn RemoveImportedResource(
         &self,
         id: ResourceId,
-        pool: &mut crate::cc::resources::resource_pool::ResourcePool,
+        pool: &mut dyn crate::cc::resources::resource_pool::IResourcePool,
     ) {
         self.resources.RemovePoolResource(self.identity, id, pool);
     }

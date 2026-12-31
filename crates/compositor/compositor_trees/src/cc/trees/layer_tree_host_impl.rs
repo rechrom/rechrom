@@ -249,72 +249,7 @@ fn CalculateVisibleBounds(
     screen
 }
 
-// Source: cc/trees/layer_tree_host_impl.cc:426-470
-// The native non-owning pointer can only alias this source owning field.
-// Rust represents that alias choice without an unsafe self-referential pointer.
-enum ImageDecodeCacheAlias {
-    Owned,
-}
-struct ImageDecodeCacheHolder {
-    image_decode_cache_: Option<Box<crate::runtime::host_owners::ImageDecodeCache>>,
-    image_decode_cache_ptr_: Option<ImageDecodeCacheAlias>,
-}
-impl ImageDecodeCacheHolder {
-    fn new(
-        factory: &crate::runtime::host_owners::ImageDecodeFactory,
-        caps: &RasterCapabilities,
-        provider: Option<crate::runtime::host_owners::RasterContextProvider>,
-        budget: usize,
-        filter: Option<&crate::runtime::host_owners::DarkModeFilter>,
-    ) -> Self {
-        let cache;
-        if caps.use_gpu_rasterization {
-            let color = factory.ToClosestSkColorType(caps.tile_format);
-            cache = factory.CreateGpuImageDecodeCache(
-                provider,
-                color,
-                budget,
-                caps.max_texture_size,
-                filter,
-            );
-        } else {
-            cache = factory.CreateSoftwareImageDecodeCache(
-                factory.ToClosestSkColorType(caps.tile_format),
-                budget,
-            );
-        }
-        let image_decode_cache_ = Some(cache);
-        let mut image_decode_cache_ptr_ = None;
-        if image_decode_cache_.is_some() {
-            image_decode_cache_ptr_ = Some(ImageDecodeCacheAlias::Owned);
-        }
-        Self {
-            image_decode_cache_,
-            image_decode_cache_ptr_,
-        }
-    }
-    fn SetShouldAggressivelyFreeResources(&mut self, aggressive: bool) {
-        if let Some(cache) = self.image_decode_cache_.as_mut() {
-            cache.SetShouldAggressivelyFreeResources(aggressive);
-        }
-    }
-    fn image_decode_cache(&self) -> &crate::runtime::host_owners::ImageDecodeCache {
-        debug_assert!(self.image_decode_cache_ptr_.is_some());
-        match self.image_decode_cache_ptr_.as_ref().unwrap() {
-            ImageDecodeCacheAlias::Owned => self.image_decode_cache_.as_deref().unwrap(),
-        }
-    }
-    // Source: cc/trees/layer_tree_host_impl.cc:457-460.
-    // Const C++ pointer getter permits mutation of the same owned allocation;
-    // Rust exposes a separate mutable borrow for callers owning &mut self.
-    fn image_decode_cache_mut(&mut self) -> &mut crate::runtime::host_owners::ImageDecodeCache {
-        debug_assert!(self.image_decode_cache_ptr_.is_some());
-        match self.image_decode_cache_ptr_.as_ref().unwrap() {
-            ImageDecodeCacheAlias::Owned => self.image_decode_cache_.as_deref_mut().unwrap(),
-        }
-    }
-}
-
+use compositor_tile::image_decode_cache::{IImageDecodeCache, ImageDecodeCache};
 use crate::host_engines::{HostEngines, PageScalePlayback, ScrollbarAnimations};
 use compositor_scheduler::begin_frame::BeginFrameArgs;
 use layerize_commit::geometry::Vector2dF;
@@ -565,11 +500,11 @@ pub struct LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.h:1147.
     pub global_tile_state_: crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority,
     // Source: cc/trees/layer_tree_host_impl.h:1145.
-    image_decode_cache_holder_: Option<Box<ImageDecodeCacheHolder>>,
+    image_decode_cache_: Option<ImageDecodeCache>,
     // Source: cc/trees/layer_tree_host_impl.h:1144.
     pending_raster_queries_: Option<Box<crate::runtime::host_owners::RasterQueryQueue>>,
     // Source: cc/trees/layer_tree_host_impl.h:1143.
-    resource_pool_: Option<Box<crate::cc::resources::resource_pool::ResourcePool>>,
+    resource_pool_: Option<Box<dyn crate::cc::resources::resource_pool::IResourcePool>>,
     // Source: cc/trees/layer_tree_host_impl.h:1142.
     raster_buffer_provider_: Option<Box<crate::runtime::host_owners::RasterBufferProvider>>,
     // Source: cc/trees/layer_tree_host_impl.h:1140.
@@ -678,7 +613,7 @@ impl LayerTreeHostImpl {
             raster_buffer_provider_: None,
             resource_pool_: None,
             pending_raster_queries_: None,
-            image_decode_cache_holder_: None,
+            image_decode_cache_: None,
             global_tile_state_: context.services.DefaultGlobalTileState(),
             active_tree_: None,
             pending_tree_: None,
@@ -961,7 +896,7 @@ impl LayerTreeHostImpl {
         context.services.TraceHostDeleted(self.id_);
         debug_assert!(self.layer_tree_frame_sink_.is_none());
         debug_assert!(self.resource_pool_.is_none());
-        debug_assert!(self.image_decode_cache_holder_.is_none());
+        debug_assert!(self.image_decode_cache_.is_none());
         debug_assert!(self.single_thread_synchronous_task_graph_runner_.is_none());
         self.DetachInputDelegateAndRenderFrameObserver(context);
         // Source: cc/trees/layer_tree_host_impl.cc:740-749. Detached owned
@@ -1107,20 +1042,19 @@ impl LayerTreeHostImpl {
         self.global_tile_state_.num_resources_limit = policy.num_resources_limit;
         if self.global_tile_state_.hard_memory_limit_in_bytes > 0 {
             self.SetContextVisibility(true, context);
-            if let Some(holder) = self.image_decode_cache_holder_.as_mut() {
-                holder.SetShouldAggressivelyFreeResources(false);
+            if let Some(cache) = self.image_decode_cache_.as_deref() {
+                cache.SetShouldAggressivelyFreeResources(false);
             }
         } else {
             let can_clear_decode_policy_tracking = false;
             crate::runtime::host_types::ClearResidentCheckerImages(
-                self.tile_manager_.checker(),
+                self.tile_manager_.images().copied(),
                 can_clear_decode_policy_tracking,
                 context,
             );
         }
         debug_assert!(self.resource_pool_.is_some());
-        context.services.ResourcePoolSetResourceUsageLimits(
-            self.resource_pool_.as_mut().unwrap(),
+        self.resource_pool_.as_deref_mut().unwrap().SetResourceUsageLimits(
             self.global_tile_state_.soft_memory_limit_in_bytes,
             self.global_tile_state_.num_resources_limit,
         );
@@ -1135,7 +1069,7 @@ impl LayerTreeHostImpl {
         DidModifyTilePrioritiesForHost(
             &self.settings_,
             &mut self.tile_priorities_dirty_,
-            self.tile_manager_.store_mut(),
+            self.tile_manager_.resident_mut(),
             self.delegate_,
             pending_update_tiles,
             context,
@@ -1574,8 +1508,8 @@ impl LayerTreeHostImpl {
         self.raster_caps().max_texture_size
     }
     // Source: cc/trees/layer_tree_host_impl.h:576.
-    pub fn tile_store(&mut self) -> &mut tile_engine::TileStore {
-        self.tile_manager_.store_mut()
+    pub fn resident_tiles(&mut self) -> &mut tile_engine::ResidentTiles {
+        self.tile_manager_.resident_mut()
     }
     // Source: cc/trees/layer_tree_host_impl.h:578.
     pub fn raster_caps(&self) -> &RasterCapabilities {
@@ -1586,7 +1520,7 @@ impl LayerTreeHostImpl {
         self.raster_caps().use_gpu_rasterization
     }
     // Source: cc/trees/layer_tree_host_impl.h:583.
-    pub fn resource_pool(&mut self) -> Option<&mut crate::cc::resources::resource_pool::ResourcePool> {
+    pub fn resource_pool(&mut self) -> Option<&mut dyn crate::cc::resources::resource_pool::IResourcePool> {
         self.resource_pool_.as_deref_mut()
     }
     // Source: cc/trees/layer_tree_host_impl.h:584-586.
@@ -2496,7 +2430,7 @@ impl LayerTreeHostImpl {
         }
         state.EndArray();
         state.BeginDictionary("tile_manager_basic_state");
-        self.tile_manager_.store().BasicStateAsValueInto(state);
+        self.tile_manager_.resident().BasicStateAsValueInto(state);
         state.EndDictionary();
         state.BeginDictionary("active_tree");
         self.WithActiveTree(context, |tree, c| tree.AsValueInto(state, c));
@@ -2526,7 +2460,7 @@ impl LayerTreeHostImpl {
             .services
             .TraceSetHostIdRef(self.owner_id_, state, "lthi");
         state.BeginDictionary("tile_manager");
-        self.tile_manager_.store().BasicStateAsValueInto(state);
+        self.tile_manager_.resident().BasicStateAsValueInto(state);
         state.EndDictionary();
     }
     // Integrated by ctor owner: Source: cc/trees/layer_tree_host_impl.cc:5592-5609.
@@ -3620,12 +3554,8 @@ impl LayerTreeHostImpl {
         };
     }
     // Source: cc/trees/layer_tree_host_impl.cc:3582-3586.
-    pub fn GetImageDecodeCache(
-        &self,
-    ) -> Option<&crate::runtime::host_owners::ImageDecodeCache> {
-        self.image_decode_cache_holder_
-            .as_ref()
-            .map(|holder| holder.image_decode_cache())
+    pub fn GetImageDecodeCache(&self) -> Option<&dyn IImageDecodeCache> {
+        self.image_decode_cache_.as_deref()
     }
     // Source: cc/trees/layer_tree_host_impl.cc:3588-3594.
     pub fn next_frame_token(&self, context: &mut HostImplContext<'_>) -> u32 {
@@ -4193,17 +4123,6 @@ fn RequestInvalidationForAnimatedImagesForHost(
         .SetNeedsImplSideInvalidation(delegate, needs_first_draw_on_activation);
 }
 
-impl LayerTreeHostImpl {
-    // Source: cc/trees/layer_tree_host_impl.cc:3582-3586.
-    pub fn GetImageDecodeCacheMutable(
-        &mut self,
-    ) -> Option<&mut crate::runtime::host_owners::ImageDecodeCache> {
-        self.image_decode_cache_holder_
-            .as_mut()
-            .map(|holder| holder.image_decode_cache_mut())
-    }
-}
-
 // Integrated HostImpl source chunks B/C/G.
 mod prepare_to_draw;
 pub use prepare_to_draw::{
@@ -4312,8 +4231,8 @@ pub struct HostImplRuntimeCore<'a> {
     pub debug_rect_history_: &'a mut Option<Box<DebugRectHistory>>,
     pub memory_history_: &'a mut Option<Box<MemoryHistory>>,
     pub page_scale_animation_: &'a mut PageScalePlayback,
-    pub checker_image_tracker_: Option<compositor_tile::tile_manager_services::CheckerImageTrackerId>,
-    pub tile_store_: &'a mut tile_engine::TileStore,
+    pub checker_image_tracker_: Option<compositor_tile::tile_manager::TileImages>,
+    pub resident_tiles_: &'a mut tile_engine::ResidentTiles,
     pub cached_managed_memory_policy_: &'a mut ManagedMemoryPolicy,
     pub visible_: &'a mut bool,
     pub debug_state_: &'a mut LayerTreeDebugState,
@@ -4322,10 +4241,9 @@ pub struct HostImplRuntimeCore<'a> {
     pub accumulated_scroll_deltas_by_element_id_: &'a mut HashMap<ElementId, Vector2dF>,
     pub scroll_accumulated_this_frame_: &'a mut Vector2dF,
     pub global_tile_state_: &'a mut crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority,
-    pub image_decode_cache_holder_:
-        &'a mut Option<Box<ImageDecodeCacheHolder>>,
+    pub image_decode_cache_: &'a Option<ImageDecodeCache>,
     pub pending_raster_queries_: &'a mut Option<Box<crate::runtime::host_owners::RasterQueryQueue>>,
-    pub resource_pool_: &'a mut Option<Box<crate::cc::resources::resource_pool::ResourcePool>>,
+    pub resource_pool_: &'a mut Option<Box<dyn crate::cc::resources::resource_pool::IResourcePool>>,
     pub raster_buffer_provider_: &'a mut Option<Box<crate::runtime::host_owners::RasterBufferProvider>>,
     pub raster_caps_: &'a mut RasterCapabilities,
     pub worker_context_visibility_: &'a mut Option<Box<crate::runtime::host_owners::ContextVisibility>>,
@@ -4464,7 +4382,7 @@ impl LayerTreeHostImpl {
             pending_tree_,
             active_tree_,
             global_tile_state_,
-            image_decode_cache_holder_,
+            image_decode_cache_,
             pending_raster_queries_,
             resource_pool_,
             raster_buffer_provider_,
@@ -4570,8 +4488,8 @@ impl LayerTreeHostImpl {
                 debug_rect_history_,
                 memory_history_,
                 page_scale_animation_,
-                checker_image_tracker_: tile_manager_.checker(),
-                tile_store_: tile_manager_.store_mut(),
+                checker_image_tracker_: tile_manager_.images().copied(),
+                resident_tiles_: tile_manager_.resident_mut(),
                 cached_managed_memory_policy_,
                 visible_,
                 debug_state_,
@@ -4580,7 +4498,7 @@ impl LayerTreeHostImpl {
                 accumulated_scroll_deltas_by_element_id_,
                 scroll_accumulated_this_frame_,
                 global_tile_state_,
-                image_decode_cache_holder_,
+                image_decode_cache_,
                 pending_raster_queries_,
                 resource_pool_,
                 raster_buffer_provider_,
@@ -5511,16 +5429,12 @@ impl LayerTreeHostImpl {
         let sink = self.layer_tree_frame_sink_.unwrap();
         if self.tile_manager_.images().is_some() {
             let worker = context.services.FrameSinkWorkerContextProvider(sink);
-            let provider = context.services.ImageDecodeContextProvider(worker);
-            self.image_decode_cache_holder_ = Some(Box::new(ImageDecodeCacheHolder::new(
-                context.services.ImageDecodeFactory(),
+            self.image_decode_cache_ = Some(context.services.CreateImageDecodeCache(
                 &self.raster_caps_,
-                provider,
+                worker,
                 self.settings_.decoded_image_working_set_budget_bytes,
-                context
-                    .services
-                    .ImageDecodeDarkModeFilter(self.dark_mode_filter_),
-            )));
+                self.dark_mode_filter_,
+            ));
         }
         let pool = self.resource_pool_.as_deref().map(|pool| pool.identity());
         let resources = tile_engine::TileResources {
@@ -5528,7 +5442,7 @@ impl LayerTreeHostImpl {
             task_runner_provider: self.task_runner_provider_,
         };
         WithCpuTileManagerContext(self, context, |manager, runtime| {
-            manager.store_mut().SetResourcePool(pool);
+            manager.resident_mut().SetResourcePool(pool);
             manager.SetResources(resources, tile_engine::TileManagerContext(runtime));
         });
         crate::runtime::host_types::SetResidentCheckerDisabled(
@@ -5782,7 +5696,7 @@ impl HostImplRuntimeCore<'_> {
             memory_history_: &mut *self.memory_history_,
             page_scale_animation_: &mut *self.page_scale_animation_,
             checker_image_tracker_: self.checker_image_tracker_,
-            tile_store_: &mut *self.tile_store_,
+            resident_tiles_: &mut *self.resident_tiles_,
             cached_managed_memory_policy_: &mut *self.cached_managed_memory_policy_,
             visible_: &mut *self.visible_,
             debug_state_: &mut *self.debug_state_,
@@ -5793,7 +5707,7 @@ impl HostImplRuntimeCore<'_> {
                 .accumulated_scroll_deltas_by_element_id_,
             scroll_accumulated_this_frame_: &mut *self.scroll_accumulated_this_frame_,
             global_tile_state_: &mut *self.global_tile_state_,
-            image_decode_cache_holder_: &mut *self.image_decode_cache_holder_,
+            image_decode_cache_: self.image_decode_cache_,
             pending_raster_queries_: &mut *self.pending_raster_queries_,
             resource_pool_: &mut *self.resource_pool_,
             raster_buffer_provider_: &mut *self.raster_buffer_provider_,
@@ -6986,7 +6900,7 @@ fn ScrollbarControllerElementIdForTree(
 fn DidModifyTilePrioritiesForHost(
     settings: &LayerTreeSettings,
     dirty: &mut bool,
-    manager: &mut tile_engine::TileStore,
+    manager: &mut tile_engine::ResidentTiles,
     delegate: HostImplDelegateId,
     pending_update_tiles: bool,
     context: &mut HostImplContext<'_>,
@@ -7015,14 +6929,14 @@ fn DidAnimateScrollOffsetForHost(
 // Source: cc/trees/layer_tree_host_impl.cc:4520-4532.
 fn ClearCachesForHost(
     settings: &LayerTreeSettings,
-    checker: Option<compositor_tile::tile_manager_services::CheckerImageTrackerId>,
-    holder: &mut Option<Box<ImageDecodeCacheHolder>>,
+    checker: Option<compositor_tile::tile_manager::TileImages>,
+    cache: Option<&dyn IImageDecodeCache>,
     images: &mut Option<Box<dyn IImageAnimationEngine>>,
     context: &mut HostImplContext<'_>,
 ) {
     crate::runtime::host_types::ClearResidentCheckerImages(checker, true, context);
-    if let Some(holder) = holder.as_mut() {
-        HostImplImageDecodeCache::ClearCache(holder.image_decode_cache_mut());
+    if let Some(cache) = cache {
+        cache.ClearCache();
     }
     if let Some(controller) = images.as_mut() {
         assert!(!settings.trees_in_viz_in_viz_process);
@@ -7104,7 +7018,7 @@ impl HostImplTreeHostFacade<'_, '_> {
                     latency_monitors: core.latency_info_swap_promise_monitor_,
                     events_metrics: core.events_metrics_manager_,
                     checker: core.checker_image_tracker_,
-                    tile_store: core.tile_store_,
+                    resident_tiles: core.resident_tiles_,
                     image_animation_controller: image_animation_controller_,
                     paint_worklet_tracker: core.paint_worklet_tracker_,
                     requires_high_res_to_draw: core.requires_high_res_to_draw_,
@@ -7219,15 +7133,12 @@ impl HostImplTreeHostFacade<'_, '_> {
         self.core.resource_provider_.as_deref()
     }
     // Source: cc/trees/layer_tree_host_impl.h:576.
-    pub fn tile_store(&self) -> &tile_engine::TileStore {
-        self.core.tile_store_
+    pub fn resident_tiles(&self) -> &tile_engine::ResidentTiles {
+        self.core.resident_tiles_
     }
     // Source: cc/trees/layer_tree_host_impl.cc:3582-3586.
-    pub fn GetImageDecodeCache(&self) -> Option<&crate::runtime::host_owners::ImageDecodeCache> {
-        self.core
-            .image_decode_cache_holder_
-            .as_ref()
-            .map(|holder| holder.image_decode_cache())
+    pub fn GetImageDecodeCache(&self) -> Option<&dyn IImageDecodeCache> {
+        self.core.image_decode_cache_.as_deref()
     }
     // Source: cc/trees/layer_tree_host_impl.h:584-586.
     pub fn image_animation_controller(&self) -> Option<&dyn IImageAnimationFrames> {
@@ -7627,7 +7538,7 @@ impl HostImplTreeHostFacade<'_, '_> {
         DidModifyTilePrioritiesForHost(
             self.core.settings_,
             self.core.tile_priorities_dirty_,
-            self.core.tile_store_,
+            self.core.resident_tiles_,
             *self.core.delegate_,
             pending_update_tiles,
             self.context,
@@ -7719,7 +7630,7 @@ impl HostImplTreeHostFacade<'_, '_> {
         ClearCachesForHost(
             self.core.settings_,
             self.core.checker_image_tracker_,
-            self.core.image_decode_cache_holder_,
+            self.core.image_decode_cache_.as_deref(),
             self.image_animation_controller_,
             self.context,
         );
@@ -8388,7 +8299,7 @@ impl crate::cc::trees::layer_tree_impl::services::draw_host::LayerTreeDrawHost
         DidModifyTilePrioritiesForHost(
             self.host.core.settings_,
             self.host.core.tile_priorities_dirty_,
-            self.host.core.tile_store_,
+            self.host.core.resident_tiles_,
             *self.host.core.delegate_,
             pending_update_tiles,
             self.host.context,
@@ -8556,7 +8467,7 @@ impl compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerCon
             latency_monitors: self.core.latency_info_swap_promise_monitor_,
             events_metrics: self.core.events_metrics_manager_,
             checker: self.core.checker_image_tracker_,
-            tile_store: self.core.tile_store_,
+            resident_tiles: self.core.resident_tiles_,
             image_animation_controller: self.image_animation_controller_,
             paint_worklet_tracker: self.core.paint_worklet_tracker_,
             requires_high_res_to_draw: self.core.requires_high_res_to_draw_,
@@ -8602,7 +8513,7 @@ impl compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerCon
             latency_monitors: self.host.core.latency_info_swap_promise_monitor_,
             events_metrics: self.host.core.events_metrics_manager_,
             checker: self.host.core.checker_image_tracker_,
-            tile_store: self.host.core.tile_store_,
+            resident_tiles: self.host.core.resident_tiles_,
             image_animation_controller: self.host.image_animation_controller_,
             paint_worklet_tracker: self.host.core.paint_worklet_tracker_,
             requires_high_res_to_draw: self.host.core.requires_high_res_to_draw_,
@@ -9078,7 +8989,7 @@ impl compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries
 struct HostPictureMutableHost<'a> {
     image_animation: &'a mut Option<Box<dyn IImageAnimationEngine>>,
     worklets: &'a mut AnimatedPaintWorkletTracker,
-    checker: Option<compositor_tile::tile_manager_services::CheckerImageTrackerId>,
+    checker: Option<compositor_tile::tile_manager::TileImages>,
     delegate: HostImplDelegateId,
     services: &'a mut dyn crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureMutationServices,
 }
@@ -9098,8 +9009,7 @@ impl
         self.worklets
     }
     // Source: cc/trees/layer_tree_host_impl.cc:4825-4829; tile_manager.h:226-228.
-    // Only the immutable native checker pointer identity is split from the
-    // resident manager, whose mutable allocation/release fields are lent apart.
+    // Only the binding is copied. The manager lends its resident tiles separately.
     fn UpdateImageDecodingHints(
         &mut self,
         modes: compositor_layers::cc::layers::picture_layer_impl::context::PictureImageDecodingModeMap,
@@ -9197,7 +9107,7 @@ struct HostPictureReleaseParts<'a,
     delegate: HostImplDelegateId,
     monitors: &'a BTreeSet<HostImplLatencyMonitorId>,
     events: &'a mut crate::runtime::host_owners::EventsMetricsManager,
-    pool: &'a mut Option<Box<crate::cc::resources::resource_pool::ResourcePool>>,
+    pool: &'a mut Option<Box<dyn crate::cc::resources::resource_pool::IResourcePool>>,
     provider: &'a mut Option<Box<crate::runtime::host_owners::ClientResourceProvider>>,
     layer_context: &'a mut Option<Box<crate::runtime::host_owners::LayerContext>>,
     sink: &'a Option<HostImplFrameSinkId>,
@@ -9239,7 +9149,7 @@ impl compositor_tile::tile_manager_services::TileReleaseRuntime for HostPictureT
     fn ResourcePoolMutable(
         &mut self,
         id: compositor_resource::resource_pool_boundary::ResourcePoolId,
-    ) -> &mut crate::cc::resources::resource_pool::ResourcePool {
+    ) -> &mut dyn crate::cc::resources::resource_pool::IResourcePool {
         let pool = self
             .parts
             .pool
@@ -9276,7 +9186,7 @@ impl compositor_tile::tile_manager_services::TileReleaseRuntime for HostPictureT
 struct HostPictureTilingEnvironment<'a,
 > {
     queries: HostPictureSiblingQueries<'a>,
-    store: &'a mut tile_engine::TileStore,
+    resident: &'a mut tile_engine::ResidentTiles,
     tile_services: &'a mut dyn crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureTileServices,
     release: HostPictureReleaseParts<'a>,
 }
@@ -9331,7 +9241,7 @@ impl compositor_tile::picture_layer_tiling_types::PictureLayerTileDestroyer
         old: compositor_tile::tile_types::TileId,
         new: compositor_tile::tile_types::TileId,
     ) {
-        self.store.RebindTile(old, new)
+        self.resident.RebindTile(old, new)
     }
     fn DestroyTileWithManager(
         &mut self,
@@ -9340,11 +9250,11 @@ impl compositor_tile::picture_layer_tiling_types::PictureLayerTileDestroyer
         tiling: &crate::cc::tiles::picture_layer_tiling::PictureLayerTilingState,
     ) {
         assert_eq!(
-            self.store.identity(),
+            self.resident.identity(),
             id,
             "same canonical resident manager"
         );
-        self.store.DestroyTile(
+        self.resident.DestroyTile(
             tile,
             &mut HostPictureTileRelease {
                 parts: &mut self.release,
@@ -9376,7 +9286,7 @@ impl compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImp
         source_frame: i32,
         flags: i32,
     ) -> Box<crate::cc::tiles::tile::Tile> {
-        self.store.CreateTile(
+        self.resident.CreateTile(
             info,
             layer,
             source_frame,
@@ -9392,11 +9302,11 @@ impl compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerImp
         notification: &mut dyn compositor_layers::cc::layers::picture_layer_impl::context::PictureReleasedTileClient,
     ) {
         assert_eq!(
-            self.store.identity(),
+            self.resident.identity(),
             id,
             "same canonical resident manager"
         );
-        self.store.DestroyTile(
+        self.resident.DestroyTile(
             tile,
             &mut HostPictureTileRelease {
                 parts: &mut self.release,
@@ -9434,7 +9344,7 @@ fn WithHostPictureParts(fields:crate::cc::trees::layer_tree_host_impl::host_pict
         latency_monitors,
         events_metrics,
         checker,
-        tile_store,
+        resident_tiles,
         image_animation_controller,
         paint_worklet_tracker,
         requires_high_res_to_draw,
@@ -9500,7 +9410,7 @@ fn WithHostPictureParts(fields:crate::cc::trees::layer_tree_host_impl::host_pict
             };
             let mut tiling = HostPictureTilingEnvironment {
                 queries,
-                store: tile_store,
+                resident: resident_tiles,
                 tile_services,
                 release: HostPictureReleaseParts {
                     settings,
@@ -9697,7 +9607,7 @@ impl compositor_layers::cc::layers::picture_layer_impl::context::PictureLayerCon
                 latency_monitors: self.0.latency_monitors,
                 events_metrics: self.0.events_metrics,
                 checker: self.0.checker,
-                tile_store: self.0.tile_store,
+                resident_tiles: self.0.resident_tiles,
                 image_animation_controller: self.0.image_animation_controller,
                 paint_worklet_tracker: self.0.paint_worklet_tracker,
                 requires_high_res_to_draw: self.0.requires_high_res_to_draw,
@@ -9774,8 +9684,8 @@ impl LayerTreeHostImpl {
                         layer_context: layer_context_,
                         latency_monitors: latency_info_swap_promise_monitor_,
                         events_metrics: events_metrics_manager_,
-                        checker: tile_manager_.checker(),
-                        tile_store: tile_manager_.store_mut(),
+                        checker: tile_manager_.images().copied(),
+                        resident_tiles: tile_manager_.resident_mut(),
                         image_animation_controller: image_animation_controller_,
                         paint_worklet_tracker: paint_worklet_tracker_,
                         requires_high_res_to_draw: requires_high_res_to_draw_,
@@ -9908,7 +9818,7 @@ fn NotifyReadyToDrawForLiveParts(
 fn NotifyAllTileTasksCompletedForLiveParts(
     settings: &LayerTreeSettings,
     global_tile_state: &crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority,
-    image_decode_cache_holder: &mut Option<Box<ImageDecodeCacheHolder>>,
+    image_decode_cache: Option<&ImageDecodeCache>,
     sink: Option<HostImplFrameSinkId>,
     compositor_visibility: &mut Option<Box<crate::runtime::host_owners::ContextVisibility>>,
     worker_visibility: &mut Option<Box<crate::runtime::host_owners::ContextVisibility>>,
@@ -9916,8 +9826,8 @@ fn NotifyAllTileTasksCompletedForLiveParts(
 ) {
     debug_assert!(!settings.trees_in_viz_in_viz_process);
     if global_tile_state.hard_memory_limit_in_bytes == 0 {
-        if let Some(holder) = image_decode_cache_holder.as_mut() {
-            holder.SetShouldAggressivelyFreeResources(true);
+        if let Some(cache) = image_decode_cache {
+            cache.SetShouldAggressivelyFreeResources(true);
         }
         SetContextVisibilityForLiveParts(
             sink,
@@ -10123,7 +10033,7 @@ pub fn WithCpuTileManagerContext<Output>(
             events: &mut host.events_metrics_manager_,
             pending_fully_painted: &host.pending_tree_fully_painted_,
             likely_draw: &mut host.is_likely_to_require_a_draw_,
-            image_cache: &mut host.image_decode_cache_holder_,
+            image_cache: host.image_decode_cache_.as_ref(),
             compositor_visibility: &mut host.compositor_context_visibility_,
             worker_visibility: &mut host.worker_context_visibility_,
             image_frame: tile_manager_runtime::ImageFrameFields {

@@ -693,12 +693,13 @@ full and fast-path updates, pending layers, property-tree conversion).
 **Compositor**: cc's impl side, two loops driven by `compositor_scheduler`
 (BeginFrame state machine; commit, activation and draw action selection),
 with `ProxyImpl` receiving the commit.
-`CompositorEngine::new(scheduler, tree_sync, input, animations, image_animations, scrollbars, controls, viewport, page_scale, tiles, draw, frame)` receives
+`CompositorEngine::new(scheduler, tree_sync, input, animations, image_animations, scrollbars, controls, viewport, page_scale, image_decode, pools, tiles, draw, frame)` receives
 `Rc<dyn ISchedulerEngine>`, `Rc<dyn ITreeSyncEngine>`,
 `Option<Box<dyn ICompositorInputEngine>>`, `Option<Box<dyn ICompositorAnimationEngine>>`,
 `Option<Box<dyn IImageAnimationEngine>>`, `Option<Box<dyn IScrollbarAnimationEngine>>`,
 `Option<Box<dyn IBrowserControlsEngine>>`, `Box<dyn IViewportEngine>`,
-`Option<Box<dyn IPageScaleAnimationEngine>>`, `Rc<dyn ITileEngine>`,
+`Option<Box<dyn IPageScaleAnimationEngine>>`, `Rc<dyn IImageDecodeCacheEngine>`,
+`Rc<dyn IResourcePoolEngine>`, `Rc<dyn ITileEngine>`,
 `Rc<dyn IDrawEngine>` and `Rc<dyn IFrameEngine>` on the impl sequence.
 The input engine attaches before scheduler startup and detaches after host
 shutdown. The default instance owns the input proxy and its pending events.
@@ -728,14 +729,29 @@ The cc scheduler owns timers, state transitions and action execution.
 The same tree sync instance handles Commit within the protected lease and
 Activate on the scheduler's activation action. LayerTreeHostImpl owns the
 active, pending and recycle slots. `TileEngine::new` receives boxed
-`ITilePriorityEngine`, `ITileAssignmentEngine` and `ITileTaskEngine` instances.
+`ITileStoreEngine`, `IImageControllerEngine`, `ITilePriorityEngine`,
+`ITileAssignmentEngine` and `ITileTaskEngine` instances.
 The host retains the tile engine across attachments. Each attachment calls
 `ITileEngine::CreateManager` once for its own `Box<dyn ITileManager>`. The
 manager validates posted commands and reports accepted refills to the
-engine. Picture layers borrow `TileStore` for tile identities, twin transfers
-and release. The host clears the store's pool binding after task cleanup.
-The default manager owns its `TileImages` bindings and releases them in
-`Destroy`. A store-only manager returns `None` from `images()`. The default
+engine. Each manager has one `ITileStore` mapping stable ids to the current
+tile locations. Picture layers borrow `ResidentTiles` for id allocation,
+twin transfers and release. It keeps the same index across frame sink
+changes and clears the pool binding after task cleanup.
+Each local frame sink calls `IResourcePoolEngine::CreatePool` once. The
+host owns the resulting `Box<dyn IResourcePool>`. Tiles and raster providers
+borrow that pool. The display returns exported resources through the same
+frame sink and the original pool generation's weak callback. A live
+`InUsePoolResource` moves back to its owner before the resource can be reused.
+For a manager with image bindings, `IImageDecodeCacheEngine::CreateCache`
+receives the frame sink's raster capabilities, working set budget, failure
+reporter and paint values. The host, image controller and raster playback
+share the same `Arc<dyn IImageDecodeCache>`. Releasing a sink drains the
+tile tasks before dropping the host reference.
+The default manager keeps one `TileImages` binding across sinks.
+`ImageControllerEngine::new` takes a decoded tracker engine and a checker
+tracker engine. Each receives the same `IImageDecodeRequests` endpoint.
+`Destroy` releases both trackers before the controller. A store-only manager returns `None` from `images()`. The default
 manager binds raster resources in `SetResources`. The host dispatches queued
 work after the manager call releases its borrows and the execution lock.
 `DrawEngine::new` receives a boxed `IRenderPassEngine`. The `frame` topic exposes these components
@@ -802,7 +818,7 @@ new adapter name or module fails it.
   `CompositorDelegateForInput` it defines, with the scrollbar, viewport,
   browser-controls and elasticity helpers) and `compositor_scheduler` (the
   leaves: they name no other impl package). The default TileManager and
-  shared TileStore live in `compositor_tile`. The default manager
+  replaceable TileStore live in `compositor_tile`. The default manager
   reaches LayerTreeHostImpl only through its TileManagerClient traits and
   the injected raster, image and diagnostics services in
   `compositor_tile::tile_manager_services`.

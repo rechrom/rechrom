@@ -5,6 +5,7 @@
 //! accounting. Owner references are lent per call; independent
 //! executor/diagnostic services may be shared, but never retain
 //! Page/Host/TileManager/Layer state.
+pub use crate::image_decode_cache::ImageDecodeCache;
 use crate::{
     tile_manager_completion::RasterCompletion,
     tile_priority::{PriorityBin, TileResolution},
@@ -27,13 +28,9 @@ macro_rules! identity {
     )+};
 }
 identity!(
-    ImageControllerId,
-    DecodedImageTrackerId,
-    CheckerImageTrackerId,
     RasterBufferProviderId,
     RasterQueryQueueId,
     TileManagerClientId,
-    ImageDecodeCacheId
 );
 
 // Value vocabulary of the external image-checkering API, not its policy.
@@ -59,7 +56,7 @@ pub struct ImageTracingInfo {
 /// External image decode/cache lifetime service. All task ordering and queue
 /// selection is performed by TileManager before these calls.
 pub trait ImageController {
-    fn SetImageDecodeCache(&mut self, cache: Option<ImageDecodeCacheId>);
+    fn SetImageDecodeCache(&mut self, cache: Option<ImageDecodeCache>);
     fn ExternalDependencyCompletedForTask(&mut self, dependent: TileTaskRef<RasterCompletion>);
     fn SetPredecodeImages(
         &mut self,
@@ -76,7 +73,7 @@ pub trait ImageController {
     );
     fn UnrefImages(&mut self, images: &[crate::tile_types::DrawImage]);
     fn FlushDecodeTasksForTesting(&mut self);
-    fn cache(&self) -> Option<ImageDecodeCacheId>;
+    fn cache(&self) -> Option<ImageDecodeCache>;
     fn RecordCacheStats(&self);
 }
 // Kept: embedder service (CompositorServices): cc::DecodedImageTracker.
@@ -93,6 +90,10 @@ pub trait DecodedImageTracker {
 }
 // Kept: embedder service (CompositorServices): cc::CheckerImageTracker.
 pub trait CheckerImageTracker {
+    fn UpdateImageDecodingHints(
+        &mut self,
+        modes: BTreeMap<crate::tile_types::PaintImageId, compositor_values::color_space::HostImageDecodingMode>,
+    );
     fn ClearTracker(&mut self, can_clear_decode_policy_tracking: bool);
     fn SetNoDecodesAllowed(&mut self);
     fn ShouldCheckerImage(&mut self, image: &crate::tile_types::DrawImage, tree: WhichTree) -> bool;
@@ -108,15 +109,15 @@ use crate::{
     eviction_tile_priority_queue::EvictionTilePriorityQueue,
     raster_tile_priority_queue::{RasterQueueContext, RasterTilePriorityQueue, Type},
     tile::Tile,
-    tile_manager::TileManagerCommand,
+    tile_manager::{ImageTracking, TileImages, TileManagerCommand},
     tile_types::{TileId, TileManagerId, TileTraceContext},
     TreePriority,
 };
 use compositor_resource::{
-    resource_pool::ResourcePool,
+    resource_pool::IResourcePool,
     resource_pool_boundary::{PoolClockId, ResourcePoolId},
 };
-use compositor_values::task_runner::{OnceClosure, RepeatingClosure, SequencedTaskRunner};
+use compositor_values::task_runner::{OnceClosure, RepeatingClosure};
 use scroll_animation::{TimeDelta, TimeTicks};
 use std::sync::{Arc, Weak};
 
@@ -144,33 +145,10 @@ pub trait TileRasterDiagnostics:
 
 /// A TileManager TRACE_EVENT scope: this crate names the raster package span.
 pub type TileManagerTraceScope = compositor_raster::raster_task::RasterTraceScope;
-/// Source image classes remain external image services. Construction preserves
-/// source order and arguments, and binds only a command/effect endpoint named
-/// by manager identity; the service cannot dereference/call a compositor owner.
-/// Only capabilities actually called by cc/tiles/tile_manager.cc:368-413.
-/// Construction has no resident-tree access. Runtime mutation/query methods
-/// remain on TileManagerRuntime and are never fabricated to satisfy a ctor.
-// Kept: TileManagerClient (cc/tiles/tile_manager_client.h) and the image
-// service factories TileManager::TileManager creates (cc/tiles/tile_manager.cc:368-413).
+
+/// Initialization needs only the task and diagnostic endpoints.
+// Kept: TileManagerClient (cc/tiles/tile_manager_client.h).
 pub trait TileManagerInitialization {
-    fn CreateImageController(
-        &mut self,
-        origin: Arc<dyn SequencedTaskRunner>,
-        worker: Arc<dyn SequencedTaskRunner>,
-        owner: TileManagerId,
-    ) -> ImageControllerId;
-    fn CreateDecodedImageTracker(
-        &mut self,
-        controller: ImageControllerId,
-        origin: Arc<dyn SequencedTaskRunner>,
-    ) -> DecodedImageTrackerId;
-    fn CreateCheckerImageTracker(
-        &mut self,
-        controller: ImageControllerId,
-        owner: TileManagerId,
-        enable_checker_imaging: bool,
-        min_image_bytes_to_checker: usize,
-    ) -> CheckerImageTrackerId;
     fn HasCurrentDefaultTaskRunner(&self) -> bool;
     fn RegisterDumpProvider(&mut self, owner: TileManagerId, name: &str);
     fn RepeatingCommand(
@@ -185,11 +163,7 @@ pub trait TileManagerInitialization {
 /// accessors. Construction/activation/cache clearing need no tree/pool facade.
 // Kept: embedder service (CompositorServices): the image owners TileManager holds.
 pub trait TileManagerImages {
-    fn ImageController(&mut self, id: ImageControllerId) -> &mut dyn ImageController;
-    fn DecodedImageTracker(&mut self, id: DecodedImageTrackerId)
-        -> &mut dyn DecodedImageTracker;
-    fn CheckerImageTracker(&mut self, id: CheckerImageTrackerId)
-        -> &mut dyn CheckerImageTracker;
+    fn Images(&mut self, binding: TileImages) -> &mut ImageTracking;
 }
 
 // Kept: TileManagerClient (cc/tiles/tile_manager_client.h): the LTHI callbacks
@@ -221,9 +195,7 @@ pub trait TileManagerRuntime:
         callback: OnceClosure,
         previous_callback_id: u64,
     ) -> u64;
-    fn DestroyCheckerImageTracker(&mut self, id: CheckerImageTrackerId);
-    fn DestroyDecodedImageTracker(&mut self, id: DecodedImageTrackerId);
-    fn DestroyImageController(&mut self, id: ImageControllerId);
+    fn DestroyTileImages(&mut self, binding: TileImages);
     // These two builders only split the currently resident owner fields and
     // forward the exact native query. They run the supplied canonical body
     // exactly once and never retain a borrow or implement iteration/policy.
@@ -233,7 +205,7 @@ pub trait TileManagerRuntime:
         tile: TileId,
         enclosing_rect: Rect,
         client: TileManagerClientId,
-        checker: CheckerImageTrackerId,
+        checker: TileImages,
     ) -> ImagePartitionParts<'_>;
     fn WithTilesWithResourceIterator<R>(
         &mut self,
@@ -309,7 +281,7 @@ pub trait TileManagerRuntime:
         tile: TileId,
         source_tiling: crate::tile_types::PictureLayerTilingId,
         pool: ResourcePoolId,
-    ) -> (&Tile, &crate::tile_types::RasterSource, &mut ResourcePool);
+    ) -> (&Tile, &crate::tile_types::RasterSource, &mut dyn IResourcePool);
     fn GetMSAASampleCountForRaster(
         &self,
         client: TileManagerClientId,
@@ -317,7 +289,7 @@ pub trait TileManagerRuntime:
     ) -> i32;
     fn CreatePlaybackImageProvider(
         &mut self,
-        cache: Option<ImageDecodeCacheId>,
+        cache: Option<ImageDecodeCache>,
         target: &crate::tile_types::TargetColorParams,
         settings: PlaybackImageProviderSettings,
     ) -> crate::tile_types::PlaybackImageProvider;
@@ -329,7 +301,7 @@ pub trait TileManagerRuntime:
         &mut self,
         tile: TileId,
         pool: ResourcePoolId,
-    ) -> (&mut Tile, &mut ResourcePool);
+    ) -> (&mut Tile, &mut dyn IResourcePool);
     // Source client methods are forwarded synchronously. ById variants only
     // resolve a current resident pointer, retaining source call/read ordering.
     fn NotifyTileStateChanged(
@@ -358,8 +330,8 @@ pub trait TileManagerRuntime:
     );
     fn SetIsLikelyToRequireADraw(&mut self, client: TileManagerClientId, value: bool);
     fn RequestImplSideInvalidationForCheckerImagedTiles(&mut self, client: TileManagerClientId);
-    fn ResourcePool(&self, id: ResourcePoolId) -> &ResourcePool;
-    fn ResourcePoolMutable(&mut self, id: ResourcePoolId) -> &mut ResourcePool;
+    fn ResourcePool(&self, id: ResourcePoolId) -> &dyn IResourcePool;
+    fn ResourcePoolMutable(&mut self, id: ResourcePoolId) -> &mut dyn IResourcePool;
     fn TileByIdMutable(&mut self, id: TileId) -> &mut Tile;
     // Exact canonical client calls, forwarded synchronously by the live owner.
     fn BuildRasterQueue(
@@ -399,7 +371,7 @@ pub trait RasterBufferProvider {
     fn AcquireBufferForRaster(
         &mut self,
         resource: &InUsePoolResource,
-        pool: &mut ResourcePool,
+        pool: &mut dyn IResourcePool,
         resource_content_id: u64,
         previous_content_id: u64,
     ) -> Option<crate::tile_types::RasterBuffer>;
@@ -452,7 +424,7 @@ pub trait ResourceTileReleaseTraversal {
 }
 pub struct ResourceIterationParts<'a> {
     pub traversal: Box<dyn ResourceTileReleaseTraversal + 'a>,
-    pub pool: &'a mut ResourcePool,
+    pub pool: &'a mut dyn IResourcePool,
 }
 
 // Kept: cc::ImageProvider, a virtual interface (the playback provider and
@@ -513,7 +485,7 @@ pub enum TileManagerTraceArgument {
 // Kept: TileManagerClient (cc/tiles/tile_manager_client.h): the subset
 // TileManager::Release calls.
 pub trait TileReleaseRuntime: TileTraceContext {
-    fn ResourcePoolMutable(&mut self, id: ResourcePoolId) -> &mut ResourcePool;
+    fn ResourcePoolMutable(&mut self, id: ResourcePoolId) -> &mut dyn IResourcePool;
     fn NotifyTileStateChanged(
         &mut self,
         client: TileManagerClientId,

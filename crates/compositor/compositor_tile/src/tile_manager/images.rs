@@ -1,46 +1,80 @@
-//! Per-manager image controller and tracker bindings. The execution service
-//! owns the live objects. A frame sink can change without replacing these IDs.
+//! A manager keeps the same image owners across frame sink replacements.
 use super::*;
+use crate::{
+    image_decode_cache::ImageDecodeResult,
+    tile_manager_services::{CheckerImageTracker, DecodedImageTracker, ImageController},
+    tile_types::DrawImage,
+};
 
-pub struct TileImages {
-    pub(super) image_controller_: ImageControllerId,
-    pub(super) decoded_image_tracker_: DecodedImageTrackerId,
-    pub(super) checker_image_tracker_: CheckerImageTrackerId,
+// Kept: cc::CheckerImageTrackerClient (cc/tiles/checker_image_tracker.h).
+pub trait CheckerImageClient: Send + Sync {
+    fn NeedsInvalidationForCheckerImagedTiles(&self);
 }
 
+/// Borrowed while attaching a manager. Trackers retain only the endpoints they use.
+pub struct ImageControllerInit<'a> {
+    pub owner: TileManagerId,
+    pub origin: &'a Arc<dyn SequencedTaskRunner>,
+    pub worker: &'a Arc<dyn SequencedTaskRunner>,
+    pub client: &'a Arc<dyn CheckerImageClient>,
+    pub enable_checker_imaging: bool,
+    pub min_image_bytes_to_checker: usize,
+}
+
+// Kept: cc::TileManager::TileManager (cc/tiles/tile_manager.cc:368-413).
+pub trait IImageControllerEngine {
+    fn CreateImages(&self, init: ImageControllerInit<'_>) -> ImageTracking;
+}
+
+/// Field order releases tracker locks before dropping the controller.
+pub struct ImageTracking {
+    pub checker: Box<dyn CheckerImageTracker + Send>,
+    pub decoded: Box<dyn DecodedImageTracker + Send>,
+    pub controller: Box<dyn ImageController + Send>,
+}
+
+// Kept: cc::ImageController (cc/tiles/image_controller.h).
+/// Only this request endpoint can outlive the manager in a decode callback.
+pub trait IImageDecodeRequests: Send + Sync {
+    fn MaximumMemoryLimitBytes(&self) -> usize;
+    fn QueueImageDecode(
+        &self,
+        image: DrawImage,
+        speculative: bool,
+        completion: Box<dyn FnOnce(u64, ImageDecodeResult) + Send>,
+    ) -> u64;
+    fn UnlockImageDecode(&self, request: u64);
+}
+
+// Kept: cc::DecodedImageTracker (cc/tiles/decoded_image_tracker.h).
+pub trait IDecodedImageTrackerEngine {
+    fn CreateTracker(
+        &self,
+        controller: Arc<dyn IImageDecodeRequests>,
+        origin: &Arc<dyn SequencedTaskRunner>,
+    ) -> Box<dyn DecodedImageTracker + Send>;
+}
+
+// Kept: cc::CheckerImageTracker (cc/tiles/checker_image_tracker.h).
+pub trait ICheckerImageTrackerEngine {
+    fn CreateTracker(
+        &self,
+        controller: Arc<dyn IImageDecodeRequests>,
+        client: &Arc<dyn CheckerImageClient>,
+        enable_checker_imaging: bool,
+        min_image_bytes_to_checker: usize,
+    ) -> Box<dyn CheckerImageTracker + Send>;
+}
+
+/// Copying the binding never clones tracker state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TileImages(TileManagerId);
+
 impl TileImages {
-    pub(super) fn new(
-        identity: TileManagerId,
-        origin_task_runner: &Arc<dyn SequencedTaskRunner>,
-        image_worker_task_runner: Arc<dyn SequencedTaskRunner>,
-        tile_manager_settings: &TileManagerSettings,
-        context: &mut impl crate::tile_manager_services::TileManagerInitialization,
-    ) -> Self {
-        let image_controller = context.CreateImageController(
-            origin_task_runner.clone(),
-            image_worker_task_runner,
-            identity,
-        );
-        let decoded_image_tracker =
-            context.CreateDecodedImageTracker(image_controller, origin_task_runner.clone());
-        let checker_image_tracker = context.CreateCheckerImageTracker(
-            image_controller,
-            identity,
-            tile_manager_settings.enable_checker_imaging,
-            tile_manager_settings.min_image_bytes_to_checker,
-        );
-        Self {
-            image_controller_: image_controller,
-            decoded_image_tracker_: decoded_image_tracker,
-            checker_image_tracker_: checker_image_tracker,
-        }
+    pub fn new(owner: TileManagerId) -> Self {
+        Self(owner)
     }
 
-    pub(super) fn Destroy(&mut self, context: &mut impl TileManagerRuntime) {
-        context.DestroyCheckerImageTracker(self.checker_image_tracker_);
-        context.DestroyDecodedImageTracker(self.decoded_image_tracker_);
-        context.DestroyImageController(self.image_controller_);
-    }
     // Source: cc/tiles/tile_manager.h:147
     // Source: cc/tiles/tile_manager.cc:2069-2071
     pub fn TakeImagesToInvalidateOnSyncTree<
@@ -51,7 +85,7 @@ impl TileImages {
         context: &'c mut C,
     ) -> &'c std::collections::BTreeSet<crate::tile_types::PaintImageId> {
         context
-            .CheckerImageTracker(self.checker_image_tracker_)
+            .Images(*self).checker
             .TakeImagesToInvalidateOnSyncTree()
     }
     // Source: cc/tiles/tile_manager.h:148
@@ -61,18 +95,18 @@ impl TileImages {
         context: &mut impl crate::tile_manager_services::TileManagerImages,
     ) {
         context
-            .CheckerImageTracker(self.checker_image_tracker_)
+            .Images(*self).checker
             .DidActivateSyncTree();
     }
     // Source: cc/tiles/tile_manager.h:149
     // Source: cc/tiles/tile_manager.cc:2077-2080
     pub fn ClearCheckerImageTracking(
-        checker: CheckerImageTrackerId,
+        checker: TileImages,
         can_clear_decode_policy_tracking: bool,
         context: &mut impl crate::tile_manager_services::TileManagerImages,
     ) {
         context
-            .CheckerImageTracker(checker)
+            .Images(checker).checker
             .ClearTracker(can_clear_decode_policy_tracking);
     }
     // Source: cc/tiles/tile_manager.h:150
@@ -83,7 +117,7 @@ impl TileImages {
         context: &mut impl crate::tile_manager_services::TileManagerImages,
     ) {
         context
-            .CheckerImageTracker(self.checker_image_tracker_)
+            .Images(*self).checker
             .set_force_disabled(force_disable);
     }
     // Source: cc/tiles/tile_manager.h:205
@@ -93,7 +127,7 @@ impl TileImages {
         context: &mut impl crate::tile_manager_services::TileManagerImages,
     ) {
         context
-            .ImageController(self.image_controller_)
+            .Images(*self).controller
             .FlushDecodeTasksForTesting();
     }
     // Source: cc/tiles/tile_manager.h:226-228
@@ -101,18 +135,13 @@ impl TileImages {
         &self,
         context: &'c mut C,
     ) -> &'c mut dyn crate::tile_manager_services::CheckerImageTracker {
-        context.CheckerImageTracker(self.checker_image_tracker_)
+        &mut *context.Images(*self).checker
     }
     // Source: cc/tiles/tile_manager.h:229-231
     pub fn decoded_image_tracker<'c, C: crate::tile_manager_services::TileManagerImages>(
         &self,
         context: &'c mut C,
     ) -> &'c mut dyn crate::tile_manager_services::DecodedImageTracker {
-        context.DecodedImageTracker(self.decoded_image_tracker_)
-    }
-    // Source: cc/tiles/tile_manager.h:226-228. This native external tracker
-    // identity is immutable after construction and never denotes the manager.
-    pub fn checker_image_tracker_id(&self) -> CheckerImageTrackerId {
-        self.checker_image_tracker_
+        &mut *context.Images(*self).decoded
     }
 }

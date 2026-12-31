@@ -1,15 +1,18 @@
 //! CPU software ImageDecodeCache. The tile and predecode lists pin the
 //! requested frame/scale, not its unscaled candidate. The last unref retires
 //! the entry immediately. A raster lease can outlive that entry.
-use super::{host_owners::*, images::*, paint::*, resources::RasterColorSpace};
+use super::{paint::*, resources::RasterColorSpace};
+use crate::frame::image_decode::{
+    IImageDecodeCache, IImageDecodeCacheEngine, ImageDecodeCache, ImageDecodeCacheInit,
+    ImageDecodeResult, ImageTaskResult,
+};
 use layerize_commit::geometry::Size;
 use layerize_commit::geometry::SizeF;
 use layerize_commit::geometry::Vector2dF;
-use compositor_trees::cc::trees::layer_tree_host_impl::services::HostImplImageDecodeCache;
 use crate::cc::raster::tile_task::TileTaskRef;
 use crate::cc::tiles::tile_manager::RasterCompletion;
 use compositor_resource::resource_types::SharedImageFormat;
-use compositor_tile::tile_manager_services::{ImageDecodeCacheId, ImageTracingInfo};
+use compositor_tile::tile_manager_services::ImageTracingInfo;
 use std::{
     collections::HashMap,
     io,
@@ -19,27 +22,25 @@ use std::{
     },
 };
 
-pub(crate) struct CpuSoftwareImageDecodeFactory {
-    registry: ImageDecodeCacheRegistry,
-    failure: Arc<super::raster_resources::EngineRasterFailure>,
-    values: Arc<dyn CpuPaintValueServices>,
-}
-impl CpuSoftwareImageDecodeFactory {
-    pub(crate) fn new(
-        registry: ImageDecodeCacheRegistry,
-        failure: Arc<super::raster_resources::EngineRasterFailure>,
-        values: Arc<dyn CpuPaintValueServices>,
-    ) -> Self {
-        Self {
-            registry,
-            failure,
-            values,
-        }
+/// Chromium software decode policy with one working set per frame sink.
+pub struct ImageDecodeCacheEngine;
+impl IImageDecodeCacheEngine for ImageDecodeCacheEngine {
+    fn CreateCache(&self, init: ImageDecodeCacheInit<'_>) -> ImageDecodeCache {
+        assert!(!init.caps.use_gpu_rasterization, "software cache requires CPU raster");
+        assert!(init.caps.tile_format.is_single_plane());
+        Arc::new(SoftwareImages {
+            budget: init.budget_bytes,
+            failure: init.failure,
+            values: init.values,
+            next_request: AtomicU64::new(1),
+            decodes: Mutex::new(ActiveDecodes::default()),
+        })
     }
 }
+
 struct SoftwareImages {
     budget: usize,
-    failure: Arc<super::raster_resources::EngineRasterFailure>,
+    failure: Arc<EngineRasterFailure>,
     values: Arc<dyn CpuPaintValueServices>,
     next_request: AtomicU64,
     decodes: Mutex<ActiveDecodes>,
@@ -64,29 +65,6 @@ impl SoftwareImages {
         self.failure
             .OnRasterFailure(io::Error::new(io::ErrorKind::Unsupported, message));
     }
-}
-struct SoftwareImageOwner {
-    id: ImageDecodeCacheId,
-    registry: ImageDecodeCacheRegistry,
-    cache: Arc<SoftwareImages>,
-}
-impl Drop for SoftwareImageOwner {
-    fn drop(&mut self) {
-        self.registry.Unregister(self.id);
-    }
-}
-impl HostImplImageDecodeCache for SoftwareImageOwner {
-    fn ImageDecodeCacheIdentity(&self) -> ImageDecodeCacheId {
-        self.id
-    }
-    // Source: software_image_decode_cache.cc:647-655.
-    // Only referenced entries exist. Clearing them here would unbalance
-    // pending tile completions, including those for cancelled work.
-    fn ClearCache(&mut self) {
-        self.cache.ReduceCacheUsage();
-    }
-    // Source: software_image_decode_cache.h:56-58, explicit software no-op.
-    fn SetShouldAggressivelyFreeResources(&mut self, _aggressive: bool) {}
 }
 struct SoftwareImageLease {
     size: Size,
@@ -430,7 +408,15 @@ fn GenerateScaledImage(
     }
     Ok(Arc::new(target))
 }
-impl ImageDecodeCacheBackend for SoftwareImages {
+impl IImageDecodeCache for SoftwareImages {
+    // Source: software_image_decode_cache.cc:647-655.
+    // Only referenced entries exist. Clearing them here would unbalance
+    // pending tile completions, including those for cancelled work.
+    fn ClearCache(&self) {
+        self.ReduceCacheUsage();
+    }
+    // Source: software_image_decode_cache.h:56-58, explicit software no-op.
+    fn SetShouldAggressivelyFreeResources(&self, _aggressive: bool) {}
     // Source: cc/tiles/software_image_decode_cache.cc:199-249.
     fn GetTaskForImageAndRef(
         &self,
@@ -600,102 +586,6 @@ impl SoftwareImages {
         })
     }
 }
-impl ImageDecodeFactoryBackend for CpuSoftwareImageDecodeFactory {
-    fn ToClosestSkColorType(&self, format: SharedImageFormat) -> SkColorType {
-        ClosestColorType(format)
-    }
-    fn CreateGpuImageDecodeCache(
-        &self,
-        _provider: Option<RasterContextProvider>,
-        _color: SkColorType,
-        _budget: usize,
-        _max: i32,
-        _filter: Option<&DarkModeFilter>,
-    ) -> Box<ImageDecodeCache> {
-        panic!("CPU source branch never creates a GPU image decode cache")
-    }
-    fn CreateSoftwareImageDecodeCache(
-        &self,
-        _color: SkColorType,
-        budget: usize,
-    ) -> Box<ImageDecodeCache> {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        let id = ImageDecodeCacheId(NEXT.fetch_add(1, Ordering::Relaxed));
-        assert_ne!(id.0, 0);
-        let cache = Arc::new(SoftwareImages {
-            budget,
-            failure: self.failure.clone(),
-            values: self.values.clone(),
-            next_request: AtomicU64::new(1),
-            decodes: Mutex::new(ActiveDecodes::default()),
-        });
-        self.registry.Register(id, cache.clone());
-        Box::new(ImageDecodeCache(Box::new(SoftwareImageOwner {
-            id,
-            registry: self.registry.clone(),
-            cache,
-        })))
-    }
-}
-
-// Source: components/viz/common/resources/shared_image_format_utils.cc:138-176;
-// third_party/skia/include/core/SkColorType.h:32-145. Native enum values.
-fn ClosestColorType(format: SharedImageFormat) -> SkColorType {
-    assert!(format.is_single_plane());
-    if format == compositor_resource::resource_types::SinglePlaneFormat::RGBA_4444 {
-        return SkColorType(3);
-    }
-    if format == compositor_resource::resource_types::SinglePlaneFormat::RGBA_8888 {
-        return SkColorType(4);
-    }
-    if format == compositor_resource::resource_types::SinglePlaneFormat::BGRA_8888 {
-        return SkColorType(6);
-    }
-    if format == compositor_resource::resource_types::SinglePlaneFormat::ALPHA_8 {
-        return SkColorType(1);
-    }
-    if format == compositor_resource::resource_types::SinglePlaneFormat::BGR_565 {
-        return SkColorType(2);
-    }
-    if format == compositor_resource::resource_types::SinglePlaneFormat::RGBX_8888 {
-        return SkColorType(5);
-    }
-    if format == compositor_resource::resource_types::SinglePlaneFormat::BGRX_8888 {
-        return SkColorType(5);
-    }
-    if format == compositor_resource::resource_types::SinglePlaneFormat::ETC1 {
-        return SkColorType(5);
-    }
-    if format == compositor_resource::resource_types::SinglePlaneFormat::RGBA_1010102 {
-        return SkColorType(7);
-    }
-    if format == compositor_resource::resource_types::SinglePlaneFormat::BGRA_1010102 {
-        return SkColorType(7);
-    }
-    if format == compositor_resource::resource_types::SinglePlaneFormat::R_8 {
-        return SkColorType(28);
-    }
-    if format == compositor_resource::resource_types::SinglePlaneFormat::R_16 {
-        return SkColorType(24);
-    }
-    if format == compositor_resource::resource_types::SinglePlaneFormat::RG_1616 {
-        return SkColorType(25);
-    }
-    if format == compositor_resource::resource_types::SinglePlaneFormat::LUMINANCE_F16 {
-        return SkColorType(20);
-    }
-    if format == compositor_resource::resource_types::SinglePlaneFormat::R_F16 {
-        return SkColorType(20);
-    }
-    if format == compositor_resource::resource_types::SinglePlaneFormat::RG_88 {
-        return SkColorType(19);
-    }
-    if format == compositor_resource::resource_types::SinglePlaneFormat::RGBA_F16 {
-        return SkColorType(16);
-    }
-    panic!("source NOTREACHED: unrepresentable single-plane image format")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

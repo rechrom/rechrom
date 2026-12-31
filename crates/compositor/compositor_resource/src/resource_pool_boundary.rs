@@ -2,7 +2,7 @@
 //! These interfaces neither own nor query Page/Host/Layer/Tile/ResourcePool.
 //! Callback/task registration carries weak identity and payload only; the root
 //! routes them to the current live canonical owner on its sequence.
-use crate::{resource_pool::ResourcePool, resource_types::SharedImageFormat, ResourceId};
+use crate::{resource_pool::IResourcePool, resource_types::SharedImageFormat, ResourceId};
 use scroll_animation::{TimeDelta, TimeTicks};
 use compositor_tree::geometry::Size;
 use compositor_values::color_space::RasterColorSpace;
@@ -16,9 +16,15 @@ pub struct ResourcePoolId(pub u64);
 #[derive(Clone)]
 pub struct WeakResourcePoolId {
     pub id: ResourcePoolId,
-    pub(crate) lifetime: Weak<()>,
+    lifetime: Weak<()>,
 }
 impl WeakResourcePoolId {
+    pub fn new(id: ResourcePoolId, lifetime: &std::sync::Arc<()>) -> Self {
+        Self { id, lifetime: std::sync::Arc::downgrade(lifetime) }
+    }
+    pub fn Matches(&self, lifetime: &std::sync::Arc<()>) -> bool {
+        self.lifetime.ptr_eq(&std::sync::Arc::downgrade(lifetime))
+    }
     pub fn IsValid(&self) -> bool {
         self.lifetime.strong_count() != 0
     }
@@ -117,7 +123,7 @@ pub trait ResourcePoolPlatform {
     ) -> ResourceId;
     /// May synchronously run the release callback on `pool` (the source's
     /// weak-bound ResourcePool::OnResourceReleased); must not retain it.
-    fn RemoveImportedResource(&self, id: ResourceId, pool: &mut ResourcePool);
+    fn RemoveImportedResource(&self, id: ResourceId, pool: &mut dyn IResourcePool);
     fn FlushPendingWork(&self);
 }
 // base::TickClock (base/time/tick_clock.h) and base::SequencedTaskRunner

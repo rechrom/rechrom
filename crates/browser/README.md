@@ -246,11 +246,13 @@ let fonts = context.options.fonts.render;
 let raster = browser::NewPageRasterEngine(fonts, context.memory_allocator.child("Raster"));
 use browser::compositing::{
     BrowserControlsEngine, CompositorAnimationEngine, CompositorInputEngine, DrawEngine, FrameEngine,
-    ImageAnimationEngine, PageScaleAnimationEngine, RenderPassEngine, SchedulerEngine,
-    ScrollbarAnimationEngine, TileAssignmentEngine, ViewportEngine,
-    TileEngine, TilePriorityEngine, TileTaskEngine, TreeSyncEngine,
+    ImageAnimationEngine, ImageDecodeCacheEngine, PageScaleAnimationEngine, RenderPassEngine,
+    ResourcePoolEngine, SchedulerEngine, ScrollbarAnimationEngine, TileAssignmentEngine, ViewportEngine,
+    ImageControllerEngine, TileEngine, TilePriorityEngine, TileStoreEngine, TileTaskEngine, TreeSyncEngine,
 };
 let tiles = TileEngine::new(
+    Box::new(TileStoreEngine),
+    Box::new(ImageControllerEngine::default()),
     Box::new(TilePriorityEngine),
     Box::new(TileAssignmentEngine),
     Box::new(TileTaskEngine),
@@ -266,6 +268,8 @@ let compositor = browser::ImplCompositorEngine::new(
     Some(Box::new(BrowserControlsEngine::default())),
     Box::new(ViewportEngine::default()),
     Some(Box::new(PageScaleAnimationEngine::default())),
+    Rc::new(ImageDecodeCacheEngine),
+    Rc::new(ResourcePoolEngine),
     Rc::new(tiles),
     Rc::new(draw),
     Rc::new(FrameEngine),
@@ -297,8 +301,17 @@ that implement the following contracts from `browser::compositing`.
 | `IBrowserControlsEngine` | Impl host and viewport | Consume scroll deltas, track top and bottom controls and publish their offsets. |
 | `IViewportEngine` | Impl input, scrollbars and host | Distribute scroll between the inner and outer viewports, clamp deltas, snap and handle pinch gestures. |
 | `IPageScaleAnimationEngine` | Impl host | Interpolate the scale and scroll offset of a zoom request. |
+| `IImageDecodeCacheEngine` | Impl host | Create one cache per frame sink for managers with image bindings. |
+| `IImageDecodeCache` | Host, image controller and raster tasks | Manage decode references, memory pressure and scoped pixel leases. |
+| `IResourcePoolEngine` | Frame sink | Create a pool for each local sink using its identity, services and reuse settings. |
+| `IResourcePool` | Host, tiles, raster and display returns | Acquire, reuse, export and release allocations within memory limits. |
 | `ITileEngine` | Impl host | Create a manager per attachment, prepare tiles, refill work and check readiness. |
 | `ITileManager` | Impl host and tile engine | Own the resident store, bind frame resources, schedule work, handle commands and drain tasks. |
+| `ITileStoreEngine` | Tile engine | Create an empty index for the attached manager. |
+| `IImageControllerEngine` | Tile engine | Create the controller and both trackers once per manager attachment. |
+| `IDecodedImageTrackerEngine` | Image controller engine | Track decoded image locks through draws, commits and expiry. |
+| `ICheckerImageTrackerEngine` | Image controller engine | Apply decoding hints and invalidate tiles when images become available. |
+| `ITileStore` | Resident tiles and raster completions | Track tile locations across creation, twin transfers and release. |
 | `ITilePriorityEngine` | Host and tile manager | Build raster and eviction queues over the selected trees. |
 | `ITileAssignmentEngine` | Tile manager | Select candidates within the memory and raster task limits. |
 | `ITileTaskEngine` | Tile manager | Schedule raster and decode batches with their completion dependencies. |
@@ -346,12 +359,13 @@ corresponding subscription and deadline methods to reuse Chromium policy.
 
 Use `TileEngine::default()` for standard tile behavior. An `ITileEngine`
 implementation can delegate `CreateManager(init)` to an existing `TileEngine`
-or move `init.into_store()` into its own `ITileManager`. Keep that store
-across frame sink changes. The host calls `FinishTasksAndCleanUp` on sink
+or supply its own index via `init.into_resident_tiles(store)`. Keep the returned
+`ResidentTiles` in the manager and lend it through `resident()` and
+`resident_mut()` across frame sink changes. The host calls `FinishTasksAndCleanUp` on sink
 release and `Destroy` when the host shuts down.
 
 When wrapping the default manager, forward `images()` to borrow its
-`TileImages`. A manager that calls `init.into_store()` can return `None`
+`TileImages`. A manager with its own resident tiles can return `None`
 to omit the controller, both trackers and the frame sink's decode cache.
 Explicit decode requests then complete asynchronously with failure. Animated
 images still contribute their own invalidations.

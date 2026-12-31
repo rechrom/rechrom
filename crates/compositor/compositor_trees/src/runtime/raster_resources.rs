@@ -3,7 +3,7 @@
 //! lease state and budgets; TileManager owns scheduling and completion order.
 use crate::cc::trees::layer_tree_impl::services::ResourceId;
 use crate::cc::resources::resource_pool::InUsePoolResource;
-use crate::cc::resources::resource_pool::ResourcePool;
+use crate::cc::resources::resource_pool::IResourcePool;
 use crate::CompositorRasterProvider;
 use crate::runtime::execution::EngineTask;
 use crate::runtime::execution::EngineTaskQueue;
@@ -40,8 +40,11 @@ impl RasterAllocationIds {
     }
 }
 
-pub struct EngineRasterFailure(pub EngineTaskQueue);
+pub struct EngineRasterFailure(EngineTaskQueue);
 impl EngineRasterFailure {
+    pub fn new(commands: EngineTaskQueue) -> Self {
+        Self(commands)
+    }
     pub fn OnRasterFailure(&self, error: io::Error) {
         self.0.Push(EngineTask::RasterFailure(error));
     }
@@ -139,7 +142,7 @@ impl RasterBufferProvider for ExternalRasterBufferProvider {
     fn AcquireBufferForRaster(
         &mut self,
         resource: &InUsePoolResource,
-        pool: &mut ResourcePool,
+        pool: &mut dyn IResourcePool,
         resource_content_id: u64,
         previous_content_id: u64,
     ) -> Option<compositor_tile::tile_types::RasterBuffer> {

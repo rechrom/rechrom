@@ -241,7 +241,7 @@ enum State {
 // One resident allocation owns the immutable configuration and mutable fields.
 // The pool's lists are authoritative membership; a lease's Arc is only a safe
 // lifetime anchor for the source non-owning pointer, never a copied resource.
-struct PoolResource {
+pub struct PoolResource {
     mutable_: Mutex<PoolResourceMutable>,
     color_space_: RasterColorSpace,
     format_: SharedImageFormat,
@@ -263,7 +263,7 @@ struct PoolResourceMutable {
 impl PoolResource {
     // Source: cc/resources/resource_pool.h:328-333,413-440
     // Source: cc/resources/resource_pool.cc:779-790
-    fn new(
+    pub fn new(
         pool: ResourcePoolId,
         unique_id: usize,
         size: &Size,
@@ -289,19 +289,19 @@ impl PoolResource {
         }
     }
     // Source: cc/resources/resource_pool.h:335-341,351-363,371-374,392-393
-    fn unique_id(&self) -> usize {
+    pub fn unique_id(&self) -> usize {
         self.unique_id_
     }
-    fn size(&self) -> &Size {
+    pub fn size(&self) -> &Size {
         &self.size_
     }
-    fn format(&self) -> &SharedImageFormat {
+    pub fn format(&self) -> &SharedImageFormat {
         &self.format_
     }
-    fn color_space(&self) -> &RasterColorSpace {
+    pub fn color_space(&self) -> &RasterColorSpace {
         &self.color_space_
     }
-    fn resource_id(&self) -> ResourceId {
+    pub fn resource_id(&self) -> ResourceId {
         self.mutable_.lock().unwrap().resource_id_
     }
     fn set_resource_id(&self, id: ResourceId) {
@@ -339,29 +339,27 @@ impl PoolResource {
         let resource = self.mutable_.lock().unwrap();
         callback(&resource.debug_name_)
     }
-    fn resource_pool(&self) -> ResourcePoolId {
+    pub fn resource_pool(&self) -> ResourcePoolId {
         self.resource_pool_
     }
     fn state(&self) -> State {
         self.mutable_.lock().unwrap().state_
     }
-    fn set_state(&self, state: State) {
-        self.mutable_.lock().unwrap().state_ = state;
+    /// Complete the export before the pool can lease this allocation again.
+    pub fn FinishExport(&self) {
+        let mut entry = self.mutable_.lock().unwrap();
+        assert_eq!(entry.state_, State::kBusy);
+        entry.state_ = State::kUnused;
+        entry.resource_id_ = ResourceId(0);
     }
     // Source: cc/resources/resource_pool.h:343-349
     // The short Arc clone is an identity/lifetime borrow of this same backing,
     // not a state snapshot. No external callback is called while a cell is held.
-    fn backing(&self) -> Option<Arc<Backing>> {
+    pub fn backing(&self) -> Option<Arc<Backing>> {
         self.mutable_.lock().unwrap().backing_.clone()
     }
-    fn set_backing(&self, backing: Box<Backing>, pool: &mut ResourcePool) {
-        debug_assert!(self.backing().is_none());
-        pool.ValidateResident(self);
-        self.mutable_.lock().unwrap().backing_ = Some(Arc::from(backing));
-        pool.OnBackingAllocated(self);
-    }
     // Source: cc/resources/resource_pool.h:395-411
-    fn memory_usage(&self) -> usize {
+    pub fn memory_usage(&self) -> usize {
         let Some(backing) = self.backing() else {
             return 0;
         };
@@ -443,46 +441,40 @@ impl InUsePoolResource {
         self.resource_.is_some()
     }
     pub fn size(&self) -> &Size {
-        self.resource_
-            .as_ref()
-            .expect("nonempty resource lease")
-            .size()
+        self.resource().size()
     }
     pub fn format(&self) -> &SharedImageFormat {
-        self.resource_
-            .as_ref()
-            .expect("nonempty resource lease")
-            .format()
+        self.resource().format()
     }
     pub fn color_space(&self) -> &RasterColorSpace {
-        self.resource_
-            .as_ref()
-            .expect("nonempty resource lease")
-            .color_space()
+        self.resource().color_space()
+    }
+    /// Only a live lease can publish a new export.
+    pub fn set_resource_id(&self, id: ResourceId) {
+        self.resource().set_resource_id(id);
     }
     pub fn resource_id_for_export(&self) -> ResourceId {
-        let id = self
-            .resource_
-            .as_ref()
-            .expect("nonempty resource lease")
-            .resource_id();
+        let id = self.resource().resource_id();
         debug_assert!(id.0 != 0);
         id
     }
     // Source: cc/resources/resource_pool.h:196-199
     pub fn WithBacking<R>(&self, callback: impl FnOnce(Option<&Backing>) -> R) -> R {
-        let backing = self
-            .resource_
-            .as_ref()
-            .expect("nonempty resource lease")
-            .backing();
+        let backing = self.resource().backing();
         callback(backing.as_deref())
     }
-    pub fn set_backing(&self, backing: Box<Backing>, pool: &mut ResourcePool) {
-        self.resource_
-            .as_ref()
-            .expect("nonempty resource lease")
-            .set_backing(backing, pool);
+    pub fn resource(&self) -> &PoolResource {
+        self.resource_.as_deref().expect("nonempty resource lease")
+    }
+    pub fn set_backing(&self, backing: Box<Backing>, pool: &mut dyn IResourcePool) {
+        let resource = self.resource();
+        assert_eq!(pool.identity(), resource.resource_pool());
+        {
+            let mut entry = resource.mutable_.lock().unwrap();
+            assert!(entry.backing_.is_none());
+            entry.backing_ = Some(Arc::from(backing));
+        }
+        pool.OnBackingAllocated(self);
     }
     // Source: cc/resources/resource_pool.h:201-205
     // Source: cc/resources/resource_pool.cc:111-125
@@ -491,7 +483,7 @@ impl InUsePoolResource {
         sii: &dyn PoolSharedImageInterface,
         is_overlay_candidate: bool,
         debug_label: &str,
-        pool: &mut ResourcePool,
+        pool: &mut dyn IResourcePool,
     ) {
         let backing = Box::new(Backing::new(
             self.size(),
@@ -511,7 +503,7 @@ impl InUsePoolResource {
         &self,
         sii: &dyn PoolSharedImageInterface,
         debug_label: &str,
-        pool: &mut ResourcePool,
+        pool: &mut dyn IResourcePool,
     ) {
         assert!(self.WithBacking(|backing| backing.is_none()));
         let backing = Box::new(Backing::new(
@@ -524,26 +516,36 @@ impl InUsePoolResource {
     }
     // Source: cc/resources/resource_pool.h:213-220
     pub fn memory_usage(&self) -> usize {
-        self.resource_
-            .as_ref()
-            .expect("nonempty resource lease")
-            .memory_usage()
+        self.resource().memory_usage()
     }
     pub fn unique_id_for_testing(&self) -> usize {
-        self.resource_
-            .as_ref()
-            .expect("nonempty resource lease")
-            .unique_id()
+        self.resource().unique_id()
     }
     // Source: cc/resources/resource_pool.h:222-231
-    fn new(resource: Arc<PoolResource>) -> Self {
-        debug_assert_eq!(resource.state(), State::kInUse);
-        Self {
-            resource_: Some(resource),
+    pub fn new(resource: Arc<PoolResource>) -> Self {
+        {
+            let mut entry = resource.mutable_.lock().unwrap();
+            assert_eq!(entry.state_, State::kUnused);
+            entry.state_ = State::kInUse;
         }
+        Self { resource_: Some(resource) }
     }
-    fn SetWasFreedByResourcePool(&mut self) {
-        self.resource_ = None;
+
+    /// Move the lease back to its pool. Exported allocations remain busy
+    /// until the display returns them through the release callback.
+    pub fn ReturnToPool(mut self, owner: ResourcePoolId) -> Arc<PoolResource> {
+        let resource = self.resource_.take().expect("nonempty resource lease");
+        assert_eq!(resource.resource_pool(), owner);
+        {
+            let mut entry = resource.mutable_.lock().unwrap();
+            assert_eq!(entry.state_, State::kInUse);
+            entry.state_ = if entry.resource_id_.0 == 0 {
+                State::kUnused
+            } else {
+                State::kBusy
+            };
+        }
+        resource
     }
 }
 // Source: cc/resources/resource_pool.cc:137-167
@@ -574,6 +576,77 @@ fn ResourceMeetsSizeRequirements(
         return false;
     }
     true
+}
+
+/// Immutable creation inputs for one frame sink's pool. The host allocates
+/// the identity so delayed callbacks and tile bindings name the same pool.
+pub struct ResourcePoolInit {
+    pub identity: ResourcePoolId,
+    pub services: Arc<dyn ResourcePoolServices>,
+    pub has_context_provider: bool,
+    pub expiration_delay: TimeDelta,
+    pub disallow_non_exact_reuse: bool,
+}
+
+// Kept: cc::LayerTreeHostImpl::InitializeFrameSink (cc/trees/layer_tree_host_impl.cc).
+pub trait IResourcePoolEngine {
+    fn CreatePool(&self, init: ResourcePoolInit) -> Box<dyn IResourcePool>;
+}
+
+pub struct ResourcePoolEngine;
+impl IResourcePoolEngine for ResourcePoolEngine {
+    fn CreatePool(&self, init: ResourcePoolInit) -> Box<dyn IResourcePool> {
+        Box::new(ResourcePool::new(init))
+    }
+}
+
+/// One sequence-local owner. The host lends it to tile, raster and return
+/// operations. Only resource leases and weak callbacks leave the call.
+// Kept: cc::ResourcePool (cc/resources/resource_pool.h:234-298).
+pub trait IResourcePool: 'static {
+    fn identity(&self) -> ResourcePoolId;
+    fn AcquireResource(
+        &mut self,
+        size: &Size,
+        format: SharedImageFormat,
+        color_space: &RasterColorSpace,
+        debug_name: &str,
+    ) -> InUsePoolResource;
+    fn TryAcquireResourceForPartialRaster(
+        &mut self,
+        new_content_id: u64,
+        new_invalidated_rect: &Rect,
+        previous_content_id: u64,
+        total_invalidated_rect: &mut Rect,
+        raster_color_space: &RasterColorSpace,
+        debug_name: &str,
+    ) -> InUsePoolResource;
+    fn OnBackingAllocated(&mut self, lease: &InUsePoolResource);
+    fn OnContentReplaced(&mut self, in_use_resource: &InUsePoolResource, content_id: u64);
+    fn PrepareForExport(
+        &mut self,
+        in_use_resource: &InUsePoolResource,
+        resource_source: RasterResourceSource,
+    ) -> bool;
+    fn ReleaseResource(&mut self, in_use_resource: InUsePoolResource);
+    fn RunReleaseCallback(
+        &mut self,
+        callback: ResourcePoolReleaseCallback,
+        sync_token: &RasterSyncToken,
+        lost: bool,
+    );
+    fn RunEvictionTask(&mut self, owner: WeakResourcePoolId);
+    fn NotifyOfViewportSizeChange(&mut self, old_size: Size, new_size: Size);
+    fn InvalidateResources(&mut self);
+    fn SetResourceUsageLimits(
+        &mut self,
+        max_memory_usage_bytes: usize,
+        max_resource_count: usize,
+    );
+    fn ReduceResourceUsage(&mut self);
+    fn ResourceUsageTooHigh(&self) -> bool;
+    fn memory_usage_bytes(&self) -> usize;
+    fn resource_count(&self) -> usize;
 }
 
 // Source: cc/resources/resource_pool.h:234-246,482-515
@@ -616,13 +689,14 @@ impl ResourcePool {
 
     // Source: cc/resources/resource_pool.h:234-246,482-515
     // Source: cc/resources/resource_pool.cc:182-200
-    pub fn new(
-        identity: ResourcePoolId,
-        services: Arc<dyn ResourcePoolServices>,
-        has_context_provider: bool,
-        expiration_delay: TimeDelta,
-        disallow_non_exact_reuse: bool,
-    ) -> Self {
+    pub fn new(init: ResourcePoolInit) -> Self {
+        let ResourcePoolInit {
+            identity,
+            services,
+            has_context_provider,
+            expiration_delay,
+            disallow_non_exact_reuse,
+        } = init;
         // tracing_track_ (cc/resources/resource_pool.h:488) registers the perfetto
         // track of the TRACE_COUNTERs; TraceCounter names that track by tracing_id_.
         let tracing_id = GetNextGlobalTraceId() as i32;
@@ -662,10 +736,7 @@ impl ResourcePool {
     // Source: cc/resources/resource_pool.h:513-515
     // Safe identity mapping of WeakPtrFactory: tasks contain no owner pointer.
     fn WeakIdentity(&self) -> WeakResourcePoolId {
-        WeakResourcePoolId {
-            id: self.identity_,
-            lifetime: Arc::downgrade(&self.lifetime_),
-        }
+        WeakResourcePoolId::new(self.identity_, &self.lifetime_)
     }
     // Source: cc/resources/resource_pool.h:224-225,374
     // Borrow-only resident validation replaces native raw owner/pointer checks.
@@ -748,8 +819,6 @@ impl ResourcePool {
         Self::DecrementSizeCount(&mut self.unused_resources_by_size_, resource.size());
         debug_assert!(self.unused_memory_usage_bytes_ >= resource.memory_usage());
         self.unused_memory_usage_bytes_ -= resource.memory_usage();
-        debug_assert_eq!(resource.state(), State::kUnused);
-        resource.set_state(State::kInUse);
         Some(resource)
     }
     // Source: cc/resources/resource_pool.h:457-460
@@ -777,12 +846,60 @@ impl ResourcePool {
             .max(self.total_resource_count_);
         self.in_use_resources_
             .insert(pool_resource.unique_id(), Some(Arc::clone(&pool_resource)));
-        pool_resource.set_state(State::kInUse);
         pool_resource
     }
+
+    // Source: cc/resources/resource_pool.h:480
+    // Source: cc/resources/resource_pool.cc:435-440
+    fn UpdateTracingCounters(&self) {
+        self.services_.TraceCounter(
+            self.tracing_id_,
+            "TotalMemory",
+            self.total_memory_usage_bytes_,
+        );
+        self.services_
+            .TraceCounter(self.tracing_id_, "InUseMemory", self.memory_usage_bytes());
+    }
+
+    // Source: cc/resources/resource_pool.h:446-450
+    // Source: cc/resources/resource_pool.cc:442-475
+    fn OnResourceReleased(&mut self, unique_id: usize, sync_token: &RasterSyncToken, lost: bool) {
+        let _trace = TraceResourcePool(ResourcePoolTraceEvent::OnResourceReleased);
+        debug_assert!(!self.in_use_resources_.contains_key(&unique_id));
+        let busy_it = self
+            .busy_resources_
+            .iter()
+            .position(|resource| {
+                resource.as_ref().expect("resident busy owner").unique_id() == unique_id
+            })
+            .expect("returned resource must still be busy");
+        let resource = Arc::clone(self.busy_resources_[busy_it].as_ref().unwrap());
+        resource.FinishExport();
+        if lost || self.evict_busy_resources_when_unused_ || resource.avoid_reuse() {
+            // Move the container owner, leaving only this short local anchor.
+            let moved = self.busy_resources_[busy_it].take().unwrap();
+            drop(resource);
+            self.DeleteResource(moved);
+            self.busy_resources_.remove(busy_it);
+            return;
+        }
+        if self.has_context_provider_ {
+            resource
+                .backing()
+                .expect("exported resource has backing")
+                .set_returned_sync_token(sync_token.clone());
+        }
+        let moved = self.busy_resources_[busy_it].take().unwrap();
+        self.DidFinishUsingResource(moved);
+        self.busy_resources_.remove(busy_it);
+        self.UpdateTracingCounters();
+    }
+}
+
+impl IResourcePool for ResourcePool {
     // Source: cc/resources/resource_pool.h:248-253
     // Source: cc/resources/resource_pool.cc:318-329
-    pub fn AcquireResource(
+    fn AcquireResource(
         &mut self,
         size: &Size,
         format: SharedImageFormat,
@@ -807,7 +924,7 @@ impl ResourcePool {
     }
     // Source: cc/resources/resource_pool.h:255-264
     // Source: cc/resources/resource_pool.cc:331-423
-    pub fn TryAcquireResourceForPartialRaster(
+    fn TryAcquireResourceForPartialRaster(
         &mut self,
         new_content_id: u64,
         new_invalidated_rect: &Rect,
@@ -875,7 +992,6 @@ impl ResourcePool {
         if let Some(index) = iter_resource_to_return {
             let resource = Arc::clone(&self.unused_resources_[index]);
             debug_assert_eq!(resource.resource_id().0, 0);
-            resource.set_state(State::kInUse);
             self.in_use_resources_
                 .insert(resource.unique_id(), Some(Arc::clone(&resource)));
             self.unused_resources_.remove(index);
@@ -893,7 +1009,9 @@ impl ResourcePool {
     }
     // Source: cc/resources/resource_pool.h:443-444
     // Source: cc/resources/resource_pool.cc:425-433
-    fn OnBackingAllocated(&mut self, resource: &PoolResource) {
+    fn OnBackingAllocated(&mut self, lease: &InUsePoolResource) {
+        let resource = lease.resource();
+        self.ValidateResident(resource);
         let size = resource.memory_usage();
         self.total_memory_usage_bytes_ += size;
         self.peak_total_memory_usage_bytes_ = self
@@ -904,22 +1022,10 @@ impl ResourcePool {
         }
         self.UpdateTracingCounters();
     }
-    // Source: cc/resources/resource_pool.h:480
-    // Source: cc/resources/resource_pool.cc:435-440
-    fn UpdateTracingCounters(&self) {
-        self.services_.TraceCounter(
-            self.tracing_id_,
-            "TotalMemory",
-            self.total_memory_usage_bytes_,
-        );
-        self.services_
-            .TraceCounter(self.tracing_id_, "InUseMemory", self.memory_usage_bytes());
-    }
-    // Source: cc/resources/resource_pool.h:446-450
-    // Source: cc/resources/resource_pool.cc:442-475
+
     /// Source: cc/resources/resource_pool.cc:499-501. Rust routing of the
     /// source weak-bound release callback, using the actual live pool owner.
-    pub fn RunReleaseCallback(
+    fn RunReleaseCallback(
         &mut self,
         callback: ResourcePoolReleaseCallback,
         sync_token: &RasterSyncToken,
@@ -933,61 +1039,24 @@ impl ResourcePool {
             "pool callback owner mismatch"
         );
         assert!(
-            callback
-                .owner
-                .lifetime
-                .ptr_eq(&Arc::downgrade(&self.lifetime_)),
+            callback.owner.Matches(&self.lifetime_),
             "pool callback generation mismatch"
         );
         self.OnResourceReleased(callback.unique_id, sync_token, lost);
     }
-    pub fn OnResourceReleased(&mut self, unique_id: usize, sync_token: &RasterSyncToken, lost: bool) {
-        let _trace = TraceResourcePool(ResourcePoolTraceEvent::OnResourceReleased);
-        debug_assert!(!self.in_use_resources_.contains_key(&unique_id));
-        let busy_it = self
-            .busy_resources_
-            .iter()
-            .position(|resource| {
-                resource.as_ref().expect("resident busy owner").unique_id() == unique_id
-            })
-            .expect("returned resource must still be busy");
-        let resource = Arc::clone(self.busy_resources_[busy_it].as_ref().unwrap());
-        resource.set_state(State::kUnused);
-        if lost || self.evict_busy_resources_when_unused_ || resource.avoid_reuse() {
-            // Move the container owner, leaving only this short local anchor.
-            let moved = self.busy_resources_[busy_it].take().unwrap();
-            drop(resource);
-            self.DeleteResource(moved);
-            self.busy_resources_.remove(busy_it);
-            return;
-        }
-        resource.set_resource_id(ResourceId(0));
-        if self.has_context_provider_ {
-            resource
-                .backing()
-                .expect("exported resource has backing")
-                .set_returned_sync_token(sync_token.clone());
-        }
-        let moved = self.busy_resources_[busy_it].take().unwrap();
-        self.DidFinishUsingResource(moved);
-        self.busy_resources_.remove(busy_it);
-        self.UpdateTracingCounters();
-    }
+
     // Source: cc/resources/resource_pool.h:266-277
     // Source: cc/resources/resource_pool.cc:477-503
-    pub fn PrepareForExport(
+    fn PrepareForExport(
         &mut self,
         in_use_resource: &InUsePoolResource,
         resource_source: RasterResourceSource,
     ) -> bool {
-        let resource = in_use_resource
-            .resource_
-            .as_ref()
-            .expect("nonempty resource lease");
+        let resource = in_use_resource.resource();
         self.ValidateResident(resource);
         let backing = resource.backing().expect("export requires backing");
         let Some(image) = backing.shared_image() else {
-            resource.set_resource_id(ResourceId(0));
+            in_use_resource.set_resource_id(ResourceId(0));
             resource.mark_avoid_reuse();
             return false;
         };
@@ -1006,12 +1075,12 @@ impl ResourcePool {
                 unique_id: resource.unique_id(),
             },
         );
-        resource.set_resource_id(resource_id);
+        in_use_resource.set_resource_id(resource_id);
         true
     }
     // Source: cc/resources/resource_pool.h:317
     // Source: cc/resources/resource_pool.cc:505-518
-    pub fn NotifyOfViewportSizeChange(&mut self, old_size: Size, new_size: Size) {
+    fn NotifyOfViewportSizeChange(&mut self, old_size: Size, new_size: Size) {
         let _trace =
             TraceResourcePool(ResourcePoolTraceEvent::NotifyOfViewportSizeChange { old_size, new_size });
         if self.services_.InvalidateResourcesOnSizeChange() {
@@ -1020,7 +1089,7 @@ impl ResourcePool {
     }
     // Source: cc/resources/resource_pool.h:279-282
     // Source: cc/resources/resource_pool.cc:520-535
-    pub fn InvalidateResources(&mut self) {
+    fn InvalidateResources(&mut self) {
         let _trace = TraceResourcePool(ResourcePoolTraceEvent::InvalidateResources);
         self.unused_resources_by_size_.clear();
         while !self.unused_resources_.is_empty() {
@@ -1043,17 +1112,9 @@ impl ResourcePool {
     }
     // Source: cc/resources/resource_pool.h:288
     // Source: cc/resources/resource_pool.cc:537-603
-    pub fn ReleaseResource(&mut self, mut in_use_resource: InUsePoolResource) {
+    fn ReleaseResource(&mut self, in_use_resource: InUsePoolResource) {
         let mut trace = browser_tracing::span("compositor.resource", "Compositor.Resource.Release");
-        let pool_resource = in_use_resource
-            .resource_
-            .as_ref()
-            .expect("nonempty resource lease")
-            .clone();
-        in_use_resource.SetWasFreedByResourcePool();
-        debug_assert_eq!(pool_resource.state(), State::kInUse);
-        // The safe identity validation adds no resource-policy decision.
-        assert_eq!(pool_resource.resource_pool(), self.identity_);
+        let pool_resource = in_use_resource.ReturnToPool(self.identity_);
         let id = pool_resource.unique_id();
         let Some(resident_slot) = self.in_use_resources_.get(&id) else {
             assert!(!self
@@ -1082,15 +1143,12 @@ impl ResourcePool {
         drop(pool_resource);
         let resource = self.in_use_resources_.get_mut(&id).unwrap().take().unwrap();
         if resource_id.0 != 0 {
-            resource.set_state(State::kBusy);
             self.busy_resources_.push_front(Some(resource));
             trace.set("became_busy", 1.0);
         } else if resource.avoid_reuse() {
-            resource.set_state(State::kUnused);
             self.DeleteResource(resource);
             trace.set("deleted", 1.0);
         } else {
-            resource.set_state(State::kUnused);
             self.DidFinishUsingResource(resource);
             trace.set("became_unused", 1.0);
         }
@@ -1108,18 +1166,15 @@ impl ResourcePool {
     }
     // Source: cc/resources/resource_pool.h:284-287
     // Source: cc/resources/resource_pool.cc:605-611
-    pub fn OnContentReplaced(&mut self, in_use_resource: &InUsePoolResource, content_id: u64) {
-        let resource = in_use_resource
-            .resource_
-            .as_ref()
-            .expect("nonempty resource lease");
+    fn OnContentReplaced(&mut self, in_use_resource: &InUsePoolResource, content_id: u64) {
+        let resource = in_use_resource.resource();
         self.ValidateResident(resource);
         resource.set_content_id(content_id);
         resource.set_invalidated_rect(Rect::default());
     }
     // Source: cc/resources/resource_pool.h:290-291
     // Source: cc/resources/resource_pool.cc:613-619
-    pub fn SetResourceUsageLimits(
+    fn SetResourceUsageLimits(
         &mut self,
         max_memory_usage_bytes: usize,
         max_resource_count: usize,
@@ -1130,7 +1185,7 @@ impl ResourcePool {
     }
     // Source: cc/resources/resource_pool.h:292
     // Source: cc/resources/resource_pool.cc:621-639
-    pub fn ReduceResourceUsage(&mut self) {
+    fn ReduceResourceUsage(&mut self) {
         let mut trace =
             browser_tracing::span("compositor.resource", "Compositor.Resource.ReduceUsage");
         let resources_before = self.total_resource_count_;
@@ -1159,7 +1214,7 @@ impl ResourcePool {
     }
     // Source: cc/resources/resource_pool.h:293
     // Source: cc/resources/resource_pool.cc:641-647
-    pub fn ResourceUsageTooHigh(&self) -> bool {
+    fn ResourceUsageTooHigh(&self) -> bool {
         if self.total_resource_count_ > self.max_resource_count_ {
             return true;
         }
@@ -1168,6 +1223,33 @@ impl ResourcePool {
         }
         false
     }
+
+    // Source: cc/resources/resource_pool.h:295-298,304-321
+    fn memory_usage_bytes(&self) -> usize {
+        self.total_memory_usage_bytes_ - self.unused_memory_usage_bytes_
+    }
+    fn resource_count(&self) -> usize {
+        self.in_use_resources_.len()
+    }
+
+    /// The same pool's non-owning identity, used to validate a live release borrow.
+    fn identity(&self) -> ResourcePoolId {
+        self.identity_
+    }
+
+    /// Source: cc/resources/resource_pool.cc:686-690. Resolve the original
+    /// weak-bound eviction task to this same resident pool generation.
+    fn RunEvictionTask(&mut self, owner: WeakResourcePoolId) {
+        if !owner.IsValid() {
+            return;
+        }
+        assert_eq!(owner.id, self.identity_);
+        assert!(owner.Matches(&self.lifetime_));
+        self.EvictExpiredResources();
+    }
+}
+
+impl ResourcePool {
     // Source: cc/resources/resource_pool.h:467
     // Source: cc/resources/resource_pool.cc:649-658
     fn DeleteResource(&mut self, resource: Arc<PoolResource>) {
@@ -1314,13 +1396,7 @@ impl ResourcePool {
         }
         true
     }
-    // Source: cc/resources/resource_pool.h:295-298,304-321
-    pub fn memory_usage_bytes(&self) -> usize {
-        self.total_memory_usage_bytes_ - self.unused_memory_usage_bytes_
-    }
-    pub fn resource_count(&self) -> usize {
-        self.in_use_resources_.len()
-    }
+
     pub fn GetTotalMemoryUsageForTesting(&self) -> usize {
         self.total_memory_usage_bytes_
     }
@@ -1383,23 +1459,3 @@ impl Drop for ResourcePool {
 // Source: cc/resources/resource_pool.h:516-520
 // Source: cc/resources/resource_pool.cc:826
 // Namespace and include guard closures map to this Rust module boundary.
-
-impl ResourcePool {
-    /// The same pool's non-owning identity, used to validate a live release borrow.
-    pub fn identity(&self) -> ResourcePoolId {
-        self.identity_
-    }
-}
-
-impl ResourcePool {
-    /// Source: cc/resources/resource_pool.cc:686-690. Resolve the original
-    /// weak-bound eviction task to this same resident pool generation.
-    pub fn RunEvictionTask(&mut self, owner: WeakResourcePoolId) {
-        if !owner.IsValid() {
-            return;
-        }
-        assert_eq!(owner.id, self.identity_);
-        assert!(owner.lifetime.ptr_eq(&Arc::downgrade(&self.lifetime_)));
-        self.EvictExpiredResources();
-    }
-}

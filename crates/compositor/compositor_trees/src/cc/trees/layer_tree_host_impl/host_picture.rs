@@ -32,14 +32,14 @@ pub struct HostPictureFields<'a> {
     pub debug_state: &'a LayerTreeDebugState,
     pub raster_caps: &'a RasterCapabilities,
     pub global_tile_state: &'a mut crate::cc::tiles::tile_priority::GlobalStateThatImpactsTilePriority,
-    pub resource_pool: &'a mut Option<Box<crate::cc::resources::resource_pool::ResourcePool>>,
+    pub resource_pool: &'a mut Option<Box<dyn crate::cc::resources::resource_pool::IResourcePool>>,
     pub resource_provider: &'a mut Option<Box<crate::runtime::host_owners::ClientResourceProvider>>,
     pub layer_context: &'a mut Option<Box<crate::runtime::host_owners::LayerContext>>,
     pub latency_monitors:
         &'a std::collections::BTreeSet<crate::cc::trees::layer_tree_host_impl::services::HostImplLatencyMonitorId>,
     pub events_metrics: &'a mut crate::runtime::host_owners::EventsMetricsManager,
-    pub checker: Option<compositor_tile::tile_manager_services::CheckerImageTrackerId>,
-    pub tile_store: &'a mut compositor_tile::tile_manager::TileStore,
+    pub checker: Option<compositor_tile::tile_manager::TileImages>,
+    pub resident_tiles: &'a mut compositor_tile::tile_manager::ResidentTiles,
     pub image_animation_controller: &'a mut Option<Box<dyn IImageAnimationEngine>>,
     pub paint_worklet_tracker: &'a mut AnimatedPaintWorkletTracker,
     pub requires_high_res_to_draw: &'a bool,
@@ -177,7 +177,7 @@ pub trait HostPictureMutationServices {
     );
     fn UpdateCheckerImageDecodingHints(
         &mut self,
-        checker: compositor_tile::tile_manager_services::CheckerImageTrackerId,
+        checker: compositor_tile::tile_manager::TileImages,
         modes: compositor_layers::cc::layers::picture_layer_impl::context::PictureImageDecodingModeMap,
     );
 }

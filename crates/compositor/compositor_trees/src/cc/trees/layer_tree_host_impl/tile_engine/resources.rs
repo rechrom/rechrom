@@ -1,7 +1,7 @@
 //! A frame sink offers its capabilities to the selected tile manager.
 //! Only the default manager binds Chromium raster resources to the live host.
 use super::super::{
-    services::{HostImplFServices, HostImplImageDecodeCache, HostImplTaskRunnerProviderId},
+    services::{HostImplFServices, HostImplTaskRunnerProviderId},
     TaskRunnerForHost,
 };
 use super::Runtime;
@@ -43,10 +43,7 @@ impl TileResources {
             .raster_queries
             .as_deref()
             .map(|queue| RasterQueryQueueId(queue as *const _ as usize as u64));
-        let cache = runtime
-            .image_cache
-            .as_ref()
-            .map(|holder| holder.image_decode_cache().ImageDecodeCacheIdentity());
+        let cache = runtime.image_cache.cloned();
         let runner: Arc<dyn TaskGraphRunner<RasterCompletion>> =
             if let Some(slot) = runtime.synchronous_runner.as_deref_mut() {
                 debug_assert!(slot.is_none());

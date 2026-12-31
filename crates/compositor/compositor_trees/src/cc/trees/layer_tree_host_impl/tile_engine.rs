@@ -3,7 +3,7 @@
 use super::{tile_manager_runtime::Runtime, HostPictureQueueLayers, HostPictureSiblingQueries};
 use compositor_tile::{
     tile_assignment::AssignTileWork,
-    tile_manager::TileAssignmentWork,
+    tile_manager::{IImageControllerEngine, TileAssignmentWork},
     tile_task_engine::{ITileTaskEngine, TileTaskEngine},
 };
 
@@ -12,7 +12,7 @@ mod resources;
 pub use resources::TileResources;
 pub use manager::{
     ITileManager, TileEvent, TileEventResult, TileImages, TileManagerCommand, TileManagerContext,
-    TileManagerId, TileManagerInit, TileStore,
+    TileManagerId, TileManagerInit, ITileStore, ITileStoreEngine, ResidentTiles, TileStore, TileStoreEngine,
 };
 
 pub use compositor_tile::{
@@ -35,6 +35,8 @@ pub trait ITileEngine {
 }
 
 pub struct TileEngine {
+    stores: Box<dyn ITileStoreEngine>,
+    images: Box<dyn IImageControllerEngine>,
     priority: Box<dyn ITilePriorityEngine>,
     assignment: Box<dyn ITileAssignmentEngine>,
     tasks: Box<dyn ITileTaskEngine>,
@@ -42,11 +44,15 @@ pub struct TileEngine {
 
 impl TileEngine {
     pub fn new(
+        stores: Box<dyn ITileStoreEngine>,
+        images: Box<dyn IImageControllerEngine>,
         priority: Box<dyn ITilePriorityEngine>,
         assignment: Box<dyn ITileAssignmentEngine>,
         tasks: Box<dyn ITileTaskEngine>,
     ) -> Self {
         Self {
+            stores,
+            images,
             priority,
             assignment,
             tasks,
@@ -57,6 +63,8 @@ impl TileEngine {
 impl Default for TileEngine {
     fn default() -> Self {
         Self::new(
+            Box::new(TileStoreEngine),
+            Box::new(crate::runtime::images::ImageControllerEngine::default()),
             Box::new(TilePriorityEngine),
             Box::new(TileAssignmentEngine),
             Box::new(TileTaskEngine),
@@ -66,7 +74,8 @@ impl Default for TileEngine {
 
 impl ITileEngine for TileEngine {
     fn CreateManager(&self, init: TileManagerInit<'_>) -> Box<dyn ITileManager> {
-        init.CreateDefault()
+        let store = self.stores.CreateStore(init.owner());
+        init.CreateDefault(store, &*self.images)
     }
 
     fn PrepareTiles(&self, context: TilePrepareContext<'_, '_>) -> bool {
