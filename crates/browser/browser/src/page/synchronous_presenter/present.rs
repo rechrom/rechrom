@@ -268,7 +268,7 @@ impl SynchronousPresenter {
             // typed impl tasks queued (the deadline of the BeginFrame just
             // sent, a pending BeginFrame, raster completions, the commit
             // chain that sends BeginMainFrame). The native embedding posts
-            // the owner turn to its impl runner (page_runtime needs_pump).
+            // the owner turn to its impl runner (PageCompositor::needs_poll).
             // This presenter has no separate impl thread: it runs the turn
             // here, where the compositor task runner would run the posted
             // task, as cc's impl task runner runs every posted task in order

@@ -3,6 +3,7 @@
 //! generated-fling wheel sidecar. Re-exported by the `interaction` facade as
 //! `interaction::{input_event, host_event_clock, generated_fling_input}`.
 
+pub mod frame;
 /// The widget's host input values.
 pub mod input_event;
 pub use input_event::TouchDelivery;

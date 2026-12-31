@@ -6,6 +6,10 @@
 //!
 //! Each item is listed by name; this topic never re-exports a whole crate.
 
+pub use interaction_input::host::frame::{
+    FrameSubscription, FrameWait, GestureRoute, HostPanFrame, PendingInput, TouchAdmission,
+    WidgetInputRouter,
+};
 pub use interaction_input::host::generated_fling_input::WheelHostSidecar;
 pub use interaction_input::host::host_event_clock::{HostEventClock, HostInputClock};
 pub use interaction_input::host::input_event::{

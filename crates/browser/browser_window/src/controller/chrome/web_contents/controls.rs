@@ -19,7 +19,7 @@ pub(super) fn install(
                 "devtools.toggle" => {
                     events(
                         crate::controller::TOOLBAR,
-                        crate::controller::page_runtime::Event::ControlActivated {
+                        crate::controller::page::Event::ControlActivated {
                             target: Some("devtools".into()),
                         },
                     );
@@ -32,7 +32,7 @@ pub(super) fn install(
             if let Ok(request) = message.payload.parse::<u64>() {
                 events(
                     crate::controller::TOOLBAR,
-                    crate::controller::page_runtime::Event::DevToolsReply { request, ready },
+                    crate::controller::page::Event::DevToolsReply { request, ready },
                 );
             }
         });

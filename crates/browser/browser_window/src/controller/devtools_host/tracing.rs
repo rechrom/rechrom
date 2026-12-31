@@ -9,12 +9,19 @@ use serde_json::Value;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::Arc;
 
-#[cfg(feature = "cdp-diagnostics")]
-mod performance;
-#[cfg(feature = "cdp-diagnostics")]
-mod smoothness;
-#[cfg(feature = "cdp-diagnostics")]
-pub use performance::analyze_snapshot;
+#[cfg(all(feature = "cdp-diagnostics", not(target_arch = "wasm32")))]
+use crate::inspection::{Reply, Report};
+
+#[cfg(all(feature = "cdp-diagnostics", not(target_arch = "wasm32")))]
+fn report(kind: Report, id: u64, reply: Reply<'_>) -> Result<String, String> {
+    kind.render(
+        reply,
+        || trace::snapshot(Some(id)),
+        trace::analyze_snapshot,
+        trace::analyze_smoothness,
+        trace::chrome_trace,
+    )
+}
 
 pub(super) fn start(target: u64, options: TraceOptions) -> Result<u64, String> {
     let mut opts = trace::StartOptions {
@@ -47,7 +54,7 @@ pub(crate) fn install(backend: &mut CDPBackend, content_target: u64) {
     backend.tracing = Some(Arc::new(Tracing(content_target)));
     #[cfg(feature = "cdp-diagnostics")]
     {
-        backend.report = Some(performance::report);
+        backend.report = Some(report);
     }
 }
 
@@ -79,6 +86,30 @@ mod tests {
     use crate::inspection::{CdpChannel, CdpEvent, CdpTarget, Inspector, TargetInfo};
     use serde_json::json;
     use std::{sync::mpsc, time::Duration};
+
+    #[cfg(all(feature = "cdp-diagnostics", not(target_arch = "wasm32")))]
+    #[test]
+    fn snapshot_serializes_without_an_intermediate_json_tree() {
+        let snapshot = trace::Snapshot {
+            version: 1,
+            recording_id: 7,
+            active: false,
+            duration_ns: 100,
+            dropped_events: 0,
+            spans: vec![],
+            instants: vec![],
+        };
+        let summary = json!({"duration_ms": 0.0001, "nested": {"count": 0}});
+        let mut expected = serde_json::to_value(&snapshot).unwrap();
+        expected["summary"] = summary.clone();
+        let reply = Reply {
+            id: 5,
+            session_id: Some("child"),
+        };
+        let wire: Value =
+            serde_json::from_str(&reply.performance_snapshot(snapshot, summary)).unwrap();
+        assert_eq!(wire, json!({"id":5,"sessionId":"child","result": expected}));
+    }
 
     // The HTTP panel used to select the most recent process-wide recording,
     // even if an embedded tool owned it. Exercise both over local channels.

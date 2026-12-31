@@ -15,8 +15,8 @@ pub(crate) struct Panel {
     serial: u64,
 }
 
-fn notify(toolbar: &crate::controller::page_runtime::Handle, kind: &str, payload: String) {
-    toolbar.send(crate::controller::page_runtime::Command::BrowserHost(Input::Send(
+fn notify(toolbar: &crate::controller::page::Handle, kind: &str, payload: String) {
+    toolbar.send(crate::controller::page::Command::BrowserHost(Input::Send(
         BrowserMessage {
             kind: kind.into(),
             payload,
@@ -28,7 +28,7 @@ impl Panel {
     // Asset installation can finish well before the first embedded frame.
     pub fn sync_loading(
         &mut self,
-        toolbar: &crate::controller::page_runtime::Handle,
+        toolbar: &crate::controller::page::Handle,
         visible: impl FnOnce(PageId) -> bool,
     ) {
         let loading =
@@ -80,7 +80,7 @@ impl Panel {
     pub fn toggle(
         &mut self,
         endpoint: &CdpEndpoint,
-        toolbar: &crate::controller::page_runtime::Handle,
+        toolbar: &crate::controller::page::Handle,
     ) -> Result<(), CdpError> {
         if self.loading {
             return Ok(());

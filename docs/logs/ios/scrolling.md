@@ -319,13 +319,13 @@ deltas were correct and the images arrived in the following update. A
 callback boundary does not establish when a pixel appeared on screen.
 
 **Cancelable input.** When a page can prevent scrolling, the
-[input queue](../../../crates/browser/browser_window/src/controller/page_runtime/input_frame.rs)
+[input queue](../../../crates/interaction/interaction_input/src/host/frame.rs)
 can defer the pulse until the matching document reply or one fifth of the
 interval from frame start (1.67 ms at 120 Hz), capped by the frame deadline.
 New moves cannot restart the timer. Expiry releases the pulse while gesture
 cancellation rules still apply.
 
-**Composition.** The [Page compositor](../../../crates/browser/browser_window/src/controller/page_runtime.rs)
+**Composition.** The [Page compositor](../../../crates/browser/browser/src/presenter.rs)
 applies scroll deltas and advances a fling using model time. Each expected
 Page registers before [Viz](../../../crates/browser/browser_window/src/controller/window_runtime.rs)
 handles the tick. Otherwise an older change could trigger a draw before

@@ -6,7 +6,7 @@ use crate::controller::{
     chrome::escape,
     engine::Viewport,
     page_presentation::{Document, Thumbnail},
-    page_runtime::{Handle, Patch},
+    page::{Handle, Patch},
     tabs::Tabs,
 };
 use std::{fmt::Write, sync::Arc};

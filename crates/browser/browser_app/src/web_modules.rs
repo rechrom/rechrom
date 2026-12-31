@@ -51,7 +51,7 @@ struct WorkerThreads {
     runtime_options: RuntimeOptions,
     fonts: platform::font::FontServices,
     available_parallelism: Option<std::num::NonZeroUsize>,
-    /// The Page's document thread wake (`page_runtime`'s
+    /// The Page's document thread wake (`controller::document`'s
     /// `loading_wake_callback`: a `Command::Wake` on the document queue,
     /// whose turn runs `Page::RunTask`).
     document_wake: loader::network::URLWakeCallback,

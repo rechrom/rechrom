@@ -20,7 +20,7 @@ use std::{io, sync::Arc};
 
 use browser::MemoryAllocator;
 pub use controller::chrome::browser_host::BrowserMessage;
-pub use controller::presentation_runtime::CompositorFactories;
+pub use controller::assembly::{CompositorFactories, PageFactories, PageAssembly};
 pub use headless::{Headless, Offscreen};
 pub use mount::{MountedPage, PageId, PageOptions};
 pub use native::{Native, UserEvent, WindowAction};
@@ -36,7 +36,7 @@ pub type WindowScheduler = Box<dyn IDisplaySchedulerEngine<BeginFrame> + Send>;
 #[cfg(feature = "cdp")]
 pub use crate::inspection::{CdpChannel, CdpError, CdpEvent, CdpTarget, TargetInfo};
 #[cfg(feature = "cdp-diagnostics")]
-pub use controller::devtools_host::tracing::analyze_snapshot;
+pub use browser_tracing::analyze_snapshot;
 #[cfg(all(feature = "cdp", target_arch = "wasm32"))]
 pub use controller::devtools_host::web::InspectionHost;
 #[cfg(feature = "cdp")]
@@ -50,7 +50,7 @@ pub use CDPBackend as InspectionHost;
 pub struct WindowOptions {
     pub address: String,
     pub preferences: browser::PagePreferences,
-    pub compositor: crate::CompositorFactories,
+    pub pages: PageAssembly,
     pub display: fn(platform::font::FontRenderSettings) -> browser::DisplayEngines,
     pub max_saved_frames: usize,
     pub scheduler: WindowScheduler,

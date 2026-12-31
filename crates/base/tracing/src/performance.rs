@@ -1,21 +1,10 @@
 //! Optional Rechrom reports. Serialize the typed snapshot in one pass.
 use super::smoothness;
-use browser_tracing::Snapshot;
-use crate::inspection::{Reply, Report};
+use crate::Snapshot;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 
-pub(crate) fn report(kind: Report, id: u64, reply: Reply<'_>) -> Result<String, String> {
-    kind.render(
-        reply,
-        || browser_tracing::snapshot(Some(id)),
-        analyze_snapshot,
-        smoothness::analyze,
-        browser_tracing::chrome_trace,
-    )
-}
-
-/// Stage durations are inclusive; nested categories must not be added together.
+/// Stage durations are inclusive. Nested categories must not be added together.
 /// Active/incomplete spans are reported separately and excluded from percentiles.
 fn performance_owner<'a>(name: &'a str, category: &'a str) -> &'a str {
     let Some((prefix, _)) = name.split_once('.') else {
@@ -264,7 +253,7 @@ mod tests {
         let resize_span = |id, task_id, duration_ns, samples| {
             let mut fields = BTreeMap::new();
             fields.insert("samples".into(), samples);
-            browser_tracing::RecordedSpan {
+            crate::RecordedSpan {
                 id,
                 parent_id: 0,
                 thread_id: 1,
@@ -273,7 +262,7 @@ mod tests {
                 start_ns: 0,
                 duration_ns,
                 incomplete: false,
-                context: browser_tracing::Context {
+                context: crate::Context {
                     task_id,
                     ..Default::default()
                 },
@@ -306,7 +295,7 @@ mod tests {
     #[test]
     fn category_totals_use_exclusive_nested_time() {
         let span =
-            |id, parent_id, category: &str, start_ns, duration_ns| browser_tracing::RecordedSpan {
+            |id, parent_id, category: &str, start_ns, duration_ns| crate::RecordedSpan {
                 id,
                 parent_id,
                 thread_id: 1,
@@ -378,7 +367,7 @@ mod tests {
             active: false,
             duration_ns: 5_000_000,
             dropped_events: 0,
-            spans: vec![browser_tracing::RecordedSpan {
+            spans: vec![crate::RecordedSpan {
                 id: 1,
                 parent_id: 0,
                 thread_id: 1,
@@ -401,28 +390,6 @@ mod tests {
         assert_eq!(summary["owner_duration_kind"], "exclusive");
     }
     #[test]
-    fn snapshot_serializes_without_an_intermediate_json_tree() {
-        let snapshot = Snapshot {
-            version: 1,
-            recording_id: 7,
-            active: false,
-            duration_ns: 100,
-            dropped_events: 0,
-            spans: vec![],
-            instants: vec![],
-        };
-        let summary = json!({"duration_ms": 0.0001, "nested": {"count": 0}});
-        let mut expected = serde_json::to_value(&snapshot).unwrap();
-        expected["summary"] = summary.clone();
-        let reply = Reply {
-            id: 5,
-            session_id: Some("child"),
-        };
-        let wire: Value =
-            serde_json::from_str(&reply.performance_snapshot(snapshot, summary)).unwrap();
-        assert_eq!(wire, json!({"id":5,"sessionId":"child","result": expected}));
-    }
-    #[test]
     fn cached_frames_require_proven_scroll_and_exclude_actual_layout_paint() {
         fn event(
             category: &str,
@@ -430,8 +397,8 @@ mod tests {
             frame: u64,
             source: u64,
             fields: BTreeMap<String, f64>,
-        ) -> browser_tracing::RecordedSpan {
-            browser_tracing::RecordedSpan {
+        ) -> crate::RecordedSpan {
+            crate::RecordedSpan {
                 text: None,
                 args: None,
                 async_phase: None,
@@ -443,7 +410,7 @@ mod tests {
                 start_ns: 0,
                 duration_ns: 1_000_000,
                 incomplete: false,
-                context: browser_tracing::Context {
+                context: crate::Context {
                     target_id: 1,
                     frame_id: frame,
                     source_id: source,

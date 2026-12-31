@@ -501,6 +501,7 @@ name = "browser_renderer"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
+ "event_loop",
  "executor",
  "platform",
 ]
@@ -530,7 +531,6 @@ dependencies = [
  "devtools_client",
  "dom",
  "event_loop",
- "executor",
  "foundation",
  "gfx",
  "image_decoders",

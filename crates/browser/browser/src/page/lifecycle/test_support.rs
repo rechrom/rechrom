@@ -1476,7 +1476,7 @@ mod heap_lifecycle_tests {
             // The lifecycle defers collection (LayoutHeapScope::
             // DeferCollection, as frame_step's does); the owner's
             // low-priority turn collects the new allocations
-            // (page_runtime's CollectLayoutHeapIncrementally).
+            // (the document thread's CollectLayoutHeapIncrementally).
             foundation::CollectLayoutHeapForTesting();
             assert!(
                 traces.get() > before,

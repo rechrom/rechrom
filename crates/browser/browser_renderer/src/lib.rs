@@ -2,10 +2,14 @@
 //! compositor thread in RenderThreadImpl::InitializeCompositorThread
 //! (content/renderer/render_thread_impl.cc:802-838). Each widget still has
 //! its own cc task queues and impl state (widget_base.cc:239).
+mod compositor;
+mod document;
 mod scheduler;
 mod sequence;
 pub mod stack;
 
+pub use compositor::{CompositorCommand, CompositorQueue, TaskKind};
+pub use document::{DocumentCommand, DocumentScheduler, DocumentTask};
 pub use executor::{Executor, Task as ExecutorTask};
 pub use scheduler::{CompositorScheduler, MainScheduler, MainThreadPolicy};
 pub use sequence::{Next, TaskQueue, TaskRunner};

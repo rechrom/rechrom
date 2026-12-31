@@ -7,7 +7,7 @@ publish = false
 [features]
 default = []
 cdp = ["dep:devtools_backend", "dep:browser_inspection", "browser/inspector"]
-cdp-diagnostics = ["cdp"]
+cdp-diagnostics = ["cdp", "browser_tracing/reports"]
 devtools-panel = ["cdp"]
 memory-panel = []
 devtools-ui = ["devtools-panel", "dep:devtools_client"]
@@ -26,7 +26,6 @@ platform = { path = "../../platform/platform" }
 gfx = { path = "../../base/gfx" }
 loader = { path = "../../loader/loader" }
 bytemuck = "1.24"
-executor = { path = "../../base/executor" }
 browser_tracing = { path = "../../base/tracing" }
 event_loop = { path = "../../browser/event_loop" }
 devtools_client = { path = "../../../devtools/client", optional = true }

@@ -81,7 +81,7 @@ Rechrom 入口　`devtools/backend/src/agents/{document,dom,css}.rs`、`crates/b
 
 **验收目标**　输入对象后展开看到 answer 为 42。定时器报错只显示一次且可定位来源。切换文档后旧对象失效。清空后重新附加不会回放已清空的消息。
 
-Rechrom 入口　`devtools/backend/src/agents/runtime.rs`、`devtools/backend/src/agents/runtime/evaluation.rs`、`devtools/backend/src/probes.rs`、`crates/browser/browser_window/src/controller/devtools_host/runtime.rs` 和 `page_runtime.rs`。
+Rechrom 入口　`devtools/backend/src/agents/runtime.rs`、`devtools/backend/src/agents/runtime/evaluation.rs`、`devtools/backend/src/probes.rs`、`crates/browser/browser_window/src/controller/devtools_host/runtime.rs` 和 `crates/browser/browser_window/src/controller/document.rs`。
 
 上游依据　[输入区和列表](https://github.com/ChromeDevTools/devtools-frontend/blob/843cc0298b46117caf45fd01c0cef17eae26f1fe/front_end/panels/console/ConsoleView.ts#L538-L621) ｜ [消息模型](https://github.com/ChromeDevTools/devtools-frontend/blob/843cc0298b46117caf45fd01c0cef17eae26f1fe/front_end/core/sdk/ConsoleModel.ts#L110-L161) ｜ [求值参数](https://github.com/ChromeDevTools/devtools-frontend/blob/843cc0298b46117caf45fd01c0cef17eae26f1fe/front_end/core/sdk/RuntimeModel.ts#L639-L658) ｜ [展开属性](https://github.com/ChromeDevTools/devtools-frontend/blob/843cc0298b46117caf45fd01c0cef17eae26f1fe/front_end/core/sdk/RemoteObject.ts#L391-L427) ｜ [异常和日志](https://github.com/v8/v8/blob/96550751177dbdb761b1708431616374148bc0eb/src/inspector/v8-console-message.cc#L318-L409) ｜ [句柄管理](https://github.com/v8/v8/blob/96550751177dbdb761b1708431616374148bc0eb/src/inspector/v8-runtime-agent-impl.cc#L577-L656) ｜ [诊断消息](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/third_party/blink/renderer/core/inspector/inspector_log_agent.cc#L114-L141)
 

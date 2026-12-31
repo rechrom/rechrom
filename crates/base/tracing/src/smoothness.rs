@@ -1,5 +1,5 @@
 //! Observation-based flow analysis. No engine objects and no inferred scanout.
-use browser_tracing::{RecordedSpan, Snapshot};
+use crate::{RecordedSpan, Snapshot};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -723,7 +723,7 @@ mod tests {
             start_ns: start,
             duration_ns: duration,
             incomplete: false,
-            context: browser_tracing::Context {
+            context: crate::Context {
                 target_id: 1,
                 source_id: 7,
                 frame_id: sequence,

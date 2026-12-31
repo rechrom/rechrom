@@ -257,6 +257,8 @@ mod incremental_style_tests;
 mod markup_sanitization;
 pub mod mouse_wheel_phase_handler;
 mod display_engines;
+mod presenter;
+pub use presenter::{FrameSignal, PageCompositor};
 pub use main_compositor::LayerTreeViewDelegate;
 pub use display_engines::{DisplayEngines, DisplayRenderer, SynchronousEngines};
 pub mod page;

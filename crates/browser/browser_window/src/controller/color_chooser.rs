@@ -27,7 +27,7 @@ use std::sync::Arc;
 use browser::page::{ColorChooserCompletion, RunColorChooserRequest};
 use interaction::embedder::color_chooser::ColorChooserReply;
 
-use crate::controller::page_runtime::Command;
+use crate::controller::page::Command;
 
 /// WebContentsDelegate::OpenColorChooser for `request`.
 pub(crate) fn run(

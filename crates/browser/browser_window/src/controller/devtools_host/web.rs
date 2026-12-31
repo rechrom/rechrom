@@ -208,7 +208,7 @@ impl Binding {
                 vec![]
             }
             Start(opts) => {
-                let id = super::tracing::start(crate::controller::page_runtime::CONTENT_TRACE_TARGET, opts)?;
+                let id = super::tracing::start(crate::controller::page::CONTENT_TRACE_TARGET, opts)?;
                 self.recording = Some(id);
                 encode(&id)
             }

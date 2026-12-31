@@ -8,6 +8,7 @@ publish = false
 testing = []
 
 [dependencies]
+event_loop = { path = "../event_loop" }
 browser_tracing = { path = "../../base/tracing" }
 platform = { path = "../../platform/platform" }
 executor = { path = "../../base/executor" }

@@ -874,6 +874,39 @@ fn graph() -> BTreeMap<String, BTreeSet<String>> {
         .collect()
 }
 
+/// The app selects Page children once for every window target. Page creation
+/// may use those choices, never the convenience defaults for standalone Pages.
+#[test]
+fn window_page_paths_do_not_reselect_engines() {
+    let dir = root().join("crates/browser/browser_window/src");
+    let mut paths = Vec::new();
+    rust_files(&dir, &mut paths);
+    for path in paths {
+        if path == dir.join("controller/assembly.rs") || declared_under_cfg_test(&path) {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        let code: String = source.lines()
+            .map(strip_rust_line_comment)
+            .flat_map(str::split_whitespace)
+            .collect();
+        for choice in [
+            "Page::Create(", "Page::CreateWithThreads(", "PageRendering::",
+            "PageFactories::default(", "PageAssembly::new(",
+            "default_page_compositor(", "default_page_paint(",
+            "DocumentEngines::default_in(", "BrowserLoader::default(",
+            "InteractionModule::default(", "LayerizeEngine::default(",
+            "ImplCompositorEngine::default(",
+        ] {
+            assert!(
+                !code.contains(choice),
+                "{} bypasses the application selection via {choice}",
+                path.display()
+            );
+        }
+    }
+}
+
 /// Only assembly selects the host. These consumers must also work with
 /// services supplied by a standalone embedder or by a different window.
 #[test]
@@ -929,7 +962,13 @@ fn runtime_consumers_use_injected_platform_services() {
         "crates/browser/browser_renderer/src/scheduler.rs",
         "crates/browser/browser_window/src/controller/display.rs",
         "crates/browser/browser_window/src/controller/engine.rs",
-        "crates/browser/browser_window/src/controller/page_runtime.rs",
+        "crates/browser/browser_window/src/controller/assembly.rs",
+        "crates/browser/browser_window/src/controller/page.rs",
+        "crates/browser/browser_window/src/controller/document.rs",
+        "crates/browser/browser_window/src/controller/widget.rs",
+        "crates/browser/browser_renderer/src/compositor.rs",
+        "crates/browser/browser_renderer/src/document.rs",
+        "crates/browser/browser/src/presenter.rs",
         "crates/browser/browser_window/src/controller/window_runtime.rs",
         "crates/browser/browser_app/src/web_modules.rs",
         "crates/browser/browser/src/lib.rs",

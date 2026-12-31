@@ -56,7 +56,7 @@ Use the following defaults as far down the tree as those choices go.
 **Adapt the pattern to the actual lifetime.** For example, a display keeps
 its window renderer across frames. To isolate thumbnail storage, the
 [embedding](../../../crates/browser/browser/src/display_engines.rs) supplies
-`create_copy_renderer` once. The [thumbnail path](../../../crates/browser/browser_app/src/display/tab_frames.rs)
+`create_copy_renderer` once. The [thumbnail path](../../../crates/browser/browser_window/src/controller/display/tab_frames.rs)
 calls it for each copy. The embedding still chooses the implementation.
 
 When departing from the default, briefly explain why the design fits,

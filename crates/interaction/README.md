@@ -673,7 +673,7 @@ popover without restoring focus or waiting for transitions
 `select_popup_policy_owns_native_open_reply_cancel_and_blur` replaces
 the child, redirects a choice and checks the live selection, events and
 late replies through Page. The browser application's
-[`page_runtime.rs`](../browser/browser_app/src/page_runtime.rs) forwards
+[document client](../browser/browser_window/src/controller/document.rs) forwards
 open and close requests to the browser window and sends a completed
 choice to `Page::PopupMenuDidClose`.
 

@@ -3,7 +3,7 @@ use crate::{
     WindowScheduler,
 };
 use browser::PagePreferences;
-use browser_window::WindowOptions;
+use browser_window::{PageAssembly, PageFactories, WindowOptions};
 use std::io;
 
 impl Options {
@@ -21,7 +21,7 @@ impl Options {
         Ok(WindowOptions {
             address: self.address.clone(),
             preferences,
-            compositor: self.compositor,
+            pages: PageAssembly::new(self.page, self.compositor),
             display: self.display,
             max_saved_frames: self.max_saved_frames,
             scheduler,
@@ -58,6 +58,8 @@ impl Options {
 /// Application settings supplied by the host. Defaults require neither a
 /// writable working directory nor a listening socket.
 pub struct Options {
+    /// Used by every page, including the controls and replacement producers.
+    pub page: PageFactories,
     pub compositor: CompositorFactories,
     /// Optional override for the window's presentation thread. Moved once at
     /// attachment. The default uses Viz's display scheduler on every backend.
@@ -147,7 +149,8 @@ impl Options {
     /// Construct directly without linking QuickJS or optional web modules.
     pub fn without_script(intl: impl Into<Option<browser::IntlProvider>>) -> Self {
         Self {
-            compositor: Default::default(),
+            page: PageFactories::default(),
+            compositor: CompositorFactories::default(),
             display: browser::DisplayEngines::new,
             display_scheduler: None,
             memory_allocator: Default::default(),

@@ -164,6 +164,10 @@ impl Page {
         let index = self.InspectorElement(node)?;
         let doc = self.MainDocument();
         let owner = doc.engines.document.Handle();
+        // DevTools can query a style-only document outside a rendering turn.
+        // Serializing grid defaults can allocate managed track lists even then.
+        let mut heap = foundation::LayoutHeapScope::new();
+        heap.DeferCollection();
         let mut metric = frame_dom_host::ReadMetric(doc);
         // Use the active CSS registry and the same used-value path as
         // getComputedStyle. Reduced builds omit unregistered longhands.

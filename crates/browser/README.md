@@ -1,7 +1,8 @@
 # browser
 
-`browser::Page` is the assembly root (AGENTS.md 1.1): it owns the
-document-side engines and routes external inputs. Its private `PageLifecycle`
+[`BrowserApp`](browser_app/src/lib.rs) assembles the application.
+[`browser::Page`](browser/src/page.rs) owns each Page's document-side
+engines and routes external inputs. Its private `PageLifecycle`
 coordinates rendering and observer delivery. `FramePresentation` tracks
 the current Document's first paint and the Page's frame sequence. A standalone
 Page can run independently of the history controller and `browser_app`.
@@ -38,6 +39,36 @@ with `Application::attach_browser(browser, notify)?`. The convenience entry
 options and platform services. [`Application`](browser_app/src/app.rs)
 manages one bound window today.
 
+The constructor tree below follows the actual calls. The native binding
+retains the window returned by `open_window`. The lifetime diagram below
+it shows that separate ownership.
+
+```text
+BrowserApp::new(session, renderer)
+├─ BrowserSession::new(options, platform, headless)
+├─ BrowserRenderer::new(main, compositor, raster)
+└─ open_window(target)
+   └─ BrowserWindow::new(context, renderer, options, target)
+      └─ Connection::new
+         ├─ page::Host                         one per window
+         │  └─ Handle::new(&host, params)      toolbar, tab, popup or mounted view
+         │     ├─ document::run
+         │     │  └─ Page::new(PageConfig)     PageRendering::new with live children
+         │     └─ widget::run
+         │        └─ Widget::new               PageCompositor::new with the chosen impl
+         └─ window_runtime::spawn
+            └─ Display::New                    shared Viz, renderer and frame sink
+```
+
+The [host](browser_window/src/controller/page.rs) shares its renderer,
+routes and [document services](browser_window/src/controller/document.rs)
+with all Page producers. Only the host can supply the engine choices.
+The [widget](browser_window/src/controller/widget.rs) sends input results,
+frame acknowledgements and presentation feedback through its own client.
+The [Page compositor](browser/src/presenter.rs) drives the impl engine,
+acknowledges submitted frames and holds new frames until their commit
+metadata arrives.
+
 [`BrowserSession`](browser_app/src/session.rs) validates the requested size
 before opening its [profile](browser_profile/src/lib.rs). The profile owns
 the storage paths and cookie store, and builds network settings using the
@@ -66,6 +97,7 @@ Application
 │     └─ Arc<dyn Executor>              raster pool
 └─ BrowserWindow<Native>                native surface, geometry and IME
    └─ Controller                        window policy, input, placement
+      ├─ page::Host                        shared connection for new Pages
       ├─ Tabs → Tab                        selection, address bar, favicon
       │  └─ WebContents<Handle, Metadata>  stable across Page replacements
       │     ├─ NavigationController and session storage namespace
@@ -79,14 +111,18 @@ Application
 [`BrowserContext`](browser/src/browser_context.rs) supplies profile-scoped
 services. A [Tab](browser_window/src/controller/tabs.rs) owns its
 [`WebContents`](web_contents/src/lib.rs), which can also be embedded
-without a tab strip. The toolbar's HTML
+without a tab strip. Each WebContents keeps the outgoing Page's state-save
+token, the request waiting for a viewport, and the status of both the primary
+and pending Pages. The window supplies the UI choices that accompany a
+navigation and updates the address bar when a visible address changes.
+The toolbar's HTML
 [`<web-contents>`](browser_window/src/controller/chrome/web_contents.rs) binds a Surface
 into a layout box. Creating another box for a thumbnail does not create a
 second browsing context.
 
 ### Inside one Page
 
-The host holds a [runtime handle](browser_window/src/controller/page_runtime.rs). The
+The host holds a [Page handle](browser_window/src/controller/page.rs). The
 document sequence owns [`browser::Page`](browser/src/page.rs), which plays
 the role of a Blink Page. Its [frame tree](browser/src/page/local_frame.rs)
 describes nested browsing contexts in that Page.
@@ -138,14 +174,26 @@ Chromium's
 [`RenderThreadImpl`](https://chromium.googlesource.com/chromium/src/+/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/content/renderer/render_thread_impl.cc#802)
 initializes the threaded compositor at renderer scope. Rechrom's
 [`BrowserRenderer`](browser_renderer/src/lib.rs) runs one compositor
-thread. Each [Page producer](browser_window/src/controller/page_runtime.rs) has its own
+thread. Each [Page producer](browser_window/src/controller/page.rs) has its own
 document queue, impl mailbox, input state and delayed tasks.
+The window batches viewport and toolbar updates. It passes a live event loop
+to [DocumentScheduler](browser_renderer/src/document.rs) for document turns,
+resource wakes and heap collection. [CompositorQueue](browser_renderer/src/compositor.rs)
+selects compositor work and handles delayed tasks and raster wakeups.
+The [widget input router](../interaction/interaction_input/src/host/frame.rs)
+owns touch admission, gesture acknowledgements and the input deadline for a
+deferred frame. The window connects those decisions to the Page and Viz.
 The main scheduler can dedicate a thread or share one across tabs. The
 [`renderer`](../renderer/renderer) drawing engine remains a separate product.
 The renderer runs one command per ready producer per round and sleeps until
 a post or the earliest deadline. A slow command can delay the next turn,
 so a producer waiting for input acknowledgement yields to the renderer.
 Stopping a producer retires only its own sequence.
+
+With `cdp-diagnostics` the [window tracing adapter](browser_window/src/controller/devtools_host/tracing.rs)
+connects DevTools to the optional [performance](../base/tracing/src/performance.rs)
+and [smoothness](../base/tracing/src/smoothness.rs) reports in `browser_tracing`.
+Both reports operate on a recorded snapshot independently of the window.
 
 [`window_runtime`](browser_window/src/controller/window_runtime.rs) schedules presentation.
 Its [Display](browser_window/src/controller/display.rs) owns the window's
@@ -260,7 +308,7 @@ loader, parser, fetch, decode and transport slots.
 
 `page_engine_modules_follow_the_assembly_tree` checks these files and declarations.
 `page_engine_slots_keep_supplied_instances` checks the constructor arguments
-and field assignments. The [application](browser_window/src/controller/page_runtime.rs)
+and field assignments. The [document client](browser_window/src/controller/document.rs)
 passes the graph to `Page::new`. The [navigation test](browser/src/page/layout_output_tests/engine_lifecycle.rs)
 observes the injected parser, style, layout, paint and compositor across two
 commits. The [interaction tests](browser/src/page/layout_output_tests/interaction_components.rs)
@@ -269,12 +317,15 @@ exercise frame attachment, input, reentrant dispatch and detach.
 `browser` depends on [document_engines](document_engines/Cargo.toml), which
 assembles `document`, `style`, `layout` and `animation`. For output, `browser`
 depends on [main_compositor](../compositor/main_compositor/Cargo.toml).
-The [application options](browser_app/src/options.rs) supply the
-[compositor factories](browser_window/src/controller/presentation_runtime.rs). `CompositorFactories.main` receives the live layerizer
-and raster engine on the document sequence. The [Page runtime](browser_window/src/controller/page_runtime.rs)
-passes its result to `PageRendering::with_compositor_in`, which shares
-document and paint assembly with `PageRendering::default_in`. The impl
-runner calls `CompositorFactories.compositor` on its own sequence.
+The [application options](browser_app/src/options.rs) bind `PageFactories`
+and `CompositorFactories` in [`PageAssembly::new`](browser_window/src/controller/assembly.rs).
+On the document sequence, `PageAssembly::rendering` supplies the selected
+style components to both the document and paint factories. It passes the
+live layerizer and raster engine to `CompositorFactories.main`. All five
+Page children enter `PageRendering::new` together. Standalone callers can
+still use `PageRendering::with_compositor_in` for the standard Page children.
+The impl runner calls `CompositorFactories.compositor` on its own sequence.
+The display and both compositor sequences use the same raster factory.
 The widget implements the short-lived `LayerTreeViewDelegate` callbacks in
 [presentation.rs](browser/src/page/widget/presentation.rs).
 The assembly test checks the Cargo edges and flat layout of both packages.
@@ -2353,7 +2404,7 @@ selection, focus and layout-task rows.
 | scripting/owners.rs:132 WebApiEffect::DocumentMutation | `PageMutation::DOMMutation` (active doc) or `DocumentEngine::ApplyDOMMutation` (detached doc) | bindings call core DOM directly | `webapi` areas call DOM methods directly (already the detached-document path) | from DOM method |
 | page.rs:2669 `ApplyInteractionOutput` DocumentMutation / StateMutation | `PageMutation::DOMMutation`, `PageMutation::InteractionStateMutation` | EventHandler default actions write DOM; Document::SetFocusedElement / SetHoverElement / SetActiveElement | interaction default actions call DOM methods; state via the setters below | from DOM / setters |
 | pointer_scroll_controls.rs:496 `ApplyDOMMutation` | root: `PageMutation::DOMMutation`; child: `DocumentEngine::ApplyDOMMutation` + `MarkNavigationDirty` | scrollbar/control default action | DOM method directly for both frames | from DOM method |
-| crates/browser/browser_window/src/controller page_dom.rs:72, page_runtime.rs:2616 | `Page::Apply(PageMutation::DOMMutation(kParseDocument ..))` | n/a (embedder) | `Page::ParseDocument`-style typed public entry (external input) | n/a |
+| window embedder before migration (now [document.rs](browser_window/src/controller/document.rs) and [page_dom.rs](browser_window/src/controller/page_dom.rs)) | `Page::Apply(PageMutation::DOMMutation(kParseDocument ..))` | n/a (embedder) | `Page::ParseDocument`-style typed public entry (external input) | n/a |
 | page.rs:5779 `Page::Apply` | public entry: kParseDocument special case, then scripts or state `ApplyMutation`, then `UpdateFrameIfNeeded` | n/a | removed; tests/apps call the typed entries | n/a |
 | page.rs:3901-3977 InteractionStateMutation arm | validates node ids, compares old/new `UserInteractionState`, writes `self.interaction`, `bindings.SetFocusedNode`, `document.InvalidatePaint()`, pushes `StyleStateMut().paint_style_nodes`, sets flags | Document::SetFocusedElement, SetHoverElement, SetActiveElement, `:focus-visible` (Element::SetNeedsStyleRecalc for user-action pseudo classes; LayoutTheme appearance repaint) | `dom` Document setters `SetFocusedElement`/`SetHoveredElement`/`SetActiveElement`/`SetFocusVisible`/`SetMultiSelectFocusedOption` record pseudo-class invalidation and paint nodes themselves; Interaction owns `UserInteractionState` | `style` if selector state changed; `paint` if `InteractionStateNeedsPaint` |
 | interaction_services.rs:872 `ApplyInteractionStateMutation` (called 304, 770) | second copy of the same arm for the interaction frame owner: writes state, bindings, `StyleStateMut().impact.paint`, `styles_resolved`, `dirty` | same | same setters; delete this copy | same |

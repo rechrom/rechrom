@@ -3,18 +3,22 @@
 use foundation::StableSort;
 use web_contents::{NavigationController, PageStatus, SessionStorageNamespace, WebContents};
 
+/// UI choices retained across the outgoing document's UpdateState.
+pub struct NavigationIntent {
+    pub record: bool,
+    pub focus_address: bool,
+}
+
 pub struct Tab<P> {
     pub page_id: crate::PageId,
     #[cfg(feature = "cdp")]
     pub inspector: std::sync::Arc<crate::inspection::Inspector>,
     pub id: u64,
-    pub contents: WebContents<P, browser::page::NavigationHostMetadata>,
+    pub contents: WebContents<P, browser::page::NavigationHostMetadata, NavigationIntent>,
     pub omnibox: crate::controller::chrome::omnibox::OmniboxState,
     pub favicon: Option<image_resource::ImmutableImageBitmap>,
     /// Last widget size synchronized to this tab, retained while hidden.
     pub viewport: Option<crate::controller::engine::Viewport>,
-    /// A navigation reserved while awaiting the browser Page's layout.
-    pub awaiting_layout: Option<loader::network::URLRequest>,
     pub title_node_id: Option<u64>,
     pub metadata_nodes: usize,
     pub metadata_sequence: u64,
@@ -41,7 +45,6 @@ impl<P> Tab<P> {
             omnibox: Default::default(),
             favicon: None,
             viewport: None,
-            awaiting_layout: None,
             title_node_id: None,
             metadata_nodes: 0,
             metadata_sequence: 0,

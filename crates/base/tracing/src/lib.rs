@@ -3,6 +3,14 @@
 pub mod allocation;
 pub mod diagnostics;
 pub mod metrics;
+#[cfg(feature = "reports")]
+mod performance;
+#[cfg(feature = "reports")]
+mod smoothness;
+#[cfg(feature = "reports")]
+pub use performance::analyze_snapshot;
+#[cfg(feature = "reports")]
+pub use smoothness::analyze as analyze_smoothness;
 pub mod timeline;
 pub mod js_profile;
 use serde::{Deserialize, Serialize};

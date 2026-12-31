@@ -74,7 +74,7 @@ impl<T> TaskRunner<T> {
         Ok(())
     }
 
-    #[cfg(feature = "testing")]
+    #[cfg(any(test, feature = "testing"))]
     pub fn test_channel() -> (Self, mpsc::Receiver<T>) {
         let queue = SequenceManager(mpsc::channel().0).create_queue();
         (queue.runner, queue.receiver)
