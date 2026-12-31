@@ -264,3 +264,55 @@ That is why `script_runner` is the assembly-side `ScriptHost`
 implementation rather than a Loader package: moving it into the Loader would
 make the Loader name the script and style engines. `interaction` is only a
 dev-dependency (the focus listener test builds a Blink focus Event).
+
+## Assembly checks
+
+The [Page test](../browser/browser/src/page/layout_output_tests.rs)
+uses forwarding implementations so it can exercise real browsing behavior.
+The size probes below supply each replacement as an opaque input instead.
+
+| Owner and responsibility | State | Evidence or next check |
+|---|---|---|
+| PageLoader → per-frame instance | 🟢 | `navigation_reaches_child_frames` observes separate main and child instances and both drops. |
+| FrameLoader → loading engine | 🟢 | The [outer observer](../browser/browser/src/page/layout_output_tests/loader_assembly.rs) stops a borrowed engine and sees the next navigation. |
+| Child initial document | 🟢 | The initial owner records the suppressed finish. The srcdoc call supplies the exact body and starts no network load. |
+| Loading engine → document load and parsing | 🟢 | The [document observer](../browser/browser/src/page/layout_output_tests/loader_assembly/document.rs) rejects a request, then sees new fetch contexts and parser work on retry and later navigation. |
+| ScriptHost and script pipeline | 🟡 | [Script runner](../script/script_runner/src/document_pipeline.rs) still downcasts its pipeline, services and executor. Trace module tasks and executor replacement on a reused Window. |
+| Resource context and transport | 🟡 | The transport is selectable. Commit and script services still name `ResourceFetcher`. Trace the per-document context through [detach](loader/src/static_document_commit.rs), keepalive and late completions. |
+| DOM, history, scroll, lifecycle and resource IDs | ⚪ | These are live owner aliases or identity values. Consumers must see the same state within a document. |
+
+The table covers ordinary frame navigation. Static replacement uses the
+same selected document engine, but the browser's
+[`javascript:` string result](../browser/browser/src/page/javascript_url.rs)
+still lacks an end-to-end static commit. The package layout is unchanged.
+
+### Isolated frame links
+
+Bytes per module on `wasm32-wasip1-threads`, Rust 1.98.0, opt-level 1,
+16 codegen units, LTO off, panic abort and tail calls enabled. The linker
+stripped symbols and compressed relocations. The last columns use Binaryen
+134 `wasm-opt -Oz --strip-debug --strip-producers` and Brotli quality 11
+on the optimized module. All rows reuse the same dependency artifacts
+from `7077ce1a`, excluding the subsequent fetch cancellation change.
+
+| Frame composition | Raw | Optimized | Brotli |
+|---|---:|---:|---:|
+| Original defaults, `28c50129` | 2,365,770 | 1,985,462 | 632,249 |
+| Frame injection, defaults at `7077ce1a` | 2,363,848 | 1,984,197 | 632,850 |
+| Both boundaries, defaults at `cc3c3701` | 2,367,798 | 1,988,405 | 634,344 |
+| Default loading loop, external document engine | 1,063,575 | 904,793 | 315,831 |
+| Frame base, external loading engine | 584,636 | 471,410 | 141,688 |
+
+The probe exports `create`, `advance`, `stop` and `destroy` plus the WASI
+thread entry. Creation takes the initial DOM, frame client, optional child
+policy and either the fetcher or the selected engine. The original uses
+the former separate initial-document path. The new defaults add 2,028 raw
+bytes, 2,943 optimized bytes and 2,095 compressed bytes over the original.
+
+The new link maps retain all 33 frame methods. With an external document
+engine, all six loading-engine methods remain and the default
+`DocumentLoader` and `HTMLDocumentParser` drop out. Supplying the entire
+loading engine also removes the default `LoaderEngine`. The external rows
+exclude the supplied code. Both defaults are required for the built-in
+streaming path in this probe. Execution was checked through native Page
+tests. A standalone Wasm execution and full browser size remain unmeasured.
