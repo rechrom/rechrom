@@ -184,12 +184,12 @@ if [[ ! -f "$reactor" ]]; then
   echo "Install the pinned Rust target with rustup target add $target" >&2
   exit 1
 fi
-# SkRasterPipeline uses explicit tail calls. Keep codegen units separate to
-# avoid whole-engine fat LTO on the development machine.
+# SkRasterPipeline uses explicit tail calls.
 export RUSTFLAGS="${RUSTFLAGS:-} -Ctarget-feature=+tail-call"
-export CARGO_PROFILE_RELEASE_LTO=off
+# Optimize across crates while keeping Web code generation parallel.
+export CARGO_PROFILE_RELEASE_LTO="${CARGO_PROFILE_RELEASE_LTO:-thin}"
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
-export CARGO_PROFILE_RELEASE_OPT_LEVEL="${CARGO_PROFILE_RELEASE_OPT_LEVEL:-1}"
+export CARGO_PROFILE_RELEASE_OPT_LEVEL="${CARGO_PROFILE_RELEASE_OPT_LEVEL:-s}"
 link=(-C "linker=$PWD/apps/rechrom_web/link-wasm.sh"
       -C link-arg=-zstack-size=16777216 -C "link-arg=$reactor")
 if [[ $mode != --with-names ]]; then
