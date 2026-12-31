@@ -13,7 +13,7 @@ pub use sockets::WebSockets;
 mod fonts;
 pub use fonts::WebFontProvider;
 mod images;
-pub use images::{encode_canvas, WebImageProvider};
+pub use images::WebImageProvider;
 mod audio;
 pub use audio::{WebAudioDecoders, WebAudioDeviceFactory, WebMediaProvider};
 mod video;

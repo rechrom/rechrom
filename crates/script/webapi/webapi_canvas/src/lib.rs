@@ -41,7 +41,7 @@ pub mod bindings;
 pub mod canvas_rendering_context_2d;
 pub mod html_canvas_element;
 pub mod idl;
-pub use image_decoders::ImageProvider;
+pub use image_decoders::{ImageEncoder, ImageProvider};
 pub mod image_bitmap;
 pub mod image_bitmap_rendering_context;
 pub mod offscreen_canvas;
@@ -80,7 +80,7 @@ pub trait CanvasStore: path_2d::Path2DStore {
 /// The Page doors the canvas members reach (DOMBindingsHost's).
 #[derive(Clone, Default)]
 pub struct CanvasServices {
-    pub encoder: Option<canvas::canvas_async_blob_creator::CanvasEncoder>,
+    pub images: Option<Arc<dyn ImageProvider>>,
     pub modules: webapi_bindings::bootstrap::CanvasModules,
     /// OffscreenCanvas getContext('2d')'s factory; None outside a Page.
     pub create_offscreen_canvas_2d: Option<CreateOffscreenCanvas2D>,

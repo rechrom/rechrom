@@ -51,7 +51,7 @@ pub struct BrowserContext {
     pub crypto: Option<Arc<dyn crate::CryptoProvider>>,
     /// Optional HTML media playback and file decoding for Web Audio.
     pub media: Option<Arc<dyn crate::MediaProvider>>,
-    /// One factory per profile. Each document or worker owns its local decoder.
+    /// One factory per profile. Each document or worker owns its local codecs.
     pub images: Option<Arc<dyn crate::ImageProvider>>,
     pub network: loader::network::DefaultURLLoaderOptions,
     pub options: platform::ContextOptions,
@@ -163,7 +163,7 @@ impl BrowserContext {
                 "layout requires both typeface and shaping engines",
             ));
         }
-        let images = rendering.layout.as_ref().and_then(|_| host.web_api.images.as_ref()).map(|p| p.create_decoder());
+        let images = rendering.layout.as_ref().and_then(|_| host.web_api.images.as_ref()).and_then(|p| p.create_decoder());
         let observer = client.as_ref().and_then(|client| client.borrow().ResourceObserver());
         let loader = match rendering.loader.clone().transport() {
             Some(loader) => loader,

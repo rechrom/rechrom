@@ -441,8 +441,11 @@ fn RemoveAllEventListenersRecursively(owner: &Rc<RefCell<DOM>>, listeners: &List
 }
 
 impl webapi_canvas::bindings::CanvasRenderingContextFactories for DOMJavaScriptBindings {
-    fn Encoder(&self) -> Option<::canvas::canvas_async_blob_creator::CanvasEncoder> {
-        self.features().modules().canvas_encoder
+    fn Encoder(&self) -> Option<Rc<dyn webapi_canvas::ImageEncoder>> {
+        if !self.canvas_modules.encoding {
+            return None;
+        }
+        self.features().images.as_ref()?.create_encoder()
     }
 
     fn DataURL(&self, bytes: &[u8], mime: &str) -> String {

@@ -360,7 +360,6 @@ impl<S: WindowFetchStore> WorkerImpl for WorkerBinding<'_, S> {
                     stream_pipes: environment.stream_pipes,
                     dom_geometry: environment.dom_geometry,
                     canvas_modules: environment.canvas_modules,
-                    canvas_encoder: environment.canvas_encoder,
                     url_pattern: environment.url_pattern,
                     crypto: environment.crypto.clone(),
                     images: environment.images.clone(),

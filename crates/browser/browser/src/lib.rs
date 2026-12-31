@@ -87,7 +87,7 @@ pub mod web_features;
 pub use web_features::{WebFeature, WebFeatures, WorkerThreadFactory};
 pub use webapi::{media, native, webcrypto, WebApiFeatures, WebApiFeature, WebApiRegistry};
 pub use media::{DefaultMediaProvider, MediaProvider};
-pub use image_decoders::{DefaultImageProvider, ImageProvider, image_decoder};
+pub use image_decoders::{DefaultImageProvider, ImageProvider, ImageEncoder, image_decoder, image_encoder};
 pub use webcrypto::{CryptoCompletion, CryptoError, CryptoOperation, CryptoProvider, DefaultCryptoProvider};
 pub mod web_modules {
     pub use crate::web_features::DedicatedWorker;

@@ -8,7 +8,7 @@ use image_decoders::{
         DecodedImage, DecodedImageFrame, ImageDecodeInput, ImageDecoder, StaticImageMetadata,
     },
     skia_image_decoder::BITMAP_TYPES,
-    ImageProvider, SelectIconFrame,
+    ImageEncoder, ImageProvider, SelectIconFrame,
 };
 use image_resource::{
     ImageOrientation, IntrinsicSize, PaintImageAnimationInfo, PaintImageAnimationMetadata,
@@ -48,35 +48,40 @@ extern "C" {
     fn take_encoded(ptr: *mut u8, len: usize) -> bool;
 }
 
-/// The port belongs to the calling Wasm worker. The codec retains just
-/// one result until we have allocated the exact output buffer in Wasm.
-pub fn encode_canvas(
-    image: &canvas::canvas_pattern::Canvas2DImage,
-    mime: &'static str,
-    quality: f64,
-) -> Option<(&'static str, Vec<u8>)> {
-    use canvas::canvas_pattern::Canvas2DImageAlpha;
-    let len = unsafe {
-        encode_rgba(
-            image.width, image.height, image.pixels.as_ptr(), image.pixels.len(),
-            image.alpha == Canvas2DImageAlpha::Premultiplied,
-            mime.as_ptr(), mime.len(), quality,
-        )
-    };
-    if len == 0 {
-        return None;
+struct WebImageEncoder;
+
+impl ImageEncoder for WebImageEncoder {
+    /// The port belongs to the calling Wasm worker. The codec retains just
+    /// one result until we have allocated the exact output buffer in Wasm.
+    fn encode(
+        &self,
+        image: image_resource::Rgba8View<'_>,
+        mime: &'static str,
+        quality: f64,
+    ) -> Option<(&'static str, Vec<u8>)> {
+        let len = unsafe {
+            encode_rgba(
+                image.width, image.height, image.pixels.as_ptr(), image.pixels.len(),
+                image.alpha == image_resource::PaintImageAlphaType::Premultiplied,
+                mime.as_ptr(), mime.len(), quality,
+            )
+        };
+        if len == 0 {
+            return None;
+        }
+        let mut out = Vec::new();
+        if out.try_reserve_exact(len.unsigned_abs() as usize).is_err() {
+            unsafe { take_encoded(std::ptr::null_mut(), 0) };
+            return None;
+        }
+        out.resize(len.unsigned_abs() as usize, 0);
+        unsafe { take_encoded(out.as_mut_ptr(), out.len()) }
+            .then_some((if len < 0 { "image/png" } else { mime }, out))
     }
-    let mut out = Vec::new();
-    if out.try_reserve_exact(len.unsigned_abs() as usize).is_err() {
-        unsafe { take_encoded(std::ptr::null_mut(), 0) };
-        return None;
-    }
-    out.resize(len.unsigned_abs() as usize, 0);
-    unsafe { take_encoded(out.as_mut_ptr(), out.len()) }
-        .then_some((if len < 0 { "image/png" } else { mime }, out))
 }
 
 pub struct WebImageProvider;
+
 #[derive(Default)]
 struct WebImageDecoder {
     supported_sizes: Vec<IntrinsicSize>,
@@ -88,8 +93,12 @@ struct ImageBackends {
 }
 
 impl ImageProvider for WebImageProvider {
-    fn create_decoder(&self) -> Rc<RefCell<dyn ImageDecoder>> {
-        Rc::new(RefCell::new(WebImageDecoder::default()))
+    fn create_decoder(&self) -> Option<Rc<RefCell<dyn ImageDecoder>>> {
+        Some(Rc::new(RefCell::new(WebImageDecoder::default())))
+    }
+
+    fn create_encoder(&self) -> Option<Rc<dyn ImageEncoder>> {
+        Some(Rc::new(WebImageEncoder))
     }
 }
 

@@ -49,11 +49,17 @@ pub struct DecodedImage {
     pub rgba8: Vec<u8>,
 }
 
-/// A profile's factory. Create a local decoder on the owning thread.
+/// A profile's optional, independent codecs. Create them on the owning thread.
 /// Only the factory crosses Window and worker boundaries.
 // Kept: Blink ImageDecoder::Create, impl in image_decoders and embedders.
 pub trait ImageProvider: Send + Sync {
-    fn create_decoder(&self) -> std::rc::Rc<std::cell::RefCell<dyn ImageDecoder>>;
+    fn create_decoder(&self) -> Option<std::rc::Rc<std::cell::RefCell<dyn ImageDecoder>>> {
+        None
+    }
+
+    fn create_encoder(&self) -> Option<std::rc::Rc<dyn crate::ImageEncoder>> {
+        None
+    }
 }
 
 // cpp: image_decoder/image_decoder.h:25-29

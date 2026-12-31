@@ -528,7 +528,6 @@ pub struct FetchCompletion {
 pub struct WorkerGlobalScopeParams {
     pub(super) stream_pipes: bool,
     pub(super) dom_geometry: bool,
-    pub(super) canvas_encoder: Option<canvas::canvas_async_blob_creator::CanvasEncoder>,
     pub(super) canvas_modules: webapi_bindings::bootstrap::CanvasModules,
     pub(super) url_pattern: bool,
     pub(super) crypto: Option<Arc<dyn CryptoProvider>>,
@@ -724,7 +723,7 @@ impl WorkerGlobalScopeState {
             locks: WorkerLockClient::default(),
             url_patterns: (crate::url_pattern::AVAILABLE && params.url_pattern)
                 .then(WorkerURLPatterns::default),
-            canvas: WorkerCanvases::new(params.images, params.canvas_modules, params.canvas_encoder),
+            canvas: WorkerCanvases::new(params.images, params.canvas_modules),
         })
     }
     /// The first SubtleCrypto operation whose result arrived, removed from

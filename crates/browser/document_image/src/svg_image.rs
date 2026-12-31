@@ -672,10 +672,11 @@ fn LoadStaticDataImage(
             "SVG images load only data: URL subresources",
         ));
     }
-    let provider = images.ok_or_else(|| io::Error::other("bitmap decoder is not configured"))?;
+    let decoder = images.and_then(|p| p.create_decoder())
+        .ok_or_else(|| io::Error::other("bitmap decoder is not configured"))?;
     let (body, mime_type) = fetcher(source)?;
     use image_decoders::image_decoder::ImageDecodeInput;
-    let decoded = provider.create_decoder().borrow_mut().Decode(&ImageDecodeInput {
+    let decoded = decoder.borrow_mut().Decode(&ImageDecodeInput {
         bytes: &body,
         mime_type: &mime_type,
     })?;

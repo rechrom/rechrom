@@ -437,9 +437,11 @@ selection. Use the corresponding `--no-...` option to omit a module.
 | `--offscreen-canvas` | OffscreenCanvas, canvas transfer and transferToImageBitmap | `--image-bitmap` |
 | `--canvas-encoding` | HTMLCanvasElement.toDataURL, toBlob and OffscreenCanvas.convertToBlob | `--offscreen-canvas` |
 
-The Web encoder uses the host's `OffscreenCanvas.convertToBlob` in the
-shared image codec Worker. This keeps the Rust PNG, JPEG and WebP encoders
-out of the standard Web binary. PNG is the fallback for unsupported MIME
+Canvas drawing still uses Rechrom's renderer. Only export requests use
+`ImageProvider::create_encoder`. On Web, the encoder calls the host's
+`OffscreenCanvas.convertToBlob` in the shared image codec Worker.
+This keeps the Rust PNG, JPEG and WebP encoders out of the standard
+Web binary. PNG is the fallback for unsupported MIME
 types. The host must support worker 2D canvas and blob conversion, even
 with `--no-images`. Only the calling Wasm thread waits while encoding.
 `toBlob` takes its snapshot immediately and posts a Window task for the
@@ -613,11 +615,13 @@ share the selected backend. With `crypto: None`, `crypto.getRandomValues`
 and `crypto.randomUUID` retain their existing exposure and use system
 entropy. Internal operations such as CSP hashing are independent.
 
-### Bitmap images
+### Image codecs
 
-The standard and full builds use `platform_web::WebImageProvider`.
-Use `--images` to add this provider to the minimal preset, or
-`--no-images` to omit it from the other presets.
+The standard and full builds use `platform_web::WebImageProvider` for
+bitmap decoding and Canvas export. The two directions are independent.
+`--images` adds decoding to the minimal preset. `--no-images` removes
+decoding while preserving enabled exports. `--no-canvas-encoding` removes
+export methods and their host imports while preserving enabled decoders.
 
 The loader still checks file signatures, selects the ICO/CUR entry and
 retains cursor hotspots. A shared codec Worker decodes JPEG, PNG, GIF,
@@ -633,8 +637,8 @@ provider tests a small AVIF bitmap before advertising it to HTTP and
 typed picture sources. A host with neither AVIF path can use PNG fallback
 sources. Direct unsupported image URLs fail through the normal loader.
 
-Use `--builtin-avif` to select the built-in bitmap codecs independently
-of host support in either preset. Video playback is separate.
+Use `--builtin-avif` to select the built-in bitmap decoders in either
+preset. Canvas export still uses the host. Video playback is separate.
 With the browser-in-browser example served by `serve.py`, use
 `python3 apps/rechrom_web/tests/host_images.py` in Chromium to verify
 WebCodecs, Canvas snapshots, icon selection and picture fallback.
@@ -645,18 +649,31 @@ use std::sync::Arc;
 
 let options = Options {
     images: Some(Arc::new(platform_web::WebImageProvider)),
-    ..Options::with_features(None, web_modules::minimal)
+    ..Options::with_features(None, web_modules::selected)
 };
 ```
 
-A custom `ImageProvider` creates a local `image_decoder::ImageDecoder`.
-The decoder's `SupportedTypes` drives typed picture sources, preloads and
-the browser's preferred HTTP image formats. Without a provider, encoded
-bitmap resources fail through ordinary image errors. When installed,
-`createImageBitmap(blob)` rejects with `InvalidStateError`. Unless disabled by
-`--no-svg`, SVG documents still render, including a picture fallback to SVG. Their embedded bitmaps
-use the same provider. Drawing, ImageData and Canvas encoding have
-independent registrations. Untyped URLs may still be fetched to identify their contents.
+Share one `Arc<dyn ImageProvider>` via `Options.images`. Only the factory
+crosses threads. A custom provider may implement either or both methods.
+Each defaults to `None`.
+
+- `create_decoder()` returns `Option<Rc<RefCell<dyn image_decoder::ImageDecoder>>>`.
+  Existing providers should wrap their previous decoder in `Some(...)`.
+  The decoder's `SupportedTypes` drives typed picture sources, preloads
+  and the browser's preferred HTTP image formats.
+- `create_encoder()` returns `Option<Rc<dyn ImageEncoder>>`. Its `encode`
+  method borrows tightly packed `image_encoder::Rgba8View` pixels with
+  an explicit alpha representation. It receives the normalized MIME
+  type and quality, and returns the actual MIME type and encoded bytes.
+  The native default provider implements both methods.
+
+Without a decoder, encoded bitmap resources fail through ordinary image
+errors and `createImageBitmap(blob)`, when enabled, rejects with
+`InvalidStateError`. SVG documents can still render. Their embedded
+bitmaps use the same provider. If the export methods are enabled without
+an encoder, `toDataURL()` returns `data:,`, `toBlob()` calls back with
+`null` and `convertToBlob()` rejects with `EncodingError`. Origin checks
+still apply.
 
 ### Media
 

@@ -124,7 +124,9 @@ document wake can use the same features. Low-level callers can provide
   CanvasRenderingContext2D, CanvasGradient, CanvasPattern, TextMetrics and
   Path2D. `OffscreenCanvas` installs ImageBitmap and canvas transfer.
   The offscreen 2D context needs both drawing and offscreen registration.
-  `CanvasEncoding` adds OffscreenCanvas and its convertToBlob method.
+  `CanvasEncoding` installs HTMLCanvasElement.toDataURL and toBlob,
+  OffscreenCanvas and its convertToBlob method. The profile supplies
+  the encoder through `ImageProvider`.
   Dedicated workers inherit the same registrations and clone tags.
   Native build overrides are `RECHROM_WEB_IMAGE_DATA`, `RECHROM_WEB_IMAGE_BITMAP`,
   `RECHROM_WEB_CANVAS_2D`, `RECHROM_WEB_OFFSCREEN_CANVAS` and
@@ -172,10 +174,11 @@ document wake can use the same features. Low-level callers can provide
   and CryptoKey. Provider failures propagate to the caller. Browser-internal
   randomness and integrity checks are independent of this selection.
 - Pass an `Arc<dyn ImageProvider>` through `Options.images` or
-  `BrowserContext.images` to decode encoded bitmaps. The profile shares
-  the factory across Windows and dedicated workers. Local decoder instances
-  stay on their owning threads. Without a provider, a Blob cannot supply
-  an ImageBitmap. ImageData and Canvas sources already contain pixels.
+  `BrowserContext.images` for bitmap decoding and Canvas export. The
+  profile shares this factory across Windows and dedicated workers.
+  `create_decoder()` and `create_encoder()` are independently optional.
+  Each codec stays on its owning thread. Without a decoder, a Blob cannot
+  supply an ImageBitmap. ImageData and Canvas sources already contain pixels.
 - Select an optional `Arc<dyn MediaProvider>` in `Options.media` or
   `BrowserContext.media`. The standard app and standalone Page select
   `DefaultMediaProvider`. Explicit assembly starts with no playback.
@@ -961,7 +964,7 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   Unbound: drawFocusIfNeeded, drawElementImage (the mixin is not copied),
   lang / letterSpacing / wordSpacing / fontKerning / fontStretch /
   fontVariantCaps / textRendering, the [RuntimeEnabled] layer, mesh and
-  text-cluster members, toDataURL / toBlob. Path2D is bound (`path_2d`): `idl/` adds
+  text-cluster members. Path2D is bound (`path_2d`): `idl/` adds
   Chromium's path_2d, canvas_path (the CanvasPath mixin) and the
   core/geometry DOMMatrix2DInit / DOMPointInit dictionaries; Path2D objects
   are native objects of the Window store (`Path2DObject`, a classed
@@ -976,8 +979,8 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   number member (the sequence element wire carries no dictionary). It
   depends on `webapi_bindings`, `javascript`, `dom`, `interaction` (the
   store's native object trait) and `canvas`. Wave B1 (routed by the facade, below):
-  `idl/` holds Chromium's html_canvas_element (toDataURL /
-  toBlob commented out), html_canvas_element_module
+  `idl/` holds Chromium's html_canvas_element (toDataURL and toBlob
+  registered by CanvasEncoding), html_canvas_element_module
   (transferControlToOffscreen commented out) and a
   canvas_context_creation_attributes_module subset (only `desynchronized`,
   the member ParseGetContext reads); build.rs binds width / height natively

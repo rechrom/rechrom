@@ -16,7 +16,9 @@
 //! and hands it to the facade's [`CanvasRenderingContextFactories`] port,
 //! which creates the webgl area's contexts.
 
-use canvas::canvas_async_blob_creator::{CanvasEncoder, ToEncodingMimeType};
+use std::rc::Rc;
+
+use canvas::canvas_async_blob_creator::{EncodingPixels, ToEncodingMimeType};
 use canvas::canvas_pattern::Canvas2DImage;
 use dom::dom_mutation::DOMMutation;
 use dom::Document;
@@ -50,7 +52,7 @@ pub enum CanvasOperation {
 /// implements it over the webgl area's context table, which this area may
 /// not name.
 pub trait CanvasRenderingContextFactories {
-    fn Encoder(&self) -> Option<CanvasEncoder>;
+    fn Encoder(&self) -> Option<Rc<dyn crate::ImageEncoder>>;
     fn DataURL(&self, bytes: &[u8], mime: &str) -> String;
     fn PostBlob(&self, callback: JavaScriptFunction, export: CanvasExport);
     /// The context of `request`'s type for canvas `canvas` (node `index` of
@@ -80,12 +82,12 @@ pub struct CanvasExport {
     frame: Option<Canvas2DImage>,
     mime: &'static str,
     quality: f64,
-    encode: CanvasEncoder,
+    encoder: Option<Rc<dyn crate::ImageEncoder>>,
 }
 
 impl CanvasExport {
     pub fn Encode(self) -> Option<(&'static str, Vec<u8>)> {
-        (self.encode)(&self.frame?, self.mime, self.quality)
+        self.encoder?.encode(EncodingPixels(&self.frame?), self.mime, self.quality)
     }
 }
 
@@ -123,7 +125,6 @@ impl<'a> CanvasElementBinding<'a> {
         if !webapi_bindings::bootstrap::CanvasModules::AVAILABLE.encoding {
             return Err(IDLException::NotImplemented);
         }
-        let encode = self.factories.Encoder().ok_or(IDLException::NotImplemented)?;
         let owner = self.document.CanvasElementState(self.index);
         let mut canvas = owner.borrow_mut();
         let tainted = IDLException::DOM("SecurityError", "Tainted canvases may not be exported.");
@@ -141,7 +142,7 @@ impl<'a> CanvasElementBinding<'a> {
                 Some(HostValue::Number(number)) => number,
                 _ => f64::NAN,
             },
-            encode,
+            encoder: self.factories.Encoder(),
         })
     }
 

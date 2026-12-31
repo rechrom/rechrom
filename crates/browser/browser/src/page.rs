@@ -2257,7 +2257,7 @@ pub(crate) fn OpenUrlWithDefaultLoader(
     options: loader::network::DefaultURLLoaderOptions,
     loader: loader::network::DefaultURLLoader,
 ) -> io::Result<Page> {
-    let images = host.web_api.images.as_ref().map(|p| p.create_decoder());
+    let images = host.web_api.images.as_ref().and_then(|p| p.create_decoder());
     let loader = loader.with_image_types(images.as_ref().map_or(&[], |d| d.borrow().SupportedTypes()));
     let loader = Rc::new(RefCell::new(loader));
     let xhr = loader::fetch::xhr_transport::CreateHTTPXMLHttpRequestTransport(&options)?;

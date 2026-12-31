@@ -9,19 +9,14 @@ pub fn dedicated_worker() -> DedicatedWorker {
 }
 
 pub fn full(profile: Option<&std::path::Path>) -> WebFeatures {
-    let mut features = full_services(profile);
-    features.web_api.register(foundation::WEB_MODULES.api);
-    features
-}
-
-/// The full preset's services before the embedding installs its IDL modules.
-pub fn full_services(profile: Option<&std::path::Path>) -> WebFeatures {
-    WebFeatures::new()
+    let mut features = WebFeatures::new()
         .with(WebGPU)
         .with(WebGL)
         .with(IndexedDB::new(profile))
         .with(WebAudio)
-        .with(dedicated_worker())
+        .with(dedicated_worker());
+    features.web_api.register(foundation::WEB_MODULES.api);
+    features
 }
 
 /// Register the embedding's selected IDL families without the full preset's

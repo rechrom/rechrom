@@ -216,7 +216,6 @@ enum CanvasObject {
 /// The worker global scope's canvas objects by id.
 #[derive(Default)]
 pub struct WorkerCanvases {
-    encoder: Option<canvas::canvas_async_blob_creator::CanvasEncoder>,
     modules: CanvasModules,
     images: Option<Arc<dyn image_decoders::ImageProvider>>,
     services: RefCell<Option<WorkerCanvasServices>>,
@@ -232,12 +231,8 @@ enum BitmapSource {
 }
 
 impl WorkerCanvases {
-    pub(super) fn new(
-        images: Option<Arc<dyn image_decoders::ImageProvider>>,
-        modules: CanvasModules,
-        encoder: Option<canvas::canvas_async_blob_creator::CanvasEncoder>,
-    ) -> Self {
-        Self { images, modules, encoder, ..Default::default() }
+    pub(super) fn new(images: Option<Arc<dyn image_decoders::ImageProvider>>, modules: CanvasModules) -> Self {
+        Self { images, modules, ..Default::default() }
     }
 
     /// The worker thread's canvas services (WorkerThreadHost::
@@ -456,7 +451,10 @@ impl WorkerCanvases {
                 let image = canvas.canvas.ConvertToBlobImage().map_err(FromException)?;
                 let mime_type = canvas::canvas_async_blob_creator::ToEncodingMimeType(&Text(args, 1));
                 let quality = Num(args, 2);
-                let Some((mime_type, bytes)) = self.encoder.and_then(|encode| encode(&image, mime_type, quality)) else {
+                let Some((mime_type, bytes)) = self.images.as_ref()
+                    .and_then(|provider| provider.create_encoder())
+                    .and_then(|encoder| encoder.encode(canvas::canvas_async_blob_creator::EncodingPixels(&image), mime_type, quality))
+                else {
                     return Err(Fail::DOM("EncodingError", "Encoding of the source image has failed.".into()));
                 };
                 Ok(HostValue::Array(vec![

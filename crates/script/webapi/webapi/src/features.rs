@@ -97,7 +97,6 @@ pub struct WebApiRegistry {
     source: OnceLock<Arc<AllocatedString>>,
     pub(crate) supplements: Vec<WindowFactory>,
     pub(crate) canvas: Vec<CanvasFactory>,
-    pub(crate) canvas_encoder: Option<canvas::canvas_async_blob_creator::CanvasEncoder>,
     pub(crate) canvas_modules: webapi_bindings::bootstrap::CanvasModules,
     pub(crate) natives: Vec<NativeRegistration>,
 }

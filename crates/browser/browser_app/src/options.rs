@@ -71,7 +71,7 @@ pub struct Options {
     /// None uses the platform default. An override supplies the full set of
     /// services for controls, documents and worker canvases.
     pub fonts: Option<std::sync::Arc<dyn crate::FontProvider>>,
-    /// Encoded bitmap images. SVG documents and existing pixels are independent.
+    /// Optional bitmap decoder and image encoder. Canvas drawing works without either.
     pub images: Option<std::sync::Arc<dyn browser::ImageProvider>>,
     /// None gives the entire surface to web content, including all input.
     pub layout: Option<crate::layout::BrowserLayout>,

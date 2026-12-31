@@ -55,7 +55,7 @@ pub use app::{run, Application};
 pub use chrome::browser_host::BrowserMessage;
 pub use browser::{
     CapturedHeap, HeapUsage, MemoryAllocator, MemoryReport, MemoryStats,
-    image_decoder, DefaultImageProvider, ImageProvider,
+    image_decoder, image_encoder, DefaultImageProvider, ImageProvider, ImageEncoder,
     HostTimeZone, JavaScriptRuntime, QuickJsProvider, RuntimeOptions, ScriptRuntimeProvider,
     intl, media, wasm_engine, webcrypto, CryptoCompletion, CryptoError, CryptoOperation, CryptoProvider,
     DefaultCryptoProvider, DefaultMediaProvider, MediaProvider, IntlProvider, Wasm, WasmEngine, WasmProvider, WasmiProvider, WebFeature,

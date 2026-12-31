@@ -14,8 +14,12 @@ pub struct SkiaImageDecoder;
 pub struct DefaultImageProvider;
 
 impl crate::ImageProvider for DefaultImageProvider {
-    fn create_decoder(&self) -> std::rc::Rc<std::cell::RefCell<dyn ImageDecoder>> {
-        std::rc::Rc::new(std::cell::RefCell::new(SkiaImageDecoder))
+    fn create_decoder(&self) -> Option<std::rc::Rc<std::cell::RefCell<dyn ImageDecoder>>> {
+        Some(std::rc::Rc::new(std::cell::RefCell::new(SkiaImageDecoder)))
+    }
+
+    fn create_encoder(&self) -> Option<std::rc::Rc<dyn crate::ImageEncoder>> {
+        Some(std::rc::Rc::new(crate::image_encoder::BuiltinImageEncoder))
     }
 }
 
@@ -37,8 +41,12 @@ impl DefaultImageProvider {
 }
 
 impl crate::ImageProvider for BitmapDecoder {
-    fn create_decoder(&self) -> std::rc::Rc<std::cell::RefCell<dyn ImageDecoder>> {
-        std::rc::Rc::new(std::cell::RefCell::new(*self))
+    fn create_decoder(&self) -> Option<std::rc::Rc<std::cell::RefCell<dyn ImageDecoder>>> {
+        Some(std::rc::Rc::new(std::cell::RefCell::new(*self)))
+    }
+
+    fn create_encoder(&self) -> Option<std::rc::Rc<dyn crate::ImageEncoder>> {
+        crate::ImageProvider::create_encoder(&DefaultImageProvider)
     }
 }
 

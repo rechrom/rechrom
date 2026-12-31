@@ -365,7 +365,6 @@ impl WebApiEngine {
             stream_pipes: crate::modules::StreamPipes::installed(&self.features),
             dom_geometry: crate::modules::DOMGeometry::installed(&self.features),
             canvas_modules: self.features.modules().canvas_modules,
-            canvas_encoder: self.features.modules().canvas_encoder,
             url_pattern: crate::modules::URLPattern::installed(&self.features),
             crypto: self.features.crypto.clone(),
             images: self.features.images.clone(),

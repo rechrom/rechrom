@@ -8,6 +8,7 @@ use std::{
     cell::RefCell,
     ffi::CString,
     io,
+    rc::Rc,
     sync::{mpsc, Arc},
 };
 
@@ -24,6 +25,34 @@ mod wasi_heap;
 #[global_allocator]
 static HEAP: memory_allocator::GlobalHeap<std::alloc::System> =
     memory_allocator::GlobalHeap::new(std::alloc::System);
+
+// Select each codec before constructing a trait object. This keeps disabled
+// host imports and the built-in encoder out of the Web binary.
+const DECODE_IMAGES: bool = match option_env!("RECHROM_WEB_IMAGES") {
+    Some(flag) => matches!(flag.as_bytes(), b"1"),
+    None => option_env!("RECHROM_MINIMAL_WEB_API").is_none(),
+};
+
+struct ProfileImages;
+
+impl browser_app::ImageProvider for ProfileImages {
+    fn create_decoder(&self) -> Option<Rc<RefCell<dyn browser_app::image_decoder::ImageDecoder>>> {
+        if !DECODE_IMAGES {
+            return None;
+        }
+        if option_env!("RECHROM_BUILTIN_AVIF").is_some() {
+            return browser_app::DefaultImageProvider.create_decoder();
+        }
+        platform_web::WebImageProvider.create_decoder()
+    }
+
+    fn create_encoder(&self) -> Option<Rc<dyn browser_app::ImageEncoder>> {
+        if !foundation::WEB_MODULES.api.canvas_encoding {
+            return None;
+        }
+        platform_web::WebImageProvider.create_encoder()
+    }
+}
 
 struct Browser {
     app: Application,
@@ -88,21 +117,6 @@ fn event_strings() -> Vec<String> {
             .collect()
     })
 }
-fn web_features<const FULL: bool>(profile: Option<&std::path::Path>) -> browser_app::WebFeatures {
-    let mut features = if FULL {
-        browser_app::web_modules::full_services(profile)
-    } else {
-        browser_app::web_modules::minimal(profile)
-    };
-    let api = foundation::WEB_MODULES.api;
-    if api.canvas_encoding {
-        features.web_api.register(webapi::modules::ModulesWithEncoder(api, platform_web::encode_canvas));
-    } else {
-        features.web_api.register(api);
-    }
-    features
-}
-
 impl Browser {
     fn new(
         width: u32,
@@ -146,8 +160,11 @@ impl Browser {
         let quickjs = !host_script && option_env!("RECHROM_NO_SCRIPT").is_none();
         let minimal = option_env!("RECHROM_MINIMAL_WEB_API").is_some();
         let full = quickjs && !minimal && option_env!("RECHROM_FULL_WEB_API").is_some();
-        let features: fn(Option<&std::path::Path>) -> browser_app::WebFeatures =
-            if full { web_features::<true> } else { web_features::<false> };
+        let features: fn(Option<&std::path::Path>) -> browser_app::WebFeatures = if full {
+            browser_app::web_modules::full
+        } else {
+            browser_app::web_modules::selected
+        };
         // Guest execution is independent of the outer WebAssembly host.
         let wasm = quickjs && match option_env!("RECHROM_GUEST_WASM") {
             Some("1") => true,
@@ -210,13 +227,8 @@ impl Browser {
         if crypto {
             options.crypto = Some(Arc::new(browser_app::DefaultCryptoProvider));
         }
-        let images = option_env!("RECHROM_WEB_IMAGES").map_or(!minimal, |flag| flag == "1");
-        if images {
-            if option_env!("RECHROM_BUILTIN_AVIF").is_none() {
-                options.images = Some(Arc::new(platform_web::WebImageProvider));
-            } else {
-                options.images = Some(Arc::new(browser_app::DefaultImageProvider));
-            }
+        if DECODE_IMAGES || foundation::WEB_MODULES.api.canvas_encoding {
+            options.images = Some(Arc::new(ProfileImages));
         }
         let (audio, video) = match option_env!("RECHROM_WEB_MEDIA") {
             Some("audio") => (true, false),

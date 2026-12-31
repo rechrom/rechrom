@@ -80,7 +80,7 @@ pub fn SniffImageCodec(data: &[u8], data_complete: bool) -> Option<ImageCodec> {
 /// ImageBitmapFactories::DecodeImageOnDecoderThread. The Blob's MIME
 /// declaration cannot override the selected decoder's signature check.
 pub fn DecodeBlob(provider: &dyn ImageProvider, bytes: &[u8]) -> Option<DecodedImage> {
-    let decoder = provider.create_decoder();
+    let decoder = provider.create_decoder()?;
     let mut decoder = decoder.borrow_mut();
     if !decoder.CanDecode(bytes) {
         return None;
