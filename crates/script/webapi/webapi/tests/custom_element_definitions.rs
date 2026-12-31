@@ -41,13 +41,18 @@ fn run_with_checkpoint(script: &str, after_checkpoint: Option<&str>, expected_er
         }),
     )));
     let window = Rc::new(RefCell::new(WindowJavaScriptBindings::new(
-        dom,
+        dom.clone(),
         Box::new(NoNetwork),
         "custom-element-definitions-fixture".into(),
         None,
     )));
     let mut runtime = QuickJsJavaScriptRuntime::new();
     let realm = runtime.CreateRealm(window.clone());
+    // Match WebApiEngine::InstallWindowRealm before invoking callbacks
+    // with wrappers from this Document.
+    let namespace = runtime.CreateHostObjectNamespace(&realm, dom.clone(), true).unwrap();
+    dom.borrow_mut().BindHostObjectNamespace(&namespace);
+    window.borrow_mut().BindInitialDocumentNamespace(&namespace);
     window.borrow_mut().BindRuntime(&realm);
     for (source, name) in [
         (webapi::DOMBootstrapSource().to_owned(), "dom-webidl"),
