@@ -11,6 +11,11 @@ use std::{
     },
 };
 use loader::network::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
+
+fn options() -> ScriptFetchOptions {
+    ScriptFetchOptions::ForDocument(Default::default())
+}
+
 type Replies = Rc<RefCell<HashMap<String, Rc<RefCell<Option<io::Result<URLResponse>>>>>>>;
 struct Operation {
     reply: Rc<RefCell<Option<io::Result<URLResponse>>>>,
@@ -114,7 +119,7 @@ fn pump_until(
 #[test]
 fn graph_loading_yields_reuses_shared_requests_and_executes_real_cyclic_records() {
     let (modules, mut runtime, realm, replies, requests, _) = setup();
-    modules.StartExternalScript(1, "https://test/main.js", "https://test/page");
+    modules.StartExternalScript(&options(), 1, "https://test/main.js", "https://test/page");
     assert_eq!(modules.Pump(&mut runtime, &realm, 16), 0);
     assert!(!modules.ScriptReady(1));
     assert!(modules
@@ -192,8 +197,9 @@ fn bounded_pump_skips_pending_siblings_and_reposts_remaining_graph_work() {
     // The first request deliberately remains pending. Chromium's parallel
     // descendant fetch completions are independent tasks, so it cannot hide
     // the already-ready inline sibling behind its queue position.
-    modules.StartExternalScript(1, "https://test/pending.js", "https://test/page");
+    modules.StartExternalScript(&options(), 1, "https://test/pending.js", "https://test/page");
     modules.StartInlineScript(
+        &options(),
         2,
         "globalThis.readySibling=true;",
         "https://test/page",
@@ -211,7 +217,7 @@ fn bounded_pump_skips_pending_siblings_and_reposts_remaining_graph_work() {
 #[test]
 fn self_import_reuses_root_record_and_evaluates() {
     let (modules, mut runtime, realm, replies, requests, _) = setup();
-    modules.StartExternalScript(1, "https://test/self.js", "https://test/page");
+    modules.StartExternalScript(&options(), 1, "https://test/self.js", "https://test/page");
     respond(
         &replies,
         "https://test/self.js",
@@ -246,7 +252,7 @@ fn modulepreload_fetches_single_then_parser_root_activates_descendants() {
     let root_url = "https://test/root.js";
     let dependency_url = "https://test/dep.js";
 
-    modules.StartModuleLoad(root_url, "https://test/page");
+    modules.StartModuleLoad(&options(), root_url, "https://test/page");
     respond(
         &replies,
         root_url,
@@ -258,7 +264,7 @@ fn modulepreload_fetches_single_then_parser_root_activates_descendants() {
     });
     assert_eq!(requests.borrow().len(), 1);
 
-    modules.StartExternalScript(1, root_url, "https://test/page");
+    modules.StartExternalScript(&options(), 1, root_url, "https://test/page");
     assert_eq!(requests.borrow().len(), 2);
 
     respond(
@@ -289,8 +295,8 @@ fn modulepreload_in_flight_parser_tree_demand_joins_request() {
     let root_url = "https://test/root.js";
     let dependency_url = "https://test/dep.js";
 
-    modules.StartModuleLoad(root_url, "https://test/page");
-    modules.StartExternalScript(1, root_url, "https://test/page");
+    modules.StartModuleLoad(&options(), root_url, "https://test/page");
+    modules.StartExternalScript(&options(), 1, root_url, "https://test/page");
     assert_eq!(
         requests
             .borrow()
@@ -351,12 +357,14 @@ fn inline_records_are_distinct_and_imports_follow_redirect_and_import_map() {
         .ProcessImportMap(r#"{"imports":{"pkg/":"./lib/"}}"#, "https://test/")
         .unwrap();
     modules.StartInlineScript(
+        &options(),
         1,
         "import {x} from 'pkg/entry.js'; globalThis.one=x;",
         "https://test/page",
         "https://test/page",
     );
     modules.StartInlineScript(
+        &options(),
         2,
         "globalThis.two=2;",
         "https://test/page",
@@ -408,7 +416,7 @@ fn inline_records_are_distinct_and_imports_follow_redirect_and_import_map() {
 #[test]
 fn graph_failure_is_terminal_and_cancellation_releases_pending_operations() {
     let (modules, mut runtime, realm, replies, requests, drops) = setup();
-    modules.StartExternalScript(1, "https://test/root.js", "https://test/page");
+    modules.StartExternalScript(&options(), 1, "https://test/root.js", "https://test/page");
     respond(
         &replies,
         "https://test/root.js",
@@ -435,6 +443,7 @@ fn graph_failure_is_terminal_and_cancellation_releases_pending_operations() {
         "failed modules remain failed without automatic retries"
     );
     modules.StartInlineScript(
+        &options(),
         2,
         "import { from './syntax.js'",
         "https://test/page",
@@ -445,7 +454,7 @@ fn graph_failure_is_terminal_and_cancellation_releases_pending_operations() {
         modules.ScriptModule(2),
         Err(ModuleLoadError::Compilation(_))
     ));
-    modules.StartExternalScript(3, "https://test/pending.js", "https://test/page");
+    modules.StartExternalScript(&options(), 3, "https://test/pending.js", "https://test/page");
     assert_eq!(drops.get(), 2);
     modules.StopLoading();
     assert_eq!(drops.get(), 3);
@@ -463,7 +472,7 @@ fn rejected_module_responses_and_unmapped_imports_have_stable_terminal_errors() 
         (1, "https://test/html.js", "text/html", 200),
         (2, "https://test/404.js", "text/javascript", 404),
     ] {
-        modules.StartExternalScript(id, url, "https://test/page");
+        modules.StartExternalScript(&options(), id, url, "https://test/page");
         *replies.borrow()[url].borrow_mut() = Some(Ok(URLResponse {
             final_url: url.into(),
             body: b"globalThis.mustNotExecute=true;".to_vec(),
@@ -473,6 +482,7 @@ fn rejected_module_responses_and_unmapped_imports_have_stable_terminal_errors() 
         }));
     }
     modules.StartInlineScript(
+        &options(),
         3,
         "import 'unmapped';",
         "https://test/page",
@@ -515,6 +525,7 @@ fn background_modules_snapshot_import_map_through_compile_and_link() {
         .ProcessImportMap(r#"{"imports":{"pkg":"./old.js"}}"#, "https://test/")
         .unwrap();
     modules.StartInlineScript(
+        &options(),
         10,
         "import {x} from 'pkg';globalThis.answer=x;",
         "https://test/page",
@@ -554,6 +565,7 @@ fn background_modules_snapshot_import_map_through_compile_and_link() {
 fn background_module_stop_loading_discards_late_compilation() {
     let (modules, mut runtime, realm, _, requests, _) = setup();
     modules.StartInlineScript(
+        &options(),
         1,
         "import './late.js';globalThis.mustNotRun=true;",
         "https://test/page",

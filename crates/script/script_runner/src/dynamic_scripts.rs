@@ -137,6 +137,9 @@ impl DynamicScriptTasks {
         let current_url = resource_engine.Context().DocumentURL();
         let modules = Rc::new(document_resources::ModuleResources::WithResourceEngine(
             resource_engine.clone(),
+            document_resources::ScriptFetchOptions::ForDocument(
+                document.borrow().GetDocument().ContentSecurityPolicy(),
+            ),
         ));
         Self {
             document,
@@ -232,8 +235,12 @@ impl DynamicScriptTasks {
                     return Ok(());
                 }
                 if kind == Kind::Module {
+                    let options = document_resources::ScriptFetchOptions::ForElement(
+                        tree, node, document_resources::ParserDisposition::NotParserInserted,
+                    );
                     if src.is_empty() {
                         self.modules.borrow().StartInlineScript(
+                            &options,
                             id,
                             &text,
                             &self.current_url,
@@ -241,6 +248,7 @@ impl DynamicScriptTasks {
                         );
                     } else {
                         self.modules.borrow().StartExternalScript(
+                            &options,
                             id,
                             &ResolveUrl(&self.base_url.borrow(), src)?,
                             &self.current_url,
@@ -294,7 +302,9 @@ impl DynamicScriptTasks {
         };
         let pending = ClassicPendingScript {
             encoding: ClassicPendingScript::EncodingFor(tree, node),
-            resource: self.resource_engine.Start(request),
+            resource: document_resources::ScriptFetchOptions::ForElement(
+                tree, node, document_resources::ParserDisposition::NotParserInserted,
+            ).Fetch(self.resource_engine.as_ref(), request),
         };
         self.resources.borrow_mut().insert(id, pending);
         Ok(())

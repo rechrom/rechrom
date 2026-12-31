@@ -296,18 +296,6 @@ impl HTMLParserHost for ParserHost {
                     },
                 });
             }
-            if node.IsHTMLElement("link")
-                && attr("rel")
-                    .split(|c: char| matches!(c, ' ' | '\t'..='\r'))
-                    .any(|s| s.eq_ignore_ascii_case("modulepreload"))
-                && !attr("href").is_empty()
-            {
-                let url =
-                    ResolveUrl(&resources.base_url, attr("href")).expect("source URL resolution");
-                resources
-                    .modules
-                    .StartModuleLoad(&url, &resources.current_url);
-            }
         } else if node.IsStyleElement() {
             let base = resources.base_url.clone();
             let render_blocking = ShouldBlockRendering(&resources, false, attr("media"));
@@ -410,7 +398,23 @@ impl HTMLParserHost for ParserHost {
             }
         }
         if phase == ParserElementPhase::kInserted && document.Node(element).IsHTMLElement("link") {
-            self.0.borrow_mut().StartScriptPreload(document, element);
+            let mut resources = self.0.borrow_mut();
+            resources.StartScriptPreload(document, element);
+            // A Page's link loader already handled modulepreload through
+            // ProcessFontPreloadMutations. Standalone parsing has no Page.
+            if resources.page.is_none() {
+                let node = document.Node(element);
+                let attr = |name| node.FindAttribute(name).map_or("", |a| a.value.as_str());
+                if attr("rel").split_ascii_whitespace().any(|s| s.eq_ignore_ascii_case("modulepreload"))
+                    && !attr("href").is_empty()
+                {
+                    let url = ResolveUrl(&resources.base_url, attr("href")).expect("source URL resolution");
+                    let options = document_resources::ScriptFetchOptions::ForElement(
+                        document, element, document_resources::ParserDisposition::ParserInserted,
+                    );
+                    resources.modules.StartModuleLoad(&options, &url, &resources.current_url);
+                }
+            }
         }
         // Source snapshots the style text at children-finished, before later
         // scripts can mutate/remove it while preceding CSS is still pending.
@@ -751,8 +755,8 @@ fn PollParserStyleSheets(
     Ok(resources.borrow().styles.is_empty())
 }
 
-#[derive(Default)]
 struct ScriptDescriptor {
+    fetch_options: document_resources::ScriptFetchOptions,
     is_script: bool,
     is_html_script: bool,
     src: String,
@@ -826,6 +830,9 @@ impl ScriptScheduler {
         let style_sheet_allocators = document.borrow().GetDocument().StyleSheetAllocators().clone();
         let modules = Rc::new(document_resources::ModuleResources::WithResourceEngine(
             resources.clone(),
+            document_resources::ScriptFetchOptions::ForDocument(
+                document.borrow().GetDocument().ContentSecurityPolicy(),
+            ),
         ));
         Self {
             tasks,
@@ -975,6 +982,9 @@ impl ScriptScheduler {
                     .map_or_else(String::new, |a| a.value.clone())
             };
             Ok(ScriptDescriptor {
+                fetch_options: document_resources::ScriptFetchOptions::ForElement(
+                    tree, node, document_resources::ParserDisposition::ParserInserted,
+                ),
                 is_script: element.IsHTMLElement("script") || svg,
                 is_html_script: element.IsHTMLElement("script"),
                 src: if svg { svg_href() } else { attribute("src") },
@@ -1038,6 +1048,7 @@ impl ScriptScheduler {
         {
             if descriptor.src.is_empty() {
                 resources.modules.StartInlineScript(
+                    &descriptor.fetch_options,
                     script.node_id,
                     &descriptor.source,
                     &resources.current_url,
@@ -1045,6 +1056,7 @@ impl ScriptScheduler {
                 );
             } else {
                 resources.modules.StartExternalScript(
+                    &descriptor.fetch_options,
                     script.node_id,
                     &ResolveUrl(&resources.base_url, &descriptor.src)?,
                     &resources.current_url,
@@ -1090,7 +1102,7 @@ impl ScriptScheduler {
             ],
         );
         self.script_resources.insert(script.node_id, ClassicPendingScript {
-            resource: resources.resources.Start(request),
+            resource: descriptor.fetch_options.Fetch(resources.resources.as_ref(), request),
             encoding: descriptor.encoding,
         });
         // HTMLScriptElement.cc445-454: parser-inserted classic scripts block
@@ -2188,6 +2200,9 @@ impl ParserResourceDiscovery {
     ) -> Self {
         let modules = Rc::new(document_resources::ModuleResources::WithResourceEngine(
             resources.clone(),
+            document_resources::ScriptFetchOptions::ForDocument(
+                document.borrow().GetDocument().ContentSecurityPolicy(),
+            ),
         ));
         let current_url = resources.Context().DocumentURL();
         let style_sheet_allocators = document.borrow().GetDocument().StyleSheetAllocators().clone();

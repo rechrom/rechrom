@@ -701,7 +701,7 @@ impl DocumentResourceFetcher {
             // LinkLoader::LoadLink runs PreloadHelper::ModulePreloadIfNeeded
             // for the same link transition (link_loader.cc), parser-inserted
             // or script-inserted alike.
-            self.ModulePreloadIfNeeded(&params);
+            self.ModulePreloadIfNeeded(document, &params);
             if !WEB_FONT_RESOURCES {
                 continue;
             }

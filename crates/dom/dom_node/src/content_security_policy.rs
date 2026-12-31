@@ -97,6 +97,12 @@ pub struct DocumentContentSecurityPolicy {
     parsing_errors: Mutex<Vec<CSPParsingError>>,
     local_violations: Mutex<Vec<CSPViolation>>,
 }
+/// ScriptLoader::PrepareScript captures this before starting a request.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ParserDisposition {
+    ParserInserted,
+    NotParserInserted,
+}
 #[derive(Clone)]
 struct PolicySnapshot(CompiledPolicies);
 #[derive(Clone)]
@@ -191,26 +197,47 @@ impl DocumentContentSecurityPolicy {
             .main
             .is_empty()
     }
-    /// Admission for a parser-inserted classic script link, not permission
-    /// to execute. CSPDirectiveListAllowFromSource (csp_directive_list.cc:
-    /// 1086-1154,697-726) checks the nonce before the URL allowlist.
+    /// A speculative link does not report a violation for a script that
+    /// might never be consumed. Its eventual consumer checks independently.
     pub fn AllowsScriptPreload(&self, url: &Url, nonce: &str) -> bool {
-        let policies = self.compiled.read().expect("Document CSP owner");
-        policies.main.iter().all(|policy| {
-            if policy.disposition == CSPHeaderType::ReportOnly {
+        self.AllowScriptFromSource(
+            url.as_str(), nonce, ParserDisposition::ParserInserted,
+            CSPReportingDisposition::SuppressReporting,
+        )
+    }
+
+    /// BaseFetchContext::CheckCSPForRequest (base_fetch_context.cc:185–200).
+    /// Check the retained policy before consulting the resource cache.
+    pub fn AllowScriptFromSource(
+        &self,
+        url: &str,
+        nonce: &str,
+        parser: ParserDisposition,
+        reporting: CSPReportingDisposition,
+    ) -> bool {
+        let snapshot = {
+            let current = self.compiled.read().expect("Document CSP owner");
+            if current.main.is_empty() {
                 return true;
             }
-            let Some((_, list)) = policy.script_src_elem.as_ref()
-                .or(policy.script_src.as_ref())
-                .or(policy.default_src.as_ref())
-            else {
-                return true;
-            };
-            (!nonce.is_empty() && list.nonces.iter().any(|n| n == nonce))
-                || (!list.allow_dynamic && list_allows(
-                    list, policy.self_source.as_ref(), url, CSPRedirectStatus::NoRedirect,
-                ).0)
-        })
+            PolicySnapshot(current.clone())
+        };
+        let verdict = snapshot.CheckSource(
+            &CSPSourceRequest {
+                url,
+                url_before_redirects: url,
+                world: CSPWorld::Main,
+                redirect: CSPRedirectStatus::NoRedirect,
+                reporting,
+                check_header_type: CSPCheckHeaderType::All,
+            },
+            CSPDirective::ScriptSrcElem,
+            Some((nonce, parser)),
+        );
+        if !verdict.violations.is_empty() {
+            self.QueueLocalViolations(verdict.violations);
+        }
+        verdict.allowed
     }
 
     pub fn BindReportContext(&self, status_code: Option<u16>, referrer: Option<String>) {
@@ -617,6 +644,15 @@ impl PolicySnapshot {
         request: &CSPSourceRequest<'_>,
         effective: CSPDirective,
     ) -> CSPRequestVerdict {
+        self.CheckSource(request, effective, None)
+    }
+
+    fn CheckSource(
+        &self,
+        request: &CSPSourceRequest<'_>,
+        effective: CSPDirective,
+        script: Option<(&str, ParserDisposition)>,
+    ) -> CSPRequestVerdict {
         let mut result = allowed_verdict();
         let url = Url::parse(request.url).ok();
         if let Some(url) = url.as_ref() {
@@ -650,8 +686,8 @@ impl PolicySnapshot {
                 CSPDirective::WorkerSrc => &policy.worker_src,
                 CSPDirective::ChildSrc => &policy.child_src,
                 CSPDirective::ScriptSrc => &policy.script_src,
+                CSPDirective::ScriptSrcElem => &policy.script_src_elem,
                 CSPDirective::DefaultSrc
-                | CSPDirective::ScriptSrcElem
                 | CSPDirective::TrustedTypes
                 | CSPDirective::RequireTrustedTypesFor => {
                     unreachable!("explicit URL source directive")
@@ -660,6 +696,11 @@ impl PolicySnapshot {
             let operative = source_list.as_ref().map(|s| (effective, s)).or_else(|| {
                 // CSPDirectiveList::OperativeDirective (csp_directive_list.cc:
                 // 582-642). Keep the actual fallback directive for reporting.
+                if effective == CSPDirective::ScriptSrcElem {
+                    if let Some(list) = &policy.script_src {
+                        return Some((CSPDirective::ScriptSrc, list));
+                    }
+                }
                 if effective == CSPDirective::WorkerSrc {
                     if let Some(list) = &policy.child_src {
                         return Some((CSPDirective::ChildSrc, list));
@@ -682,9 +723,21 @@ impl PolicySnapshot {
             let Some((directive, (raw, list))) = operative else {
                 continue;
             };
-            let (allowed, wildcard_ws) = url.as_ref().map_or((false, false), |url| {
-                list_allows(list, policy.self_source.as_ref(), url, request.redirect)
-            });
+            // CSPDirectiveListAllowFromSource (csp_directive_list.cc:
+            // 1086–1154,697–726). A matching nonce authorizes this policy
+            // only. With strict-dynamic a parser insertion cannot rely on
+            // host sources, while non-parser-inserted loads are trusted.
+            let (allowed, wildcard_ws) = match script {
+                Some((nonce, _)) if !nonce.is_empty() && list.nonces.iter().any(|n| n == nonce) => {
+                    (true, false)
+                }
+                Some((_, parser)) if list.allow_dynamic => {
+                    (parser == ParserDisposition::NotParserInserted, false)
+                }
+                _ => url.as_ref().map_or((false, false), |url| {
+                    list_allows(list, policy.self_source.as_ref(), url, request.redirect)
+                }),
+            };
             result.wildcard_matches_websocket |=
                 effective == CSPDirective::ConnectSrc && wildcard_ws;
             if allowed {
@@ -714,9 +767,8 @@ impl PolicySnapshot {
                     CSPDirective::BaseURI => "Setting the document's base URI to '",
                     CSPDirective::WorkerSrc => "Creating a worker from '",
                     CSPDirective::ChildSrc => "Loading the child resource '",
-                    CSPDirective::ScriptSrc => "Loading the script '",
+                    CSPDirective::ScriptSrc | CSPDirective::ScriptSrcElem => "Loading the script '",
                     CSPDirective::DefaultSrc
-                    | CSPDirective::ScriptSrcElem
                     | CSPDirective::TrustedTypes
                     | CSPDirective::RequireTrustedTypesFor => unreachable!(
                         "explicit URL source directive; Trusted Types uses its policy/sink checker"

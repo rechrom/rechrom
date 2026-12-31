@@ -570,7 +570,7 @@ impl DocumentResourceFetcher {
     /// the module map (Modulator::FetchSingle). Only as="script" (or no
     /// `as`) is supported, as Chromium without ModulePreloadStyleJson; the
     /// link's load / error event is not dispatched yet.
-    fn ModulePreloadIfNeeded(&self, params: &dom::font_preload::FontPreloadMutation) {
+    fn ModulePreloadIfNeeded(&self, document: &dom::Document, params: &dom::font_preload::FontPreloadMutation) {
         if !params.active
             || !params
                 .rel
@@ -593,7 +593,11 @@ impl DocumentResourceFetcher {
         let Some(modulator) = self.modulator.borrow().as_ref().and_then(|m| m.upgrade()) else {
             return;
         };
-        modulator.StartModuleLoad(url, &self.engine.Context().DocumentURL());
+        let Some(node) = document.FindNodeById(params.node) else { return };
+        let options = crate::ScriptFetchOptions::ForElement(
+            document, node, crate::ParserDisposition::ParserInserted,
+        );
+        modulator.StartModuleLoad(&options, url, &self.engine.Context().DocumentURL());
     }
     pub fn PreloadMediaMatches(&self, query: &str) -> bool {
         if query.trim().is_empty() {

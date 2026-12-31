@@ -20,7 +20,7 @@ function serve(req, res) {
   }
   if (url === "/csp") {
     res.setHeader("Content-Type", "text/html");
-    res.setHeader("Content-Security-Policy", "connect-src 'none'");
+    res.setHeader("Content-Security-Policy", "connect-src 'none'; script-src-elem 'unsafe-inline'");
     return res.end("<!doctype html><title>Restricted</title>");
   }
   if (url === "/no-worker") {
@@ -333,8 +333,19 @@ try {
   // a new Document. The old root must leave the inspector's node table.
   await browser.send("DOM.enable");
   const oldRoot = (await browser.send("DOM.getDocument", { depth: 0 })).root;
-  await browser.run(`location.href = "javascript:'<title>Replaced</title>'"`);
-  await waitFor("document.title === 'Replaced'");
+  const markup = '<title>Replaced</title><script src="/blocked-parser.js"></script>';
+  await browser.run(`location.href = "javascript:'${encodeURIComponent(markup)}'"`);
+  await waitFor("document.title === 'Replaced' && document.readyState === 'complete'");
+  assert.deepEqual(methods("/blocked-parser.js"), []);
+  await browser.run(`{
+    const script = document.createElement("script");
+    script.src = "/blocked-dynamic.js";
+    script.onerror = () => globalThis.scriptResult = "error";
+    script.onload = () => globalThis.scriptResult = "loaded";
+    document.head.appendChild(script);
+  }`);
+  assert.equal(await waitFor("globalThis.scriptResult"), "error");
+  assert.deepEqual(methods("/blocked-dynamic.js"), []);
   await assert.rejects(
     browser.send("DOM.describeNode", { nodeId: oldRoot.nodeId, depth: 0 }),
     /Unknown nodeId|Could not find node with given id/i);

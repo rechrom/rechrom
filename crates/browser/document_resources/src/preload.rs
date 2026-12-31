@@ -68,14 +68,7 @@ pub fn StartParserScriptPreload(
     {
         return None;
     }
-    let nonce = attr("nonce");
-    // ContentSecurityPolicy::IsNonceableElement (content_security_policy.cc:
-    // 225-262). Do not accept a nonce from ambiguous markup.
-    if !nonce.is_empty() && link.Attributes().iter().any(|a| {
-        [&a.local_name, &a.value].iter().any(|s| s.contains('<'))
-    }) {
-        return None;
-    }
+    let nonce = crate::ScriptFetchOptions::Nonce(link)?;
     if !document.ContentSecurityPolicy().AllowsScriptPreload(&url, nonce) {
         return None;
     }

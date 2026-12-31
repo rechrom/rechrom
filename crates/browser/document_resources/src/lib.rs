@@ -26,6 +26,8 @@
 mod css_url_reference;
 mod connected_resources;
 pub mod preload;
+mod script_fetch_options;
+pub use script_fetch_options::{ParserDisposition, ScriptFetchOptions};
 /// FrameFetchContext's security inputs (core/loader/frame_fetch_context.cc).
 pub mod frame_fetch_context;
 /// PingLoader (core/loader/ping_loader.cc).

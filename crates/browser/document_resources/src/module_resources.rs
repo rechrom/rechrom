@@ -1,6 +1,7 @@
 #![allow(non_snake_case)]
 //! Document-scoped module requests, import map, compiled records and graph readiness.
 //! Pump never waits for a URL response; the engine resolver only reads this cache.
+use crate::ScriptFetchOptions;
 use loader::document_loader::{DecodeText, RequireResponse, ResolveUrl, ResourceLoader};
 use javascript::javascript_runtime::{
     JavaScriptException, JavaScriptExceptionKind, JavaScriptModuleCompilation,
@@ -72,15 +73,21 @@ pub struct ModuleResources {
     roots: RefCell<HashMap<u64, ModuleKey>>,
     aliases: RefCell<HashMap<String, String>>,
     import_map: RefCell<HashMap<Vec<u8>, Vec<u8>>>,
-    fetch_trees: RefCell<HashSet<ModuleKey>>,
+    // ModuleTreeLinker::FetchDescendants (module_tree_linker.cc:444–457).
+    // Retain the requesting tree's options across compilation and cache hits.
+    fetch_trees: RefCell<HashMap<ModuleKey, ScriptFetchOptions>>,
+    document_options: ScriptFetchOptions,
 }
 impl ModuleResources {
     pub fn new(loader: Rc<RefCell<dyn URLLoader>>) -> Self {
         let resources = loader::fetch::resource_fetch_engine_with_transport(loader, String::new());
-        Self::WithResourceEngine(resources)
+        Self::WithResourceEngine(resources, ScriptFetchOptions::ForDocument(Default::default()))
     }
 
-    pub fn WithResourceEngine(resources: Rc<dyn IResourceFetchEngine>) -> Self {
+    pub fn WithResourceEngine(
+        resources: Rc<dyn IResourceFetchEngine>,
+        document_options: ScriptFetchOptions,
+    ) -> Self {
         Self {
             sources: resources.Context().allocator().child("ModuleSource"),
             resources,
@@ -89,7 +96,8 @@ impl ModuleResources {
             roots: RefCell::new(HashMap::new()),
             aliases: RefCell::new(HashMap::new()),
             import_map: RefCell::new(HashMap::new()),
-            fetch_trees: RefCell::new(HashSet::new()),
+            fetch_trees: RefCell::new(HashMap::new()),
+            document_options,
         }
     }
     fn URLKey(&self, url: &str) -> ModuleKey {
@@ -104,18 +112,32 @@ impl ModuleResources {
     // cpp: third_party/blink/renderer/core/loader/preload_helper.cc:771-780
     /// Modulepreload fetches and compiles one module. It fills the module map,
     /// but does not become a parser module tree until an actual script asks for it.
-    pub fn StartModuleLoad(&self, url: &str, referrer: &str) {
-        self.StartModuleFetch(url, referrer, false);
+    pub fn StartModuleLoad(&self, options: &ScriptFetchOptions, url: &str, referrer: &str) {
+        self.StartModuleFetch(options, url, referrer, false);
     }
-    fn StartModuleTree(&self, url: &str, referrer: &str) {
-        self.StartModuleFetch(url, referrer, true);
+    fn StartModuleTree(&self, options: &ScriptFetchOptions, url: &str, referrer: &str) {
+        self.StartModuleFetch(options, url, referrer, true);
     }
-    fn StartModuleFetch(&self, url: &str, referrer: &str, fetch_tree: bool) {
+    fn StartModuleFetch(
+        &self,
+        options: &ScriptFetchOptions,
+        url: &str,
+        referrer: &str,
+        fetch_tree: bool,
+    ) {
         if url.is_empty() {
             return;
         }
         let key = self.URLKey(url);
-        let newly_requested_tree = fetch_tree && self.fetch_trees.borrow_mut().insert(key.clone());
+        let newly_requested_tree = fetch_tree && {
+            let mut trees = self.fetch_trees.borrow_mut();
+            if let std::collections::hash_map::Entry::Vacant(entry) = trees.entry(key.clone()) {
+                entry.insert(options.clone());
+                true
+            } else {
+                false
+            }
+        };
         let prepared = if newly_requested_tree {
             let entries = self.entries.borrow();
             match entries.get(&key) {
@@ -136,7 +158,7 @@ impl ModuleResources {
             );
             if let Some((module_url, dependencies)) = prepared {
                 for dependency in dependencies {
-                    self.StartModuleTree(&dependency, &module_url);
+                    self.StartModuleTree(options, &dependency, &module_url);
                 }
             }
             return;
@@ -147,7 +169,7 @@ impl ModuleResources {
             url,
             &[("fetch_tree", fetch_tree as u8 as f64)],
         );
-        let pending = self.resources.Start(URLRequest {
+        let pending = options.Fetch(self.resources.as_ref(), URLRequest {
             url: url.to_owned(),
             referrer: referrer.to_owned(),
             destination: RequestDestination::kScript,
@@ -160,18 +182,31 @@ impl ModuleResources {
             .insert(key.clone(), ModuleState::Fetching(pending));
         self.work.borrow_mut().push_back(key);
     }
-    pub fn StartExternalScript(&self, id: u64, url: &str, referrer: &str) {
+    pub fn StartExternalScript(
+        &self,
+        options: &ScriptFetchOptions,
+        id: u64,
+        url: &str,
+        referrer: &str,
+    ) {
         if self.roots.borrow().contains_key(&id) {
             return;
         }
         // cpp: third_party/blink/renderer/core/script/script_loader.cc:1202
         // Parser module scripts use FetchTree. If modulepreload already prepared
         // the root, StartModuleTree activates its recorded descendants in place.
-        self.StartModuleTree(url, referrer);
+        self.StartModuleTree(options, url, referrer);
         self.roots.borrow_mut().insert(id, self.URLKey(url));
     }
     /// Inline roots retain distinct engine records and a captured base URL.
-    pub fn StartInlineScript(&self, id: u64, source: &str, source_url: &str, base_url: &str) {
+    pub fn StartInlineScript(
+        &self,
+        options: &ScriptFetchOptions,
+        id: u64,
+        source: &str,
+        source_url: &str,
+        base_url: &str,
+    ) {
         if self.roots.borrow().contains_key(&id) {
             return;
         }
@@ -185,7 +220,7 @@ impl ModuleResources {
             },
         );
         self.work.borrow_mut().push_back(key.clone());
-        self.fetch_trees.borrow_mut().insert(key.clone());
+        self.fetch_trees.borrow_mut().insert(key.clone(), options.clone());
         self.roots.borrow_mut().insert(id, key);
     }
     /// The engine supplies the root's source URL, while inline imports resolve
@@ -226,7 +261,7 @@ impl ModuleResources {
         url: String,
         source: String,
         base_url: String,
-        fetch_tree: bool,
+        fetch_tree: Option<&ScriptFetchOptions>,
         location: ScriptSourceLocationType,
         runtime: &mut dyn JavaScriptRuntime,
         realm: &JavaScriptRealm,
@@ -237,7 +272,7 @@ impl ModuleResources {
             &url,
             &[
                 ("source_bytes", source.len() as f64),
-                ("fetch_tree", fetch_tree as u8 as f64),
+                ("fetch_tree", fetch_tree.is_some() as u8 as f64),
             ],
         );
         // Capture resolution at the original synchronous compilation point.
@@ -265,7 +300,7 @@ impl ModuleResources {
         base_url: String,
         import_map: &HashMap<Vec<u8>, Vec<u8>>,
         compilation: JavaScriptModuleCompilation,
-        fetch_tree: bool,
+        fetch_tree: Option<&ScriptFetchOptions>,
     ) -> ModuleState {
         let mut dependencies = Vec::new();
         let mut resolved_imports = HashMap::new();
@@ -286,8 +321,8 @@ impl ModuleResources {
                 // module_tree_linker.cc:376-428 FetchDescendants.
                 // Modulepreload's FetchSingle records this edge without
                 // recursively creating network/compile work.
-                if fetch_tree {
-                    self.StartModuleTree(&dependency, &url);
+                if let Some(options) = fetch_tree {
+                    self.StartModuleTree(options, &dependency, &url);
                 }
                 dependencies.push(dependency);
             }
@@ -328,7 +363,8 @@ impl ModuleResources {
             self.entries
                 .borrow_mut()
                 .insert(key.clone(), ModuleState::Compiling);
-            let fetch_tree = self.fetch_trees.borrow().contains(&key);
+            let options = self.fetch_trees.borrow().get(&key).cloned();
+            let fetch_tree = options.as_ref();
             let next = match state {
                 ModuleState::Fetching(mut pending) => {
                     if !pending.Poll() {
@@ -673,7 +709,11 @@ impl JavaScriptModuleResolver for ModuleResources {
         };
         // cpp: third_party/blink/renderer/core/script/module/
         // dynamic_module_resolver.cc:347 uses Modulator::FetchTree.
-        self.StartModuleTree(&url, referrer);
+        // DynamicModuleResolver::ResolveDynamically (dynamic_module_resolver.cc:
+        // 329–330). A module referrer can supply its original script options.
+        let key = self.URLKey(referrer);
+        let options = self.fetch_trees.borrow().get(&key).cloned();
+        self.StartModuleTree(options.as_ref().unwrap_or(&self.document_options), &url, referrer);
         Ok(Some(url))
     }
 

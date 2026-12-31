@@ -597,15 +597,11 @@ impl DocumentLoader {
                 return self.Fail(error);
             }
         }
-        // Until a CSP owner can admit speculative requests, do not speculate
-        // past HTTP policy. The scanner similarly stops at a meta CSP boundary.
+        // Speculative tokens have no element nonce. Consult the installed
+        // policy, including policies inherited by a static replacement.
         if let (Some(scripting), Some(scanner)) = (self.preload_scripting, parser.PreloadScanner()) {
             scanner.EnablePreloadScanning(scripting);
-            if self
-                .response
-                .as_ref()
-                .is_some_and(|head| !head.content_security_policy.is_empty())
-            {
+            if document.ContentSecurityPolicy().IsActive() {
                 scanner.DisablePreloadScanning();
             }
         }
