@@ -1706,6 +1706,22 @@ pub fn RequestLayoutHeapCollection() {
     HEAP.with(|heap| heap.borrow_mut().collection_requested = true);
 }
 
+/// At the end of a document sequence its last Persistent roots have just
+/// been released. A prior collection during shutdown can already have
+/// serviced the pressure request while those roots were still live.
+/// Like Blink's full collection (thread_state.cc:199-213), account for
+/// finalizers releasing more roots. On this owner heap, marking clears
+/// activity_since_collection and sweeping cannot allocate managed objects:
+/// only a changed root set can require another pass.
+pub fn CollectLayoutHeapAfterDetach() {
+    while HEAP.with(|heap| {
+        let heap = heap.borrow();
+        heap.activity_since_collection || heap.collection_requested || heap.sweep.is_some()
+    }) {
+        collect();
+    }
+}
+
 /// Service an allocation-driven request outside input/layout/frame work.
 /// Returns whether a collection ran.
 pub fn CollectLayoutHeapIfRequested() -> bool {
@@ -2090,6 +2106,39 @@ mod reuse_tests {
         .join()
         .unwrap();
     }
+    #[test]
+    fn detach_collects_retired_roots_and_preserves_other_pages() {
+        struct Lease(Persistent<Counted>);
+        impl Traceable for Lease {
+            fn Trace(&self, _: &mut Visitor<'_>) {
+                // The Persistent itself roots the leased object.
+                assert!(!self.0.Get().is_null());
+            }
+        }
+        std::thread::spawn(|| {
+            let traces = Rc::new(Cell::new(0));
+            let drops = Rc::new(Cell::new(0));
+            let make = || Persistent::from_ptr(MakeGarbageCollected(Counted {
+                traces: traces.clone(),
+                drops: drops.clone(),
+            }));
+            let (retired, sibling) = {
+                let _scope = LayoutHeapScope::new();
+                (Persistent::from_ptr(MakeGarbageCollected(Lease(make()))), make())
+            };
+            drop(retired);
+            assert!(!IsLayoutHeapCollectionRequested());
+            CollectLayoutHeapAfterDetach();
+            assert_eq!(drops.get(), 1);
+            assert_eq!(LayoutHeapAllocationCountForTesting(), 1);
+            drop(sibling);
+            CollectLayoutHeapAfterDetach();
+            assert_eq!(drops.get(), 2);
+        })
+        .join()
+        .unwrap();
+    }
+
     #[test]
     fn unchanged_reuse_skips_tracing_but_allocation_and_root_retirement_collect() {
         std::thread::spawn(|| {

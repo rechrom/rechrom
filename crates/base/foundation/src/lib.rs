@@ -103,7 +103,7 @@ pub use compositor_element_id::{
     NamespaceFromCompositorElementId,
 };
 pub use gc_heap::{
-    BasicPersistent, CollectLayoutHeapForTesting, CollectLayoutHeapIfRequested,
+    BasicPersistent, CollectLayoutHeapAfterDetach, CollectLayoutHeapForTesting, CollectLayoutHeapIfRequested,
     CollectLayoutHeapIncrementally, FreeLayoutBacking, IsLayoutHeapCollectionRequested,
     IsLayoutHeapSweepingOnOwningThread, IsManagedLayoutAddress,
     InitializeLayoutHeap, LayoutHeapAllocationCountForTesting, LayoutHeapMemoryDiagnostics, LayoutHeapScope,

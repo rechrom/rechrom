@@ -962,7 +962,7 @@ pub(crate) fn spawn(renderer: &RendererRuntime, params: Params) -> io::Result<Ha
                 // The Page has been dropped on its owner, before stopping
                 // ProxyImpl. Other Pages can still be rooted on this heap.
                 let _ = doc_impl_shutdown.send(ImplCommand::Stop);
-                let collected = std::panic::catch_unwind(foundation::CollectLayoutHeapIfRequested)
+                let collected = std::panic::catch_unwind(foundation::CollectLayoutHeapAfterDetach)
                     .map_err(panic_error);
                 if let Err(error) = result.and(collected) {
                     finished.terminal("document", error);
