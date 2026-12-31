@@ -87,6 +87,7 @@ members = [
     "crates/graphics/raster/drag/drag_replay",
     "crates/graphics/raster/drag/link_drag",
     "crates/graphics/raster/drag/record_drag",
+    "crates/graphics/raster/drag/image_drag",
     "crates/graphics/raster/replay/display_list",
     "crates/graphics/raster/replay/source/raster_source",
     "crates/graphics/raster/replay/source/opaque_raster",

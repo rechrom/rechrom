@@ -472,7 +472,7 @@ const ENGINES: &[Engine] = &[
         internals: &[
             "raster_contracts", "image_scaler", "paint_replay", "ui_surface",
             "raster_source", "opaque_raster", "display_list", "paint_canvas",
-            "drag_replay", "link_drag", "record_drag",
+            "drag_replay", "link_drag", "record_drag", "image_drag",
         ],
         // Canvas2D playback and canvas snapshot images replay the canvas
         // engine's records and frames.
@@ -1008,6 +1008,7 @@ const CC_PACKAGES_NAMED_BELOW_CC: &[(&str, &[&str])] = &[
     ("drag_replay", &[]),
     ("link_drag", &[]),
     ("record_drag", &[]),
+    ("image_drag", &[]),
     ("display_list", &[]),
     ("raster_source", &[]),
     ("opaque_raster", &[]),
@@ -1090,9 +1091,9 @@ fn raster_components_are_independent() {
                 "raster_contracts", "raster_source", "display_list", "paint_canvas",
             ]),
             "drag_replay" => BTreeSet::from([
-                "raster_contracts", "link_drag", "record_drag", "paint_canvas",
+                "raster_contracts", "link_drag", "record_drag", "image_drag", "paint_canvas",
             ]),
-            "link_drag" | "record_drag" => BTreeSet::from(["raster_contracts", "paint_canvas"]),
+            "link_drag" | "record_drag" | "image_drag" => BTreeSet::from(["raster_contracts", "paint_canvas"]),
             "raster_source" => BTreeSet::from(["raster_contracts", "opaque_raster"]),
             "raster_contracts" => BTreeSet::new(),
             _ => BTreeSet::from(["raster_contracts"]),

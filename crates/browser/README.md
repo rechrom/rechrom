@@ -641,9 +641,11 @@ command-buffer identity when replacing a service. The `raster_engines`
 module exposes the nested choices. Build `RasterSourceEngine` with an
 `IOpaqueRasterEngine`, then pass it and an `IDisplayListEngine` to
 `PaintReplayEngine::new`. Build `DragReplayEngine` separately with an
-`ILinkDragEngine` and an `IRecordDragEngine`. Pass clones of the same
-`ReplayFonts` to share the Page's typefaces without retaining a tile
-source or shader cache in the drag receivers.
+`ILinkDragEngine`, an `IRecordDragEngine` and an `Arc<dyn IImageDragEngine>`.
+A Window can retain the image receiver and a live image resource for
+DataTransfer without keeping the Page or the other receivers alive.
+Pass clones of the same `ReplayFonts` to share the Page's typefaces
+without retaining a tile source or shader cache in the drag receivers.
 
 For a display, `renderer_skia::RendererSkiaBackend::new(fonts, lists)`
 takes a separate `Box<dyn browser::raster_engines::IDisplayListEngine>`.

@@ -14,12 +14,13 @@ raster/                                package group
 │   ├── src/engine.rs                  write sessions, publication and mapping
 │   └── src/png.rs                     screenshot encoding
 ├── raster_contracts/                  interfaces and borrowed targets
-│   ├── src/drag.rs                    DragTarget, link and record contracts
+│   ├── src/drag.rs                    drag targets, image sources and receivers
 │   └── src/playback.rs                tile source and display list contracts
 ├── drag/                              package group
 │   ├── drag_replay/                   DragReplayEngine
 │   ├── link_drag/                     LinkDragEngine
-│   └── record_drag/                   RecordDragEngine
+│   ├── record_drag/                   RecordDragEngine
+│   └── image_drag/                    ImageDragEngine
 ├── replay/                            package group
 │   ├── paint_replay/                  PaintReplayEngine
 │   ├── paint_canvas/                  shared drawing primitives
@@ -44,8 +45,9 @@ The remaining direct dependencies within Raster match the default assembly.
 | Package | Direct implementation dependencies | Caller receives |
 | --- | --- | --- |
 | `raster` | `paint_replay`, `drag_replay`, `paint_canvas`, `image_scaler`, `ui_surface` | One provider for a command buffer |
-| `drag_replay` | `link_drag`, `record_drag`, `paint_canvas` | Straight RGBA drag image after a successful draw |
+| `drag_replay` | `link_drag`, `record_drag`, `image_drag`, `paint_canvas` | Straight RGBA drag image after a successful draw |
 | `link_drag`, `record_drag` | `paint_canvas` | Shaped link text or a converted frame record drawn on borrowed pixels |
+| `image_drag` | `paint_canvas` | Oriented bitmap or SVG record rendered at the requested size |
 | `paint_replay` | `raster_source`, `display_list`, `paint_canvas` | Replay on the caller's borrowed target |
 | `paint_canvas` | None | Common drawing operations with a borrowed list receiver for cc playback |
 | `raster_source` | `opaque_raster` | A prepared clip and transform, or an early exit |
@@ -61,7 +63,7 @@ Build the four services before calling `RasterEngine::new`. This standalone
 example supplies its own replay cache budget and command-buffer ID.
 
 ```rust
-use raster::{DisplayListEngine, DragReplayEngine, ImageScalerEngine, IRasterEngine,
+use raster::{DisplayListEngine, DragReplayEngine, ImageDragEngine, ImageScalerEngine, IRasterEngine,
              LinkDragEngine, OpaqueRasterEngine, PaintReplayEngine, RasterComponents,
              RasterEngine, RasterSourceEngine, RecordDragEngine, ReplayFonts,
              UiSurfaceEngine};
@@ -80,6 +82,7 @@ let components = RasterComponents {
     drag: Arc::new(DragReplayEngine::new(
         Box::new(LinkDragEngine::new(fonts.clone())),
         Box::new(RecordDragEngine::new(fonts)),
+        Arc::new(ImageDragEngine),
     )),
     scaler: Arc::new(ImageScalerEngine),
     surfaces: Box::new(UiSurfaceEngine),
@@ -98,7 +101,7 @@ uses the standalone font defaults.
 
 ## Source drag images
 
-The frame obtains the Page's raster service for two synchronous requests.
+For a link or frame record, the frame calls the Page's raster service.
 [DragReplayEngine](drag/drag_replay/src/lib.rs) computes the device dimensions,
 allocates transparent premultiplied RGBA8 and lends a `DragTarget` for one
 draw. It checks opacity before calling the receiver. A failed draw discards
@@ -113,12 +116,23 @@ exports straight RGBA8 to the native drag packet.
   paint offset, then the viewport scale, and replays the converted cc
   record with the frame's borrowed canvas snapshots. See
   [DataTransfer::CreateDragImageForFrame](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/third_party/blink/renderer/core/clipboard/data_transfer.cc#L455-L491).
+- [IImageDragEngine](drag/image_drag/src/lib.rs) handles a separate resource
+  path. The frame selects the current image, orientation policy, sampling
+  and clamped scale. The receiver draws a bitmap or replays the matching SVG
+  container record directly at the output size, applying opacity once. See
+  [DragImage::Create](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/third_party/blink/renderer/core/page/drag_image.cc#L100-L126)
+  and [Image::ResizeAndOrientImage](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/third_party/blink/renderer/platform/graphics/image.cc#L125-L186).
 
-To replace both receivers together, set `RasterComponents::drag` to the
+The Window gives [DataTransfer](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/third_party/blink/renderer/core/clipboard/data_transfer.cc#L499-L515)
+the current resource and an `Arc<dyn IImageDragEngine>`. The resource
+resolves the current frame on demand, including document image frames.
+The receiver can scale that bitmap even after Page shutdown. The
+[resource test](../../browser/browser/src/page/local_frame_window/image_drag_tests.rs)
+checks SVG pixels, orientation, a frame change and the two lifetimes.
+
+To replace all three receivers together, set `RasterComponents::drag` to the
 selected `IDragReplayEngine`. To keep the defaults while sharing typefaces,
 pass a clone of the tile receiver's `ReplayFonts` to `default_drag_replay`.
-Cached bitmap and document-image requests continue to use their independent
-orientation, resizing and export operations.
 
 ## Tile playback
 

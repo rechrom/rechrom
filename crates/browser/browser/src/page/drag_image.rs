@@ -12,22 +12,26 @@ use interaction::clipboard::{DataTransfer, DragImageResource};
 
 /// DataTransfer.cc:422-425,509-515. Retain CachedImage itself so completion and
 /// the current animation frame are read when DragController creates the image.
-struct CachedDragImageResource(Rc<dom::persistent_document::DOMImageResourceContent>);
+struct CachedDragImageResource {
+    content: Rc<dom::persistent_document::DOMImageResourceContent>,
+    images: Arc<dyn raster::IImageDragEngine>,
+}
 pub(super) fn RetainImageResource(
     content: Rc<dom::persistent_document::DOMImageResourceContent>,
+    images: Arc<dyn raster::IImageDragEngine>,
 ) -> Rc<dyn DragImageResource> {
-    Rc::new(CachedDragImageResource(content))
+    Rc::new(CachedDragImageResource { content, images })
 }
 impl CachedDragImageResource {
     fn CurrentBitmap(&self) -> Option<image_resource::ImmutableImageBitmap> {
-        let image = self.0.ImageSnapshot()?;
+        let image = self.content.ImageSnapshot()?;
         if image.IsDocumentImage() {
             let size = self
-                .0
+                .content
                 .ConcreteImageSize(1., (image.width as f32, image.height as f32))
                 .ok()??;
             return self
-                .0
+                .content
                 .BitmapForCurrentFrame(Some(image_resource::DocumentImageBitmapRequest {
                     width: size.0,
                     height: size.1,
@@ -41,7 +45,16 @@ impl CachedDragImageResource {
         }
         // DragImage::Create's default respects bitmap orientation and keeps
         // full opacity. Its later Scale is a separate native raster step.
-        raster::ResizeAndOrientDragImage(&image, true, (1., 1.), 1., false)
+        self.images
+            .Draw(
+                raster::DragImageSource::Image {
+                    image: &image,
+                    respect_orientation: true,
+                    nearest: false,
+                },
+                (1., 1.),
+                1.,
+            )
             .ok()
             .flatten()
     }
@@ -55,7 +68,8 @@ impl DragImageResource for CachedDragImageResource {
         if scale == 1. {
             return Some(Packet(bitmap));
         }
-        raster::ResizeDragImageBitmap(&bitmap, (scale, scale), 1., false)
+        self.images
+            .Draw(raster::DragImageSource::Bitmap(&bitmap), (scale, scale), 1.)
             .ok()
             .flatten()
             .map(Packet)
@@ -376,7 +390,7 @@ impl local_frame::LocalFrame {
             facts.image_rendering,
             style_values::EImageRendering::kPixelated | style_values::EImageRendering::kCrispEdges
         );
-        let bitmap = if let image_resource::PaintImageContent::Document(document) = &image.content {
+        let source = if let image_resource::PaintImageContent::Document(document) = &image.content {
             let key = image
                 .document_container_key
                 .as_ref()
@@ -389,21 +403,18 @@ impl local_frame::LocalFrame {
                     >,
                 )
                 .ok_or_else(|| io::Error::other("SVG drag image has no exact container record"))?;
-            raster::RasterizeDocumentDragImage(
-                crate::paint_artifact_raster::DocumentPaintRecord(record),
-                natural,
-                scale,
-                0.75,
-            )?
+            raster::DragImageSource::Document {
+                record: crate::paint_artifact_raster::DocumentPaintRecord(record),
+                size: natural,
+            }
         } else {
-            raster::ResizeAndOrientDragImage(
-                &image,
-                facts.respect_orientation,
-                scale,
-                0.75,
+            raster::DragImageSource::Image {
+                image: &image,
+                respect_orientation: facts.respect_orientation,
                 nearest,
-            )?
+            }
         };
+        let bitmap = page.widget.RasterEngine()?.ImageDrag().Draw(source, scale, 0.75)?;
         Ok(bitmap.map(Packet))
     }
 

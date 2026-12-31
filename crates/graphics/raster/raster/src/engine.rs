@@ -1011,6 +1011,11 @@ impl cc_raster::raster_buffer_provider::CompositorRasterProvider for RasterEngin
 }
 
 impl crate::IDragReplayEngine for RasterEngine {
+    fn ImageDrag(&self) -> Arc<dyn crate::IImageDragEngine> {
+        self.0.components.drag.ImageDrag()
+    }
+
+
     /// Synchronous source drag-image replay uses this Page's actual backend,
     /// without exposing its Canvas, cache or allocation owner to Browser.
     fn RasterizeLinkDragImage(

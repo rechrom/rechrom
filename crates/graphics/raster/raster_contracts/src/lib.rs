@@ -13,8 +13,8 @@ mod drag;
 mod playback;
 pub use cc_raster::raster_buffer_provider::{IImageScaler, RasterPlayback};
 pub use drag::{
-    DragRecord, DragSnapshots, DragTarget, DragText, IDragReplayEngine, ILinkDragEngine,
-    IRecordDragEngine,
+    DocumentPaintRecord, DragImageSource, DragRecord, DragSnapshots, DragTarget, DragText,
+    IDragReplayEngine, IImageDragEngine, ILinkDragEngine, IRecordDragEngine,
 };
 pub use playback::{
     ContentDisplayItemList, CpuPaintCanvas, IDisplayListEngine, IOpaqueRasterEngine,

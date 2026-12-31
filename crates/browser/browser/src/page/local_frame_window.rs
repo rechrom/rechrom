@@ -24,6 +24,9 @@ use webapi::dom_bindings::{
     FrameProperty, FramePropertyGetter, PostMessageSource, ReadPostMessageSource,
 };
 
+#[cfg(test)]
+mod image_drag_tests;
+
 /// The script entries of an attached Document. The loader and
 /// WindowProxy may ask for a Window before or after a navigation commit.
 /// Neither the scriptless loader nor a passive frame constructs DOM bindings.
@@ -200,6 +203,7 @@ impl LocalFrame {
             self.domain.clone(),
             self.state.Identity(),
             page.InteractionEventClock(),
+            page.widget.RasterEngine().ok().map(|raster| raster.ImageDrag()),
             &page.media,
             // The frame's DocumentResourceHost::InvalidateLifecycle.
             Rc::new(move |invalidation: LifecycleInvalidation| {

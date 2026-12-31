@@ -9,7 +9,7 @@ use crate::commands::{
     PaintPathCommand, PaintPathVerb, ResourceContext,
 };
 use crate::convert::{record_resources, ToSkia};
-use crate::{drag_bitmap, ResizeAndOrientDragImage};
+use crate::{drag_bitmap, DocumentPaintRecord};
 use cc_paint::{
     ContentDisplayItemList, CpuDrawImage, CpuDynamicRangeLimit, CpuFilterQuality, CpuPaintCanvas,
     CpuPaintColorFilter, CpuPaintFlags, CpuPaintImage, CpuPaintOp, CpuPaintOpBuffer, CpuPaintOpRef,
@@ -7729,17 +7729,6 @@ fn rasterize_paint_ops(
     )
 }
 
-fn rasterize_paint_ops_xy(
-    ops: &[paint_artifact::display_item::DisplayItem],
-    resources: Option<&paint_input_types::PaintResources>,
-    width: u32,
-    height: u32,
-    scale: (f64, f64),
-    transparent: bool,
-) -> io::Result<Vec<u8>> {
-    rasterize_paint_ops_into(ops, resources, width, height, scale, transparent, false)
-}
-
 /// `picture_layer_tile`: replay into the surface a cc software tile wraps
 /// (source: cc/raster/raster_buffer_provider.cc:62-72 and
 /// cc/raster/raster_source.cc:86-111): kN32 pixels (the compositor's
@@ -7765,7 +7754,9 @@ fn rasterize_paint_ops_into(
     let byte_len = row_bytes
         .checked_mul(height as usize)
         .ok_or_else(|| io::Error::other("translated raster target size overflow"))?;
-    let mut pixels = vec![0; byte_len];
+    let mut pixels = Vec::new();
+    pixels.try_reserve_exact(byte_len).map_err(io::Error::other)?;
+    pixels.resize(byte_len, 0);
     let swap_to_rgba = picture_layer_tile
         && skia::include::core::SkColorType::kN32_SkColorType
             == SkColorType::kBGRA_8888_SkColorType;
@@ -9790,24 +9781,16 @@ pub fn ImageBitmapRespectingOrientation(
     })
 }
 
-/// SVGImage::PaintRecordForCurrentFrame's record as raster receives it: the
-/// recorded ops, the resource catalog they sample and the size of the
-/// coordinate space they were recorded in. The producer's PaintArtifact stays
-/// with the SVG document lifecycle.
-#[derive(Clone, Copy)]
-pub struct DocumentPaintRecord<'a> {
-    pub ops: &'a [paint_artifact::display_item::DisplayItem],
-    pub resources: Option<&'a paint_input_types::PaintResources>,
-    pub record_size: image_resource::IntrinsicSize,
-}
-
-/// SVGImageForContainer's immutable current-frame paint record is replayed by
-/// the normal raster owner. Cursor selection never owns a Canvas or raster loop.
-pub fn RasterizeDocumentImageBitmap(
+/// Rasterize the selected SVG container into premultiplied RGBA8. Use the
+/// final dimensions to scale the record exactly once on each axis.
+pub fn document_pixels(
     record: DocumentPaintRecord<'_>,
     width: u32,
     height: u32,
-) -> io::Result<image_resource::ImmutableImageBitmap> {
+) -> io::Result<Vec<u8>> {
+    if width > i32::MAX as u32 || height > i32::MAX as u32 {
+        return Err(io::Error::other("document image exceeds raster limits"));
+    }
     let scale = (
         if record.record_size.width == 0 {
             1.0
@@ -9820,8 +9803,17 @@ pub fn RasterizeDocumentImageBitmap(
             f64::from(height) / f64::from(record.record_size.height)
         },
     );
-    let pixels =
-        rasterize_paint_ops_xy(record.ops, record.resources, width, height, scale, true)?;
+    rasterize_paint_ops_into(record.ops, record.resources, width, height, scale, true, false)
+}
+
+/// SVGImageForContainer's immutable current-frame paint record is replayed by
+/// the normal raster owner. Cursor selection never owns a Canvas or raster loop.
+pub fn RasterizeDocumentImageBitmap(
+    record: DocumentPaintRecord<'_>,
+    width: u32,
+    height: u32,
+) -> io::Result<image_resource::ImmutableImageBitmap> {
+    let pixels = document_pixels(record, width, height)?;
     ImageBitmapRespectingOrientation(&image_resource::PaintImage {
         width,
         height,
@@ -9829,50 +9821,6 @@ pub fn RasterizeDocumentImageBitmap(
         content: image_resource::PaintImageContent::bitmap(pixels),
         ..Default::default()
     })
-}
-
-/// Image::ResizeAndOrientImage's SVG PaintImage branch. Rasterize the original
-/// scalable record directly at its clamped output size; never allocate an
-/// intrinsic/container-sized intermediate bitmap. The final image paint's
-/// opacity applies once to the completed record, not once per display item.
-pub fn RasterizeDocumentDragImage(
-    record: DocumentPaintRecord<'_>,
-    source_size: (u32, u32),
-    scale: (f32, f32),
-    opacity: f32,
-) -> io::Result<Option<image_resource::ImmutableImageBitmap>> {
-    let width = (source_size.0 as f32 * scale.0) as u32;
-    let height = (source_size.1 as f32 * scale.1) as u32;
-    if width == 0 || height == 0 || record.record_size.width == 0 || record.record_size.height == 0
-    {
-        return Ok(None);
-    }
-    let pixels = rasterize_paint_ops_xy(
-        record.ops,
-        record.resources,
-        width,
-        height,
-        (
-            f64::from(width) / f64::from(record.record_size.width),
-            f64::from(height) / f64::from(record.record_size.height),
-        ),
-        true,
-    )?;
-    // Reuse the original source Canvas image paint for its quantized opacity;
-    // the intermediate is already clamped, never the full source container.
-    ResizeAndOrientDragImage(
-        &image_resource::PaintImage {
-            width,
-            height,
-            alpha_type: image_resource::PaintImageAlphaType::Premultiplied,
-            content: image_resource::PaintImageContent::bitmap(pixels),
-            ..Default::default()
-        },
-        true,
-        (1., 1.),
-        opacity,
-        false,
-    )
 }
 
 /// Cached SVG drag image: preserve Create's current-frame bitmap until the
@@ -9886,17 +9834,7 @@ pub fn ScaleDocumentDragImage(
     {
         return Ok(None);
     }
-    let pixels = rasterize_paint_ops_xy(
-        record.ops,
-        record.resources,
-        size.0,
-        size.1,
-        (
-            f64::from(size.0) / f64::from(record.record_size.width),
-            f64::from(size.1) / f64::from(record.record_size.height),
-        ),
-        true,
-    )?;
+    let pixels = document_pixels(record, size.0, size.1)?;
     drag_bitmap::ScaleDragPixels(
         &image_resource::ImmutableImageBitmap {
             width: size.0,

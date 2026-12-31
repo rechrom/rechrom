@@ -1657,6 +1657,7 @@ mod injection_tests {
                 drag: Arc::new(raster::DragReplayEngine::new(
                     Box::new(ObservedDrag(raster::LinkDragEngine::new(fonts.clone()), links.clone())),
                     Box::new(ObservedDrag(raster::RecordDragEngine::new(fonts), records.clone())),
+                    Arc::new(raster::ImageDragEngine),
                 )),
                 scaler: Arc::new(raster::ImageScalerEngine),
                 surfaces: Box::new(raster::UiSurfaceEngine),

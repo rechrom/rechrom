@@ -163,6 +163,10 @@ fn selected_playback_survives_partial_replay_failure_and_retry() -> io::Result<(
 
 struct Drag;
 impl IDragReplayEngine for Drag {
+    fn ImageDrag(&self) -> Arc<dyn raster::IImageDragEngine> {
+        Arc::new(raster::ImageDragEngine)
+    }
+
     fn RasterizeLinkDragImage(
         &self,
         size: (i32, i32),
@@ -337,6 +341,7 @@ fn drag_children_see_separate_inputs_and_only_successful_pixels_are_exported() -
             drag: Arc::new(DragReplayEngine::new(
                 Box::new(Label),
                 Box::new(Record(calls.clone())),
+                Arc::new(raster::ImageDragEngine),
             )),
             ..Default::default()
         },
@@ -466,4 +471,29 @@ fn nested_source_and_edge_selection_change_only_the_expected_pixels() -> io::Res
         [255; 12]
     );
     Ok(())
+}
+
+#[test]
+fn document_drag_validates_the_output_before_allocating() {
+    let images = raster::default_drag_replay(Default::default()).ImageDrag();
+    let draw = |width, scale, opacity| {
+        images.Draw(
+            raster::DragImageSource::Document {
+                record: raster::DocumentPaintRecord {
+                    ops: &[],
+                    resources: None,
+                    record_size: image_resource::IntrinsicSize { width: 1, height: 1 },
+                },
+                size: (width, 1),
+            },
+            (scale, 1.),
+            opacity,
+        )
+    };
+    assert!(draw(1, 0.5, 1.).unwrap().is_none());
+    assert!(draw(1, f32::INFINITY, 1.).is_err());
+    assert!(draw(1, 1., f32::NAN).is_err());
+    assert!(draw(u32::MAX, 1., 1.).is_err());
+    let bitmap = draw(2, 1., 1.).unwrap().unwrap();
+    assert_eq!(&bitmap.rgba8[..], &[0; 8]);
 }

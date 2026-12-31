@@ -3,31 +3,43 @@
 #![allow(non_snake_case)]
 
 use gfx::Size;
+pub use image_drag::{ImageDragEngine, RasterizeDocumentDragImage};
 use image_resource::ImmutableImageBitmap;
 pub use link_drag::LinkDragEngine;
 use paint_canvas::ReplayFonts;
+use raster_contracts::IImageDragEngine;
 use raster_contracts::{
     pixel_len, DragRecord, DragSnapshots, DragTarget, DragText, IDragReplayEngine, ILinkDragEngine,
     IRecordDragEngine,
 };
 pub use record_drag::RecordDragEngine;
-use std::io;
+use std::{io, sync::Arc};
 
 pub struct DragReplayEngine {
     link: Box<dyn ILinkDragEngine>,
     record: Box<dyn IRecordDragEngine>,
+    images: Arc<dyn IImageDragEngine>,
 }
 
 pub fn default_drag_replay(fonts: ReplayFonts) -> DragReplayEngine {
     DragReplayEngine::new(
         Box::new(LinkDragEngine::new(fonts.clone())),
         Box::new(RecordDragEngine::new(fonts)),
+        Arc::new(ImageDragEngine),
     )
 }
 
 impl DragReplayEngine {
-    pub fn new(link: Box<dyn ILinkDragEngine>, record: Box<dyn IRecordDragEngine>) -> Self {
-        Self { link, record }
+    pub fn new(
+        link: Box<dyn ILinkDragEngine>,
+        record: Box<dyn IRecordDragEngine>,
+        images: Arc<dyn IImageDragEngine>,
+    ) -> Self {
+        Self {
+            link,
+            record,
+            images,
+        }
     }
 }
 
@@ -53,6 +65,10 @@ fn snapshot(
 }
 
 impl IDragReplayEngine for DragReplayEngine {
+    fn ImageDrag(&self) -> Arc<dyn IImageDragEngine> {
+        self.images.clone()
+    }
+
     // core/page/drag_image.cc:202-218. Link labels use the device scale.
     fn RasterizeLinkDragImage(
         &self,

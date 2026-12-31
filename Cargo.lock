@@ -1418,6 +1418,7 @@ name = "drag_replay"
 version = "0.0.1"
 dependencies = [
  "gfx",
+ "image_drag",
  "image_resource",
  "link_drag",
  "paint_canvas",
@@ -2712,6 +2713,15 @@ dependencies = [
  "image_codec",
  "image_resource",
  "zune-jpeg",
+]
+
+[[package]]
+name = "image_drag"
+version = "0.0.1"
+dependencies = [
+ "image_resource",
+ "paint_canvas",
+ "raster_contracts",
 ]
 
 [[package]]
@@ -5171,6 +5181,8 @@ dependencies = [
  "font_engine",
  "gfx",
  "image_resource",
+ "paint_artifact",
+ "paint_input_types",
  "viz_common",
 ]
 

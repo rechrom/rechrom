@@ -1578,7 +1578,9 @@ swap/present are host responsibilities.
   Tile and drag receivers share a Page's `ReplayFonts` through `paint_canvas`.
   `DragReplayEngine` selects `ILinkDragEngine` for shaped labels and
   `IRecordDragEngine` for frame records, then applies opacity and exports
-  straight RGBA. `PaintReplayEngine` owns the tile shader cache.
+  straight RGBA. Its `IImageDragEngine` draws bitmaps and SVG records.
+  DataTransfer can retain that receiver independently of the Page.
+  `PaintReplayEngine` owns the tile shader cache.
   Its `IRasterSourceEngine` prepares the borrowed canvas and selects
   opaque clear bands through `IOpaqueRasterEngine`. Its `IDisplayListEngine`
   handles top-level and nested scrolling lists. The decode cache retains

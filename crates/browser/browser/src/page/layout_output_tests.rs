@@ -63,7 +63,7 @@ fn state(html: &str) -> Fixture {
 fn main_document(state: &PageState) -> Rc<FrameDocument> {
     state.MainFrame().CurrentDocument().expect("the main frame has a current Document")
 }
-fn id(state: &PageState, name: &str) -> u64 {
+pub(super) fn id(state: &PageState, name: &str) -> u64 {
     let current_main = main_document(&state);
     let owner = current_main.document.borrow();
     let document = owner.GetDocument();

@@ -190,6 +190,7 @@ pub(super) fn FrameWindowDOMHost(
     domain: Weak<FrameTree>,
     frame: u64,
     event_clock: Rc<dyn interaction::events::EventClock>,
+    images: Option<Arc<dyn raster::IImageDragEngine>>,
     media: &platform::MediaServices,
     invalidate: Rc<dyn Fn(LifecycleInvalidation)>,
     event_handler_registry: Option<Rc<interaction::events::EventHandlerRegistryTargets>>,
@@ -230,7 +231,10 @@ pub(super) fn FrameWindowDOMHost(
             let doc = Rc::downgrade(&doc);
             Rc::new(move || doc.upgrade().map_or(1.0, |doc| FrameLayoutZoomFactor(&doc)) as f32)
         }),
-        retain_drag_image: Some(Rc::new(drag_image::RetainImageResource)),
+        retain_drag_image: images.map(|images| {
+            Rc::new(move |content| drag_image::RetainImageResource(content, images.clone()))
+                as Rc<dyn Fn(_) -> _>
+        }),
         read_document_focus: Some(Rc::new(move |identity| {
             focus_domain.upgrade()?.DocumentFocusState(frame, identity)
         })),

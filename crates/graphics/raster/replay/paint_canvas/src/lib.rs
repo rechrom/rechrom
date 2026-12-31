@@ -16,14 +16,15 @@ pub use canvas_2d::Canvas2DRasterBackendFactory;
 pub use drag_bitmap::{
     finish_drag, ResizeAndOrientDragImage, ResizeDragImageBitmap, ScaleCachedDragImage,
 };
+use raster_contracts::DocumentPaintRecord;
 pub use reflection_mask::CompileReflectionMaskLayers;
 #[cfg(any(target_vendor = "apple", windows, target_arch = "wasm32"))]
 pub use replay::FontRasterBackendFactory;
 pub use replay::{
-    BuildTranslatedFilterOperations, DocumentPaintRecord, FontRenderSettings,
-    ImageBitmapRespectingOrientation, RasterizeDocumentDragImage, RasterizeDocumentImageBitmap,
-    RasterizePaintOps, RasterizePaintOpsToTarget, RasterizePaintOpsTransparent,
-    RasterizePaintOpsWithScale, ReplayDisplayItemListIntoTranslatedTarget, ScaleDocumentDragImage,
+    document_pixels, BuildTranslatedFilterOperations, FontRenderSettings,
+    ImageBitmapRespectingOrientation, RasterizeDocumentImageBitmap, RasterizePaintOps,
+    RasterizePaintOpsToTarget, RasterizePaintOpsTransparent, RasterizePaintOpsWithScale,
+    ReplayDisplayItemListIntoTranslatedTarget, ScaleDocumentDragImage,
 };
 pub use resize::ResizeImageBitmap;
 pub use surface::{draw_drag, draw_plain_text, play_record, ReplayFonts, TileSurface};
