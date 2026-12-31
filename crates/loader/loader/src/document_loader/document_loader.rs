@@ -526,14 +526,14 @@ impl DocumentLoader {
                 .eq_ignore_ascii_case("image/svg+xml")
         });
         let xml_parser = if svg {
-            let Some(create) = self.parser_engine.XMLParser() else {
+            let Some(engine) = self.parser_engine.XMLParser() else {
                 return self.Fail(io::Error::new(io::ErrorKind::Unsupported, "XML parsing unavailable"));
             };
             document.SetDocumentType(
                 document.Root(),
                 dom::persistent_document::DOMDocumentType::kSVG,
             );
-            Some(create)
+            Some(engine)
         } else {
             None
         };
@@ -553,8 +553,8 @@ impl DocumentLoader {
             self.render_blocking_timing.MarkNavigationStart();
         }
         document.BindRenderBlockingLoadTiming(self.render_blocking_timing.clone());
-        let mut parser = if let Some(create) = xml_parser {
-            create(document, None)
+        let parser = if let Some(engine) = xml_parser {
+            engine.CreateParser(document)
         } else {
             // DocumentLoader::StartLoadingResponse, document_loader.cc:3519–3523.
             let policy = if self.is_javascript_url_commit {
@@ -562,10 +562,11 @@ impl DocumentLoader {
             } else {
                 ParserSynchronizationPolicy::AllowDeferredParsing
             };
-            match self.parser_engine.CreateHTMLParser(document, host, policy) {
-                Ok(parser) => parser,
-                Err(error) => return self.Fail(error),
-            }
+            self.parser_engine.CreateHTMLParser(document, host, policy)
+        };
+        let mut parser = match parser {
+            Ok(parser) => parser,
+            Err(error) => return self.Fail(error),
         };
         if self.document_policy.WasBlocked() {
             parser.FinishInput();

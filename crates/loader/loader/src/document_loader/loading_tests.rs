@@ -193,9 +193,25 @@ fn document_failures_and_cancelled_loads_do_not_enter_parsing() {
 
     // An engine without XML must fail SVG admission before touching the
     // parser lifecycle. A present XML parser must reject document.write.
-    use html_parser::document_parser::{DocumentParserEngine, XML_PARSER};
-    let svg = |xml| {
-        let url = "https://test/page.svg";
+    use html_parser::document_parser::{
+        DocumentParserEngine, IXMLParserEngine, ScriptableDocumentParser, XMLParserFactory, XML_PARSER,
+    };
+    struct XML {
+        calls: RefCell<Vec<dom::Node>>,
+        create: XMLParserFactory,
+    }
+    impl IXMLParserEngine for XML {
+        fn CreateParser(&self, document: &Document) -> io::Result<Box<dyn ScriptableDocumentParser>> {
+            let mut calls = self.calls.borrow_mut();
+            calls.push(document.RootHandle());
+            if calls.len() == 1 {
+                return Err(io::Error::other("rejected XML parser"));
+            }
+            self.create.CreateParser(document)
+        }
+    }
+    let url = "https://test/page.svg";
+    let resources = || {
         let (backend, _) = self::backend(
             Ok(URLResponse {
                 final_url: url.into(),
@@ -207,9 +223,12 @@ fn document_failures_and_cancelled_loads_do_not_enter_parsing() {
             }),
             0,
         );
-        let resources = loader_fetch::resource_fetch_engine_with_transport(backend, String::new());
-        let mut loader =
-            DocumentLoader::WithParserEngine(resources, Rc::new(DocumentParserEngine::new(xml)));
+        loader_fetch::resource_fetch_engine_with_transport(backend, String::new())
+    };
+    let svg = |xml| {
+        DocumentLoader::WithParserEngine(resources(), Rc::new(DocumentParserEngine::new(xml)))
+    };
+    let start = |loader: &mut DocumentLoader| {
         loader
             .StartLoading(&URLRequest {
                 url: url.into(),
@@ -217,10 +236,10 @@ fn document_failures_and_cancelled_loads_do_not_enter_parsing() {
             })
             .unwrap();
         assert!(loader.PollResponse().unwrap().is_some());
-        loader
     };
     let mut owner = DOM::new();
     let mut unavailable = svg(None);
+    start(&mut unavailable);
     let error = unavailable
         .BeginParsing(owner.GetDocumentMut(), &mut Host)
         .unwrap_err();
@@ -228,11 +247,25 @@ fn document_failures_and_cancelled_loads_do_not_enter_parsing() {
     assert_eq!(unavailable.Status(), DocumentLoaderStatus::kFailed);
     assert!(owner.GetDocument().GetDocumentParser().is_none());
     if let Some(create) = XML_PARSER {
+        let xml = Rc::new(XML { calls: Default::default(), create });
+        let mut loader = svg(Some(xml.clone()));
+        let mut rejected = DOM::new();
+        start(&mut loader);
+        let error = loader.BeginParsing(rejected.GetDocumentMut(), &mut Host).unwrap_err();
+        assert_eq!(error.to_string(), "rejected XML parser");
+        assert_eq!(loader.Status(), DocumentLoaderStatus::kFailed);
+        assert!(rejected.GetDocument().GetDocumentParser().is_none());
+
+        loader.StopLoading();
+        loader.ReplaceForNavigation(resources());
+        start(&mut loader);
         let mut owner = DOM::new();
-        let mut loader = svg(Some(create));
         loader
             .BeginParsing(owner.GetDocumentMut(), &mut Host)
             .unwrap();
+        assert_eq!(*xml.calls.borrow(), [
+            rejected.GetDocument().RootHandle(), owner.GetDocument().RootHandle(),
+        ]);
         assert_eq!(
             loader.InsertFromScript("text").unwrap_err().kind(),
             io::ErrorKind::InvalidInput
@@ -247,7 +280,7 @@ fn document_failures_and_cancelled_loads_do_not_enter_parsing() {
 fn resident_document_parser_keeps_identity_script_pause_and_input_between_turns() {
     use html_parser::{
         document_parser::{
-            DocumentParserEngine, IDocumentParserEngine, ScriptableDocumentParser, XMLParserFactory,
+            DocumentParserEngine, IDocumentParserEngine, ScriptableDocumentParser, IXMLParserEngine,
         },
         html_parser::ParserSynchronizationPolicy,
     };
@@ -255,7 +288,7 @@ fn resident_document_parser_keeps_identity_script_pause_and_input_between_turns(
     #[derive(Default)]
     struct Parser(RefCell<Vec<ParserSynchronizationPolicy>>);
     impl IDocumentParserEngine for Parser {
-        fn XMLParser(&self) -> Option<XMLParserFactory> {
+        fn XMLParser(&self) -> Option<&dyn IXMLParserEngine> {
             None
         }
         fn CreateHTMLParser(

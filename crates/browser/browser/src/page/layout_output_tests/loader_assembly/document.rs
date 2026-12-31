@@ -5,7 +5,7 @@ use dom::{document_policy::DocumentPolicyFeatureState, Document};
 use html_parser::{
     document_parser::{
         DocumentParser, DocumentParserEngine, IDocumentParserEngine, ScriptableDocumentParser,
-        XMLParserFactory,
+        IXMLParserEngine,
     },
     html_parser::ParserSynchronizationPolicy,
     HTMLParserHost,
@@ -22,11 +22,11 @@ use loader::{
 use navigation_history::UnloadEventTiming;
 use std::{io, rc::Rc};
 
-pub(super) struct ObservedParser(pub Rc<Calls>);
+pub(super) struct ObservedParser(pub Rc<Calls>, pub DocumentParserEngine);
 
 impl IDocumentParserEngine for ObservedParser {
-    fn XMLParser(&self) -> Option<XMLParserFactory> {
-        DocumentParserEngine::default().XMLParser()
+    fn XMLParser(&self) -> Option<&dyn IXMLParserEngine> {
+        self.1.XMLParser()
     }
 
     fn CreateHTMLParser(
@@ -39,7 +39,7 @@ impl IDocumentParserEngine for ObservedParser {
         if self.0.reject_parser.replace(false) {
             return Err(io::Error::other("rejected parser"));
         }
-        DocumentParserEngine::default().CreateHTMLParser(document, host, policy)
+        self.1.CreateHTMLParser(document, host, policy)
     }
 }
 

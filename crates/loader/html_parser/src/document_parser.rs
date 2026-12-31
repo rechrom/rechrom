@@ -10,14 +10,30 @@ use crate::{
     HTMLParserHost,
 };
 use dom::Document;
-use std::{io, time::Duration};
+use std::{io, rc::Rc, time::Duration};
+
+/// Document::CreateParser for a frame's SVG document (document.cc:3661–3685).
+/// The selected instance may own state across navigations. A failed creation
+/// must leave the document without a parser.
+// Kept: Blink XMLDocumentParser / XMLDocumentParserRs selection for SVG.
+pub trait IXMLParserEngine {
+    fn CreateParser(&self, document: &Document) -> io::Result<Box<dyn ScriptableDocumentParser>>;
+}
+
+/// The built-in parser also serves standalone XML documents. A frame uses
+/// the entire arena, so its target is always the document root.
+impl IXMLParserEngine for XMLParserFactory {
+    fn CreateParser(&self, document: &Document) -> io::Result<Box<dyn ScriptableDocumentParser>> {
+        Ok(self(document, None))
+    }
+}
 
 /// Document::CreateParser (document.cc:3653–3685). One selected engine
 /// survives frame navigation. Every call creates a fresh document parser.
 /// XML is a build capability, also used by DOMParser and detached SVG.
 // Kept: Blink Document::CreateParser, implemented by DocumentParserEngine.
 pub trait IDocumentParserEngine {
-    fn XMLParser(&self) -> Option<XMLParserFactory>;
+    fn XMLParser(&self) -> Option<&dyn IXMLParserEngine>;
     fn CreateHTMLParser(
         &self,
         document: &mut Document,
@@ -27,24 +43,24 @@ pub trait IDocumentParserEngine {
 }
 
 pub struct DocumentParserEngine {
-    xml: Option<XMLParserFactory>,
+    xml: Option<Rc<dyn IXMLParserEngine>>,
 }
 
 impl DocumentParserEngine {
-    pub fn new(xml: Option<XMLParserFactory>) -> Self {
+    pub fn new(xml: Option<Rc<dyn IXMLParserEngine>>) -> Self {
         Self { xml }
     }
 }
 
 impl Default for DocumentParserEngine {
     fn default() -> Self {
-        Self::new(XML_PARSER)
+        Self::new(XML_PARSER.map(|factory| Rc::new(factory) as Rc<dyn IXMLParserEngine>))
     }
 }
 
 impl IDocumentParserEngine for DocumentParserEngine {
-    fn XMLParser(&self) -> Option<XMLParserFactory> {
-        self.xml
+    fn XMLParser(&self) -> Option<&dyn IXMLParserEngine> {
+        self.xml.as_deref()
     }
 
     fn CreateHTMLParser(
