@@ -5,6 +5,7 @@ mod timeline;
 use std::collections::HashMap;
 use std::ffi::c_char;
 use std::io;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -39,6 +40,7 @@ fn PreferredScheme(value: u8) -> PreferredColorScheme {
 pub struct SVGImageDecoder {
     registry_: LayoutRegistry,
     style_components: StyleComponents,
+    animation: Rc<dyn animation::IAnimationEngine>,
     /// The host Page's environment (Page::GetSettings, the web theme and
     /// FontCache). SVGImage::DataChanged creates its isolated Page with the
     /// host's settings copied (svg_image.cc:CopySettingsFrom); the container
@@ -70,6 +72,7 @@ static NEXT_NESTED_IMAGE_ID: std::sync::atomic::AtomicU64 =
 struct IsolatedSVGDocument {
     document: DOM,
     style_engine: style::StyleEngine,
+    animation: Rc<dyn animation::IAnimationEngine>,
     timeline: Option<Box<timeline::ImageTimeline>>,
 }
 
@@ -393,7 +396,24 @@ impl SVGImageDecoder {
         images: Option<Arc<dyn image_decoders::ImageProvider>>,
         style_components: StyleComponents,
     ) -> Self {
+        Self::with_engines(
+            registry, environment, static_data_fetcher, images, style_components,
+            Box::new(animation::AnimationEngine::WithoutScript()),
+        )
+    }
+
+    /// A decoder shares only the selection. The first animated style update
+    /// creates the resource's independent, scriptless DocumentAnimations.
+    pub fn with_engines(
+        registry: &LayoutRegistry,
+        environment: &layout::values::FrameEnvironment,
+        static_data_fetcher: StaticDataFetcher,
+        images: Option<Arc<dyn image_decoders::ImageProvider>>,
+        style_components: StyleComponents,
+        animation: Box<dyn animation::IAnimationEngine>,
+    ) -> Self {
         Self {
+            animation: Rc::from(animation),
             registry_: registry.clone(),
             style_components,
             host_environment_: Arc::new(environment.clone()),
@@ -499,6 +519,7 @@ impl SVGImageDecoder {
         let mut isolated = IsolatedSVGDocument {
             style_engine: style::StyleEngine::new(&document, self.style_components.clone()),
             document,
+            animation: self.animation.clone(),
             timeline: None,
         };
         // The isolated page shares the host web theme but has an

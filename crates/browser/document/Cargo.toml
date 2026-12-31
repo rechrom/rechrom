@@ -4,7 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
-animation = { path = "../../animation" }
+animation = { path = "../../animation/animation" }
 browser_tracing = { path = "../../base/tracing" }
 cssom = { path = "../../dom/cssom" }
 dom = { path = "../../dom/dom" }

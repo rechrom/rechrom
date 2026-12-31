@@ -72,7 +72,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | `viz/` | `viz`, `surface_store`, `display_damage`, `aggregator`, `frame_resolution`, `display_scheduler`, `surface_data`, `viz_common` |
 | `renderer/` | `renderer`, `renderer_skia` |
 | `interaction/` | Interaction packages |
-| `animation/` | core/animation |
+| `animation/` | `animation`, `document_timeline`, `web_animations`, `animation_data`, `css/{css_animations,transitions,compositor_planning,playback}` |
 | `text/` | `font_engine`, `text_break`, `web_font_base`, `web_font` |
 | `script/` | `javascript`, `script_runner`, `quickjs`, `quickjs_tools`, `wasm_engine`, `webapi/*` |
 | `graphics/` | `raster`, `canvas/*`, `gpu/*` |
@@ -346,7 +346,7 @@ image_decoders    platform/image-decoders: codecs only
 `PageRendering::new` accepts the initial `DocumentEngines`, a boxed
 `PageLoader`, optional paint, compositor and `InteractionModule` instances.
 Keep assembly in `browser/src/page/page_rendering.rs` and the initial document,
-style and layout group in `page/document_engines.rs`. The application and
+style, layout and animation group in `page/document_engines.rs`. The application and
 `PageRendering::default_in` use the same constructor.
 
 `browser::PageLoader` exposes `loader::IPageLoaderEngine`. Its contract
@@ -541,6 +541,12 @@ an embedder service.
 capabilities at compile time. Style re-exports the registry through
 `style_model`. Animation uses the same selection for CSS effects only.
 Script animations keep their timeline, sampling and cascade.
+`DocumentEngines` moves the selected `IAnimationEngine` into the first
+Document. Commits, child frames and animated SVG images use `for_document`
+to retain the selection with independent state. The animation base selects
+the clock, CSS and Web Animations. CSS selects transitions and compositor
+planning. The cc animation engine executes installed models. See
+[`animation/README.md`](crates/animation/README.md).
 The parser, rule sets, cascade, computed
 values and CSSOM share that selection. Assign each canonical ID once in
 `css_modules!` and group shorthands with the longhands they expand to.

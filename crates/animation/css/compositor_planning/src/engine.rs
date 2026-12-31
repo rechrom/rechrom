@@ -5,17 +5,13 @@
 //! core/animation/animation.cc).
 //!
 //! Blink keeps the compositor state on each Animation (`compositor_state_`)
-//! and builds the cc KeyframeModels in CompositorAnimations::
-//! GetAnimationOnCompositor. Here the AnimationEngine owns the CSS
-//! animations, so it also owns which of their properties run on the
-//! compositor: `CompositorAnimations` is that per-Document state, and the
-//! engine's doors below plan, record and cancel the cc KeyframeModels. The
-//! embedding applies the returned `PropertyAnimationMutation`s to its main
-//! AnimationHost and maps frame times to its compositor clock.
-#![allow(non_snake_case)]
-use crate::{
-    AnimationEngine, CSSAnimationKey, CSSFillMode, CSSPlayState, CSSPlaybackDirection,
-    CSSTimingFunction, CompositorAnimationCandidate, CompositorPropertyCurve,
+//! and builds the cc KeyframeModels in GetAnimationOnCompositor.
+//! Each document tracks installations and queues replacements or removals
+//! for the next protected commit. Clocks are supplied by the embedding.
+use crate::{CompositorAnimationCandidate, CompositorPropertyCurve};
+use animation_data::{
+    CSSAnimationDefinition, CSSAnimationKey, CSSFillMode, CSSPlayState, CSSPlaybackDirection,
+    CSSTimingFunction,
 };
 use compositor_animation::compositor_mutation::PropertyAnimationMutation;
 use compositor_animation::keyframe_model::{CompositorAnimationCurve, Direction, FillMode};
@@ -97,7 +93,7 @@ pub struct CompositorAnimationInstallation {
     pub identity: u64,
     pub generation: u64,
     pub element_id: u64,
-    box_size: LayoutSize,
+    pub box_size: LayoutSize,
 }
 
 /// A planned Animation::StartAnimationOnCompositor: apply `mutation` to the
@@ -228,8 +224,9 @@ fn CompositorStartTime(
 /// Per-Document compositor state of the CSS animations
 /// (Animation::compositor_state_ for each animation).
 #[derive(Default)]
-pub(crate) struct CompositorAnimations {
-    installed: BTreeMap<(CSSAnimationKey, CompositorTargetProperty), CompositorAnimationInstallation>,
+pub struct CompositorAnimationPlanningEngine {
+    installed:
+        BTreeMap<(CSSAnimationKey, CompositorTargetProperty), CompositorAnimationInstallation>,
     /// Animation::CancelAnimationOnCompositor, to run on the main
     /// AnimationHost in this lifecycle.
     pending_removals: BTreeSet<u64>,
@@ -238,7 +235,43 @@ pub(crate) struct CompositorAnimations {
     pending_replacements: Vec<PropertyAnimationMutation>,
 }
 
-impl AnimationEngine {
+/// Blink core/animation/compositor_animations.cc:643-657.
+// Kept: CompositorAnimations planning service, impl in compositor_planning.
+pub trait ICompositorAnimationPlanningEngine {
+    fn for_document(&self) -> Box<dyn ICompositorAnimationPlanningEngine>;
+    fn Curves(&self, definition: &CSSAnimationDefinition) -> Option<Vec<CompositorPropertyCurve>>;
+    fn PlanCompositorAnimationStarts(
+        &self,
+        candidates: &[CompositorAnimationCandidate],
+        bindings: &[CompositorAnimationBinding],
+        time_ticks: &dyn Fn(Instant) -> TimeTicks,
+    ) -> Vec<CompositorAnimationStart>;
+    fn DidStartAnimationOnCompositor(
+        &mut self,
+        key: CSSAnimationKey,
+        property: CompositorTargetProperty,
+        installation: CompositorAnimationInstallation,
+    );
+    fn HasInstallations(&self) -> bool;
+    fn UpdateCompositorAnimations(
+        &mut self,
+        candidates: &[CompositorAnimationCandidate],
+        time_ticks: &dyn Fn(Instant) -> TimeTicks,
+    );
+    fn CancelAllCompositorAnimations(&mut self) -> Vec<u64>;
+    fn TakeCompositorAnimationRemovals(&mut self) -> Vec<PropertyAnimationMutation>;
+    fn TakeCompositorAnimationReplacements(&mut self) -> Vec<PropertyAnimationMutation>;
+}
+impl ICompositorAnimationPlanningEngine for CompositorAnimationPlanningEngine {
+    fn for_document(&self) -> Box<dyn ICompositorAnimationPlanningEngine> {
+        Box::new(Self::default())
+    }
+    fn Curves(&self, definition: &CSSAnimationDefinition) -> Option<Vec<CompositorPropertyCurve>> {
+        crate::curves::CompositorCurves(definition)
+    }
+    fn HasInstallations(&self) -> bool {
+        !self.installed.is_empty()
+    }
     /// CompositorAnimations::CheckCanStartAnimationOnCompositor and
     /// Animation::StartAnimationOnCompositor's planning, for the composited
     /// property bindings Paint produced: each binding with exactly one
@@ -246,17 +279,14 @@ impl AnimationEngine {
     /// KeyframeModel. Blink's effect stack owns composition when several
     /// animations target one property; until that owner is translated such a
     /// property stays on the document sequence.
-    pub fn PlanCompositorAnimationStarts(
+    fn PlanCompositorAnimationStarts(
         &self,
+        candidates: &[CompositorAnimationCandidate],
         bindings: &[CompositorAnimationBinding],
         time_ticks: &dyn Fn(Instant) -> TimeTicks,
     ) -> Vec<CompositorAnimationStart> {
-        let Some(css) = self.css.first() else {
-            return Vec::new();
-        };
         let mut trace =
             browser_tracing::span("animation", "Animation.PlanCompositorAnimationStarts");
-        let candidates = self.CompositorCandidates();
         trace.set("bindings", bindings.len() as f64);
         trace.set("candidates", candidates.len() as f64);
         let mut planned = BTreeSet::new();
@@ -292,8 +322,7 @@ impl AnimationEngine {
                 continue;
             };
             let identity = CompositorAnimationIdentity(candidate.effect_id, property);
-            if css
-                .compositor
+            if self
                 .installed
                 .get(&(candidate.key, property))
                 .is_some_and(|current| {
@@ -307,9 +336,13 @@ impl AnimationEngine {
                 continue;
             }
             let start_time = CompositorStartTime(candidate, time_ticks);
-            let Some(mutation) =
-                StartAnimationMutation(candidate, property, binding.element_id, box_size, start_time)
-            else {
+            let Some(mutation) = StartAnimationMutation(
+                candidate,
+                property,
+                binding.element_id,
+                box_size,
+                start_time,
+            ) else {
                 unsupported_mutation += 1;
                 continue;
             };
@@ -337,16 +370,13 @@ impl AnimationEngine {
     /// The main AnimationHost accepted a planned start: the property now runs
     /// on the compositor and main-thread sampling keeps its handoff value
     /// (Animation::SetCompositorPending(false) / compositor_state_).
-    pub fn DidStartAnimationOnCompositor(
+    fn DidStartAnimationOnCompositor(
         &mut self,
         key: CSSAnimationKey,
         property: CompositorTargetProperty,
         installation: CompositorAnimationInstallation,
     ) {
-        self.SetCompositorDriven(key, [property.CSSPropertyName().to_owned()]);
-        if let Some(css) = self.css.first_mut() {
-            css.compositor.installed.insert((key, property), installation);
-        }
+        self.installed.insert((key, property), installation);
     }
 
     /// After a CSS animation update (CSSAnimations::MaybeApplyPendingUpdate
@@ -355,25 +385,28 @@ impl AnimationEngine {
     /// cancelled, replaced or became ambiguous is queued for removal, and an
     /// installed animation whose timing changed is queued for replacement
     /// under the same identity and element.
-    pub fn UpdateCompositorAnimations(&mut self, time_ticks: &dyn Fn(Instant) -> TimeTicks) {
-        if self.css.first().is_none_or(|css| css.compositor.installed.is_empty()) {
-            return;
-        }
-        let candidates = self.CompositorCandidates();
+    fn UpdateCompositorAnimations(
+        &mut self,
+        candidates: &[CompositorAnimationCandidate],
+        time_ticks: &dyn Fn(Instant) -> TimeTicks,
+    ) {
         let mut eligible =
             BTreeMap::<(CSSAnimationKey, CompositorTargetProperty), Option<(u64, u64)>>::new();
-        for candidate in &candidates {
-            for property in candidate.curves.iter().map(CompositorTargetProperty::FromCurve) {
+        for candidate in candidates {
+            for property in candidate
+                .curves
+                .iter()
+                .map(CompositorTargetProperty::FromCurve)
+            {
                 eligible
                     .entry((candidate.key, property))
                     .and_modify(|value| *value = None)
                     .or_insert(Some((candidate.effect_id, candidate.generation)));
             }
         }
-        let compositor = &mut self.css.first_mut().unwrap().compositor;
-        let removals = &mut compositor.pending_removals;
-        let replacements = &mut compositor.pending_replacements;
-        compositor.installed.retain(|(key, property), installed| {
+        let removals = &mut self.pending_removals;
+        let replacements = &mut self.pending_replacements;
+        self.installed.retain(|(key, property), installed| {
             let current = eligible
                 .get(&(*key, *property))
                 .and_then(|candidate| *candidate);
@@ -397,7 +430,11 @@ impl AnimationEngine {
             };
             let start_time = CompositorStartTime(candidate, time_ticks);
             let Some(mutation) = StartAnimationMutation(
-                candidate, *property, installed.element_id, installed.box_size, start_time,
+                candidate,
+                *property,
+                installed.element_id,
+                installed.box_size,
+                start_time,
             ) else {
                 removals.insert(installed.identity);
                 return false;
@@ -413,37 +450,28 @@ impl AnimationEngine {
     /// away with it (a main-frame navigation replaces the Document while
     /// the Page's AnimationHost survives): the cc KeyframeModel identities
     /// the main AnimationHost must remove, the queued cancels included.
-    pub fn CancelAllCompositorAnimations(&mut self) -> Vec<u64> {
-        let Some(css) = self.css.first_mut() else {
-            return Vec::new();
-        };
-        let mut identities = std::mem::take(&mut css.compositor.pending_removals);
+    fn CancelAllCompositorAnimations(&mut self) -> Vec<u64> {
+        let mut identities = std::mem::take(&mut self.pending_removals);
         identities.extend(
-            std::mem::take(&mut css.compositor.installed)
+            std::mem::take(&mut self.installed)
                 .into_values()
                 .map(|installed| installed.identity),
         );
-        css.compositor.pending_replacements.clear();
+        self.pending_replacements.clear();
         identities.into_iter().collect()
     }
 
     /// The queued Animation::CancelAnimationOnCompositor calls, taken.
-    pub fn TakeCompositorAnimationRemovals(&mut self) -> Vec<PropertyAnimationMutation> {
-        let Some(css) = self.css.first_mut() else {
-            return Vec::new();
-        };
-        std::mem::take(&mut css.compositor.pending_removals)
+    fn TakeCompositorAnimationRemovals(&mut self) -> Vec<PropertyAnimationMutation> {
+        std::mem::take(&mut self.pending_removals)
             .into_iter()
             .map(|identity| PropertyAnimationMutation::Remove { identity })
             .collect()
     }
 
     /// The queued restarts of installed animations, taken.
-    pub fn TakeCompositorAnimationReplacements(&mut self) -> Vec<PropertyAnimationMutation> {
-        let Some(css) = self.css.first_mut() else {
-            return Vec::new();
-        };
-        std::mem::take(&mut css.compositor.pending_replacements)
+    fn TakeCompositorAnimationReplacements(&mut self) -> Vec<PropertyAnimationMutation> {
+        std::mem::take(&mut self.pending_replacements)
     }
 }
 

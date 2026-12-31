@@ -3,7 +3,8 @@
 //! Compare the effects already sampled by the animation engine without
 //! advancing the document clock or interpolating a second time.
 
-use super::{AnimationEngine, AnimationPropertyFlags, CSSAnimationKey, CSSAnimationState};
+use crate::CSSAnimationEngine;
+use animation_data::{AnimationPropertyFlags, CSSAnimationKey};
 use cssom::CSSDeclaration;
 
 /// Values that reached the image document's animation cascade. A media
@@ -11,53 +12,45 @@ use cssom::CSSDeclaration;
 /// for a given container. Keep list order, origin and target identity.
 #[derive(Default, PartialEq)]
 pub struct ImageAnimationSample {
-    animations: Vec<(CSSAnimationKey, Vec<CSSDeclaration>)>,
-    transitions: Vec<(u64, Vec<CSSDeclaration>)>,
-    flags: Vec<AnimationPropertyFlags>,
+    pub animations: Vec<(CSSAnimationKey, Vec<CSSDeclaration>)>,
+    pub transitions: Vec<(u64, Vec<CSSDeclaration>)>,
+    pub flags: Vec<AnimationPropertyFlags>,
 }
 
-impl CSSAnimationState {
+impl CSSAnimationEngine {
     fn ImageSamples(&self) -> impl Iterator<Item = (CSSAnimationKey, &[CSSDeclaration])> {
         self.css_animations
             .iter()
             .filter(|(_, effect)| !effect.last_sample.is_empty())
             .map(|(key, effect)| (*key, effect.last_sample.as_slice()))
     }
-}
 
-impl AnimationEngine {
     /// Check a retained paint record before allocating its replacement.
-    pub fn MatchesImageSample(&self, previous: &ImageAnimationSample) -> bool {
-        let Some(css) = self.css.first() else {
-            return previous == &ImageAnimationSample::default();
-        };
-        css.published_property_flags == previous.flags
-            && css.ImageSamples().eq(previous
+    pub(crate) fn Matches(&self, previous: &ImageAnimationSample) -> bool {
+        self.published_property_flags == previous.flags
+            && self.ImageSamples().eq(previous
                 .animations
                 .iter()
                 .map(|(key, values)| (*key, values.as_slice())))
-            && css.transitions.ImageSamples().eq(previous
+            && self.transitions.ImageSamples().eq(previous
                 .transitions
                 .iter()
                 .map(|(node, values)| (*node, values.as_slice())))
     }
 
     /// Only a new paint record needs an owned sample.
-    pub fn ImageSample(&self) -> ImageAnimationSample {
-        let Some(css) = self.css.first() else {
-            return ImageAnimationSample::default();
-        };
+    pub(crate) fn Capture(&self) -> ImageAnimationSample {
         ImageAnimationSample {
-            animations: css
+            animations: self
                 .ImageSamples()
                 .map(|(key, values)| (key, values.to_vec()))
                 .collect(),
-            transitions: css
+            transitions: self
                 .transitions
                 .ImageSamples()
                 .map(|(node, values)| (node, values.to_vec()))
                 .collect(),
-            flags: css.published_property_flags.clone(),
+            flags: self.published_property_flags.clone(),
         }
     }
 }

@@ -13,7 +13,8 @@ impl FrameDocument {
     ) -> DocumentEngines {
         let style = self.style.as_ref().map(|s| s.for_document(&document.borrow()));
         let layout = self.layout.as_ref().map(|l| l.for_document(allocator));
-        DocumentEngines::new(document, style, layout)
+        let animation = self.animation_engine.borrow().for_document();
+        DocumentEngines::new(document, style, layout, animation)
     }
 }
 
@@ -87,7 +88,7 @@ pub(crate) struct FrameDocument {
     #[cfg(test)]
     pub(super) full_layout_lifecycles: Cell<usize>,
     /// DocumentAnimations / DocumentTimeline.
-    pub(super) animation_engine: RefCell<animation::AnimationEngine>,
+    pub(super) animation_engine: RefCell<Box<dyn animation::IAnimationEngine>>,
     /// The Document's animations running on the compositor
     /// (CompositorAnimations), keyed by animation and target property.
     pub(super) compositor_driven_animations: RefCell<
@@ -121,6 +122,7 @@ impl FrameDocument {
         document: Rc<dyn document::engine::IDocumentEngine>,
         style: Option<Rc<dyn PageStyle>>,
         layout: Option<Rc<dyn PageLayout>>,
+        animation: Box<dyn animation::IAnimationEngine>,
         view: Rc<super::local_frame::LocalFrameView>,
     ) -> Self {
         let connected_resources =
@@ -131,7 +133,7 @@ impl FrameDocument {
             discovered_style_image_revision: Cell::new(0),
             #[cfg(test)]
             full_layout_lifecycles: Cell::new(0),
-            animation_engine: RefCell::new(animation::AnimationEngine::WithoutScript()),
+            animation_engine: RefCell::new(animation),
             compositor_driven_animations: Default::default(),
             pending_property_animation_replacements: Default::default(),
             pending_property_animation_removals: Default::default(),

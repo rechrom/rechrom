@@ -182,7 +182,9 @@ impl BrowserContext {
                 observer.clone(),
             )?,
         };
-        let document_images = rendering.paint.as_ref().and_then(|r| r.document_images(&host));
+        let document_images = rendering.paint.as_ref().and_then(|paint| {
+            paint.document_images(&host, rendering.initial.animation.as_ref())
+        });
         let mut threads = self.threads.clone();
         let environment = if let Some((scripting, bindings)) = scripting {
             threads.workers = scripting.workers;

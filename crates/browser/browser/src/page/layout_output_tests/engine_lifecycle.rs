@@ -21,6 +21,43 @@ use paint::{
 };
 use style::{mutation::StyleMutation, DocumentStyleError};
 
+/// ImageTimeline starts at (0, 0), while PageAnimator uses the host's
+/// source and sequence. Observe both without sharing either clock.
+pub(super) fn with_frame_log(frames: Rc<RefCell<Vec<(u64, u64)>>>) -> Box<dyn crate::IAnimationEngine> {
+    use crate::{AnimationTimelineEngine, IAnimationTimelineEngine};
+    use animation::{AnimationError, DocumentTime};
+    use std::time::Instant;
+
+    struct Clock(AnimationTimelineEngine, Rc<RefCell<Vec<(u64, u64)>>>);
+    impl IAnimationTimelineEngine for Clock {
+        fn for_document(&self) -> Box<dyn IAnimationTimelineEngine> {
+            Box::new(Self(Default::default(), self.1.clone()))
+        }
+        fn BeginFrame(&mut self, source: u64, seq: u64, frame: Instant) -> Result<(), AnimationError> {
+            self.0.BeginFrame(source, seq, frame)?;
+            self.1.borrow_mut().push((source, seq));
+            Ok(())
+        }
+        fn Tick(&mut self, source: u64, seq: u64, time: f64) -> Result<(), AnimationError> {
+            self.0.Tick(source, seq, time)
+        }
+        fn Time(&self) -> &DocumentTime { self.0.Time() }
+        fn LastTime(&self) -> f64 { self.0.LastTime() }
+        fn SetTimelineTime(&mut self, ms: f64) { self.0.SetTimelineTime(ms) }
+        fn RenderingUpdateFinished(&mut self) { self.0.RenderingUpdateFinished() }
+        fn ScheduleNextService(&mut self, delay: Option<f64>) -> bool {
+            self.0.ScheduleNextService(delay)
+        }
+        fn NextServiceDeadline(&self) -> Option<Instant> { self.0.NextServiceDeadline() }
+        fn TakeDueService(&mut self, now: Instant) -> bool { self.0.TakeDueService(now) }
+    }
+    Box::new(crate::AnimationEngine::new(
+        Box::new(Clock(Default::default(), frames)),
+        Some(Box::new(crate::CSSAnimationEngine::default())),
+        None,
+    ))
+}
+
 /// Keep the public names usable together without importing implementation crates.
 #[test]
 fn exported_engine_pairs_satisfy_their_contracts() {
@@ -34,6 +71,12 @@ fn exported_engine_pairs_satisfy_their_contracts() {
     check!(IFrameAttachmentEngine, FrameAttachmentEngine);
     check!(IFrameLoaderEngine, FrameLoaderEngine);
     check!(IDocumentEngine, DocumentEngine);
+    check!(IAnimationEngine, AnimationEngine);
+    check!(IAnimationTimelineEngine, AnimationTimelineEngine);
+    check!(ICSSAnimationEngine, CSSAnimationEngine);
+    check!(ICSSTransitionEngine, CSSTransitionEngine);
+    check!(ICompositorAnimationPlanningEngine, CompositorAnimationPlanningEngine);
+    check!(IWebAnimationEngine, WebAnimationEngine);
     check!(IStyleEngine, StyleEngine);
     check!(IStyleSheetEngine, StyleSheetEngine);
     check!(IActiveStyleSheetsEngine, ActiveStyleSheetsEngine);
@@ -962,6 +1005,7 @@ fn injected_engines_drive_updates_after_navigation() {
                 document,
                 Some(Rc::new(RefCell::new(Traced(style, css.clone())))),
                 Some(Rc::new(RefCell::new(Traced(layout, geometry.clone())))),
+                Box::new(crate::AnimationEngine::WithoutScript()),
             ),
             loader_assembly::with_parser(parser.clone()),
             Some(paint.clone()),

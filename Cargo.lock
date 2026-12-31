@@ -145,13 +145,23 @@ checksum = "fc7eb209b1518d6bb87b283c20095f5228ecda460da70b44f0802523dea6da04"
 name = "animation"
 version = "0.0.1"
 dependencies = [
+ "animation_data",
  "browser_tracing",
  "compositor_animation",
- "compositor_tree",
+ "css_animations",
  "cssom",
+ "document_timeline",
  "foundation",
  "scroll_animation",
  "style_values",
+ "web_animations",
+]
+
+[[package]]
+name = "animation_data"
+version = "0.0.1"
+dependencies = [
+ "cssom",
 ]
 
 [[package]]
@@ -777,6 +787,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "compositor_planning"
+version = "0.0.1"
+dependencies = [
+ "animation_data",
+ "browser_tracing",
+ "compositor_animation",
+ "compositor_tree",
+ "foundation",
+ "scroll_animation",
+]
+
+[[package]]
 name = "compositor_raster"
 version = "0.0.1"
 dependencies = [
@@ -1020,6 +1042,19 @@ checksum = "78c8292055d1c1df0cce5d180393dc8cce0abec0a7102adb6c7b1eef6016d60a"
 dependencies = [
  "generic-array",
  "typenum",
+]
+
+[[package]]
+name = "css_animations"
+version = "0.0.1"
+dependencies = [
+ "animation_data",
+ "browser_tracing",
+ "compositor_planning",
+ "cssom",
+ "playback",
+ "transitions",
+ "web_animations",
 ]
 
 [[package]]
@@ -1327,6 +1362,14 @@ dependencies = [
  "url",
  "url_loader",
  "weborigin",
+]
+
+[[package]]
+name = "document_timeline"
+version = "0.0.1"
+dependencies = [
+ "animation_data",
+ "browser_tracing",
 ]
 
 [[package]]
@@ -4811,6 +4854,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "playback"
+version = "0.0.1"
+dependencies = [
+ "animation_data",
+ "web_animations",
+]
+
+[[package]]
 name = "png"
 version = "0.18.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6533,6 +6584,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "transitions"
+version = "0.0.1"
+dependencies = [
+ "animation_data",
+ "browser_tracing",
+ "cssom",
+ "foundation",
+ "playback",
+ "web_animations",
+]
+
+[[package]]
 name = "transport"
 version = "0.0.1"
 dependencies = [
@@ -6997,6 +7060,16 @@ checksum = "5a6580f308b1fad9207618087a65c04e7a10bc77e02c8e84e9b00dd4b12fa0bb"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "web_animations"
+version = "0.0.1"
+dependencies = [
+ "animation_data",
+ "cssom",
+ "foundation",
+ "scroll_animation",
 ]
 
 [[package]]

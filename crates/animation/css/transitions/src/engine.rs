@@ -23,79 +23,15 @@
 //! transitionrun / transitionstart / transitionend / transitioncancel events.
 #![allow(non_snake_case)]
 
+use animation_data::{
+    interpolation::{ApplyEasing, CalculatePhase, InterpolateValue, Phase},
+    *,
+};
+use cssom::CSSDeclaration;
 use foundation::StableSort;
-use super::*;
-use crate::css_animation_objects::{CSSAnimationObjectState, CSSAnimationPlayback, CSSPlaybackMut};
-use crate::ScriptAnimationSlot;
-
-/// The timing CSSTransitionData::ConvertToTiming gives one transition-list
-/// entry: delay and duration in seconds, and the easing.
-#[derive(Clone, Debug, PartialEq)]
-pub struct CSSTransitionTiming {
-    pub delay: f64,
-    pub duration: f64,
-    pub easing: CSSTimingFunction,
-}
-
-/// One property of CSSAnimations::CalculateTransitionUpdateForPropertyHandle
-/// whose before-change and after-change computed values differ.
-#[derive(Clone, Debug, PartialEq)]
-pub struct CSSTransitionPropertyUpdate {
-    /// The physical longhand (or custom property) name: PropertyHandle.
-    pub property: String,
-    /// The property's computed value in the before-change style, without
-    /// running transitions (the old style's base computed style).
-    pub before: String,
-    /// The property's computed value in the after-change style.
-    pub after: String,
-    /// The transition-list entry's timing; `None` when the element has no
-    /// CSSTransitionData ("transition: all 0s"), which cancels a running
-    /// transition but starts none (css_animations.cc:2607-2611).
-    pub timing: Option<CSSTransitionTiming>,
-    /// transition-behavior: allow-discrete.
-    pub allow_discrete: bool,
-}
-
-/// One element's part of the CSSAnimationUpdate's transition half, computed
-/// by Style's CSSAnimations::CalculateTransitionUpdate.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ElementCSSTransitionUpdate {
-    pub node_id: u64,
-    /// The changed properties, in transition-property order (a later entry
-    /// for the same property wins).
-    pub properties: Vec<CSSTransitionPropertyUpdate>,
-    /// The properties the transition-property list names
-    /// (css_animations.cc:3064-3073): a running transition of a property not
-    /// in the list is cancelled. `None` when an entry was `all` (or the
-    /// update could not compute the list), which cancels nothing.
-    pub listed_properties: Option<Vec<String>>,
-}
-
-/// Timing::Phase (core/animation/timing.h).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Phase {
-    None,
-    Before,
-    Active,
-    After,
-}
-
-/// TimingCalculations::CalculatePhase (timing_calculations.h) for one
-/// iteration-sequence of `active_duration` starting after `delay`, with no
-/// end delay: before / active / after by the local time.
-pub(crate) fn CalculatePhase(local_time: f64, delay: f64, active_duration: f64) -> Phase {
-    let end_time = (delay + active_duration).max(0.0);
-    let before_active_boundary = delay.min(end_time).max(0.0);
-    let active_after_boundary = (delay + active_duration).min(end_time).max(0.0);
-    if local_time < before_active_boundary {
-        Phase::Before
-    } else if local_time >= active_after_boundary {
-        Phase::After
-    } else {
-        Phase::Active
-    }
-}
-
+use playback::{CSSAnimationObjectState, CSSAnimationPlayback, CSSPlaybackMut};
+use std::collections::{BTreeMap, BTreeSet};
+use web_animations::ScriptAnimationSlot;
 /// css_animations.cc:723-726 StartTimeFromDelay.
 fn StartTimeFromDelay(delay: f64) -> f64 {
     if delay < 0.0 {
@@ -227,8 +163,7 @@ impl RunningTransition {
             && matches!(previous, Phase::Active | Phase::Before | Phase::None)
         {
             enqueue("transitionend", duration);
-        } else if current_phase == Phase::Before
-            && matches!(previous, Phase::Active | Phase::After)
+        } else if current_phase == Phase::Before && matches!(previous, Phase::Active | Phase::After)
         {
             enqueue("transitionend", start);
         }
@@ -258,7 +193,7 @@ fn TransitionValue(property: &str, from: &str, to: &str, progress: f64) -> Strin
 /// CSSAnimations::transitions_ of every element of the Document, keyed by
 /// element and PropertyHandle.
 #[derive(Default)]
-pub(crate) struct CSSTransitions {
+pub struct CSSTransitionEngine {
     transitions: BTreeMap<(u64, String), RunningTransition>,
     /// DocumentAnimations::transition_generation_: advanced by each style
     /// update that starts transitions.
@@ -266,15 +201,15 @@ pub(crate) struct CSSTransitions {
 }
 
 /// One CSSTransition as its script object reads it.
-pub(crate) struct CSSTransitionObject {
-    pub(crate) id: u64,
-    pub(crate) node_id: u64,
-    pub(crate) property: String,
-    pub(crate) generation: u64,
-    pub(crate) from: String,
-    pub(crate) to: String,
-    pub(crate) timing: CSSTransitionTiming,
-    pub(crate) playback: CSSAnimationPlayback,
+pub struct CSSTransitionObject<'a> {
+    pub id: u64,
+    pub node_id: u64,
+    pub property: &'a str,
+    pub generation: u64,
+    pub from: &'a str,
+    pub to: &'a str,
+    pub timing: &'a CSSTransitionTiming,
+    pub playback: CSSAnimationPlayback,
 }
 
 /// CSSAnimationUpdate::NewTransition (css_animation_update.h).
@@ -286,14 +221,69 @@ struct NewTransition {
     timing: CSSTransitionTiming,
 }
 
-impl CSSTransitions {
-    pub(super) fn ImageSamples(&self) -> impl Iterator<Item = (u64, &[CSSDeclaration])> {
-        self.transitions
-            .iter()
-            .filter(|(_, transition)| !transition.last_sample.is_empty())
-            .map(|((node, _), transition)| (*node, transition.last_sample.as_slice()))
+// Kept: CSSAnimations transition service, impl in transitions.
+pub trait ICSSTransitionEngine {
+    fn for_document(&self) -> Box<dyn ICSSTransitionEngine>;
+    fn ApplyUpdate(
+        &mut self,
+        elements: Vec<ElementCSSTransitionUpdate>,
+        now: f64,
+        start_now: bool,
+        script: &mut ScriptAnimationSlot,
+        timeline_time: Option<f64>,
+        output: &mut AnimationOutput,
+    );
+    fn ResolvePendingStartTimes(&mut self, now: f64, script: &mut ScriptAnimationSlot);
+    fn Sample(
+        &mut self,
+        now: f64,
+        script: &mut ScriptAnimationSlot,
+        timeline_time: Option<f64>,
+        output: &mut AnimationOutput,
+    ) -> bool;
+    fn Objects(&self) -> Vec<CSSTransitionObject<'_>>;
+    fn Find(&self, id: u64) -> Option<CSSTransitionObject<'_>>;
+    fn PlaybackMut(&mut self, id: u64) -> Option<CSSPlaybackMut<'_>>;
+    fn CancelFromScript(
+        &mut self,
+        id: u64,
+        now: f64,
+        script: &mut ScriptAnimationSlot,
+        timeline_time: Option<f64>,
+        output: &mut AnimationOutput,
+    ) -> bool;
+    fn ImageSamples(&self) -> Box<dyn Iterator<Item = (u64, &[CSSDeclaration])> + '_>;
+}
+impl CSSTransitionEngine {
+    fn Object<'a>(
+        node_id: u64,
+        property: &'a str,
+        running: &'a RunningTransition,
+    ) -> CSSTransitionObject<'a> {
+        CSSTransitionObject {
+            id: running.effect_id,
+            node_id,
+            property,
+            generation: running.generation,
+            from: &running.from,
+            to: &running.to,
+            timing: &running.timing,
+            playback: running.Playback(),
+        }
     }
-
+}
+impl ICSSTransitionEngine for CSSTransitionEngine {
+    fn for_document(&self) -> Box<dyn ICSSTransitionEngine> {
+        Box::new(Self::default())
+    }
+    fn ImageSamples(&self) -> Box<dyn Iterator<Item = (u64, &[CSSDeclaration])> + '_> {
+        Box::new(
+            self.transitions
+                .iter()
+                .filter(|(_, transition)| !transition.last_sample.is_empty())
+                .map(|((node, _), transition)| (*node, transition.last_sample.as_slice())),
+        )
+    }
     /// The transition half of CSSAnimations::CalculateTransitionUpdate that
     /// reads the running transitions, then MaybeApplyPendingUpdate, for one
     /// style update's elements. `now` is the document timeline time in
@@ -302,7 +292,7 @@ impl CSSTransitions {
     /// frame's PendingAnimations::Update starts it); otherwise (a style
     /// update forced between frames) its play stays pending until the next
     /// frame's timeline time (`ResolvePendingStartTimes`).
-    pub(crate) fn ApplyUpdate(
+    fn ApplyUpdate(
         &mut self,
         elements: Vec<ElementCSSTransitionUpdate>,
         now: f64,
@@ -422,7 +412,9 @@ impl CSSTransitions {
                     // (Animation::cancel, css_animations.cc:2416-2439): its
                     // finished promise rejects and the cancel event queues.
                     let pending = running.Playback().Pending();
-                    running.object.Cancel(script, running.effect_id, pending, timeline_time);
+                    running
+                        .object
+                        .Cancel(script, running.effect_id, pending, timeline_time);
                     running.OnEventCondition(
                         node_id,
                         &property,
@@ -450,7 +442,7 @@ impl CSSTransitions {
                     self.generation += 1;
                     self.generation
                 });
-                let effect_id = super::NextCSSEffectId();
+                let effect_id = NextCSSEffectId();
                 self.transitions.insert(
                     (node_id, property),
                     RunningTransition {
@@ -477,7 +469,7 @@ impl CSSTransitions {
     /// PendingAnimations::Update (pending_animations.cc) for the transitions
     /// a style update between frames played: their start time is the
     /// timeline time `now` of the first frame that renders them.
-    pub(crate) fn ResolvePendingStartTimes(&mut self, now: f64, script: &mut ScriptAnimationSlot) {
+    fn ResolvePendingStartTimes(&mut self, now: f64, script: &mut ScriptAnimationSlot) {
         for running in self.transitions.values_mut() {
             if !running.Playback().Pending() {
                 continue;
@@ -494,7 +486,7 @@ impl CSSTransitions {
     /// transition generation, then property name
     /// (Animation::HasLowerCompositeOrdering, animation.cc:996-1008, sorts
     /// them that way within one owning element).
-    pub(crate) fn Objects(&self) -> Vec<CSSTransitionObject> {
+    fn Objects(&self) -> Vec<CSSTransitionObject<'_>> {
         let mut objects = self
             .transitions
             .iter()
@@ -511,45 +503,28 @@ impl CSSTransitions {
     }
 
     /// The running CSSTransition whose object (effect) id is `id`.
-    pub(crate) fn Find(&self, id: u64) -> Option<CSSTransitionObject> {
+    fn Find(&self, id: u64) -> Option<CSSTransitionObject<'_>> {
         self.transitions
             .iter()
             .find(|(_, running)| running.effect_id == id)
             .map(|((node_id, property), running)| Self::Object(*node_id, property, running))
     }
 
-    fn Object(node_id: u64, property: &str, running: &RunningTransition) -> CSSTransitionObject {
-        CSSTransitionObject {
-            id: running.effect_id,
-            node_id,
-            property: property.to_owned(),
-            generation: running.generation,
-            from: running.from.clone(),
-            to: running.to.clone(),
-            timing: running.timing.clone(),
-            playback: running.Playback(),
-        }
-    }
-
     /// The Animation state of the CSSTransition `id`, for one script
     /// operation (`css_animation_objects`).
-    pub(crate) fn WithPlayback<R>(
-        &mut self,
-        id: u64,
-        operation: impl FnOnce(CSSPlaybackMut<'_>) -> R,
-    ) -> Option<R> {
+    fn PlaybackMut(&mut self, id: u64) -> Option<CSSPlaybackMut<'_>> {
         let running = self
             .transitions
             .values_mut()
             .find(|running| running.effect_id == id)?;
         let effect_end = running.Playback().effect_end;
-        Some(operation(CSSPlaybackMut {
+        Some(CSSPlaybackMut {
             start_time: &mut running.start_time,
             hold_time: &mut running.hold_time,
             object: &mut running.object,
             css_play_state: CSSPlayState::Running,
             effect_end,
-        }))
+        })
     }
 
     /// Animation::cancel from script on the CSSTransition `id`
@@ -557,7 +532,7 @@ impl CSSTransitions {
     /// CSSAnimations::transitions_ (its effect leaves the cascade) with its
     /// transitioncancel event, its finished promise rejects and the cancel
     /// event queues. Returns whether the transition existed.
-    pub(crate) fn CancelFromScript(
+    fn CancelFromScript(
         &mut self,
         id: u64,
         now: f64,
@@ -579,15 +554,25 @@ impl CSSTransitions {
         let (node_id, property) = key;
         let local_time = running.LocalTime(now);
         let pending = running.Playback().Pending();
-        running.object.Cancel(script, running.effect_id, pending, timeline_time);
-        running.OnEventCondition(node_id, &property, Phase::None, local_time, &mut output.events);
+        running
+            .object
+            .Cancel(script, running.effect_id, pending, timeline_time);
+        running.OnEventCondition(
+            node_id,
+            &property,
+            Phase::None,
+            local_time,
+            &mut output.events,
+        );
         if !running.last_sample.is_empty() {
-            output.document.push(DocumentMutation::ApplyStyleBatch(vec![AnimationStyleSample {
-                node_id,
-                effect_id: running.effect_id,
-                cascade_origin: AnimationCascadeOrigin::Transition,
-                declarations: Vec::new(),
-            }]));
+            output.document.push(DocumentMutation::ApplyStyleBatch(vec![
+                AnimationStyleSample {
+                    node_id,
+                    effect_id: running.effect_id,
+                    cascade_origin: AnimationCascadeOrigin::Transition,
+                    declarations: Vec::new(),
+                },
+            ]));
         }
         true
     }
@@ -600,7 +585,7 @@ impl CSSTransitions {
     /// css_animations.cc:3064-3073), so a style change to the value it
     /// ended at starts nothing. Returns whether a transition still needs
     /// animation frames.
-    pub(crate) fn Sample(
+    fn Sample(
         &mut self,
         now: f64,
         script: &mut ScriptAnimationSlot,
