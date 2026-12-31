@@ -403,6 +403,13 @@ the full table again after a group of related cuts, before switching to a
 different branch, and at handoff. Show it immediately when requested.
 Keep stable row names and include unchanged siblings and open dependencies.
 
+**Show the directory design with every full table.** Include the
+[preferred layout](#prefer-short-names-and-flat-rust-packages), the current
+on-disk layout and the target design side by side. Use actual Cargo names,
+directories and Rust filenames for the branch being changed. Mark completed
+moves, pending moves and any deliberate exceptions. A working injection
+path alone gives no evidence that a package or file moved.
+
 Use one row per responsibility, indented by ownership. Track runtime
 injection, package ownership and real execution independently. Give each
 yellow or red cell a concrete next check. Reopen a green cell if a bypass
