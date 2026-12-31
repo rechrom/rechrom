@@ -462,8 +462,9 @@ mod tests {
                 document.getElementById('template').innerHTML = '<span>template replacement</span>';\
                 if (document.getElementById('template').content.firstChild.textContent !== 'template replacement') throw new Error('template contents lost');\
                 document.write('<span id=written></span>');\
+                const inlineScript = document.currentScript;\
                 Promise.resolve().then(() => {\
-                    if (document.currentScript !== null) throw new Error('currentScript leaked into microtask');\
+                    if (document.currentScript !== inlineScript) throw new Error('currentScript changed during checkpoint');\
                     field.setAttribute('data-job', 'done');\
                     document.write('<span id=job-written></span>');\
                 });\
@@ -494,6 +495,7 @@ mod tests {
                     &mut |error| errors.push(error.clone()),
                 );
                 assert_eq!(result.Succeeded(), scripts != 1, "{:?}", result.exception);
+                assert_eq!(tasks.bindings.borrow().CurrentScriptId(), 0);
                 scripts += 1;
                 parser.ResumeAfterScript();
             }

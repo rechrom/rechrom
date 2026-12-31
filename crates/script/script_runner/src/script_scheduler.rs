@@ -2610,7 +2610,12 @@ mod tests {
 
     #[test]
     fn external_classic_order_base_styles_and_failure_recovery() {
-        let document = Rc::new(RefCell::new(DOM::new()));
+        // A frame commits its URL on the Document before parsing. The base
+        // element resolves against that URL, separately from the referrer.
+        let url = "https://page.test/original/page.html";
+        let mut owner = DOM::new();
+        owner.GetDocumentMut().SetDocumentURL(url.into());
+        let document = Rc::new(RefCell::new(owner));
         let emit_document = document.clone();
         let bindings = Rc::new(RefCell::new(DOMJavaScriptBindings::new(
             document.clone(),
@@ -2629,10 +2634,16 @@ mod tests {
             document.clone(),
             bindings,
             loader,
-            "https://page.test/original/page.html".into(),
+            url.into(),
         );
+        // The script's checkpoint runs before PopCurrentScript
+        // (v8_script_runner.cc:497-509, pending_script.cc:299-316).
         let source = r#"<html><head><base href='/assets/'><link rel=stylesheet href=style.css><style>p{color:red}</style>
-          <script>var log=['inline'];document.write('<i id=written>你好</i>');Promise.resolve().then(()=>{if(document.currentScript!==null)throw Error('microtask currentScript');log.push('microtask')})</script>
+          <script>var log=['inline'];const inlineScript=document.currentScript;
+          document.write('<i id=written>你好</i>');Promise.resolve().then(()=>{
+            if(!inlineScript || document.currentScript!==inlineScript)throw Error('microtask currentScript');
+            log.push('microtask')
+          })</script>
           <script async src=async.js></script><script src=blocking.js>throw Error('inline fallback')</script>
           <script defer src=defer.js></script><script src=missing.js></script><script type=application/json>{bad json}</script>
           </head><body><div id=later></div><script defer>log.push('inline-defer');throw Error('intentional script exception')</script><script>log.push('after-error')</script></body></html>"#;
@@ -2645,7 +2656,8 @@ mod tests {
             .message
             .contains("intentional script exception"));
         assert_eq!(client.failed.len(), 1);
-        assert_eq!(client.failed[0].0, "https://page.test/original/page.html");
+        assert_eq!(client.failed[0].0, "https://page.test/assets/missing.js");
+        assert!(requests.borrow().iter().any(|request| request.url == client.failed[0].0));
         assert_eq!(
             client.styles,
             vec![
@@ -2659,12 +2671,12 @@ mod tests {
             "https://page.test/assets/style.css"
         );
         for request in requests.borrow().iter() {
-            assert_eq!(request.referrer, "https://page.test/original/page.html");
+            assert_eq!(request.referrer, url);
         }
         assert!(client
             .executed
             .contains(&"https://cdn.test/blocking-final.js".into()));
-        let result=runtime.Evaluate(&realm,"if(JSON.stringify(log)!==JSON.stringify(['inline','microtask','async','blocking','inline-defer','after-error','defer']))throw Error(JSON.stringify(log)); if(document.getElementById('written').className!=='from-external'||document.getElementById('written').textContent!=='你好')throw Error('written DOM');true","verify.js");
+        let result=runtime.Evaluate(&realm,"if(document.currentScript!==null)throw Error('currentScript after execution'); if(JSON.stringify(log)!==JSON.stringify(['inline','microtask','async','blocking','inline-defer','after-error','defer']))throw Error(JSON.stringify(log)); if(document.getElementById('written').className!=='from-external'||document.getElementById('written').textContent!=='你好')throw Error('written DOM');true","verify.js");
         assert!(result.Succeeded(), "{:?}", result.exception);
         let owner = document.borrow();
         let sheets = owner.GetDocument().StyleSheets(None);

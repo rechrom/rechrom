@@ -245,19 +245,19 @@ fn stale_dynamic_registration_cannot_execute_a_parser_script_twice() {
             let id = {
                 let owner = dynamic.document.borrow();
                 let document = owner.GetDocument();
-                (0..document.NodeCount())
-                    .find_map(|index| {
+                let index = (0..document.NodeCount())
+                    .find(|&index| {
                         document
                             .Node(index)
                             .FindAttribute("id")
-                            .filter(|attribute| attribute.value == "parser")
-                            .map(|_| document.Node(index).Id())
+                            .is_some_and(|attribute| attribute.value == "parser")
                     })
-                    .unwrap()
+                    .unwrap();
+                // A mutation may have prepared this entry during the parser's load
+                // wait. Its host task survives after parser execution has claimed it.
+                dynamic.StartScriptLoad(document, index, "pending.js").unwrap();
+                document.Node(index).Id()
             };
-            // A mutation may have prepared this entry during the parser's load
-            // wait. Its host task survives after parser execution has claimed it.
-            dynamic.StartScriptLoad(id, "pending.js").unwrap();
             dynamic.registrations.borrow_mut().push_back(id);
             dynamic.EnqueuePreparedTasks(window, client.clone());
             for _ in 0..4 {
