@@ -58,6 +58,7 @@ pub mod options_collection;
 pub mod other_elements;
 pub mod popover_target_attributes;
 pub mod text_and_options_members;
+pub mod text_track;
 pub mod select_element;
 pub mod simple_elements;
 pub mod text_control_selection;

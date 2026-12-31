@@ -433,10 +433,8 @@ impl DOMJavaScriptBindings {
         if interface == "DOMTokenList" {
             return self.IsTokenList(receiver);
         }
-        // A media element's TextTrackList (webapi_html text_track_list.idl,
-        // `text_tracks`).
-        if interface == "TextTrackList" {
-            return self.IsTextTrackList(receiver);
+        if matches!(interface, "TextTrackList" | "TextTrack" | "TextTrackCueList") {
+            return self.TrackInterface(receiver) == Some(interface);
         }
         if interface == "ValidityState" {
             return self.IsValidityState(receiver);
@@ -630,11 +628,9 @@ impl DOMJavaScriptBindings {
             // HTMLOutputElement::htmlFor: a plain DOMTokenList over `for`
             // (html_output_element.cc:44).
             ("HTMLOutputElement", "htmlFor") => Some(self.TokenListFor(receiver, "for")),
-            // HTMLMediaElement::textTracks ([SameObject], `text_tracks`) and
-            // the empty TextTrackList's length (text_track_list.cc length:
-            // no TextTrack exists).
-            ("HTMLMediaElement", "textTracks") if crate::modules::HTMLMedia::AVAILABLE => Some(self.TextTracksOf(receiver)),
-            ("TextTrackList", "length") if crate::modules::HTMLMedia::AVAILABLE => Some(Self::value(HostValue::Number(0.0))),
+            ("HTMLMediaElement", "textTracks") | ("HTMLTrackElement", "track")
+            | ("TextTrackList" | "TextTrack" | "TextTrackCueList", _)
+                if crate::modules::HTMLMedia::AVAILABLE => self.TrackAttribute(receiver, interface, member),
             // HTMLSelectElement::length (html_select_element.cc): the
             // number of the select's option list items (its setter is
             // `options_collection::SetLength` through
@@ -716,6 +712,9 @@ impl DOMJavaScriptBindings {
     ) -> HostResult {
         if !self.ImplementsDOMInterface(receiver, interface) {
             return Self::type_error("Illegal invocation");
+        }
+        if crate::modules::HTMLMedia::AVAILABLE && interface == "TextTrack" && member == "mode" {
+            return self.SetTrackMode(receiver, rest).unwrap_or_else(Self::unhandled);
         }
         // An Attr's Node setters (nodeValue / textContent set its value).
         if interface == "Node" {

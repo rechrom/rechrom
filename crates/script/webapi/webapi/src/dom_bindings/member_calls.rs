@@ -144,10 +144,10 @@ impl DOMJavaScriptBindings {
         if member == "attachInternals" {
             return self.AttachInternals(receiver);
         }
-        // TextTrackList::getTrackById (text_track_list.cc): no TextTrack
-        // exists, so no id matches (`text_tracks`).
-        if member == "getTrackById" && self.IsTextTrackList(receiver) {
-            return Self::value(HostValue::Null(JavaScriptNull));
+        if crate::modules::HTMLMedia::AVAILABLE && matches!(member, "getTrackById" | "getCueById") {
+            if let Some(result) = self.TrackById(receiver, member, arguments) {
+                return result;
+            }
         }
         // HTMLInputElement.showPicker (a host member of the generated
         // HTMLInputElement, `webapi_html::input_element::ShowPicker`) with

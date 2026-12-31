@@ -1567,7 +1567,9 @@ Scroll admission uses the same updater's `HasScrolledEnough` decision.
 The walk owns the Layout leases, property store and visit order. It lends
 the updater a `FragmentCullRects` to write the two layer rectangles and
 restores the saved pair after special paint. It resets all three instances
-before dropping the old document.
+before dropping the old document. Between walks Paint supplies scroll and
+sticky values through [`UpdateScrollTranslations`](../paint/prepaint/README.md#update-properties-between-walks).
+PrePaint validates them and updates the existing nodes in place.
 Isolated SVG image documents have their own assembly.
 
 ### Frame submission

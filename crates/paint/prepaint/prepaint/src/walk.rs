@@ -495,8 +495,6 @@ impl PrePaintTreeWalk {
     }
 
     pub fn Stats(&self) -> &PrePaintUpdateStats { &self.document.stats }
-    pub fn PropertyNodes(&self) -> &PaintPropertyNodeStore { &self.document.property_node_store }
-    pub fn PropertyNodesMut(&mut self) -> &mut PaintPropertyNodeStore { &mut self.document.property_node_store }
     pub fn NextPropertyId(&self) -> u64 { self.document.next_property_id }
 }
 
@@ -4257,7 +4255,7 @@ impl PrePaintTreeWalk {
     /// ScrollTranslation updated in place) is not such a change: the stored
     /// cull rects are in the scroll contents space and CullRectUpdater's
     /// expanded window covers the scroll (HasScrolledEnough).
-    pub fn PropertyValuesChangedOutsideWalk(&mut self) {
+    pub(crate) fn PropertyValuesChangedOutsideWalk(&mut self) {
         self.document.properties_changed_outside_walk = true;
     }
 
@@ -4972,12 +4970,6 @@ impl PrePaintTreeWalk {
         }
         trace.set("admitted", 1.0);
         Some(update)
-    }
-
-    /// Objects whose full invalidation remains delayed after this PrePaint
-    /// pass. The walk has already re-armed them on their LayoutObjects.
-    pub fn PendingDelayedPaintInvalidations(&self) -> &HashSet<u64> {
-        self.paint_invalidator.PendingDelayedPaintInvalidations()
     }
 
     /// Record that Paint recorded an artifact from the current PrePaint

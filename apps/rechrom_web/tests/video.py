@@ -36,7 +36,18 @@ video.play().catch(fail);
 </script>"""
 
 
-START = """async ([html, bytes]) => {
+START = """async ([html, bytes, partial]) => {
+    let movie = Uint8Array.from(bytes);
+    if (partial) {
+        // Keep the MP4 valid while putting the tail probe beyond read-ahead.
+        const padding = 4 * 1024 * 1024;
+        const padded = new Uint8Array(movie.length + padding);
+        padded.set(movie);
+        new DataView(padded.buffer).setUint32(movie.length, padding);
+        padded.set(new TextEncoder().encode('free'), movie.length + 4);
+        movie = padded;
+    }
+    window.ranges = [];
     const {createBrowser} = await import('/rechrom.js');
     const canvas = document.body.appendChild(document.createElement('canvas'));
     canvas.style.cssText = 'width:750px;height:520px';
@@ -44,11 +55,23 @@ START = """async ([html, bytes]) => {
     window.app = await createBrowser({
         canvas, url: location.origin + '/player',
         onError: error => window.failure = String(error),
-        transport: {async start({url}) {
+        transport: {async start({url, headers}) {
             const {pathname, search} = new URL(url);
             if (pathname === '/player') return new Response(html, {headers:{'Content-Type':'text/html'}});
-            if (pathname === '/movie.mp4') return new Response(Uint8Array.from(bytes),
-                {headers:{'Content-Type':'video/mp4', 'Content-Length':String(bytes.length)}});
+            if (pathname === '/movie.mp4') {
+                if (!partial) return new Response(movie,
+                    {headers:{'Content-Type':'video/mp4', 'Content-Length':String(movie.length)}});
+                // A bounded first response, then an overlapping 206. The
+                // demuxer must be able to reach the end without restarting.
+                const range = new Headers(headers).get('Range');
+                if (window.ranges.includes(range)) window.failure = 'repeated range ' + range;
+                window.ranges.push(range);
+                const end = range === 'bytes=0-' ? 128 * 1024 : movie.length;
+                return new Response(movie.slice(0, end), {status:206, headers:{
+                    'Content-Range':'bytes 0-' + (end - 1) + '/' + movie.length,
+                    'Content-Type':'video/mp4'
+                }});
+            }
             if (pathname === '/failure') window.failure = decodeURIComponent(search);
             if (pathname === '/red' || pathname === '/blue') {
                 await new Promise(resolve => { window.resume = resolve; window.stage = pathname; });
@@ -60,9 +83,9 @@ START = """async ([html, bytes]) => {
 }"""
 
 
-def check(page, base, movie):
+def check(page, base, movie, partial=False):
     page.goto(base)
-    page.evaluate(START, [GUEST, list(movie)])
+    page.evaluate(START, [GUEST, list(movie), partial])
     for stage, channel in (("/red", 0), ("/blue", 2), ("/ended", 2)):
         page.wait_for_function("""([stage, channel]) => window.failure ||
             (window.stage === stage && pixel()[channel] > 200 && pixel()[2 - channel] < 40)""",
@@ -70,6 +93,8 @@ def check(page, base, movie):
         assert not page.evaluate("window.failure"), page.evaluate("window.failure")
         if stage != "/ended":
             page.evaluate("resume()")
+    if partial:
+        assert page.evaluate("window.ranges.length > 1")
     page.evaluate("app.dispose()")
 
 
@@ -86,8 +111,9 @@ def main():
         with serve(SDK) as base, sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM"))
             check(browser.new_page(), base, path.read_bytes())
+            check(browser.new_page(), base, path.read_bytes(), partial=True)
             browser.close()
-    print("Verified H.264 playback, pause, seek, rendered pixels and end of stream.")
+    print("Verified H.264 playback, overlapping ranges, pause, seek, rendered pixels and end of stream.")
 
 
 if __name__ == "__main__":

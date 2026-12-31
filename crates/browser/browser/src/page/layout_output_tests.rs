@@ -1248,6 +1248,7 @@ fn snapshot_keeps_selected_layout_and_painters_across_documents() {
         }
 
         let context = crate::BrowserContext::with_script_provider(None);
+        pre_paint::verify_independent_replacements(&context);
         let frames = Rc::new(Cell::new(0));
         let mut layout = layout::LayoutRegistry {
             paint: Some(Arc::new(layout::registry::LayoutPaintEngine::default())),
@@ -1270,7 +1271,7 @@ fn snapshot_keeps_selected_layout_and_painters_across_documents() {
         let roots = Rc::new(Cell::new(0));
         let paint = paint::PaintEngine::new(
             Default::default(),
-            Box::new(pre_paint::assemble(&probes)),
+            Box::new(pre_paint::assemble(probes.each_ref().map(Some))),
             Box::new(CountingLayerPainter(roots.clone())),
             painters,
         );
