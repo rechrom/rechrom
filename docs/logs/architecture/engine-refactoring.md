@@ -6,6 +6,12 @@ coordinate its children and accepts their instances through interfaces.
 Apply the same design inside a child when it has independent choices of
 its own. Stop at a cohesive concrete algorithm.
 
+**Design each crate like a small, polished JavaScript package.** A reader
+should be able to tell what it owns from the directory tree, discover its
+public API in `lib.rs` and find a responsibility by its filename. Apply
+this [package design standard](#prefer-short-names-and-flat-rust-packages)
+when drawing the engine tree and when reviewing the finished change.
+
 At `675f8f86`, Rechrom can replace a single quad walk, the entire render
 pass calculation, or the draw engine that uses it. The compositor base
 still assembles a host and starts scheduling. Its isolated Wasm probe
@@ -161,17 +167,48 @@ at the lowest common dependency of their consumers.
 
 ### Prefer short names and flat Rust packages
 
+**Give every package the clarity of a standalone open-source library.**
+Name directories after domains, packages after recognizable concepts
+and files after the responsibilities they contain. Express hierarchy
+through directories and composition. Read the whole path and drop words
+that only repeat the surrounding context.
+
+The example below shows a proposed frame package in both languages.
+See the [Loader package map](../../../crates/loader/README.md#packages)
+for the current layout.
+
+```text
+JavaScript                 Rust
+loader/frame/              loader/frame/
+├── package.json           ├── Cargo.toml
+├── index.js               └── src/
+├── navigation.js              ├── lib.rs
+└── attachment.js              ├── navigation.rs
+                               └── attachment.rs
+```
+
+Treat `lib.rs` like `index.js`. Show the public API and how the pieces
+fit together. In this example, `lib.rs` exports `FrameAttachmentEngine`
+from `attachment.rs` and `ChildFrameNavigation` from `navigation.rs`.
+The type names stay precise at the call site. The filenames stay short
+inside `frame/`.
+
+**Avoid repeating the family name or adding `_base` by default.**
+When clients need contracts without the default implementation, keep
+that dependency boundary and name the package for what it provides.
+For example, `frame_contracts` could publish `IFrameLoaderEngine` and
+`IFrameAttachmentEngine` independently of `frame`.
+
 Use lowercase `snake_case` for directory names, Cargo package names,
 Rust module names and `.rs` file stems. Separate words with underscores.
 Match the package directory to its Cargo name. Keep Rust types in
 `UpperCamelCase`.
 
 Prefer a **single word** for a Rust filename when the package or directory
-already makes its meaning clear. For example, `loader_frame/src/navigation.rs`
-reads well in context. This is a preference. Use a descriptive compound
-such as `frame_attachment_engine.rs` when shortening it would obscure the
-owner or make two modules hard to tell apart. Keep the words lowercase
-and join them with underscores.
+already makes its meaning clear. This is a preference. Keep a descriptive
+compound when it distinguishes siblings. For example, `entity_search.rs`
+and `entity_table.rs` tell readers where to look for the lookup algorithm
+and where to find its data.
 
 Prefer one crate root (`src/lib.rs` for a library or `src/main.rs` for a
 binary) and a few sibling `.rs` files directly in `src/`. Keep the engine
