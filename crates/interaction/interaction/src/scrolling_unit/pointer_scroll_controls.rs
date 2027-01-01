@@ -135,14 +135,11 @@ impl FrameScrollbarServices {
         let input = scrollbar
             .InputScrollState()
             .expect("connected source scrollbar");
-        let animators = self.units.upgrade().and_then(|units| {
-            units
-                .scrolling
-                .native_scroll
-                .borrow()
-                .as_ref()
-                .map(|owners| owners.Animators().clone())
-        });
+        let animators = self
+            .units
+            .upgrade()
+            .and_then(|units| units.scrolling.Input())
+            .map(|input| input.Animators().clone());
         let target = animators
             .and_then(|animators| animators.Get(input.area_identity))
             .and_then(|animator| animator.Snapshot().desired_target_offset)

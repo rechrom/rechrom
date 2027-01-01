@@ -120,7 +120,10 @@ pub trait IEventHandlingEngine: 'static {
 }
 
 fn AttachWidget(ctx: AttachedFrame<'_>) -> Option<HandlerRegistration> {
-    ctx.frame.BindPointerInput();
+    ctx.frame
+        .units
+        .scrolling
+        .BindWidget(Rc::downgrade(&ctx.frame.units));
     Some(HandlerRegistration::new(
         crate::event_handling_unit::AttachEventHandler(
             ctx.frame,
@@ -231,12 +234,7 @@ impl IEventHandlingEngine for EventHandlingEngine {
         if matches!(
             input,
             InputEvent::Touch(_) | InputEvent::Pointer(_) | InputEvent::Gesture(_)
-        ) && frame
-            .units
-            .event_handling
-            .pointer_binding
-            .borrow()
-            .is_none()
+        ) && frame.units.scrolling.Controls().is_none()
         {
             return Err(InteractionError::SourceInput(
                 "native pointer geometry is not bound".into(),

@@ -297,7 +297,7 @@ impl<'scope> BindingRegistry<'scope> {
             .input
             .is_some()
             .then(|| owners.pointer_frame.EnterHandlingInputEvent());
-        let pointer_binding = stage.units.event_handling.pointer_binding.borrow().clone().ok_or_else(|| {
+        let controls = stage.units.scrolling.Controls().ok_or_else(|| {
             InteractionError::SourceInput("EventHandler scroll controls are not bound".into())
         })?;
         // The frame's LocalFrameView (hit testing, lifecycle facts,
@@ -305,11 +305,8 @@ impl<'scope> BindingRegistry<'scope> {
         let frame_host = stage.units.frame_host.borrow().clone().ok_or_else(|| {
             InteractionError::SourceInput("EventHandler resident geometry is not bound".into())
         })?;
-        let scroll = stage.units.scrolling.native_scroll.borrow().clone().ok_or_else(|| {
-            InteractionError::SourceInput("EventHandler ScrollManager is not bound".into())
-        })?;
-        let routing = stage.units.scrolling.native_wheel.borrow().clone().ok_or_else(|| {
-            InteractionError::SourceInput("EventHandler MouseWheelEventManager is not bound".into())
+        let scroll = stage.units.scrolling.Input().ok_or_else(|| {
+            InteractionError::SourceInput("EventHandler scroll input is not bound".into())
         })?;
         // The frame's EventHandler identity and timers were constructed once
         // with its EventHandlingUnit entry; this binding only lends them.
@@ -332,7 +329,7 @@ impl<'scope> BindingRegistry<'scope> {
             frame_identity: identity.clone(),
             timers,
             scroll_manager: scroll.ScrollManager(),
-            scroll_routing: routing,
+            scroll_routing: scroll.Routing().clone(),
             managers,
         });
         // The frame's LocalFrame, constructed once over these owners. Blink's
@@ -344,7 +341,7 @@ impl<'scope> BindingRegistry<'scope> {
             targets: dispatcher.KeyboardTargets(),
             hit: PageEventHandlerHitTest {
                 geometry: stage.units.EventHandlerGeometry(frame_host),
-                controls: pointer_binding.controls.clone(),
+                controls: controls.clone(),
             },
             handler: handler.clone(),
             event_handler_registry: source.event_handler_registry.clone(),
@@ -355,7 +352,7 @@ impl<'scope> BindingRegistry<'scope> {
         // Node::DefaultEventHandler reaches this frame's EventHandler with
         // this input's turn (node.cc:3406-3437).
         let event_handler_turn: Weak<dyn EventHandlerTurn<'scope> + 'scope> = self.self_.clone();
-        dispatcher.SetEventHandlerTurn(event_handler_turn);
+        dispatcher.SetEventHandlerTurn(event_handler_turn, scroll);
         let bound = Rc::new(BoundFrame {
             frame,
             handler,
@@ -445,8 +442,7 @@ impl BindingRegistry<'_> {
         let Some(source) = self.Source(identity) else {
             return false;
         };
-        let scrolling = &source.interaction.units.scrolling;
-        scrolling.native_scroll.borrow().is_some() && scrolling.native_wheel.borrow().is_some()
+        source.interaction.units.scrolling.Input().is_some()
     }
     /// The frame's retained source handle, the root's or another frame's of
     /// the same Page.

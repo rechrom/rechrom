@@ -101,7 +101,10 @@ pub(crate) fn DispatchWheel(
     let input_result = match widget.RootConversionView() {
         Ok(view) => {
             let event = TransformWebMouseWheelEvent(Some(&view), event);
-            turn.Handle(&source, &domain, &event)?
+            let input = source.interaction.units.scrolling.Input().ok_or_else(|| {
+                InteractionError::SourceInput("MouseWheelEventManager is not bound".into())
+            })?;
+            turn.Handle(&source, &domain, input.Routing(), &event)?
         }
         Err(InteractionError::DetachedFrame) => WebInputEventResult::kNotHandled,
         Err(error) => return Err(error),
@@ -132,20 +135,12 @@ impl WheelTurn<'_, '_> {
         &self,
         source: &PageEventHandlerSource,
         domain: &PageEventHandlerFrameDomain,
+        routing: &Rc<EventHandlerScrollRouting>,
         event: &WebMouseWheelEvent,
     ) -> Result<WebInputEventResult, InteractionError> {
         let stage = source
             .interaction
             .WithOptionalScopedListeners(self.frame.listeners.borrow().clone());
-        let routing = stage
-            .units
-            .scrolling
-            .native_wheel
-            .borrow()
-            .clone()
-            .ok_or_else(|| {
-                InteractionError::SourceInput("MouseWheelEventManager is not bound".into())
-            })?;
         let _handling = stage
             .units
             .event_handling
@@ -161,9 +156,9 @@ impl WheelTurn<'_, '_> {
         frame::Handle(
             self.engine,
             &dispatcher,
-            &routing,
+            routing,
             event,
-            &|target, event| self.Subframe(&source.document, domain, &routing, target, event),
+            &|target, event| self.Subframe(&source.document, domain, routing, target, event),
         )
     }
 
@@ -189,17 +184,14 @@ impl WheelTurn<'_, '_> {
         let Some(child) = domain.SourceOf(&identity) else {
             return Some(unhandled);
         };
-        let scrolling = &child.interaction.units.scrolling;
-        if scrolling.native_scroll.borrow().is_none() {
-            return Some(unhandled);
-        }
-        let Some(routing) = scrolling.native_wheel.borrow().clone() else {
+        let Some(input) = child.interaction.units.scrolling.Input() else {
             return Some(unhandled);
         };
-        parent.LatchWheelChild(&routing);
+        // Latch and dispatch through the very same child generation.
+        parent.LatchWheelChild(input.Routing());
         let result = child
             .Domain()
-            .and_then(|domain| self.Handle(&child, &domain, event));
+            .and_then(|domain| self.Handle(&child, &domain, input.Routing(), event));
         Some(result.unwrap_or_else(|error| {
             self.error.set(self.error.take().or(Some(error)));
             unhandled

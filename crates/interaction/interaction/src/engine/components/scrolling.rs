@@ -3,11 +3,19 @@ use crate::embedder::{scroll::ScrollSourceType, InteractionTimeTicks};
 use crate::mutation::ScrollbarTimerTask;
 pub use interaction_scrolling::core::scroll::programmatic_scroll_animator::ScrollAnimationCompletion;
 
+pub use interaction_scrolling::core::frame::local_frame_scroll::{
+    FrameScrollInput, IFrameScrollInput,
+};
+
 // Kept: the embedder can install independent scroll owners and animation ticks.
 pub trait IScrollingEngine: 'static {
     fn StopAutoscroll(&self, _ctx: &FocusContext<'_>, _release: &dyn Fn(u64)) {}
     fn ElementRemoved(&self, _ctx: &ObservedDocument<'_>, _node: usize) {}
-    fn Attach(&self, _ctx: AttachedFrame<'_>) {}
+    /// Return the input source for this document. A programmatic-only
+    /// engine does not have to provide native widget input.
+    fn Attach(&self, _ctx: AttachedFrame<'_>) -> Option<Rc<dyn IFrameScrollInput>> {
+        None
+    }
     fn Detach(&self, _id: InteractionFrameId) {}
     fn EnsureScrollOwners(&self, _page: &crate::InteractionEngine) {}
     fn SetProgrammaticScrollOffset(
@@ -52,21 +60,21 @@ impl IScrollingEngine for ScrollingEngine {
         }
     }
     fn ElementRemoved(&self, ctx: &ObservedDocument<'_>, node: usize) {
-        let wheel = ctx.units.scrolling.native_wheel.borrow().clone();
-        if let Some(wheel) = wheel {
+        if let Some(input) = ctx.units.scrolling.Input() {
             let target = ctx.targets.Target(ctx.document.NodeHandle(node));
-            wheel.WheelElementRemoved(Some(&target));
+            input.Routing().WheelElementRemoved(Some(&target));
         }
     }
-    fn Attach(&self, ctx: AttachedFrame<'_>) {
-        self.0.InstallFrame(
+    fn Attach(&self, ctx: AttachedFrame<'_>) -> Option<Rc<dyn IFrameScrollInput>> {
+        Some(self.0.InstallFrame(
+            Rc::downgrade(&ctx.frame.units),
             interaction_scrolling::core::frame::local_frame_scroll::FrameScrollDoors {
                 frame: ctx.id,
                 host: ctx.services.host.clone(),
                 scheduler: ctx.services.scheduler.clone(),
             },
             ctx.document.borrow().GetDocument().RootHandle(),
-        );
+        ))
     }
     fn Detach(&self, id: InteractionFrameId) {
         self.0.DetachFrame(id);

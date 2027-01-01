@@ -590,12 +590,9 @@ impl LocalFrameView for PageLocalFrameView<'_, '_> {
         self.bound
             .dispatcher
             .units
-            .event_handling
-            .pointer_binding
-            .borrow()
-            .as_ref()
+            .scrolling
+            .Controls()
             .expect("the input's turn binds the frame's scroll controls")
-            .controls
             .clone()
     }
     fn AutoscrollLayoutForNode(
