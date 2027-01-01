@@ -731,8 +731,13 @@ impl FontDescription {
     pub fn SetGenericFamily(&mut self, value: GenericFamilyType) {
         self.fields_.set(8, 3, value as u64);
     }
+    // Blink platform/fonts/font_description.h:254-259. The fixed default
+    // size applies only to the single, unquoted generic family.
     pub fn IsMonospace(&self) -> bool {
-        self.GenericFamily() == GenericFamilyType::kMonospaceFamily
+        let family = self.Family();
+        family.FamilyName() == "monospace"
+            && family.FamilyIsGeneric()
+            && family.Next().is_null()
     }
     // cpp: font_description.h SetTextRendering also updates typesetting features.
     pub fn SetTextRendering(&mut self, value: TextRenderingMode) {
@@ -821,7 +826,8 @@ mod core_font_input_tests {
         d.SetIsAbsoluteSize(true);
         d.SetFontSmoothing(FontSmoothingMode::kAntialiased);
         assert_eq!(d.KeywordSize(), 8);
-        assert!(d.IsMonospace() && d.IsAbsoluteSize());
+        assert_eq!(d.GenericFamily(), GenericFamilyType::kMonospaceFamily);
+        assert!(d.IsAbsoluteSize());
         assert_eq!(d.FontSmoothing(), FontSmoothingMode::kAntialiased);
         assert_eq!(d.GetVariantLigatures(), original.GetVariantLigatures());
         assert!(d != original);

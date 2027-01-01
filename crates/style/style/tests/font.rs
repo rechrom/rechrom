@@ -329,6 +329,7 @@ fn core_font_and_text_longhands_reach_computed_style_and_inherit() {
     );
     assert_eq!(pd.Family().ToString(), "Example, serif, monospace");
     assert_eq!(pd.GenericFamily(), GenericFamilyType::kMonospaceFamily);
+    assert!(!pd.IsMonospace());
     assert_eq!(cd.GenericFamily(), pd.GenericFamily());
     assert_eq!(pd.SpecifiedSize(), 18.0);
     assert_eq!(pd.KeywordSize(), 5);
@@ -369,10 +370,20 @@ fn core_font_and_text_longhands_reach_computed_style_and_inherit() {
 fn font_size_keywords_use_chromium_table_and_preserve_absolute_metadata() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner = html_parser::html_parser::ParseHTML(
-        r#"<div id=xs style="font-size:x-small"></div><div id=xxl style="font-size:xx-large"></div><div id=xxxl style="font-size:-webkit-xxx-large"></div><div id=p style="font-size:20px;font-style:italic"><div id=c style="font-size:smaller;font-style:inherit;font-weight:lighter"></div><div id=r style="font-size:2em"></div></div>"#,
+        r#"<div id=mono style="font-family:monospace;font-size:large"></div>
+            <div id=quoted style="font-family:'monospace';font-size:large"></div>
+            <div id=list style="font-family:monospace,serif;font-size:large"></div>
+            <div id=xs style="font-size:x-small"></div><div id=xxl style="font-size:xx-large"></div><div id=xxxl style="font-size:-webkit-xxx-large"></div><div id=p style="font-size:20px;font-style:italic"><div id=c style="font-size:smaller;font-style:inherit;font-weight:lighter"></div><div id=r style="font-size:2em"></div></div>"#,
     );
     update(&mut owner);
-    for (name, size, keyword) in [("xs", 10.0, 2), ("xxl", 32.0, 7), ("xxxl", 48.0, 8)] {
+    for (name, size, keyword) in [
+        ("xs", 10.0, 2),
+        ("xxl", 32.0, 7),
+        ("xxxl", 48.0, 8),
+        ("mono", 16.0, 5),
+        ("quoted", 18.0, 5),
+        ("list", 18.0, 5),
+    ] {
         let d = computed_style(&owner, name).GetFontDescription();
         assert_eq!(d.SpecifiedSize(), size);
         assert_eq!(d.KeywordSize(), keyword);
