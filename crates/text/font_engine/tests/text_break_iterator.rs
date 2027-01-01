@@ -178,6 +178,20 @@ fn BreakAllLatin() {
     MatchLineBreaksOfType("abc", &[3], LineBreakType::kNormal);
 }
 
+// LazyLineBreakIterator::NextBreakablePosition (text_break_iterator.cc:277-281,311-337).
+// A width probe may restart just after the vowel sign in देवनागरी.
+#[test]
+fn BreakAllRestartAfterCombiningMark() {
+    for text in ["देवन", "a\u{0301}bc"] {
+        let iterator =
+            LazyLineBreakIterator::new(&Utf16(text), std::ptr::null(), LineBreakType::kBreakAll);
+        assert_eq!(iterator.NextBreakOpportunity(1), 2);
+        assert_eq!(iterator.NextBreakOpportunity(2), 3);
+        assert!(!iterator.IsBreakable(2));
+        assert_eq!(iterator.PreviousBreakOpportunity(2, 0), 0);
+    }
+}
+
 // cpp: LineBreakType::kKeepAll (ShouldKeepAfterKeepAll,
 // text_break_iterator.cc:177-188): `word-break: keep-all` keeps letter
 // sequences such as Korean words together; normal breaks between syllables.

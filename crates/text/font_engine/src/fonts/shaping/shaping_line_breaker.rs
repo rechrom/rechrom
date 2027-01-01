@@ -781,7 +781,4 @@ impl<'a> ShapingLineBreaker<'a> {
             line_end_result,
         )
     }
-
-    // The ShapeLine width-search and reshape loop remains untranslated.
-    // Neither C++ source file is counted complete yet.
 }

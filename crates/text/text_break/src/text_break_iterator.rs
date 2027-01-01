@@ -101,7 +101,7 @@ pub enum BreakSpaceType {
     kAfterEverySpace,
 }
 
-// cpp: third_party/blink/renderer/platform/text/text_break_iterator.cc:149-155
+// cpp: third_party/blink/renderer/platform/text/text_break_iterator.cc:116-123
 fn LineBreakProperty(code_point: u32) -> i32 {
     if code_point == u32::from(b'+') {
         return U_LB_ALPHABETIC;
@@ -109,7 +109,7 @@ fn LineBreakProperty(code_point: u32) -> i32 {
     unsafe { icu_api::u_getIntPropertyValue(code_point as i32, UCHAR_LINE_BREAK) }
 }
 
-// cpp: third_party/blink/renderer/platform/text/text_break_iterator.cc:157-175
+// cpp: third_party/blink/renderer/platform/text/text_break_iterator.cc:125-147
 fn ShouldBreakAfterBreakAll(
     previous: i32,
     current: i32,
@@ -129,6 +129,36 @@ fn ShouldBreakAfterBreakAll(
         return false;
     }
     true
+}
+
+// cpp: third_party/blink/renderer/platform/text/text_break_iterator.cc:277-281,311-337
+// A fresh search starts with the code point immediately before its
+// offset. Only marks traversed during this search inherit a base class.
+#[inline]
+fn BreakAllAt(
+    last_line_break: &mut Option<i32>,
+    previous: u32,
+    current: u32,
+    strictness: LineBreakStrictness,
+) -> bool {
+    let last = *last_line_break.get_or_insert_with(|| LineBreakProperty(previous));
+    if strictness == LineBreakStrictness::kLoose
+        && matches!(current, K_HYPHEN | K_EN_DASH)
+        && matches!(
+            last,
+            U_LB_NUMERIC | U_LB_ALPHABETIC | U_LB_COMPLEX_CONTEXT | U_LB_IDEOGRAPHIC
+        )
+    {
+        return true;
+    }
+    let class = LineBreakProperty(current);
+    if ShouldBreakAfterBreakAll(last, class, current, strictness) {
+        return true;
+    }
+    if class != U_LB_COMBINING_MARK {
+        *last_line_break = Some(class);
+    }
+    false
 }
 
 // cpp: third_party/blink/renderer/platform/text/text_break_iterator.cc:177-188
@@ -331,6 +361,7 @@ impl LazyLineBreakIterator {
             .string_
             .Span8()
             .expect("8-bit line-break text has Latin-1 storage");
+        let mut last_line_break = None;
         for i in pos..len {
             if i <= self.start_offset_ {
                 continue;
@@ -373,21 +404,7 @@ impl LazyLineBreakIterator {
             }
 
             if self.break_type_ == LineBreakType::kBreakAll {
-                let previous_class = LineBreakProperty(previous);
-                let current_class = LineBreakProperty(current);
-                if (self.strictness_ == LineBreakStrictness::kLoose
-                    && (current == K_HYPHEN || current == K_EN_DASH)
-                    && (previous_class == U_LB_NUMERIC
-                        || previous_class == U_LB_ALPHABETIC
-                        || previous_class == U_LB_COMPLEX_CONTEXT
-                        || previous_class == U_LB_IDEOGRAPHIC))
-                    || ShouldBreakAfterBreakAll(
-                        previous_class,
-                        current_class,
-                        current,
-                        self.strictness_,
-                    )
-                {
+                if BreakAllAt(&mut last_line_break, previous, current, self.strictness_) {
                     return i;
                 }
             } else if self.break_type_ == LineBreakType::kKeepAll
@@ -456,6 +473,7 @@ impl LazyLineBreakIterator {
         }
         let mut rule_boundaries = self.rule_boundaries_.borrow_mut();
         let units = self.string_.Span16().expect("non-null line-break text");
+        let mut last_line_break = None;
         for i in pos..=len {
             if i == len {
                 return len;
@@ -507,32 +525,7 @@ impl LazyLineBreakIterator {
             }
 
             if self.break_type_ == LineBreakType::kBreakAll {
-                let mut previous_class = LineBreakProperty(previous);
-                let mut scan = previous_begin;
-                while previous_class == U_LB_COMBINING_MARK && scan > self.start_offset_ {
-                    let mut earlier = 0;
-                    previous_class = LineBreakProperty(CodePointBefore(
-                        &self.string_,
-                        scan,
-                        self.start_offset_,
-                        &mut earlier,
-                    ));
-                    scan = earlier;
-                }
-                let current_class = LineBreakProperty(current);
-                if (self.strictness_ == LineBreakStrictness::kLoose
-                    && (current == K_HYPHEN || current == K_EN_DASH)
-                    && (previous_class == U_LB_NUMERIC
-                        || previous_class == U_LB_ALPHABETIC
-                        || previous_class == U_LB_COMPLEX_CONTEXT
-                        || previous_class == U_LB_IDEOGRAPHIC))
-                    || ShouldBreakAfterBreakAll(
-                        previous_class,
-                        current_class,
-                        current,
-                        self.strictness_,
-                    )
-                {
+                if BreakAllAt(&mut last_line_break, previous, current, self.strictness_) {
                     return i;
                 }
             } else if self.break_type_ == LineBreakType::kKeepAll {

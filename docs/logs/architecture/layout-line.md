@@ -331,11 +331,44 @@ near a break threshold matched. With the strike backend alone, 5,832 of
 446,400 pixels still differed on the threshold page. Applying the Linux
 text gamma and contrast defaults brought the difference to zero.
 
-All 48 min-content and max-content widths matched. One case still
+At `588789273` all 48 min-content and max-content widths matched. One case still
 produced eight lines where Chromium produced six. It used Hindi serif
 text `ABC देवनागरी` in a 12.15625 px min-content box with
 `word-break: break-all`. The difference concerns which breaks are
 permitted after a combining mark.
+
+## Resuming a break-all search
+
+The [line algorithm](../../../crates/layout/inline/line_layout/src/line_breaker.rs)
+selects the break policy for each item. Within a text item,
+[ShapingLineBreaker](../../../crates/text/font_engine/src/fonts/shaping/shaping_line_breaker.rs)
+uses the fitted width to propose a UTF-16 offset. Its backward probe and
+its forward overflow search can both start inside the same shaped run.
+See Blink `shaping_line_breaker.cc:389–416`.
+
+[LazyLineBreakIterator](../../../crates/text/text_break/src/text_break_iterator.rs)
+keeps the previous line-break class for one search, following
+[Blink's iterator](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/third_party/blink/renderer/platform/text/text_break_iterator.cc#L277-L337).
+The initial class comes from the code point just before the starting
+offset. During the scan, a combining mark leaves that class unchanged.
+Previously the UTF-16 path walked backwards past marks at each candidate.
+That also inherited a base class from before the search started.
+
+For example, in `देवन` a search starting at the vowel sign at offset 1
+can return 2. A new search starting at offset 2 sees the vowel sign as
+its initial context and returns 3. The [iterator regression](../../../crates/text/font_engine/tests/text_break_iterator.rs)
+checks both directions for Devanagari and Latin text. This state belongs
+to the individual query. Paragraph continuation and intrinsic width
+measurement use the same iterator API.
+
+On Linux dev, the 12.15625 px Hindi case above now produces six lines
+and a height of 120 px. All 48 intrinsic width cases matched Chromium in
+width, height and Range rectangles. A second comparison used eight
+Devanagari and Latin samples, eight width constraints and three wrapping
+rules. Of the 64 break-all cases, 33 matched before this change and all
+64 matched after it. All 128 normal and overflow-wrap anywhere controls
+continued to match. The 24 threshold cases also kept their line geometry
+and pixel match.
 
 ## Historical measurements at `af06d5f3a`
 
