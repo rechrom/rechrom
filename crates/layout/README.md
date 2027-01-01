@@ -1307,10 +1307,15 @@ A lane with one gap paints only the black rule.
 In a multi-column container or a printed page, the first Layout pass
 sizes the tracks and assigns the items once. The [Grid Lanes break
 token](grid_lanes_layout/src/fragmentation.rs) keeps that placement,
-the next position in each lane and the identities of interrupted items.
-On each continuation the algorithm copies the cursors and resumes child
+the next item in each occupied group of tracks and the identities of
+interrupted items. [LaneOrder](grid_lanes_layout/src/iteration.rs) splits
+the tracks at item boundaries. Contiguous columns with the same item
+sequence share a cursor. Empty intervals have no cursor. The original
+span still determines whether an item crosses columns.
+
+On each attempt the algorithm copies the input cursors and resumes child
 break tokens before starting new items. A column spanner advances all
-its lanes together. Items in the same row can fragment in parallel.
+its groups together. Items in the same row can fragment in parallel.
 The parent multi-column or paged algorithm still controls the next
 fragmentainer.
 

@@ -2,13 +2,14 @@
 //! 310-377,423-436,832-1006 and grid_lanes_break_token_data.h:11-42.
 use crate::{
     algorithm::Base,
+    iteration::LaneOrder,
     positioned::{FinishPlacement, GridLanesLayoutData},
     sizing::SizedTracks,
 };
 use foundation::{
     kIndefiniteSize, DowncastFrom, LayoutUnit, MakeGarbageCollected, Member, To, Traceable, Visitor,
 };
-use grid_tracks::items::GridItems;
+use grid_tracks::items::{GridItemData, GridItems};
 use layout_base::{
     block_break_token::BlockBreakToken,
     break_token_algorithm_data::{BreakTokenAlgorithmData, BreakTokenAlgorithmDataType},
@@ -22,7 +23,7 @@ use layout_base::{
     physical_box_fragment::PhysicalBoxFragment,
 };
 use layout_geometry::geometry::logical_offset::LogicalOffset;
-use layout_style::style::grid_enums::GridTrackSizingDirection::{kForColumns, kForRows};
+use layout_style::style::grid_enums::GridTrackSizingDirection::{self, kForColumns};
 use std::{ops::Range, ptr::null};
 
 // One immutable placement for the entire fragmented container. The token
@@ -31,7 +32,7 @@ struct Placement {
     geometry: Member<GridLanesLayoutData>,
     items: GridItems,
     offsets: Vec<LogicalOffset>,
-    lanes: Vec<Vec<u32>>,
+    lanes: LaneOrder,
     intrinsic: LayoutUnit,
 }
 
@@ -42,111 +43,13 @@ impl Traceable for Placement {
     }
 }
 
-impl Placement {
-    fn ColumnSpan(&self, index: u32) -> Range<usize> {
-        let span = self.items.AtConst(index).Span(kForColumns);
-        span.StartLine() as usize..span.EndLine() as usize
-    }
-
-    // Chromium 156.0.8078.79 grid_lanes_item_iterator.cc:136-174,200-283.
-    // Each lane has the same relative order for shared items. If a spanner
-    // isn't at the front of every lane yet, visit an earlier sibling first.
-    // The cursors advance together so each spanner is laid out only once.
-    fn PlaceColumns(
-        &self,
-        next: &mut [usize],
-        blocked: &mut [bool],
-        mut place: impl FnMut(u32) -> bool,
-    ) {
-        for start in 0..self.lanes.len() {
-            let mut lane = start;
-            while !blocked[lane] && next[lane] < self.lanes[lane].len() {
-                let index = self.lanes[lane][next[lane]];
-                let span = self.ColumnSpan(index);
-                if blocked[span.clone()].contains(&true) {
-                    blocked[lane] = true;
-                    break;
-                }
-                if let Some(earlier) = span.clone().find(|&i| self.lanes[i][next[i]] != index) {
-                    lane = earlier;
-                    continue;
-                }
-                for i in span.clone() {
-                    next[i] += 1;
-                }
-                if place(index) {
-                    blocked[span].fill(true);
-                }
-                lane = start;
-            }
-        }
-    }
-
-    fn PlaceRows(
-        &self,
-        next: &mut [usize],
-        blocked: &mut [bool],
-        adjustment: LayoutUnit,
-        space_left: LayoutUnit,
-        mut place: impl FnMut(u32) -> bool,
-    ) {
-        let data = unsafe { &*self.geometry.Get() };
-        let tracks = &data.tracks;
-        // Chromium 156 grid_lanes_layout_algorithm.cc:1000-1032,1102-1127.
-        // Row siblings fragment in parallel. Rows beyond this fragment
-        // wait when a previous row already has a continuation.
-        let mut unfinished = false;
-        for (i, lane) in self.lanes.iter().enumerate() {
-            if let Some(&first) = lane.get(next[i]) {
-                let item = self.items.AtConst(first);
-                let set = item.SetIndices(tracks.Direction()).begin;
-                let start = tracks.GetSetOffset(set) - adjustment;
-                if unfinished && space_left != kIndefiniteSize && start >= space_left {
-                    break;
-                }
-                for &index in &lane[next[i]..] {
-                    blocked[i] |= place(index);
-                }
-                next[i] = lane.len();
-            }
-            if !lane.is_empty() {
-                unfinished = blocked[i];
-            }
-        }
-    }
-
-    // Chromium 156 grid_lanes_item_iterator.cc:61-116,136-176,261-289.
-    // A completed lane has no more starts. An unfinished lane without its
-    // own continuation is visited again from its first direct start, past
-    // any spanner already handled jointly with a neighboring lane.
-    fn PrepareContinuation(&self, next: &mut [usize], pending: &[u32], resuming: &mut [bool]) {
-        resuming.fill(false);
-        for &index in pending {
-            resuming[self.ColumnSpan(index)].fill(true);
-        }
-        for (i, lane) in self.lanes.iter().enumerate() {
-            if resuming[i] || next[i] == 0 || next[i] == lane.len() {
-                continue;
-            }
-            if lane[next[i]..]
-                .iter()
-                .any(|&index| self.ColumnSpan(index).start == i)
-            {
-                while next[i] > 0 && self.ColumnSpan(lane[next[i] - 1]).len() == 1 {
-                    next[i] -= 1;
-                }
-            }
-        }
-    }
-}
-
-// grid_lanes_item_iterator.cc:13-165. Retain the next unstarted item per
-// lane. A retry copies only this progress, keeping its input token intact.
+// grid_lanes_item_iterator.cc:13-165. Retain one next-item cursor per
+// occupied group. A retry copies progress and shares the same placement.
 #[repr(C)]
-struct GridLanesBreakTokenData {
+pub(super) struct GridLanesBreakTokenData {
     base: BreakTokenAlgorithmData,
     placement: Member<Placement>,
-    next: Vec<usize>,
+    next: Vec<u32>,
     pending: Vec<u32>,
     // Chromium 156 grid_lanes_break_token_data.h:14-43. Static positions
     // beyond this fragment belong to a later attempt in the sequence.
@@ -172,84 +75,78 @@ impl Traceable for GridLanesBreakTokenData {
 // to the item below it, not to the sequence of direct starts. The Blink
 // iterator does not yet visit this nested sequence during fragmentation
 // (grid_lanes_item_iterator.cc:136-146 in Chromium 156).
-pub(super) struct Collection {
+pub(super) struct FragmentPlacement {
     pub offsets: Vec<LogicalOffset>,
-    lanes: Vec<Vec<u32>>,
+    spans: Vec<Range<u32>>,
+    axis: GridTrackSizingDirection,
 }
 
-impl Collection {
-    pub fn new(size: usize, count: u32) -> Self {
+impl FragmentPlacement {
+    pub fn new(size: usize, axis: GridTrackSizingDirection) -> Self {
         Self {
             offsets: Vec::with_capacity(size),
-            lanes: vec![Vec::new(); count as usize],
+            spans: Vec::with_capacity(size),
+            axis,
         }
     }
 
-    pub fn Record(
-        &mut self,
-        item: &grid_tracks::items::GridItemData,
-        columns: bool,
-        nested: bool,
-        offset: LogicalOffset,
-    ) {
-        let index = self.offsets.len() as u32;
+    pub fn Record(&mut self, item: &GridItemData, nested: bool, offset: LogicalOffset) {
         self.offsets.push(offset);
-        if nested {
-            return;
-        }
-        let span = item.Span(if columns { kForColumns } else { kForRows });
-        let end = if columns {
-            span.EndLine()
+        let span = item.Span(self.axis);
+        self.spans.push(if nested {
+            // Keep the placement index for alignment without a direct start.
+            0..0
+        } else if self.axis == kForColumns {
+            span.StartLine()..span.EndLine()
         } else {
-            span.StartLine() + 1
-        };
-        for lane in &mut self.lanes[span.StartLine() as usize..end as usize] {
-            lane.push(index);
-        }
+            span.StartLine()..span.StartLine() + 1
+        });
+    }
+
+    pub fn Layout(
+        self,
+        base: &mut Base,
+        sized: SizedTracks,
+        items: GridItems,
+        intrinsic: LayoutUnit,
+        positioned: Vec<BlockNode>,
+    ) -> *const LayoutResult {
+        debug_assert_eq!(self.axis, sized.tracks.Direction());
+        debug_assert_eq!(self.spans.len(), items.DirectItems().len());
+        let reverse = self.axis == kForColumns && base.Style().IsReverseGridLanesFillDirection();
+        let lanes = LaneOrder::new(self.spans, reverse);
+        let next = vec![0; lanes.len()];
+        let placement = MakeGarbageCollected(Placement {
+            geometry: Member::from_ptr(GridLanesLayoutData::new(sized)),
+            items,
+            offsets: self.offsets,
+            lanes,
+            intrinsic,
+        });
+        LayoutFragment(base, placement, next, &[], positioned)
     }
 }
 
-pub(super) fn Start(
-    base: &mut Base,
-    sized: SizedTracks,
-    items: GridItems,
-    collection: Collection,
-    intrinsic: LayoutUnit,
-    positioned: Vec<BlockNode>,
-) -> *const LayoutResult {
-    let Collection { offsets, mut lanes } = collection;
-    if sized.tracks.Direction() == kForColumns && base.Style().IsReverseGridLanesFillDirection() {
-        for lane in &mut lanes {
-            lane.reverse();
-        }
+impl GridLanesBreakTokenData {
+    pub fn FromToken(token: &BlockBreakToken) -> &Self {
+        unsafe { &*To::<Self>(token.TokenData()) }
     }
-    let next = vec![0; lanes.len()];
-    let placement = MakeGarbageCollected(Placement {
-        geometry: Member::from_ptr(GridLanesLayoutData::new(sized)),
-        items,
-        offsets,
-        lanes,
-        intrinsic,
-    });
-    LayoutFragment(base, placement, next, &[], positioned)
-}
 
-pub(super) fn Resume(base: &mut Base) -> *const LayoutResult {
-    let token = unsafe { &*base.GetBreakToken() };
-    let data = unsafe { &*To::<GridLanesBreakTokenData>(token.TokenData()) };
-    LayoutFragment(
-        base,
-        data.placement.Get(),
-        data.next.clone(),
-        &data.pending,
-        data.positioned.clone(),
-    )
+    pub fn Resume(&self, base: &mut Base) -> *const LayoutResult {
+        LayoutFragment(
+            base,
+            self.placement.Get(),
+            self.next.clone(),
+            &self.pending,
+            self.positioned.clone(),
+        )
+    }
 }
 
 fn LayoutFragment(
     base: &mut Base,
     placement: *mut Placement,
-    mut next: Vec<usize>,
+    next: Vec<u32>,
     previous: &[u32],
     mut positioned: Vec<BlockNode>,
 ) -> *const LayoutResult {
@@ -267,7 +164,7 @@ fn LayoutFragment(
     };
     let mut intrinsic = edges.block_start;
     let mut pending = Vec::new();
-    let mut blocked = vec![false; plan.lanes.len()];
+    let mut cursor = plan.lanes.Walk(next);
 
     // Lines 890-985. Resume interrupted items before starting new siblings.
     // Chromium 156 grid_lanes_layout_algorithm.cc:566-589,928-947,1055-1065
@@ -310,18 +207,15 @@ fn LayoutFragment(
             let item = plan.items.AtConst(index);
             assert!(item.node == node);
             if place(index, child) {
-                if columns {
-                    blocked[plan.ColumnSpan(index)].fill(true);
-                } else {
-                    blocked[item.Span(data.tracks.Direction()).StartLine() as usize] = true;
-                }
+                cursor.Block(index);
             }
         }
+        debug_assert!(interrupted.next().is_none());
     }
     if columns {
-        plan.PlaceColumns(&mut next, &mut blocked, |index| place(index, null()));
+        cursor.PlaceColumns(|index| place(index, null()));
     } else {
-        plan.PlaceRows(&mut next, &mut blocked, adjustment, space_left, |index| {
+        cursor.PlaceRows(&plan.items, &data.tracks, adjustment, space_left, |index| {
             place(index, null())
         });
         intrinsic = intrinsic.max(plan.intrinsic - edges.block_end - adjustment);
@@ -329,9 +223,7 @@ fn LayoutFragment(
             intrinsic = intrinsic.min(space_left);
         }
     }
-    if columns && !pending.is_empty() {
-        plan.PrepareContinuation(&mut next, &pending, &mut blocked);
-    }
+    let next = cursor.Finish(&plan.items, columns, &pending);
 
     if !base.container_builder_.HasInflowChildBreakInside() {
         base.container_builder_.SetHasSeenAllChildren();

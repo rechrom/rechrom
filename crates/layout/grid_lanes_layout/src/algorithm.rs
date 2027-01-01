@@ -4,7 +4,7 @@
 use crate::{
     alignment,
     baselines::Baselines,
-    fragmentation,
+    fragmentation::{FragmentPlacement, GridLanesBreakTokenData},
     gaps::GridLanesGapAccumulator,
     placement::RunningPositions,
     positioned::{FinishPlacement, GridLanesLayoutData},
@@ -119,7 +119,8 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
         let fragmented =
             InvolvedInBlockFragmentation(base.GetConstraintSpace(), base.GetBreakToken());
         if IsBreakInside(base.GetBreakToken()) {
-            return fragmentation::Resume(base);
+            let token = unsafe { &*base.GetBreakToken() };
+            return GridLanesBreakTokenData::FromToken(token).Resume(base);
         }
         let mut positioned = Vec::new();
         let mut items = Collect(base, Some(&mut positioned));
@@ -201,15 +202,9 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
         // Lines 1595-1649. Only per-fragment child layouts belong on the
         // builder. Save the unfragmented positions for the break token.
         if fragmented {
-            let mut collection =
-                fragmentation::Collection::new(children.len(), tracks.EndLineOfImplicitGrid());
-            for (index, child) in children.iter().enumerate() {
-                collection.Record(
-                    items.AtConst(index as u32),
-                    columns,
-                    child.nested,
-                    child_offset(child),
-                );
+            let mut placement = FragmentPlacement::new(children.len(), tracks.Direction());
+            for (item, child) in items.DirectItems().zip(&children) {
+                placement.Record(item, child.nested, child_offset(child));
             }
             alignment::Apply(
                 base,
@@ -217,9 +212,9 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
                 &items,
                 tracks,
                 stack_size,
-                Some(&mut collection.offsets),
+                Some(&mut placement.offsets),
             );
-            return fragmentation::Start(base, sized, items, collection, intrinsic, positioned);
+            return placement.Layout(base, sized, items, intrinsic, positioned);
         }
 
         let mut gaps = base

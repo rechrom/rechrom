@@ -363,7 +363,7 @@ positioned descendants. Simplified layout retains the same heap edge.
 | Place gap rules | `grid_tracks/src/gaps.rs` computes track centers for both engines. `grid_lanes_layout/src/gaps.rs` uses the final lane occupants to locate cross gaps and block segments under spanning items. |
 | Align on a track baseline | `grid_tracks/src/baselines.rs` stores group baselines and computes offsets for both engines. Grid Lanes collects a fresh table in `algorithm.rs` once the track sizes are known. |
 | Position absolute and fixed children | `grid_lanes_layout/src/positioned.rs` selects the containing area and static edge. `grid_tracks/src/positioned.rs` resolves the lines for each participating axis. |
-| Continue across columns or pages | `grid_lanes_layout/src/fragmentation.rs` retains the original placement and per-lane progress in the container's block break token. The parent chooses the next fragmentainer. |
+| Continue across columns or pages | `grid_lanes_layout/src/fragmentation.rs` retains placement and the next item in each occupied interval. `iteration.rs` orders the children in one attempt. The parent chooses the next fragmentainer. |
 
 In `core/layout/grid_lanes/grid_lanes_layout_algorithm.cc:91-179`, columns
 get their intrinsic widths from the tracks. For rows both widths equal
@@ -763,6 +763,52 @@ their track begins in this fragment. The row container's intrinsic
 height comes from remaining track geometry. An empty container does
 not acquire height from unoccupied row tracks.
 
+The [item walk](../../../crates/layout/grid_lanes_layout/src/iteration.rs)
+stores one sequence for each occupied interval between consecutive item
+boundaries. Every column in that interval has the same items in the same
+order. The first pass sorts the boundaries, counts active items and
+assigns each occupied interval a slice of one flat list. It fills that
+list in placement order or in reverse fill order. A row item belongs to
+its starting row. Items packed into earlier openings keep an offset for
+alignment and do not add starts to this walk.
+
+`LaneOrder` belongs to the immutable placement. Each attempt gets a
+`LaneCursor` with its own blocked flags and a copy of the incoming
+positions. Only the positions survive in the next token. An interrupted
+spanner blocks every interval it occupies. Rewinding an unfinished
+column still stops at a physical spanner even when it occupies a single
+interval. This preserves the ordering in Chromium 156
+`grid_lanes_item_iterator.cc:61-116,136-176,200-289`.
+
+On Linux x86-64, a temporary observer measured the following storage
+for 4,096 tracks. Order bytes count the capacities of the old per-track
+lists or the new spans, slice ends and item indices. Progress counts
+only the next-item positions in one attempt. These figures exclude
+geometry, children, pending tokens, blocked flags and sorting scratch.
+
+| Occupied tracks | Order bytes at `0ebbe3eba` | Order bytes now | Cursors now | Progress bytes before → now |
+|---|---:|---:|---:|---:|
+| First and last columns | 98,336 | 80 | 2 | 32,768 → 8 |
+| Ends plus a full-width item | 163,840 | 88 | 3 | 32,768 → 12 |
+| Three full-width items | 163,840 | 68 | 1 | 32,768 → 4 |
+| First and last rows | 98,336 | 68 | 2 | 32,768 → 8 |
+
+An interval can still contain many overlapping items. For a small dense
+grid, the extra spans and sorting can outweigh the savings. These are
+storage observations only. The column walk also matched the prior
+implementation on 12,792 ordered span lists with up to four columns
+and four items, in both fill directions. The comparison exercised
+385,256 initial break choices and 918,656 resumption choices, checking
+visit order and cursor positions across retries.
+
+A separate instrumented Page run covered 104 states on 38 pages.
+Across 307 fragment attempts the two versions agreed on 675 child
+visits, their offsets and continuation flags, the outgoing pending
+lists and the number of deferred positioned items. The first capture
+had one additional empty attempt before the initial state of a
+128-row page. A second capture matched the baseline including attempt
+counts. Neither capture added a child visit.
+
 Chromium 156 `box_fragment_builder.h:486-517` combines a break in the
 box itself with a continuation required by its content. The
 [fragment builder](../../../crates/layout/layout_base/src/layout_fragment_package/box_fragment_builder.rs)
@@ -833,6 +879,7 @@ values supplied by the host.
 | Grid Lanes | 225 | 1,875 / 1,875 | 361 / 361 |
 | Grid Lanes with changing group membership | 13 | 546 / 546 | 78 / 78 |
 | Grid Lanes in multi-column containers | 59 | 1,013 / 1,013 | 65 / 65 |
+| Fragmented Grid Lanes with sparse and spanning items | 15 | 1,181 / 1,181 | 63 / 75 |
 | Positioned Grid Lanes children across columns and controls | 46 | 729 / 729 | 62 / 62 |
 | Grid Lanes with subgrids and controls | 73 | 533 / 535 | 110 / 111 |
 | Grid Lanes with subgrids and controls in multi-column containers | 37 | 779 / 779 | 51 / 51 |
@@ -844,6 +891,26 @@ values supplied by the host.
 | Ordinary Grid with changing widths and overlapping track spans | 12 | 432 / 432 | 72 / 72 |
 | Grid and Grid Lanes with order changes and subgrid projections | 12 | 2,836 / 2,836 | 84 / 84 |
 | Flex including reversed lines and reversed items | 8 | 84 / 84 | 8 / 8 |
+
+For the interval walk, the 15 new cases and the existing 59 flow,
+46 positioned and 37 fragmented subgrid cases matched `0ebbe3eba`
+in all 3,702 rectangles and all 253 RGBA frames. Against Chromium
+156.0.8078.79 the same rectangles and 241 frames matched. In the
+three cases with one item bridging 8, 128 or 4,096 columns, Chromium
+showed an extra 44 × 26 orange rectangle at (36, 0) in all four frames
+after the first edit. This also occurred against the earlier Rust
+build. Loading the restored markup in a new Chromium page matched
+the restored Rust frame in these three cases. The live-page comparison
+keeps all 12 differences. In six sparse row and column cases both
+engines agreed with each other after restoring the initial geometry,
+but both differed from their own initial pixels. One additional
+overlap case could not produce a Chromium reference because the
+renderer exited. It is excluded from these counts.
+
+The three print sequences covered the same flow, positioned and
+subgrid paths at page heights of 60, 80, 180 and 60 CSS pixels. Both
+Rust revisions matched all 76 item rectangles on 34 Chromium PDF
+pages. This compares geometry only.
 
 The 13 group cases cover both axes with intrinsic, flexible, capped,
 auto-fill, auto-fit and baseline-aligned tracks, plus a percentage row
@@ -1058,6 +1125,21 @@ sequences, so it cannot isolate the cost of span projection.
 | Block, Inline, painting and Grid Lanes | 15,323,752 | 15,320,952 | -2,800 |
 | Default | 17,698,376 | 17,695,832 | -2,544 |
 | Default and Grid Lanes | 18,002,152 | 17,999,608 | -2,544 |
+
+Only the two clients selecting Grid Lanes grew with the interval
+walk. These are stripped test builds on Linux x86-64. Each client
+still exported 13 Layout methods. The minimal Grid Lanes client linked
+without the ordinary Grid engine or its algorithm. The sizes of
+`GridItemData`, `GridItems` and `GridTrackBaselines` stayed at 120, 32
+and 24 bytes respectively.
+
+| Linux client, stripped bytes | `0ebbe3eba` | Interval walk | Change |
+|---|---:|---:|---:|
+| External registry | 9,976,696 | 9,976,696 | 0 |
+| Block, Inline and painting | 14,728,568 | 14,728,568 | 0 |
+| Block, Inline, painting and Grid Lanes | 15,320,952 | 15,342,120 | +21,168 |
+| Default | 17,695,832 | 17,695,832 | 0 |
+| Default and Grid Lanes | 17,999,608 | 18,020,040 | +20,432 |
 
 ### Text drawings and partial raster
 
