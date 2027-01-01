@@ -600,6 +600,14 @@ fn AppendListMarker(
                 for (ordinal, content) in pseudo.content.iter().enumerate() {
                     let sequence = ((ordinal as u64 + 1) & 0x7ff) << 32;
                     match content {
+                        PseudoContent::Counter(data) => tree.AddCounter(
+                            unsafe { &mut *marker },
+                            id | bits.text_bit | sequence,
+                            format!("{name}-counter-{ordinal}"),
+                            data,
+                            marker_style,
+                            &resources,
+                        ),
                         PseudoContent::Text(value) if !value.is_empty() => {
                             tree.AddText(
                                 unsafe { &mut *marker },
@@ -855,6 +863,14 @@ fn AppendPseudoElement(
         for (ordinal, content) in p.content.iter().enumerate() {
             let sequence = ((ordinal as u64 + 1) & 0x7ff) << 32;
             match content {
+                PseudoContent::Counter(data) => tree.AddCounter(
+                    unsafe { &mut *object },
+                    id | text_bit | sequence,
+                    format!("{name}-counter-{ordinal}"),
+                    data,
+                    source,
+                    &resources,
+                ),
                 PseudoContent::Text(value) if !value.is_empty() => {
                     if first_consumed_all_text {
                         continue;
@@ -1981,6 +1997,14 @@ fn AppendScrollMarker(
         for (ordinal, content) in pseudo.content.iter().enumerate() {
             let sequence = ((ordinal as u64 + 1) & 0x7ff) << 32;
             match content {
+                PseudoContent::Counter(data) => tree.AddCounter(
+                    unsafe { &mut *object },
+                    id | text_bit | sequence,
+                    format!("::scroll-marker-counter-{ordinal}"),
+                    data,
+                    style,
+                    &resources,
+                ),
                 PseudoContent::Text(value) if !value.is_empty() => {
                     tree.AddText(
                         unsafe { &mut *object },

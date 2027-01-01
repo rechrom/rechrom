@@ -7,7 +7,7 @@
 // core/layout/page_container_layout_algorithm.cc:486-525.
 use foundation::AtomicString;
 use layout_base::internal::layout_view::LayoutView;
-use layout_style::style::{computed_style::ComputedStyle, counter_directives::CounterDirectives};
+use layout_style::style::computed_style::ComputedStyle;
 use std::collections::HashMap;
 
 // Only the document element, an accepted page and one margin can be
@@ -62,7 +62,7 @@ impl PageCounters {
                 // leaving the page restores the previous value for free.
                 if directive.IsDefined() && !directive.IsReset() {
                     let current = self.values.entry(name.clone()).or_default();
-                    *current = CalculateCounterValue(*current, directive);
+                    *current = directive.CalculateCounterValue(*current);
                 }
             }
             if map.Contains(&number) {
@@ -94,15 +94,6 @@ impl PageCounters {
         // The margin cannot leak a change into a sibling. Even counters()
         // stops at the first obscuring boundary in this context.
         let local = margin.GetCounterDirectivesForIdentifier(name);
-        vec![CalculateCounterValue(value, &local)]
-    }
-}
-
-fn CalculateCounterValue(current: i32, directive: &CounterDirectives) -> i32 {
-    let argument = directive.CombinedValue();
-    if directive.HasSet() || directive.IsReset() {
-        argument
-    } else {
-        current.checked_add(argument).unwrap_or(current)
+        vec![local.CalculateCounterValue(value)]
     }
 }

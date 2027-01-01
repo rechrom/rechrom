@@ -173,9 +173,9 @@ line breaking path.
 handles string and identifier symbols for cyclic, fixed, symbolic, numeric,
 alphabetic and additive numbering. Padding counts grapheme clusters.
 [Page margin counters](layout-page-counters.md#author-counter-styles)
-use the same document map and omit marker affixes. Ordinary document
-pseudo-elements and references originating in a different scope through
-`::part` or `::slotted` still need work.
+and [document pseudo-elements](layout-document-counters.md) use the same
+computed maps and omit marker affixes. References originating in a different
+scope through `::part` or `::slotted` still need work.
 
 The relevant Blink sources are `core/css/parser/at_rule_counter_style_descriptor_parser.cc`
 lines 19–357, `core/css/counter_style_map.cc` lines 70–195 and 254–348,

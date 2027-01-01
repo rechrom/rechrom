@@ -164,27 +164,75 @@ impl ScopedRuleCollectionCache {
     }
 }
 
+// core/css/style_engine.cc:4765-4789. Only scopes that define a name
+// need an entry. Each computed map already links its nearest ancestor.
+struct CounterStyleMaps(HashMap<usize, Rc<CounterStyleMap>>);
+
+impl dom::style_state::ICounterStyleResolver for CounterStyleMaps {
+    fn FindCounterStyle(
+        &self,
+        element: dom::LiveNode<'_>,
+        name: &AtomicString,
+    ) -> Option<Persistent<CounterStyle>> {
+        let document = element.GetDocument();
+        let origin = document.UltimateOriginatingElement(element.Index());
+        let mut scope = document.TreeScopeRoot(origin);
+        loop {
+            if let Some(map) = self.0.get(&scope) {
+                return map.Find(name).cloned();
+            }
+            scope = document.TreeScopeRoot(document.ShadowHost(scope)?);
+        }
+    }
+}
+
+impl ScopedRuleCollectionCache {
+    pub fn CounterStylesForDocument(
+        self: &Rc<Self>,
+        document: &Document,
+        author: &Rc<Vec<ActiveStyleSheetRuleSet>>,
+    ) -> Option<Rc<dyn dom::style_state::ICounterStyleResolver>> {
+        let root = document.Root();
+        let mut maps = HashMap::new();
+        for sheet in author.iter().filter(|s| !s.rule_set.CounterStyleRules().is_empty()) {
+            let scope = sheet.tree_scope_root.unwrap_or(root);
+            if maps.contains_key(&scope) {
+                continue;
+            }
+            if let Some(map) = CounterStylesForScope(document, scope, |scope| {
+                ScopedRules(Some(self), author, root, scope)
+            }) {
+                maps.insert(scope, map);
+            }
+        }
+        (!maps.is_empty()).then(|| Rc::new(CounterStyleMaps(maps)) as Rc<_>)
+    }
+}
+
+fn CounterStylesForScope(
+    document: &Document,
+    scope: usize,
+    mut collection_for: impl FnMut(usize) -> Option<Rc<ScopedRuleCollection>>,
+) -> Option<Rc<CounterStyleMap>> {
+    let mut collections = Vec::new();
+    let mut current = Some(scope);
+    while let Some(root) = current {
+        if let Some(collection) = collection_for(root) {
+            if collection.inputs.iter().any(|s| !s.rule_set.CounterStyleRules().is_empty()) {
+                collections.push(collection);
+            }
+        }
+        current = document.ShadowHost(root).map(|host| document.TreeScopeRoot(host));
+    }
+    collections.into_iter().rev()
+        .fold(None, |parent, scope| Some(scope.CounterStyles(parent)))
+}
+
 impl StyleResolver<'_, '_> {
     fn CounterStylesFor(&self, element: usize) -> Option<Rc<CounterStyleMap>> {
-        let mut collections = Vec::new();
-        let mut scope = Some(self.TreeScopeOf(element));
-        while let Some(root) = scope {
-            if let Some(collection) = self.ScopedRuleCollectionFor(root) {
-                if collection
-                    .inputs
-                    .iter()
-                    .any(|input| !input.rule_set.CounterStyleRules().is_empty())
-                {
-                    collections.push(collection);
-                }
-            }
-            scope = self.ParentTreeScope(root);
-        }
-        // Resolve references in ancestors first, in their own tree scopes.
-        collections
-            .into_iter()
-            .rev()
-            .fold(None, |parent, scope| Some(scope.CounterStyles(parent)))
+        CounterStylesForScope(self.document, self.TreeScopeOf(element), |scope| {
+            self.ScopedRuleCollectionFor(scope)
+        })
     }
 
     pub(in crate::style_resolver) fn ResolveCounterStyle(&self, state: &mut StyleResolverState) {

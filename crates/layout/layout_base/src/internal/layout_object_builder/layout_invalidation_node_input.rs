@@ -309,6 +309,7 @@ fn restyle_in_place(
 
     // The retained input shares the restyle's style and resource owner; no
     // second resource projection is built.
+    storage.counters_changed |= record.input.CounterScopeChanged(unsafe { &*new_style });
     record.input.computed_style = new_style;
     record.input.resources = Arc::clone(&resources);
     record.effective_computed_style = new_style;

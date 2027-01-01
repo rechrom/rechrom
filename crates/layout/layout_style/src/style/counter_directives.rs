@@ -107,6 +107,17 @@ impl CounterDirectives {
         self.IsReset() || self.HasIncrement() || self.HasSet()
     }
 
+    // core/css/counters_attachment_context.cc:101-110. An overflowing
+    // increment leaves the current value unchanged.
+    pub fn CalculateCounterValue(&self, current: i32) -> i32 {
+        let argument = self.CombinedValue();
+        if self.HasSet() || self.IsReset() {
+            argument
+        } else {
+            current.checked_add(argument).unwrap_or(current)
+        }
+    }
+
     // cpp: layoutng_style/style/counter_directives.h:113-125
     pub fn CombinedValue(&self) -> i32 {
         if self.HasSet() {

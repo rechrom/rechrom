@@ -4,6 +4,35 @@
 use super::*;
 use crate::internal::layout_object_builder::ChildLayoutTreeUpdate;
 
+impl LayoutEngine {
+    // core/css/style_engine.cc:865-950. Run after the last attachment and
+    // before deciding whether the resident geometry can be reused.
+    pub(super) fn UpdateCounters(&mut self) {
+        let Some(tree) = self.tree_.as_mut() else { return };
+        if !tree.TakeCountersChanged() || !tree.HasRoot() {
+            return;
+        }
+        let Some(document) = document_lease::LeasedDocument() else { return };
+        let view = DynamicTo::<crate::internal::layout_view::LayoutView>(tree.Root());
+        if !unsafe { view.as_ref() }.is_some_and(|view| view.HasLayoutCounters()) {
+            return;
+        }
+        let Some(root) = document.DocumentElement() else { return };
+        let _heap = LayoutHeapScope::new();
+        let _scope = LayoutPassScope::new(&self.registry_.algorithms, &self.registry_.objects);
+        if counters_attachment_context::CountersAttachmentContext::Update(
+            document.LiveNodeAt(root), self.registry_.objects.list.as_deref(),
+        ) {
+            // A local edit can change a later sibling's text and advance.
+            // The previous subtree and font targets no longer bound the work.
+            self.pending_subtree_layout_id_ = None;
+            self.targeted_font_objects_ = None;
+            self.tree_facts_ = None;
+            retain_invalidated_layout_result(self);
+        }
+    }
+}
+
 fn retain_invalidated_layout_result(engine: &mut LayoutEngine) {
     engine.geometry_current_ = false;
     if let Some(fragments) = engine.fragments.take() {

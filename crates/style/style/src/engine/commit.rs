@@ -220,7 +220,11 @@ pub(super) fn StyleImpact(
 // DiffNeedsFullLayout. Layout Custom remains document-owned and dormant until
 // the LayoutWorklet implementation is present.
 pub(super) fn StyleFieldsNeedLayout(old: &ComputedStyle, new: &ComputedStyle, fields: u64) -> bool {
+    // core/dom/element.cc:5773-5784. A counter directive may leave
+    // this box unchanged while altering text in a following sibling.
     old.VisualInvalidationDiffNeedsLayout(new, fields)
+        || !old.CounterDirectivesEqual(new)
+        || old.ContainsStyle() != new.ContainsStyle()
 }
 
 pub(super) fn FinishUpdate(

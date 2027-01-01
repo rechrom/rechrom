@@ -68,6 +68,7 @@ pub(super) fn StyleScopeHasStructuralFeatures(scope: &crate::style_scope::StyleS
 /// retains the role on each UA sheet so this assembly can preserve those
 /// owners without widening StyleEngine's public update boundary.
 pub(super) struct ResolverRuleSets {
+    pub(super) counter_styles: std::cell::OnceCell<Option<Rc<dyn dom::style_state::ICounterStyleResolver>>>,
     pub(super) html_user_agent:
         crate::resolver::style_resolver::ActiveStyleSheetRuleSet,
     pub(super) html_quirks_user_agent:
@@ -571,6 +572,7 @@ impl DocumentStyleEngine {
             )
         });
         Some(ResolverRuleSets {
+            counter_styles: Default::default(),
             html_user_agent,
             html_quirks_user_agent,
             forced_colors_user_agent,

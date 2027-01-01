@@ -324,6 +324,22 @@ impl<'a> LayoutTreeBuilder<'a> {
         ).WithHitTestNodeOwner(self.hit_test_owner)
     }
 
+    /// core/style/content_data.cc:116-126. The inline factory constructs
+    /// the counter. Its value follows the document order after attachment.
+    pub fn AddCounter(
+        &mut self,
+        parent: &mut LayoutObject,
+        id: u64,
+        debug_name: String,
+        data: &foundation::Persistent<layout_style::style::content_data::CounterContentData>,
+        style: &StyleComputedStyle,
+        resources: &crate::style_projection::StyleResourceBindings<'_>,
+    ) {
+        let style = (!std::ptr::eq(parent.StyleRef(), style)).then_some((style, resources));
+        self.tree.AddCounter(parent, id, debug_name, style, data)
+            .WithHitTestNodeOwner(self.hit_test_owner);
+    }
+
     /// LayoutTreeBuilderForText with the text's own ComputedStyle; a style
     /// that is the parent's own is taken from the parent.
     pub fn AddTextFromStyle(

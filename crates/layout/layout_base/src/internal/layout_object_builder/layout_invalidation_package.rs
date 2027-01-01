@@ -371,6 +371,7 @@ pub(super) fn detach_element_layout_tree(
             continue;
         };
         index.Remove(&key, &record);
+        storage.counters_changed |= record.input.AffectsCounters();
         if storage.last_child.get(&record.parent) == Some(&record.object) {
             let previous = previous_attached_sibling(storage, record.object);
             if previous.is_null() {
@@ -476,6 +477,7 @@ pub(super) fn finish_update(tree: &mut LayoutObjectTree) {
         HashMap::new_in(storage.owner.clone()),
     );
     for old in pending.values() {
+        storage.counters_changed |= old.input.AffectsCounters();
         if !unsafe { &*old.object }.WasDestroyedForTreeUpdate() {
             unsafe { &mut *old.object }.Destroy();
         }

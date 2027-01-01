@@ -1136,6 +1136,9 @@ impl DOMNode {
 #[derive(Clone)]
 pub enum PseudoContent {
     Text(String),
+    /// Ordered content retained until the selected inline factory creates
+    /// the LayoutCounter. Values depend on the whole attached document.
+    Counter(Persistent<layout_style::style::content_data::CounterContentData>),
     Image {
         resource_id: u64,
         shader: Option<std::sync::Arc<paint_input_types::paint_input::PaintShader>>,
@@ -1167,6 +1170,10 @@ impl PartialEq for PseudoContent {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Text(a), Self::Text(b)) => a == b,
+            (Self::Counter(a), Self::Counter(b)) => {
+                a.Get() == b.Get() || unsafe { a.Get().as_ref().zip(b.Get().as_ref()) }
+                    .is_some_and(|(a, b)| a.EqualsCounter(b))
+            }
             (
                 Self::Image {
                     resource_id: a_id,

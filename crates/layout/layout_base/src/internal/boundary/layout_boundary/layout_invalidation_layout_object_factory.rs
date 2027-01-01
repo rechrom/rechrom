@@ -35,6 +35,11 @@ pub(crate) fn CreateLayoutObject(
         object
     };
 
+    if creation.counter.is_some() {
+        let counter = create(factories.Inline(), "inline");
+        assert!(unsafe { &*counter }.IsCounter(), "expected a LayoutCounter");
+        return counter;
+    }
     if creation.kind == NodeKind::kText {
         // Text::CreateTextLayoutObject: a LayoutSVGInlineText inside SVG
         // text content, otherwise a LayoutText. The SVG text ancestor is the

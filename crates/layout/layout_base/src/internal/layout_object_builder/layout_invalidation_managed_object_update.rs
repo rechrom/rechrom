@@ -13,7 +13,7 @@ impl LayoutObjectTree {
         let record = &storage.managed[key];
         if record.input.kind != NodeKind::kText
             || record.input.style_generated
-            || record.input.text.first_letter.is_some()
+            || !matches!(record.input.text.source, TextSource::Ordinary)
             || record.input.text.content == value
             || value.trim().is_empty()
         {
@@ -149,7 +149,7 @@ fn update_managed_text(text: &mut LayoutText, input: &TextInput) {
         // FirstLetterPseudoElement::DetachLayoutTree
         // (first_letter_pseudo_element.cc:408-421). Restore the whole
         // Text and remove both links. A subsequent data change reattaches.
-        debug_assert!(input.first_letter.is_none());
+        debug_assert!(matches!(input.source, TextSource::Ordinary));
         let length = data.length();
         fragment.SetTextFragment(data, 0, length);
         fragment.SetFirstLetterPseudoElement(None);
@@ -300,6 +300,10 @@ fn create_managed_object(
         text,
         identity,
     };
+    storage.counters_changed |= previous.as_ref().map_or_else(
+        || input.AffectsCounters(),
+        |old| old.input.CounterScopeChanged(unsafe { &*style }),
+    );
     let mut reattached_font = None;
     if let Some(old) = &previous {
         let compatible = if targeted_style_update {
@@ -434,14 +438,29 @@ fn create_managed_object(
                     .map(|index| document.LiveNodeAt(index).Handle())
             },
         );
+        let (first_letter, counter) = match &input.text.source {
+            TextSource::Ordinary => (None, None),
+            TextSource::FirstLetter(part) => (Some(*part), None),
+            TextSource::Counter(data) => {
+                // core/dom/pseudo_element.cc:665-677. Resolve after the
+                // complete attachment, including partial reconciliations.
+                storage.counters_changed = true;
+                let view = DynamicTo::<crate::internal::layout_view::LayoutView>(storage.root.Get());
+                let creation = super::super::layout_object_factory_set::CounterCreation {
+                    content: unsafe { data.Get().as_ref() }.expect("counter content"),
+                    view: unsafe { view.as_ref() }.expect("attached document view"),
+                };
+                (None, Some(creation))
+            }
+        };
         let created = CreateLayoutObject(
             &crate::internal::layout_object_factory_set::LayoutObjectCreation {
                 node: dom_node,
                 kind,
                 style_generated,
                 text: &layout_text,
-                first_letter: input.text.first_letter,
-                counter: None,
+                first_letter,
+                counter,
                 parent,
             },
             unsafe { &*layout_style },

@@ -136,6 +136,12 @@ impl IListLayoutEngine for ListLayoutEngine {
     fn UpdateFromElement(&self, node: LiveNode<'_>) {
         ListItemOrdinal::UpdateFromElement(node);
     }
+    fn ListItemCounter(
+        &self,
+        node: LiveNode<'_>,
+    ) -> Option<layout_style::style::counter_directives::CounterDirectives> {
+        ListItemOrdinal::ListItemCounter(node)
+    }
     fn StyleDidChange(
         &self,
         item: &mut LayoutObject,

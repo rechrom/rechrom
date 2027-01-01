@@ -42,6 +42,16 @@ impl IListLayoutEngine for Markers {
         self.inputs.fetch_add(1, Relaxed);
         ListLayoutEngine.UpdateFromElement(node);
     }
+    fn ListItemCounter(
+        &self,
+        node: layout::registry::LiveNode<'_>,
+    ) -> Option<layout_style::style::counter_directives::CounterDirectives> {
+        let mut directive = ListLayoutEngine.ListItemCounter(node)?;
+        if node.IsHTMLElement("ol") {
+            directive.SetResetValue(directive.ResetValueInt64().unwrap() + 40);
+        }
+        Some(directive)
+    }
     fn StyleDidChange(
         &self,
         item: &mut LayoutObject,
@@ -251,5 +261,124 @@ fn list_markers_use_predefined_counter_representations_with_suffixes() {
             }
         }
         assert!(list.styles.load(Relaxed) > 0);
+    });
+}
+
+fn generated_counter_text(page: &Page) -> String {
+    use layout::result::FragmentCursor;
+    let doc = page.MainDocument();
+    let layout = doc.Layout().borrow();
+    let result = layout.GetLayoutResult().unwrap();
+    let mut walk = vec![result.FragmentCursor()];
+    let mut text = String::new();
+    while let Some(cursor) = walk.pop() {
+        if let FragmentCursor::Inline { item, items, .. } = cursor {
+            if item.IsText() {
+                assert!(unsafe { &*item.GetLayoutObject() }.IsCounter());
+                text.push_str(&item.Text(items).ToString().Utf8());
+            }
+        }
+        let next = walk.len();
+        walk.extend(cursor.Children());
+        walk[next..].reverse();
+    }
+    text
+}
+
+#[test]
+fn generated_list_counters_use_the_selected_service_after_start_changes() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
+            list: Some(Arc::new(Markers::default())),
+            ..Default::default()
+        });
+        let mut rendering = styled_engines();
+        rendering.initial.layout =
+            Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
+        let mut page = context
+            .assemble_page(constraints(), None, None, rendering)
+            .unwrap();
+        page.ParseDocumentSource(
+            "<!doctype html><style>li{list-style:none}li::before{content:counter(list-item)}</style>\
+             <ol id=list start=7><li></li><li></li></ol>",
+        ).unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(generated_counter_text(&page), "4748");
+        page.ApplyDOMMutation(DOMMutation {
+            mutation_type: DOMMutationType::kSetAttribute,
+            target_node_id: id(&page.state, "list"),
+            name: "start".into(),
+            value: "12".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        // HTML attributes invalidate default markers. Generated content
+        // consumes the new list start at the next counter update.
+        assert_eq!(generated_counter_text(&page), "4748");
+        page.ApplyDOMMutation(DOMMutation {
+            mutation_type: DOMMutationType::kSetAttribute,
+            target_node_id: id(&page.state, "list"),
+            name: "style".into(),
+            value: "counter-reset:chapter 8".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(generated_counter_text(&page), "5253");
+    });
+}
+
+#[test]
+fn generated_counters_follow_siblings_containment_and_the_active_style_map() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = context
+            .assemble_page(constraints(), None, None, layout_engines())
+            .unwrap();
+        page.ParseDocumentSource(r#"<!doctype html><style>
+            body{margin:0;counter-reset:n 2}
+            .x{counter-increment:n}
+            .x::before{content:counters(n,".",Tag)}
+            .x::after{content:counter(n)}
+            #mid{display:none}
+            #nest{counter-reset:n 9}
+            </style><style id=defs>@counter-style Tag{system:extends upper-alpha;prefix:'[';suffix:']'}</style>
+            <div id=first class=x></div><div id=mid class=x></div><section id=nest><div class=x></div></section><div class=x></div>"#).unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(generated_counter_text(&page), "C3C.J10D4");
+        // Only a counter update consumes new definitions. A sheet edit by
+        // itself leaves the resident text intact (style_engine.cc:773-784).
+        for (target, value, expected) in [
+            ("first", "counter-increment:n 6", "H8H.J10I9"),
+            ("mid", "display:block;counter-set:n 25", "H8Y25Y.J10Z26"),
+            ("nest", "contain:style", "H8Y25Y.I.A1Z26"),
+            ("mid", "display:none", "H8H.I.A1I9"),
+            (
+                "defs",
+                "@counter-style Tag{system:extends lower-roman}",
+                "H8H.I.A1I9",
+            ),
+            ("first", "counter-increment:n 4", "vi6vi.ix.i1vii7"),
+            ("defs", "", "vi6vi.ix.i1vii7"),
+            ("first", "counter-increment:n 2", "444.9.1155"),
+        ] {
+            page.ApplyDOMMutation(DOMMutation {
+                mutation_type: if target == "defs" {
+                    DOMMutationType::kSetTextContent
+                } else {
+                    DOMMutationType::kSetAttribute
+                },
+                target_node_id: id(&page.state, target),
+                name: "style".into(),
+                value: value.into(),
+                ..Default::default()
+            })
+            .unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            foundation::CollectLayoutHeapForTesting();
+            assert_eq!(generated_counter_text(&page), expected, "{target} {value}");
+        }
     });
 }

@@ -22,6 +22,33 @@ impl ListItemOrdinal {
         }
     }
 
+    // core/css/counters_attachment_context.cc:123-129,300-338. Share
+    // the attached list owner and item count with ordinal calculation.
+    // CSSListCounterAccounting is disabled in this configuration.
+    pub(super) fn ListItemCounter(
+        node: LiveNode<'_>,
+    ) -> Option<layout_style::style::counter_directives::CounterDirectives> {
+        let mut directive = layout_style::style::counter_directives::CounterDirectives::default();
+        if node.IsHTMLElement("li") && !Ordinal(node).is_null() {
+            if let Some(value) = node.ExplicitListItemValue() {
+                directive.SetResetValue(i64::from(value));
+            } else {
+                let reversed = EnclosingList(node).is_some_and(|owner| owner.IsReversed());
+                directive.AddIncrementValue(if reversed { -1 } else { 1 });
+            }
+        } else if node.IsHTMLElement("ol") {
+            let reversed = node.IsReversed();
+            let initial = node.OrderedListStart()
+                .unwrap_or_else(|| if reversed { ListItemCount(node) } else { 1 });
+            directive.SetResetValue(i64::from(initial.saturating_add(if reversed { 1 } else { -1 })));
+        } else if node.IsHTMLElement("ul") || node.IsHTMLElement("menu") || node.IsHTMLElement("dir") {
+            directive.SetResetValue(0);
+        } else {
+            return None;
+        }
+        Some(directive)
+    }
+
     // Source: core/html/list_item_ordinal.cc:211-280. Rechrom's matching
     // RuntimeEnabledFeatures branch has CSSListCounterAccounting disabled, so
     // counter-set/reset accounting is intentionally excluded here just as it

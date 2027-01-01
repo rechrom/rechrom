@@ -726,6 +726,13 @@ impl DocumentStyleEngine {
                     .Utf8();
                 text.push_str(&value);
                 projected_content.push(PseudoContent::Text(value));
+            } else if data_ref.IsCounter() && !data_ref.IsAltCounter() {
+                // core/dom/pseudo_element.cc: PseudoElement::AttachLayoutTree.
+                // Projection preserves order. Layout computes the text after
+                // attaching both preceding siblings and their pseudo-elements.
+                projected_content.push(PseudoContent::Counter(Persistent::from_ptr(
+                    data.cast::<layout_style::style::content_data::CounterContentData>(),
+                )));
             } else if data_ref.IsImage() {
                 let style_image = unsafe { &*(data as *const ImageContentData) }.GetImage();
                 let image = style_image;

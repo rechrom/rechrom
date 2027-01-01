@@ -1646,6 +1646,15 @@ impl DocumentStyleEngine {
                 dependencies.elements.remove(&index);
             }
         }
+        // core/css/style_engine.cc:773-784,865-874. Publishing new definitions
+        // does not itself change counter values. The next attachment walk
+        // reads the current maps, including for retained pseudo-elements.
+        let counter_styles = production_resolver_rule_sets.counter_styles.get_or_init(|| {
+            rule_collections.CounterStylesForDocument(
+                document_owner, &production_resolver_rule_sets.author,
+            )
+        });
+        document_owner.StyleStateMut().counter_styles = counter_styles.clone();
         document_owner
             .StyleStateMut()
             .layout_reattach_nodes

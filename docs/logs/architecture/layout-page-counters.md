@@ -111,8 +111,8 @@ Four more cases cover `counters()`, overriding `decimal-leading-zero`,
 a named page and pages added during positioning. The Linux dev comparison
 checks text after layout. It does not compare print pixels.
 
-This covers page and margin scopes. Ordinary document pseudo-elements,
-inline `symbols()` in the content builder, user stylesheets, additional
+[Document counters](layout-document-counters.md) have their own attachment walk.
+Inline `symbols()` in the content builder, user stylesheets, additional
 language-specific numbering systems and generated images remain open.
 [Generated quotes](layout-page-quotes.md) share the same inline engine. Rechrom reads the
 resident fragments. The reference PDF comes from Chromium.

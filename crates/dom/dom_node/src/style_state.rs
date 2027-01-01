@@ -225,7 +225,18 @@ pub struct AttributeStyleChange {
 type UpdateSet<T> = HashSet<T, std::hash::RandomState, MemoryAllocator>;
 type UpdateMap<K, V> = HashMap<K, V, std::hash::RandomState, MemoryAllocator>;
 
+/// Read-only computed counter maps for generated content. A document
+/// retains only the definitions, never the resolver or its active sheets.
+pub trait ICounterStyleResolver {
+    fn FindCounterStyle(
+        &self,
+        element: crate::LiveNode<'_>,
+        name: &foundation::AtomicString,
+    ) -> Option<foundation::Persistent<layout_style::style::counter_style::CounterStyle>>;
+}
+
 pub struct StyleState {
+    pub counter_styles: Option<std::rc::Rc<dyn ICounterStyleResolver>>,
     pub sheet_revision: u64,
     /// LinkStyle request lifetime. Disconnecting an owner invalidates its
     /// pending load even if it is reinserted with the very same attributes.
@@ -336,6 +347,7 @@ impl StyleState {
     pub(crate) fn new_in(owner: MemoryAllocator) -> Self {
         Self {
             sheet_revision: 0,
+            counter_styles: None,
             environment: None,
             link_style_requests: HashMap::new_in(owner.clone()),
             parsed_style_elements: HashSet::new_in(owner.clone()),

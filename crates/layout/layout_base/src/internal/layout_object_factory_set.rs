@@ -126,6 +126,11 @@ pub trait IListLayoutEngine: ILayoutObjectFactory {
     /// Read numeric attributes on a retained item or ordered list, and
     /// an explicit value when an item is first attached.
     fn UpdateFromElement(&self, node: LiveNode<'_>);
+    /// HTML's implicit list-item directive when CSS supplied none.
+    fn ListItemCounter(
+        &self,
+        node: LiveNode<'_>,
+    ) -> Option<layout_style::style::counter_directives::CounterDirectives>;
     /// Dispatch the list item's base style change and refresh its marker.
     fn StyleDidChange(
         &self,

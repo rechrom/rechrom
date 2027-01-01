@@ -103,6 +103,7 @@ mod layout_fragment_layout_paint_output;
 mod layout_fragment_sticky_layout_commit;
 mod layout_invalidation_constraint_equivalence;
 use layout_invalidation_constraint_equivalence::{SameImageCatalogGeometry, SameShapeImageCatalog};
+mod counters_attachment_context;
 mod layout_invalidation_engine_mutation;
 mod layout_commit_engine_paint_commit;
 mod layout_commit_container_query_sizes;
@@ -1163,6 +1164,7 @@ impl LayoutEngine {
     }
 
     fn UpdateLayoutOutput(&mut self, purpose: LayoutUpdateKind) -> bool {
+        self.UpdateCounters();
         let mut trace = browser_tracing::span("layout", "LayoutEngine.Layout");
         // LayoutView::UpdateLayout returns immediately once Blink's lifecycle
         // is layout-clean. Keep the same boundary here: a coalesced resize can
@@ -1332,6 +1334,7 @@ impl LayoutEngine {
     /// result and is not the ordinary Page layout entry point.
     #[doc(hidden)]
     pub fn RunLayoutWithoutPublication(&mut self) {
+        self.UpdateCounters();
         layout_commit_engine_layout_publish::run_layout_without_publication(self)
     }
 
@@ -1339,6 +1342,7 @@ impl LayoutEngine {
     /// The final pass publishes into the preceding committed FragmentData,
     /// matching Chromium's retained PrePaint lifecycle.
     pub fn RunProvisionalLayoutWithoutPublication(&mut self) {
+        self.UpdateCounters();
         layout_commit_engine_layout_publish::run_provisional_layout_without_publication(self)
     }
 
@@ -1360,6 +1364,7 @@ impl LayoutEngine {
     ///   inside layout); the next call, with no input in between, finishes
     ///   on that same resident result without laying out again.
     pub fn UpdateSettled(&mut self, purpose: LayoutUpdateKind) -> SettledLayoutUpdate {
+        self.UpdateCounters();
         let laid_out = self.pending_subtree_layout_id_.is_some()
             || self.tree_.as_ref().is_some_and(|tree| tree.Root().NeedsLayout());
         // LocalFrameView::PerformLayout. A clean result can still publish

@@ -83,9 +83,13 @@ fn object_kind_compatible(
         // fragment on its Text node when the letter moves to another node
         // (first_letter_pseudo_element.cc:408-421). A new split still goes
         // through AttachFirstLetterTextLayoutObjects (445-520).
-        && match (old.input.text.first_letter, input.text.first_letter) {
-            (None, None) => true,
-            (Some(part), None) => part.remaining && !old.input.style_generated,
+        && match (&old.input.text.source, &input.text.source) {
+            (TextSource::Ordinary, TextSource::Ordinary) => true,
+            (TextSource::FirstLetter(part), TextSource::Ordinary) => {
+                part.remaining && !old.input.style_generated
+            }
+            // A different content declaration must construct a new
+            // LayoutCounter, even if it occupies the same ordinal slot.
             _ => old.input.text == input.text,
         }
         && old.input.identity == input.identity

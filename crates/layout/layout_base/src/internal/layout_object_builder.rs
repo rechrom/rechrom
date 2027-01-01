@@ -66,10 +66,33 @@ pub(crate) struct ChildLayoutTreeUpdate<'a> {
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct InputKey(u64, i32, bool, Arc<str>, usize);
 
-#[derive(Clone, Default, PartialEq, Eq)]
+// One creation source per text child. A counter never stores its
+// generated string among the immutable attachment inputs.
+#[derive(Clone, Default)]
+enum TextSource {
+    #[default]
+    Ordinary,
+    FirstLetter(FirstLetterText),
+    Counter(Persistent<layout_style::style::content_data::CounterContentData>),
+}
+
+impl PartialEq for TextSource {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Ordinary, Self::Ordinary) => true,
+            (Self::FirstLetter(a), Self::FirstLetter(b)) => a == b,
+            (Self::Counter(a), Self::Counter(b)) => {
+                a.Get() == b.Get() || unsafe { (&*a.Get()).EqualsCounter(&*b.Get()) }
+            }
+            _ => false,
+        }
+    }
+}
+
+#[derive(Clone, Default, PartialEq)]
 struct TextInput {
     content: String,
-    first_letter: Option<FirstLetterText>,
+    source: TextSource,
 }
 
 /// What LayoutTreeBuilderForElement / LayoutTreeBuilderForText handed one
@@ -134,6 +157,24 @@ impl ElementLayoutIdentity {
                 .FindNodeById(id)
                 .map(|index| document.LiveNodeAt(index))
         }))
+    }
+}
+
+impl AttachmentInput {
+    // core/dom/element.cc:5773-5784, core/css/style_engine.cc:3432-3441.
+    // The retained input roots keep these styles live even when destruction
+    // of a parent has already cleared the child's LayoutObject style.
+    fn AffectsCounters(&self) -> bool {
+        self.kind != NodeKind::kText && unsafe { self.computed_style.as_ref() }
+            .is_some_and(|s| !s.GetCounterDirectivesMap().is_null() || s.ContainsStyle())
+    }
+
+    fn CounterScopeChanged(&self, new: &StyleComputedStyle) -> bool {
+        if self.kind == NodeKind::kText || std::ptr::eq(self.computed_style, new) {
+            return false;
+        }
+        let old = unsafe { &*self.computed_style };
+        !old.CounterDirectivesEqual(new) || old.ContainsStyle() != new.ContainsStyle()
     }
 }
 
@@ -224,6 +265,8 @@ pub struct LayoutObjectTreeStorage {
     attachment_links: ObjectMap<*mut LayoutObject, AttachmentLinks>,
     attachment_children: ObjectMap<*mut LayoutObject, AttachmentChildren>,
     updating: bool,
+    // A local projection can change a counter read by a retained sibling.
+    counters_changed: bool,
     reattach: std::collections::HashSet<u64>,
     stats: LayoutTreeUpdateStats,
     editing: std::rc::Rc<crate::editing_state::LayoutEditingState>,
@@ -258,6 +301,7 @@ impl LayoutObjectTreeStorage {
             attachment_links: HashMap::new_in(owner.clone()),
             attachment_children: HashMap::new_in(owner.clone()),
             updating: false,
+            counters_changed: false,
             reattach: Default::default(),
             stats: LayoutTreeUpdateStats::default(),
             editing: std::rc::Rc::new(Default::default()),
@@ -443,6 +487,11 @@ impl LayoutObjectTree {
     }
     pub(crate) fn TakeDetachedElements(&mut self) -> Vec<u64> {
         std::mem::take(&mut *unsafe { &*self.storage_ }.detached_elements.borrow_mut())
+    }
+
+    pub(crate) fn TakeCountersChanged(&mut self) -> bool {
+        let storage = unsafe { &mut *self.storage_ };
+        std::mem::take(&mut storage.counters_changed)
     }
 
     pub(crate) fn HasRoot(&self) -> bool {
@@ -647,6 +696,38 @@ impl LayoutObjectTree {
         style_generated: bool,
         first_letter: Option<FirstLetterText>,
     ) -> &mut LayoutObject {
+        self.AddTextInput(
+            parent, id, debug_name, style, style_generated,
+            TextInput {
+                content,
+                source: first_letter.map_or(TextSource::Ordinary, TextSource::FirstLetter),
+            },
+        )
+    }
+
+    pub(crate) fn AddCounter(
+        &mut self,
+        parent: &mut LayoutObject,
+        id: u64,
+        debug_name: String,
+        style: Option<(&StyleComputedStyle, &StyleResourceBindings<'_>)>,
+        data: &Persistent<layout_style::style::content_data::CounterContentData>,
+    ) -> &mut LayoutObject {
+        self.AddTextInput(
+            parent, id, debug_name, style, true,
+            TextInput { content: String::new(), source: TextSource::Counter(data.clone()) },
+        )
+    }
+
+    fn AddTextInput(
+        &mut self,
+        parent: &mut LayoutObject,
+        id: u64,
+        debug_name: String,
+        style: Option<(&StyleComputedStyle, &StyleResourceBindings<'_>)>,
+        style_generated: bool,
+        text: TextInput,
+    ) -> &mut LayoutObject {
         let (style, resources) = match style {
             Some((style, resources)) => (
                 style as *const StyleComputedStyle,
@@ -661,7 +742,7 @@ impl LayoutObjectTree {
             style,
             resources,
             debug_name,
-            TextInput { content, first_letter },
+            text,
             style_generated,
             None,
         );
