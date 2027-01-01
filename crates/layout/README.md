@@ -1327,7 +1327,16 @@ Hosts upgrading an `IGridLanesLayoutEngine` implementation can delete
 `GridLanesSizingSubtreeRequest`, `GridLanesSubgriddedItemsRequest` and
 `GridItems` from `layout::registry`. Grid now handles recursion internally.
 
-For visible gap rules, [Grid Lanes](grid_lanes_layout/src/gaps.rs) uses
+[LaneItems](grid_lanes_layout/src/lane_data.rs) groups adjacent tracks
+between item boundaries. The group stores one sequence of item indices.
+Gap decorations and fragmentation use this representation at different
+times. For [gap rules](grid_lanes_layout/src/gaps.rs), the algorithm
+records each span and forward start once, including items packed above
+a spanner. Each group is sorted at most once for dense placement. Empty
+tracks participate in rule visibility. Collapsed tracks have no boundary.
+Only the emitted gap geometry survives the layout pass.
+
+For visible gap rules, Grid Lanes uses
 the same [track centers](grid_tracks/src/gaps.rs) as Grid. On the
 stacking axis it finds each gutter from the start of the next item
 in that lane. A child that spans neighboring lanes interrupts the rule
@@ -1342,8 +1351,11 @@ In a multi-column container or a printed page, the first Layout pass
 sizes the tracks and assigns the items once. The [Grid Lanes break
 token](grid_lanes_layout/src/fragmentation.rs) keeps that placement,
 the identities of interrupted items and the progress for the selected
-axis. [LaneOrder](grid_lanes_layout/src/iteration.rs) splits the tracks
-at item boundaries. Empty intervals have no cursor.
+axis. [LaneOrder](grid_lanes_layout/src/iteration.rs) retains each
+item's group span and the shared item sequences. Empty intervals have
+no cursor. As in Chromium 156, this path omits gap decorations and
+skips starts nested above a spanner even if the container fits in
+one column. Leaving the fragmentation context restores both.
 
 Each attempt resumes interrupted children before starting siblings.
 `ColumnCursor` advances contiguous columns with the same item sequence

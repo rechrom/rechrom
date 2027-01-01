@@ -484,9 +484,9 @@ occupied lane at its forward start minus half the stacking gap.
 Fill reversal reflects those centers before applying content alignment.
 
 In `grid_lanes_gap_accumulator.cc:19-314`, adjacent lanes can have
-different item counts. The final layout pass records placement sequence
-and start per occupied lane. Dense items use forward position order
-with placement sequence breaking ties. The fragment's segment walker
+different item counts. The final layout pass records the span and
+forward start once per item in placement order. Dense items use
+forward position order with placement sequence breaking ties. The fragment's segment walker
 merges both runs of centers and advances both occupants at a shared
 intersection. Equal sequence numbers on both sides identify a spanner.
 This also interrupts a rule under a transparent spanning child.
@@ -865,7 +865,8 @@ height comes from remaining track geometry. An empty container does
 not acquire height from unoccupied row tracks.
 
 The [item walk](../../../crates/layout/grid_lanes_layout/src/iteration.rs)
-stores one sequence for each occupied interval between consecutive item
+uses [LaneItems](../../../crates/layout/grid_lanes_layout/src/lane_data.rs)
+to store one sequence for each occupied interval between consecutive item
 boundaries. Every column in that interval has the same items in the same
 order. The first pass sorts the boundaries, counts active items and
 assigns each occupied interval a slice of one flat list. It fills that
@@ -1010,11 +1011,78 @@ as future work.
 
 The [Page tests](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/lanes.rs)
 exercise both axes, a spanning item, empty rows, static positions across
-columns and changes to print page height. Fragmented placement does not
-yet emit gap decorations or visit dense items nested in an opening
-above a spanner. Early break
-selection, stretch relayout, fragment baselines and cloned decorations
-need further coverage.
+columns and changes to print page height. Early break selection, stretch
+relayout, fragment baselines and cloned decorations need further coverage.
+
+##### Sharing occupant sequences with gap decorations
+
+Chromium 156 `grid_lanes_layout_algorithm.cc:267-291,1735-1784` builds
+lane data for fragmentation or for gap decorations. The same algorithm
+owns both uses. The caller still selects a single Grid Lanes engine
+for Measure and Layout. No new document state or registry entry is
+needed.
+
+For [gap decorations](../../../crates/layout/grid_lanes_layout/src/gaps.rs),
+the item index identifies a spanner across multiple tracks. An item
+contributes its final span and forward start, including a start nested
+above a spanner. The accumulator requests the physical range of each
+occupied group and releases the item spans before constructing geometry.
+Dense placement sorts each group's indices once by forward start and
+placement order. Fill reversal reverses ties as well. Geometry still
+needs a boundary for each noncollapsed track. A visible empty track
+has no occupants and can suppress a rule on its neighbor.
+
+For fragmentation, `LaneOrder` keeps the remapped item spans for the
+next attempt. It does not keep the physical group ranges. The iterator
+skips starts nested in a filled opening, as in Chromium 156
+`grid_lanes_item_iterator.cc:136-146`. Neither implementation builds
+gap decorations in this context. The new Page test enters three-column
+layout at 155 px, reduces the height to 48 px and returns to normal
+flow. The rules and the nested item disappear even when one fragment
+suffices and return when the column count is cleared.
+
+A Rust comparison against `4302237bc` enumerated lists of zero to four
+items over the ten nonempty spans of four tracks. Both orders, dense
+and ordinary packing and all 16 collapsed-track masks gave 711,104
+comparisons. The visible track sequence, item indices and forward
+starts agreed. The inputs include coincident starts and masks
+that skip entire occupied groups.
+
+The same isolated test on Linux counted allocator requests during
+recording, grouping and iteration. Peak bytes include overlapping
+buffers during growth. Live bytes are measured while emitting the
+occupant lists. The measurements exclude inputs, final gap geometry,
+layout of children, painting and allocator overhead.
+
+| Tracks and items | Allocation calls, old → new | Cumulative bytes, old → new | Peak bytes, old → new | Live bytes at emission, old → new |
+|---|---:|---:|---:|---:|
+| 1 track, 128 items | 7 → 6 | 2,040 → 5,184 | 1,560 → 4,672 | 1,048 → 1,088 |
+| 4,096 tracks, 128 full spans | 24,577 → 6 | 8,355,840 → 5,184 | 4,293,120 → 4,672 | 4,292,608 → 1,088 |
+| 4,096 tracks, one item each | 4,097 → 26 | 229,376 → 294,848 | 229,376 → 229,376 | 229,376 → 98,304 |
+| 4,096 empty tracks | 1 → 0 | 98,304 → 0 | 98,304 → 0 | 98,304 → 0 |
+
+The temporary boundary array increases peak storage for a single
+track. The largest saving occurs when many tracks share the same
+sequence. Emitting the geometry still scales with the number of
+physical gaps. These measurements do not establish a speedup.
+
+The same Linux Rust Page host ran 40 new rule cases at 320 by 200
+with a device scale factor of one. An external Playwright script
+drove Chromium 156 with Grid Lanes enabled. All 168 states and
+2,196 rectangles agreed, including fill and track reversal, dense
+packing, empty and collapsed tracks, moving spans and transitions
+into and out of columns. With the 188 earlier cases, 9,501 rectangles
+and 576 native frames agreed with the previous implementation.
+564 frames matched Chromium. The remaining 12 kept the same 44 by
+26 px discrepancy on the three spanning column cases.
+
+A separate diagnostic extended those three cases with changes to
+background color, visibility and display. On all 30 samples the
+two engines agreed on the target of `elementFromPoint(50, 10)` and
+on that child's bounding box. Initially both showed the container
+background there. After resizing, Chromium showed the child's new
+color on repaint. The Rechrom display list contained no 44 by 26 px
+drawing for the child. This remains an open painting difference.
 
 #### Browser comparisons
 
@@ -1494,6 +1562,22 @@ The compression command uses `gzip -1`.
 | Block, Inline, painting and Grid Lanes | 30,186,224 | 15,403,480 | 6,524,320 |
 | Default | 34,081,216 | 17,745,320 | 7,382,784 |
 | Default and Grid Lanes | 34,705,976 | 18,077,976 | 7,507,873 |
+
+With a common item sequence for gap rules and fragmentation,
+the three clients without Grid Lanes retained the byte counts
+above. The two that installed it each lost 5,648 stripped bytes.
+The four composed clients created and destroyed two engines each.
+All five exported 13 Layout methods. The minimal client opting into
+Grid Lanes retained its factory and algorithm without ordinary Grid.
+Compression used `gzip -1` on the stripped file.
+
+| Linux test client | Raw bytes | Stripped bytes | gzip bytes |
+|---|---:|---:|---:|
+| External registry | 21,151,424 | 10,023,928 | 4,640,573 |
+| Block, Inline and painting | 29,064,360 | 14,774,744 | 6,292,263 |
+| Block, Inline, painting and Grid Lanes | 30,174,352 | 15,397,832 | 6,523,940 |
+| Default | 34,081,216 | 17,745,320 | 7,382,784 |
+| Default and Grid Lanes | 34,694,096 | 18,072,328 | 7,506,791 |
 
 ### Text drawings and partial raster
 

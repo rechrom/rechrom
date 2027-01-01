@@ -11,6 +11,7 @@ mod gaps;
 mod geometry;
 mod groups;
 mod iteration;
+mod lane_data;
 mod openings;
 mod placement;
 mod sizing;

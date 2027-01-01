@@ -209,14 +209,14 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
         let mut gaps = base
             .Style()
             .HasGapRule()
-            .then(|| GridLanesGapAccumulator::new(tracks));
+            .then(|| GridLanesGapAccumulator::new(children.len()));
         let mut baselines = Baselines::new(base.Style(), tracks);
         let direction = base.GetConstraintSpace().GetWritingDirection();
         let builder = &mut base.container_builder_;
         for (index, child) in children.into_iter().enumerate() {
             let item = items.AtConst(index as u32);
             if let Some(gaps) = &mut gaps {
-                gaps.Record(index as u32, *item.Span(tracks.Direction()), child.start);
+                gaps.Record(*item.Span(tracks.Direction()), child.start);
             }
             let offset = child_offset(&child);
             let result = unsafe { &*child.result };

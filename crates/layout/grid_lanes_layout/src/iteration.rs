@@ -1,88 +1,30 @@
 //! Item order within a fragmented Grid Lanes container. See Chromium
 //! 156.0.8078.79, core/layout/grid_lanes/grid_lanes_item_iterator.cc:13-290.
+use crate::lane_data::LaneItems;
 use foundation::{kIndefiniteSize, LayoutUnit};
 use grid_tracks::{items::GridItems, lanes::LaneTracks};
 use layout_style::style::grid_enums::GridTrackSizingDirection::kForColumns;
 use std::ops::Range;
 
-// Between two consecutive item boundaries every occupied track has the
-// same item sequence. Store that sequence once. Spans below index groups
-// of tracks, never physical grid lines. The items retain their real spans.
+// Spans index groups of tracks. The items retain their physical spans.
 pub(super) struct LaneOrder {
     spans: Vec<Range<u32>>,
-    ends: Vec<usize>,
-    items: Vec<u32>,
+    lanes: LaneItems,
 }
 
 impl LaneOrder {
     pub fn new(mut spans: Vec<Range<u32>>, reverse: bool) -> Self {
-        enum Edge {
-            Start(usize),
-            End(usize),
-        }
-        let mut edges = Vec::with_capacity(2 * spans.len());
-        for (index, span) in spans.iter().enumerate() {
-            if !span.is_empty() {
-                edges.push((span.start, Edge::Start(index)));
-                edges.push((span.end, Edge::End(index)));
-            }
-        }
-        edges.sort_unstable_by_key(|&(line, _)| line);
-
-        // Count memberships while mapping physical boundaries to group
-        // indices. Closing and opening at the same line share one index.
-        let mut ends = Vec::new();
-        let mut previous = 0;
-        let mut active = 0usize;
-        let mut count = 0usize;
-        for (line, edge) in edges {
-            if line != previous && active != 0 {
-                ends.push(count);
-                count += active;
-            }
-            previous = line;
-            let group = ends.len() as u32;
-            match edge {
-                Edge::Start(index) => {
-                    spans[index].start = group;
-                    active += 1;
-                }
-                Edge::End(index) => {
-                    spans[index].end = group;
-                    active -= 1;
-                }
-            }
-        }
-        debug_assert_eq!(active, 0);
-
-        // Each write advances a group's start until it becomes its end.
-        // Filling in placement order keeps shared items ordered identically
-        // in every group, including when the fill direction is reversed.
-        let mut items = vec![0; count];
-        for i in 0..spans.len() {
-            let index = if reverse { spans.len() - i - 1 } else { i };
-            let span = &spans[index];
-            for end in &mut ends[span.start as usize..span.end as usize] {
-                items[*end] = index as u32;
-                *end += 1;
-            }
-        }
-        debug_assert_eq!(ends.last().copied().unwrap_or(0), count);
-        Self { spans, ends, items }
+        let lanes = LaneItems::new(&mut spans, reverse, None);
+        Self { spans, lanes }
     }
 
     pub fn len(&self) -> usize {
-        self.ends.len()
+        self.lanes.len()
     }
 
     fn Span(&self, index: u32) -> Range<usize> {
         let span = &self.spans[index as usize];
         span.start as usize..span.end as usize
-    }
-
-    fn Items(&self, lane: usize) -> &[u32] {
-        let start = if lane == 0 { 0 } else { self.ends[lane - 1] };
-        &self.items[start..self.ends[lane]]
     }
 
     // grid_lanes_item_iterator.cc:86-105. Every item in a row starts in
@@ -121,7 +63,7 @@ impl ColumnCursor<'_> {
     }
 
     fn Remaining(&self, lane: usize) -> &[u32] {
-        &self.order.Items(lane)[self.next[lane] as usize..]
+        &self.order.lanes.Items(lane)[self.next[lane] as usize..]
     }
 
     // Lines 136-174,200-283. A spanner waits for earlier items on every
@@ -171,7 +113,7 @@ impl ColumnCursor<'_> {
                     .iter()
                     .any(|&index| self.order.Span(index).start == i)
                 {
-                    let lane = self.order.Items(i);
+                    let lane = self.order.lanes.Items(i);
                     let next = &mut self.next[i];
                     while *next > 0 {
                         let index = lane[*next as usize - 1];
@@ -213,7 +155,7 @@ impl RowCursor<'_> {
         mut place: impl FnMut(u32) -> bool,
     ) -> u32 {
         while (self.next as usize) < self.order.len() {
-            let row = self.order.Items(self.next as usize);
+            let row = self.order.lanes.Items(self.next as usize);
             if self.unfinished && space_left != kIndefiniteSize {
                 let set = items.AtConst(row[0]).SetIndices(tracks.Direction()).begin;
                 if tracks.GetSetOffset(set) - adjustment >= space_left {

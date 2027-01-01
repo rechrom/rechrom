@@ -2,7 +2,7 @@
 //! grid_lanes_layout_algorithm.cc:382-419,604-642,1596-1645.
 //! Chromium 156 grid_lanes_gap_accumulator.cc:53-63,175-230,261-273
 //! also records reversed rule order and empty neighbors.
-use crate::{algorithm::Base, placement::RunningPositions};
+use crate::{algorithm::Base, lane_data::LaneItems, placement::RunningPositions};
 use foundation::{LayoutUnit, MakeGarbageCollected};
 use grid_tracks::{
     gaps::{BuildGridTrackGapData, GridTrackGapType},
@@ -16,30 +16,26 @@ use layout_base::internal::gap::{
 };
 use layout_geometry::geometry::logical_offset::LogicalOffset;
 use layout_style::style::{grid_area::GridSpan, grid_enums::GridTrackSizingDirection::kForColumns};
-
-#[derive(Clone, Copy)]
-struct Entry {
-    sequence: u32,
-    start: LayoutUnit,
-}
+use std::ops::Range;
 
 pub(super) struct GridLanesGapAccumulator {
-    lanes: Vec<Vec<Entry>>,
+    spans: Vec<Range<u32>>,
+    starts: Vec<LayoutUnit>,
 }
 
 impl GridLanesGapAccumulator {
-    pub fn new(tracks: &GridLayoutTrackCollection) -> Self {
+    pub fn new(count: usize) -> Self {
         Self {
-            lanes: vec![Vec::new(); tracks.EndLineOfImplicitGrid() as usize],
+            spans: Vec::with_capacity(count),
+            starts: Vec::with_capacity(count),
         }
     }
 
-    // One sequence number identifies a spanner on both sides of every
-    // crossed boundary. Use the final span and forward margin-box position.
-    pub fn Record(&mut self, sequence: u32, span: GridSpan, start: LayoutUnit) {
-        for lane in &mut self.lanes[span.StartLine() as usize..span.EndLine() as usize] {
-            lane.push(Entry { sequence, start });
-        }
+    // The placement index identifies a spanner on both sides of every
+    // crossed boundary. Record its final span and forward start once.
+    pub fn Record(&mut self, span: GridSpan, start: LayoutUnit) {
+        self.spans.push(span.StartLine()..span.EndLine());
+        self.starts.push(start);
     }
 
     pub fn Finalize(
@@ -50,6 +46,17 @@ impl GridLanesGapAccumulator {
         extent: LayoutUnit,
         translation: Option<LayoutUnit>,
     ) {
+        let reverse = base.Style().IsReverseGridLanesFillDirection();
+        let mut ranges = Vec::new();
+        let dense = base.Style().IsGridLanesPackDense();
+        let mut lanes = LaneItems::new(&mut self.spans, reverse && !dense, Some(&mut ranges));
+        // Fragmentation retains remapped spans for resumption. Gap rules
+        // only walk tracks, so release those spans before building geometry.
+        drop(self.spans);
+        if dense {
+            lanes.SortByStart(&self.starts, reverse);
+        }
+
         let mut geometry = GapGeometry::new(ContainerType::kGridLanes);
         let grid = BuildGridTrackGapData(tracks, GridTrackGapType::kMain, &mut geometry);
         geometry.SetMainDirection(tracks.Direction());
@@ -64,7 +71,6 @@ impl GridLanesGapAccumulator {
         } else {
             (edges.inline_start, builder.InlineSize() - edges.inline_end)
         };
-        let reverse = base.Style().IsReverseGridLanesFillDirection();
         let reverse_tracks = base.Style().IsReverseGridLanesTrackDirection();
         if reverse_tracks || reverse {
             geometry.SetGapPlacementReversal(GapPlacementReversal::new(reverse_tracks, reverse));
@@ -95,30 +101,33 @@ impl GridLanesGapAccumulator {
             geometry.SetContentInlineOffsets(bounds.0, bounds.1);
         }
 
+        // Expand only while emitting geometry. Empty tracks participate
+        // in segment visibility, whereas collapsed tracks have no boundary.
         let mut collapsed = tracks.CollapsedTrackIndexes().iter().copied().peekable();
-        let mut previous: &[Entry] = &[];
+        let mut previous: &[u32] = &[];
+        let mut group = 0;
         let mut index = 0;
-        for (raw, lane) in self.lanes.iter_mut().enumerate() {
-            if collapsed.next_if_eq(&(raw as u32)).is_some() {
+        for raw in 0..tracks.EndLineOfImplicitGrid() {
+            if collapsed.next_if_eq(&raw).is_some() {
                 continue;
             }
-            // Dense placement fills earlier openings. Ordinary entries are
-            // already in forward order, including ties at a zero-size item.
-            if base.Style().IsGridLanesPackDense() {
-                lane.sort_unstable_by_key(|entry| (entry.start, entry.sequence));
+            while ranges.get(group).is_some_and(|run| run.end <= raw) {
+                group += 1;
             }
-            if reverse {
-                lane.reverse();
-            }
+            let lane = if ranges.get(group).is_some_and(|run| run.start <= raw) {
+                lanes.Items(group)
+            } else {
+                &[]
+            };
             let boundary = geometry.GridAxisOffsetForLaneBoundary(index);
             // The first forward item has no preceding gutter. In reversed
             // order it is the last occupant, after all the reflected centers.
-            for entry in lane
+            for &item in lane
                 .iter()
                 .skip(usize::from(!reverse))
                 .take(lane.len().saturating_sub(1))
             {
-                let forward = entry.start - positions.gap / 2;
+                let forward = self.starts[item as usize] - positions.gap / 2;
                 let center = if reverse {
                     origin + extent - forward
                 } else {
@@ -157,7 +166,7 @@ impl GridLanesGapAccumulator {
 
 // Use the same merged intersection order as paint, including coincident
 // centers. A consecutive run occupied by one spanner blocks the main rule.
-fn RecordSegmentStates(geometry: &mut GapGeometry, index: u32, before: &[Entry], after: &[Entry]) {
+fn RecordSegmentStates(geometry: &mut GapGeometry, index: u32, before: &[u32], after: &[u32]) {
     let mut walker = GridLanesMainGapSegmentWalker::new(geometry, index);
     if before.is_empty() || after.is_empty() {
         let mut state = GapSegmentState::new(GapSegmentState::kNone as u32);
@@ -180,8 +189,8 @@ fn RecordSegmentStates(geometry: &mut GapGeometry, index: u32, before: &[Entry],
     let mut ranges = Vec::<GapSegmentStateRange>::new();
     let mut cursor = 0;
     while let Some(segment) = walker.Next() {
-        if before[segment.before_occupant_index as usize].sequence
-            == after[segment.after_occupant_index as usize].sequence
+        if before[segment.before_occupant_index as usize]
+            == after[segment.after_occupant_index as usize]
         {
             if let Some(run) = ranges.last_mut().filter(|run| run.end == cursor) {
                 run.end += 1;

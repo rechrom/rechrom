@@ -330,6 +330,10 @@ fn dense_page(context: &crate::BrowserContext, source: &str) -> Page {
 }
 
 fn paint_dense_lanes(context: &crate::BrowserContext, source: &str) -> Vec<u32> {
+    paint_lanes(&mut dense_lanes_for_paint(context, source))
+}
+
+fn dense_lanes_for_paint(context: &crate::BrowserContext, source: &str) -> Page {
     let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
         grid: None,
         grid_lanes: Some(Arc::new(GridLanesLayoutEngine)),
@@ -348,6 +352,10 @@ fn paint_dense_lanes(context: &crate::BrowserContext, source: &str) -> Vec<u32> 
     enable_grid_lanes(&mut page, |builder| {
         builder.SetGridLanesPack(style_values::EGridLanesPack::kDense);
     });
+    page
+}
+
+fn paint_lanes(page: &mut Page) -> Vec<u32> {
     page.Lifecycle().UpdateFrameIfNeeded().unwrap();
     let mut pixels = vec![0; 320 * 200];
     page.PaintInto(
@@ -667,6 +675,60 @@ fn grid_lanes_gap_rules_follow_dense_items_and_stop_at_a_transparent_spanner() {
         assert_eq!(pixel(15, 14), [255; 4]);
         assert_eq!(pixel(15, 50), [0, 0, 255, 255]);
         assert_eq!(pixel(31, 60), [255; 4]);
+    });
+}
+
+#[test]
+fn grid_lanes_redraw_dense_gap_rules_after_leaving_multicol() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = dense_lanes_for_paint(
+            &context,
+            r#"<!doctype html><style>body{margin:0}
+            #wrap{width:264px;column-gap:12px;column-fill:auto}
+            #lanes{background:#c8e2db;grid-template-columns:38px 38px;gap:4px;
+            column-rule:4px solid red;row-rule:4px solid blue}</style>
+            <section id="wrap"><div id="lanes">
+            <div style="height:48px;grid-column:1"></div>
+            <div style="height:20px;grid-column:1/3"></div>
+            <div style="height:12px;background:lime"></div>
+            <div style="height:18px"></div></div></section>"#,
+        );
+        let initial = paint_lanes(&mut page);
+        let sample = |pixels: &[u32]| {
+            [(39, 6), (48, 14), (48, 7)].map(|(x, y)| pixels[y * 320 + x].to_ne_bytes())
+        };
+        assert_eq!(
+            sample(&initial),
+            [[255, 0, 0, 255], [0, 0, 255, 255], [0, 255, 0, 255]]
+        );
+        // Chromium 156 suppresses rules and skips nested packed items
+        // even when a single fragment fits. Both return on the same Page.
+        for height in [155, 48, 0] {
+            page.ApplyDOMMutation(DOMMutation {
+                mutation_type: DOMMutationType::kSetAttribute,
+                target_node_id: id(&page.state, "wrap"),
+                name: "style".into(),
+                value: if height == 0 {
+                    String::new()
+                } else {
+                    format!("column-count:3;height:{height}px")
+                }
+                .into(),
+                ..Default::default()
+            })
+            .unwrap();
+            let pixels = paint_lanes(&mut page);
+            if height == 0 {
+                assert_eq!(sample(&pixels), sample(&initial));
+            } else {
+                assert_eq!(
+                    pieces(&page, "lanes").len(),
+                    if height == 155 { 1 } else { 2 }
+                );
+                assert_eq!(sample(&pixels), [[200, 226, 219, 255]; 3]);
+            }
+        }
     });
 }
 
