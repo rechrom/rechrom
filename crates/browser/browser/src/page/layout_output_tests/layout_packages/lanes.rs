@@ -485,6 +485,58 @@ fn grid_lanes_pass_static_positions_to_the_ancestor_from_their_own_column() {
 }
 
 #[test]
+fn grid_lanes_do_not_restart_a_completed_continuation_before_a_spanner() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = multicol_lanes(
+            &context,
+            "grid-template-columns:36px 40px",
+            r#"<div id="a" style="grid-column:1;height:207px"></div>
+            <div id="b" style="grid-column:2;height:79px"></div>
+            <div id="c" style="grid-column:1/3;height:18px"></div>
+            <div id="d" style="grid-column:2;height:5px"></div>"#,
+        );
+        // Both items start in the first column. One finishes in the second
+        // while the other keeps the spanner waiting until the fourth.
+        // The following item makes the second track unfinished too.
+        let check = |page: &Page, long: &str| {
+            for (name, x, width) in [("a", 0., 36.), ("b", 40., 40.)] {
+                let expected = if name == long {
+                    vec![
+                        [x, 0., width, 60.],
+                        [x + 92., 0., width, 60.],
+                        [x + 184., 0., width, 60.],
+                        [x + 276., 0., width, 27.],
+                    ]
+                } else {
+                    vec![[x, 0., width, 60.], [x + 92., 0., width, 19.]]
+                };
+                assert_eq!(pieces(page, name), expected, "{name}, long track {long}");
+            }
+            assert_eq!(pieces(page, "c"), [[276., 31., 80., 18.]]);
+            assert_eq!(pieces(page, "d"), [[316., 53., 40., 5.]]);
+        };
+        check(&page, "a");
+        for long in ["b", "a"] {
+            for (name, column) in [("a", 1), ("b", 2)] {
+                let height = if name == long { 207 } else { 79 };
+                page.ApplyDOMMutation(DOMMutation {
+                    mutation_type: DOMMutationType::kSetAttribute,
+                    target_node_id: id(&page.state, name),
+                    name: "style".into(),
+                    value: format!("grid-column:{column};height:{height}px").into(),
+                    ..Default::default()
+                })
+                .unwrap();
+            }
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            foundation::CollectLayoutHeapForTesting();
+            check(&page, long);
+        }
+    });
+}
+
+#[test]
 fn grid_lanes_resume_a_spanner_once_before_either_lane_advances() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);

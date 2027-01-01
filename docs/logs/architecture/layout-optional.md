@@ -1136,6 +1136,47 @@ second item triggered the existing PostLayout assertion. Two Chromium
 reference sequences stopped before completion, one overlapping those
 four cases. These five inputs are outside the comparison counts.
 
+##### Keeping the start position of a resumed column
+
+The column iterator records the position after a child when it consumes
+that child's token, then searches for unstarted siblings. See the pinned
+`grid_lanes_item_iterator.cc:55-101` and Chromium 156
+`grid_lanes_item_iterator.cc:61-116,136-176` for the spanner walk.
+A shared item can keep a column open after a resumed child in that
+column has finished. In `49f050328`, the end-of-attempt scan could move
+back past the resumed child. Restarting it without a token replaced
+its earlier layout results. During ink overflow recalculation,
+`PhysicalBoxFragment::PostLayout` then found stale child links.
+
+Each attempt now borrows its starting positions from the input token.
+Only items started during the attempt are eligible for reconsideration.
+The attempt still owns its one mutable set of positions. Row progress
+is unchanged. The Page regression switches which track needs four
+fragments while its sibling needs two. The common spanner waits until
+the fourth fragment, including after garbage collection and relayout.
+
+The five failing inputs above now run all 25 states with debug assertions.
+Only four complete original Chromium frames were available. All four
+match on geometry and pixels. Separate Chromium controls remove the
+dependent spanner and following item. In these controls 40 genuinely
+fragmented children produced 94 rectangles, identical to the unreduced
+native cases. The reduced controls cannot establish full-page pixel
+equivalence for the remaining 21 states.
+
+A separate cursor exercise used every nonempty span over four tracks
+for one to four items, both fill orders and all interruption masks.
+Across 336,840 sequences and 1,086,012 attempts, retrying the same
+input gave the same item order and output cursors. In 3,640 attempts
+the old rewind crossed the starting position. For 1, 32 and 4,096
+occupied groups, constructing the cursor still requested two allocations
+totalling 5, 160 and 20,480 bytes respectively, including blocked flags.
+
+All 576 original frames and 9,501 rectangles still match Chromium.
+The extended 216-frame comparison matched 212 images on this run.
+The initial frame with a 135 px item matched again. The earlier
+intermittent difference remains unclassified. Three clipped frames
+and one frame with two fragmented children still differ.
+
 #### Browser comparisons
 
 For the Linux dev comparison, a separate Python Playwright script drove

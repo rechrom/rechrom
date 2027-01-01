@@ -39,11 +39,16 @@ impl LaneOrder {
         }
     }
 
-    pub fn WalkColumns(&self, next: Vec<u32>) -> ColumnCursor<'_> {
-        debug_assert_eq!(next.len(), self.len());
+    pub fn WalkColumns<'a>(&'a self, resumed: &'a [u32]) -> ColumnCursor<'a> {
+        debug_assert!(resumed.is_empty() || resumed.len() == self.len());
         ColumnCursor {
             order: self,
-            next,
+            resumed,
+            next: if resumed.is_empty() {
+                vec![0; self.len()]
+            } else {
+                resumed.to_vec()
+            },
             blocked: vec![false; self.len()],
         }
     }
@@ -53,6 +58,7 @@ impl LaneOrder {
 // in this fragment. That decision expires when the attempt ends.
 pub(super) struct ColumnCursor<'a> {
     order: &'a LaneOrder,
+    resumed: &'a [u32],
     next: Vec<u32>,
     blocked: Vec<bool>,
 }
@@ -105,7 +111,12 @@ impl ColumnCursor<'_> {
                 self.Block(index);
             }
             for i in 0..self.order.len() {
-                if self.blocked[i] || self.next[i] == 0 {
+                // grid_lanes_item_iterator.cc:55-94. A resumed child's
+                // token advances the lane past that child. Reconsider only
+                // starts from this attempt. Restarting a finished continuation
+                // without its token would replace its earlier fragments.
+                let start = self.resumed.get(i).copied().unwrap_or(0);
+                if self.blocked[i] || self.next[i] == start {
                     continue;
                 }
                 if self
@@ -115,7 +126,7 @@ impl ColumnCursor<'_> {
                 {
                     let lane = self.order.lanes.Items(i);
                     let next = &mut self.next[i];
-                    while *next > 0 {
+                    while *next > start {
                         let index = lane[*next as usize - 1];
                         if items.AtConst(index).SpanSize(kForColumns) != 1 {
                             break;

@@ -42,7 +42,6 @@ impl Traceable for Placement {
 
 // grid_lanes_item_iterator.cc:60-116. Columns may advance independently.
 // Rows start as a unit, so a single index identifies the unstarted suffix.
-#[derive(Clone)]
 enum LaneProgress {
     Columns(Vec<u32>),
     Rows(u32),
@@ -121,7 +120,7 @@ impl FragmentPlacement {
         let reverse = self.axis == kForColumns && base.Style().IsReverseGridLanesFillDirection();
         let lanes = LaneOrder::new(self.spans, reverse);
         let next = if self.axis == kForColumns {
-            LaneProgress::Columns(vec![0; lanes.len()])
+            LaneProgress::Columns(Vec::new())
         } else {
             LaneProgress::Rows(0)
         };
@@ -132,7 +131,7 @@ impl FragmentPlacement {
             lanes,
             intrinsic,
         });
-        LayoutFragment(base, placement, stacking_size, next, &[], positioned)
+        LayoutFragment(base, placement, stacking_size, &next, &[], positioned)
     }
 }
 
@@ -148,7 +147,7 @@ impl GridLanesBreakTokenData {
             // Lines 245-256,714-725. Only initial placement measures
             // the stacking axis. A resumed pass starts with zero extent.
             LayoutUnit::default(),
-            self.next.clone(),
+            &self.next,
             &self.pending,
             self.positioned.clone(),
         )
@@ -159,7 +158,7 @@ fn LayoutFragment(
     base: &mut Base,
     placement: *mut Placement,
     stacking_size: LayoutUnit,
-    next: LaneProgress,
+    next: &LaneProgress,
     previous: &[u32],
     mut positioned: Vec<BlockNode>,
 ) -> *const LayoutResult {
@@ -229,7 +228,7 @@ fn LayoutFragment(
             LaneProgress::Columns(cursor.Finish(&plan.items, &pending))
         }
         LaneProgress::Rows(next) => {
-            let mut cursor = plan.lanes.WalkRows(next);
+            let mut cursor = plan.lanes.WalkRows(*next);
             continuing.for_each(|index| cursor.Block(index));
             let next = cursor.PlaceRows(&plan.items, tracks, adjustment, space_left, |index| {
                 place(index, null())
