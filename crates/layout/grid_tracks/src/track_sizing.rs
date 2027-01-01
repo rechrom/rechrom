@@ -1,10 +1,8 @@
+use crate::items::{GridItemData, GridItems};
+use crate::tracks::{GridLayoutTrackCollection, GridSet, GridSizingTrackCollection, PropertyId};
+use foundation::MinimumValueForLength;
 use foundation::StableSort;
 use foundation::{kIndefiniteSize, LayoutUnit};
-use foundation::{MinimumValueForLength};
-use crate::items::{GridItemData, GridItems};
-use crate::tracks::{
-    GridLayoutTrackCollection, GridSet, GridSizingTrackCollection, PropertyId, SetIterator,
-};
 
 use layout_geometry::geometry::{box_strut::BoxStrut, logical_size::LogicalSize};
 use layout_style::style::{
@@ -31,8 +29,8 @@ pub enum SizingConstraint {
     kMaxContent,
     kMinContent,
 }
-pub type ContributionSizeFunctionRef<'a> =
-    dyn FnMut(GridItemContributionType, &mut GridItemData, &GridLayoutTrackCollection) -> LayoutUnit + 'a;
+pub type ContributionSizeFunctionRef<'a> = dyn FnMut(GridItemContributionType, &mut GridItemData, &GridLayoutTrackCollection) -> LayoutUnit
+    + 'a;
 // cpp: layoutng_grid/grid_track_sizing_algorithm.h:44-47
 pub struct FirstSetGeometry {
     pub gutter_size: LayoutUnit,
@@ -315,7 +313,7 @@ fn AffectedSizeForContribution(set: &GridSet, kind: GridItemContributionType) ->
 }
 // cpp: layoutng_grid/grid_track_sizing_algorithm.cc:380-411
 fn GrowAffectedSizeByPlannedIncrease(kind: GridItemContributionType, set: &mut GridSet) {
-    set.is_infinitely_growable.write(false);
+    set.is_infinitely_growable = false;
     let increase = set.planned_increase;
     if increase == kIndefiniteSize {
         return;
@@ -325,8 +323,7 @@ fn GrowAffectedSizeByPlannedIncrease(kind: GridItemContributionType, set: &mut G
             set.IncreaseBaseSize(set.BaseSize() + increase)
         }
         kForIntrinsicMaximums => {
-            set.is_infinitely_growable
-                .write(set.GrowthLimit() == kIndefiniteSize);
+            set.is_infinitely_growable = set.GrowthLimit() == kIndefiniteSize;
             set.IncreaseGrowthLimit(DefiniteGrowthLimit(set) + increase);
         }
         kForMaxContentMaximums => set.IncreaseGrowthLimit(DefiniteGrowthLimit(set) + increase),
@@ -383,7 +380,7 @@ fn GrowthPotentialForSet(
         kForIntrinsicMaximums | kForMaxContentMaximums => {
             if behavior == InfinitelyGrowableBehavior::kEnforce
                 && set.GrowthLimit() != kIndefiniteSize
-                && !unsafe { set.is_infinitely_growable.assume_init() }
+                && !set.is_infinitely_growable
             {
                 return LayoutUnit::default();
             }
@@ -452,30 +449,40 @@ impl ShareRatio {
         LayoutUnit::FromRawValue(raw)
     }
 }
+
+// The second pass either reuses the first pass's sorted order, visits only
+// the eligible subset in span order, or stops at the growth limits.
+enum BeyondLimits<'a> {
+    None,
+    All,
+    Subset(&'a [usize]),
+}
+
 fn DistributeExtraSpaceToSets<const EQUAL: bool>(
     mut extra: LayoutUnit,
     flex: f32,
     kind: GridItemContributionType,
-    sets: &mut Vec<*mut GridSet>,
-    beyond: *mut Vec<*mut GridSet>,
+    storage: &mut [GridSet],
+    sets: &mut [usize],
+    beyond: BeyondLimits<'_>,
 ) {
     let enforce = InfinitelyGrowableBehavior::kEnforce;
     let ignore = InfinitelyGrowableBehavior::kIgnore;
     if extra == kIndefiniteSize {
         debug_assert_eq!(kind, kForFreeSpace);
-        for pointer in sets {
-            let set = unsafe { &mut **pointer };
+        for &index in sets.iter() {
+            let set = &mut storage[index];
             set.item_incurred_increase = GrowthPotentialForSet(set, kind, enforce);
         }
         return;
     }
     debug_assert!(extra > LayoutUnit::default());
     if IsDistributionForGrowthLimits(kind) {
-        debug_assert_eq!(sets as *mut _, beyond);
+        debug_assert!(matches!(beyond, BeyondLimits::All));
     }
     let mut growable = 0u32;
-    for pointer in sets.iter() {
-        let set = unsafe { &mut **pointer };
+    for &index in sets.iter() {
+        let set = &mut storage[index];
         set.item_incurred_increase = LayoutUnit::default();
         if GrowthPotentialForSet(set, kind, enforce) != LayoutUnit::default() {
             growable = growable.wrapping_add(set.track_count);
@@ -495,8 +502,8 @@ fn DistributeExtraSpaceToSets<const EQUAL: bool>(
         if AreEqualFloat(flex, 0.0) {
             debug_assert!(EQUAL);
             sets.sort_unstable_by(|a, b| {
-                let a = GrowthPotentialForSet(unsafe { &**a }, kind, ignore);
-                let b = GrowthPotentialForSet(unsafe { &**b }, kind, ignore);
+                let a = GrowthPotentialForSet(&storage[*a], kind, ignore);
+                let b = GrowthPotentialForSet(&storage[*b], kind, ignore);
                 match (a == kIndefiniteSize, b == kIndefiniteSize) {
                     (true, true) => std::cmp::Ordering::Equal,
                     (true, false) => std::cmp::Ordering::Greater,
@@ -506,11 +513,11 @@ fn DistributeExtraSpaceToSets<const EQUAL: bool>(
             });
         }
     }
-    for pointer in sets.iter() {
+    for &index in sets.iter() {
         if growable == 0 {
             break;
         }
-        let set = unsafe { &mut **pointer };
+        let set = &mut storage[index];
         let potential = GrowthPotentialForSet(set, kind, enforce);
         set.item_incurred_increase = ExtraSpaceShare::<EQUAL>(
             set,
@@ -521,13 +528,17 @@ fn DistributeExtraSpaceToSets<const EQUAL: bool>(
             overflowing,
         );
     }
-    if !beyond.is_null() && extra != LayoutUnit::default() {
-        let beyond = unsafe { &mut *beyond };
+    if extra != LayoutUnit::default() {
+        let beyond = match beyond {
+            BeyondLimits::None => return,
+            BeyondLimits::All => &*sets,
+            BeyondLimits::Subset(indices) => indices,
+        };
         #[cfg(debug_assertions)]
         {
             let mut previous = LayoutUnit::default();
-            for pointer in beyond.iter() {
-                let potential = GrowthPotentialForSet(unsafe { &**pointer }, kind, ignore);
+            for &index in beyond {
+                let potential = GrowthPotentialForSet(&storage[index], kind, ignore);
                 if potential != LayoutUnit::default() {
                     if previous == kIndefiniteSize {
                         debug_assert_eq!(potential, kIndefiniteSize);
@@ -546,19 +557,19 @@ fn DistributeExtraSpaceToSets<const EQUAL: bool>(
             }
         };
         debug_assert_eq!(growable, 0);
-        for pointer in beyond.iter() {
-            let set = unsafe { &**pointer };
+        for &index in beyond {
+            let set = &storage[index];
             if potential(set) != LayoutUnit::default() {
                 growable = growable.wrapping_add(set.track_count);
             }
         }
         debug_assert!(EQUAL);
         sum = ShareRatio::Count(growable);
-        for pointer in beyond.iter() {
+        for &index in beyond {
             if growable == 0 {
                 break;
             }
-            let set = unsafe { &mut **pointer };
+            let set = &mut storage[index];
             let share = ExtraSpaceShare::<EQUAL>(
                 set,
                 potential(set),
@@ -615,25 +626,6 @@ fn ExtraSpaceShare<const EQUAL: bool>(
     *extra -= share;
     share
 }
-// cpp: layoutng_grid/grid_track_sizing_algorithm.cc:779-787
-fn DistributeExtraSpaceToSetsEqually(
-    extra: LayoutUnit,
-    kind: GridItemContributionType,
-    sets: &mut Vec<*mut GridSet>,
-    beyond: *mut Vec<*mut GridSet>,
-) {
-    DistributeExtraSpaceToSets::<true>(extra, 0.0, kind, sets, beyond);
-}
-// cpp: layoutng_grid/grid_track_sizing_algorithm.cc:789-797
-fn DistributeExtraSpaceToWeightedSets(
-    extra: LayoutUnit,
-    flex: f32,
-    kind: GridItemContributionType,
-    sets: &mut Vec<*mut GridSet>,
-) {
-    DistributeExtraSpaceToSets::<false>(extra, flex, kind, sets, std::ptr::null_mut());
-}
-
 impl GridTrackSizingAlgorithm {
     // cpp: layoutng_grid/grid_track_sizing_algorithm.cc:801-911
     fn IncreaseTrackSizesToAccommodateGridItems(
@@ -644,10 +636,8 @@ impl GridTrackSizingAlgorithm {
         spanning_flex: bool,
         tracks: &mut GridSizingTrackCollection,
     ) {
-        let mut it = tracks.GetSetIterator();
-        while !it.IsAtEnd() {
-            unsafe { &mut *it.CurrentSet() }.planned_increase = kIndefiniteSize;
-            it.MoveToNextSet();
+        for set in &mut tracks.sets_ {
+            set.planned_increase = kIndefiniteSize;
         }
         let mut sets = Vec::new();
         let mut beyond = Vec::new();
@@ -659,10 +649,8 @@ impl GridTrackSizingAlgorithm {
             beyond.clear();
             let mut flex_sum = 0f32;
             let mut spanned = tracks.base.GutterSize() * item.SpanSize(direction).wrapping_sub(1);
-            let mut it = item.SetIterator(tracks);
-            while !it.IsAtEnd() {
-                let set = unsafe { &mut *it.CurrentSet() };
-                it.MoveToNextSet();
+            for index in item.SetRange(direction) {
+                let set = &mut tracks.sets_[index];
                 spanned += AffectedSizeForContribution(set, kind);
                 if spanning_flex && !set.track_size.HasFlexMaxTrackBreadth() {
                     continue;
@@ -674,9 +662,9 @@ impl GridTrackSizingAlgorithm {
                     if spanning_flex {
                         flex_sum = SaturateFloat(flex_sum + set.FlexFactor());
                     }
-                    sets.push(set as *mut GridSet);
+                    sets.push(index);
                     if ShouldUsedSizeGrowBeyondLimit(set, kind) {
-                        beyond.push(set as *mut GridSet);
+                        beyond.push(index);
                     }
                 }
             }
@@ -688,27 +676,39 @@ impl GridTrackSizingAlgorithm {
                 continue;
             }
             if !spanning_flex || AreEqualFloat(flex_sum, 0.0) {
-                let ptr = if beyond.is_empty() {
-                    &mut sets as *mut _
+                let limits = if beyond.is_empty() {
+                    BeyondLimits::All
                 } else {
-                    &mut beyond as *mut _
+                    BeyondLimits::Subset(&beyond)
                 };
-                DistributeExtraSpaceToSetsEqually(extra, kind, &mut sets, ptr);
+                DistributeExtraSpaceToSets::<true>(
+                    extra,
+                    0.0,
+                    kind,
+                    &mut tracks.sets_,
+                    &mut sets,
+                    limits,
+                );
             } else {
                 debug_assert!(beyond.is_empty());
-                DistributeExtraSpaceToWeightedSets(extra, flex_sum, kind, &mut sets);
+                DistributeExtraSpaceToSets::<false>(
+                    extra,
+                    flex_sum,
+                    kind,
+                    &mut tracks.sets_,
+                    &mut sets,
+                    BeyondLimits::None,
+                );
             }
-            for pointer in &sets {
-                let set = unsafe { &mut **pointer };
+            for &index in &sets {
+                let set = &mut tracks.sets_[index];
                 debug_assert_ne!(set.item_incurred_increase, kIndefiniteSize);
                 debug_assert_ne!(set.planned_increase, kIndefiniteSize);
                 set.planned_increase = set.item_incurred_increase.max(set.planned_increase);
             }
         }
-        let mut it = tracks.GetSetIterator();
-        while !it.IsAtEnd() {
-            GrowAffectedSizeByPlannedIncrease(kind, unsafe { &mut *it.CurrentSet() });
-            it.MoveToNextSet();
+        for set in &mut tracks.sets_ {
+            GrowAffectedSizeByPlannedIncrease(kind, set);
         }
     }
     // cpp: layoutng_grid/grid_track_sizing_algorithm.cc:914-1024
@@ -799,15 +799,17 @@ impl GridTrackSizingAlgorithm {
         if free == LayoutUnit::default() {
             return;
         }
-        let mut sets = Vec::with_capacity(tracks.base.GetSetCount() as usize);
-        let mut it = tracks.GetSetIterator();
-        while !it.IsAtEnd() {
-            sets.push(it.CurrentSet());
-            it.MoveToNextSet();
-        }
-        DistributeExtraSpaceToSetsEqually(free, kForFreeSpace, &mut sets, std::ptr::null_mut());
-        for pointer in sets {
-            let set = unsafe { &mut *pointer };
+        let mut sets: Vec<_> = (0..tracks.sets_.len()).collect();
+        DistributeExtraSpaceToSets::<true>(
+            free,
+            0.0,
+            kForFreeSpace,
+            &mut tracks.sets_,
+            &mut sets,
+            BeyondLimits::None,
+        );
+        for index in sets {
+            let set = &mut tracks.sets_[index];
             set.IncreaseBaseSize(set.BaseSize() + set.item_incurred_increase);
         }
     }
@@ -826,12 +828,9 @@ impl GridTrackSizingAlgorithm {
             return;
         }
         let mut sets = Vec::new();
-        let mut it = tracks.GetSetIterator();
-        while !it.IsAtEnd() {
-            let set = unsafe { &mut *it.CurrentSet() };
-            it.MoveToNextSet();
+        for (index, set) in tracks.sets_.iter().enumerate() {
             if set.track_size.HasAutoMaxTrackBreadth() && !set.track_size.IsFitContent() {
-                sets.push(set as *mut GridSet);
+                sets.push(index);
             }
         }
         if sets.is_empty() {
@@ -850,10 +849,16 @@ impl GridTrackSizingAlgorithm {
         if free <= LayoutUnit::default() {
             return;
         }
-        let beyond = &mut sets as *mut _;
-        DistributeExtraSpaceToSetsEqually(free, kForFreeSpace, &mut sets, beyond);
-        for pointer in sets {
-            let set = unsafe { &mut *pointer };
+        DistributeExtraSpaceToSets::<true>(
+            free,
+            0.0,
+            kForFreeSpace,
+            &mut tracks.sets_,
+            &mut sets,
+            BeyondLimits::All,
+        );
+        for index in sets {
+            let set = &mut tracks.sets_[index];
             set.IncreaseBaseSize(set.BaseSize() + set.item_incurred_increase);
         }
     }
@@ -874,7 +879,7 @@ impl GridTrackSizingAlgorithm {
         let direction = tracks.base.Direction();
         if free != kIndefiniteSize {
             fr = FindFrSize(
-                tracks.GetSetIterator(),
+                &tracks.sets_,
                 if direction == kForColumns {
                     self.available_size_.inline_size
                 } else {
@@ -897,16 +902,13 @@ impl GridTrackSizingAlgorithm {
                 }
                 let size = contribution(kForMaxContentMaximums, item, &tracks.base);
                 fr = fr.max(FindFrSize(
-                    item.SetIterator(tracks),
+                    &tracks.sets_[item.SetRange(direction)],
                     size,
                     tracks.base.GutterSize(),
                     &mut flexible,
                 ));
             }
-            let mut it = tracks.GetConstSetIterator();
-            while !it.IsAtEnd() {
-                let set = unsafe { &*it.CurrentSet() };
-                it.MoveToNextSet();
+            for set in &tracks.sets_ {
                 if !set.track_size.HasFlexMaxTrackBreadth() {
                     continue;
                 }
@@ -916,10 +918,7 @@ impl GridTrackSizingAlgorithm {
             }
         }
         let mut leftover = 0f32;
-        let mut it = tracks.GetSetIterator();
-        while !it.IsAtEnd() {
-            let set = unsafe { &mut *it.CurrentSet() };
-            it.MoveToNextSet();
+        for set in &mut tracks.sets_ {
             if !set.track_size.HasFlexMaxTrackBreadth() {
                 continue;
             }
@@ -957,18 +956,16 @@ impl GridTrackSizingAlgorithm {
 }
 
 // cpp: layoutng_grid/grid_track_sizing_algorithm.cc:1127-1219
-fn FindFrSize(
-    mut it: SetIterator,
+fn FindFrSize<'a>(
+    sets: &'a [GridSet],
     mut leftover: LayoutUnit,
     gutter: LayoutUnit,
-    flexible: &mut Vec<*mut GridSet>,
+    flexible: &mut Vec<&'a GridSet>,
 ) -> f32 {
     let mut sum = 0f32;
     let mut track_count = 0u32;
     flexible.clear();
-    while !it.IsAtEnd() {
-        let set = unsafe { &mut *it.CurrentSet() };
-        it.MoveToNextSet();
+    for set in sets {
         if set.track_size.HasFlexMaxTrackBreadth() && !AreEqualFloat(set.FlexFactor(), 0.0) {
             sum = SaturateFloat(sum + set.FlexFactor());
             flexible.push(set);
@@ -982,8 +979,6 @@ fn FindFrSize(
         return 0.0;
     }
     flexible.sort_unstable_by(|a, b| {
-        let a = unsafe { &**a };
-        let b = unsafe { &**b };
         let left = a.BaseSize().RawValue() as f32 * b.FlexFactor();
         let right = b.BaseSize().RawValue() as f32 * a.FlexFactor();
         right
@@ -995,8 +990,8 @@ fn FindFrSize(
         sum = sum.max(1.0);
         let mut next = current;
         while next != flexible.len()
-            && unsafe { &*flexible[next] }.FlexFactor() * (leftover.RawValue() as f32)
-                < (unsafe { &*flexible[next] }.BaseSize().RawValue() as f32 * sum)
+            && flexible[next].FlexFactor() * (leftover.RawValue() as f32)
+                < (flexible[next].BaseSize().RawValue() as f32 * sum)
         {
             next += 1;
         }
@@ -1004,8 +999,7 @@ fn FindFrSize(
             debug_assert!(!AreEqualFloat(sum, 0.0));
             return leftover.RawValue() as f32 / sum;
         }
-        for pointer in &flexible[current..next] {
-            let set = unsafe { &**pointer };
+        for set in &flexible[current..next] {
             sum = SaturateFloat(sum - set.FlexFactor());
             leftover -= set.BaseSize();
         }

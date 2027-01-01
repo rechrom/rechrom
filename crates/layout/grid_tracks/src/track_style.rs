@@ -25,55 +25,53 @@ use layout_style::style::{
     grid_track_size::{GridTrackSize, GridTrackSizeHashTraits},
 };
 
-// cpp: layoutng_grid/grid_track_collection_style.cc:10-41
-pub fn GridRangeBuilderNew(
-    style: &ComputedStyle,
-    direction: GridTrackSizingDirection,
-    repetitions: u32,
-    offset: u32,
-) -> GridRangeBuilder {
-    let mut builder = crate::tracks::GridRangeBuilderNewFromTracks(
-        style.TemplateTracks(direction).GetTrackList(),
-        style.AutoTracks(direction),
-        repetitions,
-        offset,
-    );
-    let mut named_end = offset;
-    let areas = style.GridTemplateAreas().Get();
-    if !areas.is_null() {
-        named_end = named_end.wrapping_add(if direction == kForColumns {
-            unsafe { &*areas }.column_count
-        } else {
-            unsafe { &*areas }.row_count
-        });
+impl<'a> GridRangeBuilder<'a> {
+    // cpp: layoutng_grid/grid_track_collection_style.cc:10-41
+    pub fn new(
+        style: &'a ComputedStyle,
+        direction: GridTrackSizingDirection,
+        repetitions: u32,
+        offset: u32,
+    ) -> Self {
+        let mut builder = Self::new_from_tracks(
+            style.TemplateTracks(direction).GetTrackList(),
+            style.AutoTracks(direction),
+            repetitions,
+            offset,
+        );
+        let mut named_end = offset;
+        let areas = style.GridTemplateAreas().Get();
+        if !areas.is_null() {
+            named_end = named_end.wrapping_add(if direction == kForColumns {
+                unsafe { &*areas }.column_count
+            } else {
+                unsafe { &*areas }.row_count
+            });
+        }
+        builder.EnsureNamedAreaCoverage(named_end);
+        builder
     }
-    builder.GridPackageEnsureNamedAreaCoverage(named_end);
-    builder
 }
 
-// cpp: layoutng_grid/grid_track_collection_style.cc:43-58
-pub fn GridSizingTrackCollectionBuildSets(
-    this: &mut GridSizingTrackCollection,
-    style: &ComputedStyle,
-    available: &LogicalSize,
-) {
-    let direction = this.base.Direction();
-    this.base
-        .GridPackageSetGutterSize(GridTrackSizingAlgorithm::CalculateGutterSize(
-            style, available, direction,
-        ));
-    let size = if direction == kForColumns {
-        available.inline_size
-    } else {
-        available.block_size
-    };
-    this.BuildSetsFromLists(
-        style.TemplateTracks(direction).GetTrackList(),
-        style.AutoTracks(direction),
-        style.IsDisplayGridLanes(),
-        size == kIndefiniteSize,
-    );
-    this.InitializeSets(size);
+impl GridSizingTrackCollection {
+    // cpp: layoutng_grid/grid_track_collection_style.cc:43-58
+    pub fn BuildSets(&mut self, style: &ComputedStyle, available: &LogicalSize) {
+        let direction = self.base.Direction();
+        self.base.gutter_size_ =
+            GridTrackSizingAlgorithm::CalculateGutterSize(style, available, direction);
+        let size = if direction == kForColumns {
+            available.inline_size
+        } else {
+            available.block_size
+        };
+        self.BuildSetsFromLists(
+            style.TemplateTracks(direction).GetTrackList(),
+            style.AutoTracks(direction),
+            style.IsDisplayGridLanes(),
+            size == kIndefiniteSize,
+        );
+        self.InitializeSets(size);
+    }
 }
 
 // cpp: layoutng_grid/grid_layout_utils.cc:295-341

@@ -26,7 +26,7 @@ use foundation::{kIndefiniteSize, HeapVector, IsParallelWritingMode, LayoutUnit,
 use style_values::{EBoxDecorationBreak, EBreakBetween, EReadingFlow};
 use crate::items::{AlignmentOffset, GridItemData, GridItemIndices, GridItems};
 use crate::tracks::{
-    GridLayoutTrackCollection, GridSizingTrackCollection,
+    GridLayoutTrackCollection, GridRangeBuilder, GridSizingTrackCollection,
 };
 use layout_base::{
     block_break_token::BlockBreakToken,
@@ -743,7 +743,7 @@ impl GridLayoutAlgorithm {
         } else {
             0
         };
-        let mut builder = crate::track_style::GridRangeBuilderNew(
+        let mut builder = GridRangeBuilder::new(
             self.Style(),
             direction,
             resolver.AutoRepetitions(direction),
@@ -762,8 +762,7 @@ impl GridLayoutAlgorithm {
             if item.MustCachePlacementIndices(direction) {
                 let start = item.StartLine(direction);
                 let span = item.SpanSize(direction);
-                let indices = item.RangeIndices(direction);
-                builder.EnsureTrackCoverage(start, span, &mut indices.begin, &mut indices.end);
+                builder.EnsureTrackCoverage(start, span, item.RangeIndices(direction));
             }
         }
         layout.SetTrackCollection(
@@ -1047,11 +1046,7 @@ impl GridLayoutAlgorithm {
         debug_assert!(subtree.HasValidRootFor(self.Node()));
         let style = self.Style();
         let tracks = unsafe { &mut *(*subtree.LayoutData()).SizingCollection(direction) };
-        crate::track_style::GridSizingTrackCollectionBuildSets(
-            tracks,
-            style,
-            &self.grid_available_size_,
-        );
+        tracks.BuildSets(style, &self.grid_available_size_);
         AccommodateSubgridExtraMargins(subtree, tracks, direction);
         GridTrackSizingAlgorithm::new(
             style,

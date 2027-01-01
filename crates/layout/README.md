@@ -502,7 +502,14 @@ old `layoutng_*` source-package names at the repository boundary.
   placement and gap aggregation. The [grid_tracks](grid_tracks/src/lib.rs)
   package owns line resolution, item data, contribution rules,
   track sizes, expanded line positions and baseline storage.
-  Both Grid and Grid Lanes use it. Grid Lanes owns its
+  Both Grid and Grid Lanes use it. The [range builder](grid_tracks/src/ranges.rs)
+  borrows the track lists until it finalizes one axis. Ordinary Grid lends
+  each item's placement indices to that pass. Grid Lanes covers candidate
+  positions without writing them back. Each [sizing collection](grid_tracks/src/sets.rs)
+  owns its sets in track order. [Free-space distribution](grid_tracks/src/track_sizing.rs)
+  sorts indices into that collection. Both engines read the resulting
+  [geometry and subgrid baselines](grid_tracks/src/tracks.rs).
+  Grid Lanes owns its
   [groups and virtual items](grid_lanes_layout/src/groups.rs) for the
   duration of track sizing. Grid exposes projected descendants through
   `IGridLayoutEngine::VisitSubgridItems` and keeps the sizing tree private.

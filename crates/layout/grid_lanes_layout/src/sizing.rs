@@ -18,11 +18,8 @@ use grid_tracks::{
     lanes::LaneTracks,
     lines::GridLineResolver,
     track_sizing::{GridTrackSizingAlgorithm, SizingConstraint},
-    track_style::{
-        CalculateAutomaticRepetitions, ComputeAvailableSizes, GridRangeBuilderNew,
-        GridSizingTrackCollectionBuildSets,
-    },
-    tracks::GridSizingTrackCollection,
+    track_style::{CalculateAutomaticRepetitions, ComputeAvailableSizes},
+    tracks::{GridRangeBuilder, GridSizingTrackCollection},
 };
 use layout_base::internal::length_utils::{ClampIntrinsicBlockSize, ComputeBlockSizeForFragment};
 use layout_geometry::geometry::logical_size::LogicalSize;
@@ -240,7 +237,7 @@ impl TrackSizing<'_> {
             let size = if items.IsEmpty() {
                 LayoutUnit::new()
             } else {
-                let set = &pass.tracks.sets_[(start + i) as usize];
+                let set = pass.tracks.GetSetAtConst(start + i);
                 debug_assert_eq!(set.track_count, 1);
                 set.GrowthLimit()
             };
@@ -271,7 +268,7 @@ impl TrackSizing<'_> {
             None
         };
         let groups = Groups::Collect(items, &resolver, axis, auto_fit, intrinsic_repeat);
-        let mut ranges = GridRangeBuilderNew(style, axis, repetitions, groups.offset);
+        let mut ranges = GridRangeBuilder::new(style, axis, repetitions, groups.offset);
         // Single-track, zero-contribution virtual items in the trial pass
         // make each growth limit individually addressable.
         // Split only the ranges a subgrid can inherit. An automatic
@@ -321,7 +318,7 @@ impl TrackSizing<'_> {
             candidates,
         } = pass;
         let style = self.base.Style();
-        GridSizingTrackCollectionBuildSets(tracks, style, available);
+        tracks.BuildSets(style, available);
         if tracks.base.HasNonDefiniteTrack() {
             let algorithm = GridTrackSizingAlgorithm::new(style, available, min, self.constraint);
             // Definite tracks need only the range boundaries. Percentage

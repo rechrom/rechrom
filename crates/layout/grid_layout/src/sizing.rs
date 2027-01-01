@@ -246,11 +246,7 @@ pub fn InitializeTrackCollection(
         ));
         return;
     }
-    crate::track_style::GridSizingTrackCollectionBuildSets(
-        unsafe { &mut *layout.SizingCollection(direction) },
-        style,
-        &available,
-    );
+    unsafe { &mut *layout.SizingCollection(direction) }.BuildSets(style, &available);
 }
 // cpp: layoutng_grid/grid_layout_utils.cc:952-992
 pub fn ValidateMinMaxSizesCache(
@@ -378,7 +374,7 @@ pub fn AccommodateSubgridExtraMargins(
 }
 // cpp: layoutng_grid/grid_layout_utils.cc:1071-1078
 fn AccommodateExtraMargin(tracks: &mut GridSizingTrackCollection, extra: LayoutUnit, index: u32) {
-    let set = unsafe { &mut *tracks.GetSetAt(index) };
+    let set = tracks.GetSetAt(index);
     if set.track_size.HasIntrinsicMinTrackBreadth() && set.BaseSize() < extra {
         set.IncreaseBaseSize(extra);
     }

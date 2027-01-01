@@ -542,6 +542,31 @@ and explicit tracks on both axes, and verify that the child follows
 the parent area. The column case also checks clean reuse, layout heap
 collection and release of both injected engines.
 
+#### Shared track ranges, sizing and geometry
+
+Grid and Grid Lanes each call their own Measure and Layout implementations.
+The shared `grid_tracks` package supplies the following operations for one
+axis. The host selects the two engines independently through `LayoutOptions`.
+
+| Step | Owner under `grid_tracks/src` | Input and result |
+|---|---|---|
+| Split ranges | `ranges.rs`, `track_style.rs` | Borrow the explicit and implicit track lists. Include named areas, repeaters and covered spans. Finalization consumes the builder and returns the ranges. |
+| Size sets | `sets.rs`, `track_sizing.rs` | Store the sets in track order. Distribute each item's contribution through indices into this collection. |
+| Read geometry | `tracks.rs` | Map lines to ranges, read offsets and project the selected span and baselines into a subgrid. |
+
+In Blink's `core/layout/grid/grid_track_collection.cc:74-399` the starts
+and ends of spans are sorted separately. Ordinary Grid lends both fields
+of the item's range indices until finalization writes them back. A Grid
+Lanes sizing pass can cover multiple candidate positions for one group.
+These candidates have no placement indices to update.
+
+In `grid_track_sizing_algorithm.cc:537-774,870-893,1038-1043,1099-1105`
+the first distribution can change the order of the selected sets. A second
+distribution across all selected sets reuses that order. A restricted
+distribution keeps its own span order. Weighted distribution and track
+maximization stop after the first pass. Flexible sizing reads the entire
+collection or the item's span as a slice (`1124-1251`).
+
 #### Sharing track baselines with a Grid child
 
 At the pin, `grid_lanes_layout_algorithm.cc:1265-1276,1567-1596,1662-1701`
@@ -567,11 +592,15 @@ slice still comes from the initial position. With 46px and 60px rows,
 a 4px gap and an initial baseline of 31px, a 14px item moved to the
 second row starts at 67px.
 
-The Chromium 156 comparison covered 55 pages, 70 frames and 366 element
+The Chromium 156 comparison covered 73 pages, 96 frames and 496 element
 rectangles, including line boxes, nested grids and live style changes.
-All coordinates and pixels matched in this set. A column subgrid with
-opposite text direction and last-baseline alignment put both descendants
-far outside the viewport in both engines. This remains an open issue.
+All coordinates and pixels matched. In 13 frames on 11 pages, both
+implementations placed two descendants far outside the viewport. A
+column subgrid with text direction opposite to its parent reproduces
+the issue for first and last baselines with either Grid or Grid Lanes
+as the parent. Matching the directions again restores both descendants
+without replacing the document. The comparison records this behavior
+separately from the check for equal rendering.
 
 #### Continuing Grid Lanes across columns and pages
 
@@ -667,9 +696,10 @@ values supplied by the host.
 | Positioned Grid Lanes children across columns and controls | 46 | 729 / 729 | 62 / 62 |
 | Grid Lanes with subgrids and controls | 73 | 533 / 535 | 110 / 111 |
 | Grid Lanes with subgrids and controls in multi-column containers | 37 | 779 / 779 | 51 / 51 |
-| Grid Lanes with subgrid baselines and controls | 55 | 366 / 366 | 70 / 70 |
+| Grid and Grid Lanes with subgrid baselines and controls | 73 | 496 / 496 | 96 / 96 |
 | Grid Lanes as a child of Grid and controls | 40 | 216 / 216 | 54 / 54 |
 | Ordinary Grid | 32 | 408 / 408 | 65 / 65 |
+| Ordinary Grid with changing widths and overlapping track spans | 12 | 432 / 432 | 72 / 72 |
 | Flex including reversed lines and reversed items | 8 | 84 / 84 | 8 / 8 |
 
 The 41 column and 18 row cases also read `getClientRects()` for
@@ -797,6 +827,20 @@ Grid Lanes sizing pass increases `TrackPass` from 408 to 424 bytes.
 The list and each group previously needed separate heap objects.
 These figures describe type layout and library size. They do not
 measure peak memory, browser size or throughput.
+
+The shared track changes replace the collection forwarders and raw set
+iterators. A later comparison against `71c6ce15d` used the same five
+clients and checked all 13 Layout methods in each. Factory and algorithm
+symbols followed the selected grid engines. The four clients with built-in
+registries each created and released the engine twice.
+
+| Linux client, stripped bytes | `71c6ce15d` | Shared track methods | Change |
+|---|---:|---:|---:|
+| External registry | 9,955,800 | 9,955,896 | +96 |
+| Block, Inline and painting | 14,707,864 | 14,707,960 | +96 |
+| Block, Inline, painting and Grid Lanes | 15,315,656 | 15,307,864 | −7,792 |
+| Default | 17,676,232 | 17,668,600 | −7,632 |
+| Default and Grid Lanes | 17,990,072 | 17,982,728 | −7,344 |
 
 ### Text drawings and partial raster
 

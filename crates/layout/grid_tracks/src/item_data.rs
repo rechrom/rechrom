@@ -11,10 +11,7 @@ use layout_style::style::grid_enums::GridTrackSizingDirection::{self, kForColumn
 use layout_base::internal::baseline_utils::BaselineGroup;
 use layout_base::internal::block_node::BlockNode;
 use layout_base::internal::constraint_space::AutoSizeBehavior;
-use crate::tracks::{
-    GridSizingTrackCollection, PropertyId, SetIterator,
-    TrackSpanProperties,
-};
+use crate::tracks::{PropertyId, TrackSpanProperties};
 use layout_base::internal::min_max_sizes::MinMaxSizes;
 
 // cpp: layoutng/internal/grid_item.h:20-20
@@ -293,9 +290,9 @@ impl GridItemData {
     }
 
     // cpp: layoutng/internal/grid_item.h:130-145
-    pub fn SetIterator(&self, collection: &mut GridSizingTrackCollection) -> SetIterator {
-        let indices = self.SetIndices(collection.base.Direction());
-        collection.GetSetIteratorRange(indices.begin, indices.end)
+    pub(crate) fn SetRange(&self, direction: GridTrackSizingDirection) -> std::ops::Range<usize> {
+        let indices = self.SetIndices(direction);
+        indices.begin as usize..indices.end as usize
     }
 
     pub fn RangeIndices(&mut self, direction: GridTrackSizingDirection) -> &mut GridItemIndices {
